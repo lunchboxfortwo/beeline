@@ -415,6 +415,8 @@ it('does not wake on empty helper turns or review-context repair turns, and wake
   const { failHostedAgentTurn } = await import('./agent-turn-end.js');
   const row = (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [silentTask.id])).rows[0]!;
   await db.transaction(tx => failHostedAgentTurn(tx, row, B, 'Model quota exhausted'));
+  expect((await db.query("SELECT reply_to_message_id FROM messages WHERE durable_fact='failure'")).rows)
+    .toEqual([{ reply_to_message_id: null }]);
   const failWakes = (await readAgentCommands(db, A, THREAD)).commands;
   expect(failWakes).toHaveLength(1);
   expect(failWakes[0]).toMatchObject({ reason: 'reply', source: { body: 'Jellybean failed to answer: Model quota exhausted' } });
@@ -427,6 +429,19 @@ it('does not wake on empty helper turns or review-context repair turns, and wake
   ]);
   await daemon.execute('postRoomMessage', { roomId: THREAD, requestId: repair.id, text: 'Pushed fix, waiting for checks.', harnessEnded: true }, B);
   expect((await readAgentCommands(db, C, THREAD)).commands).toEqual([]);
+});
+
+it('posts a hosted failure in the return Room without quoting a tag from another Room', async () => {
+  const source = '1'.repeat(64);
+  await db.query("INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@jellybean check this')", [source, CHAT, H]);
+  const command = (await db.query<CommandRow>(`INSERT INTO agent_commands(
+    id,agent_id,room_id,return_room_id,source_message_id,turn_request_id,reason,action,root_command_id,root_source_message_id,agent_depth
+  ) VALUES($1,$2,$3,$3,$4,$1,'human_tag','input',$1,$4,0) RETURNING *`, ['cross-room-failure', B, THREAD, source])).rows[0]!;
+  const { failHostedAgentTurn } = await import('./agent-turn-end.js');
+  await db.transaction(tx => failHostedAgentTurn(tx, command, B, 'Model request did not complete'));
+  expect((await db.query("SELECT room_id,reply_to_message_id FROM messages WHERE durable_fact='failure'")).rows)
+    .toEqual([{ room_id: THREAD, reply_to_message_id: null }]);
+  expect(await queued()).toEqual([]);
 });
 
 async function seedReadyMedia(ownerId: string, name: string) {

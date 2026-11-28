@@ -173,6 +173,14 @@ model request is sent with its own request ID. No process-wide call queue or per
 minute throttle delays a call. Allowance and dollar reservations still happen
 atomically before provider entry.
 
+The proxy flushes accepted SSE headers and forwards provider keepalives as
+fixed comments. Fly allows 600 seconds of idle app connection time for periods
+without provider bytes. If the provider body breaks before
+any usable output reaches the helper, the same live HTTP request can issue the
+same input once more with a fresh model request ID and reservation. The first
+attempt stays UNKNOWN. A refusal, a closed helper connection, or an interruption
+after text, reasoning, or tool output ends the call through its existing outcome.
+
 Helper model calls require a live input turn in the supplied Room. Every call
 uses the same agent credential, and the proxy binds the request to the working
 turn and current membership from server rows. A refusal ends the turn through

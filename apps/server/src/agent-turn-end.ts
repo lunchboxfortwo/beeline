@@ -185,6 +185,20 @@ export async function failHostedAgentTurn(db: SqlDatabase,
   if (!await endAgentTurn(db, command, 'failed', reason)) return false;
   await db.query('SELECT beeline_record_agent_answer($1,true,$2)', [command.id, reason]);
   const agent = (await db.query<{ name: string }>('SELECT name FROM identities WHERE id=$1', [agentId])).rows[0]!;
+  const completed = (await db.query<CommandRow & { failure_reply_to_message_id: string | null }>(`
+    SELECT command.*, (
+      SELECT source.id FROM messages source
+      JOIN identities requester ON requester.id=source.author_id AND requester.kind='human'
+      JOIN rooms room ON room.id=source.room_id AND room.archived_at IS NULL
+      WHERE command.reason='human_tag' AND source.id=command.source_message_id
+        AND source.room_id=COALESCE(command.return_room_id,command.room_id)
+        AND source.deleted_at IS NULL AND source.presentation='message'
+        AND EXISTS (
+          SELECT 1 FROM room_access access WHERE access.room_id=source.room_id
+            AND access.identity_id=requester.id AND access.removed_at IS NULL
+        )
+    ) AS failure_reply_to_message_id
+    FROM agent_commands command WHERE command.id=$1`, [command.id])).rows[0];
   await systemLine(db, {
     id: createHash('sha256').update(`failed:${command.id}`).digest('hex'),
     roomId: command.return_room_id ?? command.room_id,
@@ -192,8 +206,8 @@ export async function failHostedAgentTurn(db: SqlDatabase,
     verb: systemMessage('agent-turn.failed'),
     consequence: systemMessage('agent-turn.failure-reason', reason),
     requestId: command.turn_request_id, commandId: command.id, durableFact: 'failure',
+    replyToMessageId: completed?.failure_reply_to_message_id ?? undefined,
   });
-  const completed = (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [command.id])).rows[0];
   if (completed && (completed.reason === 'message' || completed.reason === 'corner_objective')) {
     const { wakePeerMessageSender } = await import('./agent-command.js');
     await wakePeerMessageSender(db, completed, {

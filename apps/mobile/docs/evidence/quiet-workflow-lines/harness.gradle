@@ -1,0 +1,10 @@
+// Quiet workflow lines proof build: bundle docs/evidence/quiet-workflow-lines/harness.tsx
+// instead of the app entry. The README's sed lines give it its own package id.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':app')
+    if (app != null) {
+        app.tasks.named('createBundleReleaseJsAndAssets').configure {
+            entryFile.set(app.file(System.getenv('BEELINE_PROOF_ENTRY')))
+        }
+    }
+}
