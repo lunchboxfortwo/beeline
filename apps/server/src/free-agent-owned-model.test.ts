@@ -405,7 +405,13 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     const response = await call({ ...input, stream: true }, ONE, undefined, abort.signal);
     const reader = response.body!.getReader();
     try {
-      expect((await reader.read()).done).toBe(false);
+      const decoder = new TextDecoder();
+      let received = '';
+      while (!received.includes('synthetic')) {
+        const next = await reader.read();
+        expect(next.done).toBe(false);
+        received += decoder.decode(next.value);
+      }
       abort.abort();
       await vi.waitFor(() => expect(modelWarnings).toEqual([['[free-agent-model] incomplete response', {
         commandId: MODEL_CLAIM.commandId, modelRequestId: ONE,
@@ -418,6 +424,92 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     } finally {
       abort.abort();
       reader.releaseLock();
+    }
+  });
+
+  it('flushes hosted SSE headers and relays provider keepalives without leaking comment text', async () => {
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    reply = () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { upstream = controller; },
+    }), { headers: { 'content-type': 'text/event-stream' } });
+    const response = await call({ ...input, stream: true });
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    try {
+      expect(response.status).toBe(200);
+      expect(decoder.decode((await reader.read()).value)).toBe(': beeline keepalive\n\n');
+      upstream.enqueue(new TextEncoder().encode(': PRIVATE_PROVIDER_PROCESSING\r\n\r\n'));
+      expect(decoder.decode((await reader.read()).value)).toBe(': beeline keepalive\n\n');
+      expect(calls).toHaveLength(1);
+      upstream.enqueue(new TextEncoder().encode(
+        'data: {"choices":[{"delta":{"content":"Answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\ndata: [DONE]\n\n',
+      ));
+      upstream.close();
+      let tail = '';
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        tail += decoder.decode(next.value);
+      }
+      expect(tail).toContain('Answer');
+      expect(tail).toContain('data: [DONE]');
+      expect(modelWarnings).toEqual([]);
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  });
+
+  it.each([true, false])('reissues one broken empty upstream response and preserves the running turn when recovered=%s', async recovered => {
+    const finishSecond = deferred<void>();
+    const brokenStream = (attempt: number) => {
+      let pulls = 0;
+      return new Response(new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (pulls++ === 0) {
+            controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\n\n'));
+          } else {
+            if (attempt === 2) await finishSecond.promise;
+            controller.error(new Error('synthetic interrupted body'));
+          }
+        },
+      }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } });
+    };
+    reply = () => recovered && calls.length === 2
+      ? new Response('data: {"choices":[{"delta":{"content":"Recovered"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } })
+      : brokenStream(calls.length);
+    const response = await call({ ...input, stream: true });
+    finishSecond.resolve();
+    expect(response.status).toBe(200);
+    if (recovered) {
+      const text = await response.text();
+      expect(text).toContain('Recovered');
+      expect(text).toContain(ONE);
+      expect(text).toContain('data: [DONE]');
+    } else {
+      await expect(response.text()).rejects.toThrow();
+      await vi.waitFor(async () => {
+        expect((await f.db.query("SELECT id FROM messages WHERE durable_fact='failure'")).rows).toHaveLength(1);
+      });
+    }
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.body).toBe(calls[0]!.body);
+    const attempts = (await f.db.query('SELECT model_request_id,state,evidence FROM owned_model_attempts ORDER BY created_at')).rows;
+    expect(attempts).toEqual([
+      { model_request_id: ONE, state: 'unknown', evidence: null },
+      { model_request_id: expect.not.stringMatching(ONE), state: recovered ? 'succeeded' : 'unknown',
+        evidence: recovered ? expect.objectContaining({ tokens: 5 }) : null },
+    ]);
+    expect(modelWarnings).toHaveLength(recovered ? 1 : 2);
+    expect((await f.db.query('SELECT status FROM agent_turns')).rows).toEqual([{ status: recovered ? 'working' : 'failed' }]);
+    if (recovered) {
+      expect((await f.db.query("SELECT id FROM messages WHERE durable_fact='failure'")).rows).toEqual([]);
+      expect((await f.db.query("SELECT kind FROM free_agent_events WHERE kind='model_usage'")).rows).toHaveLength(1);
+      const replay = await call({ ...input, stream: true });
+      expect(replay.status).toBe(409);
+      expect(await replay.json()).toMatchObject({ receipt: { requestId: ONE, state: 'unknown' } });
+      expect(calls).toHaveLength(2);
+      expect((await f.db.query('SELECT status FROM agent_turns')).rows).toEqual([{ status: 'working' }]);
     }
   });
 
@@ -435,7 +527,14 @@ describe('actual owned model endpoint and actual quota adapter', () => {
       'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
     const response=await call({...input,stream:true}),reader=response.body!.getReader();
     try{
-      const first=await reader.read();const before=new TextDecoder().decode(first.value);await entered.promise;
+      const decoder = new TextDecoder();
+      let before = '';
+      while (!before.includes('synthetic')) {
+        const next = await reader.read();
+        expect(next.done).toBe(false);
+        before += decoder.decode(next.value);
+      }
+      await entered.promise;
       expect(before).not.toContain('forged');expect(before).not.toContain(ONE);expect(before).not.toContain('[DONE]');
       release.resolve();let tail='';for(;;){const next=await reader.read();if(next.done)break;tail+=new TextDecoder().decode(next.value);}
       const frames=tail.split('\n').filter(line=>line.startsWith('data: {')).map(line=>JSON.parse(line.slice(6)));
@@ -455,8 +554,19 @@ describe('actual owned model endpoint and actual quota adapter', () => {
       settlement: 'data: [DONE]\n\n',
       'provider-error-frame': 'data: {"error":{"message":"SYNTHETIC_PRIVATE_ERROR"}}\n\n',
     }[mode];
-    reply=()=>new Response('data: {"id":"untrusted-id","choices":[{"delta":{"content":"synthetic"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"cost":0.00002}}\n\n'+
-      ending,{headers:{'content-type':'text/event-stream'}});
+    reply = () => {
+      const frames = [
+        'data: {"id":"untrusted-id","choices":[{"delta":{"content":"synthetic"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"cost":0.00002}}\n\n',
+        ...(ending ? [ending] : []),
+      ];
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const frame = frames.shift();
+          if (frame === undefined) controller.close();
+          else controller.enqueue(new TextEncoder().encode(frame));
+        },
+      }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } });
+    };
     let observed='';await call({...input,stream:true}).then(async response=>{const reader=response.body!.getReader();
       try{for(;;){const next=await reader.read();if(next.done)break;observed+=new TextDecoder().decode(next.value);}}finally{reader.releaseLock();}
     }).catch(()=>{});

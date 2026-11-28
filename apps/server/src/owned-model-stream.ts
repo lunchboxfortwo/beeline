@@ -1,3 +1,5 @@
+export const OWNED_MODEL_KEEPALIVE = ': beeline keepalive\n\n';
+
 /** Recognize provider generation identifiers before including them in logs. */
 export function upstreamGenerationId(value: unknown): string | undefined {
   return typeof value === 'string' && /^(?:gen|chatcmpl)-[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -5,6 +7,13 @@ export function upstreamGenerationId(value: unknown): string | undefined {
 }
 
 export class OwnedModelProviderError extends Error {}
+
+function choiceHasOutput(choice: Record<string, unknown>): boolean {
+  if (choice.text || choice.message) return true;
+  const delta = choice.delta;
+  return Boolean(delta && typeof delta === 'object' && Object.entries(delta).some(([key, value]) =>
+    key !== 'role' && value != null && value !== '' && (!Array.isArray(value) || value.length > 0)));
+}
 
 /** Forward content before settlement and release the terminal frame after it. */
 export class OwnedModelStream {
@@ -14,6 +23,7 @@ export class OwnedModelStream {
   finishReason: string | null = null;
   lastDataFrameAt: number | undefined;
   generationId: string | undefined;
+  hasUsableOutput = false;
 
   get dataSeen(): boolean {
     return this.lastDataFrameAt !== undefined || this.data.length > 0 || this.buffer.startsWith('data:');
@@ -22,6 +32,7 @@ export class OwnedModelStream {
   push(text: string): string[] {
     this.buffer += text;
     const output: string[] = [];
+    let hasOutput = false;
     let end: number;
     while ((end = this.buffer.indexOf('\n')) >= 0) {
       const line = this.buffer.slice(0, end).replace(/\r$/, '');
@@ -42,6 +53,7 @@ export class OwnedModelStream {
             delete record.id;
             if (Array.isArray(record.choices)) for (const choice of record.choices) {
               if (!choice || typeof choice !== 'object') throw new Error('Invalid owned model choice');
+              hasOutput ||= choiceHasOutput(choice);
               const reason = choice.finish_reason;
               if (reason != null) {
                 if (!['stop', 'length', 'tool_calls', 'content_filter', 'function_call'].includes(reason))
@@ -56,8 +68,10 @@ export class OwnedModelStream {
         }
         this.data = [];
       } else if (line.startsWith('data:')) this.data.push(line.slice(5).replace(/^ /, ''));
-      // Provider event IDs/retry hints are deliberately not forwarded.
+      else if (line.startsWith(':')) output.push(OWNED_MODEL_KEEPALIVE);
+      // Provider comment text, event IDs and retry hints are deliberately not forwarded.
     }
+    this.hasUsableOutput ||= hasOutput;
     return output;
   }
 
