@@ -1,5 +1,5 @@
 import type { AgentCommand, AgentPlaceReset } from '@beeline/api-contract/daemon';
-import { mkdtemp,readFile,rm } from 'node:fs/promises';
+import { mkdtemp,readdir,readFile,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach,beforeEach,expect,it,vi } from 'vitest';
@@ -97,18 +97,34 @@ it('a configuration change refreshes configuration without rereading every optio
 });
 
 it('a place first seen after a configuration change starts reading the changed settings before its first start', async () => {
-  const f=await fixture();
-  f.changed([f.item('before')]);
+  const f = await fixture();
+  const before = f.item('before');
+  const elsewhere = { ...f.item('elsewhere'), roomId: 'other-room', returnRoomId: 'other-room' };
+  const removals = new Map([[before.id, deferred<void>()], [elsewhere.id, deferred<void>()]]);
+  const remove = AnswerStore.prototype.remove;
+  vi.spyOn(AnswerStore.prototype, 'remove').mockImplementation(async function (this: AnswerStore, answer) {
+    await remove.call(this, answer);
+    removals.get(answer.itemId)?.resolve();
+  });
+
+  f.changed([before]);
   await vi.waitFor(()=>expect(harness.deliver).toHaveBeenCalledOnce());
   f.configChanged();
   expect(harness.configurationChanged).toHaveBeenCalledOnce();
-  f.changed([{...f.item('elsewhere'),roomId:'other-room',returnRoomId:'other-room'}]);
+  f.changed([elsewhere]);
   await vi.waitFor(()=>expect(harness.deliver).toHaveBeenCalledTimes(2));
   // The new place was marked before its first start, so it cannot start from
   // a cached selection that predates the change.
   expect(harness.configurationChanged).toHaveBeenCalledTimes(2);
   expect(harness.configurationChanged.mock.invocationCallOrder[1]).toBeLessThan(
     harness.start.mock.invocationCallOrder.at(-1)!);
+
+  // The runner removes each saved answer after its post succeeds.
+  await Promise.all([...removals.values()].map(({ promise }) => promise));
+  for (const requestId of removals.keys()) {
+    expect(f.execute).toHaveBeenCalledWith('postRoomMessage', expect.objectContaining({ requestId }));
+  }
+  expect(await readdir(join(f.root, 'answers'))).toEqual([]);
 });
 
 it('reannounces an active turn after registration without delivering its prompt again', async () => {
@@ -709,4 +725,36 @@ it('records session end when the harness fails after its only request was answer
   await vi.waitFor(() => expect(f.execute).toHaveBeenCalledWith('postRoomMessage', expect.objectContaining({
     requestId: item.id, harnessEnded: true, invocation: { id: expect.any(String), requestId: item.turnRequestId },
   })));
+});
+
+it.each([false, true])('completes a silent empty corner_closed turn cleanly without retry or hosted failure (hosted=%s)', async (hosted) => {
+  const f = await fixture(undefined, hosted);
+  const item = { ...f.item('corner-closed-wake'), reason: 'corner_closed' };
+  harness.deliver.mockResolvedValueOnce({ text: '', stopReason: 'end_turn', steps: [], toolCalls: [], cleanup: async () => {} });
+  f.execute.mockImplementation(async (name) =>
+    name === 'postRoomMessage' ? { commandId: item.id, completed: true, published: false } : { id: 'status', createdAt: 1 },
+  );
+  f.changed([item]);
+  await vi.waitFor(() => expect(f.execute).toHaveBeenCalledWith('postRoomMessage', expect.objectContaining({
+    requestId: item.id, text: '', harnessEnded: true,
+  })));
+  await vi.waitFor(async () => expect(await new AnswerStore(join(f.root, 'answers')).all()).toEqual([]));
+  expect(harness.deliver).toHaveBeenCalledTimes(1);
+  expect(f.execute).not.toHaveBeenCalledWith('startAgentTurn', expect.objectContaining({ available: false }));
+});
+
+it.each([false, true])('does not retry or fail a silent corner_closed wake even when an older server reports answered:false (hosted=%s)', async (hosted) => {
+  const f = await fixture(undefined, hosted);
+  const item = { ...f.item('corner-closed-legacy'), reason: 'corner_closed' };
+  harness.deliver.mockResolvedValueOnce({ text: '', stopReason: 'end_turn', steps: [], toolCalls: [], cleanup: async () => {} });
+  f.execute.mockImplementation(async (name) =>
+    name === 'postRoomMessage' ? { id: 'legacy', createdAt: 1, answered: false } : { id: 'status', createdAt: 1 },
+  );
+  f.changed([item]);
+  await vi.waitFor(() => expect(f.execute).toHaveBeenCalledWith('postRoomMessage', expect.objectContaining({
+    requestId: item.id, text: '', harnessEnded: true,
+  })));
+  await Promise.resolve();
+  expect(harness.deliver).toHaveBeenCalledTimes(1);
+  expect(f.execute).not.toHaveBeenCalledWith('startAgentTurn', expect.objectContaining({ available: false }));
 });
