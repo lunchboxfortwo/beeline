@@ -1,4 +1,4 @@
-import { OwnedModelStream } from './owned-model-stream.js';
+import { OwnedModelProviderError, OwnedModelStream, upstreamGenerationId } from './owned-model-stream.js';
 import { imageInput, withoutImageData } from './free-agent-image-input.js';
 import { Writable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -8,6 +8,7 @@ import { recordFreeAgentEvent, type FreeAgentConfig } from './free-agents.js';
 import { FreeAgentPromptCache, promptTextBytes } from './free-agent-prompt-budget.js';
 import { OwnedModelAttempts, OwnedModelUnknownPayload, type OwnedModelAttemptReceipt, type OwnedModelEvidence, type OwnedModelReservation } from './owned-model-attempt.js';
 import { OwnedModelCredentials, type AuthenticatedOwnedModel } from './owned-model-credential.js';
+import { OwnedModelRefusal } from './owned-model-errors.js';
 import { CommandRefusalError } from './command-refusal.js';
 import { failHostedAgentTurn } from './agent-turn-end.js';
 import type { CommandRow } from './agent-command.js';
@@ -245,6 +246,10 @@ function ownedUsage(value: Usage | undefined, limits: FreeAgentLimits): { tokens
   return { tokens, usd };
 }
 
+type IncompleteModelResponse = 'handoff-uncertain' | 'upstream-read' | 'upstream-status' |
+  'downstream-close' | 'lost-authority' | 'authority-check' | 'provider-error-frame' |
+  'invalid-response' | 'missing-delimiter' | 'missing-usage' | 'settlement';
+
 /** Authorize and account for one request from the provisioned agent. */
 async function handleOwnedFreeAgentModel(request: IncomingMessage, response: ServerResponse, token: string,
   options: FreeAgentModelProxyOptions): Promise<boolean> {
@@ -338,7 +343,14 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
       tokens-reservation.reserved,-reservation.credit,usd-reservation.reservedUsd,
       { day:reservation.day,tokens,usd,modelRequestId:id });
   };
-  const abort = new AbortController(), close = () => abort.abort();
+  let category: IncompleteModelResponse | undefined;
+  let upstreamHeadersSeen = false, downstreamClosed = false, upstreamReadFailed = false;
+  let filtered: OwnedModelStream | undefined, bodyDataAt: number | undefined, generationId: string | undefined;
+  const abort = new AbortController();
+  const close = () => {
+    downstreamClosed = !response.writableFinished;
+    abort.abort();
+  };
   response.once('close', close);
   const knownNonentry = async (reason: 'authority' | 'queue' | 'cancelled' | 'deadline') => {
     try { respondOutcome(await attempts.refuseBeforeHandoff(permit, reason, settle)); }
@@ -360,6 +372,7 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
       return true;
     }
     if (started.state === 'unknown') {
+      category = 'handoff-uncertain';
       abort.abort();
       void started.completion?.then(upstream => upstream.body?.cancel()).catch(() => {});
       await reconcile(); return true;
@@ -369,63 +382,106 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
       if (abort.signal.aborted) void result.body?.cancel().catch(() => {});
     }).catch(() => {});
     try { upstream = await waitOwned(started.completion, abort.signal); }
-    catch { await reconcile(); return true; }
+    catch {
+      category = downstreamClosed ? 'downstream-close' : 'upstream-read';
+      await reconcile(); return true;
+    }
+    upstreamHeadersSeen = true;
     if (!upstream.ok) {
       void upstream.body?.cancel().catch(() => {});
       if ([400, 401, 402, 403, 404, 413, 422, 429].includes(upstream.status)) {
         try { respondOutcome(await attempts.refuseFromProvider(actor, id, upstream.status, settle)); }
-        catch { respondOutcome(admitted.receipt); }
-      } else respondOutcome(admitted.receipt);
+        catch { category = 'settlement'; respondOutcome(admitted.receipt); }
+      } else {
+        category = 'upstream-status';
+        respondOutcome(admitted.receipt);
+      }
       return true;
     }
-    if (!upstream.body) { respondOutcome(admitted.receipt); return true; }
-    const reader = upstream.body.getReader(), decoder = new TextDecoder(), usage = new StreamUsageReader(), filtered = new OwnedModelStream();
+    if (!upstream.body) {
+      category = stream ? 'missing-delimiter' : 'invalid-response';
+      respondOutcome(admitted.receipt);
+      return true;
+    }
+    const reader = upstream.body.getReader(), decoder = new TextDecoder(), usage = new StreamUsageReader();
+    const streamReader = new OwnedModelStream();
+    filtered = streamReader;
     let whole = '', complete = false, reported: Usage | undefined, answer: Record<string, unknown> | undefined;
     let receipt: OwnedModelAttemptReceipt | undefined;
     response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' });
     try {
       for (;;) {
+        category = 'upstream-read';
         const next = await waitOwned(reader.read(), abort.signal);
+        if (!stream && !next.done && next.value.byteLength) bodyDataAt = performance.now();
+        category = 'authority-check';
         await credentials.assertCurrent(options.database, actor);
-        if (next.done) { complete = true; break; }
+        if (next.done) break;
+        category = 'invalid-response';
         const text = decoder.decode(next.value, { stream: true });
         if (stream) {
           usage.push(text);
-          for (const frame of filtered.push(text)) response.write(frame);
+          for (const frame of streamReader.push(text)) response.write(frame);
         } else whole += text;
       }
+      category = 'invalid-response';
       const trailing = decoder.decode();
       if (stream) {
-        usage.push(trailing); for (const frame of filtered.push(trailing)) response.write(frame);
-        reported = usage.usage; complete &&= filtered.complete();
+        usage.push(trailing); for (const frame of streamReader.push(trailing)) response.write(frame);
+        reported = usage.usage;
+        complete = streamReader.complete();
+        if (!complete && !streamReader.done) category = 'missing-delimiter';
       } else {
         answer = JSON.parse(whole + trailing) as Record<string, unknown>;
         if (!answer || typeof answer !== 'object' || Array.isArray(answer)) throw new Error('Invalid owned model answer');
-        delete answer.id; reported = answer.usage as Usage | undefined; complete &&= Array.isArray(answer.choices);
+        generationId = upstreamGenerationId(answer.id);
+        delete answer.id;
+        reported = answer.usage as Usage | undefined;
+        complete = Array.isArray(answer.choices);
+        if (!complete && 'error' in answer) category = 'provider-error-frame';
       }
-    } catch { complete = false; }
+    } catch (error) {
+      if (category === 'upstream-read') {
+        upstreamReadFailed = !downstreamClosed;
+        if (downstreamClosed) category = 'downstream-close';
+      } else if (error instanceof OwnedModelProviderError) category = 'provider-error-frame';
+      else if (error instanceof OwnedModelRefusal) category = 'lost-authority';
+    }
     finally { if (!complete) { abort.abort(); void reader.cancel().catch(() => {}); } reader.releaseLock(); }
     const observed = ownedUsage(reported ?? usage.usage, limits);
     // Only complete terminal evidence can release any of this reservation.
     // A usage object before a lost delimiter does not prove final billing.
     if (observed && complete && !abort.signal.aborted) {
+      category = 'settlement';
       try {
         receipt = await attempts.settleUsage(actor, id, observed, 'succeeded', settle);
         promptCache.observe(cacheKey, cacheBody, Math.min(Math.max(0, Number((reported ?? usage.usage)?.prompt_tokens) || 0),
           Math.max(0, Number((reported ?? usage.usage)?.prompt_tokens_details?.cached_tokens) || 0)), now.getTime());
       } catch { complete = false; }
-    }
+    } else if (complete) category = downstreamClosed ? 'downstream-close' : 'missing-usage';
     // Even a clean stream without valid usage leaves conservative UNKNOWN and
     // its original reservation. A lost answer is never reconstructed/replayed.
     if (!complete || !receipt || receipt.state !== 'succeeded') response.destroy();
     else {
       modelSucceeded = true;
-      if (stream) response.end(filtered.terminal(id));
+      category = downstreamClosed ? 'downstream-close' : undefined;
+      if (stream) response.end(streamReader.terminal(id));
       else response.end(JSON.stringify({ ...answer, id }));
     }
     return true;
   } finally {
     response.removeListener('close', close);
+    if (category) {
+      const lastDataFrameAt = filtered?.lastDataFrameAt ?? bodyDataAt;
+      const upstreamId = filtered?.generationId ?? generationId;
+      console.warn('[free-agent-model] incomplete response', JSON.stringify({
+        commandId: binding.commandId, modelRequestId: id, category,
+        upstreamHeadersSeen, upstreamDataSeen: filtered?.dataSeen || bodyDataAt !== undefined,
+        msSinceLastDataFrame: lastDataFrameAt === undefined ? null : Math.round(performance.now() - lastDataFrameAt),
+        closedSide: downstreamClosed ? 'downstream' : upstreamReadFailed || category === 'missing-delimiter' ? 'upstream' : null,
+        ...(upstreamId ? { upstreamGenerationId: upstreamId } : {}),
+      }));
+    }
     if (!modelSucceeded) await failTurn();
   }
 }
