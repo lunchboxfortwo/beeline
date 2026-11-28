@@ -10,7 +10,7 @@ import type { SqlDatabase } from './database.js';
 import { DEFAULT_FREE_AGENT_LIMITS } from './free-agent-limits.js';
 import { freeAgentModelTakesImages } from './free-agent-image-input.js';
 import { handleFreeAgentModelRequest, type FreeAgentModelProxyOptions } from './free-agent-model-proxy.js';
-import { MODEL, MODEL_AGENT, MODEL_ROOM, ownedModelFixture } from './test-fixtures/owned-model.js';
+import { MODEL, MODEL_AGENT, MODEL_CLAIM, MODEL_OWNER, MODEL_ROOM, MODEL_WORKSPACE, ownedModelFixture } from './test-fixtures/owned-model.js';
 
 vi.mock('./free-agent-image-input.js', async original => ({
   ...await original<typeof import('./free-agent-image-input.js')>(), freeAgentModelTakesImages: vi.fn(async () => false),
@@ -24,7 +24,14 @@ const success = () => Response.json({ choices: [{ message: { role: 'assistant', 
 describe('actual owned model endpoint and actual quota adapter', () => {
   let f: OwnedModelFixture<SqlDatabase>, closeDatabase:()=>Promise<void>, server: Server, origin: string, options: FreeAgentModelProxyOptions;
   let calls: { body: string; headers: Headers }[], reply: () => Response | Promise<Response>;
+  let modelWarnings: unknown[][];
   beforeEach(async context => {
+    modelWarnings = [];
+    const warn = console.warn.bind(console);
+    vi.spyOn(console, 'warn').mockImplementation((...args) => {
+      if (args[0] === '[free-agent-model] incomplete response') modelWarnings.push([args[0], JSON.parse(args[1])]);
+      else warn(...args);
+    });
     vi.mocked(freeAgentModelTakesImages).mockClear();
     const url=process.env.BEELINE_COMMAND_TEST_POSTGRES_URL;
     if(url&&/image input|large provider|current Pi/.test(context.task.name)){
@@ -43,10 +50,13 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   },60000);
-  afterEach(async () => { vi.useRealTimers(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await closeDatabase(); },60000);
-  const call = (body: Record<string, unknown> = input, id = ONE, token?: string) => fetch(origin + '/v1/free-agents/model/chat/completions', {
+  afterEach(async () => {
+    vi.mocked(console.warn).mockRestore();
+    vi.useRealTimers(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await closeDatabase();
+  },60000);
+  const call = (body: Record<string, unknown> = input, id = ONE, token?: string, signal?: AbortSignal) => fetch(origin + '/v1/free-agents/model/chat/completions', {
     method: 'POST', headers: { authorization: `Bearer ${token ?? f.token}`, 'x-beeline-model-request': id, 'x-beeline-model-room': MODEL_ROOM,
-      'content-type': 'application/json', 'x-beeline-command-generation': 'UNTRUSTED_CALLER_METADATA' }, body: JSON.stringify(body),
+      'content-type': 'application/json', 'x-beeline-command-generation': 'UNTRUSTED_CALLER_METADATA' }, body: JSON.stringify(body), signal,
   });
   const counters = async () => ({
     usage: (await f.db.query('SELECT tokens,reservation_credit FROM free_agent_usage')).rows,
@@ -333,13 +343,33 @@ describe('actual owned model endpoint and actual quota adapter', () => {
   });
 
   it('keeps a partial stream UNKNOWN with the original reservation even when usage arrives before the lost terminal delimiter', async () => {
+    const source = 'a1'.repeat(32);
+    await f.db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+      VALUES($1,NULL,$3,'member'),($1,$2,$3,'member')`, [MODEL_WORKSPACE, MODEL_ROOM, MODEL_OWNER]);
+    await f.db.query("UPDATE identities SET push_level='attention' WHERE id=$1", [MODEL_OWNER]);
+    await f.db.query(`INSERT INTO push_devices(token,identity_id,platform,environment,registered_at)
+      VALUES('requester-device',$1,'android','physical',now()-interval '1 minute')`, [MODEL_OWNER]);
+    await f.db.query(`INSERT INTO push_delivery_floors(id,started_at)
+      VALUES('message-delivery',now()-interval '1 minute')`);
+    await f.db.query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@synthetic_model_agent please answer')`,
+      [source, MODEL_ROOM, MODEL_OWNER]);
+    await f.db.query('UPDATE agent_commands SET source_message_id=$1 WHERE id=$2', [source, MODEL_CLAIM.commandId]);
     let next = 0; const encoder = new TextEncoder();
     reply = () => new Response(new ReadableStream<Uint8Array>({ pull(controller) {
-      if (!next++) controller.enqueue(encoder.encode('data: {"usage":{"prompt_tokens":3,"completion_tokens":2,"cost":0.00001}}\n\n'));
+      if (!next++) controller.enqueue(encoder.encode('data: {"id":"gen-123-safe","choices":[{"delta":{"content":"SYNTHETIC_PRIVATE_ANSWER"}}],"usage":{"prompt_tokens":3,"completion_tokens":2,"cost":0.00001}}\n\n'));
       else controller.error(new Error('synthetic partial stream loss'));
-    } }), { headers: { 'content-type': 'text/event-stream' } });
+    } }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } });
     const wire = { ...input, stream: true };
     await call(wire).then(response => response.text()).catch(() => {});
+    await vi.waitFor(async () => {
+      expect((await f.db.query(`SELECT message.reply_to_message_id, message.text, outbox.device_token
+        FROM messages message LEFT JOIN push_outbox outbox ON outbox.message_id=message.id
+        WHERE message.durable_fact='failure'`)).rows).toEqual([{
+        reply_to_message_id: source,
+        text: '@synthetic_model_agent failed · Model request did not complete',
+        device_token: 'requester-device',
+      }]);
+    });
     expect((await f.db.query('SELECT state,evidence FROM owned_model_attempts')).rows).toEqual([
       { state: 'unknown', evidence: null },
     ]);
@@ -347,6 +377,11 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     expect((await f.db.query(`SELECT kind FROM free_agent_events WHERE kind='model_usage'`)).rowCount).toBe(0);
     const before = await counters(); const replay = await call(wire); expect(replay.status).toBe(401);await replay.text();
     expect(await counters()).toEqual(before); expect(calls).toHaveLength(1);
+    expect(modelWarnings).toEqual([['[free-agent-model] incomplete response', {
+      commandId: MODEL_CLAIM.commandId, modelRequestId: ONE,
+      upstreamHeadersSeen: true, upstreamDataSeen: true, msSinceLastDataFrame: expect.any(Number),
+      closedSide: 'upstream', category: 'upstream-read', upstreamGenerationId: 'gen-123-safe',
+    }]]);
   });
 
   it('keeps the conservative reservation when a complete answer has no valid usage', async () => {
@@ -355,6 +390,127 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     expect((await f.db.query('SELECT state,evidence FROM owned_model_attempts')).rows).toEqual([{ state: 'unknown', evidence: null }]);
     expect(Number((await counters()).usage[0]?.tokens)).toBeGreaterThan(0);
     expect((await f.db.query(`SELECT kind FROM free_agent_events WHERE kind='model_usage'`)).rowCount).toBe(0);
+    expect(modelWarnings).toEqual([['[free-agent-model] incomplete response', expect.objectContaining({
+      category: 'missing-usage', upstreamHeadersSeen: true, upstreamDataSeen: true, closedSide: null,
+    })]]);
+  });
+
+  it('records a downstream close once when the requester disconnects during the upstream read', async () => {
+    const abort = new AbortController();
+    reply = () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"synthetic"}}]}\n\n'));
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } });
+    const response = await call({ ...input, stream: true }, ONE, undefined, abort.signal);
+    const reader = response.body!.getReader();
+    try {
+      const decoder = new TextDecoder();
+      let received = '';
+      while (!received.includes('synthetic')) {
+        const next = await reader.read();
+        expect(next.done).toBe(false);
+        received += decoder.decode(next.value);
+      }
+      abort.abort();
+      await vi.waitFor(() => expect(modelWarnings).toEqual([['[free-agent-model] incomplete response', {
+        commandId: MODEL_CLAIM.commandId, modelRequestId: ONE,
+        upstreamHeadersSeen: true, upstreamDataSeen: true, msSinceLastDataFrame: expect.any(Number),
+        closedSide: 'downstream', category: 'downstream-close',
+      }]]));
+      expect((await f.db.query('SELECT state,evidence FROM owned_model_attempts')).rows)
+        .toEqual([{ state: 'unknown', evidence: null }]);
+      expect(calls).toHaveLength(1);
+    } finally {
+      abort.abort();
+      reader.releaseLock();
+    }
+  });
+
+  it('flushes hosted SSE headers and relays provider keepalives without leaking comment text', async () => {
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    reply = () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { upstream = controller; },
+    }), { headers: { 'content-type': 'text/event-stream' } });
+    const response = await call({ ...input, stream: true });
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    try {
+      expect(response.status).toBe(200);
+      expect(decoder.decode((await reader.read()).value)).toBe(': beeline keepalive\n\n');
+      upstream.enqueue(new TextEncoder().encode(': PRIVATE_PROVIDER_PROCESSING\r\n\r\n'));
+      expect(decoder.decode((await reader.read()).value)).toBe(': beeline keepalive\n\n');
+      expect(calls).toHaveLength(1);
+      upstream.enqueue(new TextEncoder().encode(
+        'data: {"choices":[{"delta":{"content":"Answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\ndata: [DONE]\n\n',
+      ));
+      upstream.close();
+      let tail = '';
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        tail += decoder.decode(next.value);
+      }
+      expect(tail).toContain('Answer');
+      expect(tail).toContain('data: [DONE]');
+      expect(modelWarnings).toEqual([]);
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  });
+
+  it.each([true, false])('reissues one broken empty upstream response and preserves the running turn when recovered=%s', async recovered => {
+    const finishSecond = deferred<void>();
+    const brokenStream = (attempt: number) => {
+      let pulls = 0;
+      return new Response(new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (pulls++ === 0) {
+            controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\n\n'));
+          } else {
+            if (attempt === 2) await finishSecond.promise;
+            controller.error(new Error('synthetic interrupted body'));
+          }
+        },
+      }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } });
+    };
+    reply = () => recovered && calls.length === 2
+      ? new Response('data: {"choices":[{"delta":{"content":"Recovered"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } })
+      : brokenStream(calls.length);
+    const response = await call({ ...input, stream: true });
+    finishSecond.resolve();
+    expect(response.status).toBe(200);
+    if (recovered) {
+      const text = await response.text();
+      expect(text).toContain('Recovered');
+      expect(text).toContain(ONE);
+      expect(text).toContain('data: [DONE]');
+    } else {
+      await expect(response.text()).rejects.toThrow();
+      await vi.waitFor(async () => {
+        expect((await f.db.query("SELECT id FROM messages WHERE durable_fact='failure'")).rows).toHaveLength(1);
+      });
+    }
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.body).toBe(calls[0]!.body);
+    const attempts = (await f.db.query('SELECT model_request_id,state,evidence FROM owned_model_attempts ORDER BY created_at')).rows;
+    expect(attempts).toEqual([
+      { model_request_id: ONE, state: 'unknown', evidence: null },
+      { model_request_id: expect.not.stringMatching(ONE), state: recovered ? 'succeeded' : 'unknown',
+        evidence: recovered ? expect.objectContaining({ tokens: 5 }) : null },
+    ]);
+    expect(modelWarnings).toHaveLength(recovered ? 1 : 2);
+    expect((await f.db.query('SELECT status FROM agent_turns')).rows).toEqual([{ status: recovered ? 'working' : 'failed' }]);
+    if (recovered) {
+      expect((await f.db.query("SELECT id FROM messages WHERE durable_fact='failure'")).rows).toEqual([]);
+      expect((await f.db.query("SELECT kind FROM free_agent_events WHERE kind='model_usage'")).rows).toHaveLength(1);
+      const replay = await call({ ...input, stream: true });
+      expect(replay.status).toBe(409);
+      expect(await replay.json()).toMatchObject({ receipt: { requestId: ONE, state: 'unknown' } });
+      expect(calls).toHaveLength(2);
+      expect((await f.db.query('SELECT status FROM agent_turns')).rows).toEqual([{ status: 'working' }]);
+    }
   });
 
   it('withholds SDK terminal evidence until the actual settlement transaction commits and strips every upstream ID', async () => {
@@ -371,28 +527,57 @@ describe('actual owned model endpoint and actual quota adapter', () => {
       'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
     const response=await call({...input,stream:true}),reader=response.body!.getReader();
     try{
-      const first=await reader.read();const before=new TextDecoder().decode(first.value);await entered.promise;
+      const decoder = new TextDecoder();
+      let before = '';
+      while (!before.includes('synthetic')) {
+        const next = await reader.read();
+        expect(next.done).toBe(false);
+        before += decoder.decode(next.value);
+      }
+      await entered.promise;
       expect(before).not.toContain('forged');expect(before).not.toContain(ONE);expect(before).not.toContain('[DONE]');
       release.resolve();let tail='';for(;;){const next=await reader.read();if(next.done)break;tail+=new TextDecoder().decode(next.value);}
       const frames=tail.split('\n').filter(line=>line.startsWith('data: {')).map(line=>JSON.parse(line.slice(6)));
       expect(frames.find(frame=>frame.id)?.id).toBe(ONE);
       expect(tail).toContain('[DONE]');
+      expect(modelWarnings).toEqual([]);
     }finally{release.resolve();reader.releaseLock();}
   });
 
-  it.each(['missing-done','settlement-failure'])('emits no terminal receipt for %s even after a provider finish',async mode=>{
-    if(mode==='settlement-failure')options.database={query:(sql,args)=>f.db.query(sql,args),transaction:work=>f.db.transaction(tx=>work({
+  it.each(['missing-delimiter', 'settlement', 'provider-error-frame'])('emits no terminal receipt for %s even after a provider finish',async mode=>{
+    if(mode==='settlement')options.database={query:(sql,args)=>f.db.query(sql,args),transaction:work=>f.db.transaction(tx=>work({
       transaction:nested=>tx.transaction(nested),query:(sql,args)=>sql.includes('UPDATE owned_model_attempts SET')?
         Promise.reject(new Error('synthetic settlement rollback')):tx.query(sql,args),
     }))};
-    reply=()=>new Response('data: {"id":"forged","choices":[{"delta":{"content":"synthetic"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"cost":0.00002}}\n\n'+
-      (mode==='missing-done'?'':'data: [DONE]\n\n'),{headers:{'content-type':'text/event-stream'}});
+    const ending = {
+      'missing-delimiter': '',
+      settlement: 'data: [DONE]\n\n',
+      'provider-error-frame': 'data: {"error":{"message":"SYNTHETIC_PRIVATE_ERROR"}}\n\n',
+    }[mode];
+    reply = () => {
+      const frames = [
+        'data: {"id":"untrusted-id","choices":[{"delta":{"content":"synthetic"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"cost":0.00002}}\n\n',
+        ...(ending ? [ending] : []),
+      ];
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const frame = frames.shift();
+          if (frame === undefined) controller.close();
+          else controller.enqueue(new TextEncoder().encode(frame));
+        },
+      }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } });
+    };
     let observed='';await call({...input,stream:true}).then(async response=>{const reader=response.body!.getReader();
       try{for(;;){const next=await reader.read();if(next.done)break;observed+=new TextDecoder().decode(next.value);}}finally{reader.releaseLock();}
     }).catch(()=>{});
-    expect(observed).not.toContain(ONE);expect(observed).not.toContain('[DONE]');expect(observed).not.toContain('forged');
+    expect(observed).not.toContain(ONE);expect(observed).not.toContain('[DONE]');expect(observed).not.toContain('untrusted-id');
     expect((await f.db.query('SELECT state,evidence FROM owned_model_attempts')).rows).toEqual([{state:'unknown',evidence:null}]);
     expect(calls).toHaveLength(1);
+    expect(modelWarnings).toEqual([['[free-agent-model] incomplete response', {
+      commandId: MODEL_CLAIM.commandId, modelRequestId: ONE,
+      upstreamHeadersSeen: true, upstreamDataSeen: true, msSinceLastDataFrame: expect.any(Number),
+      closedSide: mode === 'missing-delimiter' ? 'upstream' : null, category: mode,
+    }]]);
   });
 
   it('settles a large provider event without a 256 KiB refusal or losing terminal receipt evidence',async()=>{
@@ -441,6 +626,9 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     expect(received).not.toContain('EXPIRED_PRIVATE_CHUNK');
     expect(calls).toHaveLength(1);
     expect((await f.db.query('SELECT state FROM owned_model_attempts WHERE model_request_id=$1', [ONE])).rows[0]).toEqual({ state: 'unknown' });
+    expect(modelWarnings).toEqual([['[free-agent-model] incomplete response', expect.objectContaining({
+      category: 'lost-authority', upstreamHeadersSeen: true, closedSide: null,
+    })]]);
   });
 
   it('refuses malformed tokens before database or model metadata work', async () => {

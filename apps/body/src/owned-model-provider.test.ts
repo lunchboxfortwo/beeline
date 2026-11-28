@@ -40,7 +40,7 @@ it('uses the provisioned bearer for both prompts', async () => {
     const chunk = JSON.stringify({
       choices: [{ index: 0, delta: { role: 'assistant', content: 'Answer' }, finish_reason: 'stop' }],
     });
-    return new Response('data: ' + chunk + '\n\ndata: [DONE]\n\n', {
+    return new Response(': beeline keepalive\n\ndata: ' + chunk + '\n\n: beeline keepalive\n\ndata: [DONE]\n\n', {
       headers: { 'content-type': 'text/event-stream' },
     });
   }));

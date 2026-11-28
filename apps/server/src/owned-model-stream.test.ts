@@ -22,6 +22,14 @@ describe('owned model terminal stream boundary',()=>{
   it('preserves actual tool identities and usage while removing only provider completion IDs',()=>{
     const stream=new OwnedModelStream();const output=stream.push('data: {"id":"provider","choices":[{"delta":{"tool_calls":[{"id":"tool-id","function":{"name":"read"}}]}}],"usage":{"prompt_tokens":2}}\n\n');
     expect(output.join('')).toContain('tool-id');expect(output.join('')).toContain('"prompt_tokens":2');expect(output.join('')).not.toContain('provider');
+    expect(stream.hasUsableOutput).toBe(true);
+  });
+  it('treats role and usage as metadata while treating reasoning as usable output', () => {
+    const stream = new OwnedModelStream();
+    stream.push('data: {"choices":[{"delta":{"role":"assistant","content":"","tool_calls":[]}}],"usage":{"prompt_tokens":2}}\n\n');
+    expect(stream.hasUsableOutput).toBe(false);
+    stream.push('data: {"choices":[{"delta":{"reasoning_content":"Thinking"}}]}\n\n');
+    expect(stream.hasUsableOutput).toBe(true);
   });
   it('streams a fragmented provider event larger than 256 KiB while preserving usage and stripping provider IDs',()=>{
     const stream=new OwnedModelStream(),content='Large output ☃ '.repeat(40_000);
