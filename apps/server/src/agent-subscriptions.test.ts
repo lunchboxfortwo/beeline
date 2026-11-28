@@ -120,6 +120,35 @@ describe('agent subscriptions', () => {
     } finally {await db.close();}
   });
 
+  it('keeps the inherited child wake after the parent one-shot action retires', async () => {
+    const db = await fixture();
+    const corner = randomUUID();
+    try {
+      await db.query(`INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Corner')`,
+        [corner, WORKSPACE, ROOM]);
+      await setRoomEventSubscriptions(db, ROOM, AGENT, ['joined']);
+      const parent = await createAgentSubscription(db, AGENT, {
+        ...WATCH, roomId: ROOM, source: 'room', event: 'joined', maxRuns: 1,
+      });
+      await ensureSystemIdentity(db);
+      const deliverJoin = (roomId: string) => systemLine(db, {
+        roomId, subject: { kind: 'system', id: SYSTEM_IDENTITY_ID, name: 'Beeline' }, verb: 'recorded', kind: 'joined',
+      });
+      await deliverJoin(ROOM);
+      await deliverJoin(ROOM);
+      const childJoin = await deliverJoin(corner);
+
+      expect((await subscriptionWakes(db)).map(wake => wake.subscription_id)).toEqual([parent.id]);
+      expect((await listAgentSubscriptions(db, ROOM, AGENT)).subscriptions).toEqual([]);
+      const inherited = (await listAgentSubscriptions(db, corner, AGENT)).subscriptions;
+      expect(inherited.map(row => row.id)).toEqual([`legacy:${corner}:${AGENT}:joined`]);
+      expect(inherited[0]?.maxRuns).toBeUndefined();
+      expect((await db.query(`SELECT source_message_id FROM agent_commands
+        WHERE room_id=$1 AND agent_id=$2 AND reason='subscribed_event'`, [corner, AGENT])).rows)
+        .toEqual([{ source_message_id: childJoin.id }]);
+    } finally { await db.close(); }
+  });
+
   it('uses one captured subscription mode per event when a prompt changes after capture', async () => {
     const db=await fixture(),other='f'.repeat(64);
     try {

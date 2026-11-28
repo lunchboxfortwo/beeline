@@ -104,6 +104,7 @@ CREATE INDEX IF NOT EXISTS agent_subscriptions_service_app ON agent_subscription
 export const ROOM_EVENT_SUBSCRIPTIONS_SCHEMA = `
 -- One actionable store. subscribe_events inheritance stays a direct event even
 -- when the same parent key has a prompt; an explicit corner preference overrides it.
+-- The parent's run limit applies only to its prompted action.
 CREATE OR REPLACE VIEW room_event_subscriptions AS
 SELECT subscription.id,subscription.workspace_id,subscription.room_id,subscription.agent_id,
   subscription.source,subscription.event,subscription.repository,subscription.service_app_id,
@@ -124,7 +125,7 @@ SELECT subscription.id,subscription.workspace_id,corner.id room_id,subscription.
 FROM agent_subscriptions subscription JOIN rooms corner ON corner.parent_id=subscription.room_id
 LEFT JOIN corner_person_state state ON state.corner_id=corner.id AND state.identity_id=subscription.agent_id
 WHERE subscription.source='room' AND subscription.inherit_to_corners AND corner.archived_at IS NULL
-  AND subscription.filter IS NULL AND (subscription.max_runs IS NULL OR subscription.fired_count < subscription.max_runs)
+  AND subscription.filter IS NULL
   AND NOT COALESCE(state.subscriptions_overridden,false)
   AND NOT EXISTS (SELECT 1 FROM agent_subscriptions own WHERE own.room_id=corner.id
     AND own.agent_id=subscription.agent_id AND own.source='room' AND own.event=subscription.event AND own.filter IS NULL);
@@ -612,7 +613,7 @@ export async function roomEventSubscriptions(db: SqlDatabase, roomId: string, ev
       AND member.removed_at IS NULL
     JOIN identities agent ON agent.id=subscription.agent_id AND agent.kind='agent'
     WHERE subscription.room_id=$1 AND ($2::text IS NULL OR (subscription.event=$2 AND stored.paused_at IS NULL
-      AND (stored.max_runs IS NULL OR stored.fired_count < stored.max_runs)))
+      AND (subscription.inherited OR stored.max_runs IS NULL OR stored.fired_count < stored.max_runs)))
     ORDER BY subscription.id ${lock ? 'FOR UPDATE OF stored' : ''}`, [roomId, event ?? null])).rows;
 }
 
