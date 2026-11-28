@@ -146,11 +146,19 @@ export function isSubscribableEventKind(value: unknown): value is ServerEventKin
   return (SUBSCRIBABLE_EVENT_KINDS as readonly string[]).includes(value as string);
 }
 
+/** The prompt-free replacement list cannot deliver merges or thread closes. */
+export const ROOM_EVENT_REPLACEMENT_KINDS = SUBSCRIBABLE_EVENT_KINDS.filter(
+  (kind) => kind !== 'merged' && kind !== 'corner-closed',
+);
+export function isReplaceableRoomEventKind(value: unknown): value is ServerEventKind {
+  return (ROOM_EVENT_REPLACEMENT_KINDS as readonly string[]).includes(value as string);
+}
+
 /** The one-line refusal `subscribe_events` gives for a per-item kind. */
 export function perItemSubscriptionRefusal(kind: string): string {
   return (
     `${kind} wakes its own item's owner automatically, with no subscription needed; ` +
-    `a Room-wide subscription to it is refused. Subscribable kinds are ${SUBSCRIBABLE_EVENT_KINDS.join(', ')}.`
+    `a Room-wide subscription to it is refused. Subscribable kinds are ${ROOM_EVENT_REPLACEMENT_KINDS.join(', ')}.`
   );
 }
 

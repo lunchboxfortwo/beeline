@@ -186,8 +186,9 @@ it('a watch_corner on a corner closed without merging says so', async () => {
   ).toBe(0);
 }, 30_000);
 
-it('chat merged subscriptions are retired; a thread watch is the merge wake', async () => {
-  await expect(daemon.execute('setEventSubscriptions', { roomId: R, kinds: ['merged'] }, A)).rejects.toThrow();
+it.each(['merged', 'corner-closed'])('requires a prompted subscription for %s', async (event) => {
+  await expect(daemon.execute('setEventSubscriptions', { roomId: R, kinds: [event] }, A))
+    .rejects.toThrow('Use wake(action:create, trigger:event)');
 }, 30_000);
 
 it('a watch held by an archived opener corner is a no-op on merge', async () => {

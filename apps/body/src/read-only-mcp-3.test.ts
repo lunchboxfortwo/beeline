@@ -477,8 +477,7 @@ mergedDescribe31('read-only-mcp.watch-corner.test.ts', () => {
       m31_expect(tool.inputSchema.properties).toHaveProperty('maxRuns', {
         type: 'integer',
         minimum: 1,
-        description:
-          'Run this many times, then the schedule deletes itself. Use 1 for a one-time check.',
+        description: 'Stop after this many runs. Use 1 to wake once.',
       });
     }
     m31_expect(scope34.calls).toEqual([

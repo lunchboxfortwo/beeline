@@ -851,6 +851,8 @@
         "columns": {
           "requester_command_id": "Verified command authorizing the subscription; retains the original requester for later event wakes.",
           "paused_at": "Preserves explicit suspension managed by agent-wake-pause.ts so every event ingress stops wakes without deleting the subscription.",
+          "filter": "Stores the subscriber's chosen match criteria for later deliveries.",
+          "max_runs": "Stores the subscriber's wake limit independently of the number of deliveries already fired.",
           "id": "existing before the registry; weekly audit reviews",
           "workspace_id": "existing before the registry; weekly audit reviews",
           "room_id": "existing before the registry; weekly audit reviews",
@@ -3621,6 +3623,14 @@
       }
     },
     "jsonb": {
+      "filter": {
+        "prNumber": "Identifies the pull request the subscriber is waiting for.",
+        "branch": "Identifies the branch the subscriber is waiting for.",
+        "workflow": "Matches the name or filename of the workflow the subscriber chose.",
+        "conclusion": "Matches the workflow or check result the subscriber chose.",
+        "merged": "Matches the pull request merge state the subscriber chose.",
+        "threadId": "Identifies the thread whose lifecycle the subscriber chose to follow."
+      },
       "answer_attachments": {
         "url": "The uploaded answer object reference survives replacement.",
         "name": "The stored answer keeps its media filename.",

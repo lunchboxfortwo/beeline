@@ -572,7 +572,10 @@ describe('agent subscriptions', () => {
       const onClose = await follow('corner-closed', closed);
       expect(onMerge).toMatchObject({ filter: { threadId: merged }, maxRuns: 1 });
       expect(onClose.id).not.toBe(inaccessible.id);
-      await setRoomEventSubscriptions(db, ROOM, AGENT, ['merged', 'corner-closed', 'corner-opened']);
+      const onChildMerge = await createAgentSubscription(db, AGENT, {
+        ...WATCH, roomId: ROOM, source: 'room', event: 'merged', maxRuns: 1,
+      });
+      await setRoomEventSubscriptions(db, ROOM, AGENT, ['corner-opened']);
       const onOpen = await createAgentSubscription(db, AGENT, {
         ...WATCH, roomId: ROOM, source: 'room', event: 'corner-opened', maxRuns: 1,
       });
@@ -588,6 +591,7 @@ describe('agent subscriptions', () => {
       expect(wakes.map(row => [row.subscription_id, row.room_id, row.event, row.payload.threadId, row.visibility])
         .sort()).toEqual([
           [onMerge.id, subscriber, 'merged', merged, 'hidden'],
+          [onChildMerge.id, ROOM, 'merged', merged, 'hidden'],
           [onClose.id, subscriber, 'corner-closed', closed, 'hidden'],
           [onOpen.id, ROOM, 'corner-opened', opened, 'hidden'],
         ].sort());

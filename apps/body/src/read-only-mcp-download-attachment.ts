@@ -12,10 +12,10 @@ import { runGit } from './read-only-mcp-read-tools.js';
 import {
   MESSAGE_REACTION_EMOJIS,
   type MessageReactionEmoji,
-  SUBSCRIBABLE_EVENT_KINDS,
+  ROOM_EVENT_REPLACEMENT_KINDS,
   isPerItemEventKind,
   perItemSubscriptionRefusal,
-  isSubscribableEventKind,
+  isReplaceableRoomEventKind,
   isServerEventKind,
   isAgentKind,
   AGENT_EVENT_SLUG_MAX_LENGTH,
@@ -518,15 +518,15 @@ export async function subscribeEvents(
   const requested = args.kinds;
   if (!Array.isArray(requested))
     throw new Error(
-      `kinds must be an array of event kinds: ${SUBSCRIBABLE_EVENT_KINDS.join(', ')}`,
+      `kinds must be an array of event kinds: ${ROOM_EVENT_REPLACEMENT_KINDS.join(', ')}`,
     );
   const perItem = requested.filter(isPerItemEventKind);
   if (perItem.length) throw new Error(perItemSubscriptionRefusal(String(perItem[0])));
-  const unknown = requested.filter((kind) => !isSubscribableEventKind(kind));
+  const unknown = requested.filter((kind) => !isReplaceableRoomEventKind(kind));
   if (unknown.length) {
     throw new Error(
       `not an event kind you can subscribe to: ${unknown.map(String).join(', ')}. ` +
-        `The kinds are ${SUBSCRIBABLE_EVENT_KINDS.join(', ')}.`,
+        `The kinds are ${ROOM_EVENT_REPLACEMENT_KINDS.join(', ')}. Use wake(action:create, trigger:event) for merged or corner-closed.`,
     );
   }
   const result = await deps.execute('setEventSubscriptions', {

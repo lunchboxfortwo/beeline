@@ -6,7 +6,7 @@ import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { validateScheduleTitle } from './schedule-title.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { isSubscribableEventKind, SUBSCRIBABLE_EVENT_KINDS } from '@beeline/api-contract/phone';
+import { isReplaceableRoomEventKind, isSubscribableEventKind, ROOM_EVENT_REPLACEMENT_KINDS } from '@beeline/api-contract/phone';
 import { isRepositorySubscriptionEvent, type RepositorySubscriptionFilter, type RoomSubscriptionView,
   type SubscriptionFilter, type SubscriptionSource } from '@beeline/api-contract/phone';
 import { subscriptionActionPrompt } from '@beeline/api-contract/phone';
@@ -585,14 +585,14 @@ export async function setRoomEventSubscriptions(db: SqlDatabase, roomId: string,
     if(!surface || surface.archived_at) throw new Error('daemon room access denied');
     // Reviewer duties remain described when the agent replaces its own preferences.
     const events = [...new Set([...kinds, ...(surface.reviewer === agentId ? ['check-passed'] : [])])];
-    if (events.some(event => !isSubscribableEventKind(event))) throw new Error('invalid subscription event');
+    if (events.some(event => !isReplaceableRoomEventKind(event))) throw new Error('invalid subscription event');
     // Materialize the inherited preference before setting its override flag.
     if (surface.parent_id) {
       await materializeCornerSubscriptions(tx, roomId, agentId);
     }
     await tx.query(`WITH deleted AS (
       DELETE FROM agent_subscriptions WHERE room_id=$1 AND agent_id=$2 AND source='room' AND filter IS NULL
-        AND NOT event=ANY($3::text[]) RETURNING id
+        AND event=ANY($5::text[]) AND NOT event=ANY($3::text[]) RETURNING id
     ) INSERT INTO agent_subscriptions(id,workspace_id,room_id,agent_id,source,event,prompt,inherit_to_corners)
       SELECT gen_random_uuid(),$4,$1,$2,'room',event,NULL,true FROM unnest($3::text[]) event ORDER BY event
       ON CONFLICT(room_id,agent_id,source,event,COALESCE(repository,''),COALESCE(service_app_id::text,''),COALESCE(service_channel_id,''))
@@ -600,7 +600,7 @@ export async function setRoomEventSubscriptions(db: SqlDatabase, roomId: string,
         prompt=CASE WHEN agent_subscriptions.fired_count>=agent_subscriptions.max_runs THEN NULL ELSE agent_subscriptions.prompt END,
         max_runs=CASE WHEN agent_subscriptions.fired_count>=agent_subscriptions.max_runs THEN NULL ELSE agent_subscriptions.max_runs END,
         fired_count=CASE WHEN agent_subscriptions.fired_count>=agent_subscriptions.max_runs THEN 0 ELSE agent_subscriptions.fired_count END`,
-    [roomId,agentId,events,surface.workspace_id]);
+    [roomId,agentId,events,surface.workspace_id,ROOM_EVENT_REPLACEMENT_KINDS]);
     return events;
   });
 }
@@ -634,14 +634,14 @@ export async function migrateMembershipSubscriptions(db: SqlDatabase): Promise<v
       CROSS JOIN LATERAL jsonb_array_elements_text(member.event_subscriptions) kind
       WHERE kind=ANY($1::text[])
       ON CONFLICT(room_id,agent_id,source,event,COALESCE(repository,''),COALESCE(service_app_id::text,''),COALESCE(service_channel_id,''))
-      DO UPDATE SET inherit_to_corners=true`, [[...SUBSCRIBABLE_EVENT_KINDS]]);
+      DO UPDATE SET inherit_to_corners=true`, [ROOM_EVENT_REPLACEMENT_KINDS]);
     await tx.query(`INSERT INTO agent_subscriptions(id,workspace_id,room_id,agent_id,source,event,prompt,created_at,inherit_to_corners)
       SELECT gen_random_uuid(),room.workspace_id,state.corner_id,state.identity_id,'room',kind,NULL,state.created_at,true
       FROM corner_person_state state JOIN rooms room ON room.id=state.corner_id AND room.archived_at IS NULL
       CROSS JOIN LATERAL jsonb_array_elements_text(state.event_subscriptions) kind
       WHERE kind=ANY($1::text[])
       ON CONFLICT(room_id,agent_id,source,event,COALESCE(repository,''),COALESCE(service_app_id::text,''),COALESCE(service_channel_id,''))
-      DO UPDATE SET inherit_to_corners=true`, [[...SUBSCRIBABLE_EVENT_KINDS]]);
+      DO UPDATE SET inherit_to_corners=true`, [ROOM_EVENT_REPLACEMENT_KINDS]);
     await tx.query(`UPDATE corner_person_state SET subscriptions_overridden=true,event_subscriptions=NULL
       WHERE event_subscriptions IS NOT NULL`);
     // The membership writer owns even the retirement write to its old column.

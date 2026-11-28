@@ -6,7 +6,7 @@ import { authorizeCommandOutput } from '../agent-command.js';
 import { verifiedScheduleCommand } from '../scheduled-command-authority.js';
 import { randomUUID } from 'node:crypto';
 import type { EventSubscriptionsResult } from '@beeline/api-contract/daemon';
-import { MAX_EVENT_CONSEQUENCE_LENGTH, MAX_MENTIONS_PER_EVENT, SUBSCRIBABLE_EVENT_KINDS, isAgentKind, isPerItemEventKind, isServerEventKind, isSubscribableEventKind, perItemSubscriptionRefusal } from '@beeline/api-contract/phone';
+import { MAX_EVENT_CONSEQUENCE_LENGTH, MAX_MENTIONS_PER_EVENT, ROOM_EVENT_REPLACEMENT_KINDS, isAgentKind, isPerItemEventKind, isReplaceableRoomEventKind, isServerEventKind, perItemSubscriptionRefusal } from '@beeline/api-contract/phone';
 import { nextScheduleOccurrence, validateScheduleCadence } from '../agent-schedules.js';
 import { type SqlDatabase } from '../database.js';
 import { systemLine } from '../system-line.js';
@@ -165,11 +165,11 @@ import {
     const requested = Array.isArray(input.kinds) ? input.kinds : [];
     const perItem = requested.filter(isPerItemEventKind);
     if (perItem.length) throw new Error(perItemSubscriptionRefusal(perItem[0]!));
-    const unknown = requested.filter((kind) => !isSubscribableEventKind(kind));
+    const unknown = requested.filter((kind) => !isReplaceableRoomEventKind(kind));
     if (unknown.length) {
       throw new Error(
         `not an event kind you can subscribe to: ${unknown.join(', ')}. ` +
-          `The kinds are ${SUBSCRIBABLE_EVENT_KINDS.join(', ')}.`,
+        `The kinds are ${ROOM_EVENT_REPLACEMENT_KINDS.join(', ')}. Use wake(action:create, trigger:event) for merged or corner-closed.`,
       );
     }
     const kinds = [...new Set(requested)] as EventSubscriptionsResult['kinds'];
@@ -182,7 +182,7 @@ import {
 
   export async function daemonListEventSubscriptions(ctx: DaemonContext, input: Input<'listEventSubscriptions'>, agentId: string) {
     const kinds = (await roomEventSubscriptions(ctx.database, input.roomId))
-      .filter(row => row.agent_id === agentId).map(row => row.event).filter(isSubscribableEventKind);
+      .filter(row => row.agent_id === agentId).map(row => row.event).filter(isReplaceableRoomEventKind);
     return { kinds };
   }
 
