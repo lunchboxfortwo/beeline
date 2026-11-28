@@ -13,7 +13,7 @@ it.each([
     url: star ? 'https://github.com/owner/repo' : 'https://github.com/owner/repo/issues/7' };
   const result = composeSystemLine({
     ...repositorySubscriptionLine(event, 'owner/repo', {
-      number: 7, title: 'Fix campaigns', html_url: object.url,
+      number: 7, title: 'Fix campaigns', url: object.url,
     }), kind: 'subscription-fired',
   });
   expect(result.text).toBe(`GitHub ${verb} ${object.text} · owner/repo`);
@@ -21,19 +21,30 @@ it.each([
     verb, object, consequence: 'owner/repo', kind: 'subscription-fired' });
 });
 
-it('composes merged pull request wording without changing delivery policy', () => {
-  const result = composeSystemLine({ ...repositorySubscriptionLine('pull_request.closed', 'owner/repo', {
-    number: 9, title: 'Fix campaigns', merged: true, html_url: 'https://github.com/owner/repo/pull/9',
+it.each(['pull_request.closed', 'pull_request.merged'])('composes merged pull request wording for %s', event => {
+  const result = composeSystemLine({ ...repositorySubscriptionLine(event, 'owner/repo', {
+    number: 9, title: 'Fix campaigns', merged: true, url: 'https://github.com/owner/repo/pull/9',
   }), kind: 'subscription-fired' });
   expect(result.text).toBe('GitHub merged pull request #9 Fix campaigns · owner/repo');
   expect(result.event.object).toEqual({ text: '#9 Fix campaigns', url: 'https://github.com/owner/repo/pull/9' });
   expect(result.event.verb).toBe('merged pull request');
 });
 
+it.each([
+  ['push', { branch: 'main' }, 'pushed to main'],
+  ['workflow_run.completed', { workflow: 'Unified Release' }, 'completed workflow Unified Release'],
+  ['check_suite.completed', { branch: 'main' }, 'completed check suite main'],
+  ['check_run.completed', { name: 'TYPECHECK' }, 'completed check TYPECHECK'],
+  ['release.published', { tag: 'v2', name: 'Next' }, 'published release v2'],
+] as const)('composes %s with a compact label', (event, details, phrasing) => {
+  expect(composeSystemLine(repositorySubscriptionLine(event, 'owner/repo', details)).text)
+    .toBe(`GitHub ${phrasing} · owner/repo`);
+});
+
 it('bounds and cleans outside titles while retaining the link', () => {
   const result = composeSystemLine(repositorySubscriptionLine('issue.opened', 'owner/repo', {
     number: 7, title: `Fix:\n campaigns https://example.test/secret ${'x'.repeat(200)}`,
-    html_url: 'https://github.com/owner/repo/issues/7',
+    url: 'https://github.com/owner/repo/issues/7',
   }));
   expect(result.event.object!.text).toHaveLength(83);
   expect(result.event.object!.text).toMatch(/^#7 Fix campaigns .*…$/);

@@ -402,6 +402,31 @@ export const SYSTEM_MESSAGE_DAEMON_SERVICE = {
     variables: [],
   },
 
+  'repository-subscription-line.pushed-to': {
+    parts: ['pushed to'],
+    variables: [],
+  },
+
+  'repository-subscription-line.completed-workflow': {
+    parts: ['completed workflow'],
+    variables: [],
+  },
+
+  'repository-subscription-line.completed-check-suite': {
+    parts: ['completed check suite'],
+    variables: [],
+  },
+
+  'repository-subscription-line.completed-check': {
+    parts: ['completed check'],
+    variables: [],
+  },
+
+  'repository-subscription-line.published-release': {
+    parts: ['published release'],
+    variables: [],
+  },
+
   'repository-subscription-line.starred': {
     parts: ['starred'],
     variables: [],

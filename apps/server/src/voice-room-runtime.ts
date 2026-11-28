@@ -511,7 +511,7 @@ async finishClose(meterClose: Promise<void>) { return voiceRoomRuntimeFinishClos
       const [agents, budget, contacts, members] = await Promise.all([
         ctx.observe(() => ctx.service.agents(ctx.roomId, human)), ctx.observe(() => ctx.service.budget.read(ctx.workspaceId)),
         ctx.observe(() => ctx.service.db.query<{ name: string }>(
-          `SELECT btrim(title) AS name FROM agent_subscriptions
+          `SELECT btrim(title) AS name FROM effective_agent_subscriptions
            WHERE room_id=$1 AND source='webhook' AND btrim(title)<>''
            GROUP BY btrim(title) ORDER BY name LIMIT 80`, [ctx.roomId])),
         ctx.service.memberNames ? ctx.observe(() => ctx.service.memberNames(ctx.roomId)) : Promise.resolve([]),

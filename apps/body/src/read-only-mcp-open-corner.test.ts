@@ -94,8 +94,11 @@ it('forwards structured receipts and provenance from openCorner, closeCorner, wa
     approvedBy: { identityId: 'u1', handle: 'lunchboxfortwo', sourceMessageId: 'msg-1' },
     receipt: 'Updated "Morning card" · next run Thu (9:00 a.m. ET) · replies to @lunchboxfortwo',
   };
+  const eventInput = { source: 'repository', event: 'pull_request.merged', repository: 'owner/repo',
+    title: 'Watch merge', when: 'On pull request merge', prompt: 'Check dependent work.', filter: { prNumber: 42 }, maxRuns: 1 };
+  const eventSubscription = { ...eventInput, id: 'subscription-1', roomId: 'parent', receipt: 'Created subscription "Watch merge"' };
 
-  vi.stubGlobal('fetch', async (url: URL) => {
+  vi.stubGlobal('fetch', async (url: URL, init?: RequestInit) => {
     const op = new URL(url).pathname.split('/').at(-1)!;
     if (op === 'getRoomRepositoryState') return Response.json({ resolution: 'none' });
     if (op === 'createCorner') {
@@ -114,6 +117,11 @@ it('forwards structured receipts and provenance from openCorner, closeCorner, wa
       });
     }
     if (op === 'updateAgentSchedule') return Response.json(scheduleReceipt);
+    if (op === 'createAgentSubscription') {
+      expect(JSON.parse(String(init?.body))).toMatchObject({ ...eventInput, roomId: 'parent' });
+      return Response.json(eventSubscription);
+    }
+    if (op === 'listAgentSubscriptions') return Response.json({ subscriptions: [eventSubscription] });
     if (op === 'setEventSubscriptions') {
       return Response.json({
         kinds: ['check-failed'],
@@ -167,6 +175,11 @@ it('forwards structured receipts and provenance from openCorner, closeCorner, wa
     await callAgentTool('wake', { action: 'pause', scheduleId: 'sched-1' }, 'call-wake-pause'),
   );
   expect(paused.receipt).toBe('Paused "Morning card" · replies to @lunchboxfortwo');
+
+  const createdSubscription = await callAgentTool('wake', { action: 'create', trigger: 'event', ...eventInput }, 'call-wake-create-event');
+  expect(JSON.parse(createdSubscription)).toEqual(eventSubscription);
+  const listedWakes = await callAgentTool('wake', { action: 'list' }, 'call-wake-list');
+  expect(JSON.parse(listedWakes).subscriptions).toEqual({ subscriptions: [eventSubscription] });
 
   const replaced = JSON.parse(
     await callAgentTool(

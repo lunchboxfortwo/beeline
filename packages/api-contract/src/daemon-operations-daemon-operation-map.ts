@@ -2,7 +2,7 @@ import type { MessageSendResult, RoomMessageResult, RoomAttachmentResult } from 
 import type { UsageAccountPublicationResult, UsageAccountReference, UsageWriteSource } from './helper-usage.js';
 import type { RepositoryOnboardingCard } from './repository-onboarding.js';
 import type { AgentUsage, UsageRefreshOutcome } from './agent-usage.js';
-import type { RoomSubscriptionListResult, RoomSubscriptionView, SubscriptionSource, SubscriptionEventCatalog } from './subscriptions.js';
+import type { RoomSubscriptionListResult, RoomSubscriptionView, SubscriptionSource, SubscriptionEventCatalog, SubscriptionFilter } from './subscriptions.js';
 import type { AppTransport } from './app-connections.js';
 import type { CornerHoldInput, CornerMergeHold } from './phone-operations.js';
 import type { SystemEvent } from './system-events.js';
@@ -186,7 +186,8 @@ export type DaemonOperationMap = {
   createAgentSchedule: Operation<CreateAgentScheduleInput, AgentScheduleResult>;
   setEventSubscriptions: Operation<SetEventSubscriptionsInput, EventSubscriptionsResult>;
   createAgentSubscription: Operation<RoomInput & { source: SubscriptionSource; event: string; repository?: string;
-    channelId?: string; channelName?: string; title?: string; when?: string; prompt: string; workflowName?: string }, RoomSubscriptionView>;
+    channelId?: string; channelName?: string; title?: string; when?: string; prompt: string; workflowName?: string;
+    filter?: SubscriptionFilter; maxRuns?: number }, RoomSubscriptionView>;
   listServiceSubscriptionEvents: Operation<RoomInput, SubscriptionEventCatalog>;
   listAgentSubscriptions: Operation<RoomInput, RoomSubscriptionListResult>;
   setAgentWakePaused: Operation<RoomInput & { scheduleId?: string; subscriptionId?: string; paused: boolean }, WriteResult & { readonly paused?: boolean; readonly nextRunAt?: number; readonly repliesTo?: WakeReplyLink; readonly approvedBy?: WakeProvenanceLink }>;

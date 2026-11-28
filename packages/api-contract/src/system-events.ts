@@ -66,6 +66,7 @@ export const SERVER_EVENT_KINDS = [
   'left',
   'schedule-ran',
   'corner-opened',
+  'corner-closed',
   'check-passed',
   'check-failed',
   'merged',
@@ -94,6 +95,7 @@ export const SERVER_EVENT_KIND_DETAIL: Readonly<Record<ServerEventKind, string>>
   'left': 'fires when a person or agent leaves this Room or is removed from it',
   'schedule-ran': 'fires when a schedule you created runs',
   'corner-opened': 'fires when a corner opens under this Room',
+  'corner-closed': 'fires on a prompted subscription when a corner closes without merging',
   'check-passed': "fires when a corner's pull request checks turn green",
   'check-failed': "fires when a corner's pull request checks turn red",
   'merged': "fires when a corner's pull request merges",
@@ -138,7 +140,7 @@ export function isPerItemEventKind(value: unknown): value is ServerEventKind {
 
 /** The kinds a Room-wide subscription may react to: Room-level news only. */
 export const SUBSCRIBABLE_EVENT_KINDS: readonly ServerEventKind[] = SERVER_EVENT_KINDS.filter(
-  (kind) => !isPerItemEventKind(kind) && kind !== 'merged',
+  (kind) => !isPerItemEventKind(kind),
 );
 export function isSubscribableEventKind(value: unknown): value is ServerEventKind {
   return (SUBSCRIBABLE_EVENT_KINDS as readonly string[]).includes(value as string);

@@ -562,7 +562,7 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
       if (!prompt) throw new Error('prompt is required');
       const result = await daemonExecute('createAgentSubscription', {
         roomId: agentScheduleRoomId(), source, event, prompt,
-        title: args.title, when: args.when,
+        title: args.title, when: args.when, filter: args.filter, maxRuns: args.maxRuns,
         ...(typeof args.repository === 'string' ? { repository: args.repository } : {}),
         ...(typeof args.channelId === 'string' ? { channelId: args.channelId } : {}),
         ...(typeof args.channelName === 'string' ? { channelName: args.channelName } : {}),

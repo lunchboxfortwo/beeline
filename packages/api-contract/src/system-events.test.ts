@@ -92,6 +92,7 @@ describe('the event kinds beside the prose', () => {
       'left',
       'schedule-ran',
       'corner-opened',
+      'corner-closed',
       'check-passed',
       'check-failed',
       'merged',
@@ -188,16 +189,17 @@ describe('the event kinds beside the prose', () => {
       'left',
       'schedule-ran',
       'corner-opened',
+      'corner-closed',
       'check-passed',
       'check-failed',
+      'merged',
       'workflow-handoff',
     ]);
     for (const kind of SUBSCRIBABLE_EVENT_KINDS) {
       expect(isPerItemEventKind(kind)).toBe(false);
       expect(isSubscribableEventKind(kind)).toBe(true);
     }
-    // Merged is watch-only; every other server kind has its existing subscription/owner routing.
-    expect(SUBSCRIBABLE_EVENT_KINDS.length + PER_ITEM_EVENT_KINDS.length + 1).toBe(
+    expect(SUBSCRIBABLE_EVENT_KINDS.length + PER_ITEM_EVENT_KINDS.length).toBe(
       SERVER_EVENT_KINDS.length,
     );
     expect(isPerItemEventKind('nonsense')).toBe(false);

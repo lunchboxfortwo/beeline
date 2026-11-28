@@ -7,7 +7,8 @@ import { cornerReviewerSql } from './corner-reviewer.js';
 import { validateScheduleTitle } from './schedule-title.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { isSubscribableEventKind, SUBSCRIBABLE_EVENT_KINDS } from '@beeline/api-contract/phone';
-import { isRepositorySubscriptionEvent, type RoomSubscriptionView, type SubscriptionSource } from '@beeline/api-contract/phone';
+import { isRepositorySubscriptionEvent, type RepositorySubscriptionFilter, type RoomSubscriptionView,
+  type SubscriptionFilter, type SubscriptionSource } from '@beeline/api-contract/phone';
 import { subscriptionActionPrompt } from '@beeline/api-contract/phone';
 import type { ComposioApps } from './composio-apps.js';
 import type { SqlDatabase } from './database.js';
@@ -19,6 +20,9 @@ import { connectedProviderApp, providerForEvent, queueProviderWebhook,
 import { createWebhookCredentials, requireWebhookAdmin } from './subscription-webhooks.js';
 import { notifyConnectorHelper } from './postgres-live.js';
 import { repositorySubscriptionLine } from './repository-subscription-line.js';
+import { matchesRepositorySubscription, repositorySubscriptionEvent } from './repository-subscription-event.js';
+import { validateSubscriptionFilter } from './subscription-filter.js';
+import { lockActiveSubscription, recordSubscriptionWake } from './subscription-limits.js';
 
 export const AGENT_SUBSCRIPTIONS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS agent_subscriptions (
@@ -55,6 +59,8 @@ ALTER TABLE agent_subscriptions ADD COLUMN IF NOT EXISTS title text;
 ALTER TABLE agent_subscriptions ADD COLUMN IF NOT EXISTS requester_command_id text;
 ALTER TABLE agent_subscriptions ADD COLUMN IF NOT EXISTS paused_at timestamptz;
 ALTER TABLE agent_subscriptions ADD COLUMN IF NOT EXISTS trigger_text text;
+ALTER TABLE agent_subscriptions ADD COLUMN IF NOT EXISTS filter jsonb;
+ALTER TABLE agent_subscriptions ADD COLUMN IF NOT EXISTS max_runs integer CHECK (max_runs IS NULL OR max_runs >= 1);
 ALTER TABLE agent_subscriptions ADD COLUMN IF NOT EXISTS service_app_id uuid REFERENCES workspace_apps(id) ON DELETE CASCADE;
 ALTER TABLE agent_subscriptions ADD COLUMN IF NOT EXISTS service_account_id text;
 ALTER TABLE agent_subscriptions ADD COLUMN IF NOT EXISTS service_channel_id text;
@@ -105,7 +111,8 @@ SELECT subscription.id,subscription.workspace_id,subscription.room_id,subscripti
   subscription.prompt,subscription.workflow_slug,subscription.fired_count,subscription.created_at,
   subscription.last_fired_at,subscription.title,subscription.trigger_text,subscription.webhook_token,
   subscription.webhook_suffix,subscription.webhook_token_created_at,subscription.webhook_owner_id,subscription.inherit_to_corners,false inherited,subscription.paused_at
-FROM agent_subscriptions subscription WHERE source='room'
+FROM agent_subscriptions subscription WHERE source='room' AND filter IS NULL
+  AND (max_runs IS NULL OR fired_count < max_runs)
 UNION ALL
 SELECT subscription.id,subscription.workspace_id,corner.id room_id,subscription.agent_id,
   subscription.source,subscription.event,subscription.repository,subscription.service_app_id,
@@ -117,9 +124,10 @@ SELECT subscription.id,subscription.workspace_id,corner.id room_id,subscription.
 FROM agent_subscriptions subscription JOIN rooms corner ON corner.parent_id=subscription.room_id
 LEFT JOIN corner_person_state state ON state.corner_id=corner.id AND state.identity_id=subscription.agent_id
 WHERE subscription.source='room' AND subscription.inherit_to_corners AND corner.archived_at IS NULL
+  AND subscription.filter IS NULL AND (subscription.max_runs IS NULL OR subscription.fired_count < subscription.max_runs)
   AND NOT COALESCE(state.subscriptions_overridden,false)
   AND NOT EXISTS (SELECT 1 FROM agent_subscriptions own WHERE own.room_id=corner.id
-    AND own.agent_id=subscription.agent_id AND own.source='room' AND own.event=subscription.event);
+    AND own.agent_id=subscription.agent_id AND own.source='room' AND own.event=subscription.event AND own.filter IS NULL);
 
 CREATE OR REPLACE VIEW effective_agent_subscriptions AS
 SELECT * FROM room_event_subscriptions
@@ -130,7 +138,8 @@ SELECT subscription.id,subscription.workspace_id,subscription.room_id,subscripti
   subscription.prompt,subscription.workflow_slug,subscription.fired_count,subscription.created_at,
   subscription.last_fired_at,subscription.title,subscription.trigger_text,subscription.webhook_token,
   subscription.webhook_suffix,subscription.webhook_token_created_at,subscription.webhook_owner_id,subscription.inherit_to_corners,false inherited,subscription.paused_at
-FROM agent_subscriptions subscription WHERE source<>'room';
+FROM agent_subscriptions subscription WHERE (source<>'room' OR filter IS NOT NULL)
+  AND (max_runs IS NULL OR fired_count < max_runs);
 `;
 
 type Row = {
@@ -138,6 +147,7 @@ type Row = {
   title?: string | null; trigger_text?: string | null; inherited?: boolean;
   id: string; room_id: string; agent_id: string; source: SubscriptionSource;
   event: string; repository: string | null; prompt: string | null; workflow_slug: string | null; fired_count: number;
+  filter: SubscriptionFilter | null; max_runs: number | null;
   service_app_id: string | null; service_account_id: string | null; service_channel_id: string | null;
   service_channel_name: string | null; trigger_id: string | null;
   provider_status?: 'registering' | 'active' | 'retiring' | 'error' | null;
@@ -148,6 +158,8 @@ function view(row: Row): RoomSubscriptionView {
   return {
     id: row.inherited ? `legacy:${row.room_id}:${row.agent_id}:${row.event}` : row.id, roomId: row.room_id, agentId: row.agent_id,
     source: row.source, event: row.event,
+    ...(row.filter ? { filter: row.filter } : {}),
+    ...(row.max_runs !== null && !row.inherited ? { maxRuns: row.max_runs } : {}),
     ...(row.paused_at ? { paused: true } : {}),
     ...(row.repository ? { repository: row.repository } : {}),
     ...(row.source === 'service' && row.event === 'new_message' ? { service: 'Slack' as const,
@@ -182,11 +194,15 @@ function validEvent(source: SubscriptionSource, event: string): boolean {
       : event === 'new_message' || Boolean(providerForEvent(event));
 }
 
-/** Agent writes need only current Room membership. Repository scope is checked against the installed app catalog. */
+type CreateSubscriptionInput = {
+  roomId: string; source: SubscriptionSource; event: string; repository?: string;
+  requestId?: string; channelId?: string; channelName?: string; title?: string; when?: string;
+  prompt: string; workflowName?: string; filter?: unknown; maxRuns?: number;
+};
+
+/** Agent writes need current Room membership and access to any explicitly named resource. */
 export async function createAgentSubscription(
-  db: SqlDatabase, agentId: string,
-  input: { roomId: string; source: SubscriptionSource; event: string; repository?: string;
-    requestId?: string; channelId?: string; channelName?: string; title?: string; when?: string; prompt: string; workflowName?: string },
+  db: SqlDatabase, agentId: string, input: CreateSubscriptionInput,
   service?: { composio?: ComposioApps; receiverUrl: string },
 ): Promise<RoomSubscriptionView> {
   return input.source === 'webhook' || (input.source === 'service' && providerForEvent(input.event))
@@ -195,9 +211,7 @@ export async function createAgentSubscription(
 }
 
 async function createAgentSubscriptionInDb(
-  db: SqlDatabase, agentId: string,
-  input: { roomId: string; source: SubscriptionSource; event: string; repository?: string;
-    requestId?: string; channelId?: string; channelName?: string; title?: string; when?: string; prompt: string; workflowName?: string },
+  db: SqlDatabase, agentId: string, input: CreateSubscriptionInput,
   service?: { composio?: ComposioApps; receiverUrl: string },
 ): Promise<RoomSubscriptionView> {
   const title = validateScheduleTitle(input.title);
@@ -209,6 +223,10 @@ async function createAgentSubscriptionInDb(
   if (!prompt || prompt.length > 4000) throw new Error('prompt must be 1–4000 characters');
   if (!['room', 'repository', 'service', 'webhook'].includes(input.source) || !validEvent(input.source, input.event))
     throw new Error('event is not available for this subscription source');
+  const filter = validateSubscriptionFilter(input.source, input.event, input.filter);
+  const maxRuns = input.maxRuns;
+  if (maxRuns !== undefined && (!Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > 2_147_483_647))
+    throw new Error('maxRuns must be a positive 32-bit integer');
   const repository = input.source === 'repository' ? input.repository?.trim().toLowerCase() : undefined;
   if (input.source === 'repository' && (!repository || !/^[^/\s]+\/[^/\s]+$/.test(repository)))
     throw new Error('repository must be an installed owner/name repository');
@@ -229,6 +247,18 @@ async function createAgentSubscriptionInDb(
      WHERE room.id=$1 AND room.archived_at IS NULL`, [input.roomId, agentId],
   );
   if (!room.rowCount) throw new Error('agent is not a current Room member');
+  const workspaceId = room.rows[0]!.workspace_id;
+  if (filter && 'threadId' in filter) {
+    const reachable = await db.query(
+      `SELECT 1 FROM rooms thread
+       JOIN room_access member ON member.room_id=thread.parent_id AND member.identity_id=$3
+         AND member.workspace_id=thread.workspace_id AND member.removed_at IS NULL
+       JOIN room_access workspace_member ON workspace_member.workspace_id=thread.workspace_id
+         AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$3 AND workspace_member.removed_at IS NULL
+       WHERE thread.id=$1 AND thread.workspace_id=$2`, [filter.threadId, workspaceId, agentId],
+    );
+    if (!reachable.rowCount) throw new Error('filter.threadId must name a readable thread in this Workspace');
+  }
   const webhookOwner = input.source === 'webhook'
     ? await requireWebhookAdmin(db, input.roomId, undefined, { agentId, requestId: input.requestId }) : undefined;
   const workflowSlug = await scheduleWorkflowName(db, input.roomId, prompt, input.workflowName);
@@ -240,7 +270,7 @@ async function createAgentSubscriptionInDb(
        JOIN memberships owner ON owner.identity_id=installation.owner_id
          AND owner.workspace_id=$1 AND owner.room_id IS NULL AND owner.removed_at IS NULL
        WHERE lower(repo.full_name)=$2 AND repo.active AND installation.status='active' LIMIT 1`,
-      [room.rows[0]!.workspace_id, repository],
+      [workspaceId, repository],
     );
     if (!covered.rowCount) throw new Error('repository is not covered by this Workspace connection');
   }
@@ -252,7 +282,7 @@ async function createAgentSubscriptionInDb(
     if (!service) throw new Error('Connected service events are unavailable');
     if (input.event === 'new_message') {
       if (!service.composio) throw new Error('Slack events are unavailable');
-      const slackApp = await connectedSlackApp(db, room.rows[0]!.workspace_id);
+      const slackApp = await connectedSlackApp(db, workspaceId);
       if (!slackApp) throw new Error('Slack is not connected in this Workspace');
       app = slackApp;
       await service.composio.ensureTriggerReceiver(service.receiverUrl);
@@ -270,23 +300,29 @@ async function createAgentSubscriptionInDb(
     }
   }
   const id = randomUUID();
-  // The existing source/event scope key also distinguishes independent webhook links.
-  // Keep its index compatible with older servers during a rolling deployment.
+  const filterJson = filter ? JSON.stringify(filter) : null;
+  // This component of the existing unique key is unused by Room and repository
+  // subscriptions. Scope filtered rows without changing legacy ON CONFLICT targets.
   const channelScope = input.source === 'webhook' ? id
-    : input.source === 'service' && input.event === 'new_message' ? input.channelId : null;
+    : input.source === 'service' && input.event === 'new_message' ? input.channelId
+    : filterJson ? `filter:${createHash('sha256').update(filterJson).digest('hex')}` : null;
   const rows = await db.query<Row>(
     `INSERT INTO agent_subscriptions(id,workspace_id,room_id,agent_id,source,event,repository,prompt,workflow_slug,
-       service_app_id,service_account_id,service_channel_id,service_channel_name,trigger_id,title,trigger_text,requester_command_id)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+       service_app_id,service_account_id,service_channel_id,service_channel_name,trigger_id,title,trigger_text,requester_command_id,filter,max_runs)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
      ON CONFLICT(room_id,agent_id,source,event,COALESCE(repository,''),
        COALESCE(service_app_id::text,''),COALESCE(service_channel_id,'')) DO UPDATE
        SET title=EXCLUDED.title,trigger_text=EXCLUDED.trigger_text,prompt=EXCLUDED.prompt,workflow_slug=EXCLUDED.workflow_slug,
-         service_channel_name=EXCLUDED.service_channel_name,trigger_id=EXCLUDED.trigger_id,requester_command_id=EXCLUDED.requester_command_id
+         service_channel_name=EXCLUDED.service_channel_name,trigger_id=EXCLUDED.trigger_id,requester_command_id=EXCLUDED.requester_command_id,
+         max_runs=EXCLUDED.max_runs,
+         fired_count=CASE WHEN agent_subscriptions.max_runs IS DISTINCT FROM EXCLUDED.max_runs
+           OR agent_subscriptions.fired_count>=agent_subscriptions.max_runs THEN 0 ELSE agent_subscriptions.fired_count END
      RETURNING *`,
-    [id, room.rows[0]!.workspace_id, input.roomId, agentId, input.source, input.event,
+    [id, workspaceId, input.roomId, agentId, input.source, input.event,
       repository ?? null, prompt, workflowSlug ?? null, app?.id ?? null, app?.composio_account_id ?? null,
       channelScope,
-      input.source === 'service' && input.event === 'new_message' ? input.channelName ?? null : null, triggerId ?? null, title, when, requesterCommand?.id ?? null],
+      input.source === 'service' && input.event === 'new_message' ? input.channelName ?? null : null, triggerId ?? null, title, when,
+      requesterCommand?.id ?? null, filterJson, maxRuns ?? null],
   );
   if (webhookOwner) await createWebhookCredentials(db, rows.rows[0]!.id, webhookOwner);
   if (providerConnectorId) await notifyConnectorHelper(db, providerConnectorId);
@@ -301,7 +337,8 @@ async function createAgentSubscriptionInDb(
 
 export async function listAgentSubscriptions(db: SqlDatabase, roomId: string, agentId: string) {
   const rows = await db.query<Row>(
-    `SELECT subscription.*,hook.status provider_status FROM effective_agent_subscriptions subscription
+    `SELECT subscription.*,stored.filter,stored.max_runs,hook.status provider_status FROM effective_agent_subscriptions subscription
+     JOIN agent_subscriptions stored ON stored.id=subscription.id
      LEFT JOIN provider_webhooks hook ON hook.id::text=subscription.trigger_id
      JOIN room_access member ON member.room_id=subscription.room_id AND member.identity_id=$2 AND member.removed_at IS NULL
      JOIN rooms surface ON surface.id=subscription.room_id
@@ -355,8 +392,9 @@ export async function deleteAgentSubscription(db: SqlDatabase, roomId: string, a
 
 export async function listRoomSubscriptions(db: SqlDatabase, roomId: string) {
   const rows = await db.query<Row>(
-    `SELECT subscription.*,hook.status provider_status,surface.parent_id,surface.name room_name
+    `SELECT subscription.*,stored.filter,stored.max_runs,hook.status provider_status,surface.parent_id,surface.name room_name
      FROM effective_agent_subscriptions subscription
+     JOIN agent_subscriptions stored ON stored.id=subscription.id
      LEFT JOIN provider_webhooks hook ON hook.id::text=subscription.trigger_id
      JOIN rooms surface ON surface.id=subscription.room_id AND surface.archived_at IS NULL
      JOIN rooms parent ON parent.id=COALESCE(surface.parent_id,surface.id)
@@ -422,9 +460,7 @@ export async function fireServiceSubscriptions(db: SqlDatabase, body: Record<str
   for (const row of rows.rows) {
     const id = createHash('sha256').update(`subscription:${deliveryId}:${row.id}`).digest('hex');
     const inserted = await db.transaction(async (tx) => {
-      const current = (await tx.query<Pick<Row, 'prompt' | 'workflow_slug'>>(
-        `SELECT prompt,workflow_slug FROM agent_subscriptions WHERE id=$1 AND paused_at IS NULL FOR UPDATE`, [row.id],
-      )).rows[0];
+      const current = (await lockActiveSubscription<Row>(tx, row.id)).rows[0];
       if (!current) return false;
       const line = await systemLine(tx, {
         id, roomId: row.room_id, authorId: SYSTEM_IDENTITY_ID,
@@ -441,8 +477,7 @@ export async function fireServiceSubscriptions(db: SqlDatabase, body: Record<str
             : undefined },
         subscriptionId: row.id, subscriptionPrompt: current.prompt ?? undefined, subscriptionWorkflowSlug: current.workflow_slug ?? undefined,
       });
-      if (line.inserted) await tx.query(`UPDATE agent_subscriptions
-        SET last_fired_at=now(),fired_count=fired_count+1 WHERE id=$1`, [row.id]);
+      if (line.inserted) await recordSubscriptionWake(tx, row.id);
       return line.inserted;
     });
     if (inserted) changed.push(row.room_id);
@@ -454,62 +489,48 @@ export async function fireServiceSubscriptions(db: SqlDatabase, body: Record<str
 export async function fireRepositorySubscriptions(
   db: SqlDatabase, installationId: number, event: string, body: Record<string, unknown>, deliveryId: string,
 ): Promise<string[]> {
-  const action = typeof body.action === 'string' ? body.action : '';
-  const eventName = `${event === 'issues' ? 'issue' : event}.${action}`;
-  if (!isRepositorySubscriptionEvent(eventName)) return [];
-  const repositoryObject = body.repository;
-  const repository = repositoryObject && typeof repositoryObject === 'object' && !Array.isArray(repositoryObject)
-    ? (repositoryObject as Record<string, unknown>).full_name : undefined;
-  if (typeof repository !== 'string') return [];
-  const rows = await db.query<Row>(
-    `SELECT subscription.* FROM agent_subscriptions subscription
-     JOIN rooms room ON room.id=subscription.room_id AND room.archived_at IS NULL
-     JOIN room_access agent ON agent.room_id=room.id AND agent.identity_id=subscription.agent_id AND agent.removed_at IS NULL
-     JOIN github_repositories repo ON lower(repo.full_name)=subscription.repository
-       AND repo.installation_id=$1 AND repo.active
-     JOIN github_installations installation ON installation.installation_id=repo.installation_id AND installation.status='active'
-     JOIN memberships owner ON owner.identity_id=installation.owner_id
-       AND owner.workspace_id=room.workspace_id AND owner.room_id IS NULL AND owner.removed_at IS NULL
-     WHERE subscription.paused_at IS NULL AND subscription.source='repository' AND subscription.event=$2 AND subscription.repository=lower($3)`,
-    [installationId, eventName, repository],
-  );
-  if (!rows.rowCount) return [];
-  await ensureSystemIdentity(db);
-  const changed: string[] = [];
-  const actor = body.sender && typeof body.sender === 'object' && !Array.isArray(body.sender)
-    ? (body.sender as Record<string, unknown>).login : undefined;
-  const subject = event === 'issues' ? body.issue : event === 'pull_request' ? body.pull_request : undefined;
-  const details = subject && typeof subject === 'object' && !Array.isArray(subject)
-    ? subject as Record<string, unknown> : undefined;
-  const payload = {
-    source: 'repository', event: eventName, repository,
-    ...(typeof actor === 'string' ? { actor: actor.slice(0, 100) } : {}),
-    ...(typeof details?.number === 'number' && Number.isSafeInteger(details.number)
-      ? { number: details.number } : {}),
-    ...(typeof details?.title === 'string' ? { title: details.title.slice(0, 500) } : {}),
-    ...(typeof details?.html_url === 'string' ? { url: details.html_url.slice(0, 500) } : {}),
-    ...(event === 'pull_request' && action === 'closed' ? { merged: details?.merged === true } : {}),
-  };
-  for (const row of rows.rows) {
-    const id = createHash('sha256').update(`subscription:${deliveryId}:${row.id}`).digest('hex');
-    const inserted = await db.transaction(async (tx) => {
-      const current = (await tx.query<Pick<Row, 'prompt' | 'workflow_slug'>>(
-        `SELECT prompt,workflow_slug FROM agent_subscriptions WHERE id=$1 AND paused_at IS NULL FOR UPDATE`, [row.id],
-      )).rows[0];
-      if (!current) return false;
+  const delivery = repositorySubscriptionEvent(event, body);
+  if (!delivery) return [];
+  const { events, payload } = delivery;
+  return db.transaction(async tx => {
+    // A merge and an ordinary close can share subscribers. Lock the matching
+    // rows in one order before inserting any wake or its live notification.
+    const rows = await tx.query<Row>(
+      `SELECT subscription.* FROM agent_subscriptions subscription
+       JOIN rooms room ON room.id=subscription.room_id AND room.archived_at IS NULL
+       JOIN room_access agent ON agent.room_id=room.id AND agent.identity_id=subscription.agent_id AND agent.removed_at IS NULL
+       JOIN github_repositories repo ON lower(repo.full_name)=subscription.repository
+         AND repo.installation_id=$1 AND repo.active
+       JOIN github_installations installation ON installation.installation_id=repo.installation_id AND installation.status='active'
+       JOIN memberships owner ON owner.identity_id=installation.owner_id
+         AND owner.workspace_id=room.workspace_id AND owner.room_id IS NULL AND owner.removed_at IS NULL
+       WHERE subscription.paused_at IS NULL AND subscription.source='repository'
+         AND (subscription.max_runs IS NULL OR subscription.fired_count < subscription.max_runs)
+         AND subscription.event=ANY($2::text[]) AND subscription.repository=lower($3)
+       ORDER BY subscription.id FOR UPDATE OF subscription`,
+      [installationId, events, payload.repository],
+    );
+    const recipients = rows.rows.filter(row =>
+      matchesRepositorySubscription(row.filter as RepositorySubscriptionFilter | null, payload));
+    if (!recipients.length) return [];
+    await ensureSystemIdentity(tx);
+    const changed: string[] = [];
+    for (const current of recipients) {
+      const id = createHash('sha256').update(`subscription:${deliveryId}:${current.id}`).digest('hex');
       const line = await systemLine(tx, {
-        id, roomId: row.room_id, authorId: SYSTEM_IDENTITY_ID,
-        ...repositorySubscriptionLine(eventName, repository, details),
-        kind: 'subscription-fired', payload, wakes: [row.agent_id],
-        subscriptionId: row.id, subscriptionPrompt: current.prompt ?? undefined, subscriptionWorkflowSlug: current.workflow_slug ?? undefined,
+        id, roomId: current.room_id, authorId: SYSTEM_IDENTITY_ID,
+        ...repositorySubscriptionLine(current.event, payload.repository, payload),
+        kind: 'subscription-fired', payload: { ...payload, event: current.event }, wakes: [current.agent_id],
+        subscriptionId: current.id, subscriptionPrompt: current.prompt ?? undefined,
+        subscriptionWorkflowSlug: current.workflow_slug ?? undefined,
       });
-      if (line.inserted) await tx.query(`UPDATE agent_subscriptions
-        SET last_fired_at=now(),fired_count=fired_count+1 WHERE id=$1`, [row.id]);
-      return line.inserted;
-    });
-    if (inserted) changed.push(row.room_id);
-  }
-  return changed;
+      if (line.inserted) {
+        await recordSubscriptionWake(tx, current.id);
+        changed.push(current.room_id);
+      }
+    }
+    return changed;
+  });
 }
 
 export function subscriptionPromptBody(text: string, event: { kind?: string; payload?: unknown; subscriptionPrompt?: string; subscriptionWorkflowSlug?: string } | null): string {
@@ -550,7 +571,7 @@ async function removeRoomEventSubscription(db: SqlDatabase, roomId: string, agen
       throw new Error('subscription not found');
     if(surface.parent_id) await materializeCornerSubscriptions(tx,roomId,agentId);
     const deleted=await tx.query(`DELETE FROM agent_subscriptions WHERE room_id=$1 AND agent_id=$2
-      AND source='room' AND event=$3`,[roomId,agentId,subscription.event]);
+      AND source='room' AND event=$3 AND filter IS NULL`,[roomId,agentId,subscription.event]);
     return Boolean(deleted.rowCount);
   });
 }
@@ -570,12 +591,16 @@ export async function setRoomEventSubscriptions(db: SqlDatabase, roomId: string,
       await materializeCornerSubscriptions(tx, roomId, agentId);
     }
     await tx.query(`WITH deleted AS (
-      DELETE FROM agent_subscriptions WHERE room_id=$1 AND agent_id=$2 AND source='room'
+      DELETE FROM agent_subscriptions WHERE room_id=$1 AND agent_id=$2 AND source='room' AND filter IS NULL
         AND NOT event=ANY($3::text[]) RETURNING id
     ) INSERT INTO agent_subscriptions(id,workspace_id,room_id,agent_id,source,event,prompt,inherit_to_corners)
       SELECT gen_random_uuid(),$4,$1,$2,'room',event,NULL,true FROM unnest($3::text[]) event ORDER BY event
       ON CONFLICT(room_id,agent_id,source,event,COALESCE(repository,''),COALESCE(service_app_id::text,''),COALESCE(service_channel_id,''))
-      DO UPDATE SET inherit_to_corners=true`, [roomId,agentId,events,surface.workspace_id]);
+      DO UPDATE SET inherit_to_corners=true,
+        prompt=CASE WHEN agent_subscriptions.fired_count>=agent_subscriptions.max_runs THEN NULL ELSE agent_subscriptions.prompt END,
+        max_runs=CASE WHEN agent_subscriptions.fired_count>=agent_subscriptions.max_runs THEN NULL ELSE agent_subscriptions.max_runs END,
+        fired_count=CASE WHEN agent_subscriptions.fired_count>=agent_subscriptions.max_runs THEN 0 ELSE agent_subscriptions.fired_count END`,
+    [roomId,agentId,events,surface.workspace_id]);
     return events;
   });
 }
@@ -586,7 +611,8 @@ export async function roomEventSubscriptions(db: SqlDatabase, roomId: string, ev
     JOIN room_access member ON member.room_id=subscription.room_id AND member.identity_id=subscription.agent_id
       AND member.removed_at IS NULL
     JOIN identities agent ON agent.id=subscription.agent_id AND agent.kind='agent'
-    WHERE subscription.room_id=$1 AND ($2::text IS NULL OR (subscription.event=$2 AND stored.paused_at IS NULL))
+    WHERE subscription.room_id=$1 AND ($2::text IS NULL OR (subscription.event=$2 AND stored.paused_at IS NULL
+      AND (stored.max_runs IS NULL OR stored.fired_count < stored.max_runs)))
     ORDER BY subscription.id ${lock ? 'FOR UPDATE OF stored' : ''}`, [roomId, event ?? null])).rows;
 }
 

@@ -658,6 +658,8 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
   const escalationIdentity = opening?.authorId;
   const escalationRoom = opening?.fromRoomId;
   const sourceText = chat.source?.text;
+  const subscriptionText = chat.source?.system_event?.kind === 'subscription-fired'
+    ? subscriptionPromptBody(sourceText ?? input.reason, chat.source.system_event) : undefined;
   const reply = chat.source?.reply_to_message_id ? (await db.query<{ author_id: string; name: string; text: string }>(
     `SELECT parent.author_id,author.name,left(parent.text,16001) text FROM messages parent
      JOIN identities author ON author.id=parent.author_id WHERE parent.id=$1 AND parent.room_id=$2`,
@@ -683,7 +685,7 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
     const reviser=input.reason==='corner_brief_revision' ? input.parent : undefined, from={agent:input.privatePayload?.authorId ?? reviser?.agent_id
       ?? (chat.source?.system_event ? SYSTEM_IDENTITY_ID : chat.source?.author_id) ?? SYSTEM_IDENTITY_ID,place:input.privatePayload?.fromRoomId ?? reviser?.room_id ?? chat.source?.room_id ?? chat.id};
     payload={...payload,kind:'lifecycle',authorId:from.agent,
-      text:input.privatePayload?.text ?? systemText(sourceText ?? input.reason),fromRoomId:from.place,
+      text:input.privatePayload?.text ?? systemText(subscriptionText ?? sourceText ?? input.reason),fromRoomId:from.place,
       route:{from,to:{agent:input.agentId,place:chat.id}},
       ...(input.reason==='corner_brief_revision' ? {replyAddress:undefined} : {}),
     } as PrivateCommandPayload;
@@ -753,7 +755,7 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
           payload?.replyAddress ?? (!payload?.route && (payload?.authorId ?? chat.source?.author_id)===SYSTEM_IDENTITY_ID
             ? (payload?.returnIdentityId ? {agent:payload.returnIdentityId,place:returnRoom} : undefined) : undefined),
         authorId: scheduleSender?.agent ?? workflowOwner ?? payload?.authorId ?? chat.source?.author_id ?? SYSTEM_IDENTITY_ID,
-        body: (payload?.text ?? subscriptionPromptBody(sourceText ?? input.reason, chat.source?.system_event ?? null)) +
+        body: (payload?.text ?? subscriptionText ?? sourceText ?? input.reason) +
           squireDecisionDetail(chat.source?.card_type ?? null,chat.source?.card ?? null) +
           workflowDetail +
           (!payload && input.wakeNote ? `\n${input.wakeNote}` : ''),

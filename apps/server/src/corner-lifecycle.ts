@@ -23,8 +23,7 @@ import type { SqlDatabase } from './database.js';
 import { GITHUB_SUBJECT,ensureSystemIdentity,systemLine } from './system-line.js';
 import { abandonCornerWorkflowRuns } from './workflow-runs.js';
 import { SYSTEM_AUTHOR_ID,systemText } from './message-origin.js';
-
-
+import { fireThreadLifecycleSubscriptions } from './room-subscription-wake.js';
 
 export const CORNER_GITHUB_CACHE_MIRROR_SQL = `
 INSERT INTO corner_github_cache(corner_id,lifecycle)
@@ -50,7 +49,6 @@ CREATE TRIGGER corner_github_cache_mirror AFTER INSERT OR UPDATE OF lifecycle ON
   FOR EACH ROW EXECUTE FUNCTION corner_github_cache_mirror();
 `;
 
-
 /**
  * The corner's own row: created once with the corner, then changed only by
  * this module (its lock, implementer and reviewer). Its GitHub display cache row starts
@@ -58,7 +56,7 @@ CREATE TRIGGER corner_github_cache_mirror AFTER INSERT OR UPDATE OF lifecycle ON
  * The machine starts idle; the opening order, if any, is its first event.
  */
 export async function createCornerFacts(db: SqlDatabase, cornerId: string): Promise<void> {
-  await db.query(
+  const inserted = await db.query(
     `INSERT INTO corner_facts(corner_id,lifecycle,machine)
      VALUES($1,'{"lifecycle":"working","checks":"unknown"}','{"state":"idle"}') ON CONFLICT(corner_id) DO NOTHING`,
     [cornerId],
@@ -67,8 +65,8 @@ export async function createCornerFacts(db: SqlDatabase, cornerId: string): Prom
     `INSERT INTO corner_github_cache(corner_id) VALUES($1) ON CONFLICT(corner_id) DO NOTHING`,
     [cornerId],
   );
+  if (inserted.rowCount) await fireThreadLifecycleSubscriptions(db, cornerId, 'corner-opened');
 }
-
 
 /** Initialize once from the opening order or a human thread's first person tag. */
 export async function initializeThreadImplementer(db: SqlDatabase, cornerId: string): Promise<void> {
@@ -186,8 +184,6 @@ export async function cancelCornerAgentCommands(
   };
 }
 
-
-
 /** Startup/data migration admission uses committed facts only, never GitHub. */
 export async function backfillCornerLifecycleRuns(db: SqlDatabase): Promise<number> {
   const rows = (
@@ -198,7 +194,6 @@ export async function backfillCornerLifecycleRuns(db: SqlDatabase): Promise<numb
   for (const row of rows) await advanceCorner(db, row.corner_id, { kind: 'reconcile' });
   return rows.length;
 }
-
 
 /** A confirmed merge is an event; callers never write archive state themselves. */
 export async function archiveCornerState(
@@ -494,7 +489,12 @@ async function writeCornerAdvance(
           ...(event.kind === 'closed' && event.closedBy ? { closedBy: event.closedBy } : {}),
         })
       : false;
-    void archived;
+    if (archived && event.kind === 'closed') {
+      await fireThreadLifecycleSubscriptions(db, cornerId, 'corner-closed');
+    } else if (archived || (event.kind === 'merged' && corner.locked)) {
+      const prNumber = (event.kind === 'merged' ? event.merge?.prNumber : undefined) ?? corner.lifecycle.pr?.number;
+      await fireThreadLifecycleSubscriptions(db, cornerId, 'merged', prNumber);
+    }
     if (event.kind === 'closed') await db.query(
       `UPDATE corner_github_cache SET lifecycle=lifecycle||'{"lifecycle":"done","checks":"unknown"}'::jsonb WHERE corner_id=$1`, [cornerId]);
     let wakeResult: RevisionWake | undefined;
