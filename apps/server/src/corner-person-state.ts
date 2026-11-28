@@ -1,5 +1,5 @@
 import { ROOM_EVENT_SUBSCRIPTIONS_SCHEMA } from './agent-subscriptions.js';
-import { SUBSCRIBABLE_EVENT_KINDS } from '@beeline/api-contract/phone';
+import { ROOM_EVENT_REPLACEMENT_KINDS } from '@beeline/api-contract/phone';
 import type { SqlDatabase } from './database.js';
 
 /** Sparse preferences only. Access always comes from the current parent membership. */
@@ -87,7 +87,7 @@ export async function migrateCornerPersonState(database: SqlDatabase): Promise<n
            joined_at,push_muted FROM legacy
          WHERE subscriptions<>inherited_subscriptions OR push_muted
          ON CONFLICT(corner_id,identity_id) DO NOTHING RETURNING corner_id`,
-        [ids, SUBSCRIBABLE_EVENT_KINDS],
+        [ids, ROOM_EVENT_REPLACEMENT_KINDS],
       );
       return { after: String(ids[ids.length - 1]), copied: copied.rowCount };
     });

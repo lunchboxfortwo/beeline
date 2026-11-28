@@ -1,4 +1,5 @@
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
+import { recordSubscriptionWake } from './subscription-limits.js';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { RoomSubscriptionView, WebhookCallView } from '@beeline/api-contract/phone';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
@@ -196,7 +197,8 @@ export async function ingestSubscriptionWebhook(db: SqlDatabase, id: string, raw
     const row = (await tx.query<{ room_id: string; agent_id: string; prompt: string;
       workflow_slug: string | null; webhook_token: string; webhook_owner_id: string; paused_at: Date | null }>(
       `SELECT room_id,agent_id,prompt,workflow_slug,webhook_token,webhook_owner_id,paused_at
-       FROM agent_subscriptions WHERE id=$1 AND source='webhook' FOR UPDATE`, [id])).rows[0];
+       FROM agent_subscriptions WHERE id=$1 AND source='webhook'
+         AND (max_runs IS NULL OR fired_count < max_runs) FOR UPDATE`, [id])).rows[0];
     if (!row) return { status: 404, outcome: 'not_found' };
     const record = async (outcome: WebhookCallView['outcome'], status: number, reason?: string,
       deliveryHash?: string, messageId?: string, repeatAt?: Date) => {
@@ -254,7 +256,7 @@ export async function ingestSubscriptionWebhook(db: SqlDatabase, id: string, raw
       payload: { source: 'webhook', event: 'webhook.called', body: payload },
       subscriptionId: id, subscriptionPrompt: row.prompt, subscriptionWorkflowSlug: row.workflow_slug ?? undefined });
     await tx.query(`INSERT INTO subscription_webhook_deliveries(subscription_id,delivery_hash) VALUES($1,$2)`, [id, hash]);
-    if (line.inserted) await tx.query(`UPDATE agent_subscriptions SET fired_count=fired_count+1,last_fired_at=now() WHERE id=$1`, [id]);
+    if (line.inserted) await recordSubscriptionWake(tx, id);
     return record('woke', 200, undefined, hash, line.id);
   });
 }

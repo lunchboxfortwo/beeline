@@ -92,7 +92,7 @@ export async function setAgentWakePaused(db: SqlDatabase, agentId: string, input
        FROM agent_subscriptions wake
        JOIN room_access member ON member.room_id=wake.room_id AND member.identity_id=$2 AND member.removed_at IS NULL
        JOIN rooms room ON room.id=wake.room_id AND room.archived_at IS NULL
-       WHERE wake.id=$1 AND wake.agent_id=$2
+       WHERE wake.id=$1 AND wake.agent_id=$2 AND (wake.max_runs IS NULL OR wake.fired_count < wake.max_runs)
          FOR UPDATE OF wake`,
       [input.subscriptionId, agentId],
     )).rows[0];

@@ -3,6 +3,24 @@ import type { SystemEvent } from './system-events.js';
 
 /** A standing, event-driven wake for one agent in one Room. */
 export type SubscriptionSource = 'room' | 'repository' | 'service' | 'webhook';
+export type RepositorySubscriptionFilter = {
+  readonly prNumber?: number;
+  readonly branch?: string;
+  readonly workflow?: string;
+  readonly conclusion?: string;
+  readonly merged?: boolean;
+};
+export type SubscriptionFilter = RepositorySubscriptionFilter | { readonly threadId: string };
+
+export const SUBSCRIPTION_FILTER_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    prNumber: { type: 'integer', minimum: 1 },
+    branch: { type: 'string' }, workflow: { type: 'string' }, conclusion: { type: 'string' },
+    merged: { type: 'boolean' }, threadId: { type: 'string' },
+  },
+} as const;
+
 export type RoomSubscriptionView = {
   readonly paused?: boolean;
   readonly title?: string;
@@ -11,6 +29,8 @@ export type RoomSubscriptionView = {
   readonly agentId: string;
   readonly source: SubscriptionSource;
   readonly event: string;
+  readonly filter?: SubscriptionFilter;
+  readonly maxRuns?: number;
   readonly webhook?: { readonly url: string; readonly tokenSuffix: string; readonly tokenCreatedAt: number };
   readonly recentCalls?: readonly WebhookCallView[];
   readonly repository?: string;
@@ -35,9 +55,11 @@ export type RoomSubscriptionListResult = { readonly subscriptions: readonly Room
 /** These are the repository actions the installed app currently receives and dispatches. */
 export const REPOSITORY_SUBSCRIPTION_EVENTS = [
   'issue.opened', 'issue.closed', 'issue.reopened',
-  'pull_request.opened', 'pull_request.closed', 'pull_request.reopened',
+  'pull_request.opened', 'pull_request.closed', 'pull_request.merged', 'pull_request.reopened',
+  'push', 'workflow_run.completed', 'check_suite.completed', 'check_run.completed', 'release.published',
   'star.created', 'star.deleted',
 ] as const;
+export type RepositorySubscriptionEvent = typeof REPOSITORY_SUBSCRIPTION_EVENTS[number];
 /** Only events with a configured delivery path may appear in the agent catalog. */
 export const SERVICE_SUBSCRIPTION_EVENTS = [
   { service: 'Slack', event: 'new_message', label: 'new message in a Slack channel' },

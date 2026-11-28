@@ -1,5 +1,5 @@
 import { MESSAGE_ID_FIELD, MESSAGE_TEXT_FIELD, NATIVE_MESSAGE_ADDRESS_FIELD } from '@beeline/api-contract/daemon';
-import { APPROVAL_ACTION_SCHEMA, APPROVAL_PURPOSE_SCHEMA } from '@beeline/api-contract/phone';
+import { APPROVAL_ACTION_SCHEMA, APPROVAL_PURPOSE_SCHEMA, SUBSCRIPTION_FILTER_SCHEMA } from '@beeline/api-contract/phone';
 import { COMMAND_SECRET_NAME } from '@beeline/api-contract/agent-grants';
 import { ARTIFACT_MIME_TYPES,INSTITUTIONAL_HISTORY_QUERY_SCHEMA,INSTITUTIONAL_HISTORY_RESULT_MAX,INSTITUTIONAL_HISTORY_RESULT_MIN,INSTITUTIONAL_SEARCH_QUERY_MAX_CHARACTERS } from '@beeline/api-contract/daemon';
 import { HOST_EMULATOR_RULE } from './host-emulator.js';
@@ -641,10 +641,11 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
           },
           "additionalProperties": false
         },
-        "maxRuns": {"type": "integer", "minimum": 1, "description": "Run this many times, then the schedule deletes itself. Use 1 for a one-time check."},
+        "maxRuns": {"type": "integer", "minimum": 1, "description": "Stop after this many runs. Use 1 to wake once."},
         "scheduleId": {"type": "string", "description": "The scheduleId from wake(action:list)."},
         "source": {"type": "string", "enum": ["room", "repository", "service", "webhook"]},
         "event": {"type": "string"},
+        "filter": SUBSCRIPTION_FILTER_SCHEMA,
         "repository": {"type": "string", "description": "For repository events, owner/name of a covered repository."},
         "channelId": {
           "type": "string",

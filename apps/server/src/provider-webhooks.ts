@@ -1,5 +1,6 @@
 import { providerWebhook, type ProviderService } from './providers/index.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
+import { lockActiveSubscription, recordSubscriptionWake } from './subscription-limits.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { SqlDatabase } from './database.js';
 import { notifyConnectorHelper } from './postgres-live.js';
@@ -201,9 +202,7 @@ export async function ingestProviderWebhook(db: SqlDatabase, service: ProviderSe
   for (const row of rows.rows) {
     const messageId = createHash('sha256').update(`subscription:${service}:${deliveryId}:${row.id}`).digest('hex');
     await db.transaction(async (tx) => {
-      const current = (await tx.query<{ prompt: string; workflow_slug: string | null }>(
-        `SELECT prompt,workflow_slug FROM agent_subscriptions WHERE id=$1 AND paused_at IS NULL FOR UPDATE`, [row.id],
-      )).rows[0];
+      const current = (await lockActiveSubscription<{ prompt: string; workflow_slug: string | null }>(tx, row.id)).rows[0];
       if (!current) return;
       const summary = adapter.summary(body);
       const line = await systemLine(tx, {
@@ -215,10 +214,7 @@ export async function ingestProviderWebhook(db: SqlDatabase, service: ProviderSe
         subscriptionPrompt: current.prompt,
         subscriptionWorkflowSlug: current.workflow_slug ?? undefined,
       });
-      if (line.inserted) await tx.query(
-        `UPDATE agent_subscriptions SET fired_count=fired_count+1,last_fired_at=now() WHERE id=$1`,
-        [row.id],
-      );
+      if (line.inserted) await recordSubscriptionWake(tx, row.id);
     });
   }
   return true;

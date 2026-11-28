@@ -10,7 +10,7 @@ import { queuedContextText } from './agent-command-context.js';
 import { deliveredMessageRoute } from './message-route.js';
 import { REPORT_DIGEST_PROPERTIES,ASK_TOOL_TEXT,MESSAGE_ADDRESS_SCHEMA,MESSAGE_ASK_SCHEMA,MESSAGE_ID_FIELD,MESSAGE_PLACE_FIELD,MESSAGE_TEXT_FIELD,OPERATOR_OWNER_ID } from '@beeline/api-contract/daemon';
 import { INSTITUTIONAL_HISTORY_RESULT_MAX,INSTITUTIONAL_MEMORY_SEARCH_RESULT_MAX,REPOSITORY_SUBSCRIPTION_EVENTS,WallRefusal } from '@beeline/api-contract/daemon';
-import { SUBSCRIBABLE_EVENT_KINDS } from '@beeline/api-contract/phone';
+import { SUBSCRIBABLE_EVENT_KINDS, SUBSCRIPTION_FILTER_SCHEMA } from '@beeline/api-contract/phone';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -264,7 +264,7 @@ export const MCP_AGENT_TOOLS: Tool[] = [
     cadence: { type: 'object', required: ['kind'], additionalProperties: false, properties: { kind: { type: 'string', enum: ['interval', 'cron'] },
       everyMinutes: { type: 'integer', minimum: 1 }, expression: { type: 'string' }, timeZone: { type: 'string' } } },
     maxRuns: { type: 'integer', minimum: 1 }, scheduleId: { type: 'string' }, source: { type: 'string', enum: ['room', 'repository', 'service', 'webhook'] },
-    event: { type: 'string' }, repository: { type: 'string' }, channelId: { type: 'string' }, channelName: { type: 'string' },
+    event: { type: 'string' }, filter: SUBSCRIPTION_FILTER_SCHEMA, repository: { type: 'string' }, channelId: { type: 'string' }, channelName: { type: 'string' },
     subscriptionId: { type: 'string' }, kinds: { type: 'array', items: { type: 'string' } },
   }, ['address', 'action']),
   tool('no_reply_needed', 'Explicitly decline one tagged message by messageId without posting, or mark one wake handled by commandId (its commandId under list_mentions wakes). With neither, mark every background wake at the address handled; tags stay owed. Requests are answered with reply(id). Failed sends never decline tags.', {
@@ -765,7 +765,8 @@ export class RoomsMcpAgentTools {
       }
       if (trigger === 'event') {
         if (args.action === 'create') return exec('createAgentSubscription', { ...context, source: args.source, event: args.event, prompt: text(args.prompt),
-          title: args.title, when: args.when, repository: args.repository, channelId: args.channelId, channelName: args.channelName, workflowName: text(args.workflowName) });
+          title: args.title, when: args.when, repository: args.repository, channelId: args.channelId, channelName: args.channelName,
+          workflowName: text(args.workflowName), filter: args.filter, maxRuns: args.maxRuns });
         if (args.action === 'delete') return exec('deleteAgentSubscription', { ...context, subscriptionId: args.subscriptionId });
       }
       if (trigger === 'lifecycle') {

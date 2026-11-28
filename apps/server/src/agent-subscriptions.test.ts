@@ -1,5 +1,5 @@
 import type { SqlDatabase } from './database.js';
-import { randomUUID, createHmac } from 'node:crypto';
+import { randomUUID, createHash, createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { setRoomEventSubscriptions } from './agent-subscriptions.js';
@@ -11,16 +11,37 @@ import {
 } from './agent-subscriptions.js';
 import { ingestComposioDelivery } from './composio-delivery.js';
 import type { ComposioApps } from './composio-apps.js';
-import { quoteOutsideData } from '@beeline/api-contract/phone';
+import { PER_ITEM_EVENT_KINDS, quoteOutsideData, type SubscriptionFilter } from '@beeline/api-contract/phone';
 import { ensureSystemIdentity, systemLine } from './system-line.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { GitHubOperations } from './github-operations.js';
 import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import { advanceCorner, createCornerFacts } from './corner-lifecycle.js';
+import { closeCornerState } from './corner-close.js';
 
 const PERSON = 'a'.repeat(64);
 const AGENT = 'b'.repeat(64);
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const ROOM = '22222222-2222-4222-8222-222222222222';
+const GITHUB_REPOSITORY = { full_name: 'owner/repo' };
+const WATCH = { title: 'Watch events', when: 'On event received', prompt: 'Handle the event.' };
+
+function watchRepository(db: SqlDatabase, event: string, filter?: SubscriptionFilter, maxRuns?: number) {
+  return createAgentSubscription(db, AGENT, {
+    ...WATCH, roomId: ROOM, source: 'repository', event, repository: GITHUB_REPOSITORY.full_name, filter, maxRuns,
+  });
+}
+
+async function subscriptionWakes(db: SqlDatabase) {
+  return (await db.query<{
+    id: string; room_id: string; event: string; subscription_id: string;
+    payload: Record<string, unknown>; visibility: string;
+  }>(`SELECT message.id,command.room_id,message.system_event->'payload' payload,
+        message.system_event->'payload'->>'event' event,message.system_event->>'subscriptionId' subscription_id,
+        message.system_transcript->>'visibility' visibility
+      FROM agent_commands command JOIN messages message ON message.id=command.source_message_id
+      WHERE command.agent_id=$1 AND message.system_event->>'kind'='subscription-fired'`, [AGENT])).rows;
+}
 
 async function fixture() {
   const db = await migratedDatabase();
@@ -97,6 +118,35 @@ describe('agent subscriptions', () => {
       await deleteRoomSubscription(db,ROOM,explicit.id);
       expect((await listAgentSubscriptions(db,corner,AGENT)).subscriptions).toEqual([]);
     } finally {await db.close();}
+  });
+
+  it('keeps the inherited child wake after the parent one-shot action retires', async () => {
+    const db = await fixture();
+    const corner = randomUUID();
+    try {
+      await db.query(`INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Corner')`,
+        [corner, WORKSPACE, ROOM]);
+      await setRoomEventSubscriptions(db, ROOM, AGENT, ['joined']);
+      const parent = await createAgentSubscription(db, AGENT, {
+        ...WATCH, roomId: ROOM, source: 'room', event: 'joined', maxRuns: 1,
+      });
+      await ensureSystemIdentity(db);
+      const deliverJoin = (roomId: string) => systemLine(db, {
+        roomId, subject: { kind: 'system', id: SYSTEM_IDENTITY_ID, name: 'Beeline' }, verb: 'recorded', kind: 'joined',
+      });
+      await deliverJoin(ROOM);
+      await deliverJoin(ROOM);
+      const childJoin = await deliverJoin(corner);
+
+      expect((await subscriptionWakes(db)).map(wake => wake.subscription_id)).toEqual([parent.id]);
+      expect((await listAgentSubscriptions(db, ROOM, AGENT)).subscriptions).toEqual([]);
+      const inherited = (await listAgentSubscriptions(db, corner, AGENT)).subscriptions;
+      expect(inherited.map(row => row.id)).toEqual([`legacy:${corner}:${AGENT}:joined`]);
+      expect(inherited[0]?.maxRuns).toBeUndefined();
+      expect((await db.query(`SELECT source_message_id FROM agent_commands
+        WHERE room_id=$1 AND agent_id=$2 AND reason='subscribed_event'`, [corner, AGENT])).rows)
+        .toEqual([{ source_message_id: childJoin.id }]);
+    } finally { await db.close(); }
   });
 
   it('uses one captured subscription mode per event when a prompt changes after capture', async () => {
@@ -390,6 +440,193 @@ describe('agent subscriptions', () => {
         payload: { event: 'pull_request.closed', actor: 'beeline-app[bot]', number: 42, merged: true },
       });
       expect((await listAgentSubscriptions(db, ROOM, AGENT)).subscriptions[0]?.firedCount).toBe(1);
+    } finally { await db.close(); }
+  });
+
+  it('routes a merged PR to merge and close subscribers and an unmerged PR only to close subscribers', async () => {
+    const db = await fixture();
+    try {
+      const merge = await watchRepository(db, 'pull_request.merged');
+      const close = await watchRepository(db, 'pull_request.closed');
+      const unmerged = await watchRepository(db, 'pull_request.closed', { merged: false });
+      const first = await watchRepository(db, 'pull_request.merged', { prNumber: 7, branch: 'main' }, 1);
+      const second = await watchRepository(db, 'pull_request.merged', { prNumber: 8 }, 1);
+      expect((await watchRepository(db, 'pull_request.merged', { branch: 'main', prNumber: 7 }, 1)).id).toBe(first.id);
+      expect(new Set((await listAgentSubscriptions(db, ROOM, AGENT)).subscriptions.map(row => row.id)))
+        .toEqual(new Set([merge.id, close.id, unmerged.id, first.id, second.id]));
+
+      const deliver = (deliveryId: string, number: number, merged: boolean) =>
+        fireRepositorySubscriptions(db, 77, 'pull_request', { action: 'closed', repository: GITHUB_REPOSITORY,
+          pull_request: { number, merged, title: 'Ship it', html_url: 'https://github.com/owner/repo/pull/7',
+            head: { ref: 'topic' }, base: { ref: 'refs/heads/main' } } }, deliveryId);
+      await deliver('merged', 7, true);
+      expect(await deliver('merged', 7, true)).toEqual([]);
+      const firstWakes = await subscriptionWakes(db);
+      expect(new Set(firstWakes.map(row => row.subscription_id))).toEqual(new Set([merge.id, close.id, first.id]));
+      for (const wake of firstWakes) {
+        expect(wake.id).toBe(createHash('sha256').update(`subscription:merged:${wake.subscription_id}`).digest('hex'));
+        expect(wake.payload).toMatchObject({ merged: true, number: 7, title: 'Ship it',
+          url: 'https://github.com/owner/repo/pull/7', headBranch: 'topic', baseBranch: 'main' });
+      }
+
+      await deliver('second-matching-delivery', 7, true);
+      await deliver('other-pr', 8, true);
+      await deliver('closed', 9, false);
+      const wakes = await subscriptionWakes(db);
+      expect(wakes.filter(row => row.subscription_id === first.id)).toHaveLength(1);
+      expect(wakes.filter(row => row.subscription_id === second.id)).toHaveLength(1);
+      expect(new Set(wakes.filter(row => row.payload.number === 9).map(row => row.subscription_id)))
+        .toEqual(new Set([close.id, unmerged.id]));
+      expect(wakes.find(row => row.payload.number === 9)?.payload.merged).toBe(false);
+      expect((await listRoomSubscriptions(db, ROOM)).subscriptions.map(row => row.id).sort())
+        .toEqual([merge.id, close.id, unmerged.id].sort());
+      expect((await db.query('SELECT fired_count FROM agent_subscriptions WHERE id=$1', [first.id])).rows)
+        .toEqual([{ fired_count: 1 }]);
+    } finally { await db.close(); }
+  });
+
+  it('normalizes push, workflow, check and release payloads and applies their filters', async () => {
+    const db = await fixture();
+    const sha = 'a'.repeat(40);
+    const url = 'https://github.com/owner/repo';
+    try {
+      const cases = [
+        { webhook: 'push', event: 'push', body: { ref: 'refs/heads/Main', after: sha, sender: { login: 'pusher' } },
+          filter: { branch: 'Main' }, mismatch: { branch: 'main' },
+          payload: { branch: 'Main', ref: 'refs/heads/Main', headSha: sha, actor: 'pusher' } },
+        { webhook: 'workflow_run', event: 'workflow_run.completed', body: { action: 'completed',
+          workflow_run: { id: 123, name: 'Unified Release', path: '.github/workflows/unified-release.yml',
+            head_branch: 'main', head_sha: sha, conclusion: 'success', html_url: url } },
+          filter: { workflow: 'UNIFIED-RELEASE.YML', conclusion: 'SUCCESS' }, mismatch: { workflow: 'other.yml' },
+          payload: { workflow: 'Unified Release', workflowPath: '.github/workflows/unified-release.yml',
+            branch: 'main', headSha: sha, conclusion: 'success', url, runId: 123 } },
+        { webhook: 'check_suite', event: 'check_suite.completed', body: { action: 'completed',
+          check_suite: { head_branch: 'main', head_sha: sha, conclusion: 'failure', url } },
+          filter: { branch: 'main', conclusion: 'FAILURE' }, mismatch: { conclusion: 'success' },
+          payload: { branch: 'main', headSha: sha, conclusion: 'failure', url } },
+        { webhook: 'check_run', event: 'check_run.completed', body: { action: 'completed',
+          check_run: { name: 'TYPECHECK', check_suite: { head_branch: 'main' }, head_sha: sha, conclusion: 'success', html_url: url } },
+          filter: { branch: 'main' }, mismatch: { branch: 'topic' },
+          payload: { name: 'TYPECHECK', branch: 'main', headSha: sha, conclusion: 'success', url } },
+        { webhook: 'release', event: 'release.published', body: { action: 'published',
+          release: { tag_name: 'v1.2.3', name: 'Next', html_url: url } },
+          filter: undefined, mismatch: { conclusion: 'success' }, payload: { tag: 'v1.2.3', name: 'Next', url } },
+      ];
+      const byWorkflowName = await watchRepository(db, 'workflow_run.completed', { workflow: 'unified RELEASE' });
+      for (const delivery of cases) {
+        const unfiltered = await watchRepository(db, delivery.event);
+        const filtered = delivery.filter ? await watchRepository(db, delivery.event, delivery.filter) : undefined;
+        await watchRepository(db, delivery.event, delivery.mismatch);
+        await fireRepositorySubscriptions(db, 77, delivery.webhook, { ...delivery.body, repository: GITHUB_REPOSITORY }, delivery.event);
+        const wakes = (await subscriptionWakes(db)).filter(row => row.event === delivery.event);
+        expect(new Set(wakes.map(row => row.subscription_id))).toEqual(new Set([
+          unfiltered.id, ...(filtered ? [filtered.id] : []),
+          ...(delivery.webhook === 'workflow_run' ? [byWorkflowName.id] : []),
+        ]));
+        for (const wake of wakes) {
+          expect(wake.payload).toEqual({ source: 'repository', repository: 'owner/repo', event: delivery.event, ...delivery.payload });
+        }
+      }
+    } finally { await db.close(); }
+  });
+
+  it('uses one run across concurrent matching deliveries', async () => {
+    const db = await fixture();
+    try {
+      const subscription = await watchRepository(db, 'push', { branch: 'main' }, 1);
+      const push = { repository: GITHUB_REPOSITORY, ref: 'refs/heads/main', after: 'a'.repeat(40) };
+      const results = await Promise.all([
+        fireRepositorySubscriptions(db, 77, 'push', push, 'push-a'),
+        fireRepositorySubscriptions(db, 77, 'push', push, 'push-b'),
+      ]);
+      expect(results.flat()).toEqual([ROOM]);
+      expect((await subscriptionWakes(db)).map(row => row.subscription_id)).toEqual([subscription.id]);
+      expect((await listAgentSubscriptions(db, ROOM, AGENT)).subscriptions).toEqual([]);
+    } finally { await db.close(); }
+  });
+
+  it('rejects private events and invalid or incompatible filters', async () => {
+    const db = await fixture();
+    try {
+      for (const event of PER_ITEM_EVENT_KINDS) {
+        await expect(createAgentSubscription(db, AGENT, { ...WATCH, roomId: ROOM, source: 'room', event }))
+          .rejects.toThrow('event is not available');
+      }
+      const repoInput = { ...WATCH, roomId: ROOM, source: 'repository' as const, event: 'push', repository: 'owner/repo' };
+      for (const [filter, error] of [
+        [{ unknown: true }, /unknown subscription filter key/],
+        [{ prNumber: 0 }, /positive integer/],
+        [{ merged: 'true' }, /must be a boolean/],
+        [{ branch: '' }, /nonempty string/],
+        [{ threadId: randomUUID() }, /not available/],
+      ] as const) {
+        await expect(createAgentSubscription(db, AGENT, { ...repoInput, filter })).rejects.toThrow(error);
+      }
+      await expect(createAgentSubscription(db, AGENT, { ...repoInput, maxRuns: 0 })).rejects.toThrow(/maxRuns/);
+      await expect(createAgentSubscription(db, AGENT, {
+        ...WATCH, roomId: ROOM, source: 'room', event: 'corner-closed', filter: { threadId: 'missing' },
+      })).rejects.toThrow(/thread UUID/);
+    } finally { await db.close(); }
+  });
+
+  it('routes opted-in thread lifecycle wakes to the subscriber place and rechecks access', async () => {
+    const db = await fixture();
+    try {
+      const subscriber = randomUUID(), merged = randomUUID(), closed = randomUUID();
+      const privateRoom = randomUUID(), privateThread = randomUUID(), opened = randomUUID();
+      const foreignWorkspace = randomUUID(), foreignRoom = randomUUID(), foreignThread = randomUUID();
+      const insertThread = async (id: string, parent = ROOM, workspace = WORKSPACE) => {
+        await db.query(`INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Sibling')`, [id, workspace, parent]);
+      };
+      await db.query(`INSERT INTO memberships(workspace_id,identity_id,role) VALUES($1,$2,'member')`, [WORKSPACE, AGENT]);
+      await db.query(`INSERT INTO workspaces(id,name) VALUES($1,'Foreign')`, [foreignWorkspace]);
+      await db.query(`INSERT INTO rooms(id,workspace_id,name) VALUES($1,$3,'Private'),($2,$4,'Foreign')`,
+        [privateRoom, foreignRoom, WORKSPACE, foreignWorkspace]);
+      await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+        VALUES($1,NULL,$3,'member'),($1,$2,$3,'member')`, [foreignWorkspace, foreignRoom, AGENT]);
+      await insertThread(foreignThread, foreignRoom, foreignWorkspace);
+      for (const id of [subscriber, merged, closed]) await insertThread(id);
+      await insertThread(privateThread, privateRoom);
+      for (const id of [subscriber, merged, closed, privateThread]) await createCornerFacts(db, id);
+      const follow = (event: string, threadId: string) => createAgentSubscription(db, AGENT, {
+        ...WATCH, roomId: subscriber, source: 'room', event, filter: { threadId }, maxRuns: 1,
+      });
+      await expect(follow('corner-closed', privateThread)).rejects.toThrow(/readable thread/);
+      await expect(follow('corner-closed', foreignThread)).rejects.toThrow(/this Workspace/);
+      await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+        VALUES($1,$2,$3,'member')`, [WORKSPACE, privateRoom, AGENT]);
+      const inaccessible = await follow('corner-closed', privateThread);
+      await db.query(`UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2`, [privateRoom, AGENT]);
+      const onMerge = await follow('merged', merged);
+      const onClose = await follow('corner-closed', closed);
+      expect(onMerge).toMatchObject({ filter: { threadId: merged }, maxRuns: 1 });
+      expect(onClose.id).not.toBe(inaccessible.id);
+      const onChildMerge = await createAgentSubscription(db, AGENT, {
+        ...WATCH, roomId: ROOM, source: 'room', event: 'merged', maxRuns: 1,
+      });
+      await setRoomEventSubscriptions(db, ROOM, AGENT, ['corner-opened']);
+      const onOpen = await createAgentSubscription(db, AGENT, {
+        ...WATCH, roomId: ROOM, source: 'room', event: 'corner-opened', maxRuns: 1,
+      });
+      await setRoomEventSubscriptions(db, subscriber, AGENT, []);
+      await insertThread(opened);
+      await db.transaction(tx => createCornerFacts(tx, opened));
+      await advanceCorner(db, merged, { kind: 'merged', contents: {} });
+      await advanceCorner(db, merged, { kind: 'merged', contents: {} });
+      await closeCornerState(db, privateThread);
+      await closeCornerState(db, closed);
+      await closeCornerState(db, closed);
+      const wakes = await subscriptionWakes(db);
+      expect(wakes.map(row => [row.subscription_id, row.room_id, row.event, row.payload.threadId, row.visibility])
+        .sort()).toEqual([
+          [onMerge.id, subscriber, 'merged', merged, 'hidden'],
+          [onChildMerge.id, ROOM, 'merged', merged, 'hidden'],
+          [onClose.id, subscriber, 'corner-closed', closed, 'hidden'],
+          [onOpen.id, ROOM, 'corner-opened', opened, 'hidden'],
+        ].sort());
+      expect((await listAgentSubscriptions(db, subscriber, AGENT)).subscriptions.map(row => row.id))
+        .toEqual([inaccessible.id]);
+      expect((await db.query(`SELECT id FROM messages WHERE system_event->>'kind'='corner-closed'`)).rowCount).toBe(0);
     } finally { await db.close(); }
   });
 });

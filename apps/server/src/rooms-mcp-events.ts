@@ -216,7 +216,8 @@ export function mcpCommandWakeSql(first: number, mentionDelivery: boolean): { ct
       CROSS JOIN LATERAL (SELECT COALESCE(command.message->'route'->'from',command.private_payload->'route'->'from',
           jsonb_build_object('agent',COALESCE(command.private_payload->>'authorId',source.author_id),
             'place',COALESCE(command.private_payload->>'fromRoomId',source.room_id::text,command.room_id::text))) origin,
-        left(COALESCE(command.private_payload->>'text',source.text),16000) AS body,
+        left(COALESCE(CASE WHEN source.system_event->>'kind'='subscription-fired' THEN command.message->>'body' END,
+          command.private_payload->>'text',source.text),16000) AS body,
         COALESCE(command.message->'attachments',command.private_payload->'attachments',source.attachments,'[]'::jsonb) AS files,
         (command.reason=ANY(${requests}::text[]) OR command.reason='reply' AND command.private_payload->>'messageAsk' IS NOT NULL) AS needed) wake_data
       LEFT JOIN identities sender ON sender.id=wake_data.origin->>'agent'

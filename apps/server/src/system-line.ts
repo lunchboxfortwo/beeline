@@ -1,6 +1,7 @@
 import { githubProviderKey } from './providers/index.js';
 import { restoreRoomMemberships } from './membership-join.js';
 import { roomEventSubscriptions } from './agent-subscriptions.js';
+import { fireRoomSubscription } from './room-subscription-wake.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { approvalAsk } from './tray-approval-ask.js';
@@ -492,7 +493,7 @@ export async function systemLine(
   );
   const id = input.id ?? randomBytes(32).toString('hex');
   let subscriptions: Awaited<ReturnType<typeof roomEventSubscriptions>> = [];
-  const passive = ['corner-opened', 'opened', 'merged', 'closed', 'reopened'].includes(input.kind ?? '');
+  const passive = ['corner-opened', 'corner-closed', 'opened', 'merged', 'closed', 'reopened'].includes(input.kind ?? '');
   let wakes = passive ? [] : [...new Set(input.wakes ?? [])];
   // Only an event carries a cascade. A line with no kind is one nothing reacts
   // to, so it has no causal trace.
@@ -537,22 +538,11 @@ export async function systemLine(
         causeId: input.causeId,
         commandId: input.commandId,
       });
-      if (input.kind && isSubscribableEventKind(input.kind) && subscriptions.some(row => row.prompt !== null)) {
-        for (const subscription of subscriptions.filter(row => row.prompt !== null)) {
-          if (input.kind === 'corner-opened' && subscription.agent_id === input.subject.id) continue;
-          const firedId = createHash('sha256').update(`room-subscription:${id}:${subscription.id}`).digest('hex');
-          const fired = await systemLine(db, {
-            id: firedId, roomId: input.roomId, authorId: SYSTEM_IDENTITY_ID,
-            subject: { kind: 'system', id: SYSTEM_IDENTITY_ID, name: systemMessage("system-line.beeline") },
-            verb: systemMessage("system-line.received"), object: systemMessage("system-line.a-room-event"), consequence: input.kind,
-            kind: 'subscription-fired', causeId: id, wakes: [subscription.agent_id],
-            payload: { source: 'room', event: input.kind, text },
-            subscriptionId: subscription.id,
-            subscriptionPrompt: subscription.prompt!,
-            subscriptionWorkflowSlug: subscription.workflow_slug ?? undefined,
-          });
-          if (fired.inserted) await db.query(`UPDATE agent_subscriptions
-            SET last_fired_at=now(),fired_count=fired_count+1 WHERE id=$1`, [subscription.id]);
+      if (input.kind) {
+        for (const subscription of subscriptions) {
+          if (subscription.prompt !== null) {
+            await fireRoomSubscription(db, { ...subscription, prompt: subscription.prompt }, input.kind, id, { text }, id);
+          }
         }
       }
     }

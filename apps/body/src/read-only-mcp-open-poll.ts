@@ -637,6 +637,7 @@ async function executeResourceTool(
         'workflowName',
         'source',
         'event',
+        'filter',
         'repository',
         'channelId',
         'channelName',

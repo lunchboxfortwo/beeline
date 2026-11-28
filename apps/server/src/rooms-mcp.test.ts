@@ -1,5 +1,7 @@
 import { MCP_WEBHOOK_TABLE,POSTGRES_LIVE_CHANNEL } from './postgres-live-notifications.js';
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
+import { closeCornerState } from './corner-close.js';
+import { createCornerFacts } from './corner-lifecycle.js';
 import { AGENT,backfillMcpMemberAvatars,Client,createAgentCommand,createHash,createServer,deliverMcpMemberWebhooks,describe,ensureMcpMember,expect,fixtureScope1,it,opaque,openSecrets,OTHER,pendingMcpWakes,phoneFetch,postMcpWebhook,randomBytes,randomUUID,recordSigninAttempt,ROOM,routeHumanMessage,runMcpWebhookDelivery,StreamableHTTPClientTransport,tokenHash,USER,vi,Webhook,WORKSPACE,type AddressInfo } from './test-support-rooms-mcp.test-support.js';
 
 describe('chats connector HTTP OAuth and MCP', () => {
@@ -416,6 +418,38 @@ const scope1 = fixtureScope1();
       expect((await scope1.db.query('SELECT state FROM agent_commands WHERE id=$1', [sent.id])).rows)
         .toEqual([{ state: 'complete' }]);
     } finally { await unlisten(); }
+  });
+
+  it('creates and lists one-shot thread subscriptions and delivers their prompt to the wake webhook', async () => {
+    const { client, member, token, params } = await scope1.eventFixture();
+    const threadId = randomUUID();
+    await scope1.db.query(`INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Dependency')`,
+      [threadId, WORKSPACE, ROOM]);
+    await createCornerFacts(scope1.db, threadId);
+    const delivery = await scope1.eventCall(token, 'events/subscribe', { ...params, name: 'wake' });
+    expect(delivery.error).toBeUndefined();
+    const prompt = 'Check the dependency after close.';
+    const result = await client.callTool({ name: 'wake', arguments: {
+      address: ROOM, action: 'create', trigger: 'event', title: 'Watch dependency', when: 'On dependency close',
+      source: 'room', event: 'corner-closed', prompt, filter: { threadId }, maxRuns: 1,
+    } });
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    const created = scope1.data(result);
+    expect(created).toMatchObject({ filter: { threadId }, maxRuns: 1 });
+    const list = async () => scope1.data(await client.callTool({
+      name: 'wake', arguments: { address: ROOM, action: 'list' },
+    })).subscriptions.subscriptions;
+    expect(await list()).toContainEqual(expect.objectContaining({ id: created.id, filter: { threadId }, maxRuns: 1 }));
+    await closeCornerState(scope1.db, threadId);
+    expect(await list()).toEqual([]);
+    const pending = (await pendingMcpWakes(scope1.db, member)).find(wake => wake.reason === 'subscribed_event');
+    expect(pending?.text).toContain(prompt);
+    expect(pending?.text).toContain(threadId);
+    const webhook = (await scope1.db.query<{ body: string }>(
+      'SELECT body FROM rooms_mcp_event_deliveries WHERE command_id=$1', [pending?.id],
+    )).rows;
+    expect(webhook).toHaveLength(1);
+    expect(JSON.parse(webhook[0]!.body).data.text).toBe(pending?.text);
   });
 
   it('MCP-WAKE-1: a subscribed member gets one signed wake for an order, a report, and a thread assignment', async () => {

@@ -513,6 +513,7 @@ async finishClose(meterClose: Promise<void>) { return voiceRoomRuntimeFinishClos
         ctx.observe(() => ctx.service.db.query<{ name: string }>(
           `SELECT btrim(title) AS name FROM agent_subscriptions
            WHERE room_id=$1 AND source='webhook' AND btrim(title)<>''
+             AND (max_runs IS NULL OR fired_count < max_runs)
            GROUP BY btrim(title) ORDER BY name LIMIT 80`, [ctx.roomId])),
         ctx.service.memberNames ? ctx.observe(() => ctx.service.memberNames(ctx.roomId)) : Promise.resolve([]),
         ctx.refreshSpeakingSpeed(human),
