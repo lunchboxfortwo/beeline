@@ -359,4 +359,37 @@ describe('agent subscriptions', () => {
         [AGENT])).rowCount).toBe(1);
     } finally { await db.close(); }
   });
+
+  it('wakes a pull_request.closed subscriber when the Beeline app merges a pull request', async () => {
+    const db = await fixture();
+    try {
+      const subscription = await createAgentSubscription(db, AGENT, {
+        title: 'Watch pull request closure', when: 'On pull request closure',
+        roomId: ROOM, source: 'repository', event: 'pull_request.closed', repository: 'owner/repo',
+        prompt: 'Check dependent work after a merge.',
+      });
+      const operations = new GitHubOperations(db, {} as GitHubOAuthClient, {} as GitHubAppClient, 'secret');
+      const payload = {
+        installation: { id: 77 }, action: 'closed', repository: { full_name: 'owner/repo' },
+        sender: { login: 'beeline-app[bot]' },
+        pull_request: { number: 42, title: 'Fix a bug', html_url: 'https://github.com/owner/repo/pull/42', merged: true },
+      };
+
+      await operations.processWebhook('pull_request', payload, 'merge-delivery');
+      await operations.processWebhook('pull_request', payload, 'merge-delivery');
+
+      const wakes = (await db.query(
+        `SELECT message.system_event FROM agent_commands command
+         JOIN messages message ON message.id=command.source_message_id
+         WHERE command.room_id=$1 AND command.agent_id=$2 AND command.reason='subscribed_event'`,
+        [ROOM, AGENT],
+      )).rows;
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]!.system_event).toMatchObject({
+        kind: 'subscription-fired', subscriptionId: subscription.id, subscriptionPrompt: 'Check dependent work after a merge.',
+        payload: { event: 'pull_request.closed', actor: 'beeline-app[bot]', number: 42, merged: true },
+      });
+      expect((await listAgentSubscriptions(db, ROOM, AGENT)).subscriptions[0]?.firedCount).toBe(1);
+    } finally { await db.close(); }
+  });
 });
