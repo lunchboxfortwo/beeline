@@ -132,6 +132,11 @@ import { daemonWriteResult } from './corner-messages.js';
           if (grant.target.trim() !== target) continue;
           if (wantsWrite && !pathGrantAllowsWrite(grant.capabilities)) continue;
         }
+        // Only a person's Always stands in for a new ask. A yolo row is also
+        // 'approved', but each yolo request keeps its own grant and TTL.
+        const decided = await ctx.database.query(
+          `SELECT 1 FROM agent_grants WHERE id::text=$1 AND NOT auto`, [grant.grantId]);
+        if (!decided.rowCount) continue;
         return { grantId: grant.grantId, status: 'approved' as const, auto: true, messageId: undefined };
       }
     }

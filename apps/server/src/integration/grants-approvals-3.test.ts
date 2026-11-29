@@ -527,6 +527,19 @@ const fixture = monolithFixture();
     expect((await counts()).grants).toBe(before.grants + 1);
   });
 
+  it('grant-repeat-4: a repeated yolo path request gets its own grant and TTL', async () => {
+    await fixture.database.query(`UPDATE agents SET yolo_mode=true WHERE agent_id=$1`, [AGENT]);
+    const first = await askGrant({ kind: 'path', target: '/host/cache', capabilities: 'write', ttlSeconds: 60 });
+    expect(first).toMatchObject({ status: 'approved', auto: true });
+    const again = await askGrant({ kind: 'path', target: '/host/cache', capabilities: 'write', ttlSeconds: 3600 });
+    expect(again).toMatchObject({ status: 'approved', auto: true });
+    expect(again.grantId).not.toBe(first.grantId);
+    const ttl = (await fixture.database.query<{ seconds: number }>(
+      `SELECT extract(epoch FROM expires_at-created_at)::int seconds FROM agent_grants WHERE id::text=$1`, [again.grantId],
+    )).rows[0]!.seconds;
+    expect(ttl).toBeGreaterThan(3500);
+  });
+
   it.each([false, true])('shared host emulator needs no human approval with yolo=%s', async yolo => {
     await fixture.database.query(`UPDATE agents SET yolo_mode=$2 WHERE agent_id=$1`, [AGENT, yolo]);
     const ask = await (await fixture.daemonOperation('requestAgentGrant', {
