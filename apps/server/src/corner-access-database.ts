@@ -16,6 +16,10 @@ export class CornerAccessDatabase implements SqlDatabase {
     return this.database.backgroundWork;
   }
 
+  get inTransaction() {
+    return this.database.inTransaction;
+  }
+
   query<Row extends QueryResultRow = QueryResultRow>(
     sql: string,
     values?: unknown[],

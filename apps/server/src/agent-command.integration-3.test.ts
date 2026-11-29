@@ -1,5 +1,6 @@
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
 import { randomUUID } from 'node:crypto';
+import { vi } from 'vitest';
 import { cornerIdleSql } from './corner-idle.js';
 import { expect, it, insertCornerFacts, DaemonService, LiveHub, createAgentCommand, SYSTEM_IDENTITY_ID, ensureSystemIdentity, advanceCorner, H, A, B, P, W, R, C, id, stopProofPostgresUrl, db, phone, daemon, live, commands, send, helperOwner, claim, result, rootFixture, type SqlDatabase } from './test-support-agent-command.integration.test-support.js';
 
@@ -305,6 +306,55 @@ it('keeps drafts until the answer commits despite an early success diagnostic', 
       )
     ).rowCount,
   ).toBe(0);
+});
+
+it('saves reply steps with NUL stripped and other characters intact', async () => {
+  await send('@hoots run a tool');
+  const [command] = await commands();
+  await claim(command!);
+  const literalEscape = String.raw`\u0000`;
+  const step = { kind: 'tool' as const, title: 'Run shell', status: 'completed' as const, operation: 'execute',
+    output: `before\0after\n\t\u0001 ${literalEscape}` };
+  const final = await result(command!, 'Tool finished.', 'g1', { steps: [step], queuedRequestIds: [command!.id] });
+  expect(final).toMatchObject({ completed: true, published: true });
+  expect((await db.query('SELECT activity FROM messages WHERE id=$1', [final.id])).rows[0]?.activity)
+    .toEqual([{ ...step, output: `beforeafter\n\t\u0001 ${literalEscape}` }]);
+  const room = await phone.readRoom(R, H);
+  expect(room?.messages.find(message => message.id === final.id)?.activity)
+    .toEqual([expect.objectContaining({ kind: 'tool', title: step.title, output: expect.stringContaining('beforeafter') })]);
+});
+
+it('commits the reply and cleans up the turn when its activity write fails', async () => {
+  await send('@hoots run a tool', C);
+  const [command] = await commands(A, C);
+  await claim(command!);
+  const requestId = command!.turnRequestId;
+  const turn = [C, A, requestId];
+  await daemon.execute('postAgentDraft', { roomId: C, agentId: A, requestId, turnId: requestId, text: 'Draft' }, A);
+  await db.query(`INSERT INTO agent_pending_attachments(room_id,agent_id,request_id,url,name,mime_type,size)
+    VALUES($1,$2,$3,'http://test/file','file.txt','text/plain',1)`, turn);
+  const readCleanupState = async () => (await db.query(`SELECT status,
+    EXISTS(SELECT 1 FROM live_outputs WHERE room_id=$1 AND agent_id=$2 AND turn_id=$3 AND kind='draft') AS draft,
+    EXISTS(SELECT 1 FROM agent_pending_attachments WHERE room_id=$1 AND agent_id=$2 AND request_id=$3) AS attachment
+    FROM agent_turns WHERE room_id=$1 AND agent_id=$2 AND request_id=$3`, turn)).rows[0];
+  expect(await readCleanupState()).toEqual({ status: 'working', draft: true, attachment: true });
+
+  await db.query(`ALTER TABLE messages ADD CONSTRAINT reject_test_activity
+    CHECK (NOT (activity @> '[{"title":"Force activity failure"}]'::jsonb))`);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const final = await result(command!, 'Tool finished.', 'g1', {
+      steps: [{ kind: 'tool', title: 'Force activity failure' }], queuedRequestIds: [command!.id],
+    });
+    expect(warn).toHaveBeenCalledWith('[answer] optional activity omitted:', expect.objectContaining({ code: '23514' }));
+    expect(final).toMatchObject({ completed: true, published: true });
+    expect((await db.query('SELECT text,activity FROM messages WHERE id=$1', [final.id])).rows[0])
+      .toEqual({ text: 'Tool finished.', activity: null });
+    expect(await readCleanupState()).toEqual({ status: 'complete', draft: false, attachment: false });
+  } finally {
+    warn.mockRestore();
+    await db.query('ALTER TABLE messages DROP CONSTRAINT reject_test_activity');
+  }
 });
 
 

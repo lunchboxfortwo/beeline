@@ -16,7 +16,7 @@ import { queuedWorkflowWakeDetail,squireDecisionDetail,type WorkflowWakeCard } f
 import { repairAgentPost } from './agent-post-text.js';
 import { subscriptionPromptBody } from './agent-subscriptions.js';
 import { endAgentTurn, PERSON_STOP_REASON } from './agent-turn-end.js';
-import { holdFinalAfterReply,recordAnswerActivity } from './answer-activity.js';
+import { finishPublishedAnswer,holdFinalAfterReply } from './answer-activity.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { cornerLifecycleSql } from './corner-github-cache.js';
 import { currentIdleReportSql } from './corner-idle.js';
@@ -25,18 +25,15 @@ import { cornerOpeningSql } from './corner-opening.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { cornerImplementerSql } from './corner-worker.js';
 import type { SqlDatabase } from './database.js';
-import { recordStarPromptReply } from './github-star-prompt.js';
-import { observeQueuedAnswer } from './signin-funnel.js';
 import { hasSystemReportMention,isChannelMentionToken,typedMentionHandles } from './message-mentions.js';
 import { mcpCommandWakeSql } from './rooms-mcp-events.js';
 import { recordMcpMemberWebhook,queuedMentionKind,recordQueuedMention,noteOfflineConnectors } from './rooms-mcp-members.js';
 import { cleanVoiceReply } from './voice-reply.js';
 import { assertMemberTranscript,modelText,systemText,type AgentVoice,type Composed,type MemberText,type SystemAuthorId } from './message-origin.js';
 import { peerReplyWakeInput,type PeerReplyWakeOutput } from './peer-reply-wake.js';
+import { pgJsonText, pgText } from './postgres-text.js';
 type Attachment = NonNullable<PrivateCommandPayload['attachments']>[number];
-/** Sanitizing keeps the text's declared origin. */
-const pgText=<Text extends string>(value:Text)=>value.replace(/[\u0000\uD800-\uDFFF]/gu,'\uFFFD') as Text;
-const json=(value:unknown)=>JSON.stringify(value,(_key,part)=>typeof part==='string'?pgText(part):part);
+const json=(value:unknown)=>pgJsonText(JSON.stringify(value));
 /**
  * One queue per agent: source + explicit targets -> eligibility -> pending item
  * (same transaction) -> complete once its answer is posted to return_room_id,
@@ -976,24 +973,6 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
     return { ...(stored ? {id,messageId:id,createdAt} : {}), stored, visible, receipt, woken, notWoken,
       completed:false,published:stored,delivered:stored };
   });
-  // Optional history and cleanup cannot hold the committed publication receipt.
-  const messageId = published.messageId;
-  if (completedNow) {
-    const after=()=>Promise.all([
-        ...(messageId && !suppressedFinal ? [
-          observeQueuedAnswer(database,messageId,agentId).catch(error=>console.warn('[answer] optional onboarding observation omitted:',error)),
-          recordStarPromptReply(database,{roomId:input.roomId,agentId,requestId:input.requestId ?? '',messageId})
-            .catch(error=>console.warn('[answer] optional star reply counter omitted:',error)),
-          recordAnswerActivity(database,agentId,messageId,input).catch(error=>console.warn('[answer] optional activity omitted:',error)),
-        ] : []),
-        database.query(`SELECT beeline_record_agent_answer(id,false,NULL) FROM agent_commands
-          WHERE room_id=$1 AND agent_id=$2 AND turn_request_id=$3`,[input.roomId,agentId,input.requestId ?? null])
-          .catch(error=>console.warn('[answer] optional turn status omitted:',error)),
-        database.query('DELETE FROM agent_pending_attachments WHERE room_id=$1 AND agent_id=$2 AND request_id=$3',
-          [input.roomId,agentId,input.requestId ?? null]).catch(error=>console.warn('[answer] optional media cleanup omitted:',error)),
-      ]).then(()=>undefined);
-    const background=CornerAccessDatabase.physical(database).backgroundWork;
-    if (background) background.run(after); else void after();
-  }
+  if (completedNow) await finishPublishedAnswer(database, agentId, input, suppressedFinal ? undefined : published.messageId);
   return published;
 }
