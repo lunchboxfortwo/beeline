@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   openArtifactInBrowserOrExplain: vi.fn(),
   artifactPdfLocalUri: vi.fn(),
   copyPicture: vi.fn(async () => true),
-  sharePicture: vi.fn(),
+  downloadArtifact: vi.fn(),
   showPictureActions: vi.fn(),
   copyText: vi.fn(async () => true),
   onClose: vi.fn(),
@@ -79,7 +79,7 @@ vi.mock('@/buzz/artifact-link', () => ({
 }));
 vi.mock('@/buzz/picture-actions', () => ({
   copyPicture: mocks.copyPicture,
-  sharePicture: mocks.sharePicture,
+  downloadArtifact: mocks.downloadArtifact,
   showPictureActions: mocks.showPictureActions,
 }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: mocks.copyText }));
@@ -117,7 +117,8 @@ vi.mock('@/components/buzz/ViewerConversationDock', () => ({
 
 import { ARTIFACT_DEFAULT_CANVAS } from '@/buzz/artifact';
 import { ArtifactViewerSandbox, ArtifactViewerScreen } from './ArtifactViewer';
-import { SafeBottom, SafeTop } from '@/ui/grammar';
+import { Btn, SafeBottom, SafeTop } from '@/ui/grammar';
+import { ViewerAction, ViewerHeader } from '@/ui/screens/viewers/ViewerChrome';
 
 const originalConsoleError = console.error;
 beforeAll(() => {
@@ -174,14 +175,51 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     act(() => renderer.unmount());
   });
 
-  it('Reopen restarts an interactive artifact from its first frame', () => {
-    const renderer = render(<ArtifactViewerScreen
-      attachment={attachment({ mimeType: 'application/vnd.beeline.game+html', title: 'Race' })}
-      onClose={mocks.onClose}
-    />);
-    const first = renderer.root.findByType('RunnableArtifact' as any);
-    act(() => renderer.root.findByProps({ testID: 'artifact-viewer-reopen' }).props.onPress());
-    expect(renderer.root.findByType('RunnableArtifact' as any)).not.toBe(first);
+  // One action set in one order (approved viewer mock v4): Copy for code,
+  // text and images only; Download and Open in browser on every file; Close.
+  it.each([
+    ['PDF', 'application/pdf', ['Download', 'Open in browser', 'Close artifact viewer']],
+    ['interactive', 'application/vnd.beeline.game+html', ['Download', 'Open in browser', 'Close artifact viewer']],
+    ['HTML', 'text/html', ['Download', 'Open in browser', 'Close artifact viewer']],
+    ['SVG', 'image/svg+xml', ['Download', 'Open in browser', 'Close artifact viewer']],
+    ['Markdown', 'text/markdown', ['Download', 'Open in browser', 'Close artifact viewer']],
+    ['text', 'text/plain', ['Copy text', 'Download', 'Open in browser', 'Close artifact viewer']],
+    ['image', 'image/png', ['Copy image', 'Download', 'Open in browser', 'Close artifact viewer']],
+    ['unknown', 'application/zip', ['Download', 'Open in browser', 'Close artifact viewer']],
+  ])('a %s file shows its glyph actions in order, with Open in browser and no Reopen', async (_kind, mimeType, labels) => {
+    mocks.openArtifactInBrowserOrExplain.mockClear();
+    mocks.downloadArtifact.mockClear();
+    mocks.fetchArtifactText.mockResolvedValue('notes');
+    mocks.fetchArtifactBytes.mockResolvedValue(new TextEncoder().encode('<p>mock</p>'));
+    mocks.artifactPdfLocalUri.mockResolvedValue('file:///cache/spec.pdf');
+    const file = attachment({ mimeType, name: 'file', title: 'File' });
+    const renderer = render(<ArtifactViewerScreen attachment={file} onClose={mocks.onClose} />);
+    await flush();
+    const header = renderer.root.findAllByType(ViewerHeader)[0]!;
+    const actions = header.findAllByType(ViewerAction);
+    expect(actions.map((action: any) => action.props.label)).toEqual(labels);
+    expect(header.findAllByType(Btn).map((button: any) => button.props.kind)).toEqual(labels.map(() => 'icon'));
+    expect(renderer.root.findAll((node: any) => typeof node.props.testID === 'string' && node.props.testID.endsWith('-reopen'))).toHaveLength(0);
+    await act(async () => {
+      renderer.root.findByProps({ testID: 'artifact-viewer-open-browser' }).props.onPress();
+      renderer.root.findByProps({ testID: 'artifact-viewer-download' }).props.onPress();
+    });
+    expect(mocks.openArtifactInBrowserOrExplain).toHaveBeenCalledWith(file);
+    expect(mocks.downloadArtifact).toHaveBeenCalledWith(file);
+    act(() => renderer.unmount());
+    mocks.openArtifactInBrowserOrExplain.mockClear();
+  });
+
+  it('copies a text file whole from the header', async () => {
+    mocks.copyText.mockClear();
+    mocks.fetchArtifactText.mockResolvedValue('line one\nline two');
+    const notes = attachment({ mimeType: 'text/plain', name: 'notes.txt' });
+    const renderer = render(<ArtifactViewerScreen attachment={notes} onClose={mocks.onClose} />);
+    await flush();
+    await act(async () => { renderer.root.findByProps({ testID: 'artifact-viewer-copy' }).props.onPress(); });
+    await flush();
+    expect(mocks.fetchArtifactText).toHaveBeenCalledWith(notes);
+    expect(mocks.copyText).toHaveBeenCalledWith('line one\nline two');
   });
 
   it('renders code in the existing viewer shell and copies the complete document', async () => {
@@ -422,19 +460,19 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     }
   });
 
-  it('gives a full-screen picture the same direct copy, share, and long-press actions', async () => {
+  it('gives a full-screen picture direct copy, download, and long-press actions', async () => {
     const photo = attachment({ mimeType: 'image/jpeg', name: 'photo.jpg', title: 'Photo' });
     const renderer = render(<ArtifactViewerScreen attachment={photo} onClose={mocks.onClose} />);
     await flush();
 
     await act(async () => {
       renderer.root.findByProps({ testID: 'artifact-viewer-copy' }).props.onPress();
-      renderer.root.findByProps({ testID: 'artifact-viewer-share' }).props.onPress();
+      renderer.root.findByProps({ testID: 'artifact-viewer-download' }).props.onPress();
       renderer.root.findByProps({ testID: 'artifact-viewer-image-actions' }).props.onLongPress();
     });
 
     expect(mocks.copyPicture).toHaveBeenCalledWith(photo);
-    expect(mocks.sharePicture).toHaveBeenCalledWith(photo);
+    expect(mocks.downloadArtifact).toHaveBeenCalledWith(photo);
     expect(mocks.showPictureActions).toHaveBeenCalledWith(photo);
   });
 
@@ -482,17 +520,17 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     console.log('Reproduction PHOTO-SWIPE-1 demonstrated: Third → right swipe → Second → left swipe → Third; boundaries wrap within the message');
   });
 
-  it('updates the title, Copy, Share and long press to the picture reached by a swipe', async () => {
+  it('updates the title, Copy, Download and long press to the picture reached by a swipe', async () => {
     const renderer = gallery();
     swipe(renderer, 120);
     expect(renderer.root.findAllByType('Text' as any)[0].props.children).toBe('Second');
     await act(async () => {
       renderer.root.findByProps({ testID: 'artifact-viewer-copy' }).props.onPress();
-      renderer.root.findByProps({ testID: 'artifact-viewer-share' }).props.onPress();
+      renderer.root.findByProps({ testID: 'artifact-viewer-download' }).props.onPress();
       renderer.root.findByProps({ testID: 'artifact-viewer-image-actions' }).props.onLongPress();
     });
     expect(mocks.copyPicture).toHaveBeenLastCalledWith(photos[1]);
-    expect(mocks.sharePicture).toHaveBeenLastCalledWith(photos[1]);
+    expect(mocks.downloadArtifact).toHaveBeenLastCalledWith(photos[1]);
     expect(mocks.showPictureActions).toHaveBeenLastCalledWith(photos[1]);
   });
 
@@ -581,19 +619,6 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     expect(renderer.root.findAllByProps({ testID: 'artifact-viewer-photo-position' })).toHaveLength(0);
     expect(renderer.root.findAllByProps({ testID: 'artifact-viewer-photo-next' })).toHaveLength(0);
     expect(renderer.root.findAllByProps({ testID: 'artifact-viewer-photo-previous' })).toHaveLength(0);
-  });
-
-  it('does not add picture controls to other full-screen artifacts', async () => {
-    mocks.fetchArtifactText.mockResolvedValue('notes');
-    const renderer = render(
-      <ArtifactViewerScreen
-        attachment={attachment({ mimeType: 'text/plain', name: 'notes.txt' })}
-        onClose={mocks.onClose}
-      />,
-    );
-    await flush();
-    expect(renderer.root.findAllByProps({ testID: 'artifact-viewer-copy' })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ testID: 'artifact-viewer-share' })).toHaveLength(0);
   });
 
   it.each([

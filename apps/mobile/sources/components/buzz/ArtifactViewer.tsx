@@ -3,22 +3,23 @@ import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { FillView } from '@/ui/grammar';
-import { Copy as CopyIcon, RefreshCw, Share2 } from 'lucide-react-native';
+import { Copy as CopyIcon, Download, ExternalLink } from 'lucide-react-native';
 import type { AttachmentReference } from '@beeline/buzz-client';
 
 import { artifactFormat, createInitialLoadGuard, wrapArtifactMarkup } from '@/buzz/artifact';
 import { authorKindLine } from '@/buzz/artifact-group';
-import { artifactPdfLocalUri, fetchArtifactBytes, openArtifactInBrowserOrExplain, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';
+import { artifactPdfLocalUri, fetchArtifactBytes, fetchArtifactText, openArtifactInBrowserOrExplain, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';
 import { artifactWebViewProps } from '@/components/buzz/artifact-webview';
 import { useSandboxWebView, useSandboxWebViewStatus } from '@/components/buzz/sandbox-webview';
 import { ArtifactText } from '@/components/buzz/ArtifactMedia';
 import { ZoomableArtifactImage } from '@/components/buzz/ZoomableArtifactImage';
 import { ArtifactPdfView } from '@/components/buzz/ArtifactPdfView';
+import { ARTIFACT_PDF_STALL_MS, pdfDownloadAllowance } from '@/buzz/artifact-pdf';
 import { ArtifactMarkdown, ArtifactMarkdownBody } from './ArtifactMarkdown';
 import { CodeHighlighter } from '@/components/buzz/CodeHighlighter';
 import type { CodeDocument } from '@/buzz/code-document';
 import * as Clipboard from 'expo-clipboard';
-import { copyPicture, sharePicture } from '@/buzz/picture-actions';
+import { copyPicture, downloadArtifact } from '@/buzz/picture-actions';
 import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import { ViewerConversationDock } from '@/components/buzz/ViewerConversationDock';
 import { RunnableArtifact } from './RunnableArtifact';
@@ -82,8 +83,21 @@ export function ArtifactViewerScreen({
   // translucent under both system bars on Android's mandatory edge-to-edge),
   // so the header clears the status tray the way every full-screen surface does.
   const { showCopied, showCopyFailed, toast } = useCopiedToast('artifact-viewer-copied');
-  // Reopen restarts an interactive artifact from its first frame.
-  const [runKey, setRunKey] = useState(0);
+  const copied = (copiedText: string, failedText: string) => (done: boolean) =>
+    done ? showCopied(copiedText) : showCopyFailed(failedText);
+  // One action set in one order (approved viewer mock v4): Copy for code,
+  // text and images; Download and Open in browser for every file; then Close.
+  // An interactive file has no Reopen: closing and opening it restarts it.
+  const copy = format === 'code' && document ? {
+    label: 'Copy code',
+    run: () => Clipboard.setStringAsync(document.code).then(copied('Code copied to clipboard', "Couldn't copy code")),
+  } : attachment && format === 'text' ? {
+    label: 'Copy text',
+    run: () => fetchArtifactText(attachment).then(Clipboard.setStringAsync).then(copied('Text copied to clipboard', "Couldn't copy text")),
+  } : attachment && format === 'image' ? {
+    label: 'Copy image',
+    run: () => copyPicture(attachment).then(copied('Image copied to clipboard', "Couldn't copy image")),
+  } : null;
   return (
     <ViewerScreen testID="artifact-viewer">
       <ViewerHeader
@@ -96,38 +110,17 @@ export function ArtifactViewerScreen({
         closeTestID="artifact-viewer-close"
       >
         {paging.paged ? <ViewerPosition index={paging.index} count={paging.count} noun={noun} /> : null}
-        {format === 'game' ? (
-          <ViewerAction compact={paging.paged} label="Reopen" title="Reopen" icon={RefreshCw}
-            onPress={() => setRunKey((key) => key + 1)} testID="artifact-viewer-reopen" />
-        ) : format === 'code' && document ? (
-          <ViewerAction iconOnly compact={paging.paged}
-            label="Copy code"
-            title="Copy"
-            icon={CopyIcon}
-            onPress={() =>
-              void Clipboard.setStringAsync(document.code).then(
-                (copied) =>
-                  copied ? showCopied('Code copied to clipboard') : showCopyFailed("Couldn't copy code"),
-                () => showCopyFailed("Couldn't copy code"),
-              )
-            }
-            testID="artifact-viewer-copy"
-          />
-        ) : format === 'image' ? (
+        {copy ? (
+          <ViewerAction label={copy.label} icon={CopyIcon}
+            onPress={() => void copy.run().catch(() => showCopyFailed(`Couldn't ${copy.label.toLowerCase()}`))}
+            testID="artifact-viewer-copy" />
+        ) : null}
+        {attachment ? (
           <>
-            <ViewerAction iconOnly compact={paging.paged}
-              label="Copy image"
-              title="Copy"
-              icon={CopyIcon}
-              onPress={() =>
-                void copyPicture(attachment!).then((copied) =>
-                  copied ? showCopied('Image copied to clipboard') : showCopyFailed("Couldn't copy image"),
-                )
-              }
-              testID="artifact-viewer-copy"
-            />
-            <ViewerAction iconOnly compact={paging.paged} label="Share image" title="Share" icon={Share2}
-              onPress={() => void sharePicture(attachment!)} testID="artifact-viewer-share" />
+            <ViewerAction label="Download" icon={Download}
+              onPress={() => void downloadArtifact(attachment)} testID="artifact-viewer-download" />
+            <ViewerAction label="Open in browser" icon={ExternalLink}
+              onPress={() => void openArtifactInBrowserOrExplain(attachment)} testID="artifact-viewer-open-browser" />
           </>
         ) : null}
       </ViewerHeader>
@@ -153,7 +146,7 @@ export function ArtifactViewerScreen({
         ) : format === 'text' ? (
           <ArtifactText attachment={attachment!} crop={false} testID="artifact-viewer-text" />
         ) : format === 'game' ? (
-          <RunnableArtifact key={runKey} attachment={attachment!} />
+          <RunnableArtifact attachment={attachment!} />
         ) : format === 'pdf' && Platform.OS !== 'ios' ? (
           <ArtifactPdfView attachment={attachment!} mode="viewer" testID="artifact-viewer-pdf" />
         ) : (
@@ -218,6 +211,15 @@ export function ArtifactViewerSandbox({
   }, [attachment, format, recovery]);
   const WebView = useSandboxWebView();
   const webviewStatus = useSandboxWebViewStatus();
+  const shown = Boolean(source && WebView);
+  useEffect(() => {
+    // A read or a renderer that never arrives still ends: the iOS PDF and the
+    // markup pages get the same bound as the pdf.js document.
+    if (shown || failed || unpreviewable) return;
+    const timer = setTimeout(() => setFailed('This file did not finish loading.'),
+      source ? ARTIFACT_PDF_STALL_MS : pdfDownloadAllowance(attachment.size));
+    return () => clearTimeout(timer);
+  }, [attachment, shown, source, failed, unpreviewable, recovery]);
   useEffect(() => {
     // The renderer never became available (the dynamic import failed): the
     // honest state is spoken, not an eternal "Loading…".
@@ -232,7 +234,10 @@ export function ArtifactViewerSandbox({
     );
   }
   if (failed) {
-    return <ViewerNotice title="Page unavailable" message={failed} testID="artifact-viewer-failed" />;
+    return format === 'pdf' ? (
+      <ViewerNotice title="PDF unavailable" message={failed}
+        onOpenInBrowser={() => void openArtifactInBrowserOrExplain(attachment)} testID="artifact-viewer-failed" />
+    ) : <ViewerNotice title="Page unavailable" message={failed} testID="artifact-viewer-failed" />;
   }
   if (source && WebView) {
     return (

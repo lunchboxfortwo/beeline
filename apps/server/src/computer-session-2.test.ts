@@ -305,6 +305,44 @@ const scope1 = fixtureScope1();
       expect(forwarded.some((message) => message.type === 'key' && message.key === 'v')).toBe(false);
       // Focus returns to the page view, so other shortcuts still reach the remote.
       expect(await evaluate<string>('document.activeElement.id')).toBe('canvas');
+      // Desktop click-to-type: embedded in the app, the page keeps the keys
+      // until Esc is pressed twice in a row, then hands them back to the app.
+      // The viewer's own CSP refuses child frames, so a separate host page
+      // embeds it the way the desktop app does.
+      const viewerUrl = await evaluate<string>('location.href');
+      const host = createServer((_request, response) => {
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end(`<!doctype html><body style="margin:0"><script>window.heard=[];window.loaded=false;
+          addEventListener('message',(event)=>{if(event.data&&event.data.type==='computer-keys-released')window.heard.push(event.data.id);});</script>
+          <iframe id="viewer" src="${viewerUrl}" onload="window.loaded=true" style="position:fixed;left:0;top:0;width:100%;height:100%;border:0"></iframe></body>`);
+      });
+      await new Promise<void>((resolve) => host.listen(0, '127.0.0.1', resolve));
+      try {
+        await command('Page.navigate', { url: `http://127.0.0.1:${(host.address() as AddressInfo).port}/` });
+        await until(async () => await evaluate<boolean>('window.loaded === true') || undefined, 30_000);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const heard = () => evaluate<string[]>('window.heard');
+        const key = async (name: string, code: number) => {
+          await command('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: code });
+          await command('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code });
+        };
+        // A click on the stream gives it the keys.
+        await mouse('mousePressed', 450, 350);
+        await mouse('mouseReleased', 450, 350);
+        // Another key between two Esc presses keeps the keys in the page.
+        await key('Escape', 27);
+        await key('a', 65);
+        await key('Escape', 27);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(await heard()).toEqual([]);
+        await key('Escape', 27);
+        await until(async () => (await heard()).length ? true : undefined);
+        expect(await heard()).toEqual([share.id]);
+      } finally {
+        await new Promise<void>((resolve) => host.close(() => resolve()));
+      }
+      await command('Page.navigate', { url: viewerUrl });
+      await until(async () => { try { return await layoutBox() ?? undefined; } catch { return undefined; } }, 30_000);
       // Reproduction R1: a phone in control keeps the keyboard button on a
       // remote sign-in window. That window's own keyboard does not open the
       // phone keyboard. Reproduction R2: focusing the keyboard does not scroll
@@ -335,6 +373,26 @@ const scope1 = fixtureScope1();
       expect(keyboardGeometry.height).toBe(44);
       expect(Math.abs(keyboardGeometry.dx)).toBeLessThan(0.5);
       expect(Math.abs(keyboardGeometry.dy)).toBeLessThan(0.5);
+      // Approved look: a round ink button with a canvas glyph, no outline and
+      // a soft shadow, the same 44 px as Talk to agent stacked above it.
+      // While the phone keyboard is open it shows the lighter ink.
+      await evaluate(`(() => { const root = document.documentElement.style;
+        root.setProperty('--beeline-ink', '#1c1917'); root.setProperty('--beeline-canvas', '#fafaf9'); root.setProperty('--beeline-secondary', '#44403c'); })()`);
+      const keyboardLook = () => evaluate<{ border: string; radius: string; fill: string; glyph: string; shadow: string }>(`(() => {
+        const style = getComputedStyle(document.getElementById('focus'));
+        return { border: style.borderTopWidth, radius: style.borderTopLeftRadius, fill: style.backgroundColor, glyph: style.color, shadow: style.boxShadow };
+      })()`);
+      expect(await keyboardLook()).toEqual({ border: '0px', radius: '50%', fill: 'rgb(28, 25, 23)', glyph: 'rgb(250, 250, 249)', shadow: 'rgba(0, 0, 0, 0.18) 0px 2px 10px 0px' });
+      await evaluate(`document.body.classList.add('beeline-keyboard')`);
+      expect((await keyboardLook()).fill).toBe('rgb(68, 64, 60)');
+      await evaluate(`document.body.classList.remove('beeline-keyboard')`);
+      // An Android WebView under a resized window never sees the viewport
+      // shrink, so the open look also follows the keyboard field's focus.
+      await command('Emulation.setFocusEmulationEnabled', { enabled: true });
+      await evaluate(`document.getElementById('keyboard').focus({ preventScroll: true })`);
+      expect((await keyboardLook()).fill).toBe('rgb(68, 64, 60)');
+      await evaluate(`document.getElementById('keyboard').blur()`);
+      expect((await keyboardLook()).fill).toBe('rgb(28, 25, 23)');
       expect(await evaluate<boolean>(`document.getElementById('beeline-paste') === null`)).toBe(true);
       await evaluate(`socket.dispatchEvent(new MessageEvent('message', {data:JSON.stringify({type:'navigation',url:'https://login.example/vnc.html'})}))`);
       expect(await evaluate<string>(`getComputedStyle(document.getElementById('bar')).display`)).not.toBe('none');

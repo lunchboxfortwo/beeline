@@ -45,6 +45,8 @@ export const DESIGN_ALLOWLIST: Readonly<Record<DesignRule, Readonly<Record<strin
   shadow: {
     'components/buzz/HullDialog.tsx':
       'HullDialog and HullActionSheet carry the one product-wide floating-surface shadow.',
+    'ui/screens/viewers/TalkDock.tsx':
+      'Owner-approved viewer mock v4: the collapsed Talk to agent glyph has no outline, so a soft shadow lifts it off the page it floats over.',
   },
   font: {},
   component: {},
