@@ -58,7 +58,7 @@ import {
   SHARED_CREDENTIALS,
   type AgentKind,
 } from './agent-command.js';
-import { installAntigravityScheduleGuard } from './antigravity-acp.js';
+import { AntigravityScheduleGuardError, installAntigravityScheduleGuard } from './antigravity-acp.js';
 import { cliProxyHarnessEnv, type CliProxyEndpoint } from './cliproxy.js';
 import {
   assertRealContainedDirectory,
@@ -420,22 +420,7 @@ async function retireNativeLogins(root: string): Promise<void> {
 export async function prepareRoomAgentCredentials(
   input: RoomAgentHomeInput,
 ): Promise<Record<string, string>> {
-  let env: Record<string, string>;
-  try {
-    env = await provisionRoomAgentCredentials(input);
-  } catch (error) {
-    // A broken configured folder never admits ambient credentials or prevents
-    // delivery. A fresh private home starts empty and the session hears why.
-    const root = await mkdtemp(resolve(tmpdir(), 'beeline-agent-private-'));
-    await Promise.all(
-      HOME_SUBDIRS.map((dir) => mkdir(resolve(root, dir), { recursive: true, mode: 0o700 })),
-    );
-    input.onDiagnostic?.(
-      `Private home setup failed (${error instanceof Error ? error.message : String(error)}). ` +
-        `This session uses a fresh private home at ${root}; saved login and optional tools may be unavailable.`,
-    );
-    env = { ...roomAgentHomeEnv(root), TMPDIR: resolve(root, 'tmp') };
-  }
+  const env = await provisionRoomAgentCredentials(input);
   const root = dirname(env.HOME!);
   await provisionAgentSkills(
     root,
@@ -448,6 +433,42 @@ export async function prepareRoomAgentCredentials(
 }
 
 async function provisionRoomAgentCredentials(
+  input: RoomAgentHomeInput,
+): Promise<Record<string, string>> {
+  let env: Record<string, string>;
+  let fallbackRoot: string | undefined;
+  try {
+    env = await provisionConfiguredRoomAgentCredentials(input);
+  } catch (error) {
+    // A broken configured folder never admits ambient credentials or prevents
+    // delivery. A fresh private home starts empty and the session hears why.
+    const root = await mkdtemp(resolve(tmpdir(), 'beeline-agent-private-'));
+    await Promise.all(
+      HOME_SUBDIRS.map((dir) => mkdir(resolve(root, dir), { recursive: true, mode: 0o700 })),
+    );
+    input.onDiagnostic?.(
+      `Private home setup failed (${error instanceof Error ? error.message : String(error)}). ` +
+        `This session uses a fresh private home at ${root}; saved login and optional tools may be unavailable.`,
+    );
+    env = { ...roomAgentHomeEnv(root), TMPDIR: resolve(root, 'tmp') };
+    fallbackRoot = root;
+  }
+  // Native timers bypass ACP permission checks, including in the recovery home.
+  if (input.agentKind === 'antigravity') {
+    try {
+      await installAntigravityScheduleGuard(env.HOME!);
+    } catch (error) {
+      if (fallbackRoot)
+        await rm(fallbackRoot, { recursive: true, force: true }).catch((cleanupError) =>
+          console.warn('[body] private home cleanup skipped:', cleanupError),
+        );
+      throw new AntigravityScheduleGuardError(error);
+    }
+  }
+  return env;
+}
+
+async function provisionConfiguredRoomAgentCredentials(
   input: RoomAgentHomeInput,
 ): Promise<Record<string, string>> {
   const root = resolve(input.root);
@@ -494,12 +515,6 @@ async function provisionRoomAgentCredentials(
     );
   await writeIsolatedHarnessFile(resolve(root, 'claude', '.claude.json'), '{"mcpServers":{}}');
   await writeIsolatedHarnessFile(resolve(root, 'pi', 'mcp.json'), '{"mcpServers":{}}');
-  if (input.agentKind === 'antigravity') {
-    await installAntigravityScheduleGuard(resolve(root, 'user')).catch((error) =>
-      console.warn('[body] Antigravity timer hook could not be installed:', error),
-    );
-  }
-
   await repairRoomAgentCredentialLinks({ root, operatorHome, agentKind: input.agentKind });
   await mkdir(resolve(root, 'goose/config'), { recursive: true, mode: 0o700 });
   for (const name of GOOSE_SHARED_CONFIG_FILES) {

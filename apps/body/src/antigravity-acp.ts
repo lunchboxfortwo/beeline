@@ -6,6 +6,14 @@ import { writePrivateFileAtomically } from './atomic-private-file.js';
 export const ANTIGRAVITY_WAIT_INSTRUCTION =
   'Never call the native Antigravity schedule tool. For a timed or event-based wait, use Beeline wake and end the turn.';
 
+export class AntigravityScheduleGuardError extends Error {
+  constructor(cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`Antigravity could not install its timer hook (${detail}).`, { cause });
+    this.name = 'AntigravityScheduleGuardError';
+  }
+}
+
 export function isAntigravityAcpHarness(command: string | undefined): boolean {
   return Boolean(command && /(^|[/\\])agy(\.[a-z]+)?$/i.test(command));
 }
