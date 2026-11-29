@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { readRoomView } from '@beeline/api-contract/phone';
+import { CHAT_LINK_TOKEN_LIMIT, readRoomView } from '@beeline/api-contract/phone';
 import { PgliteDatabase, migratedDatabase } from './test-support.js';
 import { PhoneService } from './phone-service.js';
 import { backfillChatSeq } from './chat-seq.js';
@@ -116,6 +116,34 @@ describe('RoomView chat links', () => {
     });
     const member = await phone.readRoom(BEELINE, CANDY);
     expect(member?.chatLinks?.['↳notes']).toMatchObject({ kind: 'thread', roomId: SECRET_THREAD });
+  });
+
+  it('keeps every initial transcript answer across batches and still caps on-demand lookups', async () => {
+    const target = await message(TRIAGE, 'Found the cause in the composer.');
+    const misses = Array.from({ length: CHAT_LINK_TOKEN_LIMIT * 2 + 1 }, (_, index) => `¶nobody-${index + 1}`);
+    const older = ['↳sending-new-message', '¶Candy-1', '↳notes'];
+    await message(BEELINE, older.join(' '), { authorId: VIEWER });
+    await message(BEELINE, [...misses, misses[0]].join(' '), { authorId: VIEWER });
+
+    const room = readRoomView(await phone.readRoom(BEELINE, VIEWER));
+    expect(room?.chatLinks).toEqual({
+      ...Object.fromEntries(misses.map((key) => [key, null])),
+      '↳sending-new-message': expect.objectContaining({ kind: 'thread', roomId: SENDING }),
+      '¶candy-1': expect.objectContaining({ kind: 'message', messageId: target.id, chatName: 'issues-triage' }),
+      '↳notes': { key: '↳notes', kind: 'private' },
+    });
+    expect(await phone.resolveChatLinks(BEELINE, [...misses, ...older], VIEWER)).toEqual({ links: [] });
+  });
+
+  it('includes links in initial thread narration returned as an activity row', async () => {
+    const row = await message(SENDING, '', { presentation: 'activity' });
+    await database.query('UPDATE messages SET activity=$2::jsonb WHERE id=$1', [
+      row.id,
+      JSON.stringify([{ kind: 'output', title: 'Update', text: 'See ↳other-fix.' }]),
+    ]);
+    const room = readRoomView(await phone.readRoom(SENDING, VIEWER));
+    expect(room?.toolRows?.map((item) => item.id)).toContain(row.id);
+    expect(room?.chatLinks?.['↳other-fix']).toMatchObject({ kind: 'thread', parentRoomId: BEELINE });
   });
 
   it('uses the parent chat as the lookup context for thread messages', async () => {

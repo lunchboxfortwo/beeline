@@ -2,7 +2,7 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { ChatLinkView, RoomChatLinks } from '@beeline/api-contract/phone';
+import { CHAT_LINK_TOKEN_LIMIT, readRoomChatLinks, type ChatLinkView, type RoomChatLinks } from '@beeline/api-contract/phone';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
@@ -60,19 +60,25 @@ async function renderMessage(markdown: string) {
 const textOf = (node: any): string => React.Children.toArray(node.props.children)
   .map((child: any) => typeof child === 'string' ? child : child?.props ? textOf(child) : '').join('');
 
-it('renders Room links in the first commit and updates them without a resolver request', async () => {
+it('renders Room links beyond one resolver batch in the first commit and updates them without a request', async () => {
   const resolve = vi.fn(async () => ({ links: [] }));
   const store = createChatLinkStore(resolve);
+  const misses = Array.from({ length: CHAT_LINK_TOKEN_LIMIT }, (_, index) => `¶missing-${index + 1}`);
   const layouts: unknown[] = [];
   let tree: any;
   const draw = (roomLinks: RoomChatLinks) => (
     <React.Profiler id="transcript" onRender={() => layouts.push(tree.toJSON())}>
       <ChatLinkProvider roomId="room-1" store={store} roomLinks={roomLinks} onOpenThread={vi.fn()} onOpenMessage={vi.fn()}>
+        <MonoMarkdown textStyle={{}} markdown={misses.join(' ')} />
         <MonoMarkdown textStyle={{}} markdown="See ↳sending-new-message, ¶bbc-118, ↳notes, and ¶ruby-9999." />
       </ChatLinkProvider>
     </React.Profiler>
   );
-  const snapshot = { ...LINKS, '¶ruby-9999': null };
+  const snapshot = readRoomChatLinks({
+    ...Object.fromEntries(misses.map((key) => [key, null])),
+    ...LINKS,
+    '¶ruby-9999': null,
+  })!;
   act(() => { tree = create(draw(snapshot)); });
   const firstCommit = JSON.stringify(layouts[0]);
   expect(firstCommit).toContain('chat-link-thread');
@@ -83,9 +89,10 @@ it('renders Room links in the first commit and updates them without a resolver r
   expect(resolve).not.toHaveBeenCalled();
 
   const updated = { ...snapshot, '¶bbc-118': { key: '¶bbc-118', kind: 'private' } as const };
-  act(() => tree.update(draw(updated)));
+  await act(async () => { tree.update(draw(updated)); });
   expect(tree.root.findAllByProps({ testID: 'chat-link-message' })).toHaveLength(0);
   expect(store.read('room-1', '¶bbc-118')).toEqual(updated['¶bbc-118']);
+  expect(resolve).not.toHaveBeenCalled();
   act(() => tree.unmount());
 });
 

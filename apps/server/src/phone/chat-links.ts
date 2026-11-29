@@ -8,6 +8,7 @@ import {
   type ChatLinksView,
   type RoomChatLinks,
 } from '@beeline/api-contract/chat-links';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import type { PhoneContext } from './context.js';
 import { phoneCanReadRoom, phoneCanReadRooms } from './access.js';
 import { unix } from './values.js';
@@ -54,25 +55,37 @@ type MessageRow = {
 
 type ChatLinkRoom = { root_id: string; workspace_id: string };
 
-/** Resolve links in the newest transcript rows of an already-authorized Room read. */
+/** Resolve every link in the initial transcript of an already-authorized Room read. */
 export async function phoneRoomChatLinks(
   ctx: PhoneContext,
   room: ChatLinkRoom,
-  messages: readonly { readonly text: string }[],
+  messages: readonly Pick<RoomViewMessage, 'text' | 'activity'>[],
   viewerId: string,
 ): Promise<RoomChatLinks | undefined> {
   const tokens = new Map<string, ChatLinkToken>();
-  for (let index = messages.length - 1; index >= 0 && tokens.size < CHAT_LINK_TOKEN_LIMIT; index--) {
-    for (const token of findChatLinkTokens(messages[index]!.text)) {
-      if (tokens.has(token.key)) continue;
-      tokens.set(token.key, token);
-      if (tokens.size === CHAT_LINK_TOKEN_LIMIT) break;
+  const collect = (text: string) => {
+    for (const token of findChatLinkTokens(text)) {
+      if (!tokens.has(token.key)) tokens.set(token.key, token);
+    }
+  };
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    collect(message.text);
+    for (const item of message.activity ?? []) {
+      if (item.kind === 'output' && item.text) collect(item.text);
     }
   }
   if (!tokens.size) return undefined;
-  const links = await resolveChatLinks(ctx, room, [...tokens.values()], [], viewerId);
-  const byKey = new Map(links.map((link) => [link.key, link]));
-  return Object.fromEntries([...tokens.keys()].map((key) => [key, byKey.get(key) ?? null]));
+  const distinct = [...tokens.values()];
+  const answers = new Map<string, ChatLinkView | null>();
+  for (let start = 0; start < distinct.length; start += CHAT_LINK_TOKEN_LIMIT) {
+    const batch = distinct.slice(start, start + CHAT_LINK_TOKEN_LIMIT);
+    for (const token of batch) answers.set(token.key, null);
+    for (const link of await resolveChatLinks(ctx, room, batch, [], viewerId)) {
+      answers.set(link.key, link);
+    }
+  }
+  return Object.fromEntries(answers);
 }
 
 /**

@@ -120,7 +120,7 @@ import { unix, roomFilters, SLOW_ROOM_READ_MS, messageId } from './values.js';
       measured('chat-links', phoneRoomChatLinks(ctx, {
         root_id: room.parent_id ?? roomId,
         workspace_id: room.workspace_id,
-      }, messages, viewerId)),
+      }, [...toolRows, ...messages], viewerId)),
     ]);
     const projectionStartedAt = performance.now();
     const view: RoomView = {
