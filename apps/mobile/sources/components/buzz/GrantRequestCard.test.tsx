@@ -63,6 +63,10 @@ describe('grant request card', () => {
         expect(risk.props.children).toBe('Rewrites the installed skill files');
         const title = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-title');
         expect(title.props.numberOfLines).toBe(2);
+        const toggle = tree.root.find((node: any) => node.props.testID === 'grant-grant-1-details-toggle' && typeof node.props.onPress === 'function');
+        act(() => { toggle.props.onPress(); });
+        const texts = tree.root.findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children);
+        expect(texts.filter((text: unknown) => text === 'Rewrites the installed skill files')).toHaveLength(2);
     });
 
     it('folds an older request purpose into Details instead of a line above the card', () => {

@@ -69,7 +69,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
         // An agent-written action is the short label; the full sentence moves into Details.
         const title = grant.action ?? approvalSentence(verb, purpose);
         const details = grant.action && purpose ? approvalSentence(grant.action, purpose) : purpose;
-        // What the grant can do stays in view while the ask is open; the rest folds behind Details.
+        // A short summary of what the grant can do stays in view while the ask is open; the full Can fact stays in Details.
         const risk = pendingGrant ? facts.find((fact) => fact.label === 'Can')?.value : undefined;
         const actions: TranscriptCardAction[] =
           pendingGrant && canDecide
@@ -126,7 +126,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             quietBody
             foldDetails
             media={pendingGrant ? <RequestMedia message={message} /> : undefined}
-            facts={risk ? facts.filter((fact) => fact.label !== 'Can') : facts}
+            facts={facts}
             foldCode
             code={script}
             codeLabel={!grant.purpose && !grant.script && grant.kind === 'command' ? 'command' : undefined}

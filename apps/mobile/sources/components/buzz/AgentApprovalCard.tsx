@@ -40,7 +40,7 @@ export function AgentApprovalCard({ askingAgent, agent, body, cardBody, stamp, i
             byline={
               <XStack gap="2" alignItems="center">
                 <IdentityMark seed={mark.seed} kind="agent" face={mark.face} avatarUrl={mark.avatarUrl} name={name} size={26} />
-                <T v="metaStrong" numberOfLines={1}>{name}</T>
+                <T v="metaStrong" color="ink" numberOfLines={1}>{name}</T>
                 <T v="meta" color="secondary" numberOfLines={1} flex={1} minWidth={0}>{card.subline}</T>
                 {stamp ? <T v="meta" color="secondary">{stamp}</T> : null}
               </XStack>
