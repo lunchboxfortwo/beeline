@@ -109,9 +109,9 @@ it('commits paged prose and Markdown labels together without a resolver request'
   const row: RoomViewMessage = {
     id: 'old', author: { pubkey: 'a', kind: 'human', name: 'Ada' }, createdAt: 1,
     presentation: 'message',
-    text: `¶bbc-118 [Notes](#beeline/thread/${skirmishId}) [Missing](#beeline/thread/${missing})`,
+    text: `Earlier report: ¶bbc-118 [Notes](#beeline/thread/${skirmishId}) [Missing](#beeline/thread/${missing})`,
   };
-  const tail = Array.from({ length: 30 }, (_, i) => ({ ...row, id: String(i), createdAt: i + 2 }));
+  const tail = Array.from({ length: 30 }, (_, i) => ({ ...row, id: String(i), text: `Recent message ${i}`, createdAt: i + 2 }));
   const roomClient = { history: async () => ({
     roomId: 'room-1', messages: [row], chatLinks: { ...LINKS, [missing]: null },
   }) };
@@ -122,7 +122,7 @@ it('commits paged prose and Markdown labels together without a resolver request'
     const page = useRoomMessageStore({ roomId: 'room-1', roomClient, enabled: true, tailMessages: tail, initialVisibleCount: 30 });
     load = () => page.loadOlder(30);
     return <ChatLinkProvider roomId="room-1" store={store} onOpenThread={vi.fn()} onOpenMessage={vi.fn()}>
-      {page.rows.map(message => <MonoMarkdown key={message.id} markdown={message.text} textStyle={{}} />)}
+      {[...page.rows, ...tail].map(message => <MonoMarkdown key={message.id} markdown={message.text} textStyle={{}} />)}
     </ChatLinkProvider>;
   }
   await act(async () => {
@@ -132,8 +132,9 @@ it('commits paged prose and Markdown labels together without a resolver request'
     }}><History /></React.Profiler>);
   });
   await act(async () => { load(); });
-  expect(commits[0]).toContain(' · #issues-triage');
-  expect(commits[0]).toContain('↳Notes');
+  const firstPageCommit = commits.find(commit => commit.includes('Earlier report:'));
+  expect(firstPageCommit).toContain(' · #issues-triage');
+  expect(firstPageCommit).toContain('↳Notes');
   expect(store.read('room-1', missing)).toBeNull();
   expect(resolveChatLinks).not.toHaveBeenCalled();
   act(() => tree.unmount());

@@ -6,8 +6,10 @@ import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { readPushedMonolithRoom } from '@/sync/transport/room-view-client';
 import { markRoomOpen } from '@/buzz/room-open-trace';
-import { currentSurfaceStamp } from '@/buzz/surface-clock';
+import { currentSurfaceStamp, nextSurfaceStamp } from '@/buzz/surface-clock';
 import { reconcileRoomView } from '@/buzz/room-view-presentation';
+
+type OpeningRead = { view: RoomView; readStamp: number };
 
 type PendingRoom = {
   responseId: string;
@@ -17,7 +19,7 @@ type PendingRoom = {
   viewer: Promise<string | null>;
   generation: number;
   startedAt: number;
-  view: Promise<RoomView>;
+  view: Promise<OpeningRead>;
   releaseRead: () => void;
 };
 
@@ -41,13 +43,14 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
   const viewer = hotViewer ? Promise.resolve(hotViewer) : loadBuzzViewerPubkey().catch(() => null);
   let releaseRead!: () => void;
   const afterPaint = new Promise<void>((resolve) => { releaseRead = resolve; });
-  const read = () => {
+  const read = async (): Promise<OpeningRead> => {
     if (generation !== clientResetGeneration() || config.monolithUrl !== getBuzzRuntimeConfig().monolithUrl)
       throw new Error('The Room open belongs to another account or server.');
     markRoomOpen('prefetch-network-start');
-    return readPushedMonolithRoom(roomId);
+    const readStamp = nextSurfaceStamp();
+    return { view: await readPushedMonolithRoom(roomId), readStamp };
   };
-  const openCached = async (pubkey: string | null, cached: RoomView | null): Promise<RoomView> => {
+  const openCached = async (pubkey: string | null, cached: RoomView | null): Promise<OpeningRead> => {
     const address = pubkey ? surfaceAddress(config.monolithUrl, pubkey, `/room/${roomId}`) : null;
     const list = pubkey && cached?.room.workspaceId ? mobileSurfaceCache.peek(surfaceAddress(
       config.monolithUrl, pubkey, '/workspace/:id/chats', { workspaceId: cached.room.workspaceId },
@@ -64,7 +67,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
     // An opening read can finish before the Room's asynchronous session setup.
     // Publish its authorized response now so that setup sees the fresh rows.
     const stamp = currentSurfaceStamp();
-    const view = await read();
+    const { view, readStamp } = await read();
     if (generation !== clientResetGeneration() ||
         config.monolithUrl !== getBuzzRuntimeConfig().monolithUrl ||
         pubkey !== await loadBuzzViewerPubkey())
@@ -72,7 +75,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
     const response = mobileSurfaceCache.publish(address,
       reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), view), isRoomView, stamp);
     void mobileSurfaceCache.persist(address, response, isRoomView).catch(() => undefined);
-    return response;
+    return { view: response, readStamp };
   };
   const hotAddress = hotViewer ? surfaceAddress(config.monolithUrl, hotViewer, `/room/${roomId}`) : null;
   const hotCache = hotAddress ? restoreStoredSurface(hotAddress, isRoomView) : null;
@@ -97,7 +100,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
  * A response id binds this read to one push, rather than any later Room visit.
  * The read is refused when the account or server changed after it started.
  */
-export function takePrefetchedPushRoom(responseId: string, roomId: string): Promise<RoomView> | null {
+export function takePrefetchedPushRoom(responseId: string, roomId: string): Promise<OpeningRead> | null {
   const current = pending;
   if (!current || current.responseId !== responseId || current.roomId !== roomId) return null;
   pending = null;

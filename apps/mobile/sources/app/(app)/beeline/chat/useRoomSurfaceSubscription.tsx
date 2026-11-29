@@ -175,7 +175,6 @@ export function useRoomSurfaceSubscription([
     const paintView = (view: RoomView, fresh: boolean, readStamp = 0): RoomView | null => {
       if (cancelled) return null;
       isCornerRef.current = Boolean(view.parent?.id ?? view.room.parentId);
-      if (fresh && view.chatLinks) sharedChatLinkStore().seed(view.room.id, view.chatLinks);
       offerRoomView(messageRecordScopeRef.current, view, fresh ? readStamp : 0);
       const selectedView = selectRoomViewRecords(messageRecordScopeRef.current, view);
       const stableView = (reconcileRoomView(reconciledViewRef.current, selectedView));
@@ -672,7 +671,8 @@ export function useRoomSurfaceSubscription([
             const prefetched = openingPrefetch;
             openingPrefetch = null;
             const readStamp = prefetched ? 0 : nextSurfaceStamp();
-            const view = await (prefetched ? prefetched : nextRoomClient.room(channelId));
+            const openingRead = prefetched ? await prefetched : null;
+            const view = openingRead?.view ?? await nextRoomClient.room(channelId);
             logLiveTrace('room-read-end', traces);
             markRoomOpen('room-read-end', view.messages.at(-1)?.id);
             markRoomOpenWeight(view);
@@ -683,6 +683,7 @@ export function useRoomSurfaceSubscription([
               router.replace('/');
               return;
             }
+            if (view.chatLinks) sharedChatLinkStore().seed(view.room.id, view.chatLinks, openingRead?.readStamp ?? readStamp);
             roomReadStampRef.current = readStamp;
             reading = false;
             setTransport(nextTransport);

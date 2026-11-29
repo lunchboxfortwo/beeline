@@ -60,6 +60,7 @@ type TestSurfaceEvent = NostrEvent | MonolithSurfaceEvent;
 // router owner/negotiation path has independent integration coverage.
 vi.mock('@/sync/transport/live-connection', () => ({
   sharedLiveConnection: () => ({
+    subscribeConnected: () => () => {},
     commandState: () => ({ ready: controls.connectionReady }),
     diagnostics: () => ({ generation: controls.connectionGeneration }),
   }),
