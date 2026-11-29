@@ -3,8 +3,9 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
 
+const platform = vi.hoisted(() => ({ OS: 'android' }));
 vi.mock('react-native', () => ({
-  Platform: { OS: 'android' },
+  Platform: platform,
   I18nManager: { isRTL: false },
   Pressable: 'Pressable',
   Text: 'Text',
@@ -43,7 +44,7 @@ vi.mock('@/components/buzz/ButtonRow', async () => {
   const R = await import('react');
   return {
     ButtonRowFrame: R.forwardRef((props: any, _ref) =>
-      R.createElement('ButtonRowFrame', null, props.children),
+      R.createElement('ButtonRowFrame', props, props.children),
     ),
   };
 });
@@ -170,4 +171,29 @@ it('DESKTOP-MESSAGE-ACTIONS-1: the desktop toolbar adds New thread and More, whi
   });
   expect(actions().map((node: any) => node.props.action)).toEqual(['copy', 'react', 'forward']);
   act(() => renderer.unmount());
+});
+
+it('keeps each web toolbar beside the transcript and delegates leave and keyboard focus to the browser', () => {
+  platform.OS = 'web';
+  const renderRow = (id: string) => (
+    <SwipeToReply key={id} messageId={id} isDesktop onLongPress={vi.fn()} onReact={vi.fn()} onForward={vi.fn()}>
+      <span>{id}</span>
+    </SwipeToReply>
+  );
+  let renderer: any;
+  try {
+    act(() => { renderer = create(<>{renderRow('first')}{renderRow('second')}</>); });
+    for (const id of ['first', 'second']) {
+      const row = renderer.root.findAllByType('XStack').find((node: any) =>
+        node.props.className === 'transcript-pointer-row' && node.findAllByProps({ testID: `message-actions-${id}` }).length);
+      expect(row.props).toMatchObject({ flexWrap: 'wrap' });
+      expect(row.props.onMouseEnter).toBeUndefined();
+      expect(row.props.onMouseLeave).toBeUndefined();
+      expect(row.findByType('ButtonRowFrame').props).toMatchObject({ className: 'transcript-pointer-actions', position: undefined, opacity: undefined });
+      expect(row.findByType('span').props.children).toBe(id);
+    }
+  } finally {
+    platform.OS = 'android';
+    act(() => renderer?.unmount());
+  }
 });

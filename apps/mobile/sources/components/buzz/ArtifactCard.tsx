@@ -4,7 +4,7 @@ import { IndexRow } from './IndexRow';
 import { ArtifactCardFrame, ArtifactFileRow } from '@/ui/screens/transcript/cards/ArtifactCardFrame';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
-import { Image, XStack, YStack } from 'tamagui';
+import { XStack, YStack } from 'tamagui';
 import { ChevronLeft, ChevronRight, FileText, Image as ImageIcon } from 'lucide-react-native';
 import { Copy, Glyph, HEIGHT, T, TypedView } from '@/ui/grammar';
 import type { AttachmentReference } from '@beeline/buzz-client';
@@ -13,7 +13,6 @@ import {
   ARTIFACT_MAX_PREVIEW_HEIGHT,
   artifactCapabilities,
   artifactFormat,
-  mediaIdFromUrl,
 } from '@/buzz/artifact';
 import {
   ArtifactPreviewUnavailable,
@@ -27,7 +26,7 @@ import { ARTIFACT_GROUP_VISIBLE_ROWS, authorKindLine, fileKindLine } from '@/buz
 
 export { artifactKindWord } from '@/buzz/artifact-group';
 import { openArtifactInDesktopWorkPane } from '@/buzz/desktop-artifact-pane';
-import { ArtifactImage, ArtifactText } from '@/components/buzz/ArtifactMedia';
+import { ArtifactImage, ArtifactRaster, ArtifactText } from '@/components/buzz/ArtifactMedia';
 import { ArtifactViewerScreen } from '@/components/buzz/ArtifactViewer';
 import { currentViewerConversation } from '@/buzz/viewer-conversation';
 import { MonoMarkdown } from '@/components/buzz/MonoMarkdown';
@@ -37,17 +36,10 @@ import { Modal } from '@/modal';
 export function openArtifactViewer(attachment: AttachmentReference, isDesktop = false,
   roomId = currentViewerConversation()?.roomId, authorHandle = attachment.author,
   groupAttachments?: readonly AttachmentReference[]) {
-  const format = artifactFormat(attachment.mimeType);
-  const objectId = mediaIdFromUrl(attachment.url);
-  // A picture is not a document: every surface opens the same centered
-  // full-screen viewer, so desktop reads an image the way mobile does. The
-  // work pane keeps its documents — its sandboxed iframe is the right shape
-  // for markup and PDFs, not for a raster.
-  // When no second pane can take it (a narrow window, a direct message),
-  // the document opens in the same full-screen viewer.
+  // The desktop pane owns placement. Phone and desktop contexts without an
+  // available pane use the full-screen viewer.
   if (
     isDesktop &&
-    format !== 'image' &&
     openArtifactInDesktopWorkPane({
       attachment,
       authorHandle,
@@ -148,7 +140,7 @@ function ArtifactSingleCard({ attachment, authorHandle, isDesktop, visible }: {
       testID={`artifact-${format}-${attachment.name}`}
       preview={<YStack
         minWidth={0}
-        accessibilityLabel={`Open ${title} full screen`}
+        accessibilityLabel={isDesktop ? `Open ${title}` : `Open ${title} full screen`}
         accessibilityRole="button"
         onPress={openFull}
         testID={`artifact-preview-${attachment.name}`}
@@ -225,7 +217,7 @@ function ArtifactStackCard({ files, authorHandle, isDesktop, visible }: {
           // Web views are not positioned by default; the arrows anchor here.
           position="relative"
           overflow="hidden"
-          accessibilityLabel={`Open ${title} full screen`}
+          accessibilityLabel={isDesktop ? `Open ${title}` : `Open ${title} full screen`}
           accessibilityRole="button"
           onPress={openFull}
           testID={`artifact-preview-${active.name}`}
@@ -366,7 +358,7 @@ export function ArtifactSandboxPreview({
     <PreviewFailed />
   );
   if (renderDocument) return <ArtifactDocumentPreview attachment={attachment} format={format} />;
-  if (source) return <YStack height={ARTIFACT_MAX_PREVIEW_HEIGHT} testID="artifact-preview-snapshot"><Image source={source} resizeMode="cover" onError={() => setFailed(true)} width="100%" height="100%" /></YStack>;
+  if (source) return <YStack height={ARTIFACT_MAX_PREVIEW_HEIGHT} testID="artifact-preview-snapshot"><ArtifactRaster source={source} fit="cover" onError={() => setFailed(true)} /></YStack>;
   return <PreviewLoading />;
 }
 

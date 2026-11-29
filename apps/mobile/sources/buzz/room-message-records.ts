@@ -44,19 +44,23 @@ function notify(room: RoomRecords): void {
 }
 
 subscribeClientReset(() => {
-  for (const [key, room] of rooms) {
+  const previousRooms = [...rooms];
+  for (const [key, room] of previousRooms) {
     room.messages.clear();
     room.incomplete.clear();
     room.tailIds = [];
     room.toolIds = [];
     room.gapBefore = undefined;
     room.latestId = undefined;
+    room.mentionsViewer = undefined;
     room.turns.clear();
     room.views.clear();
     room.seenRows = new WeakSet();
-    notify(room);
     if (!room.listeners.size) rooms.delete(key);
   }
+  // Settings can leave the chat list mounted. A synchronous snapshot read
+  // during notification must see every room cleared before the account changes.
+  for (const [, room] of previousRooms) notify(room);
 });
 
 function records(key: string): RoomRecords {
@@ -252,10 +256,10 @@ export const roomSurfaceRecords = {
     if (address.endpoint === '/workspace/:id/chats') {
       const view = value as ChatListView;
       return { ...view, chats: view.chats.map(item => {
-        const room = records(keyOf(scope, item.room.id));
-        const message = room.latestId ? room.messages.get(room.latestId) : undefined;
+        const room = rooms.get(keyOf(scope, item.room.id));
+        const message = room?.latestId ? room.messages.get(room.latestId) : undefined;
         return { ...item,
-          latestMessage: message ? { ...message, ...(room.mentionsViewer ? { mentionsViewer: true as const } : {}) } : undefined,
+          latestMessage: message ? { ...message, ...(room?.mentionsViewer ? { mentionsViewer: true as const } : {}) } : undefined,
           latestAgentTurns: roomTurns(scope, item.room.id),
         };
       }) };

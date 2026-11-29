@@ -4,7 +4,10 @@ import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import type { WorkBoardView } from '@beeline/api-contract/phone';
 
-vi.mock('react-native', () => ({ Platform: { OS: 'ios', select: (choices: any) => choices.ios ?? choices.default } }));
+const platform = vi.hoisted(() => ({ OS: 'ios' as string, select: (choices: any) => choices.ios ?? choices.default }));
+vi.mock('react-native', () => ({ Platform: platform, AccessibilityInfo: { announceForAccessibility: vi.fn() } }));
+vi.mock('react-native-gesture-handler', async () => (await import('./work-board-drag.test-support')).gestureHandlerHosts());
+vi.mock('@/components/buzz/Button', () => ({ Button: (props: any) => React.createElement('Button', props) }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -260,245 +263,70 @@ it('gives desktop WorkBoard an aligned 52px header and min-width scrollable colu
     } finally { act(() => tree.unmount()); }
 });
 
-it('drags non-archived tasks between desktop columns, blocks dragging archived threads out of Done, and wires New task and initialChatId', () => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-    const person = { pubkey: 'human', kind: 'human' as const, name: 'Ada' };
-    const backlogTask = {
-        id: 't-backlog', roomId: 'chat-1', chatId: 'chat-1', chatName: 'beeline',
-        threadName: 'ship-drag', title: 'ship-drag', state: 'backlog' as const,
-        openedBy: person, assignee: null, createdAt: 1, updatedAt: 2,
-    };
-    const archivedDone = {
-        id: 't-archived', roomId: 't-archived', roomKind: 'corner' as const, chatId: 'chat-1', chatName: 'beeline',
-        threadName: 'old-thread', title: 'old-thread', state: 'done' as const, roomArchived: true as const,
-        openedBy: person, assignee: null, createdAt: 1, updatedAt: 2,
-    };
-    const otherChatTask = {
-        id: 't-other', roomId: 'chat-2', chatId: 'chat-2', chatName: 'ops',
-        threadName: 'ops-task', title: 'ops-task', state: 'backlog' as const,
-        openedBy: person, assignee: null, createdAt: 1, updatedAt: 2,
-    };
-    const board: WorkBoardView = {
-        workspaceId: 'ws', workspaceName: 'Crew', viewerId: 'human',
-        chats: [{ id: 'chat-1', name: 'beeline' }, { id: 'chat-2', name: 'ops' }],
-        people: [person],
-        items: [backlogTask, archivedDone, otherChatTask],
-    };
-    const move = vi.fn(async () => true);
-    const createTask = vi.fn(async () => true);
-    const actions = { open: vi.fn(), reply: vi.fn(), decide: vi.fn(), assign: vi.fn(), move, create: createTask, clear: vi.fn(), clearAll: vi.fn() };
-    let tree: any;
-    act(() => { tree = create(<WorkBoard board={board} desktop actions={actions} initialChatId="chat-1" />); });
-    const host = (id: string) => tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);
-    try {
-        // initialChatId pre-filters to #beeline
-        expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'work-item-t-backlog')).toHaveLength(1);
-        expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'work-item-t-other')).toHaveLength(0);
 
-        // Non-archived backlog task is draggable and drops onto In progress column
-        const backlogRow = host('work-row-t-backlog');
-        expect(backlogRow.props.draggable).toBe(true);
-        act(() => { backlogRow.props.onDragStart({ dataTransfer: { setData: vi.fn() } }); });
-        act(() => { host('work-column-progress').props.onDrop({ preventDefault: vi.fn(), dataTransfer: { getData: () => 't-backlog' } }); });
-        expect(move).toHaveBeenCalledWith(backlogTask, 'in-progress');
-
-        // Archived thread in Done is not draggable and dropping it onto Backlog does nothing
-        move.mockClear();
-        const archivedRow = host('work-row-t-archived');
-        expect(archivedRow.props.draggable).toBeUndefined();
-        act(() => { host('work-column-backlog').props.onDrop({ preventDefault: vi.fn(), dataTransfer: { getData: () => 't-archived' } }); });
-        expect(move).not.toHaveBeenCalled();
-
-        // New task header button opens NewTaskSheet defaulted to the active chat filter
-        expect(tree.root.findByType('NewTaskSheet').props).toMatchObject({ open: false, defaultChatId: 'chat-1' });
-        act(() => { host('work-new-task').props.onPress(); });
-        expect(tree.root.findByType('NewTaskSheet').props).toMatchObject({ open: true, defaultChatId: 'chat-1' });
-
-        // WorkSheet receives people and onAssign
-        expect(tree.root.findByType('WorkSheet').props).toMatchObject({ people: board.people, onAssign: actions.assign });
-
-        // On phone with initialChatId, Backlog starts expanded
-        act(() => tree.update(<WorkBoard board={board} desktop={false} actions={actions} initialChatId="chat-1" />));
-        expect(host('work-section-backlog').props['aria-expanded']).toBe(true);
-    } finally { act(() => tree.unmount()); }
+const ada = { pubkey: 'human', kind: 'human' as const, name: 'Ada' };
+const task = (id: string, state: 'backlog' | 'in-progress' | 'done', updatedAt = 2, extra: Record<string, unknown> = {}) => ({
+    id, roomId: 'chat-1', chatId: 'chat-1', chatName: 'beeline', threadName: id, title: id, state,
+    openedBy: ada, assignee: null, createdAt: 1, updatedAt, ...extra,
 });
-
-it('resolves phone long-press drag in window coordinates and always clears drag state on release or cancel', () => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-    const person = { pubkey: 'human', kind: 'human' as const, name: 'Ada' };
-    const backlogTask = {
-        id: 't-phone', roomId: 'chat-1', chatId: 'chat-1', chatName: 'beeline',
-        threadName: 'phone-drag', title: 'phone-drag', state: 'backlog' as const,
-        openedBy: person, assignee: null, createdAt: 1, updatedAt: 2,
-    };
-    const board: WorkBoardView = {
-        workspaceId: 'ws', workspaceName: 'Crew', viewerId: 'human',
-        chats: [{ id: 'chat-1', name: 'beeline' }],
-        people: [person],
-        items: [backlogTask],
-    };
-    const move = vi.fn(async () => true);
-    const actions = { open: vi.fn(), reply: vi.fn(), decide: vi.fn(), assign: vi.fn(), move, clear: vi.fn(), clearAll: vi.fn() };
-    const windowRects: Record<string, [number, number, number, number]> = {
-        'work-sections': [0, 120, 390, 600],
-        'work-drop-progress': [0, 200, 390, 100],
-        'work-drop-backlog': [0, 320, 390, 100],
-        'work-drop-done': [0, 440, 390, 100],
-    };
-    let tree: any;
-    act(() => {
-        tree = create(
-            <WorkBoard board={board} desktop={false} actions={actions} initialChatId="chat-1" />,
-            {
-                createNodeMock: (element: any) => {
-                    const rect = windowRects[element?.props?.testID];
-                    return rect
-                        ? { measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => cb(...rect) }
-                        : {};
-                },
-            },
-        );
-    });
-    const host = (id: string) => tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);
-    const scroll = () => tree.root.findByType('ScrollView');
-    try {
-        // Record board-relative layouts that intentionally differ from window Y coordinates.
-        act(() => {
-            host('work-drop-progress').props.onLayout({ nativeEvent: { layout: { y: 80, height: 100 } } });
-            host('work-drop-backlog').props.onLayout({ nativeEvent: { layout: { y: 200, height: 100 } } });
-            host('work-drop-done').props.onLayout({ nativeEvent: { layout: { y: 320, height: 100 } } });
-        });
-
-        // 1. Long-press, drag using pageY into In progress (while child-relative locationY points elsewhere), and release.
-        act(() => { host('work-item-t-phone').props.onLongPress(); });
-        expect(host('work-row-t-phone').props.opacity).toBe(0.5);
-        expect(scroll().props.scrollEnabled).toBe(false);
-        act(() => { host('work-sections').props.onTouchMove({ nativeEvent: { locationY: 12, pageY: 240 } }); });
-        act(() => { host('work-sections').props.onTouchEnd({ nativeEvent: { locationY: 12, pageY: 240 } }); });
-        expect(move).toHaveBeenCalledExactlyOnceWith(backlogTask, 'in-progress');
-        expect(host('work-row-t-phone').props.opacity).toBe(1);
-        expect(scroll().props.scrollEnabled).toBe(true);
-
-        // 2. Releasing outside any section clears drag state without moving.
-        move.mockClear();
-        act(() => { host('work-item-t-phone').props.onLongPress(); });
-        expect(host('work-row-t-phone').props.opacity).toBe(0.5);
-        act(() => { host('work-sections').props.onTouchEnd({ nativeEvent: { locationY: 5, pageY: 40 } }); });
-        expect(move).not.toHaveBeenCalled();
-        expect(host('work-row-t-phone').props.opacity).toBe(1);
-        expect(scroll().props.scrollEnabled).toBe(true);
-
-        // 3. Touch cancel clears drag state without moving.
-        act(() => { host('work-item-t-phone').props.onLongPress(); });
-        expect(host('work-row-t-phone').props.opacity).toBe(0.5);
-        act(() => { host('work-sections').props.onTouchCancel(); });
-        expect(move).not.toHaveBeenCalled();
-        expect(host('work-row-t-phone').props.opacity).toBe(1);
-        expect(scroll().props.scrollEnabled).toBe(true);
-    } finally { act(() => tree.unmount()); }
+const dragBoard = (items: any[]): WorkBoardView => ({
+    workspaceId: 'ws', workspaceName: 'Crew', viewerId: 'human', chats: [{ id: 'chat-1', name: 'beeline' }], people: [ada], items,
 });
+const dragActions = (move: any) => ({ open: vi.fn(), reply: vi.fn(), decide: vi.fn(), assign: vi.fn(), move, clear: vi.fn(), clearAll: vi.fn() });
+const hostIn = (root: any) => (id: string) => root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);
+const hostsIn = (root: any) => (id: string) => root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === id);
+const rowOrder = (section: any) => section.findAll((node: any) => typeof node.type === 'string' && /^work-item-/.test(node.props.testID ?? ''))
+    .map((node: any) => node.props.testID.replace('work-item-', ''));
 
-it('auto-scrolls near viewport edges on phone, refreshes drop bounds, and drops onto an initially offscreen section', () => {
+it('DND-1: keeps the drop slot in view over a section whose name is scrolled off, and lists the dropped task first', async () => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
-    const person = { pubkey: 'human', kind: 'human' as const, name: 'Ada' };
-    const backlogTask = {
-        id: 't-offscreen', roomId: 'chat-1', chatId: 'chat-1', chatName: 'beeline',
-        threadName: 'offscreen-drag', title: 'offscreen-drag', state: 'backlog' as const,
-        openedBy: person, assignee: null, createdAt: 1, updatedAt: 2,
-    };
-    const board: WorkBoardView = {
-        workspaceId: 'ws', workspaceName: 'Crew', viewerId: 'human',
-        chats: [{ id: 'chat-1', name: 'beeline' }],
-        people: [person],
-        items: [backlogTask],
-    };
+    const { dragGesture, measuredNodes } = await import('./work-board-drag.test-support');
+    const backlog = Array.from({ length: 20 }, (_, index) => task(`b${index}`, 'backlog', 50 - index));
+    const moving = task('mover', 'in-progress', 3);
+    const board = dragBoard([moving, ...backlog]);
     const move = vi.fn(async () => true);
-    const actions = { open: vi.fn(), reply: vi.fn(), decide: vi.fn(), assign: vi.fn(), move, clear: vi.fn(), clearAll: vi.fn() };
-
-    // Viewport spans window Y 100..700 (height 600). Done starts offscreen at window Y 920..1020.
-    let currentScrollY = 0;
-    const scrollTo = vi.fn(({ y }: { y: number }) => {
-        currentScrollY = y;
-    });
-    const baseWindowY: Record<string, { y: number; height: number }> = {
-        'work-sections': { y: 100, height: 1100 },
-        'work-drop-progress': { y: 120, height: 120 },
-        'work-drop-backlog': { y: 260, height: 120 },
-        'work-drop-done': { y: 920, height: 100 },
+    // The list shows window Y 100..700. Backlog's name is 400 px above it; its rows fill the view.
+    const boxes: Record<string, [number, number, number, number]> = {
+        'work-board-body': [0, 100, 390, 600],
+        'work-phone-scroll': [0, 100, 390, 600],
+        'work-drop-progress': [0, -500, 390, 100],
+        'work-section-in-progress': [0, -488, 390, 44],
+        'work-drop-backlog': [0, -400, 390, 1000],
+        'work-section-backlog': [0, -388, 390, 44],
+        'work-drop-done': [0, 600, 390, 56],
+        'work-section-done': [0, 612, 390, 44],
+        'work-row-mover': [0, -444, 390, 44],
     };
-
     let tree: any;
-    act(() => {
-        tree = create(
-            <WorkBoard board={board} desktop={false} actions={actions} initialChatId="chat-1" />,
-            {
-                createNodeMock: (element: any) => {
-                    const id = element?.props?.testID;
-                    if (id === 'work-phone-scroll') {
-                        return {
-                            scrollTo,
-                            measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 100, 390, 600),
-                        };
-                    }
-                    const base = baseWindowY[id];
-                    if (base) {
-                        return {
-                            measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) =>
-                                cb(0, base.y - currentScrollY, 390, base.height),
-                        };
-                    }
-                    return {};
-                },
-            },
-        );
-    });
-    const host = (id: string) => tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);
+    act(() => { tree = create(<WorkBoard board={board} desktop={false} actions={dragActions(move)} initialChatId="chat-1" />, measuredNodes(() => boxes)); });
+    const host = hostIn(tree.root);
+    const hosts = hostsIn(tree.root);
     try {
-        act(() => {
-            host('work-phone-scroll').props.onContentSizeChange(390, 1100);
-            host('work-drop-progress').props.onLayout({ nativeEvent: { layout: { y: 20, height: 120 } } });
-            host('work-drop-backlog').props.onLayout({ nativeEvent: { layout: { y: 160, height: 120 } } });
-            host('work-drop-done').props.onLayout({ nativeEvent: { layout: { y: 820, height: 100 } } });
-        });
-
-        // Start drag while Done is offscreen (920..1020 > viewport bottom 700).
-        act(() => { host('work-item-t-offscreen').props.onLongPress(); });
-        expect(currentScrollY).toBe(0);
-
-        // Hold finger near bottom edge (pageY=680): triggers edge auto-scroll downward.
-        act(() => { host('work-sections').props.onTouchMove({ nativeEvent: { pageY: 680 } }); });
-        act(() => { vi.advanceTimersByTime(32 * 15); });
-        expect(scrollTo).toHaveBeenCalled();
-        expect(currentScrollY).toBeGreaterThanOrEqual(240);
-
-        // A delayed native onScroll carrying an earlier offset must NOT rewind the authoritative drag offset or corrupt drop bounds.
-        act(() => {
-            host('work-phone-scroll').props.onScroll({ nativeEvent: { contentOffset: { y: 48 } } });
-        });
-
-        // Done has scrolled into view under pageY=680 (920 - currentScrollY <= 680 <= 1020 - currentScrollY).
-        act(() => { host('work-sections').props.onTouchEnd({ nativeEvent: { pageY: 680 } }); });
-        expect(move).toHaveBeenCalledExactlyOnceWith(backlogTask, 'done');
-        expect(host('work-row-t-offscreen').props.opacity).toBe(1);
-
-        // Auto-scroll stops completely after release.
-        const scrollCountAfterRelease = scrollTo.mock.calls.length;
-        act(() => { vi.advanceTimersByTime(32 * 5); });
-        expect(scrollTo).toHaveBeenCalledTimes(scrollCountAfterRelease);
-
-        // Now start scrolled down and drag near top edge (pageY=110) to reach offscreen In progress above,
-        // even if a stale delayed onScroll from the previous scrolled-down position arrives mid-drag.
-        move.mockClear();
-        act(() => { host('work-item-t-offscreen').props.onLongPress(); });
-        act(() => { host('work-sections').props.onTouchMove({ nativeEvent: { pageY: 110 } }); });
-        act(() => { vi.advanceTimersByTime(32 * 20); });
-        expect(currentScrollY).toBe(0);
-        act(() => {
-            host('work-phone-scroll').props.onScroll({ nativeEvent: { contentOffset: { y: 260 } } });
-        });
-        act(() => { host('work-sections').props.onTouchEnd({ nativeEvent: { pageY: 160 } }); });
-        expect(move).toHaveBeenCalledExactlyOnceWith(backlogTask, 'in-progress');
+        if (host('work-section-in-progress').props['aria-expanded'] === false) act(() => host('work-section-in-progress').props.onPress());
+        const pan = dragGesture(tree.root, 'mover');
+        expect(pan.config.activateAfterLongPress).toBe(320);
+        act(() => pan.handlers.onStart({ absoluteX: 200, absoluteY: 400 }));
+        act(() => pan.handlers.onUpdate({ absoluteX: 200, absoluteY: 420 }));
+        expect(host('work-drop-backlog').props.backgroundColor).toBe('highlight');
+        expect(host('work-drop-progress').props.backgroundColor).toBeUndefined();
+        expect(host('work-drop-done').props.backgroundColor).toBeUndefined();
+        // The pinned name and slot sit at the top of the visible list, not beside the scrolled-off name.
+        const pinned = host('work-pinned-slot');
+        const listTop = boxes['work-phone-scroll']![1] - boxes['work-board-body']![1];
+        expect(pinned.props.top).toBe(listTop);
+        expect(pinned.props.top + 96).toBeLessThanOrEqual(boxes['work-phone-scroll']![3]);
+        expect(pinned.findAll((node: any) => node.props.testID === 'work-drop-slot-backlog')).not.toHaveLength(0);
+        expect(pinned.findAll((node: any) => node.props.testID === 'work-pinned-head')).not.toHaveLength(0);
+        // No slot is pushed into the off-screen part of the list, so rows under the finger stay put.
+        expect(host('work-drop-backlog').findAll((node: any) => node.props.testID === 'work-drop-slot-backlog')).toHaveLength(0);
+        act(() => pan.handlers.onEnd({}, true));
+        act(() => pan.handlers.onFinalize());
+        expect(move).toHaveBeenCalledExactlyOnceWith(moving, 'backlog');
+        expect(hosts('work-pinned-slot')).toHaveLength(0);
+        expect(rowOrder(host('work-drop-backlog'))[0]).toBe('mover');
+        expect(host('work-move-toast').findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children)).toContain('Moved to Backlog');
+        await act(async () => { await vi.runAllTimersAsync(); });
     } finally {
         act(() => tree.unmount());
         vi.useRealTimers();
@@ -541,4 +369,281 @@ it('opens the backlog sheet (not the thread) when tapping a parked former-thread
         expect(actions.open).toHaveBeenCalledExactlyOnceWith(parkedThread);
         expect(tree.root.findByType('WorkSheet').props.item).toBeNull();
     } finally { act(() => tree.unmount()); }
+});
+
+it('DND-2: the drop slot is a downward arrow only, named for screen readers, and a closed section shows it without opening', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const { dragGesture, measuredNodes } = await import('./work-board-drag.test-support');
+    const { WorkStateMark } = await import('./WorkMarks');
+    const board = dragBoard([task('live', 'backlog'), task('old', 'done')]);
+    const boxes: Record<string, [number, number, number, number]> = {
+        'work-board-body': [0, 100, 390, 600],
+        'work-phone-scroll': [0, 100, 390, 600],
+        'work-drop-progress': [0, 100, 390, 56],
+        'work-section-in-progress': [0, 112, 390, 44],
+        'work-drop-backlog': [0, 156, 390, 100],
+        'work-section-backlog': [0, 168, 390, 44],
+        'work-drop-done': [0, 256, 390, 56],
+        'work-section-done': [0, 268, 390, 44],
+        'work-row-live': [0, 212, 390, 44],
+    };
+    let tree: any;
+    act(() => { tree = create(<WorkBoard board={board} desktop={false} actions={dragActions(vi.fn(async () => true))} initialChatId="chat-1" />, measuredNodes(() => boxes)); });
+    const host = hostIn(tree.root);
+    try {
+        expect(host('work-section-done').props['aria-expanded']).toBe(false);
+        const pan = dragGesture(tree.root, 'live');
+        act(() => pan.handlers.onStart({ absoluteX: 100, absoluteY: 230 }));
+        act(() => pan.handlers.onUpdate({ absoluteX: 100, absoluteY: 280 }));
+        const slot = host('work-drop-slot-done');
+        expect(slot.props['aria-label']).toBe('Drop in Done');
+        expect(slot.findAll((node: any) => node.type === 'Icon.ArrowDown')).toHaveLength(1);
+        expect(slot.findAll((node: any) => node.type === 'Text')).toHaveLength(0);
+        expect(slot.findAll((node: any) => node.type === WorkStateMark)).toHaveLength(0);
+        // Done stays closed: its rows are not shown, only the slot under its name.
+        expect(host('work-section-done').props['aria-expanded']).toBe(false);
+        expect(hostsIn(tree.root)('work-item-old')).toHaveLength(0);
+        // The lifted copy takes the target's state mark; the row leaves a dashed gap.
+        expect(host('work-lift-mark').findByType(WorkStateMark).props.state).toBe('done');
+        expect(host('work-row-live').findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'work-origin-gap')).toHaveLength(1);
+        act(() => pan.handlers.onEnd({}, false));
+    } finally { act(() => tree.unmount()); }
+});
+
+it('DND-3: drags between desktop columns with a mouse, offers Undo, and leaves archived threads in place', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers();
+    const { dragGesture, measuredNodes } = await import('./work-board-drag.test-support');
+    const backlogTask = task('t-backlog', 'backlog');
+    const archivedDone = task('t-archived', 'done', 2, { roomId: 't-archived', roomKind: 'corner', roomArchived: true });
+    const otherChatTask = task('t-other', 'backlog', 2, { roomId: 'chat-2', chatId: 'chat-2', chatName: 'ops' });
+    const board: WorkBoardView = { ...dragBoard([backlogTask, archivedDone, otherChatTask]), chats: [{ id: 'chat-1', name: 'beeline' }, { id: 'chat-2', name: 'ops' }] };
+    const move = vi.fn(async () => true);
+    const createTask = vi.fn(async () => true);
+    const actions = { ...dragActions(move), create: createTask };
+    const boxes: Record<string, [number, number, number, number]> = {
+        'work-board-body': [0, 53, 1440, 847],
+        'work-board-scroll': [0, 53, 1440, 847],
+        'work-board-viewport': [0, 53, 1440, 847],
+        'work-column-progress': [330, 69, 260, 100],
+        'work-section-in-progress': [330, 81, 260, 44],
+        'work-column-backlog': [606, 69, 260, 100],
+        'work-section-backlog': [606, 81, 260, 44],
+        'work-column-done': [882, 69, 260, 100],
+        'work-section-done': [882, 81, 260, 44],
+        'work-row-t-backlog': [606, 125, 260, 44],
+    };
+    let tree: any;
+    act(() => { tree = create(<WorkBoard board={board} desktop actions={actions} initialChatId="chat-1" />, measuredNodes(() => boxes)); });
+    const host = hostIn(tree.root);
+    const hosts = hostsIn(tree.root);
+    try {
+        // initialChatId pre-filters to #beeline
+        expect(hosts('work-item-t-backlog')).toHaveLength(1);
+        expect(hosts('work-item-t-other')).toHaveLength(0);
+
+        const pan = dragGesture(tree.root, 't-backlog');
+        expect(pan.config).toMatchObject({ enabled: true, minDistance: 4 });
+        expect(pan.config.activateAfterLongPress).toBeUndefined();
+        expect(dragGesture(tree.root, 't-archived').config.enabled).toBe(false);
+        act(() => pan.handlers.onStart({ absoluteX: 700, absoluteY: 140 }));
+        act(() => pan.handlers.onUpdate({ absoluteX: 400, absoluteY: 600 }));
+        expect(host('work-column-progress').props.backgroundColor).toBe('highlight');
+        expect(host('work-column-backlog').props.backgroundColor).toBeUndefined();
+        expect(rowOrder(host('work-column-progress'))).toEqual([]);
+        expect(host('work-column-progress').findAll((node: any) => node.props.testID === 'work-drop-slot-progress')).not.toHaveLength(0);
+        act(() => pan.handlers.onEnd({}, true));
+        act(() => pan.handlers.onFinalize());
+        expect(move).toHaveBeenCalledExactlyOnceWith(backlogTask, 'in-progress');
+        expect(rowOrder(host('work-column-progress'))).toEqual(['t-backlog']);
+        expect(hosts('work-settle')).toHaveLength(1);
+        // A click that ends the drag does not also open the task.
+        act(() => host('work-item-t-backlog').props.onPress());
+        expect(tree.root.findByType('WorkSheet').props.item).toBeNull();
+
+        const undo = tree.root.find((node: any) => node.type === 'Button' && node.props.label === 'Undo');
+        expect(undo.props.size).toBe('inline');
+        await act(async () => { undo.props.onPress(); });
+        expect(move).toHaveBeenLastCalledWith(expect.objectContaining({ id: 't-backlog' }), 'backlog');
+        expect(hosts('work-move-toast')).toHaveLength(0);
+        expect(rowOrder(host('work-column-backlog'))).toContain('t-backlog');
+
+        // New task header button opens NewTaskSheet defaulted to the active chat filter
+        expect(tree.root.findByType('NewTaskSheet').props).toMatchObject({ open: false, defaultChatId: 'chat-1' });
+        act(() => { host('work-new-task').props.onPress(); });
+        expect(tree.root.findByType('NewTaskSheet').props).toMatchObject({ open: true, defaultChatId: 'chat-1' });
+        expect(tree.root.findByType('WorkSheet').props).toMatchObject({ people: board.people, onAssign: actions.assign });
+
+        // On phone with initialChatId, Backlog starts expanded
+        act(() => tree.update(<WorkBoard board={board} desktop={false} actions={actions} initialChatId="chat-1" />));
+        expect(host('work-section-backlog').props['aria-expanded']).toBe(true);
+    } finally {
+        act(() => tree.unmount());
+        vi.useRealTimers();
+    }
+});
+
+it('DND-4: a drop on its own section or outside the list, or a cancel, slides back and moves nothing', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers();
+    const { dragGesture, measuredNodes } = await import('./work-board-drag.test-support');
+    const board = dragBoard([task('t-phone', 'backlog')]);
+    const move = vi.fn(async () => true);
+    const boxes: Record<string, [number, number, number, number]> = {
+        'work-board-body': [0, 100, 390, 600],
+        'work-phone-scroll': [0, 100, 390, 600],
+        'work-drop-progress': [0, 120, 390, 56],
+        'work-drop-backlog': [0, 176, 390, 100],
+        'work-drop-done': [0, 276, 390, 56],
+        'work-row-t-phone': [0, 232, 390, 44],
+    };
+    let tree: any;
+    act(() => { tree = create(<WorkBoard board={board} desktop={false} actions={dragActions(move)} initialChatId="chat-1" />, measuredNodes(() => boxes)); });
+    const host = hostIn(tree.root);
+    const gaps = () => tree.root.findAll((node: any) => node.props.testID === 'work-origin-gap' && typeof node.type === 'string');
+    const scroll = () => host('work-phone-scroll');
+    try {
+        for (const [y, success] of [[240, true], [40, true], [150, false]] as const) {
+            const pan = dragGesture(tree.root, 't-phone');
+            act(() => pan.handlers.onStart({ absoluteX: 100, absoluteY: 240 }));
+            expect(scroll().props.scrollEnabled).toBe(false);
+            expect(gaps()).toHaveLength(1);
+            act(() => pan.handlers.onUpdate({ absoluteX: 100, absoluteY: y }));
+            act(() => pan.handlers.onEnd({}, success));
+            act(() => pan.handlers.onFinalize());
+            expect(move).not.toHaveBeenCalled();
+            expect(scroll().props.scrollEnabled).toBe(true);
+            // The card returns to its row within 240 ms; then the gap closes.
+            act(() => { vi.advanceTimersByTime(240); });
+            expect(gaps()).toHaveLength(0);
+            expect(tree.root.findAll((node: any) => node.props.testID === 'work-lift')).toHaveLength(0);
+        }
+        expect(tree.root.findAll((node: any) => node.props.testID === 'work-drag-live')[0].props.children).toBe('Move cancelled');
+    } finally {
+        act(() => tree.unmount());
+        vi.useRealTimers();
+    }
+});
+
+it('DND-5: auto-scrolls near the bottom edge on phone and drops onto a section that scrolled into view', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers();
+    const { dragGesture, measuredNodes } = await import('./work-board-drag.test-support');
+    const moving = task('t-offscreen', 'backlog');
+    const board = dragBoard([moving]);
+    const move = vi.fn(async () => true);
+    let offset = 0;
+    const scrollTo = vi.fn(({ y }: { y: number }) => { offset = y; });
+    const base: Record<string, [number, number, number, number]> = {
+        'work-drop-progress': [0, 120, 390, 120],
+        'work-drop-backlog': [0, 260, 390, 120],
+        'work-drop-done': [0, 920, 390, 100],
+        'work-row-t-offscreen': [0, 316, 390, 44],
+    };
+    const boxes = () => ({
+        'work-board-body': [0, 100, 390, 600] as [number, number, number, number],
+        'work-phone-scroll': [0, 100, 390, 600] as [number, number, number, number],
+        ...Object.fromEntries(Object.entries(base).map(([id, [x, y, w, h]]) => [id, [x, y - offset, w, h] as [number, number, number, number]])),
+    });
+    let tree: any;
+    act(() => { tree = create(<WorkBoard board={board} desktop={false} actions={dragActions(move)} initialChatId="chat-1" />, measuredNodes(boxes, { 'work-phone-scroll': { scrollTo } })); });
+    const host = hostIn(tree.root);
+    try {
+        act(() => host('work-phone-scroll').props.onContentSizeChange(390, 1100));
+        const pan = dragGesture(tree.root, 't-offscreen');
+        act(() => pan.handlers.onStart({ absoluteX: 100, absoluteY: 330 }));
+        act(() => pan.handlers.onUpdate({ absoluteX: 100, absoluteY: 680 }));
+        act(() => { vi.advanceTimersByTime(32 * 15); });
+        expect(scrollTo).toHaveBeenCalled();
+        expect(offset).toBeGreaterThanOrEqual(240);
+        // A late native scroll echo does not rewind the offset the drag owns.
+        act(() => host('work-phone-scroll').props.onScroll({ nativeEvent: { contentOffset: { y: 48 } } }));
+        expect(host('work-drop-done').props.backgroundColor).toBe('highlight');
+        act(() => pan.handlers.onEnd({}, true));
+        expect(move).toHaveBeenCalledExactlyOnceWith(moving, 'done');
+        const calls = scrollTo.mock.calls.length;
+        act(() => { vi.advanceTimersByTime(32 * 5); });
+        // Only the one reveal of the dropped task's new place may follow the release.
+        expect(scrollTo.mock.calls.length - calls).toBeLessThanOrEqual(1);
+    } finally {
+        act(() => tree.unmount());
+        vi.useRealTimers();
+    }
+});
+
+it('DND-6: a refused move puts the task back and drops the toast', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const { dragGesture, measuredNodes } = await import('./work-board-drag.test-support');
+    const board = dragBoard([task('t', 'backlog')]);
+    let refuse!: (value: boolean) => void;
+    const move = vi.fn(() => new Promise<boolean>((resolve) => { refuse = resolve; }));
+    const boxes: Record<string, [number, number, number, number]> = {
+        'work-board-body': [0, 100, 390, 600], 'work-phone-scroll': [0, 100, 390, 600],
+        'work-drop-progress': [0, 120, 390, 56], 'work-drop-backlog': [0, 176, 390, 100], 'work-drop-done': [0, 276, 390, 56],
+        'work-row-t': [0, 232, 390, 44],
+    };
+    let tree: any;
+    act(() => { tree = create(<WorkBoard board={board} desktop={false} actions={dragActions(move)} initialChatId="chat-1" />, measuredNodes(() => boxes)); });
+    const host = hostIn(tree.root);
+    try {
+        const pan = dragGesture(tree.root, 't');
+        act(() => pan.handlers.onStart({ absoluteX: 100, absoluteY: 240 }));
+        act(() => pan.handlers.onUpdate({ absoluteX: 100, absoluteY: 140 }));
+        await act(async () => pan.handlers.onEnd({}, true));
+        expect(rowOrder(host('work-drop-progress'))).toEqual(['t']);
+        expect(hostsIn(tree.root)('work-move-toast')).toHaveLength(1);
+        await act(async () => { refuse(false); });
+        expect(rowOrder(host('work-drop-backlog'))).toEqual(['t']);
+        expect(hostsIn(tree.root)('work-move-toast')).toHaveLength(0);
+    } finally { act(() => tree.unmount()); }
+});
+
+it('DND-7: moves with the keyboard on the web: Space picks up, arrows choose, Enter drops, Esc cancels', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const listeners: Record<string, ((event: any) => void)[]> = {};
+    const previous = (globalThis as any).document;
+    (globalThis as any).document = {
+        addEventListener: (type: string, fn: any) => { (listeners[type] ??= []).push(fn); },
+        removeEventListener: (type: string, fn: any) => { listeners[type] = (listeners[type] ?? []).filter((entry) => entry !== fn); },
+    };
+    platform.OS = 'web';
+    const key = (name: string) => {
+        const event = { key: name, timeStamp: Math.random(), preventDefault: vi.fn() };
+        act(() => { for (const fn of [...(listeners.keydown ?? [])]) fn(event); });
+        return event;
+    };
+    const board = dragBoard([task('k', 'backlog')]);
+    const move = vi.fn(async () => true);
+    let tree: any;
+    act(() => { tree = create(<WorkBoard board={board} desktop actions={dragActions(move)} />); });
+    const host = hostIn(tree.root);
+    const live = () => tree.root.findAll((node: any) => node.props.testID === 'work-drag-live')[0].props.children;
+    try {
+        const space = () => {
+            const event = { key: ' ', timeStamp: Math.random(), preventDefault: vi.fn() };
+            act(() => host('work-item-k').props.onKeyDown(event));
+            act(() => { for (const fn of [...(listeners.keydown ?? [])]) fn(event); });
+            return event;
+        };
+        expect(space().preventDefault).toHaveBeenCalled();
+        expect(live()).toContain('Picked up k');
+        key('ArrowDown');
+        expect(host('work-column-done').props.backgroundColor).toBe('highlight');
+        expect(live()).toBe('Over Done');
+        key('Escape');
+        expect(live()).toBe('Move cancelled');
+        expect(move).not.toHaveBeenCalled();
+        // The same Space that picks a row up does not also drop it.
+        space();
+        expect(live()).toContain('Picked up k');
+        key('ArrowUp');
+        expect(host('work-column-progress').props.backgroundColor).toBe('highlight');
+        await act(async () => { key('Enter'); });
+        expect(move).toHaveBeenCalledExactlyOnceWith(board.items[0], 'in-progress');
+        expect(live()).toBe('k moved to In progress');
+    } finally {
+        act(() => tree.unmount());
+        platform.OS = 'ios';
+        (globalThis as any).document = previous;
+    }
 });

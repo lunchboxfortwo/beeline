@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { brokerRequest } from './registry-mcp.js';
 import { SessionResources } from './session-resources.js';
+import { boundToolResult } from './tool-output-budget.js';
 
 vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, request) => {
   const rpc = JSON.parse(request.line);
@@ -13,15 +14,37 @@ vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, reque
 const roots: string[] = [];
 afterEach(async () => { vi.clearAllMocks(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
-async function fixture() {
+async function fixture(checkout?: () => Promise<string>) {
   const root = await mkdtemp(join(tmpdir(), 'session-resources-')); roots.push(root);
   const cachePath = join(root, 'context.json');
   const execute = vi.fn(() => new Promise(() => {}));
   const configured = vi.fn(async () => {});
-  const resources = new SessionResources({ api: { execute } as unknown as DaemonApiClient,
-    placeId: 'room', agentId: 'agent', workspaceId: 'workspace', cachePath, brokerSocket: '/fixture', configured });
-  return { resources, execute, configured, cachePath };
+  const resources = new SessionResources({
+    api: { execute } as unknown as DaemonApiClient,
+    placeId: 'room', agentId: 'agent', workspaceId: 'workspace', cachePath, brokerSocket: '/fixture',
+    configured, checkout,
+  });
+  return { resources, execute, configured, cachePath, root };
 }
+
+it('keeps the checkout path and branch at the top of a capped prepare result', async () => {
+  const checkout = 'Checkout ready at /work/corners/example on branch feature/corner-example (target main).';
+  const f = await fixture(async () => checkout);
+  const description = 'Show session commands and options. '.repeat(1_000);
+  f.resources.context.configuration = {
+    commands: [{ name: 'help', description }], yoloMode: false, isReviewer: false,
+  };
+  f.resources.status.roster = 'Roster read failed. '.repeat(1_000);
+  await f.resources.prepare();
+  f.resources.status.threads = 'Thread read failed. '.repeat(1_000);
+
+  const result = { content: [{ type: 'text', text: JSON.stringify(f.resources.read()) }] };
+  const capped = await boundToolResult(result, f.root);
+  const visible = capped.content[0]?.text ?? '';
+  expect(visible).toContain('[Tool result capped:');
+  expect(visible.split('\n[... omitted ...]')[0]).toContain(checkout);
+  expect(visible).not.toContain(description);
+});
 
 it('loads independent capabilities while another optional read hangs and never persists grants', async () => {
   const f = await fixture();

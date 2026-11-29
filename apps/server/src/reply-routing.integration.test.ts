@@ -100,20 +100,28 @@ it('a watched event from an archived thread completes in the watching chat', asy
   expect((await db.query('SELECT id FROM messages WHERE author_id=$1',[B])).rows).toEqual([]);
 });
 
-it('refuses unquoted review tool messages even when the commander has a parent Room session', async () => {
+it('routes only the review blocker to the implementer when the commander has a parent Room session', async () => {
   await db.query('UPDATE rooms SET reviewer_agent_id=$1 WHERE id=$2',[C,CHAT]);
-  await task(A,THREAD);
+  const assignment = await task(A, THREAD);
   const review=await queueMessage(db,{roomId:THREAD,agentId:C,sourceMessageId:null,reason:'corner_review_dispatch'});
   await daemon.execute('startAgentTurn',{roomId:THREAD,requestId:review!.id,invocationId:'review'},C);
-  const input={roomId:THREAD,text:'Review found a blocker.'};
+  const input={roomId:THREAD,text:'FAIL: add the missing test.'};
   const refusal='Put review findings in your turn text.';
-  await expect(daemon.execute('message',{...input,type:'blocked'},C)).rejects.toThrow(refusal);
   await expect(daemon.execute('message',{...input,type:'normal',address:`${B}@${THREAD}`},C)).rejects.toThrow(refusal);
   await expect(daemon.execute('message',{...input,type:'reply',quoteMsgId:'unrelated'},C)).rejects.toThrow(refusal);
   await expect(new RoomsMcpAgentTools(db,daemon).call(C,'message',{
     commandId:review!.id,to:{agent:B,place:THREAD},text:input.text,
   })).rejects.toThrow(refusal);
   expect((await db.query('SELECT id FROM messages WHERE author_id=$1',[C])).rows).toEqual([]);
+
+  const text = 'Cannot read the assigned head.';
+  const blocker = await daemon.execute('message', { roomId: THREAD, type: 'blocked', text }, C);
+  expect(blocker).toMatchObject({ queued: true, destination: { agent: B, place: THREAD } });
+  const { commands } = await daemon.execute('getAgentCommands', { roomId: THREAD }, B);
+  expect(commands.map(command => [command.id, command.from, command.source.body])).toEqual([
+    [assignment.commandId, { agent: A, place: CHAT }, 'Count the widgets'],
+    [blocker.commandId, { agent: C, place: THREAD }, text],
+  ]);
   expect((await db.query('SELECT id FROM agent_commands WHERE agent_id=$1',[A])).rows).toEqual([]);
   const verdict=await daemon.execute('postRoomMessage',{...input,requestId:review!.id,harnessEnded:true},C);
   expect((await db.query('SELECT room_id,text FROM messages WHERE id=$1',[verdict.id])).rows)

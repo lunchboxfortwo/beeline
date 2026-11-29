@@ -125,6 +125,30 @@ function parseDisplayMath(
     return { block: null, nextIndex: startIndex };
 }
 
+function codeBlock(language: string | null, content: string): MarkdownBlock {
+    return language === 'mermaid' ? { type: 'mermaid', content } : { type: 'code-block', language, content };
+}
+
+function appendQuoteBlocks(blocks: MarkdownBlock[], lines: string[]) {
+    let proseStart = 0;
+    const appendProse = (end: number) => {
+        const text = lines.slice(proseStart, end).join('\n');
+        if (text.trim()) blocks.push({ type: 'quote', content: parseMarkdownSpans(text, false) });
+    };
+    for (let index = 0; index < lines.length; index++) {
+        const opening = lines[index].trim();
+        if (!opening.startsWith('```')) continue;
+        let closing = index + 1;
+        while (closing < lines.length && lines[closing].trim() !== '```') closing++;
+        if (closing === lines.length) break;
+        appendProse(index);
+        blocks.push(codeBlock(opening.slice(3).trim() || null, lines.slice(index + 1, closing).join('\n')));
+        index = closing;
+        proseStart = closing + 1;
+    }
+    appendProse(lines.length);
+}
+
 export function parseMarkdownBlock(markdown: string, document = false) {
     const blocks: MarkdownBlock[] = [];
     const lines = markdown.split('\n');
@@ -146,11 +170,11 @@ export function parseMarkdownBlock(markdown: string, document = false) {
 
         // Consecutive quote lines form one block; a bare `>` keeps a paragraph break.
         if (/^>\s?/.test(trimmed)) {
-            const quoted = [trimmed.replace(/^>\s?/, '')];
-            while (index < lines.length && /^>\s?/.test(lines[index].trim())) {
-                quoted.push(lines[index++].trim().replace(/^>\s?/, ''));
+            const quoted = [line.trimStart().replace(/^>[ \t]?/, '')];
+            while (index < lines.length && lines[index].trimStart().startsWith('>')) {
+                quoted.push(lines[index++].trimStart().replace(/^>[ \t]?/, ''));
             }
-            blocks.push({ type: 'quote', content: parseMarkdownSpans(quoted.join('\n'), false) });
+            appendQuoteBlocks(blocks, quoted);
             continue;
         }
 
@@ -171,14 +195,7 @@ export function parseMarkdownBlock(markdown: string, document = false) {
                 content.push(nextLine);
                 index++;
             }
-            const contentString = content.join('\n');
-
-            // Detect mermaid diagram language and route to appropriate block type
-            if (language === 'mermaid') {
-                blocks.push({ type: 'mermaid', content: contentString });
-            } else {
-                blocks.push({ type: 'code-block', language, content: contentString });
-            }
+            blocks.push(codeBlock(language, content.join('\n')));
             continue;
         }
 

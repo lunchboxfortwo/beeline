@@ -1,7 +1,8 @@
 import React from 'react';
 import { XStack, YStack } from 'tamagui';
-import { Glyph, HEIGHT, T } from '@/ui/grammar';
+import { HEIGHT, T } from '@/ui/grammar';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
+import { ContentTarget } from '@/components/buzz/IndexRow';
 
 /** The transcript face: 28 px, in a 44 px tap target (build spec → grammar, Heights). */
 export const TRANSCRIPT_FACE_SIZE = 28;
@@ -43,8 +44,10 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
     if (!sender.onOpenProfile) {
         return <YStack width={HEIGHT.control} alignItems="flex-start">{face}</YStack>;
     }
+    const label = `Open ${sender.name ?? 'agent'} profile`;
     return (
-        <YStack
+        <ContentTarget
+            webPress="byline"
             width={HEIGHT.control}
             minHeight={HEIGHT.control}
             alignItems="flex-start"
@@ -52,11 +55,12 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
             onPress={sender.onOpenProfile}
             onLongPress={sender.onLongPress}
             accessibilityRole="button"
-            aria-label={`Open ${sender.name ?? 'agent'} profile`}
+            accessibilityLabel={label}
+            aria-label={label}
             testID="chat-byline-profile"
         >
             {face}
-        </YStack>
+        </ContentTarget>
     );
 }
 

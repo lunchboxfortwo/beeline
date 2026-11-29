@@ -96,6 +96,13 @@ describe('desktop workbench state', () => {
     expect(await loadDesktopViewerWidth()).toBe(780);
     expect(initialDesktopWorkPaneState(WIDE).content).toBeNull();
   });
+  it('restores image and document drag widths independently', async () => {
+    await saveDesktopViewerWidth(780);
+    expect(await loadDesktopViewerWidth('image')).toBeUndefined();
+    await saveDesktopViewerWidth(650, 'image');
+    expect(await loadDesktopViewerWidth('image')).toBe(480);
+    expect(await loadDesktopViewerWidth()).toBe(780);
+  });
 
   it('opens a corner in the primary view when a corner is already there', () => {
     const state = initialDesktopWorkPaneState(WIDE);

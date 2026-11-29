@@ -19,8 +19,8 @@ export function DesktopMessageAction({
   label: string;
   tooltip: string;
   onPress?: () => void;
-  onFocus: () => void;
-  onBlur: () => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
   testID: string;
 }) {
   const [named, setNamed] = useState(false);
@@ -34,11 +34,11 @@ export function DesktopMessageAction({
       onPress={onPress}
       onFocus={() => {
         setNamed(true);
-        onFocus();
+        onFocus?.();
       }}
       onBlur={() => {
         setNamed(false);
-        onBlur();
+        onBlur?.();
       }}
       onMouseEnter={() => setNamed(true)}
       onMouseLeave={() => setNamed(false)}

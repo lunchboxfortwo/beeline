@@ -4,6 +4,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 const calls = vi.hoisted(() => [] as Array<[string, unknown]>);
+vi.mock('tamagui', () => ({ YStack: 'YStack' }));
 vi.mock('react-native-reanimated', async () => {
   const ReactModule = await import('react');
   const builder: Record<string, (value: unknown) => unknown> = {};
@@ -18,6 +19,7 @@ vi.mock('react-native-reanimated', async () => {
 });
 
 import { Rise } from './Rise';
+import { Rise as WebRise } from './Rise.web';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,5 +35,20 @@ describe('the onboarding rise-in', () => {
       reduceMotion: 'system',
     });
     expect(renderer.root.findByType('AnimatedView' as any).props.children).toBe('block');
+  });
+
+  it('leaves the browser animation in layout flow when the viewport resizes', async () => {
+    calls.length = 0;
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<WebRise order={2}>both sign-in providers</WebRise>); });
+      expect(calls).toHaveLength(0);
+      expect(renderer.root.findByType('YStack' as any).props).toMatchObject({
+        className: 'onboarding-rise onboarding-rise-2',
+        children: 'both sign-in providers',
+      });
+    } finally {
+      await act(async () => renderer?.unmount());
+    }
   });
 });

@@ -292,15 +292,21 @@ describe('corner message attribution', () => {
   });
 
 
-  it.each(['FAIL: required evidence is missing.', 'blocked: waiting for required checks.'])(
-    'Reproduction REVIEW-STOP-1: a refused message with %s leaves the review pending after a failed diagnostic', async verdict => {
+  it.each(['normal', 'blocked'] as const)(
+    'Reproduction REVIEW-STOP-1: a %s message leaves the review pending after a failed diagnostic', async type => {
       await rootFixture.phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
       const head = 'd'.repeat(40);
       await greenHead(95, head);
       const [review] = await commands(B, C);
       await claim(review!);
-      await expect(rootFixture.daemon.execute('message',{roomId:C,requestId:review!.turnRequestId,...(verdict.startsWith('blocked:') ? {type:'blocked' as const} : {type:'normal' as const,address:`${A}@${C}`}),text:verdict},B))
-        .rejects.toThrow('Put review findings in your turn text.');
+      const request = { roomId: C, requestId: review!.turnRequestId };
+      if (type === 'blocked') {
+        await expect(rootFixture.daemon.execute('message', { ...request, type, text: 'Waiting for required checks.' }, B))
+          .resolves.toMatchObject({ queued: true, destination: { agent: A, place: C } });
+      } else {
+        await expect(rootFixture.daemon.execute('message', { ...request, type, address: `${A}@${C}`, text: 'FAIL: required evidence is missing.' }, B))
+          .rejects.toThrow('Put review findings in your turn text.');
+      }
       await rootFixture.daemon.execute('postAgentTurnReceipt', { roomId: C, requestId: review!.turnRequestId, status: 'failed', reasonKind: 'hiccup', reason: 'unreported_order: runtime failed after delivery' }, B);
       const sourceId = (await rootFixture.db.query<{ id: string }>(
         `SELECT id FROM messages WHERE room_id=$1 AND system_event->>'kind'='check-passed' ORDER BY created_at DESC LIMIT 1`, [C])).rows[0]!.id;

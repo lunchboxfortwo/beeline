@@ -22,8 +22,6 @@ import { FileRow } from '@/ui/screens/transcript/FileRow';
 import { CornerDownRight, CornerUpLeft } from 'lucide-react-native';
 import { EmojiGlyph, Glyph, RingOutset, T } from '@/ui/grammar';
 
-
-
 /**
  * Attachment bytes are kept for 24 hours (`apps/server/src/media-ttl.ts`); the
  * message that carried them is kept forever. Past the window the server marks
@@ -114,6 +112,7 @@ export function SwipeToReply({
   isDesktop: boolean;
   replyOnly?: boolean;
 }) {
+  const web = Platform.OS === 'web';
   const swipeableRef = useRef<SwipeableMethods | null>(null);
   const [swipeShown, setSwipeShown] = useState(false);
   const showSwipe = useCallback(() => setSwipeShown(true), []);
@@ -135,7 +134,7 @@ export function SwipeToReply({
   const [pickerPosition, setPickerPosition] = useState<{ top: number; left: number } | null>(null);
   useEffect(() => setReactionPickerVisible(false), [messageId, isDesktop]);
   useLayoutEffect(() => {
-    if (!isDesktop || !reactionPickerVisible || Platform.OS !== 'web') {
+    if (!isDesktop || !reactionPickerVisible || !web) {
       setPickerPosition(null);
       return;
     }
@@ -176,10 +175,11 @@ export function SwipeToReply({
       document.removeEventListener('scroll', dismiss, true);
       window.removeEventListener('resize', dismiss);
     };
-  }, [isDesktop, messageId, reactionPickerVisible]);
+  }, [isDesktop, messageId, reactionPickerVisible, web]);
   const message = isDesktop ? (
-    <YStack flex={1} minWidth={0}>
+    <YStack flex={1} flexBasis={web ? 240 : undefined} minWidth={0}>
       <ContentTarget
+        webPress="content"
         accessibilityHint="Long press to copy the entire message"
         accessibilityLabel="Message"
         onLongPress={onLongPress}
@@ -191,6 +191,7 @@ export function SwipeToReply({
     </YStack>
   ) : (
     <ContentTarget
+      webPress="content"
       // The long press is the row's action sheet — reactions, copy, reply,
       // forward — so it deliberately claims what native text selection once
       // held on this row; Copy on the sheet is the way to the full text now.
@@ -203,24 +204,29 @@ export function SwipeToReply({
     </ContentTarget>
   );
   if (isDesktop) {
+    const focus = web ? undefined : () => setDesktopActionsVisible(true);
+    const blur = web ? undefined : () => setDesktopActionsVisible(false);
     return (
       <XStack
-        position="relative"
+        className={web ? 'transcript-pointer-row' : undefined}
         alignItems="flex-start"
-        {...({
+        flexWrap={web ? 'wrap' : undefined}
+        position={web ? undefined : 'relative'}
+        {...(!web && {
           onMouseEnter: () => setDesktopRowHovered(true),
           onMouseLeave: () => setDesktopRowHovered(false),
-        } as any)}
+        })}
       >
         {message}
         <ButtonRowFrame
           ref={actionsRef}
           accessibilityLabel="Message actions"
-          position="absolute"
-          top={0}
-          right={0}
+          className={web ? 'transcript-pointer-actions' : undefined}
+          position={web ? undefined : 'absolute'}
+          top={web ? undefined : 0}
+          right={web ? undefined : 0}
           flexDirection="row"
-          opacity={desktopActionsVisible || desktopRowHovered || reactionPickerVisible ? 1 : 0}
+          opacity={web ? undefined : desktopActionsVisible || desktopRowHovered || reactionPickerVisible ? 1 : 0}
           borderWidth={1}
           borderColor="strongStroke"
           borderRadius="sm"
@@ -228,24 +234,24 @@ export function SwipeToReply({
           testID={`message-actions-${messageId}`}
         >
           {!replyOnly ? (
-            <DesktopMessageAction action="copy" label="Copy message text" tooltip="Copy" onPress={onLongPress} onFocus={() => setDesktopActionsVisible(true)} onBlur={() => setDesktopActionsVisible(false)} testID={`copy-button-${messageId}`} />
+            <DesktopMessageAction action="copy" label="Copy message text" tooltip="Copy" onPress={onLongPress} onFocus={focus} onBlur={blur} testID={`copy-button-${messageId}`} />
           ) : null}
-          {onReply ? <DesktopMessageAction action="reply" label="Reply to message" tooltip="Reply" onPress={onReply} onFocus={() => setDesktopActionsVisible(true)} onBlur={() => setDesktopActionsVisible(false)} testID={`reply-button-${messageId}`} /> : null}
+          {onReply ? <DesktopMessageAction action="reply" label="Reply to message" tooltip="Reply" onPress={onReply} onFocus={focus} onBlur={blur} testID={`reply-button-${messageId}`} /> : null}
           {!replyOnly ? (
             <>
-              <DesktopMessageAction action="react" label="React to message" tooltip="React" onPress={() => setReactionPickerVisible((visible) => !visible)} onFocus={() => setDesktopActionsVisible(true)} onBlur={() => setDesktopActionsVisible(false)} testID={`react-button-${messageId}`} />
+              <DesktopMessageAction action="react" label="React to message" tooltip="React" onPress={() => setReactionPickerVisible((visible) => !visible)} onFocus={focus} onBlur={blur} testID={`react-button-${messageId}`} />
               {onReportIssue ? (
-                <DesktopMessageAction action="report" label="Report an issue with this message" tooltip="Report an issue" onPress={onReportIssue} onFocus={() => setDesktopActionsVisible(true)} onBlur={() => setDesktopActionsVisible(false)} testID={`report-button-${messageId}`} />
+                <DesktopMessageAction action="report" label="Report an issue with this message" tooltip="Report an issue" onPress={onReportIssue} onFocus={focus} onBlur={blur} testID={`report-button-${messageId}`} />
               ) : null}
-              <DesktopMessageAction action="forward" label="Forward message" tooltip="Forward" onPress={onForward} onFocus={() => setDesktopActionsVisible(true)} onBlur={() => setDesktopActionsVisible(false)} testID={`forward-button-${messageId}`} />
+              <DesktopMessageAction action="forward" label="Forward message" tooltip="Forward" onPress={onForward} onFocus={focus} onBlur={blur} testID={`forward-button-${messageId}`} />
               {onSwipeThread ? (
-                <DesktopMessageAction action="thread" label="Open a new thread from this message" tooltip="New thread" onPress={onSwipeThread} onFocus={() => setDesktopActionsVisible(true)} onBlur={() => setDesktopActionsVisible(false)} testID={`thread-button-${messageId}`} />
+                <DesktopMessageAction action="thread" label="Open a new thread from this message" tooltip="New thread" onPress={onSwipeThread} onFocus={focus} onBlur={blur} testID={`thread-button-${messageId}`} />
               ) : null}
             </>
           ) : null}
           {onActions ? (
             // The phone's message sheet: Copy link, Select and Delete among the rest.
-            <DesktopMessageAction action="more" label="More message actions" tooltip="More" onPress={onActions} onFocus={() => setDesktopActionsVisible(true)} onBlur={() => setDesktopActionsVisible(false)} testID={`more-button-${messageId}`} />
+            <DesktopMessageAction action="more" label="More message actions" tooltip="More" onPress={onActions} onFocus={focus} onBlur={blur} testID={`more-button-${messageId}`} />
           ) : null}
         </ButtonRowFrame>
         {!replyOnly && reactionPickerVisible ? (

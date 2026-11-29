@@ -21,7 +21,11 @@ vi.mock('./IndexRow', () => ({ IndexRow: 'IndexRow', ContentTarget: 'ContentTarg
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('./ArtifactMedia', () => ({ ArtifactImage: 'ArtifactImage', ArtifactText: 'ArtifactText' }));
+vi.mock('./ArtifactMedia', async (importOriginal) => ({
+  ArtifactRaster: (await importOriginal<typeof import('./ArtifactMedia')>()).ArtifactRaster,
+  ArtifactImage: 'ArtifactImage',
+  ArtifactText: 'ArtifactText',
+}));
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewerScreen: 'ArtifactViewerScreen' }));
 vi.mock('./ChevronGlyph', () => ({ CHEVRON_ROW_SIZE: 16, ChevronGlyph: 'ChevronGlyph' }));
 vi.mock('./MonoMarkdown', () => ({ MonoMarkdown: 'MonoMarkdown' }));
@@ -85,6 +89,8 @@ beforeEach(async () => {
   resetClientState();
   await Promise.resolve();
   host.disk.clear(); host.fetch.mockReset(); host.operation.mockReset(); host.os = 'web';
+  vi.mocked(openArtifactInDesktopWorkPane).mockReset();
+  vi.mocked(Modal.show).mockClear();
   install();
 });
 afterEach(() => { act(() => { for (const tree of renderers) tree.unmount(); }); renderers = []; });
@@ -136,6 +142,7 @@ describe('agent-posted artifact card previews', () => {
     install(html, 'text/html', true);
     const tree = await render();
     expect(tree.root.findByProps({ testID: 'artifact-preview-snapshot' })).toBeDefined();
+    expect(tree.root.findByType('img').props.src).toMatch(/^blob:/);
     expect(host.fetch).toHaveBeenCalledTimes(1);
     expect(host.fetch.mock.calls[0][0]).toContain('22222222-2222-4222-8222-222222222222');
   });
@@ -189,6 +196,29 @@ describe('artifact card chrome', () => {
       attachment: image, testID: 'artifact-preview-image',
     });
     expect(tree.root.findAllByProps({ testID: 'artifact-document-Frame.jpg' })).toHaveLength(0);
+  });
+  it.each([
+    { isDesktop: true, paneAvailable: true },
+    { isDesktop: true, paneAvailable: false },
+    { isDesktop: false, paneAvailable: true },
+  ])('opens the image from its preview and Open (desktop=$isDesktop pane=$paneAvailable)', async ({ isDesktop, paneAvailable }) => {
+    vi.mocked(openArtifactInDesktopWorkPane).mockReturnValue(paneAvailable);
+    const image = { ...attachment, name: 'Frame.png', mimeType: 'image/png' };
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(<ArtifactCard attachment={image} isDesktop={isDesktop} />); });
+    renderers.push(tree);
+    for (const testID of ['artifact-preview-Frame.png', 'artifact-open']) {
+      act(() => { tree.root.findByProps({ testID }).props.onPress(); });
+    }
+    expect(openArtifactInDesktopWorkPane).toHaveBeenCalledTimes(isDesktop ? 2 : 0);
+    if (isDesktop) expect(openArtifactInDesktopWorkPane).toHaveBeenCalledWith(expect.objectContaining({ attachment: image }));
+    expect(Modal.show).toHaveBeenCalledTimes(isDesktop && paneAvailable ? 0 : 2);
+    if (!isDesktop || !paneAvailable) {
+      expect(Modal.show).toHaveBeenCalledWith(expect.objectContaining({
+        placement: 'fill',
+        props: expect.objectContaining({ attachment: image }),
+      }));
+    }
   });
   it.each([
     ['image/png', 'image', 'PNG'], ['application/pdf', 'pdf', 'PDF'], ['text/plain', 'text', 'TEXT'],

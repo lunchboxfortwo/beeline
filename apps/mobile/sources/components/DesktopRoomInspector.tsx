@@ -3,7 +3,7 @@ import type { RoomView } from '@beeline/buzz-client';
 import type { DesktopWorkPaneContent } from '@/buzz/desktop-workbench-state';
 import { useSurfaceFocus } from '@/buzz/use-surface-focus';
 import { DesktopArtifactPane } from '@/components/buzz/DesktopArtifactPane';
-import { desktopArtifactOpening } from '@/buzz/desktop-artifact-pane';
+import { desktopArtifactOpening, desktopArtifactPaneLayout } from '@/buzz/desktop-artifact-pane';
 import { ComputerSessionViewer } from '@/components/buzz/ComputerSession';
 import { DesktopViewerPane } from './DesktopViewerPane';
 
@@ -14,7 +14,8 @@ export function DesktopRoomInspector({ room, content, onClose }: {
   onClose(): void;
 }) {
   const focused = useSurfaceFocus();
-  return <DesktopViewerPane>
+  const layout = content.kind === 'artifact' ? desktopArtifactPaneLayout(content.artifact) : 'document';
+  return <DesktopViewerPane key={layout} layout={layout}>
     {content.kind === 'artifact' ? (
       <DesktopArtifactPane key={desktopArtifactOpening(content.artifact)} {...content.artifact}
         roomId={content.artifact.roomId ?? room.room.id} onClose={onClose} />

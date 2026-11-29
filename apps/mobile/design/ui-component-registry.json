@@ -49,6 +49,7 @@
     ],
     "components/buzz/ArtifactMedia.tsx": [
       "ArtifactImage",
+      "ArtifactRaster",
       "ArtifactText"
     ],
     "components/buzz/ArtifactPdfView.tsx": [
@@ -226,6 +227,13 @@
       "IdentityMark",
       "PlateFill",
       "WorkspacePlate"
+    ],
+    "components/buzz/ContentTarget.tsx": [
+      "ContentTarget"
+    ],
+    "components/buzz/ContentTarget.web.tsx": [
+      "ContentTarget",
+      "WebContentPressable"
     ],
     "components/buzz/IndexRow.tsx": [
       "ContentTarget",
@@ -721,6 +729,9 @@
     "ui/screens/onboarding/Rise.tsx": [
       "Rise"
     ],
+    "ui/screens/onboarding/Rise.web.tsx": [
+      "Rise"
+    ],
     "ui/screens/onboarding/WorkspaceSetup.tsx": [
       "WorkspaceSetup",
       "problem"
@@ -836,7 +847,19 @@
       "headerActions",
       "needsBody",
       "needsHead",
-      "rows"
+      "pinnedSlot",
+      "rows",
+      "sectionRows"
+    ],
+    "ui/screens/tags/WorkBoardDrag.tsx": [
+      "DragHandle",
+      "DragLiveRegion",
+      "DropSlot",
+      "LiftedCard",
+      "MoveToastBar",
+      "OriginGap",
+      "SettleWash",
+      "TargetRule"
     ],
     "ui/screens/tags/WorkItemDetail.tsx": [
       "StateToggleRow",
@@ -946,6 +969,7 @@
       "ViewerScroll",
       "ZoomBar"
     ],
+    "ui/shell/drag-platform.ts": [],
     "ui/shell/panel.ts": [],
     "ui/shell/PhoneTabScreen.tsx": [
       "PhoneTabBar",

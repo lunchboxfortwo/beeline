@@ -161,6 +161,8 @@ export interface QueryResult<Row> {
 
 export interface SqlDatabase {
   backgroundWork?: DatabaseBackgroundWork;
+  /** This executor shares its caller's open transaction. */
+  readonly inTransaction?: boolean;
   query<Row extends QueryResultRow = QueryResultRow>(
     sql: string,
     values?: unknown[],
@@ -565,6 +567,7 @@ export class PostgresDatabase implements ClosableDatabase {
     let releaseError: Error | undefined;
     try {
       const database: SqlDatabase = {
+        inTransaction: true,
         query: async <Row extends QueryResultRow = QueryResultRow>(
           sql: string,
           values: unknown[] = [],

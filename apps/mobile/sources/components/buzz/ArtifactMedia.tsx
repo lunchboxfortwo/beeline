@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { ArtifactByteError } from '@/buzz/artifact-byte-error';
+import { Platform } from 'react-native';
 import { Image, ScrollView, YStack } from 'tamagui';
 import { Image as ImageGlyph } from 'lucide-react-native';
 import { Glyph, T } from '@/ui/grammar';
@@ -17,6 +18,50 @@ import {
 } from '@/buzz/artifact-link';
 
 type ImageSource = Awaited<ReturnType<typeof artifactImageSource>>;
+
+export function ArtifactRaster({ source, fit, label, onLoadImageSize, onError, testID }: {
+  source: ImageSource;
+  fit: 'cover' | 'contain';
+  label?: string;
+  onLoadImageSize?: (width: number, height: number) => void;
+  onError: () => void;
+  testID?: string;
+}) {
+  // Tamagui's web Image renders an img without translating source.uri to src.
+  if (Platform.OS === 'web') {
+    return (
+      <img
+        alt={label ?? ''}
+        src={source.uri}
+        className={`artifact-raster artifact-raster-${fit}`}
+        onLoad={({ currentTarget }) => {
+          const { naturalWidth, naturalHeight } = currentTarget;
+          if (naturalWidth > 0 && naturalHeight > 0) onLoadImageSize?.(naturalWidth, naturalHeight);
+        }}
+        onError={onError}
+        data-testid={testID}
+      />
+    );
+  }
+  return (
+    <Image
+      accessibilityIgnoresInvertColors
+      accessibilityLabel={label}
+      onLoad={(event: any) => {
+        const native = event?.nativeEvent;
+        const width = native?.source?.width ?? native?.target?.naturalWidth ?? event?.target?.naturalWidth ?? 0;
+        const height = native?.source?.height ?? native?.target?.naturalHeight ?? event?.target?.naturalHeight ?? 0;
+        if (width > 0 && height > 0) onLoadImageSize?.(width, height);
+      }}
+      onError={onError}
+      resizeMode={fit}
+      source={source}
+      width="100%"
+      height="100%"
+      testID={testID}
+    />
+  );
+}
 
 /** A failed read can hand one reread to confirmed connection recovery.
  * Recovery never interrupts an in-progress read or reloads a displayed file. */
@@ -103,23 +148,12 @@ export function ArtifactImage({
     );
   }
   return (
-    <Image
-      accessibilityIgnoresInvertColors
-      accessibilityLabel={attachment.title ?? attachment.name}
-      onLoad={(event: any) => {
-        // Tamagui's image wrapper calls onLoad with a top-level `target` and no
-        // `nativeEvent`; the native image reports size under `nativeEvent.source`.
-        // Read every shape defensively and never throw a fatal error on load.
-        const native = event?.nativeEvent;
-        const width = native?.source?.width ?? native?.target?.naturalWidth ?? event?.target?.naturalWidth ?? 0;
-        const height = native?.source?.height ?? native?.target?.naturalHeight ?? event?.target?.naturalHeight ?? 0;
-        if (width > 0 && height > 0) onLoadImageSize?.(width, height);
-      }}
+    <ArtifactRaster
+      label={attachment.title ?? attachment.name}
+      onLoadImageSize={onLoadImageSize}
       onError={() => setFailed(true)}
-      resizeMode={fit}
+      fit={fit}
       source={source}
-      width="100%"
-      height="100%"
       testID={testID}
     />
   );

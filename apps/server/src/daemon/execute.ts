@@ -331,7 +331,8 @@ export async function daemonExecute<Name extends keyof DaemonOperationMap>(ctx: 
         reply ? { quote: request.quoteMsgId } : undefined)
         ?? (!reply && request.requestId
           ? await authorizeCommandOutput(db,request.roomId,agentId,request.requestId) : undefined);
-      if (!reply || request.address !== undefined || !replyableWake(parent))
+      const blocker = request.type === 'blocked' && request.address === undefined && request.quoteMsgId === undefined;
+      if (!blocker && (!reply || request.address !== undefined || !replyableWake(parent)))
         assertCanSendNewMessage(reply ? await currentInvocationCommand(db,agentId,request.roomId) : parent);
       return sendSessionMessage(db,agentId,request,parent,messageId);
     }) as Promise<Output<Name>>;

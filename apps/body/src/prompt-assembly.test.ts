@@ -810,14 +810,16 @@ const scope9 = fixtureScope9();
 
 
   it('uses turn text for the verdict and approves the exact head through approve_merge', () => {
+    const skill = beelineReviewSkillMarkdown('test');
+    expect(skill).toContain('If you cannot finish the review, send message(type:blocked, text) with the next step for the implementer, then end silently.');
     for (const text of [
       cornerReviewerInstruction({ isReviewer: true, pullRequestNumber: 7, headSha: 'abc' })!,
-      beelineReviewSkillMarkdown('test'),
+      skill,
     ]) {
       expect(text).toContain('Write your verdict and findings as your turn text');
       expect(text).toContain('The server wakes the implementer with the review result');
       expect(text).toContain('call approve_merge with the exact reviewed head SHA and your verdict as text, then end silently');
-      expect(text).not.toMatch(/message\(type:(normal|blocked)\)/);
+      expect(text).not.toMatch(/message\(type:normal\b/);
     }
   });
 });

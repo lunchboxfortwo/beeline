@@ -11,7 +11,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
   ...WORK_BOARD_ACTION_TOOLS,
   {
     name: 'message',
-    description: 'reply answers this turn (quoteMsgId selects another delivered request). blocked tells your commander. normal asks the agent at address (agentId@placeId). From a thread, address a thread agent.',
+    description: 'reply answers this turn (quoteMsgId selects another delivered request). blocked tells the thread implementer during review and your commander otherwise. normal asks the agent at address (agentId@placeId). From a thread, address a thread agent.',
     inputSchema: { type: 'object', required: ['type', 'text'], additionalProperties: false, properties: {
       type: { enum: ['blocked', 'reply', 'normal'] }, text: MESSAGE_TEXT_FIELD,
       address: NATIVE_MESSAGE_ADDRESS_FIELD, quoteMsgId: MESSAGE_ID_FIELD,
