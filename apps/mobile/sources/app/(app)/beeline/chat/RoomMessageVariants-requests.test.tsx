@@ -18,7 +18,7 @@ vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: () => null }));
 vi.mock('@/ui/screens/transcript/cards/RequestMedia', () => ({ RequestMedia: () => null }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn(async () => undefined) }));
 
-import { ConnectorOfferCard, SquireApprovalCard, WritePermissionCard } from './RoomMessageVariants';
+import { ConnectorOfferCard, SquireApprovalCard, TargetBranchProposalCard, WritePermissionCard } from './RoomMessageVariants';
 import { openExternalUrl } from '@/utils/open-external-url';
 
 const VIEWER = 'a'.repeat(64);
@@ -84,5 +84,74 @@ describe('request cards in the transcript', () => {
         act(() => { buttons(tree)[1].props.onPress(); });
         expect(onAccept).toHaveBeenCalledWith('o1', 'figma');
         expect(onDecline).toHaveBeenCalledWith('o1');
+    });
+
+    it('renders the red X and never Check when any approval card is denied, expired, or failed', () => {
+        const decider = { pubkey: VIEWER, kind: 'human', name: 'Dan' } as const;
+        const cases: [string, React.ReactElement][] = [
+            ['writePermission denied', <WritePermissionCard
+                message={{ id: 'wp-d', text: '', isUser: false, timestamp: 1793700000, writePermission: {
+                    permissionId: 'p1', requestId: 'r1', agentPubkey: AGENT.pubkey, requesterPubkey: VIEWER,
+                    tool: 'git', repository: 'beeline', status: 'denied', decider, decidedAt: 1793700000,
+                } } as never}
+                viewerIsAgent={false} viewerPubkey={VIEWER} actionId={null}
+                onDecision={() => undefined} onOpenCorner={() => undefined} />],
+            ['writePermission expired', <WritePermissionCard
+                message={{ id: 'wp-e', text: '', isUser: false, timestamp: 1793700000, writePermission: {
+                    permissionId: 'p2', requestId: 'r2', agentPubkey: AGENT.pubkey, requesterPubkey: VIEWER,
+                    tool: 'git', repository: 'beeline', status: 'expired', decidedAt: 1793700000,
+                } } as never}
+                viewerIsAgent={false} viewerPubkey={VIEWER} actionId={null}
+                onDecision={() => undefined} onOpenCorner={() => undefined} />],
+            ['squireApproval denied', <SquireApprovalCard
+                message={{ id: 'sq-d', text: '', isUser: false, timestamp: 1793700000, squireApproval: {
+                    agent: AGENT, owner: decider, tool: 'inject_card', detail: 'Pay · at Fly.io · $12.00',
+                    linkKind: 'passkey', status: 'denied', decidedBy: decider, decidedAt: 1793700000,
+                } } as never}
+                viewerPubkey={VIEWER} />],
+            ['squireApproval expired', <SquireApprovalCard
+                message={{ id: 'sq-e', text: '', isUser: false, timestamp: 1793700000, squireApproval: {
+                    agent: AGENT, owner: decider, tool: 'fetch_credential', detail: 'Reveal key',
+                    linkKind: 'passkey', status: 'expired', decidedAt: 1793700000,
+                } } as never}
+                viewerPubkey={VIEWER} />],
+            ['connectorOffer denied', <ConnectorOfferCard
+                message={{ id: 'co-d', text: '', isUser: false, timestamp: 1793700000, connectorOffer: {
+                    offerId: 'o1', agent: AGENT, addressee: decider, connectorType: 'figma',
+                    connectorName: 'Figma', status: 'denied', intent: 'add', acceptedBy: decider, acceptedAt: 1793700000,
+                } } as never}
+                viewerIsAgent={false} viewerPubkey={VIEWER} actionId={null}
+                onAccept={() => undefined} onOpenWorkbench={() => undefined} onOpenReplacement={() => undefined} />],
+            ['connectorOffer failed', <ConnectorOfferCard
+                message={{ id: 'co-f', text: '', isUser: false, timestamp: 1793700000, connectorOffer: {
+                    offerId: 'o2', agent: AGENT, addressee: decider, connectorType: 'figma',
+                    connectorName: 'Figma', status: 'failed', intent: 'add',
+                } } as never}
+                viewerIsAgent={false} viewerPubkey={VIEWER} actionId={null}
+                onAccept={() => undefined} onOpenWorkbench={() => undefined} onOpenReplacement={() => undefined} />],
+            ['targetBranchProposal denied', <TargetBranchProposalCard
+                message={{ id: 'tb-d', text: '', isUser: false, timestamp: 1793700000, targetBranchProposal: {
+                    proposalId: 'tb1', from: 'main', to: 'release', status: 'denied',
+                    agentPubkey: AGENT.pubkey, decidedBy: decider, decidedAt: 1793700000,
+                } } as never}
+                canManageWorkspace viewerIsAgent={false} viewerPubkey={VIEWER} actionId={null} notice={null}
+                onConfirm={() => undefined} />],
+        ];
+        for (const [label, element] of cases) {
+            const tree = render(element);
+            const crosses = tree.root.findAll((node: any) => node.type === 'Icon.X');
+            expect(crosses, `${label}: expected Icon.X`).toHaveLength(1);
+            expect(crosses[0].props.color, `${label}: expected removed color`).toBe('removed');
+            expect(tree.root.findAll((node: any) => node.type === 'Icon.Check'), `${label}: must not show Icon.Check`).toHaveLength(0);
+        }
+
+        const approved = render(<SquireApprovalCard
+            message={{ id: 'sq-a', text: '', isUser: false, timestamp: 1793700000, squireApproval: {
+                agent: AGENT, owner: decider, tool: 'fetch_credential', detail: 'Reveal key',
+                linkKind: 'passkey', status: 'approved', decidedBy: decider, decidedAt: 1793700000,
+            } } as never}
+            viewerPubkey={VIEWER} />);
+        expect(approved.root.findAll((node: any) => node.type === 'Icon.Check')).toHaveLength(1);
+        expect(approved.root.findAll((node: any) => node.type === 'Icon.X')).toHaveLength(0);
     });
 });

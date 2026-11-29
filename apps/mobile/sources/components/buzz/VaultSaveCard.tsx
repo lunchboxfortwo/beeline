@@ -69,6 +69,7 @@ export function VaultSaveCard({
         tier="record"
         stamp={cardStamp}
         title={`${agentName} wants a vault entry`}
+        wrapTitle
         subline={`waiting for @${card.ownerName}`}
         testID="vault-save-waiting"
       />

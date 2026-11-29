@@ -7,6 +7,7 @@ import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agen
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { AgentApprovalCard, approvalAudience, approvalDecisionNote } from './AgentApprovalCard';
+import { approvalDecisionTone } from './approval-decision-copy';
 import { type TranscriptCardAction } from './TranscriptCard';
 
 export type GrantDecision = 'always' | 'once' | 'deny';
@@ -69,7 +70,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
         // An agent-written action is the short label; the full sentence moves into Details.
         const title = grant.action ?? approvalSentence(verb, purpose);
         const details = grant.action && purpose ? approvalSentence(grant.action, purpose) : purpose;
-        // A short summary of what the grant can do stays in view while the ask is open; the full Can fact stays in Details.
+        // What the grant can do stays in view while the ask is open; the full Can fact stays in Details.
         const risk = pendingGrant ? facts.find((fact) => fact.label === 'Can')?.value : undefined;
         const actions: TranscriptCardAction[] =
           pendingGrant && canDecide
@@ -114,12 +115,11 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             askingAgent={request.agent}
             agent={agent}
             identityInCard
-            wrapTitle={pendingGrant}
-            titleLines={pendingGrant ? 2 : 1}
+            wrapTitle
             title={
               <T v="heading" testID={`grant-${grant.grantId}-ask`}>{title}</T>
             }
-            lead={risk ? <T v="meta" color="secondary" numberOfLines={2} testID={`grant-${grant.grantId}-risk`}>{risk}</T> : undefined}
+            lead={risk ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-risk`}>{risk}</T> : undefined}
             stamp={ledgerStamp(message.timestamp)}
             subline={`${grant.machine ? `${grant.machine} · ` : ''}${approvalAudience(request.owner, viewerPubkey)}`}
             cardBody={details}
@@ -147,9 +147,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             }
             decisionNote={!pendingGrant}
             decisionScope={scope}
-            footerNoteTone={
-              grant.status === 'denied' || grant.status === 'revoked' ? 'failed' : 'quiet'
-            }
+            footerNoteTone={approvalDecisionTone(grant.status)}
             footerNoteTestID={!pendingGrant ? `grant-${grant.grantId}-outcome` : undefined}
             actions={actions}
           />

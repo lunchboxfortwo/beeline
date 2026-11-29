@@ -1,6 +1,5 @@
-import { WorkStateMark } from '@/ui/screens/tags/WorkMarks';
 import React from 'react';
-import { AtSign } from 'lucide-react-native';
+import { AtSign, Check, X } from 'lucide-react-native';
 import { Card, XStack, YStack } from 'tamagui';
 import { Copy, Glyph, T, typeStyle, useTextSize } from '@/ui/grammar';
 
@@ -26,7 +25,9 @@ export function SettledLine({ children, failed = false, testID }: { children: Re
     const metaLine = typeStyle('meta', useTextSize()).lineHeight;
     return (
         <XStack gap="2" alignItems="flex-start">
-            {failed ? null : <YStack height={metaLine} justifyContent="center"><WorkStateMark state="done" size={16} /></YStack>}
+            <YStack height={metaLine} justifyContent="center">
+                {failed ? <Glyph icon={X} size={16} color="removed" /> : <Glyph icon={Check} size={16} />}
+            </YStack>
             <YStack flex={1} minWidth={0}>
                 {failed ? <T v="meta" color="removed" testID={testID}>{children}</T> : <Copy small quiet testID={testID}>{children}</Copy>}
             </YStack>

@@ -1,6 +1,12 @@
 import type { RoomViewIdentity } from '@beeline/api-contract/phone';
 import { ledgerStamp } from '@/buzz/relative-time';
 
+const NEGATIVE_STATUSES = new Set(['denied', 'deny', 'expired', 'failed', 'revoked']);
+
+export function approvalDecisionTone(status: string | undefined): 'failed' | 'quiet' {
+  return status && NEGATIVE_STATUSES.has(status) ? 'failed' : 'quiet';
+}
+
 export function approvalDecisionNote(status: string, by: RoomViewIdentity | undefined, at: number, viewerPubkey?: string, action?: string): string {
   if (status === 'expired' && action) return `The request to ${action} expired · ${ledgerStamp(at)}`;
   const verb = ['denied', 'deny'].includes(status) ? 'Denied' : status === 'expired' ? 'Expired' : status === 'failed' ? 'Failed' : status === 'revoked' ? 'Revoked' : 'Allowed';
