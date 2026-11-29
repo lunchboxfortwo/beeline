@@ -1,3 +1,4 @@
+import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import { useCallback, useRef, type MutableRefObject, type Ref } from 'react';
 import { Platform } from 'react-native';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
@@ -65,7 +66,7 @@ export function BuzzChatSurface({
   bindingsRef: MutableRefObject<RoomSurfaceSessionBindings>;
 }) {
   const [
-    sendPreview, decodedId, navigation, desktopExperience, desktopAvailableWidth,
+    sendPreview, decodedId, navigation, desktopExperience,
     routeParentChannelId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, messageAnchorId, notificationResponseId,
     notificationMessageId, notificationTarget, insets, cornerReturnTarget, isDesktop,
     readOnlyFooterInset,
@@ -101,7 +102,7 @@ export function BuzzChatSurface({
   ]);
   const [
     inputText, setDesktopDeliveryState, updateInputText, setInputSelection, setDismissedMentionKey,
-    desktopWorkPaneRef, setDesktopWorkPane, desktopWorkPaneContent, inputSelection,
+    inputSelection,
     dismissedMentionKey, optimisticDeletes,
     optimisticReactions, dismissedSlashText, setHighlightedSlashVerbIndex, composerHeight,
     setReplyTarget, reactingRef, optimisticReactionsRef, setOptimisticReactions, showReportToast,
@@ -116,7 +117,7 @@ export function BuzzChatSurface({
     highlightedMentionIndex, desktopDeliveryState, composerInputRevision, reportToast,
     attachmentPickerVisible, messageActionsTarget, forwardError, forwardRooms,
   ] = useChatComposerDraft([
-    decodedId, userPubkey, desktopExperience, desktopAvailableWidth, outbox, transport,
+    decodedId, userPubkey, desktopExperience, outbox, transport,
   ]);
   const insertedStarterRef = useRef<string | null>(null);
   const setInputText = useCallback((update: string | ((previous: string) => string)) => {
@@ -141,14 +142,15 @@ export function BuzzChatSurface({
     decodedId, userPubkey, roomSurface, inputTextRef, inputText, setDesktopDeliveryState,
     setInputText, setInputSelection, setDismissedMentionKey, composerRef,
   ]);
+  const { content: desktopWorkPaneContent, select: commitDesktopWorkPane } = useDesktopLayout();
   const [
     chatListKey, isArchived, isCorner, activeCommunityId, surfaceParentId, parentChannelId,
-    resolvedChannelName, commitDesktopWorkPane, desktopWorkRoomId, cacheViewerPubkey,
+    resolvedChannelName, desktopWorkRoomId, cacheViewerPubkey,
     workspaceRoster, channelKind, openWorkspaceRoster, roomRepoCandidates, githubScope,
-    chatListRelayUrl, githubInstallations, desktopWorkPaneMounted, displayedDesktopWorkPaneContent,
+    chatListRelayUrl, githubInstallations, inspectorRoomId, displayedDesktopWorkPaneContent,
   ] = useChatDesktopLayout([
-    desktopWorkPaneRef, setDesktopWorkPane, desktopExperience, desktopAvailableWidth, decodedId,
-    userPubkey, roomSurface, routeParentChannelId, isDirectMessage, desktopWorkPaneContent,
+    desktopExperience, decodedId,
+    userPubkey, roomSurface, routeParentChannelId, isDirectMessage, isFocused() ? desktopWorkPaneContent : null,
     roomClient, firstUnreadMessageId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId,
     participantPickerVisible, setMembershipError,
   ]);
@@ -381,7 +383,7 @@ export function BuzzChatSurface({
   ] = useChatNavigation([
     liveDraftStore, navigation, parentChannelId, cornerReturnTarget, transport, decodedId, readRoom,
     desktopExperience, openDesktopCorner, commitDesktopWorkPane, focusComposer,
-    desktopWorkPaneMounted, sending, pendingAttachments,
+    inspectorRoomId, sending, pendingAttachments,
     replacePendingAttachments,
   ]);
   const [
@@ -656,7 +658,7 @@ export function BuzzChatSurface({
           {reportToast}
         </YStack>
 <ChatSurfaceWorkPane
-  desktopWorkPaneMounted={desktopWorkPaneMounted}
+  inspectorRoomId={inspectorRoomId}
   displayedDesktopWorkPaneContent={displayedDesktopWorkPaneContent}
   closeDesktopWorkPane={closeDesktopWorkPane}
 />

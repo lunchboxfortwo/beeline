@@ -102,11 +102,12 @@ export function NativeTypeMeasure({ v, line, color, centered = false, fill = fal
 }
 
 /**
+ * Disable text selection on the handle so a drag across document text keeps its responder.
  * A pane's drag handle (PanResponder handlers need a React Native view): a
  * 7 pt column the parent's full height, straddling `edge` points from the
  * parent's left, under the col-resize cursor, stacked at `zIndex`.
  * `<PaneResizer edge={width} zIndex={10} {...pan.panHandlers} />`.
  */
 export function PaneResizer({ edge, zIndex, ...rest }: Omit<ViewProps, 'style'> & { edge: number; zIndex: number }) {
-    return <View {...rest} style={{ position: 'absolute', top: 0, bottom: 0, left: edge - 3, width: 7, cursor: 'col-resize', zIndex } as unknown as ViewProps['style']} />;
+    return <View {...rest} style={{ position: 'absolute', top: 0, bottom: 0, left: edge - 3, width: 7, cursor: 'col-resize', userSelect: 'none', zIndex } as unknown as ViewProps['style']} />;
 }

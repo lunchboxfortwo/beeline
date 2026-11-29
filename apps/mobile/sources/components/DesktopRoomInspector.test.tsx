@@ -3,33 +3,34 @@ import * as React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ active: true, width: 1280, stored: undefined as number | undefined, save: vi.fn(), pan: null as any }));
+vi.mock('@/ui/grammar-root', () => ({ PaneResizer: 'PaneResizer' }));
 vi.mock('tamagui', async () => { const R = await import('react'); return { YStack: (p: any) => R.createElement('YStack', p, p.children) }; });
-vi.mock('react-native', () => ({ PanResponder: { create: (handlers: any) => { fixture.pan = handlers; return { panHandlers: handlers }; } } }));
+vi.mock('react-native', () => ({ Platform: { OS: 'web' }, PanResponder: { create: (handlers: any) => { fixture.pan = handlers; return { panHandlers: handlers }; } } }));
 vi.mock('@/buzz/desktop-layout-state', () => ({ useDesktopLayout: () => ({ availableWidth: fixture.width }) }));
 vi.mock('@/buzz/use-surface-focus', () => ({ useSurfaceFocus: () => fixture.active }));
-vi.mock('@/buzz/desktop-workbench-state', async original => ({ ...await original<object>(), loadDesktopViewerWidth: async () => fixture.stored, saveDesktopViewerWidth: async (n: number) => { fixture.stored = n; fixture.save(n); } }));
+vi.mock('@/buzz/desktop-workbench-state', async original => ({ ...await original<object>(), initialViewerWidth: () => fixture.stored, saveDesktopViewerWidth: async (n: number) => { fixture.stored = n; fixture.save(n); } }));
 vi.mock('@/components/buzz/DesktopArtifactPane', async () => { const R = await import('react'); return { DesktopArtifactPane: (p: any) => R.createElement('ArtifactViewer', p) }; });
 vi.mock('@/components/buzz/ComputerSession', async () => { const R = await import('react'); return { ComputerSessionViewer: (p: any) => R.createElement('BrowserViewer', p) }; });
 import { DesktopRoomInspector } from './DesktopRoomInspector';
 import { ChatSurfaceWorkPane } from '@/app/(app)/beeline/chat/ChatSurfaceWorkPane';
 import type { DesktopWorkPaneContent } from '@/buzz/desktop-workbench-state';
-const room = { room: { id: 'room' } } as any;
+const roomId = 'room';
 const artifact = { kind: 'artifact', artifact: { attachment: { id: 'file', name: 'report.html', mimeType: 'text/html', size: 1, url: '/file' } } } as DesktopWorkPaneContent;
 const image = { kind: 'artifact', artifact: { attachment: { id: 'image', name: 'photo.png', mimeType: 'image/png', size: 1, url: '/image' } } } as DesktopWorkPaneContent;
 const computer = { kind: 'computer', session: { id: 'browser', agentHandle: 'agent' } } as DesktopWorkPaneContent;
 let tree: ReactTestRenderer;
-async function render(content = artifact) { await act(async () => { tree = create(<DesktopRoomInspector room={room} content={content} onClose={vi.fn()} />); }); }
+async function render(content = artifact) { await act(async () => { tree = create(<DesktopRoomInspector roomId={roomId} content={content} onClose={vi.fn()} />); }); }
 const pane = () => tree.root.findByProps({ testID: 'desktop-inspector' });
 beforeEach(() => { fixture.width = 1280; fixture.stored = undefined; fixture.active = true; fixture.save.mockClear(); });
 afterEach(async () => { if (tree) await act(async () => tree.unmount()); });
 describe('artifact/browser-only desktop pane', () => {
   it('has no pane at all without an opened viewer', async () => {
-    await act(async () => { tree = create(<ChatSurfaceWorkPane desktopWorkPaneMounted={room} displayedDesktopWorkPaneContent={null} closeDesktopWorkPane={vi.fn()} />); });
+    await act(async () => { tree = create(<ChatSurfaceWorkPane inspectorRoomId={roomId} displayedDesktopWorkPaneContent={null} closeDesktopWorkPane={vi.fn()} />); });
     expect(tree.toJSON()).toBeNull();
   });
   it('renders an artifact with the original metadata and close action', async () => {
     const close = vi.fn();
-    await act(async () => { tree = create(<DesktopRoomInspector room={room} content={artifact} onClose={close} />); });
+    await act(async () => { tree = create(<DesktopRoomInspector roomId={roomId} content={artifact} onClose={close} />); });
     const viewer = tree.root.findByType('ArtifactViewer');
     expect(viewer.props.attachment.id).toBe('file');
     expect(viewer.props.roomId).toBe('room');
@@ -41,7 +42,7 @@ describe('artifact/browser-only desktop pane', () => {
     expect(tree.root.findByType('BrowserViewer').props.active).toBe(true);
     expect(tree.root.findByType('BrowserViewer').props.desktop).toBe(true);
     fixture.active = false;
-    await act(async () => tree.update(<DesktopRoomInspector room={room} content={computer} onClose={vi.fn()} />));
+    await act(async () => tree.update(<DesktopRoomInspector roomId={roomId} content={computer} onClose={vi.fn()} />));
     expect(tree.root.findByType('BrowserViewer').props.active).toBe(false);
   });
   it('drags the transparent LEFT hairline divider, highlights on hover/drag, saves widths above 480, and restores on remount', async () => {
@@ -51,17 +52,17 @@ describe('artifact/browser-only desktop pane', () => {
     expect(pane().props.borderLeftColor).toBe('stroke');
     const handle = () => tree.root.findByProps({ testID: 'desktop-inspector-resizer' });
     const rule = () => tree.root.findByProps({ testID: 'desktop-inspector-resizer-rule' });
-    expect(handle().props.left).toBe(-3); expect(handle().props.cursor).toBe('col-resize');
-    expect(handle().props.backgroundColor).toBe('transparent');
+    expect(handle().type).toBe('PaneResizer');
+    expect(handle().props.edge).toBe(0);
     expect(rule().props.width).toBe(0);
     expect(rule().props.backgroundColor).toBe('transparent');
-    act(() => handle().props.onMouseEnter());
+    act(() => handle().props.onPointerEnter());
     expect(rule().props.width).toBe(2);
     expect(rule().props.backgroundColor).toBe('strongStroke');
-    act(() => handle().props.onMouseLeave());
+    act(() => handle().props.onPointerLeave());
     expect(rule().props.width).toBe(0);
     const pan = fixture.pan;
-    act(() => pan.onPanResponderGrant());
+    act(() => handle().props.onPanResponderGrant());
     expect(rule().props.width).toBe(2);
     expect(rule().props.backgroundColor).toBe('strongStroke');
     act(() => pan.onPanResponderMove(null, { dx: -100 }));
@@ -84,7 +85,7 @@ describe('artifact/browser-only desktop pane', () => {
     act(() => pan.onPanResponderMove(null, { dx: -2000 }));
     expect(pane().props.width).toBe(840);
     fixture.width = 980;
-    await act(async () => tree.update(<DesktopRoomInspector room={room} content={computer} onClose={vi.fn()} />));
+    await act(async () => tree.update(<DesktopRoomInspector roomId={roomId} content={computer} onClose={vi.fn()} />));
     expect(pane().props.width).toBe(540);
     expect(fixture.save).not.toHaveBeenCalled();
   });
@@ -98,10 +99,10 @@ describe('artifact/browser-only desktop pane', () => {
     expect(pane().props.width).toBe(480);
     expect(fixture.save).toHaveBeenCalledWith(480);
     fixture.width = 900;
-    await act(async () => tree.update(<DesktopRoomInspector room={room} content={image} onClose={vi.fn()} />));
+    await act(async () => tree.update(<DesktopRoomInspector roomId={roomId} content={image} onClose={vi.fn()} />));
     expect(pane().props.width).toBe(450);
     fixture.width = 760;
-    await act(async () => tree.update(<DesktopRoomInspector room={room} content={image} onClose={vi.fn()} />));
+    await act(async () => tree.update(<DesktopRoomInspector roomId={roomId} content={image} onClose={vi.fn()} />));
     expect(pane().props.width).toBe(320);
     expect(fixture.save).toHaveBeenCalledTimes(1);
   });

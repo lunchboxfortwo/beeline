@@ -20,6 +20,16 @@ it('seeds matches and misses without asking for them, including tokens already q
   expect(store.read('r1', '¶ruby-9999')).toBeUndefined();
 });
 
+it('keeps a history revocation when an earlier opening read finishes later', () => {
+  const store = createChatLinkStore(vi.fn());
+  store.seed('r1', { '↳fix': null }, 2);
+  store.seed('r1', { '↳fix': thread, '¶ruby-9999': null }, 1);
+  expect(store.read('r1', '↳fix')).toBeNull();
+  expect(store.read('r1', '¶ruby-9999')).toBeNull();
+  store.seed('r1', { '↳fix': thread }, 3);
+  expect(store.read('r1', '↳fix')).toBe(thread);
+});
+
 it('keeps the newer Room answer when a fallback request is already in flight', async () => {
   let complete!: (view: { links: ChatLinkView[] }) => void;
   const store = createChatLinkStore(

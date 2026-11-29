@@ -455,6 +455,91 @@ const fixture = monolithFixture();
   });
 
 
+  const counts = async () => (await fixture.database.query<{ grants: number; cards: number }>(
+    `SELECT (SELECT count(*)::int FROM agent_grants) grants,
+            (SELECT count(*)::int FROM messages WHERE card_type='grant-request') cards`,
+  )).rows[0]!;
+  const askGrant = async (fields: Record<string, unknown>) => (await (await fixture.daemonOperation('requestAgentGrant', {
+    roomId: ROOM, reason: 'check the box', purpose: 'Check the box', ...fields,
+  })).json()) as { grantId: string; status: string; auto: boolean; messageId?: string };
+
+  it('grant-repeat-1: reuses an Always host login instead of posting another card', async () => {
+    await fixture.database.query(`UPDATE agents SET yolo_mode=false WHERE agent_id=$1`, [AGENT]);
+    const first = await askGrant({ kind: 'host', target: 'firstmate@100.126.74.60' });
+    expect(first).toMatchObject({ status: 'pending', auto: false });
+    expect((await fixture.operation('decideAgentGrant', { grantId: first.grantId, decision: 'always' })).status).toBe(200);
+    const before = await counts();
+    const again = await askGrant({ kind: 'host', target: ' firstmate@100.126.74.60 ' });
+    expect(again).toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
+    expect(again.messageId).toBeUndefined();
+    expect(await counts()).toEqual(before);
+    // A different login on the same machine is a different capability.
+    expect(await askGrant({ kind: 'host', target: 'root@100.126.74.60' })).toMatchObject({ status: 'pending' });
+  });
+
+  it.each(['once', 'deny', 'revoke', 'expire', 'pending', 'other-workspace'] as const)(
+    'grant-repeat-2: a host approval left %s does not suppress a new card', async (state) => {
+      await fixture.database.query(`UPDATE agents SET yolo_mode=false WHERE agent_id=$1`, [AGENT]);
+      const first = await askGrant({ kind: 'host', target: 'firstmate@100.126.74.60' });
+      if (state === 'once' || state === 'deny')
+        expect((await fixture.operation('decideAgentGrant', { grantId: first.grantId, decision: state })).status).toBe(200);
+      else if (state !== 'pending')
+        expect((await fixture.operation('decideAgentGrant', { grantId: first.grantId, decision: 'always' })).status).toBe(200);
+      if (state === 'revoke')
+        expect((await fixture.operation('revokeAgentGrant', { grantId: first.grantId })).status).toBe(200);
+      if (state === 'expire')
+        await fixture.database.query(`UPDATE agent_grants SET expires_at=now()-interval '1 second' WHERE id::text=$1`, [first.grantId]);
+      if (state === 'other-workspace') {
+        const other = '33333333-3333-4333-8333-333333333333';
+        await fixture.database.query(`INSERT INTO workspaces(id,name) VALUES($1,'Other')`, [other]);
+        await fixture.database.query(`UPDATE agent_grants SET workspace_id=$2 WHERE id::text=$1`, [first.grantId, other]);
+      }
+      const before = await counts();
+      const again = await askGrant({ kind: 'host', target: 'firstmate@100.126.74.60' });
+      expect(again).toMatchObject({ status: 'pending', auto: false });
+      expect(again.grantId).not.toBe(first.grantId);
+      expect(await counts()).toEqual({ grants: before.grants + 1, cards: expect.any(Number) });
+      expect(again.messageId).toEqual(expect.any(String));
+    });
+
+  it('grant-repeat-3: reuses an Always path approval only when it covers write', async () => {
+    await fixture.database.query(`UPDATE agents SET yolo_mode=false WHERE agent_id=$1`, [AGENT]);
+    const writable = await askGrant({ kind: 'path', target: '/host/cache', capabilities: 'write' });
+    expect(writable).toMatchObject({ status: 'pending' });
+    expect((await fixture.operation('decideAgentGrant', { grantId: writable.grantId, decision: 'always' })).status).toBe(200);
+    let before = await counts();
+    // A read-only re-ask over a write approval reuses it.
+    expect(await askGrant({ kind: 'path', target: '/host/cache' }))
+      .toMatchObject({ grantId: writable.grantId, status: 'approved', auto: true });
+    expect(await askGrant({ kind: 'path', target: '/host/cache', capabilities: 'edit files' }))
+      .toMatchObject({ grantId: writable.grantId, status: 'approved', auto: true });
+    expect(await counts()).toEqual(before);
+    const readOnly = await askGrant({ kind: 'path', target: '/host/logs' });
+    expect((await fixture.operation('decideAgentGrant', { grantId: readOnly.grantId, decision: 'always' })).status).toBe(200);
+    before = await counts();
+    expect(await askGrant({ kind: 'path', target: '/host/logs' }))
+      .toMatchObject({ grantId: readOnly.grantId, status: 'approved', auto: true });
+    expect(await counts()).toEqual(before);
+    // A write re-ask over a read-only approval needs a new card.
+    const escalate = await askGrant({ kind: 'path', target: '/host/logs', capabilities: 'write' });
+    expect(escalate).toMatchObject({ status: 'pending', auto: false });
+    expect(escalate.messageId).toEqual(expect.any(String));
+    expect((await counts()).grants).toBe(before.grants + 1);
+  });
+
+  it('grant-repeat-4: a repeated yolo path request gets its own grant and TTL', async () => {
+    await fixture.database.query(`UPDATE agents SET yolo_mode=true WHERE agent_id=$1`, [AGENT]);
+    const first = await askGrant({ kind: 'path', target: '/host/cache', capabilities: 'write', ttlSeconds: 60 });
+    expect(first).toMatchObject({ status: 'approved', auto: true });
+    const again = await askGrant({ kind: 'path', target: '/host/cache', capabilities: 'write', ttlSeconds: 3600 });
+    expect(again).toMatchObject({ status: 'approved', auto: true });
+    expect(again.grantId).not.toBe(first.grantId);
+    const ttl = (await fixture.database.query<{ seconds: number }>(
+      `SELECT extract(epoch FROM expires_at-created_at)::int seconds FROM agent_grants WHERE id::text=$1`, [again.grantId],
+    )).rows[0]!.seconds;
+    expect(ttl).toBeGreaterThan(3500);
+  });
+
   it.each([false, true])('shared host emulator needs no human approval with yolo=%s', async yolo => {
     await fixture.database.query(`UPDATE agents SET yolo_mode=$2 WHERE agent_id=$1`, [AGENT, yolo]);
     const ask = await (await fixture.daemonOperation('requestAgentGrant', {
