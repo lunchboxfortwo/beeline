@@ -38,7 +38,7 @@ export function AgentApprovalCard({ askingAgent, agent, body, cardBody, stamp, i
         {card.tier === 'ask' ? (
           <TranscriptCard {...card} subline={undefined} body={cardBody}
             byline={
-              <XStack gap="2" alignItems="center" minHeight={28}>
+              <XStack gap="2" alignItems="center">
                 <IdentityMark seed={mark.seed} kind="agent" face={mark.face} avatarUrl={mark.avatarUrl} name={name} size={26} />
                 <T v="metaStrong" numberOfLines={1}>{name}</T>
                 <T v="meta" color="secondary" numberOfLines={1} flex={1} minWidth={0}>{card.subline}</T>
