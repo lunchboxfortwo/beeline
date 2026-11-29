@@ -3,9 +3,11 @@ import { unsubscribeRoomReviewer, subscribeRoomReviewer } from '../agent-subscri
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { reconcileConfiguredCornerReviewers } from '../agent-command.js';
 import { randomUUID } from 'node:crypto';
+import { CommandRefusalError } from '../command-refusal.js';
 import { requireRoomSlug, reserveRoomName } from '../room-names.js';
 import { ROOM_VIEW_MEMBER_LIMIT } from '@beeline/api-contract/phone';
 import { type SqlDatabase } from '../database.js';
+import { recordDeletedRoomStorage } from '../deleted-room-storage.js';
 import { createCornerFacts } from '../corner-lifecycle.js';
 import { joinRoomCreator, removeRoomMembership, joinRooms, joinRoomMembers, joinWorkspaceMembersToPublicRoom } from '../membership-join.js';
 import { identitySubject, systemLine } from '../system-line.js';
@@ -120,6 +122,9 @@ import { normalizeHumanCornerTitle, UUID_PATTERN } from './values.js';
         if (!replay.rowCount) throw new Error('corner id is already in use');
         return undefined;
       }
+      if (input.cornerId && (await database.query(
+        'SELECT 1 FROM deleted_room_storage WHERE room_id=$1 LIMIT 1', [id],
+      )).rowCount) throw new CommandRefusalError('corner id is already in use', 409);
       await createCornerFacts(database, id);
       // Every new corner leaves a static opening in its Room. A resident
       // requesting message anchors it; scratch openings stay at their open time.
@@ -266,10 +271,13 @@ import { normalizeHumanCornerTitle, UUID_PATTERN } from './values.js';
   export async function phoneDeleteRoom(ctx: PhoneContext, roomId: string, viewerId: string) {
     const room = await phoneRequireTopLevelRoom(ctx, roomId);
     await phoneRequireWorkspaceManager(ctx, room.workspace_id, viewerId);
-    await phoneDeleteRoomRows(ctx, ctx.database, roomId);
+    await ctx.database.transaction(database => phoneDeleteRoomRows(ctx, database, roomId));
   }
 
   export async function phoneDeleteRoomRows(ctx: PhoneContext, database: SqlDatabase, roomId: string) {
+    const locked = await database.query(`SELECT id FROM rooms WHERE id=$1 FOR UPDATE`, [roomId]);
+    if (!locked.rowCount) return;
+    await recordDeletedRoomStorage(database, roomId);
     await database.query(`DELETE FROM rooms WHERE id=$1`, [roomId]);
   }
 

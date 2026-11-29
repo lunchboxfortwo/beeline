@@ -1,19 +1,26 @@
 import type { AgentCommand, AgentPlaceReset } from '@beeline/api-contract/daemon';
-import { mkdtemp,readdir,readFile,rm } from 'node:fs/promises';
+import { lstat,mkdir,mkdtemp,readdir,readFile,rm,writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach,beforeEach,expect,it,vi } from 'vitest';
 import { AgentRunner } from './agent-runner.js';
 import { AnswerStore } from './answer-store.js';
-import { DaemonApiError, type DaemonApiClient } from './daemon-api-client.js';
+import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
+import { DaemonApiError, type DaemonApiClient, type RoomMembershipChange } from './daemon-api-client.js';
+import { workspaceDependenciesDir } from './dependency-generation.js';
 import { identityFromKey,type AgentRuntimeRecord } from './runtime.js';
+import { rememberStorageOwner } from './storage-owners.js';
+import { runOwnedFile } from './wait.js';
 
 const harness = vi.hoisted(() => ({ start: vi.fn(), deliver: vi.fn(), stop: vi.fn(), steer: vi.fn(), cancel: vi.fn(), refresh: vi.fn(), refreshConfiguration: vi.fn(), configurationChanged: vi.fn() }));
 vi.mock('./place-session.js', () => ({ PlaceSession: class {
   constructor(private readonly options: { cancelGrantedCommands(): void; resetId?: string }) {}
   alive = false;
   stale = false;
-  start = harness.start;
+  async start(item: AgentCommand) {
+    await harness.start.call(this, item);
+    this.alive = true;
+  }
   current?: AgentCommand;
   async deliver(item: AgentCommand, batch: readonly AgentCommand[]) {
     this.current = item;
@@ -21,7 +28,11 @@ vi.mock('./place-session.js', () => ({ PlaceSession: class {
     finally { this.current = undefined; }
   }
   followUp = harness.steer;
-  stop = harness.stop;
+  async stop() {
+    await harness.stop();
+    this.alive = false;
+  }
+  async dispose() { await this.stop(); }
   retire() {
     this.options.cancelGrantedCommands();
     void this.stop();
@@ -59,14 +70,19 @@ async function fixture(saved?: import('./answer-store.js').StoredAnswer, hosted 
   let changed!: (commands: readonly AgentCommand[], completed: readonly string[], stopped: readonly string[], resets: readonly AgentPlaceReset[]) => void;
   let opened!: () => void;
   let configChanged!: () => void;
-  const execute = vi.fn(async (_name: string, _input: Record<string, unknown>) => ({ id: 'posted', createdAt: 1 }));
+  let roomsChanged!: (event?: RoomMembershipChange) => void;
+  let cornerComplete!: (roomId: string) => void;
+  const execute = vi.fn(async (_name: string, _input: Record<string, unknown>): Promise<Record<string, unknown>> => ({ id: 'posted', createdAt: 1 }));
   const api = { execute,
+    subscribeQueue() {},
     setQueueListener: (listener: typeof changed) => { changed = listener; },
-    setConfigChangedListener: (listener:()=>void) => {configChanged=listener;}, setRoomsChangedListener() {}, setCornerCompleteListener() {},
+    setConfigChangedListener: (listener:()=>void) => {configChanged=listener;},
+    setRoomsChangedListener: (listener: typeof roomsChanged) => { roomsChanged = listener; },
+    setCornerCompleteListener: (listener: typeof cornerComplete) => { cornerComplete = listener; },
     onLiveOpen: (listener: () => void) => { opened = listener; return () => {}; },
   } as unknown as DaemonApiClient;
   if (saved) await new AnswerStore(join(root,'answers')).save(saved);
-  new AgentRunner(runtime, join(root, 'runtime.json'), {
+  const runner = new AgentRunner(runtime, join(root, 'runtime.json'), {
     workspaceRoot: root, agentBinary: 'fixture', mcpBinary: 'fixture', agentEnv: hosted ? { BEELINE_FREE_AGENT_MODEL_TOKEN: 'fixture' } : {},
   }, { daemonApi: api });
   const item = (id: string): AgentCommand => ({ id, agentId: agent.publicKey, roomId: 'room', returnRoomId: 'room',
@@ -74,8 +90,132 @@ async function fixture(saved?: import('./answer-store.js').StoredAnswer, hosted 
     rootSourceMessageId: id, sourceMessageId: id, agentDepth: 0,
     source: { id, authorId: 'human', body: id, attachments: [], createdAt: 1, type: 'message' },
   });
-  return { root, execute, opened: () => opened(), configChanged:()=>configChanged(), changed: (commands: AgentCommand[], completed: readonly string[] = [], stopped: readonly string[] = [], resets: readonly AgentPlaceReset[] = []) => changed(commands, completed, stopped, resets), item };
+  return { root, execute, runner, agentId: agent.publicKey, opened: () => opened(), configChanged:()=>configChanged(),
+    changed: (commands: AgentCommand[], completed: readonly string[] = [], stopped: readonly string[] = [], resets: readonly AgentPlaceReset[] = []) => changed(commands, completed, stopped, resets),
+    roomsChanged: (event?: RoomMembershipChange) => roomsChanged(event), cornerComplete: (roomId: string) => cornerComplete(roomId), item };
 }
+
+it.each([
+  { source: 'corner-complete', recorded: true },
+  { source: 'corner-complete', recorded: false },
+  { source: 'deleted chat', recorded: false },
+  { source: 'queue before deletion notice', recorded: false },
+])('drains an active turn and cleans up after $source (recorded owner $recorded)', async ({ source, recorded }) => {
+  const f = await fixture();
+  const corner = source === 'corner-complete';
+  const roomId = corner ? 'closed-corner' : 'deleted-chat';
+  const paths = agentCornerCheckoutPaths(f.root, roomId, f.agentId);
+  const roomDir = join(f.root, 'rooms', roomId);
+  const unrelated = agentCornerCheckoutPaths(f.root, 'open-corner', f.agentId);
+  for (const path of [roomDir, unrelated.path, unrelated.gitCommonDir,
+    ...(corner ? [paths.path, join(paths.gitCommonDir, workspaceDependenciesDir)] : [])]) {
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, 'local'), 'keep until close');
+  }
+  if (recorded) await rememberStorageOwner(f.root, {
+    kind: 'corners', workspaceId: 'workspace', roomId, itemId: basename(paths.path), agentId: f.agentId,
+  });
+  const active = { ...f.item('active'), roomId, returnRoomId: roomId, ...(corner ? { parentRoomId: 'parent' } : {}) };
+  const queued = { ...active, id: 'queued', turnRequestId: 'queued' };
+  const answering = deferred<Record<string, unknown>>();
+  harness.deliver.mockReturnValueOnce(answering.promise);
+  f.changed([active]);
+  await vi.waitFor(() => expect(harness.deliver).toHaveBeenCalledOnce());
+  f.changed([active, queued]);
+
+  const archived = { roomId, archived: true };
+  const read = deferred<Record<string, unknown>>();
+  if (source === 'queue before deletion notice') {
+    f.execute.mockImplementation(name => name === 'getDaemonBootstrap'
+      ? read.promise : Promise.resolve({ id: 'posted', createdAt: 1 }));
+    f.changed([]);
+    await vi.waitFor(() => expect(f.execute).toHaveBeenCalledWith('getDaemonBootstrap', { agentId: f.agentId }));
+    read.resolve({ storageRooms: [archived] });
+  } else {
+    if (corner) f.cornerComplete(roomId);
+    else f.roomsChanged({ ...archived, removed: true });
+    f.changed([]);
+  }
+  await expect(lstat(roomDir)).resolves.toBeDefined();
+  expect(harness.cancel).not.toHaveBeenCalled();
+  expect(harness.stop).not.toHaveBeenCalled();
+  answering.resolve({ text: 'Finished', steps: [], toolCalls: [], cleanup: async () => {} });
+  await vi.waitFor(async () => {
+    expect(harness.stop).toHaveBeenCalledOnce();
+    for (const path of [roomDir, ...(corner ? [paths.path, paths.gitCommonDir] : [])])
+      await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+  f.changed([queued]);
+  await expect(lstat(unrelated.path)).resolves.toBeDefined();
+  await expect(lstat(unrelated.gitCommonDir)).resolves.toBeDefined();
+  expect(harness.cancel).not.toHaveBeenCalled();
+  expect(harness.deliver).toHaveBeenCalledOnce();
+});
+
+it.each(['live notice', 'bootstrap'])('stops idle deleted chats and clears read-only checkouts on %s', async source => {
+  const f = await fixture();
+  const deleted = ['deleted-with-codegraph', 'deleted-empty'];
+  const open = ['open-chat', 'dismissed-dm', 'active-thread'];
+  const offlineCorner = 'offline-corner';
+  const offlinePaths = agentCornerCheckoutPaths(f.root, offlineCorner, f.agentId);
+  if (source === 'bootstrap') {
+    await mkdir(offlinePaths.path, { recursive: true });
+    await mkdir(join(offlinePaths.gitCommonDir, workspaceDependenciesDir), { recursive: true });
+  }
+  for (const roomId of [...deleted, ...open]) {
+    const home = join(f.root, 'rooms', roomId);
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, 'session'), 'session');
+  }
+  const checkouts: string[] = [];
+  for (const roomId of deleted) {
+    const checkout = join(f.root, 'beeline', 'room-checkouts', roomId);
+    checkouts.push(checkout);
+    await mkdir(checkout, { recursive: true });
+    const git = (...args: string[]) => runOwnedFile('git', ['-C', checkout, ...args]);
+    await git('init', '-q', '-b', 'main');
+    if (roomId === deleted[0]) {
+      await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-q', '--allow-empty', '-m', 'Published');
+      await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+      await git('checkout', '-q', '--detach');
+      await mkdir(join(checkout, '.codegraph'));
+      await writeFile(join(checkout, '.codegraph', 'index'), 'generated');
+    }
+    await rememberStorageOwner(f.root, { workspaceId: 'workspace', roomId,
+      kind: 'room-checkouts', itemId: roomId });
+  }
+
+  const idlePlaces = [...deleted, ...open];
+  const finished = deferred<void>();
+  let answered = 0;
+  harness.deliver.mockResolvedValue({ text: 'Finished', steps: [], toolCalls: [],
+    cleanup: async () => { if (++answered === idlePlaces.length) finished.resolve(); } });
+  f.changed(idlePlaces.map(roomId => ({ ...f.item(roomId), roomId, returnRoomId: roomId,
+    ...(roomId === 'active-thread' ? { parentRoomId: 'open-chat' } : {}) })));
+  await finished.promise;
+  const storageRooms = [
+    ...[...deleted, offlineCorner].map(roomId => ({ roomId, archived: true })),
+    ...open.filter(id => id !== 'dismissed-dm').map(roomId => ({ roomId, archived: false })),
+  ];
+  const abort = new AbortController();
+  f.execute.mockImplementation(async name => name === 'getDaemonBootstrap'
+    ? { workspaceIds: ['workspace'], storageRooms } : { id: 'posted', createdAt: 1 });
+  const running = source === 'bootstrap' ? f.runner.run({ signal: abort.signal }) : undefined;
+  if (!running) for (const roomId of deleted) f.roomsChanged({ roomId, archived: true, removed: true });
+  try {
+    await vi.waitFor(async () => {
+      expect(harness.stop).toHaveBeenCalledTimes(2);
+      for (const path of [...deleted.map(roomId => join(f.root, 'rooms', roomId)), ...checkouts,
+        ...(running ? [offlinePaths.path, offlinePaths.gitCommonDir] : [])])
+        await expect(lstat(path), path).rejects.toMatchObject({ code: 'ENOENT' });
+    }, { timeout: 10_000 });
+    for (const roomId of open)
+      await expect(readFile(join(f.root, 'rooms', roomId, 'session'), 'utf8')).resolves.toBe('session');
+  } finally {
+    abort.abort();
+    await running;
+  }
+});
 
 it('a configuration change refreshes configuration without rereading every optional resource', async () => {
   const f=await fixture(),answering=deferred<Record<string,unknown>>();

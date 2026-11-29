@@ -1,7 +1,7 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AcpClient } from './acp.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
@@ -9,6 +9,8 @@ import type { BodyConfig } from './config.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { PlaceSession } from './place-session.js';
 import type { AgentRuntimeRecord } from './runtime.js';
+import { workspaceDependenciesDir } from './dependency-generation.js';
+import { readStorageOwners } from './storage-owners.js';
 
 vi.mock('./atomic-private-file.js', async original => {
   const actual = await original<typeof import('./atomic-private-file.js')>();
@@ -52,6 +54,19 @@ async function fixture(parentRoomId?: string) {
   } as AgentCommand;
   return { root, agent, session, item, prompt, execute };
 }
+
+it('records ownership when waking a thread without preparing a workspace', async () => {
+  const f = await fixture('parent');
+  try {
+    await f.session.start();
+    const { path, gitCommonDir } = agentCornerCheckoutPaths(f.root, f.item.roomId, f.agent.publicKey);
+    await expect(lstat(join(gitCommonDir, workspaceDependenciesDir))).resolves.toBeDefined();
+    await expect(readStorageOwners(f.root)).resolves.toEqual([{
+      workspaceId: 'workspace', roomId: f.item.roomId, kind: 'corners',
+      itemId: basename(path), agentId: f.agent.publicKey,
+    }]);
+  } finally { await f.session.dispose(); }
+});
 
 it.each([
   [undefined, false, false], [undefined, true, true],

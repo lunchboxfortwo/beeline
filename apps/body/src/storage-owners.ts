@@ -1,5 +1,5 @@
 import { lstat, mkdir, readFile, readdir, rm } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { AgentRuntimeRecord } from './runtime.js';
 import { runtimeDirectory } from './runtime.js';
@@ -18,6 +18,7 @@ import {
 } from './helper-storage.js';
 import { canonicalStoragePath } from './storage-filesystem.js';
 import { removeArchivedCornerData } from './archived-corner-cleanup.js';
+import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { ask } from './wait.js';
 
 export interface StorageOwner {
@@ -133,7 +134,7 @@ async function retireCheckoutBranch(
 export async function reclaimOwnedCheckout(
   supervisorRoot: string,
   owner: StorageOwner,
-  options: WholeStorageOptions = {},
+  options: WholeStorageOptions & { checkoutOnly?: boolean } = {},
 ): Promise<string[]> {
   options = storageOperation(options);
   if (
@@ -156,7 +157,18 @@ export async function reclaimOwnedCheckout(
         )
       )
         return false;
-      if (await hasLocalChanges(path)) return false;
+      if (owner.kind === 'room-checkouts' && owner.archived === true) {
+        // CodeGraph can write an untracked index into a read-only checkout.
+        // Tracked edits and other untracked files are still publication evidence.
+        const [tracked, untracked] = await Promise.all([
+          storageChild('git', ['-C', path, 'status', '--porcelain=v1', '--untracked-files=no']),
+          storageChild('git', ['-C', path, 'ls-files', '--others', '--exclude-standard', '--', '.', ':(exclude,top).codegraph']),
+        ]);
+        if (tracked.stdout.trim() || untracked.stdout.trim()) return false;
+        // A clone of an empty remote has an unborn HEAD and no refs to compare.
+        if ((await storageChild('git', ['-C', path, 'rev-list', '--all', '--count'])).stdout.trim() === '0')
+          return true;
+      } else if (await hasLocalChanges(path)) return false;
       const landedHeadSha = options.landedHeadSha ?? owner.landedHeadSha;
       if (owner.agentId) {
         const unpublished = await storageChild('git', [
@@ -456,59 +468,65 @@ export function publishStorageFacts(
 export async function reclaimArchivedMemberStorage(
   supervisorRoot: string,
   states: readonly StorageRoomState[],
-  options: WholeStorageOptions = {},
+  options: WholeStorageOptions & { agentId?: string; runtimeDir?: string } = {},
 ): Promise<void> {
   options = storageOperation(options);
   const { HostPlaces } = await import('./agent-process.js');
   const archived = states.filter((state) => state.archived === true);
   if (!archived.length) return;
-  const byId = new Map(archived.map((state) => [state.roomId, state]));
-  for (const owner of await readStorageOwners(supervisorRoot)) {
-    const state = byId.get(owner.roomId);
-    if (!state) continue;
-    if (!options.dryRun)
-      await rememberStorageOwner(supervisorRoot, {
-        ...owner,
-        archived: true,
-        ended: true,
-        landedHeadSha: state.landedHeadSha,
-      });
-    await HostPlaces.withIdleHostRoom(owner.roomId, async () => {
-      await reclaimOwnedCheckout(
-        supervisorRoot,
-        { ...owner, archived: true, ended: true, endedAt: owner.endedAt ?? Date.now() },
-        { ...options, landedHeadSha: state.landedHeadSha },
-      );
-    });
+  const base = resolve(supervisorRoot, 'beeline');
+  const agentIds = new Set((await readdir(resolve(base, 'agents')).catch(() => []))
+    .filter(agentId => /^[a-f0-9]{64}$/.test(agentId)));
+  if (options.agentId) agentIds.add(options.agentId);
+  const runtimeDirs = new Set([...agentIds].map(id => runtimeDirectory(supervisorRoot, id)));
+  if (options.runtimeDir) runtimeDirs.add(options.runtimeDir);
+  const localItems = async (path: string) => new Set(await readdir(path).catch(() => []));
+  const [corners, repositories, roomCheckouts, owners] = await Promise.all([
+    localItems(resolve(base, 'corners')),
+    localItems(resolve(base, 'repositories')),
+    localItems(resolve(base, 'room-checkouts')),
+    readStorageOwners(supervisorRoot),
+  ]);
+  const ownersByRoom = new Map<string, StorageOwner[]>();
+  for (const owner of owners) {
+    const exists = owner.kind === 'corners'
+      ? corners.has(owner.itemId) || repositories.has(`agent-corner-${owner.itemId}.git`)
+      : roomCheckouts.has(owner.itemId);
+    if (!exists) continue;
+    const roomOwners = ownersByRoom.get(owner.roomId) ?? [];
+    roomOwners.push(owner);
+    ownersByRoom.set(owner.roomId, roomOwners);
   }
-  // Server archive facts authorize home cleanup even when a checkout was
-  // never created or its owner record is missing. Stop attributed children
-  // before the generic storage reclaimer can defer an in-use home.
+  const roomDirs = await Promise.all([...runtimeDirs].map(async runtimeDir => {
+    const path = resolve(runtimeDir, 'rooms');
+    return { path, rooms: await localItems(path) };
+  }));
   for (const state of archived) {
+    if (!/^[a-zA-Z0-9-]{1,80}$/.test(state.roomId)) continue;
     await HostPlaces.withIdleHostRoom(state.roomId, async () => {
-      await removeArchivedCornerData(
-        supervisorRoot,
-        state.roomId,
-        resolve(supervisorRoot, 'beeline/corners', state.roomId),
-        options,
-      );
-    });
-  }
-  for (const agentId of await readdir(resolve(supervisorRoot, 'beeline/agents')).catch(() => [])) {
-    if (!/^[a-f0-9]{64}$/.test(agentId)) continue;
-    const owners = await readStorageOwners(supervisorRoot);
-    await reclaimHelperStorage({
-      runtimeDir: runtimeDirectory(supervisorRoot, agentId),
-      readStates: async () => archived,
-      ...options,
-      relatedRoots: (roomId) => [
-        resolve(supervisorRoot, 'beeline/corners', roomId),
-        ...owners
-          .filter((owner) => owner.roomId === roomId)
-          .map((owner) => resolve(supervisorRoot, 'beeline', owner.kind, owner.itemId)),
-      ],
-      withIdleRoom: (roomId, task) => HostPlaces.withIdleHostRoom(roomId, task),
-    });
+      const roomOwners = [...(ownersByRoom.get(state.roomId) ?? [])];
+      const recorded = new Set(roomOwners.filter(owner => owner.kind === 'corners').map(owner => owner.itemId));
+      for (const agentId of agentIds) {
+        const { path, gitCommonDir } = agentCornerCheckoutPaths(supervisorRoot, state.roomId, agentId);
+        const itemId = basename(path);
+        if (!recorded.has(itemId) && (corners.has(itemId) || repositories.has(basename(gitCommonDir))))
+          roomOwners.push({ kind: 'corners', itemId, roomId: state.roomId,
+            workspaceId: state.workspaceId ?? '', agentId });
+      }
+      for (const owner of roomOwners) {
+        const ended = { ...owner, archived: true, ended: true, landedHeadSha: state.landedHeadSha };
+        if (!options.dryRun) await rememberStorageOwner(supervisorRoot, ended);
+        await reclaimOwnedCheckout(supervisorRoot, ended, { ...options, checkoutOnly: true });
+      }
+      // Homes and legacy thread paths may exist without any recorded checkout.
+      if (corners.has(state.roomId) && !recorded.has(state.roomId))
+        await removeArchivedCornerData(
+          supervisorRoot, state.roomId, resolve(base, 'corners', state.roomId), { ...options, checkoutOnly: true },
+        );
+      for (const { path, rooms } of roomDirs)
+        if (rooms.has(state.roomId))
+          await reclaimWholeStorageObject(resolve(path, state.roomId), true, options);
+    }, { waitForMaintenance: true });
   }
 }
 
@@ -574,9 +592,10 @@ export async function pruneStoppedAgentStorage(
           await pruneEndedOwnerStorage(supervisorRoot, options);
         }
       } else {
+        await reclaimArchivedMemberStorage(supervisorRoot, answer.storageRooms, { ...options, agentId, runtimeDir });
         await reclaimHelperStorage({
           runtimeDir,
-          readStates: async () => answer.storageRooms,
+          readStates: async () => answer.storageRooms.filter(state => !state.archived),
           ...options,
           withIdleRoom: async (roomId, task) =>
             HostPlaces.hostStoragePaused
