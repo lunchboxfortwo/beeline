@@ -70,16 +70,22 @@ export function afterFirstFrame(run: () => void): () => void {
   };
 }
 
-/** Reveal after the first draw and, when provided, native font initialization. */
+// Older native binaries load fonts at runtime. Give that work a bounded head start.
+const FONT_REVEAL_TIMEOUT_MS = 1500;
+
+/** Reveal after the first draw and any bounded wait for native fonts. */
 export function afterContentReady(run: () => void, fonts?: Promise<void>): () => void {
   if (!fonts) return afterFirstFrame(run);
   let cancelled = false;
   let drawn = false;
   let fontsSettled = false;
   const settleFonts = () => {
+    if (cancelled || fontsSettled) return;
     fontsSettled = true;
-    if (drawn && !cancelled) run();
+    clearTimeout(timeout);
+    if (drawn) run();
   };
+  const timeout = setTimeout(settleFonts, FONT_REVEAL_TIMEOUT_MS);
   const cancelFrame = afterFirstFrame(() => {
     drawn = true;
     if (fontsSettled && !cancelled) run();
@@ -87,6 +93,7 @@ export function afterContentReady(run: () => void, fonts?: Promise<void>): () =>
   void fonts.then(settleFonts, settleFonts);
   return () => {
     cancelled = true;
+    clearTimeout(timeout);
     cancelFrame();
   };
 }

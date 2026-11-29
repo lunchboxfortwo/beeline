@@ -15,6 +15,7 @@ beforeEach(() => {
 afterEach(() => {
   frames.clear();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function drawFrames() {
@@ -66,4 +67,44 @@ it('keeps the existing first frame behavior when there is no font gate', () => {
   drawFrames();
   drawFrames();
   expect(reveal).toHaveBeenCalledOnce();
+});
+
+it('reveals after a bounded wait and ignores a late font load', async () => {
+  vi.useFakeTimers();
+  let settle!: () => void;
+  const fonts = new Promise<void>((resolve) => { settle = resolve; });
+  const reveal = vi.fn();
+  afterContentReady(reveal, fonts);
+  drawFrames();
+  drawFrames();
+  expect(reveal).not.toHaveBeenCalled();
+
+  vi.advanceTimersByTime(1500);
+  expect(reveal).toHaveBeenCalledOnce();
+  settle();
+  await Promise.resolve();
+  expect(reveal).toHaveBeenCalledOnce();
+});
+
+it('keeps waiting for the first draw if the font wait expires first', () => {
+  vi.useFakeTimers();
+  const reveal = vi.fn();
+  afterContentReady(reveal, new Promise(() => {}));
+  vi.advanceTimersByTime(1500);
+  expect(reveal).not.toHaveBeenCalled();
+  drawFrames();
+  drawFrames();
+  expect(reveal).toHaveBeenCalledOnce();
+});
+
+it('cancels the font timeout even if content has drawn', () => {
+  vi.useFakeTimers();
+  const reveal = vi.fn();
+  const cancel = afterContentReady(reveal, new Promise(() => {}));
+  drawFrames();
+  drawFrames();
+  cancel();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(1500);
+  expect(reveal).not.toHaveBeenCalled();
 });

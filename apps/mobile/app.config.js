@@ -72,7 +72,7 @@ export default {
         scheme,
         userInterfaceStyle: "automatic",
         ios: {
-            runtimeVersion: runtimeVersionOverride || "41",
+            runtimeVersion: runtimeVersionOverride || "42",
             // Keep the launcher identity stable across system appearance modes.
             // iOS masks this full-size source; only Android adaptive layers need
             // the separately inset safe-zone treatment.
@@ -107,7 +107,7 @@ export default {
             }
         },
         android: {
-            runtimeVersion: runtimeVersionOverride || "53",
+            runtimeVersion: runtimeVersionOverride || "54",
             versionCode: 27,
             adaptiveIcon: {
                 foregroundImage: "./sources/assets/images/icon-adaptive.png",
@@ -194,6 +194,19 @@ export default {
             ],
             "expo-updates",
             "expo-asset",
+            [
+                "expo-font",
+                {
+                    fonts: [
+                        "./sources/assets/fonts/IBMPlexMono-Regular.ttf",
+                        "./sources/assets/fonts/IBMPlexMono-Italic.ttf",
+                        "./sources/assets/fonts/IBMPlexMono-SemiBold.ttf",
+                        "./sources/assets/fonts/SpaceGrotesk-Regular.ttf",
+                        "./sources/assets/fonts/SpaceGrotesk-Medium.ttf",
+                        "./sources/assets/fonts/SpaceGrotesk-SemiBold.ttf",
+                    ]
+                }
+            ],
             "expo-localization",
             [
                 "expo-local-authentication",
