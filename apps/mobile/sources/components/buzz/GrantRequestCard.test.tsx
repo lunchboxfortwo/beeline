@@ -14,6 +14,7 @@ vi.mock('./Ledger', () => ({ LedgerEntryFrame: ({ children }: { children: React.
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
 
 import { canDecideGrantRequest, GrantRequestCard } from './GrantRequestCard';
+import { identityNameInks } from '@/buzz/identity-mark';
 
 const OWNER = 'a'.repeat(64);
 const AGENT = { pubkey: 'b'.repeat(64), kind: 'agent', name: 'Alan', handle: 'alan' } as const;
@@ -67,6 +68,13 @@ describe('grant request card', () => {
         act(() => { toggle.props.onPress(); });
         const texts = tree.root.findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children);
         expect(texts.filter((text: unknown) => text === 'Rewrites the installed skill files')).toHaveLength(2);
+    });
+
+    it('names the asking agent in its own hue on a pending card', () => {
+        const tree = render();
+        const name = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'approval-byline-name');
+        expect(name.props.children).toBe('Alan');
+        expect(name.props.color).toBe(identityNameInks(AGENT.pubkey, 'agent').dark);
     });
 
     it('folds an older request purpose into Details instead of a line above the card', () => {

@@ -3,7 +3,8 @@ import type { RoomViewIdentity } from '@beeline/api-contract/phone';
 import type { AgentPresentation } from '@/buzz/room-view-presentation';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 export { approvalDecisionNote } from './approval-decision-copy';
-import { T } from '@/ui/grammar';
+import { T, TintedName } from '@/ui/grammar';
+import { identityNameInks } from '@/buzz/identity-mark';
 import { XStack, YStack } from 'tamagui';
 import { IdentityMark } from './IdentityMark';
 import { TranscriptLine, type TranscriptSender } from '@/ui/screens/transcript/TranscriptLine';
@@ -40,7 +41,7 @@ export function AgentApprovalCard({ askingAgent, agent, body, cardBody, stamp, i
             byline={
               <XStack gap="2" alignItems="center">
                 <IdentityMark seed={mark.seed} kind="agent" face={mark.face} avatarUrl={mark.avatarUrl} name={name} size={26} />
-                <T v="metaStrong" color="ink" numberOfLines={1}>{name}</T>
+                <TintedName tint={identityNameInks(mark.seed, 'agent')} numberOfLines={1} testID="approval-byline-name">{name}</TintedName>
                 <T v="meta" color="secondary" numberOfLines={1} flex={1} minWidth={0}>{card.subline}</T>
                 {stamp ? <T v="meta" color="secondary">{stamp}</T> : null}
               </XStack>

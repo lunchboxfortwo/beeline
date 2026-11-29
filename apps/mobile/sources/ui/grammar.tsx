@@ -9,6 +9,7 @@ import {
     XStack,
     YStack,
     useTheme,
+    useThemeName,
 } from 'tamagui';
 import { ArrowLeft, Check, ChevronRight, Copy as CopyIcon, CornerDownRight, Hash } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -115,6 +116,14 @@ export function T({ v = 'body', regular = false, style: styleProp, children, ...
         ? (styleProp ? [NO_FONT_PADDING, styleProp] : NO_FONT_PADDING)
         : styleProp;
     return <Text {...type} fontWeight="400" flexShrink={1} color="ink" {...rest} {...(nativeStyle ? { style: nativeStyle as any } : null)}>{children}</Text>;
+}
+
+/** A name in its owner's identity hue: `tint.light` on light themes, `tint.dark` on dark ones. */
+export function TintedName({ tint, children, ...rest }: {
+    tint: { light: string; dark: string }; children?: React.ReactNode;
+} & Omit<TextProps, 'fontSize' | 'fontFamily' | 'fontWeight' | 'lineHeight' | 'color'>) {
+    const dark = useThemeName().startsWith('dark');
+    return <T v="metaStrong" color={(dark ? tint.dark : tint.light) as any} {...rest}>{children}</T>;
 }
 
 /** Body or meta copy in ink, secondary or brass. */
