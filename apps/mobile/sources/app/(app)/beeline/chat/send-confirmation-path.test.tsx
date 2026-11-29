@@ -27,13 +27,14 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
   const uploaded = new Promise<object[]>(resolve => { releaseUpload = resolve; });
   const picked = { uri: 'file:///shot.png', name: 'shot.png', mimeType: 'image/png', size: 68, source: 'photo' };
   const attachment = { url: '/v1/media/11111111-1111-4111-8111-111111111111', name: picked.name, mimeType: picked.mimeType, size: picked.size };
-  const uploader = { state: () => ready ? 'uploaded' : 'uploading', uploadAll: vi.fn(() => ready ? Promise.resolve([attachment]) : uploaded) };
+  const uploader = { state: () => ready ? 'uploaded' : 'uploading', hold: () => () => undefined, uploadAll: vi.fn(() => ready ? Promise.resolve([attachment]) : uploaded) };
   const compose = vi.fn(async () => event);
   const transport = { ensureClient: async () => ({}), composeMessage: compose, composeReplyMessage: compose };
   const outbox = { enqueue: vi.fn(async (_event: unknown, _row: unknown) => undefined), send: vi.fn(() => receipt), get: () => true };
   let inputRef!: React.RefObject<string>;
   let send!: ReturnType<typeof useChatComposerSend>[0];
-  const draft = { value: 'Hello agent', captureMessage: () => () => { draft.value = ''; return true; } };
+  const draft = { value: 'Hello agent', set: (value: string) => { draft.value = value; },
+    captureMessage: () => () => { draft.value = ''; return true; } };
   const no = () => undefined;
   const sendingWrites = vi.fn();
   const reference = { channelId: 'room', eventId: 'parent', rootId: 'parent' };

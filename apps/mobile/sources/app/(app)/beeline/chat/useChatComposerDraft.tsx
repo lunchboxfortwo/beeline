@@ -49,7 +49,7 @@ export function useChatComposerDraft([
   replyTarget: MessageReplyTarget | null,
   pendingAttachmentsRef: React.RefObject<PickedChatAttachment[]>,
   setSending: React.Dispatch<React.SetStateAction<boolean>>,
-  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; uploadAll(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/buzz-client").AttachmentReference[]>; },
+  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; hold(attachments: readonly PickedChatAttachment[]): (keep: boolean) => void; uploadAll(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/buzz-client").AttachmentReference[]>; },
   activeComposerDraftRef: React.RefObject<import("@/buzz/text-draft-store").TextDraft<string>>,
   setComposerInputRevision: React.Dispatch<React.SetStateAction<number>>,
   setComposerHeight: React.Dispatch<React.SetStateAction<number>>,

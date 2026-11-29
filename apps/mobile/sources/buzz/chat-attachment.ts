@@ -225,6 +225,15 @@ export function createChatAttachmentUploader() {
   const uploads = new Map<PickedChatAttachment, Promise<AttachmentReference>>();
   const states = new Map<PickedChatAttachment, ChatAttachmentUploadState>();
   const listeners = new Set<() => void>();
+  // Files a send is still waiting on, counted per send, and the composer's
+  // last staged list. Either keeps a file's upload alive.
+  const held = new Map<PickedChatAttachment, number>();
+  let staged: readonly PickedChatAttachment[] = [];
+  const forget = (attachment: PickedChatAttachment) => {
+    if (staged.includes(attachment) || held.has(attachment)) return;
+    uploads.delete(attachment);
+    setState(attachment);
+  };
   const setState = (attachment: PickedChatAttachment, state?: ChatAttachmentUploadState) => {
     if (states.get(attachment) === state) return;
     if (state) states.set(attachment, state);
@@ -272,10 +281,26 @@ export function createChatAttachmentUploader() {
     },
     /** Drops every attachment no longer staged in the composer. */
     retain(attachments: readonly PickedChatAttachment[]) {
-      for (const attachment of uploads.keys())
-        if (!attachments.includes(attachment)) uploads.delete(attachment);
-      for (const attachment of states.keys())
-        if (!attachments.includes(attachment)) setState(attachment);
+      staged = attachments;
+      for (const attachment of [...new Set([...uploads.keys(), ...states.keys()])]) forget(attachment);
+    },
+    /**
+     * Keeps these uploads alive while they leave the composer for a send.
+     * The returned release drops them unless `keep` (the send put them back).
+     */
+    hold(attachments: readonly PickedChatAttachment[]) {
+      for (const attachment of attachments) held.set(attachment, (held.get(attachment) ?? 0) + 1);
+      let released = false;
+      return (keep: boolean) => {
+        if (released) return;
+        released = true;
+        for (const attachment of attachments) {
+          const count = (held.get(attachment) ?? 1) - 1;
+          if (count > 0) held.set(attachment, count);
+          else held.delete(attachment);
+          if (!keep) forget(attachment);
+        }
+      };
     },
     /**
      * One message's uploaded references, in display order. An upload that was
