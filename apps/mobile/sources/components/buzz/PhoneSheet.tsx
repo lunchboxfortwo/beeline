@@ -1,15 +1,14 @@
 import React, { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { ScrollView, YStack } from 'tamagui';
-import { sheetScrollGesture } from './phone-sheet-scroll-gesture';
+import { Motion } from '@/ui/grammar';
 
 const DRAG_SLOP = 8;
 const DISMISS_DISTANCE = 96;
 const DISMISS_VELOCITY = 850;
 const FLING_MIN_DISTANCE = 24;
-const SHEET_LAYOUT = { flexShrink: 1, minHeight: 0 } as const;
 
 export function phoneSheetMaxHeight(windowHeight: number): number {
     return Math.floor(windowHeight * (2 / 3));
@@ -24,13 +23,14 @@ type SheetDrag = {
     translateY: SharedValue<number>;
     maxHeight: number;
     enabled: boolean;
+    nativeScroll: boolean;
     dismiss: () => void;
 };
 const SheetDragContext = createContext<SheetDrag | null>(null);
 
 /** The bottom sheet moves as a unit, including its pinned controls. */
-export function PhoneSheetMotion({ children, maxHeight, enabled, visible, close }: {
-    children: React.ReactNode; maxHeight: number; enabled: boolean; visible: boolean; close: () => void;
+export function PhoneSheetMotion({ children, maxHeight, enabled, nativeScroll, visible, close }: {
+    children: React.ReactNode; maxHeight: number; enabled: boolean; nativeScroll: boolean; visible: boolean; close: () => void;
 }) {
     const translateY = useSharedValue(0);
     const shown = useRef(visible);
@@ -49,6 +49,7 @@ export function PhoneSheetMotion({ children, maxHeight, enabled, visible, close 
         translateY,
         maxHeight,
         enabled,
+        nativeScroll,
         dismiss: () => {
             if (!shown.current) return;
             if (!canDismiss.current) {
@@ -63,13 +64,13 @@ export function PhoneSheetMotion({ children, maxHeight, enabled, visible, close 
                 }, 80);
             }
         },
-    }), [enabled, translateY, maxHeight, close]);
+    }), [enabled, nativeScroll, translateY, maxHeight, close]);
     const motion = useAnimatedStyle(() => ({ transform: [{ translateY: translateY.value }] }));
     return (
         <SheetDragContext.Provider value={drag}>
-            <Animated.View style={[SHEET_LAYOUT, motion]}>
+            <Motion shrink motion={motion}>
                 {children}
-            </Animated.View>
+            </Motion>
         </SheetDragContext.Provider>
     );
 }
@@ -114,7 +115,9 @@ export function PhoneSheetScrollDrag({ children }: { children: React.ReactElemen
     const drag = useContext(SheetDragContext);
     const [atTop, setAtTop] = useState(true);
     const pan = useSheetPan(drag, atTop);
-    const gesture = useMemo(() => pan && sheetScrollGesture(pan), [pan]);
+    const nativeScroll = drag?.nativeScroll;
+    // The native scroll view can start scrolling as soon as the sheet pan fails.
+    const gesture = useMemo(() => pan && nativeScroll ? Gesture.Exclusive(pan, Gesture.Native()) : pan, [pan, nativeScroll]);
     if (!gesture) return children;
 
     const trackScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {

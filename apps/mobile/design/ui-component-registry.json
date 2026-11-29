@@ -324,8 +324,6 @@
       "PhoneSheetListScrollView",
       "renderPhoneSheetScrollComponent"
     ],
-    "components/buzz/phone-sheet-scroll-gesture.native.ts": [],
-    "components/buzz/phone-sheet-scroll-gesture.ts": [],
     "components/buzz/PhoneSheet.tsx": [
       "PhoneSheetHeader",
       "PhoneSheetMotion",
@@ -574,6 +572,7 @@
       "AppRoot",
       "KeyboardBody",
       "ListCell",
+      "NativeListScroll",
       "NativeTypeInput",
       "NativeTypeMeasure",
       "PaneResizer"

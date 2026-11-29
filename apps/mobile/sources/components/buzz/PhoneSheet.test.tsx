@@ -5,15 +5,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const animations = vi.hoisted(() => ({ spring: vi.fn(), position: { value: 0 } }));
 const viewport = vi.hoisted(() => ({ width: 390, height: 844 }));
+const platform = vi.hoisted(() => ({ OS: 'android' }));
 
 vi.mock('@/ui/window-dimensions', () => ({ useWindowDimensions: () => viewport }));
 vi.mock('@/ui/overlay-host', async (original) => original());
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => viewport.width >= 768 }));
-vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Modal: 'Modal', Keyboard: {}, useWindowDimensions: () => viewport }));
+vi.mock('react-native', () => ({ Platform: platform, Modal: 'Modal', Keyboard: {}, useWindowDimensions: () => viewport }));
 vi.mock('react-native-gesture-handler', () => ({
     GestureHandlerRootView: 'GestureHandlerRootView',
     GestureDetector: 'GestureDetector',
     Gesture: {
+        Native: () => 'Native',
+        Exclusive: (...gestures: unknown[]) => ({ gestures }),
         Pan: () => {
             const chain = {
                 config: {} as Record<string, unknown>,
@@ -47,7 +50,8 @@ import { HullActionSheetModal } from './HullActionSheet';
 
 let tree: ReactTestRenderer;
 const onClose = vi.fn();
-const dragAreas = () => tree.root.findAllByType('GestureDetector').map((node: any) => node.props.gesture.config);
+const dragAreas = () => tree.root.findAllByType('GestureDetector')
+    .map(({ props: { gesture } }: any) => (gesture.gestures?.[0] ?? gesture).config);
 const render = (kind: 'grammar' | 'action', dismissOnBackdrop?: boolean) => {
     const body = React.createElement('Text', {}, 'Scrollable options');
     const footer = React.createElement('Text', { testID: 'confirm' }, 'Confirm');
@@ -63,6 +67,7 @@ afterEach(() => {
     onClose.mockClear();
     animations.spring.mockClear();
     viewport.width = 390;
+    platform.OS = 'android';
 });
 
 describe.each(['grammar', 'action'] as const)('%s sheet on a phone', (kind) => {
@@ -71,6 +76,7 @@ describe.each(['grammar', 'action'] as const)('%s sheet on a phone', (kind) => {
         const root = tree.root.findByType('Modal').findByType('GestureHandlerRootView');
         const column = root.find((node: any) => node.type === 'YStack' && node.props.accessibilityViewIsModal);
         expect(column.props.maxHeight).toBe(Math.floor(844 * (2 / 3)));
+        expect(root.findByType('AnimatedView').props.style[0]).toMatchObject({ flexShrink: 1, minHeight: 0 });
         const scroll = root.findByType('ScrollView');
         expect(scroll.props.flexShrink).toBe(1);
         expect(scroll.findAll((node: any) => node.props.testID === 'confirm')).toHaveLength(0);
@@ -95,6 +101,8 @@ describe.each(['grammar', 'action'] as const)('%s sheet on a phone', (kind) => {
     it('allows scrolling away from the top and accepts a quick downward pull from the top', () => {
         render(kind);
         const scroll = tree.root.findByType('ScrollView');
+        const [, detector] = tree.root.findAllByType('GestureDetector');
+        expect(detector.props.gesture.gestures[1]).toBe('Native');
         const offset = (y: number) => act(() => scroll.props.onScroll({ nativeEvent: { contentOffset: { y } } }));
         offset(120);
         expect(dragAreas().map((area: any) => area.enabled)).toEqual([true, false]);
@@ -106,6 +114,14 @@ describe.each(['grammar', 'action'] as const)('%s sheet on a phone', (kind) => {
         body.end({ translationY: 35, velocityY: 1000 }, true);
         expect(onClose).toHaveBeenCalledOnce();
     });
+});
+
+it('uses browser touch scrolling on compact web', () => {
+    platform.OS = 'web';
+    render('action');
+    const [, detector] = tree.root.findAllByType('GestureDetector');
+    expect(detector.props.gesture.gestures).toBeUndefined();
+    expect(detector.props.touchAction).toBe('pan-down');
 });
 
 it('disables both action sheet drag regions when backdrop dismissal is disabled', () => {

@@ -18,7 +18,6 @@ const HAIRLINE = 0.5;
 
 /** The modal's keyboard-aware root fills the window. */
 const KeyboardFrame = styled(KeyboardAvoidingView, { flex: 1, minWidth: 0 });
-const MODAL_GESTURE_ROOT = { flex: 1 } as const;
 
 export type HullDialogAction = {
   labelTone?: ButtonProps['labelTone'];
@@ -338,7 +337,8 @@ const StableHullModal = React.memo(function StableHullModal({
         {...(bottomSheet ? { flexShrink: 1, minHeight: 0 } : null)}
       >
         {bottomSheet ? (
-          <PhoneSheetMotion maxHeight={phoneMaxHeight} enabled={dismissOnBackdrop} visible={visible} close={onRequestClose}>
+          <PhoneSheetMotion maxHeight={phoneMaxHeight} enabled={dismissOnBackdrop} visible={visible}
+            nativeScroll={Platform.OS !== 'web'} close={onRequestClose}>
             {children}
           </PhoneSheetMotion>
         ) : children}
@@ -367,7 +367,7 @@ const StableHullModal = React.memo(function StableHullModal({
       {/* On web, Modal portals into document.body outside the app's Tamagui Theme DOM class;
           forceClassName re-emits the active theme class inside the portal so CSS tokens resolve. */}
       <Theme name={themeName} forceClassName>
-        {bottomSheet ? <GestureHandlerRootView style={MODAL_GESTURE_ROOT}>{body}</GestureHandlerRootView> : body}
+        {bottomSheet ? <GestureHandlerRootView>{body}</GestureHandlerRootView> : body}
       </Theme>
     </Modal>
   );
