@@ -111,6 +111,9 @@ export function OverlaySheet({
             {desktop ? (
                 <HullFloatingSurface
                     width="100%"
+                    // Shrink to the panel's max height so a long body scrolls and the footer stays in view.
+                    flexShrink={1}
+                    minHeight={0}
                     borderRadius="house"
                     borderWidth={1}
                     borderColor="strongStroke"

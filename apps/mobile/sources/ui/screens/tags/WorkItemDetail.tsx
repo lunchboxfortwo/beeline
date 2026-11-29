@@ -29,7 +29,7 @@ import {
   phoneOperationFailureReason,
 } from '@/sync/transport/monolith-operation';
 import { openExternalUrl } from '@/utils/open-external-url';
-import { Btn, Copy, Glyph, Inked, SheetFrame, SheetRow, SheetScroll, TypedView, useStep } from '@/ui/grammar';
+import { Btn, Copy, Glyph, Inked, SheetFrame, SheetRow, SheetScroll, TypedView, typeStyle, useStep, useTextSize } from '@/ui/grammar';
 import { NativeTypeInput } from '@/ui/grammar-root';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
 import { WorkTitleRow } from '@/ui/screens/thread/WorkTitleRow';
@@ -174,6 +174,7 @@ export function WorkItemDetail({
   onAssign?: (item: WorkItemView, identityId: string | null) => Promise<void | boolean>;
 }) {
   const step = useStep();
+  const bodyLine = typeStyle('body', useTextSize()).lineHeight;
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [attaching, setAttaching] = useState(false);
@@ -311,6 +312,8 @@ export function WorkItemDetail({
         <NativeTypeInput
           v="body"
           multiline
+          // Long notes scroll inside the field after five lines.
+          box={{ maxHeight: bodyLine * 5 }}
           value={note}
           onChangeText={setNote}
           placeholder="Add a note…"
