@@ -77,6 +77,21 @@ const animationBuilder = {
   reduceMotion: () => animationBuilder,
   withInitialValues: () => animationBuilder,
 };
+vi.mock('react-native-gesture-handler', () => ({
+  GestureHandlerRootView: (props: Record<string, unknown>) => React.createElement('GestureHandlerRootView', props),
+  GestureDetector: (props: Record<string, unknown>) => React.createElement('GestureDetector', props),
+  Gesture: {
+    Pan: () => {
+      const chain = Object.fromEntries([
+        'enabled', 'maxPointers', 'activeOffsetY', 'failOffsetY', 'failOffsetX', 'onUpdate', 'onEnd',
+      ].map((key) => [key, () => chain]));
+      return chain;
+    },
+    Native: () => ({}),
+    Exclusive: (...gestures: unknown[]) => gestures,
+  },
+}));
+
 vi.mock('react-native-reanimated', () => ({
   default: {
     Text: (props: Record<string, unknown>) => React.createElement('Text', props),
@@ -106,6 +121,7 @@ vi.mock('react-native-reanimated', () => ({
   withDelay: (_delay: number, value: unknown) => value,
   withRepeat: (value: unknown) => value,
   withSequence: (...steps: unknown[]) => steps[0],
+  withSpring: (value: unknown) => value,
   withTiming: (value: unknown) => value,
 }));
 

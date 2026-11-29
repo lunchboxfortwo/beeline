@@ -2,6 +2,7 @@ import { ButtonRow } from './ButtonRow';
 import React from 'react';
 import { Modal, BackHandler, Platform, type TextInput } from 'react-native';
 import { Easing, FadeOut, ReduceMotion } from 'react-native-reanimated';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { Input, Theme, XStack, YStack, styled, useThemeName, type InputProps, type YStackProps } from 'tamagui';
 import { space, typeRoles } from '@beeline/design-tokens';
@@ -9,12 +10,15 @@ import { clearModalNavigationBarScrim } from '@/buzz/android-modal-navigation-ba
 import { HEIGHT, MotionLayer, T } from '@/ui/grammar';
 import { type ButtonProps } from './Button';
 import { HullSurface } from './MonoHull';
+import { PhoneSheetMotion, phoneSheetMaxHeight } from './PhoneSheet';
+import { useWindowDimensions } from '@/ui/window-dimensions';
 
 /** A hairline rule: half a point, one device pixel on a 2x screen. */
 const HAIRLINE = 0.5;
 
 /** The modal's keyboard-aware root fills the window. */
 const KeyboardFrame = styled(KeyboardAvoidingView, { flex: 1, minWidth: 0 });
+const MODAL_GESTURE_ROOT = { flex: 1 } as const;
 
 export type HullDialogAction = {
   labelTone?: ButtonProps['labelTone'];
@@ -276,6 +280,9 @@ const StableHullModal = React.memo(function StableHullModal({
   withinScreen = false,
 }: HullModalProps) {
   const themeName = useThemeName();
+  const { height } = useWindowDimensions();
+  const bottomSheet = placement === 'bottom';
+  const phoneMaxHeight = phoneSheetMaxHeight(height);
   React.useLayoutEffect(() => {
     if (!withinScreen || Platform.OS !== 'android' || !visible) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -286,7 +293,7 @@ const StableHullModal = React.memo(function StableHullModal({
   }, [onRequestClose, visible, withinScreen]);
   const body = (
     <KeyboardFrame
-      behavior={Platform.OS === 'ios' ? 'padding' : 'translate-with-padding'}
+      behavior={bottomSheet || Platform.OS === 'ios' ? 'padding' : 'translate-with-padding'}
       enabled={keyboardAvoiding}
       alignItems={placement === 'fill' ? undefined : 'center'}
       justifyContent={placement === 'center' ? 'center' : placement === 'bottom' ? 'flex-end' : undefined}
@@ -327,9 +334,14 @@ const StableHullModal = React.memo(function StableHullModal({
         width="100%"
         flex={placement === 'fill' ? 1 : undefined}
         maxWidth={contentMaxWidth ?? (placement === 'center' ? 460 : placement === 'bottom' ? 600 : undefined)}
-        maxHeight={contentMaxHeight}
+        maxHeight={bottomSheet ? phoneMaxHeight : contentMaxHeight}
+        {...(bottomSheet ? { flexShrink: 1, minHeight: 0 } : null)}
       >
-        {children}
+        {bottomSheet ? (
+          <PhoneSheetMotion maxHeight={phoneMaxHeight} enabled={dismissOnBackdrop} visible={visible} close={onRequestClose}>
+            {children}
+          </PhoneSheetMotion>
+        ) : children}
       </YStack>
     </KeyboardFrame>
   );
@@ -355,7 +367,7 @@ const StableHullModal = React.memo(function StableHullModal({
       {/* On web, Modal portals into document.body outside the app's Tamagui Theme DOM class;
           forceClassName re-emits the active theme class inside the portal so CSS tokens resolve. */}
       <Theme name={themeName} forceClassName>
-        {body}
+        {bottomSheet ? <GestureHandlerRootView style={MODAL_GESTURE_ROOT}>{body}</GestureHandlerRootView> : body}
       </Theme>
     </Modal>
   );

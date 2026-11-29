@@ -120,7 +120,13 @@ it('keeps Invite beside the People section and out of the shared phone header', 
   expect(invite[0].props['aria-label']).toBe('Invite to Tubing crew');
   expect(hosts(tree, 'room-search-open')).toHaveLength(0);
   await act(async () => invite[0].props.onPress());
-  expect(tree.root.find((node: any) => node.type === 'InvitePeopleSheet').props.open).toBe(true);
+  expect(tree.root.find((node: any) => node.type === 'InvitePeopleSheet').props).toMatchObject({
+    open: true, workspaceId: 'ws', workspaceName: 'Tubing crew',
+  });
+  await act(async () => hosts(tree, 'people-add-agent')[0].props.onPress());
+  expect(tree.root.find((node: any) => node.type === 'AddAgentSheet').props).toMatchObject({
+    open: true, workspaceId: 'ws', workspaceName: 'Tubing crew',
+  });
 });
 
 it('opens the Workspace rail from the name, and draws the hairline once the list scrolls', async () => {

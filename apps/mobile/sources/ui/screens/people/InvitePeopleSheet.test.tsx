@@ -18,16 +18,15 @@ import { Share } from 'react-native';
 import { InvitePeopleSheet } from './InvitePeopleSheet';
 
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
-const ROOM = '22222222-2222-4222-8222-222222222222';
 const TOKEN = `inv_${'ab'.repeat(32)}`;
 
 const text = (tree: any) => tree.root.findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children);
 const byTestID = (tree: any, testID: string) => tree.root.find((node: any) => node.props.testID === testID && typeof node.type === 'string');
 
-async function open(props: Partial<React.ComponentProps<typeof InvitePeopleSheet>> = {}) {
+async function open() {
     let tree: any;
     await act(async () => {
-        tree = create(<InvitePeopleSheet open close={vi.fn()} workspaceId={WORKSPACE} workspaceName="Beeline Work" {...props} />);
+        tree = create(<InvitePeopleSheet open close={vi.fn()} workspaceId={WORKSPACE} workspaceName="Beeline Work" />);
     });
     return tree;
 }
@@ -40,10 +39,10 @@ beforeEach(() => {
 describe('Invite people', () => {
     it('mints one invite link and copies it; the line says where it leads', async () => {
         operation.mockResolvedValueOnce({ token: TOKEN, expiresAt: 0 });
-        const tree = await open({ roomId: ROOM, roomTag: '#beeline' });
+        const tree = await open();
         expect(operation).toHaveBeenCalledWith('createInvite', { workspaceId: WORKSPACE });
         const link = `https://usebeeline.app/join/${encodeURIComponent(TOKEN)}`;
-        expect(text(tree)).toContain('joins Beeline Work and #beeline');
+        expect(text(tree)).toContain('joins Beeline Work');
         expect(text(tree)).toContain('Copy link');
         expect(text(tree)).not.toContain(link);
         const share = vi.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
@@ -56,7 +55,7 @@ describe('Invite people', () => {
 
     it('opens Invite by email in place and sends through inviteByEmail', async () => {
         operation.mockResolvedValueOnce({ token: TOKEN, expiresAt: 0 }).mockResolvedValueOnce(undefined);
-        const tree = await open({ roomId: ROOM, roomTag: '#beeline' });
+        const tree = await open();
         await act(async () => { byTestID(tree, 'invite-email').props.onPress(); });
         const input = () => byTestID(tree, 'invite-email-input');
         const send = () => tree.root.find((node: any) => node.type === 'Button' && node.props['aria-label'] === 'Send invite');
@@ -64,7 +63,7 @@ describe('Invite people', () => {
         await act(async () => { input().props.onChangeText('kai@example.com'); });
         expect(send().props.disabled).toBe(false);
         await act(async () => { await send().props.onPress(); });
-        expect(operation).toHaveBeenLastCalledWith('inviteByEmail', { workspaceId: WORKSPACE, email: 'kai@example.com', roomId: ROOM });
+        expect(operation).toHaveBeenLastCalledWith('inviteByEmail', { workspaceId: WORKSPACE, email: 'kai@example.com' });
         expect(text(tree)).toContain('Invite sent to kai@example.com.');
         expect(input().props.value).toBe('');
     });

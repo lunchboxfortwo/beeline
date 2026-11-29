@@ -4,9 +4,7 @@ import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import type { WorkItemView } from '@beeline/api-contract/phone';
 
-const keyboard = vi.hoisted(() => ({ height: { value: 0 } }));
 const viewport = vi.hoisted(() => ({ height: 844, width: 390 }));
-vi.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => keyboard }));
 vi.mock('@/ui/window-dimensions', () => ({ useWindowDimensions: () => viewport }));
 vi.mock('react-native', () => ({ useWindowDimensions: () => viewport, Platform: { OS: 'web' }, Text: 'Text', TextInput: 'TextInput', View: 'View', Pressable: 'Pressable' }));
 vi.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: 'GestureHandlerRootView' }));
@@ -63,7 +61,7 @@ vi.mock('@/sync/transport/room-view-client', () => ({
     chats = work.chats;
   },
 }));
-import { KeyboardBody, TextSizeContext } from '@/ui/grammar';
+import { TextSizeContext } from '@/ui/grammar';
 import { ThreadTitleBlock } from '@/ui/screens/thread/ThreadHeader';
 import { WorkTitleRow } from '@/ui/screens/thread/WorkTitleRow';
 import { WorkSheet } from './WorkItemDetail';
@@ -75,7 +73,7 @@ const Sheet = (props: SheetProps) => (
 const host = (tree: any, testID: string) =>
   tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === testID);
 
-it('keeps the note and Send inside the shared keyboard body on phone and centers on desktop via HullModal', () => {
+it('pins the note and Send outside the scrolling body on phone and centers on desktop', () => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     viewport.width = 390;
     viewport.height = 844;
@@ -84,24 +82,16 @@ it('keeps the note and Send inside the shared keyboard body on phone and centers
     const sheet = (desktop = false) => <WorkSheet item={item} close={vi.fn()} workspaceId="ws" viewerId="viewer" desktop={desktop} now={0} />;
     act(() => { tree = create(sheet(false)); });
     try {
-        const body = tree.root.findByType(KeyboardBody);
-        expect(body.props.maxHeight).toBe(844 - 24 - 24);
         const modal = tree.root.findByType('HullModal');
         expect(modal.props.visible).toBe(true);
         expect(modal.props.placement).toBe('bottom');
+        const scroll = modal.findByType('ScrollView');
         for (const id of ['work-note-input', 'work-note-send']) {
-            expect(body.findAll((node: any) => typeof node.type === 'string' && node.props.testID === id)).toHaveLength(1);
+            expect(host(tree, id)).toBeDefined();
+            expect(scroll.findAll((node: any) => node.props.testID === id)).toHaveLength(0);
         }
-        const scroll = body.findByType('ScrollView');
         expect(scroll.props.flexShrink).toBe(1);
         expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
-        keyboard.height.value = -300;
-        act(() => { tree.update(sheet(false)); });
-        const padded = tree.root.findByType(KeyboardBody).findByType('View');
-        expect(Object.assign({}, ...padded.props.style).paddingBottom).toBe(300);
-        keyboard.height.value = 0;
-        act(() => { tree.update(sheet(false)); });
-        expect(Math.abs(Object.assign({}, ...tree.root.findByType(KeyboardBody).findByType('View').props.style).paddingBottom)).toBe(0);
 
         // Desktop viewport centers the same WorkSheet without a drag grip in the shared HullModal stack.
         viewport.width = 1440;

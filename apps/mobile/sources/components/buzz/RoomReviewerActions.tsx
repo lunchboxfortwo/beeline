@@ -1,7 +1,8 @@
+import { PhoneSheetScrollView } from './PhoneSheet';
 import { ErrorBanner } from '@/components/buzz/ErrorBanner';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, YStack } from 'tamagui';
+import { YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import type { RoomViewIdentity } from '@beeline/buzz-client';
 
@@ -180,7 +181,7 @@ export function RoomReviewerActions({
         title={`Reviewer for ${roomName}`}
         visible={pickerVisible}
       >
-        <ScrollView
+        <PhoneSheetScrollView flexShrink={1} minHeight={0}
           keyboardShouldPersistTaps="handled"
           nestedScrollEnabled
           flexGrow={0}
@@ -204,7 +205,7 @@ export function RoomReviewerActions({
               testID={`room-reviewer-agent-${agent.pubkey}`}
             />
           ))}
-        </ScrollView>
+        </PhoneSheetScrollView>
       </HullActionSheetModal>
     </>
   );

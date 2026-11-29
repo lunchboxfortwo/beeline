@@ -16,8 +16,8 @@ const looksLikeEmail = (value: string) => /.+@.+\..+/.test(value.trim());
  * People +: Copy invite link (today's `createInvite`) and Invite by email
  * (the server's `inviteByEmail`). That is all (build spec, decision 6).
  */
-export function InvitePeopleSheet({ open, close, workspaceId, workspaceName, roomId, roomTag }: {
-    open: boolean; close: () => void; workspaceId: string; workspaceName: string; roomId?: string; roomTag?: string;
+export function InvitePeopleSheet({ open, close, workspaceId, workspaceName }: {
+    open: boolean; close: () => void; workspaceId: string; workspaceName: string;
 }) {
     const [link, setLink] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
@@ -54,7 +54,7 @@ export function InvitePeopleSheet({ open, close, workspaceId, workspaceName, roo
         setSending(true);
         setError(null);
         try {
-            await monolithPhoneOperation('inviteByEmail', { workspaceId, email, ...(roomId ? { roomId } : {}) });
+            await monolithPhoneOperation('inviteByEmail', { workspaceId, email });
             setSent(email);
             setAddress('');
         } catch (reason) {
@@ -63,7 +63,6 @@ export function InvitePeopleSheet({ open, close, workspaceId, workspaceName, roo
             setSending(false);
         }
     };
-    const where = roomTag ? ` and ${roomTag}` : '';
 
     return (
         <SheetFrame open={open} close={shut} title="Invite people" testID="sheet-invite-people">
@@ -71,7 +70,7 @@ export function InvitePeopleSheet({ open, close, workspaceId, workspaceName, roo
                 testID="invite-copy-link"
                 icon={copied ? <Glyph icon={Check} accent /> : <Glyph icon={LinkIcon} />}
                 label={copied ? 'Link copied' : 'Copy link'}
-                detail={`joins ${workspaceName}${where}`}
+                detail={`joins ${workspaceName}`}
                 onPress={() => void copyLink()}
             />
             <SheetRow testID="invite-share-link" icon={<Glyph icon={Share2} />} label="Share"

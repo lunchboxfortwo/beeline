@@ -6,10 +6,8 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-const keyboard = vi.hoisted(() => ({ height: { value: 0 } }));
 const platform = vi.hoisted(() => ({ OS: 'android' }));
 const bridge = vi.hoisted(() => ({ scrollBridge: { y: 0, hasScrollableContent: false }, setHasScrollView: vi.fn() }));
-vi.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => keyboard }));
 vi.mock('@/ui/window-dimensions', () => ({ useWindowDimensions: () => ({ height: 640, width: 360 }) }));
 vi.mock('@/ui/lower-keyboard', () => ({ lowerKeyboard: vi.fn() }));
 vi.mock('react-native', () => ({ Platform: platform, useWindowDimensions: () => ({ height: 640, width: 360 }), VirtualizedList: 'VirtualizedList' }));
@@ -93,9 +91,8 @@ describe('Repository list data window', () => {
 // Exercise the actual sheet keyboard budget and every ancestor between it and
 // the native list. A non-shrinking fixed-height ancestor let rows escape that
 // budget and cover the footer even though the sheet itself avoided the keyboard.
-it.each(['android', 'ios', 'web'])('shrinks and clips the repo viewport above the footer with the keyboard open on %s', async os => {
+it.each(['android', 'ios', 'web'])('lets the repository list shrink above the footer without a nested scroll view on %s', async os => {
   platform.OS = os;
-  keyboard.height.value = -300;
   const candidates = Array.from({ length: 237 }, (_, index) => ({ key: `github:${index}`, name: `owner/repo-${index}` }));
   let tree: ReturnType<typeof create>;
   operation.mockResolvedValue({ repositories: candidates.map((candidate, index) => ({ id: index, fullName: candidate.name, installationId: 77, defaultBranch: 'main' })) });
@@ -112,9 +109,10 @@ it.each(['android', 'ios', 'web'])('shrinks and clips the repo viewport above th
   expect(root.props.flexShrink).toBe(1);
   expect(root.props.minHeight).toBe(0);
   expect(root.props.children[0].type).toBe('Placeheld');
-  const body = tree!.root.findAll((node: any) => node.type === 'View' && Array.isArray(node.props.style))
-    .find((node: any) => node.props.style.some((style: any) => style?.maxHeight !== undefined));
-  expect(Object.assign({}, ...body.props.style)).toMatchObject({ maxHeight: 592, paddingBottom: 300, flexShrink: 1 });
+  const modal = tree!.root.findByType('HullModal');
+  expect(modal.props.placement).toBe('bottom');
+  expect(tree!.root.findAllByType('ScrollView')).toHaveLength(0);
+  expect(list.props.renderScrollComponent).toBeTypeOf('function');
   // Search and footer stay outside the virtualized scroll content; every repo
   // remains in that content after the keyboard consumes the sheet's height.
   expect(list.props.getItemCount(list.props.data)).toBe(237);
@@ -127,5 +125,4 @@ it.each(['android', 'ios', 'web'])('shrinks and clips the repo viewport above th
   expect(list.findAllByType('Placeheld')).toHaveLength(0);
   expect(list.findAllByType('Button')).toHaveLength(0);
   act(() => tree!.unmount());
-  keyboard.height.value = 0;
 });

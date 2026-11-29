@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Input, ListItem, Switch, XStack, YStack } from 'tamagui';
 import { FlatList } from 'react-native';
+import { renderPhoneSheetScrollComponent } from '@/components/buzz/phone-sheet-list-scroll';
 import { Lock, Pencil, Search } from 'lucide-react-native';
 import type { GitHubInstallationAccess } from '@beeline/buzz-client';
 import { SelectedRepositoryPill } from '@/components/buzz/SelectedRepositoryPill';
@@ -38,6 +39,7 @@ export function NewChatSheet(props: NewChatSheetProps) {
   return (
     <SheetFrame
       open={step !== null}
+      bodyOwnsScroll={step === 'github'}
       close={close}
       title={step === 'github' ? 'Connect GitHub' : 'New chat'}
       back={step === 'menu' || step === null ? undefined : () => onStep('menu')}
@@ -95,7 +97,7 @@ function RepositoryStep({ candidates, installations, loading, error, notice, bus
   const found = filterRepoCandidates(candidates, query, installations);
   const connected = installations.length > 0 || candidates.length > 0;
   return (
-    <YStack gap="3">
+    <YStack gap="3" flexShrink={1} minHeight={0}>
       <SelectedRepositoryPill repository={selected} onClear={() => setSelected(null)} testIDPrefix="new-chat-repository" />
       <XStack alignItems="center" gap="2">
         <Glyph icon={Search} />
@@ -103,10 +105,11 @@ function RepositoryStep({ candidates, installations, loading, error, notice, bus
       </XStack>
       {error ? <Copy small color="removed" testID="repo-picker-error">{error}</Copy> : null}
       {notice ? <Copy small quiet testID="repo-picker-notice">{notice}</Copy> : null}
-      <YStack maxHeight={420}>
+      <YStack maxHeight={420} flexShrink={1} minHeight={0}>
         <FlatList
           keyboardShouldPersistTaps="handled"
           nestedScrollEnabled
+          renderScrollComponent={renderPhoneSheetScrollComponent}
           testID="repo-list"
           data={found}
           keyExtractor={candidate => candidate.key}

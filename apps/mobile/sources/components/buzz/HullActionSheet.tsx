@@ -4,11 +4,12 @@ import { Button } from './Button';
 import React from 'react';
 import { Keyboard, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ScrollView, YStack } from 'tamagui';
+import { YStack } from 'tamagui';
 import { HEIGHT, T } from '@/ui/grammar';
 import { useIsDesktop } from '@/utils/responsive';
 import { HullFloatingSurface, HullModal } from './HullDialog';
 import { IndexRow } from './IndexRow';
+import { PhoneSheetHeader, PhoneSheetScrollView, phoneSheetMaxHeight } from './PhoneSheet';
 
 type HullActionSheetProps = {
   desktop?: boolean;
@@ -39,7 +40,7 @@ type HullActionSheetProps = {
  * Bottom-sheet member of the Hull family. The surface is the same textured
  * HullSurface used by centered dialogs; a grip and hairlines carry structure.
  */
-const SHEET_MAX_HEIGHT_FRACTION = 0.82;
+const DESKTOP_SHEET_MAX_HEIGHT_FRACTION = 0.82;
 const SHEET_GRIP_HEIGHT = 18;
 const SHEET_TITLE_BLOCK = 56;
 const SHEET_SUBTITLE_BLOCK = 32;
@@ -54,10 +55,10 @@ export function sheetBottomPadding(bottomInset: number): number {
   return bottomInset + SHEET_BOTTOM_GAP;
 }
 
-function useVisualKeyboardHeight(): number {
+function useVisualKeyboardHeight(enabled: boolean): number {
   const [height, setHeight] = React.useState(0);
   React.useEffect(() => {
-    if (typeof Keyboard?.addListener !== 'function') return undefined;
+    if (!enabled || typeof Keyboard?.addListener !== 'function') return undefined;
     const shown = Keyboard.addListener('keyboardDidShow', (event) => {
       setHeight(event.endCoordinates?.height ?? 0);
     });
@@ -66,7 +67,7 @@ function useVisualKeyboardHeight(): number {
       shown.remove();
       hidden.remove();
     };
-  }, []);
+  }, [enabled]);
   return height;
 }
 
@@ -89,12 +90,11 @@ export function HullActionSheet({
 }: HullActionSheetProps) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const keyboardHeight = useVisualKeyboardHeight();
-  const pinChrome = desktop || sticky != null || footer != null;
-  const bodyMaxHeight = pinChrome
+  const keyboardHeight = useVisualKeyboardHeight(desktop);
+  const bodyMaxHeight = desktop
     ? Math.max(
         SHEET_BODY_MIN_HEIGHT,
-        Math.round(windowHeight * SHEET_MAX_HEIGHT_FRACTION) -
+        Math.round(windowHeight * DESKTOP_SHEET_MAX_HEIGHT_FRACTION) -
           (grip ? SHEET_GRIP_HEIGHT : 0) -
           (title ? SHEET_TITLE_BLOCK : 0) -
           (subtitle ? SHEET_SUBTITLE_BLOCK : 0) -
@@ -104,22 +104,21 @@ export function HullActionSheet({
           Math.max(keyboardHeight, 0),
       )
     : undefined;
-  // Keep the body's parent stable across compact/desktop presentation changes.
-  // Adding a wrapper only on desktop remounts every child and discards its state.
   const body =
     scrollBody ? (
-      <ScrollView
+      <PhoneSheetScrollView
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
         flexGrow={0}
         flexShrink={1}
+        minHeight={0}
         maxHeight={bodyMaxHeight}
         testID={testID ? `${testID}-body` : undefined}
       >
         {children}
-      </ScrollView>
+      </PhoneSheetScrollView>
     ) : (
-      <YStack flexGrow={0} flexShrink={1} maxHeight={bodyMaxHeight}>
+      <YStack flexGrow={0} flexShrink={1} minHeight={0} maxHeight={bodyMaxHeight}>
         {children}
       </YStack>
     );
@@ -128,6 +127,7 @@ export function HullActionSheet({
   return (
     <HullFloatingSurface
       width="100%"
+      {...(!desktop ? { maxHeight: phoneSheetMaxHeight(windowHeight), flexShrink: 1, minHeight: 0 } : null)}
       borderRadius={desktop ? 'house' : undefined}
       borderTopLeftRadius={desktop ? 'house' : 'viewer'}
       borderTopRightRadius={desktop ? 'house' : 'viewer'}
@@ -135,49 +135,51 @@ export function HullActionSheet({
       borderBottomRightRadius={desktop ? 'house' : 0}
       testID={testID}
     >
-      {grip ? (
-        <YStack
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          height={SHEET_GRIP_HEIGHT}
-          alignItems="center"
-          justifyContent="center"
-        >
-          <YStack width={34} height={3} borderRadius="house" backgroundColor="secondary" opacity={0.55} />
-        </YStack>
-      ) : null}
-      {navigation}
-      {title && onTitlePress ? (
-        <YStack
-          accessibilityLabel={titleAccessibilityLabel}
-          accessibilityRole="button"
-          onPress={onTitlePress}
-          testID={titleTestID}
-        >
-          <T v="heading" numberOfLines={wrapTitle ? undefined : 1} paddingHorizontal="6" paddingTop={clearsTop ? '5' : '1'} paddingBottom="2">{title}</T>
-        </YStack>
-      ) : title ? (
-        <T
-          v="heading"
-          accessibilityRole="header"
-          numberOfLines={wrapTitle ? undefined : 1}
-          paddingHorizontal="6"
-          paddingTop={clearsTop ? '5' : '1'}
-          paddingBottom="2"
-          testID={titleTestID}
-        >
-          {title}
-        </T>
-      ) : null}
-      {subtitle ? (
-        <T v="meta" color="secondary" numberOfLines={2} paddingHorizontal="6" paddingBottom="2">
-          {subtitle}
-        </T>
-      ) : null}
+      <PhoneSheetHeader>
+        {grip ? (
+          <YStack
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            height={SHEET_GRIP_HEIGHT}
+            alignItems="center"
+            justifyContent="center"
+          >
+            <YStack width={34} height={3} borderRadius="house" backgroundColor="secondary" opacity={0.55} />
+          </YStack>
+        ) : null}
+        {navigation}
+        {title && onTitlePress ? (
+          <YStack
+            accessibilityLabel={titleAccessibilityLabel}
+            accessibilityRole="button"
+            onPress={onTitlePress}
+            testID={titleTestID}
+          >
+            <T v="heading" numberOfLines={wrapTitle ? undefined : 1} paddingHorizontal="6" paddingTop={clearsTop ? '5' : '1'} paddingBottom="2">{title}</T>
+          </YStack>
+        ) : title ? (
+          <T
+            v="heading"
+            accessibilityRole="header"
+            numberOfLines={wrapTitle ? undefined : 1}
+            paddingHorizontal="6"
+            paddingTop={clearsTop ? '5' : '1'}
+            paddingBottom="2"
+            testID={titleTestID}
+          >
+            {title}
+          </T>
+        ) : null}
+        {subtitle ? (
+          <T v="meta" color="secondary" numberOfLines={2} paddingHorizontal="6" paddingBottom="2">
+            {subtitle}
+          </T>
+        ) : null}
+      </PhoneSheetHeader>
       {sticky}
       {body}
-      {footer}
-      {bottomInset ? <YStack height={sheetBottomPadding(insets.bottom)} /> : null}
+      {footer == null || desktop ? footer : <YStack flexShrink={0}>{footer}</YStack>}
+      {bottomInset ? <YStack flexShrink={0} height={sheetBottomPadding(insets.bottom)} /> : null}
     </HullFloatingSurface>
   );
 }
@@ -335,7 +337,7 @@ export function HullActionSheetModal({
     <HullModal
       accessibilityLabel={accessibilityLabel ?? 'Close action sheet'}
       contentMaxWidth={contentMaxWidth ?? (isDesktop ? 560 : undefined)}
-      contentMaxHeight={isDesktop ? windowHeight * SHEET_MAX_HEIGHT_FRACTION : undefined}
+      contentMaxHeight={isDesktop ? windowHeight * DESKTOP_SHEET_MAX_HEIGHT_FRACTION : undefined}
       dismissOnBackdrop={dismissOnBackdrop}
       onDismiss={onDismiss}
       onRequestClose={onClose}

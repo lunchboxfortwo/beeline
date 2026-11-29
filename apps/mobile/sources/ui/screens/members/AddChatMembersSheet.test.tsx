@@ -19,20 +19,24 @@ vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: (props: Record<
 const operation = vi.hoisted(() => vi.fn());
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: operation }));
 
-import { AddChatAgentsSheet, addLabel } from './AddChatAgentsSheet';
-import type { PeopleRow } from '@/ui/screens/people/people-rows';
+import { AddChatMembersSheet } from './AddChatMembersSheet';
 
 const ROOM = '22222222-2222-4222-8222-222222222222';
-const row = (id: string, handle: string): PeopleRow => ({
-    id, kind: 'agent', identity: { pubkey: id, kind: 'agent', name: handle, handle }, handle: `@${handle}`, detail: 'Yours · DeepSeek V4.1 Flash',
+const row = (id: string, handle: string) => ({
+    identity: { pubkey: id, kind: 'agent', name: handle, handle }, role: 'member',
 });
+const room = { room: { id: ROOM }, members: [] } as unknown as React.ComponentProps<typeof AddChatMembersSheet>['room'];
+const roster = (fields: Record<string, unknown> = {}) => ({
+    surface: { workspace: { name: 'Beeline Work' } },
+    agents: [], people: [], ...fields,
+}) as unknown as React.ComponentProps<typeof AddChatMembersSheet>['roster'];
 const text = (tree: any) => tree.root.findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children);
 const primary = (tree: any) => tree.root.find((node: any) => node.type === 'Button' && node.props.testID === 'add-agents-confirm');
 
-function render(candidates: PeopleRow[], onAdded = vi.fn(), close = vi.fn()) {
+function render(candidates: ReturnType<typeof row>[], onAdded = vi.fn(), close = vi.fn()) {
     let tree: any;
     act(() => {
-        tree = create(<AddChatAgentsSheet open close={close} roomId={ROOM} roomTag="#beeline" workspaceName="Beeline Work" candidates={candidates} onAdded={onAdded} />);
+        tree = create(<AddChatMembersSheet kind="agents" close={close} room={room} roomTag="#beeline" roster={roster({ agents: candidates })} onAdded={onAdded} />);
     });
     return tree;
 }
@@ -103,6 +107,8 @@ describe('Agents + in a chat', () => {
         expect(scroll.props.minHeight).toBe(0);
         expect(scroll.props.nestedScrollEnabled).toBe(true);
         expect(scroll.findAllByType('ListItem')).toHaveLength(60);
+        expect(scroll.findAllByType('Button')).toHaveLength(0);
+        expect(primary(tree).props.disabled).toBe(true);
     });
 
     it('says so and points to People when every agent is already in', () => {
@@ -111,10 +117,21 @@ describe('Agents + in a chat', () => {
         expect(tree.root.findAll((node: any) => node.props.testID === 'add-agents-confirm')).toHaveLength(0);
     });
 
-    it('counts the add action', () => {
-        expect(addLabel(0)).toBe('Choose agents to add');
-        expect(addLabel(1)).toBe('Add 1 agent');
-        expect(addLabel(3)).toBe('Add 3 agents');
-    });
 });
 
+describe('People + in a chat', () => {
+    it('offers another roster page before showing the empty state', async () => {
+        const loadMore = vi.fn();
+        let tree: any;
+        const sheet = (morePeople: boolean) => <AddChatMembersSheet kind="people" close={vi.fn()} room={room}
+            roomTag="#beeline" roster={roster({ morePeople, loadMore })} onAdded={vi.fn()} />;
+        act(() => { tree = create(sheet(true)); });
+        expect(text(tree).join(' ')).not.toContain('Every Beeline Work person');
+        const more = tree.root.find((node: any) => node.type === 'Button' && node.props['aria-label'] === 'Show more people');
+        await act(async () => more.props.onPress());
+        expect(loadMore).toHaveBeenCalledWith('human');
+        act(() => tree.update(sheet(false)));
+        expect(text(tree)).toContain('Every Beeline Work person is already in #beeline. To invite someone new to the workspace, use the People tab.');
+        expect(tree.root.findAll((node: any) => node.props.testID === 'add-people-confirm')).toHaveLength(0);
+    });
+});

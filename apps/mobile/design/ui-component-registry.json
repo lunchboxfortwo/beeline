@@ -320,6 +320,19 @@
     "components/buzz/OwnerGrantNeededCard.tsx": [
       "OwnerGrantNeededCard"
     ],
+    "components/buzz/phone-sheet-list-scroll.tsx": [
+      "PhoneSheetListScrollView",
+      "renderPhoneSheetScrollComponent"
+    ],
+    "components/buzz/phone-sheet-scroll-gesture.native.ts": [],
+    "components/buzz/phone-sheet-scroll-gesture.ts": [],
+    "components/buzz/PhoneSheet.tsx": [
+      "PhoneSheetHeader",
+      "PhoneSheetMotion",
+      "PhoneSheetScrollDrag",
+      "PhoneSheetScrollView",
+      "SheetDragContext"
+    ],
     "components/buzz/PinGlyph.tsx": [
       "PinGlyph"
     ],
@@ -706,8 +719,9 @@
       "Waveform",
       "WaveformBar"
     ],
-    "ui/screens/members/AddChatAgentsSheet.tsx": [
-      "AddChatAgentsSheet"
+    "ui/screens/members/AddChatMembersSheet.tsx": [
+      "AddChatMembersSheet",
+      "footer"
     ],
     "ui/screens/members/ChatAddSheets.tsx": [
       "ChatAddSheet",

@@ -2,10 +2,11 @@ import React, { useEffect } from 'react';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
-import { ListItem, ScrollView, Separator, XStack, YStack } from 'tamagui';
+import { ListItem, Separator, XStack, YStack } from 'tamagui';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { PhoneSheetHeader, PhoneSheetScrollView } from '@/components/buzz/PhoneSheet';
 import { HullFloatingSurface, HullModal, useIsDesktop } from './overlay-host';
 import { Btn, Copy, Glyph, HEIGHT, T, useStep } from './grammar';
 
@@ -17,23 +18,14 @@ const DESKTOP_SHEET_MAX_HEIGHT_FRACTION = 0.82;
  * it draws over the header or takes the header's taps while the keyboard opens.
  * The padding reads the app-wide keyboard height, which is live even for a
  * screen that mounts while the keyboard is still closing, so no inset from the
- * previous screen is left behind. Pass maxHeight for a content-sized sheet: its
- * scroll body shrinks when keyboard padding consumes the available height.
+ * previous screen is left behind.
  */
-export function KeyboardBody({ children, maxHeight }: { children?: React.ReactNode; maxHeight?: number }) {
+export function KeyboardBody({ children }: { children?: React.ReactNode }) {
     const { height } = useReanimatedKeyboardAnimation();
     const pad = useAnimatedStyle(() => ({ paddingBottom: -height.value }));
-    return <Animated.View style={[maxHeight === undefined ? KEYBOARD_BODY : { maxHeight, flexShrink: 1 }, pad]}>{children}</Animated.View>;
+    return <Animated.View style={[KEYBOARD_BODY, pad]}>{children}</Animated.View>;
 }
 const KEYBOARD_BODY = { flex: 1 } as const;
-
-/** Measure a sheet only after opening, alongside its keyboard-aware body. */
-function SheetKeyboardBody({ children }: { children: React.ReactNode }) {
-    const { height } = useWindowDimensions();
-    const insets = useSafeAreaInsets();
-    const step = useStep();
-    return <KeyboardBody maxHeight={height - insets.top - step('6')}>{children}</KeyboardBody>;
-}
 
 export type OverlaySheetProps = {
     open: boolean;
@@ -45,7 +37,10 @@ export type OverlaySheetProps = {
     testID?: string;
     children: React.ReactNode;
     back?: () => void;
+    /** Also wrap the desktop body in a scroll view. */
     scrollable?: boolean;
+    /** The body already has its own bounded scroll view. */
+    bodyOwnsScroll?: boolean;
     /** Optional footer pinned beneath the sheet body. */
     footer?: React.ReactNode;
     /** Optional maximum panel width (defaults to 480; desktop panels stay within 480–560px). */
@@ -70,6 +65,7 @@ export function OverlaySheet({
     children,
     back,
     scrollable = false,
+    bodyOwnsScroll = false,
     footer,
     maxWidth = 480,
 }: OverlaySheetProps) {
@@ -84,16 +80,18 @@ export function OverlaySheet({
     // Retain an opened sheet wrapper for native dismissal; unopened sheets mount nothing.
     if (!opened.current) return null;
 
-    const content = scrollable ? (
-        <ScrollView
+    const content = scrollable || (!desktop && !bodyOwnsScroll) ? (
+        <PhoneSheetScrollView
+            flexGrow={0}
             flexShrink={1}
             minHeight={0}
             keyboardShouldPersistTaps="handled"
             nestedScrollEnabled
+            contentContainerStyle={desktop ? undefined : { gap: step('2') }}
             testID={testID ? `${testID}-scroll` : undefined}
         >
             {children}
-        </ScrollView>
+        </PhoneSheetScrollView>
     ) : children;
 
     return (
@@ -104,15 +102,14 @@ export function OverlaySheet({
             contentMaxWidth={maxWidth}
             contentMaxHeight={desktop ? Math.round(height * DESKTOP_SHEET_MAX_HEIGHT_FRACTION) : undefined}
             animationType={desktop ? 'fade' : 'slide'}
-            keyboardAvoiding={desktop}
             accessibilityLabel={title ? `Close ${title}` : 'Close sheet'}
             testID={testID ? `${testID}-modal` : undefined}
         >
             {desktop ? (
                 <HullFloatingSurface
                     width="100%"
-                    // A sheet with a heading row (the task sheet) shrinks to the panel's max height, so its long body scrolls and its footer stays in view.
-                    {...(heading ? { flexShrink: 1, minHeight: 0 } : null)}
+                    // Keep the footer within the centered panel when the body scrolls.
+                    {...(heading || (scrollable && footer) ? { flexShrink: 1, minHeight: 0 } : null)}
                     borderRadius="house"
                     borderWidth={1}
                     borderColor="strongStroke"
@@ -153,30 +150,30 @@ export function OverlaySheet({
                     borderBottomLeftRadius={0}
                     borderBottomRightRadius={0}
                     borderColor="stroke"
+                    flexShrink={1}
+                    minHeight={0}
                     testID={testID}
                 >
-                    {/* The grip sits on the phone sheet's top edge. */}
-                    <YStack
-                        accessibilityElementsHidden
-                        importantForAccessibility="no-hide-descendants"
-                        height={18}
-                        alignItems="center"
-                        justifyContent="center"
-                        testID={testID ? `${testID}-grip` : 'sheet-grip'}
-                    >
-                        <YStack width={34} height={3} borderRadius="house" backgroundColor="secondary" opacity={0.55} />
-                    </YStack>
-                    <SheetKeyboardBody>
-                        {/* Text-size steps, then the device's physical bottom inset. */}
-                        <YStack flexShrink={1} minHeight={0} padding={step('4')} paddingTop={0} paddingBottom={step('6') + insets.bottom} gap={step('2')}>
-                            <XStack flexShrink={0} gap={step('2')} alignItems="center" paddingBottom={step('2')} minHeight={HEIGHT.control}>
-                                {back ? <Btn kind="icon" label="Back" onPress={back}><Glyph icon={ArrowLeft} /></Btn> : null}
-                                {heading ? <YStack flex={1} minWidth={0}>{heading}</YStack> : <T v="title" flex={1}>{title}</T>}
-                            </XStack>
-                            {content}
-                            {footer}
+                    <PhoneSheetHeader>
+                        <YStack
+                            accessibilityElementsHidden
+                            importantForAccessibility="no-hide-descendants"
+                            height={18}
+                            alignItems="center"
+                            justifyContent="center"
+                            testID={testID ? `${testID}-grip` : 'sheet-grip'}
+                        >
+                            <YStack width={34} height={3} borderRadius="house" backgroundColor="secondary" opacity={0.55} />
                         </YStack>
-                    </SheetKeyboardBody>
+                        <XStack gap={step('2')} alignItems="center" paddingHorizontal={step('4')} paddingBottom={step('2')} minHeight={HEIGHT.control}>
+                            {back ? <Btn kind="icon" label="Back" onPress={back}><Glyph icon={ArrowLeft} /></Btn> : null}
+                            {heading ? <YStack flex={1} minWidth={0}>{heading}</YStack> : <T v="title" flex={1}>{title}</T>}
+                        </XStack>
+                    </PhoneSheetHeader>
+                    <YStack flexShrink={1} minHeight={0} paddingHorizontal={step('4')} paddingBottom={step('6') + insets.bottom} gap={step('2')}>
+                        {content}
+                        {footer ? <YStack flexShrink={0}>{footer}</YStack> : null}
+                    </YStack>
                 </HullFloatingSurface>
             )}
         </HullModal>
@@ -187,9 +184,11 @@ export function OverlaySheet({
 export const SheetFrame = OverlaySheet;
 
 /** Scroll the detail body while its composer stays reachable below it. */
-export function SheetScroll({ children }: { children: React.ReactNode }) {
+export function SheetScroll({ children, maxHeight }: { children: React.ReactNode; maxHeight?: number }) {
+    const desktop = useIsDesktop();
     const { height } = useWindowDimensions();
-    return <ScrollView flexShrink={1} minHeight={0} maxHeight={height * 0.7} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
+    return <PhoneSheetScrollView flexShrink={1} minHeight={0} maxHeight={maxHeight ?? (desktop ? height * 0.7 : undefined)}
+        keyboardShouldPersistTaps="handled">{children}</PhoneSheetScrollView>;
 }
 
 /** One sheet row: an optional icon column, a label and an optional quiet line, then a chevron when it opens a step. */
