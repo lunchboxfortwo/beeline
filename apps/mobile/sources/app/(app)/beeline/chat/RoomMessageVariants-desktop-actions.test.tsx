@@ -70,6 +70,7 @@ vi.mock('@/components/buzz/AgentApprovalCard', () => ({
   AgentApprovalCard: vi.fn(() => null),
   approvalAudience: vi.fn(() => null),
   approvalDecisionNote: vi.fn(() => null),
+  AgentCardLine: vi.fn(({ children }: { children: unknown }) => children),
 }));
 vi.mock('@/components/buzz/ActivityTimeline', () => ({
   ActivityTimeline: vi.fn(() => null),

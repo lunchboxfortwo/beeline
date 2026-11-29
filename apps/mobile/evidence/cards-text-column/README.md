@@ -9,13 +9,35 @@ Sections:
 2. **Open gate.** The gate continues Ruby's run, so its gutter is empty. It keeps the raised fill and its choices.
 3. **Grant: open ask, then settled.** The open ask is raised. The settled grant below it has a border only.
 
-## Files
+## Native Android Room transcript
 
-- `web-{bone,obsidian}-{390,1440}.png`: desktop Chrome through React Native Web, at phone and wide widths.
-- `android-bone-phone.png`, `android-bone-phone-grant.png`: Android emulator Chrome, portrait (411 dp).
-- `android-obsidian-wide.png`, `android-obsidian-wide-2.png`: Android emulator Chrome, landscape (914 dp).
+`room-harness.tsx` mounts the production Room row pipeline: `useChatTranscriptRenderer` -> `useRoomMessageRenderItem` -> `RoomMessageCell`. Speaker runs come from the production `continuedSpeakerIds` and `ledgerSpeakerKey`. The rows are fixtures: an answered gate, an open gate, an open grant followed by the settled grant, and an open thread proposal, with prose between them. The real Room screen needs a signed-in account, which this environment does not have. The harness reads and writes nothing in production.
 
-The Android captures run the same web harness in Chrome on the emulator. They are not a native build. The emulator's clock zone shows 04:04 in the card head instead of 09:04.
+It ran as the embedded bundle of a locally built x86_64 release APK (`app.usebeeline.cardsproof`) on the shared API emulator (1080x2400, 420 dpi). The emulator's clock zone shows the 09:0x fixture times as 04:0x.
+
+- `android-native-bone-phone-1.png`: portrait, 411 dp. Answered gate (border only, Ruby's face in the gutter), then Ruby's next message without a face. Open gate (raised, empty gutter because it continues Ruby's run).
+- `android-native-bone-phone-2.png`: portrait. Open grant (raised), settled grant (border only), open thread proposal on the prose column.
+- `android-native-bone-wide-1.png`, `-2.png`, `-3.png`: landscape, 914 dp. The same answered gate, open gate, grants and proposal.
+- `android-native-obsidian-phone-1.png`, `-2.png`: portrait, dark theme.
+
+Build it again from a writable copy of `apps/mobile` with its own copy of `node_modules`, because the corner's `node_modules` is read-only:
+
+```sh
+CI=1 npx expo prebuild --platform android --no-install
+# In the generated android/ files only:
+#   app/build.gradle: entryFile = file("../../evidence/cards-text-column/room-harness.tsx")
+#                     applicationId 'app.usebeeline.cardsproof'
+#   AndroidManifest.xml: expo.modules.updates.ENABLED = false,
+#                        authorities "app.usebeeline." -> "app.usebeeline.cardsproof."
+#   app/google-services.json: add a client for app.usebeeline.cardsproof
+GRADLE_USER_HOME=<writable> ANDROID_HOME=/home/lunchbox/android-sdk NODE_ENV=production \
+  android/gradlew -p android :app:assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=x86_64
+adb -H 127.0.0.1 -P 5037 -s emulator-5554 install -r android/app/build/outputs/apk/release/app-release.apk
+```
+
+## Web
+
+`harness.tsx` places the cards by hand, the way the renderer does. `web-{bone,obsidian}-{390,1440}.png` show it in desktop Chrome through React Native Web, at phone and wide widths.
 
 Web capture output, measured from the DOM: the prose left edge, then each card frame's left-right edges and fill, then the number of gutter faces.
 

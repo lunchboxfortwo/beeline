@@ -84,17 +84,19 @@ export function AgentApprovalCard({ askingAgent, agent, body, cardBody, stamp, i
  * stamp. A card that continues its speaker's run has an empty gutter and the
  * 12 px same-speaker gap.
  */
-export function AgentCardLine({ sender, gutter = false, continued = false, children }: {
+export function AgentCardLine({ sender, gutter = false, continued = false, precededByDayCaption = false, children }: {
   sender?: TranscriptSender;
   gutter?: boolean;
   continued?: boolean;
+  /** The day caption already gives the row its top air. */
+  precededByDayCaption?: boolean;
   children: React.ReactNode;
 }) {
   // Inside a gutter row the row already gives the card its gutter and rhythm.
   const inGutter = useContext(transcriptCardInGutter);
   if (gutter) {
     return (
-      <LedgerEntryFrame hasByline={!continued}>
+      <LedgerEntryFrame hasByline={!continued} precededByDayCaption={precededByDayCaption}>
         <TranscriptLine sender={continued ? undefined : sender} faceOnly>
           <transcriptCardInGutter.Provider value>{children}</transcriptCardInGutter.Provider>
         </TranscriptLine>

@@ -27,7 +27,7 @@ import { TranscriptReference } from '@/components/buzz/TranscriptReference';
 import { ArtifactCard } from '@/components/buzz/ArtifactCard';
 import { CORNER_LABEL } from '@/buzz/vocabulary';
 import { ActivityTimeline, TurnStepsLine } from '@/components/buzz/ActivityTimeline';
-import { IdentityMark } from '@/components/buzz/IdentityMark';
+import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
 import { MessageReactionRoster } from '@/components/buzz/MessageReactionRoster';
 import { parseCornerProposal } from '@/buzz/corner-proposal';
 import { LedgerEntry, LedgerGhostLine, LedgerSteer, type LedgerByline } from '@/components/buzz/Ledger';
@@ -450,19 +450,11 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
             attachments={attachments}
           />
         ) : cornerProposal ? (
+          // On the prose column, with the agent's face in the speaker gutter.
+          <AgentCardLine gutter continued={continuedRun} precededByDayCaption={dayOpener} sender={byline}>
           <TranscriptCard
             tier={onCornerProposalDecision && !cornerProposalAnswer ? 'ask' : 'record'}
             testID={`corner-proposal-${message.id}`}
-            identity={
-              <IdentityMark
-                kind="agent"
-                seed={markSeed}
-                avatarUrl={speakerAvatar}
-                face={speakerFace}
-                name={voiceName}
-                size={26}
-              />
-            }
             title={`Proposed ${CORNER_LABEL}: ${cornerProposal.title}`}
             wrapTitle
             subline={cornerProposal.objective}
@@ -496,6 +488,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
             }
             footerNoteTestID={`corner-proposal-footer-${message.id}`}
           />
+          </AgentCardLine>
         ) : askingViewer ? (
           // A decision report to you reads as the agent's question (build spec, thread frame).
           <LedgerEntry
