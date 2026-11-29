@@ -163,8 +163,17 @@ it('renames Room opening lines while their other facts stay historical and goals
   await rootFixture.db.query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card,created_at)
     VALUES('legacy-opening',$1,$2,'Opened','daemon-fact',$3::jsonb,now()-interval '1 minute')`,
     [ROOM,RUBY,JSON.stringify({type:'corner-open',cornerId:opened.cornerId,name:'Widget',objective:'Widget'})]);
-  const openingIds = (await rootFixture.db.query<{ id: string }>(`SELECT id FROM messages WHERE
-    card->>'cornerId'=$1 AND card->>'type'='corner-open' ORDER BY id`, [opened.cornerId])).rows.map(row => row.id);
+  // An opening an older server settled into a completion card, whose opener has
+  // since changed label: Room reads still show it as an opening.
+  await rootFixture.db.query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card,system_event,created_at)
+    VALUES('settled-opening',$1,$2,'old-ruby opened a thread Widget','daemon-fact',$3::jsonb,$4::jsonb,now()-interval '2 minutes')`,
+    [ROOM, RUBY, JSON.stringify({ type: 'corner-complete', cornerId: opened.cornerId, name: 'Widget', objective: 'Widget',
+      outcome: 'landed', sourceMessageId: 'source' }),
+    JSON.stringify({ subject: { kind: 'agent', id: RUBY, name: 'old-ruby' }, verb: 'opened a thread',
+      object: { text: 'Widget', id: opened.cornerId } })]);
+  const openingIds = [...(await rootFixture.db.query<{ id: string }>(`SELECT id FROM messages WHERE
+    card->>'cornerId'=$1 AND card->>'type'='corner-open' ORDER BY id`, [opened.cornerId])).rows.map(row => row.id),
+    'settled-opening'];
   expect(openingIds).toEqual(expect.arrayContaining(['goal-card', 'legacy-opening']));
   const others = `SELECT * FROM messages WHERE id<>ALL($1::text[]) ORDER BY id`;
   const stored = (await rootFixture.db.query(others, [openingIds])).rows;
@@ -184,6 +193,14 @@ it('renames Room opening lines while their other facts stay historical and goals
       `SELECT id,card FROM messages WHERE id=ANY($1::text[])`, [openingIds])).rows.map(row => [row.id, row.card]));
     expect(cards.get('goal-card')).toMatchObject({ name, objective: 'Build the widget', sourceMessageId: 'source' });
     expect(cards.get('legacy-opening')).toMatchObject({ name, objective: 'Widget' });
+    // The settled opening keeps its stored outcome and opener label.
+    expect(cards.get('settled-opening')).toMatchObject({ type: 'corner-complete', outcome: 'landed', name });
+    const settled = (await rootFixture.db.query<{ text: string; system_event: { subject: { name: string } } }>(
+      `SELECT text,system_event FROM messages WHERE id='settled-opening'`)).rows[0]!;
+    expect(settled.system_event.subject.name).toBe('old-ruby');
+    expect(settled.text).toBe(`old-ruby opened a thread ${name}`);
+    expect((await rootFixture.phone.readRoom(ROOM, HUMAN))?.messages.find(message => message.id === 'settled-opening')?.daemonFact)
+      .toMatchObject({ type: 'corner-open', name });
     const lines = (await rootFixture.db.query<{ text: string; system_event: { object?: { text?: string; id?: string } } }>(
       `SELECT text,system_event FROM messages WHERE id=ANY($1::text[]) AND system_event IS NOT NULL`, [openingIds])).rows;
     expect(lines.length).toBeGreaterThan(0);
