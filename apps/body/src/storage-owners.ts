@@ -17,7 +17,7 @@ import {
   type WholeStorageOptions,
 } from './helper-storage.js';
 import { canonicalStoragePath } from './storage-filesystem.js';
-import { removeArchivedCornerData } from './archived-corner-cleanup.js';
+import { removeArchivedCornerData, removeArchivedRoomData } from './archived-corner-cleanup.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { ask } from './wait.js';
 
@@ -523,9 +523,9 @@ export async function reclaimArchivedMemberStorage(
         await removeArchivedCornerData(
           supervisorRoot, state.roomId, resolve(base, 'corners', state.roomId), { ...options, checkoutOnly: true },
         );
-      for (const { path, rooms } of roomDirs)
-        if (rooms.has(state.roomId))
-          await reclaimWholeStorageObject(resolve(path, state.roomId), true, options);
+      const homes = roomDirs.filter(({ rooms }) => rooms.has(state.roomId))
+        .map(({ path }) => resolve(path, state.roomId));
+      if (homes.length) await removeArchivedRoomData(state.roomId, homes, options);
     }, { waitForMaintenance: true });
   }
 }

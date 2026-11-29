@@ -1,4 +1,6 @@
 import type { AgentCommand, AgentPlaceReset } from '@beeline/api-contract/daemon';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { lstat,mkdir,mkdtemp,readdir,readFile,rm,writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -151,6 +153,41 @@ it.each([
   expect(harness.cancel).not.toHaveBeenCalled();
   expect(harness.deliver).toHaveBeenCalledOnce();
 });
+
+it.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')(
+  'stops a detached subprocess rooted only in the archived thread room after the turn drains',
+  async () => {
+    const f = await fixture();
+    const roomId = 'detached-process-corner';
+    const roomDir = join(f.root, 'rooms', roomId);
+    await mkdir(roomDir, { recursive: true });
+    const worker = spawn('/bin/sleep', ['60'], { cwd: roomDir, detached: true, stdio: 'ignore' });
+    const exited = once(worker, 'exit');
+    const answering = deferred<Record<string, unknown>>();
+    try {
+      await once(worker, 'spawn');
+      harness.deliver.mockReturnValueOnce(answering.promise);
+      f.changed([{ ...f.item('active'), roomId, returnRoomId: roomId, parentRoomId: 'parent' }]);
+      await vi.waitFor(() => expect(harness.deliver).toHaveBeenCalledOnce());
+      f.cornerComplete(roomId);
+      f.changed([]);
+      await expect(lstat(roomDir)).resolves.toBeDefined();
+      expect(worker.signalCode).toBeNull();
+      expect(harness.stop).not.toHaveBeenCalled();
+
+      answering.resolve({ text: 'Finished', steps: [], toolCalls: [], cleanup: async () => {} });
+      await vi.waitFor(async () => {
+        expect(harness.stop).toHaveBeenCalledOnce();
+        expect(['SIGTERM', 'SIGKILL']).toContain(worker.signalCode);
+        await expect(lstat(roomDir)).rejects.toMatchObject({ code: 'ENOENT' });
+      }, { timeout: 5_000 });
+    } finally {
+      answering.resolve({ text: '', steps: [], toolCalls: [], cleanup: async () => {} });
+      if (worker.exitCode === null && worker.signalCode === null) worker.kill('SIGKILL');
+      await exited;
+    }
+  },
+);
 
 it.each(['live notice', 'bootstrap'])('stops idle deleted chats and clears read-only checkouts on %s', async source => {
   const f = await fixture();
