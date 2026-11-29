@@ -3,7 +3,6 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { getEffectiveRelayUrl, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { useGitHubAccess } from '@/buzz/github-access-surface';
 import { type GitHubInstallationAccess } from '@beeline/buzz-client';
-import { transitionDesktopWorkPane, type DesktopWorkPaneEvent } from '@/buzz/desktop-workbench-state';
 import { roomIsArchived, roomViewParentId } from '@/buzz/corner-display-state';
 import { type RepoCandidate } from '@/buzz/room-repo-picker';
 import { type ChannelKind } from '@/buzz/corner-session';
@@ -14,10 +13,7 @@ const NO_REPO_CANDIDATES: RepoCandidate[] = [];
 const NO_INSTALLATIONS: GitHubInstallationAccess[] = [];
 
 type Props = [
-  desktopWorkPaneRef: React.RefObject<import("@/buzz/desktop-workbench-state").DesktopWorkPaneState>,
-  setDesktopWorkPane: React.Dispatch<React.SetStateAction<import("@/buzz/desktop-workbench-state").DesktopWorkPaneState>>,
   desktopExperience: boolean,
-  desktopAvailableWidth: number,
   decodedId: string,
   userPubkey: string,
   roomSurface: import("@beeline/api-contract/phone").RoomView | null,
@@ -34,7 +30,7 @@ type Props = [
 ];
 
 export function useChatDesktopLayout([
-  desktopWorkPaneRef, setDesktopWorkPane, desktopExperience, desktopAvailableWidth, decodedId,
+  desktopExperience, decodedId,
   userPubkey, roomSurface, routeParentChannelId, isDirectMessage, desktopWorkPaneContent,
   roomClient, firstUnreadMessageId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId,
   participantPickerVisible, setMembershipError,
@@ -46,7 +42,6 @@ export function useChatDesktopLayout([
   surfaceParentId: string | undefined,
   parentChannelId: string | undefined,
   resolvedChannelName: string | null,
-  commitDesktopWorkPane: (event: DesktopWorkPaneEvent) => import("@/buzz/desktop-workbench-state").DesktopWorkPaneTransition,
   desktopWorkRoomId: string,
   cacheViewerPubkey: string,
   workspaceRoster: { members: import("@beeline/api-contract/phone").RoomViewMember[]; agents: import("@beeline/api-contract/phone").WorkspaceAgentView[]; workspace: import("@beeline/api-contract/phone").ChatListWorkspace & { readonly about?: string; readonly createdAt: number; }; managerSettings?: { readonly allowFixSweep?: boolean; readonly visibility: "public" | "invite-only"; readonly rooms?: readonly import("@beeline/api-contract/phone").WorkspaceManagedRoomView[]; readonly roomsTruncated?: boolean; }; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; viewer: import("@beeline/api-contract/phone").RoomViewer; watchFilters: readonly import("@beeline/api-contract/phone").SurfaceWatchFilter[]; } | null,
@@ -56,26 +51,10 @@ export function useChatDesktopLayout([
   githubScope: { relay: string; viewer: string; } | null,
   chatListRelayUrl: string | null,
   githubInstallations: GitHubInstallationAccess[],
-  desktopWorkPaneMounted: import("@beeline/api-contract/phone").RoomView | null,
+  inspectorRoomId: string | null,
   displayedDesktopWorkPaneContent: import("@/buzz/desktop-workbench-state").DesktopWorkPaneContent | null,
 ] {
 
-
-  const commitDesktopWorkPane = useCallback((event: DesktopWorkPaneEvent) => {
-    const transition = transitionDesktopWorkPane(desktopWorkPaneRef.current, event);
-    desktopWorkPaneRef.current = transition.state;
-    setDesktopWorkPane(transition.state);
-    return transition;
-  }, []);
-
-
-  useEffect(() => {
-    if (!desktopExperience) return;
-    commitDesktopWorkPane({ type: 'resize', width: desktopAvailableWidth });
-  }, [commitDesktopWorkPane, desktopExperience, desktopAvailableWidth]);
-
-
-  // RoomVisit is keyed by Room id; its pane state starts closed for each visit.
 
   const cacheViewerPubkey = userPubkey;
 
@@ -87,7 +66,7 @@ export function useChatDesktopLayout([
 
   const desktopWorkRoomId = parentChannelId ?? decodedId;
 
-  const needsDesktopParentRoom = desktopExperience && !isDirectMessage && Boolean(desktopWorkPaneContent);
+  const needsDesktopParentRoom = desktopExperience && !isDirectMessage && desktopWorkPaneContent?.kind === 'computer';
 
   const desktopParentRoom = useDesktopParentRoom(needsDesktopParentRoom, parentChannelId, roomClient);
 
@@ -104,8 +83,8 @@ export function useChatDesktopLayout([
 
   // A direct message has no second pane: artifacts open in the full-screen
   // viewer and the transcript keeps the width.
-  const desktopWorkPaneMounted =
-    desktopExperience && !isDirectMessage && desktopWorkPaneContent ? desktopWorkRoom : null;
+  const inspectorRoomId =
+    desktopExperience && !isDirectMessage && desktopWorkPaneContent ? desktopWorkRoomId : null;
 
   const channelKind: ChannelKind = roomSurface
     ? surfaceParentId
@@ -165,8 +144,8 @@ export function useChatDesktopLayout([
   const githubInstallations = githubAccess?.installations ?? NO_INSTALLATIONS;
   return [
     chatListKey, isArchived, isCorner, activeCommunityId, surfaceParentId, parentChannelId,
-    resolvedChannelName, commitDesktopWorkPane, desktopWorkRoomId, cacheViewerPubkey,
+    resolvedChannelName, desktopWorkRoomId, cacheViewerPubkey,
     workspaceRoster, channelKind, openWorkspaceRoster, roomRepoCandidates, githubScope,
-    chatListRelayUrl, githubInstallations, desktopWorkPaneMounted, displayedDesktopWorkPaneContent,
+    chatListRelayUrl, githubInstallations, inspectorRoomId, displayedDesktopWorkPaneContent,
   ];
 }

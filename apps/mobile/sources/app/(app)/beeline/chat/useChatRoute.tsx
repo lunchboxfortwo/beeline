@@ -1,4 +1,3 @@
-import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,7 +17,6 @@ export function useChatRoute({ notificationMessageId, notificationResponseId, no
   decodedId: string,
   navigation: Omit<import("@react-navigation/core").NavigationProp<ReactNavigation.RootParamList>, "getState"> & { getState(): import("@react-navigation/routers").NavigationState | undefined; },
   desktopExperience: boolean,
-  desktopAvailableWidth: number,
   routeParentChannelId: string | undefined,
   allowOlderHistoryRef: React.RefObject<boolean>,
   routeChannelTitle: string | undefined,
@@ -71,7 +69,6 @@ export function useChatRoute({ notificationMessageId, notificationResponseId, no
     allowOlderHistoryRef.current = Boolean(messageAnchorId);
   }, [decodedId, messageAnchorId]);
 
-  const { workPaneWidth: desktopAvailableWidth } = useDesktopLayout();
 
   // Desktop chrome and the work pane follow the live window, not the
   // monitor. `isDesktopPlatform()` is true for every browser, and
@@ -99,7 +96,7 @@ export function useChatRoute({ notificationMessageId, notificationResponseId, no
 
   const navigation = useNavigation();
   return [
-    sendPreview, decodedId, navigation, desktopExperience, desktopAvailableWidth,
+    sendPreview, decodedId, navigation, desktopExperience,
     routeParentChannelId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, messageAnchorId, notificationResponseId,
     notificationMessageId, notificationTarget, insets, cornerReturnTarget, isDesktop,
     readOnlyFooterInset,

@@ -21,7 +21,7 @@ type Props = [
   openDesktopCorner: (roomId: string, cornerId: string) => void,
   commitDesktopWorkPane: (event: DesktopWorkPaneEvent) => import("@/buzz/desktop-workbench-state").DesktopWorkPaneTransition,
   focusComposer: () => void,
-  desktopWorkPaneMounted: import("@beeline/api-contract/phone").RoomView | null,
+  inspectorRoomId: string | null,
   sending: boolean,
   pendingAttachments: PickedChatAttachment[],
   replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void,
@@ -30,7 +30,7 @@ type Props = [
 export function useChatNavigation([
   liveDraftStore, navigation, parentChannelId, cornerReturnTarget, transport, decodedId, readRoom,
   desktopExperience, openDesktopCorner, commitDesktopWorkPane, focusComposer,
-  desktopWorkPaneMounted, sending, pendingAttachments,
+  inspectorRoomId, sending, pendingAttachments,
   replacePendingAttachments,
 ]: Props): [
   handleCloseCorner: () => Promise<void>,
@@ -126,7 +126,7 @@ export function useChatNavigation([
       ) {
         event.preventDefault();
         focusComposer();
-      } else if (event.key === 'Escape' && desktopWorkPaneMounted) {
+      } else if (event.key === 'Escape' && inspectorRoomId) {
         event.preventDefault();
         closeDesktopWorkPane();
       }
@@ -136,7 +136,7 @@ export function useChatNavigation([
   }, [
     closeDesktopWorkPane,
     desktopExperience,
-    desktopWorkPaneMounted,
+    inspectorRoomId,
     focusComposer,
   ]);
 

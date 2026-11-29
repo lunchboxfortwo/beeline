@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { PanResponder } from 'react-native';
+import { PanResponder, Platform } from 'react-native';
 import { YStack } from 'tamagui';
+import { PaneResizer } from '@/ui/grammar-root';
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import {
-  desktopDocumentPaneWidth, desktopImagePaneWidth, loadDesktopViewerWidth, saveDesktopViewerWidth,
+  desktopDocumentPaneWidth, desktopImagePaneWidth, initialViewerWidth, loadDesktopViewerWidth, saveDesktopViewerWidth,
   type DesktopViewerLayout,
 } from '@/buzz/desktop-workbench-state';
 
@@ -15,9 +16,10 @@ export function DesktopViewerPane({ children, initialShare = 0.48, layout = 'doc
 }) {
   const { availableWidth } = useDesktopLayout();
   const [rowWidth, setRowWidth] = React.useState<number | null>(null);
-  const [requestedWidth, setRequestedWidth] = React.useState<number | undefined>();
+  const [requestedWidth, setRequestedWidth] = React.useState(() => Platform.OS === 'web' ? initialViewerWidth(layout) : undefined);
   const dragged = React.useRef(false);
   React.useEffect(() => {
+    if (Platform.OS === 'web') return;
     let active = true;
     void loadDesktopViewerWidth(layout).then(width => {
       if (active && !dragged.current) setRequestedWidth(width);
@@ -61,15 +63,13 @@ export function DesktopViewerPane({ children, initialShare = 0.48, layout = 'doc
       const { x, width: laidOutWidth } = event.nativeEvent.layout;
       setRowWidth(Math.round(x + laidOutWidth));
     }} testID="desktop-inspector">
-    <YStack {...(resizePan.panHandlers as object)} accessibilityLabel="Resize work pane"
-      position="absolute" left={-3} top={0} bottom={0} width={7} cursor="col-resize"
-      backgroundColor="transparent" alignItems="center" zIndex={4}
-      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+    <PaneResizer {...resizePan.panHandlers} edge={0} zIndex={4} accessibilityLabel="Resize work pane"
+      onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
       testID="desktop-inspector-resizer">
-      <YStack width={active ? 2 : 0} height="100%"
+      <YStack alignSelf="center" width={active ? 2 : 0} height="100%"
         backgroundColor={active ? 'strongStroke' : 'transparent'}
         pointerEvents="none" testID="desktop-inspector-resizer-rule" />
-    </YStack>
+    </PaneResizer>
     {children}
   </YStack>;
 }

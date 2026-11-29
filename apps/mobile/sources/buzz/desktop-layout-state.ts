@@ -1,36 +1,43 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import {
+  desktopWorkPaneWidthMode, initialDesktopWorkPaneState, transitionDesktopWorkPane,
+  type DesktopWorkPaneEvent,
+} from './desktop-workbench-state';
 
-/** Minimum total window width that keeps all three desktop panes visible together. */
 export const DESKTOP_THREE_PANE_WIDTH = 1280;
 
-// Presentation only; durable Room state remains server-owned.
-let snapshot = { availableWidth: 0, workPaneWidth: 0, windowWidth: 0, navigationWidth: 0, paneOpen: false, showRoomList: true };
-const listeners = new Set<() => void>();
+const closed = initialDesktopWorkPaneState(0);
+const compactLayout = {
+  availableWidth: 0,
+  workPaneWidth: 0,
+  showRoomList: true,
+  content: closed.content,
+  select: (event: DesktopWorkPaneEvent) => transitionDesktopWorkPane(closed, event),
+};
 
-function update(windowWidth: number, navigationWidth: number, paneOpen: boolean) {
-  if (windowWidth === snapshot.windowWidth && navigationWidth === snapshot.navigationWidth && paneOpen === snapshot.paneOpen) return;
-  const showRoomList = !paneOpen || windowWidth >= DESKTOP_THREE_PANE_WIDTH;
-  // Pane admission must not depend on the extra space that opening it creates.
+export const DesktopLayoutContext = createContext(compactLayout);
+export const useDesktopLayout = () => useContext(DesktopLayoutContext);
+
+export function useDesktopShellLayout(pathname: string, windowWidth: number, navigationWidth: number) {
   const workPaneWidth = windowWidth - navigationWidth;
+  const [visit, setVisit] = useState(() => ({ pathname, pane: initialDesktopWorkPaneState(workPaneWidth) }));
+  const sameRoute = pathname === visit.pathname;
+  // Chat admission uses hysteresis. Other routes accept an artifact at the exact cutoff.
+  const previousMode = sameRoute && pathname.startsWith('/beeline/chat/') ? visit.pane.widthMode : undefined;
+  const widthMode = desktopWorkPaneWidthMode(workPaneWidth, previousMode);
+  const pane = sameRoute && widthMode === visit.pane.widthMode ? visit.pane : { widthMode, content: null };
+  // Reset the shell's own selection before committing children at the new route or size.
+  if (pane !== visit.pane) setVisit({ pathname, pane });
+
+  const select = useCallback((event: DesktopWorkPaneEvent) => {
+    const transition = transitionDesktopWorkPane(pane, event);
+    if (transition.state !== pane) setVisit({ pathname, pane: transition.state });
+    return transition;
+  }, [pane, pathname]);
+
+  const showRoomList = !pane.content || windowWidth >= DESKTOP_THREE_PANE_WIDTH;
   const availableWidth = showRoomList ? workPaneWidth : windowWidth;
-  snapshot = { availableWidth, workPaneWidth, windowWidth, navigationWidth, paneOpen, showRoomList };
-  listeners.forEach((listener) => listener());
-}
-export function setDesktopDimensions(windowWidth: number, navigationWidth: number) {
-  update(windowWidth, navigationWidth, snapshot.paneOpen);
-}
-export function setDesktopPaneOpen(paneOpen: boolean) {
-  update(snapshot.windowWidth, snapshot.navigationWidth, paneOpen);
-}
-export function useDesktopLayout() {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    () => snapshot,
-    () => snapshot,
-  );
+  return useMemo(() => ({
+    workPaneWidth, availableWidth, showRoomList, content: pane.content, select,
+  }), [workPaneWidth, availableWidth, showRoomList, pane.content, select]);
 }
