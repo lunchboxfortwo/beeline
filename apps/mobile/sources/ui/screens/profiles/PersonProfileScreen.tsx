@@ -3,8 +3,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { router, useNavigation } from 'expo-router';
 import { ListItem, XStack, YStack } from 'tamagui';
-import { MessagesSquare, Pencil, UserPlus } from 'lucide-react-native';
-import { roomTitle, type RoomViewMember, type WorkspaceMemberListView } from '@beeline/api-contract/phone';
+import { MessagesSquare, Pencil } from 'lucide-react-native';
+import { type RoomViewMember, type WorkspaceMemberListView } from '@beeline/api-contract/phone';
 import { isWorkspaceMemberListView } from '@beeline/buzz-client';
 import { useSurfaceFocus } from '@/buzz/use-surface-focus';
 import { appErrorCopy } from '@/buzz/app-error-copy';
@@ -17,7 +17,6 @@ import { navigateToRoom } from '@/buzz/corner-navigation';
 import { prefetchDirectMessageOpen, prefetchRoomOpen } from '@/push/push-room-prefetch';
 import { displayModel } from '@/buzz/model-display';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
-import { useChatList, type ChatListKey } from '@/buzz/chat-list-store';
 import { useActiveCommunityId } from '@/buzz/use-active-community';
 import {
     recordWorkspacePage, recordWorkspaceRemoval, recordWorkspaceRole, useWorkspaceRecords, workspaceOwnedAgents, workspaceRecord, workspaceRecordScope,
@@ -27,12 +26,12 @@ import { currentSurfaceStamp } from '@/buzz/surface-clock';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { openPlace } from '@/ui/shell/panel';
 import { useIsDesktop } from '@/utils/responsive';
-import { Btn, Copy, Glyph, HEIGHT, Row, Screen, Section, SheetFrame, SheetRow, T, Spinner } from '@/ui/grammar';
+import { Btn, Copy, Glyph, HEIGHT, Row, Screen, Section, T } from '@/ui/grammar';
 import { ProfileHead } from './ProfileParts';
 
 type Role = RoomViewMember['role'];
 
-/** A person's profile: mark, @handle and role; Message, Invite to chat, Edit (role, removal); their agents. */
+/** A person's profile: mark, @handle and role; Message and Edit (role, removal); their agents. */
 export function PersonProfileScreen({ memberId, workspaceId, close }: { memberId: string; workspaceId?: string; close: () => void }) {
     const active = useActiveCommunityId();
     const resolved = workspaceId ?? active ?? undefined;
@@ -48,7 +47,6 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
     const live = useRef(true);
     useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
     const [recordScope, setRecordScope] = useState<string | null>(null);
-    const [chatListKey, setChatListKey] = useState<ChatListKey | null>(null);
     const [profile, setProfile] = useState<WorkspaceMemberListView | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
@@ -56,7 +54,6 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
     const [busy, setBusy] = useState(false);
     const [agentsHasMore, setAgentsHasMore] = useState(false);
     const [editing, setEditing] = useState(false);
-    const [inviting, setInviting] = useState(false);
     const [role, setRole] = useState<Role>('member');
     const [retry, setRetry] = useState(0);
     const mutation = useRef(false);
@@ -67,7 +64,6 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
     const member = record ? (record as RoomViewMember) : null;
     const removed = record === null;
     const agents = workspaceOwnedAgents(recordScope, memberId);
-    const chatList = useChatList(inviting ? chatListKey : null);
     const viewer = profile?.viewer;
     useEffect(() => { if (!editing && member) setRole(member.role); }, [editing, member?.role]);
     useEffect(() => { setEditing(false); }, [focused, workspaceId, memberId, retry]);
@@ -82,7 +78,6 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
             if (!identity) throw new Error('Sign in to view this profile.');
             if (cancelled) return;
             setRecordScope(workspaceRecordScope(baseUrl, identity.publicKey, workspaceId));
-            setChatListKey({ relayUrl: baseUrl, viewerPubkey: identity.publicKey, workspaceId });
             const address = surfaceAddress(baseUrl, identity.publicKey, '/workspace/:id/members/:memberId', { workspaceId, memberId });
             // One read names the person and the agents they own.
             const http = new RoomViewClient({ identity, baseUrl });
@@ -110,8 +105,6 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
     }, [focused, workspaceId, memberId, retry]);
 
     const self = viewer?.identity.pubkey === memberId;
-    // The server adds someone else to a chat only for a Workspace admin or owner.
-    const canInvite = Boolean(viewer?.permissions.manage);
     const canEditRole = !self && Boolean(viewer?.permissions.manage) && Boolean(member) &&
         ((viewer?.role === 'owner' && member?.role !== 'owner') ||
             (viewer?.role === 'admin' && member?.role === 'member'));
@@ -186,10 +179,6 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
             close();
         });
     };
-    const inviteTo = (roomId: string) => void perform(async () => {
-        await monolithPhoneOperation('addRoomMember', { roomId, memberId });
-        setInviting(false);
-    });
     const moreAgents = () => void perform(async () => {
         const identity = await loadBuzzIdentity();
         if (!identity) throw new Error('Sign in to continue.');
@@ -200,7 +189,6 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
         setAgentsHasMore(page.agentsTruncated);
     });
     const displayedError = error ?? (removed ? 'This person is no longer a member of this Workspace.' : null);
-    const chats = (chatList?.chats ?? []).filter((item) => !item.room.archived && !item.directMessage);
 
     return (
         <Screen title="Profile" back={() => void leave()} testID="human-profile">
@@ -221,11 +209,6 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
                             <Btn kind="primary" minHeight={HEIGHT.control} label="Message" disabled={busy} onPress={message} testID="human-profile-message">
                                 <XStack gap="2" alignItems="center"><Glyph icon={MessagesSquare} size={16} color="primaryInk" /><T v="heading" color="primaryInk">Message</T></XStack>
                             </Btn>
-                            {canInvite ? (
-                                <Btn label="Invite to chat" disabled={busy} onPress={() => setInviting(true)} testID="human-profile-invite">
-                                    <XStack gap="2" alignItems="center"><Glyph icon={UserPlus} size={16} color="ink" /><T v="heading">Invite to chat</T></XStack>
-                                </Btn>
-                            ) : null}
                             {canEditRole && !editing ? (
                                 <Btn label="Edit" disabled={busy} onPress={() => setEditing(true)} testID="edit-person-role">
                                     <XStack gap="2" alignItems="center"><Glyph icon={Pencil} size={16} color="ink" /><T v="heading">Edit</T></XStack>
@@ -271,11 +254,6 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
                     </Section>
                 </>
             ) : null}
-            <SheetFrame open={inviting && canInvite} close={() => setInviting(false)} title="Invite to chat" testID="person-invite-chat">
-                {!chatList ? <Spinner /> : chats.map((item) => (
-                    <SheetRow key={item.room.id} icon={null} label={roomTitle(item.room.name) ?? item.room.name} onPress={() => inviteTo(item.room.id)} testID={`person-invite-${item.room.id}`} />
-                ))}
-            </SheetFrame>
         </Screen>
     );
 }

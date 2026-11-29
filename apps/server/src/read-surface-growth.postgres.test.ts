@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {Pool} from 'pg';
 import {afterAll,beforeAll,describe,expect,it} from 'vitest';
+import { readRoomView, ROOM_VIEW_MEMBER_LIMIT } from '@beeline/api-contract/phone';
 import {migrate,PostgresDatabase} from './database.js';
 import {PhoneService} from './phone-service.js';
 import {requireScheduledWorkManager} from './subscription-webhooks.js';
@@ -25,6 +26,27 @@ describe.skipIf(!url)('complete plain read surfaces (real PostgreSQL)',()=>{
     await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$2,'member'),($1,$3,$2,'member'),($1,$3,$4,'member')`,[WS,VIEWER,ROOM,AGENT]);
   },120_000);
   afterAll(async()=>{await db?.close();if(name)await admin?.query(`DROP DATABASE ${name}`);await admin?.end();});
+
+  it('retains chat member identities beyond the display cap in the Room identity watch', async () => {
+    const largeRoom = id(5001);
+    const outsideDisplay = 'f'.repeat(64);
+    const people = [
+      ...Array.from({ length: ROOM_VIEW_MEMBER_LIMIT - 1 }, (_, n) => `c${n.toString(16).padStart(63, '0')}`),
+      outsideDisplay,
+    ];
+    await db.query(`INSERT INTO rooms(id,workspace_id,created_by,name) VALUES($1,$2,$3,'Large Chat')`, [largeRoom, WS, VIEWER]);
+    await db.query(`INSERT INTO identities(id,kind,name)
+      SELECT person,'human','Person '||person FROM unnest($1::text[]) person`, [people]);
+    await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+      SELECT $1::uuid,NULL::uuid,person,'member' FROM unnest($2::text[]) person
+      UNION ALL SELECT $1::uuid,$3::uuid,person,'member' FROM unnest($4::text[]) person`, [WS, people, largeRoom, [VIEWER, ...people]]);
+    const view = readRoomView(await phone.readRoom(largeRoom, VIEWER));
+    expect(view?.members).toHaveLength(ROOM_VIEW_MEMBER_LIMIT);
+    expect(view?.members.map(({ identity }) => identity.pubkey)).not.toContain(outsideDisplay);
+    const identityWatch = view?.watchFilters.find((filter) => filter.kinds?.length === 1 && filter.kinds[0] === 0);
+    expect(identityWatch?.authors).toHaveLength(ROOM_VIEW_MEMBER_LIMIT + 1);
+    expect(identityWatch?.authors).toContain(outsideDisplay);
+  });
 
   it('reads more than 50 schedules and 100 agent names as an ordinary chat member; management and revocation still apply',async()=>{
     const agents=Array.from({length:101},(_,n)=>(n+100).toString(16).padStart(64,'0'));

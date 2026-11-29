@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useWindowDimensions } from 'react-native';
-import { Input, ScrollView, XStack, YStack } from 'tamagui';
+import { Input, XStack, YStack } from 'tamagui';
 import { Search } from 'lucide-react-native';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import type { WorkbenchAppSearchResult } from '@beeline/api-contract/workbench';
@@ -11,7 +10,7 @@ import { useConnectCompanyApp } from '@/buzz/company-connection-actions';
 import type { WorkbenchView } from '@/buzz/workbench';
 import { INSTAGRAM_SIGN_IN_REQUIREMENT } from '@/buzz/app-sign-in-copy';
 import { useLatencyRouteFrame } from '@/buzz/latency-route-hook';
-import { Glyph, Section, SheetFrame } from '@/ui/grammar';
+import { Glyph, Section, SheetFrame, SheetScroll } from '@/ui/grammar';
 import { ConnectorFrame, ConnectorNote, ConnectorRow } from '@/ui/screens/settings/connectors/ConnectorParts';
 
 function SearchContent({ scope, view, initialQuery = '', onNavigate }: {
@@ -67,11 +66,10 @@ function SearchContent({ scope, view, initialQuery = '', onNavigate }: {
 export function ConnectorsSearchSheet({ visible, onClose, scope, view }: {
   visible: boolean; onClose: () => void; scope: WorkbenchScope; view: WorkbenchView | null;
 }) {
-  const { height } = useWindowDimensions();
-  return <SheetFrame open={visible} close={onClose} title="Search" testID="connectors-search-sheet">
-    {visible ? <ScrollView maxHeight={Math.round(height * 0.7)} keyboardShouldPersistTaps="handled">
+  return <SheetFrame bodyOwnsScroll open={visible} close={onClose} title="Search" testID="connectors-search-sheet">
+    {visible ? <SheetScroll>
       <SearchContent scope={scope} view={view} onNavigate={onClose} />
-    </ScrollView> : null}
+    </SheetScroll> : null}
   </SheetFrame>;
 }
 /** Existing deep-link/search flow stays available; the list itself opens the shared search sheet. */

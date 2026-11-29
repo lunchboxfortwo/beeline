@@ -2,9 +2,8 @@ import React, { useMemo } from 'react';
 import { roomTitle } from '@beeline/api-contract/phone';
 import { agentRow } from '@/ui/screens/people/people-rows';
 import { AddAgentSheet } from '@/ui/screens/people/AddAgentSheet';
-import { InvitePeopleSheet } from '@/ui/screens/people/InvitePeopleSheet';
 import { useWorkspaceRoster } from '@/ui/screens/people/use-workspace-roster';
-import { AddChatAgentsSheet } from './AddChatAgentsSheet';
+import { AddChatMembersSheet } from './AddChatMembersSheet';
 import { useRoomView } from './use-room-view';
 
 /**
@@ -16,18 +15,11 @@ export function ChatAddSheet({ roomId, sheet, close }: { roomId: string; sheet: 
     const { room, viewerPubkey, refresh, accept } = useRoomView(roomId);
     const workspaceId = room?.room.workspaceId;
     const roster = useWorkspaceRoster(workspaceId);
-    const workspaceName = roster.surface?.workspace.name ?? '';
-    const tag = roomTitle(room?.room.name) ?? '';
-    const candidates = useMemo(() => {
-        const inChat = new Set((room?.members ?? []).map((member) => member.identity.pubkey));
-        return roster.agents.filter((agent) => !inChat.has(agent.identity.pubkey)).map((agent) => agentRow(agent, viewerPubkey));
-    }, [room, roster.agents, viewerPubkey]);
-    if (!workspaceId) return null;
-    return sheet === 'people' ? (
-        <InvitePeopleSheet open close={close} workspaceId={workspaceId} workspaceName={workspaceName} roomId={roomId} roomTag={tag} />
-    ) : (
-        <AddChatAgentsSheet open close={close} roomId={roomId} roomTag={tag} workspaceName={workspaceName}
-            candidates={candidates} onAdded={(view) => { if (view) accept(view); else void refresh(); }} />
+    if (!room || !workspaceId) return null;
+    return (
+        <AddChatMembersSheet key={`${roomId}:${sheet}`} kind={sheet} close={close} room={room}
+            roomTag={roomTitle(room.room.name) ?? ''} roster={roster} viewerPubkey={viewerPubkey}
+            onAdded={(view) => { if (view) accept(view); else void refresh(); }} />
     );
 }
 

@@ -47,9 +47,6 @@ vi.mock('@/sync/transport/room-view-client', () => ({
 vi.mock('@/push/push-room-prefetch', () => ({ prefetchRoomOpen: state.prefetch, prefetchDirectMessageOpen: state.known }));
 vi.mock('@/buzz/corner-navigation', () => ({ navigateToRoom: state.navigate }));
 vi.mock('@/ui/shell/panel', () => ({ openPlace: state.openPlace }));
-vi.mock('@/buzz/chat-list-store', () => ({
-  useChatList: (key: unknown) => key ? { chats: [{ room: { id: 'milo', name: 'milo' } }, { room: { id: 'old', name: 'old', archived: true } }] } : null,
-}));
 vi.mock('@/buzz/workspace-records', () => ({
   useWorkspaceRecords: () => {},
   workspaceRecord: () => ({ identity: { pubkey: 'person', name: 'Banana', handle: 'bananaman614305' }, role: 'member' }),
@@ -111,20 +108,13 @@ describe('person profile', () => {
     expect(state.openPlace).toHaveBeenCalledWith({ kind: 'agent', agentId: 'jimmy', workspaceId: 'w' }, false);
   });
 
-  it('INVITE-TO-CHAT-1: offers Invite to chat only to a Workspace manager, the one viewer the server accepts', async () => {
-    expect(byId(await render(), 'human-profile-invite')).toBeUndefined();
+  it('shows Message and Edit to managers without chat invitations', async () => {
     state.viewerRole = 'admin';
-    expect(byId(await render(), 'human-profile-invite')).toBeDefined();
-  });
-
-  it('invites the person to one of your chats', async () => {
-    state.viewerRole = 'admin';
-    state.operation.mockResolvedValue(undefined);
     const tree = await render();
-    act(() => byId(tree, 'human-profile-invite').props.onPress());
-    expect(byId(tree, 'person-invite-old')).toBeUndefined();
-    await act(async () => { byId(tree, 'person-invite-milo').props.onPress(); });
-    expect(state.operation).toHaveBeenCalledWith('addRoomMember', { roomId: 'milo', memberId: 'person' });
+    expect(byId(tree, 'human-profile-message')).toBeDefined();
+    expect(byId(tree, 'edit-person-role')).toBeDefined();
+    expect(byId(tree, 'human-profile-invite')).toBeUndefined();
+    expect(byId(tree, 'person-invite-chat')).toBeUndefined();
   });
 
   it('lets a manager change the access level and remove the person', async () => {

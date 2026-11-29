@@ -8,9 +8,8 @@ import { useLatencyRouteFrame } from '@/buzz/latency-route-hook';
 import { workspaceRecord } from '@/buzz/workspace-records';
 import { agentRow, personRow, type PeopleRow } from '@/ui/screens/people/people-rows';
 import { MemberCard, SectionHead } from '@/ui/screens/people/PeopleParts';
-import { InvitePeopleSheet } from '@/ui/screens/people/InvitePeopleSheet';
 import { useWorkspaceRoster } from '@/ui/screens/people/use-workspace-roster';
-import { AddChatAgentsSheet } from './AddChatAgentsSheet';
+import { AddChatMembersSheet } from './AddChatMembersSheet';
 import { useRoomView } from './use-room-view';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
@@ -27,7 +26,6 @@ export function MembersScreen({ roomId, close }: { roomId: string; close: () => 
     const workspaceId = room?.room.workspaceId;
     const roster = useWorkspaceRoster(workspaceId);
     const [sheet, setSheet] = useState<'people' | 'agents' | null>(null);
-    const workspaceName = roster.surface?.workspace.name ?? '';
     const tag = roomTitle(room?.room.name) ?? '';
     const scope = roster.scope;
 
@@ -42,18 +40,13 @@ export function MembersScreen({ roomId, close }: { roomId: string; close: () => 
             const reviewer = room?.room.reviewerAgentId === member.identity.pubkey ? 'Reviewer' : undefined;
             return agentRow({ ...member, owner: held?.owner, usage: held?.usage, model: member.model ?? held?.model }, viewerPubkey, reviewer);
         }), [room, viewerPubkey, scope, roster.agents]);
-    const candidates = useMemo(() => {
-        const inChat = new Set(agents.map((row) => row.id));
-        return roster.agents.filter((agent) => !inChat.has(agent.identity.pubkey)).map((agent) => agentRow(agent, viewerPubkey));
-    }, [agents, roster.agents, viewerPubkey]);
-
     const openPerson = (row: PeopleRow) => row.id === viewerPubkey ? undefined
         : () => openPlace({ kind: 'person', memberId: row.id, workspaceId }, desktop);
     const openAgent = (row: PeopleRow) => () => openPlace({ kind: 'agent', agentId: row.id, workspaceId }, desktop);
-    const canInvite = roster.surface?.viewer.permissions.manage === true;
+    const canManageWorkspace = roster.surface?.viewer.permissions.manage === true;
     const canAddAgents = room?.viewer.permissions.manage === true;
     // Workspace admins and owners only, and only in a top-level chat: the server's own gate.
-    const canRemove = canInvite && Boolean(room) && !room?.parent && !room?.directMessage;
+    const canRemove = canManageWorkspace && Boolean(room) && !room?.parent && !room?.directMessage;
     const [removing, setRemoving] = useState<string | null>(null);
     const [removeError, setRemoveError] = useState<string | null>(null);
     const removeMember = (row: PeopleRow) => !canRemove || row.id === viewerPubkey ? undefined : {
@@ -83,7 +76,7 @@ export function MembersScreen({ roomId, close }: { roomId: string; close: () => 
             {error || removeError ? <Copy small quiet role="alert">{error ?? removeError}</Copy> : null}
             <YStack gap="2" testID="members-people">
                 <SectionHead title={`People · ${people.length}`} addLabel="Add people" testID="add-people"
-                    onAdd={canInvite && workspaceId ? () => setSheet('people') : undefined} />
+                    onAdd={canManageWorkspace && workspaceId ? () => setSheet('people') : undefined} />
                 <MemberCard rows={people} open={openPerson} remove={removeMember} />
             </YStack>
             <YStack gap="2" testID="members-agents">
@@ -91,13 +84,10 @@ export function MembersScreen({ roomId, close }: { roomId: string; close: () => 
                     onAdd={canAddAgents ? () => setSheet('agents') : undefined} />
                 <MemberCard rows={agents} open={openAgent} remove={removeMember} />
             </YStack>
-            {workspaceId ? (
-                <>
-                    <InvitePeopleSheet open={sheet === 'people'} close={() => setSheet(null)} workspaceId={workspaceId}
-                        workspaceName={workspaceName} roomId={roomId} roomTag={tag} />
-                    <AddChatAgentsSheet open={sheet === 'agents'} close={() => setSheet(null)} roomId={roomId} roomTag={tag}
-                        workspaceName={workspaceName} candidates={candidates} onAdded={(view) => { if (view) accept(view); else void refresh(); }} />
-                </>
+            {sheet && room && workspaceId ? (
+                <AddChatMembersSheet key={`${roomId}:${sheet}`} kind={sheet} close={() => setSheet(null)} room={room}
+                    roomTag={tag} roster={roster} viewerPubkey={viewerPubkey}
+                    onAdded={(view) => { if (view) accept(view); else void refresh(); }} />
             ) : null}
         </Screen>
     );

@@ -1,6 +1,6 @@
 import React from 'react';
 import type * as Native from 'react-native';
-import { Pressable, View, Text as NativeText, TextInput as NativeTextInput, type ViewProps } from 'react-native';
+import { Pressable, ScrollView, View, Text as NativeText, TextInput as NativeTextInput, type ViewProps } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { canvasColor } from '@beeline/design-tokens';
 import { useTheme } from 'tamagui';
@@ -31,6 +31,11 @@ export function AppRoot({ children, desktop, mode, palette, ...rest }: React.Com
  */
 export function ListCell(props: ViewProps) {
     return <View {...props} />;
+}
+
+/** FlatList and VirtualizedList use the scroll view's native ref to manage their window. */
+export function NativeListScroll(props: React.ComponentPropsWithRef<typeof ScrollView>) {
+    return <ScrollView {...props} />;
 }
 
 export { KeyboardBody } from './grammar';

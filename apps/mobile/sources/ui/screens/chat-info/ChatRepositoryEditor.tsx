@@ -107,7 +107,7 @@ export function ChatRepositoryEditor({ roomId, current, canEditRepository, disab
 
     return <>
         <Row label="Repository" value={current?.name ?? 'None'} onPress={canEditRepository ? openRepository : undefined} testID="chat-repository" />
-        <SheetFrame open={open && canEditRepository} close={() => { if (!busy) setOpen(false); }} title="Repository" testID="chat-repository-sheet">
+        <SheetFrame bodyOwnsScroll open={open && canEditRepository} close={() => { if (!busy) setOpen(false); }} title="Repository" testID="chat-repository-sheet">
             <SelectedRepositoryPill repository={repositoryDraft} disabled={busy} onClear={() => setRepositoryDraft(null)} testIDPrefix="chat-repository" />
             <RepoList candidates={repositories} getCandidate={repositoryCandidate} currentKey={repositoryDraft?.key ?? null} loading={repositoriesLoading}
                 onSelect={candidate => { if (!busy) setRepositoryDraft(candidate); }} draftContext={roomId} testIDPrefix="chat-repository-list" />

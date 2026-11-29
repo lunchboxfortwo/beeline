@@ -15,6 +15,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      'react-native-gesture-handler': resolve('node_modules/react-native-gesture-handler'),
       'react-native-keyboard-controller': resolve('node_modules/react-native-keyboard-controller'),
       'expo-font': resolve('node_modules/expo-font'),
       'expo-modules-core': resolve('node_modules/expo-modules-core'),

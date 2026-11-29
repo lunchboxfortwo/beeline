@@ -338,7 +338,7 @@ export function WorkItemDetail({
     </XStack>
   );
   return (
-    <SheetFrame open={open} close={close} title={item.title} heading={heading} footer={footer} testID="work-sheet">
+    <SheetFrame bodyOwnsScroll open={open} close={close} title={item.title} heading={heading} footer={footer} testID="work-sheet">
       <SheetScroll>
         <YStack gap={step('3')}>
           {pickingAssignee && canAssign ? (

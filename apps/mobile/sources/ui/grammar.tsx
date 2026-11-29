@@ -458,15 +458,16 @@ type MotionProps = Pick<AnimatedProps<ViewProps>, 'entering' | 'exiting' | 'layo
 /**
  * The one animated surface. Motion values come from Reanimated; layout stays in
  * the Tamagui stacks it wraps. `fill` takes the parent's space, `overlay` lies
- * over it, `row` lays children out across.
+ * over it, `row` lays children out across, and `shrink` lets it fit a bounded frame.
  */
-export function Motion({ motion, fill = false, overlay = false, row = false, ...rest }: MotionProps & {
-    motion?: MotionStyle | MotionStyle[]; fill?: boolean; overlay?: boolean; row?: boolean;
+export function Motion({ motion, fill = false, overlay = false, row = false, shrink = false, ...rest }: MotionProps & {
+    motion?: MotionStyle | MotionStyle[]; fill?: boolean; overlay?: boolean; row?: boolean; shrink?: boolean;
 }) {
     const frame: ViewStyle = {
         ...(fill ? { flex: 1, minHeight: 0 } : null),
         ...(overlay ? { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } : null),
         ...(row ? { flexDirection: 'row', alignItems: 'center' } : null),
+        ...(shrink ? { flexShrink: 1, minHeight: 0 } : null),
     };
     return <Animated.View {...rest} style={[frame, ...(Array.isArray(motion) ? motion : [motion])]} />;
 }

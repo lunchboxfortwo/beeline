@@ -1,6 +1,7 @@
+import { PhoneSheetScrollView } from './PhoneSheet';
 import { useTextDraft } from '@/buzz/use-text-draft';
 import React, { useEffect, useState } from 'react';
-import { ScrollView, XStack, YStack } from 'tamagui';
+import { XStack, YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { HullDialogActions, HullDialogInput } from './HullDialog';
 import { HullActionSheetModal } from './HullActionSheet';
@@ -84,7 +85,7 @@ export function CreatePollSheet({
         />
       }
     >
-      <ScrollView keyboardShouldPersistTaps="handled" maxHeight={470} paddingHorizontal="6">
+      <PhoneSheetScrollView flexShrink={1} minHeight={0} keyboardShouldPersistTaps="handled" maxHeight={470} paddingHorizontal="6">
         <T v="metaStrong" marginTop="4" marginBottom="2">Question</T>
         <HullDialogInput
           value={prompt}
@@ -158,7 +159,7 @@ export function CreatePollSheet({
             </YStack>
           ))}
         </XStack>
-      </ScrollView>
+      </PhoneSheetScrollView>
     </HullActionSheetModal>
   );
 }

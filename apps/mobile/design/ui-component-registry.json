@@ -320,6 +320,17 @@
     "components/buzz/OwnerGrantNeededCard.tsx": [
       "OwnerGrantNeededCard"
     ],
+    "components/buzz/phone-sheet-list-scroll.tsx": [
+      "PhoneSheetListScrollView",
+      "renderPhoneSheetScrollComponent"
+    ],
+    "components/buzz/PhoneSheet.tsx": [
+      "PhoneSheetHeader",
+      "PhoneSheetMotion",
+      "PhoneSheetScrollDrag",
+      "PhoneSheetScrollView",
+      "SheetDragContext"
+    ],
     "components/buzz/PinGlyph.tsx": [
       "PinGlyph"
     ],
@@ -561,6 +572,7 @@
       "AppRoot",
       "KeyboardBody",
       "ListCell",
+      "NativeListScroll",
       "NativeTypeInput",
       "NativeTypeMeasure",
       "PaneResizer"
@@ -706,8 +718,9 @@
       "Waveform",
       "WaveformBar"
     ],
-    "ui/screens/members/AddChatAgentsSheet.tsx": [
-      "AddChatAgentsSheet"
+    "ui/screens/members/AddChatMembersSheet.tsx": [
+      "AddChatMembersSheet",
+      "footer"
     ],
     "ui/screens/members/ChatAddSheets.tsx": [
       "ChatAddSheet",

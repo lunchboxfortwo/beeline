@@ -28,6 +28,7 @@ vi.mock('react-native', () => ({ VirtualizedList: ({ data, getItem, getItemCount
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('./use-text-draft', () => ({ useTextDraft: (_key: string, initial: string) => React.useState(initial) }));
 vi.mock('@/ui/grammar', () => ({ Placeheld: (props: any) => React.createElement('Input', props) }));
+vi.mock('@/ui/grammar-root', () => ({ NativeListScroll: 'NativeListScroll' }));
 vi.mock('@/components/buzz/HullDialog', () => ({ HullDialogInput: 'Input' }));
 vi.mock('@/components/buzz/HullActionSheet', () => ({ HullActionSheetRow: 'Row' }));
 vi.mock('@/components/buzz/RepositoryMark', () => ({ RepositoryMark: 'Mark' }));

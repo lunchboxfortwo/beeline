@@ -22,20 +22,22 @@ const operation = vi.hoisted(() => ({ monolithPhoneOperation: vi.fn(async () => 
 vi.mock('@/sync/transport/monolith-operation', () => operation);
 const modal = vi.hoisted(() => ({ Modal: { confirm: vi.fn(async () => true) } }));
 vi.mock('@/modal', () => modal);
-vi.mock('@/ui/screens/people/InvitePeopleSheet', () => ({ InvitePeopleSheet: (props: Record<string, unknown>) => React.createElement('InvitePeopleSheet', props) }));
+vi.mock('@/ui/screens/people/AddAgentSheet', () => ({ AddAgentSheet: 'AddAgentSheet' }));
 const data = vi.hoisted(() => ({ room: null as any, roster: null as any, records: new Map<string, any>(), accept: vi.fn(), refresh: vi.fn() }));
 vi.mock('./use-room-view', () => ({ useRoomView: () => ({ room: data.room, viewerPubkey: 'a'.repeat(64), error: null, refresh: data.refresh, accept: data.accept }) }));
 vi.mock('@/ui/screens/people/use-workspace-roster', () => ({ useWorkspaceRoster: () => data.roster }));
 vi.mock('@/buzz/workspace-records', () => ({ workspaceRecord: (_scope: unknown, id: string) => data.records.get(id) }));
 
 import { MembersScreen } from './MembersScreen';
-import { AddChatAgentsSheet } from './AddChatAgentsSheet';
+import { ChatAddSheet } from './ChatAddSheets';
 
 const VIEWER = 'a'.repeat(64);
 const ADMIN = 'b'.repeat(64);
 const ALAN = 'c'.repeat(64);
 const JIMMY = 'd'.repeat(64);
 const RUBY = 'e'.repeat(64);
+const JO = 'f'.repeat(64);
+const KAI = '0'.repeat(64);
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const ROOM = '22222222-2222-4222-8222-222222222222';
 const person = (pubkey: string, handle: string, role: string) => ({ identity: { pubkey, kind: 'human', name: handle, handle }, role });
@@ -48,6 +50,8 @@ beforeEach(() => {
     panel.openPlace.mockClear();
     data.records.clear();
     data.accept.mockClear();
+    operation.monolithPhoneOperation.mockReset();
+    operation.monolithPhoneOperation.mockResolvedValue(undefined);
     data.refresh.mockClear();
     data.room = {
         room: { id: ROOM, workspaceId: WORKSPACE, name: 'beeline', visibility: 'public', reviewerAgentId: JIMMY },
@@ -56,7 +60,8 @@ beforeEach(() => {
     };
     data.roster = {
         surface: { workspace: { name: 'Beeline Work' }, viewer: { permissions: { manage: true } } },
-        scope: 'scope', agents: [agent(ALAN, 'alan'), agent(JIMMY, 'jimmy'), agent(RUBY, 'ruby')],
+        scope: 'scope', people: [person(VIEWER, 'lunchboxfortwo', 'owner'), person(JO, 'jo', 'member'), person(KAI, 'kai', 'member')],
+        agents: [agent(ALAN, 'alan'), agent(JIMMY, 'jimmy'), agent(RUBY, 'ruby')],
     };
     data.records.set(JIMMY, {
         ...agent(JIMMY, 'jimmy'), owner: { pubkey: ADMIN, kind: 'human', name: 'b', handle: 'bananaman614305' },
@@ -78,12 +83,34 @@ describe('chat Members', () => {
         expect(tree.root.findAll((node: any) => node.type === 'Button' && ['add-people', 'add-agents'].includes(node.props.testID))).toHaveLength(2);
     });
 
-    it('accepts the committed Room answer without a follow-up read', () => {
+    it.each(['Members', '/invite'])('adds workspace people from %s in one request and accepts the committed view', async (entry) => {
         let tree: any;
-        act(() => { tree = create(<MembersScreen roomId={ROOM} close={vi.fn()} />); });
-        act(() => tree.root.findByType(AddChatAgentsSheet).props.onAdded(data.room));
-        expect(data.accept).toHaveBeenCalledWith(data.room);
+        const close = vi.fn();
+        const roomView = { ...data.room, members: [...data.room.members, ...data.roster.people.slice(1)] };
+        operation.monolithPhoneOperation.mockResolvedValueOnce({ joined: true, roomView } as any);
+        act(() => {
+            tree = create(entry === 'Members' ? <MembersScreen roomId={ROOM} close={close} />
+                : <ChatAddSheet roomId={ROOM} sheet="people" close={close} />);
+        });
+        const button = (testID: string) => tree.root.find((node: any) => node.type === 'Button' && node.props.testID === testID);
+        if (entry === 'Members') act(() => button('add-people').props.onPress());
+        const rows = tree.root.findAll((node: any) => node.type === 'ListItem' && node.props.role === 'checkbox');
+        expect(rows.map((node: any) => node.props.testID)).toEqual([`pick-${JO}`, `pick-${KAI}`]);
+        expect(flat(tree)).toContain('People in Beeline Work that are not in #beeline yet.');
+        const confirm = () => button('add-people-confirm');
+        expect(confirm().props.disabled).toBe(true);
+        act(() => rows[0].props.onPress());
+        expect(confirm().props['aria-label']).toBe('Add 1 person');
+        act(() => rows[1].props.onPress());
+        expect(confirm().props['aria-label']).toBe('Add 2 people');
+        await act(async () => confirm().props.onPress());
+        expect(operation.monolithPhoneOperation).toHaveBeenCalledExactlyOnceWith('addRoomMember', {
+            roomId: ROOM, memberIds: [JO, KAI], includeRoomView: true,
+        });
+        expect(data.accept).toHaveBeenCalledWith(roomView);
         expect(data.refresh).not.toHaveBeenCalled();
+        if (entry === 'Members') expect(tree.root.findAllByType('HullModal')).toHaveLength(0);
+        else expect(close).toHaveBeenCalledTimes(1);
     });
 
     it('opens profiles from rows, not for the viewer', () => {

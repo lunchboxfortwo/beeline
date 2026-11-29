@@ -6,6 +6,7 @@ import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { useSurfaceSnapshot } from '@/buzz/use-shared-surface';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
+import { completeChatMemberIds } from '@/buzz/room-member-management';
 
 /** Durable changes to who is in a Room, or to the Room itself. */
 const ROOM_CHANGES = new Set(['postgres:memberships', 'postgres:rooms']);
@@ -61,7 +62,11 @@ export function useRoomView(roomId: string | undefined) {
         if (!address || !roomId) return;
         let cancelled = false;
         void mobileSurfaceCache.read(address, isRoomView)
-            .then((held) => { if (!cancelled && !held) void refresh(); })
+            .then((held) => {
+                if (cancelled) return;
+                // An older compact Room response can omit the identity watch.
+                if (!held || (!held.parent && !held.room.archived && completeChatMemberIds(held) === null)) void refresh();
+            })
             .catch(() => { if (!cancelled) void refresh(); });
         let stop: (() => void) | undefined;
         void sharedLiveConnection().register([{ '#h': [roomId] }], (event) => {

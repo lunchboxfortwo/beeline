@@ -2,7 +2,7 @@ import { PageLoader } from '@/ui/PageLoader';
 import React, { useState } from 'react';
 import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { Card, Input, ScrollView, Separator, Switch, TextArea, XStack, YStack } from 'tamagui';
+import { Card, Input, Separator, Switch, TextArea, XStack, YStack } from 'tamagui';
 import { MessagesSquare, Pencil, Check } from 'lucide-react-native';
 import { type AgentDetailView } from '@beeline/buzz-client';
 import { AGENT_HANDLE_MAX_LENGTH, MCP_STARTER_ROUTINE, roomTitle, modelChoiceLabel, modelPickerChoiceLabel, type AgentModelConfigOption } from '@beeline/api-contract/phone';
@@ -12,7 +12,7 @@ import { appErrorCopy } from '@/buzz/app-error-copy';
 import { filterAgentModelOptions } from '@/buzz/agent-model-picker';
 import { scheduleTitle, scheduleTrigger } from '@/buzz/scheduled-work';
 import { useActiveCommunityId } from '@/buzz/use-active-community';
-import { Btn, Copy, Glyph, HEIGHT, Row, Screen, Section, SheetFrame, SheetRow, T } from '@/ui/grammar';
+import { Btn, Copy, Glyph, HEIGHT, Row, Screen, Section, SheetFrame, SheetRow, SheetScroll, T } from '@/ui/grammar';
 import { useAgentProfile, type AgentProfile } from './useAgentProfile';
 import { AgentUsage } from './AgentUsage';
 import { AgentVoice } from './AgentVoice';
@@ -176,18 +176,18 @@ function ModelSection({ p, detail }: { p: AgentProfile; detail: AgentDetailView 
                     right={<Switch checked={detail.fastMode === true} disabled={!editable || p.busy} aria-label="Fast mode"
                         onCheckedChange={(enabled: boolean) => void p.setFastMode(enabled)}><Switch.Thumb /></Switch>} />
             ) : null}
-            <SheetFrame open={Boolean(open && sheetAxis)} close={p.closeModelAxis} title={open === 'model' ? 'Model' : 'Thinking level'} testID={`model-options-${open ?? 'model'}`}>
+            <SheetFrame bodyOwnsScroll open={Boolean(open && sheetAxis)} close={p.closeModelAxis} title={open === 'model' ? 'Model' : 'Thinking level'} testID={`model-options-${open ?? 'model'}`}>
                 {open === 'model' ? (
                     <Input minHeight={HEIGHT.control} value={p.modelSearchQuery} onChangeText={p.setModelSearchQuery} placeholder="Search models"
                         aria-label="Search models" autoCapitalize="none" autoCorrect={false} disabled={p.busy} testID="model-search-model" />
                 ) : null}
-                <ScrollView maxHeight={392}>
+                <SheetScroll maxHeight={392}>
                     {choices.map((choice) => (
                         <SheetRow key={choice.id} icon={choice.id === current ? <Glyph icon={Check} accent /> : null}
                             label={open === 'model' && sheetAxis ? modelPickerChoiceLabel(sheetAxis, choice) : choice.name ?? choice.id}
                             onPress={() => { if (!p.busy && open) void p.setModelOption(open, choice.id); }} testID={`model-option-${open}-${choice.id}`} />
                     ))}
-                </ScrollView>
+                </SheetScroll>
             </SheetFrame>
         </Section>
     );

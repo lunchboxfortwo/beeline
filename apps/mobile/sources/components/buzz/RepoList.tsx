@@ -1,6 +1,7 @@
 import { RepositoryMark } from './RepositoryMark';
 import { EmptyState } from './EmptyState';
 import { HullActionSheetRow } from './HullActionSheet';
+import { renderPhoneSheetScrollComponent } from './phone-sheet-list-scroll';
 import { HULL_SHEET_ROW_HEIGHT } from '@/buzz/hull-sheet-layout';
 import { HullDialogInput } from '@/components/buzz/HullDialog';
 import React, { useEffect, useMemo } from 'react';
@@ -93,6 +94,7 @@ export function RepoList<T = RepoCandidate>({
             <EmptyState testID={`${testIDPrefix}-empty`} title={loading ? 'Loading repos…' : query.trim() ? 'No repos match.' : 'No repositories connected.'} />
           }
           nestedScrollEnabled
+          renderScrollComponent={renderPhoneSheetScrollComponent}
           renderItem={({ item }) => (
             <HullActionSheetRow
               accessibilityLabel={item.name}

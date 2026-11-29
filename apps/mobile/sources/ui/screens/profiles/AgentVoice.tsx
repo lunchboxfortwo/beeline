@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ScrollView, XStack, YStack } from 'tamagui';
+import { XStack, YStack } from 'tamagui';
 import { Check, Play, Square } from 'lucide-react-native';
 import type { AgentVoiceCatalog, AgentVoicePreview } from '@beeline/api-contract/phone';
 import { VoicePreviewPlayer } from '@/components/buzz/VoicePreviewPlayer';
-import { Btn, Copy, Glyph, Row, Section, SheetFrame, SheetRow, T } from '@/ui/grammar';
+import { Btn, Copy, Glyph, Row, Section, SheetFrame, SheetRow, SheetScroll, T } from '@/ui/grammar';
 
 export type AgentVoiceApi = {
     /** Stable server read scope; changing Workspace, Room or viewer remounts the picker. */
@@ -114,15 +114,15 @@ export function AgentVoice({ agentId, configVersion, handle, canEdit, api }: {
                 ) : undefined}
             />
             {error ? <YStack paddingBottom="3"><T v="meta" color="removed" testID="voice-error">{error}</T></YStack> : null}
-            <SheetFrame open={open && changeable} close={() => { stop(); setOpen(false); }} title="Voice" testID="voice-library">
+            <SheetFrame bodyOwnsScroll open={open && changeable} close={() => { stop(); setOpen(false); }} title="Voice" testID="voice-library">
                 <Copy small quiet>Choose a voice for @{handle}</Copy>
-                <ScrollView maxHeight={336}>
+                <SheetScroll maxHeight={336}>
                     {catalog?.choices.map((voice) => (
                         <SheetRow key={voice.id} icon={draft === voice.id ? <Glyph icon={Check} accent /> : null} label={voice.name}
                             detail={draft === voice.id ? 'Selected' : 'Aura voice'} onPress={() => setDraft(voice.id)}
                             right={playButton(voice.id, voice.name)} testID={`voice-option-${voice.id}`} />
                     ))}
-                </ScrollView>
+                </SheetScroll>
                 <XStack gap="2" justifyContent="flex-end">
                     <Btn kind="quiet" label="Cancel" disabled={saving} onPress={() => { stop(); setOpen(false); }} testID="cancel-agent-voice">Cancel</Btn>
                     <Btn kind="primary" label="Save" disabled={saving} onPress={() => void save()} testID="save-agent-voice">{saving ? 'Saving…' : 'Save'}</Btn>
