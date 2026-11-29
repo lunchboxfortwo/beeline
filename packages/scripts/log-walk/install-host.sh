@@ -9,7 +9,6 @@ if [[ ! -s "$config/beeline-log-walk/fly-api-token" ]]; then
   exit 1
 fi
 base="$host_home/.local/share/beeline-log-walk"
-# Keep the voice collector's template, environment, and checkout in place.
 checkout="$base/token-checkout"
 if [ ! -d "$checkout/.git" ]; then
   git clone --quiet --depth 1 --branch main https://github.com/lunchboxfortwo/beeline.git "$checkout"
@@ -23,7 +22,7 @@ fly_dir="$(dirname "$(readlink -f "$(command -v flyctl)")")"
 printf 'PATH=%s:/usr/local/bin:/usr/bin:/bin\nLOG_WALK_RAW=%s\n' \
   "$fly_dir" "$base/raw" > "$env"
 manager=(systemctl --user --machine="$(id -un)@.host")
-units=(beeline-log-collector@{beeline-server,beeline-free-agents}.service)
+units=(beeline-log-collector@{beeline-server,beeline-free-agents,beeline-voice-livekit}.service)
 for unit in "${units[@]}"; do
   install -m 0644 "$checkout/packages/scripts/log-walk/systemd/beeline-log-collector@.service" "$config/systemd/user/$unit"
 done

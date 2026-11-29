@@ -9,10 +9,9 @@ An operator with vault access stages the existing Fly org deploy token in
 the host user with mode `0600`. systemd reads it on each collector start.
 
 Run `bash packages/scripts/log-walk/install-host.sh` as the host user to install
-or update the server and free-agent collectors. It prepares their checkout of
-`main` at `~/.local/share/beeline-log-walk/token-checkout`, writes their
-environment, and installs, enables, and restarts their systemd units. The voice
-collector continues using its existing template, environment, and checkout.
+or update all three collectors. It prepares their checkout of `main` at
+`~/.local/share/beeline-log-walk/token-checkout`, writes their environment, and
+installs, enables, and restarts their systemd units.
 
 Raw logs land at
 `~/.local/share/beeline-log-walk/raw/<app>/<UTC date>.log`.
