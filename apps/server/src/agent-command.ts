@@ -430,6 +430,9 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
   return db.transaction(async db => {
     const post = 'kind' in input && input.kind === 'post', order = 'kind' in input && input.kind === 'order', delivery = 'kind' in input && input.kind === 'delivery';
     const command = !post && !order && !delivery ? input as DeliveryInput : undefined;
+    // Take the corner lifecycle lock before rooms FOR SHARE to match lifecycle-first lock order.
+    if (post && (input.presentation ?? 'message') === 'message' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.roomId))
+      await db.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE', [input.roomId]);
     const parent = input.parent;
     const origin=post ? input.origin : command?.privatePayload?.route?.from;
     const chat = (await db.query<Chat>(

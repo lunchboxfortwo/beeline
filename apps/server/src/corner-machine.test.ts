@@ -246,4 +246,15 @@ describe('corner transition table', () => {
     expect(ended.backlog).toBeUndefined();
   });
 
+  it('persists resume effect keys even when leaving backlog without a wake command', () => {
+    const parked: CornerMachine = { state: 'idle', reason: 'backlog', backlog: true };
+    const resumed = run({ archived: false, turnRunning: false }, { kind: 'backlog', backlog: false, openKey: 'k1:agent:req' }, parked);
+    expect(resumed.wakes).toEqual([]);
+    expect(resumed.state.backlog).toBeUndefined();
+    expect(resumed.state.effects).toContain('resume:k1:agent:req');
+    // Resume keys survive later target changes.
+    const later = run(green, observe, resumed.state).state;
+    expect(later.effects).toContain('resume:k1:agent:req');
+  });
+
 });

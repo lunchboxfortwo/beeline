@@ -308,6 +308,42 @@ describe('unified work lifecycle', () => {
     });
   });
 
+  it('retries open_thread resume idempotently when a parked thread has no reachable implementer', async () => {
+    const unassignedId = randomUUID();
+    await updateWorkItem(db, { roomId: otherChat, id: unassignedId, title: 'unassigned-resume', objective: 'Manual followup.' }, lunchbox);
+    await updateWorkItem(db, { roomId: otherChat, id: unassignedId, state: 'in-progress' }, lunchbox);
+    await updateWorkItem(db, { roomId: unassignedId, state: 'backlog' }, lunchbox);
+    expect((await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === otherChat)?.cornerCount ?? 0).toBe(0);
+
+    const askId = '7'.repeat(64);
+    await db.query(
+      `INSERT INTO messages(id,room_id,author_id,text,presentation) VALUES($1,$2,$3,'@ruby resume unassigned','message')`,
+      [askId, otherChat, lunchbox],
+    );
+    await createAgentCommand(db, { roomId: otherChat, agentId: ruby, sourceMessageId: askId, reason: 'human_tag' });
+    const reqId = (await readAgentCommands(db, ruby, otherChat)).commands[0]!.turnRequestId;
+    const resumeInput = {
+      roomId: otherChat,
+      requestId: reqId,
+      name: 'unassigned-resume',
+      objective: 'Ignored overwrite.',
+      workItems: [unassignedId],
+    };
+
+    const first = await daemon.execute('createCorner', resumeInput, ruby);
+    expect(first).toMatchObject({ cornerId: unassignedId, name: 'unassigned-resume' });
+    expect(first.implementer).toBeUndefined();
+    expect(first.receipt).toContain('Resumed thread unassigned-resume');
+    expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND state='pending'`, [unassignedId])).rowCount).toBe(0);
+    expect((await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === otherChat)?.cornerCount).toBe(1);
+
+    // Retrying the exact same open_thread resume succeeds and returns the same thread even though nobody was woken.
+    const retry = await daemon.execute('createCorner', resumeInput, ruby);
+    expect(retry).toMatchObject({ cornerId: unassignedId, name: 'unassigned-resume' });
+    expect(retry.implementer).toBeUndefined();
+    expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND state='pending'`, [unassignedId])).rowCount).toBe(0);
+  });
+
   it('rejects unknown @handle assignees cleanly', async () => {
     await expect(
       updateWorkItem(db, { roomId: chat, id: randomUUID(), title: 'test', assigneeId: '@nobody' }, lunchbox),

@@ -207,6 +207,7 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
       }
       let promotedTask: { id: string; title: string | null; objective: string | null } | undefined;
       let parkedThread: { id: string; name: string } | undefined;
+      const resumeEffectKey = `${idempotencyKey}:${agentId}:${input.requestId}`;
       if (normalizedWorkItems.length === 1) {
         const taskId = normalizedWorkItems[0]!;
         if (CORNER_UUID_RE.test(taskId)) {
@@ -214,18 +215,26 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
             await db.query<{
               corner_id: string;
               name: string;
-              implementer_agent_id: string | null;
+              reachable_implementer_id: string | null;
             }>(
-              `SELECT child.id::text corner_id,child.name,${cornerImplementerSql('fact', 'child')} implementer_agent_id
+              `SELECT child.id::text corner_id,child.name,
+                      (SELECT i.id FROM identities i
+                       LEFT JOIN work_items w ON w.id=child.id::text
+                       JOIN room_access a ON a.room_id=$2 AND a.identity_id=i.id AND a.removed_at IS NULL
+                       WHERE i.id=COALESCE(fact.implementer_agent_id,w.assignee_id) AND i.kind='agent'
+                       LIMIT 1) reachable_implementer_id
                FROM rooms child
                JOIN corner_facts fact ON fact.corner_id=child.id
                WHERE child.id=$1::uuid AND child.parent_id=$2 AND child.archived_at IS NULL
-                 AND EXISTS(
-                   SELECT 1 FROM agent_commands cmd
-                   WHERE cmd.room_id=child.id AND cmd.reason='corner_objective'
-                     AND cmd.private_payload->>'openKey'=$3
+                 AND (
+                   COALESCE(fact.machine->'effects','[]'::jsonb) @> jsonb_build_array('resume:' || $3::text)
+                   OR EXISTS(
+                     SELECT 1 FROM agent_commands cmd
+                     WHERE cmd.room_id=child.id AND cmd.reason='corner_objective'
+                       AND cmd.private_payload->>'openKey'=$4
+                   )
                  )`,
-              [taskId, roomId, idempotencyKey],
+              [taskId, roomId, resumeEffectKey, idempotencyKey],
             )
           ).rows[0];
           if (resumedExisting) {
@@ -241,9 +250,9 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
                 ...(current.approval.kind ? { kind: current.approval.kind } : {}),
               };
             }
-            implementerHandle =
-              (await db.query<{ handle: string | null }>('SELECT beeline_room_handle($1,$2) handle', [resumedExisting.implementer_agent_id ?? agentId, roomId])).rows[0]?.handle ??
-              input.implementer;
+            implementerHandle = resumedExisting.reachable_implementer_id
+              ? ((await db.query<{ handle: string | null }>('SELECT beeline_room_handle($1,$2) handle', [resumedExisting.reachable_implementer_id, roomId])).rows[0]?.handle ?? undefined)
+              : undefined;
             return;
           }
         }
@@ -357,6 +366,7 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
         await advanceCorner(db, cornerId, {
           kind: 'backlog',
           backlog: false,
+          openKey: resumeEffectKey,
           ...(resumeCommand ? { command: resumeCommand } : {}),
         });
         implementerHandle = existingImplementer

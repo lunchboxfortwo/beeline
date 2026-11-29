@@ -77,8 +77,8 @@ export type CornerEvent =
   | { kind: 'merge-refused'; headSha: string; reason: string; confirmedUnmerged?: boolean }
   | { kind: 'merged'; contents: Record<string, unknown>; merge?: CornerMergeSummary }
   | { kind: 'closed'; preserveTurn?: { agentId: string; requestId?: string }; closedBy?: CornerClosedBy }
-  /** update_work moved the thread into (true) or out of (false) Backlog. */
-  | { kind: 'backlog'; backlog: boolean; command?: AgentCommandInput }
+  /** update_work or open_thread moved the thread into (true) or out of (false) Backlog. */
+  | { kind: 'backlog'; backlog: boolean; command?: AgentCommandInput; openKey?: string }
   | { kind: 'merge-conflict'; sourceMessageId: string }
   | { kind: 'reconcile' };
 
