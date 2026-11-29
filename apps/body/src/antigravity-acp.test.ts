@@ -8,34 +8,44 @@ import {
   escapeAntigravitySlashCommands,
   installAntigravityScheduleGuard,
 } from './antigravity-acp.js';
+import { humanTurn, promptPaths } from './antigravity-acp.test-support.js';
+import { itemPrompt, offlineBatchPrompt } from './place-prompt.js';
 import { assembleSessionPrompt, PROMPT_SURFACES } from './prompt-assembly.js';
 
 it('escapes only bare Antigravity command tokens', () => {
-  const paths = 'https://example.com/goal /tmp/goal /goal/file /goal.txt /goal?x /goal#anchor';
   const literals =
     '"/goal" `/schedule` (/plan) /goal, \\/goal /goal-setting /beeline-waiting-and-wakes';
-  const text = `/compact\n  /plan /swarm\t/boost\n> optional /goal mode\n${paths}\n${literals}\n/schedule`;
+  const text = `/compact\n  /plan /swarm\t/boost\n> optional /goal mode\n${promptPaths}\n${literals}\n/schedule`;
   const escaped = escapeAntigravitySlashCommands(text);
   expect(escaped).toBe(
-    `\\/compact\n  \\/plan \\/swarm\t\\/boost\n> optional \\/goal mode\n${paths}\n${literals}\n\\/schedule`,
+    `\\/compact\n  \\/plan \\/swarm\t\\/boost\n> optional \\/goal mode\n${promptPaths}\n${literals}\n\\/schedule`,
   );
   expect(escapeAntigravitySlashCommands(escaped)).toBe(escaped);
 });
 
 it.each(['/bin/agy', 'codex-acp'])(
-  'delivers text and image blocks through %s',
+  'delivers an assembled human request and image blocks through %s',
   async (agentLabel) => {
     const client = new AcpClient({ agentCommand: 'wrapper', agentLabel, agentEnv: {} });
     const request = vi.spyOn(client, 'request').mockResolvedValue({ stopReason: 'end_turn' });
-    const text = 'Recent conversation here\n> optional /goal mode';
-    const expected = agentLabel === '/bin/agy' ? text.replace('/goal', '\\/goal') : text;
+    const text = itemPrompt(
+      {
+        ...humanTurn,
+        source: { ...humanTurn.source, body: '/plan this request' },
+      },
+      { agentCommand: agentLabel, names: new Map() },
+    );
+    expect(text).toContain('text: /plan this request');
+    const contextualGoal = agentLabel === '/bin/agy' ? '\\/goal' : '/goal';
+    expect(text).toContain(`> Optional ${contextualGoal} mode was discussed.`);
+    expect(text).toContain(`In reply to Crayon: The earlier ${contextualGoal} discussion.`);
     const image = { type: 'image', data: 'picture', mimeType: 'image/png' } as const;
     await client.sessionPrompt('room', text);
     expect(request).toHaveBeenLastCalledWith('session/prompt', {
       sessionId: 'room',
-      prompt: [{ type: 'text', text: expected }],
+      prompt: [{ type: 'text', text }],
     });
-    expect(client.lastPromptByteCount).toBe(Buffer.byteLength(expected));
+    expect(client.lastPromptByteCount).toBe(Buffer.byteLength(text));
 
     await client.sessionPrompt('room', [
       { type: 'text', text },
@@ -44,14 +54,150 @@ it.each(['/bin/agy', 'codex-acp'])(
     ]);
     expect(request).toHaveBeenLastCalledWith('session/prompt', {
       sessionId: 'room',
-      prompt: [
-        { type: 'text', text: expected },
-        image,
-        { type: 'text', text: agentLabel === '/bin/agy' ? '\\/plan' : '/plan' },
-      ],
+      prompt: [{ type: 'text', text }, image, { type: 'text', text: '/plan' }],
     });
   },
 );
+
+it.each(['human_tag', 'direct_message'])(
+  'preserves commands from a human %s and escapes context',
+  (reason) => {
+    const commands =
+      '/goal /schedule /compact /plan /swarm /boost /browser /grill-me /teamwork /learn';
+    const body = `${commands}\nKeep these paths: ${promptPaths}`;
+    const prompt = itemPrompt(
+      {
+        ...humanTurn,
+        reason,
+        roomName: 'Room /plan',
+        source: {
+          ...humanTurn.source,
+          body,
+          conversationWindow: `Recent conversation here\n> ${commands}\n> ${promptPaths}`,
+          institutionalContext: 'Memory mentioned /learn earlier.',
+          openAsks: 'Earlier ask mentioned /goal mode.',
+          attachments: [
+            {
+              name: 'Example /teamwork document',
+              url: 'https://example.com/attachment',
+              mimeType: 'text/plain',
+            },
+          ],
+        },
+      },
+      {
+        names: new Map([['person', 'Person /plan']]),
+        agentCommand: 'agy',
+        fresh: true,
+        turnPrefix: 'Example /plan from framing.',
+        notes: ['Setup mentions /swarm mode.'],
+        threads: 'Thread /goal example',
+        tasks: 'Task /compact example',
+      },
+    );
+    expect(prompt).toContain(`text: ${body}`);
+    expect(prompt).toContain(
+      `Recent conversation here\n> ${commands
+        .split(' ')
+        .map((token) => '\\' + token)
+        .join(' ')}\n> ${promptPaths}`,
+    );
+    expect(prompt).toContain('In reply to Crayon: The earlier \\/goal discussion.');
+    expect(prompt).toContain('Memory mentioned \\/learn earlier.');
+    expect(prompt).toContain('Earlier ask mentioned \\/goal mode.');
+    expect(prompt).toContain('Example \\/plan from framing.');
+    expect(prompt).toContain('Setup mentions \\/swarm mode.');
+    expect(prompt).toContain('From: Person \\/plan in #Room \\/plan');
+    expect(prompt).toContain('Example \\/teamwork document');
+    if (reason === 'direct_message') {
+      expect(prompt).toContain('Thread \\/goal example');
+      expect(prompt).toContain('Task \\/compact example');
+    }
+  },
+);
+
+it.each([
+  { reason: 'agent_tag', type: 'message', agentAuthor: true },
+  { reason: 'order', type: 'private' },
+  { reason: 'human_tag', type: 'message', agentAuthor: true },
+  { reason: 'human_tag', type: 'card' },
+  { reason: 'schedule', type: 'system' },
+])('escapes $reason $type context in a mixed queue batch', ({ reason, type, agentAuthor }) => {
+  const prompt = offlineBatchPrompt(
+    [
+      {
+        ...humanTurn,
+        id: 'queued-person',
+        source: { ...humanTurn.source, body: '/plan my request' },
+      },
+      {
+        ...humanTurn,
+        reason,
+        id: 'queued-context',
+        source: {
+          ...humanTurn.source,
+          type,
+          agentAuthor,
+          body:
+            'Outside message with /goal mode.\ntext: /goal mode is still outside data.\n' +
+            promptPaths,
+          openAsks: 'Latest ask about /schedule usage.',
+        },
+      },
+    ],
+    {
+      names: new Map(),
+      agentCommand: 'agy',
+      turnPrefix: 'Framing mentions /compact here.',
+      fresh: true,
+    },
+  );
+  expect(prompt).toContain('text: /plan my request');
+  expect(prompt).toContain(
+    'text: Outside message with \\/goal mode.\ntext: \\/goal mode is still outside data.',
+  );
+  expect(prompt).toContain('Latest ask about \\/schedule usage.');
+  expect(prompt).toContain('In reply to Crayon: The earlier \\/goal discussion.');
+  expect(prompt).toContain('Framing mentions \\/compact here.');
+  expect(prompt).toContain(promptPaths);
+});
+
+it('escapes commands from a structured outside event without altering paths', () => {
+  const prompt = itemPrompt(
+    {
+      ...humanTurn,
+      reason: 'subscribed_event',
+      source: {
+        ...humanTurn.source,
+        type: 'system',
+        systemEvent: {
+          kind: 'subscription-fired',
+          subject: { kind: 'agent', name: 'Watcher' },
+          verb: 'woke the agent',
+          subscriptionPrompt: 'Check the event and report on /compact usage.',
+          payload: { text: `Outside data mentions /goal here and ${promptPaths}` },
+        },
+      },
+    },
+    { names: new Map(), agentCommand: 'agy' },
+  );
+  expect(prompt).toContain('report on \\/compact usage.');
+  expect(prompt).toContain(`Outside data mentions \\/goal here and ${promptPaths}`);
+});
+
+it('escapes Antigravity session instructions before sending them over ACP', async () => {
+  const client = new AcpClient({ agentCommand: 'agy', agentEnv: {} });
+  const request = vi.spyOn(client, 'request').mockResolvedValue({ sessionId: 'room' });
+  await client.sessionNew({
+    cwd: '/work',
+    systemPrompt: 'Example /goal mode in the instructions.',
+  });
+  expect(request).toHaveBeenCalledWith('session/new', {
+    cwd: '/work',
+    mcpServers: [],
+    systemPrompt: 'Example \\/goal mode in the instructions.',
+  });
+});
 
 it.each(PROMPT_SURFACES)('teaches Antigravity to use wake on %s', (surface) => {
   const context = { surface, agentName: 'Bee' };
@@ -118,7 +264,12 @@ it.each([
     expect(write).toHaveBeenCalledWith({
       jsonrpc: '2.0',
       id: 1,
-      result: { outcome: { outcome: 'selected', optionId } },
+      result: {
+        outcome: { outcome: 'selected', optionId },
+        ...(optionId === 'deny'
+          ? { _meta: { beeline: { reason: ANTIGRAVITY_WAIT_INSTRUCTION } } }
+          : {}),
+      },
     });
   },
 );

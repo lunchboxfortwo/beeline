@@ -818,6 +818,7 @@ export class PlaceSession {
     signal.throwIfAborted();
     const options = {
       names: this.names,
+      agentCommand: client.agentLabel,
       notes: this.notes,
       turnPrefix: delivery
         ? delivery.select([{ id: 'turn.session', text: this.turnPrefix }])[0]?.text

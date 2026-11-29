@@ -8,6 +8,8 @@ import { resolveAgentCommand } from './agent-command.js';
 import { prepareRoomAgentCredentials } from './agent-home.js';
 import { startAgentProcess, stopAgentProcess } from './agent-process.js';
 import { ANTIGRAVITY_WAIT_INSTRUCTION } from './antigravity-acp.js';
+import { humanTurn, promptPaths } from './antigravity-acp.test-support.js';
+import { itemPrompt, offlineBatchPrompt } from './place-prompt.js';
 import { assembleSessionPrompt } from './prompt-assembly.js';
 
 const mcpFixture = `
@@ -28,14 +30,21 @@ type ModelRequest = {
   tools?: { functionDeclarations?: { name: string }[] }[];
 };
 
+function modelText(requests: readonly ModelRequest[]): string {
+  return requests
+    .flatMap(({ contents }) => contents.flatMap(({ parts }) => parts.map(({ text }) => text)))
+    .join('\n');
+}
+
 // BEELINE_TEST_AGY=1 npm test --workspace @beeline/body -- src/antigravity-acp.integration.test.ts
 // Only inference is stubbed. The installed ACP server owns slash parsing, hooks and tools.
 it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
-  'runs quoted chat and rejects a native timer in real Antigravity ACP',
+  'honors a human command, escapes context, and rejects a native timer in real Antigravity ACP',
   async () => {
     const home = await mkdtemp(join(tmpdir(), 'beeline-agy-live-'));
     const turns: ModelRequest[] = [];
     const calls: { name: string; args: Record<string, unknown> }[] = [];
+    let intentionalGoal = false;
     const model = createServer(async (request, response) => {
       let body = '';
       for await (const chunk of request) body += chunk;
@@ -52,7 +61,13 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
         turns.push(input);
         call = calls.shift();
       }
-      const part = call ? { functionCall: call } : { text: 'ACP_FIXTURE_OK' };
+      const finishedGoal =
+        intentionalGoal &&
+        input.tools?.length &&
+        modelText([input]).includes('/goal is a [Slash Command]');
+      const part = call
+        ? { functionCall: call }
+        : { text: finishedGoal ? 'ACP_FIXTURE_OK <!-- GOAL_COMPLETE -->' : 'ACP_FIXTURE_OK' };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.end(
         `data: ${JSON.stringify({
@@ -119,20 +134,32 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
         agentName: 'Bee',
         agentCommand: agent.command,
       });
-      const paths = 'https://example.com/goal /tmp/goal /goal/file /goal.txt /goal?x /goal#anchor';
+      const options = { agentCommand: agent.command, names: new Map<string, string>(), turnPrefix };
       const answer = await client.sessionPrompt(
         sessionId,
-        `${turnPrefix}\n\nRecent conversation here\n` +
-          '> It mentions optional /goal mode and /schedule along with /compact and /plan today.\n\n' +
-          `Reply briefly about /swarm and /boost as prose. Keep ${paths} intact.`,
+        offlineBatchPrompt(
+          [
+            { ...humanTurn, source: { ...humanTurn.source, body: `Keep ${promptPaths} intact.` } },
+            {
+              ...humanTurn,
+              id: 'agent-message',
+              reason: 'agent_tag',
+              source: {
+                ...humanTurn.source,
+                agentAuthor: true,
+                body: 'Agent context mentions /goal mode and /plan today.',
+              },
+            },
+          ],
+          options,
+        ),
       );
       expect(answer).toMatchObject({ stopReason: 'end_turn', agentText: 'ACP_FIXTURE_OK' });
-      const modelText = turns
-        .flatMap(({ contents }) => contents.flatMap(({ parts }) => parts.map(({ text }) => text)))
-        .join('\n');
-      expect(modelText).toContain(paths);
-      expect(modelText).toContain(ANTIGRAVITY_WAIT_INSTRUCTION);
-      expect(modelText).not.toMatch(
+      const contextualInput = modelText(turns);
+      expect(contextualInput).toContain(promptPaths);
+      expect(contextualInput).toContain('In reply to Crayon: The earlier \\/goal discussion.');
+      expect(contextualInput).toContain(ANTIGRAVITY_WAIT_INSTRUCTION);
+      expect(contextualInput).not.toMatch(
         /is a \[Slash Command\]|GOAL_COMPLETE|Stop hook blocked termination/,
       );
       expect(client.sessionCommandsFor(sessionId).map(({ name }) => name)).toContain(
@@ -195,6 +222,23 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
       expect(permission.mock.calls.map(([, params]) => params)).not.toContainEqual(
         expect.objectContaining({ toolCall: expect.objectContaining({ name: 'schedule' }) }),
       );
+
+      intentionalGoal = true;
+      const goalStart = turns.length;
+      const goalTurn = await client.sessionPrompt(
+        sessionId,
+        itemPrompt(
+          {
+            ...humanTurn,
+            source: { ...humanTurn.source, body: '/goal Finish this direct human request.' },
+          },
+          options,
+        ),
+      );
+      expect(goalTurn.stopReason).toBe('end_turn');
+      const goalInput = modelText(turns.slice(goalStart));
+      expect(goalInput).toContain('text: /goal Finish this direct human request.');
+      expect(goalInput).toContain('/goal is a [Slash Command]');
     } finally {
       clearTimeout(deadline);
       if (client) await stopAgentProcess(client);

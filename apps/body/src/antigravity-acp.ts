@@ -13,7 +13,7 @@ export function isAntigravityAcpHarness(command: string | undefined): boolean {
 // ACP expands bare default commands anywhere in the input, including chat history.
 // Match whole whitespace-delimited tokens so URL and path suffixes are preserved.
 const DEFAULT_COMMAND =
-  /(?<!\S)\/(?:agy-customizations|antigravity-guide|boost|browser|compact|goal|grill-me|learn|plan|run-workflow|schedule|swarm)(?=\s|$)/g;
+  /(?<!\S)\/(?:agy-customizations|antigravity-guide|boost|browser|compact|goal|grill-me|learn|plan|run-workflow|schedule|swarm|teamwork)(?=\s|$)/g;
 
 export function escapeAntigravitySlashCommands(text: string): string {
   return text.replace(DEFAULT_COMMAND, '\\$&');
