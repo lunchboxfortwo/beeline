@@ -120,7 +120,14 @@ export function transitionCorner(
       (key !== `merge-conflict:${headSha ?? ''}` || f.mergeConflictDelivered !== false) &&
       !(f.lostEffects ?? []).includes(key),
   );
-  const backlog = event.kind === 'backlog' ? event.backlog : current.backlog === true;
+  const backlog =
+    event.kind === 'backlog'
+      ? event.backlog
+      : current.backlog === true &&
+        !f.turnRunning &&
+        !f.peerActive &&
+        event.kind !== 'open' &&
+        event.kind !== 'brief-revised';
   const base: Pick<CornerMachine, 'headSha' | 'pullRequest' | 'effects' | 'reviewDue' | 'backlog'> = {
     ...(headSha ? { headSha } : {}),
     ...(pullRequest ? { pullRequest } : {}),

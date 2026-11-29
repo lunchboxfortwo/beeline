@@ -217,6 +217,23 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
           )
         ).rows[0];
         if (!promotedTask) {
+          const parkedThread = CORNER_UUID_RE.test(taskId)
+            ? (
+                await db.query<{ id: string }>(
+                  `SELECT r.id::text id FROM rooms r
+                   JOIN corner_facts f ON f.corner_id=r.id
+                   WHERE r.id=$1::uuid AND r.parent_id=$2 AND r.archived_at IS NULL
+                     AND f.machine->>'backlog'='true'`,
+                  [taskId, roomId],
+                )
+              ).rows[0]
+            : undefined;
+          if (parkedThread) {
+            throw new CommandRefusalError(
+              `workItems task ${taskId} is already a parked backlog thread; resume it with update_work(roomId: "${taskId}", state: "in-progress") instead of open_thread`,
+              400,
+            );
+          }
           throw new CommandRefusalError(
             `workItems must be task ids in the thread's parent chat: ${taskId}`,
             400,

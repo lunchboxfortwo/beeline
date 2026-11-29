@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Input, XStack, YStack } from 'tamagui';
-import { FileText, Link as LinkIcon, Plus } from 'lucide-react-native';
+import { CornerDownRight, FileText, Link as LinkIcon, Plus } from 'lucide-react-native';
 import {
   normalizeWorkItemLinkUrl,
   parseChatLinkToken,
@@ -23,7 +23,7 @@ import {
   phoneOperationFailureReason,
 } from '@/sync/transport/monolith-operation';
 import { openExternalUrl } from '@/utils/open-external-url';
-import { Btn, Glyph, SheetFrame, SheetScroll, T } from '@/ui/grammar';
+import { Btn, Glyph, SheetFrame, SheetRow, SheetScroll, T } from '@/ui/grammar';
 import { WorkAssigneePicker, WorkAvatar } from './WorkAssigneePicker';
 import { WorkStateMark } from './WorkMarks';
 
@@ -47,6 +47,7 @@ export function WorkItemDetail({
   now,
   people,
   onAssign,
+  onOpenThread,
 }: {
   item: WorkItemView;
   workspaceId: string;
@@ -55,6 +56,7 @@ export function WorkItemDetail({
   now: number;
   people?: readonly RoomViewIdentity[];
   onAssign?: (item: WorkItemView, identityId: string | null) => Promise<void | boolean>;
+  onOpenThread?: (item: WorkItemView) => void;
 }) {
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
@@ -251,6 +253,15 @@ export function WorkItemDetail({
             </XStack>
           ) : null}
           {item.objective ? <T testID="work-sheet-objective">{item.objective}</T> : null}
+          {item.roomKind === 'corner' && item.id === item.roomId && onOpenThread ? (
+            <SheetRow
+              icon={<Glyph icon={CornerDownRight} size={16} />}
+              label="Open thread"
+              chevron
+              onPress={() => onOpenThread(item)}
+              testID="work-open-thread"
+            />
+          ) : null}
           <YStack gap="2">
             <T v="meta" color="secondary">
               Attachments
@@ -464,6 +475,7 @@ export function WorkSheet({
   now: number;
   people?: readonly RoomViewIdentity[];
   onAssign?: (item: WorkItemView, identityId: string | null) => Promise<void | boolean>;
+  onOpenThread?: (item: WorkItemView) => void;
 }) {
   const last = useRef(item);
   if (item) last.current = item;

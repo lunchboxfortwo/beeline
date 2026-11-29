@@ -235,4 +235,15 @@ describe('corner transition table', () => {
     expect(run(green, { kind: 'merge-refused', headSha: head, reason: 'removed from queue' }, parked).wakes).toEqual([]);
   });
 
+  it('clears backlog when work starts or brief is revised on a parked thread so it does not bounce back to backlog', () => {
+    const parked: CornerMachine = { state: 'idle', reason: 'backlog', backlog: true, headSha: head, pullRequest: 7 };
+    const started = run({ ...green, turnRunning: true }, observe, parked).state;
+    expect(started.state).toBe('working');
+    expect(started.backlog).toBeUndefined();
+    const ended = run({ ...green, turnRunning: false, lifecycle: undefined }, observe, started).state;
+    expect(ended.state).toBe('idle');
+    expect(ended.reason).toBeUndefined();
+    expect(ended.backlog).toBeUndefined();
+  });
+
 });

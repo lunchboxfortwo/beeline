@@ -319,3 +319,60 @@ it('routes https://web.usebeeline.app attachment links in-app and allows changin
         expect(tree.root.findAll((node: any) => node.props.testID === 'work-assignee-toggle')).toHaveLength(0);
     } finally { act(() => tree.unmount()); }
 });
+
+it('offers a quiet Open thread row only for items with an underlying thread, without changing state on press', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    work.monolithPhoneOperation.mockClear();
+    const onOpenThread = vi.fn();
+    const parkedThread = {
+        id: 'thread-1',
+        roomId: 'thread-1',
+        roomKind: 'corner',
+        title: 'tap-latency',
+        state: 'backlog',
+        entries: [],
+        attachments: [],
+    } as unknown as WorkItemView;
+    const freshTask = {
+        id: 'task-1',
+        roomId: 'chat-1',
+        roomKind: 'room',
+        title: 'fresh-task',
+        state: 'backlog',
+        entries: [],
+        attachments: [],
+    } as unknown as WorkItemView;
+    let tree: any;
+    act(() => {
+        tree = create(
+            <WorkItemDetail
+                item={parkedThread}
+                workspaceId="ws"
+                viewerId="viewer"
+                desktop={false}
+                now={0}
+                onOpenThread={onOpenThread}
+            />,
+        );
+    });
+    try {
+        const row = tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'work-open-thread');
+        act(() => { row.props.onPress(); });
+        expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(parkedThread);
+        expect(work.monolithPhoneOperation).not.toHaveBeenCalled();
+
+        act(() => {
+            tree.update(
+                <WorkItemDetail
+                    item={freshTask}
+                    workspaceId="ws"
+                    viewerId="viewer"
+                    desktop={false}
+                    now={0}
+                    onOpenThread={onOpenThread}
+                />,
+            );
+        });
+        expect(tree.root.findAll((node: any) => node.props.testID === 'work-open-thread')).toHaveLength(0);
+    } finally { act(() => tree.unmount()); }
+});

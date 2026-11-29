@@ -71,7 +71,7 @@ describe('chat corner counts', () => {
       'review',
     ]);
   });
-  it('projects only the corner machine: Backlog is its idle reason and a planted stored state is ignored', () => {
+  it('projects only active corner machine rows: excludes Backlog threads and ignores planted stored state', () => {
     const result = chatCornerCounts(
       [
         row({}, { state: 'idle', reason: 'backlog', backlog: true }),
@@ -81,9 +81,10 @@ describe('chat corner counts', () => {
       ],
       'viewer',
     );
-    const corners = result.get('room')?.openCorners ?? [];
+    const summary = result.get('room');
+    const corners = summary?.openCorners ?? [];
+    expect(summary?.cornerCount).toBe(2);
     expect(corners.map((corner) => [corner.state, corner.reason])).toEqual([
-      ['idle', 'backlog'],
       ['working', undefined],
       ['idle', undefined],
     ]);

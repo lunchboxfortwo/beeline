@@ -206,9 +206,45 @@ describe('unified work lifecycle', () => {
     ).toBe('withdrawn');
     expect((await cornerMergeGate(db, taskId, { number: 12, headSha: '9'.repeat(40) })).open).toBe(false);
     expect((await readWorkThread(db, taskId, lunchbox))[0]).toMatchObject({ id: taskId, title: 'squire-5618-fix', state: 'backlog' });
+    // Parked backlog thread leaves active thread lists and counts while staying unarchived and visible in Backlog.
+    const parkedChat = (await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat);
+    expect(parkedChat?.cornerCount ?? 0).toBe(0);
+    expect(parkedChat?.openCorners ?? []).toEqual([]);
+    expect((await phone.readCorners(chat, lunchbox))?.corners).toEqual([]);
+    expect((await phone.readCorners(chat, lunchbox, false, true))?.corners).toEqual([]);
+    expect((await daemon.execute('listRoomCorners', { roomId: chat, activeOnly: true }, ruby)).corners).toEqual([]);
+    expect((await readOpenBacklogTasks(db, chat, ruby, 15)).map((t) => t.id)).toContain(taskId);
+    // Passing a parked backlog thread ID to open_thread gives actionable resume guidance.
+    const resumeAskId = '8'.repeat(64);
+    await db.query(
+      `INSERT INTO messages(id,room_id,author_id,text,presentation) VALUES($1,$2,$3,'@ruby resume squire','message')`,
+      [resumeAskId, chat, lunchbox],
+    );
+    await createAgentCommand(db, { roomId: chat, agentId: ruby, sourceMessageId: resumeAskId, reason: 'human_tag' });
+    const resumeReqId = (await readAgentCommands(db, ruby, chat)).commands[0]!.turnRequestId;
+    await expect(
+      daemon.execute(
+        'createCorner',
+        {
+          roomId: chat,
+          requestId: resumeReqId,
+          name: 'squire-5618-fix',
+          objective: 'Resume task.',
+          implementer: 'ruby',
+          workItems: [taskId],
+          brief: { spec: '## Intent\nResume.' },
+        },
+        ruby,
+      ),
+    ).rejects.toThrow(/parked backlog thread.*update_work/);
 
-    // 4. Move parked thread Backlog -> In progress: clears backlog and queues resume command
+    // 4. Move parked thread Backlog -> In progress: clears backlog, queues resume command, and restores active thread lists
     await updateWorkItem(db, { roomId: taskId, state: 'in-progress' }, lunchbox);
+    const resumedChat = (await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat);
+    expect(resumedChat?.cornerCount).toBe(1);
+    expect(resumedChat?.openCorners?.map((c) => c.id)).toEqual([taskId]);
+    expect((await phone.readCorners(chat, lunchbox))?.corners.map((c) => c.corner.id)).toEqual([taskId]);
+    expect((await daemon.execute('listRoomCorners', { roomId: chat, activeOnly: true }, ruby)).corners.map((c) => c.cornerId)).toEqual([taskId]);
     expect((await cornerMergeGate(db, taskId, { number: 12, headSha: '9'.repeat(40) })).open).toBe(true);
     expect(
       (await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND state='pending'`, [taskId, ruby]))

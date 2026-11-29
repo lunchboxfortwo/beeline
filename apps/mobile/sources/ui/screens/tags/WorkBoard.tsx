@@ -311,7 +311,7 @@ function SectionHead({
   );
 }
 type Menu = null | 'filter' | 'chat' | 'assignee';
-/** A thread's own row opens that thread; Backlog and other stored tasks open the sheet. */
+/** A thread's own row opens that thread unless parked in Backlog; Backlog and stored tasks open the sheet. */
 const hasThread = (item: WorkItemView) => item.roomKind === 'corner' && item.id === item.roomId;
 type MeasurableHost = {
   measureInWindow?: (cb: (x: number, y: number, width: number, height: number) => void) => void;
@@ -596,7 +596,7 @@ export function WorkBoard({
               finishDrag();
               return;
             }
-            if (hasThread(item)) actions.open(item);
+            if (hasThread(item) && item.state !== 'backlog') actions.open(item);
             else setDetail(item);
           }}
           onState={() => setDetail(item)}
@@ -895,6 +895,10 @@ export function WorkBoard({
         now={now}
         people={board.people}
         onAssign={actions.assign}
+        onOpenThread={(target) => {
+          setDetail(null);
+          actions.open(target);
+        }}
         close={() => setDetail(null)}
       />
       {actions.create ? (

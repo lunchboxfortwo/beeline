@@ -504,3 +504,41 @@ it('auto-scrolls near viewport edges on phone, refreshes drop bounds, and drops 
         vi.useRealTimers();
     }
 });
+
+it('opens the backlog sheet (not the thread) when tapping a parked former-thread item in Backlog, and wires Open thread from the sheet', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const parkedThread = {
+        id: 'tap-latency',
+        roomId: 'tap-latency',
+        roomKind: 'corner',
+        chatId: 'chat-1',
+        chatName: 'beeline',
+        threadName: 'tap-latency',
+        title: 'tap-latency',
+        state: 'backlog',
+    };
+    const board = {
+        workspaceId: 'ws',
+        workspaceName: 'Crew',
+        viewerId: 'viewer',
+        chats: [],
+        people: [],
+        items: [parkedThread],
+    } as unknown as WorkBoardView;
+    const actions = { open: vi.fn(), reply: vi.fn(), decide: vi.fn(), assign: vi.fn(), clear: vi.fn(), clearAll: vi.fn() };
+    let tree: any;
+    act(() => { tree = create(<WorkBoard board={board} desktop={false} actions={actions} />); });
+    const host = (id: string) => tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);
+    try {
+        if (host('work-section-backlog').props['aria-expanded'] === false) {
+            act(() => host('work-section-backlog').props.onPress());
+        }
+        act(() => host('work-item-tap-latency').props.onPress());
+        expect(actions.open).not.toHaveBeenCalled();
+        const sheet = tree.root.findByType('WorkSheet');
+        expect(sheet.props.item).toMatchObject({ id: 'tap-latency', state: 'backlog' });
+        act(() => sheet.props.onOpenThread(parkedThread));
+        expect(actions.open).toHaveBeenCalledExactlyOnceWith(parkedThread);
+        expect(tree.root.findByType('WorkSheet').props.item).toBeNull();
+    } finally { act(() => tree.unmount()); }
+});
