@@ -6,6 +6,7 @@ import type { BodyConfig } from './config.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import type { GrantRunnerEndpoint } from './grant-runner.js';
 import { BEELINE_AGENT_MCP_SERVER_NAME, READ_ONLY_MCP_SERVER_NAME } from './read-only-policy.js';
+import { harnessReadsMetaSystemPrompt } from './harness-tool-scope.js';
 
 export class ReadOnlyToolsUnavailableError extends Error {
   override readonly name = 'ReadOnlyToolsUnavailableError';
@@ -59,6 +60,8 @@ export function beelineAgentMcpServer(
       ...(config.agentEnv?.BEELINE_FREE_AGENT_ID || config.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN
         ? [{ name: 'BEELINE_FREE_AGENT_ID', value: config.agentEnv.BEELINE_FREE_AGENT_ID ?? connection.agentId }] : []),
       { name: 'BEELINE_NATIVE_IO_PROVEN', value: context.nativeIoProven ? '1' : '0' },
+      // Only Claude needs the silent terminal tool to end a background wake without text.
+      ...(harnessReadsMetaSystemPrompt(context.agentCommand) ? [{ name: 'BEELINE_SILENT_TOOL', value: '1' }] : []),
       ...(context.operatorAgent
         ? [{ name: 'BEELINE_OPERATOR_AGENT', value: '1' }]
         : []),

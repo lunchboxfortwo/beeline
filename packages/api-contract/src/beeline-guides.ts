@@ -175,7 +175,7 @@ wake manages only your own wake sources. Creating a schedule or subscription req
 
 ## Nothing to say
 
-With nothing to say, end silently.
+With nothing to say, call no_reply_needed if your tools include it, then end silently.
 `,
   );
 }

@@ -8,6 +8,7 @@ import type { CodexPromptDelivery } from './codex-prompt-delivery.js';
 import type { CornerGitHubCli } from './corner-github-auth.js';
 import { renderFreeAgentCheckpoint,type FreeAgentCheckpoint } from './free-agent-continuation.js';
 import { harnessHonorsSessionSystemPrompt } from './harness-capabilities.js';
+import { harnessReadsMetaSystemPrompt } from './harness-tool-scope.js';
 import { HOST_EMULATOR_RULE } from './host-emulator.js';
 import type { MachineHost } from './machine-host.js';
 import { agentToolsFor,placeBeelineApps } from './minimal-tool-surface.js';
@@ -413,11 +414,11 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
     budgetBytes: 1_700,
     layer: 'session',
     surfaces: EVERYWHERE,
-    render: ({ surface, squireAvailable }) =>
+    render: ({ surface, squireAvailable, agentCommand }) =>
       paragraphs(
         // Native IO and grant-runner tools are optional; this inventory names
-        // only the stable tools mounted by every harness.
-        `Beeline tools: ${agentToolsFor(true, surface === 'dm', CORNERS.includes(surface), surface === 'code-corner', false, true, true).map(tool => tool.name).join(',')}.`,
+        // the stable tools plus Claude's silent terminal tool.
+        `Beeline tools: ${agentToolsFor(true, surface === 'dm', CORNERS.includes(surface), surface === 'code-corner', false, true, true, false, false, harnessReadsMetaSystemPrompt(agentCommand)).map(tool => tool.name).join(',')}.`,
         "For a 📎 file, call read(facet:attachment, messageId, attachmentId) and read its path. Never fetch media URLs; on failure, say you couldn't open it.",
         'Services: connect(mode:discover) or connect(mode:ensure, service, reason, continuation). GitHub: connect(mode:status). Beeline App writes linked repos; no checkout: chat thread. Personal: lookups, no-App repos, person-scoped.',
         squireAvailable === true &&
@@ -847,9 +848,9 @@ export const TURN_SECTIONS: readonly PromptSection<TurnPromptContext>[] = [
     surfaces: EVERYWHERE,
     render: ({ task, surface, brief }) => [
       task.commandReason === 'corner_closed'
-        ? 'A thread you commanded closed. Do not print any message in this turn if you have no pending work on this basis; end silently.'
+        ? 'A thread you commanded closed. Do not print any message in this turn if you have no pending work on this basis; call no_reply_needed if your tools include it, then end silently.'
         : nonhumanSilentWake(task.commandReason)
-          ? 'Do not post an update merely because time has passed. With nothing to say, end silently.'
+          ? 'Do not post an update merely because time has passed. With nothing to say, call no_reply_needed if your tools include it, then end silently.'
           : ['human_tag', 'direct_message'].includes(task.commandReason ?? '')
             ? 'Reply to the human message that triggered this turn. A progress reminder is relevant only while that human is still waiting for your reply to their own message.'
           : '',

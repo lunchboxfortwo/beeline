@@ -99,6 +99,10 @@ export const agentSurface = process.env.BEELINE_MCP_SURFACE === 'agent';
 export function operatorAgentTools(): boolean {
   return process.env.BEELINE_OPERATOR_AGENT === '1';
 }
+/** Only Claude sessions mount no_reply_needed; see harness-tool-scope.ts. */
+export function silentToolMounted(): boolean {
+  return process.env.BEELINE_SILENT_TOOL === '1';
+}
 
 export const TOOLS = agentToolsFor(
   agentSurface,
@@ -110,6 +114,7 @@ export const TOOLS = agentToolsFor(
   process.env.BEELINE_NATIVE_IO_PROVEN === '1',
   Boolean(process.env.BEELINE_FREE_AGENT_ID || process.env.BEELINE_FREE_AGENT_MODEL_TOKEN),
   operatorAgentTools(),
+  silentToolMounted(),
 );
 
 export const MAX_ATTACH_BYTES = 25 * 1024 * 1024;
@@ -325,8 +330,13 @@ function currentToolCommand(): Promise<SessionCommandContext | undefined> {
 export async function activeCommandContext(): Promise<SessionCommandContext> {
   const context = await currentToolCommand();
   if (!context) throw new Error('no item is being answered here');
-  const { itemId: _itemId, promptSectionIds: _sections, ...authority } = context;
+  const { itemId: _itemId, promptSectionIds: _sections, silenceAllowed: _silence, ...authority } = context;
   return authority;
+}
+
+/** Every command in the current turn is a background wake, so no person is owed a reply. */
+export async function turnSilenceAllowed(): Promise<boolean> {
+  return (await currentToolCommand())?.silenceAllowed === true;
 }
 
 /**
@@ -389,7 +399,7 @@ export async function daemonExecute(name: string, input: JsonObject): Promise<Js
     !name.startsWith('list') && name !== 'searchInstitutionalHistory';
   const turn = name === 'message' ? undefined : await currentToolCommand();
   if (bridged && usesCommand && !turn) throw new Error('no item is being answered here');
-  const { itemId: commandId, promptSectionIds, ...authority } = turn ?? {};
+  const { itemId: commandId, promptSectionIds, silenceAllowed: _silence, ...authority } = turn ?? {};
   const payload = {
     ...input,
     ...(name === 'message' ? { roomId: placeId } : usesCommand ? authority : {}),

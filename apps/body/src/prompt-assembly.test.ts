@@ -82,8 +82,7 @@ const scope5 = fixtureScope5();
   it.each(['report', 'order', 'resume', 'watched_corner', 'corner_check', 'schedule', 'subscribed_event', 'system', 'corner_background_tool', 'corner_brief_revision'])('makes a %s wake quiet without a progress nudge', (commandReason) => {
     const text = assembleTurnPrompt({ surface: 'room', task: { body: 'Handle this wake', commandReason } }).text;
     expect(text).toContain('Do not post an update merely because time has passed');
-    expect(text).not.toContain('no_reply_needed');
-    expect(text).toContain('end silently');
+    expect(text).toContain('call no_reply_needed if your tools include it, then end silently');
     expect(text).not.toContain("The user hasn't heard from you in a while");
   });
 
@@ -92,9 +91,8 @@ const scope5 = fixtureScope5();
       surface,
       task: { body: 'Thread #fix (id) merged and closed.', commandReason: 'corner_closed' },
     }).text;
-    expect(text).toContain('Do not print any message in this turn if you have no pending work on this basis; end silently.');
+    expect(text).toContain('Do not print any message in this turn if you have no pending work on this basis; call no_reply_needed if your tools include it, then end silently.');
     expect(text).not.toContain('Reply to the human message');
-    expect(text).not.toContain('no_reply_needed');
   });
 
   it.each(['human_tag', 'direct_message'])('preserves the reply owed on a %s turn', (commandReason) => {
