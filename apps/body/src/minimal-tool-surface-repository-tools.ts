@@ -95,18 +95,6 @@ export const WORKSPACE_TOOL: ToolDefinition = {
 };
 
 /**
- * Claude retries a turn that ends with no visible text unless a tool named in
- * CLAUDE_CODE_TERMINAL_MCP_TOOLS succeeded. This tool lets a Claude session end
- * a background wake without posting. It is refused while a person is owed a reply.
- */
-const SILENT_TOOL_NAME = 'no_reply_needed';
-export const SILENT_TOOL: ToolDefinition = {
-  "name": SILENT_TOOL_NAME,
-  "description": "End a background wake that needs no message, without posting. Refused when a person tagged or messaged you; answer them instead.",
-  "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
-};
-
-/**
  * The Beeline apps app_tool serves in a place.
  * Onboarding joins only while the server marks the Room eligible.
  */
@@ -247,14 +235,12 @@ export function agentToolsFor(
   nativeIoProven = false,
   freeAgent = false,
   operatorAgent = false,
-  silentTool = false,
 ): ToolDefinition[] {
   if (!agentSurface) return repositoryTools();
   const tools = minimalTools(cornerTurn).filter(tool =>
     (institutionalMemoryEnabled || !['search', 'remember'].includes(tool.name)) &&
     (operatorAgent || !['send_operator_system_dm','read_operator_system_dm'].includes(tool.name)));
   if (commandRunnerAvailable) tools.push(structuredClone(RUNNER_TOOL), structuredClone(WORKSPACE_TOOL));
-  if (silentTool) tools.push(structuredClone(SILENT_TOOL));
   if (!nativeIoProven) tools.push(...scratchTools(cornerTurn && !repositoryCorner));
   return freeAgent ? tools.map(tool => {
     if (tool.name !== 'connect') return tool;

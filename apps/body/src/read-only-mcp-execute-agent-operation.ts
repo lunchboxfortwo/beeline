@@ -10,7 +10,7 @@ import { listGrants,requestGrant,shareBrowser,storeSecret,workbenchStatus } from
 import { agentScheduleRoomId,bindBriefFiles,postArtifact } from './read-only-mcp-download-attachment.js';
 import { approveMerge,closeCorner,openCorner,prChecksStatus,readCornerBrief,reportFeedback,reviseCornerBrief,targetCornerId,writeScratchFile } from './read-only-mcp-open-corner.js';
 import { runGrantedCommand } from './read-only-mcp-open-poll.js';
-import { activeCommandContext,turnSilenceAllowed,asObject,connectorOfferDepsFromEnv,daemonExecute,downloadAttachment,fetchImage,JsonObject,memorySources,requiredEnv,stringArg } from './read-only-mcp.js';
+import { activeCommandContext,asObject,connectorOfferDepsFromEnv,daemonExecute,downloadAttachment,fetchImage,JsonObject,memorySources,requiredEnv,stringArg } from './read-only-mcp.js';
 import { allocatedDirectoryBytes,scratchBudgetMessage } from "./scratch-lifecycle.js";
 import { sessionToolRequest } from './session-tool-connection.js';
 import { squireSessionSignedIn } from "./squire-sign-in.js";
@@ -400,11 +400,6 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
         ...(usage ? { usage, old: usageIsOld(usage) } : {}),
       });
     }
-    case 'no_reply_needed':
-      // Checked on every call: a retained session can switch to a human turn.
-      // A refusal is a failed call, so Claude still retries and the reply stays owed.
-      if (!await turnSilenceAllowed()) throw new Error('A person is waiting for your reply. Answer them with your own text.');
-      return JSON.stringify({ acknowledged: true });
     case 'stop':
       return JSON.stringify(await daemonExecute('stopAgentTurn', { address: args.address as string, agent: args.agent as string | undefined }));
     case 'inspect_thread': {

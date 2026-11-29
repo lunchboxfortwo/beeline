@@ -23,7 +23,7 @@ A report to a human appears where that human gave the order.
 
 Opening automatically watches the corner for opened and merged lifecycle events. Its own opened event does not wake the opener.
 
-If a wake needs no message, end silently. Claude sessions call `no_reply_needed` first, because Claude otherwise forces a visible retry; it is refused while a person is owed a reply.
+If a wake needs no action, the agent says so in one short line. Claude cannot end a turn without visible text (docs/claude-silent-wake-proof.md).
 Schedules, chatter and check events never trigger that watch. Merge delivery uses the corner
 watch; Room merged subscriptions and repository merged-PR subscriptions are retired.
 Every reachable member agent may call `merge_corner`, including from a DM, subject to the

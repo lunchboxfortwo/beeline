@@ -80,7 +80,6 @@ import { WarmTranscript } from './warm-transcript.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { prepareWorkspace, roomCheckoutPath } from './workspace-checkout.js';
 import { workspaceDependenciesDir } from './dependency-generation.js';
-import { silenceAllowedFor } from './silent-wake.js';
 
 export interface PlaceSessionOptions {
   agent: { publicKey: string; name: string };
@@ -356,11 +355,6 @@ export class PlaceSession {
       );
       return fallback;
     }
-  }
-
-  /** The turn may end silently only while every command it answers is a nonhuman wake. */
-  silenceAllowed(): boolean {
-    return silenceAllowedFor(this.current ? [this.current, ...this.batchedCommands] : []);
   }
 
   command(requestId?: string): AgentCommand | undefined {

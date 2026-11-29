@@ -115,8 +115,6 @@ export interface SessionCommandContext {
   taskId?: string;
   itemId?: string;
   promptSectionIds?: readonly string[];
-  /** True only when every command in the turn is a nonhuman wake. */
-  silenceAllowed?: boolean;
 }
 
 export async function sessionCommandContext(

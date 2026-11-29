@@ -57,7 +57,6 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { CURSOR_HARNESS_COMMAND } from './cursor-acp-bridge.js';
-import { BEELINE_AGENT_MCP_SERVER_NAME } from './read-only-policy.js';
 
 /** How well the daemon can confine this harness's tool surface to its own. */
 export type ToolScopeEnforcement =
@@ -188,19 +187,13 @@ export function sessionToolScopeMeta(
   const result = meta ? (JSON.parse(JSON.stringify(meta)) as Record<string, unknown>) : undefined;
   if (result && matchProfile(agentCommand)?.metaSystemPrompt) {
     const claude = result.claudeCode as { options: Record<string, unknown> };
-    // Claude retries a turn that ends with no visible text inside its SDK unless
-    // a terminal MCP call succeeded. The no_reply_needed handler refuses while a
-    // person is owed a reply (docs/claude-silent-wake-proof.md).
     claude.options.env = {
       // Claude's native elapsed-silence reminder ignores server wake provenance.
       // Beeline's turn prompt owns whether a human is owed a reply.
       CLAUDE_CODE_SILENT_TURN_REMINDER: '0',
       // Claude's native background-task wake starts prompts Beeline never issued.
       CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
-      CLAUDE_CODE_TERMINAL_MCP_TOOLS: [...new Set([
-        ...terminalTools.split(',').map(name => name.trim()).filter(Boolean),
-        CLAUDE_SILENT_TERMINAL_TOOL,
-      ])].join(','),
+      CLAUDE_CODE_TERMINAL_MCP_TOOLS: terminalTools,
     };
   }
   return result;
@@ -218,9 +211,6 @@ export function sessionToolScopeMeta(
 export function harnessReadsMetaSystemPrompt(agentCommand: string | undefined): boolean {
   return matchProfile(agentCommand)?.metaSystemPrompt === true;
 }
-
-/** Model-visible name of the Beeline silent terminal tool in a Claude session. */
-const CLAUDE_SILENT_TERMINAL_TOOL = `mcp__${BEELINE_AGENT_MCP_SERVER_NAME}__no_reply_needed`;
 
 function matchProfile(agentCommand: string | undefined): ToolScopeProfile | undefined {
   if (!agentCommand) return undefined;

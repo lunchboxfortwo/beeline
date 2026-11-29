@@ -1,3 +1,4 @@
+import { beelineManagedSkills as managedSkillsForSilence } from '@beeline/api-contract/beeline-guides';
 import { describe, expect, it, PROMPT_SURFACES, SESSION_SECTIONS, SESSION_BUDGET_BYTES, TURN_SECTIONS, assembleSessionPrompt, assembleTurnPrompt, sessionSections, CORNER_REVIEWER_SESSION_INSTRUCTION, CORNER_CHECKS_NUDGE, cornerMergeInstruction, cornerReviewerInstruction, cornerHasRepositoryWork, CORNER_REVIEWER_AUTHOR_MERGE, renderReplyContext, HOST_EMULATOR_RULE, beelineConnectSkillMarkdown, beelineManagedSkills, beelineReviewSkillMarkdown, soul, repositoryBrief, SESSION_VARIANTS, memory, TURN_VARIANTS, codexOf, sentences, repeatedTopics, fixtureScope4, fixtureScope5, fixtureScope6, fixtureScope9, fixtureScope10 } from './test-support-prompt-assembly.test-support.js';
 import * as promptRules from "./prompt-assembly.js";
 
@@ -79,20 +80,35 @@ const scope4 = fixtureScope4();
 describe('thread wake reporting (Reproduction schedule-silence-4)', () => {
 const scope5 = fixtureScope5();
 
+  it('never asks an agent for silence its harness cannot honor (Reproduction claude-silent-wake-29nov)', () => {
+    const silence = /end silently|do not print|do not reply|say nothing|no_reply_needed/i;
+    for (const surface of PROMPT_SURFACES) {
+      const session = assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand: 'claude-agent-acp' });
+      expect(session.systemPrompt, surface).not.toMatch(silence);
+      for (const commandReason of ['corner_closed', 'schedule', 'subscribed_event', 'corner_check', 'report'])
+        expect(assembleTurnPrompt({ surface, sessionPrefix: session.turnPrefix, task: { body: 'Wake', commandReason } }).text, `${surface} ${commandReason}`).not.toMatch(silence);
+    }
+    for (const skill of managedSkillsForSilence('test', { isReviewer: true })) expect(skill.content, skill.name).not.toMatch(silence);
+  });
+
   it.each(['report', 'order', 'resume', 'watched_corner', 'corner_check', 'schedule', 'subscribed_event', 'system', 'corner_background_tool', 'corner_brief_revision'])('makes a %s wake quiet without a progress nudge', (commandReason) => {
     const text = assembleTurnPrompt({ surface: 'room', task: { body: 'Handle this wake', commandReason } }).text;
     expect(text).toContain('Do not post an update merely because time has passed');
-    expect(text).toContain('call no_reply_needed if your tools include it, then end silently');
+    expect(text).not.toContain('no_reply_needed');
+    expect(text).toContain('If this needs no action, say so in one short line.');
+    expect(text).not.toMatch(/end silently|do not print|do not reply/i);
     expect(text).not.toContain("The user hasn't heard from you in a while");
   });
 
-  it.each(['room', 'dm', 'code-corner'] as const)('explicitly instructs a corner_closed wake on %s not to print any message if no work is pending', (surface) => {
+  it.each(['room', 'dm', 'code-corner'] as const)('asks a corner_closed wake on %s for one short line when no action is needed', (surface) => {
     const text = assembleTurnPrompt({
       surface,
       task: { body: 'Thread #fix (id) merged and closed.', commandReason: 'corner_closed' },
     }).text;
-    expect(text).toContain('Do not print any message in this turn if you have no pending work on this basis; call no_reply_needed if your tools include it, then end silently.');
+    expect(text).toContain('A thread you commanded closed. If this needs no action, say so in one short line.');
+    expect(text).not.toMatch(/end silently|do not print|do not reply/i);
     expect(text).not.toContain('Reply to the human message');
+    expect(text).not.toContain('no_reply_needed');
   });
 
   it.each(['human_tag', 'direct_message'])('preserves the reply owed on a %s turn', (commandReason) => {
@@ -786,7 +802,7 @@ const scope9 = fixtureScope9();
         ...(reviewerTarget ? { reviewerTarget } : {}),
         task: { body: 'GitHub passed a check on abc', outsideEvent: { kind: 'check-passed', payload: {} } as never },
       }).text;
-    expect(turn()).toContain('say nothing unless you push a fix');
+    expect(turn()).toContain('the fix you pushed, checks="unknown", or that no action is needed');
     const review = turn('Checks are green on PR #7 at abc.');
     expect(review).toContain('Checks are green on PR #7 at abc.');
     expect(review).not.toContain('push a fix');
@@ -809,14 +825,15 @@ const scope9 = fixtureScope9();
 
   it('uses turn text for the verdict and approves the exact head through approve_merge', () => {
     const skill = beelineReviewSkillMarkdown('test');
-    expect(skill).toContain('If you cannot finish the review, send message(type:blocked, text) with the next step for the implementer, then end silently.');
+    expect(skill).toContain('If you cannot finish the review, send message(type:blocked, text) with the next step for the implementer, then say in one short line that you sent it.');
+    expect(skill).not.toMatch(/end silently/i);
     for (const text of [
       cornerReviewerInstruction({ isReviewer: true, pullRequestNumber: 7, headSha: 'abc' })!,
       skill,
     ]) {
       expect(text).toContain('Write your verdict and findings as your turn text');
       expect(text).toContain('The server wakes the implementer with the review result');
-      expect(text).toContain('call approve_merge with the exact reviewed head SHA and your verdict as text, then end silently');
+      expect(text).toContain('call approve_merge with the exact reviewed head SHA and your verdict as text, then end the turn');
       expect(text).not.toMatch(/message\(type:normal\b/);
     }
   });

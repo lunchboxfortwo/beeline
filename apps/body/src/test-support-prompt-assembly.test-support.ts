@@ -221,7 +221,7 @@ home,
 }
 export function fixtureScope5() {
 
-  const silence = 'say nothing unless you push a fix';
+  const silence = 'the fix you pushed, checks="unknown", or that no action is needed';
 
   const session = assembleSessionPrompt({
     surface: 'code-corner', agentName: 'Bee', agentCommand: 'codex-acp', brief: repositoryBrief,

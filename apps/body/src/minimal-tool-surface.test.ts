@@ -12,7 +12,6 @@ import { combinationSummary } from './minimal-tool-surface-repository-tools.js';
 import { drawAvatarSkillMarkdown } from './draw-avatar-skill.js';
 import { beelineManagedSkills } from '@beeline/api-contract/beeline-guides';
 import { assembleSessionPrompt, PROMPT_SURFACES } from './prompt-assembly.js';
-import { harnessReadsMetaSystemPrompt } from './harness-tool-scope.js';
 
 const harnesses = ['claude-agent-acp', 'claude-code-acp', 'codex-acp', 'pi-acp', 'grok', 'buzz-agent', 'cursor-acp-bridge'];
 const missingOnClaude = ['request_grant', 'connect', 'app_tool', 'wake', 'remember', 'revise_thread', 'create_work_item', 'update_work', 'message'];
@@ -30,9 +29,7 @@ describe('Beeline tool surface across harnesses', () => {
   it.each(harnesses)('%s receives every tool named by its prompt', agentCommand => {
     for (const surface of PROMPT_SURFACES) {
       const corner = surface.endsWith('corner');
-      // Claude sessions also mount the silent terminal tool their prompt names.
-      const silent = harnessReadsMetaSystemPrompt(agentCommand);
-      const tools = agentToolsFor(true, surface === 'dm', corner, surface === 'code-corner', true, true, true, false, false, silent);
+      const tools = agentToolsFor(true, surface === 'dm', corner, surface === 'code-corner', true, true, true);
       // Claude Code can drop a tool whose root schema has a combinator. Pi
       // accepts the same schema: this was Ruby's exact 28 -> 22 discrepancy.
       const accepted = tools.filter(tool => rootCombinators.every(key => !(key in tool.inputSchema)));
@@ -48,8 +45,7 @@ describe('Beeline tool surface across harnesses', () => {
       }
       const prompt = assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand }).systemPrompt;
       const inventory = prompt.match(/^Beeline tools: (.+)\.$/m)?.[1]?.replaceAll('`', '').split(/,\s*/);
-      const core = agentToolsFor(true, surface === 'dm', corner, surface === 'code-corner', false, true, true, false, false, silent);
-      expect(inventory?.includes('no_reply_needed')).toBe(silent);
+      const core = agentToolsFor(true, surface === 'dm', corner, surface === 'code-corner', false, true, true);
       expect(inventory).toEqual(core.map(tool => tool.name));
       for (const name of inventory ?? []) expect(accepted.map(tool => tool.name)).toContain(name);
     }

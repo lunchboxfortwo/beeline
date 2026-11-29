@@ -139,7 +139,6 @@ export class AgentRunner {
           return item ? {
             roomId: item.roomId, requestId: item.turnRequestId, taskId: item.rootCommandId, itemId: item.id,
             promptSectionIds: session.promptSectionIds,
-            silenceAllowed: session.silenceAllowed(),
           } : null;
         }
         if (input.action === 'context') {

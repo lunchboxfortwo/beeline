@@ -9,8 +9,3 @@ export function nonhumanSilentWake(reason: unknown): boolean {
     'joined', 'join_probe', 'tagged_lifecycle_retry', 'tagged_lifecycle_restart', 'corner_lifecycle',
   ].includes(reason);
 }
-
-/** A turn may end silently only when it answers at least one command and every command is a nonhuman wake. */
-export function silenceAllowedFor(commands: readonly { readonly reason?: unknown }[]): boolean {
-  return commands.length > 0 && commands.every(command => nonhumanSilentWake(command.reason));
-}

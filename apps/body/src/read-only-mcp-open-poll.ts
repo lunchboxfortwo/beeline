@@ -42,7 +42,6 @@ import {
   grantRunDepsFromEnv,
   requiredEnv,
   operatorAgentTools,
-  silentToolMounted,
 } from './read-only-mcp.js';
 
 /** open_poll: Room/corner only; a plurality is a fact, never a mandate. */
@@ -143,7 +142,6 @@ export function advertisedAgentTool(name: string): ToolDefinition {
     process.env.BEELINE_NATIVE_IO_PROVEN === '1',
     false,
     operatorAgentTools(),
-    silentToolMounted(),
   ).find((tool) => tool.name === name);
   if (!tool) throw new Error(`unknown or unavailable tool: ${name}; use only advertised tools`);
   return tool;
@@ -700,7 +698,6 @@ async function executeResourceTool(
     case 'run_granted_command':
     case 'workspace':
     case 'store_secret':
-    case 'no_reply_needed':
       return execute(name);
     default:
       throw new Error(`unknown tool: ${name}; use only tools/list names`);

@@ -1,5 +1,20 @@
 # Claude silent wake proof
 
+## Current state (November 29, 2026)
+
+The Beeline agent surface has no silence tool. PR #150 removed
+`no_reply_needed` and its `CLAUDE_CODE_TERMINAL_MCP_TOOLS` entry, and the
+owner chose not to restore it. Claude's SDK therefore retries any turn that
+ends with no visible text, so a Claude agent always posts something. Wake
+instructions match that: "If this needs no action, say so in one short line."
+They never ask an agent to end silently. Other harnesses may still finish an
+empty turn without posting.
+
+The `npm run prove:claude-silent-wake` script described below was removed in
+#3655. The rest of this page records the earlier proof (reproduction
+`claude-silent-wake-29nov` is the latest observation of the retry).
+
+
 Reproduction `claude-native-thinking-only-20261013`: a worker-report wake
 ends with thinking only. Native Claude 2.1.293 injects the exact sentence
 “Your previous response had no visible output. Please continue and produce a
@@ -33,13 +48,10 @@ npm run prove:claude-silent-wake -- /absolute/path/to/installed/claude-agent-acp
 ```
 
 An optional second argument selects a native Claude executable, for example
-the installed 2.1.332 binary, instead of the SDK's bundled executable.
+the installed 2.1.296 binary, instead of the SDK's bundled executable.
 
 The Linux proof clears inherited environment, isolates HOME/XDG and cwd, uses
 a fake local Messages API and fake key, and mounts the built Beeline MCP server.
-A fake session server answers the tool's current-command lookup the way the
-helper does, using the built `silenceAllowedFor` rule. Claude's session-title
-side request is answered apart from the turn.
 It saves raw observations in the printed temporary evidence directory. It does
 not start, pair, update or restart a production helper, contact the Beeline
 server, or ask a real model to decide whether to reply.
@@ -77,17 +89,10 @@ human; human silence-tool refusals and provider failures remain covered.
 ## Integration limits
 
 `CLAUDE_CODE_TERMINAL_MCP_TOOLS` is proven against installed Claude 2.1.293,
-SDK 0.3.293 and ACP 0.89.1, and again on November 29, 2026 against Claude
-2.1.332, SDK 0.3.330 and ACP 0.110.0. It is not listed in the public environment
-reference; this is a runtime-proven integration, not a documented stable per-turn API.
-The exact model-visible name is `mcp__beeline-agent__no_reply_needed`; only
-Claude sessions mount it (`BEELINE_SILENT_TOOL=1`).
-The handler asks the helper for the current turn every time, including after
-retained sessions switch to human input, and refuses unless every command in
-the turn is a nonhuman wake. It makes no server write. Every new
+SDK 0.3.293 and ACP 0.89.1. It is not listed in the public environment reference;
+this is a runtime-proven integration, not a documented stable per-turn API.
+The exact model-visible name is `mcp__beeline-agent__no_reply_needed`.
+The handler checks the current command file every time, including after
+retained sessions switch to human input. It makes no server write. Every new
 Claude session receives the declaration; a helper release restart creates new
 ACP processes rather than retaining a process with the previous declaration.
-
-PR #150 removed the tool and its declaration, so every silent wake posted the
-SDK's forced retry text (reproduction `claude-silent-wake-29nov`). The tool is
-restored for Claude sessions only.
