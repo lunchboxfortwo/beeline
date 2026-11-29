@@ -1,5 +1,6 @@
-import { formatSystemLine, type SystemEvent } from '@beeline/api-contract/phone';
+import type { SystemEvent } from '@beeline/api-contract/phone';
 import type { SqlDatabase } from './database.js';
+import { restateSystemLines, systemLine } from './system-line.js';
 
 /**
  * The one corner-title write, shared by a person renaming a corner and by the
@@ -16,28 +17,22 @@ export async function writeCornerTitle(
 
 /**
  * Opening lines ("opened ↳name") follow the corner's current name. Only the
- * name changes: lifecycle outcomes stay historical, and an objective is
- * rewritten only where the card stored a copy of the old name.
+ * name changes; lifecycle outcomes and stored objectives stay historical, and
+ * Room reads already show the name in place of the objective.
  */
 async function renameCornerOpenings(database: SqlDatabase, cornerId: string, title: string) {
-  const openings = await database.query<{ id: string; system_event: SystemEvent | null }>(
-    `SELECT id,system_event FROM messages
-     WHERE card_type='daemon-fact' AND card->>'cornerId'=$1 AND card->>'type'='corner-open'
-       AND deleted_at IS NULL AND card->>'name' IS DISTINCT FROM $2`,
-    [cornerId, title],
-  );
-  for (const opening of openings.rows) {
-    const event = opening.system_event?.object
-      ? { ...opening.system_event, object: { ...opening.system_event.object, text: title } }
-      : opening.system_event;
-    await database.query(
-      `UPDATE messages SET
-         card=card || jsonb_build_object('name',$2::text)
-           || CASE WHEN card->>'objective'=card->>'name' THEN jsonb_build_object('objective',$2::text) ELSE '{}'::jsonb END,
-         system_event=$3::jsonb,
-         text=COALESCE($4,text)
-       WHERE id=$1`,
-      [opening.id, title, event ? JSON.stringify(event) : null, event?.object ? formatSystemLine(event) : null],
-    );
-  }
+  const rows = (await database.query<{ id: string; card: Record<string, unknown>; system_event: SystemEvent | null }>(
+    `SELECT id,card,system_event FROM messages
+     WHERE card_type='daemon-fact' AND card->>'cornerId'=$1 AND deleted_at IS NULL`,
+    [cornerId],
+  )).rows.filter(row => row.card.type === 'corner-open' && row.card.name !== title);
+  const card = (row: (typeof rows)[number]) => ({ ...row.card, name: title });
+  await restateSystemLines(database, rows.flatMap(row => row.system_event?.object ? [{
+    id: row.id,
+    card: card(row),
+    phrase: { ...row.system_event, object: { ...row.system_event.object, text: title } },
+  }] : []));
+  // Openings written before the line grammar carry only the card.
+  await systemLine(database, { operation: 'update', rows: rows.flatMap(row =>
+    row.system_event?.object ? [] : [{ id: row.id, card: card(row) }]) });
 }

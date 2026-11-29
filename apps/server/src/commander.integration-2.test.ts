@@ -179,11 +179,11 @@ it('renames Room opening lines while their other facts stay historical and goals
       name, objective }, actor);
     expect(await readCornerObjective(rootFixture.db, opened.cornerId)).toBe(objective);
     expect((await rootFixture.db.query(others, [openingIds])).rows).toEqual(stored);
-    // Only the name moves: a stored objective that was not the old name stays.
+    // Only the name moves; stored objectives stay and reads show the name.
     const cards = new Map((await rootFixture.db.query<{ id: string; card: Record<string, unknown> }>(
       `SELECT id,card FROM messages WHERE id=ANY($1::text[])`, [openingIds])).rows.map(row => [row.id, row.card]));
     expect(cards.get('goal-card')).toMatchObject({ name, objective: 'Build the widget', sourceMessageId: 'source' });
-    expect(cards.get('legacy-opening')).toMatchObject({ name, objective: name });
+    expect(cards.get('legacy-opening')).toMatchObject({ name, objective: 'Widget' });
     const lines = (await rootFixture.db.query<{ text: string; system_event: { object?: { text?: string; id?: string } } }>(
       `SELECT text,system_event FROM messages WHERE id=ANY($1::text[]) AND system_event IS NOT NULL`, [openingIds])).rows;
     expect(lines.length).toBeGreaterThan(0);
