@@ -1,4 +1,5 @@
 import { isPillMessage, isSystemLine } from './transcript-pills';
+import { transcriptCardAuthor } from './transcript-card-author';
 /**
  * A voice announces itself once per run, not once per paragraph.
  *
@@ -106,6 +107,14 @@ export function ledgerSpeakerKey(
   message: LedgerAttributionMessage,
   knownAgentPubkeys: ReadonlySet<string>,
 ): string | null {
+  // A card with its author in the speaker gutter is that author's entry, so
+  // it opens or continues their run like a message does.
+  const cardAuthor = message.corner || message.pillRun
+    ? undefined
+    : transcriptCardAuthor(message as unknown as Parameters<typeof transcriptCardAuthor>[0]);
+  if (cardAuthor !== undefined) {
+    return cardAuthor ? `${cardAuthor.kind === 'agent' ? 'agent' : 'person'}:${cardAuthor.pubkey}` : null;
+  }
   if (
     message.corner ||
     message.roomUpdate ||

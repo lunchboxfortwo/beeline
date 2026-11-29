@@ -24,7 +24,7 @@ vi.mock('@/components/buzz/ComputerSession', () => ({ openComputerSessionViewer:
 vi.mock('@/components/buzz/ArtifactCard', () => ({ ArtifactCard: vi.fn(() => null), openArtifactViewer: vi.fn(() => null) }));
 vi.mock('@/components/buzz/ArtifactViewer', () => ({ ArtifactViewerScreen: vi.fn(() => null) }));
 vi.mock('@/components/buzz/IndexRow', () => ({ ContentTarget: vi.fn((props: any) => React.createElement('Pressable', props, props.children)) }));
-vi.mock('@/components/buzz/AgentApprovalCard', () => ({ AgentApprovalCard: vi.fn(() => null), approvalAudience: vi.fn(() => null), approvalDecisionNote: vi.fn(() => null) }));
+vi.mock('@/components/buzz/AgentApprovalCard', () => ({ AgentApprovalCard: vi.fn(() => null), approvalAudience: vi.fn(() => null), approvalDecisionNote: vi.fn(() => null), AgentCardLine: vi.fn(({ children }: { children: unknown }) => children) }));
 vi.mock('@/components/buzz/ActivityTimeline', () => ({ ActivityTimeline: vi.fn(() => null), TurnStepsLine: vi.fn(() => null) }));
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: vi.fn(() => null) }));
 vi.mock('@/components/buzz/MessageReactionRoster', () => ({ MessageReactionRoster: vi.fn(() => null) }));
@@ -41,7 +41,7 @@ vi.mock('@/buzz/viewer-conversation', () => ({ currentViewerConversation: vi.fn(
 vi.mock('@/buzz/draft-settle', () => ({ draftRequestId: vi.fn(() => null), provisionalDraftKey: vi.fn(() => null), rememberProvisionalDraft: vi.fn(() => null), takeProvisionalDraft: vi.fn(() => null) }));
 vi.mock('@/buzz/use-transcript-stamp', () => ({ useTranscriptStamp: vi.fn(() => null) }));
 // Keep the card boundary small while exercising the production choice plates.
-vi.mock('@/components/buzz/TranscriptCard', () => ({ TranscriptCard: 'TranscriptCard' }));
+vi.mock('@/components/buzz/TranscriptCard', async () => ({ TranscriptCard: 'TranscriptCard', transcriptCardInGutter: (await import('react')).createContext(false) }));
 
 // Draw both swipe panels; the test opens them as a drag does.
 const swipe = vi.hoisted(() => ({ props: null as any }));

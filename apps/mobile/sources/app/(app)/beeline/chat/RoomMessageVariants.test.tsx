@@ -27,7 +27,7 @@ vi.mock('@/components/buzz/ComputerSession', () => ({ openComputerSessionViewer:
 vi.mock('@/components/buzz/ArtifactCard', () => ({ ArtifactCard: vi.fn(() => null), openArtifactViewer: vi.fn(() => null) }));
 vi.mock('@/components/buzz/ArtifactViewer', () => ({ ArtifactViewerScreen: vi.fn(() => null) }));
 vi.mock('@/components/buzz/IndexRow', () => ({ ContentTarget: vi.fn((props: any) => React.createElement('Pressable', props, props.children)) }));
-vi.mock('@/components/buzz/AgentApprovalCard', () => ({ AgentApprovalCard: vi.fn(() => null), approvalAudience: vi.fn(() => null), approvalDecisionNote: vi.fn(() => null) }));
+vi.mock('@/components/buzz/AgentApprovalCard', () => ({ AgentApprovalCard: vi.fn(() => null), approvalAudience: vi.fn(() => null), approvalDecisionNote: vi.fn(() => null), AgentCardLine: vi.fn(({ children }: { children: unknown }) => children) }));
 vi.mock('@/components/buzz/ActivityTimeline', () => ({ ActivityTimeline: vi.fn(() => null), TurnStepsLine: vi.fn(() => null) }));
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: vi.fn(() => null) }));
 vi.mock('@/components/buzz/MessageReactionRoster', () => ({ MessageReactionRoster: vi.fn(() => null) }));
@@ -50,6 +50,7 @@ vi.mock('@/buzz/draft-settle', () => ({ draftRequestId: vi.fn(() => null), provi
 vi.mock('@/buzz/use-transcript-stamp', () => ({ useTranscriptStamp: vi.fn(() => null) }));
 // Keep the card boundary small while exercising the production choice plates.
 vi.mock('@/components/buzz/TranscriptCard', () => ({
+  transcriptCardInGutter: React.createContext(false),
   TranscriptCard: (props: any) => React.createElement('TranscriptCard', props,
     React.createElement('Text', { testID: props.footerNoteTestID }, props.footerNote),
     props.media,
@@ -61,6 +62,7 @@ vi.mock('@/components/buzz/TranscriptCard', () => ({
 
 import { ChoiceCard, SwipeToReply } from './RoomMessageVariants';
 import { OrdinaryLedgerMessage } from './RoomMessageVariants-ordinary-ledger-message';
+import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
 import { ArtifactCard } from '@/components/buzz/ArtifactCard';
 import { LedgerEntry, LedgerSteer } from '@/components/buzz/Ledger';
 import { NewMessageMaterialize } from '@/components/buzz/MonoHull';
@@ -637,6 +639,23 @@ function ordinaryProps(): React.ComponentProps<typeof OrdinaryLedgerMessage> {
     deliveryFailed: false, onChannelReference() {}, onReply() {}, onCopy() {}, onDismiss() {},
   };
 }
+
+it('puts a thread proposal on the prose column with the agent face in the speaker gutter', () => {
+  const props = ordinaryProps();
+  const row: ChatDisplayMessage = { ...props.message, id: 'proposal', isUser: false, isAgentAuthor: true,
+    pubkey: choice.agent.pubkey, text: 'Proposed corner: cards-text-column — Put transcript cards on the text column' };
+  for (const continued of [false, true]) {
+    vi.mocked(AgentCardLine).mockClear();
+    act(() => { renderer = create(<OrdinaryLedgerMessage {...props} continued={continued} message={row} />); });
+    const line = vi.mocked(AgentCardLine).mock.calls.at(-1)?.[0] as any;
+    expect(line.gutter).toBe(true);
+    expect(line.continued).toBe(continued);
+    expect(Boolean(line.sender?.mark)).toBe(!continued);
+    const card = renderer.root.findByType('TranscriptCard').props;
+    expect(card.testID).toBe('corner-proposal-proposal');
+    expect(card.identity).toBeUndefined();
+  }
+});
 
 it.each([
   { text: '', prefix: '' },

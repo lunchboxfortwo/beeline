@@ -26,6 +26,7 @@ vi.mock('@/components/buzz/GitHubMark', () => ({ GitHubMark: () => null }));
 vi.mock('./ChevronGlyph', () => ({ ChevronGlyph: () => null, CHEVRON_ROW_SIZE: 14 }));
 vi.mock('./IndexRow', () => ({
   InlineRow: ({ children }: any) => <>{children}</>,
+  ContentTarget: ({ children }: any) => <>{children}</>,
   TranscriptNavigationRow: ({ children, primary, trailing, testID }: any) => React.createElement('Pressable', {
     testID, onPress: primary?.onPress ?? trailing?.onPress,
   }, children),

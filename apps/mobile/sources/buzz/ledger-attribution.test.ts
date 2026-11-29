@@ -67,6 +67,23 @@ describe('ledger attribution runs', () => {
     }
   });
 
+  it('counts a card as its asking agent\'s entry in the speaker run', () => {
+    const known = new Set(['hoots']);
+    const key = (message: LedgerAttributionMessage) => ledgerSpeakerKey(message, known);
+    const gate = { id: 'gate', pubkey: 'system', choice: { mode: 'question', runId: 'run', agent: { kind: 'agent', pubkey: 'hoots' } } };
+    const grant = { id: 'grant', pubkey: 'system', grantRequest: { agent: { pubkey: 'lumen', kind: 'agent', name: 'Lumen' } } };
+    expect(key(gate as LedgerAttributionMessage)).toBe('agent:hoots');
+    expect(key(grant as LedgerAttributionMessage)).toBe('agent:lumen');
+
+    const continued = continuedSpeakerIds([
+      { id: 'before', speaker: key({ id: 'before', pubkey: 'hoots' }) },
+      { id: 'gate', speaker: key(gate as LedgerAttributionMessage) },
+      { id: 'after', speaker: key({ id: 'after', pubkey: 'hoots' }) },
+      { id: 'grant', speaker: key(grant as LedgerAttributionMessage) },
+    ]);
+    expect([...continued]).toEqual(['gate', 'after']);
+  });
+
   it('always announces the first message from a new speaker', () => {
     const knownAgents = new Set(['hoots', 'lumen']);
     const continued = continuedSpeakerIds([
