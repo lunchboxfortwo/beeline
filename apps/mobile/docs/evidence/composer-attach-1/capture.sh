@@ -27,8 +27,8 @@ print(f'field=\"{t}\" composer-chips={chips} loading-row={loading}')
 }
 $A exec-out screencap -p > "$out/android-bone-$side-1-ready.png"; dump 1-ready
 bounds=$(grep -o 'resource-id="chat-send"[^>]*bounds="[^"]*"' "/tmp/ca1-$side-1-ready.xml" | grep -o 'bounds="[^"]*"' | grep -o '[0-9]\+' | tr '\n' ' ')
-set -- $bounds
-$A shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+read -r x1 y1 x2 y2 <<< "$bounds"
+$A shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
 sleep 0.8
 $A exec-out screencap -p > "$out/android-bone-$side-2-sending.png"; dump 2-sending
 sleep 7
