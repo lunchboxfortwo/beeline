@@ -602,6 +602,26 @@ export async function promoteBacklogTaskRow(
   }
 }
 
+/** Record an activity entry and clear work-assignment marks when resuming an existing parked thread without altering its stored title, objective, or assignee. */
+export async function recordBacklogThreadResumedRow(
+  db: SqlDatabase,
+  cornerId: string,
+  actorId: string,
+): Promise<void> {
+  await db.query("SELECT set_config('beeline.work_actor',$1,true)", [actorId]);
+  const updated = await db.query(
+    `UPDATE work_items SET completed_at=NULL,updated_at=now() WHERE id=$1::text`,
+    [cornerId],
+  );
+  if ((updated.rowCount ?? 0) > 0) {
+    await db.query(
+      `INSERT INTO work_item_entries(work_item_id,author_id,kind,text) VALUES($1,$2,'event','moved this to In progress')`,
+      [cornerId, actorId],
+    );
+  }
+  await clearWorkAssignmentMarks(db, cornerId, 'answered');
+}
+
 /** Cancel active commands/turns, abandon workflows, and clear open thread asks when parking in Backlog. */
 export async function parkThreadInBacklog(
   tx: SqlDatabase,

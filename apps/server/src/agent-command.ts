@@ -427,8 +427,7 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
   const input = 'text' in raw ? { ...raw, text: pgText<typeof raw.text>(raw.text) } as typeof raw : raw.privatePayload
     ? { ...raw, privatePayload: { ...raw.privatePayload, text: pgText(raw.privatePayload.text) } } : raw;
   const db = new CornerAccessDatabase(database);
-  let unparkCornerId: string | undefined;
-  const result = await db.transaction(async db => {
+  return db.transaction(async db => {
     const post = 'kind' in input && input.kind === 'post', order = 'kind' in input && input.kind === 'order', delivery = 'kind' in input && input.kind === 'delivery';
     const command = !post && !order && !delivery ? input as DeliveryInput : undefined;
     const parent = input.parent;
@@ -518,11 +517,7 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
       return { messageId: saved.stored ? saved.id : undefined, createdAt: saved.stored ? saved.createdAt : undefined,
         queued: false, published: saved.stored, receipt: saved.receipt, woken:saved.woken, notWoken:saved.notWoken };
     }
-    if (post) {
-      const saved = await postMessage(db, input, chat);
-      if (saved.stored && !saved.stopped && chat.parent_id && !chat.archived && chat.backlog && (input.presentation ?? 'message') === 'message') unparkCornerId = chat.id;
-      return saved;
-    }
+    if (post) return postMessage(db, input, chat);
     if (order) {
       if (candidates.length !== 1) return { id:parent?.id ?? hash(`order-feedback:${chat.id}:${input.authorId}`), createdAt:Math.floor(Date.now()/1000),
         feedback:`name which agent this order is for: ${audience.filter(member=>member.kind==='agent').map(member=>`@${member.handle ?? member.id}`).sort().join(', ')}` };
@@ -531,8 +526,6 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
     }
     return insertAgentCommand(db, command!, chat);
   });
-  if (unparkCornerId) await (await import('./corner-lifecycle.js')).advanceCorner(db, unparkCornerId, { kind: 'backlog', backlog: false });
-  return result;
 }
 async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Promise<QueuedPostReceipt> {
   assertMemberTranscript(input.authorId, input.presentation);
@@ -551,7 +544,7 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Prom
   const id = existing && (existing.author_id !== input.authorId || existing.room_id !== input.roomId ||
       existing.text !== input.text || json(existing.attachments) !== attachments)
     ? hash(`message:${original}:${input.authorId}:${input.roomId}:${input.text}:${attachments}`) : original;
-  const saved = (await db.query<{ id: string; created_at: Date; reply_to_message_id:string|null }>(
+  const inserted = (await db.query<{ id: string; created_at: Date; reply_to_message_id:string|null }>(
      `INSERT INTO messages(id,room_id,author_id,text,attachments,source_client,presentation,request_id,card,reply_to_message_id,root_message_id,legacy_event,card_type,agent_model)
      SELECT $1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9::jsonb,parent.id,COALESCE(parent.root_message_id,parent.id),$11::jsonb,$12,
        (SELECT selected_model FROM agents WHERE agent_id=$3)
@@ -560,7 +553,8 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Prom
     [id, chat.id, input.authorId, input.text, attachments, input.sourceClient ? json(input.sourceClient) : author?.client_id ? json({id:author.client_id,name:author.client_name}) : null,
       input.presentation ?? 'message', input.requestId ?? null, input.card ? json(input.card) : null, input.replyTo ?? null, input.tags ? json(input.tags) : null,input.cardType ?? null,
       input.parent?.message?.id ?? input.parent?.id ?? null,input.origin?.place ?? null],
-  )).rows[0] ?? (await db.query<{ id:string; created_at:Date; reply_to_message_id:string|null }>(
+  )).rows[0];
+  const saved = inserted ?? (await db.query<{ id:string; created_at:Date; reply_to_message_id:string|null }>(
     'SELECT id,created_at,reply_to_message_id FROM messages WHERE id=$1',[id])).rows[0]!;
   // A reply tool records the committed answer for this request. Progress in
   // another place and private agent reports do not spend its return obligation.
@@ -628,6 +622,8 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Prom
     if (item) commands.push(item);
     woken.push(member.handle ?? member.id);
   }
+  if (inserted && !stops.length && chat.parent_id && !chat.archived && chat.backlog && (input.presentation ?? 'message') === 'message')
+    await (await import('./corner-lifecycle.js')).advanceCorner(db, chat.id, { kind: 'backlog', backlog: false });
   return { id, createdAt: Math.floor(new Date(saved.created_at).getTime() / 1000), commands, woken, stopped: stops.length > 0,
     notWoken: handles.filter(handle => !isChannelMentionToken(handle) && !explicit.some(member => member.handle === handle))
       .map(handle => ({ handle, reason: 'not a current member' })),

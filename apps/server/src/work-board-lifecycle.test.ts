@@ -214,7 +214,15 @@ describe('unified work lifecycle', () => {
     expect((await phone.readCorners(chat, lunchbox, false, true))?.corners).toEqual([]);
     expect((await daemon.execute('listRoomCorners', { roomId: chat, activeOnly: true }, ruby)).corners).toEqual([]);
     expect((await readOpenBacklogTasks(db, chat, ruby, 15)).map((t) => t.id)).toContain(taskId);
-    // Passing a parked backlog thread ID to open_thread resumes and returns that same thread (and retries idempotently).
+    // Passing a parked backlog thread ID to open_thread resumes and returns that same thread while preserving
+    // its existing brief, objective, and implementer (cannot bypass revise_thread or claim_thread).
+    const otherAgent = 'd'.repeat(64);
+    await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Sol','sol')`, [otherAgent]);
+    await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [otherAgent, lunchbox]);
+    await db.query(
+      `INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$2,'member'),($1,$3,$2,'member')`,
+      [workspace, otherAgent, chat],
+    );
     const resumeAskId = '8'.repeat(64);
     await db.query(
       `INSERT INTO messages(id,room_id,author_id,text,presentation) VALUES($1,$2,$3,'@ruby resume squire','message')`,
@@ -226,15 +234,27 @@ describe('unified work lifecycle', () => {
       roomId: chat,
       requestId: resumeReqId,
       name: 'squire-5618-fix',
-      objective: 'Resume task.',
-      implementer: 'ruby',
+      objective: 'Attempted overwrite objective.',
+      implementer: 'sol',
       workItems: [taskId],
-      brief: { spec: '## Intent\nResume.' },
+      brief: { spec: '## Intent\nAttempted overwrite brief.' },
     };
     const resumed = await daemon.execute('createCorner', resumeInput, ruby);
-    expect(resumed).toMatchObject({ cornerId: taskId, name: 'squire-5618-fix' });
+    expect(resumed).toMatchObject({ cornerId: taskId, name: 'squire-5618-fix', implementer: 'ruby' });
     expect(resumed.receipt).toContain('Resumed thread squire-5618-fix');
-    expect((await currentCornerBrief(db, taskId))?.revision).toBe(2);
+    // Existing brief revision, spec, objective, and recorded implementer stay intact.
+    const preservedBrief = await currentCornerBrief(db, taskId);
+    expect(preservedBrief?.revision).toBe(1);
+    expect(preservedBrief?.spec).toContain('Keep one UUID and name across every column.');
+    expect(preservedBrief?.spec).not.toContain('Attempted overwrite brief.');
+    expect((await readWorkThread(db, taskId, lunchbox))[0]).toMatchObject({
+      id: taskId,
+      objective: 'Keep one UUID and name across every column.',
+      state: 'in-progress',
+    });
+    expect(
+      (await db.query<{ implementer_agent_id: string | null }>('SELECT implementer_agent_id FROM corner_facts WHERE corner_id=$1', [taskId])).rows[0]?.implementer_agent_id,
+    ).toBe(ruby);
     expect((await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat)).toMatchObject({
       cornerCount: 1,
       openCorners: [expect.objectContaining({ id: taskId })],
@@ -246,10 +266,14 @@ describe('unified work lifecycle', () => {
       (await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND state='pending'`, [taskId, ruby]))
         .rowCount,
     ).toBe(1);
-    // Retrying the same open_thread call returns the resumed thread idempotently without adding a third brief revision or duplicate opening card.
+    expect(
+      (await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND state='pending'`, [taskId, otherAgent]))
+        .rowCount,
+    ).toBe(0);
+    // Retrying the same open_thread call returns the resumed thread idempotently without adding a brief revision or duplicate opening card.
     const retried = await daemon.execute('createCorner', resumeInput, ruby);
-    expect(retried).toMatchObject({ cornerId: taskId, name: 'squire-5618-fix' });
-    expect((await currentCornerBrief(db, taskId))?.revision).toBe(2);
+    expect(retried).toMatchObject({ cornerId: taskId, name: 'squire-5618-fix', implementer: 'ruby' });
+    expect((await currentCornerBrief(db, taskId))?.revision).toBe(1);
     expect(
       (
         await db.query(

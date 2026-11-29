@@ -142,7 +142,9 @@ describe('one thread state: the corner machine', () => {
       board: { state: 'in-progress', idle: true },
     });
     expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND state='pending'`, [thread])).rowCount).toBe(0);
-    // Posting an ordinary untagged message in a parked Backlog thread clears Backlog without queuing agent work.
+    // Retrying an older message ID after moving the thread to Backlog must not undo the move to Backlog.
+    const priorMessageId = 'a'.repeat(64);
+    await phone.execute('sendRoomMessage', { roomId: thread, messageId: priorMessageId, text: 'Note before parking.' }, person);
     await updateWorkItem(db, { roomId: thread, state: 'backlog' }, person);
     expect(await readers()).toEqual({
       list: undefined,
@@ -150,6 +152,16 @@ describe('one thread state: the corner machine', () => {
       board: { state: 'backlog', idle: false },
       header: { state: 'backlog', idle: false },
     });
+    await phone.execute('sendRoomMessage', { roomId: thread, messageId: priorMessageId, text: 'Note before parking.' }, person);
+    expect((await db.query('SELECT machine FROM corner_facts WHERE corner_id=$1', [thread])).rows[0])
+      .toMatchObject({ machine: { state: 'idle', reason: 'backlog', backlog: true } });
+    expect(await readers()).toEqual({
+      list: undefined,
+      page: undefined,
+      board: { state: 'backlog', idle: false },
+      header: { state: 'backlog', idle: false },
+    });
+    // Posting a brand-new ordinary untagged message in a parked Backlog thread clears Backlog atomically without queuing agent work.
     const sent = await phone.execute('sendRoomMessage', { roomId: thread, text: 'Picking this back up myself.' }, person);
     expect(sent.pendingAgentCommands).toEqual([]);
     expect((await db.query('SELECT machine FROM corner_facts WHERE corner_id=$1', [thread])).rows[0])

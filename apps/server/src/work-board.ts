@@ -34,6 +34,7 @@ import {
   promoteBacklogTaskRow,
   promoteUnopenedTaskToThread,
   recordBacklogAddedFact,
+  recordBacklogThreadResumedRow,
   resolveWorkAssigneeId,
   resumeParkedThread,
   WORK_ITEM_UUID_RE,
@@ -44,6 +45,7 @@ export {
   clearWorkAssignmentMarks,
   deterministicWorkItemUuid,
   normalizeWorkTitle,
+  recordBacklogThreadResumedRow as recordBacklogThreadResumed,
   type UpdateWorkItemHooks,
 } from './work-board-lifecycle.js';
 
