@@ -1,7 +1,7 @@
 // Proof entry for the running-row-spinner change. Not imported by the shipped
 // app. It mounts the production ActivityTimeline for a live turn whose last
 // tool is still running. ?theme=light|dark (Brass palette: Bone, Obsidian).
-// Run through Expo web with serve.mjs; see README.md.
+// Captured once through a temporary Expo web entry; see README.md.
 import 'react-native-get-random-values';
 import '../../sources/polyfills/arrayFindLast';
 import '../../sources/polyfills/usePressability';
