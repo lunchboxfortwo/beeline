@@ -1,19 +1,21 @@
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import React, { useEffect, useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
 import { Platform } from 'react-native';
-import { Copy as CopyIcon, ExternalLink, RefreshCw, Share2 } from 'lucide-react-native';
+import { Copy as CopyIcon, Download, ExternalLink } from 'lucide-react-native';
 import type { AttachmentReference } from '@beeline/buzz-client';
 import type { DesktopArtifactSelection } from '@/buzz/desktop-artifact-pane';
 
 import { artifactFormat, wrapArtifactMarkup } from '@/buzz/artifact';
 import {
   fetchArtifactBytes,
+  fetchArtifactText,
   subscribeArtifactBytesPurge,
   openArtifactInBrowserOrExplain,
 } from '@/buzz/artifact-link';
 import { formatAttachmentSize } from '@/buzz/chat-attachment';
-import { copyPicture, sharePicture } from '@/buzz/picture-actions';
+import { copyPicture, downloadArtifact } from '@/buzz/picture-actions';
 import { ArtifactText } from '@/components/buzz/ArtifactMedia';
 import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import { ZoomableArtifactImage } from '@/components/buzz/ZoomableArtifactImage';
@@ -56,7 +58,17 @@ export function DesktopArtifactPane({
   const title = markdown?.title ?? attachment!.title ?? attachment!.name;
   const { showCopied, showCopyFailed, toast } = useCopiedToast('desktop-artifact-copied');
   const kindLine = `${authorHandle ? `@${authorHandle.replace(/^@/, '')} · ` : ''}${markdown ? `brief · revision ${markdown.revision}` : `${format === 'game' ? 'Interactive' : format} · ${formatAttachmentSize(attachment!.size)}`}`;
-  const [runKey, setRunKey] = useState(0);
+  const copied = (copiedText: string, failedText: string) => (done: boolean) =>
+    done ? showCopied(copiedText) : showCopyFailed(failedText);
+  // The phone viewer's action set and order: Copy (text and images),
+  // Download, Open in browser, Close. No Reopen: opening the file again restarts it.
+  const copy = attachment && format === 'text' ? {
+    label: 'Copy text',
+    run: () => fetchArtifactText(attachment).then(Clipboard.setStringAsync).then(copied('Text copied to clipboard', "Couldn't copy text")),
+  } : attachment && format === 'image' ? {
+    label: 'Copy image',
+    run: () => copyPicture(attachment).then(copied('Image copied to clipboard', "Couldn't copy image")),
+  } : null;
   return (
     <ViewerScreen testID="desktop-artifact-pane">
       <ViewerHeader
@@ -71,37 +83,25 @@ export function DesktopArtifactPane({
         closeTestID="desktop-artifact-close"
       >
         {paging.paged ? <ViewerPosition index={paging.index} count={paging.count} noun={noun} /> : null}
-        {attachment && format === 'game' ? (
-          <ViewerAction label="Reopen" title="Reopen" icon={RefreshCw}
-            onPress={() => setRunKey((key) => key + 1)} testID="desktop-artifact-reopen" />
-        ) : null}
-        {attachment && format === 'image' ? (
-          <>
-            <ViewerAction iconOnly
-              label="Copy image"
-              title="Copy"
-              icon={CopyIcon}
-              onPress={() =>
-                void copyPicture(attachment).then((copied) =>
-                  copied ? showCopied('Image copied to clipboard') : showCopyFailed("Couldn't copy image"),
-                )
-              }
-              testID="desktop-artifact-copy"
-            />
-            <ViewerAction iconOnly label="Share image" title="Share" icon={Share2}
-              onPress={() => void sharePicture(attachment)} testID="desktop-artifact-share" />
-          </>
+        {copy ? (
+          <ViewerAction label={copy.label} icon={CopyIcon}
+            onPress={() => void copy.run().catch(() => showCopyFailed(`Couldn't ${copy.label.toLowerCase()}`))}
+            testID="desktop-artifact-copy" />
         ) : null}
         {attachment ? (
-          <ViewerAction label="Open in browser" title="Open in browser" icon={ExternalLink}
-            onPress={() => void openArtifactInBrowserOrExplain(attachment)} testID="desktop-artifact-open-browser" />
+          <>
+            <ViewerAction label="Download" icon={Download}
+              onPress={() => void downloadArtifact(attachment)} testID="desktop-artifact-download" />
+            <ViewerAction label="Open in browser" icon={ExternalLink}
+              onPress={() => void openArtifactInBrowserOrExplain(attachment)} testID="desktop-artifact-open-browser" />
+          </>
         ) : null}
       </ViewerHeader>
       <ViewerBody key={attachment?.url}>
         {markdown ? (
           <ArtifactMarkdownBody markdown={markdown.text} testID="desktop-artifact-markdown" />
         ) : !attachment ? null : format === 'game' ? (
-          <RunnableArtifact key={runKey} attachment={attachment} />
+          <RunnableArtifact attachment={attachment} />
         ) : format === 'markdown' ? (
           <ArtifactMarkdown attachment={attachment} testIDPrefix="desktop-artifact" />
         ) : format === 'html' || format === 'svg' ? (

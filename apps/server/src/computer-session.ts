@@ -488,7 +488,8 @@ export async function serveComputerSession(
       body.beeline-embedded #bar{bottom:12px!important}
       body.beeline-keyboard #screen{flex:none!important;height:var(--beeline-visible-height)!important;max-height:var(--beeline-visible-height)!important;margin-top:var(--beeline-visible-top)!important}
       body.beeline-keyboard #bar{bottom:auto!important;top:var(--beeline-button-top)!important}
-      #focus{box-sizing:border-box;width:44px;height:44px;margin:0!important;padding:0;border:1px solid var(--beeline-strongStroke,ButtonBorder);border-radius:14px;background:var(--beeline-canvas,Canvas);color:var(--beeline-ink,CanvasText);font-size:0}
+      #focus{box-sizing:border-box;width:44px;height:44px;margin:0!important;padding:0;border:0;border-radius:50%;background:var(--beeline-ink,CanvasText);color:var(--beeline-canvas,Canvas);box-shadow:0 2px 10px rgba(0,0,0,.18);font-size:0}
+      body.beeline-keyboard #focus{background:var(--beeline-secondary,GrayText)}
       #focus{display:flex;align-items:center;justify-content:center}
       #focus::before{content:'';width:20px;height:20px;background:currentColor;mask:url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%222%22%20y%3D%224%22%20width%3D%2220%22%20height%3D%2216%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M10%208h.01%20M12%2012h.01%20M14%208h.01%20M16%2012h.01%20M18%208h.01%20M6%208h.01%20M7%2016h10%20M8%2012h.01%22%2F%3E%3C%2Fsvg%3E') center/contain no-repeat}
       @media(pointer:fine){#bar{display:none!important}}
@@ -496,7 +497,7 @@ export async function serveComputerSession(
     const bridge = `<script>
       const beelineScreen=document.getElementById('screen'),beelineCanvas=document.getElementById('canvas');
       const beelineQuery=new URLSearchParams(location.search),beelinePreview=beelineQuery.has('preview');
-      for(const name of ['canvas','ink','strongStroke']){const color=beelineQuery.get(name);if(color&&/^#[a-f0-9]{6}$/i.test(color))document.documentElement.style.setProperty('--beeline-'+name,color);}
+      for(const name of ['canvas','ink','secondary','strongStroke']){const color=beelineQuery.get(name);if(color&&/^#[a-f0-9]{6}$/i.test(color))document.documentElement.style.setProperty('--beeline-'+name,color);}
       if(beelineQuery.has('embedded'))document.body.classList.add('beeline-embedded');
       if(beelinePreview||beelineQuery.has('warm'))document.getElementById('bar').style.display='none';
       let beelineInteractive=!beelineQuery.has('warm');
@@ -548,6 +549,15 @@ export async function serveComputerSession(
           beelineFit();
         }
       }
+      // Desktop click-to-type: the embedded page holds the keys until Esc is
+      // pressed twice in a row. The first Esc still reaches the remote page;
+      // the second is kept here and hands the keys back to the app.
+      if(parent!==window&&!beelinePreview){let beelineEscapes=0;
+        const beelineKeysNotice=type=>parent.postMessage({type,id:'${id}'},'*');
+        addEventListener('keydown',event=>{if(event.key!=='Escape'){beelineEscapes=0;return;}
+          if(event.repeat)return;beelineEscapes+=1;if(beelineEscapes<2)return;beelineEscapes=0;
+          event.preventDefault();event.stopImmediatePropagation();document.activeElement?.blur?.();
+          beelineKeysNotice('computer-keys-released');},true);}
       const beelineKeys=document.getElementById('keyboard'),beelineShow=document.getElementById('focus');
       if(beelineShow&&beelineKeys)beelineShow.onclick=()=>{
         beelineKeys.style.cssText='position:fixed;left:0;top:0;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0';

@@ -39,6 +39,24 @@ describe('Talk to agent', () => {
         expect(onToggle).toHaveBeenCalledOnce();
     });
 
+    it.each([false, true])('closed: a 44 px round glyph with a soft shadow, no word and no outline: %s', (compact) => {
+        const tree = render(false, vi.fn(), compact);
+        const toggle = tree.root.findByProps({ testID: 'viewer-conversation-toggle' });
+        expect(toggle.props.kind).toBe('icon');
+        expect([toggle.props.width, toggle.props.height]).toEqual([44, 44]);
+        expect(toggle.props.borderRadius).toBe('full');
+        expect(texts(toggle)).toEqual([]);
+        // Nothing in or around the glyph draws a line; one of them lifts it.
+        const around: any[] = [...toggle.findAll((node: any) => typeof node.type === 'string')];
+        for (let node = toggle.parent; node && node.props.testID !== 'viewer-conversation-dock'; node = node.parent) {
+            if (typeof node.type === 'string') around.push(node);
+        }
+        const lined = (node: any) => [node.props.borderWidth, node.props.borderRightWidth]
+            .some((width: unknown) => typeof width === 'number' && width > 0);
+        expect(around.filter(lined)).toHaveLength(0);
+        expect(around.filter((node) => node.props.shadowRadius === 10)).toHaveLength(1);
+    });
+
     it.each([false, true])('open: keeps the conversation with a compact glyph: %s', (compact) => {
         const tree = render(true, vi.fn(), compact);
         const toggle = tree.root.findByProps({ testID: 'viewer-conversation-toggle' });

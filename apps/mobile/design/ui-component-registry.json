@@ -52,6 +52,7 @@
       "ArtifactText"
     ],
     "components/buzz/ArtifactPdfView.tsx": [
+      "ArtifactPdfFailed",
       "ArtifactPdfFrame",
       "ArtifactPdfLoading",
       "ArtifactPdfView",
@@ -916,6 +917,7 @@
     "ui/screens/viewers/TalkDock.tsx": [
       "ContextChip",
       "TalkDock",
+      "TalkGlyphButton",
       "lines"
     ],
     "ui/screens/viewers/ViewerChrome.tsx": [

@@ -51,6 +51,43 @@ export async function sharePicture(attachment: AttachmentReference): Promise<voi
   }
 }
 
+/**
+ * Download from a viewer header. A phone gets the system share and save
+ * sheet; a desktop browser saves the file under its own name.
+ */
+export async function downloadArtifact(attachment: AttachmentReference): Promise<void> {
+  try {
+    if (Platform.OS === 'web') {
+      const blob = new Blob([await fetchArtifactBytes(attachment) as unknown as BlobPart], { type: attachment.mimeType });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = attachment.name;
+        link.rel = 'noopener';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } finally {
+        // The click starts the save synchronously; the next task may free the URL.
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      }
+      return;
+    }
+    if (!(await Sharing.isAvailableAsync())) {
+      Modal.alert('Download unavailable', 'This device cannot save files from the app.');
+      return;
+    }
+    const path = await artifactLocalUri(attachment);
+    await Sharing.shareAsync(path, {
+      dialogTitle: `Save ${attachment.title ?? attachment.name}`,
+      mimeType: attachment.mimeType,
+    });
+  } catch {
+    Modal.alert('Could not download file', 'The file could not be downloaded. Try again.');
+  }
+}
+
 export function showPictureActions(attachment: AttachmentReference): void {
   Modal.actionSheet(attachment.title ?? attachment.name, [
     {

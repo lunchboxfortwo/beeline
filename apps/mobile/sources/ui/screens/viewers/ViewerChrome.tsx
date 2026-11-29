@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { Card, ScrollView, Separator, XStack, YStack } from 'tamagui';
 import { ChevronLeft, ChevronRight, ExternalLink, Minus, Plus, X } from 'lucide-react-native';
 import { Btn, Copy, Glyph, HEIGHT, SafeBottom, SafeTop, T } from '@/ui/grammar';
@@ -50,38 +51,41 @@ export function ViewerHeader({ title, detail, leading, children, onClose, closeL
                     {detail ? <Copy small quiet numberOfLines={1} testID={detailTestID}>{detail}</Copy> : null}
                 </YStack>
                 {children}
-                <Btn kind="icon" label={closeLabel} onPress={onClose} testID={closeTestID}><Glyph icon={X} /></Btn>
+                <ViewerAction label={closeLabel} icon={X} onPress={onClose} testID={closeTestID} />
             </XStack>
             <Separator borderColor="stroke" />
         </>
     );
 }
 
-/** A small secondary header action: Copy, Share, Reopen, Open in browser. */
-export function ViewerAction({ label, title, icon, onPress, testID, disabled, compact = false, iconOnly = false }: {
-    /** The accessible name. */
+/**
+ * A header action: Copy, Download, Open in browser, Close. A glyph only, with
+ * no frame and no fill; the label is its accessible name and, on desktop, the
+ * name shown on hover.
+ */
+export function ViewerAction({ label, icon, onPress, testID, disabled }: {
+    /** The accessible name and the hover name. */
     label: string;
-    /** The visible word. */
-    title: string;
-    icon?: IconComponent;
+    icon: IconComponent;
     onPress: () => void;
     testID?: string;
     disabled?: boolean;
-    /** Icon only: a paged viewer's header also carries “2 of 5”, so the title keeps its room. */
-    compact?: boolean;
-    /** Hide the visible word while retaining the accessible name and glyph size. */
-    iconOnly?: boolean;
 }) {
-    if ((compact || iconOnly) && icon) {
-        return <Btn kind="icon" label={label} onPress={onPress} testID={testID} disabled={disabled}><Glyph icon={icon} size={compact ? 20 : 16} color="ink" /></Btn>;
-    }
+    const [named, setNamed] = React.useState(false);
+    const hover = Platform.OS === 'web';
     return (
-        <Btn kind="secondary" label={label} onPress={onPress} testID={testID} disabled={disabled} paddingHorizontal="3">
-            <XStack gap="2" alignItems="center">
-                {icon ? <Glyph icon={icon} size={16} color="ink" /> : null}
-                <T v="metaStrong">{title}</T>
-            </XStack>
-        </Btn>
+        <YStack position="relative">
+            <Btn kind="icon" label={label} onPress={onPress} testID={testID} disabled={disabled}
+                {...(hover ? { onHoverIn: () => setNamed(true), onHoverOut: () => setNamed(false) } : null)}>
+                <Glyph icon={icon} size={20} color="ink" />
+            </Btn>
+            {hover && named ? (
+                <YStack pointerEvents="none" position="absolute" top="100%" right={0} zIndex={10}
+                    paddingHorizontal="2" paddingVertical="1" borderRadius="house" backgroundColor="ink" testID={testID ? `${testID}-name` : undefined}>
+                    <T v="meta" color="canvas" whiteSpace="nowrap">{label}</T>
+                </YStack>
+            ) : null}
+        </YStack>
     );
 }
 
@@ -126,7 +130,12 @@ export function ViewerNotice({ title, message, onOpenInBrowser, testID }: {
                 <Copy strong>{title}</Copy>
                 {message ? <Copy small quiet testID={`${testID}-message`}>{message}</Copy> : null}
                 {onOpenInBrowser ? (
-                    <ViewerAction label="Open in browser" title="Open in browser" icon={ExternalLink} onPress={onOpenInBrowser} testID={`${testID}-open-browser`} />
+                    <Btn kind="secondary" label="Open in browser" onPress={onOpenInBrowser} testID={`${testID}-open-browser`} paddingHorizontal="3">
+                        <XStack gap="2" alignItems="center">
+                            <Glyph icon={ExternalLink} size={16} color="ink" />
+                            <T v="metaStrong">Open in browser</T>
+                        </XStack>
+                    </Btn>
                 ) : null}
             </Card>
         </YStack>

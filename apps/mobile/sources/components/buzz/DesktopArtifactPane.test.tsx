@@ -17,8 +17,9 @@ const mocks = vi.hoisted(() => ({
   useRecoveryGeneration: vi.fn(() => 0),
   openArtifactInBrowserOrExplain: vi.fn(),
   copyPicture: vi.fn(async () => true),
-  sharePicture: vi.fn(),
+  downloadArtifact: vi.fn(),
   showPictureActions: vi.fn(),
+  copyText: vi.fn(async () => true),
   onClose: vi.fn(),
 }));
 
@@ -73,8 +74,15 @@ vi.mock('@/buzz/artifact-link', () => ({
 }));
 vi.mock('@/buzz/picture-actions', () => ({
   copyPicture: mocks.copyPicture,
-  sharePicture: mocks.sharePicture,
+  downloadArtifact: mocks.downloadArtifact,
   showPictureActions: mocks.showPictureActions,
+}));
+vi.mock('expo-clipboard', () => ({ setStringAsync: mocks.copyText }));
+// The inspector's other occupants have their own suites.
+vi.mock('@/buzz/use-surface-focus', () => ({ useSurfaceFocus: () => true }));
+vi.mock('@/components/buzz/ComputerSession', () => ({ ComputerSessionViewer: 'ComputerSessionViewer' }));
+vi.mock('@/components/DesktopViewerPane', () => ({
+  DesktopViewerPane: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('@/buzz/chat-attachment', () => ({
   formatAttachmentSize: (size: number) => `${(size / 1024).toFixed(1)} KB`,
@@ -101,6 +109,9 @@ vi.mock('@/components/buzz/ViewerConversationDock', () => ({
 }));
 
 import { DesktopArtifactFrame, DesktopArtifactPane } from './DesktopArtifactPane';
+import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
+import { Btn } from '@/ui/grammar';
+import { ViewerAction, ViewerHeader } from '@/ui/screens/viewers/ViewerChrome';
 
 const originalConsoleError = console.error;
 beforeAll(() => {
@@ -298,13 +309,13 @@ describe('the desktop work pane artifact view', () => {
 
     await act(async () => {
       renderer.root.findByProps({ testID: 'desktop-artifact-copy' }).props.onPress();
-      renderer.root.findByProps({ testID: 'desktop-artifact-share' }).props.onPress();
+      renderer.root.findByProps({ testID: 'desktop-artifact-download' }).props.onPress();
       renderer.root.findByProps({ testID: 'desktop-artifact-image-actions' }).props.onContextMenu({
         preventDefault: vi.fn(),
       });
     });
     expect(mocks.copyPicture).toHaveBeenCalledWith(photo);
-    expect(mocks.sharePicture).toHaveBeenCalledWith(photo);
+    expect(mocks.downloadArtifact).toHaveBeenCalledWith(photo);
     expect(mocks.showPictureActions).toHaveBeenCalledWith(photo);
   });
 
@@ -413,21 +424,47 @@ describe('the desktop work pane artifact view', () => {
   // The fallback when a render fails, and the way out for a reader who wants
   // the file in a tab of their own — so it stays on every format, not only the
   // ones the pane cannot paint.
+  // The same glyph set and order as the phone viewer (approved mock v4),
+  // and no Reopen: opening the file again restarts it.
   it.each([
-    ['markup', 'text/html'],
-    ['markdown', 'text/markdown'],
-    ['a raster', 'image/png'],
-    ['plain text', 'text/plain'],
-    ['a PDF', 'application/pdf'],
-    ['an unknown format', 'application/zip'],
-  ])('keeps Open in browser on %s', async (_name, mimeType) => {
+    ['markup', 'text/html', ['Download', 'Open in browser']],
+    ['markdown', 'text/markdown', ['Download', 'Open in browser']],
+    ['a raster', 'image/png', ['Copy image', 'Download', 'Open in browser']],
+    ['plain text', 'text/plain', ['Copy text', 'Download', 'Open in browser']],
+    ['a PDF', 'application/pdf', ['Download', 'Open in browser']],
+    ['an interactive page', 'application/vnd.beeline.game+html', ['Download', 'Open in browser']],
+    ['an unknown format', 'application/zip', ['Download', 'Open in browser']],
+  ])('keeps Download and Open in browser on %s, as glyphs, before Close', async (_name, mimeType, labels) => {
     mocks.fetchArtifactBytes.mockResolvedValue(new TextEncoder().encode('<html></html>'));
     mocks.fetchArtifactText.mockResolvedValue('# Heading');
+    mocks.downloadArtifact.mockClear();
+    const file = attachment({ mimeType });
     const renderer = render(
-      <DesktopArtifactPane attachment={attachment({ mimeType })} onClose={mocks.onClose} />,
+      <DesktopArtifactPane attachment={file} onClose={mocks.onClose} />,
     );
     await flush();
-    expect(renderer.root.findByProps({ testID: 'desktop-artifact-open-browser' })).toBeDefined();
+    const header = renderer.root.findByType(ViewerHeader);
+    expect(header.findAllByType(ViewerAction).map((action: any) => action.props.label))
+      .toEqual([...labels, 'Close artifact pane']);
+    expect(header.findAllByType(Btn).every((button: any) => button.props.kind === 'icon')).toBe(true);
+    expect(renderer.root.findAllByProps({ testID: 'desktop-artifact-reopen' })).toHaveLength(0);
+    await act(async () => { renderer.root.findByProps({ testID: 'desktop-artifact-download' }).props.onPress(); });
+    expect(mocks.downloadArtifact).toHaveBeenCalledWith(file);
+  });
+
+  it('opening the interactive file already in the pane starts it again', async () => {
+    const game = attachment({ mimeType: 'application/vnd.beeline.game+html', name: 'race.html', title: 'Race' });
+    const room = { room: { id: 'room-1' } } as never;
+    const open = () => ({ kind: 'artifact' as const, artifact: { attachment: game } });
+    const first = open();
+    const renderer = render(<DesktopRoomInspector room={room} content={first} onClose={mocks.onClose} />);
+    const firstRun = renderer.root.findByType('RunnableArtifact' as any);
+    // A re-render of the same open keeps the running page.
+    act(() => renderer.update(<DesktopRoomInspector room={room} content={first} onClose={mocks.onClose} />));
+    expect(renderer.root.findByType('RunnableArtifact' as any) === firstRun).toBe(true);
+    // A second Open press hands over a new selection for the same file.
+    act(() => renderer.update(<DesktopRoomInspector room={room} content={open()} onClose={mocks.onClose} />));
+    expect(renderer.root.findByType('RunnableArtifact' as any) === firstRun).toBe(false);
   });
 
   it('aligns its desktop header to the 52px top-bar baseline and omits the duplicate phone TalkDock', async () => {

@@ -51,7 +51,7 @@ export function ViewerConversationDock({
   const keyboardLift = Platform.OS !== 'web' && focused && open ? keyboardHeight : 0;
   const bottom = keyboardLift > 0
     ? (keyboardAvoidedByParent ? 12 : keyboardLift + 12)
-    : insets.bottom + (kind === 'computer' ? 12 + 42 + 12 : 12);
+    : insets.bottom + (kind === 'computer' ? 12 + 44 + 12 : 12);
   const transcriptMaxHeight = Math.max(0, Math.min(
     windowHeight * 0.4, windowHeight - insets.top - (keyboardAvoidedByParent ? keyboardLift : 0) - bottom - pillHeight - 9 - 12,
   ));

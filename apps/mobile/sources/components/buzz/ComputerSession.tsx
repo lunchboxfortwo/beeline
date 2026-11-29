@@ -50,9 +50,11 @@ function useViewerRoomFocused(roomId: string | undefined): boolean {
 import type { ComputerSessionView } from '@/buzz/computer-session';
 export type { ComputerSessionView } from '@/buzz/computer-session';
 
-function ComputerStream({ session, preview = false, onEnded, onUnavailable, onFirstFrame, onAccessRejected, captureRef, warm = false, interactive = true }: {
+function ComputerStream({ session, preview = false, onEnded, onUnavailable, onFirstFrame, onAccessRejected, onTypingChange, captureRef, warm = false, interactive = true }: {
   session: ComputerSessionView; preview?: boolean; onEnded?: () => void; onUnavailable?: () => void; onFirstFrame?: () => void;
   onAccessRejected?: () => void; warm?: boolean; interactive?: boolean;
+  /** Desktop: whether the embedded page holds the keyboard focus. */
+  onTypingChange?: (typing: boolean) => void;
   captureRef?: React.MutableRefObject<(() => Promise<string | null>) | null>;
 }) {
   const WebView = useSandboxWebView();
@@ -66,7 +68,7 @@ function ComputerStream({ session, preview = false, onEnded, onUnavailable, onFi
   }, []);
   const theme = useTheme();
   const streamUrl = new URL(session.url);
-  for (const name of ['canvas', 'ink', 'strongStroke'] as const) {
+  for (const name of ['canvas', 'ink', 'secondary', 'strongStroke'] as const) {
     const color = theme[name]?.val;
     if (typeof color === 'string' && /^#[a-f0-9]{6}$/i.test(color)) streamUrl.searchParams.set(name, color);
   }
@@ -83,6 +85,11 @@ function ComputerStream({ session, preview = false, onEnded, onUnavailable, onFi
       if (event.data.type === 'computer-ended') { releaseCaptures(); onEnded?.(); }
       if (event.data.type === 'computer-unavailable') { releaseCaptures(); onUnavailable?.(); }
       if (event.data.type === 'computer-first-frame') onFirstFrame?.();
+      // Esc twice inside the page: give the keys back to the app.
+      if (event.data.type === 'computer-keys-released' && event.source === iframeRef.current?.contentWindow) {
+        iframeRef.current?.blur();
+        onTypingChange?.(false);
+      }
       if (event.data.type === 'computer-snapshot') {
         const resolve = pendingCaptures.current.get(event.data.requestId);
         if (resolve) { pendingCaptures.current.delete(event.data.requestId); resolve(event.data.image ?? null); }
@@ -90,7 +97,24 @@ function ComputerStream({ session, preview = false, onEnded, onUnavailable, onFi
     };
     window.addEventListener('message', handle);
     return () => window.removeEventListener('message', handle);
-  }, [onEnded, onUnavailable, onFirstFrame, releaseCaptures, session.id, session.url]);
+  }, [onEnded, onUnavailable, onFirstFrame, onTypingChange, releaseCaptures, session.id, session.url]);
+  React.useEffect(() => {
+    // Keys go to the page while its frame is the focused element: a click on
+    // the stream focuses it, a click anywhere else in the app takes it back.
+    if (Platform.OS !== 'web' || preview || !onTypingChange) return;
+    const update = () => onTypingChange(document.activeElement === iframeRef.current && iframeRef.current !== null);
+    const later = () => setTimeout(update, 0);
+    window.addEventListener('blur', later);
+    window.addEventListener('focus', update);
+    document.addEventListener('focusin', update);
+    update();
+    return () => {
+      window.removeEventListener('blur', later);
+      window.removeEventListener('focus', update);
+      document.removeEventListener('focusin', update);
+      onTypingChange(false);
+    };
+  }, [onTypingChange, preview]);
   React.useEffect(() => {
     if (!captureRef) return;
     if (session.status === 'ended') { captureRef.current = null; releaseCaptures(); return; }
@@ -436,9 +460,11 @@ export function ComputerSessionViewer({ session, onClose, roomId, agentHandle, a
     }
   };
   const live = !ended && !unavailable && Boolean(session.access);
+  const [typing, setTyping] = React.useState(false);
   return (
     <BrowserViewerFrame
       desktop={desktop}
+      typing={desktop && live && typing}
       safeArea={!desktop}
       title={session.title || 'Browser'}
       live={live}
@@ -452,6 +478,7 @@ export function ComputerSessionViewer({ session, onClose, roomId, agentHandle, a
             <YStack paddingHorizontal="5"><IndexRow inset="flush" title="Browser unavailable" description="Browser is unavailable" /></YStack>
           ) : displayed ? (
             <ComputerStream session={shownSession} warm={warm} interactive={active} onEnded={() => setEnded(true)}
+              {...(desktop ? { onTypingChange: setTyping } : {})}
               onFirstFrame={() => { firstFrame.current = true; setPreviewFrame(null); }}
               onAccessRejected={() => {
                 if (accessRejected && refreshedAccess) setUnavailable(true);

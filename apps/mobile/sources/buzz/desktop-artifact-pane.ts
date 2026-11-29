@@ -40,3 +40,21 @@ export function subscribeDesktopArtifact(
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
+
+const openings = new WeakMap<DesktopArtifactSelection, number>();
+let openingCount = 0;
+
+/**
+ * A key for one open of the pane. Every Open press hands over a new
+ * selection, so opening the file that is already showing starts it again
+ * (an interactive artifact restarts from its first frame). Re-renders of the
+ * same selection keep the same key.
+ */
+export function desktopArtifactOpening(selection: DesktopArtifactSelection): number {
+  let opening = openings.get(selection);
+  if (opening === undefined) {
+    opening = ++openingCount;
+    openings.set(selection, opening);
+  }
+  return opening;
+}

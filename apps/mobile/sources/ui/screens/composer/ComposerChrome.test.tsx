@@ -9,7 +9,7 @@ vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-ho
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('@beeline/api-contract/phone', () => ({ VOICE_LONG_PRESS_MS: 450 }));
-import { ComposerAttachment, ComposerButton, ComposerFrame, ComposerListening } from './ComposerChrome';
+import { ComposerAttachment, ComposerButton, ComposerFrame, ComposerListening, ComposerReply } from './ComposerChrome';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -76,4 +76,11 @@ it('keeps uploading thumbnails at 48px, dimmed, with a named remove control', ()
   expect(close.props.accessibilityLabel).toBe('Remove photo.jpg');
   close.props.onPress();
   expect(remove).toHaveBeenCalledOnce();
+});
+
+it('the quote reply sits on 8 px of space, with no line between it and the composer buttons', () => {
+  act(() => { tree = create(<ComposerReply handle="ruby" preview="Agreed. Reopen goes away everywhere." onCancel={() => undefined} />); });
+  const banner = tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'reply-composer-banner');
+  for (const side of ['borderWidth', 'borderBottomWidth', 'borderTopWidth']) expect(banner.props[side] ?? 0).toBe(0);
+  expect(banner.props.marginBottom).toBe(8);
 });

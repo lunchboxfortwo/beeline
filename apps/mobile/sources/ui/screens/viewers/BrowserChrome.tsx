@@ -38,7 +38,7 @@ export function BrowserCard({ status, title, live, frame, onOpen, onOpenInBrowse
     );
 }
 
-/** Unified browser viewer frame: live status dot, session title, Open in browser, Close, and bottom hairline. */
+/** Unified browser viewer frame: live status dot, session title, Open in browser, Close, and bottom hairline. On desktop a ring marks the stream while it takes the keys. */
 export function BrowserViewerFrame({
     title = 'Browser',
     live = false,
@@ -50,6 +50,7 @@ export function BrowserViewerFrame({
     dock,
     safeArea,
     desktop = false,
+    typing = false,
 }: {
     title?: string;
     live?: boolean;
@@ -63,6 +64,8 @@ export function BrowserViewerFrame({
     safeArea: boolean;
     /** Desktop panes share the 52 px top-bar baseline with PlaceHeader and SidebarView. */
     desktop?: boolean;
+    /** Desktop: keys go to the remote page, so a ring marks the stream. */
+    typing?: boolean;
 }) {
     const detail = ended
         ? 'Session ended'
@@ -97,14 +100,19 @@ export function BrowserViewerFrame({
                 {onOpenInBrowser ? (
                     <ViewerAction
                         label="Open in browser"
-                        title="Open in browser"
                         icon={ExternalLink}
                         onPress={onOpenInBrowser}
                         testID="computer-session-open-browser"
                     />
                 ) : null}
             </ViewerHeader>
-            <YStack flex={1} minHeight={0}>{stream}</YStack>
+            <YStack flex={1} minHeight={0}>
+                {stream}
+                {typing ? (
+                    <YStack pointerEvents="none" position="absolute" top={0} left={0} right={0} bottom={0}
+                        borderWidth={2} borderColor="needsYou" testID="computer-session-typing-ring" />
+                ) : null}
+            </YStack>
             {safeArea ? <SafeBottom /> : null}
             {dock}
         </YStack>

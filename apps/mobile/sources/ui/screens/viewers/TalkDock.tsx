@@ -60,15 +60,18 @@ export function TalkDock({ open, onToggle, bottom, maxTranscriptHeight, heading,
                     {error ? <T color="removed">{error}</T> : null}
                 </ScrollView>
             </YStack> : null}
-            <YStack position="absolute" right={12} bottom={bottom} minHeight={44} borderRadius="viewer" overflow="hidden">
+            <YStack position="absolute" right={12} bottom={bottom} minHeight={44} borderRadius={open ? 'viewer' : 'full'} overflow={open ? 'hidden' : 'visible'}
+                {...(open ? null : TALK_GLYPH_SHADOW)}>
               <Motion motion={pillStyle} testID="viewer-conversation-pill"
                 onLayout={event => { setPillHeight(event.nativeEvent.layout.height); onPillHeightChange?.(event.nativeEvent.layout.height); }}>
-                <XStack flex={1} minHeight={44} borderRadius="viewer" borderWidth={1} borderColor="strongStroke" backgroundColor="raised" overflow="hidden" alignItems="center">
-                    <Btn kind="icon" label={open ? 'Collapse conversation' : 'Talk to agent'} accessibilityState={{ expanded: open }} onPress={onToggle}
-                        width={open ? 44 : 42} minWidth={open ? 44 : 42} height={open ? 'auto' : 42} viewerInset alignSelf="stretch" borderRadius={open ? 0 : 'viewer'}
-                        borderRightWidth={open ? 1 : 0} borderColor="strongStroke" backgroundColor={open ? 'transparent' : 'canvas'} padding={0} testID="viewer-conversation-toggle">
-                        <Inked glyph={ConversationGlyph} color={open ? 'needsYou' : 'ink'} size={20}/>
-                    </Btn>
+                <XStack flex={1} minHeight={44} borderRadius={open ? 'viewer' : 'full'} borderWidth={open ? 1 : 0} borderColor="strongStroke" backgroundColor={open ? 'raised' : 'canvas'} overflow="hidden" alignItems="center">
+                    {open ? (
+                        <Btn kind="icon" label="Collapse conversation" accessibilityState={{ expanded: true }} onPress={onToggle}
+                            width={44} minWidth={44} height="auto" viewerInset alignSelf="stretch" borderRadius={0}
+                            borderRightWidth={1} borderColor="strongStroke" backgroundColor="transparent" padding={0} testID="viewer-conversation-toggle">
+                            <Inked glyph={ConversationGlyph} color="needsYou" size={20}/>
+                        </Btn>
+                    ) : <TalkGlyphButton onPress={onToggle} />}
                     {open ? <YStack flex={1} minWidth={0}>{composer}</YStack> : null}
                 </XStack>
               </Motion>
@@ -96,17 +99,35 @@ export function TalkDock({ open, onToggle, bottom, maxTranscriptHeight, heading,
                         {open ? composer : null}
                     </Card>
                 ) : null}
-                <Btn kind={compact ? 'icon' : 'primary'} label={open ? 'Collapse conversation' : 'Talk to agent'} accessibilityState={{ expanded: open }}
-                    borderRadius="full" minHeight={HEIGHT.control} backgroundColor={compact ? 'raised' : undefined}
-                    borderWidth={compact ? 1 : undefined} borderColor={compact ? 'strongStroke' : undefined}
-                    onPress={onToggle} testID="viewer-conversation-toggle">
-                    <XStack gap="2" alignItems="center">
-                        <Glyph icon={MessagesSquare} size={16} color={compact ? 'ink' : 'primaryInk'} />
-                        {compact ? null : <T v="heading" color="primaryInk">{open ? 'Collapse' : 'Talk to agent'}</T>}
-                    </XStack>
-                </Btn>
+                {open ? (
+                    <Btn kind="primary" label="Collapse conversation" accessibilityState={{ expanded: true }}
+                        borderRadius="full" minHeight={HEIGHT.control} onPress={onToggle} testID="viewer-conversation-toggle">
+                        <XStack gap="2" alignItems="center">
+                            <Glyph icon={MessagesSquare} size={16} color="primaryInk" />
+                            <T v="heading" color="primaryInk">Collapse</T>
+                        </XStack>
+                    </Btn>
+                ) : (
+                    <YStack borderRadius="full" {...TALK_GLYPH_SHADOW}><TalkGlyphButton onPress={onToggle} /></YStack>
+                )}
             </YStack>
         </YStack>
+    );
+}
+
+/** The collapsed toggle's lift: a soft shadow instead of an outline. */
+const TALK_GLYPH_SHADOW = {
+    shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.18, shadowRadius: 10, elevation: 4,
+} as const;
+
+/** Collapsed Talk to agent: a 44 px round glyph on the canvas, no word, no outline. */
+function TalkGlyphButton({ onPress }: { onPress: () => void }) {
+    return (
+        <Btn kind="icon" label="Talk to agent" accessibilityState={{ expanded: false }} onPress={onPress}
+            width={HEIGHT.control} minWidth={HEIGHT.control} height={HEIGHT.control} borderRadius="full"
+            backgroundColor="canvas" padding={0} testID="viewer-conversation-toggle">
+            <Inked glyph={ConversationGlyph} color="ink" size={20}/>
+        </Btn>
     );
 }
 

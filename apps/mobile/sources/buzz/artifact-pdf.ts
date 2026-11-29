@@ -31,6 +31,18 @@ export type ArtifactPdfMode = 'preview' | 'viewer';
 
 export const ARTIFACT_PDF_FAILURE_TEXT = 'This PDF could not be rendered here — use Open in browser.';
 
+/**
+ * How long the download may go without receiving bytes. Before the first
+ * chunk (and on hosts whose fetch reports no progress) the bound also allows
+ * the whole file at a slow 64 KB/s, so a large PDF on a slow link still loads.
+ */
+export const ARTIFACT_PDF_STALL_MS = 30_000;
+const SLOW_LINK_BYTES_PER_SECOND = 64 * 1024;
+export function pdfDownloadAllowance(size: number | undefined): number {
+  const bytes = Number.isFinite(size) && size! > 0 ? size! : 0;
+  return Math.max(ARTIFACT_PDF_STALL_MS, Math.ceil((bytes / SLOW_LINK_BYTES_PER_SECOND) * 1000));
+}
+
 export interface PdfViewerDocumentOptions {
   /** The file's bytes, base64 encoded. */
   pdfBase64: string;
