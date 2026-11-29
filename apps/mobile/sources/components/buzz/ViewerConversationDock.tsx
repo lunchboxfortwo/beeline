@@ -42,8 +42,6 @@ export function ViewerConversationDock({
   const [revision, setRevision] = React.useState(0);
   const [focused, setFocused] = React.useState(false);
   const [open, setOpen] = React.useState(false);
-  // The closed pill is one control tall; the transcript rises above it.
-  const [pillHeight, setPillHeight] = React.useState(44);
   const [tickerVisible, setTickerVisible] = React.useState(false);
   const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -52,8 +50,11 @@ export function ViewerConversationDock({
   const bottom = keyboardLift > 0
     ? (keyboardAvoidedByParent ? 12 : keyboardLift + 12)
     : insets.bottom + (kind === 'computer' ? 12 + 44 + 12 : 12);
+  // The transcript rises above a pill at least one control tall. A taller
+  // compact pill shrinks the transcript in its own layout pass.
+  const top = insets.top + 12;
   const transcriptMaxHeight = Math.max(0, Math.min(
-    windowHeight * 0.4, windowHeight - insets.top - (keyboardAvoidedByParent ? keyboardLift : 0) - bottom - pillHeight - 9 - 12,
+    windowHeight * 0.4, windowHeight - top - (keyboardAvoidedByParent ? keyboardLift : 0) - bottom - 44 - 9,
   ));
   const context = viewerContext(kind, title);
   const currentAgent = viewerAgentHandle(kind, agentHandle, conversation?.messages ?? []);
@@ -127,13 +128,13 @@ export function ViewerConversationDock({
   return (
     <TalkDock
       compact={kind === 'computer'}
-      onPillHeightChange={setPillHeight}
       open={open}
       onToggle={() => {
         if (open) setTickerVisible(false);
         setOpen(!open);
       }}
       bottom={bottom}
+      top={top}
       maxTranscriptHeight={transcriptMaxHeight}
       heading={`Recent conversation · ${currentAgent ?? 'agent'}`}
       entries={recent.map((entry) => ({

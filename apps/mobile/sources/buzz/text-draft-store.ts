@@ -1,3 +1,5 @@
+import { subscribeClientReset } from '@/sync/client-reset';
+
 const activeDrafts = new Set<{ flush: () => Promise<void> }>();
 
 /** Finish pending controlled-input saves before a deliberate web recovery reload. */
@@ -15,6 +17,16 @@ export interface DraftStorage {
 const queues = new Map<string, Promise<unknown>>();
 const revisions = new Map<string, number>();
 let nextRevision = 0;
+// The last text each identity-scoped key held this session, so a reopened
+// field paints it on the first frame instead of after the storage read. An
+// entry is valid only while its storage revision is still the key's newest.
+// It lives as long as this cache, and so does its sign-out reset.
+const warm = new Map<string, { value: string | string[]; storageRevision: number }>();
+subscribeClientReset(() => warm.clear());
+function warmValue(key: string | null): string | string[] | undefined {
+  const entry = key ? warm.get(key) : undefined;
+  return entry && entry.storageRevision === (revisions.get(key!) ?? 0) ? entry.value : undefined;
+}
 function ordered<T>(key: string, action: () => Promise<T>): Promise<T> {
   const result = (queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(action);
   const settled = result.catch(() => undefined);
@@ -36,6 +48,8 @@ export class TextDraft<T extends string | string[]> {
   private edited = false;
   private timer?: ReturnType<typeof setTimeout>;
   private disposed = false;
+  /** Started from this session's newest text, which storage cannot replace. */
+  private warmed = false;
   private listeners = new Set<() => void>();
   constructor(
     readonly key: string | null,
@@ -43,8 +57,14 @@ export class TextDraft<T extends string | string[]> {
     private initial: T,
     private legacyKey?: string,
   ) {
-    this.value = initial;
+    const warmed = warmValue(key);
+    this.warmed = warmed !== undefined && typeof warmed === typeof initial;
+    this.value = this.warmed ? (warmed as T) : initial;
     this.storageRevision = key ? (revisions.get(key) ?? 0) : 0;
+  }
+  private rememberWarm() {
+    if (this.key && this.isCurrentStorageRevision())
+      warm.set(this.key, { value: this.value, storageRevision: this.storageRevision });
   }
 
   subscribe = (listener: () => void) => {
@@ -64,7 +84,7 @@ export class TextDraft<T extends string | string[]> {
   async hydrate(): Promise<void> {
     this.disposed = false;
     activeDrafts.add(this);
-    if (!this.key) return;
+    if (!this.key || this.warmed) return;
     const hydrationRevision = this.revision;
     try {
       const raw = await ordered(this.key, async () => {
@@ -92,6 +112,7 @@ export class TextDraft<T extends string | string[]> {
           : Array.isArray(value) && value.every((item) => typeof item === 'string')
       ) {
         this.value = value as T;
+        this.rememberWarm();
         this.notify();
       }
     } catch {
@@ -115,6 +136,7 @@ export class TextDraft<T extends string | string[]> {
     this.edited = true;
     this.revision++;
     this.markStorageRevision();
+    this.rememberWarm();
     // An identical replacement still fences an in-flight send and hydration,
     // but a controlled input echo must not recursively repaint the same text.
     if (changed) this.notify();
@@ -149,6 +171,8 @@ export class TextDraft<T extends string | string[]> {
       if (reset)
         this.value = (typeof this.initial === 'string' ? '' : this.initial.map(() => '')) as T;
       if (reset) this.initial = this.value;
+      // A cleared or sent draft leaves nothing to paint on the next open.
+      if (this.key) warm.delete(this.key);
       this.notify();
       if (this.key)
         void ordered(this.key, () => this.storage.removeItem(this.key!)).catch(() => undefined);

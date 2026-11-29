@@ -138,8 +138,13 @@ function ArtifactSingleCard({ attachment, authorHandle, isDesktop, visible }: {
       kindLine={kindLine}
       onOpen={openFull}
       testID={`artifact-${format}-${attachment.name}`}
+      // Every preview state shares one height, so a failed preview keeps the
+      // title and Open where the loading frame put them.
       preview={<YStack
         minWidth={0}
+        height={ARTIFACT_MAX_PREVIEW_HEIGHT}
+        justifyContent="center"
+        overflow="hidden"
         accessibilityLabel={isDesktop ? `Open ${title}` : `Open ${title} full screen`}
         accessibilityRole="button"
         onPress={openFull}

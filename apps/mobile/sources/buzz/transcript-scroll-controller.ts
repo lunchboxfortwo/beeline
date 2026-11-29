@@ -539,6 +539,15 @@ export function phoneTranscriptList(
       const viewport = geometry?.viewportHeight() ?? 0;
       const content = geometry?.contentHeight() ?? 0;
       const offset = getOffsetRef?.().current;
+      // A row this window has laid out lands at its exact offset in one
+      // scroll; scrollToIndex can place it by the list's estimates first.
+      if (row && viewport > 0 && content > 0 && isMeasured(rowId)) {
+        if (content <= viewport) return 'no-op';
+        const target = phoneTargetOffset(row, viewport, content, viewPosition);
+        if (offset !== undefined && Math.abs(target - offset) <= 1) return 'no-op';
+        list.scrollToOffset({ offset: target, animated: false });
+        return true;
+      }
       list.scrollToIndex({ index, viewPosition, animated: false });
       if (failed || !isMeasured(rowId)) return false;
       if (!geometry) return true;

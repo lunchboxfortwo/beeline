@@ -191,7 +191,7 @@ export function useRoomRepositoryChoice({
         onOpenList={() => setListOpen(true)}
         onSelectInstallation={setInstallationId}
         ownerMenuOpen={ownerMenuOpen}
-        reserveOwnerMenuSpace
+        ownerMenuInFlow
         selectedInstallation={selectedInstallation}
         setOwnerMenuOpen={setOwnerMenuOpen}
         takenRepo={takenRepo}

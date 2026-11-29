@@ -11,14 +11,24 @@ import { BuzzCommunityShell, useCommunityDrawer, type CommunityRailItem } from '
 import { SafeTop } from '@/ui/grammar';
 import { ChatListHeader } from '@/ui/screens/chats/ChatListHeader';
 import { TAB_ROUTES, type Tab } from './tab-routes';
+import { SharedTabHeaderHeight } from './PhoneTabScreen';
 
 type HeaderProps = Omit<React.ComponentProps<typeof ChatListHeader>, 'onWorkspace'> & { scrolled: boolean };
 const HeaderHost = createContext<((header: HeaderProps) => () => void) | null>(null);
 export const TAB_HEADER_EDGE_HEIGHT = 1;
 
-/** The shell owns the header; a mounted tab supplies only its controls. */
-export function TabHeaderHost({workspaceName,children,onHeightChange,visible=true,host=true}:{workspaceName:string;children:React.ReactNode;visible?:boolean;
-    onHeightChange?: (height: number) => void;
+/**
+ * The shell owns the header; a mounted tab supplies only its controls. On the
+ * phone it also gives each tab root the space the overlaid header takes
+ * (`SharedTabHeaderHeight`), remembered per tab and search state: an open
+ * Chats search is taller than every other header, and a tab returns to the
+ * height it was last measured at instead of settling after layout.
+ */
+export function TabHeaderHost({workspaceName,children,tab,restingHeight,visible=true,host=true}:{workspaceName:string;children:React.ReactNode;visible?:boolean;
+    /** The tab this header serves, which keys its measured heights. */
+    tab:Tab;
+    /** The space reserved for a header not yet measured in its current state. */
+    restingHeight:number;
     /** False on desktop: tabs draw their own header, and the children keep their place in the tree. */
     host?:boolean}) {
     const [slot,setSlot]=useState<{key:symbol;header:HeaderProps}|null>(null);
@@ -27,11 +37,17 @@ export function TabHeaderHost({workspaceName,children,onHeightChange,visible=tru
         return ()=>setSlot(current=>current?.key===key?null:current);
     },[]);
     const header=slot?.header;
+    const mode=`${tab}:${header?.search?.open?'search':'rest'}`;
+    const [heights,setHeights]=useState<Partial<Record<string,number>>>({});
+    // Hidden, the header measures zero; a tab root under a pushed page keeps its spacing.
+    const measure=(height:number)=>{if(height>0)setHeights(current=>current[mode]===height?current:{...current,[mode]:height});};
     return <HeaderHost.Provider value={host?register:null}>
-        {children}
+        <SharedTabHeaderHeight.Provider value={host?(heights[mode]??restingHeight):null}>
+            {children}
+        </SharedTabHeaderHeight.Provider>
         {/* Never flattened: Android Fabric lost this wrapper when display came back on after a deep-link start, and the app stayed blank. */}
         {host ? <YStack position="absolute" top={0} left={0} right={0} zIndex={1} collapsable={false}
-            display={visible?'flex':'none'} onLayout={event=>onHeightChange?.(event.nativeEvent.layout.height)} testID="shared-tab-header">
+            display={visible?'flex':'none'} onLayout={event=>measure(event.nativeEvent.layout.height)} testID="shared-tab-header">
             <MountedTabHeader {...header} workspaceName={workspaceName} scrolled={header?.scrolled ?? false} />
         </YStack> : null}
     </HeaderHost.Provider>;

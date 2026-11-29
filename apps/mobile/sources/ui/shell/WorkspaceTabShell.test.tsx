@@ -3,15 +3,15 @@ import React,{useEffect} from 'react';
 import {act,create} from 'react-test-renderer';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 
-const f=vi.hoisted(()=>({path:'/beeline/people',desktop:false,titleRenders:0,identity:vi.fn(),read:vi.fn(),replace:vi.fn()}));
-vi.mock('react-native',()=>({Platform:{OS:'ios',select:(choices:any)=>choices.ios??choices.default}}));
+const f=vi.hoisted(()=>({path:'/beeline/people',desktop:false,titleRenders:0,bottom:0,fontScale:1,tasks:0,identity:vi.fn(),read:vi.fn(),replace:vi.fn()}));
+vi.mock('react-native',()=>({Platform:{OS:'ios',select:(choices:any)=>choices.ios??choices.default},useWindowDimensions:()=>({width:390,height:844,scale:3,fontScale:f.fontScale})}));
 vi.mock('tamagui',async()=> (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native',async()=> (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
-vi.mock('react-native-safe-area-context',()=>({useSafeAreaInsets:()=>({top:24,right:0,bottom:0,left:0})}));
+vi.mock('react-native-safe-area-context',()=>({useSafeAreaInsets:()=>({top:24,right:0,bottom:f.bottom,left:0})}));
 vi.mock('expo-router',()=>({usePathname:()=>f.path,router:{replace:f.replace,push:vi.fn()}}));
 vi.mock('@/utils/responsive',()=>({useIsDesktop:()=>f.desktop}));
 vi.mock('@/buzz/use-active-community',()=>({useActiveCommunityId:()=> 'ws'}));
-vi.mock('@/buzz/work-board-store',()=>({useWorkBoardNeedsYouCount:()=>0}));
+vi.mock('@/buzz/work-board-store',()=>({useWorkBoardNeedsYouCount:()=>f.tasks}));
 vi.mock('@/auth/buzz-identity-storage',()=>({loadBuzzIdentity:f.identity,getEffectiveRelayUrl:async()=> 'https://test.invalid'}));
 vi.mock('@/buzz/surface-storage',()=>({mobileSurfaceCache:{read:f.read},surfaceAddress:()=> 'workspaces'}));
 vi.mock('@/buzz/use-shared-surface',()=>({useSurfaceSnapshot:()=>({workspaces:[{id:'ws',name:'Tubing Crew'}]})}));
@@ -22,13 +22,13 @@ vi.mock('@/ui/grammar',async()=>{
 
 import {WorkspaceTabShell} from './WorkspaceTabShell';
 import {TabHeader} from './TabHeader';
-import {SharedTabHeaderHeight} from './PhoneTabScreen';
+import {SharedTabBarHeight,SharedTabHeaderHeight} from './PhoneTabScreen';
 import {ChatListHeader} from '@/ui/screens/chats/ChatListHeader';
 import {SafeTop} from '@/ui/grammar';
 import {BuzzCommunityShell} from '@/components/buzz/CommunityRail';
 
 let tree:any;
-beforeEach(()=>{(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;f.path='/beeline/people';f.desktop=false;f.titleRenders=0;
+beforeEach(()=>{(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;f.path='/beeline/people';f.desktop=false;f.titleRenders=0;f.bottom=0;f.fontScale=1;f.tasks=0;
     f.identity.mockReset().mockResolvedValue({publicKey:'viewer'});f.read.mockReset().mockResolvedValue(null);});
 afterEach(()=>{if(tree)act(()=>tree.unmount());tree=undefined;});
 function Tab({label}:{label:string}){return <><TabHeader workspaceName={label} scrolled={false}/><span>{label}</span></>;}
@@ -177,4 +177,53 @@ it('records the previous per-tab header mounts and placeholder renders for compa
     }
     expect(f.titleRenders).toBe(4);
     console.log('Previous workspace header: 4 tab mounts; 4 placeholder paints; 4 resolved title renders');
+});
+
+function Spaces({label,search}:{label:string;search?:{open:boolean;query:string;chips:never[]}}){
+    return <><TabHeader workspaceName={label} scrolled={false} {...(search?{search,onSearch:()=>undefined}:{})}/>
+        <span id="spaces">{`${React.useContext(SharedTabHeaderHeight)}/${React.useContext(SharedTabBarHeight)}`}</span></>;
+}
+const spaces=()=>tree.root.find((node:any)=>node.type==="span"&&node.props.id==="spaces").props.children as string;
+const byTestID=(id:string)=>tree.root.find((node:any)=>typeof node.type==='string'&&node.props.testID===id);
+
+it.each([
+    // Separator, the list's 8 px padding above and below, the 52 px tab and the home indicator.
+    [{bottom:0,fontScale:1,tasks:0},1+16+52],
+    [{bottom:34,fontScale:1,tasks:0},1+16+52+34],
+    // Largest native label (1.3 x 19) under a count pill outgrows the 52 px minimum.
+    [{bottom:34,fontScale:2,tasks:3},1+16+Math.ceil(4+24+4+19*1.3)+34],
+])('reserves the whole tab bar on the first frame, before it is measured (%o)',async(state,expected)=>{
+    Object.assign(f,state);
+    await act(async()=>{tree=create(<WorkspaceTabShell><Spaces label="Workspace"/></WorkspaceTabShell>);});
+    expect(spaces().split('/')[1]).toBe(String(expected));
+    // A measured bar (zoom, rotation, a wrapped label) still wins; a hidden bar's zero does not.
+    act(()=>byTestID('shared-tab-bar').props.onLayout({nativeEvent:{layout:{height:expected+7}}}));
+    expect(spaces().split('/')[1]).toBe(String(expected+7));
+    act(()=>byTestID('shared-tab-bar').props.onLayout({nativeEvent:{layout:{height:0}}}));
+    expect(spaces().split('/')[1]).toBe(String(expected+7));
+});
+
+it('keeps an open Chats search height out of other tabs and collapsed Chats',async()=>{
+    const closed={open:false,query:'',chips:[] as never[]};const open={...closed,open:true};
+    const render=(search?:typeof closed)=><WorkspaceTabShell><Spaces label="Workspace" search={search}/></WorkspaceTabShell>;
+    const header=()=>Number(spaces().split('/')[0]);
+    const measure=(height:number)=>act(()=>byTestID('shared-tab-header').props.onLayout({nativeEvent:{layout:{height}}}));
+    f.path='/beeline/channels';
+    await act(async()=>{tree=create(render(closed));});
+    expect(header()).toBe(24+52+1);
+    measure(78);
+    await act(async()=>tree.update(render(open)));
+    measure(150);
+    expect(header()).toBe(150);
+    // Another tab starts at its own resting height, not the taller search header.
+    f.path='/beeline/people';await act(async()=>tree.update(render()));
+    expect(header()).toBe(24+52+1);
+    measure(77);
+    // Back on Chats with search closed: its own collapsed height on the first frame.
+    f.path='/beeline/channels';await act(async()=>tree.update(render(closed)));
+    expect(header()).toBe(78);
+    await act(async()=>tree.update(render(open)));
+    expect(header()).toBe(150);
+    f.path='/beeline/people';await act(async()=>tree.update(render()));
+    expect(header()).toBe(77);
 });

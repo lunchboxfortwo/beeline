@@ -15,13 +15,14 @@ export type TalkDockEntry = { id: string; speaker: string; text: string; mine: b
  * at, and the field. Positions come from the mechanics file, which owns the
  * keyboard lift.
  */
-export function TalkDock({ open, onToggle, bottom, maxTranscriptHeight, heading, entries, showTranscript, error, contextLabel, composer, compact, onPillHeightChange }: {
+export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight, heading, entries, showTranscript, error, contextLabel, composer, compact }: {
     open: boolean;
     compact?: boolean;
-    onPillHeightChange?: (height: number) => void;
     onToggle: () => void;
     /** Distance from the viewer's bottom edge, keyboard and home indicator included. */
     bottom: number;
+    /** Compact: the distance from the viewer's top edge the transcript may rise to. */
+    top?: number;
     maxTranscriptHeight: number;
     heading: string;
     entries: readonly TalkDockEntry[];
@@ -33,7 +34,6 @@ export function TalkDock({ open, onToggle, bottom, maxTranscriptHeight, heading,
 }) {
     const scroll = React.useRef<{ scrollToEnd(options?: { animated?: boolean }): void } | null>(null);
     const [availableWidth, setAvailableWidth] = React.useState(366);
-    const [pillHeight, setPillHeight] = React.useState(44);
     const width = useSharedValue(44);
     React.useEffect(() => { width.value = withTiming(open ? Math.max(44, availableWidth) : 44, { duration: 220 }); }, [open, availableWidth, width]);
     const pillStyle = useAnimatedStyle(() => ({ width: width.value }));
@@ -47,23 +47,28 @@ export function TalkDock({ open, onToggle, bottom, maxTranscriptHeight, heading,
             {entry.context ? <ContextChip text={entry.context} /> : null}
         </YStack>
     ));
+    // Compact: the transcript and the pill share one bottom-aligned column, so
+    // a taller pill (a multiline draft, the keyboard lift) moves the transcript
+    // in the same layout pass. The composer is laid out at its open width from
+    // the first frame; the growing pill only uncovers it.
     if (compact) return (
         <YStack position="absolute" top={0} left={0} right={0} bottom={0} zIndex={20} pointerEvents="box-none" testID="viewer-conversation-dock"
             onLayout={event => setAvailableWidth(event.nativeEvent.layout.width - 24)}>
-            {showTranscript ? <YStack position="absolute" left={16} right={16} bottom={bottom + pillHeight + 9} maxHeight={maxTranscriptHeight}
+            <YStack position="absolute" top={top} left={12} right={12} bottom={bottom} justifyContent="flex-end" alignItems="flex-end"
+                pointerEvents="box-none" testID="viewer-conversation-column">
+            {showTranscript ? <YStack alignSelf="stretch" marginHorizontal="1" marginBottom={9} flexShrink={1} minHeight={0} maxHeight={maxTranscriptHeight}
                 padding="4" borderRadius="transcript" borderWidth={1} borderColor="strongStroke" backgroundColor="raised" overflow="hidden" testID="viewer-conversation-transcript">
                 <Copy small quiet>{heading}</Copy>
-                <ScrollView ref={scroll as never} maxHeight={maxTranscriptHeight} keyboardShouldPersistTaps="handled" onLayout={scrollToNewest} onContentSizeChange={scrollToNewest} testID="viewer-conversation-scroll">
+                <ScrollView ref={scroll as never} flexShrink={1} maxHeight={maxTranscriptHeight} keyboardShouldPersistTaps="handled" onLayout={scrollToNewest} onContentSizeChange={scrollToNewest} testID="viewer-conversation-scroll">
                     {entries.map(entry => <YStack key={entry.id} marginTop="1" testID="viewer-conversation-entry"><T v="code" color="needsYou">{entry.speaker}</T>
                         {open ? <TypedView view={MonoMarkdown} v="body" markdown={entry.text}/> : <Copy numberOfLines={2}>{entry.text}</Copy>}
                         {entry.context ? <T v="code" color="secondary">{entry.context}</T> : null}</YStack>)}
                     {error ? <T color="removed">{error}</T> : null}
                 </ScrollView>
             </YStack> : null}
-            <YStack position="absolute" right={12} bottom={bottom} minHeight={44} borderRadius={open ? 'viewer' : 'full'} overflow={open ? 'hidden' : 'visible'}
+            <YStack flexShrink={0} minHeight={44} borderRadius={open ? 'viewer' : 'full'} overflow={open ? 'hidden' : 'visible'}
                 {...(open ? null : TALK_GLYPH_SHADOW)}>
-              <Motion motion={pillStyle} testID="viewer-conversation-pill"
-                onLayout={event => { setPillHeight(event.nativeEvent.layout.height); onPillHeightChange?.(event.nativeEvent.layout.height); }}>
+              <Motion motion={pillStyle} testID="viewer-conversation-pill">
                 <XStack flex={1} minHeight={44} borderRadius={open ? 'viewer' : 'full'} borderWidth={open ? 1 : 0} borderColor="strongStroke" backgroundColor={open ? 'raised' : 'canvas'} overflow="hidden" alignItems="center">
                     {open ? (
                         <Btn kind="icon" label="Collapse conversation" accessibilityState={{ expanded: true }} onPress={onToggle}
@@ -72,9 +77,11 @@ export function TalkDock({ open, onToggle, bottom, maxTranscriptHeight, heading,
                             <Inked glyph={ConversationGlyph} color="needsYou" size={20}/>
                         </Btn>
                     ) : <TalkGlyphButton onPress={onToggle} />}
-                    {open ? <YStack flex={1} minWidth={0}>{composer}</YStack> : null}
+                    {/* The open pill less its 1 px border on each side and the 44 px toggle. */}
+                    {open ? <YStack width={Math.max(0, availableWidth - 2 - 44)} flexShrink={0} minWidth={0} testID="viewer-conversation-composer">{composer}</YStack> : null}
                 </XStack>
               </Motion>
+            </YStack>
             </YStack>
         </YStack>
     );
