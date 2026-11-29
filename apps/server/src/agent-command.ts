@@ -706,7 +706,9 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
   } as PrivateCommandPayload;
   const returnRoom = workflowOwner ? chat.id : payload?.replyAddress?.place ?? (input.reason === 'corner_closed' ? chat.id : payload?.route?.from.place) ?? (input.reason === 'schedule' || cornerWake ? chat.id : payload?.kind === 'order' ? payload.fromRoomId : payload || lifecycle
     ? (parent?.agent_id === input.agentId ? parent.return_room_id : undefined) ?? chat.parent_source?.room_id ?? parent?.return_room_id ?? chat.id : chat.id);
-  const reviewSource = input.reason === 'report' ? input.reportSource ?? input.parent : input.parent;
+  // A review blocker is a message to the implementer, independent of the verdict and its head.
+  const reviewBlock = input.reason === 'message' && input.privatePayload?.reportStatus === 'blocked' && parent?.reason === 'corner_review_dispatch';
+  const reviewSource = reviewBlock ? undefined : input.reason === 'report' ? input.reportSource ?? input.parent : input.parent;
   const selectedReview=chat.review?.agentId===input.agentId && chat.review.headSha &&
     ['corner_review_dispatch','subscribed_event','agent_tag','order','message'].includes(input.reason) ? chat.review : undefined;
   const review = input.reason === 'corner_closed' ? null : selectedReview ? {cornerId:selectedReview.cornerId,headSha:selectedReview.headSha,
