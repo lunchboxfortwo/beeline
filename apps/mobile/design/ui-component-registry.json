@@ -836,7 +836,19 @@
       "headerActions",
       "needsBody",
       "needsHead",
-      "rows"
+      "pinnedSlot",
+      "rows",
+      "sectionRows"
+    ],
+    "ui/screens/tags/WorkBoardDrag.tsx": [
+      "DragHandle",
+      "DragLiveRegion",
+      "DropSlot",
+      "LiftedCard",
+      "MoveToastBar",
+      "OriginGap",
+      "SettleWash",
+      "TargetRule"
     ],
     "ui/screens/tags/WorkItemDetail.tsx": [
       "StateToggleRow",
@@ -946,6 +958,7 @@
       "ViewerScroll",
       "ZoomBar"
     ],
+    "ui/shell/drag-platform.ts": [],
     "ui/shell/panel.ts": [],
     "ui/shell/PhoneTabScreen.tsx": [
       "PhoneTabBar",

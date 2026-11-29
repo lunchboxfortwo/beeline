@@ -1,0 +1,10 @@
+// Tasks drag-and-drop proof build: bundle docs/evidence/tasks-dnd/harness.tsx
+// instead of the app entry. The README gives it its own package id.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':app')
+    if (app != null) {
+        app.tasks.named('createBundleReleaseJsAndAssets').configure {
+            entryFile.set(app.file(System.getenv('BEELINE_PROOF_ENTRY')))
+        }
+    }
+}

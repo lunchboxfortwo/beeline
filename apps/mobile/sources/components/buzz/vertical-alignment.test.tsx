@@ -4,6 +4,7 @@ import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkBoardView } from '@beeline/api-contract/phone';
 
+vi.mock('react-native-gesture-handler', async () => (await import('@/ui/screens/tags/work-board-drag.test-support')).gestureHandlerHosts());
 vi.mock('react-native', () => ({
   AccessibilityInfo: { announceForAccessibility: vi.fn() },
   Platform: { OS: 'ios', select: (choices: any) => choices.ios ?? choices.default },
