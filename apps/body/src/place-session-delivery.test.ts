@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { AcpClient } from './acp.js';
+import { humanTurn } from './antigravity-acp.test-support.js';
 import { GrantCommandRunner } from './grant-runner.js';
 import { readGrantScript } from './read-only-mcp-agent-grant-deps.js';
 import { parseCommandGrantTarget } from '@beeline/api-contract/agent-grants';
@@ -93,6 +94,27 @@ it.each([
     await f.session.start(f.item);
     await turn('Fresh conversation');
     expect(prompts.at(-1)?.includes(rules)).toBe(!structured);
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it('delivers a person’s slash command and escapes context only for Antigravity', async () => {
+  const f = await fixture();
+  f.config.agentBinary = 'agy';
+  Object.assign(f.client, { agentLabel: 'agy' });
+  const item = {
+    ...f.item, reason: humanTurn.reason, source: { ...humanTurn.source, body: '/plan my request' },
+  };
+  try {
+    await f.session.start(item);
+    await f.session.deliver(item);
+    expect(f.prompt).toHaveBeenCalledWith(
+      'live', expect.stringContaining('text: /plan my request'), expect.any(Function), undefined, undefined,
+    );
+    const text = vi.mocked(f.session.client!.sessionPrompt).mock.calls[0]?.[1];
+    expect(text).toContain('> Optional \\/goal mode was discussed.');
+    expect(text).toContain('In reply to Crayon: The earlier \\/goal discussion.');
   } finally {
     await f.session.dispose();
   }

@@ -3,6 +3,7 @@ import { CodexPromptDelivery } from './codex-prompt-delivery.js';
 
 
 import { explainAgentProgramFailure } from './agent-command.js';
+import { escapeAntigravitySlashCommands, isAntigravityAcpHarness } from './antigravity-acp.js';
 import { harnessTurnTokens } from './harness-turn-tokens.js';
 
 import { installPiSystemPrompt, piCompactionMarker } from './pi-session-instructions.js';
@@ -151,6 +152,9 @@ export async function acpClientSessionNew(
     /** Bounded startup probes use a shorter fail-fast deadline. */
   },
 ): Promise<{ sessionId: string; raw: unknown }> {
+  const systemPrompt = opts.systemPrompt && isAntigravityAcpHarness(ctx.agentLabel)
+    ? escapeAntigravitySlashCommands(opts.systemPrompt)
+    : opts.systemPrompt;
   const params: Record<string, unknown> = {
     cwd: opts.cwd,
     mcpServers: ctx.mcpLaunchFiles.prepare(opts.mcpServers ?? [], ctx.agentEnv.HOME).map((s) => ({
@@ -160,12 +164,12 @@ export async function acpClientSessionNew(
       env: s.env ?? [],
     })),
   };
-  if (opts.systemPrompt) {
+  if (systemPrompt) {
     // Current ACP SDKs validate the standard field and reject the legacy
     // string with -32602. Older harnesses retain their existing wire form.
     params.systemPrompt = ctx.supportsStructuredSystemPrompt
-      ? { mode: 'append', content: [{ type: 'text', text: opts.systemPrompt }] }
-      : opts.systemPrompt;
+      ? { mode: 'append', content: [{ type: 'text', text: systemPrompt }] }
+      : systemPrompt;
   }
   // The tool-scope lockdown is applied HERE, not at the call sites, so a new
   // session path cannot ship without it: every session/new this daemon sends
@@ -181,12 +185,12 @@ export async function acpClientSessionNew(
   };
   // Older claude-agent-acp reads only `_meta.systemPrompt`. Keep its fallback;
   // versions advertising the standard field give that field precedence.
-  if (opts.systemPrompt && harnessReadsMetaSystemPrompt(ctx.agentLabel)) {
-    meta.systemPrompt = { append: opts.systemPrompt };
+  if (systemPrompt && harnessReadsMetaSystemPrompt(ctx.agentLabel)) {
+    meta.systemPrompt = { append: systemPrompt };
   }
   if (Object.keys(meta).length > 0) params._meta = meta;
-  if (opts.systemPrompt && isPiAcpHarness(ctx.agentLabel))
-    await installPiSystemPrompt(ctx.agentEnv, opts.systemPrompt);
+  if (systemPrompt && isPiAcpHarness(ctx.agentLabel))
+    await installPiSystemPrompt(ctx.agentEnv, systemPrompt);
   const raw = (await ctx.request('session/new', params).catch(async (error) => {
     throw await explainAgentProgramFailure(error, ctx.agentEnv);
   })) as Record<string, unknown>;
@@ -195,7 +199,7 @@ export async function acpClientSessionNew(
   if (!ctx.osSandbox) await ctx.applySessionMode(sessionId, raw, opts.mode);
   // Every adapter can invalidate its session rules by reporting compaction.
   const instructions = (ctx.supportsStructuredSystemPrompt || ctx.codexBlockDelivery) &&
-    !isPiAcpHarness(ctx.agentLabel) ? opts.systemPrompt : undefined;
+    !isPiAcpHarness(ctx.agentLabel) ? systemPrompt : undefined;
   ctx.promptDeliveries.set(sessionId, new CodexPromptDelivery(instructions));
   return { sessionId, raw };
 }

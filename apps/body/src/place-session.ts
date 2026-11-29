@@ -13,6 +13,7 @@ import {
   type ToolCallEntry,
 } from './acp.js';
 import { agentCommandCatalogPublisher } from './agent-command-catalog.js';
+import { AntigravityScheduleGuardError } from './antigravity-acp.js';
 import { writePrivateFileAtomically } from './atomic-private-file.js';
 import { deliverAttachments } from './attachment-delivery.js';
 import { agentGitIdentityEnv } from './agent-git-identity.js';
@@ -400,7 +401,10 @@ export class PlaceSession {
     try {
       await this.activate(sandbox);
     } catch (error) {
-      if (this.retirement.aborted || !sandbox || this.options.config.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN) throw error;
+      if (
+        this.retirement.aborted || !sandbox || error instanceof AntigravityScheduleGuardError ||
+        this.options.config.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN
+      ) throw error;
       await this.stop();
       this.notes.push(
         `The OS sandbox could not start (${error instanceof Error ? error.message : String(error)}). ` +
@@ -840,6 +844,7 @@ export class PlaceSession {
       : client.supportsStructuredSystemPrompt ? '' : this.turnPrefix;
     const options = {
       names: this.names,
+      agentCommand: client.agentLabel,
       notes: this.notes,
       turnPrefix: [prefix, rules?.text].filter(Boolean).join('\n\n'),
       threads: memberThreads(this.surface, this.resources.threadsForDelivery(batch.length ? batch : [item]), this.options),

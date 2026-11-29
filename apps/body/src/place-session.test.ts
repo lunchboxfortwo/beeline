@@ -1,8 +1,9 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { AcpClient } from './acp.js';
+import * as antigravityAcp from './antigravity-acp.js';
 import { installCornerGitHubWrappers } from './corner-github-auth.js';
 import { harnessEnforcement, roomShellCapability } from './harness-capabilities.js';
 import { distillTurnFailureReason } from './turn-failure-reason.js';
@@ -589,6 +590,54 @@ it('answers from a fresh private home when the configured home is a file', async
   expect(f.prompt.mock.calls[0]?.[1]).toContain('Private home setup failed');
   expect(f.prompt.mock.calls[0]?.[1]).toContain('fresh private home');
   await f.session.dispose();
+});
+
+it.each(['configured', 'fresh fallback'])('starts Antigravity with its timer hook in the %s home', async (homeKind) => {
+  const f = await fixture();
+  f.config.agentKind = 'antigravity';
+  f.config.agentBinary = 'agy';
+  const configured = f.config.agentHomeRoot!;
+  if (homeKind === 'fresh fallback') await writeFile(configured, 'not a directory');
+  try {
+    await f.session.start(f.item);
+    const home = f.spawn.mock.calls[0]![0].agentEnv.HOME!;
+    if (homeKind === 'configured') expect(home).toBe(join(configured, 'user'));
+    else expect(dirname(home)).not.toBe(configured);
+    const hooks = JSON.parse(await readFile(join(home, '.gemini', 'config', 'hooks.json'), 'utf8'));
+    expect(hooks['beeline-wake']).toMatchObject({
+      enabled: true,
+      PreToolUse: [{ matcher: '^schedule$', hooks: [{
+        type: 'command', command: expect.stringContaining(antigravityAcp.ANTIGRAVITY_WAIT_INSTRUCTION),
+      }] }],
+    });
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it.each(['configured', 'fresh fallback'])('surfaces Antigravity timer hook failure in the %s home before launching', async (homeKind) => {
+  const f = await fixture();
+  f.config.agentKind = 'antigravity';
+  f.config.agentBinary = 'agy';
+  f.config.bwrapPath = '/usr/bin/bwrap';
+  const configured = f.config.agentHomeRoot!;
+  if (homeKind === 'fresh fallback') await writeFile(configured, 'not a directory');
+  const guard = vi.spyOn(antigravityAcp, 'installAntigravityScheduleGuard')
+    .mockRejectedValueOnce(new Error('simulated write failure'));
+  try {
+    await expect(f.session.start(f.item)).rejects.toThrow('Antigravity could not install its timer hook (simulated write failure).');
+    expect(f.spawn).not.toHaveBeenCalled();
+    expect(guard).toHaveBeenCalledTimes(1);
+    const failedHomeRoot = dirname(guard.mock.calls[0]![0]);
+    if (homeKind === 'configured') expect(failedHomeRoot).toBe(configured);
+    else {
+      expect(failedHomeRoot).not.toBe(configured);
+      await expect(lstat(failedHomeRoot)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  } finally {
+    guard.mockRestore();
+    await f.session.dispose();
+  }
 });
 
 it('discloses a chosen model absent from a cold pi session’s fresh catalog and uses its default', async () => {

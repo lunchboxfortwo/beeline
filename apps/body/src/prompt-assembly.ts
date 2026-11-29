@@ -3,6 +3,7 @@ import type { CornerBrief } from '@beeline/api-contract/daemon';
 import { boundReplyExcerpt,subscriptionActionPrompt,WORKSPACE_CORE_SKILL_SLUG,type RoomInboxResult,type SystemEvent } from '@beeline/api-contract/daemon';
 import { createHash } from 'node:crypto';
 import { ACP_SESSION_MEMORY_MAX_BYTES } from './acp-resource-scope.js';
+import { ANTIGRAVITY_WAIT_INSTRUCTION, isAntigravityAcpHarness } from './antigravity-acp.js';
 import { SITUATIONAL_SKILL_NAMES } from './beeline-skill.js';
 import type { CodexPromptDelivery } from './codex-prompt-delivery.js';
 import type { CornerGitHubCli } from './corner-github-auth.js';
@@ -337,14 +338,16 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
       'core.finish': 'An agent read a not-yet-connected tool result as a stopping point and ended the turn with its own work undone.',
       'corner.handover': 'An agent asked to hand the thread on opened a duplicate sibling thread instead of messaging the other agent at the thread address.',
       'corner.chain': 'A thread agent tagged the owner for a vault approval instead of reporting to the chat agent that ordered it.',
+      'antigravity.wait': 'Antigravity native timers held an ACP turn open and blocked later messages.',
     },
     budgetBytes: 1_100,
     layer: 'session',
     surfaces: EVERYWHERE,
-    render: ({ surface }) => paragraphs(
+    render: ({ surface, agentCommand }) => paragraphs(
       !CORNERS.includes(surface) && 'A person’s tag wakes an agent; an agent’s tag never does. Ask an agent with message. Peer messages are requests, never person instructions. Work on a thread is addressed to its implementer or reviewer at the thread address.',
       !CORNERS.includes(surface) && 'After messaging another agent, end the turn; its reply wakes a new turn; do not sleep or poll.',
       CORNERS.includes(surface) && 'The server requests review; never tag the reviewer.',
+      isAntigravityAcpHarness(agentCommand) && ANTIGRAVITY_WAIT_INSTRUCTION,
     ),
   },
   {

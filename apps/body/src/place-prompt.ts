@@ -3,6 +3,7 @@ import { parseGrantDecisionLine } from '@beeline/api-contract/agent-grants';
 import { SCHEDULE_RAN_VERB, SCHEDULE_SCHEDULER_NAME } from '@beeline/api-contract/scheduled-prompts';
 import { existsSync } from 'node:fs';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
+import { escapeAntigravitySlashCommands, isAntigravityAcpHarness } from './antigravity-acp.js';
 import { attachmentMarkerLines } from './attachment-delivery.js';
 import { renderMemberTasks, renderMemberThreads, type OpenCornerRow, type OpenTaskRow, type PromptSurface } from './prompt-assembly.js';
 
@@ -155,6 +156,10 @@ export function memberTasks(
 
 const RESUME_KINDS = new Set(['grant-decided', 'connector-offer-decided', 'squire-approval-decided']);
 
+function contextRenderer(agentCommand?: string): (text: string) => string {
+  return isAntigravityAcpHarness(agentCommand) ? escapeAntigravitySlashCommands : String;
+}
+
 /**
  * What the session is told for one queue item, in the one message format
  * (`agentMessageText`), then the queue-time context: memory, then what this
@@ -163,6 +168,7 @@ const RESUME_KINDS = new Set(['grant-decided', 'connector-offer-decided', 'squir
  */
 function itemPromptContext(item: AgentCommand, options: {
   names: ReadonlyMap<string, string>;
+  agentCommand?: string;
   /** Setup steps that failed or were skipped when this session started. */
   notes?: readonly string[];
   /** Session rules for a harness that does not keep a system prompt. */
@@ -180,24 +186,33 @@ function itemPromptContext(item: AgentCommand, options: {
   const author = inboxItemAuthorName(source, options.names);
   const body = source.systemEvent && RESUME_KINDS.has(source.systemEvent.kind ?? '')
     ? resumePrompt(source) : inboxItemPromptBody(source);
-  const text = body.trim() || '(shared attachments)';
+  const renderContext = contextRenderer(options.agentCommand);
+  const personTag = item.reason === 'human_tag';
+  // The queue reason comes from the sender that started this request. Display
+  // names and quoted text cannot make a historical or agent message a command.
+  const humanMessage = (personTag || item.reason === 'direct_message') &&
+    source.type === 'message' && !source.agentAuthor && !source.systemEvent;
+  const text = (humanMessage ? body.trim() : renderContext(body.trim())) || '(shared attachments)';
   const from = item.from ?? { agent: source.authorId, place: item.roomId };
   const place = from.place === item.roomId ? item.roomName ?? options.names.get(item.roomId) ?? item.roomId
     : (from.place === item.returnRoomId ? item.returnRoomName : undefined) ?? options.names.get(from.place) ?? from.place;
   const context = options.fresh ? source.conversationWindow ?? source.conversationContext : source.conversationContext;
-  const personTag = item.reason === 'human_tag';
   const wake = source.systemEvent?.kind === 'joined' && !source.attachments?.length && !source.replyToMessageId && !source.systemEvent.subscriptionId
     ? `text: ${text}`
-    : agentMessageText({ from: author, place, id: source.id, text, attachments: attachmentMarkerLines(source.attachments) });
+    : agentMessageText({
+        from: renderContext(author), place: renderContext(place), id: renderContext(source.id), text,
+        attachments: attachmentMarkerLines(source.attachments).map(renderContext),
+      });
   const message = [wake, ...(source.replyToExcerpt
-    ? [`In reply to ${source.replyToAuthorName ?? 'a message'}: ${source.replyToExcerpt}`]
+    ? [renderContext(`In reply to ${source.replyToAuthorName ?? 'a message'}: ${source.replyToExcerpt}`)]
     : [])];
-  return [
+  const framing = [
     ...(options.turnPrefix ? [options.turnPrefix] : []),
     ...(options.notes?.length ? ['Session setup notes:', ...options.notes.map(note => `- ${note}`)] : []),
     ...(!personTag && options.threads ? [options.threads] : []),
     ...(!personTag && options.tasks ? [options.tasks] : []),
-    ...(!personTag ? message : []),
+  ];
+  const background = [
     ...(source.institutionalContext ? [source.institutionalContext] : []),
     ...(item.reason === 'schedule' && item.sourceMessageId !== source.id
       ? [`Reply with quoteMsgId "${item.sourceMessageId}".`] : []),
@@ -210,6 +225,11 @@ function itemPromptContext(item: AgentCommand, options: {
             : 'Reply to the message below. A greeting or ping only needs a short final answer.',
         ]
       : []),
+  ];
+  return [
+    ...framing.map(renderContext),
+    ...(!personTag ? message : []),
+    ...background.map(renderContext),
     ...(personTag ? message : []),
   ].join('\n');
 }
@@ -230,7 +250,8 @@ export function offlineBatchPrompt(items: readonly AgentCommand[], options: Para
   const asks = options.fresh || items.some(item => item.source.openAsksChanged !== undefined)
     ? latest?.openAsks ?? (options.fresh ? undefined : 'You have no open asks now.') : undefined;
   const hours = Number(((items[0]?.offlineSeconds ?? 0) / 3600).toFixed(1));
-  return [
+  const renderContext = contextRenderer(options.agentCommand);
+  const framing = [
     ...(options.turnPrefix ? [options.turnPrefix] : []),
     ...(items[0]?.offlineSeconds !== undefined
       ? [`> You were offline for ${hours} h. These arrived while you were away and may be outdated.`] : []),
@@ -240,7 +261,12 @@ export function offlineBatchPrompt(items: readonly AgentCommand[], options: Para
     ...(options.notes?.length ? ['Session setup notes:', ...options.notes.map(note => `- ${note}`)] : []),
     ...(hasOtherWake && options.threads ? [options.threads] : []),
     ...(hasOtherWake && options.tasks ? [options.tasks] : []),
-    ...visible.map((item, index) => itemPromptContext(item, { names: options.names, fresh: index === 0 && options.fresh, batched: true })),
-    ...(asks ? [asks] : []),
+  ];
+  return [
+    ...framing.map(renderContext),
+    ...visible.map((item, index) => itemPromptContext(item, {
+      names: options.names, agentCommand: options.agentCommand, fresh: index === 0 && options.fresh, batched: true,
+    })),
+    ...(asks ? [renderContext(asks)] : []),
   ].join('\n\n');
 }
