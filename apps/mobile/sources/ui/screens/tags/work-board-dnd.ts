@@ -265,17 +265,32 @@ export function clampScrollOffset(
 }
 
 type Measurable = {
+  measure?: (
+    cb: (x: number, y: number, width: number, height: number, pageX: number, pageY: number) => void,
+  ) => void;
   measureInWindow?: (cb: (x: number, y: number, width: number, height: number) => void) => void;
   getBoundingClientRect?: () => { left: number; top: number; width: number; height: number };
 };
 
-/** Window rect of a native view or a web element; calls back only for a laid-out box. */
+/**
+ * Rect of a native view or a web element in the frame the drag pointer uses;
+ * calls back only for a laid-out box. Native views use `measure` page
+ * coordinates, which share the root-view frame of the gesture's absoluteX/Y.
+ * Android's `measureInWindow` leaves out the status bar, so its rects sat one
+ * status bar (52 dp on a Pixel) above the finger.
+ */
 export function measureWindowRect(node: unknown, done: (rect: Rect) => void): void {
   const host = node as Measurable | null | undefined;
   if (!host) return;
   if (typeof host.getBoundingClientRect === 'function') {
     const box = host.getBoundingClientRect();
     if (box.width || box.height) done({ x: box.left, y: box.top, width: box.width, height: box.height });
+    return;
+  }
+  if (typeof host.measure === 'function') {
+    host.measure((_x, _y, width, height, pageX, pageY) => {
+      if (width || height) done({ x: pageX, y: pageY, width, height });
+    });
     return;
   }
   host.measureInWindow?.((x, y, width, height) => {

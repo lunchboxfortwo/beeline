@@ -101,6 +101,17 @@ describe('hit testing', () => {
     measureWindowRect(null, (r) => seen.push(r));
     expect(seen).toEqual([{ x: 1, y: 2, width: 3, height: 4 }, { x: 5, y: 6, width: 7, height: 8 }]);
   });
+
+  it('measures native views in page coordinates, the frame of the gesture pointer', () => {
+    // Android measureInWindow omits the status bar; page coordinates include it, like absoluteY.
+    const seen: unknown[] = [];
+    const view = {
+      measure: (cb: any) => cb(0, 10, 390, 44, 0, 188),
+      measureInWindow: (cb: any) => cb(0, 52, 390, 44),
+    };
+    measureWindowRect(view, (r) => seen.push(r));
+    expect(seen).toEqual([{ x: 0, y: 188, width: 390, height: 44 }]);
+  });
 });
 
 describe('landing place', () => {
