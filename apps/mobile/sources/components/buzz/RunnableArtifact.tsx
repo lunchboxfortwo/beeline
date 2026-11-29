@@ -10,7 +10,6 @@ import { runnableArtifactUrl } from '@/buzz/artifact-link';
 import { mediaIdFromUrl } from '@/buzz/artifact';
 import { subscribeMediaCacheBoundary } from '@/buzz/media-cache-connection';
 import { useSandboxWebView, useSandboxWebViewStatus } from './sandbox-webview';
-import { Button } from './Button';
 
 /** Deliberately no message bridge or injected script, including in error states. */
 export function RunnableArtifact({ attachment }: { attachment: AttachmentReference }) {
@@ -18,7 +17,6 @@ export function RunnableArtifact({ attachment }: { attachment: AttachmentReferen
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [navigationStopped, setNavigationStopped] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   const loaded = useRef(false);
   const [pageLoaded, setPageLoaded] = useState(false);
   const WebView = useSandboxWebView();
@@ -62,19 +60,12 @@ export function RunnableArtifact({ attachment }: { attachment: AttachmentReferen
       live = false;
       stopAuthority();
     };
-  }, [attachment.url, attempt, recovery]);
+  }, [attachment.url, recovery]);
   if (navigationStopped) {
     return (
+      // No Reopen here: closing and opening the file again restarts it.
       <YStack flex={1} justifyContent="center" alignItems="center" padding="4" testID="runnable-artifact-navigation-stopped">
         <T v="body" color="secondary">This page tried to open another page and was closed.</T>
-        <Button
-          label="Reopen"
-          onPress={() => {
-            const objectId = mediaIdFromUrl(attachment.url);
-            setAttempt((value) => value + 1);
-          }}
-          testID="runnable-artifact-reopen"
-        />
       </YStack>
     );
   }

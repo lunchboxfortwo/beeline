@@ -4,7 +4,7 @@
 
 ## Durable reads
 
-RoomView DTOs and the `read*` surface readers (`src/phone-guards.ts`, which owns their tolerance rule) cover the `workspaces`, `workspace`, `agent`, `chats`, `room`, `corners`, `history`, `invite`, and `claimAgentPairing` reads in `packages/buzz-client/src/room-view.ts`. Live invalidation arrives separately over `/v1/phone/live`; server-indexed RoomView responses remain the read authority.
+The [mobile Room view client](../../../apps/mobile/sources/sync/transport/room-view-client.ts) reads over `/v1/phone/live` and validates replies using the shared DTOs and [`read*` guards](../src/phone-guards.ts) from `@beeline/api-contract/phone`. The guards handle missing or unreadable fields. Read replies and live invalidations share the socket. Server-indexed RoomView responses remain the read authority.
 
 ## Writes, authentication, media, and GitHub
 

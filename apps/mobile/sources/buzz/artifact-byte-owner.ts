@@ -8,7 +8,9 @@ import { mediaIdFromUrl } from './artifact';
 import { createArtifactByteStore } from './artifact-byte-store';
 import { ImmutableByteCache, type ImmutableByteAddress } from './immutable-byte-cache';
 import { mediaMetadataCurrent, mediaMetadataFor, subscribeMediaCacheBoundary } from './media-cache-connection';
-export type ArtifactByteOptions = Readonly<{ signal?: AbortSignal; preview?: boolean; thumbnail?: boolean }>;
+export type ArtifactByteOptions = Readonly<{ signal?: AbortSignal; preview?: boolean; thumbnail?: boolean;
+  /** Called as the download receives bytes, so a caller can tell slow from stalled. */
+  onProgress?: (receivedBytes: number) => void }>;
 type Details = { format: string; objectId: string; parentId: string; size?: number };
 const details = new Map<string, Details>();
 const store = createArtifactByteStore(key => details.get(key) ?? { format: 'bin' });

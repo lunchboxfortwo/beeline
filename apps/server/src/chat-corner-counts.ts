@@ -208,12 +208,13 @@ export function cornerBlockerSql(
   ) blocker ON true`;
 }
 
-/** Open member corners under `c.parent_id`, newest first. */
+/** Open active member corners under `c.parent_id`, newest first (excludes threads parked in Backlog). */
 export function openCornerFactsSql(parentPredicate: string, viewerExpr: string): string {
   const facts = cornerFactsSql(viewerExpr);
   return `SELECT c.id,c.name,c.parent_id,c.created_at,c.archived_at,${facts.columns}
     FROM rooms c ${facts.joins}
-    WHERE c.parent_id ${parentPredicate} AND c.archived_at IS NULL AND ${facts.member}
+    WHERE c.parent_id ${parentPredicate} AND c.archived_at IS NULL
+      AND COALESCE(f.machine->>'backlog','false')<>'true' AND ${facts.member}
     ORDER BY c.created_at DESC,c.id DESC`;
 }
 
@@ -293,7 +294,7 @@ export function chatCornerCounts(
   const counts = new Map<string, ChatCornerSummary>();
   for (const row of rows) {
     const { state, reason, itemId, blocker } = cornerRowState(row);
-    if (state === 'archived') continue;
+    if (state === 'archived' || (state === 'idle' && reason === 'backlog')) continue;
     const count = counts.get(row.parent_id) ?? {
       cornerCount: 0,
       waitingCornerCount: 0,

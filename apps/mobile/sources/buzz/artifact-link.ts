@@ -83,6 +83,7 @@ async function readObject(attachment: AttachmentReference, options: ArtifactByte
         total += value.byteLength;
         if (total > maxBytes) throw new Error('The file exceeds its byte limit.');
         parts.push(value);
+        options.onProgress?.(total);
       }
     } catch (error) { await reader.cancel().catch(() => {}); throw error; }
     finally { reader.releaseLock(); }

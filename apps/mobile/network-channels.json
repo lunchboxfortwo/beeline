@@ -437,20 +437,6 @@
       "why": "NIP-05 verification fetches /.well-known/nostr.json from the person's own third-party domain; the server socket cannot stand in for that host."
     },
     {
-      "file": "packages/buzz-client/src/room-view.ts",
-      "kind": "fetch",
-      "count": 1,
-      "fate": "moves-to-socket",
-      "why": "RoomViewClient HTTP reads bundled through the @beeline/buzz-client index; phone Room reads move to the main live socket."
-    },
-    {
-      "file": "packages/buzz-client/src/room-view.ts",
-      "kind": "fetch-impl",
-      "count": 1,
-      "fate": "moves-to-socket",
-      "why": "RoomViewClient HTTP reads bundled through the @beeline/buzz-client index; phone Room reads move to the main live socket."
-    },
-    {
       "file": "packages/api-contract/src/system-message-catalog-daemon-service.ts",
       "kind": "origin:github.com",
       "count": 1,

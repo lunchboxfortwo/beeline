@@ -535,16 +535,18 @@ export async function promoteBacklogTaskRow(
   upsertThreadRow: (tx: SqlDatabase, data: UpdateWorkItemInput, actorId: string) => Promise<void>,
 ): Promise<void> {
   await db.query("SELECT set_config('beeline.work_actor',$1,true)", [input.actorId]);
+  let hasWorkItemRow = true;
   if (input.taskId.toLowerCase() === input.cornerId) {
     // Updating completed_at after inserting the thread fires thread_work_state, which clears stored state.
     // Preserve any stored task assignee (for example a human owner); corner_facts.implementer_agent_id tracks the implementer separately.
-    await db.query(
+    const updated = await db.query(
       `UPDATE work_items SET room_id=$1::uuid,completed_at=NULL,
          title=COALESCE(title,$2),objective=COALESCE(NULLIF($3,''),objective),
          assignee_id=COALESCE(assignee_id,$4),updated_at=now()
        WHERE id=$1::text`,
       [input.cornerId, input.effectiveName, input.objective, input.implementerAgentId],
     );
+    hasWorkItemRow = (updated.rowCount ?? 0) > 0;
   } else {
     // Legacy non-UUID backlog row promoted in-place to the new thread UUID.
     const old = (
@@ -588,14 +590,36 @@ export async function promoteBacklogTaskRow(
     await db.query(`DELETE FROM work_items WHERE id=$1`, [input.taskId]);
     await db.query("SELECT set_config('beeline.work_migration','',true)");
   }
-  await db.query(
-    `INSERT INTO work_item_entries(work_item_id,author_id,kind,text) VALUES($1,$2,'event','moved this to In progress')`,
-    [input.cornerId, input.actorId],
-  );
+  if (hasWorkItemRow) {
+    await db.query(
+      `INSERT INTO work_item_entries(work_item_id,author_id,kind,text) VALUES($1,$2,'event','moved this to In progress')`,
+      [input.cornerId, input.actorId],
+    );
+  }
   await clearWorkAssignmentMarks(db, input.taskId, 'answered');
   if (input.taskId.toLowerCase() !== input.cornerId) {
     await clearWorkAssignmentMarks(db, input.cornerId, 'answered');
   }
+}
+
+/** Record an activity entry and clear work-assignment marks when resuming an existing parked thread without altering its stored title, objective, or assignee. */
+export async function recordBacklogThreadResumedRow(
+  db: SqlDatabase,
+  cornerId: string,
+  actorId: string,
+): Promise<void> {
+  await db.query("SELECT set_config('beeline.work_actor',$1,true)", [actorId]);
+  const updated = await db.query(
+    `UPDATE work_items SET completed_at=NULL,updated_at=now() WHERE id=$1::text`,
+    [cornerId],
+  );
+  if ((updated.rowCount ?? 0) > 0) {
+    await db.query(
+      `INSERT INTO work_item_entries(work_item_id,author_id,kind,text) VALUES($1,$2,'event','moved this to In progress')`,
+      [cornerId, actorId],
+    );
+  }
+  await clearWorkAssignmentMarks(db, cornerId, 'answered');
 }
 
 /** Cancel active commands/turns, abandon workflows, and clear open thread asks when parking in Backlog. */

@@ -157,12 +157,9 @@ describe('runnable viewer boundary', () => {
     expect(tree.root.findByType('Text').props.children).toBe(
       'This page tried to open another page and was closed.',
     );
-    await act(async () => tree.root.findByType('Button').props.onPress());
-    const reopened = tree.root.findByType('iframe');
-    expect(tree.root.findAllByProps({ testID: 'runnable-artifact-loading' }).length).toBeGreaterThan(0);
-    await act(async () => reopened.props.onLoad({ currentTarget: target }));
-    expect(tree.root.findAllByType('iframe')).toHaveLength(1);
-    expect(target.contentWindow.postMessage).toHaveBeenCalledTimes(2);
+    expect(tree.root.findAllByProps({ testID: 'runnable-artifact-navigation-stopped' }).length).toBeGreaterThan(0);
+    expect(tree.root.findAllByType('Button')).toHaveLength(0);
+    expect(tree.root.findAllByProps({ testID: 'runnable-artifact-reopen' })).toHaveLength(0);
     await act(async () => tree.unmount());
   });
 });

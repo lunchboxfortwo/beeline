@@ -1,4 +1,4 @@
-import { subscribeDesktopArtifact, type DesktopArtifactSelection } from '@/buzz/desktop-artifact-pane';
+import { desktopArtifactOpening, subscribeDesktopArtifact, type DesktopArtifactSelection } from '@/buzz/desktop-artifact-pane';
 import { DesktopArtifactPane } from '@/components/buzz/DesktopArtifactPane';
 import { DESKTOP_WORK_PANE_THRESHOLD } from '@/buzz/desktop-workbench-state';
 import { setDesktopPaneOpen, useDesktopLayout, setDesktopAvailableWidth } from '@/buzz/desktop-layout-state';
@@ -197,7 +197,7 @@ const DesktopSidebarNavigator = React.memo(() => {
           </YStack>
           {document && desktopLayout.availableWidth >= DESKTOP_WORK_PANE_THRESHOLD && (
             <DesktopViewerPane initialShare={0.55}>
-              <DesktopArtifactPane {...document} onClose={() => setDocument(null)} />
+              <DesktopArtifactPane key={desktopArtifactOpening(document)} {...document} onClose={() => setDocument(null)} />
             </DesktopViewerPane>
           )}
         </XStack>

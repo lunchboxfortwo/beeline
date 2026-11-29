@@ -401,7 +401,7 @@ export type QueuedOrder = {
 };
 type Member = { id: string; kind: 'human' | 'agent'; handle: string | null; name: string;
   callback: string | null; client_id: string | null; client_name: string | null; mcp: boolean; starter: string | null; owner_id: string | null; access_policy: unknown };
-type Chat = { id: string; parent_id: string | null; archived: boolean; direct_participants: string[] | null;
+type Chat = { id: string; parent_id: string | null; archived: boolean; backlog: boolean; direct_participants: string[] | null;
   workflow_owner_id:string|null;
   worker: string | null; source_member: boolean; source_archived: boolean; source_parent_id: string | null;
   opening_root: { author_id: string; room_id: string } | null; members: Member[]; opening: CommandRow | null;
@@ -421,19 +421,18 @@ export function queueMessage(db: SqlDatabase, input: QueuedDelivery): Promise<De
 export function queueMessage(db: SqlDatabase, input: QueuedOrder): Promise<CommandRow | OrderFeedback>;
 export function queueMessage(db: SqlDatabase, input: DeliveryInput): Promise<CommandRow | undefined>;
 export async function queueMessage(database: SqlDatabase, raw: QueuedPost | QueuedOrder | QueuedDelivery | DeliveryInput): Promise<QueuedPostReceipt | CommandRow | OrderFeedback | DeliveryReceipt | undefined> {
-  if ('kind' in raw && (raw.kind === 'post' || raw.kind === 'delivery')) {
-    assertMemberTranscript(raw.authorId, raw.kind === 'post' ? raw.presentation : undefined);
-  }
+  if ('kind' in raw && (raw.kind === 'post' || raw.kind === 'delivery')) assertMemberTranscript(raw.authorId, raw.kind === 'post' ? raw.presentation : undefined);
   // PostgreSQL text/jsonb cannot represent NUL or isolated UTF-16 surrogates.
   raw={...raw,roomId:raw.roomId.toLowerCase()};
   const input = 'text' in raw ? { ...raw, text: pgText<typeof raw.text>(raw.text) } as typeof raw : raw.privatePayload
     ? { ...raw, privatePayload: { ...raw.privatePayload, text: pgText(raw.privatePayload.text) } } : raw;
   const db = new CornerAccessDatabase(database);
   return db.transaction(async db => {
-    const post = 'kind' in input && input.kind === 'post';
-    const order = 'kind' in input && input.kind === 'order';
-    const delivery = 'kind' in input && input.kind === 'delivery';
+    const post = 'kind' in input && input.kind === 'post', order = 'kind' in input && input.kind === 'order', delivery = 'kind' in input && input.kind === 'delivery';
     const command = !post && !order && !delivery ? input as DeliveryInput : undefined;
+    // Take the corner lifecycle lock before rooms FOR SHARE to match lifecycle-first lock order.
+    if (post && (input.presentation ?? 'message') === 'message' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.roomId))
+      await db.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE', [input.roomId]);
     const parent = input.parent;
     const origin=post ? input.origin : command?.privatePayload?.route?.from;
     const chat = (await db.query<Chat>(
@@ -450,7 +449,7 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
          LEFT JOIN rooms_mcp_clients client ON client.id=app.client_id
          LEFT JOIN free_agents starter ON starter.agent_id=identity.id AND starter.removed_at IS NULL
          WHERE room.id::text=$1 FOR SHARE OF room,member
-       ) SELECT room.id,room.parent_id,room.archived_at IS NOT NULL archived,
+       ) SELECT room.id,room.parent_id,room.archived_at IS NOT NULL archived,COALESCE(fact.machine->>'backlog','false')='true' backlog,
          room.direct_participants,
          ($4::text IS NULL OR $5='${SYSTEM_IDENTITY_ID}' OR EXISTS(SELECT 1 FROM rooms source JOIN memberships source_member
            ON source_member.room_id=COALESCE(source.parent_id,source.id)
@@ -517,26 +516,21 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
         audienceId: input.recipientId, id: input.id, text: input.text, attachments: input.attachments,
         requestId: input.sourceItem.turn_request_id, parent: input.sourceItem, replyTo: input.replyTo,
         card: input.ask ? {ask:input.ask} : undefined,
-      }, chat);
+      }, chat, false);
       return { messageId: saved.stored ? saved.id : undefined, createdAt: saved.stored ? saved.createdAt : undefined,
         queued: false, published: saved.stored, receipt: saved.receipt, woken:saved.woken, notWoken:saved.notWoken };
     }
-    if (post) return postMessage(db, input, chat);
+    if (post) return postMessage(db, input, chat, (input.presentation ?? 'message') === 'message');
     if (order) {
-      if (candidates.length !== 1) return { id:parent?.id ?? hash(`order-feedback:${chat.id}:${input.authorId}`),
-        createdAt:Math.floor(Date.now()/1000),
-        feedback:`name which agent this order is for: ${audience.filter(member=>member.kind==='agent')
-          .map(member=>`@${member.handle ?? member.id}`).sort().join(', ')}` };
-      return (await insertAgentCommand(db, { roomId: input.roomId, agentId: candidates[0]!.id,
-        id: input.id,
-        sourceMessageId: null, reason: 'order', parent,
-        privatePayload: { kind: 'order', text: input.text, authorId: input.authorId, fromRoomId: parent?.room_id ?? input.roomId },
-      }, chat))!;
+      if (candidates.length !== 1) return { id:parent?.id ?? hash(`order-feedback:${chat.id}:${input.authorId}`), createdAt:Math.floor(Date.now()/1000),
+        feedback:`name which agent this order is for: ${audience.filter(member=>member.kind==='agent').map(member=>`@${member.handle ?? member.id}`).sort().join(', ')}` };
+      return (await insertAgentCommand(db, { roomId: input.roomId, agentId: candidates[0]!.id, id: input.id, sourceMessageId: null, reason: 'order', parent,
+        privatePayload: { kind: 'order', text: input.text, authorId: input.authorId, fromRoomId: parent?.room_id ?? input.roomId } }, chat))!;
     }
     return insertAgentCommand(db, command!, chat);
   });
 }
-async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Promise<QueuedPostReceipt> {
+async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clearBacklog = false): Promise<QueuedPostReceipt> {
   assertMemberTranscript(input.authorId, input.presentation);
   const author = chat.members.find(member => member.id === input.authorId);
   input = author?.kind === 'agent' ? { ...input, text: modelText(repairAgentPost(input.text).text) } : input;
@@ -553,7 +547,7 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Prom
   const id = existing && (existing.author_id !== input.authorId || existing.room_id !== input.roomId ||
       existing.text !== input.text || json(existing.attachments) !== attachments)
     ? hash(`message:${original}:${input.authorId}:${input.roomId}:${input.text}:${attachments}`) : original;
-  const saved = (await db.query<{ id: string; created_at: Date; reply_to_message_id:string|null }>(
+  const inserted = (await db.query<{ id: string; created_at: Date; reply_to_message_id:string|null }>(
      `INSERT INTO messages(id,room_id,author_id,text,attachments,source_client,presentation,request_id,card,reply_to_message_id,root_message_id,legacy_event,card_type,agent_model)
      SELECT $1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9::jsonb,parent.id,COALESCE(parent.root_message_id,parent.id),$11::jsonb,$12,
        (SELECT selected_model FROM agents WHERE agent_id=$3)
@@ -562,7 +556,8 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Prom
     [id, chat.id, input.authorId, input.text, attachments, input.sourceClient ? json(input.sourceClient) : author?.client_id ? json({id:author.client_id,name:author.client_name}) : null,
       input.presentation ?? 'message', input.requestId ?? null, input.card ? json(input.card) : null, input.replyTo ?? null, input.tags ? json(input.tags) : null,input.cardType ?? null,
       input.parent?.message?.id ?? input.parent?.id ?? null,input.origin?.place ?? null],
-  )).rows[0] ?? (await db.query<{ id:string; created_at:Date; reply_to_message_id:string|null }>(
+  )).rows[0];
+  const saved = inserted ?? (await db.query<{ id:string; created_at:Date; reply_to_message_id:string|null }>(
     'SELECT id,created_at,reply_to_message_id FROM messages WHERE id=$1',[id])).rows[0]!;
   // A reply tool records the committed answer for this request. Progress in
   // another place and private agent reports do not spend its return obligation.
@@ -630,6 +625,8 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Prom
     if (item) commands.push(item);
     woken.push(member.handle ?? member.id);
   }
+  if (clearBacklog && inserted && !stops.length && chat.parent_id && !chat.archived && chat.backlog)
+    await (await import('./corner-lifecycle.js')).advanceCorner(db, chat.id, { kind: 'backlog', backlog: false });
   return { id, createdAt: Math.floor(new Date(saved.created_at).getTime() / 1000), commands, woken, stopped: stops.length > 0,
     notWoken: handles.filter(handle => !isChannelMentionToken(handle) && !explicit.some(member => member.handle === handle))
       .map(handle => ({ handle, reason: 'not a current member' })),

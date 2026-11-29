@@ -965,22 +965,6 @@
       "phase": "M4"
     },
     {
-      "id": "packages/buzz-client/src/room-view.ts::fetch",
-      "file": "packages/buzz-client/src/room-view.ts",
-      "kind": "fetch",
-      "count": 1,
-      "compatibility": "legacy-only",
-      "phase": "M4"
-    },
-    {
-      "id": "packages/buzz-client/src/room-view.ts::fetch-impl",
-      "file": "packages/buzz-client/src/room-view.ts",
-      "kind": "fetch-impl",
-      "count": 1,
-      "compatibility": "legacy-only",
-      "phase": "M4"
-    },
-    {
       "id": "apps/body/src/update-download.ts::fetch",
       "file": "apps/body/src/update-download.ts",
       "kind": "fetch",

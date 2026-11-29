@@ -2,18 +2,21 @@ import { IndexRow } from '@/components/buzz/IndexRow';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { YStack } from 'tamagui';
-import { DocumentFrame, FillView, T } from '@/ui/grammar';
+import { XStack, YStack } from 'tamagui';
+import { ExternalLink } from 'lucide-react-native';
+import { Btn, Copy, DocumentFrame, FillView, Glyph, T } from '@/ui/grammar';
 import type { AttachmentReference } from '@beeline/buzz-client';
 
 import { createInitialLoadGuard } from '@/buzz/artifact';
 import {
   ARTIFACT_PDF_BASE_URL,
   ARTIFACT_PDF_FAILURE_TEXT,
+  ARTIFACT_PDF_STALL_MS,
   loadPdfViewerDocument,
+  pdfDownloadAllowance,
   type ArtifactPdfMode,
 } from '@/buzz/artifact-pdf';
-import { artifactBase64, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';
+import { artifactBase64, openArtifactInBrowserOrExplain, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';
 import { artifactWebViewProps } from '@/components/buzz/artifact-webview';
 import { useSandboxWebView, useSandboxWebViewStatus } from '@/components/buzz/sandbox-webview';
 
@@ -26,6 +29,10 @@ import { useSandboxWebView, useSandboxWebViewStatus } from '@/components/buzz/sa
  *
  * iOS never reaches here: its WebView renders a PDF from the cache file
  * directly, which is both cheaper and already shipped.
+ *
+ * Every wait has an end. A download that stops receiving bytes, a renderer
+ * that never loads, or a WebView that never arrives ends in the failure
+ * state, so the reader never sits on "Loading…" for good.
  */
 export function ArtifactPdfView({
   attachment,
@@ -42,19 +49,39 @@ export function ArtifactPdfView({
   const [documentHtml, setDocumentHtml] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const guardRef = useRef(createInitialLoadGuard(ARTIFACT_PDF_BASE_URL));
+  const stallRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const WebView = useSandboxWebView();
+  const webViewStatus = useSandboxWebViewStatus();
+  // The page is on screen once a host holds the document; nothing is left to wait for.
+  const hosted = documentHtml != null && (Platform.OS === 'web' || WebView != null);
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
+    const stall = (ms: number) => {
+      clearTimeout(stallRef.current);
+      stallRef.current = setTimeout(() => {
+        if (!live) return;
+        controller.abort();
+        setFailed(true);
+      }, ms);
+    };
     const stopPurge = subscribeArtifactBytesPurge(attachment, () => { controller.abort(); setDocumentHtml(null); setFailed(true); });
     setDocumentHtml(null);
     setFailed(false);
+    stall(pdfDownloadAllowance(attachment.size));
     void (async () => {
       try {
         // Page-one rendering still needs the complete PDF, bounded by the
-        // shared byte owner's file limit and reused by Open/Save.
-        const pdfBase64 = await artifactBase64(attachment, { signal: controller.signal });
+        // shared byte owner's file limit and reused by Open/Save. Each
+        // received chunk restarts the stall bound, so a slow link is not a stall.
+        const pdfBase64 = await artifactBase64(attachment, {
+          signal: controller.signal, onProgress: () => stall(ARTIFACT_PDF_STALL_MS),
+        });
+        if (!live) return;
+        stall(ARTIFACT_PDF_STALL_MS);
         const html = await loadPdfViewerDocument({ pdfBase64, mode });
         if (live && !controller.signal.aborted) {
+          stall(ARTIFACT_PDF_STALL_MS);
           guardRef.current = createInitialLoadGuard(ARTIFACT_PDF_BASE_URL);
           setDocumentHtml(html);
         }
@@ -63,10 +90,16 @@ export function ArtifactPdfView({
       }
     })();
     return () => {
-      live = false; controller.abort(); stopPurge();
+      live = false; controller.abort(); stopPurge(); clearTimeout(stallRef.current);
     };
   }, [attachment, mode, recovery]);
-  if (failed) {
+  useEffect(() => {
+    if (hosted || failed) clearTimeout(stallRef.current);
+  }, [hosted, failed]);
+  // The renderer never became available (its import failed): say so now.
+  const unavailable = Platform.OS !== 'web' && documentHtml != null && !WebView && webViewStatus === 'unavailable';
+  if (failed || unavailable) {
+    if (mode === 'viewer') return <ArtifactPdfFailed onOpenInBrowser={() => void openArtifactInBrowserOrExplain(attachment)} />;
     return (
       <YStack paddingHorizontal="5" testID="artifact-pdf-failed">
         <IndexRow inset="flush" title="PDF unavailable" description={(ARTIFACT_PDF_FAILURE_TEXT)} />
@@ -78,6 +111,7 @@ export function ArtifactPdfView({
   }
   return (
     <ArtifactPdfWebView
+      WebView={WebView}
       documentHtml={documentHtml}
       guard={guardRef.current}
       onLoadEnd={onLoadEnd}
@@ -118,27 +152,20 @@ function ArtifactPdfFrame({
 
 /** Android: the same document, with the origin supplied by the base URL. */
 function ArtifactPdfWebView({
+  WebView,
   documentHtml,
   guard,
   onLoadEnd,
   scrollEnabled,
   testID,
 }: {
+  WebView: React.ComponentType<Record<string, unknown>> | null;
   documentHtml: string | null;
   guard: { allow(requestUrl: string): boolean };
   onLoadEnd?: () => void;
   scrollEnabled: boolean;
   testID: string;
 }) {
-  const WebView = useSandboxWebView();
-  const status = useSandboxWebViewStatus();
-  if (documentHtml != null && !WebView && status === 'unavailable') {
-    return (
-      <YStack paddingHorizontal="5" testID="artifact-pdf-failed">
-        <IndexRow inset="flush" title="PDF unavailable" description={(ARTIFACT_PDF_FAILURE_TEXT)} />
-      </YStack>
-    );
-  }
   if (documentHtml == null || !WebView) return <ArtifactPdfLoading />;
   return (
     <FillView
@@ -154,6 +181,22 @@ function ArtifactPdfWebView({
       onLoadEnd={onLoadEnd}
       testID={testID}
     />
+  );
+}
+
+/** The viewer's failure state: what happened, and the browser as the way out. */
+function ArtifactPdfFailed({ onOpenInBrowser }: { onOpenInBrowser: () => void }) {
+  return (
+    <YStack flex={1} alignItems="center" justifyContent="center" gap="2" padding="5" testID="artifact-pdf-failed">
+      <Copy strong textAlign="center">PDF unavailable</Copy>
+      <Copy small quiet textAlign="center">This PDF could not be rendered here.</Copy>
+      <Btn kind="quiet" label="Open in browser" accessibilityRole="link" role="link" onPress={onOpenInBrowser} testID="artifact-pdf-open-browser">
+        <XStack gap="2" alignItems="center">
+          <Glyph icon={ExternalLink} size={16} accent />
+          <T v="metaStrong" color="needsYou">Open in browser</T>
+        </XStack>
+      </Btn>
+    </YStack>
   );
 }
 

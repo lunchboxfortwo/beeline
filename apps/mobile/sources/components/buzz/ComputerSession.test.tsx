@@ -20,7 +20,7 @@ vi.mock('react-native', async () => {
   return { AppState: { get currentState() { return foreground.state; }, addEventListener: (_: string, listener: () => void) => { foreground.listeners.add(listener); return { remove: () => foreground.listeners.delete(listener) }; } }, BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) }, Platform: { OS: 'android' }, Image: host('Image'), Pressable: host('Pressable'), Text: host('Text'), View: host('View') };
 });
 vi.mock('expo-clipboard', () => clipboard);
-vi.mock('tamagui', async () => ({ ...(await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts(), useTheme: () => new Proxy({}, { get: (_, key) => ({ val: ({ canvas: '#fafaf9', ink: '#1c1917', strongStroke: '#d6d3d1' } as Record<string, string>)[String(key)] ?? String(key) }) }) }));
+vi.mock('tamagui', async () => ({ ...(await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts(), useTheme: () => new Proxy({}, { get: (_, key) => ({ val: ({ canvas: '#fafaf9', ink: '#1c1917', secondary: '#44403c', strongStroke: '#d6d3d1' } as Record<string, string>)[String(key)] ?? String(key) }) }) }));
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 24 }) }));
 vi.mock('expo-image', async () => {
@@ -117,12 +117,14 @@ it('uses the unified viewer header on phone with title, live status, Open in bro
   const controls = tree!.root.findByProps({ testID: 'computer-session-controls' });
   expect(controls.findAllByType(Btn).map((button: any) => button.props.label))
     .toEqual(['Open in browser', 'Close browser']);
-  expect(controls.findAllByType(Btn).map((button: any) => button.props.kind)).toEqual(['secondary', 'icon']);
+  expect(controls.findAllByType(Btn).map((button: any) => button.props.kind)).toEqual(['icon', 'icon']);
   expect(tree!.root.findAllByProps({ testID: 'computer-session-keyboard-toggle' })).toHaveLength(0);
   expect(tree!.root.findAllByProps({ testID: 'computer-session-key-bar' })).toHaveLength(0);
   const page = new URL(tree!.root.findByType('WebView').props.source.uri);
   expect(page.searchParams.get('canvas')).toBe('#fafaf9');
   expect(page.searchParams.get('ink')).toBe('#1c1917');
+  // The keyboard button's lighter ink while the phone keyboard is open.
+  expect(page.searchParams.get('secondary')).toBe('#44403c');
   expect(page.searchParams.get('strongStroke')).toBe('#d6d3d1');
   await act(async () => tree!.root.findByProps({ testID: 'computer-session-close' }).props.onPress());
   expect(onClose).toHaveBeenCalledOnce();

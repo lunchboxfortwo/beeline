@@ -206,9 +206,92 @@ describe('unified work lifecycle', () => {
     ).toBe('withdrawn');
     expect((await cornerMergeGate(db, taskId, { number: 12, headSha: '9'.repeat(40) })).open).toBe(false);
     expect((await readWorkThread(db, taskId, lunchbox))[0]).toMatchObject({ id: taskId, title: 'squire-5618-fix', state: 'backlog' });
+    // Parked backlog thread leaves active thread lists and counts while staying unarchived and visible in Backlog.
+    const parkedChat = (await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat);
+    expect(parkedChat?.cornerCount ?? 0).toBe(0);
+    expect(parkedChat?.openCorners ?? []).toEqual([]);
+    expect((await phone.readCorners(chat, lunchbox))?.corners).toEqual([]);
+    expect((await phone.readCorners(chat, lunchbox, false, true))?.corners).toEqual([]);
+    expect((await daemon.execute('listRoomCorners', { roomId: chat, activeOnly: true }, ruby)).corners).toEqual([]);
+    expect((await readOpenBacklogTasks(db, chat, ruby, 15)).map((t) => t.id)).toContain(taskId);
+    // Passing a parked backlog thread ID to open_thread resumes and returns that same thread while preserving
+    // its existing brief, objective, and implementer (cannot bypass revise_thread or claim_thread).
+    const otherAgent = 'd'.repeat(64);
+    await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Sol','sol')`, [otherAgent]);
+    await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [otherAgent, lunchbox]);
+    await db.query(
+      `INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$2,'member'),($1,$3,$2,'member')`,
+      [workspace, otherAgent, chat],
+    );
+    const resumeAskId = '8'.repeat(64);
+    await db.query(
+      `INSERT INTO messages(id,room_id,author_id,text,presentation) VALUES($1,$2,$3,'@ruby resume squire','message')`,
+      [resumeAskId, chat, lunchbox],
+    );
+    await createAgentCommand(db, { roomId: chat, agentId: ruby, sourceMessageId: resumeAskId, reason: 'human_tag' });
+    const resumeReqId = (await readAgentCommands(db, ruby, chat)).commands[0]!.turnRequestId;
+    const resumeInput = {
+      roomId: chat,
+      requestId: resumeReqId,
+      name: 'squire-5618-fix',
+      objective: 'Attempted overwrite objective.',
+      implementer: 'sol',
+      workItems: [taskId],
+      brief: { spec: '## Intent\nAttempted overwrite brief.' },
+    };
+    const resumed = await daemon.execute('createCorner', resumeInput, ruby);
+    expect(resumed).toMatchObject({ cornerId: taskId, name: 'squire-5618-fix', implementer: 'ruby' });
+    expect(resumed.receipt).toContain('Resumed thread squire-5618-fix');
+    // Existing brief revision, spec, objective, and recorded implementer stay intact.
+    const preservedBrief = await currentCornerBrief(db, taskId);
+    expect(preservedBrief?.revision).toBe(1);
+    expect(preservedBrief?.spec).toContain('Keep one UUID and name across every column.');
+    expect(preservedBrief?.spec).not.toContain('Attempted overwrite brief.');
+    expect((await readWorkThread(db, taskId, lunchbox))[0]).toMatchObject({
+      id: taskId,
+      objective: 'Keep one UUID and name across every column.',
+      state: 'in-progress',
+    });
+    expect(
+      (await db.query<{ implementer_agent_id: string | null }>('SELECT implementer_agent_id FROM corner_facts WHERE corner_id=$1', [taskId])).rows[0]?.implementer_agent_id,
+    ).toBe(ruby);
+    expect((await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat)).toMatchObject({
+      cornerCount: 1,
+      openCorners: [expect.objectContaining({ id: taskId })],
+    });
+    expect((await phone.readCorners(chat, lunchbox))?.corners.map((c) => c.corner.id)).toEqual([taskId]);
+    expect((await daemon.execute('listRoomCorners', { roomId: chat, activeOnly: true }, ruby)).corners.map((c) => c.cornerId)).toEqual([taskId]);
+    expect((await cornerMergeGate(db, taskId, { number: 12, headSha: '9'.repeat(40) })).open).toBe(true);
+    expect(
+      (await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND state='pending'`, [taskId, ruby]))
+        .rowCount,
+    ).toBe(1);
+    expect(
+      (await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND state='pending'`, [taskId, otherAgent]))
+        .rowCount,
+    ).toBe(0);
+    // Retrying the same open_thread call returns the resumed thread idempotently without adding a brief revision or duplicate opening card.
+    const retried = await daemon.execute('createCorner', resumeInput, ruby);
+    expect(retried).toMatchObject({ cornerId: taskId, name: 'squire-5618-fix', implementer: 'ruby' });
+    expect((await currentCornerBrief(db, taskId))?.revision).toBe(1);
+    expect(
+      (
+        await db.query(
+          `SELECT id FROM messages WHERE room_id=$1 AND card_type='daemon-fact' AND card->>'type'='corner-open' AND card->>'cornerId'=$2`,
+          [chat, taskId],
+        )
+      ).rowCount,
+    ).toBe(1);
 
-    // 4. Move parked thread Backlog -> In progress: clears backlog and queues resume command
+    // 4. Park again and resume via updateWorkItem -> In progress: clears backlog, queues resume command, and restores active thread lists
+    await updateWorkItem(db, { roomId: taskId, state: 'backlog' }, lunchbox);
+    expect((await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat)?.cornerCount ?? 0).toBe(0);
     await updateWorkItem(db, { roomId: taskId, state: 'in-progress' }, lunchbox);
+    const resumedChat = (await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat);
+    expect(resumedChat?.cornerCount).toBe(1);
+    expect(resumedChat?.openCorners?.map((c) => c.id)).toEqual([taskId]);
+    expect((await phone.readCorners(chat, lunchbox))?.corners.map((c) => c.corner.id)).toEqual([taskId]);
+    expect((await daemon.execute('listRoomCorners', { roomId: chat, activeOnly: true }, ruby)).corners.map((c) => c.cornerId)).toEqual([taskId]);
     expect((await cornerMergeGate(db, taskId, { number: 12, headSha: '9'.repeat(40) })).open).toBe(true);
     expect(
       (await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND state='pending'`, [taskId, ruby]))
@@ -223,6 +306,42 @@ describe('unified work lifecycle', () => {
       state: 'done',
       roomArchived: true,
     });
+  });
+
+  it('retries open_thread resume idempotently when a parked thread has no reachable implementer', async () => {
+    const unassignedId = randomUUID();
+    await updateWorkItem(db, { roomId: otherChat, id: unassignedId, title: 'unassigned-resume', objective: 'Manual followup.' }, lunchbox);
+    await updateWorkItem(db, { roomId: otherChat, id: unassignedId, state: 'in-progress' }, lunchbox);
+    await updateWorkItem(db, { roomId: unassignedId, state: 'backlog' }, lunchbox);
+    expect((await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === otherChat)?.cornerCount ?? 0).toBe(0);
+
+    const askId = '7'.repeat(64);
+    await db.query(
+      `INSERT INTO messages(id,room_id,author_id,text,presentation) VALUES($1,$2,$3,'@ruby resume unassigned','message')`,
+      [askId, otherChat, lunchbox],
+    );
+    await createAgentCommand(db, { roomId: otherChat, agentId: ruby, sourceMessageId: askId, reason: 'human_tag' });
+    const reqId = (await readAgentCommands(db, ruby, otherChat)).commands[0]!.turnRequestId;
+    const resumeInput = {
+      roomId: otherChat,
+      requestId: reqId,
+      name: 'unassigned-resume',
+      objective: 'Ignored overwrite.',
+      workItems: [unassignedId],
+    };
+
+    const first = await daemon.execute('createCorner', resumeInput, ruby);
+    expect(first).toMatchObject({ cornerId: unassignedId, name: 'unassigned-resume' });
+    expect(first.implementer).toBeUndefined();
+    expect(first.receipt).toContain('Resumed thread unassigned-resume');
+    expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND state='pending'`, [unassignedId])).rowCount).toBe(0);
+    expect((await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === otherChat)?.cornerCount).toBe(1);
+
+    // Retrying the exact same open_thread resume succeeds and returns the same thread even though nobody was woken.
+    const retry = await daemon.execute('createCorner', resumeInput, ruby);
+    expect(retry).toMatchObject({ cornerId: unassignedId, name: 'unassigned-resume' });
+    expect(retry.implementer).toBeUndefined();
+    expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND state='pending'`, [unassignedId])).rowCount).toBe(0);
   });
 
   it('rejects unknown @handle assignees cleanly', async () => {

@@ -6,8 +6,10 @@ app commands and live updates use the authenticated Beeline server.
 
 - `identity.ts` and the permission modules construct and verify signed data with
   `@beeline/nostr`.
-- `room-view.ts` provides validated server-backed surface reads. DTOs and guards
-  come from `@beeline/api-contract/phone`.
+- `room-view.ts` exports the Room view options and error type used by the
+  [mobile Room view client](../../apps/mobile/sources/sync/transport/room-view-client.ts).
+  That client reads over the live socket using DTOs and guards from
+  `@beeline/api-contract/phone`.
 - Surface caches hold committed responses; live events invalidate surfaces or
   deliver committed deltas. They never reconstruct durable state on the client.
 - `signed-event-outbox.ts` preserves exact signed requests across retries.

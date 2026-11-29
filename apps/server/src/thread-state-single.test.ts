@@ -103,14 +103,14 @@ describe('one thread state: the corner machine', () => {
     });
   });
 
-  it('Backlog is a machine input: idle with reason backlog everywhere, without an idle notice', async () => {
+  it('Backlog is a machine input: hidden from active thread lists while resting in Backlog, without an idle notice', async () => {
     await updateWorkItem(db, { roomId: thread, state: 'backlog' }, person);
     expect(await storedState(thread)).toBeNull();
     expect((await db.query('SELECT machine FROM corner_facts WHERE corner_id=$1', [thread])).rows[0])
       .toMatchObject({ machine: { state: 'idle', reason: 'backlog', backlog: true } });
     expect(await readers()).toEqual({
-      list: { state: 'idle', reason: 'backlog' },
-      page: { state: 'idle', reason: 'backlog' },
+      list: undefined,
+      page: undefined,
       board: { state: 'backlog', idle: false },
       header: { state: 'backlog', idle: false },
     });
@@ -119,19 +119,61 @@ describe('one thread state: the corner machine', () => {
     expect(transitionCorner({ state: 'idle', backlog: true }, { facts, event: { kind: 'reconcile' } }).notifications).toEqual([]);
     expect(transitionCorner({ state: 'idle' }, { facts, event: { kind: 'reconcile' } }).notifications)
       .toEqual([{ kind: 'idle', key: 'idle:1' }]);
-    // Work still runs a Backlog thread; leaving Backlog resumes the assigned implementer.
-    expect(transitionCorner({ state: 'idle', backlog: true }, { facts: { ...facts, turnRunning: true }, event: { kind: 'reconcile' } }).state)
-      .toMatchObject({ state: 'working', backlog: true });
+    // Starting work on a parked Backlog thread leaves Backlog so it returns to active threads and stays active afterward.
+    const woken = transitionCorner({ state: 'idle', backlog: true }, { facts: { ...facts, turnRunning: true }, event: { kind: 'reconcile' } }).state;
+    expect(woken).toMatchObject({ state: 'working' });
+    expect(woken.backlog).toBeUndefined();
     await updateWorkItem(db, { roomId: thread, state: 'in-progress' }, person);
-    expect(await readers()).toMatchObject({ list: { state: 'working', reason: undefined }, board: { state: 'in-progress', idle: false } });
+    expect(await readers()).toMatchObject({
+      list: { state: 'working', reason: undefined },
+      page: { state: 'working', reason: undefined },
+      board: { state: 'in-progress', idle: false },
+    });
     expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND state='pending'`, [thread, agent])).rowCount).toBe(1);
     // An unassigned parked thread leaves Backlog to plain idle without queueing work.
     await updateWorkItem(db, { roomId: thread, state: 'backlog' }, person);
+    expect(await readers()).toMatchObject({ list: undefined, page: undefined, board: { state: 'backlog', idle: false } });
     await db.query('UPDATE corner_facts SET implementer_agent_id=NULL WHERE corner_id=$1', [thread]);
     await updateWorkItem(db, { roomId: thread, assigneeId: null }, person);
     await updateWorkItem(db, { roomId: thread, state: 'in-progress' }, person);
-    expect(await readers()).toMatchObject({ list: { state: 'idle', reason: undefined }, board: { state: 'in-progress', idle: true } });
+    expect(await readers()).toMatchObject({
+      list: { state: 'idle', reason: undefined },
+      page: { state: 'idle', reason: undefined },
+      board: { state: 'in-progress', idle: true },
+    });
     expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND state='pending'`, [thread])).rowCount).toBe(0);
+    // Retrying an older message ID after moving the thread to Backlog must not undo the move to Backlog.
+    const priorMessageId = 'a'.repeat(64);
+    await phone.execute('sendRoomMessage', { roomId: thread, messageId: priorMessageId, text: 'Note before parking.' }, person);
+    await updateWorkItem(db, { roomId: thread, state: 'backlog' }, person);
+    expect(await readers()).toEqual({
+      list: undefined,
+      page: undefined,
+      board: { state: 'backlog', idle: false },
+      header: { state: 'backlog', idle: false },
+    });
+    await phone.execute('sendRoomMessage', { roomId: thread, messageId: priorMessageId, text: 'Note before parking.' }, person);
+    expect((await db.query('SELECT machine FROM corner_facts WHERE corner_id=$1', [thread])).rows[0])
+      .toMatchObject({ machine: { state: 'idle', reason: 'backlog', backlog: true } });
+    expect(await readers()).toEqual({
+      list: undefined,
+      page: undefined,
+      board: { state: 'backlog', idle: false },
+      header: { state: 'backlog', idle: false },
+    });
+    // Posting a brand-new ordinary untagged message in a parked Backlog thread clears Backlog atomically without queuing agent work.
+    const sent = await phone.execute('sendRoomMessage', { roomId: thread, text: 'Picking this back up myself.' }, person);
+    expect(sent.pendingAgentCommands).toEqual([]);
+    expect((await db.query('SELECT machine FROM corner_facts WHERE corner_id=$1', [thread])).rows[0])
+      .toMatchObject({ machine: { state: 'idle' } });
+    expect((await db.query('SELECT machine FROM corner_facts WHERE corner_id=$1', [thread])).rows[0]?.machine)
+      .not.toHaveProperty('backlog');
+    expect(await readers()).toEqual({
+      list: { state: 'idle', reason: undefined },
+      page: { state: 'idle', reason: undefined },
+      board: { state: 'in-progress', idle: true },
+      header: { state: 'in-progress', idle: true },
+    });
   });
 
   it('Done on a thread is exactly its existing close, through each caller’s close', async () => {

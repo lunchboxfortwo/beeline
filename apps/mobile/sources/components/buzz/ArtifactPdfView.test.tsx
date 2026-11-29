@@ -6,7 +6,7 @@ vi.mock('@/buzz/use-artifact-recovery', () => ({ useArtifactRecoveryGeneration: 
 import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   platformOS: { value: 'android' as string },
@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   loadPdfViewerDocument: vi.fn(),
   sandboxStatus: { value: 'ready' as string },
   sandboxWebView: { value: null as unknown },
+  openInBrowser: vi.fn(),
 }));
 
 vi.mock('react-native', async () => {
@@ -34,7 +35,11 @@ vi.mock('react-native', async () => {
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('@/buzz/artifact-link', () => ({ artifactBase64: mocks.artifactBase64, subscribeArtifactBytesPurge: () => () => {} }));
+vi.mock('@/buzz/artifact-link', () => ({
+  artifactBase64: mocks.artifactBase64,
+  openArtifactInBrowserOrExplain: mocks.openInBrowser,
+  subscribeArtifactBytesPurge: () => () => {},
+}));
 // The generated document has its own suite; stubbing the loader keeps the
 // megabyte of vendored pdf.js source out of a component render.
 vi.mock('@/buzz/artifact-pdf', async (importOriginal) => ({
@@ -46,7 +51,7 @@ vi.mock('@/components/buzz/sandbox-webview', () => ({
   useSandboxWebViewStatus: () => mocks.sandboxStatus.value,
 }));
 
-import { ARTIFACT_PDF_BASE_URL, ARTIFACT_PDF_FAILURE_TEXT } from '@/buzz/artifact-pdf';
+import { ARTIFACT_PDF_BASE_URL, ARTIFACT_PDF_FAILURE_TEXT, ARTIFACT_PDF_STALL_MS } from '@/buzz/artifact-pdf';
 import { ArtifactPdfView } from './ArtifactPdfView';
 
 const WebViewStub = (props: Record<string, unknown>) => React.createElement('WebView', props, null);
@@ -66,6 +71,7 @@ beforeEach(() => {
   mocks.sandboxWebView.value = WebViewStub;
   mocks.artifactBase64.mockReset();
   mocks.loadPdfViewerDocument.mockReset();
+  mocks.openInBrowser.mockReset();
   mocks.artifactBase64.mockResolvedValue('JVBERi0xLjQK');
   mocks.loadPdfViewerDocument.mockResolvedValue('<!doctype html><html>pdf</html>');
 });
@@ -169,7 +175,7 @@ describe('the Android PDF render', () => {
   it('says so when the WebView the render needs is not there', async () => {
     mocks.sandboxWebView.value = null;
     mocks.sandboxStatus.value = 'unavailable';
-    const renderer = render(<ArtifactPdfView attachment={attachment()} mode="viewer" />);
+    const renderer = render(<ArtifactPdfView attachment={attachment()} mode="preview" />);
     await flush();
     const failed = renderer.root.findByProps({ testID: 'artifact-pdf-failed' });
     expect(failed.findByType(IndexRow).props.description).toBe(ARTIFACT_PDF_FAILURE_TEXT);
@@ -210,19 +216,109 @@ describe('the desktop PDF render', () => {
   });
 });
 
+const texts = (node: any): string[] => node.findAllByType('Text').flatMap((text: any) =>
+  [text.props.children].flat().filter((child: unknown) => typeof child === 'string'));
+
+/** The viewer's failure state: what happened, and Open in browser as the way out. */
+function expectViewerFailure(renderer: ReactTestRenderer, file = attachment()) {
+  const failed = renderer.root.findByProps({ testID: 'artifact-pdf-failed' });
+  expect(texts(failed)).toEqual(['PDF unavailable', 'This PDF could not be rendered here.', 'Open in browser']);
+  expect(renderer.root.findAllByProps({ testID: 'artifact-pdf-loading' })).toHaveLength(0);
+  act(() => failed.findByProps({ testID: 'artifact-pdf-open-browser' }).props.onPress());
+  expect(mocks.openInBrowser).toHaveBeenCalledWith(file);
+}
+
 describe('a PDF that cannot be fetched at all', () => {
-  it('speaks the failure and names the way out, never a blank frame', async () => {
+  it('speaks the failure on the card and names the way out, never a blank frame', async () => {
     mocks.artifactBase64.mockRejectedValue(new Error('404'));
-    const renderer = render(<ArtifactPdfView attachment={attachment()} mode="viewer" />);
+    const renderer = render(<ArtifactPdfView attachment={attachment()} mode="preview" />);
     await flush();
     const failed = renderer.root.findByProps({ testID: 'artifact-pdf-failed' });
     expect(failed.findByType(IndexRow).props.description).toBe(ARTIFACT_PDF_FAILURE_TEXT);
     expect(ARTIFACT_PDF_FAILURE_TEXT).toContain('Open in browser');
   });
 
+  it.each([
+    ['the bytes fetch fails', () => mocks.artifactBase64.mockRejectedValue(new Error('404'))],
+    ['the pdf.js renderer fails to load', () => mocks.loadPdfViewerDocument.mockRejectedValue(new Error('chunk failed'))],
+  ])('in the viewer, ends in the failure state with Open in browser when %s', async (_case, fail) => {
+    fail();
+    const renderer = render(<ArtifactPdfView attachment={attachment()} mode="viewer" />);
+    await flush();
+    expectViewerFailure(renderer);
+  });
+
+  it('in the viewer, says so when the WebView the render needs is not there', async () => {
+    mocks.sandboxWebView.value = null;
+    mocks.sandboxStatus.value = 'unavailable';
+    const renderer = render(<ArtifactPdfView attachment={attachment()} mode="viewer" />);
+    await flush();
+    expectViewerFailure(renderer);
+  });
+
   it('says it is loading while the bytes are still on the way', () => {
     mocks.artifactBase64.mockReturnValue(new Promise(() => {}));
     const renderer = render(<ArtifactPdfView attachment={attachment()} mode="viewer" />);
     expect(renderer.root.findByProps({ testID: 'artifact-pdf-loading' })).toBeDefined();
+  });
+});
+
+describe('a PDF load that never settles', () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function advance(ms: number) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  }
+
+  it.each([
+    ['the download never finishes', () => mocks.artifactBase64.mockReturnValue(new Promise(() => {}))],
+    ['the pdf.js renderer never loads', () => mocks.loadPdfViewerDocument.mockReturnValue(new Promise(() => {}))],
+    ['the WebView never arrives', () => { mocks.sandboxWebView.value = null; mocks.sandboxStatus.value = 'loading'; }],
+  ])('stops saying Loading and fails when %s', async (_case, stall) => {
+    vi.useFakeTimers();
+    stall();
+    const renderer = render(<ArtifactPdfView attachment={attachment()} mode="viewer" />);
+    await advance(ARTIFACT_PDF_STALL_MS - 1000);
+    expect(renderer.root.findByProps({ testID: 'artifact-pdf-loading' })).toBeDefined();
+    await advance(1000);
+    expectViewerFailure(renderer);
+  });
+
+  it('keeps waiting while bytes still arrive, then fails once they stop', async () => {
+    vi.useFakeTimers();
+    let progress!: (bytes: number) => void;
+    mocks.artifactBase64.mockImplementation((_file: unknown, options: { onProgress: (bytes: number) => void }) => {
+      progress = options.onProgress;
+      return new Promise(() => {});
+    });
+    const renderer = render(<ArtifactPdfView attachment={attachment()} mode="viewer" />);
+    for (let chunk = 1; chunk <= 4; chunk += 1) {
+      await advance(ARTIFACT_PDF_STALL_MS - 1000);
+      act(() => progress(chunk * 65_536));
+    }
+    expect(renderer.root.findByProps({ testID: 'artifact-pdf-loading' })).toBeDefined();
+    await advance(ARTIFACT_PDF_STALL_MS);
+    expectViewerFailure(renderer);
+  });
+
+  it('gives a large file time to download on a slow link before its first byte report', async () => {
+    vi.useFakeTimers();
+    mocks.artifactBase64.mockReturnValue(new Promise(() => {}));
+    // 20 MB at 64 KB/s is 320 seconds.
+    const large = attachment({ size: 20 * 1024 * 1024 });
+    const renderer = render(<ArtifactPdfView attachment={large} mode="viewer" />);
+    await advance(315_000);
+    expect(renderer.root.findByProps({ testID: 'artifact-pdf-loading' })).toBeDefined();
+    await advance(5_000);
+    expectViewerFailure(renderer, large);
+  });
+
+  it('never fails a PDF that is already on screen', async () => {
+    vi.useFakeTimers();
+    const renderer = render(<ArtifactPdfView attachment={attachment()} mode="viewer" />);
+    await advance(10);
+    expect(renderer.root.findByType('WebView' as any)).toBeDefined();
+    await advance(ARTIFACT_PDF_STALL_MS * 4);
+    expect(renderer.root.findAllByProps({ testID: 'artifact-pdf-failed' })).toHaveLength(0);
   });
 });

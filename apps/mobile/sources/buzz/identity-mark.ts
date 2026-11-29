@@ -254,6 +254,16 @@ export function identityPalette(seed: string, kind: IdentityKind): IdentityPalet
 }
 
 /**
+ * The identity's hue as name text, one shade per surface: deep enough to read
+ * on light canvases and bright enough on dark ones, at any of the hue anchors.
+ */
+export function identityNameInks(seed: string, kind: IdentityKind): { light: string; dark: string } {
+  const { hue } = identityPalette(seed, kind);
+  const saturation = TEMPERAMENT[kind].saturation;
+  return { light: hslToHex(hue, saturation, 0.3), dark: hslToHex(hue, saturation, 0.7) };
+}
+
+/**
  * A separate deterministic stream keeps fill stable forever without coupling
  * it to colour or the cypher. The three values are equiprobable: every one is
  * a complete, intentional mark treatment, so an identity does not acquire or
