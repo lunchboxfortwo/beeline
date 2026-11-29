@@ -1,3 +1,4 @@
+import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import type { MessageSendState } from '@/buzz/message-outbox';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { useEffect, type MutableRefObject } from 'react';
@@ -174,6 +175,7 @@ export function useRoomSurfaceSubscription([
     const paintView = (view: RoomView, fresh: boolean, readStamp = 0): RoomView | null => {
       if (cancelled) return null;
       isCornerRef.current = Boolean(view.parent?.id ?? view.room.parentId);
+      if (fresh && view.chatLinks) sharedChatLinkStore().seed(view.room.id, view.chatLinks);
       offerRoomView(messageRecordScopeRef.current, view, fresh ? readStamp : 0);
       const selectedView = selectRoomViewRecords(messageRecordScopeRef.current, view);
       const stableView = (reconcileRoomView(reconciledViewRef.current, selectedView));

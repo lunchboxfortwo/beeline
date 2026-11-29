@@ -53,7 +53,7 @@ type MessageRow = {
   author_name: string; created_at: Date; text: string;
 };
 
-type ChatLinkRoom = { root_id: string; workspace_id: string };
+export type ChatLinkRoom = { root_id: string; workspace_id: string };
 
 /** Resolve every link in the initial transcript of an already-authorized Room read. */
 export async function phoneRoomChatLinks(
@@ -62,8 +62,11 @@ export async function phoneRoomChatLinks(
   messages: readonly Pick<RoomViewMessage, 'text' | 'activity'>[],
   viewerId: string,
 ): Promise<RoomChatLinks | undefined> {
-  const tokens = new Map<string, ChatLinkToken>();
+  const tokens = new Map<string, ChatLinkToken | string>();
   const collect = (text: string) => {
+    for (const match of text.matchAll(/\]\(#beeline\/[^\s/()<>]+\/([0-9a-f]{64})\)/g)) {
+      tokens.set(match[1]!, match[1]!);
+    }
     for (const token of findChatLinkTokens(text)) {
       if (!tokens.has(token.key)) tokens.set(token.key, token);
     }
@@ -80,8 +83,14 @@ export async function phoneRoomChatLinks(
   const answers = new Map<string, ChatLinkView | null>();
   for (let start = 0; start < distinct.length; start += CHAT_LINK_TOKEN_LIMIT) {
     const batch = distinct.slice(start, start + CHAT_LINK_TOKEN_LIMIT);
-    for (const token of batch) answers.set(token.key, null);
-    for (const link of await resolveChatLinks(ctx, room, batch, [], viewerId)) {
+    const prose: ChatLinkToken[] = [];
+    const ids: string[] = [];
+    for (const token of batch) {
+      if (typeof token === 'string') ids.push(token);
+      else prose.push(token);
+      answers.set(typeof token === 'string' ? token : token.key, null);
+    }
+    for (const link of await resolveChatLinks(ctx, room, prose, ids, viewerId)) {
       answers.set(link.key, link);
     }
   }

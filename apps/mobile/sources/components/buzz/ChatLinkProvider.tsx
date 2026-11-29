@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { YStack } from 'tamagui';
 import type { ChatLinkView, RoomChatLinks } from '@beeline/api-contract/phone';
@@ -41,9 +41,6 @@ export function ChatLinkProvider({
   onOpenMessage(link: Extract<ChatLinkView, { kind: 'message' }>): void;
   children: React.ReactNode;
 }) {
-  useLayoutEffect(() => {
-    if (roomLinks) store.seed(roomId, roomLinks);
-  }, [roomId, roomLinks, store]);
   const [shown, setShown] = useState<{ link: OpenableChatLink; anchor: ChatLinkAnchor } | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelClose = useCallback(() => {

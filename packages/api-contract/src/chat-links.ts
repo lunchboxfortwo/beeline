@@ -183,7 +183,7 @@ export function readRoomChatLinks(value: unknown): RoomChatLinks | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const answers: [string, ChatLinkView | null][] = [];
   for (const [key, candidate] of Object.entries(value)) {
-    if (candidate === null && parseChatLinkToken(key)?.key === key) {
+    if (candidate === null && (/^[0-9a-f]{64}$/.test(key) || parseChatLinkToken(key)?.key === key)) {
       answers.push([key, null]);
     } else {
       const link = readChatLinkView(candidate);

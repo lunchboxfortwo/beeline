@@ -83,6 +83,7 @@ export type RoomView = {
 
 
 export type RoomHistoryView = {
+  readonly chatLinks?: import('./chat-links.js').RoomChatLinks;
   readonly roomId: string;
   readonly messages: readonly RoomViewMessage[];
   readonly nextBefore?: { readonly createdAt: number; readonly id: string };

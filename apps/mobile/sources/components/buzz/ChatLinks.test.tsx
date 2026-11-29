@@ -15,14 +15,17 @@ vi.mock('@/components/buzz/HullDialog', () => ({
   HullFloatingSurface: (props: Record<string, unknown>) => React.createElement('HullFloatingSurface', props),
 }));
 vi.mock('@/components/buzz/Button', () => ({ Button: (props: Record<string, unknown>) => React.createElement('Button', props) }));
-const { navigate, resolveMessageLink } = vi.hoisted(() => ({ navigate: vi.fn(), resolveMessageLink: vi.fn() }));
+const { navigate, resolveMessageLink, resolveChatLinks } = vi.hoisted(() => ({ navigate: vi.fn(), resolveMessageLink: vi.fn(), resolveChatLinks: vi.fn(async () => ({ links: [] })) }));
 vi.mock('expo-router', () => ({ router: { navigate } }));
 vi.mock('@/auth/buzz-identity-storage', () => ({
   loadBuzzIdentity: async () => ({}), getEffectiveRelayUrl: async () => 'http://local.test',
 }));
-vi.mock('@/sync/transport/room-view-client', () => ({ RoomViewClient: class { resolveMessageLink = resolveMessageLink; } }));
+vi.mock('@/sync/transport/room-view-client', () => ({ RoomViewClient: class { resolveChatLinks = resolveChatLinks; resolveMessageLink = resolveMessageLink; } }));
+vi.mock('@/sync/transport/live-connection', () => ({ sharedLiveConnection: () => ({ subscribeConnected: vi.fn() }) }));
 import { openExternalUrl } from '@/utils/open-external-url';
-import { createChatLinkStore } from '@/buzz/chat-link-store';
+import { useRoomMessageStore } from '@/buzz/room-message-store';
+import type { RoomViewMessage } from '@beeline/buzz-client';
+import { createChatLinkStore, sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { ChatLinkProvider } from './ChatLinkProvider';
 import { MonoMarkdown } from './MonoMarkdown';
 
@@ -84,15 +87,55 @@ it('renders Room links beyond one resolver batch in the first commit and updates
   expect(firstCommit).toContain('chat-link-thread');
   expect(firstCommit).toContain('chat-link-private');
   expect(firstCommit).toContain(' · #issues-triage');
-  expect(store.read('room-1', '¶ruby-9999')).toBeNull();
+  expect(snapshot['¶ruby-9999']).toBeNull();
   await act(async () => { await Promise.resolve(); });
   expect(resolve).not.toHaveBeenCalled();
 
   const updated = { ...snapshot, '¶bbc-118': { key: '¶bbc-118', kind: 'private' } as const };
-  await act(async () => { tree.update(draw(updated)); });
+  await act(async () => { store.seed('room-1', updated); tree.update(draw(updated)); });
   expect(tree.root.findAllByProps({ testID: 'chat-link-message' })).toHaveLength(0);
   expect(store.read('room-1', '¶bbc-118')).toEqual(updated['¶bbc-118']);
   expect(resolve).not.toHaveBeenCalled();
+  await act(async () => { store.seed('room-1', { '↳sending-new-message': null }); });
+  expect(tree.root.findAllByProps({ testID: 'chat-link-thread' })).toHaveLength(0);
+  expect(resolve).not.toHaveBeenCalled();
+  act(() => tree.unmount());
+});
+
+it('commits paged prose and Markdown labels together without a resolver request', async () => {
+  const store = sharedChatLinkStore();
+  store.reset();
+  const missing = 'a'.repeat(64);
+  const row: RoomViewMessage = {
+    id: 'old', author: { pubkey: 'a', kind: 'human', name: 'Ada' }, createdAt: 1,
+    presentation: 'message',
+    text: `¶bbc-118 [Notes](#beeline/thread/${skirmishId}) [Missing](#beeline/thread/${missing})`,
+  };
+  const tail = Array.from({ length: 30 }, (_, i) => ({ ...row, id: String(i), createdAt: i + 2 }));
+  const roomClient = { history: async () => ({
+    roomId: 'room-1', messages: [row], chatLinks: { ...LINKS, [missing]: null },
+  }) };
+  const commits: string[] = [];
+  let tree: any;
+  let load!: () => void;
+  function History() {
+    const page = useRoomMessageStore({ roomId: 'room-1', roomClient, enabled: true, tailMessages: tail, initialVisibleCount: 30 });
+    load = () => page.loadOlder(30);
+    return <ChatLinkProvider roomId="room-1" store={store} onOpenThread={vi.fn()} onOpenMessage={vi.fn()}>
+      {page.rows.map(message => <MonoMarkdown key={message.id} markdown={message.text} textStyle={{}} />)}
+    </ChatLinkProvider>;
+  }
+  await act(async () => {
+    tree = create(<React.Profiler id="history" onRender={() => {
+      const nodes = tree.toJSON();
+      if (nodes) commits.push(JSON.stringify(nodes));
+    }}><History /></React.Profiler>);
+  });
+  await act(async () => { load(); });
+  expect(commits[0]).toContain(' · #issues-triage');
+  expect(commits[0]).toContain('↳Notes');
+  expect(store.read('room-1', missing)).toBeNull();
+  expect(resolveChatLinks).not.toHaveBeenCalled();
   act(() => tree.unmount());
 });
 

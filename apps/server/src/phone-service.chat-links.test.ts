@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { CHAT_LINK_TOKEN_LIMIT, readRoomView } from '@beeline/api-contract/phone';
+import { CHAT_LINK_TOKEN_LIMIT, readRoomHistoryView, readRoomView } from '@beeline/api-contract/phone';
 import { PgliteDatabase, migratedDatabase } from './test-support.js';
 import { PhoneService } from './phone-service.js';
 import { backfillChatSeq } from './chat-seq.js';
@@ -133,6 +133,32 @@ describe('RoomView chat links', () => {
       '↳notes': { key: '↳notes', kind: 'private' },
     });
     expect(await phone.resolveChatLinks(BEELINE, [...misses, ...older], VIEWER)).toEqual({ links: [] });
+  });
+
+  it('resolves paged Markdown destinations for each reader and reflects revoked access', async () => {
+    const target = await message(SECRET_THREAD, 'Private destination');
+    const misses = Array.from({ length: CHAT_LINK_TOKEN_LIMIT + 1 }, (_, i) => `↳missing-${i}`);
+    const missing = 'f'.repeat(64);
+    await message(BEELINE, [
+      `[Destination](#beeline/notes/${target.id}) [Missing](#beeline/notes/${missing}) ↳notes`,
+      ...misses,
+    ].join(' '));
+    const expected = {
+      [target.id]: expect.objectContaining({ kind: 'thread', roomId: SECRET_THREAD }),
+      [missing]: null,
+      '↳notes': expect.objectContaining({ kind: 'thread', roomId: SECRET_THREAD }),
+      ...Object.fromEntries(misses.map(key => [key, null])),
+    };
+    expect(readRoomView(await phone.readRoom(BEELINE, CANDY))?.chatLinks).toEqual(expected);
+    const cursor = await message(BEELINE, 'Newer message');
+    const page = async (viewer: string) => readRoomHistoryView(
+      await phone.readHistory(BEELINE, viewer, { id: cursor.id, createdAt: 0 }),
+    )?.chatLinks;
+    expect(await page(CANDY)).toEqual(expected);
+    const hidden = { ...expected, [target.id]: null, '↳notes': { key: '↳notes', kind: 'private' } };
+    expect(await page(VIEWER)).toEqual(hidden);
+    await database.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [SECRET, CANDY]);
+    expect(await page(CANDY)).toEqual(hidden);
   });
 
   it('includes links in initial thread narration returned as an activity row', async () => {

@@ -375,7 +375,7 @@ export function readRoomHistoryView(value: unknown): RoomHistoryView | null {
     before && integer(before.createdAt) && hex64(before.id)
       ? { createdAt: before.createdAt, id: before.id }
       : undefined;
-  return { roomId: item.roomId, messages, ...field('nextBefore', nextBefore) };
+  return { roomId: item.roomId, messages, ...field('chatLinks', readRoomChatLinks(item.chatLinks)), ...field('nextBefore', nextBefore) };
 }
 
 

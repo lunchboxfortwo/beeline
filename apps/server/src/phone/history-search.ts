@@ -1,3 +1,4 @@
+import { phoneRoomChatLinks, type ChatLinkRoom } from './chat-links.js';
 import { phoneMessageColumns } from '../message-columns.js';
 import type { MessageSearchView, RoomHistoryOutline, RoomHistoryView } from '@beeline/api-contract/phone';
 import { messageSearchTerms } from '@beeline/api-contract/phone';
@@ -110,9 +111,9 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
 
 
   export async function phoneReadHistoryAround(ctx: PhoneContext, roomId: string, viewerId: string, targetId: string): Promise<RoomHistoryView | null> {
-    const result = await ctx.database.query<{ rows: MessageRow[] }>(
+    const result = await ctx.database.query<ChatLinkRoom & { rows: MessageRow[] }>(
       `WITH authorized AS (
-        SELECT 1 FROM rooms room JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
+        SELECT COALESCE(room.parent_id,room.id) root_id,room.workspace_id FROM rooms room JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
         WHERE room.id=$1 AND room_member.identity_id=$2
           AND room_member.removed_at IS NULL
           AND ($2=$4 OR EXISTS(SELECT 1 FROM memberships workspace_member
@@ -143,7 +144,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
        JOIN identities i ON i.id=m.author_id
        ORDER BY m.created_at,m.id
        )
-       SELECT COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY page.created_at,page.id)
+       SELECT authorized.*,COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY page.created_at,page.id)
          FROM page),'[]'::jsonb) rows FROM authorized`,
       [roomId,viewerId,targetId,SYSTEM_IDENTITY_ID],
     );
@@ -152,15 +153,18 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
     const rows = loaded.rows.map((row) => reviveDates(row, ['created_at','deleted_at']));
     const attachmentFacts = await ctx.enrichHistoryRows(rows, viewerId);
     const messages = rows.map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
-    const appMessages = await ctx.decorateMessageCards(roomId, messages, viewerId);
-    return { roomId, messages: decorateAttachments(appMessages, attachmentFacts) };
+    const [appMessages, chatLinks] = await Promise.all([
+      ctx.decorateMessageCards(roomId, messages, viewerId),
+      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
+    ]);
+    return { roomId, ...(chatLinks ? { chatLinks } : {}), messages: decorateAttachments(appMessages, attachmentFacts) };
   }
 
 
   export async function phoneReadHistoryAfter(ctx: PhoneContext, roomId: string, viewerId: string, afterId: string): Promise<RoomHistoryView | null> {
-    const result = await ctx.database.query<{ rows: MessageRow[]; cursor_exists: boolean }>(
+    const result = await ctx.database.query<ChatLinkRoom & { rows: MessageRow[]; cursor_exists: boolean }>(
       `WITH authorized AS (
-        SELECT 1 FROM rooms room JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
+        SELECT COALESCE(room.parent_id,room.id) root_id,room.workspace_id FROM rooms room JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
         WHERE room.id=$1 AND room_member.identity_id=$2
           AND room_member.removed_at IS NULL
           AND ($2=$4 OR EXISTS(SELECT 1 FROM memberships workspace_member
@@ -183,7 +187,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
          )
        ORDER BY m.created_at,m.id LIMIT 30
       )
-      SELECT COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY page.created_at,page.id)
+      SELECT authorized.*,COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY page.created_at,page.id)
         FROM page),'[]'::jsonb) rows,
         EXISTS(SELECT 1 FROM messages WHERE room_id=$1 AND id=$3) cursor_exists
       FROM authorized`,
@@ -194,15 +198,18 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
     const rows = loaded.rows.map((row) => reviveDates(row, ['created_at','deleted_at']));
     const attachmentFacts = await ctx.enrichHistoryRows(rows, viewerId);
     const messages = rows.map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
-    const appMessages = await ctx.decorateMessageCards(roomId, messages, viewerId);
-    return { roomId, messages: decorateAttachments(appMessages, attachmentFacts) };
+    const [appMessages, chatLinks] = await Promise.all([
+      ctx.decorateMessageCards(roomId, messages, viewerId),
+      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
+    ]);
+    return { roomId, ...(chatLinks ? { chatLinks } : {}), messages: decorateAttachments(appMessages, attachmentFacts) };
   }
 
 
   export async function phoneReadHistory(ctx: PhoneContext, roomId: string, viewerId: string, before?: { createdAt: number; id: string }): Promise<RoomHistoryView | null> {
-    const result = await ctx.database.query<{ rows: MessageRow[] }>(
+    const result = await ctx.database.query<ChatLinkRoom & { rows: MessageRow[] }>(
       `WITH authorized AS (
-        SELECT 1 FROM rooms room
+        SELECT COALESCE(room.parent_id,room.id) root_id,room.workspace_id FROM rooms room
         JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
         WHERE room.id=$1 AND room_member.identity_id=$2
           AND room_member.removed_at IS NULL
@@ -226,7 +233,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
             OR (m.created_at,m.id)<(SELECT created_at,id FROM cursor))
         ORDER BY m.created_at DESC,m.id DESC LIMIT 31
       )
-      SELECT COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY page.created_at DESC,page.id DESC)
+      SELECT authorized.*,COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY page.created_at DESC,page.id DESC)
         FROM page),'[]'::jsonb) rows FROM authorized`,
       [roomId,viewerId,before?.id ?? null,SYSTEM_IDENTITY_ID],
     );
@@ -239,9 +246,13 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
     const messages = page
       .reverse()
       .map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
-    const appMessages = await ctx.decorateMessageCards(roomId, messages, viewerId);
+    const [appMessages, chatLinks] = await Promise.all([
+      ctx.decorateMessageCards(roomId, messages, viewerId),
+      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
+    ]);
     return {
       roomId,
+      ...(chatLinks ? { chatLinks } : {}),
       messages: decorateAttachments(appMessages, attachmentFacts),
       ...(rows.length > 30 && tail
         ? { nextBefore: { createdAt: unix(tail.created_at), id: tail.id } }

@@ -1052,7 +1052,7 @@ export const wireShapes: readonly WireShape[] = [
   shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"before":{"node":1048,"optional":true}}}),
   shape({"kind":"union","choices":[6,1049]}),
   shape({"kind":"object","properties":{"createdAt":{"node":17,"optional":false},"id":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"messages":{"node":122,"optional":false},"nextBefore":{"node":1051,"optional":true}}}),
+  shape({"kind":"object","properties":{"chatLinks":{"node":447,"optional":true},"roomId":{"node":1,"optional":false},"messages":{"node":122,"optional":false},"nextBefore":{"node":1051,"optional":true}}}),
   shape({"kind":"union","choices":[6,1052]}),
   shape({"kind":"object","properties":{"createdAt":{"node":17,"optional":false},"id":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"messageId":{"node":1,"optional":false}}}),

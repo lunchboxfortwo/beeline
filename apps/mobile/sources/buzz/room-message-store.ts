@@ -1,3 +1,4 @@
+import { sharedChatLinkStore } from './chat-link-store';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import equal from 'fast-deep-equal';
 import {
@@ -325,6 +326,7 @@ export function useRoomMessageStore({
             return;
           }
           let messages = page.messages;
+          let links = page.chatLinks;
           // Around reads return only fourteen newer rows. Finish the bounded
           // jump window before exposing it: otherwise a short native layout
           // can land, then page forward underneath that completed landing.
@@ -336,9 +338,11 @@ export function useRoomMessageStore({
             const next = await client.historyAfter(requestedRoomId, messages.at(-1)!.id);
             if (request !== windowRequestRef.current || requestedRoomId !== previousRoomIdRef.current)
               return;
+            if (next.chatLinks) links = { ...links, ...next.chatLinks };
             const seen = new Set(messages.map((row) => row.id));
             messages = [...messages, ...next.messages.filter((row) => !seen.has(row.id))];
           }
+          if (links) sharedChatLinkStore().seed(requestedRoomId, links);
           const tailNow = tailRef.current ?? [];
           const tailIds = new Set(tailNow.map((row) => row.id));
           // The page joins the tail only when it ends inside it. A tail that
@@ -451,6 +455,7 @@ export function useRoomMessageStore({
           )
             return;
           const tail = tailRef.current;
+          if (page.chatLinks) sharedChatLinkStore().seed(requestedRoomId, page.chatLinks);
           cursorRef.current = advanceRoomHistoryCursor(requestedRoomId, page);
           const tailIds = new Set(tail?.map((message) => message.id) ?? []);
           const fresh = page.messages.filter((message) => !tailIds.has(message.id));
@@ -508,6 +513,7 @@ export function useRoomMessageStore({
         .then((page) => {
           const latest = detachedRef.current;
           if (request !== windowRequestRef.current || !latest) return;
+          if (page.chatLinks) sharedChatLinkStore().seed(requestedRoomId, page.chatLinks);
           const seen = new Set(latest.rows.map((row) => row.id));
           const rows = [...page.messages.filter((row) => !seen.has(row.id)), ...latest.rows];
           setDetached({
@@ -564,6 +570,7 @@ export function useRoomMessageStore({
         .then((page) => {
           const latest = detachedRef.current;
           if (request !== windowRequestRef.current || !latest) return;
+          if (page.chatLinks) sharedChatLinkStore().seed(requestedRoomId, page.chatLinks);
           const tailIds = new Set((tailRef.current ?? []).map((row) => row.id));
           const seen = new Set(latest.rows.map((row) => row.id));
           const fresh = page.messages.filter((row) => !seen.has(row.id));
