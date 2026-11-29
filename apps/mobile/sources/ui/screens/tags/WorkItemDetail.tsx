@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Separator, XStack, YStack } from 'tamagui';
+import { ListItem, Separator, XStack, YStack } from 'tamagui';
 import { Check, FileText, Link as LinkIcon } from 'lucide-react-native';
 import {
   normalizeWorkItemLinkUrl,
@@ -29,7 +29,7 @@ import {
   phoneOperationFailureReason,
 } from '@/sync/transport/monolith-operation';
 import { openExternalUrl } from '@/utils/open-external-url';
-import { Btn, Copy, Glyph, Inked, SheetFrame, SheetRow, SheetScroll, TypedView, typeStyle, useStep, useTextSize } from '@/ui/grammar';
+import { Btn, Copy, Glyph, HEIGHT, Inked, SheetFrame, SheetRow, SheetScroll, TypedView, typeStyle, useStep, useTextSize } from '@/ui/grammar';
 import { NativeTypeInput } from '@/ui/grammar-root';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
 import { WorkTitleRow } from '@/ui/screens/thread/WorkTitleRow';
@@ -351,12 +351,10 @@ export function WorkItemDetail({
           ) : null}
           {!item.roomArchived ? (
             <YStack testID="work-state-picker">
-              {/* SheetRow has no expanded state, so the row's wrapper carries it. */}
-              <YStack aria-expanded={choosingState} accessibilityState={{ expanded: choosingState }} testID="work-state-toggle">
-                <SheetRow
-                  label="State"
-                  onPress={() => setChoosingState((current) => !current)}
-                  right={
+              <StateToggleRow
+                expanded={choosingState}
+                onPress={() => setChoosingState((current) => !current)}
+                right={
                     <XStack gap={step('2')} alignItems="center">
                       <Copy testID="work-state-value">
                         {item.idle ? 'Idle' : STATE_LABEL[item.state]}
@@ -368,10 +366,8 @@ export function WorkItemDetail({
                         size={CHEVRON_ROW_SIZE}
                       />
                     </XStack>
-                  }
-                  testID="work-state-row"
-                />
-              </YStack>
+                }
+              />
               {choosingState ? (
                 <YStack role="radiogroup" aria-label="State">
                   {SETTABLE_STATES.map((state, index) => (
@@ -547,4 +543,34 @@ export function WorkSheet({
   return shown ? (
     <WorkItemDetail key={shown.id} item={shown} open={Boolean(item)} close={close} {...props} />
   ) : null;
+}
+
+/**
+ * The collapsed State row. It keeps SheetRow's geometry, but its own pressable
+ * reports whether the choices are open, which SheetRow cannot do.
+ */
+function StateToggleRow({ expanded, onPress, right }: { expanded: boolean; onPress: () => void; right: React.ReactNode }) {
+  const step = useStep();
+  return (
+    <ListItem
+      minHeight={HEIGHT.sheetRow}
+      paddingHorizontal="0"
+      paddingVertical={step('2')}
+      gap={step('3')}
+      justifyContent="flex-start"
+      backgroundColor="raised"
+      onPress={onPress}
+      aria-label="State"
+      accessibilityRole="button"
+      role="button"
+      aria-expanded={expanded}
+      accessibilityState={{ expanded }}
+      testID="work-state-row"
+    >
+      <YStack flex={1} minWidth={0} gap={step('1')}>
+        <Copy>State</Copy>
+      </YStack>
+      {right}
+    </ListItem>
+  );
 }

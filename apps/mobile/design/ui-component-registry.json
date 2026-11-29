@@ -837,6 +837,7 @@
       "rows"
     ],
     "ui/screens/tags/WorkItemDetail.tsx": [
+      "StateToggleRow",
       "WorkEntry",
       "WorkItemDetail",
       "WorkSheet",

@@ -124,10 +124,13 @@ it('TASK-STATE-1: the task sheet sets Backlog, In progress or Done through updat
     act(() => { tree = create(<Sheet item={item} />); });
     const choice = (state: string) => host(tree, `work-state-${state}`);
     // One collapsed State row shows the value; its three choices open in place.
-    expect(host(tree, 'work-state-toggle').props['aria-expanded']).toBe(false);
+    // The focusable State button itself reports whether the choices are open.
+    expect(host(tree, 'work-state-row').props['aria-expanded']).toBe(false);
+    expect(host(tree, 'work-state-row').props.accessibilityState).toEqual({ expanded: false });
     expect(tree.root.findAll((node: any) => node.props.testID === 'work-state-done')).toHaveLength(0);
     act(() => host(tree, 'work-state-row').props.onPress());
-    expect(host(tree, 'work-state-toggle').props['aria-expanded']).toBe(true);
+    expect(host(tree, 'work-state-row').props['aria-expanded']).toBe(true);
+    expect(host(tree, 'work-state-row').props.accessibilityState).toEqual({ expanded: true });
     expect(['backlog', 'in-progress', 'done'].map((state) => choice(state).props['aria-checked'])).toEqual([false, true, false]);
     await act(async () => { choice('done').props.onPress(); });
     expect(work.monolithPhoneOperation).toHaveBeenCalledExactlyOnceWith('updateWorkItem', { roomId: 'room', id: 'task', state: 'done' });
