@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
 import { Input, ListItem, ScrollView, Separator, XStack, YStack } from 'tamagui';
 import { ChevronDown, ChevronRight, CornerDownRight, Filter, Plus, X } from 'lucide-react-native';
@@ -15,20 +15,19 @@ import { NewTaskSheet, type CreateWorkTaskInput } from './NewTaskSheet';
 import { WorkAssigneePicker, WorkAvatar } from './WorkAssigneePicker';
 import { WorkSheet } from './WorkItemDetail';
 import { WorkStateMark } from './WorkMarks';
+import { canDragWorkItem, landingIndex, type DropSectionKey, type DropWorkState } from './work-board-dnd';
 import {
-  canDragWorkItem,
-  clampScrollOffset,
-  edgeAutoScrollDelta,
-  projectBoundsForScroll,
-  resolveDropSectionForTouch,
-  sectionTargetState,
-  shouldMoveWorkItem,
-  webDragSourceProps,
-  webDropTargetProps,
-  type DropSectionKey,
-  type DropWorkState,
-  type SectionBounds,
-} from './work-board-dnd';
+  DragHandle,
+  DragLiveRegion,
+  DropSlot,
+  LiftedCard,
+  MoveToastBar,
+  OriginGap,
+  SettleWash,
+  TargetRule,
+  useWorkBoardDrag,
+  type WorkBoardDrag,
+} from './WorkBoardDrag';
 
 export { WorkAssigneePicker, WorkAvatar } from './WorkAssigneePicker';
 export type { CreateWorkTaskInput } from './NewTaskSheet';
@@ -199,57 +198,70 @@ function WorkRow({
   onPress,
   onState,
   canDrag,
-  dragging,
-  enableWebDrag,
-  onDragStart,
-  onDragEnd,
+  desktop,
+  drag,
 }: {
   item: WorkItemView;
   onPress: () => void;
   onState: () => void;
   canDrag: boolean;
-  dragging: boolean;
-  enableWebDrag: boolean;
-  onDragStart: () => void;
-  onDragEnd: () => void;
+  desktop: boolean;
+  drag: WorkBoardDrag;
 }) {
-  const dragProps = webDragSourceProps(canDrag && enableWebDrag, item.id, onDragStart, onDragEnd);
+  // A lifted row leaves a dashed gap of its own height behind.
+  const shown = drag.ghostId === item.id ? 0 : 1;
   return (
-    <XStack
-      alignItems="center"
-      paddingLeft="4"
-      paddingRight="4"
-      gap="2"
-      opacity={dragging ? 0.5 : 1}
-      testID={`work-row-${item.id}`}
-      {...dragProps}
-    >
-      <ListItem
-        flex={1}
-        minWidth={0}
-        minHeight={44}
-        padding="0"
-        paddingVertical="2"
-        gap="3"
-        backgroundColor="transparent"
-        onPress={onPress}
-        onLongPress={canDrag ? onDragStart : undefined}
-        accessibilityRole="button"
-        aria-label={item.title}
-        testID={`work-item-${item.id}`}
-      >
-        <Glyph icon={CornerDownRight} size={16} />
-        <T v="meta" flex={1} numberOfLines={1}>
-          {item.title}
-        </T>
-      </ListItem>
-      <Btn kind="icon" label={`Change state of ${item.title}`} onPress={onState} testID={`work-state-mark-${item.id}`}>
-        <WorkStateMark state={item.state} idle={item.idle} />
-      </Btn>
-      <YStack width={AVATAR} height={AVATAR} flexShrink={0}>
-        {item.assignee ? <WorkAvatar person={item.assignee} size={AVATAR} /> : null}
+    <DragHandle item={item} drag={drag} desktop={desktop} enabled={canDrag}>
+      <YStack>
+        <XStack
+          ref={drag.bind.row(item.id)}
+          alignItems="center"
+          paddingLeft="4"
+          paddingRight="4"
+          gap="2"
+          position="relative"
+          testID={`work-row-${item.id}`}
+        >
+          {drag.settling === item.id ? <SettleWash /> : null}
+          {shown ? null : <OriginGap />}
+          <ListItem
+            flex={1}
+            minWidth={0}
+            minHeight={44}
+            padding="0"
+            paddingVertical="2"
+            gap="3"
+            opacity={shown}
+            backgroundColor="transparent"
+            // ListItem renders a list item on web; the role and tab stop let a keyboard reach the
+            // row. Enter opens it; Space picks it up to move (or opens it when it cannot move).
+            role="button"
+            tabIndex={0}
+            onKeyDown={(event: { key: string; timeStamp?: number; nativeEvent?: { timeStamp?: number }; preventDefault: () => void }) => {
+              if (drag.rowKey(item, event)) return event.preventDefault();
+              if (drag.pressBlocked() || (event.key !== 'Enter' && event.key !== ' ')) return;
+              event.preventDefault();
+              onPress();
+            }}
+            onPress={onPress}
+            accessibilityRole="button"
+            aria-label={item.title}
+            testID={`work-item-${item.id}`}
+          >
+            <Glyph icon={CornerDownRight} size={16} />
+            <T v="meta" flex={1} numberOfLines={1}>
+              {item.title}
+            </T>
+          </ListItem>
+          <Btn kind="icon" label={`Change state of ${item.title}`} onPress={onState} opacity={shown} testID={`work-state-mark-${item.id}`}>
+            <WorkStateMark state={item.state} idle={item.idle} />
+          </Btn>
+          <YStack width={AVATAR} height={AVATAR} flexShrink={0} opacity={shown}>
+            {item.assignee ? <WorkAvatar person={item.assignee} size={AVATAR} /> : null}
+          </YStack>
+        </XStack>
       </YStack>
-    </XStack>
+    </DragHandle>
   );
 }
 function SectionHead({
@@ -260,6 +272,8 @@ function SectionHead({
   onToggle,
   right,
   testID,
+  hostRef,
+  pinned = false,
 }: {
   title: string;
   count: number;
@@ -268,15 +282,19 @@ function SectionHead({
   onToggle?: () => void;
   right?: React.ReactNode;
   testID: string;
+  hostRef?: (node: unknown) => void;
+  /** The copy pinned above the list during a drag: no gap above, an opaque fill. */
+  pinned?: boolean;
 }) {
   return (
     <ListItem
+      ref={hostRef as never}
       minHeight={44}
-      marginTop="3"
+      marginTop={pinned ? '0' : '3'}
       paddingHorizontal="4"
       paddingVertical="0"
       gap="2"
-      backgroundColor="transparent"
+      backgroundColor={pinned ? 'highlight' : 'transparent'}
       onPress={onToggle}
       accessibilityRole={onToggle ? 'button' : undefined}
       aria-expanded={onToggle ? open : undefined}
@@ -313,16 +331,6 @@ function SectionHead({
 type Menu = null | 'filter' | 'chat' | 'assignee';
 /** A thread's own row opens that thread; Backlog and other stored tasks open the sheet. */
 const hasThread = (item: WorkItemView) => item.roomKind === 'corner' && item.id === item.roomId;
-type MeasurableHost = {
-  measureInWindow?: (cb: (x: number, y: number, width: number, height: number) => void) => void;
-};
-
-type ScrollableHost = MeasurableHost & {
-  scrollTo?: (options: { y: number; animated?: boolean }) => void;
-};
-
-const AUTO_SCROLL_INTERVAL_MS = 32;
-
 /** The Tasks screen: only what needs you on top, then the work in flight. On a
  * phone the other sections start collapsed; desktop columns always stay open. */
 export function WorkBoard({
@@ -348,125 +356,13 @@ export function WorkBoard({
   const [assignee, setAssignee] = useState<string | null>(null);
   const [detail, setDetail] = useState<WorkItemView | null>(null);
   const [creating, setCreating] = useState(false);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOver, setDragOver] = useState<DropSectionKey | null>(null);
-  const draggingIdRef = useRef<string | null>(null);
-  const dragOverRef = useRef<DropSectionKey | null>(null);
-  const scrollRef = useRef<ScrollableHost | null>(null);
-  const scrollViewport = useRef<SectionBounds | null>(null);
-  /** Authoritative vertical scroll offset: owned by onScroll at rest and by auto-scroll during drag. */
-  const scrollOffsetY = useRef(0);
-  const dragStartScrollY = useRef(0);
-  const scrollContentHeight = useRef(0);
-  const lastTouchPageY = useRef<number | null>(null);
-  const autoScrollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const boardRef = useRef<MeasurableHost | null>(null);
-  const dragStartBoardWindowY = useRef<number | null>(null);
-  const sectionRefs = useRef<Partial<Record<DropSectionKey, MeasurableHost | null>>>({});
-  const dragStartSectionBounds = useRef<Partial<Record<DropSectionKey, SectionBounds>>>({});
-  const sectionLayouts = useRef<Partial<Record<DropSectionKey, SectionBounds>>>({});
   const { scrolled, scrollProps } = useScrolledUnder();
-
-  const updateDragOver = (next: DropSectionKey | null) => {
-    dragOverRef.current = next;
-    setDragOver((current) => (current === next ? current : next));
-  };
-
-  const stopAutoScroll = () => {
-    if (autoScrollTimer.current !== null) {
-      clearInterval(autoScrollTimer.current);
-      autoScrollTimer.current = null;
-    }
-  };
-
-  useEffect(() => () => stopAutoScroll(), []);
-
-  const resolveCurrentTouchTarget = (pageY: number | null | undefined): DropSectionKey | null => {
-    if (typeof pageY !== 'number') return null;
-    const scrolledSinceStart = scrollOffsetY.current - dragStartScrollY.current;
-    return resolveDropSectionForTouch({
-      pageY,
-      windowBounds: projectBoundsForScroll(dragStartSectionBounds.current, scrolledSinceStart),
-      boardLayouts: sectionLayouts.current,
-      boardWindowY:
-        dragStartBoardWindowY.current !== null
-          ? dragStartBoardWindowY.current - scrolledSinceStart
-          : null,
-    });
-  };
-
-  const refreshHoverTarget = (pageY: number | null) => {
-    if (typeof pageY !== 'number') return;
-    updateDragOver(resolveCurrentTouchTarget(pageY));
-  };
-
-  const measureDropTargetsAtDragStart = () => {
-    dragStartScrollY.current = scrollOffsetY.current;
-    dragStartSectionBounds.current = {};
-    dragStartBoardWindowY.current = null;
-    scrollRef.current?.measureInWindow?.((_x, y, _width, height) => {
-      if (height > 0) scrollViewport.current = { y, height };
-    });
-    boardRef.current?.measureInWindow?.((_x, y) => {
-      dragStartBoardWindowY.current = y;
-      refreshHoverTarget(lastTouchPageY.current);
-    });
-    for (const key of ['progress', 'backlog', 'done'] as const) {
-      sectionRefs.current[key]?.measureInWindow?.((_x, y, _width, height) => {
-        dragStartSectionBounds.current[key] = { y, height };
-        refreshHoverTarget(lastTouchPageY.current);
-      });
-    }
-  };
-
-  const stepAutoScroll = () => {
-    if (!draggingIdRef.current) {
-      stopAutoScroll();
-      return;
-    }
-    const viewport = scrollViewport.current;
-    const delta = edgeAutoScrollDelta({ pageY: lastTouchPageY.current, viewport });
-    if (!delta || !viewport) {
-      stopAutoScroll();
-      return;
-    }
-    const contentHeight = Math.max(
-      scrollContentHeight.current,
-      ...(['progress', 'backlog', 'done'] as const).map((key) => {
-        const box = sectionLayouts.current[key];
-        return box ? box.y + box.height : 0;
-      }),
-    );
-    const nextY = clampScrollOffset(scrollOffsetY.current + delta, contentHeight, viewport.height);
-    if (nextY === scrollOffsetY.current) {
-      stopAutoScroll();
-      return;
-    }
-    scrollOffsetY.current = nextY;
-    scrollRef.current?.scrollTo?.({ y: nextY, animated: false });
-    refreshHoverTarget(lastTouchPageY.current);
-  };
-
-  const syncAutoScroll = (pageY: number | undefined) => {
-    lastTouchPageY.current = typeof pageY === 'number' ? pageY : null;
-    const delta = edgeAutoScrollDelta({
-      pageY: lastTouchPageY.current,
-      viewport: scrollViewport.current,
-    });
-    if (!delta) {
-      stopAutoScroll();
-      return;
-    }
-    if (autoScrollTimer.current === null) {
-      stepAutoScroll();
-      if (
-        draggingIdRef.current &&
-        edgeAutoScrollDelta({ pageY: lastTouchPageY.current, viewport: scrollViewport.current })
-      ) {
-        autoScrollTimer.current = setInterval(stepAutoScroll, AUTO_SCROLL_INTERVAL_MS);
-      }
-    }
-  };
+  const drag = useWorkBoardDrag({
+    items: board.items,
+    desktop,
+    move: actions.move,
+    openSection: (key) => setOpen((current) => (current[key] ? current : { ...current, [key]: true })),
+  });
 
   useEffect(() => {
     if (!initialChatId) return;
@@ -475,30 +371,11 @@ export function WorkBoard({
   }, [initialChatId]);
 
   const canMove = Boolean(actions.move);
-  const enableWebDrag = desktop || Platform.OS === 'web';
-  const draggedItem = draggingId ? board.items.find((item) => item.id === draggingId) ?? null : null;
-  const finishDrag = () => {
-    stopAutoScroll();
-    lastTouchPageY.current = null;
-    draggingIdRef.current = null;
-    setDraggingId(null);
-    updateDragOver(null);
-  };
-  const startDrag = (item: WorkItemView) => {
-    if (!canDragWorkItem(item, canMove)) return;
-    draggingIdRef.current = item.id;
-    if (!desktop) measureDropTargetsAtDragStart();
-    setDraggingId(item.id);
-  };
-  const dropOn = (target: DropSectionKey, transferredId?: string) => {
-    const id = transferredId || draggingIdRef.current || draggingId;
-    finishDrag();
-    if (!id || !actions.move) return;
-    const item = board.items.find((entry) => entry.id === id);
-    if (!item || !shouldMoveWorkItem(item, target)) return;
-    void actions.move(item, sectionTargetState(target));
-  };
-  const visible = board.items.filter(
+  const dragged = drag.drag.phase === 'dragging' ? drag.drag.id : null;
+  const draggedItem = dragged ? drag.items.find((item) => item.id === dragged) ?? null : null;
+  const lifted = drag.lift?.id;
+  const liftItem = lifted ? drag.items.find((item) => item.id === lifted) ?? null : null;
+  const visible = drag.items.filter(
     (item) =>
       (!chat || item.chatId === chat || item.roomId === chat) &&
       (!assignee || item.assignee?.pubkey === assignee),
@@ -584,32 +461,28 @@ export function WorkBoard({
       <Glyph icon={X} size={14} />
     </Btn>
   );
-  const rows = (list: WorkItemView[]) =>
-    list.map((item) => {
-      const draggable = canDragWorkItem(item, canMove);
-      return (
-        <WorkRow
-          key={item.id}
-          item={item}
-          onPress={() => {
-            if (draggingId) {
-              finishDrag();
-              return;
-            }
-            if (hasThread(item)) actions.open(item);
-            else setDetail(item);
-          }}
-          onState={() => setDetail(item)}
-          canDrag={draggable}
-          dragging={draggingId === item.id}
-          enableWebDrag={enableWebDrag}
-          onDragStart={() => {
-            startDrag(item);
-          }}
-          onDragEnd={finishDrag}
-        />
-      );
-    });
+  const rows = (list: WorkItemView[], key: DropSectionKey) => {
+    const sectionRows = list.map((item) => (
+      <WorkRow
+        key={item.id}
+        item={item}
+        onPress={() => {
+          if (drag.pressBlocked()) return;
+          if (hasThread(item)) actions.open(item);
+          else setDetail(item);
+        }}
+        onState={() => setDetail(item)}
+        canDrag={canDragWorkItem(item, canMove)}
+        desktop={desktop}
+        drag={drag}
+      />
+    ));
+    // The slot sits where the board will list the task: under the name for a newest-first section.
+    if (drag.inlineSlot === key && draggedItem) {
+      sectionRows.splice(landingIndex(list, draggedItem, Math.floor(Date.now() / 1000)), 0, <DropSlot key="drop-slot" section={key} />);
+    }
+    return sectionRows;
+  };
   const sections = [
     { key: 'progress', title: 'In progress', list: progress, testID: 'work-section-in-progress' },
     { key: 'backlog', title: 'Backlog', list: backlog, testID: 'work-section-backlog' },
@@ -657,40 +530,62 @@ export function WorkBoard({
         {needsBody}
       </YStack>
       {sections.map((section) => {
-        const dropProps = webDropTargetProps(
-          canMove && enableWebDrag,
-          () => {
-            if (dragOver !== section.key) setDragOver(section.key);
-          },
-          () => {
-            if (dragOver === section.key) setDragOver(null);
-          },
-          (transferredId) => dropOn(section.key, transferredId),
-        );
-        const highlighted = dragOver === section.key;
+        const highlighted = drag.target === section.key;
         return (
           <YStack
             key={section.key}
+            ref={drag.bind.section(section.key) as never}
             flex={1}
             minWidth={260}
-            borderWidth={highlighted ? 1 : 0}
-            borderColor="needsYou"
-            borderRadius="md"
+            position="relative"
+            backgroundColor={highlighted ? 'highlight' : undefined}
             testID={`work-column-${section.key}`}
-            {...dropProps}
           >
+            {highlighted ? <TargetRule /> : null}
             <SectionHead
               title={section.title}
               count={section.list.length}
               note={'note' in section ? section.note : undefined}
+              hostRef={drag.bind.head(section.key)}
               testID={section.testID}
             />
-            {rows(section.list)}
+            {rows(section.list, section.key)}
           </YStack>
         );
       })}
     </XStack>
   );
+  /** While its name is scrolled off, the target's name and slot stay at the top of the list. */
+  const pinnedSlot = () => {
+    const key = drag.target;
+    const { sections: boxes, viewport, wrapper } = drag.rects.current;
+    const box = key ? boxes[key] : undefined;
+    const section = sections.find((entry) => entry.key === key);
+    if (!drag.pinned || !key || !box || !viewport || !wrapper || !section) return null;
+    return (
+      <YStack
+        position="absolute"
+        top={viewport.y - wrapper.y}
+        left={box.x - wrapper.x}
+        width={box.width}
+        zIndex={30}
+        backgroundColor="highlight"
+        pointerEvents="none"
+        testID="work-pinned-slot"
+      >
+        <TargetRule />
+        <SectionHead
+          pinned
+          title={section.title}
+          count={section.list.length}
+          note={'note' in section ? section.note : undefined}
+          open={desktop ? undefined : open[key]}
+          testID="work-pinned-head"
+        />
+        <DropSlot section={key} />
+      </YStack>
+    );
+  };
   return (
     <YStack flex={1} minHeight={0} testID="work-board">
       {desktop ? (
@@ -719,128 +614,79 @@ export function WorkBoard({
             : null}
         </XStack>
       ) : null}
-      {desktop ? (
-        Platform.OS === 'web' ? (
-          <YStack flex={1} minHeight={0} overflowX="auto" overflowY="auto" testID="work-board-scroll">
-            {desktopColumns}
-          </YStack>
-        ) : (
-          <ScrollView flex={1} minHeight={0} keyboardShouldPersistTaps="handled" {...scrollProps}>
-            <ScrollView horizontal keyboardShouldPersistTaps="handled" testID="work-board-scroll">
+      <YStack flex={1} minHeight={0} position="relative" ref={drag.bind.wrapper as never} testID="work-board-body">
+        {desktop ? (
+          Platform.OS === 'web' ? (
+            <YStack ref={drag.bind.viewport as never} flex={1} minHeight={0} overflowX="auto" overflowY="auto" testID="work-board-scroll">
               {desktopColumns}
+            </YStack>
+          ) : (
+            <ScrollView ref={drag.bind.viewport as never} flex={1} minHeight={0} keyboardShouldPersistTaps="handled" testID="work-board-viewport" scrollEnabled={drag.scrollProps.scrollEnabled} {...scrollProps}>
+              <ScrollView horizontal keyboardShouldPersistTaps="handled" scrollEnabled={drag.scrollProps.scrollEnabled} testID="work-board-scroll">
+                {desktopColumns}
+              </ScrollView>
             </ScrollView>
-          </ScrollView>
-        )
-      ) : (
-        <ScrollView
-          ref={(node: ScrollableHost | null) => {
-            scrollRef.current = node;
-          }}
-          flex={1}
-          minHeight={0}
-          keyboardShouldPersistTaps="handled"
-          scrollEnabled={!draggedItem}
-          testID="work-phone-scroll"
-          {...scrollProps}
-          onContentSizeChange={(_width: number, height: number) => {
-            scrollContentHeight.current = height;
-          }}
-          onScroll={(event: { nativeEvent?: { contentOffset?: { y?: number } } }) => {
-            scrollProps.onScroll?.(event as never);
-            // Ignore delayed native scroll echoes while auto-scroll owns the drag offset.
-            if (draggingIdRef.current) return;
-            const nextY = event?.nativeEvent?.contentOffset?.y;
-            if (typeof nextY === 'number') scrollOffsetY.current = nextY;
-          }}
-        >
-          <YStack
-            ref={(node: MeasurableHost | null) => {
-              boardRef.current = node;
+          )
+        ) : (
+          <ScrollView
+            ref={drag.bind.viewport as never}
+            flex={1}
+            minHeight={0}
+            keyboardShouldPersistTaps="handled"
+            testID="work-phone-scroll"
+            {...scrollProps}
+            scrollEnabled={drag.scrollProps.scrollEnabled}
+            onContentSizeChange={drag.scrollProps.onContentSizeChange}
+            onScroll={(event: { nativeEvent?: { contentOffset?: { y?: number } } }) => {
+              scrollProps.onScroll?.(event as never);
+              drag.scrollProps.onScroll(event);
             }}
-            width="100%"
-            maxWidth={720}
-            alignSelf="center"
-            paddingBottom="8"
-            testID="work-sections"
-            onTouchMove={
-              draggedItem
-                ? (event: { nativeEvent?: { pageY?: number } }) => {
-                    const pageY = event?.nativeEvent?.pageY;
-                    refreshHoverTarget(typeof pageY === 'number' ? pageY : null);
-                    syncAutoScroll(pageY);
-                  }
-                : undefined
-            }
-            onTouchEnd={
-              draggedItem
-                ? (event: { nativeEvent?: { pageY?: number } }) => {
-                    stopAutoScroll();
-                    const pageY = event?.nativeEvent?.pageY;
-                    const target =
-                      typeof pageY === 'number'
-                        ? resolveCurrentTouchTarget(pageY)
-                        : dragOverRef.current;
-                    if (target) dropOn(target);
-                    else finishDrag();
-                  }
-                : undefined
-            }
-            onTouchCancel={draggedItem ? finishDrag : undefined}
           >
-            {needs.length ? needsHead : null}
-            {needsBody}
-            {sections.map((section) => {
-              const dropProps = webDropTargetProps(
-                canMove && enableWebDrag,
-                () => {
-                  if (dragOver !== section.key) updateDragOver(section.key);
-                },
-                () => {
-                  if (dragOver === section.key) updateDragOver(null);
-                },
-                (transferredId) => dropOn(section.key, transferredId),
-              );
-              const canDropHere = Boolean(draggedItem && shouldMoveWorkItem(draggedItem, section.key));
-              const highlighted = dragOver === section.key || canDropHere;
-              return (
-                <YStack
-                  key={section.key}
-                  ref={(node: MeasurableHost | null) => {
-                    sectionRefs.current[section.key] = node;
-                  }}
-                  borderWidth={highlighted ? 1 : 0}
-                  borderColor="needsYou"
-                  borderRadius="md"
-                  testID={`work-drop-${section.key}`}
-                  onLayout={(event: { nativeEvent?: { layout?: SectionBounds } }) => {
-                    const layout = event?.nativeEvent?.layout;
-                    if (layout) sectionLayouts.current[section.key] = layout;
-                  }}
-                  {...dropProps}
-                >
-                  <SectionHead
-                    title={section.title}
-                    count={section.list.length}
-                    note={canDropHere ? 'Drop here' : 'note' in section ? section.note : undefined}
-                    open={open[section.key]}
-                    // An empty section has nothing to show, so it does not open unless accepting a dragged task.
-                    onToggle={
-                      canDropHere
-                        ? () => dropOn(section.key)
-                        : section.list.length
-                          ? () =>
-                              setOpen((current) => ({ ...current, [section.key]: !current[section.key] }))
+            <YStack width="100%" maxWidth={720} alignSelf="center" paddingBottom="8" testID="work-sections">
+              {needs.length ? needsHead : null}
+              {needsBody}
+              {sections.map((section) => {
+                const highlighted = drag.target === section.key;
+                return (
+                  <YStack
+                    key={section.key}
+                    ref={drag.bind.section(section.key) as never}
+                    position="relative"
+                    backgroundColor={highlighted ? 'highlight' : undefined}
+                    testID={`work-drop-${section.key}`}
+                  >
+                    {highlighted ? <TargetRule /> : null}
+                    <SectionHead
+                      title={section.title}
+                      count={section.list.length}
+                      note={'note' in section ? section.note : undefined}
+                      open={open[section.key]}
+                      // An empty section has nothing to show, so it does not open.
+                      onToggle={
+                        section.list.length
+                          ? () => setOpen((current) => ({ ...current, [section.key]: !current[section.key] }))
                           : undefined
-                    }
-                    testID={section.testID}
-                  />
-                  {open[section.key] ? rows(section.list) : null}
-                </YStack>
-              );
-            })}
-          </YStack>
-        </ScrollView>
-      )}
+                      }
+                      hostRef={drag.bind.head(section.key)}
+                      testID={section.testID}
+                    />
+                    {/* A closed section shows its slot without opening. */}
+                    {open[section.key]
+                      ? rows(section.list, section.key)
+                      : drag.inlineSlot === section.key
+                        ? <DropSlot section={section.key} />
+                        : null}
+                  </YStack>
+                );
+              })}
+            </YStack>
+          </ScrollView>
+        )}
+        {pinnedSlot()}
+        {drag.lift && liftItem ? <LiftedCard drag={drag} item={liftItem} /> : null}
+      </YStack>
+      {drag.toast ? <MoveToastBar toast={drag.toast} desktop={desktop} onUndo={drag.undo} /> : null}
+      <DragLiveRegion text={drag.announcement} />
       {menu ? (
         <YStack
           width={280}

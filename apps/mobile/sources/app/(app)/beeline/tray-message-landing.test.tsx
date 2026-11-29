@@ -10,6 +10,7 @@ import { createTranscriptScrollController } from '@/buzz/transcript-scroll-contr
 import { useChatTranscriptLanding } from './chat/useChatTranscriptLanding';
 import { ask, press, renderTags, serve, state } from '@/test/fixtures/tray.test-support';
 
+vi.mock('react-native-gesture-handler', async () => (await import('@/ui/screens/tags/work-board-drag.test-support')).gestureHandlerHosts());
 vi.mock('@/buzz/activity-timeline', () => ({ buildTurnActivity: vi.fn() }));
 vi.mock('@/components/buzz/ConversationComposer', () => ({ COMPOSER_MAX_INPUT_HEIGHT: 100, COMPOSER_SINGLE_LINE_INPUT_HEIGHT: 40 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));

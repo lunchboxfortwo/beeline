@@ -6,6 +6,7 @@ import type { WorkBoardView, WorkItemView } from '@beeline/api-contract/phone';
 import TrayScreen from '@/app/(app)/beeline/tray';
 vi.mock('@/buzz/use-relative-time-refresh', () => ({ useRelativeTimeRefresh: () => undefined }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+vi.mock('react-native-gesture-handler', async () => (await import('@/ui/screens/tags/work-board-drag.test-support')).gestureHandlerHosts());
 vi.mock('@/components/buzz/MonoMarkdown', () => ({
   MonoMarkdown: (p: any) => React.createElement('Text', {}, p.markdown),
 }));
