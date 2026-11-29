@@ -24,7 +24,7 @@ import { daemonBriefAttachmentRooms } from './corner-reports.js';
 import { Input } from './values.js';
 import { modelText } from '../message-origin.js';
 import { normalizedThreadWorkItems } from '../work-item-threads.js';
-import { normalizeWorkTitle, promoteBacklogTaskInThread } from '../work-board.js';
+import { normalizeWorkTitle, promoteBacklogTaskInThread, recordBacklogThreadResumed } from '../work-board.js';
 
 const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -85,6 +85,7 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
     }
     let cornerId: string = randomUUID();
     let effectiveName: string = name;
+    let resumedThread = false;
     let approvedBy: ThreadApproverLink | undefined;
     let implementerHandle: string | undefined;
     const opener = await daemonIdentity(ctx, agentId);
@@ -205,8 +206,56 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
         return;
       }
       let promotedTask: { id: string; title: string | null; objective: string | null } | undefined;
+      let parkedThread: { id: string; name: string } | undefined;
+      const resumeEffectKey = `${idempotencyKey}:${agentId}:${input.requestId}`;
       if (normalizedWorkItems.length === 1) {
         const taskId = normalizedWorkItems[0]!;
+        if (CORNER_UUID_RE.test(taskId)) {
+          const resumedExisting = (
+            await db.query<{
+              corner_id: string;
+              name: string;
+              reachable_implementer_id: string | null;
+            }>(
+              `SELECT child.id::text corner_id,child.name,
+                      (SELECT i.id FROM identities i
+                       LEFT JOIN work_items w ON w.id=child.id::text
+                       JOIN room_access a ON a.room_id=$2 AND a.identity_id=i.id AND a.removed_at IS NULL
+                       WHERE i.id=COALESCE(fact.implementer_agent_id,w.assignee_id) AND i.kind='agent'
+                       LIMIT 1) reachable_implementer_id
+               FROM rooms child
+               JOIN corner_facts fact ON fact.corner_id=child.id
+               WHERE child.id=$1::uuid AND child.parent_id=$2 AND child.archived_at IS NULL
+                 AND (
+                   COALESCE(fact.machine->'effects','[]'::jsonb) @> jsonb_build_array('resume:' || $3::text)
+                   OR EXISTS(
+                     SELECT 1 FROM agent_commands cmd
+                     WHERE cmd.room_id=child.id AND cmd.reason='corner_objective'
+                       AND cmd.private_payload->>'openKey'=$4
+                   )
+                 )`,
+              [taskId, roomId, resumeEffectKey, idempotencyKey],
+            )
+          ).rows[0];
+          if (resumedExisting) {
+            cornerId = resumedExisting.corner_id;
+            effectiveName = resumedExisting.name;
+            resumedThread = true;
+            const current = await currentCornerBrief(db, cornerId);
+            if (current?.approval) {
+              approvedBy = {
+                identityId: current.approval.approvedBy,
+                ...(current.approval.approverName ? { name: current.approval.approverName } : {}),
+                ...(current.approval.sourceMessageId ? { sourceMessageId: current.approval.sourceMessageId } : {}),
+                ...(current.approval.kind ? { kind: current.approval.kind } : {}),
+              };
+            }
+            implementerHandle = resumedExisting.reachable_implementer_id
+              ? ((await db.query<{ handle: string | null }>('SELECT beeline_room_handle($1,$2) handle', [resumedExisting.reachable_implementer_id, roomId])).rows[0]?.handle ?? undefined)
+              : undefined;
+            return;
+          }
+        }
         promotedTask = (
           await db.query<{ id: string; title: string | null; objective: string | null }>(
             `SELECT w.id,w.title,w.objective FROM work_items w
@@ -217,13 +266,31 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
           )
         ).rows[0];
         if (!promotedTask) {
-          throw new CommandRefusalError(
-            `workItems must be task ids in the thread's parent chat: ${taskId}`,
-            400,
-          );
+          parkedThread = CORNER_UUID_RE.test(taskId)
+            ? (
+                await db.query<{ id: string; name: string }>(
+                  `SELECT r.id::text id,r.name FROM rooms r
+                   JOIN corner_facts f ON f.corner_id=r.id
+                   WHERE r.id=$1::uuid AND r.parent_id=$2 AND r.archived_at IS NULL
+                     AND f.machine->>'backlog'='true'
+                   FOR UPDATE OF r, f`,
+                  [taskId, roomId],
+                )
+              ).rows[0]
+            : undefined;
+          if (!parkedThread) {
+            throw new CommandRefusalError(
+              `workItems must be task ids in the thread's parent chat: ${taskId}`,
+              400,
+            );
+          }
+          cornerId = parkedThread.id;
+          effectiveName = parkedThread.name;
+          resumedThread = true;
+        } else {
+          if (CORNER_UUID_RE.test(promotedTask.id)) cornerId = promotedTask.id.toLowerCase();
+          effectiveName = normalizeWorkTitle(promotedTask.title ?? undefined) ?? name;
         }
-        if (CORNER_UUID_RE.test(promotedTask.id)) cornerId = promotedTask.id.toLowerCase();
-        effectiveName = normalizeWorkTitle(promotedTask.title ?? undefined) ?? name;
       }
       await lockCornerLifecycle(db, cornerId);
       if (input.implementer !== undefined) {
@@ -249,6 +316,64 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
           [parentCommand.root_source_message_id],
         )
       ).rows[0]?.author_id;
+      if (parkedThread) {
+        // Preserve the parked thread's existing brief, objective, and implementer; changing them
+        // requires the normal thread-scoped revise_thread / claim_thread authority paths.
+        await recordBacklogThreadResumed(db, cornerId, agentId);
+        if (input.hold === true) {
+          await setCornerHold(db, { cornerId, sourceMessageId: input.sourceMessageId }, commissionedBy ?? agentId, agentId);
+        }
+        const current = await currentCornerBrief(db, cornerId);
+        if (current?.approval) {
+          approvedBy = {
+            identityId: current.approval.approvedBy,
+            ...(current.approval.approverName ? { name: current.approval.approverName } : {}),
+            ...(current.approval.sourceMessageId ? { sourceMessageId: current.approval.sourceMessageId } : {}),
+            ...(current.approval.kind ? { kind: current.approval.kind } : {}),
+          };
+        }
+        const existingImplementer = (
+          await db.query<{ id: string }>(
+            `SELECT i.id FROM corner_facts f
+             LEFT JOIN work_items w ON w.id=f.corner_id::text
+             JOIN identities i ON i.id=COALESCE(f.implementer_agent_id,w.assignee_id) AND i.kind='agent'
+             JOIN room_access a ON a.room_id=$2 AND a.identity_id=i.id AND a.removed_at IS NULL
+             WHERE f.corner_id=$1`,
+            [cornerId, roomId],
+          )
+        ).rows[0]?.id;
+        const from = { agent: agentId, place: commandRoomId };
+        const resumeCommand = existingImplementer
+          ? {
+              roomId: cornerId,
+              agentId: existingImplementer,
+              sourceMessageId: null,
+              privatePayload: {
+                objective: await readCornerObjective(db, cornerId),
+                text: modelText(`Moved back to In progress from Backlog. Resume work on ${effectiveName}.`),
+                authorId: from.agent,
+                fromRoomId: from.place,
+                kind: 'message' as const,
+                route: { from, to: { agent: existingImplementer, place: cornerId } },
+                openKey: idempotencyKey,
+                workItems: normalizedWorkItems,
+              },
+              reason: 'corner_objective',
+              parent: parentCommand,
+              retainDepth: true,
+            }
+          : undefined;
+        await advanceCorner(db, cornerId, {
+          kind: 'backlog',
+          backlog: false,
+          openKey: resumeEffectKey,
+          ...(resumeCommand ? { command: resumeCommand } : {}),
+        });
+        implementerHandle = existingImplementer
+          ? ((await db.query<{ handle: string | null }>('SELECT beeline_room_handle($1,$2) handle', [existingImplementer, roomId])).rows[0]?.handle ?? undefined)
+          : undefined;
+        return;
+      }
       await db.query(
         `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name,repository_key,repository_target_branch) VALUES($1,$2,$3,$4,$5,$6,$7)`,
         [
@@ -338,16 +463,16 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
       await advanceCorner(db, cornerId, {
         kind: 'open',
         command: {
-        roomId: cornerId,
-        agentId: implementerAgentId,
-        sourceMessageId: null,
-        privatePayload: { objective, text: modelText(taskText),authorId:from.agent,fromRoomId:from.place,
-          kind:'message',route:{from,to:{agent:implementerAgentId,place:cornerId}},openKey:idempotencyKey,
-          ...(normalizedWorkItems.length ? { workItems: normalizedWorkItems } : {}) },
-        reason: 'corner_objective',
-        parent: parentCommand,
-        retainDepth: true,
-      },
+          roomId: cornerId,
+          agentId: implementerAgentId,
+          sourceMessageId: null,
+          privatePayload: { objective, text: modelText(taskText),authorId:from.agent,fromRoomId:from.place,
+            kind:'message',route:{from,to:{agent:implementerAgentId,place:cornerId}},openKey:idempotencyKey,
+            ...(normalizedWorkItems.length ? { workItems: normalizedWorkItems } : {}) },
+          reason: 'corner_objective',
+          parent: parentCommand,
+          retainDepth: true,
+        },
       });
       // Only a real message in the command's transcript is a call site. Private
       // orders/reports have no message row; automatic wakes must not borrow a root.
@@ -380,8 +505,8 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
         input.implementer;
 
     });
-    const warnings = [...textNotes, ...(input.brief ? validateCornerBrief(input.brief, repositoryWork) : [])];
-    const receiptParts = [`Opened thread ${effectiveName}`];
+    const warnings = [...textNotes, ...(!resumedThread && input.brief ? validateCornerBrief(input.brief, repositoryWork) : [])];
+    const receiptParts = [`${resumedThread ? 'Resumed' : 'Opened'} thread ${effectiveName}`];
     if (implementerHandle) receiptParts.push(`assigned @${implementerHandle.replace(/^@/, '')}`);
     if (approvedBy) receiptParts.push(`approved by ${approvedBy.name || approvedBy.identityId.slice(0, 8)}`);
     return {

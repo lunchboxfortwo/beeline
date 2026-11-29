@@ -115,12 +115,19 @@ export function transitionCorner(
   // A receipt cannot suppress a wake whose durable command was lost.
   // PR movement cannot replenish a person's idle-report budget, including
   // after old completed queue rows have been retired.
-  const effects = (current.effects ?? []).filter(key => sameTarget || key.startsWith('idle:')).filter(
+  const effects = (current.effects ?? []).filter(key => sameTarget || key.startsWith('idle:') || key.startsWith('resume:')).filter(
     (key) =>
       (key !== `merge-conflict:${headSha ?? ''}` || f.mergeConflictDelivered !== false) &&
       !(f.lostEffects ?? []).includes(key),
   );
-  const backlog = event.kind === 'backlog' ? event.backlog : current.backlog === true;
+  const backlog =
+    event.kind === 'backlog'
+      ? event.backlog
+      : current.backlog === true &&
+        !f.turnRunning &&
+        !f.peerActive &&
+        event.kind !== 'open' &&
+        event.kind !== 'brief-revised';
   const base: Pick<CornerMachine, 'headSha' | 'pullRequest' | 'effects' | 'reviewDue' | 'backlog'> = {
     ...(headSha ? { headSha } : {}),
     ...(pullRequest ? { pullRequest } : {}),
@@ -178,8 +185,11 @@ export function transitionCorner(
     return { state: current, wakes, notifications, suppression: 'stale head' };
   if (event.kind === 'open' && event.command)
     wake('open', `open:${event.command.privatePayload?.openKey ?? ''}`);
-  if (event.kind === 'backlog' && !event.backlog && event.command)
-    wake('open', `resume:${event.command.privatePayload?.openKey ?? ''}`);
+  if (event.kind === 'backlog' && !event.backlog) {
+    const resumeKey = event.openKey ?? event.command?.privatePayload?.openKey;
+    if (event.command) wake('open', `resume:${resumeKey ?? ''}`);
+    else if (resumeKey && !effects.includes(`resume:${resumeKey}`)) effects.push(`resume:${resumeKey}`);
+  }
   if (event.kind === 'brief-revised') wake('revision', `revision:${event.revision}`);
   if (!backlog && event.kind === 'merge-refused')
     wake(

@@ -459,3 +459,42 @@ it('shows an archived thread assignee read-only in the thread header, with no pi
         expect(tree.root.findAll((node: any) => node.type === 'HullModal')).toHaveLength(0);
     } finally { act(() => tree.unmount()); }
 });
+
+it('offers a quiet Open thread row only for items with an underlying thread, without changing state on press', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    work.monolithPhoneOperation.mockClear();
+    const onOpenThread = vi.fn();
+    const parkedThread = {
+        id: 'thread-1',
+        roomId: 'thread-1',
+        roomKind: 'corner',
+        title: 'tap-latency',
+        state: 'backlog',
+        entries: [],
+        attachments: [],
+    } as unknown as WorkItemView;
+    const freshTask = {
+        id: 'task-1',
+        roomId: 'chat-1',
+        roomKind: 'room',
+        title: 'fresh-task',
+        state: 'backlog',
+        entries: [],
+        attachments: [],
+    } as unknown as WorkItemView;
+    let tree: any;
+    act(() => {
+        tree = create(<Sheet item={parkedThread} onOpenThread={onOpenThread} />);
+    });
+    try {
+        const row = host(tree, 'work-open-thread');
+        act(() => { row.props.onPress(); });
+        expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(parkedThread);
+        expect(work.monolithPhoneOperation).not.toHaveBeenCalled();
+
+        act(() => {
+            tree.update(<Sheet item={freshTask} onOpenThread={onOpenThread} />);
+        });
+        expect(tree.root.findAll((node: any) => node.props.testID === 'work-open-thread')).toHaveLength(0);
+    } finally { act(() => tree.unmount()); }
+});

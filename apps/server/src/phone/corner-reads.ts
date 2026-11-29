@@ -590,7 +590,8 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
         WHERE i.id=${cornerOwnerSql('c.id')}
           AND i.kind='agent' LIMIT 1
       ) agent ON true
-      WHERE c.parent_id=$1 AND c.archived_at IS ${archived ? 'NOT NULL' : 'NULL'} AND ${facts.member}
+      WHERE c.parent_id=$1 AND c.archived_at IS ${archived ? 'NOT NULL' : 'NULL'}
+        ${archived ? '' : "AND COALESCE(f.machine->>'backlog','false')<>'true'"} AND ${facts.member}
         AND EXISTS (SELECT 1 FROM authorized) ${keyset} ${order} ${limit}`;
   }
 

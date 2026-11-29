@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
-import { Check, FileText, Link as LinkIcon } from 'lucide-react-native';
+import { Check, CornerDownRight, FileText, Link as LinkIcon } from 'lucide-react-native';
 import {
   normalizeWorkItemLinkUrl,
   parseChatLinkToken,
@@ -162,6 +162,7 @@ export function WorkItemDetail({
   now,
   people,
   onAssign,
+  onOpenThread,
 }: {
   item: WorkItemView;
   open: boolean;
@@ -172,6 +173,7 @@ export function WorkItemDetail({
   now: number;
   people?: readonly RoomViewIdentity[];
   onAssign?: (item: WorkItemView, identityId: string | null) => Promise<void | boolean>;
+  onOpenThread?: (item: WorkItemView) => void;
 }) {
   const step = useStep();
   const bodyLine = typeStyle('body', useTextSize()).lineHeight;
@@ -398,6 +400,15 @@ export function WorkItemDetail({
               testID="work-sheet-objective"
             />
           ) : null}
+          {item.roomKind === 'corner' && item.id === item.roomId && onOpenThread ? (
+            <SheetRow
+              icon={<Glyph icon={CornerDownRight} />}
+              label="Open thread"
+              right={<Inked color="secondary" glyph={ChevronGlyph} size={CHEVRON_ROW_SIZE} />}
+              onPress={() => onOpenThread(item)}
+              testID="work-open-thread"
+            />
+          ) : null}
           <YStack>
             <RoomListSectionHeader
               title="Attachments"
@@ -535,6 +546,7 @@ export function WorkSheet({
   now: number;
   people?: readonly RoomViewIdentity[];
   onAssign?: (item: WorkItemView, identityId: string | null) => Promise<void | boolean>;
+  onOpenThread?: (item: WorkItemView) => void;
 }) {
   const last = useRef(item);
   if (item) last.current = item;
