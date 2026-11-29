@@ -153,7 +153,7 @@ it.each(['primary reviewer', 'commander'])('Reproduction reviewer-handback-2471:
 });
 
 
-it('keeps Room opening facts historical while current worker and commander goals update', async () => {
+it('renames Room opening lines while their other facts stay historical and goals update', async () => {
   const opened = await open(), turn = await worker(opened.cornerId);
   await rootFixture.db.query(`UPDATE rooms SET about='Legacy version 1.1.17 goal' WHERE id=$1`, [opened.cornerId]);
   await rootFixture.db.query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card)
@@ -163,7 +163,11 @@ it('keeps Room opening facts historical while current worker and commander goals
   await rootFixture.db.query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card,created_at)
     VALUES('legacy-opening',$1,$2,'Opened','daemon-fact',$3::jsonb,now()-interval '1 minute')`,
     [ROOM,RUBY,JSON.stringify({type:'corner-open',cornerId:opened.cornerId,name:'Widget',objective:'Widget'})]);
-  const stored = (await rootFixture.db.query(`SELECT * FROM messages ORDER BY id`)).rows;
+  const openingIds = (await rootFixture.db.query<{ id: string }>(`SELECT id FROM messages WHERE
+    card->>'cornerId'=$1 AND card->>'type'='corner-open' ORDER BY id`, [opened.cornerId])).rows.map(row => row.id);
+  expect(openingIds).toEqual(expect.arrayContaining(['goal-card', 'legacy-opening']));
+  const others = `SELECT * FROM messages WHERE id<>ALL($1::text[]) ORDER BY id`;
+  const stored = (await rootFixture.db.query(others, [openingIds])).rows;
   const openingId = (await rootFixture.db.query<{ id: string }>(`SELECT id FROM messages WHERE room_id=$1
     AND card->>'cornerId'=$2 AND id<>'goal-card' AND card->>'type'='corner-open' LIMIT 1`,
     [ROOM, opened.cornerId])).rows[0]!.id;
@@ -174,8 +178,20 @@ it('keeps Room opening facts historical while current worker and commander goals
     await rootFixture.daemon.execute('renameCorner', { ...authority(command), cornerId: opened.cornerId,
       name, objective }, actor);
     expect(await readCornerObjective(rootFixture.db, opened.cornerId)).toBe(objective);
-    expect((await rootFixture.db.query(`SELECT * FROM messages ORDER BY id`)).rows).toEqual(stored);
-    const currentCard = { type: 'corner-open', cornerId: opened.cornerId, name: 'Widget', objective: 'Widget' };
+    expect((await rootFixture.db.query(others, [openingIds])).rows).toEqual(stored);
+    // Only the name moves: a stored objective that was not the old name stays.
+    const cards = new Map((await rootFixture.db.query<{ id: string; card: Record<string, unknown> }>(
+      `SELECT id,card FROM messages WHERE id=ANY($1::text[])`, [openingIds])).rows.map(row => [row.id, row.card]));
+    expect(cards.get('goal-card')).toMatchObject({ name, objective: 'Build the widget', sourceMessageId: 'source' });
+    expect(cards.get('legacy-opening')).toMatchObject({ name, objective: name });
+    const lines = (await rootFixture.db.query<{ text: string; system_event: { object?: { text?: string; id?: string } } }>(
+      `SELECT text,system_event FROM messages WHERE id=ANY($1::text[]) AND system_event IS NOT NULL`, [openingIds])).rows;
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(line.system_event.object).toMatchObject({ text: name, id: opened.cornerId });
+      expect(line.text).toContain(name);
+    }
+    const currentCard = { type: 'corner-open', cornerId: opened.cornerId, name, objective: name };
     for (const page of [
       await rootFixture.phone.readRoom(ROOM, HUMAN),
       await rootFixture.phone.readHistory(ROOM, HUMAN),
@@ -191,7 +207,7 @@ it('keeps Room opening facts historical while current worker and commander goals
       .toBe(objective);
     expect((await rootFixture.daemon.execute('listRoomCorners', { roomId: ROOM }, actor)).corners)
       .toContainEqual(expect.objectContaining({ cornerId: opened.cornerId, objective }));
-    expect((await rootFixture.db.query(`SELECT * FROM messages ORDER BY id`)).rows).toEqual(stored);
+    expect((await rootFixture.db.query(others, [openingIds])).rows).toEqual(stored);
   }
 });
 
