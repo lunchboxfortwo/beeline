@@ -57,6 +57,15 @@ export async function sendSessionMessage(database: SqlDatabase, agent: string, i
           (await db.query("SELECT 1 FROM identities WHERE id=$1 AND kind='human'", [to.agent])).rowCount)
         attachments = parent.answer_attachments;
     } else if (input.type === 'blocked' && input.address === undefined && input.quoteMsgId === undefined) {
+      if (parent?.reason === 'corner_review_dispatch') {
+        const implementer = (await db.query<{ id: string }>(`SELECT worker.id FROM corner_facts fact
+          JOIN identities worker ON worker.id=fact.implementer_agent_id AND worker.kind='agent'
+          WHERE fact.corner_id=$1 AND worker.id<>$2`, [input.roomId, agent])).rows[0];
+        if (!implementer) throw new CommandRefusalError('No other implementer is recorded for this thread.', 400);
+        // The blocker wakes the implementer without answering the review request.
+        return sendMessage(db, { type: 'blocked', route: { from, to: { agent: implementer.id, place: input.roomId } },
+          text: input.text, parent, id });
+      }
       const room = (await db.query<{ parent_id: string | null; created_by: string }>(
         'SELECT parent_id,created_by FROM rooms WHERE id=$1 FOR UPDATE', [input.roomId])).rows[0];
       const escalating = parent?.private_payload?.reportStatus === 'blocked';

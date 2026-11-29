@@ -69,6 +69,8 @@ export async function sendMessage(db: SqlDatabase, input: {
   input = { ...input, ask: messageAsk(input) };
   return db.transaction(async tx => {
     const reportStatus = input.type === 'blocked' ? 'blocked' : undefined;
+    // Review blockers wake the implementer without creating a wait for the thread itself.
+    const reportToId = input.parent?.reason === 'corner_review_dispatch' ? null : input.route.to.agent;
     const to = input.replyTo || reportStatus ? input.route.to : await messageAddress(tx,input.route.to,input.route.from.agent,input.fromThread);
     // A recorded reply can cross a private call site the worker never joined.
     // Its recipient still belongs there; the responder belongs at its own origin.
@@ -149,10 +151,10 @@ export async function sendMessage(db: SqlDatabase, input: {
         SELECT $1,$2,$3,$4,CASE WHEN $8::text IS NULL THEN 'card' ELSE 'message' END,CASE WHEN $8::text IS NULL THEN 'agent-command' END,jsonb_build_object(
           'kind',$5::text,'text',$4::text,'recipient',jsonb_build_object(
             'id',recipient.id,'name',recipient.name,'kind',recipient.kind,
-            'handle',beeline_room_handle(recipient.id,$2))) || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reportToId',$7::text,'reportStatus',$8::text,'sourceRoomId',$9::text) END,COALESCE($6::timestamptz,now()),(SELECT id FROM messages WHERE id=$10)
+            'handle',beeline_room_handle(recipient.id,$2))) || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reportToId',$11::text,'reportStatus',$8::text,'sourceRoomId',$9::text) END,COALESCE($6::timestamptz,now()),(SELECT id FROM messages WHERE id=$10)
         FROM identities recipient WHERE recipient.id=$7
         ON CONFLICT(id) DO NOTHING RETURNING id,created_at`,
-      [command?.id ?? id,to.place,route.from.agent,input.text,input.replyTo ? 'reply' : 'message',command?.created_at ?? null,to.agent,reportStatus ?? null,route.from.place,input.replyTo ?? (reportStatus ? input.parent?.id : undefined) ?? null]);
+      [command?.id ?? id,to.place,route.from.agent,input.text,input.replyTo ? 'reply' : 'message',command?.created_at ?? null,to.agent,reportStatus ?? null,route.from.place,input.replyTo ?? (reportStatus ? input.parent?.id : undefined) ?? null,reportToId]);
       const saved = recorded.rows[0] ?? (await tx.query<{id:string;created_at:Date}>(
         'SELECT id,created_at FROM messages WHERE id=$1',[command?.id ?? id])).rows[0]!;
       return { id:saved.id, messageId: saved.id, commandId: command?.id, destination: to, to: toMeta,

@@ -108,7 +108,7 @@ export function beelineCornersSkillMarkdown(releaseId: string): string {
 
 ## Messages, asks and feedback
 
-- Send blockers with message(type:blocked, text). The server reaches your commander.
+- Send blockers with message(type:blocked, text). During review, this wakes the implementer in the thread. In other turns, the server reaches your commander.
 - Clear resolved blocks with close_ask. Your turn text and post_artifact files appear together here.
 
 - For friction in Beeline itself, call report_feedback with tool_name and error_excerpt when a tool failed.
@@ -351,6 +351,8 @@ When a Beeline PR changes agent-facing prompt text, run \`npm run prompt-audit\`
 Block only on a behavior with no Intent match or a quoted conflicting human decision, never on taste. For a no-match behavior, quote the applicable Intent and the unmatched diff line; do not invent an old decision.
 
 ## Report the verdict
+
+If you cannot finish the review, send message(type:blocked, text) with the next step for the implementer, then end silently.
 
 Write your verdict and findings as your turn text, starting with PASS or FAIL. The server wakes the implementer with the review result.
 

@@ -66,6 +66,7 @@ export class PgliteDatabase implements SqlDatabase {
   }
   private executor(transaction: Transaction): SqlDatabase {
     return {
+      inTransaction: true,
       query: async <Row extends QueryResultRow = QueryResultRow>(
         sql: string,
         values: unknown[] = [],
