@@ -20,7 +20,7 @@ export function ThreadName({ title, v, regular = false, testID, trail }: {
             ))}
             <XStack maxWidth="100%" minWidth={0} alignItems="flex-end">
                 <T v={v} regular={regular} color="ink" minWidth={0} flexShrink={1}>{last}</T>
-                {trail ? <YStack flexShrink={0} height={line} paddingTop={v === 'title' ? '0.5' : undefined} marginLeft="2" alignItems="center" justifyContent="center" testID={testID ? `${testID}-state` : undefined}>{trail}</YStack> : null}
+                {trail ? <YStack flexShrink={0} height={line} paddingTop={v === 'title' ? '1' : '0.5'} marginLeft="2" alignItems="center" justifyContent="center" testID={testID ? `${testID}-state` : undefined}>{trail}</YStack> : null}
             </XStack>
         </XStack>
     );
@@ -61,7 +61,7 @@ export function WorkTitleRow({
         <XStack gap={step('2')} alignItems="flex-start" testID={`${testID}-title-row`}>
             {arrow ? (
                 <YStack height={lineHeight} alignSelf="flex-start" justifyContent="center" testID={`${testID}-arrow-box`}>
-                    <Glyph icon={CornerDownRight} size={v === 'title' ? 18 : 16} />
+                    <Glyph icon={CornerDownRight} size={v === 'title' ? 18 : 16} alignTo={v} />
                 </YStack>
             ) : null}
             <YStack flex={1} minWidth={0}>

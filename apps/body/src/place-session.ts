@@ -13,6 +13,7 @@ import {
   type ToolCallEntry,
 } from './acp.js';
 import { agentCommandCatalogPublisher } from './agent-command-catalog.js';
+import { AntigravityScheduleGuardError } from './antigravity-acp.js';
 import { writePrivateFileAtomically } from './atomic-private-file.js';
 import { deliverAttachments } from './attachment-delivery.js';
 import { agentGitIdentityEnv } from './agent-git-identity.js';
@@ -53,11 +54,8 @@ import {
   type PlaceHomeInput,
 } from './place-session-home.js';
 import { itemPrompt, memberTasks, memberThreads, offlineBatchPrompt } from './place-prompt.js';
-import {
-  assembleSessionPrompt,
-  cornerHasRepositoryWork,
-  type PromptSurface,
-} from './prompt-assembly.js';
+import type { PromptSurface } from './prompt-assembly.js';
+import { SessionRules, type BriefFreeContext } from './session-rules.js';
 import { resourceCallFacts } from './resource-mcp-facade.js';
 import { roomPermissionDecision, unsandboxedPermissionDecision } from './room-permissions.js';
 import { beelineAgentMcpServer, readOnlyMcpServer } from './room-session.js';
@@ -81,6 +79,9 @@ import { WarmTranscript } from './warm-transcript.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { prepareWorkspace, roomCheckoutPath } from './workspace-checkout.js';
 import { workspaceDependenciesDir } from './dependency-generation.js';
+
+/** Results that did not reach an answer, so this turn's rule changes are sent again. */
+const UNANSWERED_STOPS = new Set(['cancelled', 'refusal', 'error']);
 
 export interface PlaceSessionOptions {
   agent: { publicKey: string; name: string };
@@ -152,6 +153,8 @@ export class PlaceSession {
   private batchedCommands: readonly AgentCommand[] = [];
   private operatorAgent = false;
   promptSectionIds: readonly string[] = [];
+  /** What the session rules were built from, and the section hashes the harness holds. */
+  private sessionRules?: SessionRules;
 
   constructor(readonly options: PlaceSessionOptions) {
     this.retirement = options.retirement ?? new AbortController().signal;
@@ -398,7 +401,10 @@ export class PlaceSession {
     try {
       await this.activate(sandbox);
     } catch (error) {
-      if (this.retirement.aborted || !sandbox || this.options.config.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN) throw error;
+      if (
+        this.retirement.aborted || !sandbox || error instanceof AntigravityScheduleGuardError ||
+        this.options.config.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN
+      ) throw error;
       await this.stop();
       this.notes.push(
         `The OS sandbox could not start (${error instanceof Error ? error.message : String(error)}). ` +
@@ -654,7 +660,7 @@ export class PlaceSession {
     const soul = storedSoul && (agentEnv.BEELINE_FREE_AGENT_ID || agentEnv.BEELINE_FREE_AGENT_MODEL_TOKEN)
       ? { ...storedSoul, instructions: removeRetiredStarterTurnRule(storedSoul.instructions) }
       : storedSoul;
-    const session = assembleSessionPrompt({
+    const rulesContext: BriefFreeContext = {
       squireAvailable: true,
       surface: this.surface,
       repositoryPending,
@@ -662,14 +668,12 @@ export class PlaceSession {
       machineHost: { hostname: hostname() },
       ...(soul ? { soul } : {}),
       agentCommand: command,
-      ...(brief ? { brief } : {}),
       ...(corner && repositoryBacked ? { worktree: { featureBranch, targetBranch } } : {}),
       ...(!corner && repositoryBacked && repository?.key
         ? { repository: { name: repository.key, branch: targetBranch } }
         : {}),
       ...(configuration?.reviewerHandle ? { reviewerHandle: configuration.reviewerHandle } : {}),
       reviewer: configuration?.isReviewer === true,
-      cornerPrepareScript: corner && repositoryBacked && cornerHasRepositoryWork(brief),
       ...(sandboxed && !corner && homeOverlay.HOME ? { writableHome: homeOverlay.HOME } : {}),
       ...(shellCapability === 'runs'
         ? { shell: { available: true } as const }
@@ -681,7 +685,9 @@ export class PlaceSession {
               } as const,
             }
           : {}),
-    });
+    };
+    this.sessionRules = new SessionRules(rulesContext, corner && repositoryBacked, brief);
+    const session = this.sessionRules.initial;
     this.turnPrefix = session.turnPrefix;
     this.promptSectionIds = session.report.map(section => section.id);
     if (corner && (repositoryBacked || repositoryPending))
@@ -769,6 +775,18 @@ export class PlaceSession {
     return installGitHubLaunchers(this.homeInput());
   }
 
+  /**
+   * Each queue item names the server's current brief revision. When the cached
+   * brief is older, read it before this turn so its rules follow the new brief;
+   * a failed read leaves the cached one.
+   */
+  private async readChangedBrief(items: readonly AgentCommand[]): Promise<void> {
+    if (!this.options.parentRoomId) return;
+    const revisions = items.flatMap((next) => next.source.contextSeen?.briefRevision ?? []);
+    if (!revisions.length || Math.max(...revisions) === this.resources.context.restore?.brief?.revision) return;
+    await this.resources.refreshRestore();
+  }
+
   /** A branch that could not be refreshed adds one note to the next prompt. */
   private async refreshFeatureBranch(): Promise<void> {
     const note = await syncFeatureBranch({
@@ -794,7 +812,7 @@ export class PlaceSession {
     const client = this.client!;
     const sessionId = this.sessionId!;
     const signal = this.retirement;
-    await this.refreshFeatureBranch();
+    await Promise.all([this.refreshFeatureBranch(), this.readChangedBrief(batch.length ? batch : [item])]);
     // A stopped machine proxy starts again at the endpoint this session holds; the turn never waits for it.
     void machineCliProxy();
     // A received picture rides inline as before, within MAX_INLINE_IMAGE_BYTES each.
@@ -816,12 +834,19 @@ export class PlaceSession {
         : [];
     const delivery = this.turnPrefix ? client.promptDelivery(sessionId) : undefined;
     signal.throwIfAborted();
+    const rules = this.sessionRules?.forTurn(
+      this.resources.context.restore?.brief,
+      Boolean(this.turnPrefix) && (Boolean(delivery) || !client.supportsStructuredSystemPrompt),
+    );
+    if (rules) this.turnPrefix = rules.turnPrefix;
+    const prefix = delivery
+      ? delivery.select([{ id: 'turn.session', text: this.turnPrefix }])[0]?.text
+      : client.supportsStructuredSystemPrompt ? '' : this.turnPrefix;
     const options = {
       names: this.names,
+      agentCommand: client.agentLabel,
       notes: this.notes,
-      turnPrefix: delivery
-        ? delivery.select([{ id: 'turn.session', text: this.turnPrefix }])[0]?.text
-        : client.supportsStructuredSystemPrompt ? '' : this.turnPrefix,
+      turnPrefix: [prefix, rules?.text].filter(Boolean).join('\n\n'),
       threads: memberThreads(this.surface, this.resources.threadsForDelivery(batch.length ? batch : [item]), this.options),
       tasks: memberTasks(this.surface, this.resources.tasksForDelivery(batch.length ? batch : [item])),
       fresh: !this.windowDelivered,
@@ -870,6 +895,8 @@ export class PlaceSession {
       result = await answering;
       const reply = result.agentText.trim();
       if (CLIPROXY_SIGNED_OUT.exec(reply)?.[0] === reply) throw wall('signed-in', reply);
+      // Only an answered turn counts as delivered; a failed one sends the rules again.
+      if (!result.providerError && !UNANSWERED_STOPS.has(result.stopReason)) rules?.commit();
     } catch (error) {
       delivery?.invalidate();
       void stream.retract();

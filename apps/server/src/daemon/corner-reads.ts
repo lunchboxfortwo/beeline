@@ -249,6 +249,8 @@ import { unreadablePrivateHandoffSql } from '../private-handoff-access.js';
 
 
   export async function daemonApproveCornerMerge(ctx: DaemonContext, input: Input<'approveCornerMerge'>, agentId: string) {
+    if (input.text !== undefined && input.roomId !== input.cornerId)
+      throw new CommandRefusalError('approve_merge with verdict text must run inside the target thread’s review turn', 409);
     const approved = await ctx.database.transaction(async (db) => {
       await lockCornerLifecycle(db, input.cornerId);
       const target = (
@@ -281,12 +283,14 @@ import { unreadablePrivateHandoffSql } from '../private-handoff-access.js';
         (id, reviewer) => daemonCheckReviewerAuthors(ctx, db, id, reviewer));
       let messageId: string | undefined;
       if (input.text !== undefined) {
-        const { roomId, requestId, text, invocation } = input;
+        const { requestId, text, invocation } = input;
         if (typeof text !== 'string' || !text.trim()) throw new CommandRefusalError('reply text is required', 400);
-        if (roomId !== input.cornerId || !requestId || (invocation && invocation.requestId !== requestId))
+        if (!requestId || (invocation && invocation.requestId !== requestId))
           throw new CommandRefusalError('command output authority rejected: no command row', 409);
         // Close the review as a normal turn before its approval can archive the corner.
-        const verdict = await answerQueuedMessage(db, agentId, { roomId, requestId, text, invocation, harnessEnded: true, keepFinal: true });
+        const verdict = await answerQueuedMessage(db, agentId, {
+          roomId: input.cornerId, requestId, text, invocation, harnessEnded: true, keepFinal: true,
+        });
         if (!verdict.completed || !verdict.published || !verdict.messageId)
           throw new CommandRefusalError(verdict.receipt ?? 'command output authority rejected: no command row', 409);
         messageId = verdict.messageId;

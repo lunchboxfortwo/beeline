@@ -1,5 +1,6 @@
 import { harnessApprovalIntent } from '@beeline/api-contract/phone';
 import { agentMessageChunkText } from './acp-stderr-tail-max-chars.js';
+import { ANTIGRAVITY_WAIT_INSTRUCTION, isAntigravityAcpHarness } from './antigravity-acp.js';
 import {
   AcpClient,
   flattenHarnessCause,
@@ -346,8 +347,11 @@ export async function acpClientHandlePermission(
   );
   p.action = p.toolCall?.action ?? intent.action;
   p.purpose = p.toolCall?.purpose ?? intent.purpose;
+  const nativeTimer = isAntigravityAcpHarness(ctx.agentLabel) && p.toolCall?.name === 'schedule';
   let decision: AcpPermissionDecision = ctx.autoApprove ? 'allow' : 'reject';
-  if (!ctx.autoApprove && ctx.permissionAllowlist) {
+  if (nativeTimer) {
+    decision = 'reject';
+  } else if (!ctx.autoApprove && ctx.permissionAllowlist) {
     try {
       decision = ctx.permissionAllowlist(p) ? 'allow' : 'reject';
     } catch (error) {
@@ -380,22 +384,17 @@ export async function acpClientHandlePermission(
   }
   // Reject if we cannot approve.
   const reject = p?.options?.find((o) => o.kind === 'reject_once' || o.kind === 'reject_always');
-  if (reject?.optionId) {
-    if (metadataKey) ctx.toolCallMetadata.delete(metadataKey);
-    ctx.write({
-      jsonrpc: '2.0',
-      id,
-      result: {
-        outcome: { outcome: 'selected', optionId: reject.optionId },
-      },
-    });
-    return;
-  }
   if (metadataKey) ctx.toolCallMetadata.delete(metadataKey);
   ctx.write({
     jsonrpc: '2.0',
     id,
-    result: { outcome: { outcome: 'cancelled' } },
+    result: {
+      outcome: reject?.optionId
+        ? { outcome: 'selected', optionId: reject.optionId }
+        : { outcome: 'cancelled' },
+      // ACP's outcome contains only the selected option or cancellation.
+      ...(nativeTimer ? { _meta: { beeline: { reason: ANTIGRAVITY_WAIT_INSTRUCTION } } } : {}),
+    },
   });
 }
 

@@ -27,7 +27,7 @@ export function ThreadLine({ title, state, blocker, reason, workingAgentName, vi
             alignItems="flex-start" justifyContent="flex-start" backgroundColor="transparent"
             onPress={onPress} aria-label={`Thread ${title}, ${word}`} accessibilityRole="button" testID={testID}
         >
-            <YStack height={line} justifyContent="center"><Glyph icon={CornerDownRight} size={16} /></YStack>
+            <YStack height={line} justifyContent="center"><Glyph icon={CornerDownRight} size={16} alignTo="body" /></YStack>
             <YStack flex={1} minWidth={0} gap="1">
                 <Copy>{title}</Copy>
                 <Copy small strong={brass} accent={brass} quiet={!brass}>{word}</Copy>

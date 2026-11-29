@@ -8,7 +8,6 @@ import { monolithSession } from '@/auth/monolith-session';
 import '../theme.css';
 import * as React from 'react';
 import * as SplashScreen from 'expo-splash-screen';
-import * as Fonts from 'expo-font';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, type Href, useNavigationContainerRef, usePathname, useSegments } from 'expo-router';
@@ -35,7 +34,7 @@ import { NOTIFICATION_LIGHT, canvasColor } from '@beeline/design-tokens';
 import { useLocalSetting } from '@/sync/storage';
 import { SafeSides } from '@/ui/grammar';
 import { AppRoot } from '@/ui/grammar-root';
-import { AsyncLock } from '@/utils/lock';
+import { loadLaunchFonts } from '@/navigation/launch-fonts';
 import {
   createConsumedNotificationResponseStore,
   routeBuzzNotificationResponse,
@@ -187,64 +186,8 @@ SplashScreen.preventAutoHideAsync();
 // Remote logging to local log server (configured via Dev > Log Server setting)
 initConsoleLogging();
 
-let lock = new AsyncLock();
-let loaded = false;
-
-async function loadFonts() {
-  await lock.inLock(async () => {
-    if (loaded) {
-      return;
-    }
-    // Check if running in Tauri
-    const isTauri =
-      Platform.OS === 'web' &&
-      typeof window !== 'undefined' &&
-      (window as any).__TAURI_INTERNALS__ !== undefined;
-
-    if (!isTauri) {
-      // Normal font loading for non-Tauri environments (native and regular web)
-      await Fonts.loadAsync({
-        // IBM Plex Mono family
-        'IBMPlexMono-Regular': require('@/assets/fonts/IBMPlexMono-Regular.ttf'),
-        'IBMPlexMono-Italic': require('@/assets/fonts/IBMPlexMono-Italic.ttf'),
-        'IBMPlexMono-SemiBold': require('@/assets/fonts/IBMPlexMono-SemiBold.ttf'),
-
-        // Space Grotesk family (transcript prose)
-        'SpaceGrotesk-Regular': require('@/assets/fonts/SpaceGrotesk-Regular.ttf'),
-        'SpaceGrotesk-Medium': require('@/assets/fonts/SpaceGrotesk-Medium.ttf'),
-        'SpaceGrotesk-SemiBold': require('@/assets/fonts/SpaceGrotesk-SemiBold.ttf'),
-
-      });
-      loaded = true;
-    } else {
-      // For Tauri, skip Font Face Observer as fonts are loaded via CSS
-      console.log('Do not wait for fonts to load');
-      (async () => {
-        try {
-          await Fonts.loadAsync({
-            // IBM Plex Mono family
-            'IBMPlexMono-Regular': require('@/assets/fonts/IBMPlexMono-Regular.ttf'),
-            'IBMPlexMono-Italic': require('@/assets/fonts/IBMPlexMono-Italic.ttf'),
-            'IBMPlexMono-SemiBold': require('@/assets/fonts/IBMPlexMono-SemiBold.ttf'),
-
-            // Space Grotesk family (transcript prose)
-            'SpaceGrotesk-Regular': require('@/assets/fonts/SpaceGrotesk-Regular.ttf'),
-            'SpaceGrotesk-Medium': require('@/assets/fonts/SpaceGrotesk-Medium.ttf'),
-            'SpaceGrotesk-SemiBold': require('@/assets/fonts/SpaceGrotesk-SemiBold.ttf'),
-
-          });
-          loaded = true;
-        } catch (e) {
-          // Ignore
-        }
-      })();
-    }
-  });
-}
-
-// Overlap font I/O with the first tree and local account restoration.
-const fontInitialization = loadFonts()
-  .catch((error) => console.error('Error initializing:', error));
+// Older native binaries can start loading fonts while the first tree mounts.
+const fontInitialization = loadLaunchFonts();
 
 function NavigationRouteEffects({ onContentLayout }: { onContentLayout: () => void }) {
   const routeSegments = useSegments();
@@ -274,7 +217,7 @@ export default function RootLayout() {
     firstLayout.current = afterContentReady(() => {
       void SplashScreen.hideAsync();
       setDrawn(true);
-    }, Platform.OS === 'android' ? fontInitialization : undefined);
+    }, fontInitialization);
   }, []);
   React.useEffect(() => () => { firstLayout.current?.(); firstLayout.current = null; }, []);
   useTauriZoom();
@@ -291,7 +234,6 @@ export default function RootLayout() {
   //
   // Init sequence
   //
-  const [initialized, setInitialized] = React.useState(false);
   const navigationRef = useNavigationContainerRef();
   const notificationNavigator = React.useMemo(
     () => createNotificationNavigator(navigationRef),
@@ -303,11 +245,6 @@ export default function RootLayout() {
     const promise = new Promise<void>((wake) => { resolve = wake; });
     rootReady.current = { promise, resolve };
   }
-  React.useEffect(() => {
-    void fontInitialization.finally(() => {
-      setInitialized(true);
-    });
-  }, []);
   React.useEffect(() => {
     if (navigationRef.isReady()) {
       rootReady.current?.resolve();
@@ -363,10 +300,8 @@ export default function RootLayout() {
   // Not inited
   //
 
-  // Mount the navigator on the first render. On Android the splash stays
-  // visible until fonts settle and content has laid out. Expo Router needs
-  // its first focused child before an imperative landing replace or push
-  // navigation can be dispatched.
+  // Mount the navigator on the first render so Expo Router has a focused
+  // child before a landing replace or push navigation is dispatched.
 
   const providers = (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
@@ -383,7 +318,7 @@ export default function RootLayout() {
             <GrammarProvider>
               <StatusBarProvider />
               {drawn && <BackgroundEffects />}
-              <StoreUpdateGate fontsReady={initialized} active={drawn}>
+              <StoreUpdateGate active={drawn}>
               <ModalProvider>
                 <DesktopDeepLinkBridge />
                 <BrowserNavigationShortcuts />

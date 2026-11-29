@@ -101,6 +101,7 @@ mobile_export_reachability() {
   # Prove the export produced static Web HTML and JS output
   test -n "$(find "$web_out" -maxdepth 2 -name '*.html' | head -n 1)"
   test -n "$(find "$web_out/_expo/static/js/web" -name '*.js' | head -n 1)"
+  BEELINE_TEST_WEB_EXPORT_DIR="$web_out" npm test --prefix apps/mobile -- --run sources/navigation/launch-fonts.test.ts --maxWorkers=1
   # Reject transcript measurement code in the normal Web bundle
   if grep -aREl 'transcript-speed/|__transcriptSpeed|__transcriptBuild' "$web_out/_expo/static/js/web"; then
     echo 'Normal Web bundle contains transcript measurement code'
