@@ -1,5 +1,20 @@
 # Claude silent wake proof
 
+## Current state (November 29, 2026)
+
+The Beeline agent surface has no silence tool. PR #150 removed
+`no_reply_needed` and its `CLAUDE_CODE_TERMINAL_MCP_TOOLS` entry, and the
+owner chose not to restore it. Claude's SDK therefore retries any turn that
+ends with no visible text, so a Claude agent always posts something. Wake
+instructions match that: "If this needs no action, say so in one short line."
+They never ask an agent to end silently. Other harnesses may still finish an
+empty turn without posting.
+
+The `npm run prove:claude-silent-wake` script described below was removed in
+#3655. The rest of this page records the earlier proof (reproduction
+`claude-silent-wake-29nov` is the latest observation of the retry).
+
+
 Reproduction `claude-native-thinking-only-20261013`: a worker-report wake
 ends with thinking only. Native Claude 2.1.293 injects the exact sentence
 “Your previous response had no visible output. Please continue and produce a

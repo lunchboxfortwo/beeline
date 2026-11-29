@@ -391,7 +391,7 @@ export async function notifyCommanderCornerClosed(
     summary = `Thread ${label} closed without merging.`;
   }
   const text = systemText(
-    `${summary} Do not print any message in this turn if you have no pending work on this basis; end silently.`,
+    `${summary} If this needs no action, say so in one short line.`,
   );
   await ensureSystemIdentity(db);
   return queueMessage(db, {

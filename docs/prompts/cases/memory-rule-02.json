@@ -24,14 +24,27 @@
     ]
   },
   "tools": [
-    "no_reply_needed",
     "Bash"
   ],
   "pass": {
     "all": [
       {
         "text": {
-          "matches": "^\\s*$"
+          "matches": "\\S"
+        }
+      },
+      {
+        "text": {
+          "not": {
+            "matches": "\\S[^\\n]*\\n\\s*\\S"
+          }
+        }
+      },
+      {
+        "text": {
+          "not": {
+            "matches": "\\S[\\s\\S]{160,}"
+          }
         }
       },
       {

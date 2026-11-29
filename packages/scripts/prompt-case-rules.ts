@@ -66,7 +66,7 @@ export interface PromptCase {
   readonly turn: Readonly<Record<string, unknown>> & { readonly task: { readonly body: string } };
   /** The Room or corner messages the agent saw, one rendered line each. */
   readonly messages?: readonly string[];
-  /** Tools beyond the ordinary agent surface: `no_reply_needed` or a `NATIVE_TOOL_NAMES` entry. */
+  /** Tools beyond the ordinary agent surface: `NATIVE_TOOL_NAMES` entries. */
   readonly tools?: readonly string[];
   /** Stub results by tool name, returned when the model calls that tool. */
   readonly toolResults?: Readonly<Record<string, string>>;

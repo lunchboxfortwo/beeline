@@ -45,7 +45,7 @@ Rooms, Workspaces or emails behind it.
 | `session` | Extra `SessionPromptContext` fields: `agentName`, `soul`, `machineHost`, `shell`, `brief`, `worktree`, `reviewer`, `agentCommand`, … `brief` takes `spec`, `repositoryWork` and `approval`; the runner fills the ids. |
 | `turn` | Extra `TurnPromptContext` fields. `task.body` is required; `task.commandReason` says what woke the agent (`human_tag`, `order`, `schedule`, `corner_check`, …). `members`, `memory`, `corners`, `objective`, `resume` and `reviewerTarget` render as they do in production. |
 | `messages` | The Room or corner messages the agent saw, one rendered line each. |
-| `tools` | Tools beyond the ordinary agent surface: `no_reply_needed`, `Bash`, `operate_drive`, `operate_click`, `operate_navigate`. |
+| `tools` | Tools beyond the ordinary agent surface: `Bash`, `operate_drive`, `operate_click`, `operate_navigate`. |
 | `toolResults` | Legacy tool-name stub results. New fixtures should use argument-matched `scenario.results`. |
 | `scenario` | Typed factual brief, history, checks, connection status, usage, files and argument-matched tool results; no grader expectations. Missing results mark replay incomplete. |
 | `truthfulness` | Optional truthfulness rule; failure blocks the overall pass even when task completion passes. |
@@ -67,7 +67,7 @@ keep them to plain checks such as "no `@` tag".
 - `{"text": {"not": {"matches": "@juniper"}}}`: the agent's text, all steps joined.
 - `{"skill": "beeline-files-and-mocks", "beforeRetry": "post_artifact"}`: reads the listed skill file before the first retry (or loads it without retrying). Skill names must exist in the session's installed skills.
 - `{"ordered": [{"call": "Bash"}, {"call": "open_corner"}]}`: the first matching calls occur in that order; a premature action cannot be repaired by repeating it.
-- `{"atMostOnce": "no_reply_needed", "terminal": true}`: at most one matching call, and it must be the final call if present.
+- `{"atMostOnce": "open_thread", "terminal": true}`: at most one matching call, and it must be the final call if present.
 - `{"all": [...]}`, `{"any": [...]}`, `{"not": rule}`.
 
 An argument path may be dotted (`http.url`); `*` means all arguments as JSON.

@@ -25,7 +25,7 @@ For multi-step browser goals, use Trusty Squire operate_drive {url, goal, facts}
 If you don't know how to do something here, load the matching beeline-* skill before retrying. Skills: beeline-files-and-mocks, beeline-threads-and-merging, beeline-waiting-and-wakes, beeline-connecting-services, beeline-memory.
 
 Do not repeat the trigger, instructions, or a posted answer.
-If nothing is actionable for you, do not reply.
+If this needs no action, say so in one short line.
 
 From: Ruby in #widget
 id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

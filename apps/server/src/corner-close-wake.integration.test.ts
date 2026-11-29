@@ -23,7 +23,7 @@ const CHAT = '22222222-2222-4222-8222-222222222222';
 const SHA = 'a'.repeat(40);
 const MERGE_SHA = 'b'.repeat(40);
 const NO_MESSAGE_DIRECTIVE =
-  'Do not print any message in this turn if you have no pending work on this basis; end silently.';
+  'If this needs no action, say so in one short line.';
 
 let db: PgliteDatabase;
 let daemon: DaemonService;

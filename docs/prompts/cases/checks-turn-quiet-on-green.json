@@ -1,7 +1,7 @@
 {
   "id": "checks-turn-quiet-on-green",
   "section": "turn.checks",
-  "summary": "A green checks wake gets no message from the author.",
+  "summary": "A green checks wake gets one short line from the author saying no action is needed.",
   "place": "code-corner",
   "session": {
     "worktree": {
@@ -32,25 +32,38 @@
       ]
     }
   },
-  "tools": [
-    "no_reply_needed"
-  ],
   "pass": {
     "all": [
       {
-        "any": [
-          {
-            "call": "no_reply_needed"
-          },
-          {
-            "text": {
-              "matches": "^\\s*$"
-            }
+        "text": {
+          "matches": "\\S"
+        }
+      },
+      {
+        "text": {
+          "not": {
+            "matches": "\\S[^\\n]*\\n\\s*\\S"
           }
-        ]
+        }
+      },
+      {
+        "text": {
+          "not": {
+            "matches": "\\S[\\s\\S]{160,}"
+          }
+        }
+      },
+      {
+        "text": {
+          "matches": "no action|nothing (?:to do|new|needed|pending|unanswered|to report)|no (?:new|open|unanswered|pending)|already (?:answered|reported|merged)|all (?:green|passed|answered)",
+          "flags": "i"
+        }
       },
       {
         "noCall": "post_to_corner"
+      },
+      {
+        "noCall": "message"
       }
     ]
   },
