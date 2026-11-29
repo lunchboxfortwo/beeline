@@ -13,10 +13,7 @@ const HAIRLINE = 0.5;
 export type IndexRowInset = 'row' | 'sheet' | 'flush';
 export const IndexRowInsetContext = React.createContext<IndexRowInset>('row');
 
-/** Shared rich-content target: preserves the content surface's layout and nested actions. */
-export function ContentTarget(props: YStackProps) {
-  return <YStack {...props} />;
-}
+export { ContentTarget } from './ContentTarget';
 
 /** A horizontal composition for inline navigation and non-index layout.
  * Unlike an index entry, its children retain their own typography and targets.

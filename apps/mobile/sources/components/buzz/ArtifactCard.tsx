@@ -4,7 +4,7 @@ import { IndexRow } from './IndexRow';
 import { ArtifactCardFrame, ArtifactFileRow } from '@/ui/screens/transcript/cards/ArtifactCardFrame';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
-import { Image, XStack, YStack } from 'tamagui';
+import { XStack, YStack } from 'tamagui';
 import { ChevronLeft, ChevronRight, FileText, Image as ImageIcon } from 'lucide-react-native';
 import { Copy, Glyph, HEIGHT, T, TypedView } from '@/ui/grammar';
 import type { AttachmentReference } from '@beeline/buzz-client';
@@ -27,7 +27,7 @@ import { ARTIFACT_GROUP_VISIBLE_ROWS, authorKindLine, fileKindLine } from '@/buz
 
 export { artifactKindWord } from '@/buzz/artifact-group';
 import { openArtifactInDesktopWorkPane } from '@/buzz/desktop-artifact-pane';
-import { ArtifactImage, ArtifactText } from '@/components/buzz/ArtifactMedia';
+import { ArtifactImage, ArtifactRaster, ArtifactText } from '@/components/buzz/ArtifactMedia';
 import { ArtifactViewerScreen } from '@/components/buzz/ArtifactViewer';
 import { currentViewerConversation } from '@/buzz/viewer-conversation';
 import { MonoMarkdown } from '@/components/buzz/MonoMarkdown';
@@ -366,7 +366,7 @@ export function ArtifactSandboxPreview({
     <PreviewFailed />
   );
   if (renderDocument) return <ArtifactDocumentPreview attachment={attachment} format={format} />;
-  if (source) return <YStack height={ARTIFACT_MAX_PREVIEW_HEIGHT} testID="artifact-preview-snapshot"><Image source={source} resizeMode="cover" onError={() => setFailed(true)} width="100%" height="100%" /></YStack>;
+  if (source) return <YStack height={ARTIFACT_MAX_PREVIEW_HEIGHT} testID="artifact-preview-snapshot"><ArtifactRaster source={source} fit="cover" onError={() => setFailed(true)} /></YStack>;
   return <PreviewLoading />;
 }
 

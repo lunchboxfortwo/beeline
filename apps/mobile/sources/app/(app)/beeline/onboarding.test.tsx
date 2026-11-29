@@ -1,4 +1,5 @@
-vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
+const layout = vi.hoisted(() => ({ desktop: false }));
+vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => layout.desktop }));
 vi.mock('@expo/vector-icons/Ionicons', async () => { const R = await import('react'); return { default: (props: any) => R.createElement('Ionicons', props) }; });
 vi.mock('expo-haptics', () => ({ ImpactFeedbackStyle: { Light: 'Light' }, impactAsync: async () => undefined }));
 vi.mock('react-native-keyboard-controller', async () => { const R = await import('react'); return { KeyboardAvoidingView: (props: any) => R.createElement('View', props, props.children) }; });
@@ -110,6 +111,23 @@ vi.mock('react-native', async () => {
 const { default: BuzzOnboarding } = await import('./onboarding');
 
 describe('onboarding — canonical brand treatment', () => {
+  it.each([false, true])('keeps the mark and both sign-in buttons in the short-window scroll region (desktop=%s)', async (desktop) => {
+    layout.desktop = desktop;
+    let tree!: ReactTestRenderer;
+    try {
+      await act(async () => { tree = create(<BuzzOnboarding />); });
+      const scroll = tree.root.findByType('ScrollView');
+      expect(scroll.props).toMatchObject({ testID: 'welcome-scroll', minHeight: 0, contentContainerStyle: { flexGrow: 1 } });
+      const contains = (testID: string) => scroll.findAll((node: any) => node.props.testID === testID).length > 0;
+      expect(contains('welcome-brand-stack')).toBe(true);
+      expect(contains('onboarding-github-sign-in')).toBe(true);
+      expect(contains('onboarding-google-sign-in')).toBe(true);
+    } finally {
+      layout.desktop = false;
+      await act(async () => tree?.unmount());
+    }
+  });
+
   it('renders the wordmark as exactly "beeline." in ink', async () => {
     let tree!: ReactTestRenderer;
     await act(async () => {

@@ -52,3 +52,28 @@ it('a chat list copy that names a different original does not borrow the old pre
   roomSurfaceRecords.store(listAddress, listView({ ...reply, reply: { channelId: ROOM, eventId: '3'.repeat(64), rootId: '3'.repeat(64) } }), 2);
   expect(roomMessageRecord(scope, ROOM, REPLY)?.replyPreview).toBeUndefined();
 });
+
+it('signs out with a two-Room desktop sidebar still reading its chat list', () => {
+  const view = listView(reply);
+  const [first] = view.chats;
+  const second = { ...first, room: { ...first.room, id: '33333333-3333-4333-8333-333333333333' } };
+  const stored = roomSurfaceRecords.store(listAddress, { ...view, chats: [first, second] }, 2);
+  const previewIds = () => (roomSurfaceRecords.snapshot(listAddress, stored) as ChatListView)
+    .chats.map(chat => chat.latestMessage?.id);
+  expect(previewIds()).toEqual([REPLY, REPLY]);
+
+  const snapshots: ReturnType<typeof previewIds>[] = [];
+  let notifications = 0;
+  const unsubscribe = roomSurfaceRecords.subscribe(() => {
+    // A desktop sidebar reads immediately. Cap the reads so the previous
+    // implementation fails the test instead of keeping the iterator alive.
+    if (notifications++ < 5) snapshots.push(previewIds());
+  });
+  try {
+    resetClientState();
+    expect(notifications).toBe(2);
+    expect(snapshots).toEqual([[undefined, undefined], [undefined, undefined]]);
+  } finally {
+    unsubscribe();
+  }
+});

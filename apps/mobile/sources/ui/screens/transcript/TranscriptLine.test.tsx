@@ -3,6 +3,17 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
+const platform = vi.hoisted(() => ({ OS: 'android' }));
+vi.mock('react-native', () => ({ Platform: platform, Pressable: 'Pressable' }));
+vi.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: 'GestureHandlerRootView' }));
+vi.mock('@/components/buzz/IndexRow', async () => {
+    const { ContentTarget: NativeTarget } = await import('@/components/buzz/ContentTarget');
+    const { ContentTarget: WebTarget } = await import('@/components/buzz/ContentTarget.web');
+    return {
+        ContentTarget: (props: React.ComponentProps<typeof NativeTarget>) =>
+            React.createElement(platform.OS === 'web' ? WebTarget : NativeTarget, props),
+    };
+});
 vi.mock('tamagui', async () => (await import('./grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('./grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -17,6 +28,26 @@ function render(node: React.ReactElement) {
 }
 
 describe('TranscriptLine', () => {
+    it('uses a web press responder so a normal click on the self byline only opens its profile', () => {
+        platform.OS = 'web';
+        const open = vi.fn();
+        const actions = vi.fn();
+        const tree = render(<TranscriptLine sender={{ name: 'Play Review', stamp: '20:59', isViewer: true, onOpenProfile: open, onLongPress: actions }} />);
+        try {
+            const target = tree.root.findByType('Pressable');
+            expect(target.props.accessibilityLabel).toBe('Open Play Review profile');
+            act(() => target.props.onPress());
+            expect(open).toHaveBeenCalledOnce();
+            expect(actions).not.toHaveBeenCalled();
+            act(() => target.props.onLongPress());
+            expect(actions).toHaveBeenCalledOnce();
+            expect(open).toHaveBeenCalledOnce();
+        } finally {
+            platform.OS = 'android';
+            act(() => tree.unmount());
+        }
+    });
+
     it('opens a sender group with a 28 px face in a 44 px tap target, the name and the time', () => {
         const open = vi.fn();
         const tree = render(

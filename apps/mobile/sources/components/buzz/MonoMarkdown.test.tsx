@@ -7,7 +7,7 @@ vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-ho
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('@/components/buzz/CodeBlock', () => ({ CodeBlock: () => null }));
+vi.mock('@/components/buzz/CodeBlock', () => ({ CodeBlock: vi.fn(() => null) }));
 vi.mock('@/buzz/message-link', () => ({ messageLinkId: () => undefined, openMessageLink: vi.fn() }));
 const routerNavigate = vi.hoisted(() => vi.fn());
 vi.mock('expo-router', () => ({ router: { navigate: routerNavigate } }));
@@ -15,6 +15,8 @@ vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn().mockResol
 import { STEP } from '@/ui/grammar';
 import { MonoMarkdown } from './MonoMarkdown';
 import { parseMarkdown } from '@/components/markdown/parseMarkdown';
+import { CodeBlock } from './CodeBlock';
+import { formatForwardedMessage, forwardedMessageParts } from '@/buzz/message-forward';
 
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; });
 
@@ -32,6 +34,17 @@ it.each([false, true])('parses transcript quotes and task items with document=%s
 it('reads an empty code fence as its typed text, not an empty code frame', () => {
     expect(parseMarkdown('```ts', false)).toMatchObject([{ type: 'text', content: [{ text: '```ts' }] }]);
     expect(parseMarkdown('```ts\nconst a = 1;\n```', false)).toMatchObject([{ type: 'code-block', language: 'ts', content: 'const a = 1;' }]);
+});
+
+it('passes a short TypeScript fence from a forwarded thread draft to the copyable code block', () => {
+    const code = 'function greet() {\n  return "review workspace only";  \n}';
+    const draft = formatForwardedMessage(['Source message', '', '```ts', code, '```', '', 'More context'].join('\n'), 'review', { name: 'Play Review', handle: 'play-review' });
+    const { body } = forwardedMessageParts(draft);
+    expect(parseMarkdown(body).map(block => block.type)).toEqual(['quote', 'code-block', 'quote']);
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={body} codeSource={{ roomId: 'thread', messageId: 'forward' }} />); });
+    expect(tree.root.findByType(CodeBlock).props).toMatchObject({ code, language: 'ts', blockIndex: 0, roomId: 'thread', messageId: 'forward' });
+    act(() => tree.unmount());
 });
 
 it.each([false, true])('preserves closed empty and whitespace fences with document=%s', document => {

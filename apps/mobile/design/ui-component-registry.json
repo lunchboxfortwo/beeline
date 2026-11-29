@@ -49,6 +49,7 @@
     ],
     "components/buzz/ArtifactMedia.tsx": [
       "ArtifactImage",
+      "ArtifactRaster",
       "ArtifactText"
     ],
     "components/buzz/ArtifactPdfView.tsx": [
@@ -226,6 +227,13 @@
       "IdentityMark",
       "PlateFill",
       "WorkspacePlate"
+    ],
+    "components/buzz/ContentTarget.tsx": [
+      "ContentTarget"
+    ],
+    "components/buzz/ContentTarget.web.tsx": [
+      "ContentTarget",
+      "WebContentPressable"
     ],
     "components/buzz/IndexRow.tsx": [
       "ContentTarget",
@@ -719,6 +727,9 @@
       "Rail"
     ],
     "ui/screens/onboarding/Rise.tsx": [
+      "Rise"
+    ],
+    "ui/screens/onboarding/Rise.web.tsx": [
       "Rise"
     ],
     "ui/screens/onboarding/WorkspaceSetup.tsx": [

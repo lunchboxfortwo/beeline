@@ -1,10 +1,18 @@
 import React from 'react';
 import type * as Native from 'react-native';
-import { View, Text as NativeText, TextInput as NativeTextInput, type ViewProps } from 'react-native';
+import { Pressable, View, Text as NativeText, TextInput as NativeTextInput, type ViewProps } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { canvasColor } from '@beeline/design-tokens';
 import { useTheme } from 'tamagui';
-import { typeStyle, useTextSize, type ColorToken, type TextSize, type Variant } from './grammar';
+import { HEIGHT, typeStyle, useTextSize, type ColorToken, type TextSize, type Variant } from './grammar';
+
+/** Browser press responder used by the shared rich-content target. */
+export function webContentPressable(): React.ComponentType<Native.PressableProps> {
+    return Pressable;
+}
+export const WEB_BYLINE_TARGET_LAYOUT = {
+    style: { width: HEIGHT.control, minHeight: HEIGHT.control, alignItems: 'flex-start' },
+} as const;
 
 /**
  * The app root, mounted above the grammar's theme (part of the grammar, kept

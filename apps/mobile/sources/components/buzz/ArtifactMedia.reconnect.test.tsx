@@ -76,7 +76,7 @@ it('a failed image adds no local error and rereads after confirmed recovery on a
   await act(async () => socket.reply(0, { workspaces: [] }));
   expect(tree.root.findByType('Banner').props.failed).toBe(false);
   expect(media.source).toHaveBeenCalledTimes(2);
-  expect(tree.root.findByType('Image').props.source).toEqual({ uri: 'file:///image.png' });
+  expect(tree.root.findByType('img').props.src).toBe('file:///image.png');
   expect(Socket.instances).toHaveLength(3);
 });
 
@@ -100,6 +100,6 @@ it('a failed socket image read reads again on the replacement connection', async
     for (let i = 1; i < next.requests.length; i++) next.reply(i, {});
   });
   expect(tree.root.findByType('Banner').props.failed).toBe(false);
-  expect(tree.root.findByType('Image').props.source.uri).toBe('file:///image.png');
+  expect(tree.root.findByType('img').props.src).toBe('file:///image.png');
   expect(Socket.instances).toHaveLength(2);
 });
