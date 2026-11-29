@@ -1,7 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import * as Fonts from 'expo-font';
+import { expect, it, vi } from 'vitest';
+import { loadLaunchFonts } from './launch-fonts.native';
+
+vi.mock('expo-font', () => ({ getLoadedFonts: vi.fn(), loadAsync: vi.fn() }));
 
 const bundledFaces = [
   'IBMPlexMono-Regular',
@@ -13,6 +17,13 @@ const bundledFaces = [
 ];
 
 const webRoot = process.env.BEELINE_TEST_WEB_EXPORT_DIR ?? 'public';
+
+it('skips runtime loading when a native build already embeds every face', () => {
+  vi.mocked(Fonts.getLoadedFonts).mockReturnValue(bundledFaces);
+
+  expect(loadLaunchFonts()).toBeUndefined();
+  expect(Fonts.loadAsync).not.toHaveBeenCalled();
+});
 
 it('runs Expo font embedding for the native assets and adds them to the iOS plist', () => {
   const json = execFileSync(
