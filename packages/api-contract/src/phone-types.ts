@@ -134,6 +134,7 @@ export const ROOM_VIEW_AGENT_LIMIT = 200;
  */
 export const WORKSPACE_MEMBER_PAGE_SIZE = 20;
 
+/** @public The phone contract retains this deadline from the retired HTTP Room client. */
 export const ROOM_VIEW_REQUEST_TIMEOUT_MS = 8_000;
 
 
