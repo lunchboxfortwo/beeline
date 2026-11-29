@@ -4,6 +4,7 @@ import { Card, Checkbox, ListItem, Separator, YStack } from 'tamagui';
 import { Check } from 'lucide-react-native';
 import { Btn, Copy, Glyph, HEIGHT, SheetFrame } from '@/ui/grammar';
 import { appErrorCopy } from '@/buzz/app-error-copy';
+import { completeChatMemberIds } from '@/buzz/room-member-management';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { Face } from '@/ui/screens/people/PeopleParts';
 import { agentRow, personRow } from '@/ui/screens/people/people-rows';
@@ -23,13 +24,14 @@ export function AddChatMembersSheet({ kind, close, room, roomTag, roster, viewer
     const { title, plural, singular, sheetId } = labels[kind];
     const workspaceName = roster.surface?.workspace.name ?? '';
     const { people, agents } = roster;
+    const inChat = useMemo(() => completeChatMemberIds(room), [room]);
     const candidates = useMemo(() => {
-        const inChat = new Set(room.members.map((member) => member.identity.pubkey));
+        if (!inChat) return [];
         return kind === 'people'
             ? people.filter(({ identity }) => !inChat.has(identity.pubkey)).map((member) => personRow(member, viewerPubkey))
             : agents.filter(({ identity }) => !inChat.has(identity.pubkey)).map((member) => agentRow(member, viewerPubkey));
-    }, [room.members, kind, people, agents, viewerPubkey]);
-    const morePeople = kind === 'people' && roster.morePeople;
+    }, [inChat, kind, people, agents, viewerPubkey]);
+    const morePeople = inChat !== null && kind === 'people' && roster.morePeople;
     const roomId = room.room.id;
     const [picked, setPicked] = useState<readonly string[]>([]);
     const [adding, setAdding] = useState(false);
@@ -52,7 +54,13 @@ export function AddChatMembersSheet({ kind, close, room, roomTag, roster, viewer
         try {
             const result = await monolithPhoneOperation('addRoomMember', { roomId, memberIds: chosen, includeRoomView: true });
             onAdded(result.roomView);
-            if (mounted.current) close();
+            if (!mounted.current) return;
+            if (result.joined) {
+                close();
+            } else {
+                setPicked([]);
+                setError(`The selected ${plural} are already in ${roomTag}.`);
+            }
         } catch (reason) {
             if (mounted.current) setError(appErrorCopy(reason, 'Could not add chat members.'));
         } finally {
@@ -76,11 +84,13 @@ export function AddChatMembersSheet({ kind, close, room, roomTag, roster, viewer
     return (
         <SheetFrame open close={close} title={title} testID={sheetId} scrollable footer={footer}>
             <YStack gap="3">
-                {roster.surface || candidates.length || morePeople ? (
+                {inChat && (roster.surface || candidates.length || morePeople) ? (
                     <Copy small quiet>{`${kind === 'people' ? 'People' : 'Agents'} in ${workspaceName} that are not in ${roomTag} yet.`}</Copy>
                 ) : null}
                 {error ? <Copy small quiet role="alert">{error}</Copy> : null}
-                {candidates.length ? (
+                {!inChat ? (
+                    <Copy>The full chat member list is needed to add members.</Copy>
+                ) : candidates.length ? (
                     <Card backgroundColor="raised" borderWidth={1} borderColor="stroke" paddingHorizontal="3">
                         {candidates.map((row, index) => {
                             const on = chosen.includes(row.id);

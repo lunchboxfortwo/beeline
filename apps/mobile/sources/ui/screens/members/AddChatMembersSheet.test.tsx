@@ -1,4 +1,5 @@
 import React from 'react';
+import { ROOM_VIEW_MEMBER_LIMIT, type RoomViewMember } from '@beeline/api-contract/phone';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +26,7 @@ const ROOM = '22222222-2222-4222-8222-222222222222';
 const row = (id: string, handle: string) => ({
     identity: { pubkey: id, kind: 'agent', name: handle, handle }, role: 'member',
 });
-const room = { room: { id: ROOM }, members: [] } as unknown as React.ComponentProps<typeof AddChatMembersSheet>['room'];
+const room = { room: { id: ROOM }, members: [], watchFilters: [] } as unknown as React.ComponentProps<typeof AddChatMembersSheet>['room'];
 const roster = (fields: Record<string, unknown> = {}) => ({
     surface: { workspace: { name: 'Beeline Work' } },
     agents: [], people: [], ...fields,
@@ -120,6 +121,69 @@ describe('Agents + in a chat', () => {
 });
 
 describe('People + in a chat', () => {
+    const person = (id: string, handle: string): RoomViewMember => ({
+        identity: { pubkey: id, kind: 'human', name: handle, handle }, role: 'member',
+    });
+    const fullDisplay = Array.from({ length: ROOM_VIEW_MEMBER_LIMIT }, (_, i) =>
+        person(i.toString(16).padStart(64, '0'), `member-${i}`));
+    const beyondDisplay = person('f'.repeat(64), 'jules');
+    const newcomer = person('e'.repeat(64), 'kai');
+
+    it('excludes a chat member beyond the room view cap when another workspace page is loaded', async () => {
+        const cappedRoom = {
+            ...room,
+            members: fullDisplay,
+            watchFilters: [
+                { kinds: [0, 9], '#h': [ROOM] },
+                { kinds: [0], authors: [...fullDisplay, beyondDisplay].map(({ identity }) => identity.pubkey) },
+            ],
+        };
+        const loadMore = vi.fn();
+        const sheet = (loadedMore: boolean) => <AddChatMembersSheet kind="people" close={vi.fn()} room={cappedRoom}
+            roomTag="#beeline" roster={roster({
+                people: loadedMore ? [fullDisplay[0], beyondDisplay, newcomer] : [fullDisplay[0]],
+                morePeople: !loadedMore,
+                loadMore,
+            })} onAdded={vi.fn()} />;
+        let tree: any;
+        act(() => { tree = create(sheet(false)); });
+        const more = tree.root.find((node: any) => node.type === 'Button' && node.props['aria-label'] === 'Show more people');
+        await act(async () => more.props.onPress());
+        expect(loadMore).toHaveBeenCalledWith('human');
+        act(() => tree.update(sheet(true)));
+        expect(tree.root.findAllByType('ListItem').map((node: any) => node.props.testID)).toEqual([`pick-${newcomer.identity.pubkey}`]);
+    });
+
+    it('waits for a complete roster when a cached room view omits the identity watch', () => {
+        let tree: any;
+        act(() => {
+            tree = create(<AddChatMembersSheet kind="people" close={vi.fn()} room={{ ...room, members: fullDisplay }}
+                roomTag="#beeline" roster={roster({ people: [beyondDisplay] })} onAdded={vi.fn()} />);
+        });
+        expect(tree.root.findAllByType('ListItem')).toHaveLength(0);
+        expect(text(tree)).toContain('The full chat member list is needed to add members.');
+    });
+
+    it('refreshes the picker and clears the selection when the server adds nobody', async () => {
+        const close = vi.fn();
+        const onAdded = vi.fn();
+        const roomView = { ...room, members: [newcomer] };
+        operation.mockResolvedValueOnce({ joined: false, joinedIds: [], roomView });
+        let tree: any;
+        act(() => {
+            tree = create(<AddChatMembersSheet kind="people" close={close} room={room}
+                roomTag="#beeline" roster={roster({ people: [newcomer] })} onAdded={onAdded} />);
+        });
+        const confirm = () => tree.root.find((node: any) => node.type === 'Button' && node.props.testID === 'add-people-confirm');
+        act(() => tree.root.findByType('ListItem').props.onPress());
+        await act(async () => confirm().props.onPress());
+        expect(onAdded).toHaveBeenCalledWith(roomView);
+        expect(close).not.toHaveBeenCalled();
+        expect(tree.root.findByType('HullModal').props.visible).toBe(true);
+        expect(confirm().props.disabled).toBe(true);
+        expect(text(tree)).toContain('The selected people are already in #beeline.');
+    });
+
     it('offers another roster page before showing the empty state', async () => {
         const loadMore = vi.fn();
         let tree: any;

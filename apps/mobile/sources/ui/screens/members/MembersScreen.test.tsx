@@ -87,7 +87,7 @@ describe('chat Members', () => {
         let tree: any;
         const close = vi.fn();
         const roomView = { ...data.room, members: [...data.room.members, ...data.roster.people.slice(1)] };
-        operation.monolithPhoneOperation.mockResolvedValueOnce({ roomView } as any);
+        operation.monolithPhoneOperation.mockResolvedValueOnce({ joined: true, roomView } as any);
         act(() => {
             tree = create(entry === 'Members' ? <MembersScreen roomId={ROOM} close={close} />
                 : <ChatAddSheet roomId={ROOM} sheet="people" close={close} />);
