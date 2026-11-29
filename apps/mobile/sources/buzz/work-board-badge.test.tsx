@@ -9,6 +9,7 @@ const mock = vi.hoisted(() => ({
   frames: new Set<(event: unknown) => void>(), read: vi.fn(), register: vi.fn(),
   connected: vi.fn(() => () => undefined), cache: new Map<string, string>(),
 }));
+vi.mock('react-native-gesture-handler', async () => (await import('@/ui/screens/tags/work-board-drag.test-support')).gestureHandlerHosts());
 vi.mock('@/sync/client-reset', () => ({
   clientResetGeneration: () => mock.generation,
   subscribeClientReset: (listener: () => void) => {
