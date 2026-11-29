@@ -142,6 +142,26 @@ describe('one thread state: the corner machine', () => {
       board: { state: 'in-progress', idle: true },
     });
     expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND state='pending'`, [thread])).rowCount).toBe(0);
+    // Posting an ordinary untagged message in a parked Backlog thread clears Backlog without queuing agent work.
+    await updateWorkItem(db, { roomId: thread, state: 'backlog' }, person);
+    expect(await readers()).toEqual({
+      list: undefined,
+      page: undefined,
+      board: { state: 'backlog', idle: false },
+      header: { state: 'backlog', idle: false },
+    });
+    const sent = await phone.execute('sendRoomMessage', { roomId: thread, text: 'Picking this back up myself.' }, person);
+    expect(sent.pendingAgentCommands).toEqual([]);
+    expect((await db.query('SELECT machine FROM corner_facts WHERE corner_id=$1', [thread])).rows[0])
+      .toMatchObject({ machine: { state: 'idle' } });
+    expect((await db.query('SELECT machine FROM corner_facts WHERE corner_id=$1', [thread])).rows[0]?.machine)
+      .not.toHaveProperty('backlog');
+    expect(await readers()).toEqual({
+      list: { state: 'idle', reason: undefined },
+      page: { state: 'idle', reason: undefined },
+      board: { state: 'in-progress', idle: true },
+      header: { state: 'in-progress', idle: true },
+    });
   });
 
   it('Done on a thread is exactly its existing close, through each caller’s close', async () => {

@@ -214,7 +214,7 @@ describe('unified work lifecycle', () => {
     expect((await phone.readCorners(chat, lunchbox, false, true))?.corners).toEqual([]);
     expect((await daemon.execute('listRoomCorners', { roomId: chat, activeOnly: true }, ruby)).corners).toEqual([]);
     expect((await readOpenBacklogTasks(db, chat, ruby, 15)).map((t) => t.id)).toContain(taskId);
-    // Passing a parked backlog thread ID to open_thread gives actionable resume guidance.
+    // Passing a parked backlog thread ID to open_thread resumes and returns that same thread (and retries idempotently).
     const resumeAskId = '8'.repeat(64);
     await db.query(
       `INSERT INTO messages(id,room_id,author_id,text,presentation) VALUES($1,$2,$3,'@ruby resume squire','message')`,
@@ -222,23 +222,46 @@ describe('unified work lifecycle', () => {
     );
     await createAgentCommand(db, { roomId: chat, agentId: ruby, sourceMessageId: resumeAskId, reason: 'human_tag' });
     const resumeReqId = (await readAgentCommands(db, ruby, chat)).commands[0]!.turnRequestId;
-    await expect(
-      daemon.execute(
-        'createCorner',
-        {
-          roomId: chat,
-          requestId: resumeReqId,
-          name: 'squire-5618-fix',
-          objective: 'Resume task.',
-          implementer: 'ruby',
-          workItems: [taskId],
-          brief: { spec: '## Intent\nResume.' },
-        },
-        ruby,
-      ),
-    ).rejects.toThrow(/parked backlog thread.*update_work/);
+    const resumeInput = {
+      roomId: chat,
+      requestId: resumeReqId,
+      name: 'squire-5618-fix',
+      objective: 'Resume task.',
+      implementer: 'ruby',
+      workItems: [taskId],
+      brief: { spec: '## Intent\nResume.' },
+    };
+    const resumed = await daemon.execute('createCorner', resumeInput, ruby);
+    expect(resumed).toMatchObject({ cornerId: taskId, name: 'squire-5618-fix' });
+    expect(resumed.receipt).toContain('Resumed thread squire-5618-fix');
+    expect((await currentCornerBrief(db, taskId))?.revision).toBe(2);
+    expect((await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat)).toMatchObject({
+      cornerCount: 1,
+      openCorners: [expect.objectContaining({ id: taskId })],
+    });
+    expect((await phone.readCorners(chat, lunchbox))?.corners.map((c) => c.corner.id)).toEqual([taskId]);
+    expect((await daemon.execute('listRoomCorners', { roomId: chat, activeOnly: true }, ruby)).corners.map((c) => c.cornerId)).toEqual([taskId]);
+    expect((await cornerMergeGate(db, taskId, { number: 12, headSha: '9'.repeat(40) })).open).toBe(true);
+    expect(
+      (await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND state='pending'`, [taskId, ruby]))
+        .rowCount,
+    ).toBe(1);
+    // Retrying the same open_thread call returns the resumed thread idempotently without adding a third brief revision or duplicate opening card.
+    const retried = await daemon.execute('createCorner', resumeInput, ruby);
+    expect(retried).toMatchObject({ cornerId: taskId, name: 'squire-5618-fix' });
+    expect((await currentCornerBrief(db, taskId))?.revision).toBe(2);
+    expect(
+      (
+        await db.query(
+          `SELECT id FROM messages WHERE room_id=$1 AND card_type='daemon-fact' AND card->>'type'='corner-open' AND card->>'cornerId'=$2`,
+          [chat, taskId],
+        )
+      ).rowCount,
+    ).toBe(1);
 
-    // 4. Move parked thread Backlog -> In progress: clears backlog, queues resume command, and restores active thread lists
+    // 4. Park again and resume via updateWorkItem -> In progress: clears backlog, queues resume command, and restores active thread lists
+    await updateWorkItem(db, { roomId: taskId, state: 'backlog' }, lunchbox);
+    expect((await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat)?.cornerCount ?? 0).toBe(0);
     await updateWorkItem(db, { roomId: taskId, state: 'in-progress' }, lunchbox);
     const resumedChat = (await phone.readChats(workspace, lunchbox))?.chats.find((c) => c.room.id === chat);
     expect(resumedChat?.cornerCount).toBe(1);
