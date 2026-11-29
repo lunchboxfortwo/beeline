@@ -89,6 +89,13 @@ const cases = {
     expect((await observer.query('SELECT value FROM seam_effects')).rows).toEqual([{ value: 'committed' }]);
     await lostReply('08006', 'COMMIT');
   },
+  inTransaction: async () => {
+    expect(database).not.toHaveProperty('inTransaction', true);
+    await database.transaction(async tx => {
+      expect(tx.inTransaction).toBe(true);
+      await tx.transaction(async nested => { expect(nested.inTransaction).toBe(true); });
+    });
+  },
   connectDedicated: async () => {
     for (const mode of ['app', 'enrichment', 'diagnostics', 'long-running', 'migration'] as const) {
       const configured = new PostgresDatabase(fixtureUrl.href, 2, { mode });
