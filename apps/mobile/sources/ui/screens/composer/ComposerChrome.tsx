@@ -5,7 +5,6 @@ import { Card, Image, XStack, YStack } from 'tamagui';
 import { CornerUpLeft, FileText } from 'lucide-react-native';
 import { CloseButton } from '@/components/buzz/CloseGlyph';
 import { VOICE_LONG_PRESS_MS } from '@beeline/api-contract/phone';
-import { space } from '@beeline/design-tokens';
 import { Waveform } from './Waveform';
 import { Btn, Glyph, T } from '@/ui/grammar';
 
@@ -120,7 +119,7 @@ export function ComposerAdjuncts({ testID, children }: { testID: string; childre
 export function ComposerReply({ handle, preview, onCancel }: { handle: string; preview: string; onCancel?: () => void }) {
     const zone = useReaderZone();
     return (
-        <XStack gap="2" alignItems="center" paddingLeft="2" marginBottom={space.sm} testID="reply-composer-banner">
+        <XStack gap="2" alignItems="center" paddingLeft="2" marginBottom="2" testID="reply-composer-banner">
             <Glyph icon={CornerUpLeft} size={16} />
             <T flex={1} minWidth={0} v="meta" color="secondary" numberOfLines={1}>
                 <T v="metaStrong" color="needsYou">@{handle}</T> {localizeReportTimes(preview, zone)}
