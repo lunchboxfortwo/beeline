@@ -386,6 +386,13 @@ const scope1 = fixtureScope1();
       await evaluate(`document.body.classList.add('beeline-keyboard')`);
       expect((await keyboardLook()).fill).toBe('rgb(68, 64, 60)');
       await evaluate(`document.body.classList.remove('beeline-keyboard')`);
+      // An Android WebView under a resized window never sees the viewport
+      // shrink, so the open look also follows the keyboard field's focus.
+      await command('Emulation.setFocusEmulationEnabled', { enabled: true });
+      await evaluate(`document.getElementById('keyboard').focus({ preventScroll: true })`);
+      expect((await keyboardLook()).fill).toBe('rgb(68, 64, 60)');
+      await evaluate(`document.getElementById('keyboard').blur()`);
+      expect((await keyboardLook()).fill).toBe('rgb(28, 25, 23)');
       expect(await evaluate<boolean>(`document.getElementById('beeline-paste') === null`)).toBe(true);
       await evaluate(`socket.dispatchEvent(new MessageEvent('message', {data:JSON.stringify({type:'navigation',url:'https://login.example/vnc.html'})}))`);
       expect(await evaluate<string>(`getComputedStyle(document.getElementById('bar')).display`)).not.toBe('none');

@@ -51,6 +51,20 @@ createServer((request, response) => {
         keys.textContent = 'system keyboard (stand-in)';
         document.body.append(keys);
       }
+      // On a phone the button opens the real keyboard. A small copy of the page's
+      // keyboard placement puts the page in its open state while the keyboard shows.
+      const keyInput = document.getElementById('keyboard');
+      document.getElementById('focus').onclick = () => {
+        keyInput.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0';
+        keyInput.focus({ preventScroll: true });
+      };
+      if (window.visualViewport && !beelineQuery.has('keyboard')) visualViewport.addEventListener('resize', () => {
+        const vv = window.visualViewport, open = innerHeight - vv.height >= 80, root = document.documentElement.style;
+        root.setProperty('--beeline-visible-height', Math.round(vv.height) + 'px');
+        root.setProperty('--beeline-visible-top', Math.round(vv.offsetTop) + 'px');
+        root.setProperty('--beeline-button-top', Math.round(vv.offsetTop + vv.height - 44 - 12) + 'px');
+        document.body.classList.toggle('beeline-keyboard', open);
+      });
       window.escapes = [];
       addEventListener('keydown', (event) => { if (event.key === 'Escape') window.escapes.push('page'); });
       ${release}

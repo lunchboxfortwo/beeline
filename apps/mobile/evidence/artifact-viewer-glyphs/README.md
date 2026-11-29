@@ -11,6 +11,7 @@ deadline covers the headers, not the body.
     node browser-stub.mjs <repo root>   # stand-in live browser page on :8113 (see below)
     node shots.mjs <out dir>            # every view in Stone Light, Stone Dark, Bone, Obsidian; phone and desktop
     node probe.mjs pdf-stall 120000 0   # prints which PDF state the phone viewer reaches over time
+    node gaps.mjs                       # measures the composer card gaps: reply only, files only, both
     python3 -I sheets.py <before dir> <after dir> <out dir>
 
 `browser-stub.mjs` serves a static checkout form with the real `#bar`/`#focus` style and the
@@ -36,12 +37,31 @@ keyboard-open state and draws a grey stand-in where the keyboard would be.
 - Desktop live browser: a click on the stream rings it; Esc twice removes the ring, and only
   the first Esc reaches the page (`desktop-browser-typing.png`; a probe also showed a click on
   the header removes the ring).
-- Composer: no line under the quote reply (`phone-composer-bottom.png`).
+- Composer: no line under the quote reply, and every gap in the card is 8 px. `gaps.mjs`
+  measures the rendered web composer: reply to buttons 8, thumbnails to buttons 8, reply to
+  thumbnails 8. The file row's top padding is dropped under a reply; with it the gap would be
+  8 + 8 (`phone-composer-bottom.png`).
 
-## Not covered
+## Android (emulator-5554, Android 36, 1080×2400)
 
-Android: the fixture build could not run here. Gradle exits 1 without a message on `help`,
-most likely because its included plugin builds write into the read-only shared
-`node_modules`. The shared emulator was available. The server's Chrome test covers the keyboard
-button style and Esc twice in an embedded frame; unit tests cover the Android PDF paths
-(stalled download, renderer never loading, WebView never arriving).
+The fixture is `proof.tsx` built as its own release app, `app.usebeeline.glyphproof`, so the
+installed Beeline app is untouched. It was uninstalled after the run. Build: copy the checkout
+with writable `node_modules` (the shared one is read-only, and Gradle writes into it), run
+`npx expo prebuild --platform android --no-install`, then in the generated project:
+- set `react.entryFile` to `evidence/artifact-viewer-glyphs/proof.tsx` and `applicationId` to `app.usebeeline.glyphproof`;
+- turn off Expo Updates and the google-services plugin;
+- give the push-routing provider `${applicationId}` in its authority;
+- allow cleartext traffic so the WebView reaches the stub through `adb reverse tcp:8113 tcp:8113`.
+
+Then run `assembleRelease -PreactNativeArchitectures=x86_64`. `android-shots.sh <out dir>` opens
+each view through `beeline://proof?view=…` and taps the keyboard button, which opens the real
+Android keyboard. The "before" APK is the same fixture built with main's sources.
+
+- Reproduced (main): the stalled PDF still shows "Loading…" after 120 s (UIAutomator text), with no Open in browser.
+- Demonstrated: "PDF unavailable" with Open in browser at 36 s; a loading PDF renders; glyph
+  headers; the Talk glyph; the ink keyboard button above the real keyboard, in the lighter ink
+  while it is open; the composer gaps. Sheets: `android-*.png`.
+
+Android exposed one gap the web proof missed. When the app lifts the viewer above the keyboard,
+the WebView shrinks with it and the page never sees its viewport shrink. The open look
+therefore also follows focus on the page's keyboard field (`body:has(#keyboard:focus)`).

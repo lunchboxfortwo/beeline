@@ -6,8 +6,8 @@ try: font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 except Exception: font = ImageFont.load_default()
 def load(d, name, crop=None, scale=1.0):
     im = Image.open(os.path.join(d, name + '.png')).convert('RGB')
-    if crop == 'bottom': im = im.crop((0, im.height - 360, im.width, im.height))
-    if crop == 'top': im = im.crop((0, 0, im.width, 300))
+    if crop == 'bottom': im = im.crop((0, im.height - (520 if im.height > 2000 else 360), im.width, im.height))
+    if crop == 'top': im = im.crop((0, 0, im.width, 420 if im.height > 2000 else 300))
     return im.resize((int(im.width*scale), int(im.height*scale)))
 def sheet(title, scenario, scale, crop=None, variants=None):
     rows = []
@@ -46,3 +46,13 @@ sheet('Desktop pane: image', 'desktop-image', D)
 sheet('Phone live browser: keyboard button and Talk to agent (keyboard closed / open)', 'phone-browser', P, None, ['', '-keyboard'])
 sheet('Desktop live browser: click the stream to type (ring), Esc twice releases', 'desktop-browser-typing', D, None, ['', '-released'])
 sheet('Composer: reply, files, both', 'phone-composer', P, 'bottom', ['-reply', '-files', '-both'])
+A = 0.3
+if len(sys.argv) > 4:
+    before, after = sys.argv[4], sys.argv[5]
+    sheet('Android PDF viewer header', 'android-pdf', A, 'top')
+    sheet('Android PDF that never finishes downloading (36 s)', 'android-pdf-stall', A)
+    sheet('Android interactive artifact: no Reopen, Talk glyph', 'android-game', A)
+    sheet('Android image viewer: Copy, Download, Open in browser', 'android-image', A)
+    sheet('Android code viewer: Copy', 'android-code', A, 'top')
+    sheet('Android live browser: keyboard closed and open (real keyboard)', 'android-browser', A, None, ['', '-keyboard'])
+    sheet('Android composer: reply, files, both', 'android-composer', A, 'bottom', ['-reply', '-files', '-both'])

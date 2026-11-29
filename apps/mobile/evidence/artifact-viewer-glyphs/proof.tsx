@@ -12,7 +12,7 @@ import React, { useEffect, useState } from 'react';
 import { Linking, Platform } from 'react-native';
 import { registerRootComponent } from 'expo';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardProvider } from 'react-native-keyboard-controller';
 import { TamaguiProvider, Theme, YStack } from 'tamagui';
 import { tamaguiConfig, themeName } from '@/ui/tamagui.config';
 import { monolithSession } from '@/auth/monolith-session';
@@ -110,7 +110,12 @@ function Composer() {
 
 function Proof() {
   if (view === 'composer') return <Composer />;
-  if (view === 'browser') return <ComputerSessionViewer session={session()} desktop={desktop} roomId="proof-room" agentHandle="ruby" onClose={no} />;
+  // The app's full-screen modal keeps its content above the phone keyboard; this stands in for it.
+  if (view === 'browser') return (
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ComputerSessionViewer session={session()} desktop={desktop} roomId="proof-room" agentHandle="ruby" onClose={no} />
+    </KeyboardAvoidingView>
+  );
   if (view === 'code') return <ArtifactViewerScreen document={code} authorHandle="ruby" roomId="proof-room" onClose={no} />;
   const file = pick[view] ?? pick.pdf!;
   return desktop
