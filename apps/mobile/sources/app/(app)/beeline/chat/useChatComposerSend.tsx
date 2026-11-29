@@ -61,7 +61,7 @@ type Props = [
   githubScope: { relay: string; viewer: string; } | null,
   setSessionTransport: (transport: BuzzRigTransport) => void,
   removeOptimistic: (optimisticId: string) => void,
-  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; uploadAll(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/buzz-client").AttachmentReference[]>; },
+  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; hold(attachments: readonly PickedChatAttachment[]): (keep: boolean) => void; uploadAll(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/buzz-client").AttachmentReference[]>; },
   decodedId: string,
   reconcileOptimistic: (optimisticId: string, eventId: string) => void,
   activeComposerDraftRef: React.RefObject<import("@/buzz/text-draft-store").TextDraft<string>>,
@@ -197,9 +197,11 @@ export function useChatComposerSend([
       // An early-cleared send that never reaches the outbox puts the text,
       // files and reply target back. Text typed since then is kept as is.
       let messageCommitted = false;
+      let composerRestored = false;
       const restoreComposer = () => {
-        if (!composerCleared || messageCommitted || activeComposerDraftRef.current !== composerDraft) return;
+        if (!composerCleared || messageCommitted || activeComposerDraftRef.current !== composerDraft) return false;
         messageCommitted = true;
+        composerRestored = true;
         if (!composerDraft.value && submittedDraft) {
           composerDraft.set(submittedDraft);
           inputTextRef.current = submittedDraft;
@@ -213,7 +215,11 @@ export function useChatComposerSend([
           ...current,
         ]);
         if (activeReplyTarget) setReplyTarget((current) => current ?? activeReplyTarget);
+        return true;
       };
+      // The composer's staged-file sweep must not drop uploads this send is
+      // still waiting on once the composer has been emptied.
+      let releaseUploads: ((keep: boolean) => void) | undefined;
       // Text feedback lands in the local overlay in this same turn. Signing,
       // transport startup and outbox persistence can all take longer than a
       // frame on a cold Android device.
@@ -251,7 +257,10 @@ export function useChatComposerSend([
           landAtOwnSend(provisionalId);
           // Files still uploading: the composer empties in the same frame as
           // the Loading… row instead of after the upload.
-          if (activePendingAttachments.length) clearComposer();
+          if (activePendingAttachments.length && !sendShortcut) {
+            releaseUploads = attachmentUploader.hold(activePendingAttachments);
+            clearComposer();
+          }
           await yieldToNextPaint();
         }
       }
@@ -402,17 +411,21 @@ export function useChatComposerSend([
         if (listPreview && provisionalId && (!preparedEvent || !activeOutbox?.get(preparedEvent.id))) {
           sendPreview.remove(preparedEvent?.id ?? provisionalId);
         }
-        if (provisionalId && !preparedEvent) {
-          removeOptimistic(provisionalId);
+        // Delivery errors stay in the outbox. Preparation errors keep the draft;
+        // an early-cleared draft goes back, and its row leaves under its
+        // signed ID when enqueue failed after signing.
+        const inOutbox = Boolean(preparedEvent && activeOutbox?.get(preparedEvent.id));
+        const restored = !inOutbox && restoreComposer();
+        if (provisionalId && (!preparedEvent || restored)) {
+          removeOptimistic(preparedEvent?.id ?? provisionalId);
         }
-        // Delivery errors stay in the outbox. Preparation errors keep the draft.
-        restoreComposer();
         confirmation.failed();
         if (isFocused() && (!preparedEvent || !activeOutbox?.get(preparedEvent.id))) {
           Modal.alert('Could not prepare message', appErrorCopy(err));
         }
         return false;
       } finally {
+        releaseUploads?.(composerRestored);
         sendInFlightRef.current = false;
         confirmation.finished();
       }
