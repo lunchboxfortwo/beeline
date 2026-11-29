@@ -12,6 +12,7 @@ import { phoneProjectAgentTurns, phoneProjectPendingAgentCommands, phoneProjectR
 import { phoneProjectMembers } from './roster.js';
 import { roomHeader, projectedMessage, messageOrder, decorateAttachments } from './read-projection.js';
 import { phoneDecorateCornerOpenCards, phoneDecorateMessageCards } from './message-decoration.js';
+import { phoneRoomChatLinks } from './chat-links.js';
 import { unix, roomFilters, SLOW_ROOM_READ_MS, messageId } from './values.js';
 
 
@@ -105,16 +106,21 @@ import { unix, roomFilters, SLOW_ROOM_READ_MS, messageId } from './values.js';
     const plan = facts?.plan;
     const paintedRoom = roomHeader(room, ctx.publicOrigin);
     const workItem=workThread?.[0];
-    const briefing = await phoneDecorateCornerOpenCards(ctx, room.parent_id ?? roomId, collapsePermissionCards(
+    const briefingWork = phoneDecorateCornerOpenCards(ctx, room.parent_id ?? roomId, collapsePermissionCards(
       briefingRows.map((row) => projectedMessage(row, ctx.publicOrigin)).sort(messageOrder),
     ));
-    const [attachmentFacts, appMessages] = await Promise.all([
+    const [briefing, attachmentFacts, appMessages, chatLinks] = await Promise.all([
+      briefingWork,
       (corner)
         ? Promise.resolve(
             enrichment?.attachmentFacts ?? { expired: new Set<string>(), artifacts: new Map() },
           )
-        : measured('media', phoneAttachmentFacts(ctx, messages, toolRows, briefing)),
+        : measured('media', briefingWork.then((briefing) => phoneAttachmentFacts(ctx, messages, toolRows, briefing))),
       measured('app-metadata', phoneDecorateMessageCards(ctx, roomId, messages, viewerId)),
+      measured('chat-links', phoneRoomChatLinks(ctx, {
+        root_id: room.parent_id ?? roomId,
+        workspace_id: room.workspace_id,
+      }, messages, viewerId)),
     ]);
     const projectionStartedAt = performance.now();
     const view: RoomView = {
@@ -123,6 +129,7 @@ import { unix, roomFilters, SLOW_ROOM_READ_MS, messageId } from './values.js';
           ? { ...paintedRoom, about: facts.objective }
           : paintedRoom,
       messages: decorateAttachments(appMessages, attachmentFacts),
+      ...(chatLinks ? { chatLinks } : {}),
       ...(!room.parent_id ? { leaveDeletesRoom: room.leave_deletes_room === true } : {}),
       ...(toolRows.length ? { toolRows: decorateAttachments(toolRows, attachmentFacts) } : {}),
       members,
@@ -231,26 +238,4 @@ import { unix, roomFilters, SLOW_ROOM_READ_MS, messageId } from './values.js';
     }
 
     return view;
-  }
-
-
-  /** Resolve only coordinates readable through current Room and Workspace membership. */
-  export async function readMessageLinkRooms(ctx: PhoneContext, messageIds: readonly string[], viewerId: string) {
-    const result = await ctx.database.query<{ id: string; room_id: string; workspace_id: string; parent_id: string | null; name: string }>(
-      `SELECT message.id,room.id room_id,room.workspace_id,room.parent_id,room.name FROM messages message
-       JOIN rooms room ON room.id=message.room_id
-       JOIN memberships member ON member.room_id=COALESCE(room.parent_id,room.id)
-         AND member.identity_id=$2 AND member.removed_at IS NULL
-       JOIN memberships workspace_member ON workspace_member.workspace_id=room.workspace_id
-         AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
-         AND workspace_member.removed_at IS NULL
-       WHERE message.id=ANY($1::text[]) AND message.deleted_at IS NULL`,
-      [messageIds, viewerId],
-    );
-    return result.rows;
-  }
-
-  export async function phoneResolveMessageLink(ctx: PhoneContext, messageId: string, viewerId: string) {
-    const [row] = await readMessageLinkRooms(ctx, [messageId], viewerId);
-    return row ? { roomId: row.room_id, messageId, workspaceId: row.workspace_id } : null;
   }

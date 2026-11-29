@@ -42,6 +42,16 @@ describe('phone contract', () => {
       watchFilters: [],
     };
     expect(isRoomView(room)).toBe(true);
+    expect(readRoomView(room)?.chatLinks).toBeUndefined();
+    expect(readRoomView({ ...room, chatLinks: {
+      '↳private': { key: '↳private', kind: 'private', chatName: 'Hidden' },
+      '¶owner-2': null,
+      '↳bad': { key: '↳other', kind: 'private' },
+      '↳broken': { key: '↳broken', kind: 'thread' },
+    } })?.chatLinks).toEqual({
+      '↳private': { key: '↳private', kind: 'private' },
+      '¶owner-2': null,
+    });
     const message = {
       id: 'b'.repeat(64),
       text: 'Change course',

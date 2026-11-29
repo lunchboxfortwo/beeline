@@ -2,7 +2,7 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { ChatLinkView } from '@beeline/api-contract/phone';
+import type { ChatLinkView, RoomChatLinks } from '@beeline/api-contract/phone';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
@@ -59,6 +59,35 @@ async function renderMessage(markdown: string) {
 
 const textOf = (node: any): string => React.Children.toArray(node.props.children)
   .map((child: any) => typeof child === 'string' ? child : child?.props ? textOf(child) : '').join('');
+
+it('renders Room links in the first commit and updates them without a resolver request', async () => {
+  const resolve = vi.fn(async () => ({ links: [] }));
+  const store = createChatLinkStore(resolve);
+  const layouts: unknown[] = [];
+  let tree: any;
+  const draw = (roomLinks: RoomChatLinks) => (
+    <React.Profiler id="transcript" onRender={() => layouts.push(tree.toJSON())}>
+      <ChatLinkProvider roomId="room-1" store={store} roomLinks={roomLinks} onOpenThread={vi.fn()} onOpenMessage={vi.fn()}>
+        <MonoMarkdown textStyle={{}} markdown="See ↳sending-new-message, ¶bbc-118, ↳notes, and ¶ruby-9999." />
+      </ChatLinkProvider>
+    </React.Profiler>
+  );
+  const snapshot = { ...LINKS, '¶ruby-9999': null };
+  act(() => { tree = create(draw(snapshot)); });
+  const firstCommit = JSON.stringify(layouts[0]);
+  expect(firstCommit).toContain('chat-link-thread');
+  expect(firstCommit).toContain('chat-link-private');
+  expect(firstCommit).toContain(' · #issues-triage');
+  expect(store.read('room-1', '¶ruby-9999')).toBeNull();
+  await act(async () => { await Promise.resolve(); });
+  expect(resolve).not.toHaveBeenCalled();
+
+  const updated = { ...snapshot, '¶bbc-118': { key: '¶bbc-118', kind: 'private' } as const };
+  act(() => tree.update(draw(updated)));
+  expect(tree.root.findAllByProps({ testID: 'chat-link-message' })).toHaveLength(0);
+  expect(store.read('room-1', '¶bbc-118')).toEqual(updated['¶bbc-118']);
+  act(() => tree.unmount());
+});
 
 it('draws resolved thread and message links like a mention, and opens them', async () => {
   const { tree, resolve, onOpenThread, onOpenMessage } = await renderMessage(

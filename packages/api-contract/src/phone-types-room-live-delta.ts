@@ -36,6 +36,7 @@ export type RoomView = {
   /** Leaving as the last Workspace manager in this Room deletes it for everyone. */
   readonly leaveDeletesRoom?: boolean;
   readonly messages: readonly RoomViewMessage[];
+  readonly chatLinks?: import('./chat-links.js').RoomChatLinks;
   /** Settled corner tool activity, outside the bounded conversation window. */
   readonly toolRows?: readonly RoomViewMessage[];
   readonly members: readonly RoomViewMember[];

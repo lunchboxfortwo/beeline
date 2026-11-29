@@ -7,6 +7,8 @@ import { isTabRootPath, tabForPath, type Tab } from './tab-routes';
 
 /** The height of the one tab bar the shell keeps mounted over the four tab roots; null without that shell. */
 export const SharedTabBarHeight = createContext<number | null>(null);
+/** The space the phone shell's overlaid header occupies on a tab root. */
+export const SharedTabHeaderHeight = createContext<number | null>(null);
 
 /**
  * A phone stack screen and the tab bar its route draws. The four tab roots
@@ -19,13 +21,16 @@ export const SharedTabBarHeight = createContext<number | null>(null);
  */
 export function PhoneTabScreen({ route, children }: { route: { name: string }; children: React.ReactElement }) {
     const shared = useContext(SharedTabBarHeight);
+    const sharedHeader = useContext(SharedTabHeaderHeight);
     const path = `/${route.name}`;
     const active = tabForPath(path);
     if (!active) return children;
+    const root = isTabRootPath(path);
     return (
         <YStack flex={1}>
+            {root && sharedHeader !== null && <YStack height={sharedHeader} flexShrink={0} />}
             {children}
-            {shared !== null && isTabRootPath(path) ? <YStack height={shared} /> : <PhoneTabBar active={active} />}
+            {root && shared !== null ? <YStack height={shared} /> : <PhoneTabBar active={active} />}
         </YStack>
     );
 }

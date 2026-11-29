@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useMemo,useState,useSyncExternalStore} from 'react';
 import {router,usePathname} from 'expo-router';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {YStack} from 'tamagui';
 import {isWorkspaceListView} from '@beeline/buzz-client';
 import {getEffectiveRelayUrl,loadBuzzIdentity} from '@/auth/buzz-identity-storage';
@@ -11,9 +12,10 @@ import {workspaceRailItem} from '@/buzz/room-view-presentation';
 import {clientResetGeneration,subscribeClientReset} from '@/sync/client-reset';
 import {BuzzCommunityShell} from '@/components/buzz/CommunityRail';
 import {useIsDesktop} from '@/utils/responsive';
-import {TabHeaderHost} from './TabHeader';
+import {HEIGHT} from '@/ui/grammar';
+import {TAB_HEADER_EDGE_HEIGHT,TabHeaderHost} from './TabHeader';
 import {TAB_ROUTES,isTabRootPath,tabForPath} from './tab-routes';
-import {PhoneTabBar,SharedTabBarHeight} from './PhoneTabScreen';
+import {PhoneTabBar,SharedTabBarHeight,SharedTabHeaderHeight} from './PhoneTabScreen';
 
 /** Mounted above the phone stack, so changing tabs cannot reload its name. */
 export function WorkspaceTabShell({children}:{children:React.ReactNode}) {
@@ -47,13 +49,21 @@ function PhoneWorkspaceShell({children,phone}:{children:React.ReactNode;phone:bo
         router.replace({pathname:TAB_ROUTES[tab],params:tab==='settings'?{workspaceId:id}:{communityId:id}} as never);
     },[scope,pathname]);
     const root=isTabRootPath(pathname);
-    // A hidden bar measures zero; the roots under a pushed page keep their space.
+    const {top}=useSafeAreaInsets();
+    // Reserve the resting header before onLayout, then measure taller states such as search.
+    const [header,setHeader]=useState<number|null>(null);
+    // Hidden overlays measure zero; a tab root under a pushed page keeps its spacing.
     const [bar,setBar]=useState(0);
     return <BuzzCommunityShell communities={communities} activeCommunityId={active??null} onSelect={select}
         onAdd={()=>router.push('/beeline/community')} drawer={phone}>
         <YStack flex={1} minHeight={0}>
             <SharedTabBarHeight.Provider value={phone?bar:null}>
-                <TabHeaderHost workspaceName={workspace?.name??''} visible={root} host={phone}>{children}</TabHeaderHost>
+                <SharedTabHeaderHeight.Provider value={phone?(header??top+HEIGHT.tabBar+TAB_HEADER_EDGE_HEIGHT):null}>
+                    <TabHeaderHost workspaceName={workspace?.name??''} visible={root} host={phone}
+                        onHeightChange={height=>{if(height>0)setHeader(height);}}>
+                        {children}
+                    </TabHeaderHost>
+                </SharedTabHeaderHeight.Provider>
             </SharedTabBarHeight.Provider>
             {/* One bar over the four tab roots: switching tabs never remounts it. */}
             {phone ? <YStack position="absolute" left={0} right={0} bottom={0} display={root?'flex':'none'}

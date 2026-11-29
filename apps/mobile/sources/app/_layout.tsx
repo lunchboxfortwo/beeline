@@ -90,7 +90,7 @@ import { UpdateReadyPrompt } from '@/components/UpdateReadyPrompt';
 import { DesktopDeepLinkBridge } from '@/components/DesktopDeepLinkBridge';
 import { useIsDesktop } from '@/utils/responsive';
 import { startDesktopNotifications } from '@/push/desktop-notifications';
-import { afterFirstFrame, FirstContentDrawContext } from '@/navigation/initial-landing';
+import { afterContentReady, afterFirstFrame, FirstContentDrawContext } from '@/navigation/initial-landing';
 import { startIdentityLive } from '@/buzz/identity-live';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { latencyFrameTraceEnabled, markLatencyRouteNavigation, markLatencyTouch } from '@/buzz/latency-frame-trace';
@@ -270,7 +270,11 @@ export default function RootLayout() {
   const [drawn, setDrawn] = React.useState(false);
   const firstLayout = React.useRef<(() => void) | null>(null);
   const onContentLayout = React.useCallback(() => {
-    if (!firstLayout.current) firstLayout.current = afterFirstFrame(() => { void SplashScreen.hideAsync(); setDrawn(true); });
+    if (firstLayout.current) return;
+    firstLayout.current = afterContentReady(() => {
+      void SplashScreen.hideAsync();
+      setDrawn(true);
+    }, Platform.OS === 'android' ? fontInitialization : undefined);
   }, []);
   React.useEffect(() => () => { firstLayout.current?.(); firstLayout.current = null; }, []);
   useTauriZoom();
@@ -359,8 +363,8 @@ export default function RootLayout() {
   // Not inited
   //
 
-  // Mount the navigator on the first render. The native splash stays visible
-  // until fonts settle or the splash watchdog fires, while Expo Router needs
+  // Mount the navigator on the first render. On Android the splash stays
+  // visible until fonts settle and content has laid out. Expo Router needs
   // its first focused child before an imperative landing replace or push
   // navigation can be dispatched.
 

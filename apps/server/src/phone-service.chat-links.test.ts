@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { readRoomView } from '@beeline/api-contract/phone';
 import { PgliteDatabase, migratedDatabase } from './test-support.js';
 import { PhoneService } from './phone-service.js';
 import { backfillChatSeq } from './chat-seq.js';
@@ -97,6 +98,34 @@ describe('chat message numbers', () => {
     const second = await message(BEELINE, 'two');
     const room = await phone.readRoom(BEELINE, VIEWER);
     expect(room?.messages.find((item) => item.id === second.id)?.chatSeq).toBe(2);
+    expect(room?.chatLinks).toBeUndefined();
+  });
+});
+
+describe('RoomView chat links', () => {
+  it('ships matches, misses and redactions with the transcript for the current reader', async () => {
+    const target = await message(TRIAGE, 'Found the cause in the composer.');
+    await message(SECRET_THREAD, 'Private opening', { authorId: STRANGER });
+    await message(BEELINE, 'See ↳sending-new-message, ¶Candy-1, ↳notes and ↳missing.', { authorId: VIEWER });
+    const room = readRoomView(await phone.readRoom(BEELINE, VIEWER));
+    expect(room?.chatLinks).toEqual({
+      '↳sending-new-message': expect.objectContaining({ kind: 'thread', roomId: SENDING }),
+      '¶candy-1': expect.objectContaining({ kind: 'message', messageId: target.id, chatName: 'issues-triage' }),
+      '↳notes': { kind: 'private', key: '↳notes' },
+      '↳missing': null,
+    });
+    const member = await phone.readRoom(BEELINE, CANDY);
+    expect(member?.chatLinks?.['↳notes']).toMatchObject({ kind: 'thread', roomId: SECRET_THREAD });
+  });
+
+  it('uses the parent chat as the lookup context for thread messages', async () => {
+    await message(SENDING, 'See ↳Other-Fix.');
+    const expected = { kind: 'thread', key: '↳other-fix', parentRoomId: BEELINE };
+    expect((await phone.readRoom(SENDING, VIEWER))?.chatLinks?.['↳other-fix']).toMatchObject(expected);
+    expect((await phone.resolveChatLinks(SENDING, ['↳other-fix'], VIEWER))?.links).toEqual([
+      expect.objectContaining(expected),
+    ]);
+    expect(await phone.resolveChatLinks(SENDING, ['↳other-fix'], STRANGER)).toBeNull();
   });
 });
 
