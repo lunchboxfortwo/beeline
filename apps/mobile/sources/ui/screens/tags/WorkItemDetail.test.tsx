@@ -124,10 +124,10 @@ it('TASK-STATE-1: the task sheet sets Backlog, In progress or Done through updat
     act(() => { tree = create(<Sheet item={item} />); });
     const choice = (state: string) => host(tree, `work-state-${state}`);
     // One collapsed State row shows the value; its three choices open in place.
-    expect(host(tree, 'work-state-row').props['aria-expanded']).toBe(false);
+    expect(host(tree, 'work-state-toggle').props['aria-expanded']).toBe(false);
     expect(tree.root.findAll((node: any) => node.props.testID === 'work-state-done')).toHaveLength(0);
     act(() => host(tree, 'work-state-row').props.onPress());
-    expect(host(tree, 'work-state-row').props['aria-expanded']).toBe(true);
+    expect(host(tree, 'work-state-toggle').props['aria-expanded']).toBe(true);
     expect(['backlog', 'in-progress', 'done'].map((state) => choice(state).props['aria-checked'])).toEqual([false, true, false]);
     await act(async () => { choice('done').props.onPress(); });
     expect(work.monolithPhoneOperation).toHaveBeenCalledExactlyOnceWith('updateWorkItem', { roomId: 'room', id: 'task', state: 'done' });
@@ -439,5 +439,20 @@ it('opens the thread header assignee picker in a sheet and refreshes the board t
         expect(work.monolithPhoneOperation).toHaveBeenCalledExactlyOnceWith('updateWorkItem', { roomId: 'thread', id: 'task', assigneeId: 'agent-1' });
         expect(work.loadWorkBoard).toHaveBeenCalledWith('ws', true);
         expect(tree.root.findByType('HullModal').props.visible).toBe(false);
+    } finally { act(() => tree.unmount()); }
+});
+
+it('shows an archived thread assignee read-only in the thread header, with no picker sheet', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const ada = { pubkey: 'human-1', kind: 'human' as const, name: 'Ada' };
+    const workItem = { id: 'task', roomId: 'thread', chatId: 'chat', chatName: 'beeline', title: 'Closed', state: 'done', roomArchived: true, assignee: ada, openedBy: ada } as unknown as WorkItemView;
+    let tree: any;
+    act(() => { tree = create(<ThreadTitleBlock h={{ chatTag: '#beeline', title: 'Closed', state: 'archived', workItem, people: [ada], workspaceId: 'ws' }} />); });
+    try {
+        const assignee = host(tree, 'thread-assignee');
+        expect(assignee.type).not.toBe('Button');
+        expect(assignee.props.onPress).toBeUndefined();
+        expect(assignee.props['aria-label']).toBe('Assignee Ada');
+        expect(tree.root.findAll((node: any) => node.type === 'HullModal')).toHaveLength(0);
     } finally { act(() => tree.unmount()); }
 });

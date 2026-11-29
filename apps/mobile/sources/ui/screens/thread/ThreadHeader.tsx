@@ -115,7 +115,8 @@ export function ThreadTitleBlock({ h, openBrief, openPr, blockRef, onBlockLayout
             testID="thread-title-block">
             <WorkTitleRow v="title" arrow title={h.title} strong={mark?.state === 'needs-you'} mark={<HeaderMark h={h} />}
                 assignee={h.workItem ? h.workItem.assignee : undefined}
-                onAssignee={h.workItem ? () => setAssigneeOpen(true) : undefined} testID="thread" />
+                // An archived thread's assignee is read-only, as in the task sheet.
+                onAssignee={h.workItem && !h.workItem.roomArchived ? () => setAssigneeOpen(true) : undefined} testID="thread" />
             {h.objective || openBrief ? (
                 <ListItem padding="0" paddingLeft="3" borderLeftWidth={2} borderColor={stone ? "strongStroke" : "needsYou"} backgroundColor="transparent"
                     justifyContent="flex-start" onPress={openBrief} disabled={!openBrief}
@@ -135,7 +136,7 @@ export function ThreadTitleBlock({ h, openBrief, openPr, blockRef, onBlockLayout
             ) : null}
         </YStack>
         {/* Outside the block, so the sheet's host never takes a gap in it. */}
-        {h.workItem ? (
+        {h.workItem && !h.workItem.roomArchived ? (
             <SheetFrame open={assigneeOpen} close={() => setAssigneeOpen(false)} title="Assignee" testID="thread-assignee-sheet">
                 <WorkAssigneePicker people={h.people ?? []} selectedId={h.workItem.assignee?.pubkey ?? null} onPick={person => {
                     setAssigneeOpen(false);

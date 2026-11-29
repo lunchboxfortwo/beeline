@@ -351,25 +351,27 @@ export function WorkItemDetail({
           ) : null}
           {!item.roomArchived ? (
             <YStack testID="work-state-picker">
-              <SheetRow
-                label="State"
-                expanded={choosingState}
-                onPress={() => setChoosingState((current) => !current)}
-                right={
-                  <XStack gap={step('2')} alignItems="center">
-                    <Copy testID="work-state-value">
-                      {item.idle ? 'Idle' : STATE_LABEL[item.state]}
-                    </Copy>
-                    <Inked
-                      color="secondary"
-                      glyph={ChevronGlyph}
-                      direction={choosingState ? 'down' : 'right'}
-                      size={CHEVRON_ROW_SIZE}
-                    />
-                  </XStack>
-                }
-                testID="work-state-row"
-              />
+              {/* SheetRow has no expanded state, so the row's wrapper carries it. */}
+              <YStack aria-expanded={choosingState} accessibilityState={{ expanded: choosingState }} testID="work-state-toggle">
+                <SheetRow
+                  label="State"
+                  onPress={() => setChoosingState((current) => !current)}
+                  right={
+                    <XStack gap={step('2')} alignItems="center">
+                      <Copy testID="work-state-value">
+                        {item.idle ? 'Idle' : STATE_LABEL[item.state]}
+                      </Copy>
+                      <Inked
+                        color="secondary"
+                        glyph={ChevronGlyph}
+                        direction={choosingState ? 'down' : 'right'}
+                        size={CHEVRON_ROW_SIZE}
+                      />
+                    </XStack>
+                  }
+                  testID="work-state-row"
+                />
+              </YStack>
               {choosingState ? (
                 <YStack role="radiogroup" aria-label="State">
                   {SETTABLE_STATES.map((state, index) => (

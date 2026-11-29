@@ -111,9 +111,8 @@ export function OverlaySheet({
             {desktop ? (
                 <HullFloatingSurface
                     width="100%"
-                    // Shrink to the panel's max height so a long body scrolls and the footer stays in view.
-                    flexShrink={1}
-                    minHeight={0}
+                    // A sheet with a heading row (the task sheet) shrinks to the panel's max height, so its long body scrolls and its footer stays in view.
+                    {...(heading ? { flexShrink: 1, minHeight: 0 } : null)}
                     borderRadius="house"
                     borderWidth={1}
                     borderColor="strongStroke"
@@ -194,15 +193,13 @@ export function SheetScroll({ children }: { children: React.ReactNode }) {
 }
 
 /** One sheet row: an optional icon column, a label and an optional quiet line, then a chevron when it opens a step. */
-export function SheetRow({ icon, label, detail, onPress, testID, right, chevron = false, selected, expanded }: {
+export function SheetRow({ icon, label, detail, onPress, testID, right, chevron = false, selected }: {
     /** The leading column; omit it for a row with no leading mark. */
     icon?: React.ReactNode; label: string; detail?: string; onPress: () => void; testID?: string; right?: React.ReactNode; chevron?: boolean; selected?: boolean;
-    /** For a row that opens its choices in place: whether they are open. */
-    expanded?: boolean;
 }) {
     const step = useStep();
     return (
-        <ListItem minHeight={HEIGHT.sheetRow} paddingHorizontal="0" paddingVertical={step('2')} gap={step('3')} justifyContent="flex-start" backgroundColor="raised" onPress={onPress} aria-label={selected !== undefined && detail ? `${label}, ${detail}` : label} accessibilityRole={selected === undefined ? 'button' : 'radio'} role={selected === undefined ? 'button' : 'radio'} aria-checked={selected} aria-expanded={expanded} accessibilityState={expanded === undefined ? undefined : { expanded }} testID={testID}>
+        <ListItem minHeight={HEIGHT.sheetRow} paddingHorizontal="0" paddingVertical={step('2')} gap={step('3')} justifyContent="flex-start" backgroundColor="raised" onPress={onPress} aria-label={selected !== undefined && detail ? `${label}, ${detail}` : label} accessibilityRole={selected === undefined ? 'button' : 'radio'} role={selected === undefined ? 'button' : 'radio'} aria-checked={selected} testID={testID}>
             {icon === undefined ? null : <YStack width={28} alignItems="center">{icon}</YStack>}
             <YStack flex={1} minWidth={0} gap={step(selected === undefined ? '1' : '0')}>
                 <Copy>{label}</Copy>
