@@ -134,6 +134,7 @@ export const ROOM_VIEW_AGENT_LIMIT = 200;
  */
 export const WORKSPACE_MEMBER_PAGE_SIZE = 20;
 
+/** @public Legacy HTTP Room read deadline retained for phone contract compatibility. */
 export const ROOM_VIEW_REQUEST_TIMEOUT_MS = 8_000;
 
 
