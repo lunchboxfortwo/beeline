@@ -169,6 +169,51 @@ export function useChatComposerSend([
         activePendingAttachments.every(attachment => attachmentUploader.state(attachment) === 'uploaded');
       const updateSendStatus = () => confirmation.begin(addressesAgent);
       if (!listPreview && !filesReady) updateSendStatus();
+      // Empties the composer of what this send took. Runs once: early for an
+      // attachment send that still has to upload, otherwise after enqueue.
+      const submittedDraft = composerDraft.value;
+      let composerCleared = false;
+      const clearComposer = () => {
+        if (sendShortcut || composerCleared) return;
+        composerCleared = true;
+        const draftCleared = clearSubmittedDraft();
+        if (activeComposerDraftRef.current !== composerDraft) return;
+        if (draftCleared) {
+          const nextInputRevision = composerInputRevisionRef.current + 1;
+          composerInputRevisionRef.current = nextInputRevision;
+          // Reconcile only the remaining draft, including typing appended during send.
+          if (!composerDraft.value) composerRef.current?.clear();
+          inputTextRef.current = composerDraft.value;
+          setComposerInputRevision(nextInputRevision);
+          if (!composerDraft.value) setComposerHeight(COMPOSER_MIN_HEIGHT);
+          const end = composerDraft.value.length;
+          setInputSelection({ start: end, end });
+        }
+        replacePendingAttachments((current) =>
+          current.filter((attachment) => !activePendingAttachments.includes(attachment)),
+        );
+        setReplyTarget((current) => (current === activeReplyTarget ? null : current));
+      };
+      // An early-cleared send that never reaches the outbox puts the text,
+      // files and reply target back. Text typed since then is kept as is.
+      let messageCommitted = false;
+      const restoreComposer = () => {
+        if (!composerCleared || messageCommitted || activeComposerDraftRef.current !== composerDraft) return;
+        messageCommitted = true;
+        if (!composerDraft.value && submittedDraft) {
+          composerDraft.set(submittedDraft);
+          inputTextRef.current = submittedDraft;
+          const nextInputRevision = composerInputRevisionRef.current + 1;
+          composerInputRevisionRef.current = nextInputRevision;
+          setComposerInputRevision(nextInputRevision);
+          setInputSelection({ start: submittedDraft.length, end: submittedDraft.length });
+        }
+        replacePendingAttachments((current) => [
+          ...activePendingAttachments.filter((attachment) => !current.includes(attachment)),
+          ...current,
+        ]);
+        if (activeReplyTarget) setReplyTarget((current) => current ?? activeReplyTarget);
+      };
       // Text feedback lands in the local overlay in this same turn. Signing,
       // transport startup and outbox persistence can all take longer than a
       // frame on a cold Android device.
@@ -204,6 +249,9 @@ export function useChatComposerSend([
         } else {
           addMessages([provisional]);
           landAtOwnSend(provisionalId);
+          // Files still uploading: the composer empties in the same frame as
+          // the Loading… row instead of after the upload.
+          if (activePendingAttachments.length) clearComposer();
           await yieldToNextPaint();
         }
       }
@@ -237,6 +285,7 @@ export function useChatComposerSend([
         const dictationCancelled = () => {
           if (!dictated?.cancelled) return false;
           confirmation.cancelled();
+          restoreComposer();
           if (provisionalId) {
             sendPreview.remove(preparedEvent?.id ?? provisionalId);
             removeOptimistic(preparedEvent?.id ?? provisionalId);
@@ -331,26 +380,8 @@ export function useChatComposerSend([
         });
         landAtOwnSend(optimistic.id);
         if (activePendingAttachments.length) addMessages([optimistic]);
-        if (!sendShortcut) {
-          const draftCleared = clearSubmittedDraft();
-          if (activeComposerDraftRef.current === composerDraft) {
-            if (draftCleared) {
-              const nextInputRevision = composerInputRevisionRef.current + 1;
-              composerInputRevisionRef.current = nextInputRevision;
-              // Reconcile only the remaining draft, including typing appended during send.
-              if (!composerDraft.value) composerRef.current?.clear();
-              inputTextRef.current = composerDraft.value;
-              setComposerInputRevision(nextInputRevision);
-              if (!composerDraft.value) setComposerHeight(COMPOSER_MIN_HEIGHT);
-              const end = composerDraft.value.length;
-              setInputSelection({ start: end, end });
-            }
-            replacePendingAttachments((current) =>
-              current.filter((attachment) => !activePendingAttachments.includes(attachment)),
-            );
-            setReplyTarget((current) => (current === activeReplyTarget ? null : current));
-          }
-        }
+        messageCommitted = true;
+        clearComposer();
         const writeResult = await activeOutbox.send(preparedEvent.id);
         if (!writeResult) {
           confirmation.pending();
@@ -375,6 +406,7 @@ export function useChatComposerSend([
           removeOptimistic(provisionalId);
         }
         // Delivery errors stay in the outbox. Preparation errors keep the draft.
+        restoreComposer();
         confirmation.failed();
         if (isFocused() && (!preparedEvent || !activeOutbox?.get(preparedEvent.id))) {
           Modal.alert('Could not prepare message', appErrorCopy(err));
