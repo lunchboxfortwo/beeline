@@ -3,6 +3,7 @@ import { CodexPromptDelivery } from './codex-prompt-delivery.js';
 
 
 import { explainAgentProgramFailure } from './agent-command.js';
+import { escapeAntigravitySlashCommands, isAntigravityAcpHarness } from './antigravity-acp.js';
 import { harnessTurnTokens } from './harness-turn-tokens.js';
 
 import { installPiSystemPrompt, piCompactionMarker } from './pi-session-instructions.js';
@@ -304,6 +305,13 @@ export async function acpClientSessionPrompt(
   onToolCalls?: (calls: readonly ToolCallEntry[]) => void,
   _onBackgroundToolCompletion?: (call: ToolCallEntry) => void,
 ): Promise<PromptResult> {
+  if (isAntigravityAcpHarness(ctx.agentLabel)) {
+    text = typeof text === 'string'
+      ? escapeAntigravitySlashCommands(text)
+      : text.map((block) => block.type === 'text'
+        ? { ...block, text: escapeAntigravitySlashCommands(block.text) }
+        : block);
+  }
   ctx.lastPromptByteCount = typeof text === 'string' ? Buffer.byteLength(text, 'utf8') : undefined;
   const updates: SessionUpdate[] = [];
   let promptRunId: string | undefined;

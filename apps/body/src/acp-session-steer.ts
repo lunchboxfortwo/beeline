@@ -1,5 +1,6 @@
 import { harnessApprovalIntent } from '@beeline/api-contract/phone';
 import { agentMessageChunkText } from './acp-stderr-tail-max-chars.js';
+import { isAntigravityAcpHarness } from './antigravity-acp.js';
 import {
   AcpClient,
   flattenHarnessCause,
@@ -347,7 +348,9 @@ export async function acpClientHandlePermission(
   p.action = p.toolCall?.action ?? intent.action;
   p.purpose = p.toolCall?.purpose ?? intent.purpose;
   let decision: AcpPermissionDecision = ctx.autoApprove ? 'allow' : 'reject';
-  if (!ctx.autoApprove && ctx.permissionAllowlist) {
+  if (isAntigravityAcpHarness(ctx.agentLabel) && p.toolCall?.name === 'schedule') {
+    decision = 'reject';
+  } else if (!ctx.autoApprove && ctx.permissionAllowlist) {
     try {
       decision = ctx.permissionAllowlist(p) ? 'allow' : 'reject';
     } catch (error) {
