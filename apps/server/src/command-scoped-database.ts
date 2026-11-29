@@ -11,6 +11,7 @@ export class CommandScopedDatabase implements SqlDatabase {
   run<T>(database: SqlDatabase, work: () => Promise<T>): Promise<T> { return this.scope.run(database, work); }
   get active(): boolean { return this.scope.getStore() !== undefined; }
   get backgroundWork() { return this.base.backgroundWork; }
+  get inTransaction() { return (this.scope.getStore() ?? this.base).inTransaction; }
   query<Row extends QueryResultRow = QueryResultRow>(sql: string, values?: unknown[], preparedName?: string) {
     return (this.scope.getStore() ?? this.base).query<Row>(sql, values, preparedName);
   }

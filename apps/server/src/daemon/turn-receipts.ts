@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { currentAgentInvocation } from '../agent-invocation.js';
 import { assertMemberTranscript } from '../message-origin.js';
+import { pgJsonText } from '../postgres-text.js';
 import { beginAgentSignInCards } from '../agent-sign-in.js';
 import { noteAgentNeedsOwner } from '../agent-needs-owner.js';
 import { type CommittedTurnLiveRow } from '../live.js';
@@ -86,12 +87,7 @@ import { Input,id,seconds } from './values.js';
           .update(JSON.stringify(['corner-activity', input.roomId, agentId, input.requestId, key]))
           .digest('hex')
       : id();
-    // PostgreSQL jsonb cannot store NUL or lone UTF-16 surrogates. Replace
-    // only those string characters, including nested fields, with U+FFFD.
-    // Unicode mode keeps valid surrogate pairs (emoji, for example) intact.
-    const serializedActivity = JSON.stringify(input.activity, (_key, value: unknown) =>
-      typeof value === 'string' ? value.replace(/[\u0000\uD800-\uDFFF]/gu, '\uFFFD') : value,
-    );
+    const serializedActivity = pgJsonText(JSON.stringify(input.activity));
     const activity = await ctx.database.transaction(async (database) => {
       const inserted = await database.query<{ id: string; created_at: Date }>(
         `INSERT INTO messages(id,room_id,author_id,text,presentation,request_id,activity,agent_model)

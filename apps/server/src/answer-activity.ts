@@ -1,5 +1,8 @@
 import type { SqlDatabase } from './database.js';
+import { recordStarPromptReply } from './github-star-prompt.js';
 import { assertMemberTranscript } from './message-origin.js';
+import { pgJsonText } from './postgres-text.js';
+import { observeQueuedAnswer } from './signin-funnel.js';
 
 export const MAX_REPLY_STEPS = 2_000;
 
@@ -30,13 +33,58 @@ export function replySteps(steps: unknown): string | null {
   }
   const json = JSON.stringify(steps);
   if (Buffer.byteLength(json) > MAX_REPLY_STEPS_BYTES) throw new Error('reply steps are invalid');
-  return steps.length ? json : null;
+  return steps.length ? pgJsonText(json, 'strip-nul') : null;
 }
 
-export async function recordAnswerActivity(db: SqlDatabase, agentId: string, messageId: string,
-  input: {steps?:unknown}): Promise<void> {
-  if (input.steps) await db.query('UPDATE messages SET activity=$2::jsonb WHERE id=$1 AND author_id=$3',
-    [messageId,replySteps(input.steps),agentId]);
+async function recordAnswerActivity(db: SqlDatabase, agentId: string, messageId: string, steps: unknown): Promise<void> {
+  if (!steps) return;
+  const activity = replySteps(steps);
+  const write = () => db.query('UPDATE messages SET activity=$2::jsonb WHERE id=$1 AND author_id=$3',
+    [messageId, activity, agentId]);
+  if (!db.inTransaction) {
+    await write();
+    return;
+  }
+  await db.query('SAVEPOINT answer_activity');
+  try {
+    await write();
+  } catch (error) {
+    await db.query('ROLLBACK TO SAVEPOINT answer_activity');
+    throw error;
+  } finally {
+    await db.query('RELEASE SAVEPOINT answer_activity');
+  }
+}
+
+export async function finishPublishedAnswer(db: SqlDatabase, agentId: string,
+  { roomId, requestId, steps }: { roomId: string; requestId?: string; steps?: unknown },
+  messageId?: string): Promise<void> {
+  const turn = [roomId, agentId, requestId ?? null];
+  const tasks = [
+    ...(messageId ? [
+      () => observeQueuedAnswer(db, messageId, agentId)
+        .catch(error => console.warn('[answer] optional onboarding observation omitted:', error)),
+      () => recordStarPromptReply(db, { roomId, agentId, requestId: requestId ?? '', messageId })
+        .catch(error => console.warn('[answer] optional star reply counter omitted:', error)),
+      () => recordAnswerActivity(db, agentId, messageId, steps)
+        .catch(error => console.warn('[answer] optional activity omitted:', error)),
+    ] : []),
+    () => db.query(`SELECT beeline_record_agent_answer(id,false,NULL) FROM agent_commands
+        WHERE room_id=$1 AND agent_id=$2 AND turn_request_id=$3`, turn)
+      .catch(error => console.warn('[answer] optional turn status omitted:', error)),
+    () => db.query('DELETE FROM agent_pending_attachments WHERE room_id=$1 AND agent_id=$2 AND request_id=$3', turn)
+      .catch(error => console.warn('[answer] optional media cleanup omitted:', error)),
+  ];
+  if (db.inTransaction) {
+    // Only the activity write belongs inside its savepoint on this connection.
+    for (const task of tasks) await task();
+    return;
+  }
+  const after = async () => {
+    await Promise.all(tasks.map(task => task()));
+  };
+  if (db.backgroundWork) db.backgroundWork.run(after);
+  else void after();
 }
 
 /**
