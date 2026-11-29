@@ -66,8 +66,9 @@ describe('grant request card', () => {
             expect(tree.root.findAllByType(IdentityMark)).toHaveLength(1);
             expect(tree.root.findAll((node: any) => node.props?.testID === 'chat-byline-words')).toHaveLength(0);
             expect(tree.root.findAll((node: any) => node.props?.testID === 'approval-byline-name')).toHaveLength(0);
-            // The card head keeps the time the name line no longer shows.
+            // The card head keeps the time the name line no longer shows, and wraps the full title.
             expect(frame.findAll((node: any) => node.type === 'Text' && node.props.children === ledgerStamp(1793700000))).not.toHaveLength(0);
+            expect(frame.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-title').props.numberOfLines).toBeUndefined();
         }
         // A card that continues its speaker's run leaves the gutter empty.
         expect(inRow(settled, true).root.findAllByType(IdentityMark)).toHaveLength(0);
@@ -88,18 +89,26 @@ describe('grant request card', () => {
         expect(JSON.stringify(tree.toJSON())).toContain('/private/deploy.mjs');
         expect(JSON.stringify(tree.toJSON())).toContain('Deploy Milo on squire to publish the updated site');
     });
-    it('keeps what the grant can do in view and caps the title at two lines', () => {
+    it('keeps what the grant can do in view and wraps pending and settled titles without truncation', () => {
         const updated = { ...(message as any), grantRequest: { ...(message as any).grantRequest,
             grants: [{ ...grant, action: 'Update the skill', purpose: 'apply the update', capabilities: 'Rewrites the installed skill files' }] } };
         const tree = render({ message: updated as any });
         const risk = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-risk');
         expect(risk.props.children).toBe('Rewrites the installed skill files');
+        expect(risk.props.numberOfLines).toBeUndefined();
         const title = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-title');
-        expect(title.props.numberOfLines).toBe(2);
+        expect(title.props.numberOfLines).toBeUndefined();
         const toggle = tree.root.find((node: any) => node.props.testID === 'grant-grant-1-details-toggle' && typeof node.props.onPress === 'function');
         act(() => { toggle.props.onPress(); });
         const texts = tree.root.findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children);
         expect(texts.filter((text: unknown) => text === 'Rewrites the installed skill files')).toHaveLength(2);
+
+        const settled = { ...(message as any), grantRequest: { ...(message as any).grantRequest,
+            grants: [{ ...grant, action: 'SSH to chad as firstmate to inspect worker logs', status: 'approved',
+                decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
+        const settledTree = render({ message: settled as any });
+        const settledTitle = settledTree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-title');
+        expect(settledTitle.props.numberOfLines).toBeUndefined();
     });
 
     it('names the asking agent in its own hue on a pending card', () => {

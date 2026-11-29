@@ -192,7 +192,7 @@ export function AppSignInCard({ message, agentName, canConnect, onConnect, busy 
   const app = message.appSignIn!;
   if (app.status === 'connected')
     return (
-      <TranscriptCard tier="record" title={`${app.name} connected · ${agentName} continues`}
+      <TranscriptCard tier="record" wrapTitle title={`${app.name} connected · ${agentName} continues`}
         identity={<AppMark name={app.name} domain={app.domain} logo={app.logo} size={28} />}
         testID={`app-sign-in-${app.appKey}-connected`} />
     );

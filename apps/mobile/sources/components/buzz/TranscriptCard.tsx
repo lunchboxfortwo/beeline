@@ -53,8 +53,6 @@ export type TranscriptCardProps = {
   alignSublineWithTitle?: boolean;
   title: ReactNode;
   wrapTitle?: boolean;
-  /** Cut the title to this many lines. */
-  titleLines?: number;
   /** A row above the title (an asking agent's face, name and time). */
   byline?: ReactNode;
   /** Always-visible lines under the title, kept out of a folded Details. */
@@ -123,7 +121,6 @@ export function TranscriptCard({
   alignSublineWithTitle = false,
   title,
   wrapTitle = false,
-  titleLines,
   byline,
   lead,
   subline,
@@ -187,7 +184,7 @@ export function TranscriptCard({
         {headInset > 0 && (alignSublineWithTitle || wrapTitle) ? (
           <YStack height={headInset} testID={testID ? `${testID}-title-inset` : undefined} />
         ) : null}
-        <T v="heading" numberOfLines={titleLines ?? (wrapTitle ? undefined : 1)} testID={titleTestID}>{title}</T>
+        <T v="heading" numberOfLines={wrapTitle ? undefined : 1} testID={titleTestID}>{title}</T>
         {alignSublineWithTitle && subline ? (
           <T v="meta" color="secondary" numberOfLines={sublineLines} testID={sublineTestID}>{subline}</T>
         ) : null}

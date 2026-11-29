@@ -407,6 +407,7 @@ export function AgentSignInCard({
       alignSublineWithTitle
       tier={ask ? 'ask' : 'record'}
       title={title}
+      wrapTitle
     >
       {steps ? (
         <YStack paddingHorizontal="0" paddingTop="0" paddingBottom="0" minWidth={0} testID={`${testID}-body`}>
