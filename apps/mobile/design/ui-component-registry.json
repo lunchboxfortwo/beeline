@@ -814,10 +814,12 @@
     "ui/screens/tags/NewTaskSheet.tsx": [
       "NewTaskSheet"
     ],
+    "ui/screens/tags/use-change-assignee.ts": [],
     "ui/screens/tags/work-board-dnd.ts": [],
     "ui/screens/tags/WorkAssigneePicker.tsx": [
       "WorkAssigneePicker",
-      "WorkAvatar"
+      "WorkAvatar",
+      "check"
     ],
     "ui/screens/tags/WorkBoard.tsx": [
       "AskCard",
@@ -835,8 +837,13 @@
       "rows"
     ],
     "ui/screens/tags/WorkItemDetail.tsx": [
+      "StateToggleRow",
+      "WorkEntry",
       "WorkItemDetail",
-      "WorkSheet"
+      "WorkSheet",
+      "check",
+      "footer",
+      "heading"
     ],
     "ui/screens/tags/WorkMarks.tsx": [
       "WorkStateMark"
@@ -852,13 +859,18 @@
     "ui/screens/thread/ThreadHeader.tsx": [
       "HeaderMark",
       "ThreadBar",
-      "ThreadName",
       "ThreadTitleBlock"
     ],
     "ui/screens/thread/ThreadLine.tsx": [
       "ThreadLine"
     ],
     "ui/screens/thread/useTitleBlockVisibility.ts": [],
+    "ui/screens/thread/WorkTitleRow.tsx": [
+      "ThreadName",
+      "WorkTitleRow",
+      "face",
+      "row"
+    ],
     "ui/screens/transcript/cards/ApproveDeny.tsx": [
       "ApproveDeny"
     ],

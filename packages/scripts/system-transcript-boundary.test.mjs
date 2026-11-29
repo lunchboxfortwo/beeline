@@ -87,3 +87,12 @@ test('allows a standalone body only for the row checked by the card predicate', 
     `if (hasCardBody(item)) return null; else return ${body};`,
   ]) assert.ok(check(statement).length, statement);
 });
+
+test('allows the system line only in the task sheet activity entry', () => {
+  const sheet = 'apps/mobile/sources/ui/screens/tags/WorkItemDetail.tsx';
+  const line = "import { LedgerSystemLine } from '@/components/buzz/Ledger';";
+  assert.deepEqual(inspectSystemRenders(sheet, `${line}\nfunction WorkEntry() { return <LedgerSystemLine />; }`), []);
+  assert.match(inspectSystemRenders(sheet, `${line}\nfunction WorkItemDetail() { return <LedgerSystemLine />; }`).join('\n'), /must render inside the opened pill/);
+  assert.match(inspectSystemRenders(sheet, `${line}\nfunction WorkEntry() { return <NotificationLifecycleCard />; }`).join('\n'), /must render inside the opened pill/);
+  assert.match(inspectSystemRenders('apps/mobile/sources/ui/screens/tags/WorkBoard.tsx', `${line}\nfunction WorkEntry() { return <LedgerSystemLine />; }`).join('\n'), /must render inside the opened pill/);
+});
