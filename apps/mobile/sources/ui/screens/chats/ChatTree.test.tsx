@@ -29,7 +29,7 @@ vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
 import type { ChatListItem } from '@beeline/buzz-client';
 import { ChatRow, ChatRowDivider, JoinableChats, NEW_THREAD_HOLD_MS } from './ChatTree';
 import { WorkStateMark } from '@/ui/screens/tags/WorkMarks';
-import { TextSizeContext, ThreadGlyph, type TextSize } from '@/ui/grammar';
+import { opticalCenterOffset, TextSizeContext, ThreadGlyph, type TextSize } from '@/ui/grammar';
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -152,10 +152,11 @@ it('shows the repository picture on the chat row and its thread row as ↳, name
   const host = threadRow.findAll((node: any) => typeof node.type === 'string')[0]!;
   const parts = host.children.filter((child: any) => typeof child !== 'string');
   expect(parts[0].findAllByType(ThreadGlyph)).toHaveLength(1);
+  expect(parts[0].findByType(ThreadGlyph).props.offsetY).toBe(opticalCenterOffset('meta', 'medium'));
   expect(parts[0].findByType('Svg').props).toMatchObject({ viewBox: '0 0 24 24', width: 16, height: 16 });
   expect(parts[0].findAllByType('Path').map((p: any) => p.props.d)).toEqual([
-    'M15 7L20 12L15 17',
-    'M4 1.5v6.5a4 4 0 0 0 4 4h12',
+    'M15 8.88L20 13.88L15 18.88',
+    'M4 3.38v6.5a4 4 0 0 0 4 4h12',
   ]);
   expect(parts.at(-1).findAll((node: any) => node.type === 'WorkStateMark')).toHaveLength(1);
   // The thread under the chat carries the needs-you mark; the chat row does not repeat it.
@@ -543,11 +544,12 @@ it.each(['small', 'medium', 'large'] as const)(
         expect(parts).toHaveLength(3);
         expect(parts[0].props).toMatchObject({ height: slot, alignItems: 'center' });
         expect(parts[0].findAllByType(ThreadGlyph)).toHaveLength(1);
+        const expectedOffset = opticalCenterOffset('meta', size);
+        expect(parts[0].findByType(ThreadGlyph).props.offsetY).toBe(expectedOffset);
         expect(parts[0].findByType('Svg').props).toMatchObject({ viewBox: '0 0 24 24', width: 16, height: 16 });
-        expect(parts[0].findAllByType('Path').map((p: any) => p.props.d)).toEqual([
-          'M15 7L20 12L15 17',
-          'M4 1.5v6.5a4 4 0 0 0 4 4h12',
-        ]);
+        const [headPath] = parts[0].findAllByType('Path');
+        const shaftY = Number(headPath.props.d.match(/L20 ([\d.]+)L15/)![1]);
+        expect(((shaftY - 12) / 24) * 16).toBeCloseTo(expectedOffset, 1);
         const titleText = parts[1].findAll((n: any) => n.type === 'Text')[0];
         expect(titleText.props.flex).toBeUndefined();
         expect(parts[2].props).toMatchObject({ width: 18, height: slot, alignItems: 'center', justifyContent: 'center' });

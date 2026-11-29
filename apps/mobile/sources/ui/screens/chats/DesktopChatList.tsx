@@ -110,7 +110,7 @@ function WaitingRow({ item, corner, now, onOpenThread }: {
   return (
     <Row twoLine label={`Thread ${title} in ${chatTitle(item)}, waiting on you`}
       onPress={() => onOpenThread(item.room.id, corner.id, corner.name)} testID={`thread-row-${corner.id}`}>
-      <XStack width={LEAD} height={line} alignItems="center" justifyContent="center"><Glyph icon={CornerDownRight} size={16} /></XStack>
+      <XStack width={LEAD} height={line} alignItems="center" justifyContent="center"><Glyph icon={CornerDownRight} size={16} alignTo="heading" /></XStack>
       <YStack flex={1} minWidth={0}>
         <XStack gap="2" alignItems="center">
           <T v="heading" color="ink" flex={1} numberOfLines={1}>{title}</T>

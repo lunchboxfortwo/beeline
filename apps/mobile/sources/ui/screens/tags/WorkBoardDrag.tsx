@@ -652,7 +652,7 @@ export function LiftedCard({ drag, item }: { drag: WorkBoardDrag; item: WorkItem
           borderRadius="house"
         >
           <XStack flex={1} minWidth={0} gap="3" alignItems="center">
-            <Glyph icon={CornerDownRight} size={16} />
+            <Glyph icon={CornerDownRight} size={16} alignTo="meta" />
             <T v="meta" flex={1} numberOfLines={1}>
               {item.title}
             </T>

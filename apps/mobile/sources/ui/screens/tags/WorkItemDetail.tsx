@@ -402,7 +402,7 @@ export function WorkItemDetail({
           ) : null}
           {item.roomKind === 'corner' && item.id === item.roomId && onOpenThread ? (
             <SheetRow
-              icon={<Glyph icon={CornerDownRight} />}
+              icon={<Glyph icon={CornerDownRight} alignTo="body" />}
               label="Open thread"
               right={<Inked color="secondary" glyph={ChevronGlyph} size={CHEVRON_ROW_SIZE} />}
               onPress={() => onOpenThread(item)}

@@ -16,7 +16,7 @@ vi.mock('@/buzz/agent-display', () => ({ resolveAgentDisplayIdentity: (pubkey: s
 import { ChannelSuggestionMenu, MentionSuggestionMenu } from './MentionSuggestionMenu';
 import { CHANNEL_MENTION_PUBKEY } from '@/buzz/room-participants';
 import { channelSuggestionCandidates } from '@/buzz/channel-suggestions';
-import { ThreadGlyph } from '@/ui/grammar';
+import { opticalCenterOffset, TextSizeContext, ThreadGlyph, typeStyle, type TextSize } from '@/ui/grammar';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -78,55 +78,91 @@ it('uses one title and keeps the keyboard window at three rows with this chat fi
   expect(tree.root.findAll((node: any) => node.type === 'ListItem')[0].props.testID).toBe('channel-suggestion-beeline');
 });
 
-it('renders thread candidates from channelSuggestionCandidates with a centered ThreadGlyph beside the single-line thread name while keeping non-thread row layout unchanged', () => {
-  const candidates = channelSuggestionCandidates(
-    [
-      { id: 'r1', name: 'beeline', repositoryName: 'lunchboxfortwo/beeline' },
-      { id: 'r2', name: 'ops', repositoryName: 'lunchboxfortwo/ops' },
-    ],
-    { name: 'beeline' },
-    [{ id: 'c1', name: 'thread-glyph-center', activityAt: 1_000_000 }],
-  );
-  const threadCandidate = candidates.find((c) => c.kind === 'corner');
-  const repoCandidate = candidates.find((c) => c.kind === 'room' && c.id === 'r2');
-  expect(threadCandidate?.subtitle).toBeUndefined();
-  expect(repoCandidate?.subtitle).toBe('lunchboxfortwo/ops');
-
-  act(() => {
-    tree = create(
-      <ChannelSuggestionMenu
-        query=""
-        matches={candidates}
-        overflow={0}
-        highlightedIndex={0}
-        keyboardOpen
-        nowMs={(1_000_000 + 60) * 1000}
-        onSelect={() => undefined}
-      />,
+it.each(['small', 'medium', 'large'] as const)(
+  'anchors thread suggestion marks to the metaStrong name line with its optical offset with and without subtitles at %s text size',
+  (size: TextSize) => {
+    const candidates = channelSuggestionCandidates(
+      [
+        { id: 'r1', name: 'beeline', repositoryName: 'lunchboxfortwo/beeline' },
+        { id: 'r2', name: 'ops', repositoryName: 'lunchboxfortwo/ops' },
+      ],
+      { name: 'beeline' },
+      [{ id: 'c1', name: 'thread-glyph-center', activityAt: 1_000_000 }],
     );
-  });
+    const threadWithSubtitle = {
+      kind: 'corner' as const,
+      id: 'c2',
+      token: 'beeline/thread-with-subtitle',
+      name: 'thread-with-subtitle',
+      subtitle: '#beeline',
+      activityAt: 1_000_000,
+    };
+    const threadCandidate = candidates.find((c) => c.kind === 'corner');
+    const repoCandidate = candidates.find((c) => c.kind === 'room' && c.id === 'r2');
+    expect(threadCandidate?.subtitle).toBeUndefined();
+    expect(repoCandidate?.subtitle).toBe('lunchboxfortwo/ops');
 
-  const threadRow = row('channel-suggestion-beeline/thread-glyph-center');
-  expect(threadRow.props.alignItems).toBe('center');
-  expect(threadRow.findAllByType(ThreadGlyph)).toHaveLength(1);
-  expect(threadRow.findByType('Svg').props).toMatchObject({ viewBox: '0 0 24 24', width: 14, height: 14 });
-  expect(threadRow.findAllByType('Path').map((p: any) => p.props.d)).toEqual([
-    'M15 7L20 12L15 17',
-    'M4 1.5v6.5a4 4 0 0 0 4 4h12',
-  ]);
-  // Thread candidate carries only its single-line name and age, so the centered mark points straight at the name.
-  expect(threadRow.findAll((n: any) => n.type === 'Text').map((n: any) => n.props.children)).toEqual([
-    'thread-glyph-center',
-    '1m',
-  ]);
+    act(() => {
+      tree = create(
+        <TextSizeContext.Provider value={size}>
+          <ChannelSuggestionMenu
+            query=""
+            matches={[...candidates, threadWithSubtitle]}
+            overflow={0}
+            highlightedIndex={0}
+            keyboardOpen
+            nowMs={(1_000_000 + 60) * 1000}
+            onSelect={() => undefined}
+          />
+        </TextSizeContext.Provider>,
+      );
+    });
 
-  // Repository chat row keeps its existing centered layout with # icon and repository subtitle.
-  const repoRow = row('channel-suggestion-ops');
-  expect(repoRow.props.alignItems).toBe('center');
-  expect(repoRow.findAll((n: any) => n.type === 'Icon.Hash')).toHaveLength(1);
-  expect(repoRow.findAllByType(ThreadGlyph)).toHaveLength(0);
-  expect(repoRow.findAll((n: any) => n.type === 'Text').map((n: any) => n.props.children)).toEqual([
-    'ops',
-    'lunchboxfortwo/ops',
-  ]);
-});
+    const nameLine = typeStyle('metaStrong', size).lineHeight;
+    const markSlot = Math.max(28, nameLine);
+    const expectedInset = Math.max(0, (markSlot - nameLine) / 2);
+    const expectedOffset = opticalCenterOffset('metaStrong', size);
+
+    // Thread without subtitle: centered row, no name inset, optically shifted ThreadGlyph.
+    const singleThread = row('channel-suggestion-beeline/thread-glyph-center');
+    const singleGroup = singleThread.find((n: any) => n.type === 'XStack' && n.props.flex === 1);
+    expect(singleThread.props.alignItems).toBe('center');
+    expect(singleGroup.props.alignItems).toBe('center');
+    expect(singleThread.findAll((n: any) => n.props.testID === 'channel-suggestion-beeline/thread-glyph-center-name-inset')).toHaveLength(0);
+    expect(singleThread.find((n: any) => n.props.testID === 'channel-suggestion-beeline/thread-glyph-center-mark').props).toMatchObject({ width: 28, height: markSlot, justifyContent: 'center' });
+    expect(singleThread.findByType(ThreadGlyph).props).toMatchObject({ size: 14, offsetY: expectedOffset });
+    const [singleHead] = singleThread.findByType('Svg').findAllByType('Path');
+    const singleShaftY = Number(singleHead.props.d.match(/L20 ([\d.]+)L15/)![1]);
+    expect(((singleShaftY - 12) / 24) * 14).toBeCloseTo(expectedOffset, 1);
+    expect(singleThread.findAll((n: any) => n.type === 'Text').map((n: any) => n.props.children)).toEqual([
+      'thread-glyph-center',
+      '1m',
+    ]);
+
+    // Thread with subtitle: anchored to line 1 with the exact (markSlot - nameLine) / 2 inset and optical offset.
+    const subtitledThread = row('channel-suggestion-beeline/thread-with-subtitle');
+    const subtitledGroup = subtitledThread.find((n: any) => n.type === 'XStack' && n.props.flex === 1);
+    expect(subtitledThread.props.alignItems).toBe('center');
+    expect(subtitledGroup.props.alignItems).toBe('flex-start');
+    expect(subtitledThread.find((n: any) => n.props.testID === 'channel-suggestion-beeline/thread-with-subtitle-name-inset').props.height).toBe(expectedInset);
+    expect(subtitledThread.find((n: any) => n.props.testID === 'channel-suggestion-beeline/thread-with-subtitle-mark').props).toMatchObject({ width: 28, height: markSlot, justifyContent: 'center' });
+    expect(subtitledThread.findByType(ThreadGlyph).props).toMatchObject({ size: 14, offsetY: expectedOffset });
+    expect(subtitledThread.findAll((n: any) => n.type === 'Text').map((n: any) => n.props.children)).toEqual([
+      'thread-with-subtitle',
+      '#beeline',
+      '1m',
+    ]);
+
+    // Repository chat row keeps its existing centered layout with # icon and repository subtitle.
+    const repoRow = row('channel-suggestion-ops');
+    expect(repoRow.props.alignItems).toBe('center');
+    expect(repoRow.findAll((n: any) => n.props.testID === 'channel-suggestion-ops-name-inset')).toHaveLength(0);
+    expect(repoRow.findAll((n: any) => n.props.testID === 'channel-suggestion-ops-mark')).toHaveLength(0);
+    expect(repoRow.findAll((n: any) => n.type === 'Icon.Hash')).toHaveLength(1);
+    expect(repoRow.findAllByType(ThreadGlyph)).toHaveLength(0);
+    expect(repoRow.findAll((n: any) => n.type === 'Text').map((n: any) => n.props.children)).toEqual([
+      'ops',
+      'lunchboxfortwo/ops',
+    ]);
+  },
+);

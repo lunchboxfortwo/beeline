@@ -216,7 +216,7 @@ function OpenedCorner({
       gap="2"
       testID={`workflow-run-corner-${corner.id}`}
     >
-      <Inked<LucideProps> glyph={CornerDownRight} color="secondary" size={13} strokeWidth={1.7} />
+      <Inked<LucideProps> glyph={CornerDownRight} color="secondary" size={13} strokeWidth={1.7} alignTo="meta" />
       <T v="meta" color="ink" flex={1} minWidth={0} numberOfLines={1}>
         {named.name}
       </T>

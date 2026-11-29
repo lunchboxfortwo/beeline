@@ -136,18 +136,41 @@ export function Copy({ children, quiet = false, small = false, strong = false, a
 }
 
 /**
- * The thread glyph (↳) in a 24×24 viewBox with its horizontal arrow shaft and
- * arrowhead tip centered at y = 12 (Lucide's CornerDownRight places them at y = 15,
- * pointing below the vertical center of adjacent labels). The vertical stem starts
- * at y = 1.5 so even strong strokes (2.3) keep a 0.35-unit top cap margin without clipping.
+ * Space Grotesk's hhea metrics (ascent 984, descent -292, xHeight 489 on 1000 UPM)
+ * place a line box's geometric midpoint at cap-height center, which sits
+ * `101.5 / 1000` em above the lowercase x-height and hyphen midline.
  */
-export function ThreadGlyph({ size = 16, color = 'currentColor', strokeWidth = 1.7, testID }: {
-    size?: number; color?: ColorValue; strokeWidth?: number; testID?: string;
+const SPACE_GROTESK_X_MID_RATIO = (984 - 292 - 489) / 2000;
+
+/**
+ * Downward optical offset (in points) from a Space Grotesk line box's geometric
+ * midpoint (`lineHeight / 2`) to its lowercase x-height midline, rounded to
+ * quarter-points.
+ */
+export function opticalCenterOffset(v: Variant, textSize: TextSize): number {
+    return Math.round(TYPE_PRESETS[textSize][v].size * SPACE_GROTESK_X_MID_RATIO * 4) / 4;
+}
+
+/**
+ * The thread glyph (↳) in a 24×24 viewBox. By default its horizontal arrow shaft
+ * and arrowhead tip sit at y = 12 (box center) for standalone icon containers;
+ * when paired with an inline label (`alignTo` on `Glyph`/`Inked`), `offsetY`
+ * shifts the shaft downward in points so it points straight at Space Grotesk's
+ * lowercase x-height midline without clipping the 24-unit viewBox.
+ */
+export function ThreadGlyph({ size = 16, color = 'currentColor', strokeWidth = 1.7, offsetY = 0, testID }: {
+    size?: number; color?: ColorValue; strokeWidth?: number; offsetY?: number; testID?: string;
 }) {
+    const maxShift = Math.max(0, 24 - 17 - strokeWidth / 2 - 0.35);
+    const dy = offsetY > 0 ? Math.min(maxShift, Math.round((offsetY / size) * 24 * 100) / 100) : 0;
+    const shaftY = Math.round((12 + dy) * 100) / 100;
+    const stemStartY = Math.round((1.5 + dy) * 100) / 100;
+    const headTopY = Math.round((7 + dy) * 100) / 100;
+    const headBottomY = Math.round((17 + dy) * 100) / 100;
     return (
         <Svg width={size} height={size} viewBox="0 0 24 24" testID={testID}>
-            <Path d="M15 7L20 12L15 17" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
-            <Path d="M4 1.5v6.5a4 4 0 0 0 4 4h12" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+            <Path d={`M15 ${headTopY}L20 ${shaftY}L15 ${headBottomY}`} fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+            <Path d={`M4 ${stemStartY}v6.5a4 4 0 0 0 4 4h12`} fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
         </Svg>
     );
 }
@@ -163,11 +186,12 @@ function isThreadIcon(icon: unknown): boolean {
 
 type IconComponent = React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
 /** Icons: lucide outline at 16 or 20, 1.7 stroke, secondary; brass when it means you. */
-export function Glyph({ icon: Icon, size = 20, accent = false, color, strong = false }: { icon: IconComponent; size?: 14 | 16 | 18 | 20; accent?: boolean; color?: 'ink' | 'primaryInk' | 'removed'; strong?: boolean }) {
+export function Glyph({ icon: Icon, size = 20, accent = false, color, strong = false, alignTo }: { icon: IconComponent; size?: 14 | 16 | 18 | 20; accent?: boolean; color?: 'ink' | 'primaryInk' | 'removed'; strong?: boolean; alignTo?: Variant }) {
+    const textSize = useTextSize();
     const t = useTheme() as Record<string, { val: string } | undefined>;
     const ink = color ? t[color]?.val : accent ? t.needsYou?.val : t.secondary?.val;
     const strokeWidth = strong ? 2.3 : 1.7;
-    if (isThreadIcon(Icon)) return <ThreadGlyph size={size} color={ink} strokeWidth={strokeWidth} />;
+    if (isThreadIcon(Icon)) return <ThreadGlyph size={size} color={ink} strokeWidth={strokeWidth} offsetY={alignTo ? opticalCenterOffset(alignTo, textSize) : 0} />;
     return <Icon size={size} color={ink} strokeWidth={strokeWidth} />;
 }
 
@@ -233,7 +257,7 @@ export function Row({ label, value, detail, detailTone, icon, leading, onPress, 
     const body = (
         <XStack gap={step('3')} alignItems={right && !onPress ? 'center' : 'flex-start'} paddingVertical={step('3')} flexGrow={1} flexShrink={1} minWidth={0}>
             {leading}
-            {icon ? <YStack height={line} justifyContent="center"><Glyph icon={icon} size={18} /></YStack> : null}
+            {icon ? <YStack height={line} justifyContent="center"><Glyph icon={icon} size={18} alignTo={isThreadIcon(icon) ? (tone ? 'heading' : 'body') : undefined} /></YStack> : null}
             <YStack flex={1} minWidth={0} gap={step('1')}>
                 {tone ? <T v="heading" color={tone}>{label}</T> : <Copy>{label}</Copy>}
                 {detail ? (detailTone ? <T v="meta" color={detailTone}>{detail}</T> : <Copy small quiet>{detail}</Copy>) : null}
@@ -497,11 +521,12 @@ function useTypeStyle(v: Variant, color: ColorToken = 'ink'): import('react-nati
  * takes its ink as a colour string: draws `glyph` with the theme value of the
  * `color` token. `<Inked color="secondary" glyph={ChevronGlyph} size={14} />`.
  */
-export function Inked<P extends { color?: ColorValue }>({ color, glyph: Glyph, ...rest }: { color: ColorToken; glyph: React.ComponentType<P> } & Omit<P, 'color'>) {
+export function Inked<P extends { color?: ColorValue }>({ color, glyph: Glyph, alignTo, ...rest }: { color: ColorToken; glyph: React.ComponentType<P>; alignTo?: Variant } & Omit<P, 'color'>) {
+    const textSize = useTextSize();
     const ink = (useTheme() as Record<string, { val: string } | undefined>)[color]?.val;
     if (isThreadIcon(Glyph)) {
         const { size, strokeWidth, testID } = rest as { size?: number; strokeWidth?: number; testID?: string };
-        return <ThreadGlyph size={size} strokeWidth={strokeWidth} testID={testID} color={ink} />;
+        return <ThreadGlyph size={size} strokeWidth={strokeWidth} offsetY={alignTo ? opticalCenterOffset(alignTo, textSize) : 0} testID={testID} color={ink} />;
     }
     return <Glyph {...(rest as unknown as P)} color={ink} />;
 }
