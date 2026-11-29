@@ -1,9 +1,9 @@
 import * as React from 'react';
-import { PanResponder } from 'react-native';
+import { PanResponder, Platform } from 'react-native';
 import { YStack } from 'tamagui';
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import {
-  desktopDocumentPaneWidth, desktopImagePaneWidth, loadDesktopViewerWidth, saveDesktopViewerWidth,
+  desktopDocumentPaneWidth, desktopImagePaneWidth, initialViewerWidth, loadDesktopViewerWidth, saveDesktopViewerWidth,
   type DesktopViewerLayout,
 } from '@/buzz/desktop-workbench-state';
 
@@ -15,9 +15,10 @@ export function DesktopViewerPane({ children, initialShare = 0.48, layout = 'doc
 }) {
   const { availableWidth } = useDesktopLayout();
   const [rowWidth, setRowWidth] = React.useState<number | null>(null);
-  const [requestedWidth, setRequestedWidth] = React.useState<number | undefined>();
+  const [requestedWidth, setRequestedWidth] = React.useState(() => Platform.OS === 'web' ? initialViewerWidth(layout) : undefined);
   const dragged = React.useRef(false);
   React.useEffect(() => {
+    if (Platform.OS === 'web') return;
     let active = true;
     void loadDesktopViewerWidth(layout).then(width => {
       if (active && !dragged.current) setRequestedWidth(width);

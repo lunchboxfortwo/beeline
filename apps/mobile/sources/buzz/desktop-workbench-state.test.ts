@@ -21,6 +21,7 @@ import {
   DESKTOP_WORK_PANE_THRESHOLD,
   initialDesktopWorkPaneState,
   loadDesktopPaneWidth,
+  initialNavigationWidth, initialViewerWidth,
   loadDesktopViewerWidth,
   saveDesktopViewerWidth,
   saveDesktopPaneWidth,
@@ -252,4 +253,23 @@ describe('desktop document proportions', () => {
   it('gives the document about seven hundred pixels at the smaller desktop size', () => {
     expect(desktopDocumentPaneWidth(1280)).toBe(704);
   });
+});
+
+it('seeds all three web dividers synchronously from their own bounded preferences', () => {
+  const saved = new Map([
+    ['beeline.desktop.nav-width.v1', '900'], ['beeline.desktop.viewer-width.v1', '620'],
+    ['beeline.desktop.image-width.v1', '620'],
+  ]);
+  vi.stubGlobal('window', { localStorage: { getItem: (key: string) => saved.get(key) ?? null } });
+  try {
+    expect(initialNavigationWidth()).toBe(420);
+    expect(initialViewerWidth('document')).toBe(620);
+    expect(initialViewerWidth('image')).toBe(480);
+    vi.stubGlobal('window', { get localStorage() { throw new Error('Restricted storage'); } });
+    expect(initialNavigationWidth()).toBe(300);
+    expect(initialViewerWidth('document')).toBeUndefined();
+    expect(initialViewerWidth('image')).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

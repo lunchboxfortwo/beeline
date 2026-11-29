@@ -1,9 +1,8 @@
-import { setDesktopPaneOpen } from '@/buzz/desktop-layout-state';
 import { useTextDraft } from '@/buzz/use-text-draft';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { BuzzRigTransport } from '@/sync/transport';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { desktopWorkPaneVisibleContent, initialDesktopWorkPaneState, desktopDraftKey } from '@/buzz/desktop-workbench-state';
+import { desktopDraftKey } from '@/buzz/desktop-workbench-state';
 import { createChatAttachmentUploader, type PickedChatAttachment } from '@/buzz/chat-attachment';
 import { type MessageReplyTarget } from '@/buzz/message-reply';
 import { useCopiedToast } from '@/components/buzz/CopiedToast';
@@ -14,22 +13,18 @@ type Props = [
   decodedId: string,
   userPubkey: string,
   desktopExperience: boolean,
-  desktopAvailableWidth: number,
   outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle,
   transport: BuzzRigTransport | null,
 ];
 
 export function useChatComposerDraft([
-  decodedId, userPubkey, desktopExperience, desktopAvailableWidth, outbox, transport,
+  decodedId, userPubkey, desktopExperience, outbox, transport,
 ]: Props): [
   inputText: string,
   setDesktopDeliveryState: React.Dispatch<React.SetStateAction<"failed" | "sending" | "delivered" | null>>,
   setInputText: (update: string | ((previous: string) => string)) => void,
   setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
   setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>,
-  desktopWorkPaneRef: React.RefObject<import("@/buzz/desktop-workbench-state").DesktopWorkPaneState>,
-  setDesktopWorkPane: React.Dispatch<React.SetStateAction<import("@/buzz/desktop-workbench-state").DesktopWorkPaneState>>,
-  desktopWorkPaneContent: import("@/buzz/desktop-workbench-state").DesktopWorkPaneContent | null,
   inputSelection: { start: number; end: number; },
   dismissedMentionKey: string | null,
   optimisticDeletes: Record<string, true>,
@@ -102,19 +97,6 @@ export function useChatComposerDraft([
   activeComposerDraftRef.current = composerDraft;
 
   const [composerInputRevision, setComposerInputRevision] = useState(0);
-
-  const initialWorkPaneStateRef = useRef(initialDesktopWorkPaneState(desktopAvailableWidth));
-
-  const [desktopWorkPane, setDesktopWorkPane] = useState(initialWorkPaneStateRef.current);
-
-  const desktopWorkPaneRef = useRef(desktopWorkPane);
-
-  const desktopWorkPaneContent = desktopWorkPaneVisibleContent(desktopWorkPane);
-
-  useEffect(() => {
-    setDesktopPaneOpen(Boolean(desktopExperience && desktopWorkPaneContent));
-    return () => setDesktopPaneOpen(false);
-  }, [desktopExperience, Boolean(desktopWorkPaneContent)]);
 
   const [desktopDeliveryState, setDesktopDeliveryState] = useState<
     'sending' | 'delivered' | 'failed' | null
@@ -236,7 +218,7 @@ export function useChatComposerDraft([
   const [roomRepoNotice, setRoomRepoNotice] = useState<string | null>(null);
   return [
     inputText, setDesktopDeliveryState, setInputText, setInputSelection, setDismissedMentionKey,
-    desktopWorkPaneRef, setDesktopWorkPane, desktopWorkPaneContent, inputSelection,
+    inputSelection,
     dismissedMentionKey, optimisticDeletes,
     optimisticReactions, dismissedSlashText, setHighlightedSlashVerbIndex, composerHeight,
     setReplyTarget, reactingRef, optimisticReactionsRef, setOptimisticReactions, showReportToast,

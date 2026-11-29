@@ -454,16 +454,16 @@ describe('the desktop work pane artifact view', () => {
 
   it('opening the interactive file already in the pane starts it again', async () => {
     const game = attachment({ mimeType: 'application/vnd.beeline.game+html', name: 'race.html', title: 'Race' });
-    const room = { room: { id: 'room-1' } } as never;
+    const roomId = 'room-1';
     const open = () => ({ kind: 'artifact' as const, artifact: { attachment: game } });
     const first = open();
-    const renderer = render(<DesktopRoomInspector room={room} content={first} onClose={mocks.onClose} />);
+    const renderer = render(<DesktopRoomInspector roomId={roomId} content={first} onClose={mocks.onClose} />);
     const firstRun = renderer.root.findByType('RunnableArtifact' as any);
     // A re-render of the same open keeps the running page.
-    act(() => renderer.update(<DesktopRoomInspector room={room} content={first} onClose={mocks.onClose} />));
+    act(() => renderer.update(<DesktopRoomInspector roomId={roomId} content={first} onClose={mocks.onClose} />));
     expect(renderer.root.findByType('RunnableArtifact' as any) === firstRun).toBe(true);
     // A second Open press hands over a new selection for the same file.
-    act(() => renderer.update(<DesktopRoomInspector room={room} content={open()} onClose={mocks.onClose} />));
+    act(() => renderer.update(<DesktopRoomInspector roomId={roomId} content={open()} onClose={mocks.onClose} />));
     expect(renderer.root.findByType('RunnableArtifact' as any) === firstRun).toBe(false);
   });
 

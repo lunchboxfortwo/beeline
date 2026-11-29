@@ -120,6 +120,18 @@ function storedNumber(raw: string | null, fallback: number, kind: 'navigation' |
   return Number.isFinite(parsed) ? clampDesktopPaneWidth(kind, parsed) : fallback;
 }
 
+function readWebWidth(key: string) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function initialNavigationWidth() {
+  return storedNumber(readWebWidth(NAV_WIDTH_KEY), DESKTOP_NAV_DEFAULT_WIDTH, 'navigation');
+}
+
 export async function loadDesktopPaneWidth(kind: 'navigation' | 'inspector'): Promise<number> {
   const key = kind === 'navigation' ? NAV_WIDTH_KEY : INSPECTOR_WIDTH_KEY;
   const fallback =
@@ -196,7 +208,12 @@ export function desktopImagePaneWidth(availableWidth: number, requested = DESKTO
 const VIEWER_WIDTH_KEY = 'beeline.desktop.viewer-width.v1';
 const IMAGE_WIDTH_KEY = 'beeline.desktop.image-width.v1';
 export async function loadDesktopViewerWidth(layout: DesktopViewerLayout = 'document'): Promise<number | undefined> {
-  const raw = await AsyncStorage.getItem(layout === 'image' ? IMAGE_WIDTH_KEY : VIEWER_WIDTH_KEY);
+  return parseViewerWidth(await AsyncStorage.getItem(layout === 'image' ? IMAGE_WIDTH_KEY : VIEWER_WIDTH_KEY), layout);
+}
+export function initialViewerWidth(layout: DesktopViewerLayout) {
+  return parseViewerWidth(readWebWidth(layout === 'image' ? IMAGE_WIDTH_KEY : VIEWER_WIDTH_KEY), layout);
+}
+function parseViewerWidth(raw: string | null, layout: DesktopViewerLayout) {
   const width = raw === null ? NaN : Number(raw);
   if (!Number.isFinite(width)) return undefined;
   return layout === 'image' ? clampDesktopPaneWidth('inspector', width) : Math.max(DESKTOP_INSPECTOR_MIN_WIDTH, width);

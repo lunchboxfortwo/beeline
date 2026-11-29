@@ -5,7 +5,6 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { WorkspaceView } from '@beeline/buzz-client';
 const viewer = vi.hoisted(() => ({ relayUrl: 'https://local.invalid' }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ peekBuzzViewerContext: () => viewer, getEffectiveRelayUrl: async () => viewer.relayUrl }));
-vi.mock('@/buzz/use-desktop-parent-room', () => ({ useDesktopParentRoom: () => null }));
 vi.mock('@/buzz/github-access-surface', () => ({ useGitHubAccess: () => null }));
 const storage = vi.hoisted(() => new Map<string, string>());
 vi.mock('react-native', () => ({ AppState: { currentState: 'active' } }));
@@ -41,9 +40,8 @@ it('does not redraw a new phone chat just to observe an unused desktop profile f
   let renders = 0;
   function Chat() {
     renders++;
-    const pane = React.useRef<any>(null);
     const history = React.useRef(false);
-    useChatDesktopLayout([pane, () => {}, false, 390, 'room', 'viewer', null, undefined,
+    useChatDesktopLayout([false, 'room', 'viewer', null, undefined,
       false, null, null, null, history, 'Room', undefined, false, () => {}]);
     return <React.Fragment />;
   }
@@ -74,11 +72,10 @@ it.each([
   const surface = { room: { id: 'room', workspaceId, name: 'general' }, messages, members: [] };
   let received: WorkspaceView | null = null;
   function Chat() {
-    const pane = React.useRef<any>(null);
     const history = React.useRef(false);
-    const layout = useChatDesktopLayout([pane, () => {}, false, 390, 'room', viewerPubkey, surface as any, parent,
+    const layout = useChatDesktopLayout([false, 'room', viewerPubkey, surface as any, parent,
       dm, null, client as any, null, history, 'Room', workspaceId, picker, () => {}]);
-    received = layout[10];
+    received = layout[9];
     return <React.Fragment />;
   }
   let tree: ReturnType<typeof create>;
@@ -95,4 +92,24 @@ it.each([
   } finally {
     await act(async () => tree.unmount());
   }
+});
+
+it('places the browser in the thread immediately and refreshes it when the parent arrives', async () => {
+  let resolveParent!: (value: unknown) => void;
+  const client = { room: () => new Promise(resolve => { resolveParent = resolve; }) };
+  const content = { kind: 'computer', session: { id: 'session', access: 'selected', status: 'opening' } } as any;
+  const frames: unknown[] = [];
+  function Chat() {
+    const history = React.useRef(false);
+    const layout = useChatDesktopLayout([true, 'thread', 'viewer', null, 'parent', false, content,
+      client as any, null, history, undefined, undefined, false, () => {}]);
+    frames.push([layout[16], layout[17]]);
+    return null;
+  }
+  let tree: ReturnType<typeof create>;
+  await act(async () => { tree = create(<Chat />); });
+  expect(frames[0]).toEqual(['parent', content]);
+  await act(async () => resolveParent({ messages: [{ computerSession: { id: 'session', status: 'ready' } }] }));
+  expect(frames.at(-1)).toEqual(['parent', { kind: 'computer', session: { id: 'session', status: 'ready', access: 'selected' } }]);
+  await act(async () => tree.unmount());
 });

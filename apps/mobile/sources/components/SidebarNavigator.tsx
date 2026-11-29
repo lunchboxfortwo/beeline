@@ -1,7 +1,6 @@
-import { desktopArtifactOpening, desktopArtifactPaneLayout, subscribeDesktopArtifact, type DesktopArtifactSelection } from '@/buzz/desktop-artifact-pane';
+import { desktopArtifactOpening, desktopArtifactPaneLayout, subscribeDesktopArtifact } from '@/buzz/desktop-artifact-pane';
 import { DesktopArtifactPane } from '@/components/buzz/DesktopArtifactPane';
-import { DESKTOP_WORK_PANE_THRESHOLD } from '@/buzz/desktop-workbench-state';
-import { setDesktopPaneOpen, useDesktopLayout, setDesktopDimensions } from '@/buzz/desktop-layout-state';
+import { DesktopLayoutContext, useDesktopShellLayout } from '@/buzz/desktop-layout-state';
 import * as React from 'react';
 import { useIsDesktop, useIsTablet, useHeaderHeight } from '@/utils/responsive';
 import { SidebarView } from './SidebarView';
@@ -37,6 +36,7 @@ import {
   DESKTOP_NAV_DEFAULT_WIDTH,
   DESKTOP_NAV_MIN_WIDTH,
   DESKTOP_TRANSCRIPT_MIN_WIDTH,
+  initialNavigationWidth,
   loadDesktopPaneWidth,
   saveDesktopPaneWidth,
 } from '@/buzz/desktop-workbench-state';
@@ -73,28 +73,6 @@ const DesktopSidebarNavigator = React.memo(() => {
     !SETUP_SURFACES.includes(pathname);
   const showSessionChrome =
     isAppSurface && showsDesktopSessionChrome(inDesktopShell, isTablet, desktopSession);
-  const desktopLayout = useDesktopLayout();
-  const [document, setDocument] = React.useState<DesktopArtifactSelection | null>(null);
-  const canShowWorkPane = isDesktopLayout && desktopLayout.workPaneWidth >= DESKTOP_WORK_PANE_THRESHOLD;
-  const visibleDocument = canShowWorkPane ? document : null;
-  const artifactLayout = visibleDocument ? desktopArtifactPaneLayout(visibleDocument) : 'document';
-  React.useEffect(() => {
-    return subscribeDesktopArtifact((selection) => {
-      if (!desktopPlatform || !canShowWorkPane || pathname.startsWith('/beeline/chat/')) return false;
-      setDocument(selection);
-      return true;
-    });
-  }, [desktopPlatform, canShowWorkPane, pathname]);
-  React.useEffect(() => {
-    if (!visibleDocument) return;
-    setDesktopPaneOpen(true);
-    return () => setDesktopPaneOpen(false);
-  }, [Boolean(visibleDocument)]);
-  React.useEffect(() => {
-    if (!canShowWorkPane) setDocument(null);
-  }, [canShowWorkPane]);
-  React.useEffect(() => setDocument(null), [pathname]);
-  const showSidebar = showSessionChrome && !zenMode && desktopLayout.showRoomList;
   const { width: windowWidth } = useWindowDimensions();
 
   React.useEffect(() => {
@@ -118,10 +96,12 @@ const DesktopSidebarNavigator = React.memo(() => {
     };
   }, [inDesktopShell, pathname]);
 
-  const [storedDrawerWidth, setStoredDrawerWidth] = React.useState(DESKTOP_NAV_DEFAULT_WIDTH);
+  const [storedDrawerWidth, setStoredDrawerWidth] = React.useState(() =>
+    desktopPlatform && Platform.OS === 'web' ? initialNavigationWidth() : DESKTOP_NAV_DEFAULT_WIDTH,
+  );
   const dragStartWidth = React.useRef(storedDrawerWidth);
   React.useEffect(() => {
-    if (!desktopPlatform) return;
+    if (!desktopPlatform || Platform.OS === 'web') return;
     void loadDesktopPaneWidth('navigation').then(setStoredDrawerWidth);
   }, [desktopPlatform]);
   // Reserve room for the content pane, but only when the window is wide enough
@@ -139,10 +119,17 @@ const DesktopSidebarNavigator = React.memo(() => {
       )
     : DESKTOP_NAV_DEFAULT_WIDTH;
   const navigationWidth = showSessionChrome && !zenMode ? fullDrawerWidth : 0;
+  const layout = useDesktopShellLayout(pathname, windowWidth, navigationWidth);
+  const chatRoute = pathname.startsWith('/beeline/chat/');
+  const visibleDocument = isDesktopLayout && !chatRoute && layout.content?.kind === 'artifact' ? layout.content.artifact : null;
+  const artifactLayout = visibleDocument ? desktopArtifactPaneLayout(visibleDocument) : 'document';
+  const select = layout.select;
+  React.useEffect(() => subscribeDesktopArtifact(artifact => {
+    if (!desktopPlatform || !isDesktopLayout || chatRoute) return false;
+    return select({ type: 'open-artifact', primary: 'room', artifact }).placement === 'pane';
+  }), [desktopPlatform, isDesktopLayout, chatRoute, select]);
+  const showSidebar = showSessionChrome && !zenMode && layout.showRoomList;
   const drawerWidth = showSidebar ? navigationWidth : 0;
-  React.useEffect(() => {
-    setDesktopDimensions(windowWidth, navigationWidth);
-  }, [windowWidth, navigationWidth]);
   // fullDrawerWidth changes on every move (it derives from storedDrawerWidth,
   // which onPanResponderMove updates), so it can't be a dependency here: on
   // web, rebuilding the PanResponder mid-gesture makes react-native-web
@@ -174,51 +161,53 @@ const DesktopSidebarNavigator = React.memo(() => {
   );
 
   return (
-    <YStack flex={1}>
-      {/* On macOS Tauri desktop, a shared top strip clears traffic lights across both panes
-          so the sidebar and active content header sit on one baseline. Compact windows keep
-          PersistentHeader for Zen/Back/Forward controls. */}
-      {showSessionChrome && !isDesktop && <PersistentHeader />}
-      {showSessionChrome && isDesktop && macTauri && (
-        <XStack
-          height={MAC_TAURI_TITLEBAR_HEIGHT}
-          backgroundColor="raised"
-          borderBottomWidth={1}
-          borderColor="stroke"
-          alignItems="center"
-          data-tauri-drag-region="true"
-          testID="mac-tauri-titlebar"
-        >
-          <YStack width={92} />
-        </XStack>
-      )}
-      <YStack flex={1} minHeight={0} position="relative">
-        <XStack flex={1} minHeight={0} alignItems="stretch">
-          {showSessionChrome && (
-            <YStack width={drawerWidth} overflow="hidden" backgroundColor="canvas">
-              <SidebarView />
-            </YStack>
-          )}
-          <YStack flex={1} minWidth={0}>
-            <Slot />
-          </YStack>
-          {visibleDocument && (
-            <DesktopViewerPane key={artifactLayout} layout={artifactLayout} initialShare={0.55}>
-              <DesktopArtifactPane key={desktopArtifactOpening(visibleDocument)} {...visibleDocument} onClose={() => setDocument(null)} />
-            </DesktopViewerPane>
-          )}
-        </XStack>
-        {desktopPlatform && showSidebar && (
-          <PaneResizer
-            {...resizePan.panHandlers}
-            accessibilityLabel="Resize navigation pane"
-            edge={drawerWidth}
-            zIndex={1200}
-            testID="desktop-navigation-resizer"
-          />
+    <DesktopLayoutContext.Provider value={layout}>
+      <YStack flex={1}>
+        {/* On macOS Tauri desktop, a shared top strip clears traffic lights across both panes
+            so the sidebar and active content header sit on one baseline. Compact windows keep
+            PersistentHeader for Zen/Back/Forward controls. */}
+        {showSessionChrome && !isDesktop && <PersistentHeader />}
+        {showSessionChrome && isDesktop && macTauri && (
+          <XStack
+            height={MAC_TAURI_TITLEBAR_HEIGHT}
+            backgroundColor="raised"
+            borderBottomWidth={1}
+            borderColor="stroke"
+            alignItems="center"
+            data-tauri-drag-region="true"
+            testID="mac-tauri-titlebar"
+          >
+            <YStack width={92} />
+          </XStack>
         )}
+        <YStack flex={1} minHeight={0} position="relative">
+          <XStack flex={1} minHeight={0} alignItems="stretch">
+            {showSessionChrome && (
+              <YStack width={drawerWidth} overflow="hidden" backgroundColor="canvas">
+                <SidebarView />
+              </YStack>
+            )}
+            <YStack flex={1} minWidth={0}>
+              <Slot />
+            </YStack>
+            {visibleDocument && (
+              <DesktopViewerPane key={artifactLayout} layout={artifactLayout} initialShare={0.55}>
+                <DesktopArtifactPane key={desktopArtifactOpening(visibleDocument)} {...visibleDocument} onClose={() => select({ type: 'close' })} />
+              </DesktopViewerPane>
+            )}
+          </XStack>
+          {desktopPlatform && showSidebar && (
+            <PaneResizer
+              {...resizePan.panHandlers}
+              accessibilityLabel="Resize navigation pane"
+              edge={drawerWidth}
+              zIndex={1200}
+              testID="desktop-navigation-resizer"
+            />
+          )}
+        </YStack>
       </YStack>
-    </YStack>
+    </DesktopLayoutContext.Provider>
   );
 });
 

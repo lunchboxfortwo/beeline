@@ -1,115 +1,40 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  DESKTOP_THREE_PANE_WIDTH,
-  setDesktopDimensions,
-  setDesktopPaneOpen,
-  useDesktopLayout,
-} from './desktop-layout-state';
-import { initialDesktopWorkPaneState, transitionDesktopWorkPane } from './desktop-workbench-state';
 import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
+import { expect, it } from 'vitest';
+import { useDesktopShellLayout } from './desktop-layout-state';
 
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: {} }));
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-function readLayout() {
-  let current!: ReturnType<typeof useDesktopLayout>;
-  function Probe() {
-    current = useDesktopLayout();
+it.each([1080, 1280, 1440])('commits selection, row width and sidebar together at %i', width => {
+  const frames: ReturnType<typeof useDesktopShellLayout>[] = [];
+  function Probe({ width, route }: { width: number; route: string }) {
+    const layout = useDesktopShellLayout(route, width, 300);
+    React.useLayoutEffect(() => { frames.push(layout); });
     return null;
   }
+  const render = (width: number, route = '/beeline/chat/room') => React.createElement(Probe, { width, route });
   let tree!: ReturnType<typeof create>;
-  act(() => {
-    tree = create(React.createElement(Probe));
+  act(() => { tree = create(render(width)); });
+  const last = () => frames[frames.length - 1];
+  const open = () => last().select({
+    type: 'open-artifact', primary: 'room', artifact: { markdown: { title: 'Example', text: '', revision: 1 } },
   });
-  return {
-    get: () => current,
-    unmount: () => act(() => tree.unmount()),
-  };
-}
-
-describe('desktop layout state', () => {
-  beforeEach(() => {
-    setDesktopPaneOpen(false);
-    setDesktopDimensions(0, 0);
+  act(() => { open(); });
+  expect(frames).toHaveLength(2);
+  expect(last()).toMatchObject({
+    showRoomList: width >= 1280, workPaneWidth: width - 300,
+    availableWidth: width >= 1280 ? width - 300 : width, content: { kind: 'artifact' },
   });
-
-  it('keeps the left sidebar open when opening the RHS pane on wide desktop screens (>= 1280px)', () => {
-    const probe = readLayout();
-    try {
-      act(() => setDesktopDimensions(1440, 300));
-      act(() => setDesktopPaneOpen(true));
-      expect(probe.get()).toMatchObject({
-        availableWidth: 1140,
-        windowWidth: 1440,
-        paneOpen: true,
-        showRoomList: true,
-      });
-
-      act(() => setDesktopDimensions(DESKTOP_THREE_PANE_WIDTH, 300));
-      expect(probe.get().showRoomList).toBe(true);
-    } finally {
-      probe.unmount();
-    }
-  });
-
-  it('auto-hides the left sidebar below 1280px while the RHS pane is open and restores it on close', () => {
-    const probe = readLayout();
-    try {
-      act(() => setDesktopDimensions(1080, 300));
-      expect(probe.get().showRoomList).toBe(true);
-
-      act(() => setDesktopPaneOpen(true));
-      expect(probe.get().showRoomList).toBe(false);
-
-      expect(probe.get()).toMatchObject({
-        availableWidth: 1080,
-        workPaneWidth: 780,
-        windowWidth: 1080,
-        paneOpen: true,
-        showRoomList: false,
-      });
-
-      act(() => setDesktopPaneOpen(false));
-      expect(probe.get().showRoomList).toBe(true);
-      expect(probe.get().availableWidth).toBe(780);
-    } finally {
-      probe.unmount();
-    }
-  });
-
-  it.each([
-    { mode: 'direct', widths: [900] },
-    { mode: 'stepwise', widths: [1180, 1080, 900] },
-  ])('closes a wide image pane once when resizing to 900 ($mode)', ({ widths }) => {
-    const probe = readLayout();
-    try {
-      act(() => setDesktopDimensions(1440, 300));
-      const image = { url: 'https://example.com/fixture.png', name: 'fixture.png', mimeType: 'image/png', size: 8192 };
-      let { state } = transitionDesktopWorkPane(initialDesktopWorkPaneState(probe.get().workPaneWidth), {
-        type: 'open-artifact', artifact: { attachment: image }, primary: 'room',
-      });
-      expect(state.content).toMatchObject({ kind: 'artifact' });
-      act(() => setDesktopPaneOpen(true));
-      for (const width of widths) {
-        act(() => setDesktopDimensions(width, 300));
-        state = transitionDesktopWorkPane(state, { type: 'resize', width: probe.get().workPaneWidth }).state;
-        if (width > 900) {
-          expect(state.content).toMatchObject({ kind: 'artifact' });
-          expect(probe.get().availableWidth).toBe(width);
-        }
-      }
-
-      expect(state).toEqual({ widthMode: 'narrow', content: null });
-      act(() => setDesktopPaneOpen(false));
-      expect(probe.get()).toMatchObject({ availableWidth: 600, workPaneWidth: 600, showRoomList: true });
-      expect(transitionDesktopWorkPane(state, {
-        type: 'open-artifact', artifact: { attachment: image }, primary: 'room',
-      }).placement).toBe('primary');
-    } finally {
-      probe.unmount();
-    }
-  });
+  act(() => { last().select({ type: 'close' }); });
+  expect(last()).toMatchObject({ showRoomList: true, content: null, availableWidth: width - 300 });
+  act(() => { open(); });
+  act(() => tree.update(render(900)));
+  expect(last()).toMatchObject({ showRoomList: true, content: null, availableWidth: 600 });
+  act(() => tree.update(render(width + 24)));
+  expect(last().content).toBeNull();
+  act(() => { open(); });
+  act(() => tree.update(render(width, '/another-room')));
+  expect(last().content).toBeNull();
+  act(() => tree.unmount());
 });
