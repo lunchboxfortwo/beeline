@@ -970,3 +970,49 @@ it('rebuilds the per-turn rules from a late brief for a harness without a sessio
     await f.session.dispose();
   }
 });
+
+it('keeps a newer brief when an older restore read finishes during the branch refresh', async () => {
+  const f = await fixture(true);
+  f.config.agentBinary = 'claude-agent-acp';
+  const context = f.session.resources.context as Record<string, unknown>;
+  context.repository = { resolution: 'repository', key: 'owner/repo', remote: 'https://example.test/repo.git', targetBranch: 'main' };
+  const restore = { featureBranch: 'feature/corner-room', lifecycle: {} };
+  context.restore = restore;
+  const briefed = {
+    ...restore,
+    brief: { revision: 1, spec: '## Intent\n\nFix it.', repositoryWork: true, attachments: [] },
+  };
+  let finishOldRead!: () => void;
+  const restoreReads: Array<() => Promise<unknown>> = [
+    // The read started after the previous turn answers last, with no brief.
+    () => new Promise((done) => { finishOldRead = () => done(restore); }),
+    async () => briefed,
+  ];
+  f.execute.mockImplementation(async (name) => {
+    if (name === 'getCornerRestoreState') return restoreReads.shift()?.() ?? pendingRead(name);
+    if (name === 'getRoomGitHubToken') {
+      // The branch refresh is still running when the old read lands.
+      await vi.waitFor(() => expect(f.session.resources.context.restore).toBe(briefed));
+      finishOldRead();
+      await new Promise((done) => setImmediate(done));
+      throw new Error('no token');
+    }
+    return pendingRead(name);
+  });
+  const item = (briefRevision?: number) =>
+    ({ ...f.item, source: { ...f.item.source, contextSeen: { briefRevision } } }) as AgentCommand;
+  try {
+    await f.session.start(item());
+    await f.session.deliver(item(), []);
+    const folder = f.session.folder();
+    await execFileAsync('git', ['init', '--initial-branch=main', folder]);
+    await execFileAsync('git', ['-C', folder, 'remote', 'add', 'origin', 'https://example.test/repo.git']);
+    await f.session.deliver(item(1), []);
+    const prompt = f.prompt.mock.calls.at(-1)![1] as unknown as string;
+    expect(prompt).toContain('These code threads rules replace the earlier thread rules for code threads:');
+    expect(prompt).toContain('Open the pull request with gh.');
+    expect(prompt).toContain(CORNER_AUTHOR_CONTRACT);
+  } finally {
+    await f.session.dispose();
+  }
+});

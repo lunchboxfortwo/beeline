@@ -116,8 +116,17 @@ export class SessionResources {
 
   /** The thread's restore state, including its current brief. */
   refreshRestore(): Promise<void> {
-    return this.load('restore', () => this.options.api.execute('getCornerRestoreState', { cornerId: this.options.placeId }));
+    const read = ++this.restoreReads;
+    // Only the newest read stores the brief, so an older read finishing late cannot bring back an old brief.
+    return this.load(
+      'restore',
+      () => this.options.api.execute('getCornerRestoreState', { cornerId: this.options.placeId }),
+      undefined,
+      () => read === this.restoreReads,
+    );
   }
+
+  private restoreReads = 0;
 
   /** Open threads of this place's chat; also re-read after each turn, which may open one. */
   refreshThreads(): Promise<void> {
