@@ -16,15 +16,21 @@ const cases = [
   ['phone', 'composer', { with: 'reply' }], ['phone', 'composer', { with: 'files' }], ['phone', 'composer', { with: 'both' }],
   ['desktop', 'pdf', {}], ['desktop', 'pdf-stall', { wait: 33_000 }], ['desktop', 'game', {}], ['desktop', 'image', {}],
   ['desktop', 'browser', { type: true }],
+  ['phone', 'game-nav', { wait: 6000 }], ['desktop', 'game-nav', { wait: 6000 }],
 ];
 // ONLY=composer limits the run to one view.
 const only = process.env.ONLY;
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
-const states = ['artifact-pdf-loading', 'artifact-pdf-failed', 'artifact-viewer-pdf', 'desktop-artifact-pdf', 'computer-session-typing-ring'];
+const states = ['artifact-pdf-loading', 'artifact-pdf-failed', 'artifact-viewer-pdf', 'desktop-artifact-pdf', 'computer-session-typing-ring', 'runnable-artifact-navigation-stopped', 'runnable-artifact-reopen'];
 
 async function shoot([surface, view, options], [palette, theme, themeLabel]) {
   const context = await browser.newContext(surface === 'phone' ? phone : wide);
   const page = await context.newPage();
+  // game-nav: the play page loads, then tries to open another page.
+  await page.route('https://games.proof.test/**', (route) => route.fulfill({ contentType: 'text/html',
+    body: new URL(route.request().url()).pathname.startsWith('/play/')
+      ? '<!doctype html><body style="background:#1c1917;color:#fafaf9">Race<script>setTimeout(()=>{location.href="https://games.proof.test/elsewhere"},800)</script>'
+      : '<!doctype html><body>Another page' }));
   const query = new URLSearchParams({ view, theme, palette, ...(surface === 'desktop' ? { desktop: '1' } : {}),
     ...(options.kb ? { kb: '1' } : {}), ...(options.with ? { with: options.with } : {}) });
   const name = `${surface}-${view}${options.kb ? '-keyboard' : ''}${options.with ? `-${options.with}` : ''}${options.type ? '-typing' : ''}-${themeLabel}`;

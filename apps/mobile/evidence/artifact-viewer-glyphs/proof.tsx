@@ -1,7 +1,7 @@
 // Proof entry for the artifact-viewer-glyphs change. Not imported by the
 // shipped app. It mounts the production viewers, browser viewer and composer
 // with a controlled byte transport:
-//   ?view=pdf|pdf-stall|game|image|text|code|browser|composer
+//   ?view=pdf|pdf-stall|game|game-nav|image|text|code|browser|composer
 //   &theme=light|dark &palette=stone|brass &desktop=1
 // Run through Expo web with serve.mjs; see README.md.
 import 'react-native-get-random-values';
@@ -63,6 +63,9 @@ LiveConnection.prototype.request = (async (name: string, body: { objectId?: stri
     const file = files[body.objectId as FileId];
     return { objectId: body.objectId, sha256: file.sha256, mimeType: file.mimeType, size: file.size, expiresAt: Date.now() + 3600000 };
   }
+  // game-nav: a play link on a stand-in isolated host. shots.mjs serves a page there
+  // that tries to open another page, so the viewer reaches its blocked-navigation state.
+  if (name === 'readMediaPlayback' && view === 'game-nav') return { url: `https://games.proof.test/play/${body.objectId}` };
   if (name === 'openComputerSession') return { access: `proof.${Date.now() + 3600000}` };
   if (name === 'reportDiagnostics' || name === 'funnelOnboarding') return {};
   throw new Error(`Unexpected proof operation: ${name}`);
@@ -75,6 +78,7 @@ const pick: Record<string, AttachmentReference> = {
   pdf: attachment('11111111-1111-4111-8111-111111111111', 'launch-plan.pdf', 'launch-plan.pdf'),
   'pdf-stall': attachment('22222222-2222-4222-8222-222222222222', 'launch-plan.pdf', 'launch-plan.pdf'),
   game: attachment('33333333-3333-4333-8333-333333333333', 'orbit.html', 'orbit.html'),
+  'game-nav': attachment('33333333-3333-4333-8333-333333333333', 'orbit.html', 'orbit.html'),
   image: attachment('44444444-4444-4444-8444-444444444444', 'cover.png', 'cover.png'),
   text: attachment('55555555-5555-4555-8555-555555555555', 'notes.txt', 'notes.txt'),
 };
