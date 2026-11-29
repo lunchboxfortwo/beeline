@@ -13,6 +13,8 @@ vi.mock('@/ui/grammar', async () => {
     Btn: (p: any) => createElement('Button', { 'aria-label': p.label, ...p }, p.children),
     SheetScroll: (p: any) => createElement('ScrollView', p, p.children),
     SheetFrame: (p: any) => (p.open ? createElement('Sheet', { testID: p.testID, title: p.title }, p.children) : null),
+    Glyph: (p: any) => createElement('Glyph', p),
+    SheetRow: (p: any) => createElement('SheetRow', { 'aria-label': p.label, 'aria-checked': p.selected, ...p }),
   };
 });
 
@@ -57,7 +59,7 @@ it('creates a UUID backlog task with chosen chat, title, optional objective, and
     // Pick assignee
     act(() => { host('new-task-assignee-toggle').props.onPress(); });
     act(() => {
-      tree.root.find((node: any) => node.props['aria-label'] === 'Assign to Ruby').props.onPress();
+      host('work-assignee-agent-1').props.onPress();
     });
     // Submit
     await act(async () => { await host('new-task-submit').props.onPress(); });
