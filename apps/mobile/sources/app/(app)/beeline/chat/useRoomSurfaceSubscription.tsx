@@ -1,3 +1,4 @@
+import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import type { MessageSendState } from '@/buzz/message-outbox';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { useEffect, type MutableRefObject } from 'react';
@@ -670,7 +671,8 @@ export function useRoomSurfaceSubscription([
             const prefetched = openingPrefetch;
             openingPrefetch = null;
             const readStamp = prefetched ? 0 : nextSurfaceStamp();
-            const view = await (prefetched ? prefetched : nextRoomClient.room(channelId));
+            const openingRead = prefetched ? await prefetched : null;
+            const view = openingRead?.view ?? await nextRoomClient.room(channelId);
             logLiveTrace('room-read-end', traces);
             markRoomOpen('room-read-end', view.messages.at(-1)?.id);
             markRoomOpenWeight(view);
@@ -681,6 +683,7 @@ export function useRoomSurfaceSubscription([
               router.replace('/');
               return;
             }
+            if (view.chatLinks) sharedChatLinkStore().seed(view.room.id, view.chatLinks, openingRead?.readStamp ?? readStamp);
             roomReadStampRef.current = readStamp;
             reading = false;
             setTransport(nextTransport);

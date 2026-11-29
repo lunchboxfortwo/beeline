@@ -1,3 +1,4 @@
+import { nextSurfaceStamp } from './surface-clock';
 import { subscribeClientReset } from '@/sync/client-reset';
 import { CHAT_LINK_TOKEN_LIMIT, type ChatLinkView, type ChatLinksView, type RoomChatLinks } from '@beeline/api-contract/phone';
 
@@ -16,7 +17,7 @@ export type ChatLinkStore = {
   /** The answer for one token's key, or undefined while unknown. */
   read(roomId: string, key: string): ChatLinkEntry | undefined;
   /** Remember the answers that arrived with a Room snapshot. */
-  seed(roomId: string, links: RoomChatLinks): void;
+  seed(roomId: string, links: RoomChatLinks, readStamp?: number): void;
   /** Ask the server about a token written in this chat, once per session. */
   request(roomId: string, token: { readonly text: string; readonly key: string }): void;
   /** Ask again about tokens whose last read failed, e.g. after reconnect. */
@@ -30,7 +31,7 @@ export function createChatLinkStore(
   resolve: ChatLinkResolver,
   schedule: (flush: () => void) => void = (flush) => { void Promise.resolve().then(flush); },
 ): ChatLinkStore {
-  const entries = new Map<string, ChatLinkEntry>();
+  const entries = new Map<string, { value: ChatLinkEntry; readStamp: number }>();
   const asked = new Set<string>();
   const queued = new Map<string, Map<string, string>>();
   // Tokens whose read failed. They stay unknown (plain text), not no-match,
@@ -39,6 +40,7 @@ export function createChatLinkStore(
   const listeners = new Set<() => void>();
   let flushScheduled = false;
   let generation = 0;
+  let resetStamp = 0;
   const id = (roomId: string, key: string) => `${roomId}\0${key}`;
   const notify = () => { for (const listener of [...listeners]) listener(); };
 
@@ -64,6 +66,7 @@ export function createChatLinkStore(
       const all = [...tokens.entries()];
       for (let start = 0; start < all.length; start += CHAT_LINK_TOKEN_LIMIT) {
         const slice = all.slice(start, start + CHAT_LINK_TOKEN_LIMIT);
+        const readStamp = nextSurfaceStamp();
         resolve(roomId, slice.map(([, text]) => text)).then(
           (view) => {
             // An answer read for the previous account is dropped.
@@ -73,8 +76,8 @@ export function createChatLinkStore(
             for (const [key] of slice) {
               const entryId = id(roomId, key);
               asked.delete(entryId);
-              if (entries.has(entryId)) continue;
-              entries.set(entryId, byKey.get(key) ?? null);
+              if ((entries.get(entryId)?.readStamp ?? -1) > readStamp) continue;
+              entries.set(entryId, { value: byKey.get(key) ?? null, readStamp });
               changed = true;
             }
             if (changed) notify();
@@ -94,16 +97,17 @@ export function createChatLinkStore(
   };
 
   return {
-    read: (roomId, key) => entries.get(id(roomId, key)),
-    seed(roomId, links) {
+    read: (roomId, key) => entries.get(id(roomId, key))?.value,
+    seed(roomId, links, readStamp = nextSurfaceStamp()) {
+      if (readStamp < resetStamp) return;
       let changed = false;
       for (const [key, entry] of Object.entries(links)) {
         if (entry === undefined) continue;
         const entryId = id(roomId, key);
-        if (entries.get(entryId) !== entry) {
-          entries.set(entryId, entry);
-          changed = true;
-        }
+        const current = entries.get(entryId);
+        if (current && current.readStamp > readStamp) continue;
+        entries.set(entryId, { value: entry, readStamp });
+        if (current?.value !== entry) changed = true;
         if (queued.get(roomId)?.delete(key)) asked.delete(entryId);
         failed.delete(entryId);
       }
@@ -115,6 +119,7 @@ export function createChatLinkStore(
     },
     reset() {
       generation += 1;
+      resetStamp = nextSurfaceStamp();
       entries.clear();
       asked.clear();
       queued.clear();

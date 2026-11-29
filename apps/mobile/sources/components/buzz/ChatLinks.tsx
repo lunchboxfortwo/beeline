@@ -37,8 +37,8 @@ function useChatLinkEntry(surface: ChatLinkSurface | null, text: string, key: st
     [surface],
   );
   const entry = useSyncExternalStore(subscribe, () => {
-    const seeded = surface?.roomLinks?.[key];
-    return seeded !== undefined ? seeded : surface?.store.read(surface.roomId, key);
+    const current = surface?.store.read(surface.roomId, key);
+    return current !== undefined ? current : surface?.roomLinks?.[key];
   });
   useEffect(() => {
     if (surface && entry === undefined) surface.store.request(surface.roomId, { text, key });

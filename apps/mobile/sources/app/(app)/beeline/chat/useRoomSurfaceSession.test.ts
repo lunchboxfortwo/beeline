@@ -1,6 +1,9 @@
 import { controls, roomView, Harness, stubFrameScheduler, flushMicrotasks, flushEffects, fixtureScope1 } from './test-support-useRoomSurfaceSession.test-support.js';
 import * as React from 'react';
 import { SurfaceRegistry } from '@/buzz/surface-registry';
+import { sharedChatLinkStore } from '@/buzz/chat-link-store';
+import { nextSurfaceStamp } from '@/buzz/surface-clock';
+import * as transport from '@/sync/transport/room-view-client';
 import { roomTransitionWork } from '@/buzz/room-transition-work';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -85,6 +88,42 @@ describe('useRoomSurfaceSession', () => {
     expect(session.roomSurface?.messages[0]?.id).toBe('target');
     expect(controls.transportCount).toBe(1);
     await act(async () => renderer.unmount());
+  });
+
+  it('keeps a newer history revocation when the prefetched opening response arrives late', async () => {
+    const store = sharedChatLinkStore();
+    const roomId = 'room-a';
+    const id = 'b'.repeat(64);
+    const other = 'c'.repeat(64);
+    const target = { kind: 'thread' as const, name: 'Notes', roomId: 'thread', parentRoomId: roomId };
+    store.reset();
+    store.seed(roomId, { [other]: null }, nextSurfaceStamp());
+    let finish!: (view: RoomView) => void;
+    const read = vi.spyOn(transport, 'readPushedMonolithRoom').mockImplementationOnce(
+      () => new Promise(resolve => { finish = resolve; }),
+    );
+    controls.hotViewer = true;
+    controls.cached = roomView(roomId);
+    prefetchPushRoom('late-links', roomId);
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(React.createElement(Harness, {
+        channelId: roomId, notificationResponseId: 'late-links', capture: () => {},
+      })); });
+      await flushEffects();
+      expect(read).toHaveBeenCalledWith(roomId);
+      store.seed(roomId, { [id]: null }, nextSurfaceStamp());
+      await act(async () => { finish({ ...roomView(roomId), chatLinks: {
+        [id]: { ...target, key: id }, [other]: { ...target, key: other },
+      } }); });
+      await flushEffects();
+      expect(store.read(roomId, id)).toBeNull();
+      expect(store.read(roomId, other)).toMatchObject({ name: 'Notes' });
+    } finally {
+      read.mockRestore();
+      await act(async () => renderer.unmount());
+      store.reset();
+    }
   });
 
   it('publishes the Room immediately and saves after the actual route transition ends', async () => {
