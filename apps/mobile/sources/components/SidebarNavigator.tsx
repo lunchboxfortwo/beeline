@@ -1,4 +1,4 @@
-import { desktopArtifactOpening, subscribeDesktopArtifact, type DesktopArtifactSelection } from '@/buzz/desktop-artifact-pane';
+import { desktopArtifactOpening, desktopArtifactPaneLayout, subscribeDesktopArtifact, type DesktopArtifactSelection } from '@/buzz/desktop-artifact-pane';
 import { DesktopArtifactPane } from '@/components/buzz/DesktopArtifactPane';
 import { DESKTOP_WORK_PANE_THRESHOLD } from '@/buzz/desktop-workbench-state';
 import { setDesktopPaneOpen, useDesktopLayout, setDesktopAvailableWidth } from '@/buzz/desktop-layout-state';
@@ -75,6 +75,7 @@ const DesktopSidebarNavigator = React.memo(() => {
     isAppSurface && showsDesktopSessionChrome(inDesktopShell, isTablet, desktopSession);
   const desktopLayout = useDesktopLayout();
   const [document, setDocument] = React.useState<DesktopArtifactSelection | null>(null);
+  const artifactLayout = document ? desktopArtifactPaneLayout(document) : 'document';
   React.useEffect(() => {
     return subscribeDesktopArtifact((selection) => {
       if (!desktopPlatform || !isDesktopLayout || pathname.startsWith('/beeline/chat/') || desktopLayout.availableWidth < DESKTOP_WORK_PANE_THRESHOLD) return false;
@@ -196,7 +197,7 @@ const DesktopSidebarNavigator = React.memo(() => {
             <Slot />
           </YStack>
           {document && desktopLayout.availableWidth >= DESKTOP_WORK_PANE_THRESHOLD && (
-            <DesktopViewerPane initialShare={0.55}>
+            <DesktopViewerPane key={artifactLayout} layout={artifactLayout} initialShare={0.55}>
               <DesktopArtifactPane key={desktopArtifactOpening(document)} {...document} onClose={() => setDocument(null)} />
             </DesktopViewerPane>
           )}

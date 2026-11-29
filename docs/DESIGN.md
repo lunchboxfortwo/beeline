@@ -258,7 +258,7 @@ Status text has fixed grammar roles: loading captions use `meta`, sign-in status
 - **Spacing scale** (`space`): 4 · 8 · 16 · 24 · 32 · 48 (`xs`…`xxl`). `layout`: rows 64, sections 24 apart, screens start 24 below the header.
 - **Transcript rhythm:** 12 between entries in a same-speaker run, 24 at a speaker change, by proximity alone; no turn dividers. Prose shares one left content edge; stamps hang in a right gutter.
 - **Phone Room list:** each section is one card (`roomCard`: radius 14, inset 16, 8 between sections) with hairlines between rows inside it. Rows have a 68 px minimum height and a one-line `meta` preview.
-- **Desktop:** the Room list sits at the left edge. It defaults to 300 px and can be resized within 240–420 px as space allows. The app remembers a saved width. The Workspace switcher opens a 76 px overlay rail. Opening or creating a thread uses the primary view. Where space allows, the right work pane holds one opened document artifact or live browser session at a time.
+- **Desktop:** the Room list sits at the left edge. It defaults to 300 px and can be resized within 240–420 px as space allows. The app remembers a saved width. The Workspace switcher opens a 76 px overlay rail. Opening or creating a thread uses the primary view. Where space allows, the right work pane holds one opened artifact or live browser session at a time. An image pane starts at 400 px, caps at 480 px, and leaves at least 440 px for the chat. The chat remains at least as wide as the image pane. Phone and desktop contexts without an available pane use the full-screen viewer.
 - **Touch targets:** 44 pt for every control (corners door, overflow, compose, reference chips, opened-corner links).
 
 ## Elevation & Depth

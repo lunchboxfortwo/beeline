@@ -15,6 +15,7 @@ import { ChatSurfaceWorkPane } from '@/app/(app)/beeline/chat/ChatSurfaceWorkPan
 import type { DesktopWorkPaneContent } from '@/buzz/desktop-workbench-state';
 const room = { room: { id: 'room' } } as any;
 const artifact = { kind: 'artifact', artifact: { attachment: { id: 'file', name: 'report.html', mimeType: 'text/html', size: 1, url: '/file' } } } as DesktopWorkPaneContent;
+const image = { kind: 'artifact', artifact: { attachment: { id: 'image', name: 'photo.png', mimeType: 'image/png', size: 1, url: '/image' } } } as DesktopWorkPaneContent;
 const computer = { kind: 'computer', session: { id: 'browser', agentHandle: 'agent' } } as DesktopWorkPaneContent;
 let tree: ReactTestRenderer;
 async function render(content = artifact) { await act(async () => { tree = create(<DesktopRoomInspector room={room} content={content} onClose={vi.fn()} />); }); }
@@ -86,6 +87,23 @@ describe('artifact/browser-only desktop pane', () => {
     await act(async () => tree.update(<DesktopRoomInspector room={room} content={computer} onClose={vi.fn()} />));
     expect(pane().props.width).toBe(540);
     expect(fixture.save).not.toHaveBeenCalled();
+  });
+  it('opens an image at 400 px and limits its drag and resize beside the chat', async () => {
+    fixture.width = 1140;
+    await render(image);
+    expect(pane().props.width).toBe(400);
+    const pan = fixture.pan;
+    act(() => pan.onPanResponderGrant());
+    await act(async () => pan.onPanResponderRelease(null, { dx: -200 }));
+    expect(pane().props.width).toBe(480);
+    expect(fixture.save).toHaveBeenCalledWith(480);
+    fixture.width = 900;
+    await act(async () => tree.update(<DesktopRoomInspector room={room} content={image} onClose={vi.fn()} />));
+    expect(pane().props.width).toBe(450);
+    fixture.width = 760;
+    await act(async () => tree.update(<DesktopRoomInspector room={room} content={image} onClose={vi.fn()} />));
+    expect(pane().props.width).toBe(320);
+    expect(fixture.save).toHaveBeenCalledTimes(1);
   });
 });
 // Compile-time regression: a corner can never be supplied as pane content.

@@ -1,4 +1,6 @@
 import type { AttachmentReference } from '@beeline/buzz-client';
+import { artifactFormat } from '@/buzz/artifact';
+import type { DesktopViewerLayout } from '@/buzz/desktop-workbench-state';
 
 export type DesktopArtifactSelection = {
   attachment: AttachmentReference;
@@ -17,11 +19,15 @@ export type DesktopArtifactSelection = {
 
 const listeners = new Set<(selection: DesktopArtifactSelection) => boolean>();
 
+export function desktopArtifactPaneLayout({ attachment }: DesktopArtifactSelection): DesktopViewerLayout {
+  return attachment && artifactFormat(attachment.mimeType) === 'image' ? 'image' : 'document';
+}
+
 /**
  * The desktop work pane is a sibling surface of the Room route, so artifact
  * selection travels as a tiny module event — the same presentation-only
  * pattern as corner selection (`desktop-work-pane.ts`). The URL stays on the
- * Room; the pane shows the artifact sandboxed in an iframe. The pane keeps no
+ * Room; the pane renders the selected artifact. The pane keeps no
  * copy here: what it shows lives only in its one pane state.
  *
  * Returns false when no second pane took the artifact (a narrow window, a

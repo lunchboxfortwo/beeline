@@ -20,6 +20,7 @@ const INSPECTOR_WIDTH_KEY = 'beeline.desktop.inspector-width.v1';
 const DRAFT_PREFIX = 'beeline.desktop.draft.v1:';
 
 export type DesktopWorkPaneWidthMode = 'wide' | 'narrow';
+export type DesktopViewerLayout = 'document' | 'image';
 
 /** The second pane holds one thing at a time, or nothing. */
 export type DesktopWorkPaneContent =
@@ -183,13 +184,26 @@ export function desktopDocumentPaneWidth(availableWidth: number, requested = ava
   return Math.max(0, Math.min(Math.max(DESKTOP_INSPECTOR_MIN_WIDTH, requested), availableWidth - DESKTOP_TRANSCRIPT_MIN_WIDTH));
 }
 
-/** Only explicitly dragged viewer widths are restored; first open stays proportional. */
-const VIEWER_WIDTH_KEY = 'beeline.desktop.viewer-width.v1';
-export async function loadDesktopViewerWidth(): Promise<number | undefined> {
-  const raw = await AsyncStorage.getItem(VIEWER_WIDTH_KEY);
-  const width = raw === null ? NaN : Number(raw);
-  return Number.isFinite(width) ? Math.max(DESKTOP_INSPECTOR_MIN_WIDTH, width) : undefined;
+/** Images keep the chat as the primary pane, with room for its transcript. */
+export function desktopImagePaneWidth(availableWidth: number, requested = DESKTOP_INSPECTOR_DEFAULT_WIDTH): number {
+  const preferred = clampDesktopPaneWidth('inspector', requested);
+  if (!Number.isFinite(availableWidth)) return preferred;
+  return Math.max(0, Math.min(preferred, Math.floor(availableWidth / 2), availableWidth - DESKTOP_TRANSCRIPT_MIN_WIDTH));
 }
-export async function saveDesktopViewerWidth(width: number): Promise<void> {
-  await AsyncStorage.setItem(VIEWER_WIDTH_KEY, String(Math.round(width)));
+
+/** Restore only explicitly dragged widths, separately for each viewer layout. */
+const VIEWER_WIDTH_KEY = 'beeline.desktop.viewer-width.v1';
+const IMAGE_WIDTH_KEY = 'beeline.desktop.image-width.v1';
+export async function loadDesktopViewerWidth(layout: DesktopViewerLayout = 'document'): Promise<number | undefined> {
+  const raw = await AsyncStorage.getItem(layout === 'image' ? IMAGE_WIDTH_KEY : VIEWER_WIDTH_KEY);
+  const width = raw === null ? NaN : Number(raw);
+  if (!Number.isFinite(width)) return undefined;
+  return layout === 'image' ? clampDesktopPaneWidth('inspector', width) : Math.max(DESKTOP_INSPECTOR_MIN_WIDTH, width);
+}
+export async function saveDesktopViewerWidth(width: number, layout: DesktopViewerLayout = 'document'): Promise<void> {
+  if (layout === 'image') {
+    await AsyncStorage.setItem(IMAGE_WIDTH_KEY, String(clampDesktopPaneWidth('inspector', width)));
+  } else {
+    await AsyncStorage.setItem(VIEWER_WIDTH_KEY, String(Math.round(width)));
+  }
 }
