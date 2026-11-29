@@ -68,7 +68,9 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
         const verb = grant.kind === 'command' ? `Run a ${grant.script ? 'script' : 'command'}` : `${grant.kind === 'mcp' && grant.target.startsWith('connection-install:') ? 'Connect' : AGENT_GRANT_VERBS[grant.kind]} ${grant.appName ?? grant.target}`;
         // An agent-written action is the short label; the full sentence moves into Details.
         const title = grant.action ?? approvalSentence(verb, purpose);
-        const details = grant.action && purpose ? approvalSentence(grant.action, purpose) : undefined;
+        const details = grant.action && purpose ? approvalSentence(grant.action, purpose) : purpose;
+        // What the grant can do stays in view while the ask is open; the rest folds behind Details.
+        const risk = pendingGrant ? facts.find((fact) => fact.label === 'Can')?.value : undefined;
         const actions: TranscriptCardAction[] =
           pendingGrant && canDecide
             ? [
@@ -111,18 +113,20 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             testID={`grant-${grant.grantId}`}
             askingAgent={request.agent}
             agent={agent}
+            identityInCard
             wrapTitle={pendingGrant}
+            titleLines={pendingGrant ? 2 : 1}
             title={
-              <T v="heading" numberOfLines={pendingGrant ? undefined : 1} testID={`grant-${grant.grantId}-ask`}>{title}</T>
+              <T v="heading" testID={`grant-${grant.grantId}-ask`}>{title}</T>
             }
+            lead={risk ? <T v="meta" color="secondary" numberOfLines={2} testID={`grant-${grant.grantId}-risk`}>{risk}</T> : undefined}
             stamp={ledgerStamp(message.timestamp)}
             subline={`${grant.machine ? `${grant.machine} · ` : ''}${approvalAudience(request.owner, viewerPubkey)}`}
-            body={grant.action ? undefined : purpose}
             cardBody={details}
             quietBody
             foldDetails
             media={pendingGrant ? <RequestMedia message={message} /> : undefined}
-            facts={facts}
+            facts={risk ? facts.filter((fact) => fact.label !== 'Can') : facts}
             foldCode
             code={script}
             codeLabel={!grant.purpose && !grant.script && grant.kind === 'command' ? 'command' : undefined}

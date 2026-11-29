@@ -55,6 +55,25 @@ describe('grant request card', () => {
         expect(JSON.stringify(tree.toJSON())).toContain('/private/deploy.mjs');
         expect(JSON.stringify(tree.toJSON())).toContain('Deploy Milo on squire to publish the updated site');
     });
+    it('keeps what the grant can do in view and caps the title at two lines', () => {
+        const updated = { ...(message as any), grantRequest: { ...(message as any).grantRequest,
+            grants: [{ ...grant, action: 'Update the skill', purpose: 'apply the update', capabilities: 'Rewrites the installed skill files' }] } };
+        const tree = render({ message: updated as any });
+        const risk = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-risk');
+        expect(risk.props.children).toBe('Rewrites the installed skill files');
+        const title = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-title');
+        expect(title.props.numberOfLines).toBe(2);
+    });
+
+    it('folds an older request purpose into Details instead of a line above the card', () => {
+        const tree = render();
+        const texts = () => tree.root.findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children);
+        expect(texts()).not.toContain('Run the tests');
+        const toggle = tree.root.find((node: any) => node.props.testID === 'grant-grant-1-details-toggle' && typeof node.props.onPress === 'function');
+        act(() => { toggle.props.onPress(); });
+        expect(texts()).toContain('Run the tests');
+    });
+
     it('is one raised request card with Always, Once and Deny for bash with stdin', () => {
         const tree = render();
         expect(tree.root.find((node: any) => node.type === 'Card').props.backgroundColor).toBe('raised');

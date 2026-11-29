@@ -53,6 +53,12 @@ export type TranscriptCardProps = {
   alignSublineWithTitle?: boolean;
   title: ReactNode;
   wrapTitle?: boolean;
+  /** Cut the title to this many lines. */
+  titleLines?: number;
+  /** A row above the title (an asking agent's face, name and time). */
+  byline?: ReactNode;
+  /** Always-visible lines under the title, kept out of a folded Details. */
+  lead?: ReactNode;
   subline?: ReactNode;
   /** Cut the subline to this many lines (a collapsed record's first line). */
   sublineLines?: number;
@@ -111,6 +117,9 @@ export function TranscriptCard({
   alignSublineWithTitle = false,
   title,
   wrapTitle = false,
+  titleLines,
+  byline,
+  lead,
   subline,
   sublineLines,
   sublineTestID,
@@ -170,7 +179,7 @@ export function TranscriptCard({
         {headInset > 0 && (alignSublineWithTitle || wrapTitle) ? (
           <YStack height={headInset} testID={testID ? `${testID}-title-inset` : undefined} />
         ) : null}
-        <T v="heading" numberOfLines={wrapTitle ? undefined : 1} testID={titleTestID}>{title}</T>
+        <T v="heading" numberOfLines={titleLines ?? (wrapTitle ? undefined : 1)} testID={titleTestID}>{title}</T>
         {alignSublineWithTitle && subline ? (
           <T v="meta" color="secondary" numberOfLines={sublineLines} testID={sublineTestID}>{subline}</T>
         ) : null}
@@ -223,6 +232,7 @@ export function TranscriptCard({
       gap="3"
       testID={testID}
     >
+      {byline}
       {headerPress ? (
         <ListItem padding="0" minHeight={HEIGHT.control} backgroundColor="transparent" onPress={headerPress}
           accessibilityRole="button" aria-expanded={headerOpen}
@@ -232,6 +242,7 @@ export function TranscriptCard({
       ) : (
         <XStack testID={headerTestID}>{head}</XStack>
       )}
+      {lead}
       {foldDetails ? media : null}
       {foldDetails && tier === 'ask' && hasDetails ? (
         <ListItem padding="0" gap="2" minHeight={HEIGHT.control} backgroundColor="transparent"
