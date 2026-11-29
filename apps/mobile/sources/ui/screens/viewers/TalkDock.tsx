@@ -69,7 +69,7 @@ export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight,
             <YStack flexShrink={0} minHeight={44} borderRadius={open ? 'viewer' : 'full'} overflow={open ? 'hidden' : 'visible'}
                 {...(open ? null : TALK_GLYPH_SHADOW)}>
               <Motion motion={pillStyle} testID="viewer-conversation-pill">
-                <XStack flex={1} minHeight={44} borderRadius={open ? 'viewer' : 'full'} borderWidth={open ? 1 : 0} borderColor="strongStroke" backgroundColor={open ? 'raised' : 'canvas'} overflow="hidden" alignItems="center">
+                <XStack minHeight={44} borderRadius={open ? 'viewer' : 'full'} borderWidth={open ? 1 : 0} borderColor="strongStroke" backgroundColor={open ? 'raised' : 'canvas'} overflow="hidden" alignItems="center" testID="viewer-conversation-pill-frame">
                     {open ? (
                         <Btn kind="icon" label="Collapse conversation" accessibilityState={{ expanded: true }} onPress={onToggle}
                             width={44} minWidth={44} height="auto" viewerInset alignSelf="stretch" borderRadius={0}

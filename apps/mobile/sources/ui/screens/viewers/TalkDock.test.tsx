@@ -81,6 +81,8 @@ describe('Talk to agent', () => {
         expect(transcript.props).toMatchObject({ marginBottom: 9, flexShrink: 1, maxHeight: 300 });
         const pill = byId('viewer-conversation-pill');
         expect(pill.props.onLayout).toBeUndefined();
+        // The pill frame takes its composer's height: a multiline draft grows it instead of being clipped.
+        expect(byId('viewer-conversation-pill-frame').props.flex).toBeUndefined();
         const [above, below] = column.props.children;
         expect(above.props.testID).toBe('viewer-conversation-transcript');
         expect(below.props.children.props.testID).toBe('viewer-conversation-pill');

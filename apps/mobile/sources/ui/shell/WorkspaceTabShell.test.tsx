@@ -187,11 +187,11 @@ const spaces=()=>tree.root.find((node:any)=>node.type==="span"&&node.props.id===
 const byTestID=(id:string)=>tree.root.find((node:any)=>typeof node.type==='string'&&node.props.testID===id);
 
 it.each([
-    // Separator, the list's 8 px padding above and below, the 52 px tab and the home indicator.
-    [{bottom:0,fontScale:1,tasks:0},1+16+52],
-    [{bottom:34,fontScale:1,tasks:0},1+16+52+34],
+    // Separator, the list's 8 px padding, the tab's 8 px padding around glyph, gap and label, and the home indicator.
+    [{bottom:0,fontScale:1,tasks:0},1+16+8+4+20+4+19+8],
+    [{bottom:34,fontScale:1,tasks:0},1+16+8+4+20+4+19+8+34],
     // Largest native label (1.3 x 19) under a count pill outgrows the 52 px minimum.
-    [{bottom:34,fontScale:2,tasks:3},1+16+Math.ceil(4+24+4+19*1.3)+34],
+    [{bottom:34,fontScale:2,tasks:3},1+16+Math.ceil(8+4+24+4+19*1.3+8)+34],
 ])('reserves the whole tab bar on the first frame, before it is measured (%o)',async(state,expected)=>{
     Object.assign(f,state);
     await act(async()=>{tree=create(<WorkspaceTabShell><Spaces label="Workspace"/></WorkspaceTabShell>);});

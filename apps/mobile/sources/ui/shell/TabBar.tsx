@@ -25,16 +25,18 @@ const separatorHeight = 1;
 
 /**
  * The whole bar's height before it is measured: the separator, the list's
- * vertical padding, the taller of the tab's minimum and its glyph (or count
- * pill) over its label at this text size and system font scale, and the
- * bottom safe area. The shell reserves it on the first frame; a measured
- * height (zoom, rotation, a wrapped web label) replaces it.
+ * vertical padding, then the taller of the tab's minimum and its own padding
+ * around its glyph (or count pill) over its label at this text size and
+ * system font scale, and the bottom safe area. The shell reserves it on the
+ * first frame; a measured height (zoom, rotation, a wrapped web label)
+ * replaces it.
  */
 export function tabBarHeightEstimate({ textSize, fontScale, bottomInset, badge = false }: {
     textSize: TextSize; fontScale: number; bottomInset: number; badge?: boolean;
 }) {
     const label = TYPE_PRESETS[textSize].meta.line * Math.min(fontScale, labelMaxFontScale);
-    const tab = STEP['1'] + (badge ? countPillHeight : glyphHeight) + STEP['1'] + label;
+    // Tamagui's Tabs.Tab, at its default md size, pads its content by `$2` above and below.
+    const tab = STEP['2'] + STEP['1'] + (badge ? countPillHeight : glyphHeight) + STEP['1'] + label + STEP['2'];
     return Math.ceil(separatorHeight + 2 * STEP['2'] + Math.max(HEIGHT.tabBar, tab) + bottomInset);
 }
 
