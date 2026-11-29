@@ -4,7 +4,7 @@ import { readRoomViewMessage, type PhoneOperationMap } from '@beeline/api-contra
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
-import { Spinner, T, TypedView } from '@/ui/grammar';
+import { T, TypedView } from '@/ui/grammar';
 import type { AgentActivityItem } from '@/sync/transport/rig-transport';
 import { buildTurnActivity } from '@/buzz/activity-timeline';
 import type { ToolIdentityLookup } from '@/buzz/tool-identity-lookup';
@@ -92,7 +92,6 @@ function ToolLedgerLineRow({
   onPress?: () => void;
   testID?: string;
 }) {
-  const showVerdict = line.kind === 'tool';
   const accessibilityLabel = lineAccessibilityLabel(line);
   if (line.kind === 'note' && line.startupWarning) {
     return (
@@ -254,9 +253,6 @@ function ToolLedgerLineRow({
                 {line.stat.text}
               </T>
             )
-          ) : null}
-          {showVerdict && line.outcome === 'running' ? (
-            <Spinner color="secondary" testID={`activity-verdict-${line.id}`} />
           ) : null}
         </XStack>
       </YStack>

@@ -220,7 +220,7 @@ describe('one-line tool ledger', () => {
     expect(failed.props.fontFamily).toBe('SpaceGrotesk-SemiBold');
   });
 
-  it('the live turn’s last step carries the spinner, not a verdict glyph', () => {
+  it('the live turn’s running step shows the Running verb and no row spinner', () => {
     const renderer = render(
       <ActivityTimeline
         active
@@ -237,8 +237,11 @@ describe('one-line tool ledger', () => {
       />,
     );
     expandRun(renderer, 'live');
-    const spinner = renderer.root.findAll((node: any) => node.props.testID === 'activity-verdict-live')[0];
-    expect(spinner.type).toBe(Spinner);
+    expect(
+      renderer.root.findAll((node: any) => typeof node.props.testID === 'string' && node.props.testID.startsWith('activity-verdict-')),
+    ).toHaveLength(0);
+    expect(renderer.root.findAllByType(Spinner)).toHaveLength(0);
+    expect(renderer.root.findAll((node: any) => node.props.children === 'Running').length).toBeGreaterThan(0);
   });
 
   it('omits chevron and onPress on zero-detail & path-only rows while inspectable rows remain 44pt buttons', () => {
