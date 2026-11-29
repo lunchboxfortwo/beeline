@@ -1,6 +1,7 @@
 import { createTamagui } from 'tamagui';
 import { defaultConfig } from '@tamagui/config/v6';
 import { installWebControlProps } from './web-control-props';
+import { bodyTypeface, monoTypeface, strongTypeface } from '@/utils/typefaces';
 // `animations` is the driver both platforms export: CSS on web, React Native
 // animations on phones. `animationsCSS` exists only on web, so on phones every
 // Sheet threw Tamagui error 008 (no animation driver).
@@ -68,10 +69,10 @@ export const themeName = (mode: Mode, palette: Palette) => `${mode}_${palette}`;
 // Six type styles use three faces and two sizes (13 and 16) plus the title (22).
 const body = {
     ...defaultConfig.fonts.body,
-    family: 'SpaceGrotesk-Regular',
+    family: bodyTypeface,
     size: { ...defaultConfig.fonts.body.size, sm: 13, base: 16, '2xl': 22 },
     lineHeight: { ...defaultConfig.fonts.body.lineHeight, sm: 19, base: 23, '2xl': 32 },
-    face: { 400: { normal: 'SpaceGrotesk-Regular' }, 600: { normal: 'SpaceGrotesk-SemiBold' } },
+    face: { 400: { normal: bodyTypeface }, 600: { normal: strongTypeface } },
 };
 
 export const tamaguiConfig = createTamagui({
@@ -82,7 +83,7 @@ export const tamaguiConfig = createTamagui({
     // Longhand style props (paddingHorizontal, backgroundColor) are the grammar's spelling.
     settings: { ...defaultConfig.settings, onlyAllowShorthands: false },
     themes,
-    fonts: { ...defaultConfig.fonts, body, heading: body, mono: { ...body, family: 'IBMPlexMono-Regular' } },
+    fonts: { ...defaultConfig.fonts, body, heading: body, mono: { ...body, family: monoTypeface } },
 });
 
 export type AppTamaguiConfig = typeof tamaguiConfig;

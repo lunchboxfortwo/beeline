@@ -43,7 +43,7 @@ export function StoreUpdateScreen({ minimum, installed, platform }: {
 }
 
 /** Root replacement keeps sign-in, deep links and Android Back behind the gate. */
-export function StoreUpdateGate({ children, fontsReady = true, active = true }: { children: React.ReactNode; fontsReady?: boolean; active?: boolean }) {
+export function StoreUpdateGate({ children, active = true }: { children: React.ReactNode; active?: boolean }) {
   const [minimum, setMinimum] = React.useState<MobileMinimum | null>(null);
   const initialCheck = React.useRef(false);
   const lastConnection = React.useRef(-1);
@@ -68,7 +68,7 @@ export function StoreUpdateGate({ children, fontsReady = true, active = true }: 
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => true);
     return () => subscription.remove();
   }, [minimum]);
-  return fontsReady && minimum && (Platform.OS === 'android' || Platform.OS === 'ios')
+  return minimum && (Platform.OS === 'android' || Platform.OS === 'ios')
     ? <StoreUpdateScreen minimum={minimum} installed={Application.nativeApplicationVersion!} platform={Platform.OS} />
     : <>{children}</>;
 }

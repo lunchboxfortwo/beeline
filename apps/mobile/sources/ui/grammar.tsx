@@ -17,6 +17,7 @@ import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, w
 import Svg, { Circle, G, Path } from 'react-native-svg';
 import type { ColorValue, TextStyle, ViewProps, ViewStyle } from 'react-native';
 import { QR_INK, QR_PAPER, SCRIM } from '@beeline/design-tokens';
+import { bodyTypeface, monoTypeface, strongTypeface } from '@/utils/typefaces';
 export { KeyboardBody, OverlaySheet, SheetFrame, SheetRow, SheetScroll, type OverlaySheetProps } from './grammar-overlay';
 
 /**
@@ -32,10 +33,10 @@ export { SCRIM };
 export const HEIGHT = { control: 44, primary: 48, tabBar: 52, sheetRow: 56 } as const;
 
 export type Variant = 'title' | 'listTitle' | 'heading' | 'body' | 'meta' | 'metaStrong' | 'code';
-// Loaded font faces (app/_layout.tsx); Tamagui types only know its font tokens.
-const REGULAR = 'SpaceGrotesk-Regular' as any;
-const SEMIBOLD = 'SpaceGrotesk-SemiBold' as any;
-const MONO = 'IBMPlexMono-Regular' as any;
+// Tamagui types only know its font tokens.
+const REGULAR = bodyTypeface as any;
+const SEMIBOLD = strongTypeface as any;
+const MONO = monoTypeface as any;
 /** Settings → You → Text size. GrammarProvider supplies it. */
 export type TextSize = 'small' | 'medium' | 'large';
 type TypeRole = { size: number; line: number; face: any };

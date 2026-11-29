@@ -6,7 +6,36 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no" />
 <title>%WEB_TITLE%</title>
+<link rel="preload" href="/fonts/SpaceGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="/fonts/SpaceGrotesk-SemiBold.woff2" as="font" type="font/woff2" crossorigin />
 <style>
+@font-face{font-family:SpaceGrotesk-Regular;src:url("/fonts/SpaceGrotesk-Regular.woff2") format("woff2");font-display:swap}
+@font-face{font-family:SpaceGrotesk-Medium;src:url("/fonts/SpaceGrotesk-Medium.woff2") format("woff2");font-display:swap}
+@font-face{font-family:SpaceGrotesk-SemiBold;src:url("/fonts/SpaceGrotesk-SemiBold.woff2") format("woff2");font-display:swap}
+@font-face{font-family:IBMPlexMono-Regular;src:url("/fonts/IBMPlexMono-Regular.woff2") format("woff2");font-display:swap}
+@font-face{font-family:IBMPlexMono-Italic;src:url("/fonts/IBMPlexMono-Italic.woff2") format("woff2");font-display:swap}
+@font-face{font-family:IBMPlexMono-SemiBold;src:url("/fonts/IBMPlexMono-SemiBold.woff2") format("woff2");font-display:swap}
+/* Match the bundled ascent, descent and representative text width while the faces load. */
+@font-face{
+  font-family:SpaceGrotesk-Regular-Fallback;
+  src:local("Arial"),local("Liberation Sans"),local("Roboto");
+  size-adjust:108.97%;ascent-override:90.30%;descent-override:26.80%;line-gap-override:0%;
+}
+@font-face{
+  font-family:SpaceGrotesk-SemiBold-Fallback;
+  src:local("Arial Bold"),local("Liberation Sans Bold");
+  size-adjust:102.04%;ascent-override:96.43%;descent-override:28.62%;line-gap-override:0%;
+}
+@font-face{
+  font-family:SpaceGrotesk-SemiBold-Roboto-Fallback;
+  src:local("Roboto Bold");
+  size-adjust:108.01%;ascent-override:91.11%;descent-override:27.04%;line-gap-override:0%;
+}
+@font-face{
+  font-family:IBMPlexMono-Fallback;
+  src:local("Courier New"),local("Liberation Mono"),local("Droid Sans Mono");
+  size-adjust:99.98%;ascent-override:102.52%;descent-override:27.50%;line-gap-override:0%;
+}
 html,body,#root{height:100%;margin:0}body{overflow:hidden}#root{display:flex;flex:1}
 /* Native and web launch shells stay Stone until the saved theme mounts. */
 html,body{background:#fafaf9}
