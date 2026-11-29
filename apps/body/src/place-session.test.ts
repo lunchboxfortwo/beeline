@@ -880,12 +880,17 @@ it('sends a late brief’s pull request rules once without restarting the sessio
   context.repository = { resolution: 'repository', key: 'owner/repo', remote: 'file:///none', targetBranch: 'main' };
   const restore = { featureBranch: 'feature/corner-room', lifecycle: {} };
   context.restore = restore;
-  const brief = (repositoryWork: boolean) => ({
-    revision: 1, spec: '## Intent\n\nFix it.', repositoryWork, attachments: [],
+  let served: Record<string, unknown> = restore;
+  f.execute.mockImplementation((name) =>
+    name === 'getCornerRestoreState' ? Promise.resolve(served) : pendingRead(name));
+  const brief = (revision: number, repositoryWork: boolean) => ({
+    revision, spec: '## Intent\n\nFix it.', repositoryWork, attachments: [],
   });
-  const turn = async () => {
-    await f.session.start(f.item);
-    await f.session.deliver(f.item, []);
+  // The queue item names the server's brief revision; the brief itself comes from the server read.
+  const turn = async (briefRevision?: number) => {
+    const item = { ...f.item, source: { ...f.item.source, contextSeen: { briefRevision } } } as AgentCommand;
+    await f.session.start(item);
+    await f.session.deliver(item, []);
     return f.prompt.mock.calls.at(-1)![1] as unknown as string;
   };
   const replaced = 'These code threads rules replace the earlier thread rules for code threads:';
@@ -894,19 +899,21 @@ it('sends a late brief’s pull request rules once without restarting the sessio
     const systemPrompt = vi.mocked(f.client.sessionNew).mock.calls[0]![0].systemPrompt!;
     expect(systemPrompt).not.toContain(CORNER_AUTHOR_CONTRACT);
 
-    context.restore = { ...restore, brief: brief(true) };
-    f.prompt.mockRejectedValueOnce(new Error('harness failed'));
-    await expect(turn()).rejects.toThrow('harness failed');
-    const rules = await turn();
+    served = { ...restore, brief: brief(1, true) };
+    f.prompt.mockResolvedValueOnce({
+      agentText: '', stopReason: 'end_turn', updates: [], toolCalls: [], providerError: 'provider failed',
+    } as never);
+    expect(await turn(1)).toContain(replaced);
+    const rules = await turn(1);
     expect(rules).toContain(replaced);
     expect(rules).toContain('commit and push only feature/corner-room');
     expect(rules).toContain('Open the pull request with gh.');
     expect(rules).toContain(CORNER_AUTHOR_CONTRACT);
     expect(rules.indexOf(replaced)).toBeLessThan(rules.indexOf('Please answer'));
-    expect(await turn()).not.toContain(replaced);
+    expect(await turn(1)).not.toContain(replaced);
 
-    context.restore = { ...restore, brief: brief(false) };
-    const repoLess = await turn();
+    served = { ...restore, brief: brief(2, false) };
+    const repoLess = await turn(2);
     expect(repoLess).toContain(replaced);
     expect(repoLess).toContain(CORNER_RUNTIME_AUTHOR_CONTRACT);
     expect(repoLess).not.toContain('Open the pull request with gh.');

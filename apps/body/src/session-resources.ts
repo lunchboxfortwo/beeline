@@ -110,9 +110,13 @@ export class SessionResources {
       api.execute('getRoomRepositoryState', { roomId: parentRoomId ?? placeId }),
     );
     this.load('grants', () => api.execute('listAgentGrants', { agentId, roomId: placeId }));
-    if (parentRoomId)
-      this.load('restore', () => api.execute('getCornerRestoreState', { cornerId: placeId }));
+    if (parentRoomId) void this.refreshRestore();
     this.refreshThreads();
+  }
+
+  /** The thread's restore state, including its current brief. */
+  refreshRestore(): Promise<void> {
+    return this.load('restore', () => this.options.api.execute('getCornerRestoreState', { cornerId: this.options.placeId }));
   }
 
   /** Open threads of this place's chat; also re-read after each turn, which may open one. */

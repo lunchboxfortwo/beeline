@@ -78,6 +78,9 @@ import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { prepareWorkspace, roomCheckoutPath } from './workspace-checkout.js';
 import { workspaceDependenciesDir } from './dependency-generation.js';
 
+/** Results that did not reach an answer, so this turn's rule changes are sent again. */
+const UNANSWERED_STOPS = new Set(['cancelled', 'refusal', 'error']);
+
 export interface PlaceSessionOptions {
   agent: { publicKey: string; name: string };
   runtime: AgentRuntimeRecord;
@@ -760,6 +763,18 @@ export class PlaceSession {
     return installGitHubLaunchers(this.homeInput());
   }
 
+  /**
+   * Each queue item names the server's current brief revision. When the cached
+   * brief is older, read it before this turn so its rules follow the new brief;
+   * a failed read leaves the cached one.
+   */
+  private async readChangedBrief(items: readonly AgentCommand[]): Promise<void> {
+    if (!this.options.parentRoomId) return;
+    const revisions = items.flatMap((next) => next.source.contextSeen?.briefRevision ?? []);
+    if (!revisions.length || Math.max(...revisions) === this.resources.context.restore?.brief?.revision) return;
+    await this.resources.refreshRestore();
+  }
+
   /** A branch that could not be refreshed adds one note to the next prompt. */
   private async refreshFeatureBranch(): Promise<void> {
     const note = await syncFeatureBranch({
@@ -785,7 +800,7 @@ export class PlaceSession {
     const client = this.client!;
     const sessionId = this.sessionId!;
     const signal = this.retirement;
-    await this.refreshFeatureBranch();
+    await Promise.all([this.refreshFeatureBranch(), this.readChangedBrief(batch.length ? batch : [item])]);
     // A stopped machine proxy starts again at the endpoint this session holds; the turn never waits for it.
     void machineCliProxy();
     // A received picture rides inline as before, within MAX_INLINE_IMAGE_BYTES each.
@@ -868,7 +883,7 @@ export class PlaceSession {
       const reply = result.agentText.trim();
       if (CLIPROXY_SIGNED_OUT.exec(reply)?.[0] === reply) throw wall('signed-in', reply);
       // Only an answered turn counts as delivered; a failed one sends the rules again.
-      rules?.commit();
+      if (!result.providerError && !UNANSWERED_STOPS.has(result.stopReason)) rules?.commit();
     } catch (error) {
       delivery?.invalidate();
       void stream.retract();
