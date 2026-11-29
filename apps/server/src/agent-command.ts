@@ -516,11 +516,11 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
         audienceId: input.recipientId, id: input.id, text: input.text, attachments: input.attachments,
         requestId: input.sourceItem.turn_request_id, parent: input.sourceItem, replyTo: input.replyTo,
         card: input.ask ? {ask:input.ask} : undefined,
-      }, chat);
+      }, chat, false);
       return { messageId: saved.stored ? saved.id : undefined, createdAt: saved.stored ? saved.createdAt : undefined,
         queued: false, published: saved.stored, receipt: saved.receipt, woken:saved.woken, notWoken:saved.notWoken };
     }
-    if (post) return postMessage(db, input, chat);
+    if (post) return postMessage(db, input, chat, (input.presentation ?? 'message') === 'message');
     if (order) {
       if (candidates.length !== 1) return { id:parent?.id ?? hash(`order-feedback:${chat.id}:${input.authorId}`), createdAt:Math.floor(Date.now()/1000),
         feedback:`name which agent this order is for: ${audience.filter(member=>member.kind==='agent').map(member=>`@${member.handle ?? member.id}`).sort().join(', ')}` };
@@ -530,7 +530,7 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
     return insertAgentCommand(db, command!, chat);
   });
 }
-async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Promise<QueuedPostReceipt> {
+async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clearBacklog = false): Promise<QueuedPostReceipt> {
   assertMemberTranscript(input.authorId, input.presentation);
   const author = chat.members.find(member => member.id === input.authorId);
   input = author?.kind === 'agent' ? { ...input, text: modelText(repairAgentPost(input.text).text) } : input;
@@ -625,7 +625,7 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat): Prom
     if (item) commands.push(item);
     woken.push(member.handle ?? member.id);
   }
-  if (inserted && !stops.length && chat.parent_id && !chat.archived && chat.backlog && (input.presentation ?? 'message') === 'message')
+  if (clearBacklog && inserted && !stops.length && chat.parent_id && !chat.archived && chat.backlog)
     await (await import('./corner-lifecycle.js')).advanceCorner(db, chat.id, { kind: 'backlog', backlog: false });
   return { id, createdAt: Math.floor(new Date(saved.created_at).getTime() / 1000), commands, woken, stopped: stops.length > 0,
     notWoken: handles.filter(handle => !isChannelMentionToken(handle) && !explicit.some(member => member.handle === handle))
