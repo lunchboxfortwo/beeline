@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { PanResponder, Platform } from 'react-native';
 import { YStack } from 'tamagui';
+import { PaneResizer } from '@/ui/grammar-root';
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import {
   desktopDocumentPaneWidth, desktopImagePaneWidth, initialViewerWidth, loadDesktopViewerWidth, saveDesktopViewerWidth,
@@ -62,15 +63,13 @@ export function DesktopViewerPane({ children, initialShare = 0.48, layout = 'doc
       const { x, width: laidOutWidth } = event.nativeEvent.layout;
       setRowWidth(Math.round(x + laidOutWidth));
     }} testID="desktop-inspector">
-    <YStack {...(resizePan.panHandlers as object)} accessibilityLabel="Resize work pane"
-      position="absolute" left={-3} top={0} bottom={0} width={7} cursor="col-resize"
-      backgroundColor="transparent" alignItems="center" zIndex={4}
-      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+    <PaneResizer {...resizePan.panHandlers} edge={0} zIndex={4} accessibilityLabel="Resize work pane"
+      onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
       testID="desktop-inspector-resizer">
-      <YStack width={active ? 2 : 0} height="100%"
+      <YStack alignSelf="center" width={active ? 2 : 0} height="100%"
         backgroundColor={active ? 'strongStroke' : 'transparent'}
         pointerEvents="none" testID="desktop-inspector-resizer-rule" />
-    </YStack>
+    </PaneResizer>
     {children}
   </YStack>;
 }
