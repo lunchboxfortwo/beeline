@@ -722,10 +722,13 @@ const fixture = monolithFixture();
     expect(
       (await fixture.operation('updateRoom', { roomId: cornerId, name: 'bright-river-corner' })).status,
     ).toBe(204);
+    // A person's rename moves the opening line to the current name.
     expect((await markerFor(HUMAN))?.daemonFact).toMatchObject({
-      name: 'quiet-amber-corner',
+      name: 'bright-river-corner',
+      objective: 'bright-river-corner',
       sourceMessageId: sourceId,
     });
+    expect((await markerFor(HUMAN))?.systemEvent?.object).toMatchObject({ text: 'bright-river-corner', id: cornerId });
 
     // A missing source leaves an unanchored opening at the current position.
     const unmarked = await fixture.operation('createHumanCorner', {
