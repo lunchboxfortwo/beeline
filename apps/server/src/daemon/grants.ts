@@ -1,5 +1,5 @@
 import { normalizeAgentApprovalIntent } from '../tray-approval-ask.js';
-import { agentGrantAutoApproves, HOST_EMULATOR_TARGET, commandGrantMatches, grantScriptKey } from '@beeline/api-contract/agent-grants';
+import { agentGrantAutoApproves, HOST_EMULATOR_TARGET, commandGrantMatches, grantScriptKey, parseHostGrantTarget, pathGrantAllowsWrite } from '@beeline/api-contract/agent-grants';
 import { resourceRequester } from '../resource-requester.js';
 import { cornerReviewerSql } from '../corner-reviewer.js';
 import { normalizeAgentAsk } from '../tray-approval-ask.js';
@@ -113,6 +113,25 @@ import { daemonWriteResult } from './corner-messages.js';
             approved.secrets.length !== rule.secrets.length ||
             approved.secrets.some(name => !rule!.secrets.includes(name))) continue;
         if (grantScriptKey(script) !== grantScriptKey(grant.script)) continue;
+        return { grantId: grant.grantId, status: 'approved' as const, auto: true, messageId: undefined };
+      }
+    }
+    // The same holds for a machine login or a path: one Always covers the
+    // capability until it expires or is revoked. A write request needs an
+    // approval that allows write.
+    const login = kind === 'host' ? parseHostGrantTarget(target) : undefined;
+    if ((login || kind === 'path') && !requireOwnerApproval) {
+      const wantsWrite = kind === 'path' && pathGrantAllowsWrite(input.capabilities);
+      const live = await daemonListAgentGrants(ctx, agentId, input.roomId);
+      for (const grant of live.grants) {
+        if (grant.kind !== kind || grant.status !== 'approved' || grant.workspaceId !== context.workspace_id) continue;
+        if (login) {
+          const approved = parseHostGrantTarget(grant.target.trim());
+          if (!approved || approved.user !== login.user || approved.host !== login.host) continue;
+        } else {
+          if (grant.target.trim() !== target) continue;
+          if (wantsWrite && !pathGrantAllowsWrite(grant.capabilities)) continue;
+        }
         return { grantId: grant.grantId, status: 'approved' as const, auto: true, messageId: undefined };
       }
     }
