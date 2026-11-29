@@ -4,6 +4,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 const calls = vi.hoisted(() => [] as Array<[string, unknown]>);
+const platform = vi.hoisted(() => ({ OS: 'android' }));
+vi.mock('react-native', () => ({ Platform: platform }));
+vi.mock('tamagui', () => ({ YStack: 'YStack' }));
 vi.mock('react-native-reanimated', async () => {
   const ReactModule = await import('react');
   const builder: Record<string, (value: unknown) => unknown> = {};
@@ -33,5 +36,22 @@ describe('the onboarding rise-in', () => {
       reduceMotion: 'system',
     });
     expect(renderer.root.findByType('AnimatedView' as any).props.children).toBe('block');
+  });
+
+  it('leaves the browser animation in layout flow when the viewport resizes', async () => {
+    platform.OS = 'web';
+    calls.length = 0;
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<Rise order={2}>both sign-in providers</Rise>); });
+      expect(calls).toHaveLength(0);
+      expect(renderer.root.findByType('YStack' as any).props).toMatchObject({
+        className: 'onboarding-rise onboarding-rise-2',
+        children: 'both sign-in providers',
+      });
+    } finally {
+      platform.OS = 'android';
+      await act(async () => renderer?.unmount());
+    }
   });
 });

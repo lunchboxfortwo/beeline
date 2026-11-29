@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform, Pressable } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { Glyph, HEIGHT, T } from '@/ui/grammar';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
@@ -42,6 +43,21 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
     ) : null;
     if (!sender.onOpenProfile) {
         return <YStack width={HEIGHT.control} alignItems="flex-start">{face}</YStack>;
+    }
+    // Tamagui's web press handler dispatches onLongPress on ordinary clicks.
+    if (Platform.OS === 'web') {
+        return (
+            <Pressable
+                style={{ width: HEIGHT.control, minHeight: HEIGHT.control, alignItems: 'flex-start' }}
+                onPress={sender.onOpenProfile}
+                onLongPress={sender.onLongPress}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${sender.name ?? 'agent'} profile`}
+                testID="chat-byline-profile"
+            >
+                {face}
+            </Pressable>
+        );
     }
     return (
         <YStack

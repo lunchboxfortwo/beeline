@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const host = vi.hoisted(() => ({
   image: vi.fn(), text: vi.fn(), release: vi.fn(), recovery: 0,
+  platform: { OS: 'android' },
   purge: undefined as (() => void) | undefined,
 }));
-vi.mock('react-native', () => ({ Image: 'Image', ScrollView: 'ScrollView', Text: 'Text', View: 'View' }));
+vi.mock('react-native', () => ({ Platform: host.platform, Image: 'Image', ScrollView: 'ScrollView', Text: 'Text', View: 'View' }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-reanimated', () => ({ default: { View: 'AnimatedView' } }));
@@ -25,7 +26,7 @@ vi.mock('@/buzz/artifact-link', () => ({
 import { ArtifactImage, ArtifactText } from './ArtifactMedia';
 const attachment = { url: '/v1/media/11111111-1111-4111-8111-111111111111', name: 'Citrus', mimeType: 'image/jpeg', size: 1022645 };
 let tree: ReactTestRenderer | undefined;
-beforeEach(() => { vi.resetAllMocks(); host.recovery = 0; host.purge = undefined; });
+beforeEach(() => { vi.resetAllMocks(); host.recovery = 0; host.purge = undefined; host.platform.OS = 'android'; });
 afterEach(async () => { await act(async () => tree?.unmount()); tree = undefined; });
 
 // Fresh server DTOs and connection notifications are not new file demand.
@@ -144,4 +145,21 @@ describe('ArtifactImage size reporting', () => {
     onLoad({ target: { naturalWidth: 0, naturalHeight: 600 } });
     expect(onLoadImageSize).not.toHaveBeenCalled();
   });
+});
+
+it.each(['cover', 'contain'] as const)('sets the browser image source in %s mode and shows the existing decode failure state', async (fit) => {
+  host.platform.OS = 'web';
+  host.image.mockResolvedValue({ uri: 'blob:uploaded-png' });
+  const onLoadImageSize = vi.fn();
+  await act(async () => {
+    tree = create(<ArtifactImage attachment={attachment} fit={fit} testID="loaded" onLoadImageSize={onLoadImageSize} />);
+  });
+  const image = tree!.root.findByType('img');
+  expect(image.props).toMatchObject({ src: 'blob:uploaded-png', style: { objectFit: fit }, 'data-testid': 'loaded' });
+  expect(host.image).toHaveBeenCalledWith(attachment, expect.objectContaining({ preview: fit === 'cover' }));
+  act(() => image.props.onLoad({ currentTarget: { naturalWidth: 320, naturalHeight: 180 } }));
+  expect(onLoadImageSize).toHaveBeenCalledWith(320, 180);
+  act(() => image.props.onError());
+  expect(tree!.root.findAllByType('img')).toHaveLength(0);
+  expect(tree!.root.findByProps({ testID: 'artifact-image-failed' })).toBeDefined();
 });

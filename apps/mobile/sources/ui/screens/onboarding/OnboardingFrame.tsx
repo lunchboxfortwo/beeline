@@ -100,13 +100,21 @@ export function Problem({ title, message, testID }: { title?: string; message: s
 export function OnboardingFrame({ stage, back, footer, center = false, testID, children }: {
     stage?: Stage; back?: () => void; footer?: React.ReactNode; center?: boolean; testID?: string; children: React.ReactNode;
 }) {
-    const desktopWelcome = useIsDesktop() && center;
-    if (desktopWelcome) return (
-        <YStack flex={1} minHeight={0} backgroundColor="canvas" alignItems="center" justifyContent="center" paddingHorizontal="5" testID={testID}>
-            <YStack width={340} maxWidth="100%" alignItems="stretch" gap="8" testID="welcome-column">
-                {children}
-                {footer ? <Rise order={2}><YStack gap="3" paddingTop="3">{footer}</YStack></Rise> : null}
-            </YStack>
+    const desktop = useIsDesktop();
+    if (center) return (
+        <YStack flex={1} minHeight={0} backgroundColor="canvas" testID={testID}>
+            {!desktop && <SafeTop />}
+            <ScrollView flex={1} minHeight={0} contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" testID="welcome-scroll">
+                <YStack flexGrow={1} flexShrink={0} alignItems="center" justifyContent="center" paddingHorizontal="5" paddingTop={desktop ? '5' : '3'} paddingBottom="5">
+                    <YStack flexGrow={desktop ? 0 : 1} flexShrink={0} width={desktop ? 340 : '100%'} maxWidth={desktop ? '100%' : 480} gap={desktop ? '8' : '5'} testID="welcome-column">
+                        <YStack flexGrow={desktop ? 0 : 1} flexShrink={0} alignItems="center" justifyContent="center">
+                            {children}
+                        </YStack>
+                        {footer ? <Rise order={2}><YStack gap="3" paddingTop={desktop ? '3' : undefined}>{footer}</YStack></Rise> : null}
+                    </YStack>
+                </YStack>
+            </ScrollView>
+            {!desktop && <SafeBottom />}
         </YStack>
     );
     return (
@@ -120,13 +128,9 @@ export function OnboardingFrame({ stage, back, footer, center = false, testID, c
                         <YStack width={HEIGHT.control} />
                     </XStack>
                 )}
-                {center
-                    ? <YStack flex={1} minHeight={0} alignItems="center" justifyContent="center" gap="4">{children}</YStack>
-                    : (
-                        <ScrollView flex={1} minHeight={0} keyboardShouldPersistTaps="handled">
-                            <YStack gap="5" paddingBottom="4">{children}</YStack>
-                        </ScrollView>
-                    )}
+                <ScrollView flex={1} minHeight={0} keyboardShouldPersistTaps="handled">
+                    <YStack gap="5" paddingBottom="4">{children}</YStack>
+                </ScrollView>
                 {footer ? <Rise order={2}><YStack gap="3">{footer}</YStack></Rise> : null}
             </YStack>
             <SafeBottom />
