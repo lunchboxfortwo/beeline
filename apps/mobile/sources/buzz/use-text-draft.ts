@@ -3,7 +3,8 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalSto
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useDraftIdentity } from './draft-identity';
-import { TextDraft, textDraftKey } from './text-draft-store';
+import { clearWarmTextDrafts, TextDraft, textDraftKey } from './text-draft-store';
+import { subscribeClientReset } from '@/sync/client-reset';
 
 /** React state updates immediately; storage is asynchronous and debounced. */
 export function useTextDraft<T extends string | string[]>(
@@ -42,6 +43,7 @@ export function useTextDraft<T extends string | string[]>(
   }, []);
   const value = useSyncExternalStore(draft.subscribe, () => draft.value, () => draft.value);
   useEffect(() => {
+    const reset = subscribeClientReset(clearWarmTextDrafts);
     void draft.hydrate();
     const subscription = AppState.addEventListener('change', (status) => {
       if (status !== 'active') void draft.flush();
@@ -52,6 +54,7 @@ export function useTextDraft<T extends string | string[]>(
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function')
       window.addEventListener('pagehide', flush);
     return () => {
+      reset();
       subscription.remove();
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function')
         window.removeEventListener('pagehide', flush);

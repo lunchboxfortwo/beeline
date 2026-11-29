@@ -123,6 +123,8 @@ type Props = {
   onLinkInstead: (repo: RepoCandidate) => void;
   error?: string | null;
   notice?: string | null;
+  /** Place this picker’s owner choices in flow so its sheet allocates room immediately. */
+  ownerMenuInFlow?: boolean;
   /**
    * Grow the block upward so the owner menu, which hangs over the switch,
    * fits inside it. For a sheet with nothing above the switch for the menu to
@@ -157,6 +159,7 @@ export function RepositoryChoice({
   error,
   notice,
   reserveOwnerMenuSpace = false,
+  ownerMenuInFlow = false,
 }: Props) {
   const [menuHeight, setMenuHeight] = useState(0);
   const [headHeight, setHeadHeight] = useState(0);
@@ -183,11 +186,11 @@ export function RepositoryChoice({
     // The owner menu hangs above the row it changes and covers the switch.
     <YStack
       onLayout={(event) => setMenuHeight(event.nativeEvent.layout.height)}
-      position="absolute"
+      position={ownerMenuInFlow ? 'relative' : 'absolute'}
       left={0}
       right={0}
-      bottom="100%"
-      marginBottom="1"
+      bottom={ownerMenuInFlow ? undefined : '100%'}
+      marginBottom={ownerMenuInFlow ? 0 : '1'}
       zIndex={3}
       padding="1"
       borderWidth={1}

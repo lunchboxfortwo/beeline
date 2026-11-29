@@ -161,7 +161,9 @@ describe('agent-posted artifact card previews', () => {
   it('keeps real metadata failures visible without downloading a document', async () => {
     host.operation.mockRejectedValue(new Error('Access denied'));
     const tree = await render();
-    expect(tree.root.findByProps({ testID: 'artifact-preview-failed' })).toBeDefined();
+    const wrapper = tree.root.findByProps({ testID: 'artifact-preview-mock.html' });
+    expect(wrapper.props.height).toBe(ARTIFACT_MAX_PREVIEW_HEIGHT);
+    expect(tree.root.findByProps({ testID: 'artifact-preview-failed' }).props.height).toBe(ARTIFACT_MAX_PREVIEW_HEIGHT);
     expect(host.fetch).not.toHaveBeenCalled();
   });
 });

@@ -17,8 +17,9 @@ const HeaderHost = createContext<((header: HeaderProps) => () => void) | null>(n
 export const TAB_HEADER_EDGE_HEIGHT = 1;
 
 /** The shell owns the header; a mounted tab supplies only its controls. */
-export function TabHeaderHost({workspaceName,children,onHeightChange,visible=true,host=true}:{workspaceName:string;children:React.ReactNode;visible?:boolean;
+export function TabHeaderHost({workspaceName,children,onHeightChange,onSearchModeChange,visible=true,host=true}:{workspaceName:string;children:React.ReactNode;visible?:boolean;
     onHeightChange?: (height: number) => void;
+    onSearchModeChange?: (open: boolean) => void;
     /** False on desktop: tabs draw their own header, and the children keep their place in the tree. */
     host?:boolean}) {
     const [slot,setSlot]=useState<{key:symbol;header:HeaderProps}|null>(null);
@@ -27,6 +28,7 @@ export function TabHeaderHost({workspaceName,children,onHeightChange,visible=tru
         return ()=>setSlot(current=>current?.key===key?null:current);
     },[]);
     const header=slot?.header;
+    useLayoutEffect(()=>onSearchModeChange?.(Boolean(header?.search?.open)),[header?.search?.open,onSearchModeChange]);
     return <HeaderHost.Provider value={host?register:null}>
         {children}
         {/* Never flattened: Android Fabric lost this wrapper when display came back on after a deep-link start, and the app stayed blank. */}

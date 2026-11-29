@@ -72,7 +72,7 @@ export function TalkDock({ open, onToggle, bottom, maxTranscriptHeight, heading,
                             <Inked glyph={ConversationGlyph} color="needsYou" size={20}/>
                         </Btn>
                     ) : <TalkGlyphButton onPress={onToggle} />}
-                    {open ? <YStack flex={1} minWidth={0}>{composer}</YStack> : null}
+                    {open ? <YStack width={Math.max(0, availableWidth - 44)} flexShrink={0} minWidth={0}>{composer}</YStack> : null}
                 </XStack>
               </Motion>
             </YStack>

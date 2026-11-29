@@ -3,7 +3,7 @@ import { type RoomRepository, type ChatListItem } from '@beeline/buzz-client';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { activeChannelAtCursor, channelSuggestionCandidates, filterChannelSuggestions, type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { useRoomCorners } from '@/buzz/use-room-corners';
-import { roomOpenCornerRows } from '@/buzz/room-corner-store';
+import { getRoomCorners, roomOpenCornerRows } from '@/buzz/room-corner-store';
 import { activeMentionAtCursor, filterMentionCandidates } from '@/buzz/room-participants';
 import { useStarPrompt } from '@/components/buzz/StarPromptCard';
 import { isAgentTurnActive } from '@/buzz/agent-presence';
@@ -135,9 +135,30 @@ export function useChatComposerSuggestions([
     };
   }, [channelCornerRecord.record, channelCornerRecord.view]);
 
+  const residentChannelCorners = useMemo(() => {
+    if (!activeChannel || !channelCornerRoomId) return null;
+    const record = getRoomCorners(channelCornerRoomId);
+    if (!record.rows) return null;
+    const room = workspaceChats.find((item) => item.room.id === channelCornerRoomId)?.room
+      ?? (roomSurface?.room.id === channelCornerRoomId ? roomSurface.room : null)
+      ?? (roomSurface?.parent?.id === channelCornerRoomId ? roomSurface.parent : null);
+    if (!room) return null;
+    return {
+      roomId: channelCornerRoomId,
+      room: { name: room.name },
+      corners: roomOpenCornerRows(record).map((item) => ({
+        id: item.corner.id,
+        name: item.corner.name,
+        activityAt: item.latestMessage?.createdAt ?? item.stateAt,
+      })),
+    };
+  }, [activeChannel, channelCornerRoomId, roomSurface?.parent, roomSurface?.room, workspaceChats]);
+
   const channelSuggestions = useMemo(() => {
     if (!activeChannel) return { matches: [], overflow: 0 };
-    const corners = channelCorners?.roomId === channelCornerRoomId ? channelCorners : null;
+    const corners = channelCorners?.roomId === channelCornerRoomId
+      ? channelCorners
+      : residentChannelCorners?.roomId === channelCornerRoomId ? residentChannelCorners : null;
     return filterChannelSuggestions(
       channelSuggestionCandidates(
         workspaceChats
@@ -152,7 +173,7 @@ export function useChatComposerSuggestions([
       ),
       activeChannel.query,
     );
-  }, [activeChannel, channelCorners, channelCornerRoomId, workspaceChats]);
+  }, [activeChannel, channelCorners, channelCornerRoomId, residentChannelCorners, workspaceChats]);
 
   const channelMenuVisible = Boolean(
     composerFocused &&

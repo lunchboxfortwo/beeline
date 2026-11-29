@@ -539,6 +539,12 @@ export function phoneTranscriptList(
       const viewport = geometry?.viewportHeight() ?? 0;
       const content = geometry?.contentHeight() ?? 0;
       const offset = getOffsetRef?.().current;
+      if (row && viewport > 0 && content > 0 && isMeasured(rowId)) {
+        const target = phoneTargetOffset(row, viewport, content, viewPosition);
+        if (content <= viewport || (offset !== undefined && Math.abs(target - offset) <= 1)) return 'no-op';
+        list.scrollToOffset({ offset: target, animated: false });
+        return true;
+      }
       list.scrollToIndex({ index, viewPosition, animated: false });
       if (failed || !isMeasured(rowId)) return false;
       if (!geometry) return true;

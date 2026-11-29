@@ -139,6 +139,10 @@ function ArtifactSingleCard({ attachment, authorHandle, isDesktop, visible }: {
       onOpen={openFull}
       testID={`artifact-${format}-${attachment.name}`}
       preview={<YStack
+        height={ARTIFACT_MAX_PREVIEW_HEIGHT}
+        alignItems="center"
+        justifyContent="center"
+        overflow="hidden"
         minWidth={0}
         accessibilityLabel={isDesktop ? `Open ${title}` : `Open ${title} full screen`}
         accessibilityRole="button"
@@ -409,7 +413,7 @@ function PreviewLoading() {
 
 function PreviewFailed() {
   return (
-    <YStack paddingHorizontal="5" testID="artifact-preview-failed">
+    <YStack height={ARTIFACT_MAX_PREVIEW_HEIGHT} width="100%" alignItems="center" justifyContent="center" paddingHorizontal="5" testID="artifact-preview-failed">
       <IndexRow inset="flush" title="Preview unavailable" />
     </YStack>
   );

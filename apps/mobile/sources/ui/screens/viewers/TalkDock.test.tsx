@@ -67,5 +67,10 @@ describe('Talk to agent', () => {
         expect(texts(card)).toEqual(expect.arrayContaining(compact ? ['Recent conversation · alan', 'You', 'Make it thinner.', '@alan', 'Done.'] : ['Recent conversation · alan', 'You: ', 'Make it thinner.', '@alan: ', 'Done.', 'Viewing chart.png']));
         expect(tree.root.findAllByType(Composer)).toHaveLength(1);
         expect(card.findAllByType(Composer)).toHaveLength(compact ? 0 : 1);
+        if (compact) {
+            const composer = tree.root.findByType(Composer).parent;
+            expect(composer.props.width).toBe(322);
+            expect(composer.props.flexShrink).toBe(0);
+        }
     });
 });

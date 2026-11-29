@@ -41,3 +41,31 @@ it('opens an empty composer once and keeps edits and a replacement Room reactive
     act(() => tree.unmount());
   }
 });
+
+it('restores a warm in-memory draft on the first frame and keeps newer typing', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  storage.getItem.mockResolvedValue(null);
+  const seen: string[] = [];
+  let edit!: (value: string) => void;
+  function Composer() {
+    const [value, setValue] = useTextDraft('warm-room', '', 'warm-viewer');
+    seen.push(value);
+    edit = setValue;
+    return null;
+  }
+  let first!: ReturnType<typeof create>;
+  let second!: ReturnType<typeof create>;
+  try {
+    await act(async () => { first = create(<Composer />); });
+    act(() => edit('warm draft'));
+    act(() => first.unmount());
+    seen.length = 0;
+    await act(async () => { second = create(<Composer />); });
+    expect(seen[0]).toBe('warm draft');
+    act(() => edit('new typing'));
+    await act(async () => { await Promise.resolve(); });
+    expect(seen.at(-1)).toBe('new typing');
+  } finally {
+    act(() => second?.unmount());
+  }
+});

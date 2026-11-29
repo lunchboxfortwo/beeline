@@ -14,7 +14,9 @@ export interface DraftStorage {
 // Reads, writes and deletes share the fence, including across remounts.
 const queues = new Map<string, Promise<unknown>>();
 const revisions = new Map<string, number>();
+const warmDrafts = new Map<string, { value: string | string[]; revision: number }>();
 let nextRevision = 0;
+export function clearWarmTextDrafts(): void { warmDrafts.clear(); }
 function ordered<T>(key: string, action: () => Promise<T>): Promise<T> {
   const result = (queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(action);
   const settled = result.catch(() => undefined);
@@ -43,8 +45,10 @@ export class TextDraft<T extends string | string[]> {
     private initial: T,
     private legacyKey?: string,
   ) {
-    this.value = initial;
+    const warm = key ? warmDrafts.get(key) : undefined;
+    this.value = (warm && warm.revision === (revisions.get(key!) ?? 0) ? warm.value : initial) as T;
     this.storageRevision = key ? (revisions.get(key) ?? 0) : 0;
+    if (warm && key && warm.revision === this.storageRevision) this.edited = true;
   }
 
   subscribe = (listener: () => void) => {
@@ -115,6 +119,7 @@ export class TextDraft<T extends string | string[]> {
     this.edited = true;
     this.revision++;
     this.markStorageRevision();
+    if (this.key) warmDrafts.set(this.key, { value: this.value, revision: this.storageRevision });
     // An identical replacement still fences an in-flight send and hydration,
     // but a controlled input echo must not recursively repaint the same text.
     if (changed) this.notify();
@@ -149,6 +154,10 @@ export class TextDraft<T extends string | string[]> {
       if (reset)
         this.value = (typeof this.initial === 'string' ? '' : this.initial.map(() => '')) as T;
       if (reset) this.initial = this.value;
+      if (this.key) {
+        if (reset) warmDrafts.delete(this.key);
+        else warmDrafts.set(this.key, { value: this.value, revision: this.storageRevision });
+      }
       this.notify();
       if (this.key)
         void ordered(this.key, () => this.storage.removeItem(this.key!)).catch(() => undefined);

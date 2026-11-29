@@ -49,18 +49,21 @@ function PhoneWorkspaceShell({children,phone}:{children:React.ReactNode;phone:bo
         router.replace({pathname:TAB_ROUTES[tab],params:tab==='settings'?{workspaceId:id}:{communityId:id}} as never);
     },[scope,pathname]);
     const root=isTabRootPath(pathname);
-    const {top}=useSafeAreaInsets();
+    const {top,bottom}=useSafeAreaInsets();
     // Reserve the resting header before onLayout, then measure taller states such as search.
-    const [header,setHeader]=useState<number|null>(null);
+    const [headers,setHeaders]=useState<Record<string,number>>({});
     // Hidden overlays measure zero; a tab root under a pushed page keeps its spacing.
-    const [bar,setBar]=useState(0);
+    const [bar,setBar]=useState<number|null>(null);
+    const [searchOpen,setSearchOpen]=useState(false);
+    const currentTab=tabForPath(pathname)??'chats';
+    const headerKey=`${currentTab}:${currentTab==='chats'&&searchOpen?'search':'rest'}`;
     return <BuzzCommunityShell communities={communities} activeCommunityId={active??null} onSelect={select}
         onAdd={()=>router.push('/beeline/community')} drawer={phone}>
         <YStack flex={1} minHeight={0}>
-            <SharedTabBarHeight.Provider value={phone?bar:null}>
-                <SharedTabHeaderHeight.Provider value={phone?(header??top+HEIGHT.tabBar+TAB_HEADER_EDGE_HEIGHT):null}>
-                    <TabHeaderHost workspaceName={workspace?.name??''} visible={root} host={phone}
-                        onHeightChange={height=>{if(height>0)setHeader(height);}}>
+            <SharedTabBarHeight.Provider value={phone?(bar??HEIGHT.tabBar+16+1+bottom):null}>
+                <SharedTabHeaderHeight.Provider value={phone?(headers[headerKey]??top+HEIGHT.tabBar+TAB_HEADER_EDGE_HEIGHT):null}>
+                    <TabHeaderHost workspaceName={workspace?.name??''} visible={root} host={phone} onSearchModeChange={setSearchOpen}
+                        onHeightChange={height=>{if(height>0)setHeaders(current=>current[headerKey]===height?current:{...current,[headerKey]:height});}}>
                         {children}
                     </TabHeaderHost>
                 </SharedTabHeaderHeight.Provider>

@@ -110,9 +110,17 @@ it('skips a measured viewport-tall context row on the inverted phone list', () =
 
 it('uses the clamped top or center target to identify an already aligned phone row', () => {
   const offset = { current: 200 };
-  const adapter = phone(600, 1500, offset, { unread: { y: 700, height: 100 } });
+  const native = { scrollToIndex: vi.fn(), scrollToOffset: vi.fn() };
+  const adapter = phoneTranscriptList(() => native, () => true, () => offset, {
+    row: id => id === 'unread' ? { y: 700, height: 100 } : undefined,
+    viewportHeight: () => 600,
+    contentHeight: () => 1500,
+  });
   expect(adapter.toRow(1, 'unread', 'top')).toBe('no-op');
   expect(adapter.toRow(1, 'unread', 'center')).toBe(true);
+  expect(native.scrollToOffset).toHaveBeenCalledOnce();
+  expect(native.scrollToOffset).toHaveBeenCalledWith({ offset: 450, animated: false });
+  expect(native.scrollToIndex).not.toHaveBeenCalled();
   offset.current = 450;
   expect(adapter.toRow(1, 'unread', 'center')).toBe('no-op');
 });

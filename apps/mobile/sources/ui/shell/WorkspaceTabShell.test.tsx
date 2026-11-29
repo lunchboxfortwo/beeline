@@ -22,8 +22,8 @@ vi.mock('@/ui/grammar',async()=>{
 
 import {WorkspaceTabShell} from './WorkspaceTabShell';
 import {TabHeader} from './TabHeader';
-import {SharedTabHeaderHeight} from './PhoneTabScreen';
-import {ChatListHeader} from '@/ui/screens/chats/ChatListHeader';
+import {SharedTabBarHeight,SharedTabHeaderHeight} from './PhoneTabScreen';
+import {ChatListHeader, type ChatSearch} from '@/ui/screens/chats/ChatListHeader';
 import {SafeTop} from '@/ui/grammar';
 import {BuzzCommunityShell} from '@/components/buzz/CommunityRail';
 
@@ -79,6 +79,36 @@ it('keeps Chats controls above its list and connected on the saved-session landi
     act(()=>control('new-chat').props.onPress());
     expect(onNew).toHaveBeenCalledOnce();
     expect(tree.root.findByType('span').props.children).toBe('Chat list');
+});
+
+it('keeps measured header heights separate for collapsed Chats, search, and other tabs',async()=>{
+    f.path='/';
+    function Probe(){
+        const header=React.useContext(SharedTabHeaderHeight);
+        const bar=React.useContext(SharedTabBarHeight);
+        return <span data-testid="shell-heights">{`${header}:${bar}`}</span>;
+    }
+    function Harness(){
+        const [search,setSearch]=React.useState<ChatSearch>({open:false,query:'',chips:[]});
+        return <WorkspaceTabShell>
+            <TabHeader workspaceName="Workspace" scrolled={false} search={search} onSearch={setSearch}/>
+            <Probe/>
+        </WorkspaceTabShell>;
+    }
+    await act(async()=>{tree=create(<Harness/>);});
+    const heights=()=>tree.root.findByProps({'data-testid':'shell-heights'}).props.children.split(':').map(Number);
+    expect(heights()).toEqual([77,69]);
+    const header=()=>tree.root.findByProps({testID:'shared-tab-header'});
+    act(()=>header().props.onLayout({nativeEvent:{layout:{height:100}}}));
+    expect(heights()[0]).toBe(100);
+    act(()=>tree.root.findByType(ChatListHeader).props.onSearch({open:true,query:'',chips:[]}));
+    expect(heights()[0]).toBe(77);
+    act(()=>header().props.onLayout({nativeEvent:{layout:{height:130}}}));
+    act(()=>tree.root.findByType(ChatListHeader).props.onSearch({open:false,query:'',chips:[]}));
+    expect(heights()[0]).toBe(100);
+    f.path='/beeline/people';
+    await act(async()=>tree.update(<Harness/>));
+    expect(heights()[0]).toBe(77);
 });
 
 it.each(['/beeline/chat/room','/beeline/settings/workbench','/beeline/members','/beeline/community','/artifact-viewer'])
