@@ -20,15 +20,16 @@ describe('draw-avatar plate palette', () => {
 
   it('tells fresh drawings to pick a soul-fitting plate from a varied palette', () => {
     expect(palette.map(c => c.name)).toEqual([
-      'TEAL', 'OXBLOOD', 'FOREST', 'INDIGO', 'PLUM', 'SLATE', 'TERRACOTTA', 'OLIVE', 'ROSE', 'OCHRE', 'COBALT', 'BRASS',
+      'TEAL', 'OXBLOOD', 'FOREST', 'INDIGO', 'PLUM', 'SLATE', 'TERRACOTTA', 'OLIVE', 'ROSE', 'OCHRE', 'COBALT',
     ]);
-    expect(skill).toContain('list order is not a preference, and brass is one option, not the default');
+    expect(skill).toContain('list order is not a preference. Do not choose a brass plate yourself.');
+    expect(skill).toContain('If that plate is brass or close to it, redraw brass fills in bone and ink');
     expect(skill).toContain('When a person asks for a color, set background to that #RRGGBB solid color instead');
     expect(skill).toContain('Omit background on drawing-only refinements to preserve the current plate');
   });
 
-  it('keeps the bone, ink and brass figure legible on every non-brass plate', () => {
-    for (const { name, hex } of palette.filter(c => c.name !== 'BRASS')) {
+  it('keeps the bone, ink and brass figure legible on every plate', () => {
+    for (const { name, hex } of palette) {
       expect(contrast(hex, '#F2E9D8'), `${name} vs bone`).toBeGreaterThanOrEqual(3.5);
       expect(contrast(hex, '#14091A'), `${name} vs ink`).toBeGreaterThanOrEqual(2.4);
       expect(contrast(hex, '#E5A645'), `${name} vs brass`).toBeGreaterThanOrEqual(2.1);
