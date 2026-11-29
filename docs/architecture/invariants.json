@@ -1244,6 +1244,15 @@
           "last_used_at": "existing before the registry; weekly audit reviews"
         }
       },
+      "deleted_room_storage": {
+        "module": "Rooms and messages",
+        "reason": "A hard delete removes the Room and membership rows, so reconnecting helpers need durable proof that they may reclaim local storage.",
+        "columns": {
+          "agent_id": "Identifies the member whose helper may receive the deletion fact after the membership row is gone.",
+          "room_id": "Identifies the deleted chat or child thread after its Room row is gone.",
+          "workspace_id": "Preserves the workspace scope of the deletion after its Room row is gone."
+        }
+      },
       "device_update_receipts": {
         "module": "Agent types",
         "reason": "existing before the registry; weekly audit reviews",

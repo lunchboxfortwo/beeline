@@ -61,10 +61,10 @@ it('records ownership when waking a thread without preparing a workspace', async
     await f.session.start();
     const { path, gitCommonDir } = agentCornerCheckoutPaths(f.root, f.item.roomId, f.agent.publicKey);
     await expect(lstat(join(gitCommonDir, workspaceDependenciesDir))).resolves.toBeDefined();
-    await expect(readStorageOwners(f.root)).resolves.toEqual([{
+    await vi.waitFor(() => expect(readStorageOwners(f.root)).resolves.toEqual([{
       workspaceId: 'workspace', roomId: f.item.roomId, kind: 'corners',
       itemId: basename(path), agentId: f.agent.publicKey,
-    }]);
+    }]));
   } finally { await f.session.dispose(); }
 });
 

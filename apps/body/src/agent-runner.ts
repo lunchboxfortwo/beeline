@@ -371,10 +371,9 @@ export class AgentRunner {
 
   /** Hand the next waiting item of one place to its session; one at a time per place. */
   private async pump(placeId: string): Promise<void> {
-    if (this.archived.has(placeId)) return;
     const place = this.places.get(placeId);
     const item = place && !place.running && !this.stopped ? place.waiting.shift() : undefined;
-    if (place && !place.running) this.armIdle(place, Boolean(item));
+    if (place && !place.running) this.armIdle(placeId, place, Boolean(item));
     if (place && item) await this.deliver(placeId, place, item);
   }
 
@@ -703,9 +702,9 @@ export class AgentRunner {
   }
 
   /** One stay-warm countdown per idle session; new work cancels it. */
-  private armIdle(place: Place, busy: boolean): void {
+  private armIdle(placeId: string, place: Place, busy: boolean): void {
     clearTimeout(place.idleTimer);
-    if (busy || !place.session.alive) return;
+    if (busy || this.archived.has(placeId) || !place.session.alive) return;
     place.idleTimer = setTimeout(() => {
       if (!place.running && !place.waiting.length) void place.session.stop();
     }, SESSION_IDLE_MS);

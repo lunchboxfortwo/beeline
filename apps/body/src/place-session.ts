@@ -418,10 +418,11 @@ export class PlaceSession {
       : undefined;
     const sealedDependencies = gitCommonDir ? resolve(gitCommonDir, workspaceDependenciesDir) : undefined;
     if (sealedDependencies) {
-      await rememberStorageOwner(runtime.supervisorRoot, {
-        workspaceId, roomId: placeId, kind: 'corners', itemId: basename(folder), agentId: agent.publicKey,
-      });
       await mkdir(sealedDependencies, { recursive: true, mode: 0o700 });
+      // Archived cleanup can also recover this deterministic path without a record.
+      void rememberStorageOwner(runtime.supervisorRoot, {
+        workspaceId, roomId: placeId, kind: 'corners', itemId: basename(folder), agentId: agent.publicKey,
+      }).catch(error => console.warn('[body] thread storage ownership not recorded:', error));
     }
     const { configuration, roster, repository, restore } = this.resources.context;
     this.names = new Map((roster?.members ?? []).map((member) => [member.identityId, member.name]));
