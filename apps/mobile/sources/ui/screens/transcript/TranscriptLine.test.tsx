@@ -69,6 +69,26 @@ describe('TranscriptLine', () => {
         expect(open).toHaveBeenCalledTimes(1);
     });
 
+    it('exposes the existing self profile action to VoiceOver as a button', () => {
+        platform.OS = 'ios';
+        const open = vi.fn();
+        const tree = render(<TranscriptLine sender={{ name: 'Play Review', stamp: '20:59',
+            mark: { seed: 'review', kind: 'human' }, isViewer: true, onOpenProfile: open }} />);
+        try {
+            const button = tree.root.find((node: any) =>
+                node.type === 'YStack' && node.props.testID === 'chat-byline-profile');
+            expect(button.props).toMatchObject({
+                accessible: true, accessibilityRole: 'button', accessibilityLabel: 'Open Play Review profile',
+                width: 44, minHeight: 44,
+            });
+            act(() => button.props.onPress());
+            expect(open).toHaveBeenCalledOnce();
+        } finally {
+            platform.OS = 'android';
+            act(() => tree.unmount());
+        }
+    });
+
     it('sets a follow-up in the same column with no face and no name', () => {
         const tree = render(<TranscriptLine><React.Fragment>more</React.Fragment></TranscriptLine>);
         expect(tree.root.findAllByProps({ testID: 'chat-byline-mark' })).toHaveLength(0);

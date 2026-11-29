@@ -257,20 +257,20 @@ Status text has fixed grammar roles: loading captions use `meta`, sign-in status
 
 - **Spacing scale** (`space`): 4 · 8 · 16 · 24 · 32 · 48 (`xs`…`xxl`). `layout`: rows 64, sections 24 apart, screens start 24 below the header.
 - **Transcript rhythm:** 12 between entries in a same-speaker run, 24 at a speaker change, by proximity alone; no turn dividers. Prose shares one left content edge; stamps hang in a right gutter.
-- **Phone Room list:** each section is one card (`roomCard`: radius 14, inset 16, 8 between sections) with hairlines between rows inside it. Rows have a 68 px minimum height and a one-line `meta` preview.
+- **Phone Room list:** each section is one card (`roomCard`: radius 14, inset 16, 8 between sections) with hairlines between rows inside it. Rows have a 68 px minimum height and a `meta` preview that may wrap to two lines on iOS and Android.
 - **Desktop:** the Room list sits at the left edge. It defaults to 300 px and can be resized within 240–420 px as space allows. The app remembers a saved width. The Workspace switcher opens a 76 px overlay rail. Opening or creating a thread uses the primary view. Where space allows, the right work pane holds one opened artifact or live browser session at a time. An image pane starts at 400 px, caps at 480 px, and leaves at least 440 px for the chat. The chat remains at least as wide as the image pane. Phone and desktop contexts without an available pane use the full-screen viewer.
 - **Touch targets:** 44 pt for every control (corners door, overflow, compose, reference chips, opened-corner links).
 
 ## Elevation & Depth
 
-Flat by default. Depth is tonal: the elevation ladder in Colors, one hairline, and type weight. Chrome carries no plate, texture, or shadow.
+Flat by default. Depth is tonal and comes from the elevation ladder in Colors, one hairline, and type weight. Chrome carries no texture or shadow.
 
 - **Lifted surfaces** (`HullSurface`, a faint scratch texture) are reserved for something that genuinely floats over the slab and does not repeat: modal sheets and the merge-approval panel.
 - **Floating surfaces** (`HullDialog`, `HullActionSheet`) carry the one product-wide shadow (`dialogShadowColor` `#000`, radius 48, y-offset 18) at a per-theme `dialogShadowOpacity`: 0.55 on Obsidian, 0.14 on Bone, where the denser shadow reads as a grey smear.
 - **No other shadow and no blur.** Prompts, toasts and hint panels sit flat on `bgRaised` with a hairline. The one exception is the listening mic's brass glow, which tracks voice volume (a live signal, not elevation).
 - Transcript asks use `TranscriptCard`'s raised fill without texture; transcript records have no fill.
 
-**The Flat Chrome Rule.** Headers, rails and lists never gain a fill or shadow to separate themselves; a hairline and weight do that work.
+**The Flat Chrome Rule.** Headers, rails and lists use a hairline and type weight to separate themselves. The expandable thread header keeps its raised fill and bottom hairline. [Expandable thread header decision](https://github.com/lunchboxfortwo/beeline/commit/f2ec0bf3dcfd41620723219ea410b74050ef2052).
 
 ## Shapes
 
@@ -322,7 +322,7 @@ Grant approval cards carry their asking agent inside the card. While the ask is 
 - **Busy:** the grammar `Spinner` (the one ring spinner) appears inside the labelled control.
 
 ### Index rows
-- **`ChatRow`** (`ui/screens/chats/ChatTree.tsx`) renders phone chat entries. Names use `body` (SemiBold when unread); previews are one `meta` line in `textSecondary` (`textPrimary` when unread) with attribution governed by `roomRowPreview` in `buzz/room-list-row.ts`. Room names carry a brass `#`. The trailing mark sits on the name's line after the age: a dot means new messages; the `AtMark` replaces it while the Room needs the viewer (an approval waiting, an unread mention, or a thread waiting on them that is not listed under it). Long press toggles a device-local pin.
+- **`ChatRow`** (`ui/screens/chats/ChatTree.tsx`) renders phone chat entries. Names use `body` (SemiBold when unread). Previews use up to two `meta` lines on iOS and Android in `textSecondary` (`textPrimary` when unread), with attribution governed by `roomRowPreview` in `buzz/room-list-row.ts`. Room names carry a brass `#`. The trailing mark sits on the name's line after the age: a dot means new messages; the `AtMark` replaces it while the Room needs the viewer (an approval waiting, an unread mention, or a thread waiting on them that is not listed under it). Long press toggles a device-local pin.
 - **`DesktopChatList`** (`ui/screens/chats/DesktopChatList.tsx`) shows Waiting on you when threads wait on the viewer, followed by Chats and Direct messages. Chat and DM rows use one line for the mark, name, age and state. Unread names use semibold. The selected row uses a rounded `bgHighlight` fill. The phone has no selected state.
 - **Thread expansion.** Chat-list thread visibility and More follow [product behavior notes](product-notes.md).
 - **Standalone corners list** (`corners/[roomId]`): `PageHeader` with the Room name as eyebrow; rows use `ThreadLine`: thread identity, title and state copy, with the shared state mark at the right.

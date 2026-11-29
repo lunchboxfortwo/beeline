@@ -4,33 +4,23 @@ import { useSyncExternalStore } from 'react';
 export const DESKTOP_THREE_PANE_WIDTH = 1280;
 
 // Presentation only; durable Room state remains server-owned.
-let snapshot = { availableWidth: 0, windowWidth: 0, paneOpen: false, showRoomList: true };
+let snapshot = { availableWidth: 0, workPaneWidth: 0, windowWidth: 0, navigationWidth: 0, paneOpen: false, showRoomList: true };
 const listeners = new Set<() => void>();
 
-function shouldShowRoomList(paneOpen: boolean, windowWidth: number): boolean {
-  return !paneOpen || windowWidth >= DESKTOP_THREE_PANE_WIDTH;
-}
-
-function update(next: Partial<typeof snapshot>) {
-  if (
-    Object.entries(next).every(([key, value]) => snapshot[key as keyof typeof snapshot] === value)
-  )
-    return;
-  snapshot = { ...snapshot, ...next };
+function update(windowWidth: number, navigationWidth: number, paneOpen: boolean) {
+  if (windowWidth === snapshot.windowWidth && navigationWidth === snapshot.navigationWidth && paneOpen === snapshot.paneOpen) return;
+  const showRoomList = !paneOpen || windowWidth >= DESKTOP_THREE_PANE_WIDTH;
+  // Pane admission must not depend on the extra space that opening it creates.
+  const workPaneWidth = windowWidth - navigationWidth;
+  const availableWidth = showRoomList ? workPaneWidth : windowWidth;
+  snapshot = { availableWidth, workPaneWidth, windowWidth, navigationWidth, paneOpen, showRoomList };
   listeners.forEach((listener) => listener());
 }
-export function setDesktopAvailableWidth(availableWidth: number, windowWidth = availableWidth) {
-  update({
-    availableWidth,
-    windowWidth,
-    showRoomList: shouldShowRoomList(snapshot.paneOpen, windowWidth),
-  });
+export function setDesktopDimensions(windowWidth: number, navigationWidth: number) {
+  update(windowWidth, navigationWidth, snapshot.paneOpen);
 }
 export function setDesktopPaneOpen(paneOpen: boolean) {
-  update({
-    paneOpen,
-    showRoomList: shouldShowRoomList(paneOpen, snapshot.windowWidth),
-  });
+  update(snapshot.windowWidth, snapshot.navigationWidth, paneOpen);
 }
 export function useDesktopLayout() {
   return useSyncExternalStore(

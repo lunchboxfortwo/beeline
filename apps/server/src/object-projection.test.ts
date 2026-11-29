@@ -44,7 +44,7 @@ async function fixture() {
 }
 
 describe('artifact attachment projection', () => {
-  it('stamps kind, title and author onto every ready object, including person file shares', async () => {
+  it('keeps a sent PNG filename and an authored artifact title across Room and history reads', async () => {
     const { database, objects } = await fixture();
     try {
       const artifact = await objects.uploadArtifact(
@@ -54,10 +54,10 @@ describe('artifact attachment projection', () => {
         'Mock Page',
       );
       const shared = await objects.uploadSharedFile(
-        AGENT,
+        VIEWER,
         Buffer.from('pic'),
         'image/png',
-        'pic.png',
+        'upload',
       );
       await database.query(
         `INSERT INTO messages(id,room_id,author_id,text,attachments)
@@ -68,30 +68,19 @@ describe('artifact attachment projection', () => {
           AGENT,
           JSON.stringify([
             { url: artifact.url, name: 'mock.html', mimeType: 'text/html', size: artifact.size },
-            { url: shared.url, name: 'pic.png', mimeType: 'image/png', size: shared.size },
+            { url: shared.url, name: 'desktop-drift-fixture.png', mimeType: 'image/png', size: shared.size },
           ]),
         ],
       );
 
       const phone = new PhoneService(database, 'https://server.usebeeline.app');
-      const view = await phone.readRoom(ROOM, VIEWER);
-      const message = view?.messages.find((row) => row.text === 'here');
-      expect(message?.attachments).toHaveLength(2);
-      const [artifactAttachment, sharedAttachment] = message!.attachments!;
-      expect(artifactAttachment).toMatchObject({
-        kind: 'artifact',
-        title: 'Mock Page',
-        author: 'hoots',
-        mimeType: 'text/html',
-        size: artifact.size,
-      });
-      expect(sharedAttachment).toMatchObject({
-        kind: 'artifact',
-        title: 'pic.png',
-        author: 'hoots',
-        mimeType: 'image/png',
-        size: shared.size,
-      });
+      for (const view of [await phone.readRoom(ROOM, VIEWER), await phone.readHistory(ROOM, VIEWER)]) {
+        const message = view?.messages.find((row) => row.text === 'here');
+        expect(message?.attachments).toMatchObject([
+          { kind: 'artifact', title: 'Mock Page', author: 'hoots', mimeType: 'text/html', size: artifact.size },
+          { kind: 'artifact', title: 'desktop-drift-fixture.png', author: 'lunchboxfortwo', mimeType: 'image/png', size: shared.size },
+        ]);
+      }
     } finally {
       await database.close();
     }

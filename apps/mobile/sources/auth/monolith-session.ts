@@ -302,7 +302,10 @@ export class MonolithSession {
     const credential =
       this.refreshToken ?? (await (await this.secureStorage()).getItemAsync(REFRESH_KEY));
     await this.clear();
-    if (!credential) return;
+    if (credential) void this.revokeSignedOutCredential(credential);
+  }
+
+  private async revokeSignedOutCredential(credential: string): Promise<void> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2_000);
     try {

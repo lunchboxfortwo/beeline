@@ -22,7 +22,7 @@ import { ChatSurfaceHeaderView, ChatSurfaceErrorHeader } from './ChatSurfaceHead
 const byTestID = (tree: any, testID: string) => tree.root.findAll((node: any) => node.props.testID === testID && typeof node.type === 'string');
 const base = {
   isCorner: false, isDirectMessage: false, showBack: true, handleBack: vi.fn(), title: '#beeline', memberCount: 5,
-  openChatInfo: vi.fn(), openMembers: vi.fn(), dmHeaderPresence: '', threadCollapsed: false, openParentChat: vi.fn(),
+  openChatInfo: vi.fn(), openMembers: vi.fn(), dmHeaderPresence: '', threadCollapsed: false,
 };
 
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; });
@@ -79,6 +79,7 @@ it('gives a thread header B', () => {
   const bar = tree.root.findByType('ThreadBar');
   expect(bar.props.h).toBe(thread);
   expect(bar.props.collapsed).toBe(true);
+  expect(bar.props.openChat).toBe(bar.props.back);
   expect(byTestID(tree, 'chat-header')).toHaveLength(0);
   act(() => tree.unmount());
 });

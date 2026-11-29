@@ -31,7 +31,7 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 vi.mock('@/components/buzz/IndexRow', () => ({ InlineRow: 'InlineRow' }));
 vi.mock('@/buzz/desktop-artifact-pane', () => ({ subscribeDesktopArtifact: () => () => {} }));
 vi.mock('@/components/buzz/DesktopArtifactPane', () => ({ DesktopArtifactPane: () => null }));
-vi.mock('@/buzz/desktop-layout-state', () => ({ useDesktopLayout: () => ({ availableWidth: 390, showRoomList: false }), setDesktopAvailableWidth: () => {} }));
+vi.mock('@/buzz/desktop-layout-state', () => ({ useDesktopLayout: () => ({ workPaneWidth: 390, showRoomList: false }), setDesktopDimensions: () => {} }));
 vi.mock('@/sync/storage', () => ({ useLocalSetting: () => false, useLocalSettingMutable: () => [false, () => {}] }));
 vi.mock('@/utils/isTauri', () => ({ isTauri: () => desktopShell.tauri }));
 vi.mock('@/utils/platform', () => ({ isDesktopPlatform: () => false }));
@@ -39,7 +39,7 @@ vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: async () => (
 vi.mock('@/sync/transport/live-connection', () => ({}));
 vi.mock('@/auth/monolith-session', () => ({ monolithSession: { identityId: async () => 'viewer' } }));
 vi.mock('@/sync/client-reset', () => ({ subscribeClientReset: () => () => {} }));
-vi.mock('@/buzz/desktop-workbench-state', () => ({ DESKTOP_NAV_DEFAULT_WIDTH: 260, DESKTOP_NAV_MIN_WIDTH: 200, DESKTOP_TRANSCRIPT_MIN_WIDTH: 400, clampDesktopPaneWidth: (_kind: string, width: number) => width }));
+vi.mock('@/buzz/desktop-workbench-state', () => ({ DESKTOP_NAV_DEFAULT_WIDTH: 260, DESKTOP_NAV_MIN_WIDTH: 200, DESKTOP_TRANSCRIPT_MIN_WIDTH: 400, DESKTOP_WORK_PANE_THRESHOLD: 760, clampDesktopPaneWidth: (_kind: string, width: number) => width }));
 vi.mock('@/components/SidebarView', () => ({ SidebarView: () => React.createElement('Sidebar') }));
 import { SidebarNavigator } from './SidebarNavigator';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;

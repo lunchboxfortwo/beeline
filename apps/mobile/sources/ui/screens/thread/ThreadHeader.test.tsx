@@ -63,6 +63,10 @@ it('keeps the bar slim, and gives it the title with a work-state glyph once the 
   let tree: any;
   act(() => { tree = create(<ThreadBar h={{ ...reconnect, state: 'working' }} collapsed={false} back={back} openChat={openChat} openActions={openActions} />); });
   const chat = byTestID(tree, 'thread-chat-link')[0];
+  expect(chat.props).toMatchObject({
+    accessible: true, accessibilityRole: 'button', accessibilityLabel: 'Open chat #beeline',
+    minHeight: 44, minWidth: 44,
+  });
   expect(chat.findByType('T').props.children).toBe('#beeline');
   expect(chat.findByType('T').props.color).toBe('secondary');
   expect(chat.findAllByType('Glyph')).toHaveLength(0);

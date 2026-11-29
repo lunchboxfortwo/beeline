@@ -83,10 +83,11 @@ export function transitionDesktopWorkPane(
   event: DesktopWorkPaneEvent,
 ): DesktopWorkPaneTransition {
   switch (event.type) {
-    case 'resize':
-      return {
-        state: { ...state, widthMode: desktopWorkPaneWidthMode(event.width, state.widthMode) },
-      };
+    case 'resize': {
+      const widthMode = desktopWorkPaneWidthMode(event.width, state.widthMode);
+      if (widthMode === state.widthMode) return { state };
+      return { state: { widthMode, content: widthMode === 'wide' ? state.content : null } };
+    }
     case 'close':
       return { state: { ...state, content: null } };
     case 'open-corner':
