@@ -153,12 +153,11 @@ it.each(['small', 'medium', 'large'] as const)(
       '1m',
     ]);
 
-    // Repository chat row with subtitle also anchors its # mark to line 1 without turning it into a ThreadGlyph.
+    // Repository chat row keeps its existing centered layout with # icon and repository subtitle.
     const repoRow = row('channel-suggestion-ops');
-    const repoGroup = repoRow.find((n: any) => n.type === 'XStack' && n.props.flex === 1);
     expect(repoRow.props.alignItems).toBe('center');
-    expect(repoGroup.props.alignItems).toBe('flex-start');
-    expect(repoRow.find((n: any) => n.props.testID === 'channel-suggestion-ops-name-inset').props.height).toBe(expectedInset);
+    expect(repoRow.findAll((n: any) => n.props.testID === 'channel-suggestion-ops-name-inset')).toHaveLength(0);
+    expect(repoRow.findAll((n: any) => n.props.testID === 'channel-suggestion-ops-mark')).toHaveLength(0);
     expect(repoRow.findAll((n: any) => n.type === 'Icon.Hash')).toHaveLength(1);
     expect(repoRow.findAllByType(ThreadGlyph)).toHaveLength(0);
     expect(repoRow.findAll((n: any) => n.type === 'Text').map((n: any) => n.props.children)).toEqual([

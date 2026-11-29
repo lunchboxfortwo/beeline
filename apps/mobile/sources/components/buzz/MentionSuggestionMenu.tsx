@@ -236,6 +236,7 @@ export function ChannelSuggestionMenu({
               detail={suggestion.subtitle}
               trailing={suggestion.currentChat ? <T v="meta" color="secondary">this chat</T> : age ? <T v="meta" color="secondary">{age}</T> : undefined}
               mark={<SuggestionGlyph icon={thread ? CornerDownRight : Hash} />}
+              anchorToNameLine={thread}
             />
           );
           return row;

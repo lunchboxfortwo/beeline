@@ -45,20 +45,23 @@ export function SuggestionGlyph({ icon, alignTo = 'metaStrong' }: { icon: IconCo
     );
 }
 
-export function SuggestionRow({ mark, name, nameAccent = false, detail, trailing, selected, first, label, role = 'button', state, onPress, testID }: {
+export function SuggestionRow({ mark, name, nameAccent = false, detail, trailing, selected, first, label, role = 'button', state, onPress, testID, anchorToNameLine = false }: {
     mark?: React.ReactNode; name: string; nameAccent?: boolean; detail?: string; trailing?: React.ReactNode;
     selected: boolean; first: boolean; label: string; role?: 'button' | 'checkbox' | 'switch';
     state: { selected?: boolean; checked?: boolean }; onPress: () => void; testID: string;
+    /** Anchor the leading mark and trailing slot to the `metaStrong` name line (used by thread rows). */
+    anchorToNameLine?: boolean;
 }) {
     const nameLine = typeStyle('metaStrong', useTextSize()).lineHeight;
     const markSlot = mark ? Math.max(MARK_SIZE, nameLine) : nameLine;
-    const nameInset = detail && mark ? Math.max(0, (markSlot - nameLine) / 2) : 0;
+    const nameInset = anchorToNameLine && detail && mark ? Math.max(0, (markSlot - nameLine) / 2) : 0;
     return (
         <ListItem
             minHeight={HEIGHT.sheetRow}
             height={SUGGESTION_ROW_HEIGHT}
             padding="0"
             paddingHorizontal={mark ? "1" : "0"}
+            gap={anchorToNameLine ? undefined : "3"}
             alignItems="center"
             justifyContent="flex-start"
             borderRadius="sm"
@@ -71,23 +74,34 @@ export function SuggestionRow({ mark, name, nameAccent = false, detail, trailing
             accessibilityState={state}
             testID={testID}
         >
-            <XStack flex={1} minWidth={0} gap="3" alignItems={detail ? 'flex-start' : 'center'}>
-                {mark ? (
-                    <YStack width={MARK_SIZE} height={markSlot} alignItems="center" justifyContent="center" testID={`${testID}-mark`}>
-                        {mark}
+            {anchorToNameLine ? (
+                <XStack flex={1} minWidth={0} gap="3" alignItems={detail ? 'flex-start' : 'center'}>
+                    {mark ? (
+                        <YStack width={MARK_SIZE} height={markSlot} alignItems="center" justifyContent="center" testID={`${testID}-mark`}>
+                            {mark}
+                        </YStack>
+                    ) : null}
+                    <YStack flex={1} minWidth={0}>
+                        {nameInset > 0 ? <YStack height={nameInset} testID={`${testID}-name-inset`} /> : null}
+                        <T v="metaStrong" color={nameAccent ? 'needsYou' : 'ink'} numberOfLines={1}>{name}</T>
+                        {detail ? <T v="meta" color="secondary" numberOfLines={1}>{detail}</T> : null}
                     </YStack>
-                ) : null}
-                <YStack flex={1} minWidth={0}>
-                    {nameInset > 0 ? <YStack height={nameInset} testID={`${testID}-name-inset`} /> : null}
-                    <T v="metaStrong" color={nameAccent ? 'needsYou' : 'ink'} numberOfLines={1}>{name}</T>
-                    {detail ? <T v="meta" color="secondary" numberOfLines={1}>{detail}</T> : null}
-                </YStack>
-                {trailing ? (
-                    <YStack height={markSlot} justifyContent="center" testID={`${testID}-trailing`}>
-                        {trailing}
+                    {trailing ? (
+                        <YStack height={markSlot} justifyContent="center" testID={`${testID}-trailing`}>
+                            {trailing}
+                        </YStack>
+                    ) : null}
+                </XStack>
+            ) : (
+                <>
+                    {mark ? <YStack width={MARK_SIZE} alignItems="center">{mark}</YStack> : null}
+                    <YStack flex={1} minWidth={0}>
+                        <T v="metaStrong" color={nameAccent ? 'needsYou' : 'ink'} numberOfLines={1}>{name}</T>
+                        {detail ? <T v="meta" color="secondary" numberOfLines={1}>{detail}</T> : null}
                     </YStack>
-                ) : null}
-            </XStack>
+                    {trailing}
+                </>
+            )}
         </ListItem>
     );
 }
