@@ -1,5 +1,5 @@
 import { removeRetiredStarterTurnRule } from '@beeline/api-contract/beeline-guides';
-import { wall, type AgentCommand, type AgentInvocation, type CornerBrief, type DaemonOperationMap } from '@beeline/api-contract/daemon';
+import { wall, type AgentCommand, type AgentInvocation, type DaemonOperationMap } from '@beeline/api-contract/daemon';
 import { mkdir, rm } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -52,13 +52,8 @@ import {
   type PlaceHomeInput,
 } from './place-session-home.js';
 import { itemPrompt, memberTasks, memberThreads, offlineBatchPrompt } from './place-prompt.js';
-import {
-  assembleSessionPrompt,
-  cornerHasRepositoryWork,
-  sessionSections,
-  type PromptSurface,
-  type SessionPromptContext,
-} from './prompt-assembly.js';
+import type { PromptSurface } from './prompt-assembly.js';
+import { SessionRules, type BriefFreeContext } from './session-rules.js';
 import { resourceCallFacts } from './resource-mcp-facade.js';
 import { roomPermissionDecision, unsandboxedPermissionDecision } from './room-permissions.js';
 import { beelineAgentMcpServer, readOnlyMcpServer } from './room-session.js';
@@ -82,27 +77,6 @@ import { WarmTranscript } from './warm-transcript.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { prepareWorkspace, roomCheckoutPath } from './workspace-checkout.js';
 import { workspaceDependenciesDir } from './dependency-generation.js';
-
-type BriefFreeContext = Omit<SessionPromptContext, 'brief' | 'cornerPrepareScript'>;
-
-interface SessionRules {
-  readonly context: BriefFreeContext;
-  /** A repository-backed thread whose checkout defines corner:prepare. */
-  readonly cornerPrepare: boolean;
-  delivered: ReadonlyMap<string, string>;
-}
-
-function withBrief(
-  context: BriefFreeContext,
-  cornerPrepare: boolean,
-  brief: CornerBrief | undefined,
-): SessionPromptContext {
-  return {
-    ...context,
-    ...(brief ? { brief } : {}),
-    cornerPrepareScript: cornerPrepare && cornerHasRepositoryWork(brief),
-  };
-}
 
 export interface PlaceSessionOptions {
   agent: { publicKey: string; name: string };
@@ -697,13 +671,8 @@ export class PlaceSession {
             }
           : {}),
     };
-    const cornerPrepare = corner && repositoryBacked;
-    const session = assembleSessionPrompt(withBrief(rulesContext, cornerPrepare, brief));
-    this.sessionRules = {
-      context: rulesContext,
-      cornerPrepare,
-      delivered: new Map(session.report.map((section) => [section.id, section.hash])),
-    };
+    this.sessionRules = new SessionRules(rulesContext, corner && repositoryBacked, brief);
+    const session = this.sessionRules.initial;
     this.turnPrefix = session.turnPrefix;
     this.promptSectionIds = session.report.map(section => section.id);
     if (corner && (repositoryBacked || repositoryPending))
@@ -760,33 +729,6 @@ export class PlaceSession {
     if (switching) await this.modelSwitch(switching);
     if (agentOpenRouterKey(config.agentKind, selection.model, config.agentEnv))
       console.log(`[body] place ${placeId} uses an OpenRouter key`);
-  }
-
-  /**
-   * The session prompt is built from the brief present at start, and a brief
-   * often arrives later. Re-render the rules from the current brief: a harness
-   * that reads the rules every turn gets the new prefix, and one that holds them
-   * as its system prompt gets each changed section once, labeled as replacing
-   * the earlier one, without restarting the session.
-   */
-  private rulesForTurn(prefixCarriesRules: boolean): { text: string; commit(): void } {
-    const rules = this.sessionRules;
-    const unchanged = { text: '', commit() {} };
-    if (!rules) return unchanged;
-    const context = withBrief(rules.context, rules.cornerPrepare, this.resources.context.restore?.brief);
-    const assembled = assembleSessionPrompt(context);
-    this.turnPrefix = assembled.turnPrefix;
-    const current = new Map(assembled.report.map((section) => [section.id, section.hash]));
-    const commit = () => {
-      if (this.sessionRules === rules) rules.delivered = current;
-    };
-    if (prefixCarriesRules) return { text: '', commit };
-    const blocks = sessionSections(context)
-      .filter(({ section }) => rules.delivered.get(section.id) !== current.get(section.id))
-      .map(({ section, text }) => `These ${section.topic} rules replace the earlier thread rules for ${section.topic}:\n${text}`);
-    for (const id of rules.delivered.keys())
-      if (!current.has(id)) blocks.push(`The earlier thread rules for ${id} no longer apply.`);
-    return blocks.length ? { text: blocks.join('\n\n'), commit } : unchanged;
   }
 
   /** Squire discovery is lazy; a broker read never holds session startup. */
@@ -865,16 +807,18 @@ export class PlaceSession {
         : [];
     const delivery = this.turnPrefix ? client.promptDelivery(sessionId) : undefined;
     signal.throwIfAborted();
-    const rules = this.rulesForTurn(
+    const rules = this.sessionRules?.forTurn(
+      this.resources.context.restore?.brief,
       Boolean(this.turnPrefix) && (Boolean(delivery) || !client.supportsStructuredSystemPrompt),
     );
+    if (rules) this.turnPrefix = rules.turnPrefix;
     const prefix = delivery
       ? delivery.select([{ id: 'turn.session', text: this.turnPrefix }])[0]?.text
       : client.supportsStructuredSystemPrompt ? '' : this.turnPrefix;
     const options = {
       names: this.names,
       notes: this.notes,
-      turnPrefix: [prefix, rules.text].filter(Boolean).join('\n\n'),
+      turnPrefix: [prefix, rules?.text].filter(Boolean).join('\n\n'),
       threads: memberThreads(this.surface, this.resources.threadsForDelivery(batch.length ? batch : [item]), this.options),
       tasks: memberTasks(this.surface, this.resources.tasksForDelivery(batch.length ? batch : [item])),
       fresh: !this.windowDelivered,
@@ -924,7 +868,7 @@ export class PlaceSession {
       const reply = result.agentText.trim();
       if (CLIPROXY_SIGNED_OUT.exec(reply)?.[0] === reply) throw wall('signed-in', reply);
       // Only an answered turn counts as delivered; a failed one sends the rules again.
-      rules.commit();
+      rules?.commit();
     } catch (error) {
       delivery?.invalidate();
       void stream.retract();
