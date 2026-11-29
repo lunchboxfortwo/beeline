@@ -1,6 +1,6 @@
 import type { MessageSendState } from '@/buzz/message-outbox';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Pressable, type View } from 'react-native';
+import { Platform, type View } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
 import { DesktopMessageAction } from '@/components/buzz/DesktopMessageAction';
@@ -21,10 +21,6 @@ import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { FileRow } from '@/ui/screens/transcript/FileRow';
 import { CornerDownRight, CornerUpLeft } from 'lucide-react-native';
 import { EmojiGlyph, Glyph, RingOutset, T } from '@/ui/grammar';
-
-// Web Tamagui invokes onLongPress from onClick. Pressable separates the two
-// gestures, including when the row contains its own interactive controls.
-const MessageTarget = Platform.OS === 'web' ? Pressable : ContentTarget;
 
 /**
  * Attachment bytes are kept for 24 hours (`apps/server/src/media-ttl.ts`); the
@@ -116,6 +112,8 @@ export function SwipeToReply({
   isDesktop: boolean;
   replyOnly?: boolean;
 }) {
+  const web = Platform.OS === 'web';
+  const webPress = web ? { webPress: 'content' as const } : {};
   const swipeableRef = useRef<SwipeableMethods | null>(null);
   const [swipeShown, setSwipeShown] = useState(false);
   const showSwipe = useCallback(() => setSwipeShown(true), []);
@@ -180,8 +178,9 @@ export function SwipeToReply({
     };
   }, [isDesktop, messageId, reactionPickerVisible]);
   const message = isDesktop ? (
-    <YStack flex={1} flexBasis={Platform.OS === 'web' ? 240 : undefined} minWidth={0}>
-      <MessageTarget
+    <YStack flex={1} flexBasis={web ? 240 : undefined} minWidth={0}>
+      <ContentTarget
+        {...webPress}
         accessibilityHint="Long press to copy the entire message"
         accessibilityLabel="Message"
         onLongPress={onLongPress}
@@ -189,10 +188,11 @@ export function SwipeToReply({
         testID={`copy-message-${messageId}`}
       >
         {children}
-      </MessageTarget>
+      </ContentTarget>
     </YStack>
   ) : (
-    <MessageTarget
+    <ContentTarget
+      {...webPress}
       // The long press is the row's action sheet — reactions, copy, reply,
       // forward — so it deliberately claims what native text selection once
       // held on this row; Copy on the sheet is the way to the full text now.
@@ -202,10 +202,9 @@ export function SwipeToReply({
       testID={`copy-message-${messageId}`}
     >
       {children}
-    </MessageTarget>
+    </ContentTarget>
   );
   if (isDesktop) {
-    const web = Platform.OS === 'web';
     const focus = web ? undefined : () => setDesktopActionsVisible(true);
     const blur = web ? undefined : () => setDesktopActionsVisible(false);
     return (

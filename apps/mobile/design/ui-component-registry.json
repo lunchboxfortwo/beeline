@@ -49,6 +49,7 @@
     ],
     "components/buzz/ArtifactMedia.tsx": [
       "ArtifactImage",
+      "ArtifactRaster",
       "ArtifactText"
     ],
     "components/buzz/ArtifactPdfView.tsx": [
@@ -233,6 +234,7 @@
       "IndexRowInsetContext",
       "InlineRow",
       "TranscriptNavigationRow",
+      "WebContentPressable",
       "body",
       "chevron",
       "glyph",

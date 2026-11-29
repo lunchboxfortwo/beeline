@@ -155,7 +155,7 @@ it.each(['cover', 'contain'] as const)('sets the browser image source in %s mode
     tree = create(<ArtifactImage attachment={attachment} fit={fit} testID="loaded" onLoadImageSize={onLoadImageSize} />);
   });
   const image = tree!.root.findByType('img');
-  expect(image.props).toMatchObject({ src: 'blob:uploaded-png', style: { objectFit: fit }, 'data-testid': 'loaded' });
+  expect(image.props).toMatchObject({ src: 'blob:uploaded-png', className: `artifact-raster artifact-raster-${fit}`, 'data-testid': 'loaded' });
   expect(host.image).toHaveBeenCalledWith(attachment, expect.objectContaining({ preview: fit === 'cover' }));
   act(() => image.props.onLoad({ currentTarget: { naturalWidth: 320, naturalHeight: 180 } }));
   expect(onLoadImageSize).toHaveBeenCalledWith(320, 180);

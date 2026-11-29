@@ -33,7 +33,7 @@ export function ArtifactRaster({ source, fit, label, onLoadImageSize, onError, t
       <img
         alt={label ?? ''}
         src={source.uri}
-        style={{ display: 'block', width: '100%', height: '100%', objectFit: fit }}
+        className={`artifact-raster artifact-raster-${fit}`}
         onLoad={({ currentTarget }) => {
           const { naturalWidth, naturalHeight } = currentTarget;
           if (naturalWidth > 0 && naturalHeight > 0) onLoadImageSize?.(naturalWidth, naturalHeight);

@@ -15,7 +15,7 @@ import { ArrowLeft, Check, ChevronRight, Copy as CopyIcon, CornerDownRight, Hash
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming, type AnimatedProps, type AnimatedStyle } from 'react-native-reanimated';
 import Svg, { Circle, G, Path } from 'react-native-svg';
-import type { ColorValue, TextStyle, ViewProps, ViewStyle } from 'react-native';
+import { Pressable, type ColorValue, type PressableProps, type TextStyle, type ViewProps, type ViewStyle } from 'react-native';
 import { QR_INK, QR_PAPER, SCRIM } from '@beeline/design-tokens';
 export { KeyboardBody, OverlaySheet, SheetFrame, SheetRow, SheetScroll, type OverlaySheetProps } from './grammar-overlay';
 
@@ -30,6 +30,14 @@ export { SCRIM };
 
 /** Control heights: every control, the one primary action, the tab bar, a sheet row. */
 export const HEIGHT = { control: 44, primary: 48, tabBar: 52, sheetRow: 56 } as const;
+
+/** Browser press responder used by the shared rich-content target. */
+export function webContentPressable(): React.ComponentType<PressableProps> {
+    return Pressable;
+}
+export const WEB_BYLINE_TARGET_LAYOUT = {
+    style: { width: HEIGHT.control, minHeight: HEIGHT.control, alignItems: 'flex-start' },
+} as const;
 
 export type Variant = 'title' | 'listTitle' | 'heading' | 'body' | 'meta' | 'metaStrong' | 'code';
 // Loaded font faces (app/_layout.tsx); Tamagui types only know its font tokens.

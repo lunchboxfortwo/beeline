@@ -1,7 +1,7 @@
 import React from 'react';
 import { ListItem, ScrollView, Separator, XStack, YStack } from 'tamagui';
 import { ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react-native';
-import { Btn, Glyph, HEIGHT, SafeBottom, SafeTop, T, Spinner } from '@/ui/grammar';
+import { Btn, Glyph, GrowScroll, HEIGHT, SafeBottom, SafeTop, T, Spinner } from '@/ui/grammar';
 import { Rise } from './Rise';
 import { useIsDesktop } from '@/utils/responsive';
 
@@ -104,7 +104,7 @@ export function OnboardingFrame({ stage, back, footer, center = false, testID, c
     if (center) return (
         <YStack flex={1} minHeight={0} backgroundColor="canvas" testID={testID}>
             {!desktop && <SafeTop />}
-            <ScrollView flex={1} minHeight={0} contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" testID="welcome-scroll">
+            <GrowScroll flex={1} minHeight={0} keyboardShouldPersistTaps="handled" testID="welcome-scroll">
                 <YStack flexGrow={1} flexShrink={0} alignItems="center" justifyContent="center" paddingHorizontal="5" paddingTop={desktop ? '5' : '3'} paddingBottom="5">
                     <YStack flexGrow={desktop ? 0 : 1} flexShrink={0} width={desktop ? 340 : '100%'} maxWidth={desktop ? '100%' : 480} gap={desktop ? '8' : '5'} testID="welcome-column">
                         <YStack flexGrow={desktop ? 0 : 1} flexShrink={0} alignItems="center" justifyContent="center">
@@ -113,7 +113,7 @@ export function OnboardingFrame({ stage, back, footer, center = false, testID, c
                         {footer ? <Rise order={2}><YStack gap="3" paddingTop={desktop ? '3' : undefined}>{footer}</YStack></Rise> : null}
                     </YStack>
                 </YStack>
-            </ScrollView>
+            </GrowScroll>
             {!desktop && <SafeBottom />}
         </YStack>
     );

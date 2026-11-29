@@ -1,8 +1,9 @@
 import React from 'react';
-import { Platform, Pressable } from 'react-native';
+import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
-import { Glyph, HEIGHT, T } from '@/ui/grammar';
+import { HEIGHT, T } from '@/ui/grammar';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
+import { ContentTarget } from '@/components/buzz/IndexRow';
 
 /** The transcript face: 28 px, in a 44 px tap target (build spec → grammar, Heights). */
 export const TRANSCRIPT_FACE_SIZE = 28;
@@ -44,11 +45,10 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
     if (!sender.onOpenProfile) {
         return <YStack width={HEIGHT.control} alignItems="flex-start">{face}</YStack>;
     }
-    // Tamagui's web press handler dispatches onLongPress on ordinary clicks.
     if (Platform.OS === 'web') {
         return (
-            <Pressable
-                style={{ width: HEIGHT.control, minHeight: HEIGHT.control, alignItems: 'flex-start' }}
+            <ContentTarget
+                webPress="byline"
                 onPress={sender.onOpenProfile}
                 onLongPress={sender.onLongPress}
                 accessibilityRole="button"
@@ -56,7 +56,7 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
                 testID="chat-byline-profile"
             >
                 {face}
-            </Pressable>
+            </ContentTarget>
         );
     }
     return (
