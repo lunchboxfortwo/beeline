@@ -8,6 +8,7 @@ import { harnessEnforcement, roomShellCapability } from './harness-capabilities.
 import { distillTurnFailureReason } from './turn-failure-reason.js';
 import { sharedSquireMcpClient } from './squire-mcp-client.js';
 import { prepareWorkspace } from './workspace-checkout.js';
+import { CORNER_AUTHOR_CONTRACT, CORNER_RUNTIME_AUTHOR_CONTRACT } from './prompt-assembly.js';
 
 import { runOwnedFile as execFileAsync } from './wait.js';
 import { fixture, pendingRead, roots } from './place-session.test-support.js';
@@ -867,6 +868,97 @@ it('still refuses refresh when untracked files are present outside dependency di
     const warning = prompt.split('\n').find(line => line.includes('could not be refreshed'));
     expect(warning).toContain('"node_modules"');
     expect(warning).toContain('"review notes.md"');
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it('sends a late brief’s pull request rules once without restarting the session', async () => {
+  const f = await fixture(true);
+  f.config.agentBinary = 'claude-agent-acp';
+  const context = f.session.resources.context as Record<string, unknown>;
+  context.repository = { resolution: 'repository', key: 'owner/repo', remote: 'file:///none', targetBranch: 'main' };
+  const restore = { featureBranch: 'feature/corner-room', lifecycle: {} };
+  context.restore = restore;
+  const brief = (repositoryWork: boolean) => ({
+    revision: 1, spec: '## Intent\n\nFix it.', repositoryWork, attachments: [],
+  });
+  const turn = async () => {
+    await f.session.start(f.item);
+    await f.session.deliver(f.item, []);
+    return f.prompt.mock.calls.at(-1)![1] as unknown as string;
+  };
+  const replaced = 'These code threads rules replace the earlier thread rules for code threads:';
+  try {
+    expect(await turn()).not.toContain(replaced);
+    const systemPrompt = vi.mocked(f.client.sessionNew).mock.calls[0]![0].systemPrompt!;
+    expect(systemPrompt).not.toContain(CORNER_AUTHOR_CONTRACT);
+
+    context.restore = { ...restore, brief: brief(true) };
+    f.prompt.mockRejectedValueOnce(new Error('harness failed'));
+    await expect(turn()).rejects.toThrow('harness failed');
+    const rules = await turn();
+    expect(rules).toContain(replaced);
+    expect(rules).toContain('commit and push only feature/corner-room');
+    expect(rules).toContain('Open the pull request with gh.');
+    expect(rules).toContain(CORNER_AUTHOR_CONTRACT);
+    expect(rules.indexOf(replaced)).toBeLessThan(rules.indexOf('Please answer'));
+    expect(await turn()).not.toContain(replaced);
+
+    context.restore = { ...restore, brief: brief(false) };
+    const repoLess = await turn();
+    expect(repoLess).toContain(replaced);
+    expect(repoLess).toContain(CORNER_RUNTIME_AUTHOR_CONTRACT);
+    expect(repoLess).not.toContain('Open the pull request with gh.');
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+    expect(f.client.sessionNew).toHaveBeenCalledTimes(1);
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it('adds no replacement rules when the brief was present at session start', async () => {
+  const f = await fixture(true);
+  f.config.agentBinary = 'claude-agent-acp';
+  const context = f.session.resources.context as Record<string, unknown>;
+  context.repository = { resolution: 'repository', key: 'owner/repo', remote: 'file:///none', targetBranch: 'main' };
+  context.restore = {
+    featureBranch: 'feature/corner-room',
+    lifecycle: {},
+    brief: { revision: 1, spec: '## Intent\n\nFix it.', repositoryWork: true, attachments: [] },
+  };
+  try {
+    for (let index = 0; index < 2; index++) {
+      await f.session.start(f.item);
+      await f.session.deliver(f.item, []);
+      expect(f.prompt.mock.calls.at(-1)![1]).not.toContain('replace the earlier thread rules');
+    }
+    const systemPrompt = vi.mocked(f.client.sessionNew).mock.calls[0]![0].systemPrompt!;
+    expect(systemPrompt).toContain(CORNER_AUTHOR_CONTRACT);
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it('rebuilds the per-turn rules from a late brief for a harness without a session prompt', async () => {
+  const f = await fixture(true);
+  const context = f.session.resources.context as Record<string, unknown>;
+  context.repository = { resolution: 'repository', key: 'owner/repo', remote: 'file:///none', targetBranch: 'main' };
+  const restore = { featureBranch: 'feature/corner-room', lifecycle: {} };
+  context.restore = restore;
+  try {
+    await f.session.start(f.item);
+    await f.session.deliver(f.item, []);
+    expect(f.prompt.mock.calls.at(-1)![1]).toContain(CORNER_RUNTIME_AUTHOR_CONTRACT);
+    context.restore = {
+      ...restore,
+      brief: { revision: 1, spec: '## Intent\n\nFix it.', repositoryWork: true, attachments: [] },
+    };
+    await f.session.deliver(f.item, []);
+    const prompt = f.prompt.mock.calls.at(-1)![1] as unknown as string;
+    expect(prompt).toContain(CORNER_AUTHOR_CONTRACT);
+    expect(prompt).not.toContain(CORNER_RUNTIME_AUTHOR_CONTRACT);
+    expect(prompt).not.toContain('replace the earlier thread rules');
   } finally {
     await f.session.dispose();
   }
