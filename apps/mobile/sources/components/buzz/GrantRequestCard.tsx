@@ -65,6 +65,12 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
         const scope = grant.status === 'once' ? 'Once' : grant.status === 'approved' ? 'Always' : undefined;
         const busy = actionId === grant.grantId;
         const pendingGrant = grant.status === 'pending';
+        const verb = grant.kind === 'command' ? `Run a ${grant.script ? 'script' : 'command'}` : `${grant.kind === 'mcp' && grant.target.startsWith('connection-install:') ? 'Connect' : AGENT_GRANT_VERBS[grant.kind]} ${grant.appName ?? grant.target}`;
+        // An agent-written action is the short label; the full sentence moves into Details.
+        const title = grant.action ?? approvalSentence(verb, purpose);
+        const details = grant.action && purpose ? approvalSentence(grant.action, purpose) : purpose;
+        // A short summary of what the grant can do stays in view while the ask is open; the full Can fact stays in Details.
+        const risk = pendingGrant ? facts.find((fact) => fact.label === 'Can')?.value : undefined;
         const actions: TranscriptCardAction[] =
           pendingGrant && canDecide
             ? [
@@ -107,15 +113,18 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             testID={`grant-${grant.grantId}`}
             askingAgent={request.agent}
             agent={agent}
-            wrapTitle
+            identityInCard
+            wrapTitle={pendingGrant}
+            titleLines={pendingGrant ? 2 : 1}
             title={
-              <T v="heading" testID={`grant-${grant.grantId}-ask`}>
-                {approvalSentence(grant.action ?? (grant.kind === 'command' ? `Run a ${grant.script ? 'script' : 'command'}` : `${grant.kind === 'mcp' && grant.target.startsWith('connection-install:') ? 'Connect' : AGENT_GRANT_VERBS[grant.kind]} ${grant.appName ?? grant.target}`), grant.purpose ?? grant.reason)}
-              </T>
+              <T v="heading" testID={`grant-${grant.grantId}-ask`}>{title}</T>
             }
+            lead={risk ? <T v="meta" color="secondary" numberOfLines={2} testID={`grant-${grant.grantId}-risk`}>{risk}</T> : undefined}
             stamp={ledgerStamp(message.timestamp)}
             subline={`${grant.machine ? `${grant.machine} · ` : ''}${approvalAudience(request.owner, viewerPubkey)}`}
-            body={grant.action ? undefined : purpose}
+            cardBody={details}
+            quietBody
+            foldDetails
             media={pendingGrant ? <RequestMedia message={message} /> : undefined}
             facts={facts}
             foldCode

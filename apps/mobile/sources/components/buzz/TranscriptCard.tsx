@@ -53,6 +53,12 @@ export type TranscriptCardProps = {
   alignSublineWithTitle?: boolean;
   title: ReactNode;
   wrapTitle?: boolean;
+  /** Cut the title to this many lines. */
+  titleLines?: number;
+  /** A row above the title (an asking agent's face, name and time). */
+  byline?: ReactNode;
+  /** Always-visible lines under the title, kept out of a folded Details. */
+  lead?: ReactNode;
   subline?: ReactNode;
   /** Cut the subline to this many lines (a collapsed record's first line). */
   sublineLines?: number;
@@ -78,6 +84,11 @@ export type TranscriptCardProps = {
   codeTestID?: string;
   codePath?: string;
   foldCode?: boolean;
+  /**
+   * Fold body, facts and code out of the first view. An ask shows a Details
+   * row; a record opens them from its header.
+   */
+  foldDetails?: boolean;
   codeLabel?: string;
   facts?: readonly { label: string; value: string }[];
   footerNote?: ReactNode;
@@ -106,6 +117,9 @@ export function TranscriptCard({
   alignSublineWithTitle = false,
   title,
   wrapTitle = false,
+  titleLines,
+  byline,
+  lead,
   subline,
   sublineLines,
   sublineTestID,
@@ -125,6 +139,7 @@ export function TranscriptCard({
   codeTestID,
   codePath,
   foldCode = false,
+  foldDetails = false,
   codeLabel,
   facts = [],
   footerNote,
@@ -141,6 +156,12 @@ export function TranscriptCard({
   testID,
 }: TranscriptCardProps) {
   const [codeOpen, setCodeOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const hasDetails = Boolean(body) || facts.length > 0 || code !== undefined;
+  const foldInHeader = foldDetails && tier === 'record' && hasDetails;
+  const headerPress = foldInHeader ? () => setDetailsOpen((open) => !open) : onHeaderPress;
+  const headerOpen = foldInHeader ? detailsOpen : headerExpanded;
+  const showDetails = !foldDetails || detailsOpen;
   const links = actions.filter((action) => action.accessibilityRole === 'link');
   // Approve leads, as in the mock's ApproveDeny; the rest keep their order.
   const decisions = actions
@@ -158,7 +179,7 @@ export function TranscriptCard({
         {headInset > 0 && (alignSublineWithTitle || wrapTitle) ? (
           <YStack height={headInset} testID={testID ? `${testID}-title-inset` : undefined} />
         ) : null}
-        <T v="heading" numberOfLines={wrapTitle ? undefined : 1} testID={titleTestID}>{title}</T>
+        <T v="heading" numberOfLines={titleLines ?? (wrapTitle ? undefined : 1)} testID={titleTestID}>{title}</T>
         {alignSublineWithTitle && subline ? (
           <T v="meta" color="secondary" numberOfLines={sublineLines} testID={sublineTestID}>{subline}</T>
         ) : null}
@@ -174,9 +195,9 @@ export function TranscriptCard({
         ) : null}
       </YStack>
       {stamp ? <YStack height={headSlot} justifyContent="center"><T v="meta" color="secondary">{stamp}</T></YStack> : null}
-      {onHeaderPress ? (
+      {headerPress ? (
         <YStack height={headSlot} justifyContent="center">
-          <Glyph icon={headerExpanded ? ChevronDown : ChevronRight} size={16} />
+          <Glyph icon={headerOpen ? ChevronDown : ChevronRight} size={16} />
         </YStack>
       ) : null}
       {onDismiss ? (
@@ -211,20 +232,35 @@ export function TranscriptCard({
       gap="3"
       testID={testID}
     >
-      {onHeaderPress ? (
-        <ListItem padding="0" minHeight={HEIGHT.control} backgroundColor="transparent" onPress={onHeaderPress}
-          accessibilityRole="button" aria-expanded={headerExpanded} testID={headerTestID}>
+      {byline}
+      {headerPress ? (
+        <ListItem padding="0" minHeight={HEIGHT.control} backgroundColor="transparent" onPress={headerPress}
+          accessibilityRole="button" aria-expanded={headerOpen}
+          testID={headerTestID ?? (foldInHeader && testID ? `${testID}-details-toggle` : undefined)}>
           {head}
         </ListItem>
       ) : (
         <XStack testID={headerTestID}>{head}</XStack>
       )}
-      {body ? (
+      {lead}
+      {foldDetails ? media : null}
+      {foldDetails && tier === 'ask' && hasDetails ? (
+        <ListItem padding="0" gap="2" minHeight={HEIGHT.control} backgroundColor="transparent"
+          onPress={() => setDetailsOpen((open) => !open)} accessibilityRole="button"
+          aria-label="Details" aria-expanded={detailsOpen}
+          testID={testID ? `${testID}-details-toggle` : undefined}>
+          <Glyph icon={detailsOpen ? ChevronDown : ChevronRight} size={16} />
+          <YStack flex={1} minWidth={0}>
+            <Copy small quiet>Details</Copy>
+          </YStack>
+        </ListItem>
+      ) : null}
+      {showDetails && body ? (
         <T v={compactBody ? 'meta' : 'body'} color={quietBody && !primaryBody ? 'secondary' : 'ink'}>{body}</T>
       ) : null}
-      {media}
+      {foldDetails ? null : media}
       {inlineError ? <ErrorBanner inline title={inlineError.title} description={inlineError.description} /> : null}
-      {facts.length ? (
+      {showDetails && facts.length ? (
         <YStack gap="2">
           {facts.map((fact) => (
             <XStack key={fact.label} gap="3" alignItems="flex-start">
@@ -235,7 +271,7 @@ export function TranscriptCard({
         </YStack>
       ) : null}
       {children}
-      {foldCode && code !== undefined ? (
+      {showDetails && foldCode && code !== undefined ? (
         <ListItem padding="0" gap="2" minHeight={HEIGHT.control} backgroundColor="transparent"
           onPress={() => setCodeOpen((open) => !open)} accessibilityRole="button"
           aria-label={codeLabel ?? 'Script'} aria-expanded={codeOpen}
@@ -246,7 +282,7 @@ export function TranscriptCard({
           </YStack>
         </ListItem>
       ) : null}
-      {code !== undefined && (!foldCode || codeOpen) ? (
+      {showDetails && code !== undefined && (!foldCode || codeOpen) ? (
         <YStack padding="3" gap="1" borderRadius="md" borderWidth={1} borderColor="stroke" backgroundColor="canvas" testID={codeTestID}>
           {codePath ? <T v="code" color="secondary">{codePath}</T> : null}
           <T v="code" userSelect="text">{code}</T>

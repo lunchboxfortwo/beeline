@@ -604,6 +604,7 @@
       "TYPE_SCALE",
       "TextSizeContext",
       "ThreadGlyph",
+      "TintedName",
       "TypedView",
       "body",
       "content",
