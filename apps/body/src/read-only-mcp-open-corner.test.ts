@@ -4,7 +4,7 @@ import { buildBwrapArgv, sandboxMountPlan } from './bwrap-sandbox.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { approveMerge, closeCorner, openCorner } from './read-only-mcp-open-corner.js';
+import { closeCorner, openCorner } from './read-only-mcp-open-corner.js';
 import { listSchedules } from './read-only-mcp-download-attachment.js';
 import { callAgentTool } from './read-only-mcp-open-poll.js';
 import { testTmpDir } from '../../../packages/test-helpers/helpers/helper.js';
@@ -61,22 +61,34 @@ it('opens a fix thread from triage using the parent chat when room is omitted', 
   expect(calls.at(-1)).toMatchObject({roomId:'triage',requestId:'triage-order',targetRoomId:'parent'});
 });
 
-it('submits native review text and exact-head approval through the active session', async () => {
-  vi.stubEnv('BEELINE_DAEMON_CORNER_ID', 'thread');
+const reviewThreadId = '9f797da0-6567-4eb4-a818-756e90cf22aa';
+
+it.each([{}, { address: reviewThreadId }, { address: `#${reviewThreadId.toUpperCase()}` }])('submits native approval to the active thread with %j', async (target) => {
+  vi.stubEnv('BEELINE_DAEMON_CORNER_ID', reviewThreadId);
   vi.stubEnv('BEELINE_GRANT_RUNNER_URL', 'http://runner.test');
-  const authority = { roomId: 'thread', requestId: 'review-request' };
+  const authority = { roomId: reviewThreadId, requestId: 'review-request' };
   vi.spyOn(sessionTools, 'sessionCommandContext').mockResolvedValue({ ...authority, itemId: 'review-item' });
   const approved = { status: 'approved', messageId: 'review-post' };
   const send = vi.spyOn(sessionTools, 'sessionToolRequest').mockResolvedValue(approved);
   const headSha = 'f'.repeat(40);
   const text = 'PASS: verified the reproduction.';
 
-  expect(JSON.parse(await approveMerge({ address: 'thread', headSha, text }))).toEqual(approved);
+  expect(JSON.parse(await callAgentTool('approve_merge', { ...target, headSha, text }, 'call-approve'))).toEqual(approved);
   expect(send).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledWith('session', {
-    placeId: 'thread', action: 'operation', operation: 'approveCornerMerge', commandId: 'review-item',
-    input: { ...authority, cornerId: 'thread', headSha, text },
+    placeId: reviewThreadId, action: 'operation', operation: 'approveCornerMerge', commandId: 'review-item',
+    input: { ...authority, cornerId: reviewThreadId, headSha, text },
   });
+});
+
+it.each(['9f797da0-6567-4e16-a818-756e90cf22aa', '#thread-glyph-alignment'])('refuses native approval for %s before a daemon call', async (address) => {
+  vi.stubEnv('BEELINE_DAEMON_CORNER_ID', reviewThreadId);
+  vi.stubEnv('BEELINE_GRANT_RUNNER_URL', 'http://runner.test');
+  vi.spyOn(sessionTools, 'sessionCommandContext').mockResolvedValue({ roomId: reviewThreadId, requestId: 'review-request' });
+  const send = vi.spyOn(sessionTools, 'sessionToolRequest').mockResolvedValue({ status: 'approved' });
+  await expect(callAgentTool('approve_merge', { address, headSha: 'f'.repeat(40), text: 'PASS' }, 'call-approve'))
+    .rejects.toThrow(`Omit address to approve the active thread ${reviewThreadId}`);
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('forwards structured receipts and provenance from openCorner, closeCorner, wake, and listSchedules', async () => {

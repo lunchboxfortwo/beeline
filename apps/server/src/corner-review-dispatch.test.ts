@@ -430,6 +430,26 @@ describe('thread message attribution', () => {
   });
 
 
+  it('directs a reviewer in the parent chat to the target thread review turn', async () => {
+    const { db, daemon, phone } = rootFixture;
+    const headSha = '1'.repeat(40);
+    await phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
+    await greenHead(12, headSha);
+    await createAgentCommand(db, {
+      roomId: R, agentId: B, sourceMessageId: null, reason: 'order',
+      privatePayload: { kind: 'order', authorId: H, fromRoomId: R, text: 'Review the change.' },
+    });
+    const [parentTurn] = await commands(B, R);
+    await claim(parentTurn!);
+
+    await expect(daemon.execute('approveCornerMerge', {
+      cornerId: C, roomId: R, requestId: parentTurn!.turnRequestId, headSha, text: 'PASS',
+    }, B)).rejects.toMatchObject({
+      status: 409,
+      message: 'approve_merge with verdict text must run inside the target thread’s review turn',
+    });
+  });
+
   it('requests review once when checks return after a review without a verdict', async () => {
     // A reviewer that ends its turn to WAIT for CI has not finished reviewing.
     // Pushing the worker here would send it at a pull request still mid-run.
