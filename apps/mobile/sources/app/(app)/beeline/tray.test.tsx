@@ -85,8 +85,8 @@ describe('Tasks tab', () => {
     const sheet = tree.root.find((n: any) => n.type === 'Sheet');
     expect(sheet.props.title).toBe('Measure phone reply latency');
     expect(textOf(tree)).toContain('Measure every reply path on the phone.');
-    expect(textOf(tree)).toContain('Attachments');
-    expect(textOf(tree)).toContain('Activity');
+    expect(textOf(tree)).toContain('ATTACHMENTS');
+    expect(textOf(tree)).toContain('ACTIVITY');
     expect(textOf(tree)).toContain('Hold until approved.');
     expect(byLabel(tree, 'Plan')).toBeDefined();
   });

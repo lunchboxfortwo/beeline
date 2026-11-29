@@ -6,12 +6,16 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const appearance = vi.hoisted(() => ({name:'light_brass'}));
 const workOperation=vi.hoisted(()=>vi.fn(async()=>undefined));
 vi.mock('@/sync/transport/monolith-operation',()=>({monolithPhoneOperation:workOperation}));
-vi.mock('@/ui/screens/tags/WorkBoard',()=>({WorkAvatar:(props:any)=>React.createElement('WorkAvatar',props),WorkAssigneePicker:(props:any)=>React.createElement('WorkAssigneePicker',props)}));
+vi.mock('@/ui/screens/tags/WorkAssigneePicker',()=>({WorkAvatar:(props:any)=>React.createElement('WorkAvatar',props),WorkAssigneePicker:(props:any)=>React.createElement('WorkAssigneePicker',props)}));
+const loadWorkBoard=vi.hoisted(()=>vi.fn(async()=>undefined));
+vi.mock('@/buzz/work-board-store',()=>({loadWorkBoard}));
 vi.mock('@/ui/screens/tags/WorkMarks',()=>({WorkStateMark:'WorkStateMark'}));
 vi.mock('@/components/buzz/RepositoryMark', () => ({ RepositoryMark: (props: any) => React.createElement('RepositoryMark', props) }));
 vi.mock('tamagui', () => ({ ListItem: 'ListItem', XStack: 'XStack', YStack: 'YStack', useThemeName: () => appearance.name }));
 vi.mock('lucide-react-native', () => ({ ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', Users: 'Users', CornerDownRight: 'CornerDownRight', GitPullRequest: 'GitPullRequest', MoreHorizontal: 'MoreHorizontal' }));
-vi.mock('@/ui/grammar', () => ({ Btn: 'Btn', Glyph: 'Glyph', T: 'T', SafeTop: 'SafeTop', HEIGHT: { control: 44 }, useTextSize: () => 'medium', typeStyle: (v:string) => ({lineHeight:v === 'title' ? 31 : 19}) }));
+vi.mock('@/ui/grammar', () => ({ Btn: 'Btn', Glyph: 'Glyph', T: 'T', SafeTop: 'SafeTop', HEIGHT: { control: 44 }, useTextSize: () => 'medium', useStep: () => (s: string) => ({ '2': 8 } as Record<string, number>)[s] ?? 0,
+  SheetFrame: (props: any) => React.createElement('SheetFrame', props, props.children),
+  typeStyle: (v:string) => ({lineHeight:v === 'title' ? 31 : 19}) }));
 import { YStack as YStackForTest } from 'tamagui';
 import { ThreadBar, ThreadTitleBlock, type ThreadHeaderData } from './ThreadHeader';
 
@@ -127,16 +131,22 @@ for (const theme of ['light_stone', 'dark_stone']) {
   }
 }
 
-it('shows only a title-row assignee and preserves the existing picker',async()=>{
+it('shows only a title-row assignee and opens the picker in a sheet',async()=>{
   const asker={pubkey:'ruby',kind:'agent' as const,name:'Ruby'},person={pubkey:'ada',kind:'human' as const,name:'Ada'};
   const workItem={id:'question',roomId:'thread',chatId:'chat',chatName:'Milo',threadName:'request-inbox',title:'Choose the next surface',state:'needs-you' as const,assignee:person,openedBy:asker,createdAt:1,updatedAt:2};
   let tree:any;await act(async()=>{tree=create(<ThreadTitleBlock h={{...reconnect,workItem,people:[asker,person]}}/>);});
   expect(byTestID(tree,'thread-work-metadata')).toHaveLength(0);
-  expect(byTestID(tree,'thread-title-row')[0].findByProps({label:'Change assignee'})).toBeTruthy();
+  expect(byTestID(tree,'thread-title-row')[0].findByProps({label:'Change assignee Ada'})).toBeTruthy();
   expect(tree.root.findAllByType('WorkAvatar').map((node:any)=>node.props.person.pubkey)).toEqual(['ada']);
   expect(tree.root.findByType('WorkAvatar').props.size).toBe(26);
-  await act(async()=>tree.root.findByProps({label:'Change assignee'}).props.onPress());
+  // The picker is a sheet outside the title block, closed until the assignee is tapped.
+  expect(tree.root.findByType('SheetFrame').props.open).toBe(false);
+  expect(byTestID(tree,'thread-title-block')[0].findAllByType('SheetFrame')).toHaveLength(0);
+  await act(async()=>tree.root.findByProps({label:'Change assignee Ada'}).props.onPress());
+  expect(tree.root.findByType('SheetFrame').props.open).toBe(true);
+  expect(tree.root.findByType('WorkAssigneePicker').props.selectedId).toBe('ada');
   await act(async()=>tree.root.findByType('WorkAssigneePicker').props.onPick(asker));
+  expect(tree.root.findByType('SheetFrame').props.open).toBe(false);
   expect(workOperation).toHaveBeenLastCalledWith('updateWorkItem',{id:'question',roomId:'thread',assigneeId:'ruby'});
   await act(async()=>tree.unmount());
 });
@@ -177,7 +187,7 @@ it('sets the state mark right after the thread name, centred on its line, with t
   expect(byTestID(tree,'thread-bar-arrow-box')[0].props).toMatchObject({height:19,alignSelf:'flex-start',justifyContent:'center'});
   const assigneeBox = byTestID(tree,'thread-assignee-box')[0];
   expect(assigneeBox.props).toMatchObject({height:31,justifyContent:'center'});
-  expect(assigneeBox.findByProps({label:'Change assignee'}).props.hitSlop).toBe(10);
+  expect(assigneeBox.findByProps({label:'Change assignee Jellybean'}).props.hitSlop).toBe(10);
   act(()=>tree.unmount());
 });
 for (const theme of ['light_stone','dark_stone','light_brass','dark_brass']) {

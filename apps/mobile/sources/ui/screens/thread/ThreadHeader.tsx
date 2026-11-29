@@ -1,14 +1,15 @@
 import { RepositoryMark } from '@/components/buzz/RepositoryMark';
 import React, {useState} from 'react';
-import { WorkAvatar, WorkAssigneePicker } from '@/ui/screens/tags/WorkBoard';
+import { WorkAssigneePicker } from '@/ui/screens/tags/WorkAssigneePicker';
+import { useChangeAssignee } from '@/ui/screens/tags/use-change-assignee';
 import { WorkStateMark } from '@/ui/screens/tags/WorkMarks';
 import type { WorkItemView, RoomViewIdentity } from '@beeline/api-contract/phone';
-import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import type { View } from 'react-native';
 import { ListItem, XStack, YStack, useThemeName } from 'tamagui';
-import { ArrowLeft, Users, CornerDownRight, GitPullRequest, MoreHorizontal } from 'lucide-react-native';
+import { ArrowLeft, CornerDownRight, GitPullRequest, MoreHorizontal } from 'lucide-react-native';
 import { threadActivityLabel, threadWorkMark, type CornerState, type CornerStateReason } from '@beeline/api-contract/phone';
-import { Btn, Glyph, HEIGHT, SafeTop, T, typeStyle, useTextSize } from '@/ui/grammar';
+import { Btn, Glyph, HEIGHT, SafeTop, SheetFrame, T, typeStyle, useTextSize } from '@/ui/grammar';
+import { ThreadName, WorkTitleRow } from './WorkTitleRow';
 
 /**
  * Header B (the only thread header). A slim bar keeps Back, the chat (opens
@@ -22,6 +23,8 @@ export type ThreadHeaderData = {
     /** `#beeline`, or null while the parent's name has not landed. */
     workItem?:WorkItemView;
     people?:readonly RoomViewIdentity[];
+    /** The workspace whose task board refreshes after an assignee change. */
+    workspaceId?: string;
     chatTag: string | null;
     title: string;
     repositoryHomepageIcon?: string;
@@ -35,27 +38,6 @@ export type ThreadHeaderData = {
     prLine?: string;
     objective?: string;
 };
-
-/** Wrap at hyphens and keep the state mark with the final run. */
-function ThreadName({ title, v, regular = false, testID, trail }: {
-    title: string; v: 'title' | 'meta' | 'metaStrong'; regular?: boolean; testID?: string; trail?: React.ReactNode;
-}) {
-    const parts = title.match(/[^-]*-|[^-]+$/g) ?? [''];
-    const last = parts.pop();
-    const line = typeStyle(v, useTextSize()).lineHeight;
-    return (
-        <XStack flexShrink={1} minWidth={0} flexWrap="wrap" alignItems="center" accessible accessibilityLabel={title}
-            aria-label={title} testID={testID}>
-            {parts.map((part, index) => (
-                <T key={index} v={v} regular={regular} color="ink" maxWidth="100%">{part}</T>
-            ))}
-            <XStack maxWidth="100%" minWidth={0} alignItems="flex-end">
-                <T v={v} regular={regular} color="ink" minWidth={0} flexShrink={1}>{last}</T>
-                {trail ? <YStack flexShrink={0} height={line} paddingTop={v === 'title' ? '0.5' : undefined} marginLeft="2" alignItems="center" justifyContent="center" testID={testID ? `${testID}-state` : undefined}>{trail}</YStack> : null}
-            </XStack>
-        </XStack>
-    );
-}
 
 /** The thread's state mark, the same for every viewer: a waiting thread draws the waiting @. */
 function headerMark(h: ThreadHeaderData) {
@@ -122,26 +104,19 @@ export function ThreadTitleBlock({ h, openBrief, openPr, blockRef, onBlockLayout
     h: ThreadHeaderData; openBrief?: () => void; openPr?: () => void;
     blockRef?: React.Ref<View>; onBlockLayout?: () => void; inset?: boolean;
 }) {
-    const lineHeight = typeStyle('title', useTextSize()).lineHeight;
     const [assigneeOpen, setAssigneeOpen] = useState(false);
+    const assignee = useChangeAssignee({ item: h.workItem, workspaceId: h.workspaceId });
     const stone = useThemeName().includes('stone');
+    const mark = headerMark(h);
     return (
+        <>
         <YStack ref={blockRef as never} onLayout={onBlockLayout} width="100%" maxWidth={720} alignSelf="center"
             paddingHorizontal={inset ? "4" : "0"} paddingTop={inset ? "4" : "0"} paddingBottom="3" gap="2" borderBottomWidth={1} borderColor="stroke"
             testID="thread-title-block">
-            <XStack gap="2" alignItems="flex-start" testID="thread-title-row">
-                <YStack height={lineHeight} alignSelf="flex-start" justifyContent="center" testID="thread-arrow-box"><Glyph icon={CornerDownRight} size={18} /></YStack>
-                <YStack flex={1} minWidth={0}><ThreadName title={h.title} v="title" regular={headerMark(h)?.state !== 'needs-you'} testID="thread-title" trail={<HeaderMark h={h} />} /></YStack>
-                {h.workItem ? (
-                    <YStack height={Math.max(26, lineHeight)} justifyContent="center" testID="thread-assignee-box">
-                        <Btn kind="quiet" label="Change assignee" paddingHorizontal="0" minHeight={0} height={26} hitSlop={10} onPress={() => setAssigneeOpen(!assigneeOpen)}>{h.workItem.assignee ? <WorkAvatar person={h.workItem.assignee} size={26} /> : <Glyph icon={Users} />}</Btn>
-                    </YStack>
-                ) : null}
-            </XStack>
-            {h.workItem && assigneeOpen ? <WorkAssigneePicker people={h.people ?? []} onPick={person => {
-                setAssigneeOpen(false);
-                void monolithPhoneOperation('updateWorkItem', { id: h.workItem!.id, roomId: h.workItem!.roomId, assigneeId: person?.pubkey ?? null });
-            }} /> : null}
+            <WorkTitleRow v="title" arrow title={h.title} strong={mark?.state === 'needs-you'} mark={<HeaderMark h={h} />}
+                assignee={h.workItem ? h.workItem.assignee : undefined}
+                // An archived thread's assignee is read-only, as in the task sheet.
+                onAssignee={h.workItem && !h.workItem.roomArchived ? () => setAssigneeOpen(true) : undefined} testID="thread" />
             {h.objective || openBrief ? (
                 <ListItem padding="0" paddingLeft="3" borderLeftWidth={2} borderColor={stone ? "strongStroke" : "needsYou"} backgroundColor="transparent"
                     justifyContent="flex-start" onPress={openBrief} disabled={!openBrief}
@@ -159,7 +134,16 @@ export function ThreadTitleBlock({ h, openBrief, openPr, blockRef, onBlockLayout
                     <T v="meta">{h.prLine}</T>
                 </ListItem>
             ) : null}
-
         </YStack>
+        {/* Outside the block, so the sheet's host never takes a gap in it. */}
+        {h.workItem && !h.workItem.roomArchived ? (
+            <SheetFrame open={assigneeOpen} close={() => setAssigneeOpen(false)} title="Assignee" testID="thread-assignee-sheet">
+                <WorkAssigneePicker people={h.people ?? []} selectedId={h.workItem.assignee?.pubkey ?? null} onPick={person => {
+                    setAssigneeOpen(false);
+                    void assignee.change(person?.pubkey ?? null);
+                }} />
+            </SheetFrame>
+        ) : null}
+        </>
     );
 }

@@ -28,9 +28,21 @@ vi.mock('@/ui/grammar', async () => {
     AtMark: (p: any) => createElement('AtMark', p),
     SheetScroll: (p: any) => createElement('ScrollView', p, p.children),
     SheetFrame: (p: any) =>
-      p.open ? createElement('Sheet', { testID: p.testID, title: p.title }, p.children) : null,
+      p.open ? createElement('Sheet', { testID: p.testID, title: p.title }, p.heading, p.children, p.footer) : null,
+    SheetRow: (p: any) => createElement('SheetRow', { 'aria-label': p.label, 'aria-checked': p.selected, ...p }, p.label, p.right),
+    Inked: (p: any) => createElement('Inked', p),
+    useStep: () => () => 8,
+    useTextSize: () => 'medium',
+    typeStyle: () => ({ fontSize: 16, lineHeight: 23 }),
   };
 });
+vi.mock('@/ui/grammar-root', () => ({
+  NativeTypeInput: (p: any) => React.createElement('TextInput', p),
+}));
+vi.mock('@/components/buzz/Ledger', () => ({
+  LedgerSystemLine: (p: any) => React.createElement('SystemLine', p, p.text),
+  LedgerEntryFrame: (p: any) => React.createElement('LedgerEntryFrame', p, p.children),
+}));
 vi.mock('@/components/buzz/IdentityMark', () => ({
   IdentityMark: (p: any) => React.createElement('Avatar', p),
 }));

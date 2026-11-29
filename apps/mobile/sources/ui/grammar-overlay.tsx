@@ -38,7 +38,10 @@ function SheetKeyboardBody({ children }: { children: React.ReactNode }) {
 export type OverlaySheetProps = {
     open: boolean;
     close: () => void;
+    /** The sheet's name; screen readers read it, and it is the visible title unless `heading` replaces it. */
     title: string;
+    /** A richer title row drawn in place of the plain title (Close stays on desktop). */
+    heading?: React.ReactNode;
     testID?: string;
     children: React.ReactNode;
     back?: () => void;
@@ -62,6 +65,7 @@ export function OverlaySheet({
     open,
     close,
     title,
+    heading,
     testID,
     children,
     back,
@@ -107,6 +111,8 @@ export function OverlaySheet({
             {desktop ? (
                 <HullFloatingSurface
                     width="100%"
+                    // A sheet with a heading row (the task sheet) shrinks to the panel's max height, so its long body scrolls and its footer stays in view.
+                    {...(heading ? { flexShrink: 1, minHeight: 0 } : null)}
                     borderRadius="house"
                     borderWidth={1}
                     borderColor="strongStroke"
@@ -121,7 +127,7 @@ export function OverlaySheet({
                         minHeight={HEIGHT.control}
                     >
                         {back ? <Btn kind="icon" label="Back" onPress={back}><Glyph icon={ArrowLeft} /></Btn> : null}
-                        <T v="heading" flex={1} numberOfLines={1}>{title}</T>
+                        {heading ? <YStack flex={1} minWidth={0}>{heading}</YStack> : <T v="heading" flex={1} numberOfLines={1}>{title}</T>}
                         <Btn kind="icon" label="Close" onPress={close} testID={testID ? `${testID}-close` : undefined}>
                             <Glyph icon={X} size={18} />
                         </Btn>
@@ -165,7 +171,7 @@ export function OverlaySheet({
                         <YStack flexShrink={1} minHeight={0} padding={step('4')} paddingTop={0} paddingBottom={step('6') + insets.bottom} gap={step('2')}>
                             <XStack flexShrink={0} gap={step('2')} alignItems="center" paddingBottom={step('2')} minHeight={HEIGHT.control}>
                                 {back ? <Btn kind="icon" label="Back" onPress={back}><Glyph icon={ArrowLeft} /></Btn> : null}
-                                <T v="title" flex={1}>{title}</T>
+                                {heading ? <YStack flex={1} minWidth={0}>{heading}</YStack> : <T v="title" flex={1}>{title}</T>}
                             </XStack>
                             {content}
                             {footer}

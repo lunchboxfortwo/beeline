@@ -1,8 +1,9 @@
 import React from 'react';
-import { ListItem, YStack } from 'tamagui';
+import { Separator, YStack } from 'tamagui';
+import { Check, Users } from 'lucide-react-native';
 import type { RoomViewIdentity } from '@beeline/api-contract/phone';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
-import { T } from '@/ui/grammar';
+import { Glyph, SheetRow } from '@/ui/grammar';
 
 export function WorkAvatar({ person, size = 24 }: { person: RoomViewIdentity; size?: number }) {
   return (
@@ -17,47 +18,42 @@ export function WorkAvatar({ person, size = 24 }: { person: RoomViewIdentity; si
   );
 }
 
+/** Plain sheet rows: each person, then Unassigned last, with a check on the current choice. */
 export function WorkAssigneePicker({
   people,
+  selectedId,
   onPick,
 }: {
   people: readonly RoomViewIdentity[];
+  /** The current assignee's id; null when nobody is assigned, undefined when there is no current choice to mark. */
+  selectedId?: string | null;
   onPick: (person: RoomViewIdentity | null) => void;
 }) {
+  const check = <Glyph icon={Check} size={16} accent />;
+  const marked = selectedId !== undefined;
   return (
-    <YStack
-      borderWidth={1}
-      borderColor="strongStroke"
-      borderRadius="md"
-      padding="3"
-      backgroundColor="raised"
-      gap="1"
-      testID="work-assignee-picker"
-    >
-      <T v="heading">Assignee</T>
+    <YStack role="radiogroup" aria-label="Assignee" testID="work-assignee-picker">
       {people.map((person) => (
-        <ListItem
-          key={person.pubkey}
-          minHeight={44}
-          padding="0"
-          gap="2"
-          backgroundColor="transparent"
-          onPress={() => onPick(person)}
-          aria-label={`Assign to ${person.name}`}
-        >
-          <WorkAvatar person={person} />
-          <T flex={1}>{person.name}</T>
-        </ListItem>
+        <React.Fragment key={person.pubkey}>
+          <SheetRow
+            icon={<WorkAvatar person={person} />}
+            label={person.name}
+            selected={marked ? selectedId === person.pubkey : undefined}
+            right={selectedId === person.pubkey ? check : undefined}
+            onPress={() => onPick(person)}
+            testID={`work-assignee-${person.pubkey}`}
+          />
+          <Separator borderColor="stroke" />
+        </React.Fragment>
       ))}
-      <ListItem
-        minHeight={44}
-        padding="0"
-        backgroundColor="transparent"
+      <SheetRow
+        icon={<Glyph icon={Users} />}
+        label="Unassigned"
+        selected={marked ? selectedId === null : undefined}
+        right={selectedId === null ? check : undefined}
         onPress={() => onPick(null)}
-        aria-label="Unassigned"
-      >
-        <T>Unassigned</T>
-      </ListItem>
+        testID="work-assignee-none"
+      />
     </YStack>
   );
 }

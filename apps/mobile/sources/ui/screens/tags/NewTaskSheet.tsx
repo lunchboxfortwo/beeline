@@ -176,6 +176,7 @@ export function NewTaskSheet({
                 {pickingAssignee ? (
                   <WorkAssigneePicker
                     people={people}
+                    selectedId={assigneeId}
                     onPick={(person) => {
                       setAssigneeId(person?.pubkey ?? null);
                       setPickingAssignee(false);
