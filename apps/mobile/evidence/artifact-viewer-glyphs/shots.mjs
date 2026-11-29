@@ -17,6 +17,8 @@ const cases = [
   ['desktop', 'pdf', {}], ['desktop', 'pdf-stall', { wait: 33_000 }], ['desktop', 'game', {}], ['desktop', 'image', {}],
   ['desktop', 'browser', { type: true }],
 ];
+// ONLY=composer limits the run to one view.
+const only = process.env.ONLY;
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
 const states = ['artifact-pdf-loading', 'artifact-pdf-failed', 'artifact-viewer-pdf', 'desktop-artifact-pdf', 'computer-session-typing-ring'];
 
@@ -50,6 +52,6 @@ async function shoot([surface, view, options], [palette, theme, themeLabel]) {
 }
 
 for (const theme of themes) {
-  await Promise.all(cases.map((entry) => shoot(entry, theme).catch((error) => console.log('failed', entry[1], theme[2], error.message))));
+  await Promise.all(cases.filter(([, view]) => !only || view === only).map((entry) => shoot(entry, theme).catch((error) => console.log('failed', entry[1], theme[2], error.message))));
 }
 await browser.close();
