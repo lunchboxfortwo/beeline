@@ -123,7 +123,7 @@ export function CodeBlock({
           {copy}
         </XStack>
       ) : (
-        <YStack height={0} alignItems="flex-end" zIndex={1} pointerEvents="box-none">
+        <YStack position="absolute" top="1" right="2" zIndex={1} pointerEvents="box-none">
           {copy}
         </YStack>
       )}
@@ -160,6 +160,7 @@ function CopyVerb({ accessibilityLabel, label, onPress }: { accessibilityLabel: 
     <YStack
       accessibilityLiveRegion="polite"
       accessibilityLabel={accessibilityLabel}
+      accessible
       accessibilityRole="button"
       hitSlop={8}
       onPress={onPress}

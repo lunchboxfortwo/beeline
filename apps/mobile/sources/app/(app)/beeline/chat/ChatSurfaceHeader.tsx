@@ -33,7 +33,6 @@ type Props = {
   openDmActions?: () => void;
   thread?: ThreadHeaderData;
   threadCollapsed: boolean;
-  openParentChat: () => void;
   /** The full thread header under the bar, while the title block is away. */
   threadExpanded?: React.ReactNode;
   expandThread?: () => void;
@@ -85,7 +84,6 @@ export const ChatSurfaceHeaderView = React.memo(function ChatSurfaceHeaderView({
   openDmActions,
   thread,
   threadCollapsed,
-  openParentChat,
   threadExpanded,
   expandThread,
   openCornerActions,
@@ -94,7 +92,7 @@ export const ChatSurfaceHeaderView = React.memo(function ChatSurfaceHeaderView({
 }: Props) {
   if (isCorner && thread) {
     return (
-      <ThreadBar h={thread} collapsed={threadCollapsed} expanded={threadExpanded} back={handleBack} openChat={openParentChat}
+      <ThreadBar h={thread} collapsed={threadCollapsed} expanded={threadExpanded} back={handleBack} openChat={handleBack}
         expand={expandThread} openActions={openCornerActions} barRef={threadBarRef} onBarLayout={onThreadBarLayout} />
     );
   }

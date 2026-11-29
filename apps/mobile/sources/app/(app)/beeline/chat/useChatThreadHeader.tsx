@@ -1,8 +1,6 @@
 import { useRecordedWorkItem } from '@/buzz/work-board-store';
-import React, { useCallback, useMemo } from 'react';
-import { router } from 'expo-router';
+import React, { useMemo } from 'react';
 import { cornerShortTitle, roomTitle, threadState as threadStateOf, type CornerState, type RoomView, type RoomViewAgentTurn, type RoomViewIdentity } from '@beeline/api-contract/phone';
-import { navigateToRoom } from '@/buzz/corner-navigation';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { Modal } from '@/modal';
 import { openPlace } from '@/ui/shell/panel';
@@ -153,10 +151,6 @@ export function useChatThreadHeader({
       Modal.alert('Could not open pull request', 'Open the PR from GitHub instead.');
     });
   } : undefined), [prUrl]);
-  const openParentChat = useCallback(() => {
-    if (parentChannelId) navigateToRoom(router, parentChannelId);
-  }, [parentChannelId]);
-
   // Memoized: the transcript is a memo boundary and must not repaint for a fresh element.
   const { blockRef, onBlockLayout } = visibility;
   const titleBlock = useMemo(() => (thread ? (
@@ -174,7 +168,6 @@ export function useChatThreadHeader({
     expand: visibility.expand,
     barRef: visibility.barRef,
     onBarLayout: visibility.onBarLayout,
-    openParentChat,
     titleBlock,
   };
 }

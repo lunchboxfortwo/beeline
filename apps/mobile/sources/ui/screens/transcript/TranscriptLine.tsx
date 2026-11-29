@@ -54,6 +54,7 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
             cursor="pointer"
             onPress={sender.onOpenProfile}
             onLongPress={sender.onLongPress}
+            accessible
             accessibilityRole="button"
             accessibilityLabel={label}
             aria-label={label}

@@ -79,6 +79,13 @@ for (const source of ['chat', 'Chats list', 'Tasks', 'notification', 'cold start
     act(() => { tree = create(<Harness />); });
     act(() => { if (control === 'header') handleBack(); else expect(fixture.hardwareBack?.()).toBe(true); });
     expect(state.routes[state.index]).toMatchObject(chat('room'));
+    if (source === 'Tasks') {
+      // Both header actions use this transition. The resulting chat's Back
+      // should go straight to Tasks, with no thread or duplicate chat below it.
+      expect(state.routes).toMatchObject([{ name: 'beeline/tray' }, chat('room')]);
+      act(() => dispatch(StackActions.pop(1)));
+      expect(state.routes[state.index].name).toBe('beeline/tray');
+    }
     expect(drain.setActive).toHaveBeenCalledWith(false);
     act(() => tree.unmount());
     expect(fixture.remove).toHaveBeenCalledOnce();

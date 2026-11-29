@@ -70,11 +70,11 @@ export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, open
                         {/* The chat and the title stack, so each wraps across the bar's full width and neither starves the other. */}
                         <YStack flex={1} minWidth={0} justifyContent="center" minHeight={HEIGHT.control} testID="thread-bar-names">
                             {h.chatTag ? (
-                                <ListItem padding="0" minHeight={0} alignSelf="flex-start" width="auto" maxWidth="100%"
-                                    backgroundColor="transparent" justifyContent="flex-start" onPress={openChat}
-                                    aria-label={`Open chat ${h.chatTag}`} accessibilityRole="button" testID="thread-chat-link">
+                                <XStack minHeight={HEIGHT.control} minWidth={HEIGHT.control} alignSelf="flex-start" maxWidth="100%"
+                                    alignItems="center" onPress={openChat} cursor="pointer" accessible
+                                    accessibilityLabel={`Open chat ${h.chatTag}`} accessibilityRole="button" testID="thread-chat-link">
                                     <T v="meta" color="secondary" flexShrink={1}>{h.chatTag}</T>
-                                </ListItem>
+                                </XStack>
                             ) : null}
                             {collapsed && !expanded ? (
                                 <ListItem padding="0" minHeight={0} gap="2" alignItems="flex-start"

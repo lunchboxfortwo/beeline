@@ -1,7 +1,7 @@
 import { desktopArtifactOpening, desktopArtifactPaneLayout, subscribeDesktopArtifact, type DesktopArtifactSelection } from '@/buzz/desktop-artifact-pane';
 import { DesktopArtifactPane } from '@/components/buzz/DesktopArtifactPane';
 import { DESKTOP_WORK_PANE_THRESHOLD } from '@/buzz/desktop-workbench-state';
-import { setDesktopPaneOpen, useDesktopLayout, setDesktopAvailableWidth } from '@/buzz/desktop-layout-state';
+import { setDesktopPaneOpen, useDesktopLayout, setDesktopDimensions } from '@/buzz/desktop-layout-state';
 import * as React from 'react';
 import { useIsDesktop, useIsTablet, useHeaderHeight } from '@/utils/responsive';
 import { SidebarView } from './SidebarView';
@@ -75,19 +75,24 @@ const DesktopSidebarNavigator = React.memo(() => {
     isAppSurface && showsDesktopSessionChrome(inDesktopShell, isTablet, desktopSession);
   const desktopLayout = useDesktopLayout();
   const [document, setDocument] = React.useState<DesktopArtifactSelection | null>(null);
-  const artifactLayout = document ? desktopArtifactPaneLayout(document) : 'document';
+  const canShowWorkPane = isDesktopLayout && desktopLayout.workPaneWidth >= DESKTOP_WORK_PANE_THRESHOLD;
+  const visibleDocument = canShowWorkPane ? document : null;
+  const artifactLayout = visibleDocument ? desktopArtifactPaneLayout(visibleDocument) : 'document';
   React.useEffect(() => {
     return subscribeDesktopArtifact((selection) => {
-      if (!desktopPlatform || !isDesktopLayout || pathname.startsWith('/beeline/chat/') || desktopLayout.availableWidth < DESKTOP_WORK_PANE_THRESHOLD) return false;
+      if (!desktopPlatform || !canShowWorkPane || pathname.startsWith('/beeline/chat/')) return false;
       setDocument(selection);
       return true;
     });
-  }, [desktopPlatform, isDesktopLayout, pathname, desktopLayout.availableWidth]);
+  }, [desktopPlatform, canShowWorkPane, pathname]);
   React.useEffect(() => {
-    if (!document) return;
+    if (!visibleDocument) return;
     setDesktopPaneOpen(true);
     return () => setDesktopPaneOpen(false);
-  }, [document]);
+  }, [Boolean(visibleDocument)]);
+  React.useEffect(() => {
+    if (!canShowWorkPane) setDocument(null);
+  }, [canShowWorkPane]);
   React.useEffect(() => setDocument(null), [pathname]);
   const showSidebar = showSessionChrome && !zenMode && desktopLayout.showRoomList;
   const { width: windowWidth } = useWindowDimensions();
@@ -133,10 +138,11 @@ const DesktopSidebarNavigator = React.memo(() => {
           : storedDrawerWidth,
       )
     : DESKTOP_NAV_DEFAULT_WIDTH;
-  const drawerWidth = showSessionChrome && !zenMode ? (showSidebar ? fullDrawerWidth : 0) : 0;
+  const navigationWidth = showSessionChrome && !zenMode ? fullDrawerWidth : 0;
+  const drawerWidth = showSidebar ? navigationWidth : 0;
   React.useEffect(() => {
-    setDesktopAvailableWidth(windowWidth - drawerWidth, windowWidth);
-  }, [windowWidth, drawerWidth]);
+    setDesktopDimensions(windowWidth, navigationWidth);
+  }, [windowWidth, navigationWidth]);
   // fullDrawerWidth changes on every move (it derives from storedDrawerWidth,
   // which onPanResponderMove updates), so it can't be a dependency here: on
   // web, rebuilding the PanResponder mid-gesture makes react-native-web
@@ -196,9 +202,9 @@ const DesktopSidebarNavigator = React.memo(() => {
           <YStack flex={1} minWidth={0}>
             <Slot />
           </YStack>
-          {document && desktopLayout.availableWidth >= DESKTOP_WORK_PANE_THRESHOLD && (
+          {visibleDocument && (
             <DesktopViewerPane key={artifactLayout} layout={artifactLayout} initialShare={0.55}>
-              <DesktopArtifactPane key={desktopArtifactOpening(document)} {...document} onClose={() => setDocument(null)} />
+              <DesktopArtifactPane key={desktopArtifactOpening(visibleDocument)} {...visibleDocument} onClose={() => setDocument(null)} />
             </DesktopViewerPane>
           )}
         </XStack>

@@ -27,3 +27,33 @@ it('sign-in names the identity on phone error reports and sign-out clears it', a
   await vi.waitFor(() => expect(sentry.setMobileErrorUser).toHaveBeenLastCalledWith(null));
   expect(new Set(sentry.setMobileErrorUser.mock.calls.map(([id]) => id))).toEqual(new Set([identityId, null]));
 });
+
+it('completes local sign-out while the logout request is still pending', async () => {
+  const identityId = 'b'.repeat(64);
+  const values = new Map<string, string>();
+  const storage = {
+    getItemAsync: async (key: string) => values.get(key) ?? null,
+    setItemAsync: async (key: string, value: string) => { values.set(key, value); },
+    deleteItemAsync: async (key: string) => { values.delete(key); },
+  };
+  let finishRevocation!: (response: Response) => void;
+  const logout = new Promise<Response>(resolve => { finishRevocation = resolve; });
+  const fetch = vi.fn(async (url: RequestInfo | URL) => String(url).endsWith('/v1/auth/logout')
+    ? logout
+    : new Response(JSON.stringify({ accessToken: 'access', refreshToken: 'refresh', identityId, accessExpiresAt: Date.now() + 600_000 })));
+  const session = new MonolithSession('https://fixture.invalid', fetch, async () => storage);
+  await session.exchangeGoogleTicket('ticket');
+  const signedOut = vi.fn();
+  const completion = session.signOut().then(signedOut);
+  try {
+    // Drain the local storage and identity work without releasing the network request.
+    await vi.waitFor(() => expect(signedOut).toHaveBeenCalledOnce(), { timeout: 500 });
+    expect(values.size).toBe(0);
+    expect(await session.identityId()).toBeNull();
+    expect(fetch).toHaveBeenLastCalledWith('https://fixture.invalid/v1/auth/logout',
+      expect.objectContaining({ body: JSON.stringify({ refreshToken: 'refresh' }) }));
+  } finally {
+    finishRevocation(new Response(null, { status: 204 }));
+    await completion;
+  }
+});

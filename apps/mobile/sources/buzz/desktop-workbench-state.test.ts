@@ -182,7 +182,7 @@ describe('desktop workbench state', () => {
     ).toBe('primary');
   });
 
-  it('hides its content while the window is narrow', () => {
+  it('closes its content when the window becomes narrow and widens without reopening', () => {
     const open = transitionDesktopWorkPane(initialDesktopWorkPaneState(WIDE), {
       type: 'open-artifact',
       artifact,
@@ -191,7 +191,7 @@ describe('desktop workbench state', () => {
     const narrowed = transitionDesktopWorkPane(open, { type: 'resize', width: NARROW }).state;
     expect(desktopWorkPaneVisibleContent(narrowed)).toBeNull();
     const widened = transitionDesktopWorkPane(narrowed, { type: 'resize', width: WIDE }).state;
-    expect(desktopWorkPaneVisibleContent(widened)).toEqual({ kind: 'artifact', artifact });
+    expect(desktopWorkPaneVisibleContent(widened)).toBeNull();
   });
 
   it('opens the Room list at its default width until the reader drags it', async () => {

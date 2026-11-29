@@ -71,7 +71,7 @@ export function useChatRoute({ notificationMessageId, notificationResponseId, no
     allowOlderHistoryRef.current = Boolean(messageAnchorId);
   }, [decodedId, messageAnchorId]);
 
-  const { availableWidth: desktopAvailableWidth } = useDesktopLayout();
+  const { workPaneWidth: desktopAvailableWidth } = useDesktopLayout();
 
   // Desktop chrome and the work pane follow the live window, not the
   // monitor. `isDesktopPlatform()` is true for every browser, and

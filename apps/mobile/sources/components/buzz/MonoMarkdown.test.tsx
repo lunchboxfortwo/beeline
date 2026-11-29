@@ -7,7 +7,9 @@ vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-ho
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('@/components/buzz/CodeBlock', () => ({ CodeBlock: vi.fn(() => null) }));
+vi.mock('@/components/buzz/CodeHighlighter', () => ({ CodeHighlighter: 'CodeHighlighter' }));
+const copy = vi.hoisted(() => vi.fn(async (_code: string) => true));
+vi.mock('expo-clipboard', () => ({ setStringAsync: copy }));
 vi.mock('@/buzz/message-link', () => ({ messageLinkId: () => undefined, openMessageLink: vi.fn() }));
 const routerNavigate = vi.hoisted(() => vi.fn());
 vi.mock('expo-router', () => ({ router: { navigate: routerNavigate } }));
@@ -36,15 +38,27 @@ it('reads an empty code fence as its typed text, not an empty code frame', () =>
     expect(parseMarkdown('```ts\nconst a = 1;\n```', false)).toMatchObject([{ type: 'code-block', language: 'ts', content: 'const a = 1;' }]);
 });
 
-it('passes a short TypeScript fence from a forwarded thread draft to the copyable code block', () => {
+it.each([false, true])('exposes Copy on a short TypeScript fence (forwarded=%s)', async forwarded => {
     const code = 'function greet() {\n  return "review workspace only";  \n}';
-    const draft = formatForwardedMessage(['Source message', '', '```ts', code, '```', '', 'More context'].join('\n'), 'review', { name: 'Play Review', handle: 'play-review' });
-    const { body } = forwardedMessageParts(draft);
-    expect(parseMarkdown(body).map(block => block.type)).toEqual(['quote', 'code-block', 'quote']);
+    const source = ['Source message', '', '```ts', code, '```', '', 'More context'].join('\n');
+    const draft = formatForwardedMessage(source, 'review', { name: 'Play Review', handle: 'play-review' });
+    const body = forwarded ? forwardedMessageParts(draft).body : source;
     let tree: any;
     act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={body} codeSource={{ roomId: 'thread', messageId: 'forward' }} />); });
-    expect(tree.root.findByType(CodeBlock).props).toMatchObject({ code, language: 'ts', blockIndex: 0, roomId: 'thread', messageId: 'forward' });
-    act(() => tree.unmount());
+    try {
+        expect(tree.root.findByType(CodeBlock).props).toMatchObject({ code, language: 'ts', blockIndex: 0, roomId: 'thread', messageId: 'forward' });
+        const fence = tree.root.findByType(CodeBlock);
+        const frame = fence.find((node: any) => node.type === 'YStack' && node.props.pointerEvents === 'box-none');
+        expect(frame.props.position).toBe('absolute');
+        expect(frame.props.height).toBeUndefined();
+        const action = frame.find((node: any) =>
+            node.type === 'YStack' && node.props.accessibilityLabel === 'Copy all code');
+        expect(action.props).toMatchObject({ accessible: true, accessibilityRole: 'button' });
+        await act(async () => action.props.onPress());
+        expect(copy).toHaveBeenLastCalledWith(code);
+    } finally {
+        act(() => tree.unmount());
+    }
 });
 
 it.each([false, true])('preserves closed empty and whitespace fences with document=%s', document => {

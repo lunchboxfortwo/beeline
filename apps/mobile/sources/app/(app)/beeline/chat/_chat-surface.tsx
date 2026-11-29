@@ -471,7 +471,6 @@ export function BuzzChatSurface({
   openDmActions={!viewerIsAgent && !isArchived ? openDmActions : undefined}
   thread={threadHeader.thread}
   threadCollapsed={!roomSurface || threadHeader.collapsed}
-  openParentChat={threadHeader.openParentChat}
   threadExpanded={threadHeader.expandedBlock}
   expandThread={threadHeader.expand}
   openCornerActions={!viewerIsAgent && !isArchived ? openCornerActions : undefined}
