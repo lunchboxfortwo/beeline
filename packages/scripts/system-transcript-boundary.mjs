@@ -9,6 +9,7 @@ const CHAT = MOBILE + 'app/(app)/beeline/chat/';
 const WRITER = SERVER + 'system-line.ts';
 const RENDERER = CHAT + 'useChatTranscriptRenderer.tsx';
 const PILLS = MOBILE + 'components/buzz/TranscriptPills.tsx';
+const WORK_SHEET = MOBILE + 'ui/screens/tags/WorkItemDetail.tsx';
 
 // These are the member publication entry points. Each owns one insert and
 // must assert the author before executing it, including the report branch.
@@ -216,7 +217,9 @@ export function inspectSystemRenders(file, code) {
         deny(node, 'TranscriptPills must have one call site with the opened system body');
       }
     }
-    if (['LedgerSystemLine', 'NotificationLifecycleCard'].includes(name) &&
+    // The task sheet's Activity events are work-item history, not chat transcript rows, so its WorkEntry may draw the shared system line.
+    const workActivity = name === 'LedgerSystemLine' && file === WORK_SHEET && owner === 'WorkEntry';
+    if (['LedgerSystemLine', 'NotificationLifecycleCard'].includes(name) && !workActivity &&
         (file !== PILLS || owner !== 'TranscriptSystemBody')) deny(node, `${name} must render inside the opened pill`);
     if ((BODY_COMPONENTS.has(name) || ['CornerOpenedMarkers', 'GrantRequestPill'].includes(name)) &&
         (file !== RENDERER || owner !== 'renderSystemBody')) deny(node, `${name} must render inside the opened pill`);
