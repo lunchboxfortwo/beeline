@@ -43,7 +43,7 @@
       },
       "address": {
        "type": "string",
-       "description": "Explicit target thread address."
+       "description": "Defaults to the active review thread. If supplied, use that thread’s id."
       },
       "text": {
        "type": "string",
@@ -51,7 +51,6 @@
       }
      },
      "required": [
-      "address",
       "headSha",
       "text"
      ],
