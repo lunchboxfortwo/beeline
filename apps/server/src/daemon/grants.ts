@@ -122,7 +122,9 @@ import { daemonWriteResult } from './corner-messages.js';
     const login = kind === 'host' ? parseHostGrantTarget(target) : undefined;
     if ((login || kind === 'path') && !requireOwnerApproval) {
       const wantsWrite = kind === 'path' && pathGrantAllowsWrite(input.capabilities);
-      const live = await daemonListAgentGrants(ctx, agentId, input.roomId);
+      // Only a person's Always stands in for a new ask. A yolo row is also
+      // 'approved', but each yolo request keeps its own grant and TTL.
+      const live = await daemonListAgentGrants(ctx, agentId, input.roomId, { personDecidedOnly: true });
       for (const grant of live.grants) {
         if (grant.kind !== kind || grant.status !== 'approved' || grant.workspaceId !== context.workspace_id) continue;
         if (login) {
@@ -132,11 +134,6 @@ import { daemonWriteResult } from './corner-messages.js';
           if (grant.target.trim() !== target) continue;
           if (wantsWrite && !pathGrantAllowsWrite(grant.capabilities)) continue;
         }
-        // Only a person's Always stands in for a new ask. A yolo row is also
-        // 'approved', but each yolo request keeps its own grant and TTL.
-        const decided = await ctx.database.query(
-          `SELECT 1 FROM agent_grants WHERE id::text=$1 AND NOT auto`, [grant.grantId]);
-        if (!decided.rowCount) continue;
         return { grantId: grant.grantId, status: 'approved' as const, auto: true, messageId: undefined };
       }
     }
@@ -408,7 +405,8 @@ import { daemonWriteResult } from './corner-messages.js';
 
 
   /** Every live rule for this agent: approved or once, unexpired, not revoked. */
-  export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string, roomId?: string) {
+  export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string, roomId?: string,
+    options: { personDecidedOnly?: boolean } = {}) {
     const rows = await ctx.database.query<{
       id: string;
       workspace_id: string;
@@ -443,8 +441,9 @@ import { daemonWriteResult } from './corner-messages.js';
              AND app.state='active' AND g.decided_by=app.owner_identity_id
          )))
          AND ($2::uuid IS NULL OR g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$2))
+         AND NOT ($4::boolean AND g.auto)
        ORDER BY g.created_at DESC,g.id`,
-      [agentId, roomId ?? null, HOST_EMULATOR_TARGET],
+      [agentId, roomId ?? null, HOST_EMULATOR_TARGET, options.personDecidedOnly === true],
     );
     return {
       grants: rows.rows.map((row) => ({
