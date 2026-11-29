@@ -1,4 +1,4 @@
-import React, { useState, type ReactNode } from 'react';
+import React, { createContext, useContext, useState, type ReactNode } from 'react';
 import { Card, Input, ListItem, Separator, XStack, YStack } from 'tamagui';
 import { Check, ChevronDown, ChevronRight, ExternalLink, X } from 'lucide-react-native';
 import { Btn, Copy, Glyph, HEIGHT, T, Spinner, typeStyle, useTextSize } from '@/ui/grammar';
@@ -107,6 +107,12 @@ export type TranscriptCardProps = {
 };
 
 /**
+ * True inside a transcript row whose speaker gutter already shows the card's
+ * author. The card then sits on the prose column and drops its own identity.
+ */
+export const transcriptCardInGutter = createContext(false);
+
+/**
  * The one transcript card (build spec → Card, chat-milo-cards): a raised card
  * with a strong title and a quiet line under it. Facts, code, rows and choices
  * stack under it; Approve / Deny (primary first) close a request waiting on you.
@@ -124,7 +130,7 @@ export function TranscriptCard({
   sublineLines,
   sublineTestID,
   stamp,
-  identity,
+  identity: ownIdentity,
   children,
   body,
   quietBody = false,
@@ -155,6 +161,8 @@ export function TranscriptCard({
   dismissLabel = 'Dismiss',
   testID,
 }: TranscriptCardProps) {
+  // In the transcript the author's face is in the speaker gutter, not in the frame.
+  const identity = useContext(transcriptCardInGutter) ? undefined : ownIdentity;
   const [codeOpen, setCodeOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const hasDetails = Boolean(body) || facts.length > 0 || code !== undefined;
@@ -224,7 +232,8 @@ export function TranscriptCard({
     : decisionScope && typeof footerNote === 'string' ? `${decisionScope} · ${footerNote}` : footerNote;
   return (
     <Card
-      backgroundColor="raised"
+      // Records have no fill; the raised fill marks an ask still waiting on an answer.
+      backgroundColor={tier === 'ask' ? 'raised' : 'transparent'}
       borderWidth={1}
       borderColor="stroke"
       borderRadius="md"

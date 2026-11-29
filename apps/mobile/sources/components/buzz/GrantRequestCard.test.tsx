@@ -14,6 +14,9 @@ vi.mock('./Ledger', () => ({ LedgerEntryFrame: ({ children }: { children: React.
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
 
 import { canDecideGrantRequest, GrantRequestCard } from './GrantRequestCard';
+import { AgentCardLine } from './AgentApprovalCard';
+import { IdentityMark } from '@/components/buzz/IdentityMark';
+import { ledgerStamp } from '@/buzz/relative-time';
 import { identityNameInks } from '@/buzz/identity-mark';
 
 const OWNER = 'a'.repeat(64);
@@ -41,6 +44,35 @@ function render(props: Partial<React.ComponentProps<typeof GrantRequestCard>> = 
 const button = (tree: any, testID: string) => tree.root.find((node: any) => node.type === 'Button' && node.props.testID === testID);
 
 describe('grant request card', () => {
+    it('sits on the prose column with the agent face in the speaker gutter', () => {
+        const settled = { ...message as any, grantRequest: { ...(message as any).grantRequest,
+            grants: [{ ...grant, status: 'approved', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
+        const sender = { name: 'Alan', stamp: '09:04', mark: { kind: 'agent' as const, seed: AGENT.pubkey } };
+        const inRow = (card: any, continued: boolean) => {
+            let tree: any;
+            act(() => {
+                tree = create(<AgentCardLine gutter sender={sender} continued={continued}>
+                    <GrantRequestCard message={card} viewerIsAgent={false} viewerPubkey={OWNER} actionId={null} onDecision={() => undefined} />
+                </AgentCardLine>);
+            });
+            return tree;
+        };
+        for (const [card, fill] of [[settled, 'transparent'], [message, 'raised']] as const) {
+            const tree = inRow(card, false);
+            const frame = tree.root.find((node: any) => node.type === 'Card');
+            expect(frame.props.backgroundColor).toBe(fill);
+            // The face is in the gutter once, never inside the frame, and there is no name line.
+            expect(frame.findAllByType(IdentityMark)).toHaveLength(0);
+            expect(tree.root.findAllByType(IdentityMark)).toHaveLength(1);
+            expect(tree.root.findAll((node: any) => node.props?.testID === 'chat-byline-words')).toHaveLength(0);
+            expect(tree.root.findAll((node: any) => node.props?.testID === 'approval-byline-name')).toHaveLength(0);
+            // The card head keeps the time the name line no longer shows.
+            expect(frame.findAll((node: any) => node.type === 'Text' && node.props.children === ledgerStamp(1793700000))).not.toHaveLength(0);
+        }
+        // A card that continues its speaker's run leaves the gutter empty.
+        expect(inRow(settled, true).root.findAllByType(IdentityMark)).toHaveLength(0);
+    });
+
     it('titles the card with the action and folds the purpose and argv behind Details',()=>{
         const target='["/private/node","/private/deploy.mjs"]';
         const updated={...(message as any),grantRequest:{...(message as any).grantRequest,
@@ -112,7 +144,8 @@ describe('grant request card', () => {
             grants: [{ ...grant, status: 'approved', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
         const tree = render({ message: settled });
         expect(tree.root.findAll((node: any) => node.type === 'Button')).toHaveLength(0);
-        expect(tree.root.find((node: any) => node.type === 'Card').props.backgroundColor).toBe('raised');
+        // A settled record has no fill; only an open ask is raised.
+        expect(tree.root.find((node: any) => node.type === 'Card').props.backgroundColor).toBe('transparent');
         const outcome = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
         expect(String(outcome.props.children)).toMatch(/^Always · Allowed by you · /);
         expect(JSON.stringify(tree.toJSON())).not.toContain('printf check');

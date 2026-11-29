@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { YStack } from 'tamagui';
 import { formatChoiceClock, workflowGateOptionLabel } from '@beeline/api-contract/phone';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -12,7 +12,7 @@ import { AgentApprovalCard, approvalAudience, approvalDecisionNote } from '@/com
 import { openExternalUrl } from '@/utils/open-external-url';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
-import { TranscriptCard, type TranscriptCardAction, type TranscriptCardChoice } from '@/components/buzz/TranscriptCard';
+import { TranscriptCard, transcriptCardInGutter, type TranscriptCardAction, type TranscriptCardChoice } from '@/components/buzz/TranscriptCard';
 import { OrdinaryLedgerMessageProps, ConnectorReceiptCard } from './RoomMessageVariants-attachment-card';
 import { OrdinaryLedgerMessage } from './RoomMessageVariants-ordinary-ledger-message';
 
@@ -343,6 +343,7 @@ export const ChoiceCard = React.memo(function ChoiceCard({
   onAnswer,
 }: ChoiceCardProps) {
   const card = message.choice!;
+  const inGutter = useContext(transcriptCardInGutter);
   const display =
     card.agent.kind === 'agent' ? resolveAgentDisplayIdentity(card.agent.pubkey, agent) : null;
   const agentName = display && agent ? display.name : card.agent.name;
@@ -391,7 +392,7 @@ export const ChoiceCard = React.memo(function ChoiceCard({
         : {}),
   }));
   return (
-    <YStack marginTop="5">
+    <YStack marginTop={inGutter ? 0 : '5'}>
       <TranscriptCard
         tier={open ? 'ask' : 'record'}
         testID={`choice-${card.choiceId}`}

@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { readVaultSaveCard, type VaultSaveCard as Card } from '@beeline/api-contract/phone';
-import { TranscriptCard } from './TranscriptCard';
+import { TranscriptCard, transcriptCardInGutter } from './TranscriptCard';
 import { HullDialogInput } from './HullDialog';
 import { Button } from './Button';
 import { AgentCardLine } from './AgentApprovalCard';
@@ -57,6 +57,8 @@ export function VaultSaveCard({
     });
     return () => listener.remove();
   }, []);
+  // In a transcript row with a speaker gutter there is no name line, so the card head keeps the time.
+  const cardStamp = useContext(transcriptCardInGutter) ? stamp : undefined;
   // The asking agent's transcript line carries the card (build spec, chat-milo-cards).
   const line = (node: React.ReactNode) => (
     <AgentCardLine sender={{ name: agentName, stamp: stamp ?? '', mark: { kind: 'agent', seed: card.agentId } }}>{node}</AgentCardLine>
@@ -65,6 +67,7 @@ export function VaultSaveCard({
     return line(
       <TranscriptCard
         tier="record"
+        stamp={cardStamp}
         title={`${agentName} wants a vault entry`}
         subline={`waiting for @${card.ownerName}`}
         testID="vault-save-waiting"
@@ -112,6 +115,7 @@ export function VaultSaveCard({
   return line(
     <TranscriptCard
       tier={canType ? 'ask' : 'record'}
+      stamp={cardStamp}
       title={`${agentName} wants a ${card.service} ${card.authStrategy === 'username_password' ? 'login' : 'entry'}`}
       wrapTitle
       decisionNote

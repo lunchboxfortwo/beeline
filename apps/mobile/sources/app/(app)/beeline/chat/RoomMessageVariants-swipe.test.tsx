@@ -41,7 +41,7 @@ vi.mock('@/buzz/viewer-conversation', () => ({ currentViewerConversation: vi.fn(
 vi.mock('@/buzz/draft-settle', () => ({ draftRequestId: vi.fn(() => null), provisionalDraftKey: vi.fn(() => null), rememberProvisionalDraft: vi.fn(() => null), takeProvisionalDraft: vi.fn(() => null) }));
 vi.mock('@/buzz/use-transcript-stamp', () => ({ useTranscriptStamp: vi.fn(() => null) }));
 // Keep the card boundary small while exercising the production choice plates.
-vi.mock('@/components/buzz/TranscriptCard', () => ({ TranscriptCard: 'TranscriptCard' }));
+vi.mock('@/components/buzz/TranscriptCard', async () => ({ TranscriptCard: 'TranscriptCard', transcriptCardInGutter: (await import('react')).createContext(false) }));
 
 // Draw both swipe panels; the test opens them as a drag does.
 const swipe = vi.hoisted(() => ({ props: null as any }));

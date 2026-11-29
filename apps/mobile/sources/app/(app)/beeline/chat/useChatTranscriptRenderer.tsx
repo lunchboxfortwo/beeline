@@ -20,12 +20,15 @@ import { archiveActionPresentation, liveCardPresentation, messageFailureGroups, 
 import type { RoomMessagePresentation, RoomMessageRenderContext } from '@/buzz/room-message-cell';
 import { GitHubEventCard, DaemonFactCard, GrantRequestCard, SquireApprovalCard, ConnectorOfferCard, AppSignInCard, ChoiceCard, WalletCards, agentCommandTranscriptMessage, OrdinaryLedgerMessage, TargetBranchProposalCard, WritePermissionCard, SwipeToReply } from './RoomMessageVariants';
 import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/transport/monolith-operation';
-import { LedgerEntryFrame, LedgerRoomUpdate } from '@/components/buzz/Ledger';
+import { LedgerRoomUpdate } from '@/components/buzz/Ledger';
 import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { rosterAgent, durableFactLine, knownAgentPubkeysFor } from './chat-surface-values';
 import { TranscriptPills, TranscriptSystemBody, type PillIdentityResolver } from '@/components/buzz/TranscriptPills';
 import { TranscriptCard } from '@/components/buzz/TranscriptCard';
 import { hasCardBody, isHiddenSystemLine, isPillMessage } from '@/buzz/transcript-pills';
+import { transcriptCardAuthor, type TranscriptCardAuthor } from '@/buzz/transcript-card-author';
+import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
+import type { TranscriptSender } from '@/ui/screens/transcript/TranscriptLine';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
 
 type Props = [
@@ -341,7 +344,6 @@ export function useChatTranscriptRenderer([
             agentFor(card.agentId),
           ).name;
           return (
-            <LedgerEntryFrame hasByline>
               <AgentSignInCard
                 card={card}
                 agentName={agentName}
@@ -359,7 +361,6 @@ export function useChatTranscriptRenderer([
                 }}
                 testID={`agent-sign-in-${item.id}`}
               />
-            </LedgerEntryFrame>
           );
         }
         if (item.connectorOffer) {
@@ -465,6 +466,22 @@ export function useChatTranscriptRenderer([
         return undefined;
       };
 
+      const cardGutterSender = (author: TranscriptCardAuthor, agent: ReturnType<typeof agentFor>): TranscriptSender => {
+        const display = author.kind === 'agent' ? resolveAgentDisplayIdentity(author.pubkey, agent) : null;
+        const name = display && agent ? display.name : author.name;
+        return {
+          ...(name ? { name } : {}),
+          stamp: ledgerStamp(item.timestamp),
+          mark: {
+            kind: author.kind,
+            seed: display?.avatarSeed ?? author.pubkey,
+            ...((display?.avatarUrl ?? author.avatar) ? { avatarUrl: display?.avatarUrl ?? author.avatar } : {}),
+            ...((display?.face ?? author.face) ? { face: display?.face ?? author.face } : {}),
+          },
+          onOpenProfile: () => handleOpenProfile(author.pubkey, author.kind),
+        };
+      };
+
       const renderPills = (run: readonly ChatDisplayMessage[]) => (
         <TranscriptPills
           targetId={landingMessageId}
@@ -483,9 +500,18 @@ export function useChatTranscriptRenderer([
       if (run) return renderPills(run);
 
       if (hasCardBody(item) && (!item.choice || item.choice.mode === 'poll' || item.choice.runId)) {
-        return <TranscriptSystemBody message={item} time={ledgerStamp(item.timestamp)}
+        const body = <TranscriptSystemBody message={item} time={ledgerStamp(item.timestamp)}
           renderBody={renderSystemBody} onOpenIdentity={handleOpenSystemIdentity} onOpenUrl={handleOpenGitHubEvent}
           onOpenBrief={openCurrentBrief} onOpenCorner={openCorner} cornerId={isCorner ? decodedId : undefined} />;
+        // A card sits on the prose column with its author's face in the speaker gutter.
+        const author = transcriptCardAuthor(item);
+        if (author === undefined) return body;
+        return (
+          <AgentCardLine gutter continued={attributionContinued && !firstBylineOfDay}
+            sender={author ? cardGutterSender(author, agentFor(author.pubkey)) : undefined}>
+            {body}
+          </AgentCardLine>
+        );
       }
 
       // Member orders and reports keep their own byline.

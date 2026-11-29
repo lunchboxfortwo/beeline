@@ -65,8 +65,10 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
  * (metaStrong) and the time (meta, secondary) open a sender group; follow-ups
  * sit in the same column under it with an empty face column.
  */
-export function TranscriptLine({ sender, children, testID }: {
+export function TranscriptLine({ sender, faceOnly = false, children, testID }: {
     sender?: TranscriptSender;
+    /** Show the face in the gutter but no name and time line (a card carries its own stamp). */
+    faceOnly?: boolean;
     children?: React.ReactNode;
     testID?: string;
 }) {
@@ -76,7 +78,7 @@ export function TranscriptLine({ sender, children, testID }: {
         <XStack gap="0" alignItems="flex-start" width="100%" minWidth={0} testID={testID}>
             {sender ? <SenderFace sender={sender} /> : <YStack width={HEIGHT.control} />}
             <YStack flex={1} minWidth={0} gap="2">
-                {sender ? (
+                {sender && !faceOnly ? (
                     <XStack gap="2" alignItems="baseline" minWidth={0} testID="chat-byline-words">
                         {sender.name ? (
                             <T v="metaStrong" color={sender.isViewer ? 'needsYou' : 'ink'} numberOfLines={1} testID="chat-byline-name">{sender.name}</T>
