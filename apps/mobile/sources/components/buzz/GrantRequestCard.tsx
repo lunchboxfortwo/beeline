@@ -7,6 +7,7 @@ import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agen
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { AgentApprovalCard, approvalAudience, approvalDecisionNote } from './AgentApprovalCard';
+import { approvalDecisionTone } from './approval-decision-copy';
 import { type TranscriptCardAction } from './TranscriptCard';
 
 export type GrantDecision = 'always' | 'once' | 'deny';
@@ -146,9 +147,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             }
             decisionNote={!pendingGrant}
             decisionScope={scope}
-            footerNoteTone={
-              grant.status === 'denied' || grant.status === 'revoked' ? 'failed' : 'quiet'
-            }
+            footerNoteTone={approvalDecisionTone(grant.status)}
             footerNoteTestID={!pendingGrant ? `grant-${grant.grantId}-outcome` : undefined}
             actions={actions}
           />

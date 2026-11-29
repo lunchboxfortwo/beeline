@@ -9,6 +9,7 @@ import { INSTAGRAM_SIGN_IN_REQUIREMENT } from '@/buzz/app-sign-in-copy';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { approvalSentence, squireApprovalAction } from '@beeline/api-contract/phone';
 import { AgentApprovalCard, approvalAudience, approvalDecisionNote } from '@/components/buzz/AgentApprovalCard';
+import { approvalDecisionTone } from '@/components/buzz/approval-decision-copy';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
@@ -105,7 +106,7 @@ export const WritePermissionCard = React.memo(function WritePermissionCard({
         : [{ label: 'Repository', value: permission.repository ?? 'Missing target' }, { label: 'Branch from', value: targetBranch ?? 'main' }]}
       footerNote={footerNote} decisionNote={!pending}
       footerNoteTestID={pending && permission.repository && !canDecide ? 'brief-approval-audience-wait' : undefined}
-      footerNoteTone={permission.status === 'failed' || (pending && !permission.repository) ? 'failed' : 'quiet'}
+      footerNoteTone={approvalDecisionTone(permission.status) === 'failed' || (pending && !permission.repository) ? 'failed' : 'quiet'}
       actions={actions}
     />
   );
@@ -152,6 +153,7 @@ export const SquireApprovalCard = React.memo(function SquireApprovalCard({
     sublineTestID="squire-approval-detail" stamp={ledgerStamp(message.timestamp)}
     body={approval.reason} media={settled ? undefined : <RequestMedia message={message} />} facts={facts} foldCode codeLabel="vault reference" code={reference} codePath={reference ? 'vault reference' : undefined}
     footerNote={approval.status ? approvalDecisionNote(approval.status, approval.decidedBy, approval.decidedAt ?? message.timestamp, viewerPubkey, approval.action ?? squireApprovalAction(approval.tool, approval.detail, approval.linkKind)) : undefined}
+    footerNoteTone={approvalDecisionTone(approval.status)}
     decisionNote={settled} actions={actions} />;
 });
 
@@ -286,6 +288,7 @@ export const ConnectorOfferCard = React.memo(function ConnectorOfferCard({
           ? [{ label: 'Can', value: 'Sign transactions with your wallet' }]
           : undefined}
       decisionNote={!pending && !connecting}
+      footerNoteTone={approvalDecisionTone(offer.status)}
       stamp={ledgerStamp(message.timestamp)}
       footerNote={
         connecting
@@ -551,6 +554,7 @@ export const TargetBranchProposalCard = React.memo(function TargetBranchProposal
       stamp={ledgerStamp(message.timestamp)} body={proposal.purpose}
       facts={[{ label: 'From', value: proposal.from }, { label: 'To', value: proposal.to }]}
       footerNote={settled ? approvalDecisionNote(proposal.status ?? 'allowed', proposal.decidedBy, proposal.decidedAt ?? message.timestamp, viewerPubkey) : canConfirm ? notice ?? undefined : 'waiting for a Workspace manager'}
+      footerNoteTone={approvalDecisionTone(proposal.status)}
       decisionNote={settled}
       actions={!settled && canConfirm ? [
         { label: 'Approve', primary: true, loading: busy, disabled: busy, onPress: () => onConfirm(message), testID: 'target-branch-confirm' },
