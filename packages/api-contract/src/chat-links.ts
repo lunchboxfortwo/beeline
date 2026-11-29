@@ -81,6 +81,9 @@ export type ChatLinkView =
 
 export type ChatLinksView = { readonly links: readonly ChatLinkView[] };
 
+/** Answers included with a Room snapshot. A null value means the token had no match. */
+export type RoomChatLinks = Readonly<Partial<Record<string, ChatLinkView | null>>>;
+
 // A thread name: letters, marks, digits, `_` and inner `-`. Corner names are
 // hyphenated slugs (`migrations/corner-names.ts`).
 const THREAD_NAME = String.raw`[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}_-]*[\p{L}\p{M}\p{N}_])?`;
@@ -174,6 +177,20 @@ function readChatLinkView(value: unknown): ChatLinkView | null {
     };
   }
   return null;
+}
+
+export function readRoomChatLinks(value: unknown): RoomChatLinks | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const answers: [string, ChatLinkView | null][] = [];
+  for (const [key, candidate] of Object.entries(value)) {
+    if (candidate === null && parseChatLinkToken(key)?.key === key) {
+      answers.push([key, null]);
+    } else {
+      const link = readChatLinkView(candidate);
+      if (link?.key === key) answers.push([key, link]);
+    }
+  }
+  return Object.fromEntries(answers);
 }
 
 /** Read a `resolveChatLinks` answer, dropping any entry that is not a whole link. */

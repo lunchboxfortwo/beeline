@@ -1,12 +1,12 @@
 import { subscribeClientReset } from '@/sync/client-reset';
-import { CHAT_LINK_TOKEN_LIMIT, type ChatLinkView, type ChatLinksView } from '@beeline/api-contract/phone';
+import { CHAT_LINK_TOKEN_LIMIT, type ChatLinkView, type ChatLinksView, type RoomChatLinks } from '@beeline/api-contract/phone';
 
 /**
  * What the server said one `↳thread` / `¶author-N` token in one chat points
  * to. `null` means it resolved to nothing, so the token stays plain text.
  * A failed read is not an answer: the token stays unknown and is asked again.
- * The server owns the answer (`resolveChatLinks`); this only remembers it for
- * the session and batches the asks, one read per chat per frame.
+ * Room snapshots carry answers for the newest messages. The store remembers
+ * those answers and batches requests for other tokens, one read per chat per frame.
  */
 export type ChatLinkEntry = ChatLinkView | null;
 
@@ -15,6 +15,8 @@ export type ChatLinkResolver = (roomId: string, tokens: readonly string[]) => Pr
 export type ChatLinkStore = {
   /** The answer for one token's key, or undefined while unknown. */
   read(roomId: string, key: string): ChatLinkEntry | undefined;
+  /** Remember the answers that arrived with a Room snapshot. */
+  seed(roomId: string, links: RoomChatLinks): void;
   /** Ask the server about a token written in this chat, once per session. */
   request(roomId: string, token: { readonly text: string; readonly key: string }): void;
   /** Ask again about tokens whose last read failed, e.g. after reconnect. */
@@ -42,7 +44,7 @@ export function createChatLinkStore(
 
   const enqueue = (roomId: string, key: string, text: string) => {
     const entryId = id(roomId, key);
-    if (asked.has(entryId)) return;
+    if (entries.has(entryId) || asked.has(entryId)) return;
     asked.add(entryId);
     failed.delete(entryId);
     let tokens = queued.get(roomId);
@@ -67,14 +69,22 @@ export function createChatLinkStore(
             // An answer read for the previous account is dropped.
             if (started !== generation) return;
             const byKey = new Map(view.links.map((link) => [link.key, link]));
-            for (const [key] of slice) entries.set(id(roomId, key), byKey.get(key) ?? null);
-            notify();
+            let changed = false;
+            for (const [key] of slice) {
+              const entryId = id(roomId, key);
+              asked.delete(entryId);
+              if (entries.has(entryId)) continue;
+              entries.set(entryId, byKey.get(key) ?? null);
+              changed = true;
+            }
+            if (changed) notify();
           },
           () => {
             if (started !== generation) return;
             for (const [key, text] of slice) {
               const entryId = id(roomId, key);
               asked.delete(entryId);
+              if (entries.has(entryId)) continue;
               failed.set(entryId, { roomId, key, text });
             }
           },
@@ -85,6 +95,20 @@ export function createChatLinkStore(
 
   return {
     read: (roomId, key) => entries.get(id(roomId, key)),
+    seed(roomId, links) {
+      let changed = false;
+      for (const [key, entry] of Object.entries(links)) {
+        if (entry === undefined) continue;
+        const entryId = id(roomId, key);
+        if (entries.get(entryId) !== entry) {
+          entries.set(entryId, entry);
+          changed = true;
+        }
+        if (queued.get(roomId)?.delete(key)) asked.delete(entryId);
+        failed.delete(entryId);
+      }
+      if (changed) notify();
+    },
     request: (roomId, token) => enqueue(roomId, token.key, token.text),
     retryFailed() {
       for (const { roomId, key, text } of [...failed.values()]) enqueue(roomId, key, text);

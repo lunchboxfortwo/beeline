@@ -497,6 +497,7 @@ export function BuzzChatSurface({
           <ChatLinkProvider
             roomId={decodedId}
             store={sharedChatLinkStore()}
+            roomLinks={roomSurface?.chatLinks}
             onOpenThread={openLinkedThread}
             onOpenMessage={openLinkedMessage}
           >

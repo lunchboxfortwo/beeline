@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { YStack } from 'tamagui';
-import type { ChatLinkView } from '@beeline/api-contract/phone';
+import type { ChatLinkView, RoomChatLinks } from '@beeline/api-contract/phone';
 import { T } from '@/ui/grammar';
 import { ledgerStamp } from '@/buzz/relative-time';
 import type { ChatLinkStore } from '@/buzz/chat-link-store';
@@ -29,16 +29,21 @@ export function chatLinkPreviewLine(link: OpenableChatLink): string {
 export function ChatLinkProvider({
   roomId,
   store,
+  roomLinks,
   onOpenThread,
   onOpenMessage,
   children,
 }: {
   roomId: string;
   store: ChatLinkStore;
+  roomLinks?: RoomChatLinks;
   onOpenThread(link: Extract<ChatLinkView, { kind: 'thread' }>): void;
   onOpenMessage(link: Extract<ChatLinkView, { kind: 'message' }>): void;
   children: React.ReactNode;
 }) {
+  useLayoutEffect(() => {
+    if (roomLinks) store.seed(roomId, roomLinks);
+  }, [roomId, roomLinks, store]);
   const [shown, setShown] = useState<{ link: OpenableChatLink; anchor: ChatLinkAnchor } | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelClose = useCallback(() => {
@@ -59,6 +64,7 @@ export function ChatLinkProvider({
   const surface = useMemo<ChatLinkSurface>(() => ({
     roomId,
     store,
+    roomLinks,
     hover: Platform.OS === 'web',
     open,
     preview(link, anchor) {
@@ -66,7 +72,7 @@ export function ChatLinkProvider({
       setShown({ link, anchor });
     },
     leave,
-  }), [cancelClose, leave, open, roomId, store]);
+  }), [cancelClose, leave, open, roomId, roomLinks, store]);
 
   const card = shown ? <ChatLinkPreviewCard link={shown.link} onOpen={() => open(shown.link)} /> : null;
   return (

@@ -1,14 +1,16 @@
 import {
   CHAT_LINK_TOKEN_LIMIT,
+  findChatLinkTokens,
   parseChatLinkToken,
   type ChatLinkPreview,
   type ChatLinkToken,
   type ChatLinkView,
   type ChatLinksView,
+  type RoomChatLinks,
 } from '@beeline/api-contract/chat-links';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import type { PhoneContext } from './context.js';
-import { phoneCanReadRooms } from './access.js';
-import { readMessageLinkRooms } from './room-read.js';
+import { phoneCanReadRoom, phoneCanReadRooms } from './access.js';
 import { unix } from './values.js';
 
 type ThreadToken = Extract<ChatLinkToken, { kind: 'thread' }>;
@@ -51,6 +53,41 @@ type MessageRow = {
   author_name: string; created_at: Date; text: string;
 };
 
+type ChatLinkRoom = { root_id: string; workspace_id: string };
+
+/** Resolve every link in the initial transcript of an already-authorized Room read. */
+export async function phoneRoomChatLinks(
+  ctx: PhoneContext,
+  room: ChatLinkRoom,
+  messages: readonly Pick<RoomViewMessage, 'text' | 'activity'>[],
+  viewerId: string,
+): Promise<RoomChatLinks | undefined> {
+  const tokens = new Map<string, ChatLinkToken>();
+  const collect = (text: string) => {
+    for (const token of findChatLinkTokens(text)) {
+      if (!tokens.has(token.key)) tokens.set(token.key, token);
+    }
+  };
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    collect(message.text);
+    for (const item of message.activity ?? []) {
+      if (item.kind === 'output' && item.text) collect(item.text);
+    }
+  }
+  if (!tokens.size) return undefined;
+  const distinct = [...tokens.values()];
+  const answers = new Map<string, ChatLinkView | null>();
+  for (let start = 0; start < distinct.length; start += CHAT_LINK_TOKEN_LIMIT) {
+    const batch = distinct.slice(start, start + CHAT_LINK_TOKEN_LIMIT);
+    for (const token of batch) answers.set(token.key, null);
+    for (const link of await resolveChatLinks(ctx, room, batch, [], viewerId)) {
+      answers.set(link.key, link);
+    }
+  }
+  return Object.fromEntries(answers);
+}
+
 /**
  * Resolve `↳thread` and `¶author-N` tokens written in one Room or thread, for
  * one reader. The reader must be able to open the place the tokens were
@@ -63,8 +100,8 @@ export async function phoneResolveChatLinks(
   tokens: readonly string[],
   viewerId: string,
 ): Promise<ChatLinksView | null> {
-  if (!(await phoneCanReadRooms(ctx, [roomId], viewerId)).has(roomId)) return null;
-  const context = (await ctx.database.query<{ root_id: string; workspace_id: string }>(
+  if (!await phoneCanReadRoom(ctx, roomId, viewerId)) return null;
+  const context = (await ctx.database.query<ChatLinkRoom>(
     `SELECT COALESCE(parent_id,id)::text root_id,workspace_id::text workspace_id FROM rooms WHERE id=$1`,
     [roomId],
   )).rows[0];
@@ -80,13 +117,23 @@ export async function phoneResolveChatLinks(
     const token = typeof raw === 'string' ? parseChatLinkToken(raw) : null;
     if (token && !parsed.has(token.key)) parsed.set(token.key, token);
   }
-  const threads = [...parsed.values()].filter((token): token is ThreadToken => token.kind === 'thread');
-  const messages = [...parsed.values()].filter((token): token is MessageToken => token.kind === 'message');
+  return { links: await resolveChatLinks(ctx, context, [...parsed.values()], [...messageIds], viewerId) };
+}
+
+async function resolveChatLinks(
+  ctx: PhoneContext,
+  context: ChatLinkRoom,
+  tokens: readonly ChatLinkToken[],
+  messageIds: readonly string[],
+  viewerId: string,
+): Promise<ChatLinkView[]> {
+  const threads = tokens.filter((token): token is ThreadToken => token.kind === 'thread');
+  const messages = tokens.filter((token): token is MessageToken => token.kind === 'message');
 
   const [threadRows, messageRows, destinations] = await Promise.all([
     threads.length ? readThreadCandidates(ctx, context.workspace_id, threads) : [],
     messages.length ? readMessageCandidates(ctx, context.workspace_id, messages) : [],
-    messageIds.size ? readMessageLinkRooms(ctx, [...messageIds], viewerId) : [],
+    messageIds.length ? readMessageLinkRooms(ctx, messageIds, viewerId) : [],
   ]);
 
   const chosen: Array<{ key: string; rootId: string; view: ChatLinkView }> = [];
@@ -141,7 +188,28 @@ export async function phoneResolveChatLinks(
       key: row.id, kind: 'thread', roomId: row.room_id, parentRoomId: row.parent_id, name: row.name,
     });
   }
-  return { links };
+  return links;
+}
+
+/** Resolve only coordinates readable through current Room and Workspace membership. */
+async function readMessageLinkRooms(ctx: PhoneContext, messageIds: readonly string[], viewerId: string) {
+  const result = await ctx.database.query<{ id: string; room_id: string; workspace_id: string; parent_id: string | null; name: string }>(
+    `SELECT message.id,room.id room_id,room.workspace_id,room.parent_id,room.name FROM messages message
+     JOIN rooms room ON room.id=message.room_id
+     JOIN memberships member ON member.room_id=COALESCE(room.parent_id,room.id)
+       AND member.identity_id=$2 AND member.removed_at IS NULL
+     JOIN memberships workspace_member ON workspace_member.workspace_id=room.workspace_id
+       AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
+       AND workspace_member.removed_at IS NULL
+     WHERE message.id=ANY($1::text[]) AND message.deleted_at IS NULL`,
+    [messageIds, viewerId],
+  );
+  return result.rows;
+}
+
+export async function phoneResolveMessageLink(ctx: PhoneContext, messageId: string, viewerId: string) {
+  const [row] = await readMessageLinkRooms(ctx, [messageId], viewerId);
+  return row ? { roomId: row.room_id, messageId, workspaceId: row.workspace_id } : null;
 }
 
 /** Threads in this Workspace whose name matches, with each thread's opening message. */

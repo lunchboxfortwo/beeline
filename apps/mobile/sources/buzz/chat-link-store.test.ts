@@ -4,6 +4,35 @@ import { createChatLinkStore } from './chat-link-store';
 
 const thread: ChatLinkView = { key: '↳fix', kind: 'thread', roomId: 'c1', parentRoomId: 'r1', name: 'fix' };
 
+it('seeds matches and misses without asking for them, including tokens already queued', async () => {
+  const resolve = vi.fn(async (_roomId: string, _tokens: readonly string[]) => ({ links: [] }));
+  const store = createChatLinkStore(resolve);
+  store.request('r1', { text: '↳fix', key: '↳fix' });
+  store.seed('r1', { '↳fix': thread, '¶ruby-9999': null });
+  store.request('r1', { text: '¶ruby-9999', key: '¶ruby-9999' });
+  await Promise.resolve();
+  expect(resolve).not.toHaveBeenCalled();
+  expect(store.read('r1', '↳fix')).toBe(thread);
+  expect(store.read('r1', '¶ruby-9999')).toBeNull();
+  expect(store.read('r2', '↳fix')).toBeUndefined();
+  store.reset();
+  expect(store.read('r1', '↳fix')).toBeUndefined();
+  expect(store.read('r1', '¶ruby-9999')).toBeUndefined();
+});
+
+it('keeps the newer Room answer when a fallback request is already in flight', async () => {
+  let complete!: (view: { links: ChatLinkView[] }) => void;
+  const store = createChatLinkStore(
+    () => new Promise((resolve) => { complete = resolve; }),
+    (flush) => flush(),
+  );
+  store.request('r1', { text: '↳fix', key: '↳fix' });
+  store.seed('r1', { '↳fix': { key: '↳fix', kind: 'private' } });
+  complete({ links: [thread] });
+  await Promise.resolve();
+  expect(store.read('r1', '↳fix')).toEqual({ key: '↳fix', kind: 'private' });
+});
+
 it('asks once per chat for every new token in a frame, and remembers misses as plain text', async () => {
   let flush: (() => void) | undefined;
   const resolve = vi.fn(async (_roomId: string, _tokens: readonly string[]) => ({ links: [thread] }));

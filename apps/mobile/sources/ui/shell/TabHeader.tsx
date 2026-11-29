@@ -14,9 +14,11 @@ import { TAB_ROUTES, type Tab } from './tab-routes';
 
 type HeaderProps = Omit<React.ComponentProps<typeof ChatListHeader>, 'onWorkspace'> & { scrolled: boolean };
 const HeaderHost = createContext<((header: HeaderProps) => () => void) | null>(null);
+export const TAB_HEADER_EDGE_HEIGHT = 1;
 
 /** The shell owns the header; a mounted tab supplies only its controls. */
-export function TabHeaderHost({workspaceName,children,visible=true,host=true}:{workspaceName:string;children:React.ReactNode;visible?:boolean;
+export function TabHeaderHost({workspaceName,children,onHeightChange,visible=true,host=true}:{workspaceName:string;children:React.ReactNode;visible?:boolean;
+    onHeightChange?: (height: number) => void;
     /** False on desktop: tabs draw their own header, and the children keep their place in the tree. */
     host?:boolean}) {
     const [slot,setSlot]=useState<{key:symbol;header:HeaderProps}|null>(null);
@@ -26,9 +28,12 @@ export function TabHeaderHost({workspaceName,children,visible=true,host=true}:{w
     },[]);
     const header=slot?.header;
     return <HeaderHost.Provider value={host?register:null}>
-        {/* Never flattened: Android Fabric lost this wrapper when display came back on after a deep-link start, and the app stayed blank. */}
-        {host ? <YStack collapsable={false} display={visible?'flex':'none'}><MountedTabHeader {...header} workspaceName={workspaceName} scrolled={header?.scrolled ?? false} /></YStack> : null}
         {children}
+        {/* Never flattened: Android Fabric lost this wrapper when display came back on after a deep-link start, and the app stayed blank. */}
+        {host ? <YStack position="absolute" top={0} left={0} right={0} zIndex={1} collapsable={false}
+            display={visible?'flex':'none'} onLayout={event=>onHeightChange?.(event.nativeEvent.layout.height)} testID="shared-tab-header">
+            <MountedTabHeader {...header} workspaceName={workspaceName} scrolled={header?.scrolled ?? false} />
+        </YStack> : null}
     </HeaderHost.Provider>;
 }
 
@@ -60,7 +65,7 @@ function MountedTabHeader({scrolled,...header}:HeaderProps) {
         <>
             <SafeTop />
             <ChatListHeader {...header} onWorkspace={drawer?.openDrawer} />
-            <Separator borderColor={scrolled ? 'stroke' : 'transparent'} testID="tab-header-edge" />
+            <Separator borderBottomWidth={TAB_HEADER_EDGE_HEIGHT} borderColor={scrolled ? 'stroke' : 'transparent'} testID="tab-header-edge" />
         </>
     );
 }

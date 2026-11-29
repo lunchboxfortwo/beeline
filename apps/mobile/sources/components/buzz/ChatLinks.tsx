@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from 'react';
 import type { StyleProp, TextStyle } from 'react-native';
-import { THREAD_LINK_MARK, type ChatLinkToken, type ChatLinkView } from '@beeline/api-contract/phone';
+import { THREAD_LINK_MARK, type ChatLinkToken, type ChatLinkView, type RoomChatLinks } from '@beeline/api-contract/phone';
 import { ProseRun, type ProseMark } from '@/ui/grammar';
 import type { ChatLinkStore } from '@/buzz/chat-link-store';
 
@@ -15,6 +15,7 @@ export type ChatLinkSurface = {
   /** The Room or thread the links were written in. */
   readonly roomId: string;
   readonly store: ChatLinkStore;
+  readonly roomLinks?: RoomChatLinks;
   /** Web: hovering a link previews it. */
   readonly hover: boolean;
   open(link: OpenableChatLink): void;
@@ -35,7 +36,10 @@ function useChatLinkEntry(surface: ChatLinkSurface | null, text: string, key: st
     (listener: () => void) => surface?.store.subscribe(listener) ?? (() => undefined),
     [surface],
   );
-  const entry = useSyncExternalStore(subscribe, () => surface?.store.read(surface.roomId, key));
+  const entry = useSyncExternalStore(subscribe, () => {
+    const seeded = surface?.roomLinks?.[key];
+    return seeded !== undefined ? seeded : surface?.store.read(surface.roomId, key);
+  });
   useEffect(() => {
     if (surface && entry === undefined) surface.store.request(surface.roomId, { text, key });
   }, [entry, surface, text, key]);

@@ -974,7 +974,8 @@
     "ui/shell/PhoneTabScreen.tsx": [
       "PhoneTabBar",
       "PhoneTabScreen",
-      "SharedTabBarHeight"
+      "SharedTabBarHeight",
+      "SharedTabHeaderHeight"
     ],
     "ui/shell/tab-routes.ts": [],
     "ui/shell/TabBar.tsx": [

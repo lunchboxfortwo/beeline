@@ -69,3 +69,24 @@ export function afterFirstFrame(run: () => void): () => void {
     if (secondFrame !== undefined) cancelAnimationFrame(secondFrame);
   };
 }
+
+/** Reveal after the first draw and, when provided, native font initialization. */
+export function afterContentReady(run: () => void, fonts?: Promise<void>): () => void {
+  if (!fonts) return afterFirstFrame(run);
+  let cancelled = false;
+  let drawn = false;
+  let fontsSettled = false;
+  const settleFonts = () => {
+    fontsSettled = true;
+    if (drawn && !cancelled) run();
+  };
+  const cancelFrame = afterFirstFrame(() => {
+    drawn = true;
+    if (fontsSettled && !cancelled) run();
+  });
+  void fonts.then(settleFonts, settleFonts);
+  return () => {
+    cancelled = true;
+    cancelFrame();
+  };
+}

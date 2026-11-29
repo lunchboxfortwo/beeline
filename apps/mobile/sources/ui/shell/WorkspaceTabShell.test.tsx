@@ -22,6 +22,7 @@ vi.mock('@/ui/grammar',async()=>{
 
 import {WorkspaceTabShell} from './WorkspaceTabShell';
 import {TabHeader} from './TabHeader';
+import {SharedTabHeaderHeight} from './PhoneTabScreen';
 import {ChatListHeader} from '@/ui/screens/chats/ChatListHeader';
 import {SafeTop} from '@/ui/grammar';
 import {BuzzCommunityShell} from '@/components/buzz/CommunityRail';
@@ -118,13 +119,25 @@ it('keeps one tab bar mounted across the four tabs and hides it over a pushed ch
     expect(bar().props.display).toBe('none');
 });
 
-it('keeps the navigation stack mounted while hiding its header on a chat route',async()=>{
+it('overlays the header and retains its last positive height across a push',async()=>{
     let mounts=0;
-    function Stack(){useEffect(()=>{mounts++;},[]);return <span>Stack</span>;}
+    function Stack(){
+        useEffect(()=>{mounts++;},[]);
+        return <span>{React.useContext(SharedTabHeaderHeight)}</span>;
+    }
     const render=()=><WorkspaceTabShell><Stack/></WorkspaceTabShell>;
     await act(async()=>{tree=create(render());});
+    const header=tree.root.find((node:any)=>typeof node.type==='string'&&node.props.testID==='shared-tab-header');
+    expect(header.props).toMatchObject({position:'absolute',top:0,left:0,right:0,zIndex:1,collapsable:false});
+    expect(tree.root.findByType('span').props.children).toBe(24+52+1);
+    act(()=>header.props.onLayout({nativeEvent:{layout:{height:118}}}));
+    expect(tree.root.findByType('span').props.children).toBe(118);
     f.path='/beeline/chat/room';await act(async()=>tree.update(render()));
+    expect(header.props.display).toBe('none');
+    act(()=>header.props.onLayout({nativeEvent:{layout:{height:0}}}));
     f.path='/beeline/people';await act(async()=>tree.update(render()));
+    expect(header.props.display).toBe('flex');
+    expect(tree.root.findByType('span').props.children).toBe(118);
     expect(mounts).toBe(1);
 });
 

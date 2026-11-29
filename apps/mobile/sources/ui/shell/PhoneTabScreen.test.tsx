@@ -8,7 +8,7 @@ vi.mock('@/buzz/work-board-store', () => ({ useWorkBoardNeedsYouCount: () => 2 }
 vi.mock('@/buzz/use-active-community', () => ({ useActiveCommunityId: () => 'w1' }));
 vi.mock('./TabBar', () => ({ TabBar: (props: any) => React.createElement('TabBar', props) }));
 
-import { PhoneTabScreen, SharedTabBarHeight } from './PhoneTabScreen';
+import { PhoneTabScreen, SharedTabBarHeight, SharedTabHeaderHeight } from './PhoneTabScreen';
 
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; });
 
@@ -34,17 +34,30 @@ it('draws the lit bar under a place screen', () => {
     expect(screen('beeline/tray').findByType('TabBar' as any).props.active).toBe('tags');
 });
 
-it('reserves the shared bar under a tab root and keeps its own bar on a pushed place', () => {
+it('reserves the shared header and bar only on tab roots', () => {
     const shared = (name: string) => {
         let tree: any;
-        act(() => { tree = create(<SharedTabBarHeight.Provider value={64}><PhoneTabScreen route={{ name }}><Body /></PhoneTabScreen></SharedTabBarHeight.Provider>); });
+        act(() => {
+            tree = create(
+                <SharedTabBarHeight.Provider value={64}>
+                    <SharedTabHeaderHeight.Provider value={77}>
+                        <PhoneTabScreen route={{ name }}><Body /></PhoneTabScreen>
+                    </SharedTabHeaderHeight.Provider>
+                </SharedTabBarHeight.Provider>,
+            );
+        });
         return tree.root;
     };
     for (const name of ['index', 'beeline/channels', 'beeline/tray', 'beeline/people', 'beeline/settings/index']) {
         const root = shared(name);
         expect(root.findAllByType('TabBar' as any)).toHaveLength(0);
-        expect(root.findAll((node: any) => node.type === 'YStack' && node.props.height === 64)).toHaveLength(1);
+        expect(root.findAllByType('YStack' as any)[0].children.map((node: any) =>
+            node.type === Body ? Body : node.props.height,
+        )).toEqual([77, Body, 64]);
     }
     expect(shared('beeline/members').findByType('TabBar' as any).props.active).toBe('chats');
     expect(shared('beeline/chat/[channelId]').findAllByType('TabBar' as any)).toHaveLength(0);
+    for (const name of ['beeline/members', 'beeline/chat/[channelId]']) {
+        expect(shared(name).findAll((node: any) => node.type === 'YStack' && node.props.height !== undefined)).toHaveLength(0);
+    }
 });
