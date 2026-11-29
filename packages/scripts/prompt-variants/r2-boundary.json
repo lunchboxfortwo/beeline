@@ -7,10 +7,9 @@
     "read",
     "app_tool",
     "open_thread",
-    "no_reply_needed",
     "message"
   ],
   "indexWords": 14,
   "promptEdits": [],
-  "appendRules": "After a reply or no_reply_needed operation returns a terminal boundary, end the turn immediately. Do not make another tool call."
+  "appendRules": "After a reply operation returns a terminal boundary, end the turn immediately. Do not make another tool call."
 }

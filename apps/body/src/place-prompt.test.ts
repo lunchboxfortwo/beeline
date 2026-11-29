@@ -576,14 +576,24 @@ describe('queue item reply audience', () => {
   };
   const names = new Map([['worker', 'Jellybean']]);
 
+  // Claude cannot end a turn without visible text (Reproduction claude-silent-wake-29nov).
+  const oldSilence = /end silently|do not print|do not reply|say nothing|no_reply_needed/i;
   it.each(['human_tag','direct_message','message','order'])('shows the waking message id for %s',reason=>{
     expect(itemPrompt({...report,reason},{names})).toMatch(/(?:^|\n)From: Jellybean in #Fix the bug\nid: message\ntext: The work is ready\.$/);
   });
-  it.each(['reply','report','corner_check','corner_review_needed','subscribed_event'])('shows %s as information with no reply line, live and offline',reason=>{
+  it.each(['human_tag','direct_message'])('keeps the reply owed on %s, live and offline, with no silence instruction',reason=>{
+    const item={...report,reason};
+    for(const prompt of [itemPrompt(item,{names}),offlineBatchPrompt([item],{names})]) {
+      expect(prompt).toContain('id: message\ntext: The work is ready.');
+      expect(prompt).not.toMatch(oldSilence);
+    }
+  });
+  it.each(['reply','report','corner_check','corner_review_needed','subscribed_event','schedule','corner_closed'])('shows %s as information with no reply line, live and offline',reason=>{
     const item={...report,reason};
     for(const prompt of [itemPrompt(item,{names}),offlineBatchPrompt([item],{names})]) {
       expect(prompt).toContain('From: Jellybean in #Fix the bug\nid: message\ntext: The work is ready.');
-      expect(prompt).not.toMatch(/Reply\(id|reply\(|no_reply_needed|final reply|commander/);
+      expect(prompt).not.toMatch(/Reply\(id|reply\(|final reply|commander/);
+      expect(prompt).not.toMatch(oldSilence);
     }
   });
   it('lists attachments only when present, then the memory context',()=>{

@@ -45,7 +45,6 @@ const option = (name: string): string | undefined => {
 
 const SAMPLES = 3;
 const NEED = 3;
-const SILENT_TOOL_NAME = 'no_reply_needed';
 // Fixed so a case's prompt does not change with the runner's own host.
 const FIXED_MEMORY_MAX_BYTES = 32 * 1024 ** 3;
 
@@ -162,7 +161,7 @@ function assemble(source: PromptSource, testCase: PromptCase, withMemory = true)
 }
 
 export function loadCases(): PromptCase[] {
-  const known = [SILENT_TOOL_NAME, ...NATIVE_TOOL_NAMES];
+  const known = [...NATIVE_TOOL_NAMES];
   return readdirSync(casesDir)
     .filter((file) => file.endsWith('.json'))
     .sort()
