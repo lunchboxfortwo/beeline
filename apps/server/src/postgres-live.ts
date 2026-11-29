@@ -118,6 +118,11 @@ export function notifyCornerStateSql(room: 'NEW.room_id' | 'corner'): string {
   return `pg_notify('${POSTGRES_LIVE_CHANNEL}',json_build_object('table','corner_state','operation','UPDATE','roomId',${room})::text)`;
 }
 
+export function notifyDeletedRoomStorageSql(): string {
+  return `pg_notify('${POSTGRES_LIVE_CHANNEL}',json_build_object(
+    'table','deleted_room_storage','operation','INSERT','roomId',room_id,'agentId',agent_id)::text)`;
+}
+
 
 export function notifyMcpWakesSql(channel: string): string {
   return `count(pg_notify(${channel}, jsonb_build_object(
@@ -318,6 +323,13 @@ export class PostgresLiveListener {
     if (!payload) return;
     if (payload.journalStreams?.length) this.live.journalChanged(payload.journalStreams);
     if (payload.table === 'router_source' || payload.table === 'router_authority') return;
+    if (payload.table === 'deleted_room_storage' && payload.agentId && payload.roomId) {
+      this.live.publish({
+        type: 'invalidate', roomId: payload.roomId, targetAgentId: payload.agentId,
+        reason: 'postgres:deleted_room_storage', archived: true, removed: true,
+      });
+      return;
+    }
     if(payload.table===X_SIGNUP_DELIVERY_TABLE){this.xSignupDeliveryWake?.();return;}
     if (payload.table === 'sentry_wake_state') {
       this.owedWake?.('sentry');

@@ -2,7 +2,7 @@ import { removeRetiredStarterTurnRule } from '@beeline/api-contract/beeline-guid
 import { wall, type AgentCommand, type AgentInvocation, type DaemonOperationMap } from '@beeline/api-contract/daemon';
 import { mkdir, rm } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import {
   AcpClient,
   agentTurnSteps,
@@ -24,6 +24,7 @@ import {
 } from './agent-home.js';
 import { machineCliProxy, machineCliProxyEndpoint } from './cliproxy.js';
 import { HostPlaces, startAgentProcess, stopAgentProcess } from './agent-process.js';
+import { rememberStorageOwner } from './storage-owners.js';
 import {
   sessionCredentialMaskPaths,
   harnessHomeStateDirs,
@@ -142,6 +143,7 @@ export class PlaceSession {
   private attachmentDir?: string;
   private privateHomeRoot?: string;
   private stopping = false;
+  private stoppingProcess?: Promise<void>;
   private readonly retirement: AbortSignal;
   private stream?: AgentTurnStream;
   readonly resources: SessionResources;
@@ -415,7 +417,13 @@ export class PlaceSession {
       ? agentCornerCheckoutPaths(runtime.supervisorRoot, placeId, agent.publicKey).gitCommonDir
       : undefined;
     const sealedDependencies = gitCommonDir ? resolve(gitCommonDir, workspaceDependenciesDir) : undefined;
-    if (sealedDependencies) await mkdir(sealedDependencies, { recursive: true, mode: 0o700 });
+    if (sealedDependencies) {
+      await mkdir(sealedDependencies, { recursive: true, mode: 0o700 });
+      // Archived cleanup can also recover this deterministic path without a record.
+      void rememberStorageOwner(runtime.supervisorRoot, {
+        workspaceId, roomId: placeId, kind: 'corners', itemId: basename(folder), agentId: agent.publicKey,
+      }).catch(error => console.warn('[body] thread storage ownership not recorded:', error));
+    }
     const { configuration, roster, repository, restore } = this.resources.context;
     this.names = new Map((roster?.members ?? []).map((member) => [member.identityId, member.name]));
     const self = roster?.members.find((member) => member.identityId === agent.publicKey);
@@ -916,7 +924,13 @@ export class PlaceSession {
     this.squireRelay.close();
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    return this.stoppingProcess ??= this.stopHarness().finally(() => {
+      this.stoppingProcess = undefined;
+    });
+  }
+
+  private async stopHarness(): Promise<void> {
     const client = this.client;
     const homeRoot = this.privateHomeRoot;
     this.privateHomeRoot = undefined;

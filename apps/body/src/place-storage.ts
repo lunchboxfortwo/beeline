@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { lstat, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { removeArchivedCornerData } from './archived-corner-cleanup.js';
+import { HostPlaces } from './agent-process.js';
 import { writePrivateFileAtomically } from './atomic-private-file.js';
 import { DaemonApiError, type DaemonApiClient } from './daemon-api-client.js';
 import { storageOperation, type WholeStorageOptions, reclaimHelperStorage, type StorageRoomState } from './helper-storage.js';
-import { discoverLegacyStorageOwners, pruneOpenCheckoutObjects, readStorageOwners, reclaimOwnedCheckout, rememberStorageOwner, type StorageOwner } from './storage-owners.js';
+import { discoverLegacyStorageOwners, pruneOpenCheckoutObjects, readStorageOwners, reclaimArchivedMemberStorage, rememberStorageOwner } from './storage-owners.js';
 
 /**
  * Local cleanup of archived places. It runs beside delivery and never holds it:
@@ -33,8 +33,8 @@ export class PlaceStorage {
         const current = this.next;
         this.next = undefined;
         const operation = storageOperation({});
-        await this.sweepCorners(operation).catch(error => console.warn('[body] thread cleanup deferred:', error));
         await this.sweepRooms(current, operation).catch(error => console.warn('[body] private storage cleanup deferred:', error));
+        await this.sweepCorners(current, operation).catch(error => console.warn('[body] thread cleanup deferred:', error));
       }
     })().finally(() => { this.flight = undefined; });
   }
@@ -70,61 +70,58 @@ export class PlaceStorage {
       return;
     }
     if (archived !== true) return;
-    const { supervisorRoot, workspaceId } = this.options;
-    const owners = (await readStorageOwners(supervisorRoot)).filter(owner => owner.kind === 'corners' && owner.roomId === cornerId);
-    for (const owner of [...owners, { workspaceId, roomId: cornerId, kind: 'corners', itemId: cornerId } as StorageOwner]) {
-      const ended: StorageOwner = { ...owner, archived: true, ended: true, endedAt: owner.endedAt ?? Date.now() };
-      await rememberStorageOwner(supervisorRoot, ended);
-      await reclaimOwnedCheckout(supervisorRoot, ended, operation);
-    }
-    await this.reclaim([{ roomId: cornerId, archived: true }], operation);
+    await this.reapArchived({ roomId: cornerId, workspaceId: this.options.workspaceId, archived }, operation);
   }
 
-  private async sweepCorners(operation: WholeStorageOptions): Promise<void> {
+  reapArchived(state: StorageRoomState, operation = storageOperation({})): Promise<void> {
+    return this.reclaimArchived([state], operation);
+  }
+
+  private reclaimArchived(states: readonly StorageRoomState[], operation: WholeStorageOptions): Promise<void> {
+    const { supervisorRoot, runtimeDir, workspaceId, agentId } = this.options;
+    return reclaimArchivedMemberStorage(
+      supervisorRoot,
+      states.filter(state => state.archived === true && !this.options.live(state.roomId))
+        .map(state => ({ workspaceId, ...state })),
+      { ...operation, agentId, runtimeDir },
+    );
+  }
+
+  private async sweepCorners(states: readonly StorageRoomState[], operation: WholeStorageOptions): Promise<void> {
     const root = resolve(this.options.supervisorRoot, 'beeline', 'corners');
     const local = await readdir(root, { withFileTypes: true }).catch(() => []);
     const owners = await readStorageOwners(this.options.supervisorRoot);
+    const known = new Set(states.map(state => state.roomId));
     for (const entry of local) {
       if (!entry.isDirectory()) continue;
       const mapped = owners.find(owner => owner.kind === 'corners' && owner.itemId === entry.name);
       const cornerId = mapped?.roomId ?? (!/^[a-f0-9]{64}$/.test(entry.name) ? entry.name : undefined);
-      if (cornerId) await this.reapCorner(cornerId, storageOperation(operation));
+      if (cornerId && !known.has(cornerId)) await this.reapCorner(cornerId, storageOperation(operation));
     }
   }
 
   private reclaim(states: readonly StorageRoomState[], operation: WholeStorageOptions) {
     const { supervisorRoot, runtimeDir } = this.options;
+    const archived = new Set(states.filter(state => state.archived).map(state => state.roomId));
     return readStorageOwners(supervisorRoot).then(owners => reclaimHelperStorage({
       ...operation, runtimeDir,
-      removeArchived: roomId => removeArchivedCornerData(supervisorRoot, roomId, resolve(supervisorRoot, 'beeline/corners', roomId), {
-        ...operation, runtimeDir,
-      }),
       readStates: async () => states,
       relatedRoots: roomId => [resolve(supervisorRoot, 'beeline/corners', roomId),
         ...owners.filter(owner => owner.roomId === roomId).map(owner => resolve(supervisorRoot, 'beeline', owner.kind, owner.itemId))],
       withIdleRoom: async (roomId, task) => {
-        if (this.options.live(roomId)) return false;
-        await task();
-        return true;
+        if (archived.has(roomId) || this.options.live(roomId)) return false;
+        return HostPlaces.withIdleHostRoom(roomId, task);
       },
     }));
   }
 
   private async sweepRooms(states: readonly StorageRoomState[], operation: WholeStorageOptions): Promise<void> {
-    const { supervisorRoot, workspaceId, agentId } = this.options;
+    const { supervisorRoot, workspaceId } = this.options;
     for (const owner of await discoverLegacyStorageOwners(supervisorRoot, workspaceId, states, async () => undefined))
       await rememberStorageOwner(supervisorRoot, owner);
+    await this.reclaimArchived(states, operation);
+    const open = states.filter(state => !state.archived);
     await this.reclaim(states, operation);
-    await pruneOpenCheckoutObjects(supervisorRoot, states, operation);
-    const archived = new Set(states.filter(state => state.archived).map(state => state.roomId));
-    for (const owner of await readStorageOwners(supervisorRoot)) {
-      if (!archived.has(owner.roomId) || owner.agentId && owner.agentId !== agentId || this.options.live(owner.roomId)) continue;
-      const state = states.find(entry => entry.roomId === owner.roomId)!;
-      const ended = { ...owner, archived: true, ended: true, endedAt: owner.endedAt ?? Date.now(), landedHeadSha: state.landedHeadSha };
-      await rememberStorageOwner(supervisorRoot, ended);
-      await reclaimOwnedCheckout(supervisorRoot, ended, { ...operation,
-        landedHeadSha: state.landedHeadSha,
-      });
-    }
+    await pruneOpenCheckoutObjects(supervisorRoot, open, operation);
   }
 }

@@ -1,4 +1,5 @@
 import { type AcpClient } from './acp.js';
+import { answer } from './wait.js';
 
 /**
  * All production ACP process starts and stops pass through this module. A
@@ -29,7 +30,7 @@ export function resolveSessionIdleMs(env: NodeJS.ProcessEnv = process.env): numb
  */
 export class HostPlaces {
   private static readonly live = new Map<string, number>();
-  private static readonly maintained = new Set<string>();
+  private static readonly maintained = new Map<string, Promise<void>>();
   private static hostSweep = false;
 
   static enter(key: string): void {
@@ -45,14 +46,27 @@ export class HostPlaces {
   }
 
   /** Run `task` only while no session serves `key`. */
-  static async withIdleHostRoom(key: string, task: () => Promise<void>): Promise<boolean> {
-    if (this.live.has(key) || this.maintained.has(key)) return false;
-    this.maintained.add(key);
+  static async withIdleHostRoom(
+    key: string,
+    task: () => Promise<void>,
+    { waitForMaintenance = false } = {},
+  ): Promise<boolean> {
+    let pending: Promise<void> | undefined;
+    while ((pending = this.maintained.get(key))) {
+      if (!waitForMaintenance || this.live.has(key)) return false;
+      await pending;
+    }
+    if (this.live.has(key)) return false;
+    let release!: () => void;
+    this.maintained.set(key, answer<void>('room storage maintenance', [], ({ resolve }) => {
+      release = resolve;
+    }));
     try {
       await task();
       return true;
     } finally {
       this.maintained.delete(key);
+      release();
     }
   }
 

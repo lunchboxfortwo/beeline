@@ -6,6 +6,8 @@ import {
   ordinaryDirectory,
   storageTree,
   hasMount,
+  reclaimWholeStorageObject,
+  storageOperation,
   type WholeStorageOptions,
   type StorageReclaimEntry,
 } from './helper-storage.js';
@@ -233,52 +235,70 @@ async function stopDarwinProcesses(roots: string[]): Promise<number> {
   return stopped;
 }
 
+async function stopArchivedProcesses(roomId: string, roots: string[]): Promise<void> {
+  if (!roots.length) return;
+  let stopped: number;
+  if (process.platform === 'darwin') {
+    stopped = await stopDarwinProcesses(roots);
+  } else if (process.platform === 'linux') {
+    const result = await runOwnedFile(
+      '/usr/bin/python3',
+      ['-c', STOP, JSON.stringify(roots), String(process.pid)],
+      { maxBuffer: 1024 },
+    );
+    ({ stopped } = JSON.parse(result.stdout) as { stopped: number });
+  } else {
+    throw new Error('unsupported archived process attribution platform');
+  }
+  if (stopped) console.log(`[helper] archived Room ${roomId} stopped ${stopped} attributed processes`);
+}
+
+/** Called with an explicit archive fact while the host holds the idle Room lease. */
+export async function removeArchivedRoomData(
+  roomId: string,
+  roots: string[],
+  options: WholeStorageOptions = {},
+): Promise<void> {
+  try {
+    const existing: string[] = [];
+    for (const path of roots)
+      if (await ordinaryDirectory(path) && !(await hasMount(path))) existing.push(path);
+    if (!options.dryRun) await stopArchivedProcesses(roomId, existing);
+    // The sweep's process snapshot may still list children we just stopped.
+    const operation = storageOperation({ ...options, inUse: undefined });
+    for (const path of existing) await reclaimWholeStorageObject(path, true, operation);
+  } catch (error) {
+    console.warn(`[helper] archived Room ${roomId} cleanup failed:`, error);
+  }
+}
+
 export async function removeArchivedCornerData(
   supervisorRoot: string,
   cornerId: string,
   checkout: string,
-  options: WholeStorageOptions & { runtimeDir?: string } = {},
+  options: WholeStorageOptions & { runtimeDir?: string; checkoutOnly?: boolean } = {},
 ): Promise<StorageReclaimEntry[]> {
   if (!/^[a-zA-Z0-9-]{1,80}$/.test(cornerId)) throw new Error('invalid archived thread id');
   const base = resolve(supervisorRoot, 'beeline');
   if (resolve(checkout) !== resolve(base, 'corners', basename(checkout)))
     throw new Error('invalid archived checkout root');
   const roots = [checkout];
-  if (options.runtimeDir) roots.push(resolve(options.runtimeDir, 'rooms', cornerId));
   // The private repository has the same deterministic key as the recorded
   // checkout. Recover it without Git metadata after an interrupted deletion.
   const itemId = basename(checkout);
   if (/^[a-f0-9]{64}$/.test(itemId))
     roots.push(resolve(base, 'repositories', `agent-corner-${itemId}.git`));
-  for (const agent of await readdir(resolve(base, 'agents')).catch(() => [])) {
-    if (/^[a-f0-9]{64}$/.test(agent)) roots.push(resolve(base, 'agents', agent, 'rooms', cornerId));
+  if (!options.checkoutOnly) {
+    if (options.runtimeDir) roots.push(resolve(options.runtimeDir, 'rooms', cornerId));
+    for (const agent of await readdir(resolve(base, 'agents')).catch(() => [])) {
+      if (/^[a-f0-9]{64}$/.test(agent)) roots.push(resolve(base, 'agents', agent, 'rooms', cornerId));
+    }
   }
   const entries: StorageReclaimEntry[] = [];
   try {
     const existing: string[] = [];
     for (const path of roots) if (await ordinaryDirectory(path)) existing.push(path);
-    if (!options.dryRun) {
-      if (existing.length) {
-        if (process.platform !== 'linux' && process.platform !== 'darwin')
-          throw new Error('unsupported archived process attribution platform');
-        if (process.platform === 'darwin') {
-          const stopped = await stopDarwinProcesses(existing);
-          console.log(
-            `[helper] archived thread ${cornerId} stopped ${stopped} attributed processes`,
-          );
-        } else {
-          const result = await runOwnedFile(
-            '/usr/bin/python3',
-            ['-c', STOP, JSON.stringify(existing), String(process.pid)],
-            { maxBuffer: 1024 },
-          );
-          const { stopped } = JSON.parse(result.stdout) as { stopped: number };
-          console.log(
-            `[helper] archived thread ${cornerId} stopped ${stopped} attributed processes`,
-          );
-        }
-      }
-    }
+    if (!options.dryRun) await stopArchivedProcesses(cornerId, existing);
     for (const path of existing) {
       // A remaining mount is an operational failure, never permission
       // to walk into an unrelated mounted filesystem.

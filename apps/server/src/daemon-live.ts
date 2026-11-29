@@ -181,6 +181,10 @@ export class DaemonAgentSession {
           transport.send({ type: 'connector-assignment' });
           return;
         }
+        if (event.reason === 'postgres:deleted_room_storage') {
+          transport.send({ type: 'rooms-changed', roomId: event.roomId, archived: true, removed: true });
+          return;
+        }
         if (event.reason === 'postgres:agent_commands') {
           this.#pushQueue();
           // Queue subscribers receive the place and parent on the item. Only

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentCommand, AgentInvocation, AgentPlaceReset } from '@beeline/api-contract/daemon';
 import { isBackgroundCommand } from '@beeline/api-contract/daemon';
 import { dirname, resolve } from 'node:path';
-import { resolveSessionIdleMs } from './agent-process.js';
+import { HostPlaces, resolveSessionIdleMs } from './agent-process.js';
 import { answer } from './wait.js';
 import { AnswerStore, type StoredAnswer } from './answer-store.js';
 import { writePrivateFileAtomically } from './atomic-private-file.js';
@@ -11,6 +11,7 @@ import { captureConnectionUsage, ConnectorUsageRecorder } from './connector-runn
 import { DaemonApiError, isAgentRemovedError, type DaemonApiClient } from './daemon-api-client.js';
 import { GrantCommandRunner, GrantRunnerServer, type GrantRunnerEndpoint } from './grant-runner.js';
 import { mergeHarnessTurnMetrics } from './harness-turn-tokens.js';
+import type { StorageRoomState } from './helper-storage.js';
 import { openRouterRoutingCacheDir } from './openrouter-routing.js';
 import { PlaceSession, type Answer } from './place-session.js';
 import { PlaceStorage } from './place-storage.js';
@@ -33,6 +34,7 @@ interface Place {
   resetId?: string;
   waiting: AgentCommand[];
   running?: AgentCommand;
+  checkingRemoval?: AgentCommand;
   /** The running item from its turn start request until its harness returns. */
   turnStarted?: AgentCommand;
   idleTimer?: NodeJS.Timeout;
@@ -63,6 +65,7 @@ function turnBatch(item: AgentCommand, waiting: readonly AgentCommand[]): AgentC
  */
 export class AgentRunner {
   private readonly places = new Map<string, Place>();
+  private readonly archived = new Map<string, StorageRoomState>();
   private readonly resetIds = new Map<string, string>();
   /** Items with an answer on disk or on the wire; never handed to the agent again. */
   private readonly answered = new Set<string>();
@@ -162,17 +165,22 @@ export class AgentRunner {
       workspaceId: runtime.communityId,
       agentId: this.agent.publicKey,
       api: options.daemonApi,
-      live: (placeId) => this.places.get(placeId)?.session.alive === true,
+      live: (placeId) => {
+        const place = this.places.get(placeId);
+        return Boolean(place?.running || place?.session.alive);
+      },
     });
     options.daemonApi.setQueueListener((commands, completed, stopped, resets) =>
       this.queueChanged(commands, completed, stopped, resets),
     );
     options.daemonApi.setConfigChangedListener(() => this.configChanged());
-    options.daemonApi.setRoomsChangedListener(() => {
+    options.daemonApi.setRoomsChangedListener((event) => {
+      if (event?.roomId && event.archived)
+        this.archivePlace({ roomId: event.roomId, archived: true });
       this.pendingBootstrap = true;
       this.wake?.();
     });
-    options.daemonApi.setCornerCompleteListener((cornerId) => void this.cornerComplete(cornerId));
+    options.daemonApi.setCornerCompleteListener((roomId) => this.archivePlace({ roomId, archived: true }));
     this.releaseLiveOpen = options.daemonApi.onLiveOpen(() => {
       // Registration interrupts the old connection's turn projections, while
       // these harnesses keep working. Reassert only their started invocations,
@@ -245,7 +253,7 @@ export class AgentRunner {
     resets: readonly AgentPlaceReset[] = [],
   ): void {
     for (const { roomId, id } of resets)
-      if (this.resetIds.get(roomId) !== id) {
+      if (!this.archived.has(roomId) && this.resetIds.get(roomId) !== id) {
         this.resetIds.set(roomId, id);
         const place = this.places.get(roomId);
         if (place) {
@@ -298,26 +306,27 @@ export class AgentRunner {
         if (!this.posting.has(answer)) this.removeAnswer(answer);
       }
     for (const item of commands)
-      if (!this.answered.has(item.id)) this.place(item).session.resources.receiveCommand(item);
+      if (!this.archived.has(item.roomId) && !this.answered.has(item.id))
+        this.place(item).session.resources.receiveCommand(item);
     const running = new Set([...this.places.values()].map((place) => place.running?.id));
     for (const id of this.completed) if (!running.has(id)) this.completed.delete(id);
     for (const id of this.answered)
       if (!listed.has(id) && !this.stored.has(id)) this.answered.delete(id);
     void this.resendStoredAnswers(listed);
-    for (const place of this.places.values()) {
+    for (const [placeId, place] of this.places) {
       // A reply tool completes the queue item while its harness is still
-      // running. Only disappearance without a committed answer means Stop.
+      // running. Check otherwise-unexplained removals for an archive first.
       if (
-        place.running &&
+        !this.archived.has(placeId) && place.running &&
         !listed.has(place.running.id) &&
         !this.answered.has(place.running.id) &&
         !this.completed.has(place.running.id)
       )
-        place.session.cancel();
+        void this.cancelMissingItem(place, place.running);
       place.waiting = place.waiting.filter((item) => listed.has(item.id));
     }
     const known = (item: AgentCommand) =>
-      this.answered.has(item.id) ||
+      this.archived.has(item.roomId) || this.answered.has(item.id) ||
       [...this.places.values()].some(
         (place) =>
           place.running?.id === item.id || place.waiting.some((waiting) => waiting.id === item.id),
@@ -327,6 +336,24 @@ export class AgentRunner {
       place.waiting.push(item);
     }
     for (const placeId of this.places.keys()) void this.pump(placeId);
+  }
+
+  private async cancelMissingItem(place: Place, item: AgentCommand): Promise<void> {
+    if (place.checkingRemoval === item) return;
+    place.checkingRemoval = item;
+    try {
+      // The queue removal can arrive before the archive notification, including
+      // on reconnect. Both a close and an explicit Stop remove a pending item.
+      const bootstrap = await this.readBootstrap().catch(() => undefined);
+      const state = bootstrap?.storageRooms?.find(state => state.roomId === item.roomId && state.archived === true);
+      if (state) this.archivePlace(state);
+      if (this.places.get(item.roomId) === place && place.running === item &&
+          !this.archived.has(item.roomId) && !this.answered.has(item.id) &&
+          !this.completed.has(item.id) && !this.latest.some(command => command.id === item.id))
+        place.session.cancel();
+    } finally {
+      if (place.checkingRemoval === item) place.checkingRemoval = undefined;
+    }
   }
 
   /** Replay answers for visible items and finals from runs whose replies already committed. */
@@ -346,12 +373,13 @@ export class AgentRunner {
   private async pump(placeId: string): Promise<void> {
     const place = this.places.get(placeId);
     const item = place && !place.running && !this.stopped ? place.waiting.shift() : undefined;
-    if (place && !place.running) this.armIdle(place, Boolean(item));
+    if (place && !place.running) this.armIdle(placeId, place, Boolean(item));
     if (place && item) await this.deliver(placeId, place, item);
   }
 
   private async deliver(placeId: string, place: Place, item: AgentCommand): Promise<void> {
     place.running = item;
+    HostPlaces.enter(placeId);
     // Input arriving during a prompt belongs to the next prompt. Steering
     // acceptance does not prove the running answer covered that new request.
     const batch = turnBatch(item, place.waiting);
@@ -493,6 +521,9 @@ export class AgentRunner {
     } finally {
       place.running = undefined;
       place.turnStarted = undefined;
+      HostPlaces.leave(placeId);
+      const state = this.archived.get(placeId);
+      if (state && this.places.get(placeId) === place) void this.finishArchivedPlace(state, place);
     }
     if (started && !retirement.aborted) void this.pump(placeId);
   }
@@ -665,15 +696,15 @@ export class AgentRunner {
   }
 
   private sessionExited(placeId: string, place: Place): void {
-    if (this.places.get(placeId) !== place || this.stopped) return;
+    if (this.places.get(placeId) !== place || this.stopped || this.archived.has(placeId)) return;
     // deliver() stores closing output; the server retains unanswered requests.
     if (!place.running) void place.session.stop().then(() => this.pump(placeId));
   }
 
   /** One stay-warm countdown per idle session; new work cancels it. */
-  private armIdle(place: Place, busy: boolean): void {
+  private armIdle(placeId: string, place: Place, busy: boolean): void {
     clearTimeout(place.idleTimer);
-    if (busy || !place.session.alive) return;
+    if (busy || this.archived.has(placeId) || !place.session.alive) return;
     place.idleTimer = setTimeout(() => {
       if (!place.running && !place.waiting.length) void place.session.stop();
     }, SESSION_IDLE_MS);
@@ -683,6 +714,7 @@ export class AgentRunner {
   private configChanged(): void {
     this.configurationChanged = true;
     for (const [placeId, place] of this.places) {
+      if (this.archived.has(placeId)) continue;
       place.session.configurationChanged();
       if (!place.running) void place.session.stop().then(() => this.pump(placeId));
     }
@@ -691,15 +723,32 @@ export class AgentRunner {
     );
   }
 
-  private async cornerComplete(cornerId: string): Promise<void> {
-    const place = this.places.get(cornerId);
-    if (place && !place.running && !place.waiting.length) {
-      await place.session.stop();
-      if (this.places.get(cornerId) === place) this.places.delete(cornerId);
+  private archivePlace(state: StorageRoomState, reapWithoutSession = true): void {
+    const { roomId } = state;
+    const previous = this.archived.get(roomId);
+    this.archived.set(roomId, { ...previous, ...state });
+    if (previous) return;
+    const place = this.places.get(roomId);
+    if (place) {
+      clearTimeout(place.idleTimer);
+      place.waiting = [];
     }
-    await this.storage
-      .reapCorner(cornerId)
-      .catch((error) => console.warn(`[body] thread ${cornerId} cleanup deferred:`, error));
+    if (place ? !place.running : reapWithoutSession) void this.finishArchivedPlace(state, place);
+  }
+
+  private async finishArchivedPlace(state: StorageRoomState, place?: Place): Promise<void> {
+    const { roomId } = state;
+    try {
+      if (place) {
+        this.grantRunner.cancel(roomId);
+        await place.session.dispose();
+        this.places.delete(roomId);
+        this.grantRunner.unregister(roomId);
+      }
+      await this.storage.reapArchived({ workspaceId: this.runtime.communityId, ...state });
+    } catch (error) {
+      console.warn(`[body] archived place ${roomId} cleanup deferred:`, error);
+    }
   }
 
   /** The `workspace` tool's loopback door, shared with run_granted_command. */
@@ -710,11 +759,17 @@ export class AgentRunner {
     }));
   }
 
-  /** Membership and storage facts; never part of delivery. */
-  private async bootstrap(): Promise<'member' | 'not-member' | 'unknown'> {
-    const bootstrap = await this.options.daemonApi.execute('getDaemonBootstrap', {
+  private readBootstrap() {
+    return this.options.daemonApi.execute('getDaemonBootstrap', {
       agentId: this.agent.publicKey,
     });
+  }
+
+  /** Membership and storage facts; never part of delivery. */
+  private async bootstrap(): Promise<'member' | 'not-member' | 'unknown'> {
+    const bootstrap = await this.readBootstrap();
+    for (const state of bootstrap.storageRooms ?? [])
+      if (state.archived === true) this.archivePlace(state, false);
     publishStorageFacts(this.runtime.supervisorRoot, bootstrap.storageRooms ?? []);
     if (!bootstrap.workspaceIds.includes(this.runtime.communityId)) {
       this.removalReads += 1;

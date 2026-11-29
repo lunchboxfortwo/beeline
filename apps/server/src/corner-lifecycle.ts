@@ -160,8 +160,8 @@ export async function cancelCornerAgentCommands(
   const preserved = closing.filter(row => row.state === 'pending');
   const preservedIds = preserved.map(row => row.id);
   const preservedRequests = [...new Set(preserved.map(row => row.turn_request_id))];
-  // Cancelling is the stop: a helper running one of these items sees it
-  // leave its queue and cancels that session's turn.
+  // Cancel pending server work. A helper with an active prompt drains it
+  // before reclaiming the archived thread's local files.
   await database.query(
     `SELECT (terminal.ended).* FROM (
        SELECT beeline_finish_agent_command(agent_commands.id,'cancelled','corner_close',NULL) ended
