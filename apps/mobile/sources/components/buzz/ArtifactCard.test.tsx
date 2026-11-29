@@ -89,6 +89,8 @@ beforeEach(async () => {
   resetClientState();
   await Promise.resolve();
   host.disk.clear(); host.fetch.mockReset(); host.operation.mockReset(); host.os = 'web';
+  vi.mocked(openArtifactInDesktopWorkPane).mockReset();
+  vi.mocked(Modal.show).mockClear();
   install();
 });
 afterEach(() => { act(() => { for (const tree of renderers) tree.unmount(); }); renderers = []; });
@@ -194,6 +196,29 @@ describe('artifact card chrome', () => {
       attachment: image, testID: 'artifact-preview-image',
     });
     expect(tree.root.findAllByProps({ testID: 'artifact-document-Frame.jpg' })).toHaveLength(0);
+  });
+  it.each([
+    { isDesktop: true, paneAvailable: true },
+    { isDesktop: true, paneAvailable: false },
+    { isDesktop: false, paneAvailable: true },
+  ])('opens the image from its preview and Open (desktop=$isDesktop pane=$paneAvailable)', async ({ isDesktop, paneAvailable }) => {
+    vi.mocked(openArtifactInDesktopWorkPane).mockReturnValue(paneAvailable);
+    const image = { ...attachment, name: 'Frame.png', mimeType: 'image/png' };
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(<ArtifactCard attachment={image} isDesktop={isDesktop} />); });
+    renderers.push(tree);
+    for (const testID of ['artifact-preview-Frame.png', 'artifact-open']) {
+      act(() => { tree.root.findByProps({ testID }).props.onPress(); });
+    }
+    expect(openArtifactInDesktopWorkPane).toHaveBeenCalledTimes(isDesktop ? 2 : 0);
+    if (isDesktop) expect(openArtifactInDesktopWorkPane).toHaveBeenCalledWith(expect.objectContaining({ attachment: image }));
+    expect(Modal.show).toHaveBeenCalledTimes(isDesktop && paneAvailable ? 0 : 2);
+    if (!isDesktop || !paneAvailable) {
+      expect(Modal.show).toHaveBeenCalledWith(expect.objectContaining({
+        placement: 'fill',
+        props: expect.objectContaining({ attachment: image }),
+      }));
+    }
   });
   it.each([
     ['image/png', 'image', 'PNG'], ['application/pdf', 'pdf', 'PDF'], ['text/plain', 'text', 'TEXT'],
