@@ -249,5 +249,5 @@ export interface RoomScheduleRow {
 /** Expiry tombstones and artifact facts, collected in one read. */
 export interface AttachmentFacts {
   expired: ReadonlySet<string>;
-  artifacts: ReadonlyMap<string, ArtifactAttachment>;
+  artifacts: ReadonlyMap<string, Omit<ArtifactAttachment, 'title'> & { title?: string }>;
 }

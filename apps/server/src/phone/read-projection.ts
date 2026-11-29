@@ -4,7 +4,7 @@ import { nextScheduleOccurrence } from '../agent-schedules.js';
 import { scheduleDisplayTitle } from '../schedule-title.js';
 import { modelChoiceLabel, readRepositoryOnboardingCard } from '@beeline/api-contract/phone';
 import type { AgentDetailView, MessageSearchSnippetPart, RoomScheduleView, RoomViewMember, RoomViewMessage } from '@beeline/api-contract/phone';
-import { cornerDisplayName, formatSystemLine, MESSAGE_REACTION_EMOJIS, type ArtifactAttachment, type AgentSignInCardView } from '@beeline/api-contract/phone';
+import { cornerDisplayName, formatSystemLine, MESSAGE_REACTION_EMOJIS, type AgentSignInCardView } from '@beeline/api-contract/phone';
 import { isAgentReachable } from '@beeline/api-contract/agent-access';
 import { mediaIdFromUrl } from '../media-ttl.js';
 import { readVaultSaveCard } from '@beeline/api-contract/phone';
@@ -157,13 +157,12 @@ export function withAttachmentExpiry<Message extends RoomViewMessage>(
 
 /**
  * Stamp artifact-card facts onto attachments whose media id names a ready
- * object row: `{ kind:'artifact', title, author }` alongside the mime and size
- * the attachment already carries. Person file shares and agent artifacts
- * share this card. The message row is never edited.
+ * object row alongside the mime and size the attachment already carries.
+ * Artifact titles come from the object. Media shares keep their message names.
  */
 export function withArtifactFacts<Message extends RoomViewMessage>(
   messages: readonly Message[],
-  artifacts: ReadonlyMap<string, ArtifactAttachment>,
+  artifacts: AttachmentFacts['artifacts'],
 ): Message[] {
   if (!artifacts.size) return [...messages];
   return messages.map((message) => {
@@ -171,7 +170,9 @@ export function withArtifactFacts<Message extends RoomViewMessage>(
     const attachments = message.attachments.map((attachment) => {
       const id = mediaIdFromUrl(attachment.url);
       const artifact = id ? artifacts.get(id) : undefined;
-      return artifact ? { ...attachment, ...artifact } : attachment;
+      return artifact
+        ? { ...attachment, ...artifact, title: artifact.title ?? attachment.title ?? attachment.name }
+        : attachment;
     });
     return attachments.some((attachment, index) => attachment !== message.attachments![index])
       ? { ...message, attachments }

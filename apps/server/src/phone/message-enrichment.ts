@@ -1,6 +1,5 @@
 import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_MESSAGE_LIMIT } from '@beeline/api-contract/phone';
 import type { RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
-import { type ArtifactAttachment } from '@beeline/api-contract/phone';
 import { taggedIdentityIdsSql } from '../message-mentions.js';
 import { collapsePermissionCards } from '../permission-cards.js';
 import { mediaIdFromUrl } from '../media-ttl.js';
@@ -8,6 +7,27 @@ import type { PhoneContext } from './context.js';
 import { AttachmentFacts, MessageRow, AgentTurnRow } from './types.js';
 import { phoneOptionalEnrichment } from './optional-enrichment.js';
 import { unix } from './values.js';
+
+type AttachmentObjectRow = {
+  id: string;
+  kind: 'media' | 'artifact';
+  title: string;
+  mime: string;
+  size: string;
+  author: string;
+};
+
+function artifactFacts(rows: readonly AttachmentObjectRow[]): AttachmentFacts['artifacts'] {
+  return new Map(rows.map(row => [row.id, {
+    kind: 'artifact',
+    // A media object's title is an upload-time default shared by every
+    // message using the same bytes. The message owns that share's filename.
+    ...(row.kind === 'artifact' && row.title ? { title: row.title } : {}),
+    mimeType: row.mime,
+    size: Number(row.size),
+    author: row.author,
+  }]));
+}
 import { projectedMessage, messageOrder } from './read-projection.js';
 
 
@@ -32,14 +52,8 @@ import { projectedMessage, messageOrder } from './read-projection.js';
         `SELECT id::text id FROM object_expirations WHERE id=ANY($1::uuid[])`,
         [[...ids]], 'phone-room-media-0',
       ),
-      ctx.database.query<{
-        id: string;
-        title: string;
-        mime: string;
-        size: string;
-        author: string;
-      }>(
-        `SELECT o.id::text id,COALESCE(o.title, '') title,o.mime mime,o.size::text size,
+      ctx.database.query<AttachmentObjectRow>(
+        `SELECT o.id::text id,o.kind,COALESCE(o.title, '') title,o.mime mime,o.size::text size,
                 COALESCE(beeline_workspace_handle(i.id,NULL), i.name) author
          FROM objects o JOIN identities i ON i.id=o.owner_id
          WHERE o.state='ready' AND o.id=ANY($1::uuid[])`,
@@ -48,18 +62,7 @@ import { projectedMessage, messageOrder } from './read-projection.js';
     ]);
     return {
       expired: new Set(expired.rows.map((row) => row.id)),
-      artifacts: new Map(
-        objectRows.rows.map((row) => [
-          row.id,
-          {
-            kind: 'artifact',
-            title: row.title,
-            mimeType: row.mime,
-            size: Number(row.size),
-            author: row.author,
-          } satisfies ArtifactAttachment,
-        ]),
-      ),
+      artifacts: artifactFacts(objectRows.rows),
     };
   }
 
@@ -79,7 +82,7 @@ import { projectedMessage, messageOrder } from './read-projection.js';
         decorations: Array<{ id: string; tagged_ids: string[];
           bookmarked: boolean; feedback_reported: boolean }>;
         expired: string[];
-        artifacts: Array<{ id: string; title: string; mime: string; size: string; author: string }>;
+        artifacts: AttachmentObjectRow[];
       }>(`SELECT
           COALESCE((SELECT jsonb_agg(jsonb_build_object('id',m.id,
             'tagged_ids',${taggedIdentityIdsSql('m')},
@@ -90,7 +93,7 @@ import { projectedMessage, messageOrder } from './read-projection.js';
             FROM messages m WHERE m.id=ANY($1::text[])),'[]'::jsonb) decorations,
           COALESCE((SELECT jsonb_agg(expired.id::text) FROM object_expirations expired
             WHERE expired.id=ANY($3::uuid[])),'[]'::jsonb) expired,
-          COALESCE((SELECT jsonb_agg(jsonb_build_object('id',object.id::text,
+          COALESCE((SELECT jsonb_agg(jsonb_build_object('id',object.id::text,'kind',object.kind,
             'title',COALESCE(object.title,''),'mime',object.mime,
             'size',object.size::text,'author',COALESCE(beeline_workspace_handle(author.id,NULL),author.name)))
             FROM objects object JOIN identities author ON author.id=object.owner_id
@@ -108,10 +111,7 @@ import { projectedMessage, messageOrder } from './read-projection.js';
     }
     return {
       expired: new Set(data?.expired ?? []),
-      artifacts: new Map((data?.artifacts ?? []).map((row) => [row.id,{
-        kind: 'artifact' as const,title: row.title,mimeType: row.mime,
-        size: Number(row.size),author: row.author,
-      }])),
+      artifacts: artifactFacts(data?.artifacts ?? []),
     };
   }
 
