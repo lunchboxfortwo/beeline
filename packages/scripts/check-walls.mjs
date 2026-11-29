@@ -198,6 +198,10 @@ const SESSION_OPERATIONS = new Set(['this.repairCredentialLinks', 'this.startFre
   // message b89f12c2): a commanded model switch takes effect before the first
   // prompt it governs.
   'this.modelSwitch',
+  // Owner-approved (lunchboxfortwo, 29 Nov 2026, late-brief-rules thread,
+  // message 13224922): when the queued turn names a newer brief revision, the
+  // brief is read before the prompt so its thread rules apply to that turn.
+  'this.readChangedBrief',
   // Final history drains the protocol writes already emitted during the session.
   'liveSteps.remaining']);
 
