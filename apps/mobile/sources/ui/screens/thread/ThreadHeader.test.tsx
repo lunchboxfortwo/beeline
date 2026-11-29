@@ -174,7 +174,7 @@ it('sets the state mark right after the thread name, centred on its line, with t
   act(()=>{tree=create(<><ThreadTitleBlock h={h}/><ThreadBar h={h} collapsed openChat={()=>{}}/></>);});
   expect(byTestID(tree,'thread-title-row')[0].props.alignItems).toBe('flex-start');
   expect(byTestID(tree,'thread-bar-title')[0].props.alignItems).toBe('flex-start');
-  for (const [name, height, pad] of [['thread-title', 31, '0.5'], ['thread-bar-name', 19, undefined]] as const) {
+  for (const [name, height, pad] of [['thread-title', 31, '1'], ['thread-bar-name', 19, '0.5']] as const) {
     const box = byTestID(tree, `${name}-state`)[0];
     expect(box.props).toMatchObject({height,alignItems:'center',justifyContent:'center'});
     expect(box.props.paddingTop).toBe(pad);
@@ -182,9 +182,13 @@ it('sets the state mark right after the thread name, centred on its line, with t
     expect(runs.at(-1)).toBe(box.parent);
     expect(box.parent.children.at(-1)).toBe(box);
   }
-  expect(byTestID(tree,'thread-arrow-box')[0].props).toMatchObject({height:31,alignSelf:'flex-start',justifyContent:'center'});
-  expect(byTestID(tree,'thread-arrow-box')[0].props.paddingTop).toBeUndefined();
-  expect(byTestID(tree,'thread-bar-arrow-box')[0].props).toMatchObject({height:19,alignSelf:'flex-start',justifyContent:'center'});
+  const titleArrowBox = byTestID(tree,'thread-arrow-box')[0];
+  expect(titleArrowBox.props).toMatchObject({height:31,alignSelf:'flex-start',justifyContent:'center'});
+  expect(titleArrowBox.props.paddingTop).toBeUndefined();
+  expect(titleArrowBox.findByType('Glyph').props).toMatchObject({icon:'CornerDownRight',size:18,alignTo:'title'});
+  const barArrowBox = byTestID(tree,'thread-bar-arrow-box')[0];
+  expect(barArrowBox.props).toMatchObject({height:19,alignSelf:'flex-start',justifyContent:'center'});
+  expect(barArrowBox.findByType('Glyph').props).toMatchObject({icon:'CornerDownRight',size:16,alignTo:'meta'});
   const assigneeBox = byTestID(tree,'thread-assignee-box')[0];
   expect(assigneeBox.props).toMatchObject({height:31,justifyContent:'center'});
   expect(assigneeBox.findByProps({label:'Change assignee Jellybean'}).props.hitSlop).toBe(10);

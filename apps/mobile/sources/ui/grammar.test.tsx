@@ -13,7 +13,7 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 const insets = vi.hoisted(() => ({ top: 24, bottom: 48, left: 0, right: 0 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
 import { CornerDownRight, Hash } from 'lucide-react-native';
-import { Btn, ChatName, Glyph, HEIGHT, Indent, Inked, OverlaySheet, PlaceHeader, ScreenHeader, SheetFrame, STEP_PRESETS, T, TextSizeContext, ThreadGlyph, TYPE_SCALE, useStep, type TextSize } from './grammar';
+import { Btn, ChatName, Glyph, HEIGHT, Indent, Inked, opticalCenterOffset, OverlaySheet, PlaceHeader, ScreenHeader, SheetFrame, STEP_PRESETS, T, TextSizeContext, ThreadGlyph, TYPE_SCALE, useStep, type TextSize, type Variant } from './grammar';
 
 beforeEach(() => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -285,4 +285,59 @@ it('centers ThreadGlyph horizontal arrow shaft and arrowhead tip at y=12 without
     expect(hashTree.root.findAll((n: any) => n.type === 'Icon.Hash')).toHaveLength(1);
     expect(hashTree.root.findAll((n: any) => n.type === 'Svg')).toHaveLength(0);
     act(() => hashTree.unmount());
+});
+
+it('shifts ThreadGlyph arrow shaft onto Space Grotesk lowercase x-height center when alignTo is set across all text sizes without clipping', () => {
+    const SPACE_GROTESK_X_MID_RATIO = (984 - 292 - 489) / 2000;
+    const cases: Array<{ v: Variant; size: 14 | 16 | 18 | 20; strong?: boolean }> = [
+        { v: 'title', size: 18 },
+        { v: 'title', size: 18, strong: true },
+        { v: 'heading', size: 16 },
+        { v: 'body', size: 16 },
+        { v: 'meta', size: 16 },
+    ];
+    for (const textSize of ['small', 'medium', 'large'] as const) {
+        for (const { v, size, strong } of cases) {
+            let tree: any;
+            act(() => {
+                tree = create(
+                    <TextSizeContext.Provider value={textSize}>
+                        <Glyph icon={CornerDownRight} size={size} strong={strong} alignTo={v} />
+                    </TextSizeContext.Provider>,
+                );
+            });
+            const svg = tree.root.findByType('Svg');
+            const [head, stem] = svg.findAllByType('Path');
+            const strokeWidth = strong ? 2.3 : 1.7;
+            const headMatch = head.props.d.match(/^M15 ([\d.]+)L20 ([\d.]+)L15 ([\d.]+)$/);
+            expect(headMatch).not.toBeNull();
+            const [, topY, shaftY, bottomY] = headMatch!.map(Number);
+            const stemStartY = Number(stem.props.d.match(/^M4 ([\d.]+)v/)![1]);
+            // Arrow shaft shifts downward by opticalCenterOffset(v, textSize) in points.
+            const offsetPt = ((shaftY - 12) / 24) * size;
+            const fontSize = PRESETS[textSize].type[v][0];
+            expect(offsetPt).toBeCloseTo(opticalCenterOffset(v, textSize), 1);
+            expect(Math.abs(offsetPt - fontSize * SPACE_GROTESK_X_MID_RATIO)).toBeLessThanOrEqual(0.15);
+            // Both top cap and bottom arrowhead stroke stay inside the 24x24 viewBox.
+            expect(stemStartY - strokeWidth / 2).toBeGreaterThan(0);
+            expect(bottomY + strokeWidth / 2).toBeLessThan(24);
+            expect(topY).toBeCloseTo(shaftY - 5, 2);
+            expect(bottomY).toBeCloseTo(shaftY + 5, 2);
+            act(() => tree.unmount());
+        }
+    }
+
+    // Inked forwards alignTo as well (used by WorkflowRunLine and TranscriptActionLead).
+    let inkedTree: any;
+    act(() => {
+        inkedTree = create(
+            <TextSizeContext.Provider value="medium">
+                <Inked glyph={CornerDownRight} color="secondary" size={13} strokeWidth={1.7} alignTo="meta" />
+            </TextSizeContext.Provider>,
+        );
+    });
+    const [inkedHead] = inkedTree.root.findByType('Svg').findAllByType('Path');
+    const inkedShaftY = Number(inkedHead.props.d.match(/L20 ([\d.]+)L15/)![1]);
+    expect(((inkedShaftY - 12) / 24) * 13).toBeCloseTo(opticalCenterOffset('meta', 'medium'), 1);
+    act(() => inkedTree.unmount());
 });

@@ -74,7 +74,7 @@ export default function ScheduledWork() {
       : subscriptionWhen({ ...entry.value, paused: false }, work?.isDirectMessage);
     const where = value.corner ? cornerShortTitle(work?.roomName, value.corner.name, value.corner.id) : 'this chat';
     return <Row key={value.id} label={title}
-      leading={value.corner ? <YStack height={line} justifyContent="center"><Glyph icon={CornerDownRight} size={18} /></YStack> : undefined}
+      leading={value.corner ? <YStack height={line} justifyContent="center"><Glyph icon={CornerDownRight} size={18} alignTo="body" /></YStack> : undefined}
       detail={`${value.paused ? 'Paused · ' : ''}${trigger}\n@${agent} · ${where}`}
       last={index === entries.length - 1}
       onPress={() => entry.kind === 'schedule' ? openSchedule(entry.value) : router.push({

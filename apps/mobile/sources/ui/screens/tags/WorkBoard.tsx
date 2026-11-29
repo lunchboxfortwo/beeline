@@ -248,7 +248,7 @@ function WorkRow({
             aria-label={item.title}
             testID={`work-item-${item.id}`}
           >
-            <Glyph icon={CornerDownRight} size={16} />
+            <Glyph icon={CornerDownRight} size={16} alignTo="meta" />
             <T v="meta" flex={1} numberOfLines={1}>
               {item.title}
             </T>

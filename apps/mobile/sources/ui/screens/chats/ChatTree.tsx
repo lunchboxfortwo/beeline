@@ -128,7 +128,7 @@ function ThreadLine({
     >
       <XStack flex={1} minWidth={0} gap={layout === 'C' ? '3' : step('3')} alignItems="flex-start">
         <XStack width={layout === 'C' ? 40 : undefined} height={markSlot} flexShrink={0} alignItems="center">
-          <Glyph icon={CornerDownRight} size={16} />
+          <Glyph icon={CornerDownRight} size={16} alignTo="meta" />
         </XStack>
         <YStack flex={1} minWidth={0} gap="1">
           <T

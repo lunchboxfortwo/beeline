@@ -26,7 +26,7 @@ export function TranscriptActionLead() {
         width={TRANSCRIPT_FACE_SIZE / 2 - STEM_X + SIZE}
         alignItems="flex-end"
       >
-        <Inked<LucideProps> glyph={CornerDownRight} color="secondary" size={SIZE} strokeWidth={1.7} />
+        <Inked<LucideProps> glyph={CornerDownRight} color="secondary" size={SIZE} strokeWidth={1.7} alignTo="body" />
       </YStack>
     </YStack>
   );
