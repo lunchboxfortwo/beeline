@@ -350,15 +350,18 @@ describe('UI vertical alignment sweep', () => {
       size,
       <RequestFrame ask="Approve running the host emulator?" testID="req-frame">
         <SettledLine testID="req-settled">Approved once by lunchboxfortwo</SettledLine>
+        <SettledLine failed testID="req-denied">Denied by lunchboxfortwo</SettledLine>
       </RequestFrame>,
     );
     try {
       expect(tree.root.findAll((n: any) => n.props?.paddingTop === '0.5')).toHaveLength(0);
       const atBox = tree.root.find((n: any) => n.type === 'YStack' && n.props.height === bodyLine && n.props.justifyContent === 'center');
       expect(atBox.findAll((n: any) => n.type === 'Icon.AtSign')).toHaveLength(1);
-      const settledRow = tree.root.find((n: any) => n.type === 'XStack' && n.props.alignItems === 'flex-start' && n.findAll((c: any) => c.props?.testID === 'req-settled').length > 0);
-      const settledBox = settledRow.find((n: any) => n.type === 'YStack' && n.props.height === metaLine && n.props.justifyContent === 'center');
-      expect(settledBox).toBeDefined();
+      for (const [id, icon] of [['req-settled', 'Icon.Check'], ['req-denied', 'Icon.X']] as const) {
+        const settledRow = tree.root.find((n: any) => n.type === 'XStack' && n.props.alignItems === 'flex-start' && n.findAll((c: any) => c.props?.testID === id).length > 0);
+        const settledBox = settledRow.find((n: any) => n.type === 'YStack' && n.props.height === metaLine && n.props.justifyContent === 'center');
+        expect(settledBox.findAll((n: any) => n.type === icon)).toHaveLength(1);
+      }
     } finally {
       act(() => tree.unmount());
     }

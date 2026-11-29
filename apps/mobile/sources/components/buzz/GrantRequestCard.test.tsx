@@ -162,12 +162,16 @@ describe('grant request card', () => {
         act(() => { header.props.onPress(); });
         expect(header.props['aria-expanded']).toBe(true);
         expect(JSON.stringify(tree.toJSON())).toContain('Script · 1 lines');
-        const mark = tree.root.findByType('Svg');
-        expect(mark.props.accessibilityLabel).toBe('done');
-        const circles = mark.findAllByType('Circle');
-        expect(circles).toHaveLength(2);
-        expect(circles[0].props.fill).toBe('none');
-        expect(circles[1].props.fill).toBe(circles[0].props.stroke);
+        expect(tree.root.findAll((node: any) => node.type === 'Icon.Check')).toHaveLength(1);
+        expect(tree.root.findAllByType('Svg')).toHaveLength(0);
+
+        const denied = { ...message as any, grantRequest: { ...(message as any).grantRequest,
+            grants: [{ ...grant, status: 'denied', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
+        const deniedTree = render({ message: denied });
+        const deniedOutcome = deniedTree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
+        expect(String(deniedOutcome.props.children)).toMatch(/^Denied by you · /);
+        expect(deniedTree.root.findAll((node: any) => node.type === 'Icon.X')).toHaveLength(1);
+        expect(deniedTree.root.findAllByType('Svg')).toHaveLength(0);
     });
 
     it('shows another Room member the request without decision controls', () => {

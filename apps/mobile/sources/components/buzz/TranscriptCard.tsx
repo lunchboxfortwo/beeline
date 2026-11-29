@@ -355,6 +355,7 @@ function ActionButton({ action }: { action: TranscriptCardAction }) {
       accessibilityRole={link ? 'link' : 'button'}
       onPress={action.onPress}
       testID={action.testID}
+      {...(kind === 'quiet' && link ? { paddingHorizontal: '0', minWidth: HEIGHT.control, justifyContent: 'flex-start' } : null)}
     >
       <XStack gap="2" alignItems="center">
         {action.loading ? <Spinner size="small" color={kind === 'primary' ? 'primaryInk' : quiet ? 'secondary' : 'ink'} />

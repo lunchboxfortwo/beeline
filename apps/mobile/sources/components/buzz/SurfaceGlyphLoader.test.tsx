@@ -263,14 +263,16 @@ describe('connector and completion marks', () => {
     act(() => tree.unmount());
   });
 
-  it('marks a decided request with a disc inside a ring', () => {
-    const tree = render(<SettledLine>Approved by Ada</SettledLine>);
-    expect(tree.root.findByType('Svg').props.accessibilityLabel).toBe('done');
-    const circles = tree.root.findAllByType('Circle');
-    expect(circles).toHaveLength(2);
-    expect(circles[0].props.fill).toBe('none');
-    expect(circles[1].props.fill).toBe(circles[0].props.stroke);
-    expect(tree.root.findAllByType('Path')).toHaveLength(0);
-    act(() => tree.unmount());
+  it('marks settled approvals with Check or X instead of the task done ring', () => {
+    const allowed = render(<SettledLine>Approved by Ada</SettledLine>);
+    expect(allowed.root.findAll((node: any) => node.type === 'Icon.Check')).toHaveLength(1);
+    expect(allowed.root.findAllByType('Svg')).toHaveLength(0);
+    act(() => allowed.unmount());
+
+    const denied = render(<SettledLine failed>Denied by Ada</SettledLine>);
+    const cross = denied.root.find((node: any) => node.type === 'Icon.X');
+    expect(cross.props.color).toBe('removed');
+    expect(denied.root.findAllByType('Svg')).toHaveLength(0);
+    act(() => denied.unmount());
   });
 });
