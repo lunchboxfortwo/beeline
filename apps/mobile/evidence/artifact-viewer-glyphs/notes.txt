@@ -1,0 +1,5 @@
+Launch checklist
+
+1. Freeze the release branch.
+2. Run the smoke suite on Android and web.
+3. Post the notes in #beeline.
