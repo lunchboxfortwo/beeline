@@ -171,6 +171,14 @@ it('renames Room opening lines while their other facts stay historical and goals
       outcome: 'landed', sourceMessageId: 'source' }),
     JSON.stringify({ subject: { kind: 'agent', id: RUBY, name: 'old-ruby' }, verb: 'opened a thread',
       object: { text: 'Widget', id: opened.cornerId } })]);
+  // The same settled shape in another Room is a call-site completion line, not
+  // an opening there, so a rename leaves it as written.
+  await rootFixture.db.query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card,system_event)
+    VALUES('off-room-completion',$1,$2,'old-ruby opened a thread Widget','daemon-fact',$3::jsonb,$4::jsonb)`,
+    [DM, RUBY, JSON.stringify({ type: 'corner-complete', cornerId: opened.cornerId, name: 'Widget', objective: 'Widget',
+      outcome: 'landed', sourceMessageId: 'source' }),
+    JSON.stringify({ subject: { kind: 'agent', id: RUBY, name: 'old-ruby' }, verb: 'opened a thread',
+      object: { text: 'Widget', id: opened.cornerId } })]);
   const openingIds = [...(await rootFixture.db.query<{ id: string }>(`SELECT id FROM messages WHERE
     card->>'cornerId'=$1 AND card->>'type'='corner-open' ORDER BY id`, [opened.cornerId])).rows.map(row => row.id),
     'settled-opening'];
@@ -195,6 +203,9 @@ it('renames Room opening lines while their other facts stay historical and goals
     expect(cards.get('legacy-opening')).toMatchObject({ name, objective: 'Widget' });
     // The settled opening keeps its stored outcome and opener label.
     expect(cards.get('settled-opening')).toMatchObject({ type: 'corner-complete', outcome: 'landed', name });
+    expect((await rootFixture.db.query(`SELECT card,text,system_event FROM messages WHERE id='off-room-completion'`)).rows[0])
+      .toMatchObject({ card: { type: 'corner-complete', name: 'Widget' }, text: 'old-ruby opened a thread Widget',
+        system_event: { object: { text: 'Widget' } } });
     const settled = (await rootFixture.db.query<{ text: string; system_event: { subject: { name: string } } }>(
       `SELECT text,system_event FROM messages WHERE id='settled-opening'`)).rows[0]!;
     expect(settled.system_event.subject.name).toBe('old-ruby');

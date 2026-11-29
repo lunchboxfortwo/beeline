@@ -15,12 +15,16 @@ export async function writeCornerTitle(
   await renameCornerOpenings(database, cornerId, title);
 }
 
-type OpeningRow = { id: string; card: Record<string, unknown>; system_event: SystemEvent | null };
+type OpeningRow = {
+  id: string; card: Record<string, unknown>; system_event: SystemEvent | null; in_parent_room: boolean;
+};
 
 /** The rows Room reads project as openings (`phoneDecorateCornerOpenCards`),
- * including legacy openings an older server settled into completion cards. */
+ * including legacy openings an older server settled into completion cards.
+ * Room reads treat a completion card as an opening only in the parent Room;
+ * off-Room completion lines stay as written. */
 function isOpening(row: OpeningRow): boolean {
-  return row.card.type === 'corner-open' || (row.card.type === 'corner-complete' &&
+  return row.card.type === 'corner-open' || (row.card.type === 'corner-complete' && row.in_parent_room &&
     (row.system_event?.kind === 'corner-opened' || Boolean(row.card.sourceMessageId)));
 }
 
@@ -31,8 +35,10 @@ function isOpening(row: OpeningRow): boolean {
  */
 async function renameCornerOpenings(database: SqlDatabase, cornerId: string, title: string) {
   const rows = (await database.query<OpeningRow>(
-    `SELECT id,card,system_event FROM messages
-     WHERE card_type='daemon-fact' AND card->>'cornerId'=$1 AND deleted_at IS NULL`,
+    `SELECT message.id,message.card,message.system_event,
+       message.room_id IS NOT DISTINCT FROM corner.parent_id in_parent_room
+     FROM messages message JOIN rooms corner ON corner.id=$1::uuid
+     WHERE message.card_type='daemon-fact' AND message.card->>'cornerId'=$1::text AND message.deleted_at IS NULL`,
     [cornerId],
   )).rows.filter(row => isOpening(row) && row.card.name !== title);
   await systemLine(database, { operation: 'update', rows: rows.map(row => {
