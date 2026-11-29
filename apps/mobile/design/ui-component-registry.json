@@ -228,13 +228,19 @@
       "PlateFill",
       "WorkspacePlate"
     ],
+    "components/buzz/ContentTarget.tsx": [
+      "ContentTarget"
+    ],
+    "components/buzz/ContentTarget.web.tsx": [
+      "ContentTarget",
+      "WebContentPressable"
+    ],
     "components/buzz/IndexRow.tsx": [
       "ContentTarget",
       "IndexRow",
       "IndexRowInsetContext",
       "InlineRow",
       "TranscriptNavigationRow",
-      "WebContentPressable",
       "body",
       "chevron",
       "glyph",

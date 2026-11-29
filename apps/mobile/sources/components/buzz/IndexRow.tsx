@@ -1,7 +1,7 @@
 import React from 'react';
-import { Platform, type AccessibilityRole, type AccessibilityState } from 'react-native';
+import { type AccessibilityRole, type AccessibilityState } from 'react-native';
 import { ListItem, XStack, YStack, type XStackProps, type YStackProps } from 'tamagui';
-import { HEIGHT, Inked, T, WEB_BYLINE_TARGET_LAYOUT, webContentPressable } from '@/ui/grammar';
+import { HEIGHT, Inked, T } from '@/ui/grammar';
 import { Button } from './Button';
 import { CHEVRON_ROW_SIZE, ChevronGlyph } from './ChevronGlyph';
 import { HullSwitch } from './HullSwitch';
@@ -13,28 +13,7 @@ const HAIRLINE = 0.5;
 export type IndexRowInset = 'row' | 'sheet' | 'flush';
 export const IndexRowInsetContext = React.createContext<IndexRowInset>('row');
 
-/** Shared rich-content target: preserves the content surface's layout and nested actions. */
-export function ContentTarget({ webPress, ...props }: YStackProps & { webPress?: 'content' | 'byline' }) {
-  if (webPress && Platform.OS === 'web') {
-    // A web Tamagui onLongPress is also called on click. The browser press
-    // responder keeps an ordinary click, a hold and a nested target separate.
-    const WebContentPressable = webContentPressable();
-    return (
-      <WebContentPressable
-        accessibilityHint={props.accessibilityHint}
-        accessibilityLabel={props.accessibilityLabel}
-        accessibilityRole={props.accessibilityRole as AccessibilityRole | undefined}
-        onPress={props.onPress}
-        onLongPress={props.onLongPress}
-        testID={props.testID}
-        {...(webPress === 'byline' ? WEB_BYLINE_TARGET_LAYOUT : undefined)}
-      >
-        {props.children}
-      </WebContentPressable>
-    );
-  }
-  return <YStack {...props} />;
-}
+export { ContentTarget } from './ContentTarget';
 
 /** A horizontal composition for inline navigation and non-index layout.
  * Unlike an index entry, its children retain their own typography and targets.

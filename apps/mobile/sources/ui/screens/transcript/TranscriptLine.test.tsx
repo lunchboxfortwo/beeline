@@ -5,6 +5,15 @@ import { describe, expect, it, vi } from 'vitest';
 
 const platform = vi.hoisted(() => ({ OS: 'android' }));
 vi.mock('react-native', () => ({ Platform: platform, Pressable: 'Pressable' }));
+vi.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: 'GestureHandlerRootView' }));
+vi.mock('@/components/buzz/IndexRow', async () => {
+    const { ContentTarget: NativeTarget } = await import('@/components/buzz/ContentTarget');
+    const { ContentTarget: WebTarget } = await import('@/components/buzz/ContentTarget.web');
+    return {
+        ContentTarget: (props: React.ComponentProps<typeof NativeTarget>) =>
+            React.createElement(platform.OS === 'web' ? WebTarget : NativeTarget, props),
+    };
+});
 vi.mock('tamagui', async () => (await import('./grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('./grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
