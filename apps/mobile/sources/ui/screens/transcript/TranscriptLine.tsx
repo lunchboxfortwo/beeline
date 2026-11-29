@@ -1,5 +1,4 @@
 import React from 'react';
-import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { HEIGHT, T } from '@/ui/grammar';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
@@ -45,22 +44,10 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
     if (!sender.onOpenProfile) {
         return <YStack width={HEIGHT.control} alignItems="flex-start">{face}</YStack>;
     }
-    if (Platform.OS === 'web') {
-        return (
-            <ContentTarget
-                webPress="byline"
-                onPress={sender.onOpenProfile}
-                onLongPress={sender.onLongPress}
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${sender.name ?? 'agent'} profile`}
-                testID="chat-byline-profile"
-            >
-                {face}
-            </ContentTarget>
-        );
-    }
+    const label = `Open ${sender.name ?? 'agent'} profile`;
     return (
-        <YStack
+        <ContentTarget
+            webPress="byline"
             width={HEIGHT.control}
             minHeight={HEIGHT.control}
             alignItems="flex-start"
@@ -68,11 +55,12 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
             onPress={sender.onOpenProfile}
             onLongPress={sender.onLongPress}
             accessibilityRole="button"
-            aria-label={`Open ${sender.name ?? 'agent'} profile`}
+            accessibilityLabel={label}
+            aria-label={label}
             testID="chat-byline-profile"
         >
             {face}
-        </YStack>
+        </ContentTarget>
     );
 }
 

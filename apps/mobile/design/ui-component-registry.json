@@ -723,6 +723,9 @@
     "ui/screens/onboarding/Rise.tsx": [
       "Rise"
     ],
+    "ui/screens/onboarding/Rise.web.tsx": [
+      "Rise"
+    ],
     "ui/screens/onboarding/WorkspaceSetup.tsx": [
       "WorkspaceSetup",
       "problem"

@@ -113,7 +113,6 @@ export function SwipeToReply({
   replyOnly?: boolean;
 }) {
   const web = Platform.OS === 'web';
-  const webPress = web ? { webPress: 'content' as const } : {};
   const swipeableRef = useRef<SwipeableMethods | null>(null);
   const [swipeShown, setSwipeShown] = useState(false);
   const showSwipe = useCallback(() => setSwipeShown(true), []);
@@ -135,7 +134,7 @@ export function SwipeToReply({
   const [pickerPosition, setPickerPosition] = useState<{ top: number; left: number } | null>(null);
   useEffect(() => setReactionPickerVisible(false), [messageId, isDesktop]);
   useLayoutEffect(() => {
-    if (!isDesktop || !reactionPickerVisible || Platform.OS !== 'web') {
+    if (!isDesktop || !reactionPickerVisible || !web) {
       setPickerPosition(null);
       return;
     }
@@ -176,11 +175,11 @@ export function SwipeToReply({
       document.removeEventListener('scroll', dismiss, true);
       window.removeEventListener('resize', dismiss);
     };
-  }, [isDesktop, messageId, reactionPickerVisible]);
+  }, [isDesktop, messageId, reactionPickerVisible, web]);
   const message = isDesktop ? (
     <YStack flex={1} flexBasis={web ? 240 : undefined} minWidth={0}>
       <ContentTarget
-        {...webPress}
+        webPress="content"
         accessibilityHint="Long press to copy the entire message"
         accessibilityLabel="Message"
         onLongPress={onLongPress}
@@ -192,7 +191,7 @@ export function SwipeToReply({
     </YStack>
   ) : (
     <ContentTarget
-      {...webPress}
+      webPress="content"
       // The long press is the row's action sheet — reactions, copy, reply,
       // forward — so it deliberately claims what native text selection once
       // held on this row; Copy on the sheet is the way to the full text now.
