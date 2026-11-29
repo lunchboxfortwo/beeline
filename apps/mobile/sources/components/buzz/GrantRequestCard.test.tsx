@@ -40,14 +40,20 @@ function render(props: Partial<React.ComponentProps<typeof GrantRequestCard>> = 
 const button = (tree: any, testID: string) => tree.root.find((node: any) => node.type === 'Button' && node.props.testID === testID);
 
 describe('grant request card', () => {
-    it('puts action to purpose in the title, with argv retained in details',()=>{
+    it('titles the card with the action and folds the purpose and argv behind Details',()=>{
         const target='["/private/node","/private/deploy.mjs"]';
         const updated={...(message as any),grantRequest:{...(message as any).grantRequest,
             grants:[{...grant,target,action:'Deploy Milo on squire',purpose:'publish the updated site',machine:'squire'}]}};
         const tree=render({message:updated as any});
         const title=tree.root.find((node:any)=>node.type==='Text'&&node.props.testID==='grant-grant-1-ask');
-        expect(title.props.children).toBe('Deploy Milo on squire to publish the updated site');
+        expect(title.props.children).toBe('Deploy Milo on squire');
+        expect(JSON.stringify(tree.toJSON())).not.toContain('/private/deploy.mjs');
+        expect(JSON.stringify(tree.toJSON())).not.toContain('to publish the updated site');
+        const toggle=tree.root.find((node:any)=>node.props.testID==='grant-grant-1-details-toggle'&&typeof node.props.onPress==='function');
+        expect(toggle.props['aria-expanded']).toBe(false);
+        act(()=>{toggle.props.onPress();});
         expect(JSON.stringify(tree.toJSON())).toContain('/private/deploy.mjs');
+        expect(JSON.stringify(tree.toJSON())).toContain('Deploy Milo on squire to publish the updated site');
     });
     it('is one raised request card with Always, Once and Deny for bash with stdin', () => {
         const tree = render();
@@ -78,6 +84,11 @@ describe('grant request card', () => {
         expect(tree.root.find((node: any) => node.type === 'Card').props.backgroundColor).toBe('raised');
         const outcome = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
         expect(String(outcome.props.children)).toMatch(/^Always · Allowed by you · /);
+        expect(JSON.stringify(tree.toJSON())).not.toContain('printf check');
+        const header = tree.root.find((node: any) => node.props.testID === 'grant-grant-1-details-toggle' && typeof node.props.onPress === 'function');
+        act(() => { header.props.onPress(); });
+        expect(header.props['aria-expanded']).toBe(true);
+        expect(JSON.stringify(tree.toJSON())).toContain('Script · 1 lines');
         const mark = tree.root.findByType('Svg');
         expect(mark.props.accessibilityLabel).toBe('done');
         const circles = mark.findAllByType('Circle');

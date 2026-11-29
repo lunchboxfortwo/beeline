@@ -17,9 +17,11 @@ export function approvalAudience(owner: RoomViewIdentity | undefined, viewerPubk
  * chat-milo-cards): the asking agent's transcript line carries the reason as
  * its message, and the card under it holds the ask, its facts and Approve / Deny.
  */
-export function AgentApprovalCard({ askingAgent, agent, body, stamp, ...card }: Omit<TranscriptCardProps, 'identity'> & {
+export function AgentApprovalCard({ askingAgent, agent, body, cardBody, stamp, ...card }: Omit<TranscriptCardProps, 'identity'> & {
   askingAgent: RoomViewIdentity;
   agent?: AgentPresentation;
+  /** Text inside the card itself (folded with its facts when `foldDetails`). */
+  cardBody?: TranscriptCardProps['body'];
 }) {
   const display = resolveAgentDisplayIdentity(askingAgent.pubkey, agent);
   return (
@@ -30,7 +32,7 @@ export function AgentApprovalCard({ askingAgent, agent, body, stamp, ...card }: 
         avatarUrl: display.avatarUrl ?? askingAgent.avatar, face: display.face ?? askingAgent.face },
     }}>
       {body ? <T v="body">{body}</T> : null}
-      <TranscriptCard {...card} />
+      <TranscriptCard {...card} body={cardBody} />
     </AgentCardLine>
   );
 }
