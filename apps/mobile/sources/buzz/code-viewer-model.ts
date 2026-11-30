@@ -754,14 +754,28 @@ export type StyledCodeSpan<TMeta> = {
   meta: TMeta;
 };
 
-const GRAPHEME_SEGMENTER =
-  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
-    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-    : null;
+let cachedSegmenterCtor: unknown = null;
+let cachedSegmenter: Intl.Segmenter | null = null;
 
-function isCombiningOrJoiner(cp: number): boolean {
+function getGraphemeSegmenter(): Intl.Segmenter | null {
+  const ctor =
+    typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? Intl.Segmenter : null;
+  if (!ctor) return null;
+  if (ctor !== cachedSegmenterCtor) {
+    cachedSegmenterCtor = ctor;
+    cachedSegmenter = new ctor(undefined, { granularity: 'grapheme' });
+  }
+  return cachedSegmenter;
+}
+
+function isRegionalIndicator(cp: number): boolean {
+  return cp >= 0x1f1e6 && cp <= 0x1f1ff;
+}
+
+function isCombiningOrExtend(cp: number): boolean {
   return (
     cp === 0x200d ||
+    cp === 0x20e3 ||
     cp === 0xfe0e ||
     cp === 0xfe0f ||
     (cp >= 0x0300 && cp <= 0x036f) ||
@@ -769,25 +783,43 @@ function isCombiningOrJoiner(cp: number): boolean {
     (cp >= 0x1dc0 && cp <= 0x1dff) ||
     (cp >= 0x20d0 && cp <= 0x20ff) ||
     (cp >= 0xfe20 && cp <= 0xfe2f) ||
-    (cp >= 0x1f3fb && cp <= 0x1f3ff)
+    (cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+    (cp >= 0xe0020 && cp <= 0xe007f)
   );
 }
 
 function splitGraphemes(text: string): string[] {
   if (!text) return [];
-  if (GRAPHEME_SEGMENTER) {
-    return Array.from(GRAPHEME_SEGMENTER.segment(text), (entry) => entry.segment);
+  const segmenter = getGraphemeSegmenter();
+  if (segmenter) {
+    return Array.from(segmenter.segment(text), (entry) => entry.segment);
   }
   const clusters: string[] = [];
   let joinNext = false;
+  let riRun = 0;
   for (const ch of text) {
     const cp = ch.codePointAt(0) ?? 0;
-    if (clusters.length > 0 && (joinNext || isCombiningOrJoiner(cp))) {
+    if (clusters.length > 0 && ch === '\n' && clusters[clusters.length - 1] === '\r') {
+      clusters[clusters.length - 1] += ch;
+      joinNext = false;
+      riRun = 0;
+    } else if (clusters.length > 0 && (joinNext || isCombiningOrExtend(cp))) {
       clusters[clusters.length - 1] += ch;
       joinNext = cp === 0x200d;
+      if (cp !== 0x200d) riRun = 0;
+    } else if (isRegionalIndicator(cp)) {
+      if (clusters.length > 0 && riRun % 2 === 1) {
+        clusters[clusters.length - 1] += ch;
+        riRun += 1;
+      } else {
+        clusters.push(ch);
+        riRun = 1;
+      }
+      joinNext = false;
     } else {
       clusters.push(ch);
       joinNext = false;
+      riRun = 0;
     }
   }
   return clusters;
@@ -820,8 +852,8 @@ function graphemeCols(cluster: string): number {
 /**
  * Splits one styled monospace source line into visual wrapped rows so native
  * renderers (which lack CSS `text-indent: -2ch`) can apply a +2 ch hanging
- * continuation indent on rows 1..N while preserving grapheme boundaries,
- * source whitespace, and syntax/diff spans.
+ * continuation indent on rows 1..N while preserving grapheme boundaries
+ * across style spans, source whitespace, and syntax/diff styles.
  */
 export function wrapMonospaceSpans<TMeta>(
   spans: readonly StyledCodeSpan<TMeta>[],
@@ -831,62 +863,73 @@ export function wrapMonospaceSpans<TMeta>(
   const firstLimit = Math.max(8, Math.floor(firstCols));
   const contLimit = Math.max(8, firstLimit - Math.max(0, Math.floor(continuationIndentCols)));
 
-  type Grapheme = { text: string; cols: number };
-  type Piece = { graphemes: Grapheme[]; cols: number; meta: TMeta };
-  type Group = { kind: 'space' | 'word'; cols: number; pieces: Piece[] };
+  const nonEmptySpans = spans.filter((span) => span.text.length > 0);
+  if (nonEmptySpans.length === 0) return [[]];
 
-  const groups: Group[] = [];
+  let fullText = '';
+  for (const span of nonEmptySpans) fullText += span.text;
+
+  type Cluster = { cols: number; isSpace: boolean; slices: Array<StyledCodeSpan<TMeta>> };
+  const clusters: Cluster[] = [];
   let totalCols = 0;
+  let spanIdx = 0;
+  let spanOffset = 0;
 
-  for (const span of spans) {
-    if (!span.text) continue;
-    const parts = span.text.split(/(\s+)/);
-    for (const part of parts) {
-      if (!part) continue;
-      const kind: 'space' | 'word' = /^\s+$/.test(part) ? 'space' : 'word';
-      const graphemes = splitGraphemes(part).map((text) => ({ text, cols: graphemeCols(text) }));
-      let cols = 0;
-      for (const g of graphemes) cols += g.cols;
-      totalCols += cols;
-      const piece: Piece = { graphemes, cols, meta: span.meta };
-      const last = groups.at(-1);
-      if (last && last.kind === kind) {
-        last.pieces.push(piece);
-        last.cols += cols;
-      } else {
-        groups.push({ kind, cols, pieces: [piece] });
+  for (const seg of splitGraphemes(fullText)) {
+    let remaining = seg.length;
+    const slices: Array<StyledCodeSpan<TMeta>> = [];
+    while (remaining > 0 && spanIdx < nonEmptySpans.length) {
+      const span = nonEmptySpans[spanIdx]!;
+      const take = Math.min(remaining, span.text.length - spanOffset);
+      slices.push({ text: span.text.slice(spanOffset, spanOffset + take), meta: span.meta });
+      spanOffset += take;
+      remaining -= take;
+      if (spanOffset >= span.text.length) {
+        spanIdx += 1;
+        spanOffset = 0;
       }
     }
+    const cols = graphemeCols(seg);
+    totalCols += cols;
+    clusters.push({ cols, isSpace: /^\s+$/.test(seg), slices });
   }
 
   if (totalCols === 0) return [[]];
   if (totalCols <= firstLimit) {
-    return [spans.map((span) => ({ text: span.text, meta: span.meta }))];
+    return [nonEmptySpans.map((span) => ({ text: span.text, meta: span.meta }))];
+  }
+
+  type Group = { kind: 'space' | 'word'; cols: number; clusters: Cluster[] };
+  const groups: Group[] = [];
+  for (const cluster of clusters) {
+    const kind: 'space' | 'word' = cluster.isSpace ? 'space' : 'word';
+    const last = groups.at(-1);
+    if (last && last.kind === kind) {
+      last.clusters.push(cluster);
+      last.cols += cluster.cols;
+    } else {
+      groups.push({ kind, cols: cluster.cols, clusters: [cluster] });
+    }
   }
 
   const rows: Array<Array<StyledCodeSpan<TMeta>>> = [];
   let cur: Array<StyledCodeSpan<TMeta>> = [];
   let curCols = 0;
-  let pendingSpaces: Piece[] = [];
+  let pendingSpaces: Cluster[] = [];
   let pendingSpaceCols = 0;
 
   const rowLimit = () => (rows.length === 0 ? firstLimit : contLimit);
 
-  const pushText = (text: string, cols: number, meta: TMeta) => {
-    if (!text) return;
-    const prev = cur.at(-1);
-    if (prev && prev.meta === meta) {
-      prev.text += text;
-    } else {
-      cur.push({ text, meta });
+  const pushCluster = (cluster: Cluster) => {
+    for (const slice of cluster.slices) {
+      const prev = cur.at(-1);
+      if (prev && prev.meta === slice.meta) {
+        prev.text += slice.text;
+      } else {
+        cur.push({ text: slice.text, meta: slice.meta });
+      }
     }
-    curCols += cols;
-  };
-
-  const pushPieceWhole = (piece: Piece) => {
-    let joined = '';
-    for (const g of piece.graphemes) joined += g.text;
-    pushText(joined, piece.cols, piece.meta);
+    curCols += cluster.cols;
   };
 
   const flushRow = () => {
@@ -897,41 +940,39 @@ export function wrapMonospaceSpans<TMeta>(
 
   const emitPendingSpaces = () => {
     if (pendingSpaces.length === 0) return;
-    for (const sp of pendingSpaces) pushPieceWhole(sp);
+    for (const sp of pendingSpaces) pushCluster(sp);
     pendingSpaces = [];
     pendingSpaceCols = 0;
   };
 
-  const pushPiecesHard = (pieces: readonly Piece[]) => {
-    for (const piece of pieces) {
-      for (const g of piece.graphemes) {
-        if (curCols > 0 && curCols + g.cols > rowLimit()) {
-          flushRow();
-        }
-        pushText(g.text, g.cols, piece.meta);
+  const pushClustersHard = (items: readonly Cluster[]) => {
+    for (const cluster of items) {
+      if (curCols > 0 && curCols + cluster.cols > rowLimit()) {
+        flushRow();
       }
+      pushCluster(cluster);
     }
   };
 
   for (const group of groups) {
     if (group.kind === 'space') {
       if (curCols === 0 && rows.length === 0) {
-        pushPiecesHard(group.pieces);
+        pushClustersHard(group.clusters);
         continue;
       }
       if (curCols + pendingSpaceCols + group.cols <= rowLimit()) {
-        pendingSpaces.push(...group.pieces);
+        pendingSpaces.push(...group.clusters);
         pendingSpaceCols += group.cols;
       } else {
         emitPendingSpaces();
-        pushPiecesHard(group.pieces);
+        pushClustersHard(group.clusters);
       }
       continue;
     }
 
     if (curCols + pendingSpaceCols + group.cols <= rowLimit()) {
       emitPendingSpaces();
-      for (const piece of group.pieces) pushPieceWhole(piece);
+      for (const cluster of group.clusters) pushCluster(cluster);
       continue;
     }
 
@@ -941,11 +982,11 @@ export function wrapMonospaceSpans<TMeta>(
     }
 
     if (group.cols <= rowLimit()) {
-      for (const piece of group.pieces) pushPieceWhole(piece);
+      for (const cluster of group.clusters) pushCluster(cluster);
       continue;
     }
 
-    pushPiecesHard(group.pieces);
+    pushClustersHard(group.clusters);
   }
 
   emitPendingSpaces();

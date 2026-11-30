@@ -313,6 +313,42 @@ describe('buildToolSheetPresentation (code viewer & Option A diff)', () => {
     expect(combiningTexts.join('')).toBe(combiningInput);
     expect(combiningTexts).toEqual(['abcdefghijke\u0301', 'suffix']);
 
+    // Keeps graphemes intact even when a combining mark starts a new style span.
+    const crossSpanRows = wrapMonospaceSpans(
+      [
+        { text: 'abcdefghijkl', meta: 0 },
+        { text: '\u0301suffix', meta: 1 },
+      ],
+      12,
+      2,
+    );
+    expect(crossSpanRows).toEqual([
+      [
+        { text: 'abcdefghijkl', meta: 0 },
+        { text: '\u0301', meta: 1 },
+      ],
+      [{ text: 'suffix', meta: 1 }],
+    ]);
+
+    // Keeps regional indicator flag pairs intact when Intl.Segmenter is unavailable.
+    const originalSegmenter = Intl.Segmenter;
+    try {
+      (Intl as unknown as { Segmenter?: typeof Intl.Segmenter }).Segmenter = undefined;
+      const flagRows = wrapMonospaceSpans([{ text: 'abcdefghij🇨🇦suffix', meta: 'value' }], 12, 2);
+      const flagTexts = flagRows.map((r) => r.map((s) => s.text).join(''));
+      expect(flagTexts).toEqual(['abcdefghij🇨🇦', 'suffix']);
+
+      const overflowFlagRows = wrapMonospaceSpans(
+        [{ text: 'abcdefghijk🇨🇦🇺🇸end', meta: 'value' }],
+        12,
+        2,
+      );
+      const overflowFlagTexts = overflowFlagRows.map((r) => r.map((s) => s.text).join(''));
+      expect(overflowFlagTexts).toEqual(['abcdefghijk', '🇨🇦🇺🇸end']);
+    } finally {
+      (Intl as unknown as { Segmenter?: typeof Intl.Segmenter }).Segmenter = originalSegmenter;
+    }
+
     // Preserves whitespace runs at leading, boundary, and trailing positions.
     const wsInput = '  alpha   beta    gamma   ';
     const wsRows = wrapMonospaceSpans([{ text: wsInput, meta: 'plain' }], 12, 2);
