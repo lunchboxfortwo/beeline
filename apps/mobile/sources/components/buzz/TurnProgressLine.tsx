@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ListItem, ScrollView, XStack, YStack } from 'tamagui';
-import { T, Spinner } from '@/ui/grammar';
+import { AudioLines } from 'lucide-react-native';
+import { Glyph, T, Spinner } from '@/ui/grammar';
 import { IdentityMark } from './IdentityMark';
 import { Button } from './Button';
 import type { ComposerWorkingAgent } from '@/buzz/room-indicators';
@@ -55,8 +56,11 @@ const TurnProgressLineBody = React.memo(function TurnProgressLineBody({
   inset = true,
   agents,
   onStopAgent,
+  speaking = false,
 }: {
   agents?: readonly ComposerWorkingAgent[];
+  /** The agent is talking on a call: a still voice glyph replaces the spinner, and any counter reads "· working". */
+  speaking?: boolean;
   onStopAgent?: (stop: { agentPubkey: string; requestId: string }) => Promise<boolean>;
   label: string;
   live?: boolean;
@@ -140,7 +144,8 @@ const TurnProgressLineBody = React.memo(function TurnProgressLineBody({
         </YStack>
       ) : null}
       <XStack height={TURN_LINE_ROW_MIN_HEIGHT} minWidth={0} gap="2" alignItems="center">
-        {live ? <Spinner testID={testID ? `${testID}-glyph` : undefined} /> : null}
+        {speaking ? <Glyph icon={AudioLines} size={16} color="ink" />
+          : live ? <Spinner testID={testID ? `${testID}-glyph` : undefined} /> : null}
         {group ? (
           <ListItem flex={1} minWidth={0} padding="0" minHeight={0} gap="2" backgroundColor="transparent"
             justifyContent="flex-start" onPress={() => setExpanded(value => !value)}
@@ -154,7 +159,7 @@ const TurnProgressLineBody = React.memo(function TurnProgressLineBody({
         {workingAvatars}
         <XStack flex={1} minWidth={0} alignItems="center">
           <T v="meta" color="needsYou" numberOfLines={1} testID={testID ? `${testID}-label` : undefined}>{label}</T>
-          {counter != null ? <T v="meta" color="needsYou" marginLeft="1" testID={testID ? `${testID}-elapsed` : undefined}>{counter}</T> : null}
+          {counter != null ? <T v="meta" color="needsYou" marginLeft="1" testID={testID ? `${testID}-elapsed` : undefined}>{speaking ? `· working ${counter}` : counter}</T> : null}
           {received ? <T v="meta" color="needsYou" testID={testID ? `${testID}-received` : undefined}> · received</T> : null}
         </XStack>
         </>}

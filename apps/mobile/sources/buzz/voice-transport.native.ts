@@ -295,7 +295,7 @@ export function subscribeVoiceResume(roomId: string, resume: () => void): () => 
   };
 }
 
-/** Use the same native processor for the microphone and every remote audio track. */
+/** Meter only the local microphone; the agent's speech shows on the status line. */
 export function subscribeVoiceMicrophone(room: Room, onLevel: (level: number) => void): () => void {
   const { RoomEvent } = voiceClient!;
   const native = NativeModules.LivekitReactNativeModule;
@@ -305,8 +305,7 @@ export function subscribeVoiceMicrophone(room: Room, onLevel: (level: number) =>
   >();
   const publish = () => onLevel(Math.max(0, ...[...meters.values()].map((meter) => meter.level)));
   const update = () => {
-    const tracks = [room.localParticipant, ...room.remoteParticipants.values()]
-      .flatMap((participant) => [...participant.audioTrackPublications.values()])
+    const tracks = [...room.localParticipant.audioTrackPublications.values()]
       .flatMap((publication) =>
         publication.track && !publication.track.isMuted ? [publication.track] : [],
       );

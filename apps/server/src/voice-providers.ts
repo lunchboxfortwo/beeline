@@ -154,9 +154,11 @@ export type VoiceSearchContext = {
   announce: (text: string) => Promise<void>;
   search: (request: VoiceSearch, signal: AbortSignal) => Promise<string>;
 };
+/** `failed` marks a lookup that failed and fell back to an order, not a chosen handoff. */
+export type VoiceBrainReply = { text: string; order: boolean; failed?: unknown };
 export interface VoiceBrain {
   answer(agent: VoiceAgent, history: readonly { role: 'user' | 'assistant'; content: string }[],
-    onText: (text: string) => void, signal: AbortSignal, search?: VoiceSearchContext): Promise<{ text: string; order: boolean }>;
+    onText: (text: string) => void, signal: AbortSignal, search?: VoiceSearchContext): Promise<VoiceBrainReply>;
 }
 export interface VoiceSpeech {
   readonly voices?: readonly string[];
@@ -226,7 +228,7 @@ export class OpenRouterVoiceBrain implements VoiceBrain {
     } catch (error) {
       if (signal.aborted) throw error;
       await announcement?.catch(() => {});
-      return { text: '', order: true };
+      return { text: '', order: true, failed: error };
     } finally { deadline.close(); }
     await announcement?.catch(() => {});
     try {
@@ -237,7 +239,7 @@ export class OpenRouterVoiceBrain implements VoiceBrain {
       return { text: answer.text, order: false };
     } catch (error) {
       if (signal.aborted) throw error;
-      return { text: '', order: true };
+      return { text: '', order: true, failed: error };
     }
   }
   private async complete(agent: VoiceAgent, history: readonly { role: 'user' | 'assistant'; content: string }[],

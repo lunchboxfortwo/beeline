@@ -13,7 +13,7 @@ vi.mock('expo-image', () => ({ Image: 'Image' }));
 vi.mock('@/ui/grammar-root', () => ({ NativeTypeInput: 'NativeTypeInput', NativeTypeMeasure: 'NativeTypeMeasure' }));
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: () => null }));
 vi.mock('./HullDialog', () => ({ HullDialog: () => null }));
-vi.mock('./VoiceBar', () => ({ VoiceAgentStrip: () => null, VoiceBar: () => null }));
+vi.mock('./VoiceBar', () => ({ VoiceBar: () => null }));
 vi.mock('./RuntimeErrorBoundary', () => ({ RuntimeErrorBoundary: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('./SurfaceGlyphLoader', () => ({ SurfaceGlyphLoader: () => null }));
 vi.mock('@/buzz/speech-input', () => ({ useSpeechInput: () => ({ state: 'idle', capability: 'unavailable' }) }));

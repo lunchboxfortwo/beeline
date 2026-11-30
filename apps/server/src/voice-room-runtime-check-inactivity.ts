@@ -227,8 +227,9 @@ async function voiceAgentBusy(ctx: VoiceRoomRuntime, agentId: string): Promise<b
       timing('human_committed');
       if (generation.signal.aborted || ctx.closed || !sourceId) return;
       // While work is queued/running, later speech is input to its next
-      // current-state turn. Do not spend a voice-brain turn acknowledging each
-      // fragment, or let a local answer hide it from the working agent.
+      // current-state turn, so it is delivered to the working agent first.
+      // The voice brain still answers live: busy work must never silence it.
+      let busyDelivered = false;
       if (!retry && await voiceAgentBusy(ctx, agent.id)) {
         if (generation.signal.aborted || ctx.closed) return;
         ctx.assembler.finish(human, request);
@@ -236,16 +237,18 @@ async function voiceAgentBusy(ctx: VoiceRoomRuntime, agentId: string): Promise<b
         try { await ctx.observe(() => ctx.service.dispatch(ctx.callId, sourceId, agent.id)); }
         catch (error) { ctx.assembler.retainFailure(human, request); throw error; }
         ctx.pendingWork.set(sourceId, { text: request.text, agent_id: agent.id, human_id: human });
-        delivered = true;
+        delivered = true; busyDelivered = true;
         timing('delivery_committed');
-        return;
       }
       const history = await context;
       if (generation.signal.aborted || ctx.closed) return;
-      const pending = [...ctx.pendingWork.values()].filter(work => work.agent_id === agent.id && work.human_id === human);
+      const pending = [...ctx.pendingWork.values()].filter(work => work.agent_id === agent.id && work.human_id === human && !(busyDelivered && work === ctx.pendingWork.get(sourceId)));
       const brainHistory = [...history];
       if (pending.length) brainHistory.push({ role: 'user', content:
         'Call work still pending; no report or progress is available for these requests: ' + JSON.stringify(pending.map(row => row.text)) });
+      if (busyDelivered) brainHistory.push({ role: 'user', content:
+        'The agent is still working. The next request has already been passed to that work. Reply briefly and directly if you can, ' +
+        'for example to confirm you are here or say the work is still running. Choose the order route only if there is nothing useful to say.' });
       brainHistory.push({ role: 'user', content: request.text });
       request.state = 'classifying';
       timing('brain_request');
@@ -319,6 +322,12 @@ async function voiceAgentBusy(ctx: VoiceRoomRuntime, agentId: string): Promise<b
       timing('brain_complete');
       console.info('[voice-router-decision]', JSON.stringify({ traceId, callId: ctx.callId, decision: reply.order ? 'order' : 'answer' }));
       if (generation.signal.aborted || ctx.closed) return;
+      // Busy input is already with the working agent; skip a repeated handoff line.
+      // A failed lookup is not a handoff: report it through the call error.
+      if (busyDelivered && reply.order) {
+        if (reply.failed !== undefined) throw reply.failed;
+        return;
+      }
       let committed = false;
       const commitReply = async () => {
         if (committed) return;

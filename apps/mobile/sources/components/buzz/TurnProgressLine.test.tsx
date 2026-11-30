@@ -4,7 +4,8 @@ import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { TurnProgressLine, TurnSettledLine } from './TurnProgressLine';
 vi.mock('tamagui', () => ({ XStack: 'XStack', YStack: 'YStack', ListItem: 'ListItem', ScrollView: 'ScrollView' }));
-vi.mock('@/ui/grammar', () => ({ useStep: () => () => 8, T: (props: any) => React.createElement('T', props), Spinner: 'Spinner' }));
+vi.mock('@/ui/grammar', () => ({ useStep: () => () => 8, T: (props: any) => React.createElement('T', props), Spinner: 'Spinner', Glyph: 'Glyph' }));
+vi.mock('lucide-react-native', () => ({ AudioLines: 'AudioLines' }));
 vi.mock('./TurnLineFrame', () => ({ TurnLineBar: (props: any) => React.createElement('Bar', props), TurnBandSlot: 'Slot' }));
 
 vi.mock('./IdentityMark', () => ({ IdentityMark: 'IdentityMark' }));
@@ -185,4 +186,17 @@ it('stops every eligible agent only after an explicit Stop all', async () => {
   expect(stop.mock.calls).toEqual([[agents[0].stop], [agents[2].stop]]);
   expect(button.props.disabled).toBe(true);
   act(() => tree.unmount());
+});
+
+
+it('shows a still voice glyph and "· working" while the agent speaks during work', () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date(143_000)); let renderer: any;
+  try {
+    act(() => { renderer = create(<TurnProgressLine label="Monarch speaking" speaking startedAt={0} onStop={() => {}} testID="turn" />); });
+    expect(renderer.root.findAllByType('Spinner')).toHaveLength(0);
+    expect(renderer.root.findByType('Glyph').props.icon).toBe('AudioLines');
+    expect(renderer.root.find((node: any) => node.props.testID === 'turn-label').props.children).toBe('Monarch speaking');
+    expect(renderer.root.find((node: any) => node.props.testID === 'turn-elapsed').props.children).toMatch(/^· working /);
+    expect(renderer.root.findAll((node: any) => node.props.testID === 'turn-stop')).not.toHaveLength(0);
+  } finally { act(() => renderer?.unmount()); vi.useRealTimers(); }
 });

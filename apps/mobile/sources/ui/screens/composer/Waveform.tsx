@@ -62,7 +62,7 @@ export function Waveform({ level, live, testID = 'waveform' }: { level: number; 
         return () => { listening.value = false; frame.setActive(false); };
     }, [frame, listening, live]);
     return (
-        <XStack flex={1} minWidth={0} height={FIELD_HEIGHT} alignItems="center" justifyContent="flex-end" gap="1" overflow="hidden"
+        <XStack position="relative" flex={1} minWidth={0} height={FIELD_HEIGHT} alignItems="center" justifyContent="flex-end" gap="1" overflow="hidden"
             pointerEvents="none" aria-hidden testID={testID}>
             {Array.from({ length: WAVEFORM_BARS }, (_, index) => (
                 <WaveformBar key={index} index={index} motion={motion} live={live} pitch={pitch} />

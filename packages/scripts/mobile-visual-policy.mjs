@@ -29,7 +29,6 @@ const LOCAL_ICONS = {
   CloseGlyph: new Set(['CloseButton']),
   ExternalGlyph: new Set(['ExternalGlyph']),
   MicGlyph: new Set(['ConversationGlyph', 'COMPOSER_GLYPH_SIZE']),
-  PinGlyph: new Set(['PinGlyph']),
   'wallet-icons': new Set(['chainIcon', 'tokenIcon']),
   'decorative-glyph': new Set(['DECORATIVE_GLYPH_PROPS']),
   'beeline-glyph': new Set(['MARK_CELL', 'GLYPH_STROKE', 'SPLASH_PAINT_MS', 'RELEASE_PAINT_MS', 'RELEASE_UNWIND_MS', 'RELEASE_REST_MS', 'GLYPH_PAINT', 'glyphPaintInk', 'ribbon', 'glyphViewBox']),

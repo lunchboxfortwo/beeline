@@ -128,19 +128,21 @@ Low-confidence or very short finals do not override the word-count/duration
 barge-in gate in single-human calls. An interrupted real-work report stays in the
 transcript and does not replay its opening on subsequent refreshes.
 
-While connecting, the composer shows the agent. Connection failures remain
-readable in the existing voice controls and error dialog.
+While connecting, the conversation control shows a loader. There is no agent
+strip above the composer; the turn status line names the agent. Connection
+failures remain readable in the existing voice controls and error dialog.
 
 `agent-voice.ts` owns library reads, owner saves and bounded previews. The
 client renders validated catalog/write receipts, never a guessed voice choice.
 Voice and dictation share the existing scrolling composer waveform. Its newest
 visible bar follows each volume event directly, without smoothing or offscreen
 entry delay. The history retains its 120 ms sample spacing and native glide;
-that history timer never gates the current visible level. The loudest current
-microphone or remote audio track drives the bars. Muting the local microphone
-still lets the agent animate them; silence stays flat.
-Web uses unsmoothed audio analysers; native uses the same volume processor
-for local and remote tracks.
+that history timer never gates the current visible level. Only the caller's
+own microphone drives the bars, so muting flattens them even while the agent
+talks. While the agent speaks, the turn status line shows a still voice glyph
+and "Name speaking" (with "· working" and the timer if its work is running).
+Web uses unsmoothed audio analysers; native uses the volume processor on the
+local microphone track.
 
 The existing native WebView hosts short audio previews without adding a native
 dependency or changing the native runtime.
@@ -183,6 +185,11 @@ report without speech. Call-origin commands privately ask agents to put a spoken
 answer sized to the question before their full report: one line for a status, a few sentences for a real
 answer, at most about 150 words. Agent work has no voice timeout and
 continues independently of playback.
+
+Speech that arrives while the agent has queued work is delivered to that work
+first, and the router still answers it live (for example, "I'm here, it's still
+working"). If the router would only hand the request off, it stays quiet instead
+of repeating an acknowledgement, because the request is already delivered.
 
 Conversational replies target two complete sentences and about 60 words.
 The hard token cap remains a safety net: a capped response drops its unfinished
@@ -286,9 +293,8 @@ at least 100 Android microphone frames. Keep raw SDK output private: it can
 contain those JWTs. [Android release proof](voice-mode-proof/android-tls-roots/README.md)
 records the device, screenshots and media results.
 
-The TLS fix requires a server release. The Room-agent strip shown during
-connecting and error states is a JavaScript change delivered by mobile OTA.
-Neither fix changes native inputs or runtime pins, so no new store build is
+The TLS fix requires a server release. Neither the TLS fix nor the
+later removal of the call agent strip changes native inputs or runtime pins, so no new store build is
 required.
 
 Workers AI's free daily neuron allowance is insufficient for continuous voice.

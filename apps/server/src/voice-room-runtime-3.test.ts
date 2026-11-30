@@ -564,3 +564,33 @@ it('VOICE-TIMEOUT-1: the call plays remaining Aura audio after RTC backpressure 
       .some((signal: any) => signal.type === 'error')).toBe(false);
   } finally { playback.resolve(); vi.useRealTimers(); await runtime.close(); }
 });
+
+
+it('VOICE-BUSY-LIVE: busy agent work never silences the live router', async () => {
+  const { service, speech } = conversationService();
+  // The agent already has a pending input command, so it is busy.
+  service.db.query.mockImplementation(async (sql: string) => ({ rowCount: 1,
+    rows: sql.includes('AS busy') || sql.includes(') busy') ? [{ busy: true, external: false }] : [] }));
+  service.config.brain.answer.mockResolvedValueOnce({ text: 'Yes, I’m here. Ruby is still working on it.', order: false });
+  const runtime = await VoiceRoomRuntime.connect(service as unknown as VoiceService, 'call', 'room');
+  try {
+    await runtime.utterance('human', 'Ruby hello? Are you there?');
+    // The follow-up reaches the working agent and the router still speaks.
+    expect(service.dispatch).toHaveBeenCalledWith('call', 'source', 'ruby');
+    expect(service.config.brain.answer).toHaveBeenCalledOnce();
+    const history = service.config.brain.answer.mock.calls[0]![1] as { content: string }[];
+    expect(history.some(row => row.content.startsWith('The agent is still working.'))).toBe(true);
+    expect(speech.synthesize.mock.calls.map(call => (call as unknown[])[0])).toEqual(['Yes, I’m here. Ruby is still working on it.']);
+
+    // An order decision while busy adds no repeated handoff line or second dispatch.
+    service.config.brain.answer.mockResolvedValueOnce({ text: 'Checking.', order: true });
+    await runtime.utterance('human', 'Ruby also check the logs');
+    expect(service.dispatch).toHaveBeenCalledTimes(2);
+    expect(speech.synthesize).toHaveBeenCalledTimes(1);
+
+    // A failed lookup is not a chosen handoff: the caller gets the call error, not silence.
+    service.config.brain.answer.mockResolvedValueOnce({ text: '', order: true, failed: new Error('Search failed') });
+    await expect(runtime.utterance('human', 'Ruby look up the release date')).rejects.toThrow('Request delivered; voice reply unavailable');
+    expect(service.dispatch).toHaveBeenCalledTimes(3);
+  } finally { await runtime.close(); }
+});

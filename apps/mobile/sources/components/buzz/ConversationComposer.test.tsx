@@ -11,7 +11,7 @@ vi.mock('@beeline/design-tokens', () => ({ typeRoles: { body: { lineHeight: 22 }
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: () => null }));
 vi.mock('./HullDialog', () => ({ HullDialog: () => null }));
 vi.mock('./MicGlyph', () => ({ COMPOSER_GLYPH_SIZE: 20 }));
-vi.mock('./VoiceBar', () => ({ VoiceAgentStrip: () => null, VoiceBar: () => null }));
+vi.mock('./VoiceBar', () => ({ VoiceBar: () => null }));
 vi.mock('./RuntimeErrorBoundary', () => ({ RuntimeErrorBoundary: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('./BeelineMarkSpinner', () => ({ BeelineMarkSpinner: () => null }));
 vi.mock('./SurfaceGlyphLoader', () => ({ SurfaceGlyphLoader: () => null }));

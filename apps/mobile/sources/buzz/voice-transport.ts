@@ -43,7 +43,7 @@ export async function routeVoiceResumeNotification(
   return false;
 }
 
-/** Sample every audio source each frame; the loudest speaker drives the waveform. */
+/** Sample the local microphone each frame; only the caller drives the waveform. */
 export function subscribeVoiceMicrophone(room: Room, onLevel: (level: number) => void): () => void {
   const { RoomEvent } = voiceClient!;
   const context = new AudioContext();
@@ -56,8 +56,7 @@ export function subscribeVoiceMicrophone(room: Room, onLevel: (level: number) =>
     }
   >();
   const update = () => {
-    const tracks = [room.localParticipant, ...room.remoteParticipants.values()]
-      .flatMap((participant) => [...participant.audioTrackPublications.values()])
+    const tracks = [...room.localParticipant.audioTrackPublications.values()]
       .flatMap((publication) =>
         publication.track && !publication.track.isMuted ? [publication.track] : [],
       );

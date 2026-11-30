@@ -168,10 +168,14 @@ it.each(['helper', 'missing', 'on_demand', 'webhook'] as const)(
       ] : ["Grok Bot what's your name?"];
       for (const text of conversation) await runtime.utterance(human, text);
       const liveDelivery = delivery === 'helper' || delivery === 'webhook';
-      expect(answer).toHaveBeenCalledTimes(liveDelivery ? 1 : 1 + conversation.length);
-      if (liveDelivery) expect(synthesize.mock.calls.map(call => call[0]))
-        .toEqual(['Checking. I’ll tell you when I have it.']);
-      else {
+      // Busy work never silences the live router: it answers every turn.
+      expect(answer).toHaveBeenCalledTimes(1 + conversation.length);
+      if (liveDelivery) {
+        expect(synthesize.mock.calls.map(call => call[0]))
+          .toEqual(['Checking. I’ll tell you when I have it.', 'I am here. What do you need?']);
+        const busyHistory = (answer.mock.calls.at(-1) as unknown as [unknown, { content: string }[]])[1];
+        expect(busyHistory.some(row => row.content.startsWith('The agent is still working.'))).toBe(true);
+      } else {
         expect(synthesize).toHaveBeenCalledWith('I am here. What do you need?', expect.any(String), expect.any(AbortSignal));
         expect(rtc.audio.captureFrame).toHaveBeenCalled();
         const phone = new PhoneService(db, 'http://proof');
