@@ -1,10 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { setTimeout as pause } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
-import type { ActiveToolStep, HelperOverlayDemand } from '@beeline/api-contract/helper-overlay';
+import type { ActiveToolStep, HelperOverlayDemand, HelperOverlayFrame } from '@beeline/api-contract/helper-overlay';
 import { visibleLiveOverlays, type LiveOverlay } from '@beeline/buzz-client';
 import { AcpClient, agentTurnSteps } from '../../body/src/acp.js';
 import type { DaemonApiClient } from '../../body/src/daemon-api-client.js';
@@ -36,7 +35,7 @@ it.each([['chat', parent], ['thread', thread]])('THREAD-DRAFT-1: a second %s vie
   const auth = { authenticatePhone: async () => viewer } as unknown as TokenAuth;
   const server = createBeelineServer({ database: db, phone, live, auth, daemon, connectionPresence: presence });
   const release = await db.client.listen(COMMAND_COMPLETION_CHANNEL, notifyCommandCompletion);
-  const frames: { type: string; turnId?: string; text?: string; overlayV1?: { activeTool?: ActiveToolStep }; message?: unknown }[] = [];
+  const frames: { type: string; turnId?: string; text?: string; overlayV1?: Pick<HelperOverlayFrame, 'activeTool' | 'viewingRevision'> }[] = [];
   const trace: { event: string; id: string; at: number }[] = [];
   const children = new Set<ChildProcess>();
   const holdCommand = (id: string, silent: boolean) => {
@@ -86,6 +85,7 @@ it.each([['chat', parent], ['thread', thread]])('THREAD-DRAFT-1: a second %s vie
     send({ type: 'viewing', roomId, viewing: true });
     send({ type: 'ping' });
     await vi.waitFor(() => expect(frames.some(frame => frame.type === 'pong')).toBe(true));
+    let firstBaselineRevision: number | undefined;
     const api = {
       channel: {
         overlay: {
@@ -97,6 +97,7 @@ it.each([['chat', parent], ['thread', thread]])('THREAD-DRAFT-1: a second %s vie
             }),
           send: async (frame: unknown) => {
             const { ack, event } = await applyHelperOverlay(db, agent, owner, frame);
+            if (event?.overlayV1.activeTool) firstBaselineRevision ??= event.overlayV1.viewingRevision;
             if (event) live.publish(event);
             return ack;
           },
@@ -118,10 +119,13 @@ it.each([['chat', parent], ['thread', thread]])('THREAD-DRAFT-1: a second %s vie
     vi.spyOn(client, 'request').mockImplementation(async () => {
       emit('tool_call', 'build', { kind: 'build', status: 'in_progress', rawInput: { command: 'planted-argument' } });
       const finishBuild = holdCommand('build', false);
-      // Let view-before-subscribe reach helper demand on the old server.
-      await pause(100);
+      // The first baseline is accepted, but the phone has not subscribed.
+      await vi.waitFor(() => expect(firstBaselineRevision).toBeDefined());
+      expect(frames.some(frame => frame.type === 'draft')).toBe(false);
       send({ type: 'subscribe', roomId });
       await vi.waitFor(() => expect(observed('build')).toBe(true));
+      const visibleBaseline = frames.find(frame => frame.overlayV1?.activeTool?.kind === 'build');
+      expect(visibleBaseline?.overlayV1?.viewingRevision).toBeGreaterThan(firstBaselineRevision!);
       emit('tool_call_update', 'build', { rawOutput: 'planted-stdout', _meta: { 'beeline/roomSafeProgress': 50 } });
       await vi.waitFor(() => expect(observed('build', undefined, 50)).toBe(true));
       emit('agent_thought_chunk', 'thought', { content: { type: 'text', text: 'planted-thought' } });

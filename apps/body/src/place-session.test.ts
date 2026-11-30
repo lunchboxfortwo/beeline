@@ -144,13 +144,12 @@ it('answers after thread reconciliation while other optional reads remain pendin
         '- Procedure buy-for-wife (read facet:procedure): Buy through the Japanese proxy',
     },
   };
-  f.prompt.mockResolvedValueOnce({
+  const deliverPrompt = f.prompt.getMockImplementation()!;
+  f.prompt.mockImplementationOnce(async () => ({
+    ...await deliverPrompt(),
     agentText: 'The answer',
-    stopReason: 'end_turn',
-    updates: [],
-    toolCalls: [],
     tokenUsage: { inputTokens: 9, outputTokens: 2 },
-  } as never);
+  }));
   expect(await f.session.deliver(item, [])).toMatchObject({
     text: 'The answer',
     tokenUsage: { inputTokens: 9, outputTokens: 2 },

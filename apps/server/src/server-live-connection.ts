@@ -575,10 +575,12 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
               };
               releases.set(roomId, ctx.options.live.subscribe(roomId, forwardEvent));
               sendLive(JSON.stringify({ type: 'subscribed', roomId }));
-              // A route may report focus before its Room watcher is installed.
-              // Only advertise demand once that watcher can receive the baseline.
-              if (helperOverlayEnabled() && newSubscription && viewedRooms.has(roomId))
-                await commitPhoneView(roomId, true);
+              // Focus already holds pushes, even before a Room subscription.
+              // Request a fresh baseline in case the helper has sent one already.
+              if (helperOverlayEnabled() && newSubscription && viewedRooms.has(roomId)) {
+                const revision = await ctx.phoneViewing.refreshOverlay(viewingSession, roomId);
+                if (revision !== undefined) overlayViewer.commit(roomId, revision);
+              }
               // A live lane carries only what is written after this point, so a
               // reader who joins a turn already in progress has missed the draft
               // it is writing. Hand over the running one now; every later delta
@@ -611,8 +613,7 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
               viewedRooms.delete(item.roomId);
               overlayViewer.leave(item.roomId);
             }
-            if (!helperOverlayEnabled() || !item.viewing || releases.has(item.roomId))
-              await commitPhoneView(item.roomId, item.viewing);
+            await commitPhoneView(item.roomId, item.viewing);
             return;
           }
           if (item.type === 'unsubscribe' && typeof item.roomId === 'string') {

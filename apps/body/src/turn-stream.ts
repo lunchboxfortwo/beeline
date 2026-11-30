@@ -66,6 +66,10 @@ export class AgentTurnStream {
     }
   }
 
+  get supportsActiveTools(): boolean {
+    return this.activeTools !== undefined;
+  }
+
   readonly onToolCalls = (calls: readonly ToolCallEntry[], roomSafeProgress?: number): void => {
     if (this.closed || this.options.current?.() === false) return;
     for (const call of calls) this.activeTools?.accept(call, roomSafeProgress);

@@ -84,7 +84,6 @@ export {
   AcpResourceLimitError,
   AcpRuntimeExitedError,
   agentMessageChunkText,
-  agentMessageRuns,
   agentStreamSnapshot,
   agentTurnSteps,
   finalAgentMessageText,

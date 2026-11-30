@@ -402,24 +402,10 @@ export function normalizeStreamDelta(text: string, _agentLabel?: string): string
 }
 
 
-/** Group streaming text into assistant-message runs separated by tool,
- * reasoning, or plan updates. Consecutive deltas are one message. A resuming
- * delta that binds to the prior word remains in that message too, since some
- * harnesses interleave metadata in the middle of a token.
- *
- * The split is decided when the next delta arrives, never when the non-text
- * update lands: a tool call used to close the run on sight, so a tool call
- * between a word's first and second token broke the word in two and the head
- * stopped being part of the final message. Whether the run ended is only
- * knowable from what resumes it. */
-export function agentMessageRuns(updates: readonly SessionUpdate[], agentLabel?: string): string[] {
-  return agentMessageRunSpans(updates, agentLabel).map((run) => run.text);
-}
-
-
 type AgentMessageRun = { text: string; at: number };
 
-/** Fold public message deltas while retaining the same run breaks as final history. */
+/** Decide where public runs split when the next text delta arrives. A harness
+ * can interleave a tool or reasoning update inside a word. */
 export class AgentMessageRunProjection {
   private current = '';
   private at = 0;
