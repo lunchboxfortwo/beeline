@@ -790,6 +790,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         fileChange={displayedSheet?.fileChange}
         commandMissing={displayedSheet?.commandMissing}
         lookup={lookup}
+        agentHandle={handle}
         error={sheetError}
         onClose={() => {
           setLiveSheetId(undefined);

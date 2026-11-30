@@ -145,6 +145,10 @@ describe('@beeline/design-tokens', () => {
       expect(contrastRatio(theme.buttonPrimaryText, theme.buttonPrimaryFill)).toBeGreaterThanOrEqual(
         4.5,
       );
+      expect(contrastRatio(theme.diffAddedInk, theme.codeWell)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(theme.diffRemovedInk, theme.codeWell)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(theme.syntaxName, theme.codeWell)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(theme.syntaxValue, theme.codeWell)).toBeGreaterThanOrEqual(4.5);
     },
   );
 

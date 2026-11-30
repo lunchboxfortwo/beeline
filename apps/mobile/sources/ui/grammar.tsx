@@ -383,6 +383,99 @@ export function Indent({ depth, children }: { depth: number; children: React.Rea
     return <YStack width="100%" paddingLeft={Math.max(0, depth) * step('4')}>{children}</YStack>;
 }
 
+const CODE_CHAR_ADVANCE = 0.6;
+const MAX_CODE_INDENT_CHARS = 12;
+const CODE_HANGING_INDENT_CHARS = 2;
+
+/** Current line height of the `code` type role in points. */
+export function useCodeLineHeight(): number {
+    return TYPE_PRESETS[useTextSize()].code.line;
+}
+
+/**
+ * Compute the first-line character budget for a native wrapped `CodeLineSlot`
+ * so continuation rows can break cleanly with a +2 ch hanging indent.
+ */
+export function codeSlotColumns(
+    slotWidth: number,
+    indent: number,
+    textSize: TextSize,
+    fontScale = 1,
+): number {
+    const step = STEP_PRESETS[textSize];
+    const ch = TYPE_PRESETS[textSize].code.size * CODE_CHAR_ADVANCE * Math.max(1, fontScale);
+    const clamped = Math.max(0, Math.min(MAX_CODE_INDENT_CHARS, indent));
+    const available = slotWidth - step['2'] * 2 - Math.round(clamped * ch);
+    return Math.max(12, Math.floor(available / ch) - 1);
+}
+
+/**
+ * Code/diff text cell inside a guttered code well: applies normalized leading
+ * indentation and a +2 ch hanging continuation indent on both web (CSS
+ * `text-indent: -2ch`) and native (`wrappedRows` with row 0 at `indent` and
+ * rows 1..N at `indent + 2 ch`) so wrapped tails never collide under line numbers.
+ */
+export function CodeLineSlot({
+    indent = 0,
+    wrap = true,
+    fontScale = 1,
+    wrappedRows,
+    children,
+}: {
+    indent?: number;
+    wrap?: boolean;
+    fontScale?: number;
+    wrappedRows?: readonly React.ReactNode[];
+    children?: React.ReactNode;
+}) {
+    const textSize = useTextSize();
+    const step = useStep();
+    const clamped = Math.max(0, Math.min(MAX_CODE_INDENT_CHARS, indent));
+    const ch = Math.round(TYPE_PRESETS[textSize].code.size * CODE_CHAR_ADVANCE * Math.max(1, fontScale) * 10) / 10;
+    if (typeof document !== 'undefined') {
+        const basePad = step('2');
+        const webStyle = wrap
+            ? {
+                  paddingLeft: `calc(${basePad}px + ${clamped + CODE_HANGING_INDENT_CHARS}ch)`,
+                  textIndent: `-${CODE_HANGING_INDENT_CHARS}ch`,
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+              }
+            : {
+                  paddingLeft: `calc(${basePad}px + ${clamped}ch)`,
+                  whiteSpace: 'pre',
+              };
+        return (
+            <YStack flex={wrap ? 1 : undefined} minWidth={0} paddingRight="2" style={webStyle as any}>
+                {children}
+            </YStack>
+        );
+    }
+    const basePad = step('2');
+    const firstPadLeft = basePad + Math.round(clamped * ch);
+    const continuationPadLeft = basePad + Math.round((clamped + CODE_HANGING_INDENT_CHARS) * ch);
+    if (wrap && wrappedRows && wrappedRows.length > 0) {
+        return (
+            <YStack flex={1} minWidth={0} paddingRight="2" testID="code-line-wrapped">
+                {wrappedRows.map((rowNode, rowIndex) => (
+                    <YStack
+                        key={rowIndex}
+                        paddingLeft={rowIndex === 0 ? firstPadLeft : continuationPadLeft}
+                        testID={rowIndex === 0 ? 'code-line-row-first' : `code-line-row-cont-${rowIndex}`}
+                    >
+                        {rowNode}
+                    </YStack>
+                ))}
+            </YStack>
+        );
+    }
+    return (
+        <YStack flex={wrap ? 1 : undefined} minWidth={0} paddingRight="2" paddingLeft={firstPadLeft}>
+            {children}
+        </YStack>
+    );
+}
+
 /** One copyable line (a link, a command, a join line): the whole row copies it. */
 export function CopyLine({ line, label, onCopy }: { line: string; label: string; onCopy: (line: string) => void | Promise<void> }) {
     const [copied, setCopied] = useState(false);
@@ -509,7 +602,12 @@ export function SafeSides({ children }: { children: React.ReactNode }) {
  * style in one colour token as a plain, memoised TextStyle for them.
  */
 export type ColorToken = 'canvas' | 'raised' | 'highlight' | 'stroke' | 'strongStroke' | 'ink' | 'secondary'
-    | 'needsYou' | 'added' | 'removed' | 'primaryFill' | 'primaryInk' | 'attachmentBadgeFill' | 'attachmentBadgeInk' | 'transparent';
+    | 'needsYou' | 'added' | 'removed'
+    | 'diffAddedInk' | 'diffAddedWash' | 'diffAddedGutter' | 'diffAddedIntra'
+    | 'diffRemovedInk' | 'diffRemovedWash' | 'diffRemovedGutter' | 'diffRemovedIntra'
+    | 'codeWell' | 'codeGutter' | 'codeGutterInk' | 'codeFocusWash' | 'codeFocusBar'
+    | 'syntaxStructure' | 'syntaxName' | 'syntaxValue'
+    | 'primaryFill' | 'primaryInk' | 'attachmentBadgeFill' | 'attachmentBadgeInk' | 'transparent';
 function useTypeStyle(v: Variant, color: ColorToken = 'ink'): import('react-native').TextStyle {
     const textSize = useTextSize();
     const ink = (useTheme() as Record<string, { val: string } | undefined>)[color]?.val;

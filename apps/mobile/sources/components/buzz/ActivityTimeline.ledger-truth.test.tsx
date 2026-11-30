@@ -443,8 +443,19 @@ describe('Reproduction tool-ledger-32233', () => {
 });
 
 describe('edit and write rows', () => {
+  const flattenText = (node: unknown): string => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(flattenText).join('');
+    if (node && typeof node === 'object') {
+      const obj = node as { children?: unknown; props?: { children?: unknown } };
+      if (obj.children !== undefined) return flattenText(obj.children);
+      if (obj.props?.children !== undefined) return flattenText(obj.props.children);
+    }
+    return '';
+  };
+
   it.each([
-    ['edit', { status: 'M', diff: '@@ -1,1 +1,1 @@\n-<title>Old</title>\n+<title>New</title>' }, '+<title>New</title>', undefined, undefined],
+    ['edit', { status: 'M', diff: '@@ -1,1 +1,1 @@\n-<title>Old</title>\n+<title>New</title>' }, '<title>New</title>', undefined, undefined],
     ['edit', { status: 'M' }, 'Change not captured', undefined, undefined],
     ['write', {}, 'Change not captured', undefined, undefined],
     ['edit', { status: 'M' }, 'Change not captured', 'Successfully replaced text in web/head.html.', 'completed'],
@@ -472,10 +483,13 @@ describe('edit and write rows', () => {
       .findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0];
     expect(pressable?.props.onPress).toBeTypeOf('function');
     act(() => pressable.props.onPress());
-    const sheet = JSON.stringify(
-      renderer.root.findByProps({ testID: 'tool-output-scroll' }).findAll(() => true).map((n: any) => n.props.children).filter((c: unknown) => typeof c === 'string'),
-    );
+    const scroll = renderer.root.findByProps({ testID: 'tool-output-scroll' });
+    const sheet = flattenText(scroll);
     expect(sheet).toContain(expected);
+    if ('diff' in file) {
+      expect(sheet).toContain('+');
+      expect(sheet).toContain('<title>Old</title>');
+    }
     if (expected === 'Change not captured') {
       expect(sheet).toContain("The agent's runtime did not send the change to web/head.html.");
     }
