@@ -239,11 +239,11 @@ import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 
 it.each([false, true])('UAR-1 chat renders person-facing report text immediately (desktop=%s)', desktop => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  const args: unknown[] = Array(68).fill(undefined);
+  const args: unknown[] = Array(66).fill(undefined);
   args[10] = new Map(); args[11] = new Map(); args[12] = new Map([['ruby', {}], ['worker', {}]]);
-  args[13] = []; args[17] = {}; args[20] = desktop; args[51] = desktop;
-  args[52] = new Set(); args[53] = new Set(); args[54] = new Set();
-  args[55] = { states: new Map(), retry: vi.fn() }; args[62] = [];
+  args[13] = []; args[17] = {}; args[20] = desktop; args[50] = desktop;
+  args[51] = new Set(); args[52] = new Set(); args[53] = new Set();
+  args[54] = { states: new Map(), retry: vi.fn() }; args[55] = new Map(); args[60] = [];
   const message = (kind: 'human' | 'agent' | undefined): ChatDisplayMessage => ({
     id: 'report', text: 'Ruby reported to recipient', isUser: false, timestamp: 1_800_000_000,
     pubkey: 'ruby', isAgentAuthor: true, mentionPubkeys: ['worker'],
@@ -317,12 +317,12 @@ function display(number: number, patch: Partial<RoomViewMessage> = {}) {
 function TranscriptFixture({ rows, desktop, openCorner = vi.fn() }: {
   rows: ChatDisplayMessage[]; desktop: boolean; openCorner?: (id: string) => void;
 }) {
-  const args: unknown[] = Array(68).fill(undefined);
+  const args: unknown[] = Array(66).fill(undefined);
   Object.assign(args, {
     0: false, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
     14: ROOM, 15: person.pubkey, 17: {}, 18: openCorner, 20: desktop, 30: vi.fn(),
     50: desktop, 51: new Set(), 52: new Set(), 53: new Set(),
-    54: { states: new Map(), retry: vi.fn() }, 55: {}, 56: new Map(), 61: rows,
+    54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: rows,
   });
   const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
   return <>{(desktop ? rows : [...rows].reverse()).map(row => <React.Fragment key={row.id}>{render({ item: row })}</React.Fragment>)}</>;

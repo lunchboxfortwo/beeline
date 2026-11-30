@@ -229,7 +229,7 @@ export function BuzzChatSurface({
   ], insertedStarterRef);
   const [
     desktopTranscript, transcriptMessagesRef, transcriptMessages, visibleMessages,
-    cornerAgentPubkey, dismissComposerKeyboard, speakerWorking, continuedAttributionIds,
+    cornerAgentPubkey, dismissComposerKeyboard, continuedAttributionIds,
     cornerOwnerDisplay, cornerHeaderSource, projectedEmptyLedger,
   ] = useChatTranscriptProjection([
     isCorner, parentChannelId, decodedId, isArchived, roomClient, messages, agentByPubkey,
@@ -437,7 +437,7 @@ export function BuzzChatSurface({
     handleOpenProfile, dismissComposerKeyboard, beginReply, handleCopyLedgerMessage,
     openMessageActions, handleReactToMessage, handleReportMessage,
     isDirectMessage, isArchived, handleCornerProposalDecision, dismissOutboxMessage, isDesktop,
-    bylineOpeners, hintMessageIds, failedOutboxIds, outbox, speakerWorking, answerByMessageId,
+    bylineOpeners, hintMessageIds, failedOutboxIds, outbox, answerByMessageId,
     cornerProposalAction, speakerRoleByPubkey, visibleMessageById, channelReferenceKey,
     visibleMessages, continuedAttributionIds, immediatelyPrecedingVisibleMessageById,
     firstNewMessageId, arrivalFlashMessageId,

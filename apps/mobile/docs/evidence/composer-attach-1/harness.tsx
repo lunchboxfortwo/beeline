@@ -135,7 +135,6 @@ function Session({ side, photo }: { side: Side; photo: PickedChatAttachment }) {
             viewerPubkey={VIEWER}
             personName={message.isUser ? 'You' : 'Ada'}
             participantsHydrated
-            speakerWorking={false}
             continued={false}
             firstBylineOfDay={index === 0}
             participantHandles={[]}
