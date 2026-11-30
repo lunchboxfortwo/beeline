@@ -309,6 +309,78 @@ it('pins the tail synchronously on layout commit only while pinned, leaving scro
   expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
 });
 
+it('re-issues the tail scroll on onContentSizeChange when a commit-time scroll clamps without emitting onScroll', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preview = new RoomSendPreview();
+
+  act(() => {
+    renderer = create(
+      <RoomSendList
+        preview={preview}
+        data={[message('two'), message('one')]}
+        renderItem={() => null}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 16, paddingTop: 40 }}
+        pinTailOnLayout={() => true}
+      />,
+    );
+  });
+  const list = renderer!.root.findByType('flash-list' as never);
+
+  // Confirm the viewport is resting at the previous bottom (1800 - 600 = 1200).
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 1200 },
+        contentSize: { width: 390, height: 1800 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  flashMock.scrollToOffset.mockClear();
+
+  // A live draft grows by +160pt: onCommitLayoutEffect fires before the native
+  // ScrollView updates contentSize, so the commit-time scroll clamps at 1200
+  // and emits NO onScroll event.
+  flashMock.childHeight += 160;
+  act(() => {
+    list.props.onCommitLayoutEffect();
+  });
+  expect(flashMock.scrollToOffset).toHaveBeenCalledTimes(1);
+  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
+    offset: 1360,
+    animated: false,
+    skipFirstItemOffset: true,
+  });
+
+  // Native contentSize catches up next: because 1360 was never confirmed via
+  // onScroll, onContentSizeChange must issue the follow-up tail scroll.
+  act(() => {
+    list.props.onContentSizeChange(390, 1960);
+  });
+  expect(flashMock.scrollToOffset).toHaveBeenCalledTimes(2);
+  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
+    offset: 1360,
+    animated: false,
+    skipFirstItemOffset: true,
+  });
+
+  // Once the ScrollView confirms the new bottom offset, subsequent callbacks
+  // at the same height are deduplicated.
+  flashMock.scrollToOffset.mockClear();
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 1360 },
+        contentSize: { width: 390, height: 1960 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+    list.props.onCommitLayoutEffect();
+    list.props.onContentSizeChange(390, 1960);
+  });
+  expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
+});
+
 it('head-aligns short threads while keeping a consistent head gutter across empty and filled states', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const preview = new RoomSendPreview();

@@ -345,8 +345,11 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const viewportH = getViewportHeight();
       const target = Math.max(0, contentH - viewportH);
       if (target <= 0 && nativeScrollYRef.current <= 0.5) return;
+      // Deduplicate only against the last scroll offset confirmed by the
+      // ScrollView itself: a commit-time scroll can clamp to an older native
+      // contentSize without emitting onScroll, so onContentSizeChange must
+      // still be allowed to issue the follow-up correction.
       if (!animated && Math.abs(target - nativeScrollYRef.current) <= 0.5) return;
-      nativeScrollYRef.current = target;
       list.scrollToOffset({ offset: target, animated, skipFirstItemOffset: true });
     },
     [getContentHeight, getViewportHeight],
@@ -385,7 +388,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         }
         const maxOffset = Math.max(0, getContentHeight() - getViewportHeight());
         const chronOffset = Math.max(0, maxOffset - offset);
-        nativeScrollYRef.current = chronOffset;
         list.scrollToOffset({ offset: chronOffset, animated, skipFirstItemOffset: true });
       },
       scrollToIndex({ index, viewPosition = 1, animated = false }) {
@@ -456,21 +458,24 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
 
   const handleScroll = useCallback(
     (event: ListScrollEvent) => {
-      callbacksRef.current.onScroll?.(mapScrollEvent(event));
+      const mapped = mapScrollEvent(event);
+      callbacksRef.current.onScroll?.(mapped);
     },
     [mapScrollEvent],
   );
 
   const handleScrollEndDrag = useCallback(
     (event: ListScrollEvent) => {
-      callbacksRef.current.onScrollEndDrag?.(mapScrollEvent(event));
+      const mapped = mapScrollEvent(event);
+      callbacksRef.current.onScrollEndDrag?.(mapped);
     },
     [mapScrollEvent],
   );
 
   const handleMomentumScrollEnd = useCallback(
     (event: ListScrollEvent) => {
-      callbacksRef.current.onMomentumScrollEnd?.(mapScrollEvent(event));
+      const mapped = mapScrollEvent(event);
+      callbacksRef.current.onMomentumScrollEnd?.(mapped);
     },
     [mapScrollEvent],
   );
