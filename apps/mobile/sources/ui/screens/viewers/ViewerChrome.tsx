@@ -202,11 +202,15 @@ export function ViewerPosition({ index, count, noun }: { index: number; count: n
 }
 
 /** The pager under the body: previous, one dot per file, next. */
-export function ViewerPager({ index, count, noun, onPrevious, onNext }: {
+export function ViewerPager({ index, count, noun, onPrevious, onNext, safeBottom = false, onHeight }: {
     index: number; count: number; noun: 'photo' | 'file'; onPrevious: () => void; onNext: () => void;
+    /** Phone viewers run to the screen edge, so the pager clears the system navigation bar. */
+    safeBottom?: boolean;
+    /** Reports the pager's full height so floating controls can sit above it. */
+    onHeight?: (height: number) => void;
 }) {
     return (
-        <>
+        <YStack onLayout={onHeight ? (event) => onHeight(event.nativeEvent.layout.height) : undefined}>
             <Separator borderColor="stroke" />
             <XStack paddingHorizontal="3" paddingVertical="1" alignItems="center" justifyContent="space-between" backgroundColor="canvas" testID="artifact-viewer-pager">
                 <Btn kind="icon" label={`Previous ${noun}`} onPress={onPrevious} testID="artifact-viewer-photo-previous"><Glyph icon={ChevronLeft} color="ink" /></Btn>
@@ -220,6 +224,7 @@ export function ViewerPager({ index, count, noun, onPrevious, onNext }: {
                 </XStack>
                 <Btn kind="icon" label={`Next ${noun}`} onPress={onNext} testID="artifact-viewer-photo-next"><Glyph icon={ChevronRight} color="ink" /></Btn>
             </XStack>
-        </>
+            {safeBottom ? <SafeBottom /> : null}
+        </YStack>
     );
 }
