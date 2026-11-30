@@ -39,6 +39,11 @@ type Props = [
   loadOlderTranscriptMessages: () => void,
 ];
 
+// Call after useChatTranscriptLanding so its requests own the opening layout.
+export function useChatDesktopScrollLayout(commitDesktopScroll: () => void) {
+  useLayoutEffect(commitDesktopScroll);
+}
+
 export function useChatDesktopScroll([
   desktopScrollNodeRef, scrollController, messageAnchorId, decodedId, desktopTranscript,
   transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor,
@@ -62,6 +67,7 @@ export function useChatDesktopScroll([
   setDesktopContentNode: (node: HTMLElement | null) => void,
   getDesktopRowRefCallback: (id: string) => (node: HTMLElement | null) => void,
   observeVisibleTranscriptMessages: ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[]; }) => void,
+  commitDesktopScroll: () => void,
 ] {
 
   // Row DOM nodes by message id, for id-based jumps (notification anchor,
@@ -254,48 +260,62 @@ export function useChatDesktopScroll([
     onScroll: scrollToArtifactOrigin,
   });
 
-  // Re-land on every REAL layout change of the desktop content — an
-  // appended row, streaming text growing the newest row, a late-loading
-  // image — while the reader is already pinned to the tail. One measured
-  // comparison, no retry budget: `scrollTop`/`scrollHeight` are native
-  // browser state, so a reader who scrolled away is simply no longer
-  // pinned; there is nothing left to disarm.
-  //
-  // Pin state itself is read from the scroll controller, not recomputed here:
-  // a cold open has no scroll event yet (scrollTop is still 0 against the
-  // full, taller-than-viewport content), so a fresh scrollTop/scrollHeight
-  // read at that instant says "not pinned" and would never take the first
-  // landing. The controller's pin starts true and is corrected only by a real
-  // scroll, which is the same invariant the native list already relies on.
+  const followDesktopTail = useCallback(() => {
+    const node = desktopScrollNodeRef.current;
+    if (!node || !shouldFollowDesktopTail({
+      isPinnedToTail: scrollController.isPinnedToTail(),
+      isUserDragging: scrollController.isUserDragging(),
+      hasLandingAnchor: scrollController.isLanding() || scrollController.isHoldingLanding(),
+    })) return false;
+
+    if (node.scrollHeight - node.scrollTop - node.clientHeight > 1) {
+      scrollController.followNow();
+    }
+    return true;
+  }, [desktopScrollNodeRef, scrollController]);
+
+  function commitDesktopScroll() {
+    if (!desktopTranscript || transcriptMessages.length === 0 ||
+      (messageAnchorId && !newMessageHasObservedVisibility)
+    ) return;
+
+    // The composer also measures at its minimum height on each commit, which
+    // can clamp scrollTop even when the final viewport size has not changed.
+    if (!followDesktopTail()) restoreDesktopReadingAnchor();
+  }
+
+  const observeDesktopResize = useCallback(() => {
+    desktopContentObserverRef.current?.disconnect();
+    desktopContentObserverRef.current = null;
+    const viewport = desktopScrollNodeRef.current;
+    const content = desktopContentNodeRef.current;
+    if (!viewport || !content || typeof ResizeObserver === 'undefined') return;
+
+    // Images and streaming text resize the content. Composer growth can
+    // resize only the viewport, leaving the newest row below its edge.
+    const observer = new ResizeObserver(() => {
+      if (!followDesktopTail()) restoreDesktopReadingAnchor();
+    });
+    observer.observe(viewport);
+    observer.observe(content);
+    desktopContentObserverRef.current = observer;
+  }, [
+    desktopContentNodeRef, desktopContentObserverRef, desktopScrollNodeRef,
+    followDesktopTail, restoreDesktopReadingAnchor,
+  ]);
+
   const setDesktopContentNode = useCallback(
     (node: HTMLElement | null) => {
-      desktopContentObserverRef.current?.disconnect();
-      desktopContentObserverRef.current = null;
       desktopContentNodeRef.current = node;
-      if (!node || typeof ResizeObserver === 'undefined') return;
-      const observer = new ResizeObserver(() => {
-        if (!desktopScrollNodeRef.current) return;
-        if (
-          shouldFollowDesktopTail({
-            isPinnedToTail: scrollController.isPinnedToTail(),
-            isUserDragging: scrollController.isUserDragging(),
-            hasLandingAnchor: scrollController.isLanding(),
-          })
-        ) {
-          scrollController.followNow();
-        } else {
-          restoreDesktopReadingAnchor();
-        }
-      });
-      observer.observe(node);
-      desktopContentObserverRef.current = observer;
+      observeDesktopResize();
     },
-    [restoreDesktopReadingAnchor, scrollController],
+    [desktopContentNodeRef, observeDesktopResize],
   );
 
   const setDesktopScrollNode = useCallback(
     (node: HTMLElement | null) => {
       desktopScrollNodeRef.current = node;
+      observeDesktopResize();
       desktopVisibilityObserverRef.current?.disconnect();
       desktopVisibilityObserverRef.current = null;
       if (!node || typeof IntersectionObserver === 'undefined') return;
@@ -318,7 +338,7 @@ export function useChatDesktopScroll([
       desktopVisibilityObserverRef.current = observer;
       for (const rowNode of desktopRowNodesRef.current.values()) observer.observe(rowNode);
     },
-    [observeVisibleTranscriptMessages],
+    [desktopScrollNodeRef, observeDesktopResize, observeVisibleTranscriptMessages],
   );
 
   const registerDesktopRowNode = useCallback((id: string, node: HTMLElement | null) => {
@@ -394,5 +414,6 @@ export function useChatDesktopScroll([
     raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource,
     arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll,
     setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages,
+    commitDesktopScroll,
   ];
 }

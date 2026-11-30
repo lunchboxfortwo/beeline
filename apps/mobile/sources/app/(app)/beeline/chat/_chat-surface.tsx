@@ -29,7 +29,7 @@ import { useChatComposerCommandController } from './useChatComposerCommandContro
 import { useChatHeader } from './useChatHeader';
 import { useChatTranscriptProjection } from './useChatTranscriptProjection';
 import { useChatTranscriptWindow } from './useChatTranscriptWindow';
-import { useChatDesktopScroll } from './useChatDesktopScroll';
+import { useChatDesktopScroll, useChatDesktopScrollLayout } from './useChatDesktopScroll';
 import { useChatTranscriptLanding } from './useChatTranscriptLanding';
 import { useChatTurnPresentation } from './useChatTurnPresentation';
 import { useChatMessageActions } from './useChatMessageActions';
@@ -283,6 +283,7 @@ export function BuzzChatSurface({
     raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource,
     arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll,
     setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages,
+    commitDesktopScroll,
   ] = useChatDesktopScroll([
     desktopScrollNodeRef, scrollController, messageAnchorId, decodedId, desktopTranscript,
     transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor,
@@ -301,6 +302,7 @@ export function BuzzChatSurface({
     messageJumpCanScrollTo, roomClient, cacheViewerPubkey, roomSurface, jumpToTranscriptMessage,
     anchoredSegmentActive, transcriptNewerStatus, desktopScrollNodeRef, loadNewerTranscriptMessages,
   ]);
+  useChatDesktopScrollLayout(commitDesktopScroll);
   const [
     bylineOpeners, answerByMessageId, visibleMessageById, immediatelyPrecedingVisibleMessageById,
     composerAck, settledTurn, stoppingThisTurn, handleStopTurn, ,
