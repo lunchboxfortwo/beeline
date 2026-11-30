@@ -1,10 +1,11 @@
-import { execFile } from 'node:child_process';
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,32 +60,92 @@ test('stdio clients lease isolated devices and release clean lanes', { timeout: 
     }
   }
   const adb = createServer(socket => handle(socket).catch(error => { socket.destroy(); throw error; }));
-  adb.listen(0, '127.0.0.1');
-  await once(adb, 'listening');
   const dir = await mkdtemp(join(tmpdir(), 'lease-'));
-  const path = join(dir, 'broker.sock');
-  const coordinator = broker(adb.address().port, 800);
+  const serviceDir = join(dir, 'private');
+  await mkdir(serviceDir, { mode: 0o700 });
+  const raw = join(serviceDir, 'adb.sock');
+  adb.listen(raw);
+  await once(adb, 'listening');
+  const path = join(serviceDir, 'control.sock');
+  const coordinator = broker(raw, 2000);
   coordinator.listen(path);
   await once(coordinator, 'listening');
+  const agentId = '1'.repeat(64);
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const gatewayEnv = {
+    EMULATOR_BROKER_SOCKET: path, EMULATOR_AGENT_IDS: agentId,
+    BEELINE_RESOURCE_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+  };
+  const gatewayPath = join(dir, 'public.sock');
+  const entry = fileURLToPath(new URL('./server.mjs', import.meta.url));
+  const gateway = createServer(peer => {
+    const child = spawn(process.execPath, [entry], { env: gatewayEnv, stdio: [peer, peer, 'inherit'] });
+    peer.destroy();
+    child.on('error', error => assert.fail(error.message));
+  });
+  gateway.listen(gatewayPath);
+  await once(gateway, 'listening');
+  const isolate = process.env.TEST_EMULATOR_ISOLATION === '1';
+  // In a root-run disposable fixture, apply the production directory permissions
+  // to a different client UID. The unprivileged variant uses a private mount.
+  const splitUid = isolate && process.getuid() === 0;
+  const agent = splitUid ? ['setpriv', '--reuid=65534', '--regid=65534', '--clear-groups', '--']
+    : ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
+        '--unshare-pid', '--tmpfs', serviceDir, '--'];
+  if (splitUid) {
+    await chmod(dir, 0o755);
+    await chmod(gatewayPath, 0o666);
+  }
+  const runAsAgent = (cmd, args, options) => isolate
+    ? run(agent[0], [...agent.slice(1), cmd, ...args], options) : run(cmd, args, options);
+  if (isolate) {
+    for (const address of [raw, path]) {
+      await runAsAgent(process.execPath, ['--input-type=module', '-e',
+        `import {createConnection} from 'node:net';
+        const peer = createConnection(process.argv[1]);
+        peer.on('connect', () => { peer.destroy(); process.exitCode = 1; });
+        peer.on('error', error => { if (!['ENOENT', 'EACCES'].includes(error.code)) throw error; });`, address]);
+    }
+  }
   const clients = [];
   t.after(async () => {
     await Promise.all(clients.map(c => c.close()));
+    gateway.close();
     coordinator.close();
     adb.close();
     await rm(dir, { recursive: true, force: true });
   });
   async function connect() {
     const client = new Client({ name: 'fixture', version: '1' });
+    const relay = ['socat', 'STDIO', 'UNIX-CONNECT:' + gatewayPath];
+    const transport = isolate ? [...agent, ...relay] : [process.execPath, entry];
     await client.connect(new StdioClientTransport({
-      command: process.execPath, args: [fileURLToPath(new URL('./server.mjs', import.meta.url))],
-      env: { EMULATOR_BROKER_SOCKET: path },
+      command: transport[0], args: transport.slice(1), env: isolate ? {} : gatewayEnv,
     }));
     clients.push(client);
-    const call = async name => JSON.parse((await client.callTool({ name, arguments: {} })).content[0].text);
+    const challenge = client.getServerCapabilities().experimental.beelineResourceReceipt.challenge;
+    const issue = (operation, fields) => {
+      const claim = { protocol: 'beeline-resource-call-v1', agentId, target: 'android-emulator', operation,
+        challenge, expires: Date.now() + 30000, id: randomUUID(), ...fields };
+      const payload = Buffer.from(JSON.stringify(claim)).toString('base64url');
+      return payload + '.' + sign(null, Buffer.from(payload), privateKey).toString('base64url');
+    };
+    const invoke = (name, receipt) => client.callTool({ name, arguments: {}, _meta: { beelineResourceReceipt: receipt } });
+    const call = async name => JSON.parse((await invoke(name, issue(name))).content[0].text);
+    call.invoke = invoke;
+    call.issue = issue;
     call.closeClient = () => client.close();
     return call;
   }
   const [first, second, third] = await Promise.all([connect(), connect(), connect()]);
+  for (const invalid of [undefined, 'invalid', first.issue('status'), second.issue('lease'),
+    first.issue('lease', { target: 'other-resource' }),
+    first.issue('lease', { expires: Date.now() - 1 }), first.issue('lease', { agentId: '2'.repeat(64) })]) {
+    await assert.rejects(first.invoke('lease', invalid), /current resource grant/);
+  }
+  const singleUse = first.issue('status');
+  assert.equal((await first.invoke('status', singleUse)).isError, undefined);
+  await assert.rejects(first.invoke('status', singleUse), /current resource grant/);
   const [a, b] = await Promise.all([first('lease'), second('lease')]);
   assert.deepEqual(new Set([a.serial, b.serial]), new Set(serials));
   assert.deepEqual(await first('lease'), a);
@@ -92,13 +153,13 @@ test('stdio clients lease isolated devices and release clean lanes', { timeout: 
   assert.deepEqual(await third('lease'), { status: 'busy', active: 2 });
   for (const lease of [a, b]) {
     if (adbClient) {
-      const { stdout } = await run(adbClient, ['devices'], { env: { ...process.env, ...lease.env } });
+      const { stdout } = await runAsAgent(adbClient, ['devices'], { env: { ...process.env, ...lease.env } });
       assert.ok(stdout.includes(lease.serial + '\tdevice'));
       assert.ok(!stdout.includes(serials.find(serial => serial !== lease.serial)));
       const env = { ...process.env, ...lease.env };
-      const identity = await run(adbClient, ['exec-out', 'id'], { env });
+      const identity = await runAsAgent(adbClient, ['exec-out', 'id'], { env });
       assert.equal(identity.stdout, lease.serial);
-      await run(adbClient, ['reverse', 'tcp:8081', 'tcp:8081'], { env });
+      await runAsAgent(adbClient, ['reverse', 'tcp:8081', 'tcp:8081'], { env });
       assert.ok(reverses.has(lease.serial));
     }
     for (const service of ['host:devices', 'host:devices-l']) {
@@ -137,7 +198,7 @@ test('stdio clients lease isolated devices and release clean lanes', { timeout: 
   for (let attempt = 0; attempt < 30 && reverses.has(b.serial); attempt++) await delay(10);
   assert.equal(reverses.has(b.serial), false);
   reverses.add(a.serial);
-  await delay(1700);
+  await delay(4100);
   assert.equal(reverses.size, 0);
   assert.deepEqual(await first('status'), { status: 'ok', active: 0, available: 2 });
   online = false;

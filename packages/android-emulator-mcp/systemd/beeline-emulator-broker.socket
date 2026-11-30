@@ -1,0 +1,8 @@
+[Socket]
+ListenStream=/run/beeline-emulator-private/control.sock
+SocketUser=beeline-emulator
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

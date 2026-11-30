@@ -1,0 +1,5 @@
+[Service]
+DynamicUser=yes
+StandardInput=socket
+StandardOutput=socket
+ExecStart=/usr/bin/printf "FAIL000eLease required"

@@ -1,52 +1,82 @@
 # Android emulator Host MCP
 
-On a Linux operator host, systemd socket activation provides a single coordinator across MCP clients. Install workspace dependencies and use a stable checkout path. The stdio server and broker require Node. Only the broker connects to the existing ADB server.
+The agent connects to the public stdio gateway through a Unix socket. Each gateway process advertises a fresh random challenge. On a tool call, Beeline checks the active command's ordinary MCP grant and signs a receipt for that challenge, agent identity, resource and tool. The gateway checks the signature, expiry, allowed agent and replay before opening the private broker connection. Closing the gateway releases its lease.
 
-## Operator cutover
+Raw ADB and the broker listen on filesystem sockets in a directory owned by the dedicated system account. The only ADB listener exposed by the broker to agents is the per-lease loopback proxy. Agent programs that learn another active proxy address can use it on a shared loopback network. Treat proxy addresses as capabilities.
 
-Schedule a maintenance window with the owners of both lanes. Drain all captures and stop ADB clients. Keep agents drained until both listener checks below pass. In the existing host ADB service configuration, set its listener argument to `-L tcp:127.0.0.1:5038` in place of its default listener. Apply this through the host's existing service manager during the window. Verify the existing devices are online there. An empty default port alone permits adb clients to start a new server.
+## Provision the control plane
 
-From the repository root, install the following user units. The default-port socket reserves the port and rejects every request. Repeating installation writes the same units. Keep the real ADB listener reachable only from the broker's host context through host network policy. The loopback proxy address is a capability for trusted local processes sharing the host network.
+Use an Ed25519 key pair dedicated to resource-call receipts. Configure the Beeline **server** service through its secret manager with `BEELINE_RESOURCE_SIGNING_KEY` (base64-encoded DER PKCS#8 private key). Configure the host with the matching public key. Keep the signing key exclusively in the server deployment. Synchronize the clocks on the server and host.
+
+On the emulator host, deploy the reviewed workspace and its dependencies to root-owned `/opt/beeline` and a supported Node runtime (22 or newer) to `/usr/bin/node`. Agent accounts must have read-only access to this installation. Install `socat` for the stdio connection. Run these provisioning commands as the host administrator from the package directory.
 
 ```sh
 set -eu
-units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-mkdir -p "$units"
-cat > "$units/android-emulator.socket" <<'UNIT'
-[Socket]
-ListenStream=%t/android-emulator.sock
-SocketMode=0600
-RemoveOnStop=yes
-[Install]
-WantedBy=sockets.target
-UNIT
-cat > "$units/android-emulator.service" <<UNIT
-[Service]
-ExecStart="$(command -v node)" "$PWD/packages/android-emulator-mcp/broker.mjs"
-Environment=ANDROID_ADB_SERVER_PORT=5038
-UNIT
-cat > "$units/adb-deny.socket" <<'UNIT'
-[Socket]
-ListenStream=127.0.0.1:5037
-Accept=yes
-[Install]
-WantedBy=sockets.target
-UNIT
-cat > "$units/adb-deny@.service" <<'UNIT'
-[Service]
-StandardInput=socket
-StandardOutput=socket
-ExecStart=/usr/bin/printf "FAIL000eLease required"
-UNIT
-systemctl --user daemon-reload
-systemctl --user enable --now adb-deny.socket android-emulator.socket
-systemctl --user is-active adb-deny.socket android-emulator.socket
+getent passwd beeline-emulator >/dev/null ||
+  useradd --system --user-group --create-home --home-dir /var/lib/beeline-emulator --shell /usr/sbin/nologin beeline-emulator
+install -d -m 0755 /etc/beeline
+install -m 0644 systemd/beeline-emulator.conf /etc/tmpfiles.d/
+systemd-tmpfiles --create /etc/tmpfiles.d/beeline-emulator.conf
+install -m 0644 systemd/*.socket systemd/*.service /etc/systemd/system/
+systemctl daemon-reload
 ```
 
-Add this entry to the operator's `~/.config/beeline/host-mcp.json`, preserving existing entries. Every harness discovers this file. Substitute absolute Node and checkout paths.
+Create root-owned `/etc/beeline/emulator-verifier.conf` with these public values. Use the exact agent public identities provisioned for this machine (comma-separated hex strings). An empty or malformed allowlist prevents gateway startup.
+
+```ini
+BEELINE_RESOURCE_PUBLIC_KEY=<base64 DER SubjectPublicKeyInfo>
+EMULATOR_AGENT_IDS=<agent public identity>
+```
+
+## Move an existing ADB service
+
+Drain both lanes and confirm their owners have ended their captures. Set `adb_unit` to the active **system** service that owns the running ADB server and `adb_binary` to the absolute installed platform-tools binary. The dedicated account needs an operator-authorized device identity and access to the existing emulator transports. The operator manages that identity outside agent homes. Stop here if ADB is unmanaged or its unit is inactive.
+
+```sh
+set -eu
+: "${adb_unit:?Set the existing ADB system service name}"
+: "${adb_binary:?Set the absolute ADB binary path}"
+systemctl is-active --quiet "$adb_unit"
+install -d -m 0755 "/etc/systemd/system/$adb_unit.d"
+cat > "/etc/systemd/system/$adb_unit.d/beeline-listener.conf" <<UNIT
+[Service]
+User=beeline-emulator
+Group=beeline-emulator
+Environment=HOME=/var/lib/beeline-emulator
+UMask=0077
+ExecStart=
+ExecStart="$adb_binary" -L localfilesystem:/run/beeline-emulator-private/adb.sock nodaemon server
+UNIT
+systemctl daemon-reload
+systemctl try-restart "$adb_unit"
+test -S /run/beeline-emulator-private/adb.sock
+systemctl enable --now adb-deny.socket beeline-emulator-broker.socket beeline-emulator-mcp.socket
+systemctl is-active adb-deny.socket beeline-emulator-broker.socket beeline-emulator-mcp.socket
+```
+
+Remove any prior user-unit installation of the broker and deny listener during the drained window. Check `ss -ltnp` for old raw TCP ADB listeners before returning lanes to work. The system units reserve the default ADB port to prevent bare clients from creating a local server. The broker's idle timeout defaults to (15) minutes.
+
+Add this entry to the operator's `~/.config/beeline/host-mcp.json`, preserving existing entries. Every harness uses the ordinary resource facade.
 
 ```json
-{"mcpServers":{"android-emulator":{"command":"/absolute/path/to/node","args":["/absolute/checkout/packages/android-emulator-mcp/server.mjs"],"beeline_route":"host"}}}
+{"mcpServers":{"android-emulator":{"command":"/usr/bin/socat","args":["STDIO","UNIX-CONNECT:/run/beeline-emulator-mcp.sock"],"beeline_route":"host"}}}
 ```
 
-With agent ADB environment overrides cleared, verify bare adb fails and the default listener remains owned by systemd. With a lease, check that adb lists exactly the returned serial. Release before resuming captures. If either check fails, keep clients drained while restoring the previous listener configuration. The broker uses port (5037) if its internal port is unspecified. Idle leases expire after (15) minutes by default.
+## Verify from an agent shell
+
+As an agent without a grant, each of the following commands must fail at connect time with permission denied. Confirm the corresponding sockets exist as the service owner first. The public gateway permits discovery and rejects a lease without a signed receipt. A bare adb command must also fail.
+
+```sh
+socat - UNIX-CONNECT:/run/beeline-emulator-private/adb.sock
+socat - UNIX-CONNECT:/run/beeline-emulator-private/control.sock
+```
+
+Request the ordinary MCP grant and call `lease` through the harness. Use the returned environment to run `adb devices` and confirm exactly the leased serial appears, then release it. Keep agents drained if either private socket is reachable or the lease cannot be verified.
+
+The integration fixture can also exercise the agent side under bubblewrap with an isolated mock ADB backend and an ephemeral test signing key.
+
+```sh
+TEST_EMULATOR_ISOLATION=1 TEST_ADB_CLIENT="$(command -v adb)" node --test broker.test.mjs
+```
+
+In a disposable root-run Linux fixture, the same command runs the agent client as UID (65534) and exercises the service directory permissions directly. The unprivileged variant uses a private mount for the two backend sockets. Both variants use the public gateway and the same loopback proxy.

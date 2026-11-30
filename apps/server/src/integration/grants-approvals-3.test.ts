@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import type { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { PushDeliveryLoop } from '.././background.js';
@@ -661,8 +661,23 @@ const fixture = monolithFixture();
     expect(next.grantId).not.toBe(ask.grantId);
     expect((await fixture.operation('decideAgentGrant', { grantId: next.grantId, decision: 'once' })).status).toBe(200);
     expect((await (await fixture.daemonOperation('authorizeResourceCall', { ...input, consume: false })).json()).allowed).toBe(true);
-    expect((await (await fixture.daemonOperation('authorizeResourceCall', input)).json()).allowed).toBe(true);
-    expect((await (await fixture.daemonOperation('authorizeResourceCall', input)).json()).allowed).toBe(false);
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    vi.stubEnv('BEELINE_RESOURCE_SIGNING_KEY', privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'));
+    try {
+      const request = { ...input, operation: 'lookup', challenge: 'a'.repeat(64) };
+      const peek = await fixture.daemonOperation('authorizeResourceCall', { ...request, consume: false });
+      expect((await peek.json()).receipt).toBeUndefined();
+      const approved = await (await fixture.daemonOperation('authorizeResourceCall', request)).json();
+      const [payload, signature] = approved.receipt.split('.');
+      expect(verify(null, Buffer.from(payload), publicKey, Buffer.from(signature, 'base64url'))).toBe(true);
+      expect(JSON.parse(Buffer.from(payload, 'base64url').toString())).toMatchObject({
+        protocol: 'beeline-resource-call-v1', agentId: AGENT, target: input.target,
+        operation: request.operation, challenge: request.challenge,
+      });
+      const spent = await (await fixture.daemonOperation('authorizeResourceCall', request)).json();
+      expect(spent.allowed).toBe(false);
+      expect(spent.receipt).toBeUndefined();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('approves grants on the spot under yolo with auto=true and no card, for the owner; rejects retired budget prompts', async () => {

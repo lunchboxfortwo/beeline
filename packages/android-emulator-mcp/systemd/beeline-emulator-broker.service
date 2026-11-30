@@ -1,0 +1,8 @@
+[Service]
+User=beeline-emulator
+ExecStart=/usr/bin/node /opt/beeline/packages/android-emulator-mcp/broker.mjs
+Environment=EMULATOR_ADB_SOCKET=/run/beeline-emulator-private/adb.sock
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

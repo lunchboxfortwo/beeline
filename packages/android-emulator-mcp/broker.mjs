@@ -76,5 +76,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const ttl = Number(process.env.EMULATOR_LEASE_IDLE_MS || 900000);
   if (!Number.isSafeInteger(ttl) || ttl <= 0) throw new Error('Invalid lease idle duration');
   // systemd owns the Unix listener and serializes broker activation.
-  broker(port, ttl).listen({ fd: 3 });
+  broker(process.env.EMULATOR_ADB_SOCKET || port, ttl).listen({ fd: 3 });
 }

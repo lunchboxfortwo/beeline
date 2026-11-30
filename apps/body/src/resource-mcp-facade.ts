@@ -584,6 +584,7 @@ export async function authorizeResourceMessage(
   spendsGrant = true,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
+  proof?: { challenge: string; receive(receipt: string): void },
 ): Promise<boolean> {
   if (!message || Array.isArray(message) || typeof message !== 'object') return false;
   if (typeof message.method !== 'string') return false;
@@ -600,11 +601,12 @@ export async function authorizeResourceMessage(
         target,
         ...(spendsGrant && !NON_CONSUMING.has(message.method) ? {} : { consume: false }),
         ...resourceCallFacts(message),
+        ...(proof ? { challenge: proof.challenge } : {}),
       }),
       signal,
     },
   );
-  const result = (await response.json()) as { allowed?: boolean; error?: string };
+  const result = (await response.json()) as { allowed?: boolean; error?: string; receipt?: string };
   if (
     response.status === 403 &&
     [
@@ -614,7 +616,12 @@ export async function authorizeResourceMessage(
     ].includes(result.error ?? '')
   )
     throw new TurnStoppedError(result.error);
-  return response.ok && result.allowed === true;
+  if (!response.ok || result.allowed !== true) return false;
+  if (proof) {
+    if (!result.receipt) return false;
+    proof.receive(result.receipt);
+  }
+  return true;
 }
 
 export function runResourceFacade(env: NodeJS.ProcessEnv = process.env): void {
@@ -785,6 +792,7 @@ export function runResourceFacade(env: NodeJS.ProcessEnv = process.env): void {
       }
     }
   };
+  let receiptChallenge: string | undefined;
   let initializeParams: Record<string, unknown> | undefined;
   const initializeUpstream = async () => {
     if (!initializeParams) return;
@@ -800,10 +808,14 @@ export function runResourceFacade(env: NodeJS.ProcessEnv = process.env): void {
       },
     );
     if (!record(reply.result)) throw new Error('resource transport refused initialize');
+    const capabilities = record(record(reply.result)?.capabilities);
+    const challenge = record(record(capabilities?.experimental)?.beelineResourceReceipt)?.challenge;
+    if (typeof challenge === 'string' && /^[a-f0-9]{64}$/.test(challenge)) receiptChallenge = challenge;
     await forward({ jsonrpc: '2.0', method: 'notifications/initialized' });
   };
-  const authorize = (message: Record<string, unknown>, consume: boolean) =>
-    authorizeResourceMessage(message, target, authFile, consume, undefined, transport.signal)
+  const authorize = (message: Record<string, unknown>, consume: boolean, receive: (receipt: string) => void) =>
+    authorizeResourceMessage(message, target, authFile, consume, undefined, transport.signal,
+      consume && receiptChallenge && message.method === 'tools/call' ? { challenge: receiptChallenge, receive } : undefined)
       .catch(error => {
         if (message.method === 'tools/list') return false;
         throw error;
@@ -841,7 +853,9 @@ export function runResourceFacade(env: NodeJS.ProcessEnv = process.env): void {
           localReply({});
           return;
         }
-        let allowed = await authorize(message, !initializeParams && spendsGrant);
+        let receipt: string | undefined;
+        const receive = (value: string) => { receipt = value; };
+        let allowed = await authorize(message, !initializeParams && spendsGrant, receive);
         if (allowed && initializeParams) {
           await initializeUpstream().catch(error => {
             process.exitCode = 1;
@@ -849,7 +863,7 @@ export function runResourceFacade(env: NodeJS.ProcessEnv = process.env): void {
             throw error;
           });
           // Recheck the active command after opening the upstream transport.
-          allowed = await authorize(message, spendsGrant);
+          allowed = await authorize(message, spendsGrant, receive);
         }
         if (!allowed) {
           if (method !== 'tools/list') throw new Error('resource approval required');
@@ -876,6 +890,10 @@ export function runResourceFacade(env: NodeJS.ProcessEnv = process.env): void {
               message,
               ...(activeSquireBrowserUrl ? { drivenUrl: activeSquireBrowserUrl } : {}),
             });
+        }
+        if (receipt) {
+          const params = record(upstream.params);
+          upstream = { ...upstream, params: { ...params, _meta: { ...record(params?._meta), beelineResourceReceipt: receipt } } };
         }
         await forward(upstream);
       } catch (error) {

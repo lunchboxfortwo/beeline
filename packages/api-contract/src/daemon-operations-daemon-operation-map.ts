@@ -428,10 +428,12 @@ export type DaemonOperationMap = {
     AuthorizeSquireCallInput & {
       readonly target: string;
       readonly consume?: boolean;
+      /** A private Host MCP connection requests a signed per-call authorization. */
+      readonly challenge?: string;
       /** The MCP tool (or method) being called, for the usage ledger. */
       readonly operation?: string;
     },
-    AuthorizeSquireCallResult
+    AuthorizeSquireCallResult & { readonly receipt?: string }
   >;
   /** Older helpers call these before each corner turn; both are allow-only compatibility routes. */
   authorizeRepositoryCall: Operation<AuthorizeSquireCallInput, AuthorizeSquireCallResult>;

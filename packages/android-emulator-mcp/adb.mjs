@@ -45,7 +45,7 @@ async function okay(socket, service) {
 }
 
 function upstream(port) {
-  const socket = createConnection({ host: '127.0.0.1', port });
+  const socket = createConnection(typeof port === 'string' ? { path: port } : { host: '127.0.0.1', port });
   socket.on('error', () => socket.destroy());
   socket.setTimeout(5000, () => socket.destroy());
   return socket;
