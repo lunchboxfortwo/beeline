@@ -1,7 +1,7 @@
 import { forwardRef, useImperativeHandle, type ComponentProps } from 'react';
 import Animated, { measure, scrollTo, useAnimatedRef, useAnimatedProps, useAnimatedReaction, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import { Platform, type ScrollView } from 'react-native';
+import { Platform, type ScrollView, type ScrollViewProps } from 'react-native';
 import { CHAT_SCROLL_HOST_LAYOUT } from './grammar';
 import { ChatChromeHost } from '../../modules/chat-chrome';
 import { transcriptKeyboardDismissMode } from '@/buzz/composer-keyboard';
@@ -82,3 +82,49 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
         );
     },
 );
+
+type IOSScrollProps = ScrollViewProps & {
+    chromePadding: SharedValue<number>;
+    keyboardOffset?: number;
+    readingHistory: boolean;
+};
+
+export const IOSChatScrollView = forwardRef<ScrollView, IOSScrollProps>(function IOSChatScrollView(
+    { chromePadding, keyboardOffset = 0, readingHistory, onLayout, onContentSizeChange, ...props }, ref,
+) {
+    const { height, progress } = useReanimatedKeyboardAnimation();
+    const viewportHeight = useSharedValue(0);
+    const contentHeight = useSharedValue(0);
+    const previousInset = useSharedValue(-1);
+    const geometry = useAnimatedProps(() => {
+        const bottom = Math.max(0, chromePadding.value - height.value - keyboardOffset * progress.value);
+        const insets = { top: 0, left: 0, right: 0, bottom };
+        const insetChanged = previousInset.value >= 0 && previousInset.value !== bottom;
+        previousInset.value = bottom;
+        // A tray can grow while the keyboard is reopening. Two relative scrolls
+        // would both start at the old offset and lose one of those movements.
+        const pinTail = insetChanged && !readingHistory && viewportHeight.value > 0 && contentHeight.value > 0;
+        return {
+            contentInset: insets,
+            scrollIndicatorInsets: insets,
+            ...(pinTail && {
+                contentOffset: { x: 0, y: Math.max(0, contentHeight.value - viewportHeight.value + bottom) },
+            }),
+        };
+    });
+    return (
+        <Animated.ScrollView
+            {...props}
+            ref={ref}
+            animatedProps={geometry}
+            onLayout={event => {
+                viewportHeight.value = event.nativeEvent.layout.height;
+                onLayout?.(event);
+            }}
+            onContentSizeChange={(width, height) => {
+                contentHeight.value = height;
+                onContentSizeChange?.(width, height);
+            }}
+        />
+    );
+});

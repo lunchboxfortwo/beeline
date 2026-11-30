@@ -555,6 +555,7 @@
     ],
     "ui/grammar-chat-keyboard.tsx": [
       "AndroidChatScrollView",
+      "IOSChatScrollView",
       "list"
     ],
     "ui/grammar-image.tsx": [

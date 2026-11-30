@@ -21,7 +21,7 @@ import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
 import type { SharedValue } from 'react-native-reanimated';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { YStack } from 'tamagui';
-import { AndroidChatScrollView, hasAndroidChatChrome } from '@/ui/grammar-chat-keyboard';
+import { AndroidChatScrollView, IOSChatScrollView, hasAndroidChatChrome } from '@/ui/grammar-chat-keyboard';
 import { ContainedList } from '@/ui/grammar';
 import type { ChatDisplayMessage } from './room-view-presentation';
 
@@ -653,6 +653,9 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       {...(Platform.OS !== 'web' && {
         renderScrollComponent: KeyboardChatScrollView,
         ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView, chromePadding: extraContentPadding }),
+        ...(Platform.OS === 'ios' && extraContentPadding && {
+          ScrollViewComponent: IOSChatScrollView, chromePadding: extraContentPadding, keyboardOffset, readingHistory,
+        }),
         keyboardLiftBehavior: readingHistory ? 'never' : 'whenAtEnd',
         inverted: false,
         offset: keyboardOffset,

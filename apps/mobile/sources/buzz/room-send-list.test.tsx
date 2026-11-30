@@ -50,6 +50,7 @@ vi.mock('tamagui', () => ({
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
+import { IOSChatScrollView } from '@/ui/grammar-chat-keyboard';
 import { RoomSendList, RoomSendPreview, type RoomSendListRef } from './room-send-list';
 
 const message = (id: string, text = id): ChatDisplayMessage => ({
@@ -645,7 +646,9 @@ it('passes live chrome padding and keyboard lift behavior only to the native scr
     expect(list().props.chromePadding).toBe(padding);
     platform.OS = 'ios';
     act(() => renderer!.update(render()));
-    expect(list().props.ScrollViewComponent).toBeUndefined();
+    expect(list().props.ScrollViewComponent).toBe(IOSChatScrollView);
+    expect(list().props.chromePadding).toBe(padding);
+    expect(list().props.keyboardOffset).toBe(24);
     expect(list().props.freeze).toBeUndefined();
     expect(list().props.onContentInsetChange).toBeTypeOf('function');
     expect(list().props.extraContentPadding).toBe(padding);
