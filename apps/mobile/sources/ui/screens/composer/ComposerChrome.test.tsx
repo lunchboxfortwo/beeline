@@ -78,10 +78,9 @@ it('keeps uploading thumbnails at 48px, dimmed, with a named remove control', ()
   expect(remove).toHaveBeenCalledOnce();
 });
 
-it('the quote reply sits on 8 px of space, with no line between it and the composer buttons', () => {
+it('the quote reply is closed off by a 1 px stroke hairline', () => {
   act(() => { tree = create(<ComposerReply handle="ruby" preview="Agreed. Reopen goes away everywhere." onCancel={() => undefined} />); });
   const banner = tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'reply-composer-banner');
-  for (const side of ['borderWidth', 'borderBottomWidth', 'borderTopWidth']) expect(banner.props[side] ?? 0).toBe(0);
-  // Spacing step "2" is the 8 px space.sm.
-  expect(banner.props.marginBottom).toBe('2');
+  expect(banner.props.borderBottomWidth).toBe(1);
+  expect(banner.props.borderColor).toBe('stroke');
 });

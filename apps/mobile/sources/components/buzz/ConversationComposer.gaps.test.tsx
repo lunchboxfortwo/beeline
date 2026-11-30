@@ -3,8 +3,8 @@ import * as React from 'react';
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 
-// Every gap in the composer card is 8 px: reply to buttons, reply to file
-// thumbnails, and file thumbnails to buttons. The quote reply draws no line.
+// A quote reply is closed off by a 1 px stroke hairline, and staged file
+// thumbnails keep 8 px above and below them, with or without a reply.
 vi.mock('react-native-worklets', () => ({ runOnUISync: (fn: Function, ...args: unknown[]) => fn(...args) }));
 vi.mock('react-native-reanimated', () => ({ useAnimatedRef: () => () => null, useEvent: () => ({}), useSharedValue: () => ({ value: -1 }) }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} }, Linking: {} }));
@@ -45,27 +45,30 @@ function render(withReply: boolean, withFiles: boolean) {
   const host = (testID: string) => tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === testID)[0];
   return { banner: host('reply-composer-banner'), row: host('chat-attachment-row'), tree };
 }
-const lined = (node: any) => ['borderWidth', 'borderBottomWidth', 'borderTopWidth'].some((side) => (node.props[side] ?? 0) > 0);
+const hairline = (node: any) => {
+  expect(node.props.borderBottomWidth).toBe(1);
+  expect(node.props.borderColor).toBe('stroke');
+};
 
-it('reply only: no line under the reply and 8 px to the buttons', () => {
+it('reply only: a 1 px hairline under the reply', () => {
   const { banner, row, tree } = render(true, false);
-  expect(lined(banner)).toBe(false);
+  hairline(banner);
   expect(row).toBeUndefined();
-  expect(px(banner.props.marginBottom)).toBe(8);
   act(() => tree.unmount());
 });
 
-it('files only: 8 px from the thumbnails to the buttons', () => {
+it('files only: 8 px above and below the thumbnails', () => {
   const { banner, row, tree } = render(false, true);
   expect(banner).toBeUndefined();
+  expect(top(row)).toBe(8);
   expect(bottom(row)).toBe(8);
   act(() => tree.unmount());
 });
 
-it('reply and files: 8 px from the reply to the thumbnails, not 16, and 8 px to the buttons', () => {
+it('reply and files: the hairline, then 8 px above and below the thumbnails', () => {
   const { banner, row, tree } = render(true, true);
-  expect(lined(banner)).toBe(false);
-  expect(px(banner.props.marginBottom) + top(row)).toBe(8);
+  hairline(banner);
+  expect(top(row)).toBe(8);
   expect(bottom(row)).toBe(8);
   act(() => tree.unmount());
 });
