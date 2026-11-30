@@ -1,11 +1,12 @@
+import { Platform } from 'react-native';
 import React, { useEffect } from 'react';
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { KeyboardGestureArea, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import Animated, { measure, useAnimatedRef, useAnimatedStyle, useFrameCallback, type SharedValue } from 'react-native-reanimated';
 import { PhoneSheetHeader, PhoneSheetScrollView } from '@/components/buzz/PhoneSheet';
 import { HullFloatingSurface, HullModal, useIsDesktop } from './overlay-host';
 import { Btn, Copy, Glyph, HEIGHT, T, useStep } from './grammar';
@@ -26,6 +27,43 @@ export function KeyboardBody({ children }: { children?: React.ReactNode }) {
     return <Animated.View style={[KEYBOARD_BODY, pad]}>{children}</Animated.View>;
 }
 const KEYBOARD_BODY = { flex: 1 } as const;
+
+export function KeyboardChatBody({ children }: { children: React.ReactNode }) {
+    if (Platform.OS === 'android' && Number(Platform.Version) >= 30) {
+        return <KeyboardGestureArea interpolator="ios" style={KEYBOARD_BODY}>{children}</KeyboardGestureArea>;
+    }
+    return <YStack flex={1}>{children}</YStack>;
+}
+
+/** Float the chat footer inside the space between the header and keyboard. */
+type ChatLayerProps = { chromeHeight: SharedValue<number>; children: React.ReactNode };
+export function KeyboardChatFooter(props: ChatLayerProps) {
+    if (Platform.OS === 'web') return <>{props.children}</>;
+    return <NativeChatFooter {...props} />;
+}
+
+function NativeChatFooter({ chromeHeight, children }: ChatLayerProps) {
+    const { height } = useReanimatedKeyboardAnimation();
+    const bounds = useAnimatedStyle(() => ({ bottom: -height.value }));
+    const footer = useAnimatedRef<Animated.View>();
+    useFrameCallback(() => {
+        const layout = measure(footer);
+        if (layout && chromeHeight.value !== layout.height) chromeHeight.value = layout.height;
+    });
+    return (
+        <Animated.View pointerEvents="box-none" style={[CHAT_LAYER, { justifyContent: 'flex-end' }, bounds]}>
+            <Animated.View ref={footer} collapsable={false} style={{ flexShrink: 1 }}>{children}</Animated.View>
+        </Animated.View>
+    );
+}
+
+/** Give floating transcript controls the same visible viewport as the messages. */
+export function KeyboardChatControls({ chromeHeight, children }: ChatLayerProps) {
+    const { height } = useReanimatedKeyboardAnimation();
+    const bounds = useAnimatedStyle(() => ({ bottom: chromeHeight.value - height.value }));
+    return <Animated.View pointerEvents="box-none" style={[CHAT_LAYER, bounds]}>{children}</Animated.View>;
+}
+const CHAT_LAYER = { position: 'absolute', top: 0, left: 0, right: 0 } as const;
 
 export type OverlaySheetProps = {
     open: boolean;

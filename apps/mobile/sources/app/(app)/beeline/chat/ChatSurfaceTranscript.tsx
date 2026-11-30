@@ -9,10 +9,12 @@ import { phoneTranscriptTailPadding } from '@/buzz/room-scroll-follow';
 import { transcriptKeyboardDismissMode } from '@/buzz/composer-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
 import { TranscriptScrubber } from '@/components/buzz/TranscriptScrubber';
-import { DesktopScroll, ListPad } from '@/ui/grammar';
+import type { SharedValue } from 'react-native-reanimated';
+import { KeyboardChatControls, DesktopScroll, ListPad } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
+  chromeHeight?: SharedValue<number>;
   desktopTranscript: boolean;
   setDesktopScrollNode: (node: HTMLElement | null) => void;
   handleDesktopScroll: (event: { currentTarget: HTMLElement; }) => void;
@@ -57,6 +59,7 @@ type Props = {
 };
 
 export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
+  chromeHeight,
   desktopTranscript,
   setDesktopScrollNode,
   handleDesktopScroll,
@@ -111,6 +114,23 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
     if (scrollController.isLanding()) scrollController.observeLayout();
   }, [scrollController]);
 
+  const controls = <>
+    {!desktopTranscript && (
+      <TranscriptScrubber
+        positions={transcriptPositions}
+        loadOlder={loadOlderTranscriptMessages}
+        scrollController={scrollController}
+      />
+    )}
+    <RoomUnreadControls
+      bottomInset={!desktopExperience && !isArchived ? turnChromeTopInset : undefined}
+      corner={isCorner}
+      badgeCount={newMessageBadgeCount}
+      discVisible={newestJumpDiscShown}
+      onJumpToNewest={landAtNewestMessage}
+    />
+  </>;
+
   return (<YStack flex={1} position="relative">
               {desktopTranscript ? (
                 // A plain scrollable View over real DOM — no FlatList/
@@ -159,6 +179,8 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
               ) : (
                 <ListPad
                   list={RoomSendList}
+                  extraContentPadding={chromeHeight}
+                  keyboardPinThreshold={TAIL_PIN_THRESHOLD}
                   x="4"
                   y="4"
                   // Chronological bottom-anchored list (`RoomSendList` maps
@@ -178,7 +200,8 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   data={transcriptMessages}
                   keyExtractor={(item: ChatDisplayMessage) => phoneRowKey(item.id)}
                   keyboardShouldPersistTaps="handled"
-                  keyboardDismissMode={transcriptKeyboardDismissMode(Platform.OS)}
+                  keyboardDismissMode={Platform.OS === 'android' && Number(Platform.Version) >= 30
+                    ? 'none' : transcriptKeyboardDismissMode(Platform.OS)}
                   // The transcript scrubber below is this list's scroll bar.
                   showsVerticalScrollIndicator={false}
                   onScroll={(event) => {
@@ -245,9 +268,11 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                         },
                       }
                     : {})}
-                  onLayout={(event) => {
-                    phoneListHeightRef.current = event.nativeEvent.layout.height;
-                    phoneUnderfill.observeListHeight(event.nativeEvent.layout.height);
+                  onVisibleHeightChange={(height: number) => {
+                    phoneListHeightRef.current = height;
+                    phoneUnderfill.observeListHeight(height);
+                  }}
+                  onLayout={() => {
                     if (scrollController.isLanding()) scrollController.observeLayout();
                   }}
                   onContentSizeChange={(_width, height) => {
@@ -292,19 +317,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   }
                 />
               )}
-              {!desktopTranscript && (
-                <TranscriptScrubber
-                  positions={transcriptPositions}
-                  loadOlder={loadOlderTranscriptMessages}
-                  scrollController={scrollController}
-                />
-              )}
-              <RoomUnreadControls
-                bottomInset={!desktopExperience && !isArchived ? turnChromeTopInset : undefined}
-                corner={isCorner}
-                badgeCount={newMessageBadgeCount}
-                discVisible={newestJumpDiscShown}
-                onJumpToNewest={landAtNewestMessage}
-              />
+              {chromeHeight ? <KeyboardChatControls chromeHeight={chromeHeight}>{controls}</KeyboardChatControls> : controls}
             </YStack>);
 });

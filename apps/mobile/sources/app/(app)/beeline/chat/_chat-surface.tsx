@@ -1,12 +1,12 @@
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
-import { useCallback, useRef, type MutableRefObject, type Ref } from 'react';
+import { useLayoutEffect, useCallback, useRef, type MutableRefObject, type Ref } from 'react';
 import { Platform } from 'react-native';
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import { useAnimatedStyle } from 'react-native-reanimated';
+import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { useSharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import { YStack } from 'tamagui';
+import { useScrollFollowOnLayoutChange } from '@/buzz/room-scroll-follow';
 import { composerBottomPadding } from '@/buzz/composer-keyboard';
-import { T } from '@/ui/grammar';
-import { KeyboardBody } from '@/ui/grammar-root';
+import { KeyboardChatBody, KeyboardChatFooter, T } from '@/ui/grammar';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import { type RoomSurfaceSessionBindings, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
@@ -55,6 +55,22 @@ import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { openChatMessageLink } from '@/buzz/message-link';
 
 
+
+function WebComposerFollow({ composerHeight, turnVisible, scroll }: {
+  composerHeight: number;
+  turnVisible: boolean;
+  scroll: import('@/buzz/transcript-scroll-controller').TranscriptScrollController<import('@/buzz/room-view-presentation').ChatDisplayMessage>;
+}) {
+  const footprint = composerHeight + useKeyboardState(state => state.height);
+  const decision = useScrollFollowOnLayoutChange({
+    footprint, layoutKey: turnVisible ? 'turn' : 'no-turn',
+    isPinnedToTail: scroll.isPinnedToTail(), isUserDragging: scroll.isUserDragging(),
+  });
+  useLayoutEffect(() => {
+    if (decision === 'scroll') scroll.follow();
+  }, [decision, footprint, turnVisible, scroll]);
+  return null;
+}
 
 export function BuzzChatSurface({
   anchor,
@@ -305,17 +321,18 @@ export function BuzzChatSurface({
   useChatDesktopScrollLayout(commitDesktopScroll);
   const [
     bylineOpeners, answerByMessageId, visibleMessageById, immediatelyPrecedingVisibleMessageById,
-    composerAck, settledTurn, stoppingThisTurn, handleStopTurn, ,
-    keyboardHeight,
+    composerAck, settledTurn, stoppingThisTurn, handleStopTurn,
   ] = useChatTurnPresentation([
     visibleMessages, pendingAck, agentTurnMarkers, setPendingAck, receivedSteer, activeAgentTurn,
     setReceivedSteer, isCorner, roomSurface, viewerPubkey, conversationIdentities, agentByPubkey,
-    insets, composerHeight, scrollController, decodedId, readRoom, desktopExperience,
+    decodedId, readRoom, desktopExperience,
     setDesktopDeliveryState, agentPresences, setPresenceNow, presenceNow, combinedMessages,
   ]);
   // The composer's foot follows the keyboard on the UI thread: the same inset
   // as the turn presentation's padding, drawn as the height under the row.
   const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
+  const keyboardOpen = useKeyboardState(state => state.height > 0);
+  const chromeHeight = useSharedValue(0);
   const composerBottomInset = useAnimatedStyle(
     () => ({ height: composerBottomPadding(Platform.OS, insets.bottom, keyboardProgress.value) }),
     [insets.bottom],
@@ -517,10 +534,11 @@ export function BuzzChatSurface({
             onOpenThread={openLinkedThread}
             onOpenMessage={openLinkedMessage}
           >
-          <KeyboardBody>
+          <KeyboardChatBody>
             {/* A corner's title, status, PR, objective and brief are the
             transcript's first block (header B, `useChatThreadHeader`). */}
             <ChatSurfaceTranscript
+  chromeHeight={Platform.OS === 'web' ? undefined : chromeHeight}
   desktopTranscript={desktopTranscript}
   setDesktopScrollNode={setDesktopScrollNode}
   handleDesktopScroll={handleDesktopScroll}
@@ -563,6 +581,8 @@ export function BuzzChatSurface({
   leadBlock={threadHeader.titleBlock}
 />
 
+            {Platform.OS === 'web' && <WebComposerFollow composerHeight={composerHeight} turnVisible={Boolean(composerAck)} scroll={scrollController} />}
+            <KeyboardChatFooter chromeHeight={chromeHeight}>
             {/* P2: Archived channels are read-only */}
             {isArchived ? (
               <>
@@ -603,7 +623,7 @@ export function BuzzChatSurface({
   runSlashVerb={runSlashVerb}
   mentionMenuVisible={mentionMenuVisible}
   highlightedMentionIndex={highlightedMentionIndex}
-  keyboardHeight={keyboardHeight}
+  keyboardOpen={keyboardOpen}
   mentionSuggestions={mentionSuggestions}
   selectMention={selectMention}
   personProfileByPubkey={personProfileByPubkey}
@@ -668,7 +688,8 @@ export function BuzzChatSurface({
   setInputSelection={setInputSelection}
 />
             )}
-          </KeyboardBody>
+            </KeyboardChatFooter>
+          </KeyboardChatBody>
           </ChatLinkProvider>
           {reportToast}
         </YStack>
