@@ -200,3 +200,27 @@ it('respects an off-tail observation after layout and native momentum', () => {
   expect(controller.isPinnedToTail()).toBe(false);
   expect(list.toNewest).not.toHaveBeenCalled();
 });
+
+it('lands a measured phone row at its exact clamped offset without an index scroll first', () => {
+  const offset = { current: 0 };
+  const layouts: Record<string, { y: number; height: number }> = { unread: { y: 900, height: 100 }, top: { y: 1700, height: 100 } };
+  const native = { scrollToIndex: vi.fn(), scrollToOffset: vi.fn() };
+  const adapter = phoneTranscriptList(() => native, id => Boolean(layouts[id]), () => offset, {
+    row: id => layouts[id], viewportHeight: () => 600, contentHeight: () => 1800,
+  });
+  // View position 1 puts the row's start at the viewport top: 900 - (600 - 100).
+  expect(adapter.toRow(4, 'unread', 'top')).toBe(true);
+  expect(native.scrollToOffset).toHaveBeenCalledWith({ offset: 400, animated: false });
+  expect(native.scrollToIndex).not.toHaveBeenCalled();
+  // Centered, and clamped at the oldest end.
+  adapter.toRow(4, 'unread', 'center');
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 650, animated: false });
+  adapter.toRow(9, 'top', 'top');
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 1200, animated: false });
+  offset.current = 1200;
+  expect(adapter.toRow(9, 'top', 'top')).toBe('no-op');
+  expect(native.scrollToIndex).not.toHaveBeenCalled();
+  // A row this window has not laid out keeps the estimate path.
+  expect(adapter.toRow(20, 'unmeasured', 'top')).toBe(false);
+  expect(native.scrollToIndex).toHaveBeenCalledWith({ index: 20, viewPosition: 1, animated: false });
+});

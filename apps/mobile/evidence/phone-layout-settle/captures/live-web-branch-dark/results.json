@@ -1,0 +1,110 @@
+[
+  {
+    "name": "2-chats-search",
+    "states": [
+      {
+        "frame": 0,
+        "top": 73,
+        "header": 53,
+        "bar": 764
+      },
+      {
+        "frame": 6,
+        "top": 73,
+        "header": 113,
+        "bar": 764
+      },
+      {
+        "frame": 15,
+        "top": 133,
+        "header": 113,
+        "bar": 764
+      }
+    ],
+    "settled": true
+  },
+  {
+    "name": "3-team",
+    "states": [
+      {
+        "frame": 0,
+        "top": 133,
+        "header": 113,
+        "bar": 764
+      },
+      {
+        "frame": 4,
+        "top": null,
+        "header": 53,
+        "bar": 764
+      },
+      {
+        "frame": 6,
+        "top": 83,
+        "header": 53,
+        "bar": 764
+      }
+    ],
+    "settled": false
+  },
+  {
+    "name": "4-chats-collapsed",
+    "states": [
+      {
+        "frame": 0,
+        "top": 83,
+        "header": 53,
+        "bar": 764
+      },
+      {
+        "frame": 3,
+        "top": 73,
+        "header": 53,
+        "bar": 764
+      }
+    ],
+    "settled": false
+  },
+  {
+    "name": "5-tasks",
+    "states": [
+      {
+        "frame": 0,
+        "top": 73,
+        "header": 53,
+        "bar": 764
+      },
+      {
+        "frame": 4,
+        "top": null,
+        "header": 53,
+        "bar": 764
+      },
+      {
+        "frame": 9,
+        "top": 86,
+        "header": 53,
+        "bar": 764
+      }
+    ],
+    "settled": false
+  },
+  {
+    "name": "6-settings",
+    "states": [
+      {
+        "frame": 0,
+        "top": 86,
+        "header": 53,
+        "bar": 764
+      },
+      {
+        "frame": 3,
+        "top": 75,
+        "header": 53,
+        "bar": 764
+      }
+    ],
+    "settled": false
+  }
+]

@@ -164,6 +164,21 @@ describe('agent-posted artifact card previews', () => {
     expect(tree.root.findByProps({ testID: 'artifact-preview-failed' })).toBeDefined();
     expect(host.fetch).not.toHaveBeenCalled();
   });
+  it('keeps a failed single preview at the loading height, so the title and Open stay put', async () => {
+    const box = (tree: ReactTestRenderer) => tree.root.findByProps({ testID: `artifact-preview-${attachment.name}` });
+    const loading = await render({ visible: false });
+    expect(box(loading).findByProps({ testID: 'artifact-preview-loading' }).props.height).toBe(ARTIFACT_MAX_PREVIEW_HEIGHT);
+    expect(box(loading).props).toMatchObject({ height: ARTIFACT_MAX_PREVIEW_HEIGHT, justifyContent: 'center', overflow: 'hidden' });
+    host.operation.mockRejectedValue(new Error('Access denied'));
+    const failed = await render();
+    expect(box(failed).findByProps({ testID: 'artifact-preview-failed' })).toBeDefined();
+    expect(box(failed).props).toMatchObject({ height: ARTIFACT_MAX_PREVIEW_HEIGHT, justifyContent: 'center', overflow: 'hidden' });
+  });
+  it('keeps a file with no device preview a content-sized row', async () => {
+    const tree = await render({ attachment: { ...attachment, mimeType: 'application/zip', name: 'bundle.zip' }, visible: false });
+    expect(tree.root.findAllByProps({ testID: 'artifact-preview-bundle.zip' })).toHaveLength(0);
+    expect(tree.root.findAll((node: any) => node.props.height === ARTIFACT_MAX_PREVIEW_HEIGHT)).toHaveLength(0);
+  });
 });
 
 describe('artifact card chrome', () => {

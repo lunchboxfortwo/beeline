@@ -3,7 +3,7 @@ import { type RoomRepository, type ChatListItem } from '@beeline/buzz-client';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { activeChannelAtCursor, channelSuggestionCandidates, filterChannelSuggestions, type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { useRoomCorners } from '@/buzz/use-room-corners';
-import { roomOpenCornerRows } from '@/buzz/room-corner-store';
+import { getRoomCorners, roomCornerListView, roomOpenCornerRows, type RoomCorners } from '@/buzz/room-corner-store';
 import { activeMentionAtCursor, filterMentionCandidates } from '@/buzz/room-participants';
 import { useStarPrompt } from '@/components/buzz/StarPromptCard';
 import { isAgentTurnActive } from '@/buzz/agent-presence';
@@ -119,21 +119,25 @@ export function useChatComposerSuggestions([
   const channelCornerRecord = useRoomCorners(
     channelCornersRoomId === channelCornerRoomId ? (channelCornerRoomId ?? undefined) : undefined,
     roomClient,
+    // A current resident record needs no read; cold or stale ones still fetch.
+    false,
   );
 
-  const channelCorners = useMemo(() => {
-    const view = channelCornerRecord.view;
-    if (!view || !channelCornerRecord.record) return null;
-    return {
-      roomId: view.room.id,
-      room: { name: view.room.name },
-      corners: roomOpenCornerRows(channelCornerRecord.record).map((item) => ({
-        id: item.corner.id,
-        name: item.corner.name,
-        activityAt: item.latestMessage?.createdAt ?? item.stateAt,
-      })),
-    };
-  }, [channelCornerRecord.record, channelCornerRecord.view]);
+  // Until the subscription above catches up with the first `#`, a record this
+  // session already holds paints its corners on that same frame. A Room with
+  // no resident record still waits for the lazy read.
+  const residentChannelCorners = useMemo(
+    () => activeChannel && channelCornerRoomId && channelCornersRoomId !== channelCornerRoomId
+      ? channelCornerSource(getRoomCorners(channelCornerRoomId))
+      : null,
+    [activeChannel, channelCornerRoomId, channelCornersRoomId],
+  );
+
+  const subscribedChannelCorners = useMemo(
+    () => channelCornerRecord.record ? channelCornerSource(channelCornerRecord.record) : null,
+    [channelCornerRecord.record],
+  );
+  const channelCorners = subscribedChannelCorners ?? residentChannelCorners;
 
   const channelSuggestions = useMemo(() => {
     if (!activeChannel) return { matches: [], overflow: 0 };
@@ -244,4 +248,19 @@ export function useChatComposerSuggestions([
     mentionMenuVisible, mentionSuggestions, channelMenuVisible, channelSuggestions, suggestionCount,
     mentionMenuKey, channelMenuKey, memberManagement,
   ];
+}
+
+/** A held corner record as `#` suggestions: its Room and its open corners. */
+function channelCornerSource(record: RoomCorners) {
+  const view = roomCornerListView(record);
+  if (!view) return null;
+  return {
+    roomId: view.room.id,
+    room: { name: view.room.name },
+    corners: roomOpenCornerRows(record).map((item) => ({
+      id: item.corner.id,
+      name: item.corner.name,
+      activityAt: item.latestMessage?.createdAt ?? item.stateAt,
+    })),
+  };
 }

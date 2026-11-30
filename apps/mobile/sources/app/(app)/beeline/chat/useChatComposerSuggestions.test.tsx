@@ -9,8 +9,20 @@ import {agentPresenceTier,mergeAgentPresenceBatch,type RoomAgentPresence} from '
 vi.mock('@/sync/transport',()=>({BuzzRigTransport:vi.fn()}));
 vi.mock('@/auth/buzz-identity-storage',()=>({loadBuzzIdentity:vi.fn()}));
 vi.mock('expo-haptics',()=>({selectionAsync:vi.fn(),notificationAsync:vi.fn()}));
-vi.mock('@/buzz/use-room-corners',()=>({useRoomCorners:()=>({view:null,record:null})}));
-vi.mock('@/buzz/room-corner-store',()=>({roomOpenCornerRows:()=>[]}));
+// `real` runs the actual corner hook and store, so a test can count reads.
+const corners=vi.hoisted(()=>({resident:{} as Record<string,any>,subscribed:[] as (string|undefined)[],real:false}));
+vi.mock('@/buzz/use-room-corners',async(load)=>{const actual=await load<typeof import('@/buzz/use-room-corners')>();return {useRoomCorners:(...args:Parameters<typeof actual.useRoomCorners>)=>{
+  if(corners.real)return actual.useRoomCorners(...args);
+  corners.subscribed.push(args[0]);
+  return {record:args[0]?corners.resident[args[0]]??null:null};
+}};});
+vi.mock('@/sync/transport/live-connection',()=>({sharedLiveConnection:()=>({register:async()=>()=>undefined})}));
+vi.mock('@/buzz/surface-storage',()=>({mobileSurfaceCache:{read:async()=>null,write:async()=>undefined},surfaceAddress:()=>undefined}));
+vi.mock('@/buzz/room-corner-store',async(load)=>{const actual=await load<typeof import('@/buzz/room-corner-store')>();return {...actual,
+  getRoomCorners:(roomId:string)=>corners.real?actual.getRoomCorners(roomId):corners.resident[roomId]??{openMore:[]},
+  roomCornerListView:(record:any)=>record.header&&record.rows?{room:record.header.room}:undefined,
+  roomOpenCornerRows:(record:any)=>[...(record.rows??[]),...record.openMore],
+};});
 vi.mock('@/components/buzz/StarPromptCard',()=>({useStarPrompt:()=>null}));
 vi.mock('./chat-surface-values',()=>({
   CHANNEL_MENTION_OPTION:{pubkey:'@channel',name:'Everyone',handle:'channel',kind:'agent'},
@@ -26,12 +38,13 @@ let tree:ReturnType<typeof create>;
 let current:ReturnType<typeof useChatComposerSuggestions>;
 let commands:ReturnType<typeof useChatComposerCommandController>;
 const no=()=>undefined;
-function Composer({text='@claude',members=[claude],presences={}}:{text?:string;members?:RoomRosterParticipant[];presences?:Record<string,RoomAgentPresence>}){
+function Composer({text='@claude',members=[claude],presences={},roomClient=null}:{text?:string;members?:RoomRosterParticipant[];presences?:Record<string,RoomAgentPresence>;roomClient?:object|null}){
   const room={room:{id:'room',workspaceId:'workspace'},members:members.map(member=>({
     identity:{pubkey:member.pubkey,kind:'agent',name:member.name,handle:member.handle},role:'member'})),
     latestAgentTurns:[],viewer:{permissions:{send:true}}};
   const [participants,,described]=useChatRoster([room as never,new Map(),[],null,'viewer',null,presences]);
-  const args=[{start:text.length,end:text.length},text,described,true,null,false,undefined,'room',null,[],
+  const args=[{start:text.length,end:text.length},text,described,true,null,false,undefined,'room',roomClient,
+    [{room:{id:'room',name:'design'},directMessage:false}],
     room,{},[],true,false,[],null];
   current=useChatComposerSuggestions(args as Parameters<typeof useChatComposerSuggestions>[0]);
   commands=useChatComposerCommandController({
@@ -44,7 +57,7 @@ function Composer({text='@claude',members=[claude],presences={}}:{text?:string;m
   });
   return null;
 }
-beforeEach(()=>Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true}));
+beforeEach(()=>{Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});corners.resident={};corners.subscribed=[];corners.real=false;});
 afterEach(()=>{if(tree)act(()=>tree.unmount());});
 
 it('offers @claude when an old disconnected session is cached despite a current connected server projection',()=>{
@@ -74,4 +87,39 @@ it('resolves the same @claude member for its command palette while its session i
 it.each(['online','offline'] as const)('offers login before any profile or command catalog read with %s presence',status=>{
   act(()=>{tree=create(<Composer text="@claude /login" presences={{[claude.pubkey]:{agentPubkey:claude.pubkey,status,observedAt}}}/>);});
   expect(commands.mentionAgentCommands).toEqual([{name:'login',description:'Sign in to this agent’s provider'}]);
+});
+
+it('shows a resident Room record’s threads on the first # frame, without waiting for its subscription',()=>{
+  corners.resident.room={header:{room:{id:'room',name:'design'}},openMore:[],
+    rows:[{corner:{id:'corner-1',name:'launch-plan'},stateAt:5}]};
+  const frames:string[][]=[];
+  function Probe(){React.useLayoutEffect(()=>{frames.push(current[14].matches.map(match=>match.token));});return null;}
+  act(()=>{tree=create(<><Composer text="#" roomClient={{}}/><Probe/></>);});
+  expect(frames[0]).toContain('design/launch-plan');
+  expect(new Set(frames.map(frame=>frame.join(',')))).toHaveLength(1);
+});
+
+it('keeps a cold Room’s corner read lazy until the first #',()=>{
+  act(()=>{tree=create(<Composer text="hello" roomClient={{}}/>);});
+  expect(corners.subscribed.filter(Boolean)).toEqual([]);
+  act(()=>tree.update(<Composer text="#" roomClient={{}}/>));
+  expect(current[14].matches.map(match=>match.token)).not.toContain('design/launch-plan');
+  expect(corners.subscribed.filter(Boolean)).toContain('room');
+});
+
+it('reuses a current resident record on the first # and reads a cold Room once',async()=>{
+  corners.real=true;
+  const store=await import('@/buzz/room-corner-store');
+  const view={room:{id:'room',name:'design'},corners:[{corner:{id:'corner-1',name:'launch-plan'},stateAt:5}]};
+  store.noteCornerLaneSubscribed('room');
+  store.applyCornerListRead('room',view as never,store.cornerReadMark('room'));
+  const warm={corners:vi.fn(async()=>view)};
+  await act(async()=>{tree=create(<Composer text="#" roomClient={warm}/>);});
+  expect(current[14].matches.map(match=>match.token)).toContain('design/launch-plan');
+  expect(warm.corners).not.toHaveBeenCalled();
+  act(()=>tree.unmount());
+  store.noteCornerLaneReleased('room');
+  const cold={corners:vi.fn(async()=>view)};
+  await act(async()=>{tree=create(<Composer text="#" roomClient={cold}/>);});
+  expect(cold.corners).toHaveBeenCalledTimes(1);
 });

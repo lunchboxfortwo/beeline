@@ -68,4 +68,45 @@ describe('Talk to agent', () => {
         expect(tree.root.findAllByType(Composer)).toHaveLength(1);
         expect(card.findAllByType(Composer)).toHaveLength(compact ? 0 : 1);
     });
+
+    it('compact: the transcript and pill share one bottom-aligned column with no measured offset', () => {
+        const tree = render(true, vi.fn(), true);
+        const byId = (id: string) => tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);
+        const column = byId('viewer-conversation-column');
+        expect(column.props).toMatchObject({ position: 'absolute', bottom: 12, justifyContent: 'flex-end' });
+        const transcript = byId('viewer-conversation-transcript');
+        // In flow above the pill: no absolute offset computed from an earlier pill height.
+        expect(transcript.props.position).toBeUndefined();
+        expect(transcript.props.bottom).toBeUndefined();
+        expect(transcript.props).toMatchObject({ marginBottom: "2", flexShrink: 1, maxHeight: 300 });
+        const pill = byId('viewer-conversation-pill');
+        expect(pill.props.onLayout).toBeUndefined();
+        // The pill frame takes its composer's height: a multiline draft grows it instead of being clipped.
+        expect(byId('viewer-conversation-pill-frame').props.flex).toBeUndefined();
+        const [above, below] = column.props.children;
+        expect(above.props.testID).toBe('viewer-conversation-transcript');
+        expect(below.props.children.props.testID).toBe('viewer-conversation-pill');
+    });
+
+    it('compact: lays out the composer at its open width from the first open frame, through rotation', () => {
+        let tree: any;
+        const dock = (open: boolean, composer: React.ReactNode = <Composer />) => (
+            <TalkDock compact open={open} onToggle={vi.fn()} bottom={12} maxTranscriptHeight={300} heading="h" showTranscript
+                error={null} entries={[{ id: 'a', speaker: 'You', text: 'Make it thinner.', mine: true }]} composer={composer} />
+        );
+        act(() => { tree = create(dock(false)); });
+        const byId = (id: string) => tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);
+        act(() => byId('viewer-conversation-dock').props.onLayout({ nativeEvent: { layout: { width: 390, height: 800 } } }));
+        act(() => tree.update(dock(true)));
+        // 390 less the 12 px margins, the pill's 1 px borders and the 44 px toggle; the pill's
+        // animated width only uncovers it, so the text never rewraps mid-animation.
+        expect(byId('viewer-conversation-composer').props).toMatchObject({ width: 390 - 24 - 2 - 44, flexShrink: 0 });
+        const transcript = byId('viewer-conversation-transcript').props;
+        // A multiline draft makes the pill taller; nothing above it is repositioned by hand.
+        act(() => tree.update(dock(true, <Composer key="tall" />)));
+        expect(byId('viewer-conversation-transcript').props.bottom).toBe(transcript.bottom);
+        act(() => byId('viewer-conversation-dock').props.onLayout({ nativeEvent: { layout: { width: 844, height: 390 } } }));
+        expect(byId('viewer-conversation-composer').props.width).toBe(844 - 24 - 2 - 44);
+        act(() => tree.unmount());
+    });
 });

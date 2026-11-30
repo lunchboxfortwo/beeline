@@ -1,0 +1,142 @@
+{
+  "tabs": {
+    "lines": [
+      {
+        "name": "page-Chats",
+        "at": 69836747,
+        "x": 0,
+        "y": 105,
+        "width": 411,
+        "height": 810
+      },
+      {
+        "name": "page-Chats",
+        "at": 69836782,
+        "x": 0,
+        "y": 105,
+        "width": 411,
+        "height": 701
+      },
+      {
+        "name": "page-Chats",
+        "at": 69844022,
+        "x": 0,
+        "y": 165,
+        "width": 411,
+        "height": 641
+      },
+      {
+        "name": "page-Team",
+        "at": 69848839,
+        "x": 0,
+        "y": 165,
+        "width": 411,
+        "height": 641
+      },
+      {
+        "name": "page-Team",
+        "at": 69848852,
+        "x": 0,
+        "y": 105,
+        "width": 411,
+        "height": 701
+      },
+      {
+        "name": "page-Chats",
+        "at": 69853425,
+        "x": 0,
+        "y": 105,
+        "width": 411,
+        "height": 701
+      },
+      {
+        "name": "page-Tasks",
+        "at": 69858082,
+        "x": 0,
+        "y": 105,
+        "width": 411,
+        "height": 701
+      }
+    ],
+    "stepStarts": [
+      2,
+      2,
+      3,
+      5,
+      6
+    ]
+  },
+  "artifact": {
+    "lines": [
+      {
+        "name": "card",
+        "at": 69866922,
+        "x": 16,
+        "y": 110,
+        "width": 379,
+        "height": 362
+      },
+      {
+        "name": "after-card",
+        "at": 69866922,
+        "x": 16,
+        "y": 485,
+        "width": 379,
+        "height": 23
+      },
+      {
+        "name": "card",
+        "at": 69867887,
+        "x": 16,
+        "y": 110,
+        "width": 379,
+        "height": 198
+      },
+      {
+        "name": "after-card",
+        "at": 69867888,
+        "x": 16,
+        "y": 321,
+        "width": 379,
+        "height": 23
+      }
+    ],
+    "stepStarts": [
+      4
+    ]
+  },
+  "repo": {
+    "lines": [
+      {
+        "name": "sheet-row",
+        "at": 69878494,
+        "x": 0,
+        "y": 52,
+        "width": 411,
+        "height": 47
+      },
+      {
+        "name": "sheet-row",
+        "at": 69884150,
+        "x": 0,
+        "y": 0,
+        "width": 411,
+        "height": 47
+      }
+    ],
+    "stepStarts": [
+      1,
+      2
+    ]
+  },
+  "talk": {
+    "lines": [],
+    "stepStarts": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  }
+}

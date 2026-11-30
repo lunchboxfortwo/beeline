@@ -110,6 +110,8 @@ it('owns open/close renders and resets the repository draft on reopening', () =>
   act(() => renderer.root.findByProps({ testID: 'room-repo-row' }).props.onPress());
   expect(onLoad).toHaveBeenCalledOnce();
   expect(renderer.root.findAllByType('RepositoryChoice')).toHaveLength(1);
+  // The sheet lays the owner menu out in flow, so it never grows after layout.
+  expect(renderer.root.findByType('RepositoryChoice').props.ownerMenuInFlow).toBe(true);
   // Reproduction CHAT-REPO-1: opening the list used to update the entire chat,
   // then mount its virtualized rows inside the sheet's ScrollView.
   act(() => renderer.root.findByType('RepositoryChoice').props.onOpenList());

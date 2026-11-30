@@ -1,0 +1,122 @@
+[
+ {
+  "build": "branch",
+  "scheme": "light",
+  "settled": []
+ },
+ {
+  "build": "main",
+  "scheme": "dark",
+  "settled": [
+   "3-team"
+  ]
+ },
+ {
+  "build": "main",
+  "scheme": "light",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "dark",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "dark",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "dark",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "dark",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "dark",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "light",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "light",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "light",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "light",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "light",
+  "settled": []
+ },
+ {
+  "build": "branch",
+  "scheme": "light",
+  "settled": []
+ },
+ {
+  "build": "main",
+  "scheme": "dark",
+  "settled": []
+ },
+ {
+  "build": "main",
+  "scheme": "dark",
+  "settled": [
+   "3-team"
+  ]
+ },
+ {
+  "build": "main",
+  "scheme": "dark",
+  "settled": []
+ },
+ {
+  "build": "main",
+  "scheme": "dark",
+  "settled": [
+   "3-team"
+  ]
+ },
+ {
+  "build": "main",
+  "scheme": "light",
+  "settled": []
+ },
+ {
+  "build": "main",
+  "scheme": "light",
+  "settled": [
+   "3-team"
+  ]
+ },
+ {
+  "build": "main",
+  "scheme": "light",
+  "settled": [
+   "3-team"
+  ]
+ },
+ {
+  "build": "main",
+  "scheme": "light",
+  "settled": []
+ }
+]

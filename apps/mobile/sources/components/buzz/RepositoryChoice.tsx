@@ -4,11 +4,11 @@ import { Button } from './Button';
 import { ErrorBanner } from './ErrorBanner';
 import { HullActionSheetRow } from './HullActionSheet';
 import { HULL_SHEET_ROW_HEIGHT } from '@/buzz/hull-sheet-layout';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
 import type { GitHubInstallationAccess } from '@beeline/buzz-client';
 import { githubFullNameFromInput, type RepoCandidate } from '@/buzz/room-repo-picker';
-import { Copy, STEP, T } from '@/ui/grammar';
+import { Copy, T } from '@/ui/grammar';
 
 export type RepoMode = 'none' | 'link' | 'create';
 
@@ -124,11 +124,12 @@ type Props = {
   error?: string | null;
   notice?: string | null;
   /**
-   * Grow the block upward so the owner menu, which hangs over the switch,
-   * fits inside it. For a sheet with nothing above the switch for the menu to
-   * cover, which would otherwise clip it.
+   * Lay the owner menu out in flow, between the switch and the owner row,
+   * instead of hanging it over the switch. For a sheet with nothing above the
+   * switch for the menu to cover: the sheet takes the menu's height in the
+   * same layout pass, so the Repository heading never moves.
    */
-  reserveOwnerMenuSpace?: boolean;
+  ownerMenuInFlow?: boolean;
 };
 
 /**
@@ -156,10 +157,8 @@ export function RepositoryChoice({
   onLinkInstead,
   error,
   notice,
-  reserveOwnerMenuSpace = false,
+  ownerMenuInFlow = false,
 }: Props) {
-  const [menuHeight, setMenuHeight] = useState(0);
-  const [headHeight, setHeadHeight] = useState(0);
   const connectRow = <IndexRow title="GitHub" value="Connect GitHub" chevron="right"
     disabled={busy || !onConnect} onPress={onConnect} testID={`${p}-github-connect`} />;
   const loadingRow = <IndexRow title="Loading GitHub…" tone="quiet" testID={`${p}-repo-loading`} />;
@@ -180,15 +179,11 @@ export function RepositoryChoice({
   </YStack>;
 
   const ownerMenu = (
-    // The owner menu hangs above the row it changes and covers the switch.
+    // The owner menu sits above the row it changes: in flow, or hanging over the switch.
     <YStack
-      onLayout={(event) => setMenuHeight(event.nativeEvent.layout.height)}
-      position="absolute"
-      left={0}
-      right={0}
-      bottom="100%"
-      marginBottom="1"
-      zIndex={3}
+      {...(ownerMenuInFlow
+        ? { marginBottom: '1' as const }
+        : { position: 'absolute' as const, left: 0, right: 0, bottom: '100%' as const, marginBottom: '1' as const, zIndex: 3 })}
       padding="1"
       borderWidth={1}
       borderColor="strongStroke"
@@ -235,20 +230,11 @@ export function RepositoryChoice({
   };
 
   const menuShown = ownerMenuOpen && mode === 'create' && githubConnected;
-  // The menu ends `xs` above the slot, which starts `sm` below the switch.
-  const reserved =
-    reserveOwnerMenuSpace && menuShown
-      ? Math.max(0, menuHeight + STEP['1'] - headHeight - STEP['2'])
-      : 0;
 
   return (
     <IndexRowInsetContext.Provider value="flush">
     <YStack paddingVertical="2">
-      {reserved > 0 && <YStack height={reserved} testID={`${p}-owner-menu-space`} />}
-      <YStack
-        onLayout={(event) => setHeadHeight(event.nativeEvent.layout.height)}
-        testID={`${p}-repo-head`}
-      >
+      <YStack testID={`${p}-repo-head`}>
         {/* Open, the label keeps the place and the type of the closed sheet row. */}
         <YStack paddingVertical="2" justifyContent="center">
           <Copy>Repository</Copy>
