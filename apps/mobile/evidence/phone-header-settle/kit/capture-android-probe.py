@@ -27,7 +27,7 @@ The build uses its own URL scheme, so its sign-in link cannot open in another
 Beeline build on a shared emulator. Each adb call times out after 60 s.
 Exits non-zero if any step is unverified.
 """
-import json, os, re, subprocess, sys, time
+import hashlib, json, os, re, subprocess, sys, time
 import xml.etree.ElementTree as ET
 import cv2
 import numpy as np
@@ -162,11 +162,49 @@ if not ANALYZE:
         backs = [('back-key', lambda: adb('shell', 'input', 'keyevent', '4')),
                  ('back-button', lambda: tap((90, 244, 90, 244))),
                  ('back-swipe', lambda: adb('shell', 'input', 'swipe', '2', '1200', '800', '1200', '300'))]
+
+        def probe_states(chunk):
+            return [json.loads(l[l.index('{'):l.rindex('}') + 1]) for l in chunk.splitlines() if 'HDRPROBE ' in l]
+
+        def chat_opened():
+            # The overlay hides (h is null) once a chat route is on top.
+            return any(state['h'] is None for state in probe_states(chunks[-1]))
+
+        def open_chat(name):
+            # Tap the middle of the first row, from its measured layout (the
+            # overlay's top is the screen's top), until the chat is on top.
+            mark(name)
+            for attempt in range(3):
+                state = probe_states(''.join(chunks))[-1]
+                y = (state['r'][1] - state['h'][1] + state['r'][3] / 2) * density
+                tap((540, int(y), 540, int(y)))
+                time.sleep(2.5)
+                drain()
+                if chat_opened():
+                    screenshot(f'steps/{name}')
+                    return
+                print(f'{name}: tap {attempt + 1} did not open the chat', flush=True)
+            screenshot(f'steps/{name}')
+            raise RuntimeError(f'{name}: the chat did not open; not pressing Back')
+
+        density = int(re.findall(r'\d+', adb('shell', 'wm', 'density'))[-1]) / 160
         for index, (name, back) in enumerate(backs):
-            # The first row, Rig room 001, under the resting header.
-            step(f'{11 + 2 * index}-open-chat', lambda: tap((500, 330, 500, 330)), 3)
+            open_chat(f'{11 + 2 * index}-open-chat')
             step(f'{12 + 2 * index}-{name}', back, 3)
-            screenshot(f'4-after-{name}')
+
+        # Deep-link starts on the signed-in app: cold into a chat, back out to
+        # Chats (the header's display comes back on after a deep-link start), and
+        # cold into Chats.
+        room = hashlib.sha256(b'beeline-latency-rig:room-200-0').hexdigest()
+        room = f'{room[:8]}-{room[8:12]}-4{room[13:16]}-8{room[17:20]}-{room[20:32]}'
+
+        def cold(link):
+            adb('shell', 'am', 'force-stop', package)
+            adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', link, package)
+
+        step('17-cold-chat-link', lambda: cold(f'{scheme_name}://beeline/chat/{room}'), 6)
+        step('18-back-from-cold-chat', lambda: adb('shell', 'input', 'keyevent', '4'), 3)
+        step('19-cold-chats-link', lambda: cold(f'{scheme_name}://beeline/channels'), 6)
         mark('end')
         drain()
         log = ''.join(chunks)
@@ -222,8 +260,10 @@ def expected(name, f):
         return at_rest and r is None
     if 'scroll-under' in name:
         return at_rest and (r is None or r[1] < rest_row)
-    if 'open-chat' in name:
+    if 'open-chat' in name or 'cold-chat-link' in name:
         return h is None
+    if 'cold-chats-link' in name:
+        return at_rest and bool(r)
     return False
 
 

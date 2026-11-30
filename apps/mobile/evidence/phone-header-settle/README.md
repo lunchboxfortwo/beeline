@@ -55,9 +55,27 @@ step in logcat and computes overlap, bare-header and jump frames per step.
 bash apps/mobile/evidence/phone-header-settle/kit/live-android.sh <out> 127.0.0.1:5037 emulator-5554 app.usebeeline.hdrsettle hdrsettle main=<main apk> branch=<branch apk>
 ```
 
-Status: not yet captured. In the runs so far, the cold deep-link launch reached
-Chats on both builds. Then the shared emulator was in use by another session.
-Its UI automation crashed this script's `uiautomator dump`
-(`UiAutomationService already registered`), and the system dark-mode setting
-changed in the middle of a run. The capture needs the emulator to itself for
-about 15 minutes.
+Each step must log a new probe state and end on the screen its action
+targets, or the run fails; the per-step screenshot is checked for magenta
+inside the header (the instrumented build paints a magenta band under the
+overlay). A chat is opened by tapping the first row's measured middle, retried
+until the overlay hides; if no chat opens the run stops instead of pressing
+Back. Steps 17-19 start the signed-in app cold from deep links: into a chat,
+Back to Chats, and into Chats.
+
+### First runs (01:04-01:18 ET, `captures/android-*`)
+
+| step | main (Bone, Obsidian) | branch (Bone, Obsidian) |
+| --- | --- | --- |
+| Open Search: frames with the row above the header's bottom | 1, 1 | 0, 0 |
+| Magenta inside the header | 3,240 px at rest, 23,760 px with Search open | 0 on every step |
+| Search close/reopen, tab switches, scroll | no overlap | no overlap |
+| Back key / Back button / edge swipe | Bone: 0 overlap, no jump, 1 frame with no header each; Obsidian: chat did not open | chat did not open |
+
+Those runs tapped a fixed point to open a chat, and it did not register in
+three of the four runs, so the back-outs after it are marked unverified. The
+next run uses the measured, retried tap above.
+
+The review sign-in link failed on most cold starts and worked when opened
+again on the running app. That is the review sign-in route, outside this
+change; steps 17-19 cover deep-link starts after sign-in.
