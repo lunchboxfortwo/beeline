@@ -21,6 +21,7 @@ import {
   getRoomCorners,
   hydrateRoomCorners,
   noteCornerReadStarted,
+  noteRoomCornersChanged,
   roomCornerListView,
   roomOpenCornerRows,
   shareCornerRead,
@@ -246,6 +247,13 @@ export function useCornerHeaderItem(
   client?: CornersClient | null,
 ): CornerDisplayItem | undefined {
   const { record } = useRoomCorners(parentId, client, false);
+  // The parent still lists this archived corner as open, so its rows missed
+  // the archive; read them again so the Room's thread list drops it too.
+  const heldOpen = archived && Boolean(record &&
+    roomOpenCornerRows(record).some((item) => item.corner.id === cornerId));
+  useEffect(() => {
+    if (parentId && heldOpen) noteRoomCornersChanged(parentId);
+  }, [heldOpen, parentId]);
   if (!parentId) return undefined;
   return cornerHeaderItem(record ? findRoomCornerRow(record, cornerId) : undefined, archived);
 }

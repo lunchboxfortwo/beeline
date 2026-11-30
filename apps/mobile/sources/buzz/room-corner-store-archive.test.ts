@@ -1,0 +1,68 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CornerListItem, CornerListView } from '@beeline/api-contract/phone';
+
+vi.mock('@/sync/transport/phone-live-events', () => ({ subscribePhoneLiveEvents: () => () => undefined }));
+vi.mock('@/sync/client-reset', () => ({ subscribeClientReset: () => () => undefined }));
+
+const store = await import('./room-corner-store');
+const { cornerHeaderItem } = await import('./corner-display-state');
+
+const ROOM = 'room-1';
+
+function row(id: string, state: CornerListItem['state'] = 'idle'): CornerListItem {
+  return {
+    corner: { id, name: id },
+    state,
+    lifecycle: { lifecycle: 'unknown', checks: 'unknown' },
+  } as unknown as CornerListItem;
+}
+
+function view(corners: CornerListItem[]): CornerListView {
+  return { corners } as unknown as CornerListView;
+}
+
+function summaryOf(ids: string[]) {
+  return { room: { id: ROOM }, cornerCount: ids.length,
+    openCorners: ids.map((id) => ({ id, name: id, state: 'idle' })) } as never;
+}
+
+describe('open rows after a thread is archived elsewhere', () => {
+  beforeEach(() => store.resetRoomCornerStore());
+
+  it('asks for a fresh read when a newer summary drops a held open row', () => {
+    store.applyCornerListRead(ROOM, view([row('a', 'review'), row('b')]), store.cornerReadMark(ROOM));
+    expect(store.getRoomCorners(ROOM).wantsRead).toBe(false);
+    // The Room list read started after the rows: the archived thread `a` is gone.
+    store.applyChatListCorners([summaryOf(['b'])], store.cornerStoreClock());
+    expect(store.getRoomCorners(ROOM).wantsRead).toBe(true);
+    expect(store.getRoomCorners(ROOM).summary?.cornerCount).toBe(1);
+  });
+
+  it('leaves rows alone when a newer summary agrees with them', () => {
+    store.applyCornerListRead(ROOM, view([row('a', 'review'), row('b')]), store.cornerReadMark(ROOM));
+    store.applyChatListCorners([summaryOf(['a', 'b'])], store.cornerStoreClock());
+    expect(store.getRoomCorners(ROOM).wantsRead).toBe(false);
+  });
+
+  it('ignores a summary older than the held rows', () => {
+    const before = store.cornerStoreClock();
+    store.applyCornerListRead(ROOM, view([row('a', 'review'), row('b')]), store.cornerReadMark(ROOM));
+    store.applyChatListCorners([summaryOf(['b'])], before);
+    expect(store.getRoomCorners(ROOM).wantsRead).toBe(false);
+  });
+});
+
+describe('corner header state', () => {
+  it('shows archived when the server says archived, even over a stale review row', () => {
+    expect(cornerHeaderItem(row('a', 'review'), true)?.state).toBe('archived');
+  });
+
+  it('keeps review for a thread that is not archived', () => {
+    expect(cornerHeaderItem(row('a', 'review'), false)?.state).toBe('review');
+  });
+
+  it('shows archived with no row yet', () => {
+    expect(cornerHeaderItem(undefined, true)?.state).toBe('archived');
+    expect(cornerHeaderItem(undefined, false)).toBeUndefined();
+  });
+});

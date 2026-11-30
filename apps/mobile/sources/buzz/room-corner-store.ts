@@ -381,8 +381,28 @@ export function applyChatListCorners(
       { cornerCount: item.cornerCount, openCorners: item.openCorners ?? [] },
       readStartedAt,
     );
-    if (next !== current) write(item.room.id, next);
+    if (next === current) continue;
+    write(item.room.id, openRowsDisagree(next, readStartedAt)
+      ? { ...next, current: false, wantsRead: true }
+      : next);
   }
+}
+
+/**
+ * A whole summary read after the held open rows that disagrees with them
+ * proves the rows missed a change, such as a thread archived while nobody
+ * held the Room's lane. Only a complete held set is compared.
+ */
+function openRowsDisagree(held: Entry, summaryStartedAt: number): boolean {
+  const summary = held.summary;
+  if (!summary || !held.rows || held.nextOpen) return false;
+  if (summaryStartedAt <= Math.max(held.changedAt, held.rowsReadAt ?? 0)) return false;
+  const rows = roomOpenCornerRows(held);
+  if (rows.length !== summary.cornerCount) return true;
+  // A preview that lists every open thread must name the same threads.
+  if (summary.openCorners.length !== summary.cornerCount) return false;
+  const ids = new Set(summary.openCorners.map((corner) => corner.id));
+  return rows.some((row) => !ids.has(row.corner.id));
 }
 
 /** A new identity must not see the last one's corners, nor a read started for it. */
