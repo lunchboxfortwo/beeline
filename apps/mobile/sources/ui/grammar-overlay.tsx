@@ -29,9 +29,9 @@ const KEYBOARD_BODY = { flex: 1 } as const;
 
 export function KeyboardChatBody({ interactiveDismiss, children }: { interactiveDismiss: boolean; children: React.ReactNode }) {
     if (interactiveDismiss) {
-        return <KeyboardGestureArea interpolator="ios" style={KEYBOARD_BODY}>{children}</KeyboardGestureArea>;
+        return <KeyboardGestureArea nativeID="chat-keyboard-body" interpolator="linear" style={KEYBOARD_BODY}>{children}</KeyboardGestureArea>;
     }
-    return <YStack flex={1}>{children}</YStack>;
+    return <YStack nativeID="chat-keyboard-body" flex={1}>{children}</YStack>;
 }
 
 /** Float the chat footer inside the space between the header and keyboard. */
@@ -43,15 +43,25 @@ export function KeyboardChatFooter({ native, ...props }: ChatLayerProps & { nati
 
 function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children }: ChatLayerProps) {
     const { height, progress } = useReanimatedKeyboardAnimation();
-    const bounds = useAnimatedStyle(() => ({ bottom: -height.value - keyboardOffset * progress.value }));
+    // Keep the footer's layout origin fixed. Moving a Yoga edge can round its
+    // measured height differently on adjacent frames and trigger an extra scroll.
+    const translate = useAnimatedStyle(() => ({
+        transform: [{ translateY: height.value + keyboardOffset * progress.value }],
+    }));
+    // Keep tall menus inside the visible area without relaying out the translated layer.
+    const clearance = useAnimatedStyle(() => ({ height: -height.value - keyboardOffset * progress.value }));
+    const { scale } = useWindowDimensions();
     const footer = useAnimatedRef<Animated.View>();
     useFrameCallback(() => {
         const layout = measure(footer);
-        if (layout && chromeHeight.value !== layout.height) chromeHeight.value = layout.height;
+        if (layout && Math.abs(chromeHeight.value - layout.height) * scale > 1) {
+            chromeHeight.value = layout.height;
+        }
     });
     return (
-        <Animated.View pointerEvents="box-none" style={[CHAT_LAYER, { justifyContent: 'flex-end' }, bounds]}>
-            <Animated.View ref={footer} collapsable={false} style={{ flexShrink: 1 }}>{children}</Animated.View>
+        <Animated.View pointerEvents="box-none" style={[CHAT_LAYER, { bottom: 0, justifyContent: 'flex-end' }, translate]}>
+            <Animated.View pointerEvents="none" style={clearance} />
+            <Animated.View nativeID="chat-keyboard-footer" ref={footer} collapsable={false} style={{ flexShrink: 1 }}>{children}</Animated.View>
         </Animated.View>
     );
 }

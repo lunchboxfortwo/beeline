@@ -21,6 +21,7 @@ import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
 import type { SharedValue } from 'react-native-reanimated';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { YStack } from 'tamagui';
+import { AndroidChatScrollView, hasAndroidChatChrome } from '@/ui/grammar-chat-keyboard';
 import { ContainedList } from '@/ui/grammar';
 import type { ChatDisplayMessage } from './room-view-presentation';
 
@@ -640,6 +641,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     return <YStack onLayout={handleFooterLayout}>{content}</YStack>;
   }, [ListHeaderComponent, handleFooterLayout]);
 
+  const nativeChrome = Platform.OS === 'android' && hasAndroidChatChrome && !!extraContentPadding;
   const initialScrollIndex =
     pinTailOnLayout && !pinTailOnLayout() ? undefined : initialScrollIndexRef.current;
 
@@ -650,11 +652,16 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       {...props}
       {...(Platform.OS !== 'web' && {
         renderScrollComponent: KeyboardChatScrollView,
+        ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView, chromePadding: extraContentPadding }),
         keyboardLiftBehavior: readingHistory ? 'never' : 'whenAtEnd',
         inverted: false,
         offset: keyboardOffset,
         extraContentPadding,
-        onContentInsetChange,
+        ...(nativeChrome ? {
+          freeze: true,
+          chromePinThreshold: keyboardPinThreshold,
+          onNativeChromeInset: onContentInsetChange,
+        } : { onContentInsetChange }),
       })}
       ref={flashListRef}
       data={chronologicalData}

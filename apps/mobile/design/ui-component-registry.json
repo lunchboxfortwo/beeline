@@ -553,7 +553,10 @@
     "components/UpdateReadyPrompt.tsx": [
       "UpdateReadyPrompt"
     ],
-    "ui/grammar-chat-keyboard.tsx": [],
+    "ui/grammar-chat-keyboard.tsx": [
+      "AndroidChatScrollView",
+      "list"
+    ],
     "ui/grammar-image.tsx": [
       "PixelImage"
     ],

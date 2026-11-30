@@ -14,6 +14,7 @@ const flashMock = vi.hoisted(() => ({
 }));
 
 const platform = vi.hoisted(() => ({ OS: 'android' }));
+vi.mock('../../modules/chat-chrome', () => ({ ChatChromeHost: 'ChatChromeHost' }));
 vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView' }));
 vi.mock('react-native', () => ({
   Platform: platform,
@@ -627,7 +628,9 @@ it('passes live chrome padding and keyboard lift behavior only to the native scr
     expect(list().props.extraContentPadding).toBe(padding);
     expect(list().props.offset).toBe(24);
     expect(list().props.keyboardLiftBehavior).toBe('whenAtEnd');
-    act(() => list().props.onContentInsetChange({ bottom: 240 }));
+    expect(list().props.freeze).toBe(true);
+    expect(list().props.onContentInsetChange).toBeUndefined();
+    act(() => list().props.onNativeChromeInset({ bottom: 240 }));
     expect(ref.current?.getViewportHeight()).toBe(360);
     // Android reports the final inset before the native scroll reaches it.
     // A second intermediate frame must not jump ahead to the final offset.
@@ -638,6 +641,14 @@ it('passes live chrome padding and keyboard lift behavior only to the native scr
     flashMock.scrollToOffset.mockClear();
     act(() => scroll(1300));
     expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
+    expect(list().props.ScrollViewComponent).toBeDefined();
+    expect(list().props.chromePadding).toBe(padding);
+    platform.OS = 'ios';
+    act(() => renderer!.update(render()));
+    expect(list().props.ScrollViewComponent).toBeUndefined();
+    expect(list().props.freeze).toBeUndefined();
+    expect(list().props.onContentInsetChange).toBeTypeOf('function');
+    expect(list().props.extraContentPadding).toBe(padding);
     platform.OS = 'web';
     act(() => renderer!.update(render()));
     expect(list().props.renderScrollComponent).toBeUndefined();
@@ -661,7 +672,7 @@ it('keeps native jumps, row visibility and keyboard lift in visible transcript c
   });
   const list = () => renderer!.root.findByType('flash-list');
   act(() => {
-    list().props.onContentInsetChange({ bottom: 240 });
+    list().props.onNativeChromeInset({ bottom: 240 });
     list().props.onViewableItemsChanged({
       viewableItems: [data[1], data[0]].map((item, index) => ({ key: item.id, item, index, isViewable: true })),
       changed: [],
