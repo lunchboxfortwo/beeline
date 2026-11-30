@@ -9,7 +9,6 @@ import type { CodexPromptDelivery } from './codex-prompt-delivery.js';
 import type { CornerGitHubCli } from './corner-github-auth.js';
 import { renderFreeAgentCheckpoint,type FreeAgentCheckpoint } from './free-agent-continuation.js';
 import { harnessHonorsSessionSystemPrompt } from './harness-capabilities.js';
-import { HOST_EMULATOR_RULE } from './host-emulator.js';
 import type { MachineHost } from './machine-host.js';
 import { agentToolsFor,placeBeelineApps } from './minimal-tool-surface.js';
 import { nonhumanSilentWake } from './silent-wake.js';
@@ -290,7 +289,6 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
       'dm.place': 'A DM is a driving surface for work across every chat the agent belongs to.',
       'corner.worktree': 'Every agent in a code thread must know its branch and target, whether or not it writes code.',
       'corner.write-places': 'A thread agent saved files in the read-only thread folder, hit read-only errors and asked for host grants because nothing said where it could write.',
-      'core.android': 'Host emulator use requires permission; the helper never owns an emulator.',
       'corner.repo-less': 'A repo-less thread has no repository; the agent delivers files, not commits.',
     },
     budgetBytes: 1_360,
@@ -331,7 +329,6 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
             ? 'Repository context loads through read(facet:session). Before repository work, call read(facet:session,name:prepare) for GitHub setup and workspace to create your isolated checkout; use the branch and target it returns. If the tool confirms there is no linked repository, create files in this thread and deliver them with post_artifact.'
             : `You are in an isolated git worktree on ${worktree?.featureBranch ?? 'the feature branch'}, targeting ${worktree?.targetBranch ?? 'the target branch'}.`),
         surface === 'code-corner' && CORNER_WRITE_PLACES_RULE,
-        HOST_EMULATOR_RULE,
         surface === 'repo-less-corner' &&
           "This is a repo-less thread with no repository checkout and no GitHub workflow. Work in this thread's writable workspace: create files with your native tools (or use scratch_io when mounted), then send them with post_artifact.\nDo not initialize a repository, create a branch, commit, push, open a pull request, or wait for GitHub checks.",
       ),

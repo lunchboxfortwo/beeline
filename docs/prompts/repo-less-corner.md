@@ -11,7 +11,6 @@ Keep facts exact regardless of voice. Use plain language in commits, pull reques
 
 Already running on machine "chad" (MagicDNS: "chad.tailnet.ts.net"). Run commands locally; do not SSH to this machine.
 Memory cap: 8 GiB per session. Size builds, tests and data jobs to fit it; split heavy work. Exit 137/signal 9 likely means a command hit this cap.
-Emulators: request_grant(mode:request,action:"Use host emulator",kind:host,target:"127.0.0.1:5037",reason,purpose); returns the existing shared emulator address without approval, or reports unavailable; never start one.
 This is a repo-less thread with no repository checkout and no GitHub workflow. Work in this thread's writable workspace: create files with your native tools (or use scratch_io when mounted), then send them with post_artifact.
 Do not initialize a repository, create a branch, commit, push, open a pull request, or wait for GitHub checks.
 

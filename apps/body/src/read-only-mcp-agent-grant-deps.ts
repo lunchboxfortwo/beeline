@@ -1,12 +1,11 @@
 import { normalizeApprovalIntent } from '@beeline/api-contract/phone';
 import { type SecretResolver, operatorSecretResolver, storeOperatorSecret } from "./grant-runner.js";
 import { pathGrantAllowsWrite } from '@beeline/api-contract/agent-grants';
-import { type CommandGrantRule, type CommandGrantScript, interpreterScriptArgument, isRequestableAgentGrantKind, REQUESTABLE_AGENT_GRANT_KINDS, AGENT_GRANT_TARGET_MAX_LENGTH, parseCommandGrantTarget, AGENT_GRANT_REASON_MAX_LENGTH, HOST_EMULATOR_TARGET, AGENT_GRANT_VERBS, type AgentGrantEscalation, formatGrantEscalationReason, isSharedAssetCategory, SHARED_ASSET_CATEGORIES, COMMAND_SECRET_NAME, parseHostGrantTarget } from "@beeline/api-contract/agent-grants";
+import { type CommandGrantRule, type CommandGrantScript, interpreterScriptArgument, isRequestableAgentGrantKind, REQUESTABLE_AGENT_GRANT_KINDS, AGENT_GRANT_TARGET_MAX_LENGTH, parseCommandGrantTarget, AGENT_GRANT_REASON_MAX_LENGTH, AGENT_GRANT_VERBS, type AgentGrantEscalation, formatGrantEscalationReason, isSharedAssetCategory, SHARED_ASSET_CATEGORIES, COMMAND_SECRET_NAME, parseHostGrantTarget } from "@beeline/api-contract/agent-grants";
 import { resolveGrantCommand, isNativeGrantExecutable, installedGrantExecutable } from "./grant-script.js";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { hostEmulatorSerials } from "./machine-control.js";
 import { sandboxDevicePath } from "./bwrap-sandbox.js";
 import { findChromiumPage } from "./browser-share.js";
 import { startHostedBrowserShare } from "./browser-share-host.js";
@@ -31,8 +30,6 @@ export interface AgentGrantDeps {
   scriptEnv?: NodeJS.ProcessEnv;
   /** Test seam for reading those bytes. */
   readScript?: (path: string) => Buffer;
-  /** Read-only probe of the already running host adb server. */
-  hostEmulators?: () => Promise<string[]>;
   /**
    * Where a command grant's named secrets resolve from, at ask time and for
    * `list_grants`. Defaults to the operator key store, secrets.json, then the
@@ -166,7 +163,7 @@ export async function requestGrant(
         `secret ${target} is not in the operator key store or the daemon environment, so a grant for it could never be used. Store it first with store_secret.`,
       );
   }
-  if (kind === 'host' && target !== HOST_EMULATOR_TARGET && !parseHostGrantTarget(target))
+  if (kind === 'host' && !parseHostGrantTarget(target))
     throw new Error(
       `a host grant names one SSH login as user@host, and ${target} is not one. ` +
         'Ask for user@host to run ssh commands there, or ask with kind:command for the exact argv you need.',
@@ -199,14 +196,6 @@ export async function requestGrant(
           'Store it first with store_secret (the value is written into the daemon key store and never echoed), or drop the --with suffix.',
       );
     }
-  }
-  if (kind === 'host' && target === HOST_EMULATOR_TARGET) {
-    let serials: string[];
-    try { serials = await (deps.hostEmulators ?? hostEmulatorSerials)(); }
-    catch { serials = []; }
-    if (!serials.length)
-      return 'Host emulator unavailable: no running host emulator is available; nothing was started. Ask the host owner to make a running emulator available, then call request_grant again. Do not use an emulator and say so in your reply.';
-    return `Host emulator available at ${target}: ${serials.map((serial) => `adb -H 127.0.0.1 -P 5037 -s ${serial} get-state`).join('; ')}. Run one returned get-state command and expect device before proof; keep its -H, -P and -s options on every adb command. If the device disappears, call request_grant again for the current address instead of reusing an old serial. Use this existing shared emulator only; the helper never starts or manages it.`;
   }
   const result = await deps.execute('requestAgentGrant', {
     roomId: deps.roomId,
@@ -271,7 +260,7 @@ export async function requestGrant(
     (kind === 'mcp'
       ? 'the approval wake continues this session; read(facet:session) shows the route load result, then use it with your session tools without restarting or scheduling another turn.'
       : 'you will be woken with the answer.') +
-    (kind === 'host' && target !== HOST_EMULATOR_TARGET
+    (kind === 'host'
       ? ` Once approved, in this same session: ${hostGrantUse(target)}`
       : kind === 'secret'
         ? ` Once approved, in this same session: ${secretGrantUse(target)}`

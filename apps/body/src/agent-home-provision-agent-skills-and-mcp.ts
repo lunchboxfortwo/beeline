@@ -566,6 +566,7 @@ export function hostImportedMcpDeclarations(
         declarations[name] = recordValue(value) ?? {};
     }
   };
+  add(readImportedMcpServers('json', resolve(operatorHome, '.config/beeline/host-mcp.json')));
   for (const config of importedMcpConfigs(input.agentKind)) {
     add(readImportedMcpServers(config.format, resolve(operatorHome, config.source)));
   }

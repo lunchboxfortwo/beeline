@@ -364,11 +364,11 @@ it('preapproves a short list of read-only gh and git commands and still asks nea
 });
 
 
-it.each([false, true])('outside-resource auto authority follows effective yolo=%s, except shared emulator/cache retirement', yolo => {
+it.each([false, true])('outside-resource auto authority follows effective yolo=%s, except retired caches', yolo => {
   for (const kind of ['path', 'secret', 'device', 'command', 'mcp'] as const)
     expect(agentGrantAutoApproves({ kind, target: '/host/resource', yolo })).toBe(yolo);
   expect(agentGrantAutoApproves({ kind: 'host', target: 'do@100.126.74.60', yolo })).toBe(false);
-  expect(agentGrantAutoApproves({ kind: 'host', target: '127.0.0.1:5037', yolo })).toBe(true);
+  expect(agentGrantAutoApproves({ kind: 'host', target: 'localhost:1234', yolo })).toBe(false);
   expect(agentGrantAutoApproves({ kind: 'mcp', target: 'app:foreign', ownApp: false, yolo })).toBe(false);
   expect(agentGrantAutoApproves({ kind: 'command', target: 'cat .env', escalations: ['credential'], yolo })).toBe(false);
   expect(agentGrantAutoApproves({ kind: 'command', target: 'python3 task.py', escalations: ['unseen-script'], yolo })).toBe(false);

@@ -1,5 +1,5 @@
 import { beelineManagedSkills as managedSkillsForSilence } from '@beeline/api-contract/beeline-guides';
-import { describe, expect, it, PROMPT_SURFACES, SESSION_SECTIONS, SESSION_BUDGET_BYTES, TURN_SECTIONS, assembleSessionPrompt, assembleTurnPrompt, sessionSections, CORNER_REVIEWER_SESSION_INSTRUCTION, CORNER_CHECKS_NUDGE, cornerMergeInstruction, cornerReviewerInstruction, cornerHasRepositoryWork, CORNER_REVIEWER_AUTHOR_MERGE, renderReplyContext, HOST_EMULATOR_RULE, beelineConnectSkillMarkdown, beelineManagedSkills, beelineReviewSkillMarkdown, soul, repositoryBrief, SESSION_VARIANTS, memory, TURN_VARIANTS, codexOf, sentences, repeatedTopics, fixtureScope4, fixtureScope5, fixtureScope6, fixtureScope9, fixtureScope10 } from './test-support-prompt-assembly.test-support.js';
+import { describe, expect, it, PROMPT_SURFACES, SESSION_SECTIONS, SESSION_BUDGET_BYTES, TURN_SECTIONS, assembleSessionPrompt, assembleTurnPrompt, sessionSections, CORNER_REVIEWER_SESSION_INSTRUCTION, CORNER_CHECKS_NUDGE, cornerMergeInstruction, cornerReviewerInstruction, cornerHasRepositoryWork, CORNER_REVIEWER_AUTHOR_MERGE, renderReplyContext, beelineConnectSkillMarkdown, beelineManagedSkills, beelineReviewSkillMarkdown, soul, repositoryBrief, SESSION_VARIANTS, memory, TURN_VARIANTS, codexOf, sentences, repeatedTopics, fixtureScope4, fixtureScope5, fixtureScope6, fixtureScope9, fixtureScope10 } from './test-support-prompt-assembly.test-support.js';
 import * as promptRules from "./prompt-assembly.js";
 
 describe('native prompt tool guidance', () => {
@@ -599,10 +599,10 @@ describe('prompt assembly guards', () => {
   });
 
 
-  it('requires host consent and an existing emulator on every surface', () => {
+  it('omits resource-specific grant instructions on every surface', () => {
     for (const [name, context] of Object.entries(SESSION_VARIANTS)) {
       const text = assembleSessionPrompt(context).systemPrompt;
-      expect(text, name).toContain(HOST_EMULATOR_RULE);
+      expect(text, name).not.toContain('Use host emulator');
       expect(text, name).not.toContain('beeline emulator');
       expect(text, name).not.toContain('/dev/kvm');
     }

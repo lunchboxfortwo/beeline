@@ -233,7 +233,13 @@ export const AGENT_BEHAVIORS: Readonly<Record<AgentKind, AgentBehavior>> = {
       pollText: true,
     },
   },
-  antigravity: { label: 'Antigravity', nativeLoginDirs: ['.gemini/antigravity-cli'] },
+  antigravity: {
+    label: 'Antigravity', nativeLoginDirs: ['.gemini/antigravity-cli'],
+    importedMcp: {
+      format: 'json', source: '.gemini/antigravity-cli/mcp_config.json',
+      homeEnv: 'HOME', file: '.gemini/antigravity-cli/mcp_config.json',
+    },
+  },
   reference: {},
   custom: { modelLaunch: 'command' },
 };
@@ -243,7 +249,7 @@ export function agentBehavior(kind: string | undefined): AgentBehavior {
 }
 
 // Preserve cross-harness declaration precedence when scanning the operator home.
-export const IMPORTED_MCP_KINDS: readonly AgentKind[] = ['codex', 'grok', 'claude', 'goose', 'pi'];
+export const IMPORTED_MCP_KINDS: readonly AgentKind[] = ['codex', 'grok', 'claude', 'goose', 'pi', 'antigravity'];
 
 // Joined sessions also include apps that are not daemon ACP harnesses.
 export const SESSION_AGENT_BEHAVIORS = {

@@ -1,6 +1,7 @@
 import {
   agentGrantAutoApproves,
   isAgentGrantKind,
+  parseHostGrantTarget,
   commandRuleEscalations,
   parseCommandGrantTarget,
   type CommandGrantScript,
@@ -31,6 +32,7 @@ export async function withdrawSupersededGrantAsks(database: SqlDatabase): Promis
     const superseded = pending.rows
       .filter((grant) => {
         if (grant.kind === 'mcp' && grant.target === 'wallet') return false;
+        if (grant.kind === 'host') return !parseHostGrantTarget(grant.target);
         if (grant.kind === 'budget' || grant.kind === 'repository' || grant.kind === 'shared_asset') return true;
         if (!isAgentGrantKind(grant.kind)) return false;
         try {

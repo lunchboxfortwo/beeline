@@ -12,7 +12,6 @@
 
 - **One machine handshake, all agents and capabilities.** `machine-helper.ts` hosts agents in-process; `machine-link.ts` registers them together, and each agent asks for its queue once per registration (`subscribe-queue`), then receives pushes. The native manager restarts an exited helper; there is no systemd watchdog or application heartbeat/pong timer. Server machine output and login/version changes belong to `machine-connection.ts`. Machine liveness timers are banned. Wait ownership and its migration ratchet are defined in the [helper wait boundary](architecture/README.md#architecture-invariants). Proofs: `packages/scripts/machine-connection-boundaries.test.mjs` plants forbidden reconnect/timer paths; `machine-connection-drop.test.ts` drops the socket repeatedly across 24 answers.
 
-- **One shared emulator belongs to the host.** `request_grant(kind:host, target:"127.0.0.1:5037", reason, purpose)` discovers an already running emulator without a permission card, regardless of YOLO. It confirms each transport and returns its current address and serial, or reports unavailable. SDK platform-tools discovery in `buildAgentEnv` happens before the private HOME overlay. The helper never creates, boots, manages or stops emulators, starts adb servers, repairs KVM access, or provisions AVDs. `machine-control.ts` owns the read-only host probe; `read-only-mcp.ts` owns the discovery tool. Regression: `host-emulator.test.ts`; CI guard: `packages/scripts/check-no-emulator-start.mjs`.
 
 - **Installed agent programs are authoritative.** Connect lists all supported harnesses and checks the selected program before probing. An unavailable personal program leaves its requests queued and publishes the offline connection notice. Claude/Codex/Pi adapters receive the user program paths; adapter updates follow npm latest with a 24-hour publish-age delay, side-by-side installs and the shared session-start check before atomic adoption; optional bundled harness binaries remain omitted. The daily feedback-triage adapter check uses no login or credential. Commands, overrides and proof: [installed agent programs](agent-programs.md).
 
@@ -22,14 +21,7 @@ Handoff tools deliver reports, posts and orders without inspecting their prose f
 
 ### Android device proof from a corner
 
-Use this route in the current corner; no session restart or `adb connect` is needed:
-
-1. Call `request_grant(action:"request", kind:"host", target:"127.0.0.1:5037", reason:"Android device proof", purpose:"Check the Android change on an existing host emulator")`.
-2. No approval is required. If no shared emulator is available, report that result; the host owner supplies the running emulator.
-3. The tool enumerates the existing host server, then confirms each listed emulator with `host-serial:<serial>:get-state`. Run one returned `adb -H 127.0.0.1 -P 5037 -s <serial> get-state` command; expect `device`. Keep the same host, port and serial options on every proof command, including `shell`, `install` and `exec-out`.
-4. If a serial disappears between discovery and use, repeat the grant call for a fresh address. Never keep using a serial copied from an earlier turn. If none is available, ask the host owner to make a running emulator available, then retry the grant call. The agent never starts an emulator or adb server.
-
-Discovery does not reserve a device or keep it alive. The grant result is a current connection check, not a lease. Missing `adb` is a host SDK setup problem: ask the host owner to install platform-tools or repair the helper PATH, then retry the same route.
+Use the [Android emulator skill](../.agents/skills/android-emulator/SKILL.md) to lease a running device through its Host MCP. The operator configures the [local broker](../packages/android-emulator-mcp/README.md).
 
 ## Lifecycle, commands and model selection
 

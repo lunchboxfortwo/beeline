@@ -336,7 +336,7 @@ const fixture = monolithFixture();
         )
       ).json()) as { messageId: string };
       for (const [kind, target] of [
-        ['host', 'api.fly.io'],
+        ['host', 'deploy@api.fly.io'],
         ['command', 'npm test'],
         ['path', '/home/owner/notes'],
         ['secret', 'OWNER_KEY'],
@@ -432,7 +432,7 @@ const fixture = monolithFixture();
   it.each(['host', 'command'] as const)('%s refusal stays visible to the agent without granting access', async kind => {
     await fixture.database.query(`UPDATE agents SET yolo_mode=false WHERE agent_id=$1`, [AGENT]);
     const ask = (await (await fixture.daemonOperation('requestAgentGrant', {
-      roomId: ROOM, kind, target: kind === 'host' ? 'example.com' : 'python3 checks.py',
+      roomId: ROOM, kind, target: kind === 'host' ? 'owner@example.com' : 'python3 checks.py',
       ...(kind === 'command' ? { script: { path: 'checks.py', contents: 'print(1)\n',
         sha256: createHash('sha256').update('print(1)\n').digest('hex'), bytes: 9 } } : {}),
       reason: 'Test the app', purpose: 'Run the checks',
@@ -562,6 +562,14 @@ const fixture = monolithFixture();
       roomId, requestId,
     })).json()) as { grants: Array<{ grantId: string }> }).grants.map(g => g.grantId);
 
+    const scoped = { kind: 'mcp', target: 'workspace-capture' };
+    const grant = await askGrant({ ...scoped, roomId: ROOM, requestId: r1Member.messageId,
+      capabilities: 'Use across rooms in this workspace' });
+    await fixture.operation('decideAgentGrant', { grantId: grant.grantId, decision: 'always' });
+    const call = await fixture.daemonOperation('authorizeResourceCall', {
+      roomId: room2, requestId: r2Member.messageId, target: scoped.target,
+    });
+    expect(await call.json()).toMatchObject({ allowed: true, grantId: grant.grantId });
     const hostAlways = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'host', target: 'firstmate@100.126.74.60' });
     const hostOnce = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'host', target: 'once@100.126.74.60' });
     const secretAlways = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'secret', target: 'DEPLOY_KEY' });
@@ -604,7 +612,7 @@ const fixture = monolithFixture();
     await fixture.database.query(`UPDATE agent_grants SET expires_at=now()-interval '1 second' WHERE id::text=$1`, [pathAlways.grantId]);
     expect(await turnIds(room2, r2Member.messageId)).not.toContain(pathAlways.grantId);
 
-    // Auto-approved non-emulator host and other-workspace Always host are excluded everywhere.
+    // Auto-approved host and other-workspace Always host are excluded everywhere.
     const autoHost = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'host', target: 'auto@100.126.74.60' });
     expect((await fixture.operation('decideAgentGrant', { grantId: autoHost.grantId, decision: 'always' })).status).toBe(200);
     await fixture.database.query(`UPDATE agent_grants SET auto=true WHERE id::text=$1`, [autoHost.grantId]);
@@ -620,17 +628,12 @@ const fixture = monolithFixture();
       .toMatchObject({ status: 'pending', auto: false });
   });
 
-  it.each([false, true])('shared host emulator needs no human approval with yolo=%s', async yolo => {
-    await fixture.database.query(`UPDATE agents SET yolo_mode=$2 WHERE agent_id=$1`, [AGENT, yolo]);
-    const ask = await (await fixture.daemonOperation('requestAgentGrant', {
-      roomId: ROOM, kind: 'host', target: '127.0.0.1:5037',
-      reason: 'Test the Android app', purpose: 'Use an existing shared emulator',
-    })).json();
-    expect(ask).toMatchObject({ status: 'approved', auto: true });
-    expect(ask.messageId).toBeUndefined();
-    const live = await (await fixture.daemonOperation('listAgentGrants', { roomId: ROOM })).json();
-    expect(live.grants).toEqual([expect.objectContaining({ grantId: ask.grantId })]);
-    expect((await fixture.database.query(`SELECT 1 FROM messages WHERE card_type='grant-request'`)).rows).toEqual([]);
+  it('rejects a host target without an SSH login', async () => {
+    const response = await fixture.daemonOperation('requestAgentGrant', {
+      roomId: ROOM, kind: 'host', target: 'localhost:1234', reason: 'Test the host connection',
+    });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain('user@host');
   });
 
   it('uses the same live authority for resource requests and calls after YOLO off, approval, expiry and revoke', async () => {

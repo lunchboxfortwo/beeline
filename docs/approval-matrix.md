@@ -3,7 +3,6 @@
 | Resource                                                                         | Root requester and yolo          | Result                                                                                 |
 | -------------------------------------------------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------- |
 | Executing agent’s owner-machine paths, secrets, host commands and imported tools | YOLO off / on                    | Resource owner approval / automatic approval for that owner’s resources                |
-| Existing shared host Android emulator (`host`, `127.0.0.1:5037`)                 | Any                              | No approval; discover and confirm an already running device; never start or manage one |
 | Another person’s files or tools outside the sandbox                              | Any                              | Ask that resource owner                                                                |
 | Wallet                                                                           | Existing requester and yolo rule | Unchanged                                                                              |
 | Command naming a credential file or an unread script                             | Any                              | Ask a person; script approval remains bound to its bytes                               |

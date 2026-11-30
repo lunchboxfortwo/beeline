@@ -667,7 +667,7 @@ const scope2 = fixtureScope2();
         ...turn, kind: 'mcp', target: `connection-install:${key}`, appId, purpose: `Connect ${key}`, reason: `Connect ${key}`,
       }, HELPER);
       const askOwner = () => daemon.execute('requestAgentGrant', {
-        ...turn, kind: 'host', target: 'api.example.com', purpose: 'Use the host service', reason: 'Use the host service',
+        ...turn, kind: 'host', target: 'owner@api.example.com', purpose: 'Use the host service', reason: 'Use the host service',
       }, HELPER);
       const first = foreignFirst ? await askForeign(apps[0][0], apps[0][2]) : await askOwner();
       const second = foreignFirst ? await askOwner() : await askForeign(apps[0][0], apps[0][2]);

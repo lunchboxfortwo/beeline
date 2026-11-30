@@ -13,7 +13,6 @@ Already running on machine "chad" (MagicDNS: "chad.tailnet.ts.net"). Run command
 Memory cap: 8 GiB per session. Size builds, tests and data jobs to fit it; split heavy work. Exit 137/signal 9 likely means a command hit this cap.
 You are in an isolated git worktree on feature/corner-abc, targeting main.
 Save files you create in your checkout, or in your scratch folder ($TMPDIR) when they should not be committed.
-Emulators: request_grant(mode:request,action:"Use host emulator",kind:host,target:"127.0.0.1:5037",reason,purpose); returns the existing shared emulator address without approval, or reports unavailable; never start one.
 
 The server requests review; never tag the reviewer.
 

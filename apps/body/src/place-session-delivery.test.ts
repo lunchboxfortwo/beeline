@@ -1,6 +1,6 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { AcpClient } from './acp.js';
 import { humanTurn } from './antigravity-acp.test-support.js';
@@ -159,21 +159,33 @@ it('sends a received picture to an image-capable harness as image content, bound
   }
 });
 
-it('preserves bundled MCP wires when mounting operator host routes', async () => {
+it.each([
+  ['custom', '.config/beeline/host-mcp.json'],
+  ['claude', '.claude.json'],
+  ['codex', '.codex/config.toml'],
+  ['grok', '.grok/config.toml'],
+  ['goose', '.config/goose/config.yaml'],
+  ['pi', '.pi/agent/mcp.json'],
+  ['antigravity', '.gemini/antigravity-cli/mcp_config.json'],
+] as const)('preserves bundled MCP wires when mounting %s operator host routes', async (kind, file) => {
   const f = await fixture(true);
-  f.config.agentKind = 'claude';
+  f.config.agentKind = kind;
   f.config.codegraphCommand = '/opt/codegraph';
-  await writeFile(
-    join(f.config.operatorHome!, '.claude.json'),
-    JSON.stringify({
-      mcpServers: {
-        codegraph: { command: 'operator-codegraph', args: ['serve', '--mcp'] },
-        'beeline-agent': { command: 'operator-agent' },
-        'beeline-readonly-mcp': { command: 'operator-inspection' },
-        linear: { command: 'linear-mcp', args: ['--stdio'] },
-      },
-    }),
-  );
+  const declarations = {
+    codegraph: { command: 'operator-codegraph' },
+    'beeline-agent': { command: 'operator-agent' },
+    'beeline-readonly-mcp': { command: 'operator-inspection' },
+    linear: { command: 'linear-mcp' },
+  };
+  const path = join(f.config.operatorHome!, file);
+  await mkdir(dirname(path), { recursive: true });
+  const config = file.endsWith('.toml')
+    ? Object.entries(declarations).map(([name, { command }]) => `[mcp_servers.${name}]\ncommand="${command}"`).join('\n')
+    : file.endsWith('.yaml')
+      ? JSON.stringify({ extensions: Object.fromEntries(Object.entries(declarations).map(([name, { command }]) =>
+          [name, { type: 'stdio', enabled: true, cmd: command }])) })
+      : JSON.stringify({ mcpServers: declarations });
+  await writeFile(path, config);
   await f.session.start(f.item);
   const servers = (
     f.client.sessionNew.mock.calls[0] as unknown as [

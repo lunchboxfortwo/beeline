@@ -1,5 +1,5 @@
 import { normalizeAgentApprovalIntent } from '../tray-approval-ask.js';
-import { agentGrantAutoApproves, HOST_EMULATOR_TARGET, commandGrantMatches, grantScriptKey, parseHostGrantTarget, pathGrantAllowsWrite } from '@beeline/api-contract/agent-grants';
+import { agentGrantAutoApproves, commandGrantMatches, grantScriptKey, parseHostGrantTarget, pathGrantAllowsWrite } from '@beeline/api-contract/agent-grants';
 import { resourceRequester } from '../resource-requester.js';
 import { cornerReviewerSql } from '../corner-reviewer.js';
 import { normalizeAgentAsk } from '../tray-approval-ask.js';
@@ -54,6 +54,8 @@ import { daemonWriteResult } from './corner-messages.js';
       throw new Error('grant ttlSeconds is invalid');
     const kind: AgentGrantKind = input.kind;
     const target = kind === 'command' ? input.target : input.target.trim();
+    const login = kind === 'host' ? parseHostGrantTarget(target) : undefined;
+    if (kind === 'host' && !login) throw new Error('grant target is invalid: expected user@host');
     const squireRoute = kind === 'mcp' && target === 'squire';
     let rule: CommandGrantRule | undefined;
     if (kind === 'command') {
@@ -119,15 +121,18 @@ import { daemonWriteResult } from './corner-messages.js';
     // The same holds for a machine login or a path: one Always covers the
     // capability until it expires or is revoked. A write request needs an
     // approval that allows write.
-    const login = kind === 'host' ? parseHostGrantTarget(target) : undefined;
-    if ((login || kind === 'path') && !requireOwnerApproval) {
+    const workspaceMcp = kind === 'mcp' && !input.appId && target !== 'wallet' && !squireRoute && !target.includes(':');
+    if ((login || kind === 'path' || workspaceMcp) && !requireOwnerApproval) {
       const wantsWrite = kind === 'path' && pathGrantAllowsWrite(input.capabilities);
       // Only a person's Always stands in for a new ask. A yolo row is also
       // 'approved', but each yolo request keeps its own grant and TTL.
       const live = await daemonListAgentGrants(ctx, agentId, input.roomId, { personDecidedOnly: true });
       for (const grant of live.grants) {
         if (grant.kind !== kind || grant.status !== 'approved' || grant.workspaceId !== context.workspace_id) continue;
-        if (login) {
+        if (workspaceMcp) {
+          if (grant.target !== target || grant.requestedBy !== requesterRow.id ||
+              grant.capabilities !== 'Use across rooms in this workspace') continue;
+        } else if (login) {
           const approved = parseHostGrantTarget(grant.target.trim());
           if (!approved || approved.user !== login.user || approved.host !== login.host) continue;
         } else {
@@ -439,7 +444,7 @@ import { daemonWriteResult } from './corner-messages.js';
        FROM agent_grants g LEFT JOIN identities requester ON requester.id=g.requested_by
        WHERE g.agent_id=$1 AND g.status IN ('approved','once')
          AND (g.expires_at IS NULL OR g.expires_at>now())
-         AND (NOT g.auto OR (g.kind='host' AND g.target=$3) OR EXISTS (
+         AND (NOT g.auto OR EXISTS (
            SELECT 1 FROM agents a JOIN workspaces w ON w.id=g.workspace_id
            WHERE a.agent_id=g.agent_id AND a.yolo_mode AND w.visibility<>'public'
              AND (g.kind<>'mcp' OR g.target<>'wallet' OR g.requested_by=a.owner_id)
@@ -447,7 +452,7 @@ import { daemonWriteResult } from './corner-messages.js';
                WHERE app.id=g.app_id AND app.state='active' AND app.owner_identity_id=a.owner_id))
          ))
          AND g.kind<>'shared_asset'
-         AND NOT (g.kind='host' AND g.auto AND g.target<>$3)
+         AND NOT (g.kind='host' AND g.auto)
          AND (g.kind IN ('repository','shared_asset') OR g.auto OR g.decided_by=(
            SELECT owner_id FROM agents WHERE agent_id=g.agent_id
          ) OR (g.app_id IS NOT NULL AND EXISTS (
@@ -455,9 +460,9 @@ import { daemonWriteResult } from './corner-messages.js';
              AND app.state='active' AND g.decided_by=app.owner_identity_id
          )))
          AND ($2::uuid IS NULL OR g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$2))
-         AND NOT ($4::boolean AND g.auto)
+         AND NOT ($3::boolean AND g.auto)
        ORDER BY g.created_at DESC,g.id`,
-      [agentId, roomId ?? null, HOST_EMULATOR_TARGET, options.personDecidedOnly === true],
+      [agentId, roomId ?? null, options.personDecidedOnly === true],
     );
     const turnScope = options.turnScope;
     const matched = turnScope
@@ -468,7 +473,7 @@ import { daemonWriteResult } from './corner-messages.js';
         )
       : rows.rows;
     return {
-      grants: matched.map((row) => ({
+      grants: matched.filter(row => row.kind !== 'host' || parseHostGrantTarget(row.target)).map((row) => ({
         grantId: row.id,
         workspaceId: row.workspace_id,
         roomId: row.room_id,
