@@ -23,7 +23,9 @@ import {
 import {
   flushRoomDeltaJournal,
   foldRoomDeltaJournal,
+  noteAuthoritativeRoomRead,
   observeRoomLiveState,
+  projectRoomDeltaJournal,
   purgeRoomDeltaJournal,
   seedOpeningPresences,
 } from './room-live-state';
@@ -585,6 +587,99 @@ describe('coherent room open (R1)', () => {
     expect(reloadedView?.latestAgentTurns[0]?.requestId).toBe('req-retry');
     expect(reloadedView?.viewer.readCursor).toEqual(deltaCursor);
     expect(reloadedView?.pendingAgentCommands).toEqual(deltaCommands);
+  });
+
+  it('fences rejected compaction writes across revocation and authoritative reopen so stale deltas stay purged', async () => {
+    const disk = new Map<string, string>();
+    let holdNextWrite = false;
+    let rejectHeldWrite: ((reason: Error) => void) | undefined;
+    const setSpy = vi.fn(async (key: string, value: string) => {
+      if (holdNextWrite) {
+        holdNextWrite = false;
+        return new Promise<void>((_resolve, reject) => {
+          rejectHeldWrite = reject;
+        });
+      }
+      disk.set(key, value);
+    });
+    const durable = new SurfaceResponseCache({
+      get: async (key) => disk.get(key) ?? null,
+      set: setSpy,
+      remove: async (key) => { disk.delete(key); },
+    });
+    const registry = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords);
+    const viewer = { relayUrl: RELAY, viewerPubkey: VIEWER };
+    const scope = identityScope(RELAY, VIEWER);
+
+    // Seed 5 rooms so room 0 rotates past MAX_INACTIVE_ROOMS = 3.
+    const roomIds = Array.from({ length: 5 }, (_, idx) =>
+      `${String(idx + 1).padStart(8, '0')}-4444-4111-8111-111111111111`,
+    );
+    for (let i = 0; i < roomIds.length; i++) {
+      const id = roomIds[i]!;
+      const addr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${id}` };
+      await registry.write(addr, makeRoomView([makeMessage(1, i + 1)], id), isRoomView, nextSurfaceStamp());
+    }
+    setSpy.mockClear();
+
+    const targetId = roomIds[0]!;
+    const targetAddr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${targetId}` };
+    expect(registry.peek(targetAddr, isRoomView)).toBeNull();
+
+    stops.push(observeRoomLiveState(registry, () => viewer));
+
+    // Record pre-revocation deltas on the evicted room and hold its compaction write open.
+    const staleMessage = makeMessage(2, 1);
+    const staleCursor = { messageId: staleMessage.id, firstUnreadMessageId: null };
+    const staleCommands = [{ agentPubkey: AGENT, requestId: 'req-stale', createdAt: 4_000 }];
+    const staleTurn: RoomViewAgentTurn = {
+      agentPubkey: AGENT,
+      requestId: 'req-stale',
+      status: 'working',
+      createdAt: 4_000,
+      version: 1,
+    };
+
+    holdNextWrite = true;
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: targetId, message: staleMessage });
+    publishPhoneLiveEvent({ type: 'turn-delta', roomId: targetId, turn: staleTurn });
+    publishPhoneLiveEvent({ type: 'read-state', roomId: targetId, readCursor: staleCursor });
+    publishPhoneLiveEvent({ type: 'room-commands', roomId: targetId, commands: staleCommands });
+
+    const compaction = flushRoomDeltaJournal(registry);
+    await vi.waitFor(() => expect(rejectHeldWrite).toBeTypeOf('function'));
+
+    // While the old compaction write is still open: revoke the room, then authoritatively reopen it.
+    await registry.remove(targetAddr);
+    purgeRoomMessageRecords(scope, targetId);
+    purgeRoomDeltaJournal(scope, targetId);
+
+    const freshMessage = makeMessage(50, 9);
+    const freshView = makeRoomView([freshMessage], targetId);
+    const reopenStamp = nextSurfaceStamp();
+    noteAuthoritativeRoomRead(scope, targetId, reopenStamp);
+    registry.publish(targetAddr, freshView, isRoomView, reopenStamp, { authoritative: true });
+
+    // Now reject the stale in-flight compaction write.
+    setSpy.mockClear();
+    rejectHeldWrite!(new Error('stale compaction write failed'));
+    await compaction;
+
+    // Stale pre-revocation deltas must stay completely purged (never re-inserted into retryableEvicted).
+    const projected = projectRoomDeltaJournal(scope, targetId, freshView, 0);
+    expect(projected.messages.map((m) => m.id)).toEqual([freshMessage.id]);
+    expect(projected.latestAgentTurns).toEqual([]);
+    expect(projected.viewer.readCursor).toBeUndefined();
+    expect(projected.pendingAgentCommands).toEqual([]);
+
+    const folded = foldRoomDeltaJournal(scope, targetId, freshView, 0);
+    expect(folded.messages.map((m) => m.id)).toEqual([freshMessage.id]);
+    expect(folded.latestAgentTurns).toEqual([]);
+    expect(folded.viewer.readCursor).toBeUndefined();
+    expect(folded.pendingAgentCommands).toEqual([]);
+
+    await flushRoomDeltaJournal(registry);
+    expect(setSpy).not.toHaveBeenCalled();
   });
 
   it('skips parsing oversized payloads when a byte ceiling is provided while keeping warm RAM hits instant', async () => {

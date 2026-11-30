@@ -36,6 +36,7 @@ type RoomDeltaJournalEntry = {
   pendingAgentCommands?: { value: NonNullable<RoomView['pendingAgentCommands']>; stamp: number };
   version: number;
   dirty: boolean;
+  retired: boolean;
 };
 
 const MAX_JOURNAL_ROOMS = 64;
@@ -49,7 +50,15 @@ const journalKey = (scope: string, roomId: string) => `${scope}\u0000${roomId}`;
 let activeFlushCache: Cache | null = null;
 let flushScheduled = false;
 
+function retireEntry(entry: RoomDeltaJournalEntry | undefined): void {
+  if (!entry) return;
+  entry.retired = true;
+  entry.dirty = false;
+}
+
 subscribeClientReset(() => {
+  for (const entry of deltaJournal.values()) retireEntry(entry);
+  for (const entry of retryableEvicted.values()) retireEntry(entry);
   deltaJournal.clear();
   retryableEvicted.clear();
   purgedKeys.clear();
@@ -58,13 +67,29 @@ subscribeClientReset(() => {
   flushScheduled = false;
 });
 
+function isEntryLive(entry: RoomDeltaJournalEntry, cache: Cache, generation: number): boolean {
+  return (
+    !entry.retired &&
+    entry.generation === generation &&
+    generation === clientResetGeneration() &&
+    !purgedKeys.has(entry.key) &&
+    !cache.isRemoved?.(entry.address) &&
+    (deltaJournal.get(entry.key) === entry || retryableEvicted.get(entry.key) === entry)
+  );
+}
+
+function dropRetryableEntry(entry: RoomDeltaJournalEntry): void {
+  if (retryableEvicted.get(entry.key) === entry) retryableEvicted.delete(entry.key);
+}
+
 function rememberRetryableEvicted(entry: RoomDeltaJournalEntry): void {
-  if (deltaJournal.get(entry.key) === entry) return;
+  if (entry.retired || deltaJournal.get(entry.key) === entry) return;
   retryableEvicted.delete(entry.key);
   retryableEvicted.set(entry.key, entry);
   while (retryableEvicted.size > MAX_JOURNAL_ROOMS) {
     const oldest = retryableEvicted.keys().next().value;
     if (oldest === undefined) break;
+    retireEntry(retryableEvicted.get(oldest));
     retryableEvicted.delete(oldest);
   }
 }
@@ -82,7 +107,8 @@ function touchJournalEntry(
   const key = journalKey(scope, roomId);
   let entry = deltaJournal.get(key) ?? retryableEvicted.get(key);
   retryableEvicted.delete(key);
-  if (entry && entry.generation !== generation) {
+  if (entry && (entry.retired || entry.generation !== generation)) {
+    retireEntry(entry);
     deltaJournal.delete(key);
     entry = undefined;
   }
@@ -97,6 +123,7 @@ function touchJournalEntry(
       turns: new Map(),
       version: 0,
       dirty: false,
+      retired: false,
     };
   } else {
     deltaJournal.delete(key);
@@ -223,7 +250,7 @@ export function projectRoomDeltaJournal(
   if (!scope) return view;
   const key = journalKey(scope, roomId);
   const entry = deltaJournal.get(key) ?? retryableEvicted.get(key);
-  if (!entry || entry.generation !== clientResetGeneration()) return view;
+  if (!entry || entry.retired || entry.generation !== clientResetGeneration()) return view;
   return applyJournalEntryToView(view, entry, viewStamp);
 }
 
@@ -237,7 +264,7 @@ export function foldRoomDeltaJournal(
   if (!scope) return view;
   const key = journalKey(scope, roomId);
   const entry = deltaJournal.get(key) ?? retryableEvicted.get(key);
-  if (!entry || entry.generation !== clientResetGeneration()) return view;
+  if (!entry || entry.retired || entry.generation !== clientResetGeneration()) return view;
   for (const message of entry.messages.values()) {
     writeRoomMessage(scope, roomId, message, true);
   }
@@ -253,6 +280,7 @@ export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, 
   if (!scope || readStamp <= 0) return;
   const key = journalKey(scope, roomId);
   purgedKeys.delete(key);
+  retireEntry(retryableEvicted.get(key));
   retryableEvicted.delete(key);
   const entry = deltaJournal.get(key);
   if (!entry) return;
@@ -263,7 +291,7 @@ export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, 
   entry.messages.clear();
   entry.turns.clear();
   if (!entry.readCursor && !entry.pendingAgentCommands) {
-    entry.dirty = false;
+    retireEntry(entry);
     deltaJournal.delete(key);
   }
 }
@@ -273,6 +301,8 @@ export function purgeRoomDeltaJournal(scope: string | null, roomId: string): voi
   if (!scope) return;
   const key = journalKey(scope, roomId);
   purgedKeys.add(key);
+  retireEntry(deltaJournal.get(key));
+  retireEntry(retryableEvicted.get(key));
   deltaJournal.delete(key);
   retryableEvicted.delete(key);
 }
@@ -321,25 +351,15 @@ function compactEvictedEntry(
   entry: RoomDeltaJournalEntry,
   generation: number,
 ): Promise<void> {
-  if (
-    generation !== clientResetGeneration() ||
-    purgedKeys.has(entry.key) ||
-    cache.isRemoved?.(entry.address) ||
-    typeof cache.readDurable !== 'function'
-  ) {
+  if (!isEntryLive(entry, cache, generation) || typeof cache.readDurable !== 'function') {
     return Promise.resolve();
   }
   const previous = inFlightCompactions.get(entry.key) ?? Promise.resolve();
   const run = previous
     .catch(() => undefined)
     .then(async () => {
-      if (
-        generation !== clientResetGeneration() ||
-        purgedKeys.has(entry.key) ||
-        cache.isRemoved?.(entry.address)
-      ) {
-        entry.dirty = false;
-        retryableEvicted.delete(entry.key);
+      if (!isEntryLive(entry, cache, generation)) {
+        dropRetryableEntry(entry);
         return;
       }
       const versionAtStart = entry.version;
@@ -347,18 +367,17 @@ function compactEvictedEntry(
       try {
         base = await cache.readDurable!(entry.address, isRoomView);
       } catch {
-        // Preserve dirty state so a later flush retries after transient read failure.
-        entry.dirty = true;
-        rememberRetryableEvicted(entry);
+        // Only preserve dirty/retryable state if this exact entry is still live.
+        if (isEntryLive(entry, cache, generation)) {
+          entry.dirty = true;
+          rememberRetryableEvicted(entry);
+        } else {
+          dropRetryableEntry(entry);
+        }
         return;
       }
-      if (
-        generation !== clientResetGeneration() ||
-        purgedKeys.has(entry.key) ||
-        cache.isRemoved?.(entry.address)
-      ) {
-        entry.dirty = false;
-        retryableEvicted.delete(entry.key);
+      if (!isEntryLive(entry, cache, generation)) {
+        dropRetryableEntry(entry);
         return;
       }
       const hot = cache.peek(entry.address, isRoomView);
@@ -368,28 +387,32 @@ function compactEvictedEntry(
           ? applyJournalEntryToView(base, entry, 0)
           : null;
       if (!persistable) {
-        if (entry.version === versionAtStart) {
+        if (isEntryLive(entry, cache, generation) && entry.version === versionAtStart) {
           entry.dirty = false;
-          retryableEvicted.delete(entry.key);
+          dropRetryableEntry(entry);
         }
         return;
       }
       try {
         await cache.persist(entry.address, persistable, isRoomView);
       } catch {
-        // Persist failed: keep dirty and retryable so the next flush saves the deltas.
-        entry.dirty = true;
-        rememberRetryableEvicted(entry);
+        // Persist failed: only keep dirty/retryable if this entry has not been retired/purged.
+        if (isEntryLive(entry, cache, generation)) {
+          entry.dirty = true;
+          rememberRetryableEvicted(entry);
+        } else {
+          dropRetryableEntry(entry);
+        }
+        return;
+      }
+      if (!isEntryLive(entry, cache, generation)) {
+        dropRetryableEntry(entry);
         return;
       }
       if (entry.version === versionAtStart) {
         entry.dirty = false;
-        retryableEvicted.delete(entry.key);
-      } else if (
-        (deltaJournal.get(entry.key) === entry || retryableEvicted.get(entry.key) === entry) &&
-        generation === clientResetGeneration() &&
-        !purgedKeys.has(entry.key)
-      ) {
+        dropRetryableEntry(entry);
+      } else {
         entry.dirty = true;
         scheduleDeltaJournalFlush(cache);
       }
@@ -413,9 +436,9 @@ export function flushRoomDeltaJournal(cache: Cache | null = activeFlushCache): P
     ...deltaJournal.entries(),
   ]);
   for (const [key, entry] of entries) {
-    if (entry.generation !== generation || purgedKeys.has(key) || cache.isRemoved?.(entry.address)) {
-      deltaJournal.delete(key);
-      retryableEvicted.delete(key);
+    if (!isEntryLive(entry, cache, generation)) {
+      if (deltaJournal.get(key) === entry) deltaJournal.delete(key);
+      dropRetryableEntry(entry);
       continue;
     }
     if (!entry.dirty) continue;
@@ -430,14 +453,22 @@ export function flushRoomDeltaJournal(cache: Cache | null = activeFlushCache): P
     pending.push(
       cache.persist(entry.address, persistable, isRoomView).then(
         () => {
+          if (!isEntryLive(entry, cache, generation)) {
+            dropRetryableEntry(entry);
+            return;
+          }
           if (entry.version === versionAtStart) {
             entry.dirty = false;
-            retryableEvicted.delete(key);
+            dropRetryableEntry(entry);
           }
         },
         () => {
-          entry.dirty = true;
-          rememberRetryableEvicted(entry);
+          if (isEntryLive(entry, cache, generation)) {
+            entry.dirty = true;
+            rememberRetryableEvicted(entry);
+          } else {
+            dropRetryableEntry(entry);
+          }
         },
       ),
     );
