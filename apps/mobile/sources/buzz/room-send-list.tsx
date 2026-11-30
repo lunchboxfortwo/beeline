@@ -8,7 +8,6 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import {
-  StyleSheet,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -174,6 +173,16 @@ function renderSlot(
   return React.isValidElement(slot) ? slot : React.createElement(slot);
 }
 
+function flattenViewStyle(style: unknown): ViewStyle {
+  if (!style) return {};
+  if (!Array.isArray(style)) return typeof style === 'object' ? (style as ViewStyle) : {};
+  const merged: ViewStyle = {};
+  for (const entry of style) {
+    if (entry) Object.assign(merged, flattenViewStyle(entry));
+  }
+  return merged;
+}
+
 /**
  * Extract horizontal, head (visual top), and tail (visual bottom) padding from
  * ListPad's container style and produce a chronological bottom-anchored or
@@ -183,7 +192,7 @@ function normalizeContentContainerStyle(
   style: StyleProp<ViewStyle>,
   headAligned: boolean,
 ): { container: ViewStyle; headPad: number; tailPad: number; isHeadAligned: boolean } {
-  const flat = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
+  const flat = flattenViewStyle(style);
   // ListPad consumes its own `headAligned` prop and encodes it as
   // `justifyContent: 'flex-end'` (for the legacy inverted list). Detect both
   // that marker and an explicit `headAligned` prop.
