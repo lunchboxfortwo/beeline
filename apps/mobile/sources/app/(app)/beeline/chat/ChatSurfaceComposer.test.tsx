@@ -252,3 +252,27 @@ it.each([
   expect(renderer!.root.findByType('Composer').props.placeholder).toBe(expectedPlaceholder);
   expect(renderer!.root.findByType('MentionMenu').props.place).toBe(expectedPlace);
 });
+
+it('reserves the same desktop row for delivery, working and settled status', () => {
+  const props = {
+    commandController: {}, desktopExperience: true, pendingAttachments: [],
+    pendingAttachmentsRef: { current: [] }, composerTagHandles: new Set(), insertedStarterRef: { current: null },
+    voice: {}, roomSurface: { members: [] }, composerInputRevisionRef: { current: 0 },
+    composerHeight: 26, setComposerHeight: () => undefined, inputText: '', inputTextRef: { current: '' },
+  } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceComposer {...props} />); });
+  const slot = () => renderer!.root.findByProps({ testID: 'desktop-message-status' });
+  const height = slot().props.height;
+  expect(height).toBeGreaterThan(0);
+  for (const status of [
+    { desktopDeliveryState: 'sending' },
+    { desktopDeliveryState: 'delivered' },
+    { composerAck: { label: 'working', live: true } },
+    { settledTurn: { line: 'finished' } },
+    {},
+  ] as Partial<Props>[]) {
+    act(() => renderer!.update(<ChatSurfaceComposer {...props} {...status} />));
+    expect(slot().props.height).toBe(height);
+    expect(slot().props.flexShrink).toBe(0);
+  }
+});

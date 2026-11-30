@@ -3,14 +3,19 @@ import type { DictationTiming } from '@/buzz/dictation-timing';
 import * as React from 'react';
 import {
   type TextInput,
+  findNodeHandle,
   Keyboard,
   Linking,
   Platform,
   type NativeSyntheticEvent,
+  type TextInputChangeEventData,
   type TextInputContentSizeChangeEventData,
   type TextInputKeyPressEventData,
   type TextInputSelectionChangeEventData,
 } from 'react-native';
+import { getComposerInput } from '../../../modules/composer-input';
+import { runOnUISync } from 'react-native-worklets';
+import { dispatchCommand, useAnimatedRef, useEvent, useSharedValue } from 'react-native-reanimated';
 import { useWindowDimensions } from '@/ui/window-dimensions';
 import { ScrollView, XStack, YStack, useTheme } from 'tamagui';
 import { Spinner, typeStyle, useTextSize } from '@/ui/grammar';
@@ -42,7 +47,68 @@ import {
  * A dictated message on its way out. Stop sets `cancelled` until the parent sets
  * `committed`, the moment the message enters the Room.
  */
-export type DictatedSend = { cancelled: boolean; committed: boolean; timing?: DictationTiming };
+export type DictatedSend = { cancelled: boolean; committed: boolean; timing?: DictationTiming; removeDictation?(text: string): string };
+
+export type ComposerInputRevision = React.RefObject<number> & { replaceNativeText?(text: string): void };
+
+/** Native changes can cross a render in either direction. Record the edit
+ * count when replacing text so the callback can identify the current draft. */
+function useNativeInputEvents(
+  input: React.RefObject<TextInput | null>,
+  revision: ComposerInputRevision | undefined,
+  consumed: React.RefObject<number>,
+  fieldMounted: boolean,
+) {
+  const nativeInput = useAnimatedRef<TextInput>();
+  const replacedRevision = React.useRef<number | null>(null);
+  const count = useSharedValue(-1);
+  const handler = useEvent<{ eventCount: number }>(event => {
+    'worklet';
+    count.value = event.eventCount;
+  }, ['onChange']);
+  React.useLayoutEffect(() => {
+    if (Platform.OS === 'web' || !revision || !fieldMounted) return;
+    const tag = findNodeHandle(input.current);
+    if (tag == null) return;
+    const androidInput = Platform.OS === 'android' ? getComposerInput() : null;
+    if (androidInput) {
+      revision.replaceNativeText = text => {
+        const applied = androidInput.replaceText(tag, text);
+        if (applied === null) return;
+        consumed.current = applied;
+        replacedRevision.current = revision.current;
+      };
+      return () => {
+        replacedRevision.current = null;
+        delete revision.replaceNativeText;
+      };
+    }
+    nativeInput(input.current);
+    count.value = 0;
+    // Register on the existing TextInput, as Reanimated's useScrollOffset does.
+    const { workletEventHandler } = handler as unknown as {
+      workletEventHandler: { registerForEvents(tag: number): void; unregisterFromEvents(tag: number): void };
+    };
+    workletEventHandler.registerForEvents(tag);
+    revision.replaceNativeText = text => {
+      // Read the watermark and issue the same command as TextInput.clear()
+      // together on the UI thread. A following IME edit has a higher count.
+      consumed.current = runOnUISync((lastSeen: number) => {
+        'worklet';
+        const boundary = Math.max(0, lastSeen, count.value);
+        dispatchCommand(nativeInput, 'setTextAndSelection', [boundary, text, text.length, text.length]);
+        return boundary;
+      }, consumed.current);
+      replacedRevision.current = revision.current;
+    };
+    return () => {
+      replacedRevision.current = null;
+      delete revision.replaceNativeText;
+      workletEventHandler.unregisterFromEvents(tag);
+    };
+  }, [input, revision, consumed, count, handler, fieldMounted, nativeInput]);
+  return replacedRevision;
+}
 
 type Props = {
   voice?: VoiceCallState;
@@ -89,12 +155,9 @@ type Props = {
    */
   onStop?(): Promise<boolean>;
   inputRef?: React.Ref<TextInput>;
-  /**
-   * Changes when the parent consumes the current draft. The native input is
-   * replaced so platform-owned text cannot survive a successful send, and
-   * change callbacks identify the input generation that emitted them.
-   */
+  /** Identifies the draft that owns this render’s input callbacks. */
   inputRevision?: number;
+  nativeInputRevision?: ComposerInputRevision;
   isInputRevisionCurrent?(inputRevision: number): boolean;
   testIDPrefix?: string;
   /** One-line viewer pill: the same controls and speech state with centered type. */
@@ -123,6 +186,13 @@ type Props = {
   /** The field's hint: "Message #chat" in a chat, "Reply in thread" in a corner. */
   placeholder?: string;
 };
+
+function removeSpokenParts(value: string, parts: readonly string[]) {
+  return parts.reduceRight((text, part) => {
+    const at = text.lastIndexOf(part);
+    return at < 0 ? text : text.slice(0, at) + text.slice(at + part.length);
+  }, value);
+}
 
 export const COMPOSER_SINGLE_LINE_INPUT_HEIGHT = 26;
 export const COMPOSER_MAX_INPUT_HEIGHT = 4 * typeRoles.body.lineHeight;
@@ -161,6 +231,7 @@ function ConversationComposerContent({
   speechHints,
   inputRef,
   inputRevision = 0,
+  nativeInputRevision,
   isInputRevisionCurrent,
   testIDPrefix = 'chat',
   viewerPill = false,
@@ -190,8 +261,14 @@ function ConversationComposerContent({
     : Platform.OS === 'ios' && !multiline ? Math.max(0, COMPOSER_SINGLE_LINE_INPUT_HEIGHT - lineHeight) : 0;
   const drawingOffset = capOffset + extraLeading / 2;
   const placeholderText = placeholder ?? (!isDirectMessage && hasAgentMembers ? 'Tag an agent with @' : 'Message');
+  const latestNativeEvent = React.useRef(-1);
+  const lastMountedInput = React.useRef<TextInput | null>(null);
   const setInputRef = React.useCallback(
     (node: TextInput | null) => {
+      if (node && node !== lastMountedInput.current) {
+        lastMountedInput.current = node;
+        latestNativeEvent.current = -1;
+      }
       ownInputRef.current = node;
       if (typeof inputRef === 'function') inputRef(node);
       else if (inputRef) (inputRef as React.MutableRefObject<TextInput | null>).current = node;
@@ -209,29 +286,23 @@ function ConversationComposerContent({
   // On web the height is therefore set on the element, outside Unistyles, and
   // the content size is read after commit, once that height is in place, and
   // reported only when it changes.
-  React.useLayoutEffect(() => {
-    if (Platform.OS !== 'web') return;
-    const growingTextarea = ownInputRef.current as unknown as HTMLTextAreaElement | null;
-    if (!growingTextarea?.style) return;
-    growingTextarea.style.height = `${inputHeight}px`;
-    growingTextarea.style.maxHeight = `${maxHeight}px`;
-  });
   const reportedContentSize = React.useRef<{ height: number; width: number; revision: number } | null>(null);
   const contentSizeHandler = React.useRef(onContentSizeChange);
   contentSizeHandler.current = onContentSizeChange;
   React.useLayoutEffect(() => {
     if (Platform.OS !== 'web') return;
     const measuredTextarea = ownInputRef.current as unknown as HTMLTextAreaElement | null;
-    if (!measuredTextarea || typeof measuredTextarea.scrollHeight !== 'number') return;
+    if (!measuredTextarea?.style) return;
     // scrollHeight includes the assigned height. Read at the one-line minimum
     // so deleting a wrapped line can shrink in this same layout pass.
-    const assignedHeight = measuredTextarea.style.height;
+    measuredTextarea.style.maxHeight = `${maxHeight}px`;
     measuredTextarea.style.height = `${COMPOSER_SINGLE_LINE_INPUT_HEIGHT}px`;
     const contentHeight = measuredTextarea.scrollHeight;
-    measuredTextarea.style.height = assignedHeight;
+    const measuredHeight = Math.min(maxHeight, Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, contentHeight));
+    measuredTextarea.style.height = `${measuredHeight}px`;
     const contentWidth = measuredTextarea.scrollWidth;
     const reported = reportedContentSize.current;
-    // A replaced input (a new revision) reports once, as RN-web did on attach.
+    // The parent resets its height when it consumes a draft.
     if (reported && reported.revision === inputRevision && reported.height === contentHeight && reported.width === contentWidth) return;
     reportedContentSize.current = { height: contentHeight, width: contentWidth, revision: inputRevision };
     contentSizeHandler.current({
@@ -261,7 +332,16 @@ function ConversationComposerContent({
     commitInputChange(next.text);
     return true;
   };
-  const commitNativeChange = (nextText: string) => {
+  const commitNativeChange = (event: NativeSyntheticEvent<TextInputChangeEventData>) => {
+    const { eventCount, text: nextText } = event.nativeEvent;
+    if (eventCount <= latestNativeEvent.current) return;
+    latestNativeEvent.current = eventCount;
+    if (isInputRevisionCurrent?.(inputRevision) === false) {
+      // This callback still has the consumed text and tag selection. The
+      // native count identifies a new edit even before React renders it.
+      if (replacedRevision.current === nativeInputRevision?.current) onChangeText(nextText);
+      return;
+    }
     // Android keyboards often send no Backspace key event, so a one-character
     // deletion at the end of a tag is read from the text instead.
     const cursor = composerBackspaceCursor(value, nextText, selectionRef.current);
@@ -293,8 +373,11 @@ function ConversationComposerContent({
   const isCapturingSpeech = isListening || isFinalizing;
   // A dictated message stays cancellable while it is sent, until it enters the Room.
   const [sendingTake, setSendingTake] = React.useState<DictatedSend | null>(null);
-  // The parent replaces the input once it has taken the message into the Room.
-  React.useEffect(() => setSendingTake(null), [inputRevision]);
+  // Keep Stop available through local preparation, then release the waveform.
+  const takeCommitted = sendingTake?.committed;
+  React.useEffect(() => {
+    if (takeCommitted) setSendingTake(null);
+  }, [takeCommitted]);
   const dictationBusy = isCapturingSpeech || sendingTake !== null;
   const speechAvailable = speech.capability === 'available' && speechEnabled !== false;
   // Tags alone are not a message: the field reads as empty and keeps the mic.
@@ -310,6 +393,7 @@ function ConversationComposerContent({
   const sendDisabled = disabled || sendingSpeech || (!hasSomethingToSend && !isListening);
   const dailyLimitError = voice?.error?.startsWith('Calls resume at ') ? voice.error : null;
   const conversationActive = Boolean(!voice?.connecting && voice?.call);
+  const replacedRevision = useNativeInputEvents(ownInputRef, nativeInputRevision, latestNativeEvent, !conversationActive);
   React.useEffect(() => {
     if (Platform.OS !== 'web' || !showConversation || conversationActive) return;
     containerRef.current?.querySelector(`[data-testid="${testIDPrefix}-conversation"]`)
@@ -344,12 +428,7 @@ function ConversationComposerContent({
     takeTextRef.current = [];
     if (added.length === 0) return;
     // Tags, typed text and the reply stay; only the take's words go.
-    commitInputChange(
-      added.reduceRight((text, part) => {
-        const at = text.lastIndexOf(part);
-        return at < 0 ? text : text.slice(0, at) + text.slice(at + part.length);
-      }, value),
-    );
+    commitInputChange(removeSpokenParts(value, added));
   };
   // Send while dictating: stop, wait for the final words, then send them with
   // any typed text and staged files.
@@ -368,6 +447,8 @@ function ConversationComposerContent({
         settle();
         return;
       }
+      const parts = [...takeTextRef.current];
+      send.removeDictation = text => removeSpokenParts(text, parts);
       void Promise.resolve(onSend(send)).finally(settle);
     });
   };
@@ -416,11 +497,7 @@ function ConversationComposerContent({
         )}
         <YStack flex={1} position="relative" minWidth={0} justifyContent="center" minHeight={44} paddingVertical="1" paddingLeft={viewerPill ? '2' : undefined}>
           <NativeTypeInput
-            key={inputRevision}
             ref={setInputRef}
-            // A successful send replaces this native input to fence off stale
-            // text events. If the consumed input was focused, transfer focus
-            // to its empty replacement so consecutive messages need no tap.
             autoFocus={focused}
             // Not the body line height on web: kept below Space Grotesk's real
             // glyph bounds so centering never crops accents or descenders
@@ -441,7 +518,8 @@ function ConversationComposerContent({
             // returns when dictation ends.
             hidden={dictationBusy}
             value={value}
-            onChangeText={Platform.OS === 'web' ? commitInputChange : commitNativeChange}
+            onChangeText={Platform.OS === 'web' ? commitInputChange : undefined}
+            onChange={Platform.OS === 'web' ? undefined : commitNativeChange}
             // Web reads its content size after commit (growth loop note above).
             onContentSizeChange={Platform.OS === 'web' ? undefined : event => {
               if (isInputRevisionCurrent?.(inputRevision) !== false) onContentSizeChange(event);

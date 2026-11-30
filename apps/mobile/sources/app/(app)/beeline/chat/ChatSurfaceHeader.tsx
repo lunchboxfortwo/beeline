@@ -4,7 +4,7 @@ import type { View } from 'react-native';
 import { ListItem, XStack, YStack } from 'tamagui';
 import { ArrowLeft, MoreHorizontal, Settings } from 'lucide-react-native';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
-import { Btn, ChatMark, ChatName, Glyph, PlaceHeader, SafeTop, T } from '@/ui/grammar';
+import { Btn, ChatMark, ChatName, Glyph, PlaceHeader, SafeTop, T, typeStyle, useTextSize } from '@/ui/grammar';
 import { ThreadBar, type ThreadHeaderData } from '@/ui/screens/thread/ThreadHeader';
 
 export type DirectMessagePeerMark = {
@@ -43,8 +43,9 @@ type Props = {
 
 export { ChatMark };
 
-function TitleSkeleton() {
-  return <YStack width={120} height={24} borderRadius="sm" backgroundColor="highlight" aria-label="Loading name" testID="chat-title-skeleton" />;
+function TitleSkeleton({ variant }: { variant: 'title' | 'listTitle' }) {
+  const textSize = useTextSize();
+  return <YStack width={120} height={typeStyle(variant, textSize).lineHeight} borderRadius="sm" backgroundColor="highlight" aria-label="Loading name" testID="chat-title-skeleton" />;
 }
 
 /** The header over a chat whose first read failed: Back (phone) and the name, then the error line. */
@@ -97,7 +98,7 @@ export const ChatSurfaceHeaderView = React.memo(function ChatSurfaceHeaderView({
     );
   }
   const titleVariant = desktop ? 'listTitle' : 'title';
-  const name = title === null ? <TitleSkeleton /> : isDirectMessage ? (
+  const name = title === null ? <TitleSkeleton variant={titleVariant} /> : isDirectMessage ? (
     <T v={titleVariant} numberOfLines={desktop ? 1 : undefined} testID="chat-title">{title}</T>
   ) : (
     <ListItem padding="0" minHeight={0} flexShrink={1} minWidth={0} maxWidth="100%" justifyContent="flex-start" backgroundColor="transparent"

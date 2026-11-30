@@ -9,6 +9,8 @@ vi.mock('lucide-react-native', () => ({ ArrowLeft: 'ArrowLeft', Hash: 'Hash', Mo
 vi.mock('@/ui/grammar', async () => {
   const { createElement } = await import('react');
   return {
+    useTextSize: () => 'medium',
+    typeStyle: (variant: string) => ({ lineHeight: variant === 'title' ? 31 : 25 }),
     Btn: 'Btn', Glyph: 'Glyph', T: 'T', SafeTop: 'SafeTop', ChatMark: 'ChatMark',
     ChatName: ({ name, v, numberOfLines, testID }: any) => createElement('ChatName', { v, numberOfLines, testID }, name),
     PlaceHeader: (p: any) => createElement('PlaceHeader', { testID: p.testID, desktop: p.desktop },
@@ -52,7 +54,7 @@ it('is #name over a plain member count with ⚙, and no faces or repository', ()
   expect(byTestID(tree, 'chat-back')).toHaveLength(1);
   act(() => tree.update(<ChatSurfaceHeaderView {...base} showBack={false} memberCount={1} title={null} />));
   expect(byTestID(tree, 'chat-back')).toHaveLength(0);
-  expect(byTestID(tree, 'chat-title-skeleton')).toHaveLength(1);
+  expect(byTestID(tree, 'chat-title-skeleton')[0].props.height).toBe(31);
   expect(byTestID(tree, 'chat-members-link')[0].findByType('T').props.children).toBe('1 member');
   act(() => tree.unmount());
 });
@@ -97,6 +99,8 @@ it('constrains desktop chat titles to one line while preserving multi-line phone
   act(() => { tree = create(<ChatSurfaceHeaderView {...base} desktop showBack={false} title="#very-long-room-name-that-must-not-push-the-divider" />); });
   expect(byTestID(tree, 'chat-header')[0].props.desktop).toBe(true);
   expect(byTestID(tree, 'chat-title')[0].props).toMatchObject({ v: 'listTitle', numberOfLines: 1 });
+  act(() => tree.update(<ChatSurfaceHeaderView {...base} desktop title={null} />));
+  expect(byTestID(tree, 'chat-title-skeleton')[0].props.height).toBe(25);
   act(() => tree.update(<ChatSurfaceHeaderView {...base} desktop={false} title="#very-long-room-name-that-wraps-on-phone" />));
   expect(byTestID(tree, 'chat-header')[0].props.desktop).toBe(false);
   expect(byTestID(tree, 'chat-title')[0].props).toMatchObject({ v: 'title', numberOfLines: undefined });

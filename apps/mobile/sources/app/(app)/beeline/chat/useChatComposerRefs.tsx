@@ -1,3 +1,4 @@
+import type { ComposerInputRevision } from '@/components/buzz/ConversationComposer';
 import React, { useRef } from 'react';
 import type { TextInput } from 'react-native';
 import { createRoomMessageProjector } from '@/buzz/room-view-presentation';
@@ -15,7 +16,7 @@ export function useChatComposerRefs([
   selectedAgentMentionsRef: React.RefObject<Map<string, string>>,
   selectedMentionsRef: React.RefObject<Map<string, string>>,
   sendInFlightRef: React.RefObject<boolean>,
-  composerInputRevisionRef: React.RefObject<number>,
+  composerInputRevisionRef: ComposerInputRevision,
 ] {
 
   const composerRef = useRef<TextInput>(null);
@@ -25,10 +26,8 @@ export function useChatComposerRefs([
   // native TextInput so an @mention never drops trailing text.
   const inputTextRef = useRef('');
 
-  // A successful send replaces the native input. Advance this ref before any
-  // asynchronous React update so an event already queued by the consumed
-  // native field cannot put its text back into the next draft.
-  const composerInputRevisionRef = useRef(0);
+  // Clear advances the draft generation and snapshots queued native edits.
+  const composerInputRevisionRef = useRef<ComposerInputRevision>({ current: 0 }).current;
 
   // The picker knows the exact agent key, whereas text-only lookup is a
   // fallback for manually typed mentions. Keep that identity through trailing

@@ -8,6 +8,7 @@ import { type GitHubInstallationAccess } from '@beeline/buzz-client';
 import { type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { CORNER_LABEL, ROOM_LABEL } from '@/buzz/vocabulary';
 import { type ComposerAckPresentation } from '@/buzz/room-indicators';
+import { TURN_LINE_BOX_HEIGHT } from '@/buzz/room-bottom-chrome';
 import { TurnBandSlot, TurnSettledLine } from '@/components/buzz/TurnProgressLine';
 import { desktopComposerKeyAction } from '@/buzz/desktop-workbench-state';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
@@ -25,7 +26,7 @@ import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { RepoPicker } from '@/components/buzz/RepoPicker';
 import { SlashVerbPicker } from '@/components/buzz/SlashVerbPicker';
 import { Button } from '@/components/buzz/Button';
-import { ConversationComposer, type DictatedSend } from '@/components/buzz/ConversationComposer';
+import { ConversationComposer, type ComposerInputRevision, type DictatedSend } from '@/components/buzz/ConversationComposer';
 import { RoomMemberOption, MessageShortcut, COMPOSER_MAX_HEIGHT, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 import { Motion, T, type MotionStyle } from '@/ui/grammar';
 import type { ChatComposerCommandController } from './useChatComposerCommandController';
@@ -95,7 +96,7 @@ type Props = {
   speechHints: () => string[];
   inputText: string;
   composerInputRevision: number;
-  composerInputRevisionRef: React.RefObject<number>;
+  composerInputRevisionRef: ComposerInputRevision;
   composerHeight: number;
   composerFocused: boolean;
   chooseAttachment: () => void;
@@ -253,7 +254,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                 {/* Phone turn chrome overlays the fixed transcript tail.
                 Its canvas fits below the whole newest row, including reactions;
                 the label balances against the composer's field border rather
-                than the stack edge. Desktop keeps its unchanged in-flow slot. */}
+                than the stack edge. Desktop reserves a row below. */}
                 {!desktopExperience && (
                   <TurnBandSlot testID="hanging-turn-chrome" onTopInset={setTurnChromeTopInset}>
                     {composerAck ? (
@@ -422,13 +423,15 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                     {desktopExperience ? (
                       <XStack
                         alignItems="center"
+                        height={TURN_LINE_BOX_HEIGHT}
+                        flexShrink={0}
                         accessibilityLiveRegion="polite"
                         testID="desktop-message-status"
                       >
-                        <YStack flex={1} minWidth={0} justifyContent="center">
                         {desktopDeliveryState === 'sending' ? (
                           <T v="code" color="secondary" paddingHorizontal="4">SENDING…</T>
                         ) : null}
+                        <YStack flex={1} minWidth={0} justifyContent="center">
                         {composerAck ? (
                           <TurnProgressLine
                             inset={false}
@@ -503,6 +506,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                       }}
                       speechHints={speechHints}
                       value={inputText}
+                      nativeInputRevision={composerInputRevisionRef}
                       inputRevision={composerInputRevision}
                       isInputRevisionCurrent={(inputRevision) =>
                         inputRevision === composerInputRevisionRef.current

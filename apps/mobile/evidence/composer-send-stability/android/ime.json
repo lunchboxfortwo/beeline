@@ -1,0 +1,25 @@
+{
+  "before": {
+    "mCurSeq": "661",
+    "mInputShown": "true",
+    "mServedInputConnection": "RemoteInputConnectionImpl{connection=com.facebook.react.views.textinput.ReactEditTextInputConnectionWrapper@aba38a5 mDeactivateRequested=false mServedView=com.facebook.react.views.textinput.ReactEditText{304b041 VFED..CL. .F...... 139,23-731,184 #2e2 aid=1073741824}}",
+    "mServedInputConnectionHandler": "null",
+    "lastStartInput": "660",
+    "keyboard": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+  },
+  "after": {
+    "mCurSeq": "661",
+    "mInputShown": "true",
+    "mServedInputConnection": "RemoteInputConnectionImpl{connection=com.facebook.react.views.textinput.ReactEditTextInputConnectionWrapper@aba38a5 mDeactivateRequested=false mServedView=com.facebook.react.views.textinput.ReactEditText{304b041 VFED..CL. .F...... 139,36-731,105 #2e2 aid=1073741824}}",
+    "mServedInputConnectionHandler": "null",
+    "lastStartInput": "660",
+    "keyboard": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+  },
+  "nextDraft": "Next",
+  "fieldBefore": "[181,1312][773,1473]",
+  "fieldAfter": "[181,1391][773,1460]",
+  "sendTap": [
+    "967",
+    "1426"
+  ]
+}
