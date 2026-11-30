@@ -602,6 +602,7 @@ export function buildToolSheetPresentation(params: {
             const codeBlock = parseCodeReadBlock({
               title,
               command: params.command,
+              fileChange: params.fileChange,
               inputObj,
               files: params.files,
               cleanedSource: cleaned,
@@ -905,6 +906,7 @@ export function buildToolSheetPresentation(params: {
   const codeBlock = parseCodeReadBlock({
     title,
     command: params.command,
+    fileChange: params.fileChange,
     inputObj,
     files: params.files,
     cleanedSource,

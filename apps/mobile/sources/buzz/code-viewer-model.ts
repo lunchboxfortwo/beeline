@@ -328,6 +328,7 @@ function parseTitleFileHint(title: string): {
 export function parseCodeReadBlock(params: {
   title: string;
   command?: string | null;
+  fileChange?: boolean;
   inputObj?: Record<string, unknown>;
   files?: readonly {
     path: string;
@@ -340,6 +341,7 @@ export function parseCodeReadBlock(params: {
   truncated?: boolean;
 }): SheetCodeBlock | undefined {
   if (params.command?.trim()) return undefined;
+  if (params.fileChange) return undefined;
   if (!params.cleanedSource.trim()) return undefined;
 
   const titleHint = parseTitleFileHint(params.title);
