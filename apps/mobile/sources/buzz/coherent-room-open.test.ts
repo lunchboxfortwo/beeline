@@ -29,7 +29,6 @@ import {
 } from './room-live-state';
 import { createChatLinkStore } from './chat-link-store';
 import {
-  MAX_TAP_SYNC_PARSE_BYTES,
   MAX_WARM_INACTIVE_ROOMS,
   observeIdleRoomPrewarm,
 } from './room-idle-prewarm';
@@ -391,17 +390,143 @@ describe('coherent room open (R1)', () => {
     expect(diskReads).toHaveLength(2);
   });
 
-  it('skips synchronous JSON.parse on tap for oversized cold snapshots while keeping warm RAM hits instant', async () => {
+  it('compacts evicted dirty rooms off the tap path through flush and reload, fenced against revocation and reset', async () => {
+    const disk = new Map<string, string>();
+    const setSpy = vi.fn(async (key: string, value: string) => { disk.set(key, value); });
+    const durable = new SurfaceResponseCache({
+      get: async (key) => disk.get(key) ?? null,
+      set: setSpy,
+      remove: async (key) => { disk.delete(key); },
+    });
+    const registry = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords);
+    const viewer = { relayUrl: RELAY, viewerPubkey: VIEWER };
+    const scope = identityScope(RELAY, VIEWER);
+
+    // Seed 5 rooms so rooms 0 and 1 rotate past MAX_INACTIVE_ROOMS = 3.
+    const roomIds = Array.from({ length: 5 }, (_, idx) =>
+      `${String(idx + 1).padStart(8, '0')}-2222-4111-8111-111111111111`,
+    );
+    for (let i = 0; i < roomIds.length; i++) {
+      const id = roomIds[i]!;
+      const addr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${id}` };
+      await registry.write(addr, makeRoomView([makeMessage(1, i + 1)], id), isRoomView, nextSurfaceStamp());
+    }
+    setSpy.mockClear();
+
+    const evictedId = roomIds[0]!;
+    const evictedAddr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${evictedId}` };
+    expect(registry.peek(evictedAddr, isRoomView)).toBeNull();
+
+    stops.push(observeRoomLiveState(registry, () => viewer));
+
+    const deltaMessage = makeMessage(2, 1);
+    const deltaCursor = { messageId: deltaMessage.id, firstUnreadMessageId: null };
+    const deltaCommands = [{ agentPubkey: AGENT, requestId: 'req-compact', createdAt: 2_500 }];
+    const deltaTurn: RoomViewAgentTurn = {
+      agentPubkey: AGENT,
+      requestId: 'req-compact',
+      status: 'working',
+      createdAt: 2_500,
+      version: 2,
+    };
+
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: evictedId, message: deltaMessage });
+    publishPhoneLiveEvent({ type: 'turn-delta', roomId: evictedId, turn: deltaTurn });
+    publishPhoneLiveEvent({ type: 'read-state', roomId: evictedId, readCursor: deltaCursor });
+    publishPhoneLiveEvent({ type: 'room-commands', roomId: evictedId, commands: deltaCommands });
+
+    // Zero synchronous disk writes during live frame delivery.
+    expect(setSpy).not.toHaveBeenCalled();
+
+    // Flush off the tap path compacts the evicted room against its disk base without promoting it into RAM.
+    await flushRoomDeltaJournal(registry);
+    expect(registry.peek(evictedAddr, isRoomView)).toBeNull();
+    expect(setSpy).toHaveBeenCalled();
+
+    // Simulate process restart / cold reload into a fresh registry against the same durable store.
+    resetClientState();
+    const reloaded = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords);
+    const reloadedView = await reloaded.read(evictedAddr, isRoomView);
+    expect(reloadedView?.messages.map((m) => m.id)).toEqual([makeMessage(1, 1).id, deltaMessage.id]);
+    expect(reloadedView?.latestAgentTurns[0]?.requestId).toBe('req-compact');
+    expect(reloadedView?.viewer.readCursor).toEqual(deltaCursor);
+    expect(reloadedView?.pendingAgentCommands).toEqual(deltaCommands);
+
+    // Revocation fencing: if an evicted room is removed while durable compaction is in flight, zero writes resurrect it.
+    let releaseRead: ((value: string | null) => void) | undefined;
+    let capturedBase: string | null = null;
+    const gatedSet = vi.fn(async (key: string, value: string) => { disk.set(key, value); });
+    let gateReads = false;
+    const gatedDurable = new SurfaceResponseCache({
+      get: async (key) => {
+        if (!gateReads) return disk.get(key) ?? null;
+        capturedBase = disk.get(key) ?? null;
+        return new Promise<string | null>((resolve) => { releaseRead = resolve; });
+      },
+      set: gatedSet,
+      remove: async (key) => { disk.delete(key); },
+    });
+    const fencedRegistry = new SurfaceRegistry(gatedDurable, undefined, undefined, undefined, roomSurfaceRecords);
+    for (let i = 0; i < 4; i++) {
+      const id = roomIds[i]!;
+      const addr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${id}` };
+      await fencedRegistry.write(addr, makeRoomView([makeMessage(1, i + 1)], id), isRoomView, nextSurfaceStamp());
+    }
+    gatedSet.mockClear();
+    const revokedId = roomIds[0]!;
+    const revokedAddr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${revokedId}` };
+    expect(fencedRegistry.peek(revokedAddr, isRoomView)).toBeNull();
+
+    stops.push(observeRoomLiveState(fencedRegistry, () => viewer));
+    gateReads = true;
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: revokedId, message: makeMessage(9, 1) });
+    const compaction = flushRoomDeltaJournal(fencedRegistry);
+    await vi.waitFor(() => expect(releaseRead).toBeTypeOf('function'));
+    await fencedRegistry.remove(revokedAddr);
+    purgeRoomDeltaJournal(scope, revokedId);
+    releaseRead!(capturedBase);
+    await compaction;
+
+    expect(gatedSet).not.toHaveBeenCalled();
+    gateReads = false;
+    expect(await fencedRegistry.read(revokedAddr, isRoomView)).toBeNull();
+
+    // Reset fencing: if client state resets while durable compaction is in flight, zero writes leak.
+    releaseRead = undefined;
+    capturedBase = null;
+    const resetRoomId = roomIds[1]!;
+    const resetRoomAddr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${resetRoomId}` };
+    // Push one more room so resetRoomId rotates out of RAM too.
+    await fencedRegistry.write(
+      { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${roomIds[4]!}` },
+      makeRoomView([makeMessage(1, 5)], roomIds[4]!),
+      isRoomView,
+      nextSurfaceStamp(),
+    );
+    expect(fencedRegistry.peek(resetRoomAddr, isRoomView)).toBeNull();
+    gatedSet.mockClear();
+    gateReads = true;
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: resetRoomId, message: makeMessage(10, 2) });
+    const resetCompaction = flushRoomDeltaJournal(fencedRegistry);
+    await vi.waitFor(() => expect(releaseRead).toBeTypeOf('function'));
+    resetClientState();
+    releaseRead!(capturedBase);
+    await resetCompaction;
+    expect(gatedSet).not.toHaveBeenCalled();
+  });
+
+  it('skips parsing oversized payloads when a byte ceiling is provided while keeping warm RAM hits instant', async () => {
     const disk = new Map<string, string>();
     const durable = new SurfaceResponseCache({
       get: async (key) => disk.get(key) ?? null,
       set: async (key, value) => { disk.set(key, value); },
       remove: async (key) => { disk.delete(key); },
     });
+    const maxBytes = 128 * 1024;
     const address = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${ROOM}` };
     const oversizedMessage: RoomViewMessage = {
       ...makeMessage(1),
-      text: 'x'.repeat(MAX_TAP_SYNC_PARSE_BYTES + 4_096),
+      text: 'x'.repeat(maxBytes + 4_096),
     };
     const writer = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords);
     await writer.write(address, makeRoomView([oversizedMessage]), isRoomView, nextSurfaceStamp());
@@ -410,18 +535,18 @@ describe('coherent room open (R1)', () => {
     const registry = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords, MAX_WARM_INACTIVE_ROOMS);
     const parseSpy = vi.spyOn(JSON, 'parse');
     try {
-      const tapResult = registry.restoreStored(address, isRoomView, (key) =>
-        parseStoredSurface(disk.get(key) ?? null, MAX_TAP_SYNC_PARSE_BYTES),
+      const guarded = registry.restoreStored(address, isRoomView, (key) =>
+        parseStoredSurface(disk.get(key) ?? null, maxBytes),
       );
-      expect(tapResult).toBeNull();
+      expect(guarded).toBeNull();
       expect(parseSpy).not.toHaveBeenCalled();
     } finally {
       parseSpy.mockRestore();
     }
 
-    // Async read / idle hydration still loads the snapshot cleanly, after which tap hits RAM directly.
+    // Async read / idle hydration still loads the snapshot cleanly, after which warm RAM hits avoid disk.
     const hydrated = await registry.read(address, isRoomView);
-    expect(hydrated?.messages[0]?.text.length).toBe(MAX_TAP_SYNC_PARSE_BYTES + 4_096);
+    expect(hydrated?.messages[0]?.text.length).toBe(maxBytes + 4_096);
 
     const diskReadSpy = vi.fn(() => {
       throw new Error('warm RAM hit must not read disk');

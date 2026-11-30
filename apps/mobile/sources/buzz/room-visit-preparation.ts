@@ -1,4 +1,5 @@
 import { isChatListView, isRoomView, isWorkspaceView, type RoomView } from '@beeline/buzz-client';
+import { clientResetGeneration } from '@/sync/client-reset';
 import { sharedChatLinkStore } from './chat-link-store';
 import { identityScope } from './identity-records';
 import { applyChatListCorners, getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store';
@@ -7,10 +8,8 @@ import {
   restorePreparedMessageOutboxSync,
 } from './room-corner-storage';
 import { foldRoomDeltaJournal } from './room-live-state';
-import { MAX_TAP_SYNC_PARSE_BYTES } from './room-idle-prewarm';
 import {
   mobileSurfaceCache,
-  restoreStoredSurface,
   surfaceAddress,
 } from './surface-storage';
 
@@ -23,11 +22,10 @@ export type PreparedRoomVisit = {
 };
 
 /**
- * Prepare a cached Room visit strictly outside React render (tap handler, push
- * prefetch, or route/focus effect boundary). Restores stored MMKV surfaces,
- * folds uncompacted RAM deltas once, warms per-identity outbox, seeds cached
- * chat links with their original read stamp, and seeds cached workspace roster
- * and thread counts so Frame 1 renders as one coherent read-only projection.
+ * Prepare a warm Room visit strictly from RAM (zero disk reads, zero JSON.parse,
+ * zero outbox disk restoration). Safe on the tap stack and route focus boundary:
+ * folds any uncompacted RAM deltas once, seeds cached chat links with their
+ * original read stamp, and seeds cached thread counts if the chat list is hot.
  */
 export function prepareRoomVisit(
   relayOrigin: string,
@@ -37,24 +35,16 @@ export function prepareRoomVisit(
   if (!relayOrigin || !viewerPubkey || !roomId) return null;
   const scope = identityScope(relayOrigin, viewerPubkey);
   const address = surfaceAddress(relayOrigin, viewerPubkey, `/room/${roomId}`);
-  const restored = restoreStoredSurface(address, isRoomView, { maxSyncBytes: MAX_TAP_SYNC_PARSE_BYTES });
-
-  restorePreparedMessageOutboxSync(relayOrigin, viewerPubkey);
-
-  if (getRoomCornerSummary(roomId) === undefined && typeof readStoredRoomCornerSummary === 'function') {
-    const storedSummary = readStoredRoomCornerSummary(relayOrigin, viewerPubkey, roomId);
-    if (storedSummary) seedRoomCornerSummary(roomId, storedSummary);
-  }
-
-  if (!restored) return null;
+  const cached = mobileSurfaceCache.peek(address, isRoomView);
+  if (!cached) return null;
 
   const originalStamp = typeof mobileSurfaceCache.stampOf === 'function'
     ? (mobileSurfaceCache.stampOf(address) ?? 0)
     : 0;
-  const folded = foldRoomDeltaJournal(scope, roomId, restored, originalStamp);
+  const folded = foldRoomDeltaJournal(scope, roomId, cached, originalStamp);
   if (
-    folded.viewer.readCursor !== restored.viewer.readCursor ||
-    folded.pendingAgentCommands !== restored.pendingAgentCommands
+    folded.viewer.readCursor !== cached.viewer.readCursor ||
+    folded.pendingAgentCommands !== cached.pendingAgentCommands
   ) {
     mobileSurfaceCache.publish(address, folded, isRoomView, originalStamp, { metadataOnly: true });
   }
@@ -64,15 +54,10 @@ export function prepareRoomVisit(
   }
 
   const workspaceId = folded.room.workspaceId;
-  if (workspaceId) {
-    const workspaceAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id', { workspaceId });
-    restoreStoredSurface(workspaceAddress, isWorkspaceView, { maxSyncBytes: MAX_TAP_SYNC_PARSE_BYTES });
-
-    if (getRoomCornerSummary(roomId) === undefined) {
-      const chatsAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id/chats', { workspaceId });
-      const list = restoreStoredSurface(chatsAddress, isChatListView, { maxSyncBytes: MAX_TAP_SYNC_PARSE_BYTES });
-      if (list) applyChatListCorners(list.chats, -1);
-    }
+  if (workspaceId && getRoomCornerSummary(roomId) === undefined) {
+    const chatsAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id/chats', { workspaceId });
+    const list = mobileSurfaceCache.peek(chatsAddress, isChatListView);
+    if (list) applyChatListCorners(list.chats, -1);
   }
 
   return {
@@ -82,4 +67,48 @@ export function prepareRoomVisit(
     view: folded,
     readStamp: originalStamp,
   };
+}
+
+/**
+ * Hydrate an unprewarmed Room visit from durable storage asynchronously off the
+ * tap stack. Always yields before reading storage so tap dispatch completes with
+ * zero synchronous disk I/O or JSON parsing.
+ */
+export async function hydrateRoomVisitFromDisk(
+  relayOrigin: string,
+  viewerPubkey: string,
+  roomId: string,
+): Promise<PreparedRoomVisit | null> {
+  if (!relayOrigin || !viewerPubkey || !roomId) return null;
+  const generation = clientResetGeneration();
+  await Promise.resolve();
+  if (generation !== clientResetGeneration()) return null;
+
+  restorePreparedMessageOutboxSync(relayOrigin, viewerPubkey);
+
+  if (getRoomCornerSummary(roomId) === undefined && typeof readStoredRoomCornerSummary === 'function') {
+    const storedSummary = readStoredRoomCornerSummary(relayOrigin, viewerPubkey, roomId);
+    if (storedSummary) seedRoomCornerSummary(roomId, storedSummary);
+  }
+
+  const address = surfaceAddress(relayOrigin, viewerPubkey, `/room/${roomId}`);
+  const restored = await mobileSurfaceCache.read(address, isRoomView).catch(() => null);
+  if (generation !== clientResetGeneration() || !restored) return null;
+
+  const prepared = prepareRoomVisit(relayOrigin, viewerPubkey, roomId);
+  const workspaceId = prepared?.view.room.workspaceId;
+  if (workspaceId) {
+    const workspaceAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id', { workspaceId });
+    if (!mobileSurfaceCache.peek(workspaceAddress, isWorkspaceView)) {
+      await mobileSurfaceCache.read(workspaceAddress, isWorkspaceView).catch(() => null);
+    }
+    if (generation !== clientResetGeneration()) return null;
+    if (getRoomCornerSummary(roomId) === undefined) {
+      const chatsAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id/chats', { workspaceId });
+      const list = await mobileSurfaceCache.read(chatsAddress, isChatListView).catch(() => null);
+      if (generation === clientResetGeneration() && list) applyChatListCorners(list.chats, -1);
+    }
+  }
+
+  return prepared;
 }

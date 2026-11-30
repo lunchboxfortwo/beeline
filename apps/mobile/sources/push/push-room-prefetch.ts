@@ -11,7 +11,7 @@ import { reconcileRoomView } from '@/buzz/room-view-presentation';
 import { identityScope } from '@/buzz/identity-records';
 import { roomTailNeedsCoverage, selectRoomViewRecords } from '@/buzz/room-message-records';
 import { noteAuthoritativeRoomRead } from '@/buzz/room-live-state';
-import { prepareRoomVisit } from '@/buzz/room-visit-preparation';
+import { hydrateRoomVisitFromDisk, prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 
 type OpeningRead = { view: RoomView; readStamp: number };
@@ -74,6 +74,11 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
       return afterPaint.then(read);
     }
     if (!address) return read();
+    // On a RAM miss, kick off disk hydration asynchronously off the tap stack
+    // so tap navigation runs with zero synchronous disk reads or JSON parsing.
+    if (!cached && pubkey) {
+      void hydrateRoomVisitFromDisk(config.monolithUrl, pubkey, roomId);
+    }
     // An opening read can finish before the Room's asynchronous session setup.
     // Publish its authorized response now so that setup sees the fresh rows.
     const { view, readStamp } = await read();
@@ -96,16 +101,17 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
   };
   const hotPrepared = hotViewer ? prepareRoomVisit(config.monolithUrl, hotViewer, roomId) : null;
   const hotCache = hotPrepared?.view ?? null;
-  // A known viewer can restore an authorized stored response on the tap's
-  // stack, before navigation renders. A synchronous miss is also final for
-  // this tap: start the read before mounting the route can occupy the thread.
+  // Tap preparation is strictly RAM-only: warm hits fold in sub-millisecond RAM
+  // lookup, while cold/unprewarmed misses start the network read and async disk
+  // hydration off the tap stack without reading or parsing disk before navigate.
   const view = hotViewer
     ? openCached(hotViewer, hotCache)
     : viewer.then(async (pubkey) => {
-      const prepared = pubkey ? prepareRoomVisit(config.monolithUrl, pubkey, roomId) : null;
-      const address = pubkey ? surfaceAddress(config.monolithUrl, pubkey, `/room/${roomId}`) : null;
-      const cached = prepared?.view ?? (address ? await mobileSurfaceCache.read(address, isRoomView).catch(() => null) : null);
-      return openCached(pubkey, cached);
+      const prepared = pubkey
+        ? (prepareRoomVisit(config.monolithUrl, pubkey, roomId) ??
+          await hydrateRoomVisitFromDisk(config.monolithUrl, pubkey, roomId))
+        : null;
+      return openCached(pubkey, prepared?.view ?? null);
     });
   void view.then(() => markRoomOpen('prefetch-end'), () => markRoomOpen('prefetch-error'));
   // The route may never mount (for example, if the tap is superseded). Its

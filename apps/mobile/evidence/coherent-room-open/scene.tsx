@@ -1,29 +1,53 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Pressable, TextInput } from 'react-native';
 import { TamaguiProvider, Theme, YStack, XStack, Separator } from 'tamagui';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import type { ChatListView, RoomView, RoomViewMessage } from '@beeline/buzz-client';
+import { isChatListView, isRoomView, type ChatListView, type RoomView, type RoomViewMessage } from '@beeline/buzz-client';
 import { tamaguiConfig } from '../../sources/ui/tamagui.config';
 import { Copy } from '../../sources/ui/grammar';
-import { RepositoryMark } from '../../sources/components/buzz/RepositoryMark';
-import { ThreadsDropdown } from '../../sources/ui/screens/chat/ThreadsDropdown';
-import { identityScope } from '../../sources/buzz/identity-records';
-import { offerRoomView, roomSurfaceRecords, selectRoomViewRecords } from '../../sources/buzz/room-message-records';
-import avatar from '../../sources/assets/images/icon.png';
+import { dispatchRoomOpenTap } from '../../sources/buzz/room-open-prefetch';
+import { mobileSurfaceCache, surfaceAddress } from '../../sources/buzz/surface-storage';
+import { nextSurfaceStamp } from '../../sources/buzz/surface-clock';
+import BuzzChat from '../../sources/app/(app)/beeline/chat/[channelId]';
+
+type ProofHarnessState = {
+  channelId: string;
+  diskReads: number;
+  jsonParses: number;
+  networkReads: string[];
+  tapToNavigateMs: number | null;
+  diskReadsBeforeNavigate: number | null;
+  jsonParsesBeforeNavigate: number | null;
+  roomLabels: Record<string, { title: string; kind: 'chat' | 'thread' }>;
+  setChannelId?: (id: string) => void;
+};
+
+declare global {
+  interface Window {
+    __proof: ProofHarnessState;
+  }
+}
 
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme') ?? 'dark_brass';
-const hydrated = params.get('hydrated') === '1';
 
-const ROOM = '11111111-1111-4111-8111-111111111111';
+const CACHED_ROOM = '11111111-1111-4111-8111-111111111111';
+const COLD_CHAT = '11111111-1111-4111-8111-111111111122';
+const COLD_THREAD = '11111111-1111-4111-8111-111111111133';
 const WORKSPACE = '22222222-2222-4222-8222-222222222222';
 const VIEWER = 'a'.repeat(64);
 const AGENT = 'b'.repeat(64);
 const RELAY = 'https://relay.test';
-const scope = identityScope(RELAY, VIEWER);
 
 const viewer = { pubkey: VIEWER, kind: 'human' as const, name: 'Captain' };
 const agent = { pubkey: AGENT, kind: 'agent' as const, name: 'Ruby' };
+
+window.__proof.roomLabels = {
+  [CACHED_ROOM]: { title: '#beeline', kind: 'chat' },
+  [COLD_CHAT]: { title: '#new-room', kind: 'chat' },
+  [COLD_THREAD]: { title: '↳ fix-open', kind: 'thread' },
+};
 
 function makeMessage(index: number): RoomViewMessage {
   const bodies = [
@@ -48,13 +72,16 @@ const newest = makeMessage(30);
 const listView: ChatListView = {
   workspace: { id: WORKSPACE, name: 'Beeline', role: 'owner', updatedAt: 1 },
   viewer,
-  chats: [{ room: { id: ROOM, name: 'beeline', workspaceId: WORKSPACE }, latestMessage: newest }],
+  chats: [
+    { room: { id: CACHED_ROOM, name: 'beeline', workspaceId: WORKSPACE }, latestMessage: newest },
+    { room: { id: COLD_CHAT, name: 'new-room', workspaceId: WORKSPACE } },
+  ],
   watchFilters: [],
   truncated: false,
 } as ChatListView;
 
 const cachedRoom: RoomView = {
-  room: { id: ROOM, name: 'beeline', workspaceId: WORKSPACE },
+  room: { id: CACHED_ROOM, name: 'beeline', workspaceId: WORKSPACE },
   messages: cachedMessages,
   members: [
     { identity: viewer, role: 'owner' },
@@ -64,51 +91,83 @@ const cachedRoom: RoomView = {
   pendingAgentCommands: [],
   viewer: { identity: viewer, role: 'owner', permissions: { send: true, manage: true } },
   repositoryResolution: 'none',
-  watchFilters: [{ '#h': [ROOM] }],
+  watchFilters: [{ '#h': [CACHED_ROOM] }],
 };
 
-// Replicate R1: ChatListView records M30, then cached M1..M29 restores at stamp 0.
-roomSurfaceRecords.store(
-  { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: '/workspace/:id/chats', params: { workspaceId: WORKSPACE } },
-  listView,
-  10,
-);
-offerRoomView(scope, cachedRoom, 0);
-const opening = selectRoomViewRecords(scope, cachedRoom);
-const visibleRows = opening.messages.slice(-8);
+// Seed R1 state identically before user taps:
+// 1) Previous visit saved M1..M29 to disk (stamp 0 restore / warm RAM).
+// 2) ChatListView arrived with newer M30.
+const roomAddress = surfaceAddress(RELAY, VIEWER, `/room/${CACHED_ROOM}`);
+const listAddress = surfaceAddress(RELAY, VIEWER, '/workspace/:id/chats', { workspaceId: WORKSPACE });
+mobileSurfaceCache.publish(listAddress, listView, isChatListView, nextSurfaceStamp());
+mobileSurfaceCache.restoreStored(roomAddress, isRoomView, () => cachedRoom);
+
+// Instrument JSON.parse to verify zero synchronous JSON parsing on the tap stack.
+const nativeParse = JSON.parse;
+JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+  window.__proof.jsonParses += 1;
+  return nativeParse(...args);
+}) as typeof JSON.parse;
+
+function EntryAndRouteApp() {
+  const [activeRoomId, setActiveRoomId] = useState<string>('');
+  window.__proof.setChannelId = (nextId: string) => {
+    window.__proof.channelId = nextId;
+    setActiveRoomId(nextId);
+  };
+
+  const openViaTap = (roomId: string) => {
+    const startMs = performance.now();
+    const diskBefore = window.__proof.diskReads;
+    const parsesBefore = window.__proof.jsonParses;
+    dispatchRoomOpenTap(roomId, {
+      navigate: (targetId) => {
+        window.__proof.tapToNavigateMs = performance.now() - startMs;
+        window.__proof.diskReadsBeforeNavigate = window.__proof.diskReads - diskBefore;
+        window.__proof.jsonParsesBeforeNavigate = window.__proof.jsonParses - parsesBefore;
+        window.__proof.channelId = targetId;
+        setActiveRoomId(targetId);
+      },
+    });
+  };
+
+  if (activeRoomId) {
+    return <BuzzChat />;
+  }
+
+  return (
+    <YStack minHeight="100vh" backgroundColor="canvas" padding="4" gap="3" testID="sidebar-entry">
+      <Copy strong>Beeline Workspace</Copy>
+      <Copy small quiet>Select a chat or thread to open via dispatchRoomOpenTap (held network read):</Copy>
+      <Pressable testID="tap-cached-chat" onPress={() => openViaTap(CACHED_ROOM)}>
+        <YStack padding="3" borderWidth={1} borderColor="stroke" borderRadius="card" backgroundColor="raised">
+          <Copy strong>#beeline (cached M1..M29 + deck M30)</Copy>
+          <Copy small quiet>{newest.text}</Copy>
+        </YStack>
+      </Pressable>
+      <Pressable testID="tap-cold-chat" onPress={() => openViaTap(COLD_CHAT)}>
+        <YStack padding="3" borderWidth={1} borderColor="stroke" borderRadius="card" backgroundColor="raised">
+          <Copy strong>#new-room (cold uncached chat)</Copy>
+          <Copy small quiet>Zero cached rows · network held</Copy>
+        </YStack>
+      </Pressable>
+      <Pressable testID="tap-cold-thread" onPress={() => openViaTap(COLD_THREAD)}>
+        <YStack padding="3" borderWidth={1} borderColor="stroke" borderRadius="card" backgroundColor="raised">
+          <Copy strong>↳ fix-open (cold uncached thread)</Copy>
+          <Copy small quiet>Zero cached rows · network held</Copy>
+        </YStack>
+      </Pressable>
+      <Separator borderColor="stroke" />
+      <TextInput editable={false} value="Tap an entry above to open the route." />
+    </YStack>
+  );
+}
 
 createRoot(document.getElementById('root')!).render(
   <SafeAreaProvider>
     <TamaguiProvider config={tamaguiConfig} defaultTheme={theme}>
       <Theme name={theme}>
-        <YStack minHeight="100vh" backgroundColor="canvas" paddingTop="4">
-          <XStack paddingHorizontal="4" paddingVertical="3" gap="3" alignItems="center" testID="room-header">
-            <RepositoryMark avatarUrl={avatar} />
-            <YStack flex={1}>
-              <Copy strong>#beeline</Copy>
-              <Copy small quiet>{`Frame 1 opening · ${opening.messages.length} rows (${hydrated ? 'hydrated summary' : 'pre-hydration'})`}</Copy>
-            </YStack>
-          </XStack>
-          <ThreadsDropdown
-            roomId={ROOM}
-            chatName="beeline"
-            openThread={() => {}}
-            onNewThread={() => {}}
-          />
-          <YStack padding="4" gap="3" testID="opening-transcript" data-row-count={opening.messages.length}>
-            <Copy small quiet>{`Showing newest ${visibleRows.length} of ${opening.messages.length} Frame-1 messages`}</Copy>
-            {visibleRows.map((row) => (
-              <YStack key={row.id} gap="1" testID={`msg-row-${row.id.slice(-2)}`}>
-                <XStack gap="2" alignItems="center">
-                  <Copy small strong>{row.author.name}</Copy>
-                  <Copy small quiet>{row.id === newest.id ? 'newest (deck)' : 'cached history'}</Copy>
-                </XStack>
-                <Copy>{row.text}</Copy>
-              </YStack>
-            ))}
-          </YStack>
-          <Separator borderColor="stroke" />
-        </YStack>
+        <EntryAndRouteApp />
       </Theme>
     </TamaguiProvider>
   </SafeAreaProvider>,

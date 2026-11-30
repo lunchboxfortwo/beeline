@@ -11,14 +11,12 @@ import type { SurfaceRegistry } from './surface-registry';
 /** Bounded warm RAM pool for inactive rooms so visible chats and threads hit RAM on tap. */
 export const MAX_WARM_INACTIVE_ROOMS = 24;
 
-/** Maximum unparsed MMKV payload size parsed synchronously on the tap stack. */
-export const MAX_TAP_SYNC_PARSE_BYTES = 128 * 1024;
-
 type IdleScheduler = (work: () => void) => () => void;
 
 type IdlePrewarmOptions = {
   readonly restoreWorkspace?: (address: SurfaceCacheAddress) => unknown;
   readonly restoreOutbox?: (relayOrigin: string, viewerPubkey: string) => void;
+  readonly restoreCornerSummary?: (relayOrigin: string, viewerPubkey: string, roomId: string) => void;
   readonly openCornersFor?: (roomId: string) => readonly { readonly id: string }[] | undefined;
   readonly scheduleIdle?: IdleScheduler;
   readonly maxRooms?: number;
@@ -91,6 +89,8 @@ export function observeIdleRoomPrewarm(
           }
         }
       }
+
+      options?.restoreCornerSummary?.(next.relayOrigin, next.viewerPubkey, next.roomId);
 
       const roomAddress: SurfaceCacheAddress = {
         relayOrigin: next.relayOrigin,

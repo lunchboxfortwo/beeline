@@ -14,8 +14,12 @@ import {
   restoreMessageOutboxSync,
 } from './message-outbox-storage';
 export { configureMessageOutboxDelivery, getMessageOutbox, createRoomOutbox, resetMessageOutboxes } from './message-outbox-storage';
-import { clearStoredRoomCornerSummaries, configureRoomVisitStorage } from './room-corner-storage';
-import { getRoomCornerSummary } from './room-corner-store';
+import {
+  clearStoredRoomCornerSummaries,
+  configureRoomVisitStorage,
+  readStoredRoomCornerSummary,
+} from './room-corner-storage';
+import { getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store';
 import { MAX_WARM_INACTIVE_ROOMS, observeIdleRoomPrewarm } from './room-idle-prewarm';
 import { parseStoredSurface, SurfaceRegistry } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
@@ -74,17 +78,14 @@ export const mobileSurfaceCache = new SurfaceRegistry(
   MAX_WARM_INACTIVE_ROOMS,
 );
 
-/** MMKV already provides the response synchronously. Restore it on the tap
- * stack so the first Room render has its complete validated DTO, skipping
- * synchronous JSON.parse when a cold payload exceeds maxSyncBytes so tap
- * navigation never stalls. */
+/** MMKV already provides the response synchronously. Used by web cold-URL
+ * bootstrap and off-tap idle pre-warming; never called on the tap stack. */
 export function restoreStoredSurface<T>(
   address: SurfaceCacheAddress,
   guard: (value: unknown) => value is T,
-  options?: { readonly maxSyncBytes?: number },
 ): T | null {
   return mobileSurfaceCache.restoreStored(address, guard,
-    (key) => parseStoredSurface(responses.getString(storageKey(key)) ?? null, options?.maxSyncBytes));
+    (key) => parseStoredSurface(responses.getString(storageKey(key)) ?? null));
 }
 
 observeIdleRoomPrewarm(
@@ -93,6 +94,11 @@ observeIdleRoomPrewarm(
   {
     restoreWorkspace: (address) => restoreStoredSurface(address, isWorkspaceView),
     restoreOutbox: (relayOrigin, viewerPubkey) => restoreMessageOutboxSync(relayOrigin, viewerPubkey),
+    restoreCornerSummary: (relayOrigin, viewerPubkey, roomId) => {
+      if (getRoomCornerSummary(roomId) !== undefined) return;
+      const summary = readStoredRoomCornerSummary(relayOrigin, viewerPubkey, roomId);
+      if (summary) seedRoomCornerSummary(roomId, summary);
+    },
     openCornersFor: (roomId) => getRoomCornerSummary(roomId)?.openCorners,
   },
 );

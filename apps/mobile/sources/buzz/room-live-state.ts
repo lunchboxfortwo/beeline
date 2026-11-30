@@ -21,7 +21,8 @@ import { nextSurfaceStamp } from './surface-clock';
 import type { SurfaceRegistry } from './surface-registry';
 
 type Viewer = { relayUrl: string; viewerPubkey: string };
-type Cache = Pick<SurfaceRegistry, 'peek' | 'publish' | 'persist'>;
+type Cache = Pick<SurfaceRegistry, 'peek' | 'publish' | 'persist'> &
+  Partial<Pick<SurfaceRegistry, 'readDurable' | 'isRemoved'>>;
 
 type RoomDeltaJournalEntry = {
   readonly key: string;
@@ -33,11 +34,14 @@ type RoomDeltaJournalEntry = {
   turns: Map<string, RoomViewAgentTurn>;
   readCursor?: { value: NonNullable<RoomView['viewer']['readCursor']>; stamp: number };
   pendingAgentCommands?: { value: NonNullable<RoomView['pendingAgentCommands']>; stamp: number };
+  version: number;
   dirty: boolean;
 };
 
 const MAX_JOURNAL_ROOMS = 64;
 const deltaJournal = new Map<string, RoomDeltaJournalEntry>();
+const purgedKeys = new Set<string>();
+const inFlightCompactions = new Map<string, Promise<void>>();
 const livePresencesByScope = new Map<string, Record<string, RoomAgentPresence>>();
 const journalKey = (scope: string, roomId: string) => `${scope}\u0000${roomId}`;
 
@@ -46,6 +50,8 @@ let flushScheduled = false;
 
 subscribeClientReset(() => {
   deltaJournal.clear();
+  purgedKeys.clear();
+  inFlightCompactions.clear();
   livePresencesByScope.clear();
   flushScheduled = false;
 });
@@ -75,6 +81,7 @@ function touchJournalEntry(
       generation,
       messages: new Map(),
       turns: new Map(),
+      version: 0,
       dirty: false,
     };
   } else {
@@ -84,7 +91,11 @@ function touchJournalEntry(
   while (deltaJournal.size > MAX_JOURNAL_ROOMS) {
     const oldest = deltaJournal.keys().next().value;
     if (oldest === undefined) break;
+    const evicted = deltaJournal.get(oldest);
     deltaJournal.delete(oldest);
+    if (evicted?.dirty && activeFlushCache && !purgedKeys.has(oldest)) {
+      void compactEvictedEntry(activeFlushCache, evicted, evicted.generation);
+    }
   }
   return entry;
 }
@@ -130,16 +141,7 @@ function applyJournalMetadata(view: RoomView, entry: RoomDeltaJournalEntry, view
   return next;
 }
 
-/** Pure read-only fold of any uncompacted RAM deltas onto a RoomView (safe inside or outside render). */
-export function projectRoomDeltaJournal(
-  scope: string | null,
-  roomId: string,
-  view: RoomView,
-  viewStamp = 0,
-): RoomView {
-  if (!scope) return view;
-  const entry = deltaJournal.get(journalKey(scope, roomId));
-  if (!entry || entry.generation !== clientResetGeneration()) return view;
+function applyJournalEntryToView(view: RoomView, entry: RoomDeltaJournalEntry, viewStamp: number): RoomView {
   let next = applyJournalMetadata(view, entry, viewStamp);
   if (entry.messages.size > 0) {
     const byId = new Map(next.messages.map((row) => [row.id, row]));
@@ -196,6 +198,19 @@ export function projectRoomDeltaJournal(
   return next;
 }
 
+/** Pure read-only fold of any uncompacted RAM deltas onto a RoomView (safe inside or outside render). */
+export function projectRoomDeltaJournal(
+  scope: string | null,
+  roomId: string,
+  view: RoomView,
+  viewStamp = 0,
+): RoomView {
+  if (!scope) return view;
+  const entry = deltaJournal.get(journalKey(scope, roomId));
+  if (!entry || entry.generation !== clientResetGeneration()) return view;
+  return applyJournalEntryToView(view, entry, viewStamp);
+}
+
 /** Fold uncompacted RAM deltas into room-message-records and return the merged RoomView (call outside render). */
 export function foldRoomDeltaJournal(
   scope: string | null,
@@ -220,6 +235,7 @@ export function foldRoomDeltaJournal(
 export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, readStamp: number): void {
   if (!scope || readStamp <= 0) return;
   const key = journalKey(scope, roomId);
+  purgedKeys.delete(key);
   const entry = deltaJournal.get(key);
   if (!entry) return;
   if (entry.readCursor && entry.readCursor.stamp <= readStamp) entry.readCursor = undefined;
@@ -237,7 +253,9 @@ export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, 
 /** Remove a room from the RAM delta journal immediately (e.g. terminal 401/403/404). */
 export function purgeRoomDeltaJournal(scope: string | null, roomId: string): void {
   if (!scope) return;
-  deltaJournal.delete(journalKey(scope, roomId));
+  const key = journalKey(scope, roomId);
+  purgedKeys.add(key);
+  deltaJournal.delete(key);
 }
 
 /** Extract member presences from a RoomView and merge any fresher live heartbeats for the viewer scope. */
@@ -279,28 +297,89 @@ export function seedOpeningPresences(
   return relevant.length ? mergeAgentPresenceBatch(fromView, relevant) : fromView;
 }
 
-/** Flush dirty rooms from the RAM delta journal off the hot path, fenced by clientResetGeneration. */
-export function flushRoomDeltaJournal(cache: Cache | null = activeFlushCache): void {
+function compactEvictedEntry(
+  cache: Cache,
+  entry: RoomDeltaJournalEntry,
+  generation: number,
+): Promise<void> {
+  if (
+    generation !== clientResetGeneration() ||
+    purgedKeys.has(entry.key) ||
+    cache.isRemoved?.(entry.address) ||
+    typeof cache.readDurable !== 'function'
+  ) {
+    return Promise.resolve();
+  }
+  const previous = inFlightCompactions.get(entry.key) ?? Promise.resolve();
+  const run = previous
+    .catch(() => undefined)
+    .then(async () => {
+      if (
+        generation !== clientResetGeneration() ||
+        purgedKeys.has(entry.key) ||
+        cache.isRemoved?.(entry.address)
+      ) {
+        return;
+      }
+      const versionAtStart = entry.version;
+      entry.dirty = false;
+      const base = await cache.readDurable!(entry.address, isRoomView).catch(() => null);
+      if (
+        generation !== clientResetGeneration() ||
+        purgedKeys.has(entry.key) ||
+        cache.isRemoved?.(entry.address)
+      ) {
+        return;
+      }
+      const hot = cache.peek(entry.address, isRoomView);
+      const persistable = hot
+        ? selectRoomViewRecords(entry.scope, applyJournalMetadata(hot, entry, 0), { includeDeckPreview: false })
+        : base
+          ? applyJournalEntryToView(base, entry, 0)
+          : null;
+      if (!persistable) return;
+      await cache.persist(entry.address, persistable, isRoomView).catch(() => undefined);
+      if (
+        entry.version !== versionAtStart &&
+        deltaJournal.get(entry.key) === entry &&
+        generation === clientResetGeneration() &&
+        !purgedKeys.has(entry.key)
+      ) {
+        entry.dirty = true;
+        scheduleDeltaJournalFlush(cache);
+      }
+    });
+  inFlightCompactions.set(entry.key, run);
+  void run.finally(() => {
+    if (inFlightCompactions.get(entry.key) === run) inFlightCompactions.delete(entry.key);
+  });
+  return run;
+}
+
+/** Flush dirty rooms (both warm in RAM and evicted from RAM) off the tap path,
+ * fenced against client resets and terminal room revocations. */
+export function flushRoomDeltaJournal(cache: Cache | null = activeFlushCache): Promise<void> {
   flushScheduled = false;
-  if (!cache) return;
+  if (!cache) return Promise.resolve();
   const generation = clientResetGeneration();
+  const pending: Array<Promise<void>> = [];
   for (const [key, entry] of [...deltaJournal.entries()]) {
-    if (entry.generation !== generation) {
+    if (entry.generation !== generation || purgedKeys.has(key) || cache.isRemoved?.(entry.address)) {
       deltaJournal.delete(key);
       continue;
     }
     if (!entry.dirty) continue;
     const room = cache.peek(entry.address, isRoomView);
     if (!room) {
-      // Inactive room rotated past MAX_INACTIVE_ROOMS: keep its compact deltas in RAM
-      // until prepareRoomVisit folds them without parsing MMKV JSON on the hot path.
+      pending.push(compactEvictedEntry(cache, entry, generation));
       continue;
     }
     entry.dirty = false;
     const folded = applyJournalMetadata(room, entry, 0);
     const persistable = selectRoomViewRecords(entry.scope, folded, { includeDeckPreview: false });
-    void cache.persist(entry.address, persistable, isRoomView).catch(() => undefined);
+    pending.push(cache.persist(entry.address, persistable, isRoomView).catch(() => undefined));
   }
+  return Promise.all(pending).then(() => undefined);
 }
 
 function scheduleDeltaJournalFlush(cache: Cache): void {
@@ -313,7 +392,7 @@ function scheduleDeltaJournalFlush(cache: Cache): void {
       flushScheduled = false;
       return;
     }
-    flushRoomDeltaJournal(cache);
+    void flushRoomDeltaJournal(cache);
   });
 }
 
@@ -355,6 +434,7 @@ export function observeRoomLiveState(
       writeRoomTurn(scope, event.roomId, event.turn);
       const entry = touchJournalEntry(scope, event.roomId, address, generation);
       recordJournalTurn(entry, event.turn);
+      entry.version += 1;
       entry.dirty = true;
       scheduleDeltaJournalFlush(cache);
       return;
@@ -381,6 +461,7 @@ export function observeRoomLiveState(
       }
       const entry = touchJournalEntry(scope, event.roomId, address, generation);
       recordJournalMessage(entry, message);
+      entry.version += 1;
       entry.dirty = true;
       scheduleDeltaJournalFlush(cache);
       return;
@@ -394,6 +475,7 @@ export function observeRoomLiveState(
     } else {
       entry.pendingAgentCommands = { value: event.commands, stamp };
     }
+    entry.version += 1;
     entry.dirty = true;
 
     // Update hot rooms via metadata-only publish so tailNeedsCoverage is never falsely cleared.
@@ -404,8 +486,8 @@ export function observeRoomLiveState(
           ? { ...room, viewer: { ...room.viewer, readCursor: event.readCursor } }
           : { ...room, pendingAgentCommands: event.commands };
       cache.publish(address, next, isRoomView, stamp, { metadataOnly: true });
-      scheduleDeltaJournalFlush(cache);
     }
+    scheduleDeltaJournalFlush(cache);
   });
   return () => {
     stopEvents();
