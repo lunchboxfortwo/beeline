@@ -99,7 +99,10 @@ export function createChatLinkStore(
   return {
     read: (roomId, key) => entries.get(id(roomId, key))?.value,
     seed(roomId, links, readStamp = nextSurfaceStamp()) {
-      if (readStamp < resetStamp) return;
+      // Drop pre-reset in-flight server answers (positive stamps predating resetStamp),
+      // while still allowing disk-restored caches (stamp 0) to seed unknown links without
+      // overwriting any newer session answers or revocations.
+      if (readStamp > 0 && readStamp < resetStamp) return;
       let changed = false;
       for (const [key, entry] of Object.entries(links)) {
         if (entry === undefined) continue;

@@ -48,6 +48,8 @@ import {
   type LiveDraftDrainStore,
 } from '@/buzz/live-draft-drain';
 import { createRoomOutbox, mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
+import { peekPreparedRoomOutbox } from '@/buzz/room-corner-storage';
+import { projectRoomDeltaJournal, seedOpeningPresences } from '@/buzz/room-live-state';
 import { IdentitySelection, identityScope, useIdentityRecords } from '@/buzz/identity-records';
 import { currentSurfaceStamp } from '@/buzz/surface-clock';
 import { liveChatList } from '@/buzz/chat-list-store';
@@ -285,8 +287,18 @@ export function useRoomSurfaceSession({
   const [openingCache] = useState(() => {
     const viewer = openingViewer;
     if (!viewer) return null;
-    const view = mobileSurfaceCache.peek(surfaceAddress(viewer.relayUrl, viewer.viewerPubkey, `/room/${channelId}`), isRoomView);
-    return view ? { ...viewer, view, scope: identityScope(viewer.relayUrl, viewer.viewerPubkey) } : null;
+    const address = surfaceAddress(viewer.relayUrl, viewer.viewerPubkey, `/room/${channelId}`);
+    const rawView = mobileSurfaceCache.peek(address, isRoomView);
+    if (!rawView) return null;
+    const scope = identityScope(viewer.relayUrl, viewer.viewerPubkey);
+    const stamp = typeof mobileSurfaceCache.stampOf === 'function' ? (mobileSurfaceCache.stampOf(address) ?? 0) : 0;
+    const view = projectRoomDeltaJournal(scope, channelId, rawView, stamp);
+    return { ...viewer, view, scope };
+  });
+  const [openingOutbox] = useState(() => {
+    const viewer = openingViewer;
+    if (!viewer || !channelId) return null;
+    return peekPreparedRoomOutbox(viewer.relayUrl, viewer.viewerPubkey, channelId);
   });
   useEffect(() => {
     if (openingCache) queueNewestFrameMark(openingCache.view.messages.at(-1)?.id, channelId);
@@ -394,17 +406,34 @@ export function useRoomSurfaceSession({
   const [firstUnreadMessageId, setFirstUnreadMessageId] = useState<string | null>(openingCache?.view.viewer.readCursor?.firstUnreadMessageId ?? null);
   const [liveOverlays, setLiveOverlays] = useState<readonly LiveOverlay[]>([]);
   const [userPubkey, setUserPubkey] = useState(openingCache?.viewerPubkey ?? openingViewer?.viewerPubkey ?? '');
-  const [heartbeatPresences, setAgentPresences] = useState<Record<string, RoomAgentPresence>>({});
+  const [heartbeatPresences, setAgentPresences] = useState<Record<string, RoomAgentPresence>>(() =>
+    seedOpeningPresences(openingCache?.scope ?? openingScope, openingCache?.view ?? null),
+  );
   const [presenceResolved, setPresenceResolved] = useState(false);
   const [presenceReconnectGrace, setPresenceReconnectGrace] = useState<Record<string, number>>({});
   const [presenceNow, setPresenceNow] = useState(Date.now());
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const [hydrationFailed, setHydrationFailed] = useState(false);
   const [hydrationError, setHydrationError] = useState<string | null>(null);
-  const [outboxStates, setOutboxStates] = useState<ReadonlyMap<string, MessageSendState>>(new Map());
-  const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(new Set());
+  const [outboxStates, setOutboxStates] = useState<ReadonlyMap<string, MessageSendState>>(() => {
+    const states = new Map<string, MessageSendState>();
+    if (!openingOutbox) return states;
+    for (const record of openingOutbox.list()) {
+      const state = openingOutbox.state(record.event.id);
+      if (state) states.set(record.event.id, state);
+    }
+    return states;
+  });
+  const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(() => {
+    const failed = new Set<string>();
+    if (!openingOutbox) return failed;
+    for (const record of openingOutbox.list()) {
+      if (record.status === 'failed') failed.add(record.event.id);
+    }
+    return failed;
+  });
 
-  const outboxRef = useRef<RoomOutbox | null>(null);
+  const outboxRef = useRef<RoomOutbox | null>(openingOutbox);
   const roomClientRef = useRef<RoomViewClient | null>(null);
   roomClientRef.current = roomClient;
   const liveOverlaysRef = useRef(liveOverlays);

@@ -2,7 +2,7 @@ import { markDictatedMessageAccepted } from './dictation-timing';
 import { observeMessageOutbox } from './message-outbox-observer';
 import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { getBuzzRuntimeConfig } from './runtime-config';
-import { configureMessageOutboxDelivery, getMessageOutbox, resetMessageOutboxes } from './message-outbox-storage';
+import { configureMessageOutboxDelivery, getMessageOutbox, resetMessageOutboxes, restoreMessageOutboxSync } from './message-outbox-storage';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { MonolithRigTransport } from '@/sync/transport/monolith-rig-transport';
 import { MonolithPhoneOperationError } from '@/sync/transport/monolith-operation';
@@ -19,7 +19,8 @@ export function startMessageOutbox(): Promise<void> {
     if (!identity || generation !== clientResetGeneration()) { starting = undefined; return; }
     const transport = new MonolithRigTransport(identity);
     const connection = sharedLiveConnection();
-    const owner = getMessageOutbox(getBuzzRuntimeConfig().monolithUrl, identity);
+    const relayUrl = getBuzzRuntimeConfig().monolithUrl;
+    const owner = getMessageOutbox(relayUrl, identity);
     configureMessageOutboxDelivery({
       send: async (event, cause) => {
         const socketGeneration = connection.diagnostics().generation;
@@ -48,6 +49,8 @@ export function startMessageOutbox(): Promise<void> {
     const undisconnected = connection.subscribeDisconnected(() => { void owner.connectionChanged(false); });
     let unhold: (() => void) | undefined;
     stop = () => { unwatch(); unconnected(); undisconnected(); unhold?.(); };
+    // Restore/migrate once per authenticated identity at session boot before holding the socket.
+    restoreMessageOutboxSync(relayUrl, identity.publicKey);
     // Hold the app's connection even when no Room is mounted.
     unhold = await connection.register([], () => undefined);
     if (generation !== clientResetGeneration()) { unhold(); return; }

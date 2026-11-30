@@ -8,11 +8,16 @@ type Observer = (address: SurfaceCacheAddress, value: unknown, stamp: number) =>
 const MAX_HOT_SURFACES = 128;
 const MAX_INACTIVE_ROOMS = 3;
 type DeferWrite = (key: string, work: () => Promise<void>) => Promise<void>;
+type StoreOptions = {
+  readonly metadataOnly?: boolean;
+  readonly authoritative?: boolean;
+};
 type Records = {
-  store(address: SurfaceCacheAddress, value: unknown, stamp: number): unknown;
+  store(address: SurfaceCacheAddress, value: unknown, stamp: number, options?: StoreOptions): unknown;
   snapshot(address: SurfaceCacheAddress, value: unknown): unknown;
   subscribe(listener: (scope: string, roomId: string) => void): () => void;
   matches(address: SurfaceCacheAddress, scope: string, roomId: string): boolean;
+  purge?(address: SurfaceCacheAddress): void;
 };
 
 /** Validated projections shared by mounted routes and restored from durable storage on a miss. */
@@ -44,6 +49,10 @@ export class SurfaceRegistry {
         this.notify(key);
       }
     });
+  }
+
+  stampOf(address: SurfaceCacheAddress): number | undefined {
+    return this.stamps.get(surfaceCacheKey(address));
   }
 
   peek<T>(address: SurfaceCacheAddress, guard: Guard<T>): T | null {
@@ -111,11 +120,17 @@ export class SurfaceRegistry {
     for (const listener of this.listeners.get(key) ?? []) listener();
   }
 
-  private remember(key: string, address: SurfaceCacheAddress, value: unknown, stamp: number): void {
-    value = this.records?.store(address, value, stamp) ?? value;
+  private remember(
+    key: string,
+    address: SurfaceCacheAddress,
+    value: unknown,
+    stamp: number,
+    options?: StoreOptions,
+  ): void {
+    value = this.records?.store(address, value, stamp, options) ?? value;
     this.values.delete(key);
     this.values.set(key, value);
-    this.stamps.set(key, stamp);
+    if (!options?.metadataOnly || !this.stamps.has(key)) this.stamps.set(key, stamp);
     this.selected.delete(key);
     for (const observer of this.observers.get(address.endpoint) ?? []) observer(address, value, stamp);
     const inactiveRooms = [...this.values.keys()].filter((candidate) =>
@@ -164,10 +179,10 @@ export class SurfaceRegistry {
     return this.peek(address, guard);
   }
 
-  write<T>(address: SurfaceCacheAddress, value: T, guard: Guard<T>, stamp?: number): Promise<void> {
+  write<T>(address: SurfaceCacheAddress, value: T, guard: Guard<T>, stamp?: number, options?: StoreOptions): Promise<void> {
     // Publication owns the response now. Only serialization waits for native
     // interactions; a suspended transition must never retain an older Room.
-    const normalized = this.publish(address, value, guard, stamp);
+    const normalized = this.publish(address, value, guard, stamp, options);
     return this.persist(address, normalized, guard);
   }
 
@@ -187,12 +202,18 @@ export class SurfaceRegistry {
    * every frame. `stamp` defaults to now; a server answer passes the stamp
    * its request started at, so a change stored meanwhile stays newer.
    */
-  publish<T>(address: SurfaceCacheAddress, value: T, guard: Guard<T>, stamp = nextSurfaceStamp()): T {
+  publish<T>(
+    address: SurfaceCacheAddress,
+    value: T,
+    guard: Guard<T>,
+    stamp = nextSurfaceStamp(),
+    options?: StoreOptions,
+  ): T {
     const normalized = this.normalize(value);
     if (!guard(normalized)) throw new Error('refusing to cache an invalid surface response');
     const key = surfaceCacheKey(address);
     this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
-    this.remember(key, address, normalized, stamp);
+    this.remember(key, address, normalized, stamp, options);
     this.notify(key);
     return normalized;
   }
@@ -282,6 +303,7 @@ export class SurfaceRegistry {
     this.values.delete(key);
     this.stamps.delete(key);
     this.selected.delete(key);
+    this.records?.purge?.(address);
     this.notify(key);
     await this.durable.remove(address);
   }

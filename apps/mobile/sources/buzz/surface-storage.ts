@@ -6,8 +6,13 @@ import {
 } from '@beeline/buzz-client';
 import { selectIdentities } from './identity-records';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
-import { clearMessageOutboxStorage } from './message-outbox-storage';
+import {
+  clearMessageOutboxStorage,
+  peekRoomOutbox,
+  restoreMessageOutboxSync,
+} from './message-outbox-storage';
 export { configureMessageOutboxDelivery, getMessageOutbox, createRoomOutbox, resetMessageOutboxes } from './message-outbox-storage';
+import { clearStoredRoomCornerSummaries, configureRoomVisitStorage } from './room-corner-storage';
 import { SurfaceRegistry } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
 import { roomSurfaceRecords } from './room-message-records';
@@ -17,6 +22,7 @@ const web = webRuntimeStorage();
 const RESPONSE_NAMESPACE = 'beeline.surface.';
 const responses = web ? webStringStorage(web.storage, RESPONSE_NAMESPACE) : new MMKV({ id: 'buzz-surface-responses' });
 const RESPONSE_PREFIX = 'surface.';
+configureRoomVisitStorage(responses, { peekRoomOutbox, restoreMessageOutboxSync });
 
 function storageKey(key: string): string {
   return `${RESPONSE_PREFIX}${encodeURIComponent(key)}`;
@@ -105,6 +111,7 @@ export function surfaceAddress(
 
 export function clearMobileSurfaceStorage(): void {
   clearMessageOutboxStorage();
+  clearStoredRoomCornerSummaries();
   mobileSurfaceCache.clear();
   for (const key of responses.getAllKeys()) {
     if (key.startsWith(RESPONSE_PREFIX)) responses.delete(key);

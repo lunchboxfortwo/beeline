@@ -1,13 +1,18 @@
 import { isRoomView, isChatListView } from '@beeline/buzz-client';
-import { mobileSurfaceCache, restoreStoredSurface, surfaceAddress } from '@/buzz/surface-storage';
+import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import type { RoomView } from '@beeline/api-contract/phone';
 import { loadBuzzViewerPubkey, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { readPushedMonolithRoom } from '@/sync/transport/room-view-client';
 import { markRoomOpen } from '@/buzz/room-open-trace';
-import { currentSurfaceStamp, nextSurfaceStamp } from '@/buzz/surface-clock';
+import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import { reconcileRoomView } from '@/buzz/room-view-presentation';
+import { identityScope } from '@/buzz/identity-records';
+import { roomTailNeedsCoverage, selectRoomViewRecords } from '@/buzz/room-message-records';
+import { noteAuthoritativeRoomRead } from '@/buzz/room-live-state';
+import { prepareRoomVisit } from '@/buzz/room-visit-preparation';
+import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 
 type OpeningRead = { view: RoomView; readStamp: number };
 
@@ -52,13 +57,18 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
   };
   const openCached = async (pubkey: string | null, cached: RoomView | null): Promise<OpeningRead> => {
     const address = pubkey ? surfaceAddress(config.monolithUrl, pubkey, `/room/${roomId}`) : null;
+    const scope = pubkey ? identityScope(config.monolithUrl, pubkey) : null;
     const list = pubkey && cached?.room.workspaceId ? mobileSurfaceCache.peek(surfaceAddress(
       config.monolithUrl, pubkey, '/workspace/:id/chats', { workspaceId: cached.room.workspaceId },
     ), isChatListView) : null;
     const newestId = messageId ?? list?.chats.find((chat) => chat.room.id === roomId)?.latestMessage?.id;
-    // A received row paints from the scoped response first. A missing row
-    // starts its read now, rather than waiting for navigation or a handshake.
-    const received = Boolean(cached && (!newestId || cached.messages.some((message) => message.id === newestId)));
+    const tailNeedsCoverage = roomTailNeedsCoverage(scope, roomId);
+    const hasAnchor = !messageId || Boolean(cached?.messages.some((message) => message.id === messageId));
+    const hasNewest = !newestId || Boolean(cached?.messages.some((message) => message.id === newestId));
+    // A received row paints from the scoped response first ONLY when the
+    // transcript window is coherent (!tailNeedsCoverage) and holds the target
+    // anchor. Otherwise start the covering read immediately on tap.
+    const received = Boolean(cached && !tailNeedsCoverage && hasAnchor && hasNewest);
     markRoomOpen('prefetch-cache', `${received ? 'received' : 'missing'}:${cached?.messages.at(-1)?.id ?? 'empty'}`);
     if (received) {
       return afterPaint.then(read);
@@ -66,27 +76,35 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
     if (!address) return read();
     // An opening read can finish before the Room's asynchronous session setup.
     // Publish its authorized response now so that setup sees the fresh rows.
-    const stamp = currentSurfaceStamp();
     const { view, readStamp } = await read();
     if (generation !== clientResetGeneration() ||
         config.monolithUrl !== getBuzzRuntimeConfig().monolithUrl ||
         pubkey !== await loadBuzzViewerPubkey())
       throw new Error('The opening Room was read for another account or server.');
-    const response = mobileSurfaceCache.publish(address,
-      reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), view), isRoomView, stamp);
-    void mobileSurfaceCache.persist(address, response, isRoomView).catch(() => undefined);
+    if (view.chatLinks) sharedChatLinkStore().seed(roomId, view.chatLinks, readStamp);
+    noteAuthoritativeRoomRead(scope, roomId, readStamp);
+    const response = mobileSurfaceCache.publish(
+      address,
+      reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), view),
+      isRoomView,
+      readStamp,
+      { authoritative: true },
+    );
+    const persistable = selectRoomViewRecords(scope, response, { includeDeckPreview: false });
+    void mobileSurfaceCache.persist(address, persistable, isRoomView).catch(() => undefined);
     return { view: response, readStamp };
   };
-  const hotAddress = hotViewer ? surfaceAddress(config.monolithUrl, hotViewer, `/room/${roomId}`) : null;
-  const hotCache = hotAddress ? restoreStoredSurface(hotAddress, isRoomView) : null;
+  const hotPrepared = hotViewer ? prepareRoomVisit(config.monolithUrl, hotViewer, roomId) : null;
+  const hotCache = hotPrepared?.view ?? null;
   // A known viewer can restore an authorized stored response on the tap's
   // stack, before navigation renders. A synchronous miss is also final for
   // this tap: start the read before mounting the route can occupy the thread.
   const view = hotViewer
     ? openCached(hotViewer, hotCache)
     : viewer.then(async (pubkey) => {
+      const prepared = pubkey ? prepareRoomVisit(config.monolithUrl, pubkey, roomId) : null;
       const address = pubkey ? surfaceAddress(config.monolithUrl, pubkey, `/room/${roomId}`) : null;
-      const cached = address ? await mobileSurfaceCache.read(address, isRoomView).catch(() => null) : null;
+      const cached = prepared?.view ?? (address ? await mobileSurfaceCache.read(address, isRoomView).catch(() => null) : null);
       return openCached(pubkey, cached);
     });
   void view.then(() => markRoomOpen('prefetch-end'), () => markRoomOpen('prefetch-error'));

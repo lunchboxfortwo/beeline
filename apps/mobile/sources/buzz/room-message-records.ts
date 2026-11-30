@@ -6,6 +6,12 @@ import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset
 import { IdentitySelection, identityScope, useIdentityRecords } from './identity-records';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 
+type DeckLatestEntry = {
+  message: RoomViewMessage;
+  mentionsViewer?: true;
+  stamp: number;
+};
+
 type RoomRecords = {
   scope: string;
   roomId: string;
@@ -16,7 +22,8 @@ type RoomRecords = {
   corner: boolean;
   latestId?: string;
   mentionsViewer?: true;
-  gapBefore?: string;
+  latestKnownDeckId?: string;
+  tailNeedsCoverage: boolean;
   turns: Map<string, { row: RoomViewAgentTurn; stamp: number }>;
   views: Map<string, Set<string>>;
   seenRows: WeakSet<RoomViewMessage>;
@@ -25,6 +32,7 @@ type RoomRecords = {
 };
 
 const rooms = new Map<string, RoomRecords>();
+const deckLatestByRoom = new Map<string, DeckLatestEntry>();
 const surfaceListeners = new Set<(scope: string, roomId: string) => void>();
 /** List delivery metadata contains an id, never another message body. */
 export const indexedPreviewId = Symbol('indexed-preview-id');
@@ -43,21 +51,42 @@ function notify(room: RoomRecords): void {
   for (const listener of surfaceListeners) listener(room.scope, room.roomId);
 }
 
+function clearRoomRecords(key: string, room: RoomRecords): void {
+  room.messages.clear();
+  room.incomplete.clear();
+  room.tailIds = [];
+  room.toolIds = [];
+  room.latestId = undefined;
+  room.mentionsViewer = undefined;
+  room.latestKnownDeckId = undefined;
+  room.tailNeedsCoverage = false;
+  room.turns.clear();
+  room.views.clear();
+  room.seenRows = new WeakSet();
+  deckLatestByRoom.delete(key);
+  if (!room.listeners.size) rooms.delete(key);
+}
+
+/** Purge one room's normalized messages, turns, and sidebar preview immediately (e.g. 401/403/404). */
+export function purgeRoomMessageRecords(scope: string | null, roomId: string): void {
+  if (!scope) return;
+  const key = keyOf(scope, roomId);
+  const room = rooms.get(key);
+  const hadDeck = deckLatestByRoom.delete(key);
+  if (!room) {
+    if (hadDeck) {
+      for (const listener of surfaceListeners) listener(scope, roomId);
+    }
+    return;
+  }
+  clearRoomRecords(key, room);
+  notify(room);
+}
+
 subscribeClientReset(() => {
   const previousRooms = [...rooms];
-  for (const [key, room] of previousRooms) {
-    room.messages.clear();
-    room.incomplete.clear();
-    room.tailIds = [];
-    room.toolIds = [];
-    room.gapBefore = undefined;
-    room.latestId = undefined;
-    room.mentionsViewer = undefined;
-    room.turns.clear();
-    room.views.clear();
-    room.seenRows = new WeakSet();
-    if (!room.listeners.size) rooms.delete(key);
-  }
+  deckLatestByRoom.clear();
+  for (const [key, room] of previousRooms) clearRoomRecords(key, room);
   // Settings can leave the chat list mounted. A synchronous snapshot read
   // during notification must see every room cleared before the account changes.
   for (const [, room] of previousRooms) notify(room);
@@ -67,8 +96,21 @@ function records(key: string): RoomRecords {
   let room = rooms.get(key);
   if (!room) {
     const [scope, roomId] = key.split('\u0000');
-    room = { scope: scope!, roomId: roomId!, messages: new Map(), incomplete: new Set(), tailIds: [], toolIds: [], corner: false, turns: new Map(),
-      views: new Map(), seenRows: new WeakSet(), listeners: new Set(), revision: 0 };
+    room = {
+      scope: scope!,
+      roomId: roomId!,
+      messages: new Map(),
+      incomplete: new Set(),
+      tailIds: [],
+      toolIds: [],
+      corner: false,
+      tailNeedsCoverage: false,
+      turns: new Map(),
+      views: new Map(),
+      seenRows: new WeakSet(),
+      listeners: new Set(),
+      revision: 0,
+    };
     rooms.set(key, room);
   }
   return room;
@@ -151,17 +193,172 @@ function accept(
   return next !== held;
 }
 
+function viewerMentioned(scope: string, message: RoomViewMessage): true | undefined {
+  const viewerPubkey = (JSON.parse(scope) as string[])[1]!;
+  if (message.mentionPubkeys?.includes(viewerPubkey)) return true;
+  if ('mentionsViewer' in message && message.mentionsViewer === true) return true;
+  return undefined;
+}
+
+function isPreviewPresentation(message: RoomViewMessage): boolean {
+  return !message.deleted && ['message', 'system', 'card'].includes(message.presentation);
+}
+
+function newestPreviewForRoom(key: string, room: RoomRecords | undefined): { message: RoomViewMessage; mentionsViewer?: true } | undefined {
+  const deck = deckLatestByRoom.get(key);
+  const roomLatest = room?.latestId ? room.messages.get(room.latestId) : undefined;
+  if (deck && !deck.message.deleted && roomLatest && !roomLatest.deleted) {
+    if (compareRows(roomLatest, deck.message) >= 0) {
+      return {
+        message: roomLatest,
+        ...(room?.mentionsViewer || (deck.message.id === roomLatest.id && deck.mentionsViewer)
+          ? { mentionsViewer: true as const }
+          : {}),
+      };
+    }
+    return { message: deck.message, ...(deck.mentionsViewer ? { mentionsViewer: true as const } : {}) };
+  }
+  if (roomLatest && !roomLatest.deleted) {
+    return { message: roomLatest, ...(room?.mentionsViewer ? { mentionsViewer: true as const } : {}) };
+  }
+  if (deck && !deck.message.deleted) {
+    return { message: deck.message, ...(deck.mentionsViewer ? { mentionsViewer: true as const } : {}) };
+  }
+  return undefined;
+}
+
+/** Whether the sidebar knows of a newer message that the room's transcript tail has not authoritatively covered. */
+export function roomTailNeedsCoverage(scope: string | null, roomId: string): boolean {
+  if (!scope) return false;
+  const room = rooms.get(keyOf(scope, roomId));
+  if (!room) return false;
+  if (room.tailNeedsCoverage) return true;
+  if (room.latestKnownDeckId && room.tailIds.at(-1) !== room.latestKnownDeckId) return true;
+  return false;
+}
+
+/** Store a ChatListView latestMessage or sidebar-preview in the dedicated deck slot without overwriting cached tailIds. */
+export function writeDeckPreview(
+  scope: string | null,
+  roomId: string,
+  preview: RoomViewMessage | (Omit<RoomViewMessage, 'presentation'> & { presentation?: RoomViewMessage['presentation'] }),
+  complete?: boolean,
+  stamp = nextSurfaceStamp(),
+  mentionsViewerOverride?: true,
+): boolean {
+  if (!scope) return false;
+  const key = keyOf(scope, roomId);
+  const room = records(key);
+  const message: RoomViewMessage = preview.presentation
+    ? (preview as RoomViewMessage)
+    : ({ ...preview, presentation: 'message' as const } as RoomViewMessage);
+  const isComplete = complete ?? (
+    preview.presentation !== undefined &&
+    (!room.incomplete.has(message.id) ||
+      message.version !== undefined ||
+      message.reference !== undefined ||
+      message.requestId !== undefined)
+  );
+  const held = room.messages.get(message.id);
+  const currentDeck = deckLatestByRoom.get(key);
+  const roomLatest = room.latestId ? room.messages.get(room.latestId) : undefined;
+  const tailLast = room.tailIds.length ? room.messages.get(room.tailIds.at(-1)!) : undefined;
+  let changed = false;
+
+  if (message.deleted) {
+    if (held) changed = accept(room, message, false, isComplete, true);
+    if (currentDeck?.message.id === message.id) {
+      const replacement = orderedRows(room, room.tailIds).filter(isPreviewPresentation).at(-1);
+      if (replacement) {
+        deckLatestByRoom.set(key, {
+          message: replacement,
+          mentionsViewer: viewerMentioned(room.scope, replacement),
+          stamp,
+        });
+      } else {
+        deckLatestByRoom.delete(key);
+      }
+      changed = true;
+    }
+    selectLatest(room, message);
+    if (changed) {
+      prune(room);
+      notify(room);
+    }
+    return changed;
+  }
+
+  let effectiveMessage = message;
+  if (held) {
+    if (isComplete || room.incomplete.has(message.id)) {
+      if (held !== message) stampRoomMessageRows([message], stamp);
+      if (accept(room, message, false, isComplete, true)) changed = true;
+      if (!isComplete) room.incomplete.add(message.id);
+    }
+    effectiveMessage = room.messages.get(message.id) ?? message;
+  } else if (!isComplete) {
+    room.incomplete.add(message.id);
+  }
+
+  const newest = currentDeck && roomLatest
+    ? (compareRows(roomLatest, currentDeck.message) >= 0 ? roomLatest : currentDeck.message)
+    : (roomLatest ?? currentDeck?.message);
+  const newestStamp = currentDeck && newest === currentDeck.message
+    ? currentDeck.stamp
+    : (newest ? (readAt.get(newest) ?? 0) : 0);
+  const indexedLatest = !newest || (newestStamp <= stamp && (stamp > 0 || compareRows(effectiveMessage, newest) >= 0));
+
+  if (indexedLatest) {
+    const mentionsViewer = mentionsViewerOverride ?? viewerMentioned(room.scope, effectiveMessage);
+    const nextEntry: DeckLatestEntry = {
+      message: effectiveMessage,
+      ...(mentionsViewer ? { mentionsViewer } : {}),
+      stamp,
+    };
+    if (!currentDeck || !equal(currentDeck.message, nextEntry.message) || currentDeck.mentionsViewer !== nextEntry.mentionsViewer) {
+      changed = true;
+    }
+    deckLatestByRoom.set(key, nextEntry);
+    room.latestKnownDeckId = effectiveMessage.id;
+    const tailCovers =
+      room.tailIds.at(-1) === effectiveMessage.id &&
+      !room.incomplete.has(effectiveMessage.id) &&
+      isComplete;
+    const tailAhead = Boolean(tailLast && compareRows(tailLast, effectiveMessage) > 0);
+    if (!tailCovers && !tailAhead) {
+      room.tailNeedsCoverage = true;
+    }
+    if (held) {
+      selectLatest(room, effectiveMessage);
+      if (room.latestId === effectiveMessage.id && mentionsViewerOverride !== undefined) {
+        room.mentionsViewer = mentionsViewerOverride;
+      }
+    }
+  } else if (currentDeck?.message.id === effectiveMessage.id && !equal(currentDeck.message, effectiveMessage)) {
+    deckLatestByRoom.set(key, { ...currentDeck, message: effectiveMessage });
+    changed = true;
+  }
+
+  if (changed) {
+    prune(room);
+    notify(room);
+  }
+  return changed;
+}
+
 /** Update one loaded row; the server version and viewer state remain authoritative. */
 export function writeRoomMessage(scope: string | null, roomId: string, message: RoomViewMessage, complete = true): void {
   if (!scope) return;
-  const room = records(keyOf(scope, roomId));
-  if (!complete && room.messages.has(message.id) && !room.incomplete.has(message.id)) return;
-  if (accept(room, message, true, complete)) {
-    if (!complete) {
-      room.incomplete.add(message.id);
-      room.gapBefore = message.id;
-      room.tailIds = [message.id];
-    }
+  if (!complete) {
+    const key = keyOf(scope, roomId);
+    const existing = rooms.get(key);
+    if (existing?.messages.has(message.id) && !existing.incomplete.has(message.id)) return;
+    writeDeckPreview(scope, roomId, message, false, nextSurfaceStamp());
+    return;
+  }
+  const key = keyOf(scope, roomId);
+  const room = records(key);
+  if (accept(room, message, true, true)) {
     const tool = room.corner && message.presentation === 'activity' && !message.durableFact &&
       message.activity?.some(item => item.kind === 'tool' || item.kind === 'output');
     const ids = tool ? room.toolIds : room.tailIds;
@@ -170,6 +367,28 @@ export function writeRoomMessage(scope: string | null, roomId: string, message: 
     if (tool) room.toolIds = bounded;
     else room.tailIds = bounded;
     selectLatest(room, message);
+    const stored = room.messages.get(message.id) ?? message;
+    const currentDeck = deckLatestByRoom.get(key);
+    if (stored.deleted) {
+      if (currentDeck?.message.id === stored.id) {
+        const replacement = orderedRows(room, room.tailIds).filter(isPreviewPresentation).at(-1);
+        if (replacement) {
+          deckLatestByRoom.set(key, {
+            message: replacement,
+            mentionsViewer: viewerMentioned(room.scope, replacement),
+            stamp: readAt.get(stored) ?? nextSurfaceStamp(),
+          });
+        } else {
+          deckLatestByRoom.delete(key);
+        }
+      }
+    } else if (isPreviewPresentation(stored) && (!currentDeck || compareRows(stored, currentDeck.message) >= 0)) {
+      deckLatestByRoom.set(key, {
+        message: stored,
+        mentionsViewer: viewerMentioned(room.scope, stored),
+        stamp: readAt.get(stored) ?? nextSurfaceStamp(),
+      });
+    }
     prune(room);
     notify(room);
   }
@@ -200,9 +419,16 @@ function selectLatest(room: RoomRecords, message: RoomViewMessage): void {
 
 /** Windows hold membership; message bodies and turns live here, including
  * arrivals when no full Room response or transcript is resident. */
-export function offerRoomView(scope: string | null, view: RoomView, stamp: number): void {
+export function offerRoomView(
+  scope: string | null,
+  view: RoomView,
+  stamp: number,
+  options?: { readonly authoritative?: boolean },
+): void {
   if (!scope) return;
-  const room = records(keyOf(scope, view.room.id));
+  const key = keyOf(scope, view.room.id);
+  const room = records(key);
+  const authoritative = stamp > 0 && options?.authoritative !== false;
   room.corner = Boolean(view.parent?.id ?? view.room.parentId);
   stampRoomMessageRows([...view.messages, ...(view.toolRows ?? [])]
     .filter(row => room.messages.get(row.id) !== row), stamp);
@@ -217,7 +443,34 @@ export function offerRoomView(scope: string | null, view: RoomView, stamp: numbe
     .sort(compareRows).slice(-ROOM_VIEW_MESSAGE_LIMIT).map(row => row.id);
   changed ||= ids.length !== room.tailIds.length || ids.some((id, index) => id !== room.tailIds[index]);
   room.tailIds = ids;
-  if (room.gapBefore && (stamp > 0 || view.messages.some(row => row.id === room.gapBefore))) room.gapBefore = undefined;
+
+  const deck = deckLatestByRoom.get(key);
+  if (authoritative) {
+    const coversDeck = !deck || room.tailIds.includes(deck.message.id) || stamp >= deck.stamp;
+    if (coversDeck) {
+      room.tailNeedsCoverage = false;
+      const authoritativeLatest = orderedRows(room, room.tailIds).filter(isPreviewPresentation).at(-1);
+      if (authoritativeLatest) {
+        if (!deck || room.tailIds.includes(deck.message.id) || stamp >= deck.stamp) {
+          const nextDeck: DeckLatestEntry = {
+            message: authoritativeLatest,
+            mentionsViewer: viewerMentioned(room.scope, authoritativeLatest),
+            stamp,
+          };
+          if (!deck || !equal(deck.message, nextDeck.message)) changed = true;
+          deckLatestByRoom.set(key, nextDeck);
+          room.latestKnownDeckId = authoritativeLatest.id;
+        }
+      } else if (deck && stamp >= deck.stamp) {
+        deckLatestByRoom.delete(key);
+        room.latestKnownDeckId = undefined;
+        changed = true;
+      }
+    }
+  } else if (room.latestKnownDeckId && room.tailIds.at(-1) !== room.latestKnownDeckId) {
+    room.tailNeedsCoverage = true;
+  }
+
   room.toolIds = [...new Set([...(view.toolRows?.map(row => row.id) ?? []),
     ...room.toolIds.filter(id => (readAt.get(room.messages.get(id)!) ?? 0) > stamp)])];
   room.toolIds = orderedRows(room, room.toolIds).slice(-ROOM_VIEW_TOOL_ROW_LIMIT).map(row => row.id);
@@ -226,22 +479,39 @@ export function offerRoomView(scope: string | null, view: RoomView, stamp: numbe
   if (changed) notify(room);
 }
 
-export function selectRoomViewRecords(scope: string | null, view: RoomView): RoomView {
-  const room = scope ? rooms.get(keyOf(scope, view.room.id)) : undefined;
-  if (!room) return view;
-  const rows = orderedRows(room, [...new Set([...room.tailIds, ...(room.latestId ? [room.latestId] : [])])]);
-  const gap = room.gapBefore ? room.messages.get(room.gapBefore) : undefined;
+export function selectRoomViewRecords(
+  scope: string | null,
+  view: RoomView,
+  options?: { readonly includeDeckPreview?: boolean },
+): RoomView {
+  if (!scope) return view;
+  const key = keyOf(scope, view.room.id);
+  const room = rooms.get(key);
+  const deck = options?.includeDeckPreview === false ? undefined : deckLatestByRoom.get(key);
+  if (!room && !deck) return view;
+  const baseIds = room ? [...new Set([...room.tailIds, ...(room.latestId ? [room.latestId] : [])])] : [];
+  const rows = room ? orderedRows(room, baseIds) : [];
+  if (
+    deck &&
+    isPreviewPresentation(deck.message) &&
+    !rows.some(row => row.id === deck.message.id) &&
+    (rows.length === 0 || compareRows(deck.message, rows.at(-1)!) >= 0)
+  ) {
+    rows.push(deck.message);
+  }
   const turns = roomTurns(scope, view.room.id);
-  let messages = rows.filter(row => !gap || compareRows(row, gap) >= 0).filter(row => row.presentation !== 'activity' || row.durableFact ||
-    !turns.some(turn => turn.agentPubkey === row.author.pubkey && (turn.status !== 'working' || row.createdAt < turn.createdAt)))
+  let messages = rows
+    .filter(row => row.presentation !== 'activity' || row.durableFact ||
+      !turns.some(turn => turn.agentPubkey === row.author.pubkey && (turn.status !== 'working' || row.createdAt < turn.createdAt)))
     .sort(compareRows);
+  const pinnedLatestId = deck && isPreviewPresentation(deck.message) ? deck.message.id : room?.latestId;
   if (messages.length > ROOM_VIEW_MESSAGE_LIMIT) {
-    const latest = messages.find(row => row.id === room.latestId);
+    const latest = messages.find(row => row.id === pinnedLatestId);
     messages = latest ? [...messages.filter(row => row !== latest).slice(-(ROOM_VIEW_MESSAGE_LIMIT - 1)), latest].sort(compareRows)
       : messages.slice(-ROOM_VIEW_MESSAGE_LIMIT);
   }
   return { ...view, messages, latestAgentTurns: turns,
-    ...(room.corner ? { toolRows: orderedRows(room, room.toolIds) } : {}),
+    ...(room?.corner ? { toolRows: orderedRows(room, room.toolIds) } : {}),
     ...(view.pendingAgentCommands ? { pendingAgentCommands: view.pendingAgentCommands.filter(command =>
       !turns.some(turn => turn.status !== 'working' && turn.requestId === command.requestId && turn.agentPubkey === command.agentPubkey)) } : {}) };
 }
@@ -256,10 +526,11 @@ export const roomSurfaceRecords = {
     if (address.endpoint === '/workspace/:id/chats') {
       const view = value as ChatListView;
       return { ...view, chats: view.chats.map(item => {
-        const room = rooms.get(keyOf(scope, item.room.id));
-        const message = room?.latestId ? room.messages.get(room.latestId) : undefined;
+        const key = keyOf(scope, item.room.id);
+        const room = rooms.get(key);
+        const preview = newestPreviewForRoom(key, room);
         return { ...item,
-          latestMessage: message ? { ...message, ...(room?.mentionsViewer ? { mentionsViewer: true as const } : {}) } : undefined,
+          latestMessage: preview ? { ...preview.message, ...(preview.mentionsViewer ? { mentionsViewer: true as const } : {}) } : undefined,
           latestAgentTurns: roomTurns(scope, item.room.id),
         };
       }) };
@@ -275,12 +546,24 @@ export const roomSurfaceRecords = {
     return identityScope(address.relayOrigin, address.viewerPubkey) === scope &&
       (address.endpoint === `/room/${roomId}` || address.endpoint === '/workspace/:id/chats');
   },
-  store(address: SurfaceCacheAddress, value: unknown, stamp: number): unknown {
+  purge(address: SurfaceCacheAddress) {
+    const match = /^\/room\/([^/]+)$/.exec(address.endpoint);
+    if (!match) return;
+    purgeRoomMessageRecords(identityScope(address.relayOrigin, address.viewerPubkey), match[1]!);
+  },
+  store(
+    address: SurfaceCacheAddress,
+    value: unknown,
+    stamp: number,
+    options?: { readonly metadataOnly?: boolean; readonly authoritative?: boolean },
+  ): unknown {
     const scope = identityScope(address.relayOrigin, address.viewerPubkey);
     if (/^\/room\/[^/]+$/.test(address.endpoint)) {
       if (!value || typeof value !== 'object' || !('room' in value) || !('viewer' in value)) return value;
       const view = value as RoomView;
-      offerRoomView(scope, view, stamp);
+      if (!options?.metadataOnly) {
+        offerRoomView(scope, view, stamp, { authoritative: options?.authoritative ?? (stamp > 0) });
+      }
       const { messages, toolRows, latestAgentTurns: _turns, ...metadata } = view;
       // Keep response metadata only; snapshot selects the shared rows/turns.
       return { ...metadata, messages: [], latestAgentTurns: [] };
@@ -288,34 +571,14 @@ export const roomSurfaceRecords = {
     if (address.endpoint !== '/workspace/:id/chats') return value;
     const view = value as ChatListView;
     return { ...view, chats: view.chats.map(item => {
-      const room = records(keyOf(scope, item.room.id));
       const latest = item.latestMessage;
-      let changed = false;
       if (latest) {
-        const held = room.messages.get(latest.id);
+        const room = records(keyOf(scope, item.room.id));
         const complete = latest.presentation !== undefined && (!room.incomplete.has(latest.id) ||
           latest.version !== undefined || latest.reference !== undefined || latest.requestId !== undefined);
-        // Legacy list reads supply text only. Use the existing plain-text
-        // presentation until the ordinary Room read supplies its card/details.
-        const message = latest.presentation ? latest as RoomViewMessage : { ...latest, presentation: 'message' as const };
-        if (complete || !held || room.incomplete.has(latest.id)) {
-          if (held !== message) stampRoomMessageRows([message], stamp);
-          const newest = room.latestId ? room.messages.get(room.latestId) : undefined;
-          const indexedLatest = !newest || ((readAt.get(newest) ?? 0) <= stamp &&
-            (stamp > 0 || compareRows(message, newest) >= 0));
-          if (!held && indexedLatest) {
-            room.gapBefore = latest.id;
-            room.tailIds = [latest.id];
-          }
-          changed = accept(room, message, false, complete, true);
-          if (!complete) room.incomplete.add(message.id);
-          selectLatest(room, message);
-          if (indexedLatest) room.latestId = latest.id;
-        }
-        if (room.latestId === latest.id) room.mentionsViewer = latest.mentionsViewer;
+        writeDeckPreview(scope, item.room.id, latest, complete, stamp, latest.mentionsViewer);
       }
       if (item.latestAgentTurns) offerRoomTurns(scope, item.room.id, item.latestAgentTurns, stamp);
-      if (changed) { prune(room); notify(room); }
       const { latestMessage: _latest, latestAgentTurns: _turns, ...metadata } = item;
       return { ...metadata, [indexedPreviewId]: latest?.id };
     }) };
@@ -323,7 +586,12 @@ export const roomSurfaceRecords = {
 };
 
 export function roomMessageRecord(scope: string | null, roomId: string, id: string): RoomViewMessage | undefined {
-  return scope ? rooms.get(keyOf(scope, roomId))?.messages.get(id) : undefined;
+  if (!scope) return undefined;
+  const key = keyOf(scope, roomId);
+  const held = rooms.get(key)?.messages.get(id);
+  if (held) return held;
+  const deck = deckLatestByRoom.get(key);
+  return deck?.message.id === id ? deck.message : undefined;
 }
 
 function offer(key: string, viewKey: string, groups: readonly (readonly RoomViewMessage[])[]): boolean {

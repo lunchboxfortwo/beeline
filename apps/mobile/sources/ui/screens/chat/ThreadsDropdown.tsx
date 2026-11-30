@@ -44,7 +44,12 @@ export function ThreadsDropdown({ roomId, chatName, viewer, openThread, onNewThr
     const local = useState(false);
     const scope = useContext(DropdownContext);
     const { open, setOpen } = scope ?? { open: local[0], setOpen: local[1] };
-    const count = summary?.cornerCount ?? 0;
+    const count: number | 'unknown' = summary === undefined ? 'unknown' : summary.cornerCount;
+    const knownCount = count === 'unknown' ? 0 : count;
+    const triggerText = count === 'unknown' ? 'Threads' : `Threads · ${count} active`;
+    const triggerLabel = count === 'unknown'
+        ? `Threads in ${chatName ?? 'this chat'}`
+        : `${count} active ${count === 1 ? 'thread' : 'threads'} in ${chatName ?? 'this chat'}`;
     return (
         <YStack testID="threads-dropdown" onTouchStart={event => event.stopPropagation()}
             // Tamagui's native pointer adapter drops SyntheticEvent prototype
@@ -54,14 +59,14 @@ export function ThreadsDropdown({ roomId, chatName, viewer, openThread, onNewThr
                 <XStack marginHorizontal="3" backgroundColor="raised" borderRadius="sm" alignItems="center">
                     <Collapsible.Trigger asChild>
                         <Btn
-                            kind="quiet" label={`${count} active ${count === 1 ? 'thread' : 'threads'} in ${chatName ?? 'this chat'}`}
+                            kind="quiet" label={triggerLabel}
                             flex={1} minWidth={HEIGHT.control} height="auto" justifyContent="flex-start" gap="1"
-                            // No active threads: nothing to open, so no chevron.
-                            disabled={!count} aria-expanded={count ? open : undefined}
+                            // Unhydrated or no active threads: nothing to open, so no chevron.
+                            disabled={!knownCount} aria-expanded={knownCount ? open : undefined}
                             testID="threads-dropdown-trigger"
                         >
-                            <Copy small>{`Threads · ${count} active`}</Copy>
-                            {count ? <Glyph icon={open ? ChevronUp : ChevronDown} size={14} /> : null}
+                            <Copy small>{triggerText}</Copy>
+                            {knownCount ? <Glyph icon={open ? ChevronUp : ChevronDown} size={14} /> : null}
                         </Btn>
                     </Collapsible.Trigger>
                     <Separator vertical borderColor="stroke" height="4" />
@@ -72,7 +77,7 @@ export function ThreadsDropdown({ roomId, chatName, viewer, openThread, onNewThr
                     </Btn>
                 </XStack>
                 <Collapsible.Content>
-                    {open ? <ThreadsDropdownList roomId={roomId} chatName={chatName} count={count}
+                    {open ? <ThreadsDropdownList roomId={roomId} chatName={chatName} count={knownCount}
                         fallback={summary?.openCorners ?? []} viewer={viewer} openThread={openThread} /> : null}
                 </Collapsible.Content>
             </Collapsible>

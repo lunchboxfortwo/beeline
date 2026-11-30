@@ -1,0 +1,98 @@
+[
+  {
+    "version": "before",
+    "viewport": "phone",
+    "viewportLabel": "Phone 390×844",
+    "theme": "light_brass",
+    "themeLabel": "Bone (light_brass)",
+    "filename": "before-phone-light_brass.png",
+    "triggerText": "Threads · 0 active",
+    "visibleRows": 1,
+    "headerSubline": "#beelineFrame 1 opening · 1 rows (pre-hydration)",
+    "transcriptText": "Showing newest 1 of 1 Frame-1 messagesRubynewest (deck)Latest message arrived while sitting on the chat list."
+  },
+  {
+    "version": "before",
+    "viewport": "phone",
+    "viewportLabel": "Phone 390×844",
+    "theme": "dark_brass",
+    "themeLabel": "Obsidian (dark_brass)",
+    "filename": "before-phone-dark_brass.png",
+    "triggerText": "Threads · 0 active",
+    "visibleRows": 1,
+    "headerSubline": "#beelineFrame 1 opening · 1 rows (pre-hydration)",
+    "transcriptText": "Showing newest 1 of 1 Frame-1 messagesRubynewest (deck)Latest message arrived while sitting on the chat list."
+  },
+  {
+    "version": "before",
+    "viewport": "web",
+    "viewportLabel": "Web 1440×900",
+    "theme": "light_brass",
+    "themeLabel": "Bone (light_brass)",
+    "filename": "before-web-light_brass.png",
+    "triggerText": "Threads · 0 active",
+    "visibleRows": 1,
+    "headerSubline": "#beelineFrame 1 opening · 1 rows (pre-hydration)",
+    "transcriptText": "Showing newest 1 of 1 Frame-1 messagesRubynewest (deck)Latest message arrived while sitting on the chat list."
+  },
+  {
+    "version": "before",
+    "viewport": "web",
+    "viewportLabel": "Web 1440×900",
+    "theme": "dark_brass",
+    "themeLabel": "Obsidian (dark_brass)",
+    "filename": "before-web-dark_brass.png",
+    "triggerText": "Threads · 0 active",
+    "visibleRows": 1,
+    "headerSubline": "#beelineFrame 1 opening · 1 rows (pre-hydration)",
+    "transcriptText": "Showing newest 1 of 1 Frame-1 messagesRubynewest (deck)Latest message arrived while sitting on the chat list."
+  },
+  {
+    "version": "after",
+    "viewport": "phone",
+    "viewportLabel": "Phone 390×844",
+    "theme": "light_brass",
+    "themeLabel": "Bone (light_brass)",
+    "filename": "after-phone-light_brass.png",
+    "triggerText": "Threads",
+    "visibleRows": 8,
+    "headerSubline": "#beelineFrame 1 opening · 30 rows (pre-hydration)",
+    "transcriptText": "Showing newest 8 of 30 Frame-1 messagesCaptaincached history(#23) Checked Bone and Obsidian themes across phone and web."
+  },
+  {
+    "version": "after",
+    "viewport": "phone",
+    "viewportLabel": "Phone 390×844",
+    "theme": "dark_brass",
+    "themeLabel": "Obsidian (dark_brass)",
+    "filename": "after-phone-dark_brass.png",
+    "triggerText": "Threads",
+    "visibleRows": 8,
+    "headerSubline": "#beelineFrame 1 opening · 30 rows (pre-hydration)",
+    "transcriptText": "Showing newest 8 of 30 Frame-1 messagesCaptaincached history(#23) Checked Bone and Obsidian themes across phone and web."
+  },
+  {
+    "version": "after",
+    "viewport": "web",
+    "viewportLabel": "Web 1440×900",
+    "theme": "light_brass",
+    "themeLabel": "Bone (light_brass)",
+    "filename": "after-web-light_brass.png",
+    "triggerText": "Threads",
+    "visibleRows": 8,
+    "headerSubline": "#beelineFrame 1 opening · 30 rows (pre-hydration)",
+    "transcriptText": "Showing newest 8 of 30 Frame-1 messagesCaptaincached history(#23) Checked Bone and Obsidian themes across phone and web."
+  },
+  {
+    "version": "after",
+    "viewport": "web",
+    "viewportLabel": "Web 1440×900",
+    "theme": "dark_brass",
+    "themeLabel": "Obsidian (dark_brass)",
+    "filename": "after-web-dark_brass.png",
+    "triggerText": "Threads",
+    "visibleRows": 8,
+    "headerSubline": "#beelineFrame 1 opening · 30 rows (pre-hydration)",
+    "transcriptText": "Showing newest 8 of 30 Frame-1 messagesCaptaincached history(#23) Checked Bone and Obsidian themes across phone and web."
+  }
+]

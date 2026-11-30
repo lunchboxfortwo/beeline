@@ -13,7 +13,11 @@ import { isPhoneSocketTransportError } from '@/sync/transport/phone-socket-error
 import { loadBuzzIdentity, loadBuzzViewerPubkey, peekBuzzViewerContext, getEffectiveRelayUrl } from '@/auth/buzz-identity-storage';
 import { markRoomOpen, markRoomOpenWeight } from '@/buzz/room-open-trace';
 import { displayRoomMessages, reconcileRoomView, reconcileRoomMessageDelta } from '@/buzz/room-view-presentation';
-import { offerRoomView, selectRoomViewRecords } from '@/buzz/room-message-records';
+import { offerRoomView, purgeRoomMessageRecords, selectRoomViewRecords } from '@/buzz/room-message-records';
+import { memberPresencesFromRoomView, noteAuthoritativeRoomRead, purgeRoomDeltaJournal } from '@/buzz/room-live-state';
+import { purgeRoomCornerSummary } from '@/buzz/room-corner-store';
+import { removeStoredRoomCornerSummary } from '@/buzz/room-corner-storage';
+import { prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { saveActiveCommunityId, saveLastViewedChannel } from '@/buzz/community-storage';
 import { ReadCursorAdvancer } from '@/buzz/read-cursor-advance';
 import { liveDraftRowId } from '@/buzz/draft-settle';
@@ -107,9 +111,15 @@ export function useRoomSurfaceSubscription([
     // Turn deltas heard while a Room read is in flight. Turn times are whole
     // seconds, so the read cannot tell a same-second retry from a stale turn;
     // replaying these in order on top of the read keeps what the socket said.
-    let reading = false;
-    let commandsDuringRead: RoomView['pendingAgentCommands'];
-    let cursorDuringRead: RoomView['viewer']['readCursor'];
+    type ReadFlight = {
+      readonly seq: number;
+      commandsDuringRead?: RoomView['pendingAgentCommands'];
+      cursorDuringRead?: RoomView['viewer']['readCursor'];
+    };
+    const activeReadFlights = new Set<ReadFlight>();
+    let nextReadSeq = 0;
+    let appliedReadSeq = 0;
+    let terminalDenied = false;
     let decoder: LiveOverlayDecoder | undefined;
     let pendingOverlayEvents: Parameters<LiveOverlayDecoder['decode']>[0][] = [];
     let watchGeneration = 0;
@@ -176,7 +186,12 @@ export function useRoomSurfaceSubscription([
     const paintView = (view: RoomView, fresh: boolean, readStamp = 0): RoomView | null => {
       if (cancelled) return null;
       isCornerRef.current = Boolean(view.parent?.id ?? view.room.parentId);
-      offerRoomView(messageRecordScopeRef.current, view, fresh ? readStamp : 0);
+      offerRoomView(
+        messageRecordScopeRef.current,
+        view,
+        fresh ? readStamp : 0,
+        fresh ? { authoritative: true } : { authoritative: false },
+      );
       const selectedView = selectRoomViewRecords(messageRecordScopeRef.current, view);
       const stableView = (reconcileRoomView(reconciledViewRef.current, selectedView));
       for (const message of stableView.messages) {
@@ -237,23 +252,7 @@ export function useRoomSurfaceSubscription([
         ]).catch(() => undefined);
       }
 
-      const presences = Object.fromEntries(
-        stableView.members.flatMap((member) =>
-          member.presence
-            ? [
-                [
-                  member.identity.pubkey,
-                  {
-                    agentPubkey: member.identity.pubkey,
-                    status: member.presence.status,
-                    observedAt: member.presence.observedAt,
-                    ...(member.presence.held ? { held: true } : {}),
-                  },
-                ],
-              ]
-            : [],
-        ),
-      ) as Record<string, RoomAgentPresence>;
+      const presences = memberPresencesFromRoomView(stableView);
       const mergedPresences = mergeAgentPresenceBatch(
         agentPresencesRef.current,
         Object.values(presences),
@@ -280,7 +279,7 @@ export function useRoomSurfaceSubscription([
       }
       cacheAddress = surfaceAddress(relayUrl, identityPubkey, `/room/${channelId}`);
       if ((fresh)) {
-        void mobileSurfaceCache.write(cacheAddress, stableView, isRoomView, readStamp);
+        void mobileSurfaceCache.write(cacheAddress, stableView, isRoomView, readStamp, { authoritative: true });
       }
     };
 
@@ -292,12 +291,13 @@ export function useRoomSurfaceSubscription([
       cacheWriteTimer = undefined;
       const view = reconciledViewRef.current;
       if (cancelled || !view || !cacheAddress) return;
-      void mobileSurfaceCache.persist(cacheAddress, view, isRoomView);
+      const persistable = selectRoomViewRecords(messageRecordScopeRef.current, view, { includeDeckPreview: false });
+      void mobileSurfaceCache.persist(cacheAddress, persistable, isRoomView);
     };
     const scheduleCacheWrite = () => {
       if (!cacheAddress) return;
       const view = reconciledViewRef.current;
-      if (view) mobileSurfaceCache.publish(cacheAddress, view, isRoomView);
+      if (view) mobileSurfaceCache.publish(cacheAddress, view, isRoomView, undefined, { metadataOnly: true });
       if (cacheWriteTimer) return;
       cacheWriteTimer = setTimeout(flushCacheWrite, LIVE_CACHE_WRITE_DELAY_MS);
     };
@@ -361,9 +361,9 @@ export function useRoomSurfaceSubscription([
             }
             if (live.type === 'read-state' || live.type === 'room-commands') {
               if (live.roomId !== channelId) return;
-              if (reading) {
-                if (live.type === 'read-state') cursorDuringRead = live.readCursor;
-                else commandsDuringRead = live.commands;
+              for (const flight of activeReadFlights) {
+                if (live.type === 'read-state') flight.cursorDuringRead = live.readCursor;
+                else flight.commandsDuringRead = live.commands;
               }
               if (live.type === 'read-state' && live.readCursor.messageId)
                 readCursorRef.current?.acknowledge(live.readCursor.messageId);
@@ -549,7 +549,7 @@ export function useRoomSurfaceSubscription([
       const address = surfaceAddress(relayUrl, viewerPubkey, `/room/${channelId}`);
       const paintResponse = () => {
         const viewer = peekBuzzViewerContext();
-        if (cancelled || (viewer && (viewer.viewerPubkey !== viewerPubkey || viewer.relayUrl !== relayUrl))) return;
+        if (cancelled || terminalDenied || (viewer && (viewer.viewerPubkey !== viewerPubkey || viewer.relayUrl !== relayUrl))) return;
         const view = mobileSurfaceCache.peek(address, isRoomView);
         if (view && view !== reconciledViewRef.current) {
           const previous = reconciledViewRef.current;
@@ -591,6 +591,7 @@ export function useRoomSurfaceSubscription([
         messageRecordScopeRef.current = scope;
         setIdentityRecordScope(scope);
         const address = surfaceAddress(relayUrl, viewerPubkey, `/room/${channelId}`);
+        if (!openingFrame) prepareRoomVisit(relayUrl, viewerPubkey, channelId);
         markRoomOpen('session-start', channelId);
         markRoomOpen('cache-read-start');
         const cached = (await mobileSurfaceCache.read(address, isRoomView));
@@ -661,46 +662,47 @@ export function useRoomSurfaceSubscription([
 
         let openingPrefetch = takePrefetchedPushRoom(notificationResponseId ?? `room-open:${channelId}`, channelId);
         readRoom = async (opening = false) => {
-          if (cancelled) return;
+          if (cancelled || terminalDenied) return;
 
           const traces = pendingReadTraces;
           pendingReadTraces = [];
           logLiveTrace('room-read-start', traces);
           markRoomOpen('room-read-start');
-          reading = true;
-          commandsDuringRead = undefined;
-          cursorDuringRead = undefined;
+          const flight: ReadFlight = { seq: ++nextReadSeq };
+          activeReadFlights.add(flight);
           try {
             const prefetched = openingPrefetch;
             openingPrefetch = null;
-            const readStamp = prefetched ? 0 : nextSurfaceStamp();
+            const localReadStamp = prefetched ? 0 : nextSurfaceStamp();
             const openingRead = prefetched ? await prefetched : null;
             const view = openingRead?.view ?? await nextRoomClient.room(channelId);
+            const effectiveReadStamp = openingRead?.readStamp ?? (localReadStamp || nextSurfaceStamp());
             logLiveTrace('room-read-end', traces);
             markRoomOpen('room-read-end', view.messages.at(-1)?.id);
             markRoomOpenWeight(view);
             pendingPaintTracesRef.current = traces;
 
-            if (cancelled) return;
+            if (cancelled || terminalDenied || flight.seq < appliedReadSeq) return;
+            appliedReadSeq = flight.seq;
             if (finishRestoredRoom(channelId, view.room.archived !== true)) {
               router.replace('/');
               return;
             }
-            if (view.chatLinks) sharedChatLinkStore().seed(view.room.id, view.chatLinks, openingRead?.readStamp ?? readStamp);
-            roomReadStampRef.current = readStamp;
-            reading = false;
+            if (view.chatLinks) sharedChatLinkStore().seed(view.room.id, view.chatLinks, effectiveReadStamp);
+            noteAuthoritativeRoomRead(messageRecordScopeRef.current, channelId, effectiveReadStamp);
+            roomReadStampRef.current = effectiveReadStamp;
             setTransport(nextTransport);
             setRoomClient(nextRoomClient);
             applyView(
               {
                 ...view,
-                ...(commandsDuringRead ? { pendingAgentCommands: commandsDuringRead } : {}),
-                ...(cursorDuringRead ? { viewer: { ...view.viewer, readCursor: cursorDuringRead } } : {}),
+                ...(flight.commandsDuringRead ? { pendingAgentCommands: flight.commandsDuringRead } : {}),
+                ...(flight.cursorDuringRead ? { viewer: { ...view.viewer, readCursor: flight.cursorDuringRead } } : {}),
               },
               identity.publicKey,
               relayUrl,
               true,
-              readStamp,
+              effectiveReadStamp,
             );
             if (!view.parent && !reopenedChat) {
               reopenedChat = true;
@@ -717,7 +719,6 @@ export function useRoomSurfaceSubscription([
           } catch (error) {
             logLiveTrace('room-read-error', traces);
             markRoomOpen('room-read-error');
-            reading = false;
 
             if (cancelled) return;
             if (opening) openingReadTransportFailed = isPhoneSocketTransportError(error);
@@ -728,10 +729,15 @@ export function useRoomSurfaceSubscription([
             // A failed read waits for the next subscribed frame or foreground.
             // It does not schedule another read.
             if (terminal) {
-              if (finishRestoredRoom(channelId, false)) {
-                router.replace('/');
-                return;
-              }
+              terminalDenied = true;
+              activeReadFlights.clear();
+              watchGeneration += 1;
+              stopResponse();
+              unsubscribe?.();
+              unsubscribe = undefined;
+              reconciledViewRef.current = null;
+              agentPresencesRef.current = {};
+              setAgentPresences({});
               setRoomSurface(null);
               for (const overlay of liveOverlaysRef.current) {
                 if (overlay.kind === 'draft') {
@@ -740,13 +746,23 @@ export function useRoomSurfaceSubscription([
               }
               liveOverlaysRef.current = [];
               setLiveOverlays([]);
-              unsubscribe?.();
-              unsubscribe = undefined;
               void mobileSurfaceCache.remove(address);
+              purgeRoomMessageRecords(messageRecordScopeRef.current, channelId);
+              purgeRoomDeltaJournal(messageRecordScopeRef.current, channelId);
+              purgeRoomCornerSummary(channelId);
+              if (typeof removeStoredRoomCornerSummary === 'function') {
+                removeStoredRoomCornerSummary(relayUrl, identity.publicKey, channelId);
+              }
+              if (finishRestoredRoom(channelId, false)) {
+                router.replace('/');
+                return;
+              }
             }
             const copy = appReadErrorCopy(error);
             setHydrationFailed(Boolean(copy));
             setHydrationError(copy || null);
+          } finally {
+            activeReadFlights.delete(flight);
           }
         };
         readRoomRef.current = async (newVisit) => {

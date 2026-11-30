@@ -5,7 +5,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ParamListBase } from '@react-navigation/native';
 import { roomTransitionWork } from '@/buzz/room-transition-work';
 import { useLocalSearchParams } from 'expo-router';
+import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { markRoomOpen } from '@/buzz/room-open-trace';
+import { prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { RoomPresentationContext } from '@/buzz/room-presentation-context';
 import { RoomOpenTraceOverlay } from '@/components/buzz/RoomOpenTraceOverlay';
 import type { NotificationAnchor } from './useChatRoute';
@@ -74,6 +76,8 @@ function RoomVisit({
 
   useLayoutEffect(() => {
     if (!isFocused || !decodedId) return;
+    const viewer = peekBuzzViewerContext();
+    if (viewer) prepareRoomVisit(viewer.relayUrl, viewer.viewerPubkey, decodedId);
     markRoomOpen('route-mount', decodedId);
   }, [decodedId, isFocused]);
 

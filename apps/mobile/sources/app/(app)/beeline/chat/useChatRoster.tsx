@@ -6,6 +6,8 @@ import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display'
 import { normalizedRoomRole } from '@/buzz/room-management';
 import { roomComposerTagHandles } from '@/buzz/composer-tags';
 import { sameElementRefs, sameMessageRefMap, sameSelectedMembers, shallowEqualRecord, useStable } from '@/buzz/use-stable';
+import { mergeAgentPresenceBatch } from '@/buzz/agent-presence';
+import { memberPresencesFromRoomView } from '@/buzz/room-live-state';
 import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { RoomMemberOption } from './chat-surface-values';
 
@@ -299,7 +301,15 @@ export function useChatRoster([
 
   // kind:30078 is the sole delivery-availability truth. Transcript/activity
   // events can describe work, but they never mint or renew availability.
-  const agentPresences = heartbeatPresences;
+  // Merge cached member presences with live heartbeats (newer observedAt wins)
+  // so Frame 1 renders cached presence without post-mount pop-in.
+  const agentPresences = useMemo(() => {
+    const seeded = memberPresencesFromRoomView(roomSurface);
+    const live = Object.values(heartbeatPresences);
+    if (live.length === 0) return seeded;
+    if (Object.keys(seeded).length === 0) return heartbeatPresences;
+    return mergeAgentPresenceBatch(seeded, live);
+  }, [heartbeatPresences, roomSurface]);
 
   const speakerRoleByPubkey = useMemo(() => {
     const roles = new Map<string, string>();

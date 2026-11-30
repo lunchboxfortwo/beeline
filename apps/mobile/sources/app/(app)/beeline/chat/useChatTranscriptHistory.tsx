@@ -136,13 +136,19 @@ export function useChatTranscriptHistory([
     [anchoredSegmentActive, cachedMessages, liveMessages, olderMessages],
   );
 
+  const initialOutboxMessages = useMemo(() => {
+    const records = outbox.current()?.list() ?? [];
+    if (records.length === 0 || !userPubkey) return [];
+    return records.map((record) => displayRoomMessages([record.row], userPubkey)[0]!);
+  }, []);
+
   const {
     frame: roomSendFrame,
     append: addMessages,
     reconcile: reconcileOptimistic,
     remove: removeOptimistic,
     clear: clearOptimistic,
-  } = useRoomSendFrame(durableMessages, committedMessageIds);
+  } = useRoomSendFrame(durableMessages, committedMessageIds, initialOutboxMessages);
 
   bindingsRef.current = {
     resetTranscript: () => {
