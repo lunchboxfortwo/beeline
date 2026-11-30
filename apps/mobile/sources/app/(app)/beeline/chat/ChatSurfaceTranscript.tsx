@@ -1,12 +1,12 @@
 import React from 'react';
-import { Platform, type ViewProps, type ViewToken } from 'react-native';
+import type { ViewProps, ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { type ComposerAckPresentation } from '@/buzz/room-indicators';
 import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
 import { StarPromptCard } from '@/components/buzz/StarPromptCard';
 import { phoneTranscriptTailPadding } from '@/buzz/room-scroll-follow';
-import { transcriptKeyboardDismissMode } from '@/buzz/composer-keyboard';
+import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
 import { TranscriptScrubber } from '@/components/buzz/TranscriptScrubber';
 import type { SharedValue } from 'react-native-reanimated';
@@ -103,6 +103,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   landAtNewestMessage,
   leadBlock,
 }: Props) {
+  const { native, dismissMode } = chatKeyboardPlatform();
   const pinTailOnLayout = React.useCallback(
     () =>
       !anchoredSegmentActive &&
@@ -203,8 +204,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   data={transcriptMessages}
                   keyExtractor={(item: ChatDisplayMessage) => phoneRowKey(item.id)}
                   keyboardShouldPersistTaps="handled"
-                  keyboardDismissMode={Platform.OS === 'android' && Number(Platform.Version) >= 30
-                    ? 'none' : transcriptKeyboardDismissMode(Platform.OS)}
+                  keyboardDismissMode={dismissMode}
                   // The transcript scrubber below is this list's scroll bar.
                   showsVerticalScrollIndicator={false}
                   onScroll={(event) => {
@@ -213,7 +213,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                     observePhoneTailOffset(event.nativeEvent.contentOffset.y);
                     transcriptPositions.observeScroll(
                       event.nativeEvent,
-                      Platform.OS === 'web' || scrollController.isUserDragging() || scrollController.isLanding(),
+                      !native || scrollController.isUserDragging() || scrollController.isLanding(),
                     );
                     if (
                       anchoredSegmentActive &&
@@ -259,7 +259,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   }}
                   // React Native Web has no drag events; a wheel or touch
                   // scroll is the same signal there.
-                  {...(Platform.OS === 'web'
+                  {...(!native
                     ? {
                         onTouchMove: () => {
                           allowOlderHistoryRef.current = true;

@@ -1,6 +1,6 @@
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import { useLayoutEffect, useCallback, useRef, type MutableRefObject, type Ref } from 'react';
-import { Platform } from 'react-native';
+import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useSharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import { YStack } from 'tamagui';
@@ -332,17 +332,18 @@ export function BuzzChatSurface({
   // as the turn presentation's padding, drawn as the height under the row.
   // Keep the measured footer stable during IME movement. The scroll view
   // and the footer both subtract the covered safe area from the keyboard lift.
-  const closedPadding = composerBottomPadding(Platform.OS, insets.bottom, 0);
+  const { os, native, interactiveDismiss } = chatKeyboardPlatform();
+  const closedPadding = composerBottomPadding(os, insets.bottom, 0);
   const keyboardOffset = isArchived || isReadOnlyDirectMessage ? 0
-    : closedPadding - composerBottomPadding(Platform.OS, insets.bottom, 1);
+    : closedPadding - composerBottomPadding(os, insets.bottom, 1);
   const keyboardOpen = useKeyboardState(state => state.height > 0);
   const chromeHeight = useSharedValue(0);
   const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
   const composerBottomInset = useAnimatedStyle(
-    () => ({ height: Platform.OS === 'web'
+    () => ({ height: !native
       ? composerBottomPadding('web', insets.bottom, keyboardProgress.value)
       : closedPadding }),
-    [closedPadding, insets.bottom],
+    [closedPadding, insets.bottom, native],
   );
   const [
     replyTargetForMessage, beginForward, beginReply, openMessageActions, handleReactToMessage,
@@ -541,11 +542,11 @@ export function BuzzChatSurface({
             onOpenThread={openLinkedThread}
             onOpenMessage={openLinkedMessage}
           >
-          <KeyboardChatBody interactiveDismiss={Platform.OS === 'android' && Number(Platform.Version) >= 30}>
+          <KeyboardChatBody interactiveDismiss={interactiveDismiss}>
             {/* A corner's title, status, PR, objective and brief are the
             transcript's first block (header B, `useChatThreadHeader`). */}
             <ChatSurfaceTranscript
-  chromeHeight={Platform.OS === 'web' ? undefined : chromeHeight}
+  chromeHeight={native ? chromeHeight : undefined}
   keyboardOffset={keyboardOffset}
   desktopTranscript={desktopTranscript}
   setDesktopScrollNode={setDesktopScrollNode}
@@ -589,8 +590,8 @@ export function BuzzChatSurface({
   leadBlock={threadHeader.titleBlock}
 />
 
-            {Platform.OS === 'web' && <WebComposerFollow composerHeight={composerHeight} turnVisible={Boolean(composerAck)} scroll={scrollController} />}
-            <KeyboardChatFooter native={Platform.OS !== 'web'} chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>
+            {!native && <WebComposerFollow composerHeight={composerHeight} turnVisible={Boolean(composerAck)} scroll={scrollController} />}
+            <KeyboardChatFooter native={native} chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>
             {/* P2: Archived channels are read-only */}
             {isArchived ? (
               <>
