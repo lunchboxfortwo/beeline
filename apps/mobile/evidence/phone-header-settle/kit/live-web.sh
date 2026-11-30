@@ -49,7 +49,7 @@ for pair in "$@"; do
   for scheme in light dark; do
     timeout 300 node "$kit/capture-live-web.mjs" "$repo/node_modules/playwright/index.mjs" \
       "${CHROME:-/usr/bin/google-chrome}" http://127.0.0.1:9182 "$BEELINE_REVIEW_SECRET" "$scheme" \
-      "$out_root/web-$name-$scheme"
+      "$out_root/web-$name-$scheme" || echo "web-$name-$scheme: capture failed or left steps unverified" >&2
   done
   stop_static
 done

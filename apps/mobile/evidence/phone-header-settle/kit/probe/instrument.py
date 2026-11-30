@@ -25,6 +25,8 @@ if 'testID="tab-header-space"' in ph:
 else:
     patch('/ui/shell/PhoneTabScreen.tsx', '<YStack height={sharedHeader} flexShrink={0} />', '<YStack ref={(el: any) => { probe.space = el; }} height={sharedHeader} flexShrink={0} />', "import { probe } from './hdr-probe';")
 patch('/ui/screens/chats/ChatTree.tsx', 'testID={`chat-${item.room.id}`}', 'ref={first ? (el: any) => { probe.row = el; } : undefined}\n        testID={`chat-${item.room.id}`}', "import { probe } from '@/ui/shell/hdr-probe';")
+# The route on screen, so each step can check it reached the right place.
+patch('/ui/shell/WorkspaceTabShell.tsx', 'const pathname=usePathname();', 'const pathname=usePathname();probe.path=pathname;', "import { probe } from './hdr-probe';")
 # The build's own URL scheme (app.config.js) must be accepted as a review link.
 p = root + '/buzz/review-link.ts'; s = open(p).read()
 if "'hdrsettle'" not in s:

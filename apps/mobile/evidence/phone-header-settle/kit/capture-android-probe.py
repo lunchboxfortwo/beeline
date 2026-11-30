@@ -42,6 +42,8 @@ else:
 host, port = hostport.rsplit(':', 1)
 ADB = [] if ANALYZE else ['/home/lunchbox/android-sdk/platform-tools/adb', '-H', host, '-P', port, '-s', serial]
 os.makedirs(out, exist_ok=True)
+# Brass canvases (packages/design-tokens: Bone light, Obsidian dark).
+BRASS_CANVAS = {'light': '#F3EEE4', 'dark': '#14091A'}
 
 
 def adb(*args, check=True, binary=False):
@@ -122,8 +124,28 @@ if not ANALYZE:
         mark('setup-switch-workspace')
         tap(find(lambda n: n.get('content-desc') == 'Latency Rig 200'))
         find(lambda n: (n.get('text') or '').endswith('Rig room 001'), 60)
+        # Brass (Bone in light, Obsidian in dark): Settings, the Brass colour
+        # set, back to Chats. Then the header's canvas must be Brass's before
+        # any frame is collected.
+        tap((944, 2244, 944, 2244))
+        for _ in range(6):
+            if any(n.get('resource-id') == 'palette-brass' for n in dump()):
+                break
+            adb('shell', 'input', 'swipe', '540', '1800', '540', '900', '300')
+            time.sleep(1)
+        tap(find(by_id('palette-brass')))
+        time.sleep(1)
+        tap((134, 2244, 134, 2244))
+        find(lambda n: (n.get('text') or '').endswith('Rig room 001'), 30)
         time.sleep(3)
         screenshot('1-chats')
+        # An empty point of the header row, between the title and Search.
+        b, g, r_ = cv2.imread(f'{out}/1-chats.png')[204, 640].tolist()
+        canvas = f'#{r_:02X}{g:02X}{b:02X}'
+        want = BRASS_CANVAS[theme]
+        print(theme, 'header canvas', canvas, 'expected', want, flush=True)
+        if canvas != want:
+            raise RuntimeError(f'header canvas {canvas} is not Brass {want}; not collecting frames')
         chunks_setup = adb('logcat', '-d', '-v', 'raw', '-s', 'HDRSTEP:I', 'ReactNativeJS:I')
         adb('logcat', '-c')
 
@@ -248,23 +270,36 @@ rest = setup[-1]
 rest_h, rest_row = rest['h'][3], rest['r'][1]
 
 
+# The route each step must end on (the probe logs usePathname as p).
+ROUTES = {'search': '/beeline/channels', 'chats': '/beeline/channels', 'team': '/beeline/people',
+          'tasks': '/beeline/tray', 'settings': '/beeline/settings', 'chat': '/beeline/chat/'}
+
+
+def on(f, route):
+    return (f.get('p') or '').startswith(ROUTES[route])
+
+
 def expected(name, f):
     if not f:
         return False
     h, r = f['h'], f['r']
     at_rest = bool(h) and h[3] == rest_h
     if 'search-open' in name or 'search-reopen' in name:
-        return bool(h) and h[3] > rest_h
+        return on(f, 'search') and bool(h) and h[3] > rest_h
     if 'search-close' in name or name.endswith('-chats') or 'scroll-top' in name or '-back-' in name:
-        return at_rest and bool(r) and r[1] == rest_row
-    if name.endswith(('-team-from-search', '-tasks', '-settings')):
-        return at_rest and r is None
+        return on(f, 'chats') and at_rest and bool(r) and r[1] == rest_row
+    if name.endswith('-team-from-search'):
+        return on(f, 'team') and at_rest and r is None
+    if name.endswith('-tasks'):
+        return on(f, 'tasks') and at_rest and r is None
+    if name.endswith('-settings'):
+        return on(f, 'settings') and at_rest and r is None
     if 'scroll-under' in name:
-        return at_rest and (r is None or r[1] < rest_row)
+        return on(f, 'chats') and at_rest and (r is None or r[1] < rest_row)
     if 'open-chat' in name or 'cold-chat-link' in name:
-        return h is None
+        return on(f, 'chat') and h is None
     if 'cold-chats-link' in name:
-        return at_rest and bool(r)
+        return on(f, 'chats') and at_rest and bool(r)
     return False
 
 

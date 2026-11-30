@@ -22,7 +22,17 @@ await page.waitForTimeout(4000);
 await page.locator('[data-testid="workspace-switcher"]:visible').first().click();
 await page.locator('[aria-label="Latency Rig 200"]:visible').first().click();
 await page.getByText('Rig room 001').first().waitFor({timeout:30000});
+// Brass (Bone in light, Obsidian in dark): Settings, the Brass colour set,
+// back to Chats. The page canvas must be Brass's before any frame is collected.
+const BRASS={light:'rgb(243, 238, 228)',dark:'rgb(20, 9, 26)'}[scheme];
+await page.locator('[data-testid="tab-settings"]:visible').first().click();
+await page.locator('[data-testid="palette-brass"]:visible').first().click();
+await page.locator('[data-testid="tab-chats"]:visible').first().click();
+await page.getByText('Rig room 001').first().waitFor({timeout:30000});
 await page.waitForTimeout(3000);
+const canvas=await page.evaluate(()=>getComputedStyle(document.body).backgroundColor);
+console.log(scheme,'page canvas',canvas,'expected',BRASS);
+if(canvas!==BRASS)throw new Error(`page canvas ${canvas} is not Brass ${BRASS}; not collecting frames`);
 
 await page.evaluate(()=>{
   const ROW=/^room-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -46,9 +56,10 @@ await page.evaluate(()=>{
     let scrollTop=0;
     for(let node=scroller?.parentElement;node;node=node.parentElement)if(node.scrollTop>0){scrollTop=node.scrollTop;break;}
     const inChat=Boolean(firstShown('[data-testid="chat-back"]'));
+    const search=Boolean(firstShown('[data-testid="header-search"]'));
     const bottom=header?Math.round(header.r.bottom):null;
     return {
-      path:location.pathname,source,inChat,
+      path:location.pathname,source,inChat,search,
       headerHeight:header?Math.round(header.r.height):0,headerBottom:bottom,
       headerBg:header?getComputedStyle(header.el).backgroundColor:null,
       rowTop,scrollTop:Math.round(scrollTop),
@@ -67,6 +78,16 @@ await page.evaluate(()=>{
 const tapTestId=async id=>page.locator(`[data-testid="${id}"]:visible`).first().click({timeout:15000});
 const firstRow=()=>page.locator('[data-testid^="room-"][aria-label^="Open chat"]:visible').first();
 const opaque=color=>Boolean(color)&&!/rgba\(.*,\s*0\)$/.test(color)&&!/rgba\(.*,\s*0?\.\d+\)$/.test(color)&&color!=='transparent';
+// The screen each step must end on: its route, whether Search is open, whether a chat is on top.
+const EXPECT={
+  '1-search-open':{path:'/beeline/channels',search:true},'2-search-close':{path:'/beeline/channels',search:false},
+  '3-search-reopen':{path:'/beeline/channels',search:true},'4-team-from-search':{path:'/beeline/people'},
+  '5-chats-collapsed':{path:'/beeline/channels',search:false},'7-tasks':{path:'/beeline/tray'},
+  '8-settings':{path:'/beeline/settings'},'9-chats':{path:'/beeline/channels'},
+  '10-scroll-under-header':{path:'/beeline/channels'},'11-scroll-top':{path:'/beeline/channels'},
+  '12-open-chat':{path:'/beeline/chat/',inChat:true},'13-back-button':{path:'/beeline/channels',inChat:false},
+  '14-open-chat-again':{path:'/beeline/chat/',inChat:true},'15-browser-back':{path:'/beeline/channels',inChat:false},
+};
 const step=async(name,action,frames=90)=>{
   const watching=page.evaluate(n=>window.__watch(n),frames);
   await page.waitForTimeout(20);await action();
@@ -79,8 +100,14 @@ const step=async(name,action,frames=90)=>{
   const framesWhere=(test)=>states.reduce((n,s,i)=>n+(test(s)?span(i):0),0);
   const list=states.filter(s=>s.rowTop!==null&&!s.inChat&&s.scrollTop===0);
   const landed=list.slice(1);
+  const final=states[states.length-1],want=EXPECT[name];
+  // A step that changed nothing, or ended on another screen, is not verified.
+  const verified=states.length>1&&final.path.startsWith(want.path)
+    &&(want.search===undefined||final.search===want.search)&&(want.inChat===undefined||final.inChat===want.inChat)
+    &&(!name.includes('scroll')||final.scrollTop!==states[0].scrollTop);
   return {
-    name,frames:watched.frames,states,
+    name,verified,frames:watched.frames,states,
+    brassHeaderFrames:framesWhere(s=>s.headerBg===BRASS),
     overlapFrames:framesWhere(s=>s.overlap),
     bareFrames:framesWhere(s=>s.bare),
     transparentHeaderFrames:framesWhere(s=>s.headerBg!==null&&!opaque(s.headerBg)),
@@ -106,7 +133,10 @@ results.push(await step('13-back-button',()=>tapTestId('chat-back')));
 results.push(await step('14-open-chat-again',()=>firstRow().click()));
 await page.waitForTimeout(1500);
 results.push(await step('15-browser-back',()=>page.goBack()));
-await writeFile(`${out}/results.json`,JSON.stringify(results,null,2));
-console.log(scheme,JSON.stringify(results.map(r=>({step:r.name,overlapFrames:r.overlapFrames,bareFrames:r.bareFrames,transparentHeaderFrames:r.transparentHeaderFrames,rowJumped:r.rowJumped,
+const unverified=results.filter(r=>!r.verified).map(r=>r.name);
+await writeFile(`${out}/results.json`,JSON.stringify({canvas,unverified,steps:results},null,2));
+console.log(scheme,'unverified',JSON.stringify(unverified));
+console.log(scheme,JSON.stringify(results.map(r=>({step:r.name,verified:r.verified,brassHeaderFrames:r.brassHeaderFrames,overlapFrames:r.overlapFrames,bareFrames:r.bareFrames,transparentHeaderFrames:r.transparentHeaderFrames,rowJumped:r.rowJumped,
   states:r.states.map(s=>[s.frame,s.source,s.headerHeight,s.rowTop,s.scrollTop,s.inChat?'chat':''])}))));
+if(unverified.length)process.exitCode=1;
 }finally{await browser.close();}
