@@ -104,6 +104,22 @@ BEGIN
     FROM messages m WHERE (mark.identity_id=NEW.author_id OR mark.message_id=NEW.reply_to_message_id)
       AND mark.cleared_at IS NULL
       AND m.id=mark.message_id AND ${needsYouAnsweredSql('m', 'mark.identity_id')};
+    IF NEW.presentation='message' AND NEW.reply_to_message_id IS NOT NULL THEN
+      WITH closed_choices AS (
+        UPDATE room_choices choice SET status='closed'
+        FROM messages m
+        WHERE choice.message_id=m.id AND choice.mode='question' AND choice.status='open'
+          AND m.card->>'reportStatus' IN ('blocked','needs-decision')
+          AND m.card->>'reportToId'=NEW.author_id
+          AND m.author_id<>NEW.author_id
+          AND (m.id=NEW.reply_to_message_id OR m.id=reply_block_root(NEW.reply_to_message_id))
+          AND (m.block_reasked_at IS NULL OR NEW.created_at>m.block_reasked_at)
+        RETURNING choice.message_id
+      )
+      UPDATE messages SET card=card || '{"status":"closed"}'::jsonb
+      WHERE id IN (SELECT message_id FROM closed_choices)
+        AND card->>'status' IS DISTINCT FROM 'closed';
+    END IF;
   END IF;
   -- The same agent's newer report from the same thread replaces its older asks of that person.
   IF ${agentReportSql('NEW')} THEN

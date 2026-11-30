@@ -238,7 +238,7 @@ describe('session-message blocked commander fallback and structured ask', () => 
       { status: 'closed' },
     ]);
 
-    // Agent-opened standing thread without an active schedule wake
+    // Agent-opened standing thread without an active schedule wake (omitted requestId and completed opening requestId)
     await seedStandingThread();
     const standing = await daemon.execute(
       'message',
@@ -247,6 +247,16 @@ describe('session-message blocked commander fallback and structured ask', () => 
     );
     expect(standing.destination).toEqual({ agent: OWNER, place: TRIAGE });
     expect((await readNeedsYou()).items.map((item) => item.messageId)).toEqual([standing.messageId]);
+
+    // Explicitly supplying the completed self-opened corner_objective requestId also falls back to owner (not RUBY in CHAT)
+    const standingWithCompletedRequest = await daemon.execute(
+      'message',
+      { roomId: TRIAGE, requestId: 'opening', type: 'blocked', text: 'Completed self-opened objective needs owner.' },
+      RUBY,
+    );
+    expect(standingWithCompletedRequest.destination).toEqual({ agent: OWNER, place: TRIAGE });
+    expect((await readNeedsYou()).items.map((item) => item.messageId)).toEqual([standingWithCompletedRequest.messageId]);
+    expect((await readAgentCommands(db, RUBY, CHAT)).commands).toEqual([]);
 
     // Private chat where Ruby's owner is NOT a member -> refused cleanly
     const privateWake = await fireSchedule(PRIVATE_CHAT, RUBY);
@@ -305,13 +315,30 @@ describe('session-message blocked commander fallback and structured ask', () => 
       phone.execute('answerChoice', { choiceId: firstChoiceId, optionId: 'A' }, OWNER),
     ).rejects.toThrow('already decided');
 
-    // Quote-reply clears second from Needs you
+    // Quote-reply clears second from Needs you AND closes its choice & rendered card so answerChoice cannot fire a second decision
+    const secondChoiceId = (
+      await db.query<{ id: string }>('SELECT id FROM room_choices WHERE message_id=$1', [second.messageId])
+    ).rows[0]!.id;
     await phone.execute(
       'sendRoomReply',
       { roomId: TRIAGE, parentMessageId: second.messageId!, text: 'Go with C.' },
       OWNER,
     );
     expect((await readNeedsYou()).items).toEqual([]);
+    expect(
+      (await db.query('SELECT cleared_reason FROM needs_you_marks WHERE message_id=$1', [second.messageId])).rows,
+    ).toEqual([{ cleared_reason: 'answered' }]);
+    expect(
+      (await db.query('SELECT status FROM room_choices WHERE id=$1', [secondChoiceId])).rows,
+    ).toEqual([{ status: 'closed' }]);
+    expect(
+      (await db.query("SELECT card->>'status' status FROM messages WHERE id=$1", [second.messageId])).rows,
+    ).toEqual([{ status: 'closed' }]);
+    const wakesBeforeLateTap = (await readAgentCommands(db, RUBY, TRIAGE)).commands.length;
+    await expect(
+      phone.execute('answerChoice', { choiceId: secondChoiceId, optionId: 'B' }, OWNER),
+    ).rejects.toThrow('already decided');
+    expect((await readAgentCommands(db, RUBY, TRIAGE)).commands).toHaveLength(wakesBeforeLateTap);
 
     // Ask -> Plain supersedes an open ask block too
     const third = await daemon.execute(

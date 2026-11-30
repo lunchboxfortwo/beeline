@@ -191,11 +191,11 @@ export async function sendSessionMessage(database: SqlDatabase, agent: string, i
         : await commanderReportAddress(db,input.roomId,assignment);
       let recipient = route?.recipient ?? room?.created_by;
       let place = route?.returnRoom ?? room?.parent_id ?? undefined;
-      const routeIncoming = route && 'incoming' in route ? route.incoming : undefined;
+      const selfObjective = assignment ?? (route && 'incoming' in route ? route.incoming : undefined);
       const activeSelfAssignment = Boolean(
         !isSchedule
-        && (assignment?.reason === 'corner_objective'
-          || (!assignment && routeIncoming?.reason === 'corner_objective' && routeIncoming.state === 'pending')),
+        && selfObjective?.reason === 'corner_objective'
+        && selfObjective.state === 'pending',
       );
       const selfLoop = recipient === agent && (
         place === input.roomId
