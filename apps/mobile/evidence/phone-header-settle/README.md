@@ -36,23 +36,28 @@ swipe back before the route changes; `WorkspaceTabShell.test.tsx` covers it.
 
 ## Android
 
-`kit/live-android.sh` and `kit/capture-android.py` run the same seeded server
-for an x86_64 release APK of each side (package `app.usebeeline.hdrsettle`,
-reached through `adb reverse`). They record the screen through Search,
-tab switches, scrolling and three back-outs (Back key, the chat's Back button,
-an edge swipe), and find the first chat row in every recorded frame.
+`kit/probe/instrument.py` adds temporary refs and `kit/probe/hdr-probe.ts` to
+a separate checkout; neither is in the product sources. On every animation
+frame the probe measures the header overlay, the tab root's reserved header
+space (and whether it holds the page's header copy), and the first chat row,
+then logs each change with `console.warn` (release builds drop `console.log`).
+The instrumented builds use their own package (`app.usebeeline.hdrsettle`) and
+URL scheme (`hdrsettle://`), so no other Beeline build on the emulator can open
+their sign-in link or catch another app's link.
 
-Not yet captured. Two runs on the shared emulator (`emulator-5554`) stopped
-before the back-out steps:
+`kit/live-android.sh` seeds a local server and installs each build in turn.
+`kit/capture-android-probe.py` launches the build cold from its review deep
+link, then goes through Search open/close, tab switches, scrolling and three
+back-outs (Back key, the chat's Back button, an edge swipe). It marks each
+step in logcat and computes overlap, bare-header and jump frames per step.
 
-- In the first run, another session was driving the emulator, and an "Open
-  with Beeline" chooser came up over the capture.
-- In the second run (main, Bone), opening Search, switching tabs and scrolling
-  had no visible overlap. Then a second `beeline://review/` launch reached the
-  capture app, which reported the single-use link as expired. Several installed
-  Beeline builds handle the `beeline://` scheme, so on a shared emulator
-  links can open in the wrong app.
+```sh
+bash apps/mobile/evidence/phone-header-settle/kit/live-android.sh <out> 127.0.0.1:5037 emulator-5554 app.usebeeline.hdrsettle hdrsettle main=<main apk> branch=<branch apk>
+```
 
-`screenrecord` also kept only 4 frames of the Search opening, so it can't show
-a short overlap frame by frame. An Android proof needs the emulator to itself,
-and per-frame layout logging rather than screen recording.
+Status: not yet captured. In the runs so far, the cold deep-link launch reached
+Chats on both builds. Then the shared emulator was in use by another session.
+Its UI automation crashed this script's `uiautomator dump`
+(`UiAutomationService already registered`), and the system dark-mode setting
+changed in the middle of a run. The capture needs the emulator to itself for
+about 15 minutes.

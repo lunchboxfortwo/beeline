@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Signed-in Android header capture against a local @beeline/server.
-# usage: live-android.sh <out root> <adb host:port> <serial> <package> <name>=<apk> [<name>=<apk> ...]
-# Each APK must be built with EXPO_PUBLIC_BUZZY_MONOLITH_URL=http://127.0.0.1:9180
-# and allow cleartext traffic; the device reaches the server through adb reverse.
+# usage: live-android.sh <out root> <adb host:port> <serial> <package> <url scheme> <name>=<apk> [<name>=<apk> ...]
+# Each APK must be an instrumented build (kit/probe/instrument.py) made with
+# EXPO_PUBLIC_BUZZY_MONOLITH_URL=http://127.0.0.1:9180, its own package and URL
+# scheme, and cleartext traffic allowed; the device reaches the server through adb reverse.
 # Creates a disposable beeline_latency_rig_* database, migrates and seeds it,
 # starts the server, then installs each APK in turn (same package, replaced),
 # signs in through beeline://review/ and captures Bone (light) and Obsidian (dark).
 # The package is uninstalled at the end.
 # Every step has a timeout. On exit, both servers stop and the database drops.
 set -euo pipefail
-out_root="$(mkdir -p "$1" && cd "$1" && pwd -P)"; hostport=$2 serial=$3 package=$4; shift 4
+out_root="$(mkdir -p "$1" && cd "$1" && pwd -P)"; hostport=$2 serial=$3 package=$4 url_scheme=$5; shift 5
 adb=(/home/lunchbox/android-sdk/platform-tools/adb -H "${hostport%:*}" -P "${hostport#*:}" -s "$serial")
 kit="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo="$(cd "$kit/../../../../.." && pwd -P)"
@@ -48,7 +49,7 @@ for pair in "$@"; do
   name="${pair%%=*}"; apk="${pair#*=}"
   timeout 300 "${adb[@]}" install -r "$apk" > "$logs/install-$name.log" 2>&1
   for scheme in light dark; do
-    timeout 600 python3 "$kit/capture-android.py" "$hostport" "$serial" "$package" "$BEELINE_REVIEW_SECRET" "$scheme" \
+    timeout 600 python3 "$kit/capture-android-probe.py" "$hostport" "$serial" "$package" "$url_scheme" "$BEELINE_REVIEW_SECRET" "$scheme" \
       "$out_root/android-$name-$scheme"
   done
 done
