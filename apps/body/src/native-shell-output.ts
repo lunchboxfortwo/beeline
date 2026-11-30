@@ -18,12 +18,38 @@ if (process.argv[2] === 'stream') {
   const fd = fs.openSync(file, 'w', 0o600);
   const notice = Buffer.from('\n[Shell output capped; full output: ' + file + '. Read a bounded range to recover omitted text.]\n');
   const size = 1024;
-  let shown = 0, tail = Buffer.alloc(0), capped = false, refused = false, seam = '';
+  let shown = 0, tail = Buffer.alloc(0), capped = false, refused = false, partial = '';
+  const denied = [];
+  // A refused write reads EROFS on a read-only bind, but many tools print a
+  // plain "Permission denied". Count that only when the failure was a write.
+  const scan = line => {
+    if (/Read-only file system|EROFS/.test(line)) refused = true;
+    else if (denied.length < 20 && /Permission denied|EACCES/.test(line)) denied.push(line.slice(0, 1000));
+  };
+  const writable = target => { try { fs.accessSync(target, fs.constants.W_OK); return true; } catch { return false; } };
+  const writeDenied = line => {
+    if (/for reading|cannot read|read error|cannot access|cannot open directory|cannot stat/i.test(line)) return false;
+    if (/cannot (create|touch|remove|move|overwrite|write|make)|for writing|(failed|unable|could not) to (create|write|save)/i.test(line)) return true;
+    const target = line.match(/['"‘“]([^'"’”\n]+)['"’”]/)?.[1] ?? line.match(/(?:^|\s)(\/[^\s:'"]+)/)?.[1];
+    if (!target) return false;
+    let found = path.resolve(target);
+    if (fs.existsSync(found)) {
+      // An unreadable path means the refusal was a read; a readable one, a write.
+      try { fs.accessSync(found, fs.constants.R_OK); } catch { return false; }
+      return !writable(found);
+    }
+    while (!fs.existsSync(found)) {
+      const parent = path.dirname(found);
+      if (parent === found) return false;
+      found = parent;
+    }
+    return !writable(found);
+  };
   process.stdin.on('data', chunk => {
     fs.writeSync(fd, chunk);
-    const text = seam + chunk.toString('latin1');
-    refused ||= /Read-only file system|EROFS/.test(text);
-    seam = text.slice(-32);
+    const lines = (partial + chunk.toString('latin1')).split('\n');
+    partial = lines.pop().slice(-4096);
+    lines.forEach(scan);
     const head = chunk.subarray(0, Math.max(0, size - shown));
     if (head.length) { process.stdout.write(head); shown += head.length; }
     const rest = chunk.subarray(head.length);
@@ -35,6 +61,8 @@ if (process.argv[2] === 'stream') {
   process.stdin.on('end', () => {
     fs.closeSync(fd);
     if (capped) process.stdout.write(tail);
+    scan(partial);
+    refused ||= denied.some(writeDenied);
     const note = process.env.${WRITE_REFUSED_NOTE_ENV};
     if (refused && note) process.stdout.write('\n' + note + '\n');
   });
