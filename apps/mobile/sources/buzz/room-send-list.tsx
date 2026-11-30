@@ -436,7 +436,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const contentH = contentHeightRef.current;
       if (removedHeight <= 0 || viewportH <= 0 || contentH <= 0) return;
       const remaining = contentH - tailSlackRef.current - removedHeight;
-      const slack = Math.max(0, Math.ceil(nativeScrollYRef.current + viewportH - remaining));
+      // Exact, not rounded: any extra would let a pinned tail scroll into it.
+      const slack = Math.max(0, nativeScrollYRef.current + viewportH - remaining);
       if (slack !== tailSlackRef.current) {
         tailSlackRef.current = slack;
         setTailSlack(slack);
@@ -450,8 +451,9 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const trimTailSlack = useCallback((nativeY: number, contentH: number, viewportH: number) => {
     const current = tailSlackRef.current;
     if (current <= 0 || contentH <= 0 || viewportH <= 0) return;
-    const slack = Math.min(current, Math.max(0, Math.ceil(nativeY + viewportH - (contentH - current))));
-    if (slack === current) return;
+    const visible = nativeY + viewportH - (contentH - current);
+    const slack = visible < 0.5 ? 0 : Math.min(current, visible);
+    if (current - slack < 0.5 && slack > 0) return;
     tailSlackRef.current = slack;
     setTailSlack(slack);
   }, []);
