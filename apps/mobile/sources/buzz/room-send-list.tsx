@@ -5,6 +5,7 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 import {
@@ -19,6 +20,7 @@ import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flas
 import { YStack } from 'tamagui';
 import { ContainedList } from '@/ui/grammar';
 import type { ChatDisplayMessage } from './room-view-presentation';
+import { TranscriptCollapseHold } from './transcript-collapse-hold';
 
 type PendingSend = { message: ChatDisplayMessage; key: string };
 
@@ -289,6 +291,14 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const tailPadRef = useRef(tailPad);
   tailPadRef.current = tailPad;
 
+  // Blank space under the newest row that stands in for a collapse the
+  // reader made near the tail, so the shorter content does not clamp the
+  // scroll offset and pull everything above the collapse down. It shrinks as
+  // the reader scrolls away from the tail, always from below the viewport.
+  const [tailSlack, setTailSlack] = useState(0);
+  const tailSlackRef = useRef(0);
+  tailSlackRef.current = tailSlack;
+
   const chronDataRef = useRef(chronologicalData);
   chronDataRef.current = chronologicalData;
   const dataLengthRef = useRef(data.length);
@@ -420,6 +430,40 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     [getContentHeight, getRowLayout, getViewportHeight, scrollToBottomSync],
   );
 
+  const holdCollapse = useCallback(
+    (removedHeight: number) => {
+      const viewportH = getViewportHeight();
+      const contentH = contentHeightRef.current;
+      if (removedHeight <= 0 || viewportH <= 0 || contentH <= 0) return;
+      const remaining = contentH - tailSlackRef.current - removedHeight;
+      const slack = Math.max(0, Math.ceil(nativeScrollYRef.current + viewportH - remaining));
+      if (slack !== tailSlackRef.current) {
+        tailSlackRef.current = slack;
+        setTailSlack(slack);
+      }
+    },
+    [getViewportHeight],
+  );
+
+  // Trim the slack to what the viewport still shows. The trimmed part is
+  // always below the viewport, so nothing on screen moves.
+  const trimTailSlack = useCallback((nativeY: number, contentH: number, viewportH: number) => {
+    const current = tailSlackRef.current;
+    if (current <= 0 || contentH <= 0 || viewportH <= 0) return;
+    const slack = Math.min(current, Math.max(0, Math.ceil(nativeY + viewportH - (contentH - current))));
+    if (slack === current) return;
+    tailSlackRef.current = slack;
+    setTailSlack(slack);
+  }, []);
+
+  // A new or removed row is new content at the tail; the slack has done its job.
+  const rowCount = chronologicalData.length;
+  useLayoutEffect(() => {
+    if (tailSlackRef.current === 0) return;
+    tailSlackRef.current = 0;
+    setTailSlack(0);
+  }, [rowCount]);
+
   const mapScrollEvent = useCallback(
     (
       event: ListScrollEvent,
@@ -489,12 +533,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const handleScroll = useCallback(
     (event: ListScrollEvent) => {
       const { mapped, pinnedGrowthLag } = mapScrollEvent(event, true);
+      trimTailSlack(nativeScrollYRef.current, contentHeightRef.current, viewportHeightRef.current);
       callbacksRef.current.onScroll?.(mapped);
       if (pinnedGrowthLag) {
         scrollToBottomSync(false);
       }
     },
-    [mapScrollEvent, scrollToBottomSync],
+    [mapScrollEvent, scrollToBottomSync, trimTailSlack],
   );
 
   const handleScrollEndDrag = useCallback(
@@ -562,42 +607,49 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
 
   const visualTailFooter = useMemo(() => {
     const content = renderSlot(ListHeaderComponent);
-    if (!content) {
+    if (!content && tailSlack === 0) {
       footerHeightRef.current = 0;
       return null;
     }
-    return <YStack onLayout={handleFooterLayout}>{content}</YStack>;
-  }, [ListHeaderComponent, handleFooterLayout]);
+    return (
+      <YStack onLayout={handleFooterLayout}>
+        {content}
+        {tailSlack > 0 ? <YStack height={tailSlack} testID="transcript-collapse-slack" /> : null}
+      </YStack>
+    );
+  }, [ListHeaderComponent, handleFooterLayout, tailSlack]);
 
   const initialScrollIndex =
     pinTailOnLayout && !pinTailOnLayout() ? undefined : initialScrollIndexRef.current;
 
   return (
-    <ContainedList
-      list={FlashList<ChatDisplayMessage>}
-      container={container}
-      {...props}
-      ref={flashListRef}
-      data={chronologicalData}
-      keyExtractor={resolveKey}
-      renderItem={flashRenderItem}
-      initialScrollIndex={initialScrollIndex}
-      initialScrollIndexParams={initialScrollIndex !== undefined ? INITIAL_TAIL_SCROLL_PARAMS : undefined}
-      maintainVisibleContentPosition={MVCP_CONFIG}
-      // Chronological list: visual top is the oldest end (`ListHeaderComponent`
-      // + `onStartReached`), visual bottom is the newest end (`ListFooterComponent`).
-      ListHeaderComponent={ListFooterComponent}
-      ListFooterComponent={visualTailFooter}
-      ListEmptyComponent={chronologicalData.length === 0 ? ListEmptyComponent : null}
-      onStartReached={handleStartReached}
-      onStartReachedThreshold={onEndReachedThreshold}
-      onCommitLayoutEffect={handleCommitLayoutEffect}
-      onLayout={handleLayout}
-      onContentSizeChange={handleContentSizeChange}
-      onScroll={handleScroll}
-      onScrollEndDrag={handleScrollEndDrag}
-      onMomentumScrollEnd={handleMomentumScrollEnd}
-      onViewableItemsChanged={handleViewableItemsChanged}
-    />
+    <TranscriptCollapseHold.Provider value={holdCollapse}>
+      <ContainedList
+        list={FlashList<ChatDisplayMessage>}
+        container={container}
+        {...props}
+        ref={flashListRef}
+        data={chronologicalData}
+        keyExtractor={resolveKey}
+        renderItem={flashRenderItem}
+        initialScrollIndex={initialScrollIndex}
+        initialScrollIndexParams={initialScrollIndex !== undefined ? INITIAL_TAIL_SCROLL_PARAMS : undefined}
+        maintainVisibleContentPosition={MVCP_CONFIG}
+        // Chronological list: visual top is the oldest end (`ListHeaderComponent`
+        // + `onStartReached`), visual bottom is the newest end (`ListFooterComponent`).
+        ListHeaderComponent={ListFooterComponent}
+        ListFooterComponent={visualTailFooter}
+        ListEmptyComponent={chronologicalData.length === 0 ? ListEmptyComponent : null}
+        onStartReached={handleStartReached}
+        onStartReachedThreshold={onEndReachedThreshold}
+        onCommitLayoutEffect={handleCommitLayoutEffect}
+        onLayout={handleLayout}
+        onContentSizeChange={handleContentSizeChange}
+        onScroll={handleScroll}
+        onScrollEndDrag={handleScrollEndDrag}
+        onMomentumScrollEnd={handleMomentumScrollEnd}
+        onViewableItemsChanged={handleViewableItemsChanged}
+      />
+    </TranscriptCollapseHold.Provider>
   );
 });

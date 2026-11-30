@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useState } from 'react';
+import React, { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { XStack, YStack, useThemeName } from 'tamagui';
 import { ArrowRight, CircleCheck, CircleDot, CircleX, CornerDownRight, GitMerge, GitPullRequest, GitPullRequestClosed } from 'lucide-react-native';
 import { Btn, Copy, Glyph, HEIGHT, T } from '@/ui/grammar';
@@ -8,6 +8,7 @@ import { TranscriptNavigationRow } from '@/components/buzz/IndexRow';
 import { LedgerDisclosure } from '@/components/buzz/LedgerDisclosure';
 import { TranscriptLine } from './TranscriptLine';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
+import { TranscriptCollapseHold } from '@/buzz/transcript-collapse-hold';
 
 const PILL_FACE_SIZE = 22;
 /** The Beeline logo inside the system circle: 22 less the ring and a 3 px inset. */
@@ -396,9 +397,16 @@ export function PillRow({ items, testID, targetId }: { targetId?: string; items:
     const targetItem = targetId && items.find(item => item.id === targetId || item.run?.some(entry => entry.id === targetId))?.id;
     useLayoutEffect(() => { if (targetItem) setOpenId(targetItem); }, [targetItem, targetId]);
     const open = items.find((item) => item.id === openId);
+    // What a collapse removes: the whole row less its pills. The transcript
+    // keeps its offset for it, so the pill under the reader's finger stays put.
+    const holdCollapse = useContext(TranscriptCollapseHold);
+    const rowHeight = useRef(0);
+    const pillsHeight = useRef(0);
     return (
-        <YStack gap="3" width="100%" minWidth={0} testID={testID ?? 'pill-row'}>
-            <XStack gap="2" flexWrap="wrap" alignItems="flex-start">
+        <YStack gap="3" width="100%" minWidth={0} testID={testID ?? 'pill-row'}
+            onLayout={(event) => { rowHeight.current = event.nativeEvent.layout.height; }}>
+            <XStack gap="2" flexWrap="wrap" alignItems="flex-start"
+                onLayout={(event) => { pillsHeight.current = event.nativeEvent.layout.height; }}>
                 {items.map((item) => {
                     const expanded = item.id === openId;
                     return (
@@ -414,7 +422,10 @@ export function PillRow({ items, testID, targetId }: { targetId?: string; items:
                             borderColor={expanded ? 'strongStroke' : 'stroke'}
                             backgroundColor="raised"
                             aria-expanded={expanded}
-                            onPress={() => setOpenId(expanded ? null : item.id)}
+                            onPress={() => {
+                                if (expanded) holdCollapse?.(rowHeight.current - pillsHeight.current);
+                                setOpenId(expanded ? null : item.id);
+                            }}
                             testID={item.run ? 'run-pill' : item.event ? 'event-pill' : item.stop ? 'stop-pill' : item.system ? 'system-pill' : 'agent-pill'}
                         >
                             {item.run ? (

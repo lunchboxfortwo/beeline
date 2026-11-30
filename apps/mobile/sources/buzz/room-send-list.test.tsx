@@ -11,6 +11,7 @@ const flashMock = vi.hoisted(() => ({
   firstItemOffset: 16,
   windowHeight: 600,
   childHeight: 1744,
+  renderRows: false,
 }));
 
 vi.mock('react-native', () => ({
@@ -35,7 +36,10 @@ vi.mock('@shopify/flash-list', async () => {
       getWindowSize: () => ({ width: 390, height: flashMock.windowHeight }),
       getChildContainerDimensions: () => ({ width: 390, height: flashMock.childHeight }),
     }));
-    return ReactMod.createElement('flash-list', props);
+    if (!flashMock.renderRows) return ReactMod.createElement('flash-list', props);
+    const renderItem = props.renderItem as (info: { item: unknown; index: number }) => React.ReactNode;
+    return ReactMod.createElement('flash-list', props, (props.data as unknown[]).map((item, index) =>
+      ReactMod.createElement(ReactMod.Fragment, { key: index }, renderItem({ item, index }))));
   });
   return { FlashList };
 });
@@ -47,6 +51,7 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
 import { RoomSendList, RoomSendPreview, type RoomSendListRef } from './room-send-list';
+import { TranscriptCollapseHold } from './transcript-collapse-hold';
 
 const message = (id: string, text = id): ChatDisplayMessage => ({
   id,
@@ -67,6 +72,7 @@ afterEach(() => {
   flashMock.firstItemOffset = 16;
   flashMock.windowHeight = 600;
   flashMock.childHeight = 1744;
+  flashMock.renderRows = false;
   vi.unstubAllGlobals();
 });
 
@@ -491,6 +497,63 @@ it('does not unpin on content-growth or viewport-shrink scroll lag, while still 
   expect(pinned).toBe(false);
   expect(reportedOffsets.at(-1)).toBe(416);
   expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
+});
+
+it('keeps the content above a collapse in place when the reader collapses a pill at the tail', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preview = new RoomSendPreview();
+  // An open PillRow reads the hold from context inside the list's rows.
+  let rowHold: ((removedHeight: number) => void) | null = null;
+  function OpenPillRow() {
+    rowHold = React.useContext(TranscriptCollapseHold);
+    return null;
+  }
+  flashMock.renderRows = true;
+  act(() => {
+    renderer = create(
+      <RoomSendList
+        preview={preview}
+        data={[message('two'), message('one')]}
+        renderItem={() => <OpenPillRow />}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 16, paddingTop: 40 }}
+        pinTailOnLayout={() => true}
+      />,
+    );
+  });
+  const list = () => renderer!.root.findByType('flash-list' as never);
+  const hold = (removedHeight: number) => rowHold!(removedHeight);
+  const scroll = (y: number, height: number) => act(() => {
+    list().props.onScroll({
+      nativeEvent: {
+        contentOffset: { y },
+        contentSize: { width: 390, height },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  const slack = () => {
+    const footer = list().props.ListFooterComponent as React.ReactElement<{ children: React.ReactNode[] }> | null;
+    const spacer = footer ? (footer.props.children as (React.ReactElement<{ height: number }> | null)[])[1] : null;
+    return spacer?.props.height ?? 0;
+  };
+  // Resting at the newest end: 1800 of content in a 600 viewport.
+  scroll(1200, 1800);
+  // The reader collapses a pill whose opened message took 146 pt.
+  const removed = 146;
+  act(() => hold(removed));
+  // What the content above the pill moves: how far the shorter content would clamp the offset.
+  const contentAfter = 1800 - removed + slack();
+  const shift = Math.max(0, 1200 - (contentAfter - 600));
+  expect(shift).toBeLessThanOrEqual(1);
+  // Scrolling away from the tail trims the slack only from below the viewport.
+  scroll(1100, contentAfter);
+  expect(slack()).toBe(46);
+  scroll(900, 1800 - removed + 46);
+  expect(slack()).toBe(0);
+  // A collapse with enough content below it needs no slack at all.
+  scroll(400, 1800 - removed);
+  act(() => hold(80));
+  expect(slack()).toBe(0);
 });
 
 it('head-aligns short threads while keeping a consistent head gutter across empty and filled states', () => {
