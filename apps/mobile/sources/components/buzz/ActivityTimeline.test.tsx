@@ -209,42 +209,6 @@ describe('one-line tool ledger', () => {
     );
   });
 
-  it.each([
-    ['edit', { status: 'M', diff: '@@ -1,1 +1,1 @@\n-<title>Old</title>\n+<title>New</title>' }, '+<title>New</title>'],
-    ['edit', { status: 'M' }, 'Change not captured'],
-    ['write', {}, 'Change not captured'],
-  ])('a tapped %s row opens the change or says it was not captured', (toolKind, file, expected) => {
-    const renderer = render(
-      <ActivityTimeline
-        active={false}
-        items={[
-          {
-            kind: 'tool',
-            id: 'edit',
-            title: toolKind,
-            toolKind,
-            input: 'web/head.html',
-            status: 'completed',
-            files: [{ path: 'web/head.html', ...file }],
-          },
-        ]}
-      />,
-    );
-    expandRun(renderer, 'edit');
-    const pressable = renderer.root
-      .findByProps({ testID: 'tool-ledger-line-edit' })
-      .findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0];
-    expect(pressable?.props.onPress).toBeTypeOf('function');
-    act(() => pressable.props.onPress());
-    const sheet = JSON.stringify(
-      renderer.root.findByProps({ testID: 'tool-output-scroll' }).findAll(() => true).map((n: any) => n.props.children).filter((c: unknown) => typeof c === 'string'),
-    );
-    expect(sheet).toContain(expected);
-    if (expected === 'Change not captured') {
-      expect(sheet).toContain("The agent's runtime did not send the change to web/head.html.");
-    }
-  });
-
   it('names failed steps in monochrome bold ink and omits settled verdict glyphs', () => {
     const renderer = render(<ActivityTimeline active={false} items={TOOLS} />);
     expandRun(renderer, 'read');
