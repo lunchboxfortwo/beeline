@@ -1,5 +1,5 @@
 import {
-  HELPER_OVERLAY_MAX_BYTES, type HelperOverlayAck, type HelperOverlayDemand,
+  HELPER_OVERLAY_MAX_BYTES, type ActiveToolStep, type HelperOverlayAck, type HelperOverlayDemand,
   type HelperOverlayFrame, type HelperOverlayIdentity,
 } from '@beeline/api-contract/helper-overlay';
 
@@ -12,6 +12,7 @@ export interface HelperOverlayTransport {
  * a new viewing revision requires a fresh helper baseline before appends. */
 export class HelperOverlayOwner {
   private text='';private acknowledged='';private revision=0;private runGeneration=0;
+  private activeTool: ActiveToolStep | undefined;
   private demand:HelperOverlayDemand;private baseline=false;private stopped=false;
   private abandoned=false;
   private inFlight:Promise<void>|undefined;private dirty=false;private release:()=>void;
@@ -29,7 +30,13 @@ export class HelperOverlayOwner {
     if(Buffer.byteLength(text)>HELPER_OVERLAY_MAX_BYTES)throw new Error('Helper overlay exceeds capacity');
     this.text=text;this.dirty=true;this.flush();
   }
-  beginRun():void {if(this.stopped)return;this.runGeneration++;this.text='';this.baseline=false;this.dirty=true;this.flush();}
+  updateActiveTool(step: ActiveToolStep): void {
+    if (this.stopped) return;
+    this.activeTool = step;
+    this.dirty = true;
+    this.flush();
+  }
+  beginRun():void {if(this.stopped)return;this.runGeneration++;this.text='';this.activeTool=undefined;this.baseline=false;this.dirty=true;this.flush();}
   private flush():void {
     if(this.stopped||this.inFlight||!this.dirty||!this.transport.enabled()||!this.demand.viewing)return;
     this.dirty=false;
@@ -39,6 +46,7 @@ export class HelperOverlayOwner {
     const frame:HelperOverlayFrame={...this.identity,v:1,runGeneration:run,
       type:baseline?'baseline':append?'append':'replace',revision:++this.revision,
       offset:append?Buffer.byteLength(this.acknowledged):0,text:append?text.slice(this.acknowledged.length):text,
+      ...(this.activeTool !== undefined ? { activeTool: this.activeTool } : {}),
       viewingRevision:demand.viewingRevision};
     this.inFlight=this.transport.send(frame).then(ack=>{
       if(this.stopped||demand!==this.demand||run!==this.runGeneration)return;

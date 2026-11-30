@@ -868,15 +868,13 @@ export class PlaceSession {
       invocation,
       resetId: this.options.resetId,
     });
-    const liveSteps = this.options.parentRoomId
-      ? new LiveTurnSteps(this.options.api, {
-          agentId: this.options.agent.publicKey,
-          roomId: item.roomId,
-          requestId: item.turnRequestId,
-          invocation,
-          current: () => !signal.aborted,
-        })
-      : undefined;
+    const liveSteps = new LiveTurnSteps(this.options.api, {
+      agentId: this.options.agent.publicKey,
+      roomId: item.roomId,
+      requestId: item.turnRequestId,
+      invocation,
+      current: () => !signal.aborted,
+    });
     let result: PromptResult;
     this.current = item;
     this.currentInvocation = invocation;
@@ -888,7 +886,10 @@ export class PlaceSession {
         images.length ? [{ type: 'text', text: prompt }, ...images] : prompt,
         stream.onChunk,
         undefined,
-        liveSteps?.onToolCalls,
+        (calls, progress) => {
+          stream.onToolCalls(calls, progress);
+          liveSteps.onToolCalls(calls);
+        },
       );
       this.resources.refresh();
       this.running.prompt();
@@ -913,7 +914,7 @@ export class PlaceSession {
     let steps: Answer['steps'] = [];
     try {
       const collected = agentTurnSteps(result.updates ?? []);
-      steps = roomReplySteps(liveSteps ? await liveSteps.remaining(collected) : collected);
+      steps = roomReplySteps(await liveSteps.remaining(collected));
     } catch (error) {
       console.warn('[body] optional answer history omitted:', error);
     }

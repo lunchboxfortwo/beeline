@@ -36,7 +36,15 @@ describe('helper overlay source ownership and final enqueue',()=>{
   },30000);
   afterAll(async()=>{await db.close();});
   it('validates UTF-8 offsets, monotone revision/run generation, and stale baseline rejection',async()=>{
-    expect((await applyHelperOverlay(db,'agent',owner,frame())).ack).toEqual({accepted:true,revision:1});
+    const step = { id: 'a'.repeat(64), kind: 'build', progress: 50 };
+    const poisoned = { ...frame(), thoughtText: 'planted', activeTool: { ...step, stdout: 'planted' } };
+    expect((await applyHelperOverlay(db,'agent',owner,{ ...poisoned, kind: 'thought' })).ack).toEqual({accepted:false,reason:'stale'});
+    expect((await applyHelperOverlay(db,'agent',owner,{ ...poisoned, activeTool: { ...step, kind: 'planted' } })).ack)
+      .toEqual({accepted:false,reason:'stale'});
+    const accepted = await applyHelperOverlay(db,'agent',owner,poisoned);
+    expect(accepted.ack).toEqual({accepted:true,revision:1});
+    expect(accepted.event?.overlayV1.activeTool).toEqual(step);
+    expect(JSON.stringify((await db.query('SELECT body FROM live_outputs')).rows)).not.toContain('planted');
     expect((await applyHelperOverlay(db,'agent',owner,frame({type:'append',revision:2,offset:2,text:'é'}))).ack).toEqual({accepted:false,reason:'gap'});
     expect((await applyHelperOverlay(db,'agent',owner,frame({type:'append',revision:2,offset:4,text:'é'}))).ack).toEqual({accepted:true,revision:2});
     expect((await db.query<{body:{text:string}}>('SELECT body FROM live_outputs')).rows[0]?.body.text).toBe('🌍é');

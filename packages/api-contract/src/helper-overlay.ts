@@ -2,6 +2,21 @@
  * No client cache inventory or read-pass metadata enters this protocol. */
 export const HELPER_OVERLAY_MAX_BYTES = 256 * 1024;
 export const HELPER_OVERLAY_MAX_FRAME_BYTES = 256 * 1024;
+export const ACTIVE_TOOL_LABELS = {
+  build: 'Running build',
+  command: 'Running command',
+  read: 'Reading files',
+  search: 'Searching',
+  edit: 'Editing files',
+  tool: 'Running tool',
+} as const;
+
+export interface ActiveToolStep {
+  readonly id: string;
+  readonly kind: keyof typeof ACTIVE_TOOL_LABELS;
+  readonly progress?: number;
+  readonly outcome?: 'success' | 'failure';
+}
 export interface HelperOverlayIdentity {
   readonly agentId: string;
   readonly roomId: string;
@@ -19,8 +34,14 @@ export interface HelperOverlayFrame extends HelperOverlayIdentity {
   /** UTF-8 byte position in the acknowledged prior value. */
   readonly offset: number;
   readonly text: string;
+  /** Current tool snapshot, alongside any public prose. */
+  readonly activeTool?: ActiveToolStep;
   /** Committed server viewing revision, not a phone pass/cache certificate. */
   readonly viewingRevision: number;
+}
+export interface HelperOverlayMetadata extends HelperOverlayFrame {
+  readonly connectionId: string;
+  readonly connectionEpoch: number;
 }
 export interface HelperOverlayDemand {
   readonly v: 1;
@@ -32,6 +53,19 @@ export type HelperOverlayAck = {readonly accepted:true;readonly revision:number}
   {readonly accepted:false;readonly reason:'gap'|'unviewed'|'stale'|'unavailable'};
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const integer=(value:unknown):value is number=>Number.isSafeInteger(value)&&Number(value)>=0;
+export function readActiveToolStep(value: unknown): ActiveToolStep | undefined {
+  if (!object(value) || typeof value.id !== 'string' || !/^[a-f0-9]{64}$/.test(value.id) ||
+      typeof value.kind !== 'string' || !Object.hasOwn(ACTIVE_TOOL_LABELS, value.kind) ||
+      (value.outcome !== undefined && value.outcome !== 'success' && value.outcome !== 'failure') ||
+      (value.progress !== undefined && (value.outcome !== undefined || !integer(value.progress) || value.progress > 100))) return;
+  return {
+    id: value.id,
+    kind: value.kind as ActiveToolStep['kind'],
+    ...(value.progress !== undefined ? { progress: value.progress as number } : {}),
+    ...(value.outcome !== undefined ? { outcome: value.outcome } : {}),
+  };
+}
+
 export function readHelperOverlayFrame(value:unknown):HelperOverlayFrame|undefined {
   if(!object(value)||value.v!==1||!['baseline','append','replace','retract','end'].includes(String(value.type))||
     !['draft','thought'].includes(String(value.kind))||!integer(value.runGeneration)||!integer(value.revision)||value.revision===0||
@@ -41,8 +75,24 @@ export function readHelperOverlayFrame(value:unknown):HelperOverlayFrame|undefin
     if(typeof value[key]!=='string'||!value[key]||value[key].length>128)return;
   try{if(new TextEncoder().encode(JSON.stringify(value)).length>HELPER_OVERLAY_MAX_FRAME_BYTES-512)return;}catch{return;}
   if(value.type!=='append'&&value.offset!==0)return;
-  if((value.type==='retract'||value.type==='end')&&value.text!=='')return;
-  return value as unknown as HelperOverlayFrame;
+  const terminal = value.type === 'retract' || value.type === 'end';
+  const activeTool = readActiveToolStep(value.activeTool);
+  if (terminal && value.text !== '') return;
+  if (value.activeTool !== undefined && (terminal || value.kind !== 'draft' || activeTool === undefined)) return;
+  const { agentId, roomId, commandId, turnId, turnGeneration } = value as unknown as HelperOverlayIdentity;
+  return {
+    v: 1, agentId, roomId, commandId, turnId, turnGeneration,
+    type: value.type as HelperOverlayFrame['type'], kind: value.kind as HelperOverlayIdentity['kind'],
+    runGeneration: value.runGeneration, revision: value.revision, offset: value.offset,
+    text: value.text, viewingRevision: value.viewingRevision,
+    ...(activeTool !== undefined ? { activeTool } : {}),
+  };
+}
+export function readHelperOverlayMetadata(value: unknown): HelperOverlayMetadata | undefined {
+  if (!object(value) || typeof value.connectionId !== 'string' ||
+      !integer(value.connectionEpoch) || value.connectionEpoch < 1) return;
+  const frame = readHelperOverlayFrame({ ...value, text: '' });
+  if (frame) return { ...frame, connectionId: value.connectionId, connectionEpoch: value.connectionEpoch };
 }
 export function readHelperOverlayDemand(value:unknown):HelperOverlayDemand|undefined {
   if(!object(value)||value.v!==1||typeof value.roomId!=='string'||!value.roomId||value.roomId.length>128||

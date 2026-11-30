@@ -1,16 +1,18 @@
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { displayRoomMessage } from '@/buzz/room-view-presentation';
 import { readRoomViewMessage, type PhoneOperationMap } from '@beeline/api-contract/phone';
+import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
-import { T, TypedView } from '@/ui/grammar';
+import { Spinner, T, TypedView } from '@/ui/grammar';
 import type { AgentActivityItem } from '@/sync/transport/rig-transport';
 import { buildTurnActivity } from '@/buzz/activity-timeline';
 import type { ToolIdentityLookup } from '@/buzz/tool-identity-lookup';
 import {
   foldConsecutiveReadLines,
   groupToolLedgerRuns,
+  liveToolLedgerLine,
   toolLedgerLines,
   toolRunSummaryParts,
   type ToolLedgerLine,
@@ -29,6 +31,7 @@ const FLAT_LEDGER_SCROLL_MAX_HEIGHT = 240;
 
 type ActivityTimelineProps = {
   active?: boolean;
+  activeTool?: ActiveToolStep;
   items: readonly AgentActivityItem[];
   handle?: string;
   stamp?: string;
@@ -289,7 +292,7 @@ function useToolOutput(lookup?: ToolIdentityLookup) {
     },
     [],
   );
-  const open = (next: ToolLedgerLine) => {
+  const open = useCallback((next: ToolLedgerLine) => {
     const generation = ++current.current;
     setError(null);
     if (!next.toolOutput) {
@@ -355,7 +358,7 @@ function useToolOutput(lookup?: ToolIdentityLookup) {
         setLine({ ...next, detail: message || undefined, rawOutput: undefined, blocks: undefined });
         setError(message || null);
       });
-  };
+  }, [lookup]);
   return {
     line,
     error,
@@ -376,10 +379,14 @@ function ToolRunGroupRow({
   run,
   lookup,
   onPressLine,
+  activeLine,
+  singleLine,
 }: {
   run: Extract<ToolLedgerRun, { kind: 'group' }>;
   lookup?: ToolIdentityLookup;
   onPressLine?: (line: ToolLedgerLine) => void;
+  activeLine?: ToolLedgerLine;
+  singleLine?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [expandedFolds, setExpandedFolds] = useState<Record<string, boolean>>({});
@@ -444,16 +451,22 @@ function ToolRunGroupRow({
       <LedgerDisclosure
         expanded={expanded}
         onPress={() => {
+          if (activeLine) {
+            onPressLine?.(activeLine);
+            return;
+          }
           if (!expanded && remote.length && !loaded.length) {
             load();
           }
           setExpanded((value) => !value);
         }}
-        accessibilityLabel={`${summary}, expandable`}
+        accessibilityLabel={activeLine ? `${activeLine.label}, open output` : `${summary}, expandable`}
         accessibilityState={{ expanded }}
         rowTestID={`tool-run-group-${run.id}`}
+        singleLine={singleLine}
+        indicator={activeLine ? <Spinner size={14} color="secondary" accessibilityLabel="Tool running" /> : undefined}
       >
-        {summaryParts.map((part, index) => (
+        {activeLine?.label ?? summaryParts.map((part, index) => (
           <React.Fragment key={`${part.text}-${index}`}>
             {index > 0 ? ' · ' : null}
             {part.emphasis === 'strong' ? (
@@ -678,6 +691,7 @@ export const TurnStepsLine = React.memo(function TurnStepsLine({
  */
 export const ActivityTimeline = React.memo(function ActivityTimeline({
   active = false,
+  activeTool,
   handle,
   items,
   stamp,
@@ -691,12 +705,30 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     () => buildTurnActivity(items, { settled: !active, lookup }),
     [items, active, lookup],
   );
-  const runs = useMemo(
-    () => groupToolLedgerRuns(toolLedgerLines(turn.steps, active, lookup)),
+  const savedLines = useMemo(
+    () => toolLedgerLines(turn.steps, active, lookup),
     [turn, active, lookup],
+  );
+  const liveLine = useMemo(() => activeTool ? liveToolLedgerLine(activeTool) : undefined, [activeTool]);
+  const pendingLine = savedLines.some((line) => line.id === liveLine?.id) ? undefined : liveLine;
+  const runs = useMemo(
+    () => groupToolLedgerRuns(pendingLine ? [...savedLines, pendingLine] : savedLines),
+    [pendingLine, savedLines],
   );
   const { line: sheetLine, error: sheetError, open: openLine, close: closeLine } =
     useToolOutput(lookup);
+  const [liveSheetId, setLiveSheetId] = useState<string>();
+  const liveSheetSaved = liveSheetId ? savedLines.find((line) => line.id === liveSheetId) : undefined;
+  useEffect(() => {
+    if (!liveSheetSaved) return;
+    setLiveSheetId(undefined);
+    openLine(liveSheetSaved);
+  }, [liveSheetSaved, openLine]);
+  const displayedSheet = liveSheetId && liveLine?.id === liveSheetId ? liveLine : sheetLine;
+  const inspectLine = (line: ToolLedgerLine) => {
+    setLiveSheetId(pendingLine?.id === line.id ? line.id : undefined);
+    openLine(line);
+  };
   if (!turn.narration.length && !runs.length && !messageDraft && !messageDraftKey) return null;
 
   return (
@@ -712,7 +744,14 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
           />
         ))}
         {runs.map((run) => (
-          <ToolRunGroupRow key={run.id} lookup={lookup} onPressLine={openLine} run={run} />
+          <ToolRunGroupRow
+            key={run.kind}
+            lookup={lookup}
+            onPressLine={inspectLine}
+            run={run}
+            activeLine={pendingLine?.outcome === 'running' ? pendingLine : undefined}
+            singleLine={active}
+          />
         ))}
         {messageDraft || messageDraftKey ? (
           <YStack marginTop="1">
@@ -727,31 +766,34 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         ) : null}
       </TranscriptLine>
       <ToolOutputSheet
-        searchScope={sheetLine?.searchScope}
-        command={sheetLine?.command}
-        input={sheetLine?.input}
-        summary={sheetLine?.summary}
-        receipt={sheetLine?.receipt}
-        detail={sheetLine?.detail}
-        rawOutput={sheetLine?.rawOutput}
-        blocks={sheetLine?.blocks}
-        files={sheetLine?.files}
-        plan={sheetLine?.plan}
-        outcome={sheetLine?.outcome}
-        exitCode={sheetLine?.exitCode}
-        signal={sheetLine?.signal}
-        outputTruncated={sheetLine?.outputTruncated}
-        omittedCount={sheetLine?.omittedCount}
-        sanitized={sheetLine?.sanitized}
-        terminalOnly={sheetLine?.terminalOnly}
-        outputHidden={sheetLine?.outputHidden}
-        requester={sheetLine?.requester}
+        searchScope={displayedSheet?.searchScope}
+        command={displayedSheet?.command}
+        input={displayedSheet?.input}
+        summary={displayedSheet?.summary}
+        receipt={displayedSheet?.receipt}
+        detail={displayedSheet?.detail}
+        rawOutput={displayedSheet?.rawOutput}
+        blocks={displayedSheet?.blocks}
+        files={displayedSheet?.files}
+        plan={displayedSheet?.plan}
+        outcome={displayedSheet?.outcome}
+        exitCode={displayedSheet?.exitCode}
+        signal={displayedSheet?.signal}
+        outputTruncated={displayedSheet?.outputTruncated}
+        omittedCount={displayedSheet?.omittedCount}
+        sanitized={displayedSheet?.sanitized}
+        terminalOnly={displayedSheet?.terminalOnly}
+        outputHidden={displayedSheet?.outputHidden}
+        requester={displayedSheet?.requester}
         lookup={lookup}
         error={sheetError}
-        onClose={closeLine}
-        subtitle={sheetSubtitleFor(sheetLine)}
-        title={sheetLine?.sheetTitle ?? sheetLine?.label ?? 'Output'}
-        visible={Boolean(sheetLine)}
+        onClose={() => {
+          setLiveSheetId(undefined);
+          closeLine();
+        }}
+        subtitle={sheetSubtitleFor(displayedSheet)}
+        title={displayedSheet?.sheetTitle ?? displayedSheet?.label ?? 'Output'}
+        visible={Boolean(displayedSheet)}
       />
     </YStack>
   );

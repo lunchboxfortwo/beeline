@@ -11,6 +11,8 @@ export function LedgerDisclosure({
   rowTestID,
   accessibilityLabel,
   accessibilityState,
+  indicator,
+  singleLine = false,
   textToggle = false,
 }: {
   /** Rich system text that ends in its own more/less word, so no chevron. */
@@ -21,6 +23,8 @@ export function LedgerDisclosure({
   rowTestID?: string;
   accessibilityLabel: string;
   accessibilityState: { expanded: boolean };
+  indicator?: React.ReactNode;
+  singleLine?: boolean;
 }) {
   if (textToggle)
     return (
@@ -51,16 +55,16 @@ export function LedgerDisclosure({
       gap="1"
       testID={rowTestID}
     >
-      <T v="meta" color="secondary" flexShrink={1} minWidth={0}>
+      <T v="meta" color="secondary" flexShrink={1} minWidth={0} numberOfLines={singleLine ? 1 : undefined}>
         {children}
       </T>
       <YStack width={CHEVRON_ROW_SIZE} flexShrink={0} justifyContent="center">
-        <Inked
+        {indicator ?? <Inked
           color="secondary"
           glyph={ChevronGlyph}
           direction={expanded ? 'up' : 'down'}
           size={CHEVRON_ROW_SIZE}
-        />
+        />}
       </YStack>
     </XStack>
   );

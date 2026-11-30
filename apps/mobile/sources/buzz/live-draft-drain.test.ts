@@ -59,6 +59,17 @@ it('keeps provisional text in its own Room visit without evicting another active
 });
 
 describe('draft baseline initialization', () => {
+  it('opens an activity lane before prose and retains its position through public chunks', () => {
+    const activeTool = { id: 'a'.repeat(64), kind: 'command' as const };
+    const opened = applyLiveOverlayStructure([], { ...draft(''), activeTool }, store);
+    expect(liveDraftMessages(opened, [])).toEqual([expect.objectContaining({ activeTool })]);
+    expect(liveDraftMessages(opened, [])[0]).not.toHaveProperty('agentMessageDraftKey');
+    const speaking = applyLiveOverlayStructure(opened, { ...draft('The command passed.'), createdAt: 20, activeTool }, store);
+    const [lane] = liveDraftMessages(speaking, []);
+    expect(lane?.id).toBe(liveDraftMessages(opened, [])[0]?.id);
+    expect(lane?.timestamp).toBe(opened[0]?.createdAt);
+    expect(store.getReceived(lane!.agentMessageDraftKey!)).toBe('The command passed.');
+  });
   it('does not create a transcript lane for Ruby’s empty baseline with no durable message', () => {
     const current: readonly LiveOverlay[] = [];
     const overlays = applyLiveOverlayStructure(current, draft(''), store);

@@ -92,7 +92,7 @@ export type LiveWireEvent = (
       databaseClockAt?: number;
       upperBoundMs: number;
     }
-  | { type: 'draft' | 'thought'; roomId: string; agentId: string; turnId: string; text: string; revision?: number; latestChunk?: string }
+  | { type: 'draft' | 'thought'; roomId: string; agentId: string; turnId: string; text: string; revision?: number; latestChunk?: string; overlayV1?: { activeTool?: unknown } }
   | { type: 'retract'; roomId: string; agentId: string; turnId: string; kind: 'draft' | 'thought' }
   | {
       type: 'presence';

@@ -336,7 +336,7 @@ function readSignal(record: Record<string, unknown> | undefined): string | undef
   return typeof candidate === 'string' && candidate.trim() ? candidate.trim().slice(0, 32) : undefined;
 }
 
-function extractExecutionOutcome(call: ToolCallEntry): ExecutionOutcome {
+export function extractExecutionOutcome(call: ToolCallEntry): ExecutionOutcome {
   const rawOut = asRecord(call.rawOutput);
   const meta = asRecord(rawOut?._meta);
   const terminalExit = asRecord(meta?.terminal_exit) ?? asRecord(rawOut?.terminal_exit);

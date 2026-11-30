@@ -281,15 +281,21 @@ export function applyLiveOverlayStructure(
   const previous = at < 0 ? undefined : (current[at] as Extract<LiveOverlay, { kind: 'draft' }>);
   const sameRequest = previous?.requestId === update.requestId;
 
-  // An empty baseline initializes the transport; it is not a transcript entry.
-  // The first prose opens the lane, without displacing text from an older turn.
-  if (!sameRequest && !store.getReceived(storeKey)) return current;
+  // A tool can open the lane before the first public prose.
+  const hasDraftText = Boolean(store.getReceived(storeKey));
+  const activeTool = update.closed ? undefined : update.activeTool;
+  if (!hasDraftText && !activeTool) {
+    return sameRequest ? current.filter((_, index) => index !== at) : current;
+  }
 
   if (!sameRequest && previous) {
     store.remove(liveDraftDrainKey(previous.agentPubkey, previous.requestId));
   }
   if (update.closed) store.stop(storeKey);
-  if (sameRequest && previous?.closed === update.closed) return current;
+  if (sameRequest && previous.closed === update.closed && previous.hasDraftText === hasDraftText &&
+      previous.activeTool?.id === activeTool?.id && previous.activeTool?.kind === activeTool?.kind &&
+      previous.activeTool?.progress === activeTool?.progress && previous.activeTool?.outcome === activeTool?.outcome)
+    return current;
 
   const structural: Extract<LiveOverlay, { kind: 'draft' }> = {
     kind: 'draft',
@@ -298,6 +304,8 @@ export function applyLiveOverlayStructure(
     agentPubkey: update.agentPubkey,
     requestId: update.requestId,
     closed: update.closed,
+    hasDraftText,
+    ...(activeTool ? { activeTool } : {}),
     createdAt: sameRequest && previous ? previous.createdAt : update.createdAt,
   };
   if (at < 0) return [...current, structural];

@@ -71,7 +71,9 @@ import { Input,id,seconds } from './values.js';
       if (typeof key !== 'string' || !key || key.length > 200)
         throw new Error('invalid thread activity key');
     }
-    if (key !== undefined || input.activity.some((item) => item.kind === 'output')) {
+    const requiresCorner = input.activity.some((item) => item.kind === 'output') ||
+      (key !== undefined && input.activity.some((item) => item.kind !== 'tool'));
+    if (requiresCorner) {
       const corner = await ctx.database.query(`SELECT 1 FROM corner_facts WHERE corner_id=$1`, [
         input.roomId,
       ]);

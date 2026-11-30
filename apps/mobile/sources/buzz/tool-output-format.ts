@@ -888,6 +888,12 @@ export function buildToolSheetPresentation(params: {
     const summaryAddsDetail = Boolean(
       shownSummary && shownSummary.replace(/\s+/g, ' ') !== title.replace(/\s+/g, ' '),
     );
+    if (params.outcome === 'running' && !params.command?.trim() && !params.input?.trim()) {
+      return finalize({
+        blocks: summaryAddsDetail ? [{ kind: 'caption', text: shownSummary! }] : [],
+        rawLabel: 'Raw output',
+      });
+    }
     if (params.exitCode === 0 && params.command?.trim()) {
       return finalize({
         blocks: [

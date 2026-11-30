@@ -1,6 +1,8 @@
 import type { AgentInvocation } from '@beeline/api-contract/daemon';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { HelperOverlayOwner } from './helper-overlay.js';
+import { ActiveToolSteps } from './active-tool-step.js';
+import type { ToolCallEntry } from './acp.js';
 import { sanitizeAgentReply } from './reply-sanitizer.js';
 
 /** The provisional draft and durable reply share a turn identifier. */
@@ -48,6 +50,7 @@ export class AgentTurnStream {
   private retraction: Promise<void> | undefined;
 
   private readonly overlay:HelperOverlayOwner|undefined;
+  private readonly activeTools: ActiveToolSteps | undefined;
   constructor(private readonly options: AgentTurnStreamOptions) {
     const transport=options.api.channel?.overlay;
     if(transport && (transport.enabled() || transport.selected?.())) {
@@ -56,8 +59,17 @@ export class AgentTurnStream {
       this.overlay=new HelperOverlayOwner({
         agentId:options.agentId,roomId:options.roomId,commandId:options.commandId,turnId:options.requestId,
         turnGeneration:options.resetId && options.invocation ? options.invocation.id : options.commandId,kind:'draft'},transport);
+      const overlay = this.overlay;
+      this.activeTools = new ActiveToolSteps({
+        ...options, activityGeneration: options.invocation?.id ?? options.requestId,
+      }, step => overlay.updateActiveTool(step));
     }
   }
+
+  readonly onToolCalls = (calls: readonly ToolCallEntry[], roomSafeProgress?: number): void => {
+    if (this.closed || this.options.current?.() === false) return;
+    for (const call of calls) this.activeTools?.accept(call, roomSafeProgress);
+  };
 
   /** Replace the draft with the current ACP message. */
   readonly onChunk = (currentRun: string): void => {

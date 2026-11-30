@@ -67,7 +67,8 @@ vi.mock('expo-clipboard', () => ({
   setStringAsync: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { TurnStepsLine } from './ActivityTimeline';
+import { ActivityTimeline, TurnStepsLine } from './ActivityTimeline';
+import { LedgerDisclosure } from './LedgerDisclosure';
 
 const originalConsoleError = console.error;
 beforeAll(() => {
@@ -95,6 +96,27 @@ const renderedText = (renderer: ReactTestRenderer) => JSON.stringify(renderer.to
 function expandRun(renderer: ReactTestRenderer, id: string): void {
   act(() => renderer.root.findByProps({ testID: `tool-run-group-${id}` }).props.onPress());
 }
+
+it('keeps a single disclosure mounted and updates the open sheet from running to saved', () => {
+  const id = 'a'.repeat(64);
+  const running = { id, kind: 'build' as const };
+  const renderer = render(<ActivityTimeline active items={[]} activeTool={running} />);
+  const disclosure = renderer.root.findByType(LedgerDisclosure);
+  expect(disclosure.props.accessibilityLabel).toBe('Running build, open output');
+  expect(disclosure.props.expanded).toBe(false);
+  act(() => disclosure.props.onPress());
+  expect(JSON.stringify(renderer.toJSON())).toContain('Running');
+  expect(JSON.stringify(renderer.toJSON())).not.toContain('Completed');
+  act(() => renderer.update(<ActivityTimeline active items={[]} activeTool={{ ...running, progress: 50 }} />));
+  expect(JSON.stringify(renderer.toJSON())).toContain('50% complete');
+  expect(JSON.stringify(renderer.toJSON())).not.toContain('Copy raw');
+  act(() => renderer.update(<ActivityTimeline active items={[{
+    id: id + ':0', kind: 'tool', title: 'Build', toolKind: 'execute', status: 'completed', output: 'Build passed.',
+  }]} activeTool={{ ...running, outcome: 'success' }} />));
+  expect(renderer.root.findByType(LedgerDisclosure)).toBe(disclosure);
+  expect(disclosure.props.expanded).toBe(false);
+  expect(JSON.stringify(renderer.toJSON())).toContain('Build passed.');
+});
 
 describe('universal ACP twin-item fetch & missing-item handling', () => {
   it('matches same-message twin items by itemIndex, keeps path-only twin non-tappable, carries new fields, and handles missing-item response', async () => {

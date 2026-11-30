@@ -1,7 +1,7 @@
 import { committedCommandNotificationSchema } from './postgres-live.js';
 import {
   HELPER_OVERLAY_MAX_FRAME_BYTES, appendHelperOverlay, readHelperOverlayFrame, type HelperOverlayAck,
-  type HelperOverlayDemand, type HelperOverlayFrame,
+  readHelperOverlayMetadata as helperOverlayMetadata, type HelperOverlayDemand, type HelperOverlayMetadata,
 } from '@beeline/api-contract/helper-overlay';
 import { authorizeCommandOutput, type CommandRow } from './agent-command.js';
 import { lockAgentPlace, readAgentPlaceResets } from './agent-place-reset.js';
@@ -70,17 +70,8 @@ export function subscribeHelperOverlayDemand(db:SqlDatabase,roomId:string,send:(
   const release=subscribeCommandCompletion({principal:'overlay',operation:'viewers',commandId:roomId},()=>{dirty=true;void drain();});
   void drain();return()=>{closed=true;release();};
 }
-export interface HelperOverlayMetadata extends HelperOverlayFrame {
-  readonly connectionId:string;readonly connectionEpoch:number;
-}
 export type HelperOverlayLiveEvent=Extract<LiveEvent,{type:'draft'|'thought'}>&{overlayV1:HelperOverlayMetadata} |
   Extract<LiveEvent,{type:'retract'}>&{overlayV1:HelperOverlayMetadata};
-export function helperOverlayMetadata(value:unknown):HelperOverlayMetadata|undefined{
-  if(!value||typeof value!=='object')return;const item=value as Record<string,unknown>;
-  const parsed=readHelperOverlayFrame({...item,text:''});
-  if(!parsed||typeof item.connectionId!=='string'||!Number.isSafeInteger(item.connectionEpoch)||Number(item.connectionEpoch)<1)return;
-  return item as unknown as HelperOverlayMetadata;
-}
 export function helperOverlayEvent(body:Record<string,unknown>):HelperOverlayLiveEvent|undefined{
   const metadata=helperOverlayMetadata(body.overlayV1);if(!metadata||typeof body.text!=='string')return;
   if(metadata.type==='end'||metadata.type==='retract')return {type:'retract',roomId:metadata.roomId,agentId:metadata.agentId,
@@ -96,6 +87,7 @@ async function currentOwner(db:SqlDatabase,metadata:HelperOverlayMetadata):Promi
   await lockAgentPlace(db, metadata.agentId, metadata.roomId);
   const command=await authorizeCommandOutput(db,metadata.roomId,metadata.agentId,metadata.turnId);
   if(command.id!==metadata.commandId)return;
+  if (command.private_payload && !(await db.query('SELECT 1 FROM corner_facts WHERE corner_id=$1', [metadata.roomId])).rowCount) return;
   const [reset] = await readAgentPlaceResets(db, metadata.agentId, metadata.roomId);
   // After a reset the same queue item can have a different producer.
   if (reset) {
@@ -113,7 +105,7 @@ async function currentOwner(db:SqlDatabase,metadata:HelperOverlayMetadata):Promi
 export async function applyHelperOverlay(db:SqlDatabase,authenticatedAgentId:string,
   owner:{connectionId:string;epoch:number},raw:unknown):Promise<{ack:HelperOverlayAck;event?:HelperOverlayLiveEvent}>{
   const frame=readHelperOverlayFrame(raw);
-  if(!frame||frame.agentId!==authenticatedAgentId||appendHelperOverlay('',0,frame.text)===undefined)
+  if(!frame||frame.kind!=='draft'||frame.agentId!==authenticatedAgentId||appendHelperOverlay('',0,frame.text)===undefined)
     return {ack:{accepted:false,reason:'stale'}};
   const {text:_text,...control}=frame;
   const metadata:HelperOverlayMetadata={...control,text:'',connectionId:owner.connectionId,connectionEpoch:owner.epoch};

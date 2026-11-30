@@ -417,44 +417,57 @@ export function agentMessageRuns(updates: readonly SessionUpdate[], agentLabel?:
 }
 
 
+type AgentMessageRun = { text: string; at: number };
+
+/** Fold public message deltas while retaining the same run breaks as final history. */
+export class AgentMessageRunProjection {
+  private current = '';
+  private at = 0;
+  private lastWasText = false;
+  private toolSinceText = false;
+  private readonly completed = new Map<string, AgentMessageRun>();
+  private lastCompleted?: AgentMessageRun;
+
+  constructor(private readonly agentLabel?: string) {}
+
+  push({ update }: SessionUpdate, index: number): string | undefined {
+    const delta = normalizeStreamDelta(agentMessageChunkText(update), this.agentLabel);
+    if (!delta) {
+      this.lastWasText = false;
+      if (TOOL_UPDATE_TYPES.has(String(update.sessionUpdate))) this.toolSinceText = true;
+      return;
+    }
+    if (!this.lastWasText && this.current && !continuesPreviousWord(this.current, delta, this.toolSinceText)) {
+      if (!this.completed.has(this.current)) {
+        this.lastCompleted = { text: this.current, at: this.at };
+        this.completed.set(this.current, this.lastCompleted);
+      }
+      this.current = '';
+    }
+    if (!this.current) this.at = index;
+    this.current += delta;
+    this.lastWasText = true;
+    this.toolSinceText = false;
+    return this.completed.has(this.current) ? this.lastCompleted?.text : this.current;
+  }
+
+  spans(): AgentMessageRun[] {
+    const runs = [...this.completed.values()];
+    // A reconnecting harness can replay a completed run. Preserve the first
+    // occurrence and keep repeated tokens within a single run intact.
+    if (this.current && !this.completed.has(this.current)) runs.push({ text: this.current, at: this.at });
+    return runs;
+  }
+}
+
 /** Each message run with the index of the update that opened it. */
 export function agentMessageRunSpans(
   updates: readonly SessionUpdate[],
   agentLabel?: string,
-): { text: string; at: number }[] {
-  const runs: { text: string; at: number }[] = [];
-  let current = '';
-  let at = 0;
-  let lastWasText = false;
-  let toolSinceText = false;
-  for (const [index, u] of updates.entries()) {
-    const delta = normalizeStreamDelta(agentMessageChunkText(u.update), agentLabel);
-    if (!delta) {
-      lastWasText = false;
-      if (TOOL_UPDATE_TYPES.has(u.update.sessionUpdate as string)) toolSinceText = true;
-      continue;
-    }
-    if (!lastWasText && current && !continuesPreviousWord(current, delta, toolSinceText)) {
-      runs.push({ text: current, at });
-      current = '';
-    }
-    if (!current) at = index;
-    current += delta;
-    lastWasText = true;
-    toolSinceText = false;
-  }
-  if (current) runs.push({ text: current, at });
-
-  // A reconnecting or noisy harness can replay a completed message run. Keep
-  // the first occurrence so both the live draft and final selection are
-  // stable for a turn, while repeated token text inside one uninterrupted run
-  // ("very very") remains untouched.
-  const seen = new Set<string>();
-  return runs.filter((run) => {
-    if (seen.has(run.text)) return false;
-    seen.add(run.text);
-    return true;
-  });
+): AgentMessageRun[] {
+  const projection = new AgentMessageRunProjection(agentLabel);
+  for (const [index, update] of updates.entries()) projection.push(update, index);
+  return projection.spans();
 }
 
 
@@ -726,75 +739,114 @@ function mergeToolLocations(previous: unknown, next: unknown): unknown {
   return [...merged.values()];
 }
 
-/** Track each physical call at its first occurrence and fold subsequent notifications into it. */
-function projectToolCalls<T>(
-  updates: readonly SessionUpdate[],
-  merge: (
-    id: string,
-    update: SessionUpdate['update'],
-    previous: T | undefined,
-    meta: { sessionId: string; origin?: ToolCallOrigin },
-  ) => T,
-): { at: number; call: T }[] {
-  const calls = new Map<string, { at: number; call: T }>();
-  let anonymous = 0;
-  const activeAnonymousBySession = new Map<string, string>();
-  const rootSessionId = updates[0]?.sessionId;
-  for (const [index, { sessionId, update }] of updates.entries()) {
-    const sessionUpdate = update.sessionUpdate as string | undefined;
-    if (!sessionUpdate || !TOOL_UPDATE_TYPES.has(sessionUpdate)) continue;
-    const origin = extractSubagentOrigin(sessionId, update, rootSessionId);
+class ToolCallProjection<T> {
+  private readonly calls = new Map<string, { at: number; call: T }>();
+  private readonly activeAnonymousBySession = new Map<string, string>();
+  private anonymous = 0;
+
+  constructor(private readonly rootSessionId: string | undefined) {}
+
+  push(
+    { sessionId, update }: SessionUpdate,
+    at: number,
+    merge: (id: string, update: SessionUpdate['update'], previous: T | undefined,
+      meta: { sessionId: string; origin?: ToolCallOrigin }) => T,
+  ): T | undefined {
+    const event = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+    if (!TOOL_UPDATE_TYPES.has(event)) return;
+    const origin = extractSubagentOrigin(sessionId, update, this.rootSessionId);
     const scopeSession = origin?.sessionId ?? sessionId ?? '';
     const id = typeof update.toolCallId === 'string' && update.toolCallId.trim() ? update.toolCallId : undefined;
-    if (id) activeAnonymousBySession.delete(scopeSession);
-    if (!id && (sessionUpdate === 'tool_call' || !activeAnonymousBySession.has(scopeSession))) {
-      activeAnonymousBySession.set(scopeSession, `anonymous-${anonymous++}`);
+    if (id) this.activeAnonymousBySession.delete(scopeSession);
+    if (!id && (event === 'tool_call' || !this.activeAnonymousBySession.has(scopeSession))) {
+      this.activeAnonymousBySession.set(scopeSession, `anonymous-${this.anonymous++}`);
     }
-    const callId = id ?? activeAnonymousBySession.get(scopeSession)!;
-    const mapKey = scopeSession ? `${scopeSession}\0${callId}` : callId;
-    const previous = calls.get(mapKey);
-    const call = merge(callId, update, previous?.call, { sessionId: scopeSession, origin });
-    if (previous) previous.call = call;
-    else calls.set(mapKey, { at: index, call });
-    if (!id && sessionUpdate === 'tool_result') activeAnonymousBySession.delete(scopeSession);
+    const callId = id ?? this.activeAnonymousBySession.get(scopeSession)!;
+    const key = scopeSession ? `${scopeSession}\0${callId}` : callId;
+    const prior = this.calls.get(key);
+    const call = merge(callId, update, prior?.call, { sessionId: scopeSession, origin });
+    if (prior) prior.call = call;
+    else this.calls.set(key, { at, call });
+    if (!id && event === 'tool_result') this.activeAnonymousBySession.delete(scopeSession);
+    return call;
   }
-  return [...calls.values()];
+
+  spans(): { at: number; call: T }[] {
+    return [...this.calls.values()];
+  }
 }
 
+function projectToolCalls<T>(
+  updates: readonly SessionUpdate[],
+  merge: Parameters<ToolCallProjection<T>['push']>[2],
+): { at: number; call: T }[] {
+  const projection = new ToolCallProjection<T>(updates[0]?.sessionId);
+  for (const [index, update] of updates.entries()) projection.push(update, index, merge);
+  return projection.spans();
+}
+
+function mergeToolCall(
+  id: string,
+  update: SessionUpdate['update'],
+  previous: ToolCallEntry | undefined,
+  meta: { sessionId: string; origin?: ToolCallOrigin },
+): ToolCallEntry {
+  const nextRawInput = 'rawInput' in update ? mergePartialRecord(previous?.rawInput, update.rawInput) : previous?.rawInput;
+  const nextContent = 'content' in update ? mergeToolContent(previous?.content, update.content) : previous?.content;
+  const nextRawOutput = 'rawOutput' in update ? mergePartialRecord(previous?.rawOutput, update.rawOutput) : previous?.rawOutput;
+  const nextLocations = 'locations' in update ? mergeToolLocations(previous?.locations, update.locations) : previous?.locations;
+  const nextOrigin = meta.origin
+    ? {
+        kind: 'subagent' as const,
+        ...(previous?.origin?.label ?? meta.origin.label
+          ? { label: meta.origin.label ?? previous?.origin?.label }
+          : {}),
+        ...(previous?.origin?.sessionId ?? meta.origin.sessionId
+          ? { sessionId: meta.origin.sessionId ?? previous?.origin?.sessionId }
+          : {}),
+      }
+    : previous?.origin;
+  return maskCredentialResult({
+    ...previous,
+    id,
+    ...(nextOrigin && meta.sessionId ? { sessionId: meta.sessionId } : {}),
+    ...(nextOrigin ? { origin: nextOrigin } : {}),
+    ...(typeof update.name === 'string' && update.name.trim() ? { name: update.name } : {}),
+    ...(typeof update.title === 'string' && update.title.trim() ? { title: update.title } : {}),
+    ...(typeof update.kind === 'string' && update.kind.trim() ? { kind: update.kind } : {}),
+    ...(typeof update.status === 'string' && update.status.trim() ? { status: update.status } : {}),
+    ...(update.sessionUpdate === 'tool_result' ? { resultReceived: true } : {}),
+    ...(nextRawInput !== undefined ? { rawInput: nextRawInput } : {}),
+    ...(nextContent !== undefined ? { content: nextContent } : {}),
+    ...(nextRawOutput !== undefined ? { rawOutput: nextRawOutput } : {}),
+    ...(nextLocations !== undefined ? { locations: nextLocations } : {}),
+  });
+}
 
 function toolCallSpans(updates: readonly SessionUpdate[]): { at: number; call: ToolCallEntry }[] {
-  return projectToolCalls<ToolCallEntry>(updates, (id, update, previous, meta) => {
-    const nextRawInput = 'rawInput' in update ? mergePartialRecord(previous?.rawInput, update.rawInput) : previous?.rawInput;
-    const nextContent = 'content' in update ? mergeToolContent(previous?.content, update.content) : previous?.content;
-    const nextRawOutput = 'rawOutput' in update ? mergePartialRecord(previous?.rawOutput, update.rawOutput) : previous?.rawOutput;
-    const nextLocations = 'locations' in update ? mergeToolLocations(previous?.locations, update.locations) : previous?.locations;
-    const nextOrigin = meta.origin
-      ? {
-          kind: 'subagent' as const,
-          ...(previous?.origin?.label ?? meta.origin.label
-            ? { label: meta.origin.label ?? previous?.origin?.label }
-            : {}),
-          ...(previous?.origin?.sessionId ?? meta.origin.sessionId
-            ? { sessionId: meta.origin.sessionId ?? previous?.origin?.sessionId }
-            : {}),
-        }
-      : previous?.origin;
-    return maskCredentialResult({
-      ...previous,
-      id,
-      ...(nextOrigin && meta.sessionId ? { sessionId: meta.sessionId } : {}),
-      ...(nextOrigin ? { origin: nextOrigin } : {}),
-      ...(typeof update.name === 'string' && update.name.trim() ? { name: update.name } : {}),
-      ...(typeof update.title === 'string' && update.title.trim() ? { title: update.title } : {}),
-      ...(typeof update.kind === 'string' && update.kind.trim() ? { kind: update.kind } : {}),
-      ...(typeof update.status === 'string' && update.status.trim() ? { status: update.status } : {}),
-      ...(update.sessionUpdate === 'tool_result' ? { resultReceived: true } : {}),
-      ...(nextRawInput !== undefined ? { rawInput: nextRawInput } : {}),
-      ...(nextContent !== undefined ? { content: nextContent } : {}),
-      ...(nextRawOutput !== undefined ? { rawOutput: nextRawOutput } : {}),
-      ...(nextLocations !== undefined ? { locations: nextLocations } : {}),
+  return projectToolCalls(updates, mergeToolCall);
+}
+
+/** Fold each prompt update once and keep the same call identities as final history. */
+export class PromptToolCalls {
+  private readonly projection: ToolCallProjection<ToolCallEntry>;
+
+  constructor(sessionId: string) {
+    this.projection = new ToolCallProjection(sessionId);
+  }
+
+  push(event: SessionUpdate, index: number): { event: SessionUpdate; call?: ToolCallEntry } {
+    const call = this.projection.push(event, index, (id, update, previous, meta) => {
+      const safe = maskCredentialResult(update, { ...previous, ...update });
+      event = { ...event, update: safe };
+      return mergeToolCall(id, safe, previous, meta);
     });
-  });
+    return { event, call };
+  }
+
+  entries(): ToolCallEntry[] {
+    return this.projection.spans().map(({ call }) => call);
+  }
 }
 
 

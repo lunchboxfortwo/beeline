@@ -11,8 +11,8 @@ import type { ChatDisplayMessage } from './room-view-presentation';
  * Two agents streaming at once therefore hold two adjacent slots in turn-start
  * order and each is edited in place; neither can take the other's row.
  *
- * Draft prose is the only live transcript overlay. Presence drives its own
- * indicator, and private thought text never enters message rows.
+ * The live row holds public prose and the current tool label. Presence drives
+ * its own indicator, and private thought text never enters message rows.
  *
  * The turn receipts are passed so a draft cannot outlive its turn: a turn that
  * completed without a durable reply has no final for its retracted draft to
@@ -46,7 +46,10 @@ export function liveDraftMessages(
         // but stops pulsing as the live turn.
         isAgentLiveTurn: !overlay.closed,
         isAgentDraft: true,
-        agentMessageDraftKey: liveDraftDrainKey(overlay.agentPubkey, overlay.requestId),
+        ...(overlay.hasDraftText !== false
+          ? { agentMessageDraftKey: liveDraftDrainKey(overlay.agentPubkey, overlay.requestId) }
+          : {}),
+        ...(overlay.activeTool ? { activeTool: overlay.activeTool } : {}),
       },
     ];
   });
@@ -64,6 +67,8 @@ function belongsToActiveTurn(message: ChatDisplayMessage, turn: RoomViewAgentTur
   // only so they can never become transcript rows. Indexed activity is subject
   // to the same author/time boundary and never enters the live overlay decoder.
   if (message.id === liveDraftRowId(turn.agentPubkey, turn.requestId)) return true;
+  if (message.isAgentActivity && !message.isAgentLiveTurn && message.requestId)
+    return message.requestId === turn.requestId;
   if (message.timestamp < turn.createdAt) return false;
   if (message.isAgentLiveTurn && message.agentThought) return true;
   return Boolean(message.isAgentActivity && !message.isAgentLiveTurn);
@@ -96,12 +101,11 @@ export function projectActiveTurnStream(
     if (!sources.length) continue;
     for (const source of sources) consumed.add(source.id);
 
-    const draftKey = [...sources]
-      .reverse()
-      .find((message) => message.id === liveDraftRowId(turn.agentPubkey, turn.requestId))
-      ?.agentMessageDraftKey;
+    const overlay = sources.find((message) => message.id === liveDraftRowId(turn.agentPubkey, turn.requestId));
+    const draftKey = overlay?.agentMessageDraftKey;
+    const activeTool = overlay?.activeTool;
     const activity = sources.flatMap((message) => message.activity ?? []);
-    if (!draftKey && !activity.length) continue;
+    if (!draftKey && !activity.length && !activeTool) continue;
 
     lanes.push({
       id: joinedTurnRowId(turn.agentPubkey, turn.requestId),
@@ -121,6 +125,7 @@ export function projectActiveTurnStream(
       isAgentLiveTurn: true,
       ...(activity.length ? { activity } : {}),
       ...(draftKey ? { agentMessageDraftKey: draftKey } : {}),
+      ...(activeTool ? { activeTool } : {}),
     });
   }
   if (!consumed.size) return messages;
