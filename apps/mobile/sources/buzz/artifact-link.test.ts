@@ -1,10 +1,8 @@
-import { requestMediaPlayback } from './media-cache-connection';
-
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetClientState } from '@/sync/client-reset';
 
 const mocks = vi.hoisted(() => ({
   monolithUrl: 'https://server.usebeeline.app',
-  mediaMode: { value: 'legacy' as 'pending' | 'legacy' | 'router' },
   authorization: vi.fn(),
   fetch: vi.fn(),
   openExternalUrl: vi.fn(),
@@ -25,9 +23,20 @@ vi.mock('@/buzz/runtime-config', () => ({
 vi.mock('@/auth/monolith-session', () => ({
   monolithSession: { authorization: mocks.authorization, fetch: mocks.fetch },
 }));
-vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: async () => ({ publicKey: 'synthetic-reader' }) }));
-vi.mock('./media-cache-connection',()=>({requestMediaLink:vi.fn(),requestMediaPlayback:vi.fn(),mediaMetadataFor:async()=>undefined,mediaMetadataCurrent:()=>false,subscribeMediaCacheBoundary:()=>()=>{}}));
-vi.mock('./artifact-byte-store', () => ({ createArtifactByteStore: () => ({ get: async () => null, set: async () => {}, remove: async () => {}, clear: async () => {}, revoke: async () => [], localUri: async () => 'file:///cache/immutable-photo.jpg' }) }));
+vi.mock('@/auth/buzz-identity-storage', () => ({
+  loadBuzzIdentity: async () => ({ publicKey: 'synthetic-reader' }),
+  peekBuzzViewerContext: () => ({ relayUrl: mocks.monolithUrl, viewerPubkey: 'synthetic-reader' }),
+}));
+vi.mock('./artifact-byte-store', () => ({
+  createArtifactByteStore: () => ({
+    get: async () => null,
+    set: async () => {},
+    remove: async () => {},
+    clear: async () => {},
+    revoke: async () => [],
+    localUri: async () => 'file:///cache/immutable-photo.jpg',
+  }),
+}));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn() }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: mocks.openExternalUrl }));
@@ -37,19 +46,21 @@ vi.mock('expo-file-system/legacy', () => ({
   EncodingType: { Base64: 'base64' },
 }));
 
+import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import {
   artifactBase64,
   artifactImageSource,
   artifactMediaUrl,
-  openArtifactInBrowser,
   runnableArtifactUrl,
   releaseArtifactImageSource,
 } from './artifact-link';
+import { peekPreparedArtifactImage } from './prepared-media-store';
 
 const ID = '9f0f6a50-1111-4222-8333-444455556666';
+const drain = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
 function attachment(url: string) {
-  return { url, name: 'photo.jpg', mimeType: 'image/jpeg', kind: 'artifact' as const };
+  return { url, name: 'photo.jpg', mimeType: 'image/jpeg', size: undefined as unknown as number, kind: 'artifact' as const };
 }
 
 /** A session response carrying the given bytes, as `fetchArtifactBytes` reads one. */
@@ -60,12 +71,18 @@ function bytesResponse(bytes: Uint8Array) {
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  resetClientState();
+  await drain();
   mocks.authorization.mockReset();
   mocks.fetch.mockReset();
+  vi.mocked(monolithPhoneOperation).mockReset();
   mocks.authorization.mockResolvedValue('access-token');
   mocks.platformOS.value = 'ios';
-  mocks.mediaMode.value = 'legacy';
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('the artifact media url is rebuilt against the monolith origin', () => {
@@ -87,12 +104,15 @@ describe('the artifact media url is rebuilt against the monolith origin', () => 
 });
 
 describe('the authenticated image source', () => {
-  it('gives native the shared local bytes and never a separate bearer Image request', async () => {
+  it('gives native the shared local bytes and registers a warm handle with zero readMediaMetadata calls', async () => {
     mocks.fetch.mockResolvedValue(bytesResponse(new Uint8Array([1, 2, 3])));
-    const source = await artifactImageSource(attachment(`https://evil.example/v1/media/${ID}`));
+    const file = attachment(`https://evil.example/v1/media/${ID}`);
+    const source = await artifactImageSource(file);
     expect(source).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
+    expect(peekPreparedArtifactImage(file)).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
     expect(mocks.fetch).toHaveBeenCalledWith(`${mocks.monolithUrl}/v1/media/${ID}`, { signal: expect.any(AbortSignal) }, { timeoutMs: 20_000 });
     expect(mocks.authorization).not.toHaveBeenCalled();
+    expect(monolithPhoneOperation).not.toHaveBeenCalled();
   });
 
   it('never hands the token to a host the stored url named', async () => {
@@ -102,40 +122,55 @@ describe('the authenticated image source', () => {
     expect(mocks.authorization).not.toHaveBeenCalled();
   });
 
-  // On web an `<img>` cannot carry an authorization header, so the desktop
-  // pane used to have no way to paint an artifact image at all. The bytes come
-  // through the session instead and reach the DOM as an object URL.
-  it('on web hands the DOM an object URL built from session bytes, not a bare link', async () => {
+  it('on web pools a ref-counted object URL across unmount/remount and revokes on client reset', async () => {
     mocks.platformOS.value = 'web';
     const created: Blob[] = [];
     const createObjectURL = vi.fn((blob: Blob) => {
       created.push(blob);
-      return 'blob:https://app.usebeeline.app/artifact-1';
+      return `blob:https://app.usebeeline.app/artifact-${created.length}`;
     });
+    const revokeObjectURL = vi.fn();
     vi.spyOn(URL, 'createObjectURL').mockImplementation(createObjectURL);
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revokeObjectURL);
     mocks.fetch.mockResolvedValue(bytesResponse(new Uint8Array([137, 80, 78, 71])));
-    const source = await artifactImageSource(attachment(`/v1/media/${ID}`));
-    expect(source).toEqual({ uri: 'blob:https://app.usebeeline.app/artifact-1' });
-    expect(source.headers).toBeUndefined();
+
+    const file = attachment(`/v1/media/${ID}`);
+    const first = await artifactImageSource(file);
+    await drain();
+    expect(first).toEqual({ uri: 'blob:https://app.usebeeline.app/artifact-1' });
+    expect(first.headers).toBeUndefined();
     expect(created[0]!.type).toBe('image/jpeg');
     expect(mocks.fetch).toHaveBeenCalledWith(
       `${mocks.monolithUrl}/v1/media/${ID}`,
       { signal: expect.any(AbortSignal) },
       { timeoutMs: 20_000 },
     );
-    vi.restoreAllMocks();
+
+    // Unmounting releases the ref without revoking the warm pooled blob URL.
+    releaseArtifactImageSource(first);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    expect(peekPreparedArtifactImage(file)).toEqual({ uri: 'blob:https://app.usebeeline.app/artifact-1' });
+
+    // Remounting reuses the exact same pooled blob URL without minting a second one.
+    const second = await artifactImageSource(file);
+    expect(second).toEqual(first);
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+    // Client reset revokes all pooled blob URLs immediately and clears warm handles.
+    resetClientState();
+    await drain();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:https://app.usebeeline.app/artifact-1');
+    expect(peekPreparedArtifactImage(file)).toBeNull();
   });
 
-  it('frees the object URL it minted and leaves a native uri alone', () => {
+  it('revokes an unpooled blob URL directly and leaves a native uri alone', () => {
     const revokeObjectURL = vi.fn();
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revokeObjectURL);
-    releaseArtifactImageSource({ uri: 'blob:https://app.usebeeline.app/artifact-1' });
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:https://app.usebeeline.app/artifact-1');
+    releaseArtifactImageSource({ uri: 'blob:https://app.usebeeline.app/unpooled-1' });
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:https://app.usebeeline.app/unpooled-1');
     releaseArtifactImageSource({ uri: `${mocks.monolithUrl}/v1/media/${ID}` });
     releaseArtifactImageSource(null);
     expect(revokeObjectURL).toHaveBeenCalledTimes(1);
-    vi.restoreAllMocks();
   });
 });
 
@@ -153,17 +188,16 @@ describe('the PDF bytes as a string for the hosts that take one', () => {
   });
 });
 
-
 describe('runnable capability URL', () => {
   it('mints through the configured session origin and rejects application-host execution', async () => {
     for (const origin of ['https://server.usebeeline.app', 'https://usebeeline.app', 'https://games.usebeeline.app', 'http://games.example.net']) {
-      vi.mocked(requestMediaPlayback).mockResolvedValue({url:`${origin}/play/${ID}`,expiresIn:60});
+      vi.mocked(monolithPhoneOperation).mockResolvedValue({ url: `${origin}/play/${ID}`, expiresIn: 60 });
       await expect(runnableArtifactUrl(attachment(`/v1/media/${ID}`))).rejects.toThrow(/not isolated/);
     }
     const url = `https://beeline-games.fly.dev/play/${ID}?token=opaque`;
-    vi.mocked(requestMediaPlayback).mockResolvedValue({url,expiresIn:60});
+    vi.mocked(monolithPhoneOperation).mockResolvedValue({ url, expiresIn: 60 });
     expect(await runnableArtifactUrl(attachment(`https://evil.example/v1/media/${ID}`))).toBe(url);
-    expect(requestMediaPlayback).toHaveBeenLastCalledWith(ID);
+    expect(monolithPhoneOperation).toHaveBeenLastCalledWith('readMediaPlayback', { objectId: ID });
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 });

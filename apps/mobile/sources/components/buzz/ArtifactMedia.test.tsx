@@ -24,9 +24,16 @@ vi.mock('@/buzz/artifact-link', () => ({
   },
 }));
 import { ArtifactImage, ArtifactText } from './ArtifactMedia';
+import { bindPreparedMediaSession, preparedMediaStore } from '@/buzz/prepared-media-store';
 const attachment = { url: '/v1/media/11111111-1111-4111-8111-111111111111', name: 'Citrus', mimeType: 'image/jpeg', size: 1022645 };
 let tree: ReactTestRenderer | undefined;
-beforeEach(() => { vi.resetAllMocks(); host.recovery = 0; host.purge = undefined; host.platform.OS = 'android'; });
+beforeEach(() => {
+  vi.resetAllMocks();
+  host.recovery = 0;
+  host.purge = undefined;
+  host.platform.OS = 'android';
+  preparedMediaStore.purge(null);
+});
 afterEach(async () => { await act(async () => tree?.unmount()); tree = undefined; });
 
 // Fresh server DTOs and connection notifications are not new file demand.
@@ -162,4 +169,63 @@ it.each(['cover', 'contain'] as const)('sets the browser image source in %s mode
   act(() => image.props.onError());
   expect(tree!.root.findAllByType('img')).toHaveLength(0);
   expect(tree!.root.findByProps({ testID: 'artifact-image-failed' })).toBeDefined();
+});
+
+describe('synchronous Frame-1 warm ArtifactImage mount and cell recycling', () => {
+  const session = { origin: 'https://media.test', principal: 'ada', sessionEpoch: 1 };
+  const idA = '11111111-1111-4111-8111-111111111111';
+  const idB = '22222222-2222-4222-8222-222222222222';
+  const idC = '33333333-3333-4333-8333-333333333333';
+  const fileA = { url: `/v1/media/${idA}`, name: 'a.png', mimeType: 'image/png', size: 512 };
+  const fileB = { url: `/v1/media/${idB}`, name: 'b.png', mimeType: 'image/png', size: 512 };
+  const fileC = { url: `/v1/media/${idC}`, name: 'c.png', mimeType: 'image/png', size: 512 };
+
+  beforeEach(() => {
+    bindPreparedMediaSession({ peekContext: () => session });
+    preparedMediaStore.registerNativeUri(
+      { ...session, objectId: idA, variant: 'original', version: idA },
+      { parentId: idA, uri: 'file:///cache/a.png', encodedBytes: 512, width: 100, height: 100, initialRef: false },
+    );
+    preparedMediaStore.registerNativeUri(
+      { ...session, objectId: idB, variant: 'original', version: idB },
+      { parentId: idB, uri: 'file:///cache/b.png', encodedBytes: 512, width: 100, height: 100, initialRef: false },
+    );
+  });
+
+  it('paints a warm image synchronously on Frame 1 with zero Loading flash and zero async fetch', async () => {
+    // Render synchronously without awaiting any async fetch promise.
+    await act(async () => {
+      tree = create(<ArtifactImage attachment={fileA} fit="cover" testID="warm-image" />);
+    });
+    expect(tree!.root.findAllByProps({ testID: 'artifact-image-loading' })).toHaveLength(0);
+    expect(tree!.root.findByType('Image').props.source).toEqual({ uri: 'file:///cache/a.png' });
+    expect(host.image).not.toHaveBeenCalled();
+
+    // Recycling to warm file B paints B directly on Frame 1 without flashing A or Loading.
+    await act(async () => {
+      tree!.update(<ArtifactImage attachment={fileB} fit="cover" testID="warm-image" />);
+    });
+    expect(tree!.root.findAllByProps({ testID: 'artifact-image-loading' })).toHaveLength(0);
+    expect(tree!.root.findByType('Image').props.source).toEqual({ uri: 'file:///cache/b.png' });
+    expect(host.image).not.toHaveBeenCalled();
+
+    // Recycling to cold file C immediately blanks B (never shows stale URI) and starts loading C.
+    host.image.mockImplementation(() => new Promise(() => {}));
+    await act(async () => {
+      tree!.update(<ArtifactImage attachment={fileC} fit="cover" testID="warm-image" />);
+    });
+    expect(tree!.root.findByProps({ testID: 'artifact-image-loading' })).toBeDefined();
+    expect(tree!.root.findAllByType('Image')).toHaveLength(0);
+    expect(host.image).toHaveBeenCalledTimes(1);
+  });
+
+  it('purges a warm mounted image immediately without starting a replacement read', async () => {
+    await act(async () => {
+      tree = create(<ArtifactImage attachment={fileA} fit="cover" testID="warm-image" />);
+    });
+    expect(tree!.root.findByProps({ testID: 'warm-image' })).toBeDefined();
+    await act(async () => host.purge!());
+    expect(tree!.root.findByProps({ testID: 'artifact-image-failed' })).toBeDefined();
+    expect(host.image).not.toHaveBeenCalled();
+  });
 });

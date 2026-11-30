@@ -13,12 +13,26 @@ import { IndexRow } from './IndexRow';
 
 type SandboxPreviewFormat = 'html' | 'svg' | 'pdf';
 
+/** Only a failed document preview hands one reread to confirmed connection recovery. */
+function useDocumentPreviewRecovery() {
+  const recovery = useArtifactRecoveryGeneration();
+  const reread = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    const read = reread.current;
+    reread.current = undefined;
+    read?.();
+  }, [recovery]);
+  return reread;
+}
+
 /** The existing 25 MB byte owner bounds downloads; the card bounds painting. */
 export function ArtifactDocumentPreview({ attachment, format }: {
   attachment: AttachmentReference;
   format: SandboxPreviewFormat;
 }) {
-  const recovery = useArtifactRecoveryGeneration();
+  const reread = useDocumentPreviewRecovery();
+  const attachmentRef = useRef(attachment);
+  attachmentRef.current = attachment;
   const [source, setSource] = useState<{ html: string } | { uri: string } | null>(null);
   const [failed, setFailed] = useState(false);
   const guardRef = useRef(createInitialLoadGuard());
@@ -29,26 +43,34 @@ export function ArtifactDocumentPreview({ attachment, format }: {
     if (pdfRenderer) return;
     let live = true;
     const controller = new AbortController();
-    const stopPurge = subscribeArtifactBytesPurge(attachment, () => {
+    const currentAttachment = attachmentRef.current;
+    reread.current = undefined;
+    const stopPurge = subscribeArtifactBytesPurge(currentAttachment, () => {
+      reread.current = undefined;
       controller.abort(); setSource(null); setFailed(true);
     });
-    setSource(null); setFailed(false);
-    void (async () => {
-      try {
-        // Read the original, not a text excerpt or raster thumbnail: markup
-        // and PDFs must remain complete to render. Open reuses these bytes.
-        const next = format === 'pdf'
-          ? { uri: await artifactPdfLocalUri(attachment, { signal: controller.signal }) }
-          : { html: wrapArtifactMarkup(await fetchArtifactText(attachment, { signal: controller.signal }), format) };
-        if (!live || controller.signal.aborted) return;
-        guardRef.current = createInitialLoadGuard('uri' in next ? next.uri : undefined);
-        setSource(next);
-      } catch {
-        if (live && !controller.signal.aborted) setFailed(true);
-      }
-    })();
-    return () => { live = false; controller.abort(); stopPurge(); };
-  }, [attachment, format, recovery, pdfRenderer]);
+    const read = (afterRecovery = false) => {
+      setSource(null); setFailed(false);
+      void (async () => {
+        try {
+          // Read the original, not a text excerpt or raster thumbnail: markup
+          // and PDFs must remain complete to render. Open reuses these bytes.
+          const next = format === 'pdf'
+            ? { uri: await artifactPdfLocalUri(currentAttachment, { signal: controller.signal }) }
+            : { html: wrapArtifactMarkup(await fetchArtifactText(currentAttachment, { signal: controller.signal }), format) };
+          if (!live || controller.signal.aborted) return;
+          guardRef.current = createInitialLoadGuard('uri' in next ? next.uri : undefined);
+          setSource(next);
+        } catch {
+          if (!live || controller.signal.aborted) return;
+          setFailed(true);
+          if (!afterRecovery) reread.current = () => read(true);
+        }
+      })();
+    };
+    read();
+    return () => { reread.current = undefined; live = false; controller.abort(); stopPurge(); };
+  }, [attachment.url, attachment.sha256, attachment.mimeType, attachment.size, attachment.expired, format, pdfRenderer, reread]);
   if (failed || source && Platform.OS !== 'web' && status === 'unavailable') {
     return (
       <YStack paddingHorizontal="5" testID="artifact-preview-failed">

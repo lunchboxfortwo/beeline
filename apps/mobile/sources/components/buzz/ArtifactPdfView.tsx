@@ -34,6 +34,17 @@ import { useSandboxWebView, useSandboxWebViewStatus } from '@/components/buzz/sa
  * that never loads, or a WebView that never arrives ends in the failure
  * state, so the reader never sits on "Loading…" for good.
  */
+function usePdfRecoveryRead() {
+  const recovery = useArtifactRecoveryGeneration();
+  const reread = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    const read = reread.current;
+    reread.current = undefined;
+    read?.();
+  }, [recovery]);
+  return reread;
+}
+
 export function ArtifactPdfView({
   attachment,
   mode,
@@ -45,7 +56,9 @@ export function ArtifactPdfView({
   onLoadEnd?: () => void;
   testID?: string;
 }) {
-  const recovery = useArtifactRecoveryGeneration();
+  const reread = usePdfRecoveryRead();
+  const attachmentRef = useRef(attachment);
+  attachmentRef.current = attachment;
   const [documentHtml, setDocumentHtml] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const guardRef = useRef(createInitialLoadGuard(ARTIFACT_PDF_BASE_URL));
@@ -57,6 +70,8 @@ export function ArtifactPdfView({
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
+    const currentAttachment = attachmentRef.current;
+    reread.current = undefined;
     const stall = (ms: number) => {
       clearTimeout(stallRef.current);
       stallRef.current = setTimeout(() => {
@@ -65,34 +80,43 @@ export function ArtifactPdfView({
         setFailed(true);
       }, ms);
     };
-    const stopPurge = subscribeArtifactBytesPurge(attachment, () => { controller.abort(); setDocumentHtml(null); setFailed(true); });
-    setDocumentHtml(null);
-    setFailed(false);
-    stall(pdfDownloadAllowance(attachment.size));
-    void (async () => {
-      try {
-        // Page-one rendering still needs the complete PDF, bounded by the
-        // shared byte owner's file limit and reused by Open/Save. Each
-        // received chunk restarts the stall bound, so a slow link is not a stall.
-        const pdfBase64 = await artifactBase64(attachment, {
-          signal: controller.signal, onProgress: () => stall(ARTIFACT_PDF_STALL_MS),
-        });
-        if (!live) return;
-        stall(ARTIFACT_PDF_STALL_MS);
-        const html = await loadPdfViewerDocument({ pdfBase64, mode });
-        if (live && !controller.signal.aborted) {
+    const stopPurge = subscribeArtifactBytesPurge(currentAttachment, () => {
+      reread.current = undefined;
+      controller.abort(); setDocumentHtml(null); setFailed(true);
+    });
+    const read = (afterRecovery = false) => {
+      setDocumentHtml(null);
+      setFailed(false);
+      stall(pdfDownloadAllowance(currentAttachment.size));
+      void (async () => {
+        try {
+          // Page-one rendering still needs the complete PDF, bounded by the
+          // shared byte owner's file limit and reused by Open/Save. Each
+          // received chunk restarts the stall bound, so a slow link is not a stall.
+          const pdfBase64 = await artifactBase64(currentAttachment, {
+            signal: controller.signal, onProgress: () => stall(ARTIFACT_PDF_STALL_MS),
+          });
+          if (!live) return;
           stall(ARTIFACT_PDF_STALL_MS);
-          guardRef.current = createInitialLoadGuard(ARTIFACT_PDF_BASE_URL);
-          setDocumentHtml(html);
+          const html = await loadPdfViewerDocument({ pdfBase64, mode });
+          if (live && !controller.signal.aborted) {
+            stall(ARTIFACT_PDF_STALL_MS);
+            guardRef.current = createInitialLoadGuard(ARTIFACT_PDF_BASE_URL);
+            setDocumentHtml(html);
+          }
+        } catch {
+          if (!live || controller.signal.aborted) return;
+          setFailed(true);
+          if (!afterRecovery) reread.current = () => read(true);
         }
-      } catch {
-        if (live) setFailed(true);
-      }
-    })();
+      })();
+    };
+    read();
     return () => {
+      reread.current = undefined;
       live = false; controller.abort(); stopPurge(); clearTimeout(stallRef.current);
     };
-  }, [attachment, mode, recovery]);
+  }, [attachment.url, attachment.sha256, attachment.mimeType, attachment.size, attachment.expired, mode, reread]);
   useEffect(() => {
     if (hosted || failed) clearTimeout(stallRef.current);
   }, [hosted, failed]);

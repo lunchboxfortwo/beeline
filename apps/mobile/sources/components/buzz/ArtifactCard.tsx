@@ -2,7 +2,7 @@ import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import { IndexRow } from './IndexRow';
 import { ArtifactCardFrame, ArtifactFileRow } from '@/ui/screens/transcript/cards/ArtifactCardFrame';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { ChevronLeft, ChevronRight, FileText, Image as ImageIcon } from 'lucide-react-native';
@@ -21,6 +21,11 @@ import {
   subscribeArtifactBytesPurge,
   fetchArtifactText,
 } from '@/buzz/artifact-link';
+import {
+  peekPreparedArtifactImage,
+  retainPreparedArtifactImage,
+  type RetainedPreparedMedia,
+} from '@/buzz/prepared-media-store';
 import { ArtifactDocumentPreview } from './ArtifactDocumentPreview';
 import { ARTIFACT_GROUP_VISIBLE_ROWS, authorKindLine, fileKindLine } from '@/buzz/artifact-group';
 
@@ -80,8 +85,10 @@ export const ArtifactCard = React.memo(function ArtifactCard({
   isDesktop = false,
   groupAttachments,
   visible = true,
+  openingRasterWarm = false,
 }: {
   visible?: boolean;
+  openingRasterWarm?: boolean;
   attachment: AttachmentReference;
   authorHandle?: string;
   isDesktop?: boolean;
@@ -95,6 +102,7 @@ export const ArtifactCard = React.memo(function ArtifactCard({
         authorHandle={authorHandle}
         isDesktop={isDesktop}
         visible={visible}
+        openingRasterWarm={openingRasterWarm}
       />
     );
   }
@@ -104,12 +112,13 @@ export const ArtifactCard = React.memo(function ArtifactCard({
       authorHandle={authorHandle}
       isDesktop={isDesktop}
       visible={visible}
+      openingRasterWarm={openingRasterWarm}
     />
   );
 });
 
-function ArtifactSingleCard({ attachment, authorHandle, isDesktop, visible }: {
-  attachment: AttachmentReference; authorHandle?: string; isDesktop: boolean; visible: boolean;
+function ArtifactSingleCard({ attachment, authorHandle, isDesktop, visible, openingRasterWarm }: {
+  attachment: AttachmentReference; authorHandle?: string; isDesktop: boolean; visible: boolean; openingRasterWarm: boolean;
 }) {
   const activeAuthorHandle = attachment.author ?? authorHandle;
   const format = artifactFormat(attachment.mimeType);
@@ -150,16 +159,24 @@ function ArtifactSingleCard({ attachment, authorHandle, isDesktop, visible }: {
         onPress={openFull}
         testID={`artifact-preview-${attachment.name}`}
       >
-        <ArtifactPreviewBody attachment={attachment} visible={visible} />
+        <ArtifactPreviewBody attachment={attachment} visible={visible} openingRasterWarm={openingRasterWarm} />
       </YStack>}
     />
   );
 }
 
 /** The cropped preview of one file, by format. */
-function ArtifactPreviewBody({ attachment, visible }: { attachment: AttachmentReference; visible: boolean }) {
+function ArtifactPreviewBody({
+  attachment,
+  visible,
+  openingRasterWarm = false,
+}: {
+  attachment: AttachmentReference;
+  visible: boolean;
+  openingRasterWarm?: boolean;
+}) {
   const format = artifactFormat(attachment.mimeType);
-  if (!visible) return <PreviewLoading />;
+  if (!visible && !(format === 'image' && openingRasterWarm)) return <PreviewLoading />;
   if (format === 'markdown') return <ArtifactMarkdownPreview attachment={attachment} />;
   if (format === 'text') {
     return (
@@ -190,8 +207,8 @@ function ArtifactPreviewBody({ attachment, visible }: { attachment: AttachmentRe
  * line, one row per file, and one Open. The preview box and every row have a
  * fixed height, so stepping through the files never moves the transcript.
  */
-function ArtifactStackCard({ files, authorHandle, isDesktop, visible }: {
-  files: readonly AttachmentReference[]; authorHandle?: string; isDesktop: boolean; visible: boolean;
+function ArtifactStackCard({ files, authorHandle, isDesktop, visible, openingRasterWarm }: {
+  files: readonly AttachmentReference[]; authorHandle?: string; isDesktop: boolean; visible: boolean; openingRasterWarm: boolean;
 }) {
   const [index, setIndex] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -233,7 +250,7 @@ function ArtifactStackCard({ files, authorHandle, isDesktop, visible }: {
               <Copy small quiet>Open the file to view it.</Copy>
             </YStack>
           ) : (
-            <ArtifactPreviewBody key={active.url} attachment={active} visible={visible} />
+            <ArtifactPreviewBody key={active.url} attachment={active} visible={visible} openingRasterWarm={openingRasterWarm} />
           )}
           <XStack pointerEvents="box-none" position="absolute" left={8} right={8} bottom={8} alignItems="center" justifyContent="space-between">
             <PreviewStep
@@ -329,6 +346,18 @@ function fileGlyph(mimeType: string) {
 
 type SandboxPreviewFormat = 'html' | 'svg' | 'pdf';
 
+/** Only a failed preview read hands one reread to confirmed connection recovery. */
+function useArtifactPreviewRecovery() {
+  const recovery = useArtifactRecoveryGeneration();
+  const reread = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    const read = reread.current;
+    reread.current = undefined;
+    read?.();
+  }, [recovery]);
+  return reread;
+}
+
 /**
  * Prefer an existing thumbnail; agent-posted documents without one render in
  * the same sandbox as Open, cropped to the card. Both share the byte cache.
@@ -340,25 +369,71 @@ export function ArtifactSandboxPreview({
   attachment: AttachmentReference;
   format: SandboxPreviewFormat;
 }) {
-  const recovery = useArtifactRecoveryGeneration();
-  const [source, setSource] = useState<Awaited<ReturnType<typeof artifactImageSource>> | null>(null);
+  const reread = useArtifactPreviewRecovery();
+  const attachmentRef = useRef(attachment);
+  attachmentRef.current = attachment;
+  const [source, setSource] = useState<Awaited<ReturnType<typeof artifactImageSource>> | null>(() =>
+    peekPreparedArtifactImage(attachment, { preview: true, thumbnail: true }),
+  );
   const [failed, setFailed] = useState(false);
   const [renderDocument, setRenderDocument] = useState(false);
   useEffect(() => {
-    setFailed(false); setSource(null); setRenderDocument(false);
-    let live = true; let loaded: Awaited<ReturnType<typeof artifactImageSource>> | null = null;
+    let live = true;
+    let loaded: Awaited<ReturnType<typeof artifactImageSource>> | null = null;
+    let retained: RetainedPreparedMedia | null = null;
     const controller = new AbortController();
-    const stopPurge = subscribeArtifactBytesPurge(attachment, () => { controller.abort(); releaseArtifactImageSource(loaded); setSource(null); setFailed(true); });
-    // Missing thumbnails are expected for agent posts, not load failures.
-    void artifactImageSource(attachment, { signal: controller.signal, preview: true, thumbnail: true }).then(value => {
-      loaded = value; if (live && !controller.signal.aborted) setSource(value); else releaseArtifactImageSource(value);
-    }).catch(error => {
-      if (!live || controller.signal.aborted) return;
-      if (error instanceof ArtifactPreviewUnavailable) setRenderDocument(true);
-      else setFailed(Boolean(appReadErrorCopy(error)));
+    const currentAttachment = attachmentRef.current;
+    reread.current = undefined;
+    const stopPurge = subscribeArtifactBytesPurge(currentAttachment, () => {
+      reread.current = undefined;
+      controller.abort();
+      retained?.release();
+      retained = null;
+      releaseArtifactImageSource(loaded);
+      loaded = null;
+      setSource(null);
+      setRenderDocument(false);
+      setFailed(true);
     });
-    return () => { live = false; controller.abort(); stopPurge(); releaseArtifactImageSource(loaded); };
-  }, [attachment, recovery]);
+    const read = (afterRecovery = false) => {
+      setFailed(false);
+      setSource(null);
+      setRenderDocument(false);
+      // Missing thumbnails are expected for agent posts, not load failures.
+      void artifactImageSource(currentAttachment, { signal: controller.signal, preview: true, thumbnail: true })
+        .then((value) => {
+          loaded = value;
+          if (live && !controller.signal.aborted) setSource(value);
+          else releaseArtifactImageSource(value);
+        })
+        .catch((error) => {
+          if (!live || controller.signal.aborted) return;
+          if (error instanceof ArtifactPreviewUnavailable) {
+            setRenderDocument(true);
+            return;
+          }
+          setFailed(Boolean(appReadErrorCopy(error)));
+          if (!afterRecovery) reread.current = () => read(true);
+        });
+    };
+    const warm = retainPreparedArtifactImage(currentAttachment, { preview: true, thumbnail: true });
+    if (warm) {
+      retained = warm;
+      setFailed(false);
+      setRenderDocument(false);
+      setSource({ uri: warm.uri });
+    } else {
+      read();
+    }
+    return () => {
+      reread.current = undefined;
+      live = false;
+      controller.abort();
+      stopPurge();
+      retained?.release();
+      releaseArtifactImageSource(loaded);
+    };
+  }, [attachment.url, attachment.thumbnailUrl, attachment.sha256, attachment.mimeType, attachment.expired, reread]);
   if (failed) return (
     <PreviewFailed />
   );
@@ -369,23 +444,43 @@ export function ArtifactSandboxPreview({
 
 /** Markdown renders through the app's own message renderer, cropped to the card. */
 export function ArtifactMarkdownPreview({ attachment }: { attachment: AttachmentReference }) {
-  const recovery = useArtifactRecoveryGeneration();
+  const reread = useArtifactPreviewRecovery();
+  const attachmentRef = useRef(attachment);
+  attachmentRef.current = attachment;
   const [markdown, setMarkdown] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    setFailed(false); setMarkdown(null);
     let live = true;
     const controller = new AbortController();
-    const stopPurge = subscribeArtifactBytesPurge(attachment, () => { controller.abort(); setMarkdown(null); setFailed(true); });
-    void fetchArtifactText(attachment, { signal: controller.signal, preview: true })
-      .then((text) => {
-        if (live && !controller.signal.aborted) setMarkdown(text);
-      })
-      .catch((cause) => { if (live && !controller.signal.aborted) setFailed(Boolean(appReadErrorCopy(cause))); });
-    return () => {
-      live = false; controller.abort(); stopPurge();
+    const currentAttachment = attachmentRef.current;
+    reread.current = undefined;
+    const stopPurge = subscribeArtifactBytesPurge(currentAttachment, () => {
+      reread.current = undefined;
+      controller.abort();
+      setMarkdown(null);
+      setFailed(true);
+    });
+    const read = (afterRecovery = false) => {
+      setFailed(false);
+      setMarkdown(null);
+      void fetchArtifactText(currentAttachment, { signal: controller.signal, preview: true })
+        .then((text) => {
+          if (live && !controller.signal.aborted) setMarkdown(text);
+        })
+        .catch((cause) => {
+          if (!live || controller.signal.aborted) return;
+          setFailed(Boolean(appReadErrorCopy(cause)));
+          if (!afterRecovery) reread.current = () => read(true);
+        });
     };
-  }, [attachment, recovery]);
+    read();
+    return () => {
+      reread.current = undefined;
+      live = false;
+      controller.abort();
+      stopPurge();
+    };
+  }, [attachment.url, attachment.sha256, attachment.mimeType, attachment.size, attachment.expired, reread]);
   if (failed) return (
     <PreviewFailed />
   );

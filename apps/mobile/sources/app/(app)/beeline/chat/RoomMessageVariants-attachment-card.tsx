@@ -376,6 +376,8 @@ export interface OrdinaryLedgerMessageProps {
   /** Read-only @system DMs are a full-width announcement feed, not a chat. */
   announcementFeed?: boolean;
   desktopLayout?: boolean;
+  /** Raster attachments on this row sit in the opening `[anchor - 4 .. anchor + 4]` warm slice. */
+  openingRasterWarm?: boolean;
 }
 
 
