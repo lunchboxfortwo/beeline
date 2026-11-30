@@ -4,6 +4,7 @@ import {
   type CornerBrief,
   type CornerBriefAttachment,
   type CornerBriefDraft,
+  type ThreadApproverLink,
 } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
 import type { CommandRow } from './agent-command.js';
@@ -227,6 +228,12 @@ type StoredCornerBriefApproval = {
   approvedAt?: string;
 };
 
+type ResolvedCornerBriefApproval = {
+  approvalBasis: StoredCornerBriefApproval;
+  revisionHash: string;
+  sourceRoomId: string;
+};
+
 type ApprovingMessage = { text: string; author_id: string; kind: string; room_id: string };
 
 /** A human may approve from the message's Room or the corner's Room. */
@@ -333,11 +340,7 @@ export async function resolveCornerBriefApproval(
   revision?: { cornerId: string; agentId: string; command?: CommandRow },
   opening?: { agentId: string; roomId: string },
   humanCitation?: { agentId: string },
-): Promise<{
-  approvalBasis: StoredCornerBriefApproval;
-  revisionHash: string;
-  sourceRoomId: string;
-}> {
+): Promise<ResolvedCornerBriefApproval> {
   const commander = revision ? (await db.query<{ parent_id: string }>(
     `SELECT parent_id FROM rooms corner WHERE id=$1 AND ${cornerCommanderIdSql('corner')}=$2`,
     [revision.cornerId, revision.agentId],
@@ -518,6 +521,31 @@ export async function resolveCornerBriefApproval(
     revisionHash,
     sourceRoomId: message.room_id,
   };
+}
+
+export async function writeFirstCornerBrief(
+  db: SqlDatabase,
+  cornerId: string,
+  draft: CornerBriefDraft,
+  attachments: readonly CornerBriefAttachment[],
+  { approvalBasis, revisionHash, sourceRoomId }: ResolvedCornerBriefApproval,
+  authorId: string,
+  objective: string,
+): Promise<ThreadApproverLink> {
+  const { approvedBy, sourceMessageId, kind } = approvalBasis;
+  const name = (await db.query<{ name: string | null }>(
+    "SELECT NULLIF(name,'') name FROM identities WHERE id=$1", [approvedBy],
+  )).rows[0]?.name;
+  await db.query(
+    `INSERT INTO corner_brief_revisions(
+       corner_id,revision,spec,approval_basis,revision_hash,change,author_id,
+       source_room_id,source_message_id,attachments,objective
+     ) VALUES($1,1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [cornerId, draft.spec.trim(), JSON.stringify(approvalBasis), revisionHash, draft.change ?? null,
+      authorId, sourceRoomId, draft.approval?.sourceMessageId, JSON.stringify(attachments), objective],
+  );
+  return { identityId: approvedBy, ...(name ? { name } : {}),
+    ...(sourceMessageId ? { sourceMessageId } : {}), ...(kind ? { kind } : {}) };
 }
 
 /**

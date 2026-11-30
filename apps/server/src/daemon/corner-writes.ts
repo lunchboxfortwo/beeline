@@ -5,7 +5,7 @@ import { authorizeCommandOutput } from '../agent-command.js';
 import { ExpectedRefusalError } from '../command-refusal.js';
 import { assertCornerCommandTarget,CommandRefusalError } from '../commander.js';
 import { deleteCornerBranchBestEffort } from '../corner-branch-cleanup.js';
-import { cornerBriefRevisionHash,currentCornerBrief,resolveCornerBriefApproval,resolveCornerBriefAttachments,resolvePendingCornerBriefAttachments,validateCornerBrief } from '../corner-brief.js';
+import { cornerBriefRevisionHash,currentCornerBrief,resolveCornerBriefApproval,resolveCornerBriefAttachments,resolvePendingCornerBriefAttachments,validateCornerBrief,writeFirstCornerBrief } from '../corner-brief.js';
 import { closeCornerPullRequestBestEffort,closeCornerState,lockCornerArchivalAuthority } from '../corner-close.js';
 import { setCornerHold } from '../corner-holds.js';
 import { advanceCorner,createCornerFacts,lockCornerLifecycle } from '../corner-lifecycle.js';
@@ -429,32 +429,7 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
           undefined,
           { agentId, roomId },
         );
-        const approverName =
-          (await db.query<{ name: string | null }>('SELECT NULLIF(name,\'\') name FROM identities WHERE id=$1', [authority.approvalBasis.approvedBy])).rows[0]?.name ?? undefined;
-        approvedBy = {
-          identityId: authority.approvalBasis.approvedBy,
-          ...(approverName ? { name: approverName } : {}),
-          ...(authority.approvalBasis.sourceMessageId ? { sourceMessageId: authority.approvalBasis.sourceMessageId } : {}),
-          ...(authority.approvalBasis.kind ? { kind: authority.approvalBasis.kind } : {}),
-        };
-        await db.query(
-          `INSERT INTO corner_brief_revisions(
-             corner_id,revision,spec,approval_basis,revision_hash,change,author_id,
-             source_room_id,source_message_id,attachments,objective
-           ) VALUES($1,1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [
-            cornerId,
-            input.brief.spec.trim(),
-            JSON.stringify(authority.approvalBasis),
-            authority.revisionHash,
-            input.brief.change ?? null,
-            agentId,
-            authority.sourceRoomId,
-            input.brief.approval?.sourceMessageId,
-            JSON.stringify(attachments),
-            objective,
-          ],
-        );
+        approvedBy = await writeFirstCornerBrief(db, cornerId, input.brief, attachments, authority, agentId, objective);
       }
       const from = { agent: agentId, place: commandRoomId };
       const taskText=implementerAgentId===agentId
