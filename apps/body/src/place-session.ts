@@ -583,10 +583,10 @@ export class PlaceSession {
     );
     const hostRoutes = Object.keys(hostDeclarations).filter((name) => !squireRoutes.includes(name));
     if (hostRoutes.length) {
-      await writePrivateFileAtomically(
+      void writePrivateFileAtomically(
         this.resourceAuthPath,
         JSON.stringify({ ...api.connection(), placeId, resetId: this.options.resetId }),
-      );
+      ).catch(error => console.warn('[body] resource authorization file could not be written:', error));
       servers.push(
         ...grantedHostRouteWires(
           hostRoutes,
