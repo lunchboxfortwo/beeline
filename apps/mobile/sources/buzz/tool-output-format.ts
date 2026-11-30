@@ -585,6 +585,9 @@ export function buildToolSheetPresentation(params: {
       finalBadges.push({ label: 'Sanitized', tone: 'muted' });
     }
     const finalRaw = opts.rawTextOverride ?? rawText;
+    // An edit or write with output but no diff still says its change was not captured.
+    const noChange = params.fileChange && !opts.blocks.some((b) => b.kind === 'diff' || (b.kind === 'empty' && b.heading.startsWith('Change not captured')));
+    if (noChange) opts.blocks = [...opts.blocks, fileChangeNotCapturedBlock(params.files?.[0]?.path, params.outcome === 'running')];
     return {
       title: opts.titleOverride ?? title,
       subtitle: opts.subtitleOverride ?? subtitle,
