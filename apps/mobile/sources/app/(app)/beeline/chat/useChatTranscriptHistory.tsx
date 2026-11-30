@@ -279,10 +279,12 @@ export function useChatTranscriptHistory([
     if (anchoredSegmentActive || unprojectedMessages.length < TRANSCRIPT_WINDOW_HIGH_WATER) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const isIdleAtTail = () =>
-      Boolean(scrollController.isPinnedToTail?.()) &&
-      !scrollController.isUserDragging?.() &&
-      !scrollController.isLanding?.() &&
-      !scrollController.isHoldingLanding?.();
+      scrollController.isIdleAtTail
+        ? scrollController.isIdleAtTail()
+        : Boolean(scrollController.isPinnedToTail?.()) &&
+          !scrollController.isUserDragging?.() &&
+          !scrollController.isLanding?.() &&
+          !scrollController.isHoldingLanding?.();
 
     const syncTimer = () => {
       if (timer !== null) {

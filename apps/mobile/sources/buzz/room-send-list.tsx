@@ -305,6 +305,11 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     [openingScrollGuard],
   );
   useEffect(() => () => openingScrollGuard.dispose(), [openingScrollGuard]);
+  useEffect(() => {
+    if (initialScrollCancelled) {
+      openingScrollGuard.drainAfterPropCleared();
+    }
+  }, [initialScrollCancelled, openingScrollGuard]);
 
   const rowSignature = `${chronologicalData.length}:${chronologicalData[0]?.id ?? ''}:${chronologicalData.at(-1)?.id ?? ''}`;
   const prevRowSignatureRef = useRef(rowSignature);

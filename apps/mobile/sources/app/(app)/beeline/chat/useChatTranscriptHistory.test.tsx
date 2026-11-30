@@ -163,6 +163,61 @@ it('grows visible window monotonically on live arrivals without popping index 0,
   await act(async () => { tree.unmount(); });
 });
 
+it('defers high-water compaction while non-drag momentum is active at the tail and compacts once momentum ends', async () => {
+  vi.useFakeTimers();
+  let rows = Array.from({ length: 40 }, (_, i) => msg(i));
+  let latestSlice: ChatDisplayMessage[] = [];
+  const compactVisibleCount = vi.fn();
+  const scrollController = createTranscriptScrollController<ChatDisplayMessage>({
+    list: () => null,
+    rows: () => rows,
+    rowIndex: () => -1,
+    schedule: (cb) => cb(),
+  });
+
+  function LiveTranscript({ data }: { data: ChatDisplayMessage[] }) {
+    fixture.rows = data;
+    const args = [
+      null, 'room-momentum', data, [], 'viewer', { project: () => data, reset: fixture.noop },
+      null, [], { current: 0 }, 0, true, { current: {} }, fixture.noop, { current: () => null }, 'viewer', false,
+      null, 30, undefined, 'design', fixture.noop, { current: true }, fixture.noop,
+      null, scrollController, fixture.noop, 'complete', fixture.noop, 'idle', compactVisibleCount,
+    ] as unknown as Parameters<typeof useChatTranscriptHistory>[0];
+    const result = useChatTranscriptHistory(args);
+    latestSlice = result[6];
+    return null;
+  }
+
+  let tree: any;
+  await act(async () => { tree = create(<LiveTranscript data={rows} />); });
+  expect(latestSlice).toHaveLength(30);
+
+  // Start non-drag momentum while still pinned at the tail, then reach high water
+  // and refresh the effect with another arrival. Compaction must stay deferred.
+  act(() => { scrollController.momentumStarted(); });
+  expect(scrollController.isPinnedToTail()).toBe(true);
+  expect(scrollController.isUserDragging()).toBe(false);
+  expect(scrollController.isIdleAtTail?.()).toBe(false);
+
+  rows = Array.from({ length: 10 + TRANSCRIPT_WINDOW_HIGH_WATER }, (_, i) => msg(i));
+  await act(async () => { tree.update(<LiveTranscript data={rows} />); });
+  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
+
+  rows = [...rows, msg(10 + TRANSCRIPT_WINDOW_HIGH_WATER)];
+  await act(async () => { tree.update(<LiveTranscript data={rows} />); });
+  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS + 100); });
+  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER + 1);
+  expect(compactVisibleCount).not.toHaveBeenCalled();
+
+  // Ending momentum with no further messages schedules and completes compaction.
+  act(() => { scrollController.momentumEnded(); });
+  expect(scrollController.isIdleAtTail?.()).toBe(true);
+  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS); });
+  expect(compactVisibleCount).toHaveBeenCalledExactlyOnceWith(TRANSCRIPT_WINDOW_COMPACT_TARGET);
+  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_COMPACT_TARGET);
+  await act(async () => { tree.unmount(); });
+});
+
 it('keeps folded pill-group keys stable for the room visit when firstNewMessageId retires', async () => {
   const actual = await vi.importActual<typeof import('@/buzz/room-message-store')>('@/buzz/room-message-store');
   const folder = actual.createTranscriptRowFolder();

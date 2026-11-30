@@ -733,29 +733,37 @@ it.each(['drag', 'wheel', 'touch'] as const)(
         }
       });
 
+      // Even BEFORE the delay-0 drain fires, Web MVCP applyOffsetCorrection
+      // (`{ y, animated: false }` without `x`) is never suppressed.
+      flashMock.nativeScrollHost.scrollTo({ y: 950, animated: false });
+      expect(flashMock.nativeScrollTo).toHaveBeenCalledTimes(1);
+      expect(flashMock.nativeScrollTo).toHaveBeenLastCalledWith({ y: 950, animated: false });
+      flashMock.nativeScrollTo.mockClear();
+
       // FlashList's already-queued delay-0 timer fires AND a subsequent commit runs inside 100 ms:
       // neither may scroll the host ScrollView back to the opening index.
       act(() => {
         vi.advanceTimersByTime(0);
         applyInitialScrollIndex();
-        vi.advanceTimersByTime(100);
       });
       expect(list().props.initialScrollIndex).toBeUndefined();
       expect(flashMock.nativeScrollTo).not.toHaveBeenCalled();
 
+      // Once FlashList clears pauseOffsetCorrection at 100 ms, a prepend at 105 ms
+      // preserves the visible anchor (guard already detached at delay 0).
+      act(() => {
+        vi.advanceTimersByTime(105);
+      });
+      flashMock.nativeScrollHost.scrollTo({ y: 1240, animated: false });
+      expect(flashMock.nativeScrollTo).toHaveBeenCalledTimes(1);
+      expect(flashMock.nativeScrollTo).toHaveBeenLastCalledWith({ y: 1240, animated: false });
+
       // Explicit app/user jump (e.g. jump-to-bottom or scrubber) still works immediately.
+      flashMock.nativeScrollTo.mockClear();
       act(() => {
         ref.current!.scrollToEnd();
       });
       expect(flashMock.nativeScrollTo).toHaveBeenCalledTimes(1);
-
-      // After the 200 ms opening window, the native host scrollTo is cleanly restored.
-      act(() => {
-        vi.advanceTimersByTime(250);
-      });
-      flashMock.nativeScrollTo.mockClear();
-      flashMock.nativeScrollHost.scrollTo({ x: 0, y: 120, animated: false });
-      expect(flashMock.nativeScrollTo).toHaveBeenCalledWith({ x: 0, y: 120, animated: false });
     } finally {
       platform.OS = 'android';
     }

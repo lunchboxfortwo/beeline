@@ -128,7 +128,9 @@ export type TranscriptScrollController<Row extends TranscriptScrollRow> = {
   isHoldingLanding(): boolean;
   isPinnedToTail(): boolean;
   isUserDragging(): boolean;
-  /** Subscribe to transitions in idle tail-pinned readiness (for idle compaction). */
+  /** True when idle (no drag, momentum, landing, or held landing) and pinned at the tail. */
+  isIdleAtTail?(): boolean;
+  /** Subscribe to transitions in `isIdleAtTail()` readiness (for idle compaction). */
   subscribeState?(listener: () => void): () => void;
 };
 
@@ -435,6 +437,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     isHoldingLanding: () => held && !active,
     isPinnedToTail: () => pinned,
     isUserDragging: () => dragging,
+    isIdleAtTail: canCompactAtTail,
     subscribeState(listener) {
       stateListeners.add(listener);
       return () => {
