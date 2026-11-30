@@ -67,6 +67,27 @@ describe('open rows after a thread is archived elsewhere', () => {
     expect(after.openMoreStale).toBe(false);
   });
 
+  it('keeps later pages stale when a page read started before the summary lands after it', () => {
+    const firstPage = { ...view([row('a'), row('b')]), nextOpen: 'page-2' } as CornerListView;
+    store.applyCornerListRead(ROOM, firstPage, store.cornerReadMark(ROOM));
+    store.applyOpenCornerPage(ROOM, [row('c', 'review'), row('d')], undefined, store.cornerReadMark(ROOM));
+    store.applyChatListCorners([summaryOf(['a', 'b', 'c', 'd'])], store.cornerStoreClock());
+
+    // A later-page refresh starts while `c` is still open ...
+    const inFlight = store.cornerReadMark(ROOM);
+    // ... `c` is archived and the newer summary lands ...
+    store.applyChatListCorners([summaryOf(['a', 'b', 'd'])], store.cornerStoreClock());
+    // ... then the old page answer arrives with `c` still in it.
+    store.applyOpenCornerPage(ROOM, [row('c', 'review'), row('d')], undefined, inFlight, true);
+    expect(store.getRoomCorners(ROOM).openMoreStale).toBe(true);
+
+    // The refresh the stale mark asks for drops `c`.
+    store.applyOpenCornerPage(ROOM, [row('d')], undefined, store.cornerReadMark(ROOM), true);
+    const after = store.getRoomCorners(ROOM);
+    expect(store.roomOpenCornerRows(after).map((item) => item.corner.id)).toEqual(['a', 'b', 'd']);
+    expect(after.openMoreStale).toBe(false);
+  });
+
   it('marks a partly loaded list stale when the open count drops', () => {
     store.applyCornerListRead(ROOM, { ...view([row('a'), row('b')]), nextOpen: 'page-2' } as CornerListView,
       store.cornerReadMark(ROOM));

@@ -385,6 +385,9 @@ export function applyChatListCorners(
     write(item.room.id, openRowsDisagree(next, current.summary, readStartedAt)
       ? {
         ...next, current: false, wantsRead: true,
+        // Newer than any read already in flight, so an older page answer
+        // cannot clear the stale mark below.
+        changedAt: records.clock(),
         // A thread on a later page can leave the first page unchanged, so the
         // first-page read alone would never drop it; refill those pages too.
         openMoreStale: next.openMoreStale || next.openMore.length > 0,
