@@ -1535,844 +1535,846 @@ export const wireShapes: readonly WireShape[] = [
   shape({"kind":"object","properties":{"allowed":{"node":32,"optional":false},"grantId":{"node":5,"optional":true},"status":{"node":1531,"optional":true},"messageId":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,268,286,208,98,287]}),
   shape({"kind":"intersection","choices":[1486,1485,1533]}),
-  shape({"kind":"object","properties":{"target":{"node":1,"optional":false},"consume":{"node":19,"optional":true},"operation":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,1486,1535]}),
+  shape({"kind":"object","properties":{"target":{"node":1,"optional":false},"consume":{"node":19,"optional":true},"challenge":{"node":5,"optional":true},"operation":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1530,1535]}),
+  shape({"kind":"object","properties":{"receipt":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1485,1486,1537]}),
   shape({"kind":"object","properties":{"cornerId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,1537]}),
+  shape({"kind":"intersection","choices":[1491,1539]}),
   shape({"kind":"object","properties":{"connectorId":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"state":{"node":1,"optional":false},"redirectUri":{"node":1,"optional":false},"expiresAt":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1486,1540]}),
+  shape({"kind":"intersection","choices":[1485,1486,1542]}),
   shape({"kind":"object","properties":{"runId":{"node":1,"optional":false},"reason":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"runId":{"node":1,"optional":false},"state":{"node":1,"optional":false},"status":{"node":174,"optional":false},"reason":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1491,1543]}),
+  shape({"kind":"intersection","choices":[1491,1545]}),
   shape({"kind":"object","properties":{"connectorId":{"node":1,"optional":false},"state":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[1545,1546,1547]}),
+  shape({"kind":"union","choices":[1547,1548,1549]}),
   shape({"kind":"object","properties":{"status":{"node":208,"optional":false},"expiresAt":{"node":17,"optional":false}}}),
   shape({"kind":"object","properties":{"status":{"node":269,"optional":false}}}),
   shape({"kind":"object","properties":{"status":{"node":1475,"optional":false},"code":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1486,1549]}),
+  shape({"kind":"intersection","choices":[1485,1486,1551]}),
   shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"reason":{"node":601,"optional":false}}}),
-  shape({"kind":"object","properties":{"closed":{"node":17,"optional":false},"reason":{"node":1551,"optional":true},"receipt":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"closed":{"node":17,"optional":false},"reason":{"node":1553,"optional":true},"receipt":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,374,385,602]}),
-  shape({"kind":"intersection","choices":[1491,1553]}),
-  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"operation":{"node":1554,"optional":false},"providerId":{"node":5,"optional":true},"signingSecret":{"node":5,"optional":true},"accountContext":{"node":5,"optional":true},"livemode":{"node":19,"optional":true},"error":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[1555,1556]}),
+  shape({"kind":"intersection","choices":[1491,1555]}),
+  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"operation":{"node":1556,"optional":false},"providerId":{"node":5,"optional":true},"signingSecret":{"node":5,"optional":true},"accountContext":{"node":5,"optional":true},"livemode":{"node":19,"optional":true},"error":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[1557,1558]}),
   shape({"kind":"literal","value":"register"}),
   shape({"kind":"literal","value":"remove"}),
-  shape({"kind":"intersection","choices":[1558,1559]}),
+  shape({"kind":"intersection","choices":[1560,1561]}),
   shape({"kind":"object","properties":{"requestId":{"node":5,"optional":true},"roomId":{"node":1,"optional":false},"reason":{"node":1,"optional":false},"action":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"continuation":{"node":5,"optional":true},"reconnect":{"node":19,"optional":true},"noApi":{"node":19,"optional":true}}}),
   shape({"kind":"object","properties":{"service":{"node":1,"optional":false},"switchGoogleAccount":{"node":19,"optional":true},"squireAvailable":{"node":19,"optional":true},"signedInUrl":{"node":5,"optional":true},"squireSignedIn":{"node":19,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1561,1563]}),
-  shape({"kind":"object","properties":{"route":{"node":621,"optional":true},"app":{"node":1,"optional":false},"connectionReference":{"node":5,"optional":true},"appId":{"node":5,"optional":true},"appKey":{"node":5,"optional":true},"transport":{"node":1562,"optional":true},"connectorId":{"node":5,"optional":true},"authorizationUrl":{"node":5,"optional":true},"next":{"node":1,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1563,1565]}),
+  shape({"kind":"object","properties":{"route":{"node":621,"optional":true},"app":{"node":1,"optional":false},"connectionReference":{"node":5,"optional":true},"appId":{"node":5,"optional":true},"appKey":{"node":5,"optional":true},"transport":{"node":1564,"optional":true},"connectorId":{"node":5,"optional":true},"authorizationUrl":{"node":5,"optional":true},"next":{"node":1,"optional":false}}}),
   shape({"kind":"union","choices":[6,614,615,316,620]}),
-  shape({"kind":"object","properties":{"status":{"node":1564,"optional":false},"squire":{"node":1568,"optional":true},"approvalUrl":{"node":5,"optional":true},"grantId":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[618,1565,1566,494,1475,1567]}),
+  shape({"kind":"object","properties":{"status":{"node":1566,"optional":false},"squire":{"node":1570,"optional":true},"approvalUrl":{"node":5,"optional":true},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[618,1567,1568,494,1475,1569]}),
   shape({"kind":"literal","value":"needs_sign_in"}),
   shape({"kind":"literal","value":"needs_squire"}),
   shape({"kind":"literal","value":"needs_approval"}),
-  shape({"kind":"union","choices":[6,1569]}),
+  shape({"kind":"union","choices":[6,1571]}),
   shape({"kind":"object","properties":{"url":{"node":1,"optional":false},"goal":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1486,1485,1571]}),
+  shape({"kind":"intersection","choices":[1486,1485,1573]}),
   shape({"kind":"object","properties":{"app":{"node":1,"optional":false},"action":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"reason":{"node":1,"optional":false},"continuation":{"node":5,"optional":true},"reconnect":{"node":19,"optional":true},"noApi":{"node":19,"optional":true}}}),
-  shape({"kind":"object","properties":{"status":{"node":1573,"optional":false},"appId":{"node":5,"optional":true},"app":{"node":1,"optional":false},"appKey":{"node":5,"optional":true},"route":{"node":621,"optional":true},"transport":{"node":1562,"optional":true},"connectorId":{"node":5,"optional":true},"connectionReference":{"node":5,"optional":true},"authorizationUrl":{"node":5,"optional":true},"next":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[618,336,4,1565,1566,494]}),
-  shape({"kind":"intersection","choices":[1486,1485,1575]}),
+  shape({"kind":"object","properties":{"status":{"node":1575,"optional":false},"appId":{"node":5,"optional":true},"app":{"node":1,"optional":false},"appKey":{"node":5,"optional":true},"route":{"node":621,"optional":true},"transport":{"node":1564,"optional":true},"connectorId":{"node":5,"optional":true},"connectionReference":{"node":5,"optional":true},"authorizationUrl":{"node":5,"optional":true},"next":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[618,336,4,1567,1568,494]}),
+  shape({"kind":"intersection","choices":[1486,1485,1577]}),
   shape({"kind":"object","properties":{"serverName":{"node":1,"optional":false},"version":{"node":1,"optional":false},"reason":{"node":1,"optional":false},"handoffToOwner":{"node":19,"optional":true}}}),
-  shape({"kind":"union","choices":[1577,1579,1580]}),
-  shape({"kind":"object","properties":{"status":{"node":1578,"optional":false},"connectorId":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[1579,1581,1582]}),
+  shape({"kind":"object","properties":{"status":{"node":1580,"optional":false},"connectorId":{"node":1,"optional":false}}}),
   shape({"kind":"union","choices":[336,4]}),
-  shape({"kind":"object","properties":{"status":{"node":1565,"optional":false},"connectorId":{"node":1,"optional":false},"authorizationUrl":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1581,"optional":false},"reason":{"node":1,"optional":false}}}),
+  shape({"kind":"object","properties":{"status":{"node":1567,"optional":false},"connectorId":{"node":1,"optional":false},"authorizationUrl":{"node":1,"optional":false}}}),
+  shape({"kind":"object","properties":{"status":{"node":1583,"optional":false},"reason":{"node":1,"optional":false}}}),
   shape({"kind":"literal","value":"unsupported"}),
   shape({"kind":"object","properties":{"grantId":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1491,1485,1584]}),
+  shape({"kind":"intersection","choices":[1491,1485,1586]}),
   shape({"kind":"object","properties":{"title":{"node":5,"optional":true},"workflowName":{"node":5,"optional":true},"prompt":{"node":1,"optional":false},"cadence":{"node":733,"optional":false},"maxRuns":{"node":16,"optional":true}}}),
-  shape({"kind":"object","properties":{"scheduleId":{"node":1,"optional":false},"nextRunAt":{"node":17,"optional":false},"title":{"node":5,"optional":true},"repliesTo":{"node":1586,"optional":true},"approvedBy":{"node":1588,"optional":true},"receipt":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1587]}),
-  shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"handle":{"node":5,"optional":true},"name":{"node":5,"optional":true},"messageId":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"scheduleId":{"node":1,"optional":false},"nextRunAt":{"node":17,"optional":false},"title":{"node":5,"optional":true},"repliesTo":{"node":1588,"optional":true},"approvedBy":{"node":1590,"optional":true},"receipt":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,1589]}),
+  shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"handle":{"node":5,"optional":true},"name":{"node":5,"optional":true},"messageId":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1591]}),
   shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"handle":{"node":5,"optional":true},"name":{"node":5,"optional":true},"sourceMessageId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,1591]}),
+  shape({"kind":"intersection","choices":[1485,1593]}),
   shape({"kind":"object","properties":{"source":{"node":744,"optional":false},"event":{"node":1,"optional":false},"repository":{"node":5,"optional":true},"channelId":{"node":5,"optional":true},"channelName":{"node":5,"optional":true},"title":{"node":5,"optional":true},"when":{"node":5,"optional":true},"prompt":{"node":1,"optional":false},"workflowName":{"node":5,"optional":true},"filter":{"node":746,"optional":true},"maxRuns":{"node":16,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1486,1485,1593]}),
-  shape({"kind":"object","properties":{"implementer":{"node":5,"optional":true},"hold":{"node":19,"optional":true},"sourceMessageId":{"node":5,"optional":true},"targetRoomId":{"node":5,"optional":true},"requestId":{"node":1,"optional":false},"idempotencyKey":{"node":5,"optional":true},"name":{"node":1,"optional":false},"objective":{"node":1,"optional":false},"brief":{"node":1594,"optional":true},"workItems":{"node":34,"optional":true},"repository":{"node":5,"optional":true},"targetBranch":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1595]}),
-  shape({"kind":"object","properties":{"spec":{"node":1,"optional":false},"repositoryWork":{"node":19,"optional":true},"approval":{"node":1596,"optional":true},"attachments":{"node":1598,"optional":true},"change":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1486,1485,1595]}),
+  shape({"kind":"object","properties":{"implementer":{"node":5,"optional":true},"hold":{"node":19,"optional":true},"sourceMessageId":{"node":5,"optional":true},"targetRoomId":{"node":5,"optional":true},"requestId":{"node":1,"optional":false},"idempotencyKey":{"node":5,"optional":true},"name":{"node":1,"optional":false},"objective":{"node":1,"optional":false},"brief":{"node":1596,"optional":true},"workItems":{"node":34,"optional":true},"repository":{"node":5,"optional":true},"targetBranch":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,1597]}),
-  shape({"kind":"object","properties":{"sourceMessageId":{"node":1,"optional":false}}}),
+  shape({"kind":"object","properties":{"spec":{"node":1,"optional":false},"repositoryWork":{"node":19,"optional":true},"approval":{"node":1598,"optional":true},"attachments":{"node":1600,"optional":true},"change":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,1599]}),
-  shape({"kind":"array","item":1600}),
+  shape({"kind":"object","properties":{"sourceMessageId":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[6,1601]}),
+  shape({"kind":"array","item":1602}),
   shape({"kind":"object","properties":{"objectId":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"required":{"node":32,"optional":false}}}),
-  shape({"kind":"object","properties":{"cornerId":{"node":1,"optional":false},"name":{"node":5,"optional":true},"implementer":{"node":5,"optional":true},"approvedBy":{"node":1602,"optional":true},"receipt":{"node":5,"optional":true},"warnings":{"node":34,"optional":true},"watch":{"node":1610,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1603]}),
-  shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"name":{"node":5,"optional":true},"sourceMessageId":{"node":5,"optional":true},"kind":{"node":1604,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1605,1606,1607,1608,1609]}),
+  shape({"kind":"object","properties":{"cornerId":{"node":1,"optional":false},"name":{"node":5,"optional":true},"implementer":{"node":5,"optional":true},"approvedBy":{"node":1604,"optional":true},"receipt":{"node":5,"optional":true},"warnings":{"node":34,"optional":true},"watch":{"node":1612,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1605]}),
+  shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"name":{"node":5,"optional":true},"sourceMessageId":{"node":5,"optional":true},"kind":{"node":1606,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1607,1608,1609,1610,1611]}),
   shape({"kind":"literal","value":"agent-initiated"}),
   shape({"kind":"literal","value":"initiating-command"}),
   shape({"kind":"literal","value":"explicit-human-answer"}),
   shape({"kind":"literal","value":"commander-order"}),
   shape({"kind":"literal","value":"commander-direct"}),
-  shape({"kind":"union","choices":[6,1611]}),
-  shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"kinds":{"node":1612,"optional":false}}}),
-  shape({"kind":"array","item":1613}),
-  shape({"kind":"union","choices":[152,1614]}),
+  shape({"kind":"union","choices":[6,1613]}),
+  shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"kinds":{"node":1614,"optional":false}}}),
+  shape({"kind":"array","item":1615}),
+  shape({"kind":"union","choices":[152,1616]}),
   shape({"kind":"literal","value":"opened"}),
-  shape({"kind":"intersection","choices":[1491,1485,1616]}),
-  shape({"kind":"object","properties":{"action":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"merchant":{"node":1,"optional":false},"merchantUrl":{"node":5,"optional":true},"amount":{"node":17,"optional":false},"description":{"node":1,"optional":false},"test":{"node":19,"optional":true},"idempotencyKey":{"node":1,"optional":false},"credentialType":{"node":1617,"optional":true},"networkId":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,131,1618]}),
+  shape({"kind":"intersection","choices":[1491,1485,1618]}),
+  shape({"kind":"object","properties":{"action":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"merchant":{"node":1,"optional":false},"merchantUrl":{"node":5,"optional":true},"amount":{"node":17,"optional":false},"description":{"node":1,"optional":false},"test":{"node":19,"optional":true},"idempotencyKey":{"node":1,"optional":false},"credentialType":{"node":1619,"optional":true},"networkId":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[6,131,1620]}),
   shape({"kind":"literal","value":"shared_payment_token"}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"status":{"node":1,"optional":false},"approvalUrl":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,1485,1621]}),
+  shape({"kind":"intersection","choices":[1491,1485,1623]}),
   shape({"kind":"object","properties":{"scheduleId":{"node":1,"optional":false},"selfOnly":{"node":19,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,1623]}),
+  shape({"kind":"intersection","choices":[1485,1625]}),
   shape({"kind":"object","properties":{"subscriptionId":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"itemId":{"node":1,"optional":false},"version":{"node":17,"optional":false},"reason":{"node":1625,"optional":false},"agentId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"requestId":{"node":5,"optional":true},"generationId":{"node":5,"optional":true},"sourceMessageIds":{"node":29,"optional":false},"personAsked":{"node":32,"optional":false}}}),
-  shape({"kind":"union","choices":[1626,1627,1628]}),
+  shape({"kind":"object","properties":{"itemId":{"node":1,"optional":false},"version":{"node":17,"optional":false},"reason":{"node":1627,"optional":false},"agentId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"requestId":{"node":5,"optional":true},"generationId":{"node":5,"optional":true},"sourceMessageIds":{"node":29,"optional":false},"personAsked":{"node":32,"optional":false}}}),
+  shape({"kind":"union","choices":[1628,1629,1630]}),
   shape({"kind":"literal","value":"wrong"}),
   shape({"kind":"literal","value":"duplicate"}),
   shape({"kind":"literal","value":"obsolete"}),
   shape({"kind":"object","properties":{"itemId":{"node":1,"optional":false},"version":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1486,1631]}),
+  shape({"kind":"intersection","choices":[1485,1486,1633]}),
   shape({"kind":"object","properties":{"slug":{"node":1,"optional":false},"version":{"node":17,"optional":false},"sourceMessageIds":{"node":29,"optional":false}}}),
-  shape({"kind":"object","properties":{"slug":{"node":1,"optional":false},"kind":{"node":1633,"optional":false},"version":{"node":17,"optional":false},"deleted":{"node":21,"optional":false}}}),
-  shape({"kind":"union","choices":[1634,1635]}),
+  shape({"kind":"object","properties":{"slug":{"node":1,"optional":false},"kind":{"node":1635,"optional":false},"version":{"node":17,"optional":false},"deleted":{"node":21,"optional":false}}}),
+  shape({"kind":"union","choices":[1636,1637]}),
   shape({"kind":"literal","value":"workflow"}),
   shape({"kind":"literal","value":"procedure"}),
-  shape({"kind":"intersection","choices":[1485,1486,1637]}),
-  shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false},"inputs":{"node":1638,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1485,1486,1639]}),
+  shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false},"inputs":{"node":1640,"optional":true}}}),
   shape({"kind":"union","choices":[6,628]}),
   shape({"kind":"object","properties":{"auditMessageId":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1641]}),
+  shape({"kind":"intersection","choices":[1485,1643]}),
   shape({"kind":"object","properties":{"sessionId":{"node":1,"optional":false}}}),
   shape({"kind":"intersection","choices":[1491,1485]}),
-  shape({"kind":"intersection","choices":[1486,1491,1485,1644]}),
-  shape({"kind":"object","properties":{"appId":{"node":1,"optional":false},"tool":{"node":1,"optional":false},"arguments":{"node":1645,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1486,1491,1485,1646]}),
+  shape({"kind":"object","properties":{"appId":{"node":1,"optional":false},"tool":{"node":1,"optional":false},"arguments":{"node":1647,"optional":false}}}),
   shape({"kind":"object","properties":{},"index":171}),
-  shape({"kind":"union","choices":[1647,1649,1651]}),
-  shape({"kind":"object","properties":{"status":{"node":1648,"optional":false},"data":{"node":171,"optional":false}}}),
+  shape({"kind":"union","choices":[1649,1651,1653]}),
+  shape({"kind":"object","properties":{"status":{"node":1650,"optional":false},"data":{"node":171,"optional":false}}}),
   shape({"kind":"literal","value":"executed"}),
-  shape({"kind":"object","properties":{"status":{"node":1650,"optional":false},"grantId":{"node":1,"optional":false}}}),
+  shape({"kind":"object","properties":{"status":{"node":1652,"optional":false},"grantId":{"node":1,"optional":false}}}),
   shape({"kind":"literal","value":"needs_permission"}),
-  shape({"kind":"object","properties":{"status":{"node":1652,"optional":false}}}),
+  shape({"kind":"object","properties":{"status":{"node":1654,"optional":false}}}),
   shape({"kind":"literal","value":"needs_connection"}),
-  shape({"kind":"intersection","choices":[1485,1654]}),
+  shape({"kind":"intersection","choices":[1485,1656]}),
   shape({"kind":"object","properties":{"query":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"matches":{"node":1656,"optional":false},"unavailableSources":{"node":29,"optional":false}}}),
-  shape({"kind":"array","item":1657}),
-  shape({"kind":"object","properties":{"key":{"node":1,"optional":false},"service":{"node":1,"optional":false},"name":{"node":1,"optional":false},"website":{"node":5,"optional":true},"source":{"node":1658,"optional":false},"status":{"node":1662,"optional":false}}}),
-  shape({"kind":"union","choices":[1659,85,614,1660,1661]}),
+  shape({"kind":"object","properties":{"matches":{"node":1658,"optional":false},"unavailableSources":{"node":29,"optional":false}}}),
+  shape({"kind":"array","item":1659}),
+  shape({"kind":"object","properties":{"key":{"node":1,"optional":false},"service":{"node":1,"optional":false},"name":{"node":1,"optional":false},"website":{"node":5,"optional":true},"source":{"node":1660,"optional":false},"status":{"node":1664,"optional":false}}}),
+  shape({"kind":"union","choices":[1661,85,614,1662,1663]}),
   shape({"kind":"literal","value":"machine"}),
   shape({"kind":"literal","value":"first-party"}),
   shape({"kind":"literal","value":"registry"}),
-  shape({"kind":"union","choices":[336,1663,1664]}),
+  shape({"kind":"union","choices":[336,1665,1666]}),
   shape({"kind":"literal","value":"not-connected"}),
   shape({"kind":"literal","value":"broken"}),
   shape({"kind":"object","properties":{"url":{"node":1,"optional":false},"siteUrl":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"drawing":{"node":171,"optional":false},"background":{"node":1,"optional":false},"soul":{"node":171,"optional":false}}}),
-  shape({"kind":"object","properties":{"commandProtocol":{"node":1668,"optional":false},"commands":{"node":1669,"optional":false},"resets":{"node":1696,"optional":true}}}),
+  shape({"kind":"object","properties":{"commandProtocol":{"node":1670,"optional":false},"commands":{"node":1671,"optional":false},"resets":{"node":1698,"optional":true}}}),
   shape({"kind":"literal","value":2}),
-  shape({"kind":"array","item":1670}),
-  shape({"kind":"object","properties":{"threads":{"node":1671,"optional":true},"tasks":{"node":1675,"optional":true},"modelSelection":{"node":1678,"optional":true},"id":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"roomName":{"node":5,"optional":true},"returnRoomId":{"node":1,"optional":false},"returnRoomName":{"node":5,"optional":true},"parentRoomId":{"node":5,"optional":true},"agentId":{"node":1,"optional":false},"sourceMessageId":{"node":1,"optional":false},"from":{"node":1680,"optional":true},"operatorAgent":{"node":19,"optional":true},"turnRequestId":{"node":1,"optional":false},"action":{"node":1682,"optional":false},"reason":{"node":1,"optional":false},"ask":{"node":1685,"optional":true},"scheduleId":{"node":5,"optional":true},"offlineSeconds":{"node":16,"optional":true},"rootCommandId":{"node":1,"optional":false},"parentCommandId":{"node":5,"optional":true},"rootSourceMessageId":{"node":1,"optional":false},"agentDepth":{"node":17,"optional":false},"private":{"node":19,"optional":true},"source":{"node":1687,"optional":false},"createdAt":{"node":17,"optional":false}}}),
-  shape({"kind":"union","choices":[6,1672]}),
-  shape({"kind":"object","properties":{"corners":{"node":1673,"optional":false}}}),
-  shape({"kind":"array","item":1674}),
+  shape({"kind":"array","item":1672}),
+  shape({"kind":"object","properties":{"threads":{"node":1673,"optional":true},"tasks":{"node":1677,"optional":true},"modelSelection":{"node":1680,"optional":true},"id":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"roomName":{"node":5,"optional":true},"returnRoomId":{"node":1,"optional":false},"returnRoomName":{"node":5,"optional":true},"parentRoomId":{"node":5,"optional":true},"agentId":{"node":1,"optional":false},"sourceMessageId":{"node":1,"optional":false},"from":{"node":1682,"optional":true},"operatorAgent":{"node":19,"optional":true},"turnRequestId":{"node":1,"optional":false},"action":{"node":1684,"optional":false},"reason":{"node":1,"optional":false},"ask":{"node":1687,"optional":true},"scheduleId":{"node":5,"optional":true},"offlineSeconds":{"node":16,"optional":true},"rootCommandId":{"node":1,"optional":false},"parentCommandId":{"node":5,"optional":true},"rootSourceMessageId":{"node":1,"optional":false},"agentDepth":{"node":17,"optional":false},"private":{"node":19,"optional":true},"source":{"node":1689,"optional":false},"createdAt":{"node":17,"optional":false}}}),
+  shape({"kind":"union","choices":[6,1674]}),
+  shape({"kind":"object","properties":{"corners":{"node":1675,"optional":false}}}),
+  shape({"kind":"array","item":1676}),
   shape({"kind":"object","properties":{"cornerId":{"node":1,"optional":false},"parentRoomId":{"node":1,"optional":false},"name":{"node":5,"optional":true},"objective":{"node":5,"optional":true},"createdBy":{"node":1,"optional":false},"archived":{"node":32,"optional":false},"closedAt":{"node":16,"optional":true},"pullRequestNumber":{"node":16,"optional":true},"mergeCommitSha":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1676]}),
-  shape({"kind":"array","item":1677}),
+  shape({"kind":"union","choices":[6,1678]}),
+  shape({"kind":"array","item":1679}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"title":{"node":1,"optional":false},"objective":{"node":5,"optional":true},"assigneeHandle":{"node":5,"optional":true},"assigneeName":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1679]}),
-  shape({"kind":"object","properties":{"model":{"node":5,"optional":true},"effort":{"node":5,"optional":true},"fastMode":{"node":19,"optional":true}}}),
   shape({"kind":"union","choices":[6,1681]}),
+  shape({"kind":"object","properties":{"model":{"node":5,"optional":true},"effort":{"node":5,"optional":true},"fastMode":{"node":19,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1683]}),
   shape({"kind":"object","properties":{"agent":{"node":1,"optional":false},"place":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[1683,1684]}),
+  shape({"kind":"union","choices":[1685,1686]}),
   shape({"kind":"literal","value":"input"}),
   shape({"kind":"literal","value":"restart"}),
-  shape({"kind":"union","choices":[6,1686]}),
+  shape({"kind":"union","choices":[6,1688]}),
   shape({"kind":"object","properties":{"question":{"node":1,"optional":false},"brief":{"node":5,"optional":true},"options":{"node":29,"optional":false},"recommended":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1688,1693]}),
-  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"cursor":{"node":5,"optional":true},"authorId":{"node":1,"optional":false},"authorHandle":{"node":5,"optional":true},"createdAt":{"node":17,"optional":false},"type":{"node":1,"optional":false},"body":{"node":1,"optional":false},"route":{"node":1689,"optional":true},"replyAddress":{"node":1680,"optional":true},"agentAuthor":{"node":19,"optional":true},"replyToMessageId":{"node":5,"optional":true},"replyToAuthorId":{"node":5,"optional":true},"replyToAuthorName":{"node":5,"optional":true},"replyToExcerpt":{"node":5,"optional":true},"rootMessageId":{"node":5,"optional":true},"requestId":{"node":5,"optional":true},"requestAuthorId":{"node":5,"optional":true},"agentHopCount":{"node":16,"optional":true},"messageLink":{"node":5,"optional":true},"attachments":{"node":1691,"optional":false},"systemEvent":{"node":144,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1690]}),
-  shape({"kind":"object","properties":{"from":{"node":1681,"optional":false},"to":{"node":1681,"optional":false}}}),
-  shape({"kind":"array","item":1692}),
+  shape({"kind":"intersection","choices":[1690,1695]}),
+  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"cursor":{"node":5,"optional":true},"authorId":{"node":1,"optional":false},"authorHandle":{"node":5,"optional":true},"createdAt":{"node":17,"optional":false},"type":{"node":1,"optional":false},"body":{"node":1,"optional":false},"route":{"node":1691,"optional":true},"replyAddress":{"node":1682,"optional":true},"agentAuthor":{"node":19,"optional":true},"replyToMessageId":{"node":5,"optional":true},"replyToAuthorId":{"node":5,"optional":true},"replyToAuthorName":{"node":5,"optional":true},"replyToExcerpt":{"node":5,"optional":true},"rootMessageId":{"node":5,"optional":true},"requestId":{"node":5,"optional":true},"requestAuthorId":{"node":5,"optional":true},"agentHopCount":{"node":16,"optional":true},"messageLink":{"node":5,"optional":true},"attachments":{"node":1693,"optional":false},"systemEvent":{"node":144,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1692]}),
+  shape({"kind":"object","properties":{"from":{"node":1683,"optional":false},"to":{"node":1683,"optional":false}}}),
+  shape({"kind":"array","item":1694}),
   shape({"kind":"object","properties":{"attachmentId":{"node":5,"optional":true},"url":{"node":1,"optional":false},"expired":{"node":19,"optional":true},"name":{"node":5,"optional":true},"mimeType":{"node":5,"optional":true},"size":{"node":16,"optional":true},"thumbnailUrl":{"node":5,"optional":true},"sha256":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"institutionalContext":{"node":5,"optional":true},"conversationContext":{"node":5,"optional":true},"conversationWindow":{"node":5,"optional":true},"openAsks":{"node":5,"optional":true},"openAsksChanged":{"node":5,"optional":true},"contextSeen":{"node":1694,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1695]}),
-  shape({"kind":"object","properties":{"messageId":{"node":5,"optional":true},"createdAt":{"node":5,"optional":true},"briefRevision":{"node":16,"optional":true},"memberVersion":{"node":5,"optional":true},"openAsksVersion":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"institutionalContext":{"node":5,"optional":true},"conversationContext":{"node":5,"optional":true},"conversationWindow":{"node":5,"optional":true},"openAsks":{"node":5,"optional":true},"openAsksChanged":{"node":5,"optional":true},"contextSeen":{"node":1696,"optional":true}}}),
   shape({"kind":"union","choices":[6,1697]}),
-  shape({"kind":"array","item":1698}),
+  shape({"kind":"object","properties":{"messageId":{"node":5,"optional":true},"createdAt":{"node":5,"optional":true},"briefRevision":{"node":16,"optional":true},"memberVersion":{"node":5,"optional":true},"openAsksVersion":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1699]}),
+  shape({"kind":"array","item":1700}),
   shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"id":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1491,1700]}),
+  shape({"kind":"intersection","choices":[1491,1702]}),
   shape({"kind":"object","properties":{"roomId":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"soul":{"node":1702,"optional":true},"model":{"node":5,"optional":true},"effort":{"node":5,"optional":true},"fastMode":{"node":19,"optional":true},"commands":{"node":1704,"optional":false},"yoloMode":{"node":32,"optional":false},"isReviewer":{"node":32,"optional":false},"reviewerHandle":{"node":5,"optional":true},"registryMcpRoutes":{"node":1706,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1703]}),
+  shape({"kind":"object","properties":{"soul":{"node":1704,"optional":true},"model":{"node":5,"optional":true},"effort":{"node":5,"optional":true},"fastMode":{"node":19,"optional":true},"commands":{"node":1706,"optional":false},"yoloMode":{"node":32,"optional":false},"isReviewer":{"node":32,"optional":false},"reviewerHandle":{"node":5,"optional":true},"registryMcpRoutes":{"node":1708,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1705]}),
   shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"instructions":{"node":1,"optional":false}}}),
-  shape({"kind":"array","item":1705}),
+  shape({"kind":"array","item":1707}),
   shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"description":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1707]}),
-  shape({"kind":"array","item":1708}),
+  shape({"kind":"union","choices":[6,1709]}),
+  shape({"kind":"array","item":1710}),
   shape({"kind":"object","properties":{"connectorId":{"node":1,"optional":false},"serverName":{"node":1,"optional":false},"displayName":{"node":1,"optional":false},"routeName":{"node":1,"optional":false},"target":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1710,"optional":false},"observedAt":{"node":16,"optional":true},"releaseVersion":{"node":5,"optional":true},"sourceSha":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[467,468,1711]}),
+  shape({"kind":"object","properties":{"status":{"node":1712,"optional":false},"observedAt":{"node":16,"optional":true},"releaseVersion":{"node":5,"optional":true},"sourceSha":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[467,468,1713]}),
   shape({"kind":"literal","value":"dormant"}),
-  shape({"kind":"object","properties":{"status":{"node":1713,"optional":false},"generation":{"node":16,"optional":true}}}),
-  shape({"kind":"union","choices":[494,1714,1715]}),
+  shape({"kind":"object","properties":{"status":{"node":1715,"optional":false},"generation":{"node":16,"optional":true}}}),
+  shape({"kind":"union","choices":[494,1716,1717]}),
   shape({"kind":"literal","value":"valid"}),
   shape({"kind":"literal","value":"invalid"}),
   shape({"kind":"union","choices":[53,823]}),
-  shape({"kind":"intersection","choices":[1491,1718]}),
+  shape({"kind":"intersection","choices":[1491,1720]}),
   shape({"kind":"object","properties":{"ref":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"metadata":{"node":1720,"optional":false},"grants":{"node":1724,"optional":false},"ledger":{"node":1726,"optional":false}}}),
-  shape({"kind":"object","properties":{"reference":{"node":1,"optional":false},"service":{"node":502,"optional":false},"label":{"node":1,"optional":false},"fieldNames":{"node":29,"optional":false},"allowedHosts":{"node":29,"optional":false},"loginHosts":{"node":34,"optional":true},"faviconDomain":{"node":5,"optional":true},"keyName":{"node":5,"optional":true},"githubRepositories":{"node":1721,"optional":true},"credentialKind":{"node":5,"optional":true},"expiresAt":{"node":16,"optional":true},"createdAt":{"node":17,"optional":false},"stale":{"node":32,"optional":false},"state":{"node":1007,"optional":false}}}),
-  shape({"kind":"union","choices":[6,1722]}),
-  shape({"kind":"array","item":1723}),
-  shape({"kind":"object","properties":{"id":{"node":17,"optional":false},"fullName":{"node":1,"optional":false},"defaultBranch":{"node":1,"optional":false},"private":{"node":32,"optional":false}}}),
+  shape({"kind":"object","properties":{"metadata":{"node":1722,"optional":false},"grants":{"node":1726,"optional":false},"ledger":{"node":1728,"optional":false}}}),
+  shape({"kind":"object","properties":{"reference":{"node":1,"optional":false},"service":{"node":502,"optional":false},"label":{"node":1,"optional":false},"fieldNames":{"node":29,"optional":false},"allowedHosts":{"node":29,"optional":false},"loginHosts":{"node":34,"optional":true},"faviconDomain":{"node":5,"optional":true},"keyName":{"node":5,"optional":true},"githubRepositories":{"node":1723,"optional":true},"credentialKind":{"node":5,"optional":true},"expiresAt":{"node":16,"optional":true},"createdAt":{"node":17,"optional":false},"stale":{"node":32,"optional":false},"state":{"node":1007,"optional":false}}}),
+  shape({"kind":"union","choices":[6,1724]}),
   shape({"kind":"array","item":1725}),
-  shape({"kind":"object","properties":{"grantId":{"node":1,"optional":false},"credentialRef":{"node":1,"optional":false},"createdAt":{"node":17,"optional":false},"revokedAt":{"node":16,"optional":true},"revokingAt":{"node":16,"optional":true},"rateLimitPerHour":{"node":16,"optional":true},"spendCapUsd":{"node":16,"optional":true}}}),
+  shape({"kind":"object","properties":{"id":{"node":17,"optional":false},"fullName":{"node":1,"optional":false},"defaultBranch":{"node":1,"optional":false},"private":{"node":32,"optional":false}}}),
   shape({"kind":"array","item":1727}),
+  shape({"kind":"object","properties":{"grantId":{"node":1,"optional":false},"credentialRef":{"node":1,"optional":false},"createdAt":{"node":17,"optional":false},"revokedAt":{"node":16,"optional":true},"revokingAt":{"node":16,"optional":true},"rateLimitPerHour":{"node":16,"optional":true},"spendCapUsd":{"node":16,"optional":true}}}),
+  shape({"kind":"array","item":1729}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"timestamp":{"node":17,"optional":false},"action":{"node":1,"optional":false},"actor":{"node":5,"optional":true},"status":{"node":16,"optional":true},"bytes":{"node":16,"optional":true},"anomaly":{"node":19,"optional":true},"anomalyReason":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"assignments":{"node":1729,"optional":false}}}),
-  shape({"kind":"array","item":1730}),
-  shape({"kind":"union","choices":[1731,1744,1746,1748,1750,1752]}),
-  shape({"kind":"object","properties":{"kind":{"node":13,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1732,"optional":false},"pairingGeneration":{"node":16,"optional":true},"registryServerName":{"node":5,"optional":true},"registryVersion":{"node":5,"optional":true},"registryManifest":{"node":1733,"optional":true},"forceReloginProvider":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"assignments":{"node":1731,"optional":false}}}),
+  shape({"kind":"array","item":1732}),
+  shape({"kind":"union","choices":[1733,1746,1748,1750,1752,1754]}),
+  shape({"kind":"object","properties":{"kind":{"node":13,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1734,"optional":false},"pairingGeneration":{"node":16,"optional":true},"registryServerName":{"node":5,"optional":true},"registryVersion":{"node":5,"optional":true},"registryManifest":{"node":1735,"optional":true},"forceReloginProvider":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[309,310,311,312,313,314,315,316]}),
-  shape({"kind":"union","choices":[6,1734]}),
-  shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"version":{"node":1,"optional":false},"title":{"node":5,"optional":true},"description":{"node":5,"optional":true},"websiteUrl":{"node":5,"optional":true},"repository":{"node":1735,"optional":true},"remotes":{"node":1737,"optional":false},"packages":{"node":1742,"optional":false},"secretInputNames":{"node":29,"optional":false}}}),
   shape({"kind":"union","choices":[6,1736]}),
+  shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"version":{"node":1,"optional":false},"title":{"node":5,"optional":true},"description":{"node":5,"optional":true},"websiteUrl":{"node":5,"optional":true},"repository":{"node":1737,"optional":true},"remotes":{"node":1739,"optional":false},"packages":{"node":1744,"optional":false},"secretInputNames":{"node":29,"optional":false}}}),
+  shape({"kind":"union","choices":[6,1738]}),
   shape({"kind":"object","properties":{"url":{"node":5,"optional":true},"source":{"node":5,"optional":true}}}),
-  shape({"kind":"array","item":1738}),
-  shape({"kind":"object","properties":{"type":{"node":1739,"optional":false},"url":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[1740,1741]}),
+  shape({"kind":"array","item":1740}),
+  shape({"kind":"object","properties":{"type":{"node":1741,"optional":false},"url":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[1742,1743]}),
   shape({"kind":"literal","value":"streamable-http"}),
   shape({"kind":"literal","value":"sse"}),
-  shape({"kind":"array","item":1743}),
+  shape({"kind":"array","item":1745}),
   shape({"kind":"object","properties":{"registryType":{"node":5,"optional":true},"identifier":{"node":5,"optional":true},"version":{"node":5,"optional":true},"transport":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"kind":{"node":1745,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1732,"optional":false},"githubReference":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"kind":{"node":1747,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1734,"optional":false},"githubReference":{"node":5,"optional":true}}}),
   shape({"kind":"literal","value":"sync"}),
-  shape({"kind":"object","properties":{"kind":{"node":1747,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1732,"optional":false}}}),
+  shape({"kind":"object","properties":{"kind":{"node":1749,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1734,"optional":false}}}),
   shape({"kind":"literal","value":"refresh-google-grant"}),
-  shape({"kind":"object","properties":{"kind":{"node":1749,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1732,"optional":false},"reference":{"node":1,"optional":false}}}),
+  shape({"kind":"object","properties":{"kind":{"node":1751,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1734,"optional":false},"reference":{"node":1,"optional":false}}}),
   shape({"kind":"literal","value":"revoke-grants"}),
-  shape({"kind":"object","properties":{"kind":{"node":1751,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1732,"optional":false},"pairingGeneration":{"node":16,"optional":true}}}),
+  shape({"kind":"object","properties":{"kind":{"node":1753,"optional":false},"connectorId":{"node":1,"optional":false},"connectorType":{"node":1734,"optional":false},"pairingGeneration":{"node":16,"optional":true}}}),
   shape({"kind":"literal","value":"uninstall"}),
-  shape({"kind":"object","properties":{"kind":{"node":1753,"optional":false},"connectorId":{"node":1,"optional":false},"id":{"node":1,"optional":false},"service":{"node":1754,"optional":false},"event":{"node":1,"optional":false},"receiverUrl":{"node":1,"optional":false},"operation":{"node":1554,"optional":false},"providerId":{"node":5,"optional":true},"signingSecret":{"node":5,"optional":true},"accountContext":{"node":5,"optional":true},"livemode":{"node":19,"optional":true}}}),
+  shape({"kind":"object","properties":{"kind":{"node":1755,"optional":false},"connectorId":{"node":1,"optional":false},"id":{"node":1,"optional":false},"service":{"node":1756,"optional":false},"event":{"node":1,"optional":false},"receiverUrl":{"node":1,"optional":false},"operation":{"node":1556,"optional":false},"providerId":{"node":5,"optional":true},"signingSecret":{"node":5,"optional":true},"accountContext":{"node":5,"optional":true},"livemode":{"node":19,"optional":true}}}),
   shape({"kind":"literal","value":"provider-webhook"}),
-  shape({"kind":"union","choices":[1755,1756]}),
+  shape({"kind":"union","choices":[1757,1758]}),
   shape({"kind":"literal","value":"linear"}),
   shape({"kind":"literal","value":"stripe"}),
-  shape({"kind":"intersection","choices":[1491,1758]}),
+  shape({"kind":"intersection","choices":[1491,1760]}),
   shape({"kind":"object","properties":{"connectorId":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"connections":{"node":1760,"optional":false}}}),
-  shape({"kind":"array","item":1720}),
-  shape({"kind":"intersection","choices":[1494,1762]}),
+  shape({"kind":"object","properties":{"connections":{"node":1762,"optional":false}}}),
+  shape({"kind":"array","item":1722}),
+  shape({"kind":"intersection","choices":[1494,1764]}),
   shape({"kind":"object","properties":{"after":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"dispatchVersion":{"node":1764,"optional":true},"items":{"node":1765,"optional":false},"cursor":{"node":5,"optional":true},"closeRequested":{"node":19,"optional":true}}}),
+  shape({"kind":"object","properties":{"dispatchVersion":{"node":1766,"optional":true},"items":{"node":1767,"optional":false},"cursor":{"node":5,"optional":true},"closeRequested":{"node":19,"optional":true}}}),
   shape({"kind":"union","choices":[6,952]}),
-  shape({"kind":"array","item":1688}),
-  shape({"kind":"object","properties":{"implementerAgentId":{"node":5,"optional":true},"cornerId":{"node":1,"optional":false},"openedFromCornerId":{"node":5,"optional":true},"archived":{"node":19,"optional":true},"parentRoomId":{"node":5,"optional":true},"objective":{"node":1,"optional":false},"brief":{"node":1767,"optional":true},"title":{"node":5,"optional":true},"titleGenerated":{"node":19,"optional":true},"kind":{"node":414,"optional":true},"featureBranch":{"node":5,"optional":true},"requestId":{"node":5,"optional":true},"closeRequested":{"node":32,"optional":false},"held":{"node":19,"optional":true},"holds":{"node":1773,"optional":true},"lifecycle":{"node":518,"optional":true},"mergeApproval":{"node":1776,"optional":true},"state":{"node":1778,"optional":true},"activity":{"node":1779,"optional":true},"lastMessage":{"node":1780,"optional":true},"awaiting":{"node":1783,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1768]}),
-  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"revision":{"node":17,"optional":false},"spec":{"node":1,"optional":false},"repositoryWork":{"node":19,"optional":true},"approval":{"node":1769,"optional":true},"change":{"node":5,"optional":true},"authorId":{"node":1,"optional":false},"sourceRoomId":{"node":1,"optional":false},"sourceMessageId":{"node":5,"optional":true},"attachments":{"node":1771,"optional":false}}}),
+  shape({"kind":"array","item":1690}),
+  shape({"kind":"object","properties":{"implementerAgentId":{"node":5,"optional":true},"cornerId":{"node":1,"optional":false},"openedFromCornerId":{"node":5,"optional":true},"archived":{"node":19,"optional":true},"parentRoomId":{"node":5,"optional":true},"objective":{"node":1,"optional":false},"brief":{"node":1769,"optional":true},"title":{"node":5,"optional":true},"titleGenerated":{"node":19,"optional":true},"kind":{"node":414,"optional":true},"featureBranch":{"node":5,"optional":true},"requestId":{"node":5,"optional":true},"closeRequested":{"node":32,"optional":false},"held":{"node":19,"optional":true},"holds":{"node":1775,"optional":true},"lifecycle":{"node":518,"optional":true},"mergeApproval":{"node":1778,"optional":true},"state":{"node":1780,"optional":true},"activity":{"node":1781,"optional":true},"lastMessage":{"node":1782,"optional":true},"awaiting":{"node":1785,"optional":true}}}),
   shape({"kind":"union","choices":[6,1770]}),
-  shape({"kind":"object","properties":{"kind":{"node":1604,"optional":true},"replyToMessageId":{"node":423,"optional":true},"replyToAttachmentIds":{"node":34,"optional":true},"replyToCreatedAt":{"node":423,"optional":true},"approvedAt":{"node":5,"optional":true},"sourceMessageId":{"node":1,"optional":false},"text":{"node":1,"optional":false},"approvedBy":{"node":1,"optional":false},"approverName":{"node":1,"optional":false}}}),
-  shape({"kind":"array","item":1772}),
+  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"revision":{"node":17,"optional":false},"spec":{"node":1,"optional":false},"repositoryWork":{"node":19,"optional":true},"approval":{"node":1771,"optional":true},"change":{"node":5,"optional":true},"authorId":{"node":1,"optional":false},"sourceRoomId":{"node":1,"optional":false},"sourceMessageId":{"node":5,"optional":true},"attachments":{"node":1773,"optional":false}}}),
+  shape({"kind":"union","choices":[6,1772]}),
+  shape({"kind":"object","properties":{"kind":{"node":1606,"optional":true},"replyToMessageId":{"node":423,"optional":true},"replyToAttachmentIds":{"node":34,"optional":true},"replyToCreatedAt":{"node":423,"optional":true},"approvedAt":{"node":5,"optional":true},"sourceMessageId":{"node":1,"optional":false},"text":{"node":1,"optional":false},"approvedBy":{"node":1,"optional":false},"approverName":{"node":1,"optional":false}}}),
+  shape({"kind":"array","item":1774}),
   shape({"kind":"object","properties":{"objectId":{"node":1,"optional":false},"title":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"required":{"node":32,"optional":false},"mime":{"node":1,"optional":false},"sha256":{"node":1,"optional":false},"size":{"node":17,"optional":false}}}),
-  shape({"kind":"union","choices":[6,1774]}),
-  shape({"kind":"array","item":1775}),
+  shape({"kind":"union","choices":[6,1776]}),
+  shape({"kind":"array","item":1777}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"actorId":{"node":1,"optional":false},"holderId":{"node":1,"optional":false},"holderName":{"node":1,"optional":false},"standing":{"node":460,"optional":false},"setAt":{"node":1,"optional":false},"sourceMessageId":{"node":423,"optional":true},"sourceAuthorId":{"node":423,"optional":true},"sourceAuthorName":{"node":423,"optional":true},"sourceText":{"node":423,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1777]}),
+  shape({"kind":"union","choices":[6,1779]}),
   shape({"kind":"object","properties":{"pullRequestNumber":{"node":17,"optional":false},"headSha":{"node":1,"optional":false}}}),
   shape({"kind":"union","choices":[6,258,259,260,261,262]}),
   shape({"kind":"union","choices":[6,794,261]}),
-  shape({"kind":"union","choices":[6,1781]}),
-  shape({"kind":"object","properties":{"authorId":{"node":1,"optional":false},"createdAt":{"node":1,"optional":false},"type":{"node":1782,"optional":false},"excerpt":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[6,1783]}),
+  shape({"kind":"object","properties":{"authorId":{"node":1,"optional":false},"createdAt":{"node":1,"optional":false},"type":{"node":1784,"optional":false},"excerpt":{"node":1,"optional":false}}}),
   shape({"kind":"union","choices":[128,142,131]}),
   shape({"kind":"union","choices":[6,411]}),
-  shape({"kind":"object","properties":{"storageRooms":{"node":1785,"optional":true},"workspaceIds":{"node":29,"optional":false},"pendingRooms":{"node":1788,"optional":true},"rooms":{"node":1791,"optional":false}}}),
-  shape({"kind":"union","choices":[6,1786]}),
-  shape({"kind":"array","item":1787}),
+  shape({"kind":"object","properties":{"storageRooms":{"node":1787,"optional":true},"workspaceIds":{"node":29,"optional":false},"pendingRooms":{"node":1790,"optional":true},"rooms":{"node":1793,"optional":false}}}),
+  shape({"kind":"union","choices":[6,1788]}),
+  shape({"kind":"array","item":1789}),
   shape({"kind":"object","properties":{"workspaceId":{"node":5,"optional":true},"roomId":{"node":1,"optional":false},"archived":{"node":32,"optional":false},"landedHeadSha":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1789]}),
-  shape({"kind":"array","item":1790}),
-  shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"parentRoomId":{"node":5,"optional":true},"openedBy":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1791]}),
   shape({"kind":"array","item":1792}),
+  shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"parentRoomId":{"node":5,"optional":true},"openedBy":{"node":5,"optional":true}}}),
+  shape({"kind":"array","item":1794}),
   shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"archived":{"node":32,"optional":false},"repositoryRevision":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,1794]}),
+  shape({"kind":"intersection","choices":[1491,1796]}),
   shape({"kind":"object","properties":{"connectorId":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1796,"optional":false},"credentials":{"node":1797,"optional":true}}}),
+  shape({"kind":"object","properties":{"status":{"node":1798,"optional":false},"credentials":{"node":1799,"optional":true}}}),
   shape({"kind":"union","choices":[208,1475]}),
-  shape({"kind":"union","choices":[6,1798]}),
+  shape({"kind":"union","choices":[6,1800]}),
   shape({"kind":"object","properties":{"accessToken":{"node":1,"optional":false},"expiresAt":{"node":17,"optional":false},"accountEmail":{"node":5,"optional":true},"scopes":{"node":29,"optional":false}}}),
   shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"currentIdentityId":{"node":1,"optional":false},"predecessors":{"node":29,"optional":false}}}),
   shape({"kind":"intersection","choices":[1485,1486]}),
-  shape({"kind":"object","properties":{"snapshotRevision":{"node":17,"optional":false},"text":{"node":1,"optional":false},"itemIds":{"node":29,"optional":false},"totalBytes":{"node":17,"optional":false},"omitted":{"node":222,"optional":false},"embeddingMs":{"node":16,"optional":true},"embeddingOutcome":{"node":1803,"optional":true}}}),
-  shape({"kind":"union","choices":[6,618,1804,1805,1806]}),
+  shape({"kind":"object","properties":{"snapshotRevision":{"node":17,"optional":false},"text":{"node":1,"optional":false},"itemIds":{"node":29,"optional":false},"totalBytes":{"node":17,"optional":false},"omitted":{"node":222,"optional":false},"embeddingMs":{"node":16,"optional":true},"embeddingOutcome":{"node":1805,"optional":true}}}),
+  shape({"kind":"union","choices":[6,618,1806,1807,1808]}),
   shape({"kind":"literal","value":"served"}),
   shape({"kind":"literal","value":"timed-out"}),
   shape({"kind":"literal","value":"disabled"}),
   shape({"kind":"intersection","choices":[1485,1491,1486]}),
   shape({"kind":"object","properties":{"searchCalls":{"node":17,"optional":false},"searchMisses":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1810,1811]}),
+  shape({"kind":"intersection","choices":[1485,1812,1813]}),
   shape({"kind":"object","properties":{"principalId":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"missionId":{"node":1,"optional":false},"exercise":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1813,"optional":false},"reason":{"node":5,"optional":true},"generation":{"node":16,"optional":true}}}),
-  shape({"kind":"union","choices":[268,494,1814]}),
+  shape({"kind":"object","properties":{"status":{"node":1815,"optional":false},"reason":{"node":5,"optional":true},"generation":{"node":16,"optional":true}}}),
+  shape({"kind":"union","choices":[268,494,1816]}),
   shape({"kind":"literal","value":"authorized"}),
-  shape({"kind":"object","properties":{"owedMentions":{"node":1816,"optional":false}}}),
-  shape({"kind":"array","item":1817}),
+  shape({"kind":"object","properties":{"owedMentions":{"node":1818,"optional":false}}}),
+  shape({"kind":"array","item":1819}),
   shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"messageId":{"node":1,"optional":false},"memberId":{"node":1,"optional":false},"replyRule":{"node":1,"optional":false},"idempotencyKey":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1810,1819]}),
+  shape({"kind":"intersection","choices":[1485,1812,1821]}),
   shape({"kind":"object","properties":{"permissionId":{"node":1,"optional":false},"actionId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1494,1821]}),
-  shape({"kind":"object","properties":{"pullRequest":{"node":1822,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1494,1823]}),
+  shape({"kind":"object","properties":{"pullRequest":{"node":1824,"optional":true}}}),
   shape({"kind":"union","choices":[6,1,17]}),
-  shape({"kind":"object","properties":{"stage":{"node":1824,"optional":false},"checks":{"node":1827,"optional":false},"checkCount":{"node":17,"optional":false},"checkStates":{"node":1828,"optional":false},"pullRequest":{"node":1,"optional":false},"headSha":{"node":1,"optional":false},"approved":{"node":32,"optional":false},"reviewer":{"node":502,"optional":false},"reviewerExists":{"node":32,"optional":false},"reviewerWake":{"node":1829,"optional":false},"held":{"node":32,"optional":false},"holds":{"node":1774,"optional":false},"mergeAllowed":{"node":32,"optional":false},"blockedReason":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[384,152,1825,1826]}),
+  shape({"kind":"object","properties":{"stage":{"node":1826,"optional":false},"checks":{"node":1829,"optional":false},"checkCount":{"node":17,"optional":false},"checkStates":{"node":1830,"optional":false},"pullRequest":{"node":1,"optional":false},"headSha":{"node":1,"optional":false},"approved":{"node":32,"optional":false},"reviewer":{"node":502,"optional":false},"reviewerExists":{"node":32,"optional":false},"reviewerWake":{"node":1831,"optional":false},"held":{"node":32,"optional":false},"holds":{"node":1776,"optional":false},"mergeAllowed":{"node":32,"optional":false},"blockedReason":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[384,152,1827,1828]}),
   shape({"kind":"literal","value":"building"}),
   shape({"kind":"literal","value":"checking"}),
   shape({"kind":"union","choices":[173,208,538]}),
   shape({"kind":"object","properties":{"passed":{"node":17,"optional":false},"pending":{"node":17,"optional":false},"failed":{"node":17,"optional":false},"unlisted":{"node":17,"optional":false},"pendingNames":{"node":1046,"optional":false},"failedNames":{"node":1046,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1830,"optional":false},"detail":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[806,260,1831,1832]}),
+  shape({"kind":"object","properties":{"status":{"node":1832,"optional":false},"detail":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[806,260,1833,1834]}),
   shape({"kind":"literal","value":"unconfigured"}),
   shape({"kind":"literal","value":"dispatched"}),
-  shape({"kind":"intersection","choices":[1485,1834]}),
+  shape({"kind":"intersection","choices":[1485,1836]}),
   shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"openedCornerId":{"node":5,"optional":true},"completed":{"node":32,"optional":false},"outcome":{"node":1836,"optional":true},"failureReason":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"openedCornerId":{"node":5,"optional":true},"completed":{"node":32,"optional":false},"outcome":{"node":1838,"optional":true},"failureReason":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,173,486]}),
-  shape({"kind":"intersection","choices":[1485,1810]}),
+  shape({"kind":"intersection","choices":[1485,1812]}),
   shape({"kind":"object","properties":{"workspaceId":{"node":1,"optional":false},"role":{"node":1380,"optional":true},"member":{"node":32,"optional":false},"principalKind":{"node":414,"optional":true},"archived":{"node":32,"optional":false},"mayAddressAgent":{"node":19,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,1840,1841]}),
+  shape({"kind":"intersection","choices":[1485,1842,1843]}),
   shape({"kind":"object","properties":{"after":{"node":5,"optional":true},"limit":{"node":16,"optional":true}}}),
-  shape({"kind":"object","properties":{"window":{"node":1842,"optional":true},"before":{"node":5,"optional":true},"narrationRequestId":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1843,1844,1845]}),
+  shape({"kind":"object","properties":{"window":{"node":1844,"optional":true},"before":{"node":5,"optional":true},"narrationRequestId":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1845,1846,1847]}),
   shape({"kind":"literal","value":"recent"}),
   shape({"kind":"literal","value":"earliest"}),
   shape({"kind":"literal","value":"continuity"}),
-  shape({"kind":"intersection","choices":[1763,1847]}),
+  shape({"kind":"intersection","choices":[1765,1849]}),
   shape({"kind":"object","properties":{"savedNarration":{"node":34,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,1849]}),
+  shape({"kind":"intersection","choices":[1485,1851]}),
   shape({"kind":"object","properties":{"write":{"node":19,"optional":true}}}),
   shape({"kind":"object","properties":{"token":{"node":1,"optional":false},"expiresAt":{"node":17,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1796,"optional":false},"connectedTypes":{"node":34,"optional":true},"credentialsByType":{"node":1852,"optional":true},"credentials":{"node":1855,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1853]}),
-  shape({"kind":"object","properties":{},"index":1854}),
+  shape({"kind":"object","properties":{"status":{"node":1798,"optional":false},"connectedTypes":{"node":34,"optional":true},"credentialsByType":{"node":1854,"optional":true},"credentials":{"node":1857,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1855]}),
+  shape({"kind":"object","properties":{},"index":1856}),
   shape({"kind":"object","properties":{"accessToken":{"node":1,"optional":false},"expiresAt":{"node":17,"optional":false},"scopes":{"node":29,"optional":false}}}),
-  shape({"kind":"union","choices":[6,1856]}),
+  shape({"kind":"union","choices":[6,1858]}),
   shape({"kind":"object","properties":{"accessToken":{"node":1,"optional":false},"expiresAt":{"node":17,"optional":false},"scopes":{"node":29,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1840]}),
-  shape({"kind":"intersection","choices":[1485,1859]}),
+  shape({"kind":"intersection","choices":[1485,1842]}),
+  shape({"kind":"intersection","choices":[1485,1861]}),
   shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"attachmentId":{"node":5,"optional":true},"offset":{"node":16,"optional":true},"requestId":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[1861,1864]}),
-  shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"body":{"node":1,"optional":false},"attachments":{"node":1691,"optional":false},"authorId":{"node":5,"optional":true},"authorHandle":{"node":5,"optional":true},"messageLink":{"node":5,"optional":true},"createdAt":{"node":16,"optional":true},"repliesTo":{"node":1862,"optional":true},"rootMessageId":{"node":5,"optional":true},"requestAuthorId":{"node":5,"optional":true},"nextOffset":{"node":16,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1863]}),
+  shape({"kind":"union","choices":[1863,1866]}),
+  shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"body":{"node":1,"optional":false},"attachments":{"node":1693,"optional":false},"authorId":{"node":5,"optional":true},"authorHandle":{"node":5,"optional":true},"messageLink":{"node":5,"optional":true},"createdAt":{"node":16,"optional":true},"repliesTo":{"node":1864,"optional":true},"rootMessageId":{"node":5,"optional":true},"requestAuthorId":{"node":5,"optional":true},"nextOffset":{"node":16,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1865]}),
   shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"authorId":{"node":5,"optional":true},"authorName":{"node":5,"optional":true},"excerpt":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"attachmentId":{"node":1,"optional":false},"messageId":{"node":502,"optional":false},"attachment":{"node":1692,"optional":false}}}),
-  shape({"kind":"object","properties":{"repositoryOnboarding":{"node":19,"optional":true},"key":{"node":5,"optional":true},"remote":{"node":5,"optional":true},"targetBranch":{"node":5,"optional":true},"resolution":{"node":1866,"optional":false},"directParticipants":{"node":34,"optional":true}}}),
+  shape({"kind":"object","properties":{"attachmentId":{"node":1,"optional":false},"messageId":{"node":502,"optional":false},"attachment":{"node":1694,"optional":false}}}),
+  shape({"kind":"object","properties":{"repositoryOnboarding":{"node":19,"optional":true},"key":{"node":5,"optional":true},"remote":{"node":5,"optional":true},"targetBranch":{"node":5,"optional":true},"resolution":{"node":1868,"optional":false},"directParticipants":{"node":34,"optional":true}}}),
   shape({"kind":"union","choices":[277,51,517]}),
   shape({"kind":"object","properties":{"targetBranch":{"node":1,"optional":false},"updatedAt":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1491,1485,1869]}),
+  shape({"kind":"intersection","choices":[1491,1485,1871]}),
   shape({"kind":"object","properties":{"targetAgentId":{"node":1,"optional":false},"controllerAgentId":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1871,1486,1485]}),
+  shape({"kind":"intersection","choices":[1873,1486,1485]}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"chain":{"node":650,"optional":true}}}),
-  shape({"kind":"union","choices":[1873,1876]}),
-  shape({"kind":"object","properties":{"totalUsd":{"node":1,"optional":false},"coins":{"node":648,"optional":false},"unreadChains":{"node":1874,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1875]}),
+  shape({"kind":"union","choices":[1875,1878]}),
+  shape({"kind":"object","properties":{"totalUsd":{"node":1,"optional":false},"coins":{"node":648,"optional":false},"unreadChains":{"node":1876,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1877]}),
   shape({"kind":"array","item":661}),
-  shape({"kind":"object","properties":{"status":{"node":1877,"optional":false},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"status":{"node":1879,"optional":false},"grantId":{"node":5,"optional":true}}}),
   shape({"kind":"literal","value":"permission-required"}),
-  shape({"kind":"intersection","choices":[1879,1486,1485]}),
+  shape({"kind":"intersection","choices":[1881,1486,1485]}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[1881,1882]}),
+  shape({"kind":"union","choices":[1883,1884]}),
   shape({"kind":"object","properties":{"chains":{"node":659,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1877,"optional":false},"grantId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1884,1486,1485]}),
+  shape({"kind":"object","properties":{"status":{"node":1879,"optional":false},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1886,1486,1485]}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"limit":{"node":16,"optional":true}}}),
-  shape({"kind":"union","choices":[1886,1887]}),
+  shape({"kind":"union","choices":[1888,1889]}),
   shape({"kind":"object","properties":{"entries":{"node":1101,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1877,"optional":false},"grantId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1889,1486,1485]}),
+  shape({"kind":"object","properties":{"status":{"node":1879,"optional":false},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1891,1486,1485]}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"chain":{"node":661,"optional":false},"asset":{"node":1,"optional":false},"amount":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[1891,1892]}),
+  shape({"kind":"union","choices":[1893,1894]}),
   shape({"kind":"object","properties":{"feeUsd":{"node":502,"optional":false},"sponsored":{"node":32,"optional":false},"sufficient":{"node":32,"optional":false},"available":{"node":1,"optional":false},"asset":{"node":1,"optional":false},"chain":{"node":661,"optional":false},"unread":{"node":19,"optional":true}}}),
-  shape({"kind":"object","properties":{"status":{"node":1877,"optional":false},"grantId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1894,1486,1485]}),
+  shape({"kind":"object","properties":{"status":{"node":1879,"optional":false},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1896,1486,1485]}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[1896,1899]}),
-  shape({"kind":"object","properties":{"ownerIdentityId":{"node":502,"optional":false},"wallet":{"node":1897,"optional":false}}}),
-  shape({"kind":"union","choices":[53,1898]}),
+  shape({"kind":"union","choices":[1898,1901]}),
+  shape({"kind":"object","properties":{"ownerIdentityId":{"node":502,"optional":false},"wallet":{"node":1899,"optional":false}}}),
+  shape({"kind":"union","choices":[53,1900]}),
   shape({"kind":"object","properties":{"address":{"node":1,"optional":false},"solanaAddress":{"node":502,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1877,"optional":false},"grantId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,1485,1901]}),
+  shape({"kind":"object","properties":{"status":{"node":1879,"optional":false},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1491,1485,1903]}),
   shape({"kind":"object","properties":{"scheduleId":{"node":1,"optional":false},"revision":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1903]}),
+  shape({"kind":"intersection","choices":[1485,1905]}),
   shape({"kind":"object","properties":{"runId":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"runId":{"node":1,"optional":false},"workflowSlug":{"node":1,"optional":false},"workflowVersion":{"node":17,"optional":false},"state":{"node":1,"optional":false},"attempt":{"node":17,"optional":false},"status":{"node":1905,"optional":false},"role":{"node":5,"optional":true},"boundAgentId":{"node":5,"optional":true},"allowedOutcomes":{"node":628,"optional":false},"requiredFields":{"node":29,"optional":false},"receiptHint":{"node":5,"optional":true},"cancellation":{"node":1906,"optional":true},"contract":{"node":1111,"optional":false},"history":{"node":1908,"optional":false}}}),
+  shape({"kind":"object","properties":{"runId":{"node":1,"optional":false},"workflowSlug":{"node":1,"optional":false},"workflowVersion":{"node":17,"optional":false},"state":{"node":1,"optional":false},"attempt":{"node":17,"optional":false},"status":{"node":1907,"optional":false},"role":{"node":5,"optional":true},"boundAgentId":{"node":5,"optional":true},"allowedOutcomes":{"node":628,"optional":false},"requiredFields":{"node":29,"optional":false},"receiptHint":{"node":5,"optional":true},"cancellation":{"node":1908,"optional":true},"contract":{"node":1111,"optional":false},"history":{"node":1910,"optional":false}}}),
   shape({"kind":"union","choices":[173,174,175,44]}),
-  shape({"kind":"union","choices":[6,1907]}),
+  shape({"kind":"union","choices":[6,1909]}),
   shape({"kind":"object","properties":{"reason":{"node":1,"optional":false},"actorId":{"node":1,"optional":false}}}),
-  shape({"kind":"array","item":1909}),
-  shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"actorId":{"node":1,"optional":false},"at":{"node":17,"optional":false},"fromState":{"node":5,"optional":true},"toState":{"node":1,"optional":false},"outcome":{"node":5,"optional":true},"contents":{"node":171,"optional":true},"receipt":{"node":1139,"optional":true},"reassigned":{"node":49,"optional":true},"status":{"node":1136,"optional":true},"cancellation":{"node":1910,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1911]}),
+  shape({"kind":"array","item":1911}),
+  shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"actorId":{"node":1,"optional":false},"at":{"node":17,"optional":false},"fromState":{"node":5,"optional":true},"toState":{"node":1,"optional":false},"outcome":{"node":5,"optional":true},"contents":{"node":171,"optional":true},"receipt":{"node":1139,"optional":true},"reassigned":{"node":49,"optional":true},"status":{"node":1136,"optional":true},"cancellation":{"node":1912,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1913]}),
   shape({"kind":"object","properties":{"reason":{"node":1,"optional":false},"actorId":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1491,1913]}),
+  shape({"kind":"intersection","choices":[1491,1915]}),
   shape({"kind":"object","properties":{"workspaceId":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"members":{"node":1915,"optional":false}}}),
-  shape({"kind":"array","item":1916}),
-  shape({"kind":"intersection","choices":[1917,1931]}),
-  shape({"kind":"object","properties":{"model":{"node":423,"optional":true},"billing":{"node":1918,"optional":true},"remainingAllowance":{"node":1921,"optional":true},"reviewer":{"node":1927,"optional":true},"owner":{"node":1929,"optional":true},"machine":{"node":423,"optional":true},"online":{"node":19,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1919,1920]}),
+  shape({"kind":"object","properties":{"members":{"node":1917,"optional":false}}}),
+  shape({"kind":"array","item":1918}),
+  shape({"kind":"intersection","choices":[1919,1933]}),
+  shape({"kind":"object","properties":{"model":{"node":423,"optional":true},"billing":{"node":1920,"optional":true},"remainingAllowance":{"node":1923,"optional":true},"reviewer":{"node":1929,"optional":true},"owner":{"node":1931,"optional":true},"machine":{"node":423,"optional":true},"online":{"node":19,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1921,1922]}),
   shape({"kind":"literal","value":"subscription"}),
   shape({"kind":"literal","value":"pay-per-use"}),
-  shape({"kind":"union","choices":[6,1922]}),
-  shape({"kind":"object","properties":{"updatedAt":{"node":17,"optional":false},"windows":{"node":1923,"optional":false},"usd":{"node":16,"optional":true},"credits":{"node":16,"optional":true},"tokens":{"node":1925,"optional":true}}}),
-  shape({"kind":"array","item":1924}),
+  shape({"kind":"union","choices":[6,1924]}),
+  shape({"kind":"object","properties":{"updatedAt":{"node":17,"optional":false},"windows":{"node":1925,"optional":false},"usd":{"node":16,"optional":true},"credits":{"node":16,"optional":true},"tokens":{"node":1927,"optional":true}}}),
+  shape({"kind":"array","item":1926}),
   shape({"kind":"object","properties":{"rateLimitType":{"node":1,"optional":false},"remaining":{"node":17,"optional":false},"resetsAt":{"node":16,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1926]}),
-  shape({"kind":"object","properties":{"remaining":{"node":17,"optional":false},"resetsAt":{"node":17,"optional":false}}}),
   shape({"kind":"union","choices":[6,1928]}),
-  shape({"kind":"literal","value":"primary"}),
+  shape({"kind":"object","properties":{"remaining":{"node":17,"optional":false},"resetsAt":{"node":17,"optional":false}}}),
   shape({"kind":"union","choices":[6,1930]}),
+  shape({"kind":"literal","value":"primary"}),
+  shape({"kind":"union","choices":[6,1932]}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"handle":{"node":502,"optional":false},"name":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"kind":{"node":55,"optional":false},"name":{"node":1,"optional":false},"handle":{"node":5,"optional":true},"role":{"node":460,"optional":false},"soul":{"node":1932,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1933]}),
+  shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"kind":{"node":55,"optional":false},"name":{"node":1,"optional":false},"handle":{"node":5,"optional":true},"role":{"node":460,"optional":false},"soul":{"node":1934,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1935]}),
   shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"instructions":{"node":1,"optional":false},"avatarSeed":{"node":1,"optional":false},"avatar":{"node":5,"optional":true},"authoredBy":{"node":1,"optional":false},"updatedAt":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1486,1935]}),
-  shape({"kind":"object","properties":{"runId":{"node":1,"optional":false},"outcome":{"node":1,"optional":false},"contents":{"node":171,"optional":false},"receipt":{"node":1936,"optional":true},"attempt":{"node":16,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1485,1486,1937]}),
+  shape({"kind":"object","properties":{"runId":{"node":1,"optional":false},"outcome":{"node":1,"optional":false},"contents":{"node":171,"optional":false},"receipt":{"node":1938,"optional":true},"attempt":{"node":16,"optional":true}}}),
   shape({"kind":"union","choices":[6,1141]}),
-  shape({"kind":"union","choices":[1938,1940]}),
-  shape({"kind":"object","properties":{"runId":{"node":1,"optional":false},"state":{"node":1,"optional":false},"attempt":{"node":17,"optional":false},"status":{"node":1939,"optional":true}}}),
+  shape({"kind":"union","choices":[1940,1942]}),
+  shape({"kind":"object","properties":{"runId":{"node":1,"optional":false},"state":{"node":1,"optional":false},"attempt":{"node":17,"optional":false},"status":{"node":1941,"optional":true}}}),
   shape({"kind":"union","choices":[6,173,44]}),
   shape({"kind":"object","properties":{"alreadyAdvanced":{"node":21,"optional":false},"runId":{"node":1,"optional":false},"state":{"node":1,"optional":false},"seq":{"node":17,"optional":false},"status":{"node":1136,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,1942]}),
-  shape({"kind":"object","properties":{"connectorId":{"node":1,"optional":false},"pairingGeneration":{"node":16,"optional":true},"config":{"node":1943,"optional":true},"squireVersion":{"node":5,"optional":true},"signedInAs":{"node":5,"optional":true},"signIn":{"node":795,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1645]}),
-  shape({"kind":"intersection","choices":[1491,1945]}),
+  shape({"kind":"intersection","choices":[1491,1944]}),
+  shape({"kind":"object","properties":{"connectorId":{"node":1,"optional":false},"pairingGeneration":{"node":16,"optional":true},"config":{"node":1945,"optional":true},"squireVersion":{"node":5,"optional":true},"signedInAs":{"node":5,"optional":true},"signIn":{"node":795,"optional":true}}}),
+  shape({"kind":"union","choices":[6,1647]}),
+  shape({"kind":"intersection","choices":[1491,1947]}),
   shape({"kind":"object","properties":{"roomId":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"grants":{"node":1947,"optional":false}}}),
-  shape({"kind":"array","item":1948}),
+  shape({"kind":"object","properties":{"grants":{"node":1949,"optional":false}}}),
+  shape({"kind":"array","item":1950}),
   shape({"kind":"object","properties":{"grantId":{"node":1,"optional":false},"agentId":{"node":5,"optional":true},"workspaceId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"kind":{"node":275,"optional":false},"target":{"node":1,"optional":false},"reason":{"node":1,"optional":false},"status":{"node":285,"optional":false},"auto":{"node":32,"optional":false},"requestedBy":{"node":1,"optional":false},"requestedByName":{"node":5,"optional":true},"createdAt":{"node":17,"optional":false},"expiresAt":{"node":16,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,1950]}),
+  shape({"kind":"intersection","choices":[1491,1952]}),
   shape({"kind":"object","properties":{"roomId":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"grants":{"node":1952,"optional":false}}}),
-  shape({"kind":"array","item":1953}),
+  shape({"kind":"object","properties":{"grants":{"node":1954,"optional":false}}}),
+  shape({"kind":"array","item":1955}),
   shape({"kind":"object","properties":{"grantId":{"node":1,"optional":false},"workspaceId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"kind":{"node":275,"optional":false},"target":{"node":1,"optional":false},"capabilities":{"node":5,"optional":true},"status":{"node":285,"optional":false},"requestedBy":{"node":1,"optional":false},"requestedByName":{"node":5,"optional":true},"expiresAt":{"node":16,"optional":true},"script":{"node":288,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,1485,1955]}),
+  shape({"kind":"intersection","choices":[1491,1485,1957]}),
   shape({"kind":"object","properties":{"selfOnly":{"node":19,"optional":true}}}),
-  shape({"kind":"object","properties":{"schedules":{"node":1957,"optional":false}}}),
-  shape({"kind":"array","item":1958}),
-  shape({"kind":"object","properties":{"paused":{"node":19,"optional":true},"title":{"node":5,"optional":true},"roomId":{"node":5,"optional":true},"roomName":{"node":5,"optional":true},"workflowName":{"node":5,"optional":true},"scheduleId":{"node":1,"optional":false},"agentId":{"node":1,"optional":false},"agentHandle":{"node":5,"optional":true},"prompt":{"node":1,"optional":false},"cadence":{"node":733,"optional":false},"maxRuns":{"node":16,"optional":true},"runCount":{"node":17,"optional":false},"nextRunAt":{"node":17,"optional":false},"repliesTo":{"node":1586,"optional":true},"approvedBy":{"node":1588,"optional":true},"activeRunIds":{"node":34,"optional":true}}}),
-  shape({"kind":"object","properties":{"watches":{"node":1960,"optional":false}}}),
-  shape({"kind":"array","item":1961}),
-  shape({"kind":"object","properties":{"address":{"node":1,"optional":false},"kinds":{"node":1612,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1486,1491,1485,1963]}),
+  shape({"kind":"object","properties":{"schedules":{"node":1959,"optional":false}}}),
+  shape({"kind":"array","item":1960}),
+  shape({"kind":"object","properties":{"paused":{"node":19,"optional":true},"title":{"node":5,"optional":true},"roomId":{"node":5,"optional":true},"roomName":{"node":5,"optional":true},"workflowName":{"node":5,"optional":true},"scheduleId":{"node":1,"optional":false},"agentId":{"node":1,"optional":false},"agentHandle":{"node":5,"optional":true},"prompt":{"node":1,"optional":false},"cadence":{"node":733,"optional":false},"maxRuns":{"node":16,"optional":true},"runCount":{"node":17,"optional":false},"nextRunAt":{"node":17,"optional":false},"repliesTo":{"node":1588,"optional":true},"approvedBy":{"node":1590,"optional":true},"activeRunIds":{"node":34,"optional":true}}}),
+  shape({"kind":"object","properties":{"watches":{"node":1962,"optional":false}}}),
+  shape({"kind":"array","item":1963}),
+  shape({"kind":"object","properties":{"address":{"node":1,"optional":false},"kinds":{"node":1614,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1486,1491,1485,1965]}),
   shape({"kind":"object","properties":{"appId":{"node":1,"optional":false},"query":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"tools":{"node":1965,"optional":false},"transport":{"node":1562,"optional":true},"next":{"node":5,"optional":true},"service":{"node":5,"optional":true},"credentials":{"node":1967,"optional":true}}}),
-  shape({"kind":"array","item":1966}),
+  shape({"kind":"object","properties":{"tools":{"node":1967,"optional":false},"transport":{"node":1564,"optional":true},"next":{"node":5,"optional":true},"service":{"node":5,"optional":true},"credentials":{"node":1969,"optional":true}}}),
+  shape({"kind":"array","item":1968}),
   shape({"kind":"object","properties":{"slug":{"node":1,"optional":false},"name":{"node":1,"optional":false},"description":{"node":1,"optional":false},"inputParameters":{"node":171,"optional":true}}}),
-  shape({"kind":"union","choices":[6,1968]}),
-  shape({"kind":"array","item":1969}),
+  shape({"kind":"union","choices":[6,1970]}),
+  shape({"kind":"array","item":1971}),
   shape({"kind":"object","properties":{"reference":{"node":1,"optional":false},"allowedHosts":{"node":29,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1494,1971]}),
+  shape({"kind":"intersection","choices":[1494,1973]}),
   shape({"kind":"object","properties":{"beforeRevision":{"node":16,"optional":true},"afterRevision":{"node":16,"optional":true},"limit":{"node":16,"optional":true}}}),
-  shape({"kind":"object","properties":{"revisions":{"node":1973,"optional":false},"nextBeforeRevision":{"node":16,"optional":true}}}),
-  shape({"kind":"array","item":1768}),
-  shape({"kind":"object","properties":{"kinds":{"node":1975,"optional":false},"receipt":{"node":5,"optional":true}}}),
-  shape({"kind":"array","item":1976}),
+  shape({"kind":"object","properties":{"revisions":{"node":1975,"optional":false},"nextBeforeRevision":{"node":16,"optional":true}}}),
+  shape({"kind":"array","item":1770}),
+  shape({"kind":"object","properties":{"kinds":{"node":1977,"optional":false},"receipt":{"node":5,"optional":true}}}),
+  shape({"kind":"array","item":1978}),
   shape({"kind":"union","choices":[152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169]}),
-  shape({"kind":"intersection","choices":[1485,1978]}),
-  shape({"kind":"object","properties":{"activeOnly":{"node":19,"optional":true}}}),
   shape({"kind":"intersection","choices":[1485,1980]}),
   shape({"kind":"object","properties":{"activeOnly":{"node":19,"optional":true}}}),
-  shape({"kind":"object","properties":{"members":{"node":1982,"optional":false}}}),
-  shape({"kind":"array","item":1983}),
-  shape({"kind":"intersection","choices":[1917,1984]}),
+  shape({"kind":"intersection","choices":[1485,1982]}),
+  shape({"kind":"object","properties":{"activeOnly":{"node":19,"optional":true}}}),
+  shape({"kind":"object","properties":{"members":{"node":1984,"optional":false}}}),
+  shape({"kind":"array","item":1985}),
+  shape({"kind":"intersection","choices":[1919,1986]}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"kind":{"node":55,"optional":false},"name":{"node":1,"optional":false},"handle":{"node":502,"optional":false},"role":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"rooms":{"node":1986,"optional":false}}}),
-  shape({"kind":"array","item":1987}),
+  shape({"kind":"object","properties":{"rooms":{"node":1988,"optional":false}}}),
+  shape({"kind":"array","item":1989}),
   shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"name":{"node":1,"optional":false},"parentRoomId":{"node":5,"optional":true},"directMessage":{"node":32,"optional":false}}}),
-  shape({"kind":"object","properties":{"events":{"node":1989,"optional":false}}}),
-  shape({"kind":"array","item":1990}),
-  shape({"kind":"union","choices":[1991,1994,1997]}),
-  shape({"kind":"object","properties":{"service":{"node":758,"optional":false},"event":{"node":1992,"optional":false},"label":{"node":1993,"optional":false}}}),
+  shape({"kind":"object","properties":{"events":{"node":1991,"optional":false}}}),
+  shape({"kind":"array","item":1992}),
+  shape({"kind":"union","choices":[1993,1996,1999]}),
+  shape({"kind":"object","properties":{"service":{"node":758,"optional":false},"event":{"node":1994,"optional":false},"label":{"node":1995,"optional":false}}}),
   shape({"kind":"literal","value":"new_message"}),
   shape({"kind":"literal","value":"new message in a Slack channel"}),
-  shape({"kind":"object","properties":{"service":{"node":759,"optional":false},"event":{"node":1995,"optional":false},"label":{"node":1996,"optional":false}}}),
+  shape({"kind":"object","properties":{"service":{"node":759,"optional":false},"event":{"node":1997,"optional":false},"label":{"node":1998,"optional":false}}}),
   shape({"kind":"literal","value":"issue.created"}),
   shape({"kind":"literal","value":"new issue in Linear"}),
-  shape({"kind":"object","properties":{"service":{"node":760,"optional":false},"event":{"node":1998,"optional":false},"label":{"node":1999,"optional":false}}}),
+  shape({"kind":"object","properties":{"service":{"node":760,"optional":false},"event":{"node":2000,"optional":false},"label":{"node":2001,"optional":false}}}),
   shape({"kind":"literal","value":"payment_intent.succeeded"}),
   shape({"kind":"literal","value":"payment succeeded in Stripe"}),
   shape({"kind":"object","properties":{"roomId":{"node":5,"optional":true},"state":{"node":1467,"optional":true}}}),
   shape({"kind":"object","properties":{"tasks":{"node":1105,"optional":false}}}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"requestId":{"node":5,"optional":true},"generationId":{"node":5,"optional":true},"slug":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"activeRunIds":{"node":34,"optional":true},"skillId":{"node":1,"optional":false},"slug":{"node":1,"optional":false},"description":{"node":1,"optional":false},"version":{"node":17,"optional":false},"markdown":{"node":1,"optional":false},"sourceRoomId":{"node":1,"optional":false},"anchor":{"node":2004,"optional":false}}}),
+  shape({"kind":"object","properties":{"activeRunIds":{"node":34,"optional":true},"skillId":{"node":1,"optional":false},"slug":{"node":1,"optional":false},"description":{"node":1,"optional":false},"version":{"node":17,"optional":false},"markdown":{"node":1,"optional":false},"sourceRoomId":{"node":1,"optional":false},"anchor":{"node":2006,"optional":false}}}),
   shape({"kind":"object","properties":{"repository":{"node":1,"optional":false},"targetCommit":{"node":1,"optional":false},"path":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,1486,2006]}),
+  shape({"kind":"intersection","choices":[1485,1486,2008]}),
   shape({"kind":"object","properties":{"messageId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1489,2008]}),
+  shape({"kind":"intersection","choices":[1489,2010]}),
   shape({"kind":"object","properties":{"answered":{"node":19,"optional":true}}}),
-  shape({"kind":"union","choices":[2010,2014]}),
-  shape({"kind":"object","properties":{"status":{"node":2011,"optional":false},"headSha":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[2012,2013]}),
+  shape({"kind":"union","choices":[2012,2016]}),
+  shape({"kind":"object","properties":{"status":{"node":2013,"optional":false},"headSha":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[2014,2015]}),
   shape({"kind":"literal","value":"merge-started"}),
   shape({"kind":"literal","value":"queued"}),
-  shape({"kind":"object","properties":{"status":{"node":416,"optional":false},"blocker":{"node":1,"optional":false},"holds":{"node":1773,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,1486,2016]}),
-  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"resetId":{"node":423,"optional":true},"type":{"node":2017,"optional":false},"text":{"node":1,"optional":false},"address":{"node":5,"optional":true},"quoteMsgId":{"node":5,"optional":true},"ask":{"node":1685,"optional":true}}}),
-  shape({"kind":"union","choices":[411,416,2018]}),
+  shape({"kind":"object","properties":{"status":{"node":416,"optional":false},"blocker":{"node":1,"optional":false},"holds":{"node":1775,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1485,1486,2018]}),
+  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"resetId":{"node":423,"optional":true},"type":{"node":2019,"optional":false},"text":{"node":1,"optional":false},"address":{"node":5,"optional":true},"quoteMsgId":{"node":5,"optional":true},"ask":{"node":1687,"optional":true}}}),
+  shape({"kind":"union","choices":[411,416,2020]}),
   shape({"kind":"literal","value":"normal"}),
-  shape({"kind":"object","properties":{"id":{"node":5,"optional":true},"messageId":{"node":5,"optional":true},"commandId":{"node":5,"optional":true},"createdAt":{"node":16,"optional":true},"queued":{"node":19,"optional":true},"destination":{"node":1680,"optional":true},"to":{"node":2020,"optional":true},"repliesTo":{"node":2022,"optional":true},"messageLink":{"node":5,"optional":true},"stored":{"node":19,"optional":true},"visible":{"node":19,"optional":true},"receipt":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,2021]}),
-  shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"handle":{"node":5,"optional":true},"name":{"node":5,"optional":true},"place":{"node":5,"optional":true},"placeName":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"id":{"node":5,"optional":true},"messageId":{"node":5,"optional":true},"commandId":{"node":5,"optional":true},"createdAt":{"node":16,"optional":true},"queued":{"node":19,"optional":true},"destination":{"node":1682,"optional":true},"to":{"node":2022,"optional":true},"repliesTo":{"node":2024,"optional":true},"messageLink":{"node":5,"optional":true},"stored":{"node":19,"optional":true},"visible":{"node":19,"optional":true},"receipt":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,2023]}),
+  shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"handle":{"node":5,"optional":true},"name":{"node":5,"optional":true},"place":{"node":5,"optional":true},"placeName":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[6,2025]}),
   shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"authorId":{"node":5,"optional":true},"authorHandle":{"node":5,"optional":true},"authorName":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[2025,1486]}),
+  shape({"kind":"intersection","choices":[2027,1486]}),
   shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"itemIds":{"node":29,"optional":false},"title":{"node":1,"optional":false},"prUrl":{"node":1,"optional":false},"notify":{"node":19,"optional":true}}}),
   shape({"kind":"object","properties":{"resolved":{"node":17,"optional":false},"notified":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1486,1485,2028]}),
-  shape({"kind":"object","properties":{"connectorType":{"node":1,"optional":false},"action":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"reason":{"node":1,"optional":false},"intent":{"node":2029,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1486,1485,2030]}),
+  shape({"kind":"object","properties":{"connectorType":{"node":1,"optional":false},"action":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"reason":{"node":1,"optional":false},"intent":{"node":2031,"optional":true}}}),
   shape({"kind":"union","choices":[6,320]}),
-  shape({"kind":"object","properties":{"offerId":{"node":1,"optional":false},"status":{"node":2031,"optional":false},"messageId":{"node":1,"optional":false},"joined":{"node":32,"optional":false}}}),
+  shape({"kind":"object","properties":{"offerId":{"node":1,"optional":false},"status":{"node":2033,"optional":false},"messageId":{"node":1,"optional":false},"joined":{"node":32,"optional":false}}}),
   shape({"kind":"union","choices":[208,8]}),
-  shape({"kind":"intersection","choices":[1486,1485,2033]}),
+  shape({"kind":"intersection","choices":[1486,1485,2035]}),
   shape({"kind":"object","properties":{"prompt":{"node":1,"optional":false},"constraint":{"node":5,"optional":true},"options":{"node":643,"optional":false},"ttlSeconds":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1486,1491,1485,2035]}),
-  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"requestId":{"node":1,"optional":false},"cornerActivityKey":{"node":5,"optional":true},"agentModel":{"node":423,"optional":true},"activity":{"node":2036,"optional":false}}}),
-  shape({"kind":"array","item":2037}),
+  shape({"kind":"intersection","choices":[1486,1491,1485,2037]}),
+  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"requestId":{"node":1,"optional":false},"cornerActivityKey":{"node":5,"optional":true},"agentModel":{"node":423,"optional":true},"activity":{"node":2038,"optional":false}}}),
+  shape({"kind":"array","item":2039}),
   shape({"kind":"object","properties":{"kind":{"node":198,"optional":false},"title":{"node":1,"optional":false},"text":{"node":5,"optional":true},"operation":{"node":5,"optional":true},"status":{"node":5,"optional":true},"summary":{"node":5,"optional":true},"exitCode":{"node":16,"optional":true},"signal":{"node":5,"optional":true},"outputTruncated":{"node":19,"optional":true},"omittedCount":{"node":16,"optional":true},"terminalOnly":{"node":19,"optional":true},"outputHidden":{"node":19,"optional":true},"sanitized":{"node":19,"optional":true},"origin":{"node":211,"optional":true},"command":{"node":5,"optional":true},"input":{"node":5,"optional":true},"output":{"node":5,"optional":true},"blocks":{"node":226,"optional":true},"requestedBy":{"node":246,"optional":true},"files":{"node":248,"optional":true},"continues":{"node":19,"optional":true},"plan":{"node":203,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1486,1485,2039]}),
-  shape({"kind":"object","properties":{"attachment":{"node":1692,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,2041]}),
+  shape({"kind":"intersection","choices":[1486,1485,2041]}),
+  shape({"kind":"object","properties":{"attachment":{"node":1694,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1485,2043]}),
   shape({"kind":"object","properties":{"drawing":{"node":171,"optional":false},"background":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,2043]}),
-  shape({"kind":"object","properties":{"workspaceId":{"node":1,"optional":false},"commands":{"node":2044,"optional":false}}}),
-  shape({"kind":"array","item":2045}),
+  shape({"kind":"intersection","choices":[1491,2045]}),
+  shape({"kind":"object","properties":{"workspaceId":{"node":1,"optional":false},"commands":{"node":2046,"optional":false}}}),
+  shape({"kind":"array","item":2047}),
   shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"description":{"node":5,"optional":true},"inputHint":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1486,1491,1485,2047]}),
+  shape({"kind":"intersection","choices":[1486,1491,1485,2049]}),
   shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"turnId":{"node":1,"optional":false},"text":{"node":1,"optional":false},"latestChunk":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"machineId":{"node":1,"optional":false},"machineName":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1491,2050]}),
-  shape({"kind":"object","properties":{"workspaceId":{"node":1,"optional":false},"options":{"node":2051,"optional":false},"selection":{"node":2059,"optional":true},"unavailable":{"node":864,"optional":true},"harness":{"node":5,"optional":true}}}),
-  shape({"kind":"array","item":2052}),
-  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"category":{"node":2053,"optional":false},"currentValue":{"node":5,"optional":true},"options":{"node":2057,"optional":false}}}),
-  shape({"kind":"union","choices":[865,2054,866,2055,2056]}),
+  shape({"kind":"intersection","choices":[1491,2052]}),
+  shape({"kind":"object","properties":{"workspaceId":{"node":1,"optional":false},"options":{"node":2053,"optional":false},"selection":{"node":2061,"optional":true},"unavailable":{"node":864,"optional":true},"harness":{"node":5,"optional":true}}}),
+  shape({"kind":"array","item":2054}),
+  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"category":{"node":2055,"optional":false},"currentValue":{"node":5,"optional":true},"options":{"node":2059,"optional":false}}}),
+  shape({"kind":"union","choices":[865,2056,866,2057,2058]}),
   shape({"kind":"literal","value":"thought_level"}),
   shape({"kind":"literal","value":"reasoning_effort"}),
   shape({"kind":"literal","value":"model_config"}),
-  shape({"kind":"array","item":2058}),
+  shape({"kind":"array","item":2060}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"name":{"node":5,"optional":true},"description":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[6,2060]}),
+  shape({"kind":"union","choices":[6,2062]}),
   shape({"kind":"object","properties":{"model":{"node":5,"optional":true},"effort":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,2062]}),
+  shape({"kind":"intersection","choices":[1491,2064]}),
   shape({"kind":"object","properties":{"model":{"node":5,"optional":true},"selected":{"node":5,"optional":true},"reason":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1491,1485,2064]}),
-  shape({"kind":"object","properties":{"generation":{"node":17,"optional":false},"mandate":{"node":2065,"optional":false}}}),
-  shape({"kind":"object","properties":{"beneficiary":{"node":1,"optional":false},"action":{"node":1,"optional":false},"scope":{"node":2066,"optional":false},"expiresAt":{"node":16,"optional":true}}}),
-  shape({"kind":"union","choices":[2067,2073,2075,2080,2086]}),
-  shape({"kind":"object","properties":{"type":{"node":2068,"optional":false},"workspaceId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"name":{"node":1,"optional":false},"visibility":{"node":2069,"optional":false},"participantIds":{"node":29,"optional":false},"agentIds":{"node":29,"optional":false},"repository":{"node":2071,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1491,1485,2066]}),
+  shape({"kind":"object","properties":{"generation":{"node":17,"optional":false},"mandate":{"node":2067,"optional":false}}}),
+  shape({"kind":"object","properties":{"beneficiary":{"node":1,"optional":false},"action":{"node":1,"optional":false},"scope":{"node":2068,"optional":false},"expiresAt":{"node":16,"optional":true}}}),
+  shape({"kind":"union","choices":[2069,2075,2077,2082,2088]}),
+  shape({"kind":"object","properties":{"type":{"node":2070,"optional":false},"workspaceId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"name":{"node":1,"optional":false},"visibility":{"node":2071,"optional":false},"participantIds":{"node":29,"optional":false},"agentIds":{"node":29,"optional":false},"repository":{"node":2073,"optional":true}}}),
   shape({"kind":"literal","value":"room.create"}),
-  shape({"kind":"union","choices":[120,2070]}),
+  shape({"kind":"union","choices":[120,2072]}),
   shape({"kind":"literal","value":"workspace"}),
-  shape({"kind":"union","choices":[6,2072]}),
+  shape({"kind":"union","choices":[6,2074]}),
   shape({"kind":"object","properties":{"key":{"node":1,"optional":false},"targetBranch":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"type":{"node":2074,"optional":false},"currency":{"node":1,"optional":false},"maxMinorUnits":{"node":17,"optional":false},"merchant":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"connectorId":{"node":1,"optional":false}}}),
+  shape({"kind":"object","properties":{"type":{"node":2076,"optional":false},"currency":{"node":1,"optional":false},"maxMinorUnits":{"node":17,"optional":false},"merchant":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"connectorId":{"node":1,"optional":false}}}),
   shape({"kind":"literal","value":"money.spend"}),
-  shape({"kind":"object","properties":{"type":{"node":2076,"optional":false},"connectorId":{"node":1,"optional":false},"target":{"node":1,"optional":false},"payloadDigest":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[2077,2078,2079]}),
+  shape({"kind":"object","properties":{"type":{"node":2078,"optional":false},"connectorId":{"node":1,"optional":false},"target":{"node":1,"optional":false},"payloadDigest":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[2079,2080,2081]}),
   shape({"kind":"literal","value":"message.send"}),
   shape({"kind":"literal","value":"content.publish"}),
   shape({"kind":"literal","value":"operation.execute"}),
-  shape({"kind":"object","properties":{"type":{"node":2081,"optional":false},"operation":{"node":2082,"optional":false},"scheduleId":{"node":1,"optional":false},"revisionDigest":{"node":1,"optional":false}}}),
+  shape({"kind":"object","properties":{"type":{"node":2083,"optional":false},"operation":{"node":2084,"optional":false},"scheduleId":{"node":1,"optional":false},"revisionDigest":{"node":1,"optional":false}}}),
   shape({"kind":"literal","value":"schedule.change"}),
-  shape({"kind":"union","choices":[11,2083,2084,2085]}),
+  shape({"kind":"union","choices":[11,2085,2086,2087]}),
   shape({"kind":"literal","value":"update"}),
   shape({"kind":"literal","value":"pause"}),
   shape({"kind":"literal","value":"delete"}),
-  shape({"kind":"object","properties":{"type":{"node":2087,"optional":false},"missionId":{"node":1,"optional":false},"workspaceId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"controllerAgentId":{"node":1,"optional":false},"repository":{"node":2088,"optional":false},"cornerOperations":{"node":2089,"optional":false},"scheduleOperations":{"node":2092,"optional":false}}}),
+  shape({"kind":"object","properties":{"type":{"node":2089,"optional":false},"missionId":{"node":1,"optional":false},"workspaceId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"controllerAgentId":{"node":1,"optional":false},"repository":{"node":2090,"optional":false},"cornerOperations":{"node":2091,"optional":false},"scheduleOperations":{"node":2094,"optional":false}}}),
   shape({"kind":"literal","value":"mission.control"}),
   shape({"kind":"object","properties":{"key":{"node":1,"optional":false},"targetBranch":{"node":1,"optional":false}}}),
-  shape({"kind":"array","item":2090}),
-  shape({"kind":"union","choices":[369,2091]}),
+  shape({"kind":"array","item":2092}),
+  shape({"kind":"union","choices":[369,2093]}),
   shape({"kind":"literal","value":"close"}),
-  shape({"kind":"array","item":2093}),
-  shape({"kind":"union","choices":[11,2083,2084,2085,2094]}),
+  shape({"kind":"array","item":2095}),
+  shape({"kind":"union","choices":[11,2085,2086,2087,2096]}),
   shape({"kind":"literal","value":"fire"}),
-  shape({"kind":"intersection","choices":[1491,1485,2096]}),
-  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"requestId":{"node":1,"optional":false},"trace":{"node":2097,"optional":true},"outcome":{"node":2107,"optional":true},"reason":{"node":5,"optional":true},"reasonKind":{"node":2110,"optional":true},"inputTokens":{"node":16,"optional":true},"promptBytes":{"node":16,"optional":true},"totalInputTokens":{"node":16,"optional":true},"outputTokens":{"node":16,"optional":true},"modelCalls":{"node":16,"optional":true},"modelCallsWithoutUsage":{"node":16,"optional":true},"toolCalls":{"node":16,"optional":true}}}),
-  shape({"kind":"union","choices":[6,2098]}),
-  shape({"kind":"object","properties":{"reason":{"node":5,"optional":true},"reasonKind":{"node":5,"optional":true},"totalMs":{"node":17,"optional":false},"attempts":{"node":2099,"optional":false}}}),
-  shape({"kind":"array","item":2100}),
-  shape({"kind":"object","properties":{"attempt":{"node":17,"optional":false},"phases":{"node":2101,"optional":false},"tools":{"node":2102,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1491,1485,2098]}),
+  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"requestId":{"node":1,"optional":false},"trace":{"node":2099,"optional":true},"outcome":{"node":2109,"optional":true},"reason":{"node":5,"optional":true},"reasonKind":{"node":2112,"optional":true},"inputTokens":{"node":16,"optional":true},"promptBytes":{"node":16,"optional":true},"totalInputTokens":{"node":16,"optional":true},"outputTokens":{"node":16,"optional":true},"modelCalls":{"node":16,"optional":true},"modelCallsWithoutUsage":{"node":16,"optional":true},"toolCalls":{"node":16,"optional":true}}}),
+  shape({"kind":"union","choices":[6,2100]}),
+  shape({"kind":"object","properties":{"reason":{"node":5,"optional":true},"reasonKind":{"node":5,"optional":true},"totalMs":{"node":17,"optional":false},"attempts":{"node":2101,"optional":false}}}),
+  shape({"kind":"array","item":2102}),
+  shape({"kind":"object","properties":{"attempt":{"node":17,"optional":false},"phases":{"node":2103,"optional":false},"tools":{"node":2104,"optional":false}}}),
   shape({"kind":"object","properties":{},"index":17}),
-  shape({"kind":"array","item":2103}),
-  shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"outcome":{"node":2104,"optional":false},"durationMs":{"node":17,"optional":false},"outputBytes":{"node":16,"optional":true},"error":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[618,755,2105,2106]}),
+  shape({"kind":"array","item":2105}),
+  shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"outcome":{"node":2106,"optional":false},"durationMs":{"node":17,"optional":false},"outputBytes":{"node":16,"optional":true},"error":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[618,755,2107,2108]}),
   shape({"kind":"literal","value":"ok"}),
   shape({"kind":"literal","value":"unfinished"}),
-  shape({"kind":"union","choices":[6,173,2108,385,2109]}),
+  shape({"kind":"union","choices":[6,173,2110,385,2111]}),
   shape({"kind":"literal","value":"stopped"}),
   shape({"kind":"literal","value":"silent"}),
-  shape({"kind":"union","choices":[6,2111,2112]}),
+  shape({"kind":"union","choices":[6,2113,2114]}),
   shape({"kind":"literal","value":"allowance-spent"}),
   shape({"kind":"literal","value":"not-signed-in"}),
-  shape({"kind":"intersection","choices":[1491,2114]}),
-  shape({"kind":"object","properties":{"usage":{"node":823,"optional":false},"usageSource":{"node":2115,"optional":true}}}),
-  shape({"kind":"union","choices":[6,2116]}),
+  shape({"kind":"intersection","choices":[1491,2116]}),
+  shape({"kind":"object","properties":{"usage":{"node":823,"optional":false},"usageSource":{"node":2117,"optional":true}}}),
+  shape({"kind":"union","choices":[6,2118]}),
   shape({"kind":"object","properties":{"v":{"node":952,"optional":false},"ownerId":{"node":1,"optional":false},"source":{"node":1522,"optional":false},"revision":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1486,1485,2118]}),
-  shape({"kind":"object","properties":{"toolCallId":{"node":1,"optional":false},"title":{"node":1,"optional":false},"status":{"node":2119,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1486,1485,2120]}),
+  shape({"kind":"object","properties":{"toolCallId":{"node":1,"optional":false},"title":{"node":1,"optional":false},"status":{"node":2121,"optional":false}}}),
   shape({"kind":"union","choices":[173,210]}),
-  shape({"kind":"intersection","choices":[1486,1485,2121]}),
+  shape({"kind":"intersection","choices":[1486,1485,2123]}),
   shape({"kind":"object","properties":{"sessionId":{"node":1,"optional":false},"upstreamUrl":{"node":1,"optional":false},"title":{"node":5,"optional":true},"expiresAt":{"node":16,"optional":true}}}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"url":{"node":1,"optional":false},"messageId":{"node":1,"optional":false},"beelineUrl":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false},"agentId":{"node":1,"optional":false},"roomId":{"node":5,"optional":true},"cornerId":{"node":5,"optional":true},"usage":{"node":2124,"optional":false}}}),
-  shape({"kind":"array","item":2125}),
-  shape({"kind":"object","properties":{"ref":{"node":1,"optional":false},"service":{"node":502,"optional":false},"operation":{"node":1,"optional":false},"statusCode":{"node":17,"optional":false},"bytes":{"node":17,"optional":false},"grantId":{"node":5,"optional":true},"grantLabel":{"node":5,"optional":true},"eventClass":{"node":2126,"optional":true}}}),
-  shape({"kind":"union","choices":[6,301,2127]}),
+  shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false},"agentId":{"node":1,"optional":false},"roomId":{"node":5,"optional":true},"cornerId":{"node":5,"optional":true},"usage":{"node":2126,"optional":false}}}),
+  shape({"kind":"array","item":2127}),
+  shape({"kind":"object","properties":{"ref":{"node":1,"optional":false},"service":{"node":502,"optional":false},"operation":{"node":1,"optional":false},"statusCode":{"node":17,"optional":false},"bytes":{"node":17,"optional":false},"grantId":{"node":5,"optional":true},"grantLabel":{"node":5,"optional":true},"eventClass":{"node":2128,"optional":true}}}),
+  shape({"kind":"union","choices":[6,301,2129]}),
   shape({"kind":"literal","value":"vault-change"}),
-  shape({"kind":"intersection","choices":[1491,2129]}),
-  shape({"kind":"object","properties":{"connectorId":{"node":1,"optional":false},"pairingGeneration":{"node":16,"optional":true},"steps":{"node":791,"optional":false},"squireVersion":{"node":5,"optional":true},"signedInAs":{"node":5,"optional":true},"signIn":{"node":2130,"optional":true},"errorMessage":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1491,2131]}),
+  shape({"kind":"object","properties":{"connectorId":{"node":1,"optional":false},"pairingGeneration":{"node":16,"optional":true},"steps":{"node":791,"optional":false},"squireVersion":{"node":5,"optional":true},"signedInAs":{"node":5,"optional":true},"signIn":{"node":2132,"optional":true},"errorMessage":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,53,796]}),
-  shape({"kind":"intersection","choices":[1491,2132]}),
-  shape({"kind":"object","properties":{"connections":{"node":1760,"optional":false},"errorMessage":{"node":5,"optional":true},"notAdded":{"node":19,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1494,2134]}),
-  shape({"kind":"object","properties":{"objective":{"node":5,"optional":true},"items":{"node":2135,"optional":false}}}),
-  shape({"kind":"array","item":2136}),
+  shape({"kind":"intersection","choices":[1491,2134]}),
+  shape({"kind":"object","properties":{"connections":{"node":1762,"optional":false},"errorMessage":{"node":5,"optional":true},"notAdded":{"node":19,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1494,2136]}),
+  shape({"kind":"object","properties":{"objective":{"node":5,"optional":true},"items":{"node":2137,"optional":false}}}),
+  shape({"kind":"array","item":2138}),
   shape({"kind":"object","properties":{"step":{"node":1,"optional":false},"status":{"node":207,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1494,2138]}),
-  shape({"kind":"object","properties":{"branch":{"node":1,"optional":false},"state":{"node":2139,"optional":false},"checks":{"node":523,"optional":false},"pullRequest":{"node":2141,"optional":true}}}),
-  shape({"kind":"union","choices":[245,259,45,2140]}),
+  shape({"kind":"intersection","choices":[1494,2140]}),
+  shape({"kind":"object","properties":{"branch":{"node":1,"optional":false},"state":{"node":2141,"optional":false},"checks":{"node":523,"optional":false},"pullRequest":{"node":2143,"optional":true}}}),
+  shape({"kind":"union","choices":[245,259,45,2142]}),
   shape({"kind":"literal","value":"gone"}),
-  shape({"kind":"union","choices":[6,2142]}),
+  shape({"kind":"union","choices":[6,2144]}),
   shape({"kind":"object","properties":{"number":{"node":17,"optional":false},"url":{"node":1,"optional":false},"title":{"node":1,"optional":false},"targetBranch":{"node":1,"optional":false},"headSha":{"node":1,"optional":false},"mergeability":{"node":528,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,1810,1819,2144]}),
-  shape({"kind":"object","properties":{"status":{"node":2145,"optional":false},"result":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[173,1253,2146]}),
+  shape({"kind":"intersection","choices":[1485,1812,1821,2146]}),
+  shape({"kind":"object","properties":{"status":{"node":2147,"optional":false},"result":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[173,1253,2148]}),
   shape({"kind":"literal","value":"succeeded"}),
-  shape({"kind":"intersection","choices":[1485,1810,2148]}),
-  shape({"kind":"object","properties":{"action":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"permissionId":{"node":1,"optional":false},"requestId":{"node":1,"optional":false},"scope":{"node":2066,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,2150]}),
-  shape({"kind":"object","properties":{"kind":{"node":2151,"optional":true},"repository":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1485,1812,2150]}),
+  shape({"kind":"object","properties":{"action":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"permissionId":{"node":1,"optional":false},"requestId":{"node":1,"optional":false},"scope":{"node":2068,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1485,2152]}),
+  shape({"kind":"object","properties":{"kind":{"node":2153,"optional":true},"repository":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,277]}),
-  shape({"kind":"intersection","choices":[1486,1485,2153]}),
+  shape({"kind":"intersection","choices":[1486,1485,2155]}),
   shape({"kind":"object","properties":{"kind":{"node":1,"optional":false},"consequence":{"node":1,"optional":false},"mentionAgentIds":{"node":34,"optional":true}}}),
   shape({"kind":"object","properties":{"url":{"node":1,"optional":false},"message":{"node":1,"optional":false},"messageId":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1486,1485,2156]}),
-  shape({"kind":"object","properties":{"harnessEnded":{"node":19,"optional":true},"silentCompletion":{"node":19,"optional":true},"providerError":{"node":19,"optional":true},"invocation":{"node":1496,"optional":true},"requestId":{"node":5,"optional":true},"queuedRequestIds":{"node":34,"optional":true},"text":{"node":1,"optional":false},"presentation":{"node":2157,"optional":true},"tags":{"node":1638,"optional":true},"replyToMessageId":{"node":5,"optional":true},"triggerMessageId":{"node":5,"optional":true},"steps":{"node":2158,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1486,1485,2158]}),
+  shape({"kind":"object","properties":{"harnessEnded":{"node":19,"optional":true},"silentCompletion":{"node":19,"optional":true},"providerError":{"node":19,"optional":true},"invocation":{"node":1496,"optional":true},"requestId":{"node":5,"optional":true},"queuedRequestIds":{"node":34,"optional":true},"text":{"node":1,"optional":false},"presentation":{"node":2159,"optional":true},"tags":{"node":1640,"optional":true},"replyToMessageId":{"node":5,"optional":true},"triggerMessageId":{"node":5,"optional":true},"steps":{"node":2160,"optional":true}}}),
   shape({"kind":"union","choices":[6,142,131]}),
-  shape({"kind":"union","choices":[6,2036]}),
+  shape({"kind":"union","choices":[6,2038]}),
   shape({"kind":"object","properties":{"id":{"node":5,"optional":true},"messageId":{"node":5,"optional":true},"commandId":{"node":5,"optional":true},"createdAt":{"node":16,"optional":true},"completed":{"node":19,"optional":true},"superseded":{"node":19,"optional":true},"published":{"node":19,"optional":true},"stored":{"node":19,"optional":true},"visible":{"node":19,"optional":true},"answered":{"node":19,"optional":true},"receipt":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[292,2161,1486,1485,2162]}),
+  shape({"kind":"intersection","choices":[292,2163,1486,1485,2164]}),
   shape({"kind":"object","properties":{"action":{"node":1,"optional":false},"purpose":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"tool":{"node":1,"optional":false},"title":{"node":1,"optional":false},"detail":{"node":1,"optional":false},"approvalUrl":{"node":1,"optional":false},"approvalId":{"node":5,"optional":true},"linkKind":{"node":298,"optional":false},"expiresAt":{"node":16,"optional":true},"signInUrl":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,2164]}),
-  shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false},"approvalId":{"node":1,"optional":false},"status":{"node":2165,"optional":false},"tool":{"node":1,"optional":false},"title":{"node":1,"optional":false},"detail":{"node":1,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1485,2166]}),
+  shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false},"approvalId":{"node":1,"optional":false},"status":{"node":2167,"optional":false},"tool":{"node":1,"optional":false},"title":{"node":1,"optional":false},"detail":{"node":1,"optional":false}}}),
   shape({"kind":"union","choices":[268,269,286]}),
-  shape({"kind":"intersection","choices":[1486,1485,2167]}),
-  shape({"kind":"object","properties":{"wall":{"node":2168,"optional":false},"message":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[2169,2170,2171]}),
+  shape({"kind":"intersection","choices":[1486,1485,2169]}),
+  shape({"kind":"object","properties":{"wall":{"node":2170,"optional":false},"message":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[2171,2172,2173]}),
   shape({"kind":"literal","value":"google_session"}),
   shape({"kind":"literal","value":"oauth_sign_in"}),
   shape({"kind":"literal","value":"awaiting_human"}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"createdAt":{"node":17,"optional":false},"cardPosted":{"node":32,"optional":false},"offerId":{"node":5,"optional":true}}}),
-  shape({"kind":"object","properties":{"status":{"node":2174,"optional":false}}}),
+  shape({"kind":"object","properties":{"status":{"node":2176,"optional":false}}}),
   shape({"kind":"literal","value":"posted"}),
   shape({"kind":"object","properties":{"status":{"node":1253,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,2177]}),
+  shape({"kind":"intersection","choices":[1485,2179]}),
   shape({"kind":"object","properties":{"purpose":{"node":5,"optional":true},"requestId":{"node":1,"optional":false},"from":{"node":1,"optional":false},"to":{"node":1,"optional":false},"repository":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1486,2179]}),
+  shape({"kind":"intersection","choices":[1485,1486,2181]}),
   shape({"kind":"object","properties":{"service":{"node":1,"optional":false},"label":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"fields":{"node":328,"optional":false},"allowedHosts":{"node":29,"optional":false},"authStrategy":{"node":330,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1491,2181]}),
-  shape({"kind":"object","properties":{"usage":{"node":823,"optional":false},"revision":{"node":1,"optional":false},"ownerId":{"node":1,"optional":false},"source":{"node":2182,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1491,2183]}),
+  shape({"kind":"object","properties":{"usage":{"node":823,"optional":false},"revision":{"node":1,"optional":false},"ownerId":{"node":1,"optional":false},"source":{"node":2184,"optional":false}}}),
   shape({"kind":"object","properties":{"connectionId":{"node":1,"optional":false},"epoch":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1489,2184]}),
+  shape({"kind":"intersection","choices":[1489,2186]}),
   shape({"kind":"object","properties":{"accountId":{"node":1,"optional":false},"ownerId":{"node":1,"optional":false},"revision":{"node":1,"optional":false},"superseded":{"node":49,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,2186]}),
-  shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"emoji":{"node":183,"optional":false}}}),
   shape({"kind":"intersection","choices":[1485,2188]}),
+  shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"emoji":{"node":183,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1485,2190]}),
   shape({"kind":"object","properties":{"address":{"node":1,"optional":false},"limit":{"node":16,"optional":true}}}),
-  shape({"kind":"object","properties":{"addressee":{"node":2190,"optional":false},"owner":{"node":2191,"optional":false},"catalog":{"node":2192,"optional":false},"connections":{"node":2196,"optional":false},"registryServers":{"node":2198,"optional":false},"firstPartyIntegrations":{"node":2200,"optional":true},"apps":{"node":2203,"optional":true},"machine":{"node":2206,"optional":false}}}),
+  shape({"kind":"object","properties":{"addressee":{"node":2192,"optional":false},"owner":{"node":2193,"optional":false},"catalog":{"node":2194,"optional":false},"connections":{"node":2198,"optional":false},"registryServers":{"node":2200,"optional":false},"firstPartyIntegrations":{"node":2202,"optional":true},"apps":{"node":2205,"optional":true},"machine":{"node":2208,"optional":false}}}),
   shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"name":{"node":1,"optional":false},"handle":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"identityId":{"node":1,"optional":false},"name":{"node":1,"optional":false},"handle":{"node":5,"optional":true}}}),
-  shape({"kind":"array","item":2193}),
-  shape({"kind":"object","properties":{"connectorType":{"node":1,"optional":false},"name":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"available":{"node":32,"optional":false},"offerable":{"node":32,"optional":false},"paired":{"node":2194,"optional":true}}}),
-  shape({"kind":"union","choices":[6,2195]}),
+  shape({"kind":"array","item":2195}),
+  shape({"kind":"object","properties":{"connectorType":{"node":1,"optional":false},"name":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"available":{"node":32,"optional":false},"offerable":{"node":32,"optional":false},"paired":{"node":2196,"optional":true}}}),
+  shape({"kind":"union","choices":[6,2197]}),
   shape({"kind":"object","properties":{"status":{"node":788,"optional":false},"helperName":{"node":1,"optional":false},"onThisMachine":{"node":32,"optional":false},"errorMessage":{"node":5,"optional":true}}}),
-  shape({"kind":"array","item":2197}),
-  shape({"kind":"object","properties":{"connectorType":{"node":1,"optional":false},"service":{"node":502,"optional":false},"label":{"node":1,"optional":false},"state":{"node":1007,"optional":false}}}),
   shape({"kind":"array","item":2199}),
+  shape({"kind":"object","properties":{"connectorType":{"node":1,"optional":false},"service":{"node":502,"optional":false},"label":{"node":1,"optional":false},"state":{"node":1007,"optional":false}}}),
+  shape({"kind":"array","item":2201}),
   shape({"kind":"object","properties":{"connectorId":{"node":1,"optional":false},"serverName":{"node":1,"optional":false},"version":{"node":1,"optional":false},"displayName":{"node":1,"optional":false},"status":{"node":788,"optional":false},"websiteUrl":{"node":5,"optional":true},"onThisMachine":{"node":32,"optional":false}}}),
-  shape({"kind":"union","choices":[6,2201]}),
-  shape({"kind":"array","item":2202}),
-  shape({"kind":"object","properties":{"key":{"node":1,"optional":false},"name":{"node":1,"optional":false},"status":{"node":1662,"optional":false}}}),
-  shape({"kind":"union","choices":[6,2204]}),
-  shape({"kind":"array","item":2205}),
-  shape({"kind":"object","properties":{"appId":{"node":1,"optional":false},"appKey":{"node":1,"optional":false},"name":{"node":1,"optional":false},"transport":{"node":619,"optional":false},"selectedByOwner":{"node":19,"optional":true},"connectorId":{"node":5,"optional":true},"connectionReference":{"node":5,"optional":true},"status":{"node":1573,"optional":false},"errorMessage":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[6,2203]}),
+  shape({"kind":"array","item":2204}),
+  shape({"kind":"object","properties":{"key":{"node":1,"optional":false},"name":{"node":1,"optional":false},"status":{"node":1664,"optional":false}}}),
+  shape({"kind":"union","choices":[6,2206]}),
+  shape({"kind":"array","item":2207}),
+  shape({"kind":"object","properties":{"appId":{"node":1,"optional":false},"appKey":{"node":1,"optional":false},"name":{"node":1,"optional":false},"transport":{"node":619,"optional":false},"selectedByOwner":{"node":19,"optional":true},"connectorId":{"node":5,"optional":true},"connectionReference":{"node":5,"optional":true},"status":{"node":1575,"optional":false},"errorMessage":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"machineId":{"node":1,"optional":false},"name":{"node":1,"optional":false},"squire":{"node":1019,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1494,2208]}),
-  shape({"kind":"object","properties":{"pullRequest":{"node":1822,"optional":true}}}),
-  shape({"kind":"union","choices":[2210,2219]}),
-  shape({"kind":"object","properties":{"status":{"node":2105,"optional":false},"number":{"node":17,"optional":false},"url":{"node":1,"optional":false},"title":{"node":5,"optional":true},"headSha":{"node":1,"optional":false},"merged":{"node":32,"optional":false},"files":{"node":2211,"optional":false},"reviews":{"node":2213,"optional":false},"reviewComments":{"node":2215,"optional":false},"comments":{"node":2217,"optional":false}}}),
-  shape({"kind":"array","item":2212}),
-  shape({"kind":"object","properties":{"filename":{"node":1,"optional":false},"status":{"node":1,"optional":false},"additions":{"node":17,"optional":false},"deletions":{"node":17,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1494,2210]}),
+  shape({"kind":"object","properties":{"pullRequest":{"node":1824,"optional":true}}}),
+  shape({"kind":"union","choices":[2212,2221]}),
+  shape({"kind":"object","properties":{"status":{"node":2107,"optional":false},"number":{"node":17,"optional":false},"url":{"node":1,"optional":false},"title":{"node":5,"optional":true},"headSha":{"node":1,"optional":false},"merged":{"node":32,"optional":false},"files":{"node":2213,"optional":false},"reviews":{"node":2215,"optional":false},"reviewComments":{"node":2217,"optional":false},"comments":{"node":2219,"optional":false}}}),
   shape({"kind":"array","item":2214}),
-  shape({"kind":"object","properties":{"author":{"node":1,"optional":false},"state":{"node":1,"optional":false},"body":{"node":1,"optional":false},"submittedAt":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"filename":{"node":1,"optional":false},"status":{"node":1,"optional":false},"additions":{"node":17,"optional":false},"deletions":{"node":17,"optional":false}}}),
   shape({"kind":"array","item":2216}),
-  shape({"kind":"object","properties":{"author":{"node":1,"optional":false},"path":{"node":1,"optional":false},"line":{"node":16,"optional":true},"body":{"node":1,"optional":false},"createdAt":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"author":{"node":1,"optional":false},"state":{"node":1,"optional":false},"body":{"node":1,"optional":false},"submittedAt":{"node":5,"optional":true}}}),
   shape({"kind":"array","item":2218}),
+  shape({"kind":"object","properties":{"author":{"node":1,"optional":false},"path":{"node":1,"optional":false},"line":{"node":16,"optional":true},"body":{"node":1,"optional":false},"createdAt":{"node":5,"optional":true}}}),
+  shape({"kind":"array","item":2220}),
   shape({"kind":"object","properties":{"author":{"node":1,"optional":false},"body":{"node":1,"optional":false},"createdAt":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"status":{"node":416,"optional":false},"blocker":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1491,1485,1486,2221]}),
+  shape({"kind":"intersection","choices":[1491,1485,1486,2223]}),
   shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false},"sendId":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"sendId":{"node":1,"optional":false},"recipients":{"node":17,"optional":false},"delivered":{"node":17,"optional":false},"failed":{"node":17,"optional":false},"pending":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,2224]}),
+  shape({"kind":"intersection","choices":[1485,2226]}),
   shape({"kind":"object","properties":{"sessionId":{"node":1,"optional":false},"upstreamUrl":{"node":1,"optional":false},"expiresAt":{"node":17,"optional":false}}}),
   shape({"kind":"object","properties":{"live":{"node":32,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1486,1494,2227]}),
-  shape({"kind":"object","properties":{"roomId":{"node":5,"optional":true},"name":{"node":5,"optional":true},"reviewer":{"node":5,"optional":true},"objective":{"node":5,"optional":true},"brief":{"node":1594,"optional":true}}}),
-  shape({"kind":"object","properties":{"cornerId":{"node":1,"optional":false},"name":{"node":1,"optional":false},"approvedBy":{"node":1602,"optional":true},"receipt":{"node":5,"optional":true}}}),
-  shape({"kind":"union","choices":[2230,2233,2235,2237,2240,2241]}),
-  shape({"kind":"intersection","choices":[2231,2232]}),
+  shape({"kind":"intersection","choices":[1486,1494,2229]}),
+  shape({"kind":"object","properties":{"roomId":{"node":5,"optional":true},"name":{"node":5,"optional":true},"reviewer":{"node":5,"optional":true},"objective":{"node":5,"optional":true},"brief":{"node":1596,"optional":true}}}),
+  shape({"kind":"object","properties":{"cornerId":{"node":1,"optional":false},"name":{"node":1,"optional":false},"approvedBy":{"node":1604,"optional":true},"receipt":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[2232,2235,2237,2239,2242,2243]}),
+  shape({"kind":"intersection","choices":[2233,2234]}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"attemptId":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"kind":{"node":352,"optional":false},"authorizeUrl":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[2231,2234]}),
+  shape({"kind":"intersection","choices":[2233,2236]}),
   shape({"kind":"object","properties":{"kind":{"node":353,"optional":false},"authorizeUrl":{"node":1,"optional":false},"userCode":{"node":1,"optional":false},"expiresAt":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[2231,2236]}),
+  shape({"kind":"intersection","choices":[2233,2238]}),
   shape({"kind":"object","properties":{"kind":{"node":354,"optional":false},"authorizeUrl":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[2231,2238]}),
-  shape({"kind":"object","properties":{"kind":{"node":355,"optional":false},"provider":{"node":2239,"optional":false}}}),
+  shape({"kind":"intersection","choices":[2233,2240]}),
+  shape({"kind":"object","properties":{"kind":{"node":355,"optional":false},"provider":{"node":2241,"optional":false}}}),
   shape({"kind":"union","choices":[357,358,359,360,361]}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"attemptId":{"node":1,"optional":false},"cardId":{"node":5,"optional":true},"outcome":{"node":348,"optional":false}}}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"attemptId":{"node":1,"optional":false},"cardId":{"node":5,"optional":true},"outcome":{"node":173,"optional":false},"error":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[2243,1486]}),
+  shape({"kind":"intersection","choices":[2245,1486]}),
   shape({"kind":"object","properties":{"roomId":{"node":1,"optional":false},"category":{"node":1,"optional":false},"summary":{"node":1,"optional":false},"detail":{"node":5,"optional":true},"toolName":{"node":5,"optional":true},"errorExcerpt":{"node":5,"optional":true},"promptSectionIds":{"node":34,"optional":true}}}),
   shape({"kind":"object","properties":{"itemId":{"node":1,"optional":false},"duplicate":{"node":32,"optional":false}}}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"requestId":{"node":5,"optional":true},"generationId":{"node":5,"optional":true},"itemIds":{"node":34,"optional":true},"snapshotItems":{"node":541,"optional":true}}}),
   shape({"kind":"object","properties":{"refreshed":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1486,1485,2248]}),
+  shape({"kind":"intersection","choices":[1486,1485,2250]}),
   shape({"kind":"object","properties":{"kind":{"node":275,"optional":false},"action":{"node":1,"optional":false},"target":{"node":1,"optional":false},"purpose":{"node":1,"optional":false},"touches":{"node":5,"optional":true},"capabilities":{"node":5,"optional":true},"reason":{"node":1,"optional":false},"appId":{"node":5,"optional":true},"ttlSeconds":{"node":16,"optional":true},"script":{"node":288,"optional":true}}}),
-  shape({"kind":"object","properties":{"grantId":{"node":1,"optional":false},"status":{"node":285,"optional":false},"auto":{"node":32,"optional":false},"messageId":{"node":5,"optional":true},"approval":{"node":2250,"optional":true},"escalations":{"node":2260,"optional":true}}}),
-  shape({"kind":"union","choices":[6,2251]}),
-  shape({"kind":"object","properties":{"destination":{"node":2252,"optional":false},"authority":{"node":2256,"optional":false}}}),
-  shape({"kind":"union","choices":[41,2253,2254,2255]}),
+  shape({"kind":"object","properties":{"grantId":{"node":1,"optional":false},"status":{"node":285,"optional":false},"auto":{"node":32,"optional":false},"messageId":{"node":5,"optional":true},"approval":{"node":2252,"optional":true},"escalations":{"node":2262,"optional":true}}}),
+  shape({"kind":"union","choices":[6,2253]}),
+  shape({"kind":"object","properties":{"destination":{"node":2254,"optional":false},"authority":{"node":2258,"optional":false}}}),
+  shape({"kind":"union","choices":[41,2255,2256,2257]}),
   shape({"kind":"literal","value":"system-dm"}),
   shape({"kind":"literal","value":"trusty-squire-dm"}),
   shape({"kind":"literal","value":"wallet-dm"}),
-  shape({"kind":"union","choices":[2257,2258,2259]}),
+  shape({"kind":"union","choices":[2259,2260,2261]}),
   shape({"kind":"literal","value":"workspace-manager"}),
   shape({"kind":"literal","value":"workspace-manager-or-agent-owner"}),
   shape({"kind":"literal","value":"resource-owner"}),
-  shape({"kind":"union","choices":[6,2261]}),
-  shape({"kind":"array","item":2262}),
-  shape({"kind":"union","choices":[2263,2264]}),
+  shape({"kind":"union","choices":[6,2263]}),
+  shape({"kind":"array","item":2264}),
+  shape({"kind":"union","choices":[2265,2266]}),
   shape({"kind":"literal","value":"unseen-script"}),
   shape({"kind":"literal","value":"credential"}),
-  shape({"kind":"intersection","choices":[1486,1491,1485,2266]}),
-  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"turnId":{"node":1,"optional":false},"kind":{"node":2267,"optional":false}}}),
-  shape({"kind":"union","choices":[532,2268]}),
+  shape({"kind":"intersection","choices":[1486,1491,1485,2268]}),
+  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"turnId":{"node":1,"optional":false},"kind":{"node":2269,"optional":false}}}),
+  shape({"kind":"union","choices":[532,2270]}),
   shape({"kind":"literal","value":"thought"}),
-  shape({"kind":"intersection","choices":[1491,1485,2270]}),
+  shape({"kind":"intersection","choices":[1491,1485,2272]}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"status":{"node":1,"optional":false},"approvalUrl":{"node":5,"optional":true},"nextAction":{"node":2272,"optional":true},"card":{"node":2274,"optional":true},"sharedPaymentToken":{"node":2278,"optional":true}}}),
-  shape({"kind":"union","choices":[6,2273]}),
-  shape({"kind":"object","properties":{"resolution":{"node":5,"optional":true},"displayMessage":{"node":5,"optional":true},"actionUrl":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"status":{"node":1,"optional":false},"approvalUrl":{"node":5,"optional":true},"nextAction":{"node":2274,"optional":true},"card":{"node":2276,"optional":true},"sharedPaymentToken":{"node":2280,"optional":true}}}),
   shape({"kind":"union","choices":[6,2275]}),
-  shape({"kind":"object","properties":{"number":{"node":1,"optional":false},"cvc":{"node":5,"optional":true},"expMonth":{"node":17,"optional":false},"expYear":{"node":17,"optional":false},"billingAddress":{"node":2276,"optional":true},"validUntil":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"resolution":{"node":5,"optional":true},"displayMessage":{"node":5,"optional":true},"actionUrl":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,2277]}),
-  shape({"kind":"object","properties":{"name":{"node":5,"optional":true},"postalCode":{"node":5,"optional":true},"line1":{"node":5,"optional":true},"city":{"node":5,"optional":true},"state":{"node":5,"optional":true},"country":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"number":{"node":1,"optional":false},"cvc":{"node":5,"optional":true},"expMonth":{"node":17,"optional":false},"expYear":{"node":17,"optional":false},"billingAddress":{"node":2278,"optional":true},"validUntil":{"node":5,"optional":true}}}),
   shape({"kind":"union","choices":[6,2279]}),
+  shape({"kind":"object","properties":{"name":{"node":5,"optional":true},"postalCode":{"node":5,"optional":true},"line1":{"node":5,"optional":true},"city":{"node":5,"optional":true},"state":{"node":5,"optional":true},"country":{"node":5,"optional":true}}}),
+  shape({"kind":"union","choices":[6,2281]}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"validUntil":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1486,1494,2281]}),
-  shape({"kind":"object","properties":{"reviewer":{"node":5,"optional":true},"requestId":{"node":1,"optional":false},"roomId":{"node":5,"optional":true},"expectedRevision":{"node":17,"optional":false},"brief":{"node":1595,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1768,2283]}),
-  shape({"kind":"object","properties":{"warnings":{"node":34,"optional":true},"wake":{"node":2284,"optional":false},"approvedBy":{"node":1602,"optional":true},"receipt":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1486,1494,2283]}),
+  shape({"kind":"object","properties":{"reviewer":{"node":5,"optional":true},"requestId":{"node":1,"optional":false},"roomId":{"node":5,"optional":true},"expectedRevision":{"node":17,"optional":false},"brief":{"node":1597,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1770,2285]}),
+  shape({"kind":"object","properties":{"warnings":{"node":34,"optional":true},"wake":{"node":2286,"optional":false},"approvedBy":{"node":1604,"optional":true},"receipt":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"queued":{"node":32,"optional":false},"agentId":{"node":5,"optional":true},"reason":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"revoked":{"node":17,"optional":false},"failed":{"node":17,"optional":false}}}),
-  shape({"kind":"object","properties":{"memoryKind":{"node":2287,"optional":false},"canonicalKey":{"node":1,"optional":false},"body":{"node":1,"optional":false},"keywords":{"node":29,"optional":false},"confidence":{"node":17,"optional":false},"agentId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"requestId":{"node":5,"optional":true},"generationId":{"node":5,"optional":true},"sourceMessageIds":{"node":29,"optional":false},"personAsked":{"node":32,"optional":false}}}),
-  shape({"kind":"union","choices":[2288,2289]}),
+  shape({"kind":"object","properties":{"memoryKind":{"node":2289,"optional":false},"canonicalKey":{"node":1,"optional":false},"body":{"node":1,"optional":false},"keywords":{"node":29,"optional":false},"confidence":{"node":17,"optional":false},"agentId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"requestId":{"node":5,"optional":true},"generationId":{"node":5,"optional":true},"sourceMessageIds":{"node":29,"optional":false},"personAsked":{"node":32,"optional":false}}}),
+  shape({"kind":"union","choices":[2290,2291]}),
   shape({"kind":"literal","value":"workspace_fact"}),
   shape({"kind":"literal","value":"human_profile_fact"}),
-  shape({"kind":"intersection","choices":[1485,1486,2291]}),
+  shape({"kind":"intersection","choices":[1485,1486,2293]}),
   shape({"kind":"object","properties":{"slug":{"node":1,"optional":false},"description":{"node":1,"optional":false},"markdown":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"slug":{"node":1,"optional":false},"version":{"node":17,"optional":false},"similarSkills":{"node":2293,"optional":false}}}),
-  shape({"kind":"array","item":2294}),
+  shape({"kind":"object","properties":{"slug":{"node":1,"optional":false},"version":{"node":17,"optional":false},"similarSkills":{"node":2295,"optional":false}}}),
+  shape({"kind":"array","item":2296}),
   shape({"kind":"object","properties":{"slug":{"node":1,"optional":false},"description":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1486,2296]}),
+  shape({"kind":"intersection","choices":[1485,1486,2298]}),
   shape({"kind":"object","properties":{"contract":{"node":171,"optional":false}}}),
   shape({"kind":"object","properties":{"slug":{"node":1,"optional":false},"version":{"node":17,"optional":false}}}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"requestId":{"node":5,"optional":true},"generationId":{"node":5,"optional":true},"query":{"node":1,"optional":false},"limit":{"node":16,"optional":true}}}),
-  shape({"kind":"object","properties":{"results":{"node":2300,"optional":false},"windowDays":{"node":17,"optional":false},"omitted":{"node":17,"optional":false},"capped":{"node":32,"optional":false}}}),
-  shape({"kind":"array","item":2301}),
+  shape({"kind":"object","properties":{"results":{"node":2302,"optional":false},"windowDays":{"node":17,"optional":false},"omitted":{"node":17,"optional":false},"capped":{"node":32,"optional":false}}}),
+  shape({"kind":"array","item":2303}),
   shape({"kind":"object","properties":{"messageId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"roomName":{"node":1,"optional":false},"authorId":{"node":1,"optional":false},"createdAt":{"node":17,"optional":false},"snippet":{"node":1,"optional":false},"rank":{"node":17,"optional":false},"messageLink":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"requestId":{"node":5,"optional":true},"generationId":{"node":5,"optional":true},"query":{"node":1,"optional":false},"limit":{"node":16,"optional":true}}}),
-  shape({"kind":"object","properties":{"results":{"node":2304,"optional":false},"quotedContext":{"node":21,"optional":false}}}),
-  shape({"kind":"array","item":2305}),
-  shape({"kind":"intersection","choices":[2306,2307]}),
-  shape({"kind":"object","properties":{"version":{"node":17,"optional":false},"id":{"node":1,"optional":false},"kind":{"node":2287,"optional":false},"canonicalKey":{"node":1,"optional":false},"body":{"node":1,"optional":false}}}),
+  shape({"kind":"object","properties":{"results":{"node":2306,"optional":false},"quotedContext":{"node":21,"optional":false}}}),
+  shape({"kind":"array","item":2307}),
+  shape({"kind":"intersection","choices":[2308,2309]}),
+  shape({"kind":"object","properties":{"version":{"node":17,"optional":false},"id":{"node":1,"optional":false},"kind":{"node":2289,"optional":false},"canonicalKey":{"node":1,"optional":false},"body":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"standingOrder":{"node":32,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,2309]}),
+  shape({"kind":"intersection","choices":[1485,2311]}),
   shape({"kind":"object","properties":{"query":{"node":1,"optional":false},"limit":{"node":16,"optional":true}}}),
-  shape({"kind":"object","properties":{"servers":{"node":2311,"optional":false}}}),
-  shape({"kind":"array","item":1734}),
-  shape({"kind":"intersection","choices":[1491,1485,1486,2313]}),
+  shape({"kind":"object","properties":{"servers":{"node":2313,"optional":false}}}),
+  shape({"kind":"array","item":1736}),
+  shape({"kind":"intersection","choices":[1491,1485,1486,2315]}),
   shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false},"recipients":{"node":1438,"optional":false},"text":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"sendId":{"node":1,"optional":false},"recipients":{"node":17,"optional":false},"delivered":{"node":17,"optional":false},"failed":{"node":17,"optional":false},"pending":{"node":17,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,2316]}),
+  shape({"kind":"intersection","choices":[1485,2318]}),
   shape({"kind":"object","properties":{"scheduleId":{"node":5,"optional":true},"subscriptionId":{"node":5,"optional":true},"paused":{"node":32,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1489,2318]}),
-  shape({"kind":"object","properties":{"paused":{"node":19,"optional":true},"nextRunAt":{"node":16,"optional":true},"repliesTo":{"node":1586,"optional":true},"approvedBy":{"node":1588,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1420,1486,1485,2320]}),
+  shape({"kind":"intersection","choices":[1489,2320]}),
+  shape({"kind":"object","properties":{"paused":{"node":19,"optional":true},"nextRunAt":{"node":16,"optional":true},"repliesTo":{"node":1588,"optional":true},"approvedBy":{"node":1590,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1420,1486,1485,2322]}),
   shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"holdId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"released":{"node":19,"optional":true},"approvedBy":{"node":1602,"optional":true},"receipt":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,2323]}),
-  shape({"kind":"object","properties":{"kinds":{"node":29,"optional":false}}}),
+  shape({"kind":"object","properties":{"holdId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"released":{"node":19,"optional":true},"approvedBy":{"node":1604,"optional":true},"receipt":{"node":5,"optional":true}}}),
   shape({"kind":"intersection","choices":[1485,2325]}),
+  shape({"kind":"object","properties":{"kinds":{"node":29,"optional":false}}}),
+  shape({"kind":"intersection","choices":[1485,2327]}),
   shape({"kind":"object","properties":{"requestId":{"node":1,"optional":false},"invocationId":{"node":5,"optional":true},"resetId":{"node":423,"optional":true},"batchedCommandIds":{"node":34,"optional":true},"available":{"node":19,"optional":true},"failureReason":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1485,1486,2327]}),
-  shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"roleBindings":{"node":2328,"optional":false}}}),
-  shape({"kind":"object","properties":{},"index":2329}),
+  shape({"kind":"intersection","choices":[1485,1486,2329]}),
+  shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"roleBindings":{"node":2330,"optional":false}}}),
+  shape({"kind":"object","properties":{},"index":2331}),
   shape({"kind":"union","choices":[1,29]}),
   shape({"kind":"object","properties":{"runId":{"node":1,"optional":false},"state":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1486,2332]}),
+  shape({"kind":"intersection","choices":[1485,1486,2334]}),
   shape({"kind":"object","properties":{"address":{"node":1,"optional":false},"agent":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"stopped":{"node":32,"optional":false},"address":{"node":1,"optional":false},"agent":{"node":1,"optional":false},"droppedOrders":{"node":16,"optional":true},"receipt":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1491,1485,2335]}),
-  shape({"kind":"object","properties":{"title":{"node":5,"optional":true},"workflowName":{"node":5,"optional":true},"scheduleId":{"node":1,"optional":false},"selfOnly":{"node":19,"optional":true},"prompt":{"node":5,"optional":true},"cadence":{"node":2336,"optional":true},"maxRuns":{"node":16,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1491,1485,2337]}),
+  shape({"kind":"object","properties":{"title":{"node":5,"optional":true},"workflowName":{"node":5,"optional":true},"scheduleId":{"node":1,"optional":false},"selfOnly":{"node":19,"optional":true},"prompt":{"node":5,"optional":true},"cadence":{"node":2338,"optional":true},"maxRuns":{"node":16,"optional":true}}}),
   shape({"kind":"union","choices":[6,734,736]}),
   shape({"kind":"object","properties":{"itemId":{"node":1,"optional":false},"version":{"node":17,"optional":false},"body":{"node":1,"optional":false},"keywords":{"node":34,"optional":true},"agentId":{"node":1,"optional":false},"roomId":{"node":1,"optional":false},"requestId":{"node":5,"optional":true},"generationId":{"node":5,"optional":true},"sourceMessageIds":{"node":29,"optional":false},"personAsked":{"node":32,"optional":false}}}),
-  shape({"kind":"intersection","choices":[1485,1486,2339,2340]}),
+  shape({"kind":"intersection","choices":[1485,1486,2341,2342]}),
   shape({"kind":"object","properties":{"state":{"node":1467,"optional":true},"id":{"node":5,"optional":true},"title":{"node":5,"optional":true},"note":{"node":5,"optional":true},"objective":{"node":5,"optional":true},"attachments":{"node":1465,"optional":true},"assigneeId":{"node":423,"optional":true},"originMessageId":{"node":5,"optional":true}}}),
   shape({"kind":"object","properties":{"targetRoomId":{"node":1,"optional":false}}}),
-  shape({"kind":"intersection","choices":[2342,2345,1486,1485]}),
-  shape({"kind":"object","properties":{"completionV1":{"node":49,"optional":true},"chain":{"node":661,"optional":false},"contract":{"node":1,"optional":false},"data":{"node":1,"optional":false},"value":{"node":5,"optional":true},"approve":{"node":2343,"optional":true}}}),
-  shape({"kind":"union","choices":[6,2344]}),
+  shape({"kind":"intersection","choices":[2344,2347,1486,1485]}),
+  shape({"kind":"object","properties":{"completionV1":{"node":49,"optional":true},"chain":{"node":661,"optional":false},"contract":{"node":1,"optional":false},"data":{"node":1,"optional":false},"value":{"node":5,"optional":true},"approve":{"node":2345,"optional":true}}}),
+  shape({"kind":"union","choices":[6,2346]}),
   shape({"kind":"object","properties":{"asset":{"node":1,"optional":false},"amount":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[1401,1403,1405,1407,1408,2347]}),
-  shape({"kind":"object","properties":{"status":{"node":1877,"optional":false},"grantId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1399,2349,1486,1485]}),
+  shape({"kind":"union","choices":[1401,1403,1405,1407,1408,2349]}),
+  shape({"kind":"object","properties":{"status":{"node":1879,"optional":false},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1399,2351,1486,1485]}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[1401,1403,1405,1407,1408,2351]}),
-  shape({"kind":"object","properties":{"status":{"node":1877,"optional":false},"grantId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[2353,2358,1486,1485]}),
-  shape({"kind":"object","properties":{"domain":{"node":2354,"optional":false},"types":{"node":2355,"optional":false},"primaryType":{"node":1,"optional":false},"message":{"node":2354,"optional":false}}}),
+  shape({"kind":"union","choices":[1401,1403,1405,1407,1408,2353]}),
+  shape({"kind":"object","properties":{"status":{"node":1879,"optional":false},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[2355,2360,1486,1485]}),
+  shape({"kind":"object","properties":{"domain":{"node":2356,"optional":false},"types":{"node":2357,"optional":false},"primaryType":{"node":1,"optional":false},"message":{"node":2356,"optional":false}}}),
   shape({"kind":"object","properties":{},"index":171}),
-  shape({"kind":"object","properties":{},"index":2356}),
-  shape({"kind":"array","item":2357}),
+  shape({"kind":"object","properties":{},"index":2358}),
+  shape({"kind":"array","item":2359}),
   shape({"kind":"object","properties":{"name":{"node":1,"optional":false},"type":{"node":1,"optional":false}}}),
   shape({"kind":"object","properties":{"agentId":{"node":1,"optional":false}}}),
-  shape({"kind":"union","choices":[1405,1407,2360,2362]}),
-  shape({"kind":"object","properties":{"outcome":{"node":2361,"optional":false},"signature":{"node":1,"optional":false}}}),
+  shape({"kind":"union","choices":[1405,1407,2362,2364]}),
+  shape({"kind":"object","properties":{"outcome":{"node":2363,"optional":false},"signature":{"node":1,"optional":false}}}),
   shape({"kind":"literal","value":"signed"}),
-  shape({"kind":"object","properties":{"status":{"node":1877,"optional":false},"grantId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[2364,1486,1485]}),
+  shape({"kind":"object","properties":{"status":{"node":1879,"optional":false},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[2366,1486,1485]}),
   shape({"kind":"object","properties":{"completionV1":{"node":49,"optional":true},"agentId":{"node":1,"optional":false},"fromAsset":{"node":1,"optional":false},"toAsset":{"node":1,"optional":false},"amount":{"node":1,"optional":false},"chain":{"node":650,"optional":true}}}),
-  shape({"kind":"union","choices":[1403,1405,1407,1408,2366,2367]}),
+  shape({"kind":"union","choices":[1403,1405,1407,1408,2368,2369]}),
   shape({"kind":"object","properties":{"outcome":{"node":1402,"optional":false},"txUrl":{"node":1,"optional":false},"fromAmountText":{"node":1,"optional":false},"toAmountText":{"node":1,"optional":false},"balanceAfterUsd":{"node":1,"optional":false}}}),
-  shape({"kind":"object","properties":{"status":{"node":1877,"optional":false},"grantId":{"node":5,"optional":true}}}),
-  shape({"kind":"intersection","choices":[1486,1485,2369]}),
-  shape({"kind":"object","properties":{"cornerId":{"node":1,"optional":false},"kinds":{"node":1612,"optional":false}}}),
-  shape({"kind":"object","properties":{"kinds":{"node":1612,"optional":false},"state":{"node":2371,"optional":false},"woken":{"node":19,"optional":true},"snapshot":{"node":2372,"optional":false}}}),
+  shape({"kind":"object","properties":{"status":{"node":1879,"optional":false},"grantId":{"node":5,"optional":true}}}),
+  shape({"kind":"intersection","choices":[1486,1485,2371]}),
+  shape({"kind":"object","properties":{"cornerId":{"node":1,"optional":false},"kinds":{"node":1614,"optional":false}}}),
+  shape({"kind":"object","properties":{"kinds":{"node":1614,"optional":false},"state":{"node":2373,"optional":false},"woken":{"node":19,"optional":true},"snapshot":{"node":2374,"optional":false}}}),
   shape({"kind":"union","choices":[384,152,718]}),
   shape({"kind":"object","properties":{"id":{"node":1,"optional":false},"name":{"node":1,"optional":false},"workflowState":{"node":502,"optional":false},"pullRequestNumber":{"node":665,"optional":false},"pullRequestUrl":{"node":502,"optional":false},"headSha":{"node":502,"optional":false},"checks":{"node":502,"optional":false},"mergeCommitSha":{"node":502,"optional":false}}})
 ];
@@ -3123,283 +3125,283 @@ export const operationShapes = {
   },
   "daemon.authorizeResourceCall": {
     "input": 1532,
-    "output": 1530
+    "output": 1534
   },
   "daemon.authorizeSquireCall": {
     "input": 1529,
     "output": 1530
   },
   "daemon.becomeImplementer": {
-    "input": 1534,
+    "input": 1536,
     "output": 1489
   },
   "daemon.beginRegistryMcpOAuth": {
-    "input": 1536,
-    "output": 1538
+    "input": 1538,
+    "output": 1540
   },
   "daemon.cancelWorkflowRun": {
-    "input": 1539,
-    "output": 1541
+    "input": 1541,
+    "output": 1543
   },
   "daemon.claimRegistryMcpOAuthCode": {
-    "input": 1542,
-    "output": 1544
+    "input": 1544,
+    "output": 1546
   },
   "daemon.closeAgentAsk": {
-    "input": 1548,
-    "output": 1550
+    "input": 1550,
+    "output": 1552
   },
   "daemon.completeProviderWebhookAssignment": {
-    "input": 1552,
+    "input": 1554,
     "output": 1489
   },
   "daemon.connect": {
-    "input": 1557,
-    "output": 1560
+    "input": 1559,
+    "output": 1562
   },
   "daemon.connectApp": {
-    "input": 1570,
-    "output": 1572
+    "input": 1572,
+    "output": 1574
   },
   "daemon.connectMcpServer": {
-    "input": 1574,
-    "output": 1576
+    "input": 1576,
+    "output": 1578
   },
   "daemon.consumeAgentGrant": {
-    "input": 1582,
+    "input": 1584,
     "output": 1489
   },
   "daemon.createAgentSchedule": {
-    "input": 1583,
-    "output": 1585
+    "input": 1585,
+    "output": 1587
   },
   "daemon.createAgentSubscription": {
-    "input": 1590,
+    "input": 1592,
     "output": 743
   },
   "daemon.createCorner": {
-    "input": 1592,
-    "output": 1601
+    "input": 1594,
+    "output": 1603
   },
   "daemon.createLinkSpendRequest": {
-    "input": 1615,
-    "output": 1619
+    "input": 1617,
+    "output": 1621
   },
   "daemon.deleteAgentSchedule": {
-    "input": 1620,
-    "output": 1489
-  },
-  "daemon.deleteAgentSubscription": {
     "input": 1622,
     "output": 1489
   },
-  "daemon.deleteInstitutionalMemory": {
+  "daemon.deleteAgentSubscription": {
     "input": 1624,
-    "output": 1629
-  },
-  "daemon.deleteSkill": {
-    "input": 1630,
-    "output": 1632
-  },
-  "daemon.dispatchRoomWorkflow": {
-    "input": 1636,
-    "output": 1639
-  },
-  "daemon.endComputerSession": {
-    "input": 1640,
     "output": 1489
   },
-  "daemon.ensureAgentMembership": {
+  "daemon.deleteInstitutionalMemory": {
+    "input": 1626,
+    "output": 1631
+  },
+  "daemon.deleteSkill": {
+    "input": 1632,
+    "output": 1634
+  },
+  "daemon.dispatchRoomWorkflow": {
+    "input": 1638,
+    "output": 1641
+  },
+  "daemon.endComputerSession": {
     "input": 1642,
     "output": 1489
   },
+  "daemon.ensureAgentMembership": {
+    "input": 1644,
+    "output": 1489
+  },
   "daemon.executeAppTool": {
-    "input": 1643,
-    "output": 1646
+    "input": 1645,
+    "output": 1648
   },
   "daemon.findConnectors": {
-    "input": 1653,
-    "output": 1655
+    "input": 1655,
+    "output": 1657
   },
   "daemon.forgetSquireSignIn": {
-    "input": 1665,
+    "input": 1667,
     "output": 1489
   },
   "daemon.getAgentAvatar": {
     "input": 1485,
-    "output": 1666
+    "output": 1668
   },
   "daemon.getAgentCommands": {
     "input": 610,
-    "output": 1667
+    "output": 1669
   },
   "daemon.getAgentConfiguration": {
-    "input": 1699,
-    "output": 1701
+    "input": 1701,
+    "output": 1703
   },
   "daemon.getAgentPresence": {
-    "input": 1642,
-    "output": 1709
+    "input": 1644,
+    "output": 1711
   },
   "daemon.getAgentToolMandate": {
-    "input": 1642,
-    "output": 1712
+    "input": 1644,
+    "output": 1714
   },
   "daemon.getAgentUsage": {
     "input": 1491,
-    "output": 1716
+    "output": 1718
   },
   "daemon.getConnectionDetail": {
-    "input": 1717,
-    "output": 1719
+    "input": 1719,
+    "output": 1721
   },
   "daemon.getConnectorAssignments": {
     "input": 1491,
-    "output": 1728
+    "output": 1730
   },
   "daemon.getConnectorStatus": {
-    "input": 1757,
+    "input": 1759,
     "output": 787
   },
   "daemon.getConnectorVaultList": {
     "input": 1491,
-    "output": 1759
+    "output": 1761
   },
   "daemon.getCornerCloseRequests": {
-    "input": 1761,
-    "output": 1763
+    "input": 1763,
+    "output": 1765
   },
   "daemon.getCornerRestoreState": {
     "input": 1494,
-    "output": 1766
+    "output": 1768
   },
   "daemon.getDaemonBootstrap": {
     "input": 1491,
-    "output": 1784
+    "output": 1786
   },
   "daemon.getGoogleOAuthGrant": {
-    "input": 1793,
-    "output": 1795
+    "input": 1795,
+    "output": 1797
   },
   "daemon.getIdentitySuccession": {
-    "input": 1799,
-    "output": 1800
-  },
-  "daemon.getInstitutionalContext": {
     "input": 1801,
     "output": 1802
   },
+  "daemon.getInstitutionalContext": {
+    "input": 1803,
+    "output": 1804
+  },
   "daemon.getInstitutionalMemoryTurnStats": {
-    "input": 1807,
-    "output": 1808
+    "input": 1809,
+    "output": 1810
   },
   "daemon.getMissionAuthority": {
-    "input": 1809,
-    "output": 1812
+    "input": 1811,
+    "output": 1814
   },
   "daemon.getOwedMentions": {
     "input": 610,
-    "output": 1815
+    "output": 1817
   },
   "daemon.getPermissionAuthority": {
-    "input": 1818,
-    "output": 1812
+    "input": 1820,
+    "output": 1814
   },
   "daemon.getPrChecksStatus": {
-    "input": 1820,
-    "output": 1823
+    "input": 1822,
+    "output": 1825
   },
   "daemon.getRequestCompletion": {
-    "input": 1833,
-    "output": 1835
+    "input": 1835,
+    "output": 1837
   },
   "daemon.getRoomAuthority": {
-    "input": 1837,
-    "output": 1838
+    "input": 1839,
+    "output": 1840
   },
   "daemon.getRoomConversation": {
-    "input": 1839,
-    "output": 1846
+    "input": 1841,
+    "output": 1848
   },
   "daemon.getRoomGitHubToken": {
-    "input": 1848,
-    "output": 1850
+    "input": 1850,
+    "output": 1852
   },
   "daemon.getRoomGoogleGrant": {
     "input": 1485,
-    "output": 1851
+    "output": 1853
   },
   "daemon.getRoomInbox": {
-    "input": 1857,
-    "output": 1763
+    "input": 1859,
+    "output": 1765
   },
   "daemon.getRoomMessage": {
-    "input": 1858,
-    "output": 1860
+    "input": 1860,
+    "output": 1862
   },
   "daemon.getRoomRepositoryState": {
     "input": 1485,
-    "output": 1865
+    "output": 1867
   },
   "daemon.getRoomTargetBranch": {
     "input": 1485,
-    "output": 1867
+    "output": 1869
   },
   "daemon.getTargetAgentAuthority": {
-    "input": 1868,
-    "output": 1812
+    "input": 1870,
+    "output": 1814
   },
   "daemon.getWalletToolBalance": {
-    "input": 1870,
-    "output": 1872
+    "input": 1872,
+    "output": 1874
   },
   "daemon.getWalletToolChains": {
-    "input": 1878,
-    "output": 1880
+    "input": 1880,
+    "output": 1882
   },
   "daemon.getWalletToolHistory": {
-    "input": 1883,
-    "output": 1885
+    "input": 1885,
+    "output": 1887
   },
   "daemon.getWalletToolQuote": {
-    "input": 1888,
-    "output": 1890
+    "input": 1890,
+    "output": 1892
   },
   "daemon.getWalletToolState": {
-    "input": 1893,
-    "output": 1895
+    "input": 1895,
+    "output": 1897
   },
   "daemon.getWorkScheduleAuthority": {
-    "input": 1900,
-    "output": 1812
+    "input": 1902,
+    "output": 1814
   },
   "daemon.getWorkflowRun": {
-    "input": 1902,
-    "output": 1904
+    "input": 1904,
+    "output": 1906
   },
   "daemon.getWorkspaceRoster": {
-    "input": 1912,
-    "output": 1914
+    "input": 1914,
+    "output": 1916
   },
   "daemon.handoff": {
-    "input": 1934,
-    "output": 1937
+    "input": 1936,
+    "output": 1939
   },
   "daemon.installConnector": {
-    "input": 1941,
+    "input": 1943,
     "output": 1489
   },
   "daemon.listAgentGrantRequests": {
-    "input": 1944,
-    "output": 1946
+    "input": 1946,
+    "output": 1948
   },
   "daemon.listAgentGrants": {
-    "input": 1949,
-    "output": 1951
+    "input": 1951,
+    "output": 1953
   },
   "daemon.listAgentSchedules": {
-    "input": 1954,
-    "output": 1956
+    "input": 1956,
+    "output": 1958
   },
   "daemon.listAgentSubscriptions": {
     "input": 1485,
@@ -3407,354 +3409,354 @@ export const operationShapes = {
   },
   "daemon.listAgentWatches": {
     "input": 1485,
-    "output": 1959
+    "output": 1961
   },
   "daemon.listAppTools": {
-    "input": 1962,
-    "output": 1964
+    "input": 1964,
+    "output": 1966
   },
   "daemon.listCornerBriefRevisions": {
-    "input": 1970,
-    "output": 1972
+    "input": 1972,
+    "output": 1974
   },
   "daemon.listEventSubscriptions": {
     "input": 1485,
-    "output": 1974
+    "output": 1976
   },
   "daemon.listReachableCorners": {
-    "input": 1977,
-    "output": 1672
+    "input": 1979,
+    "output": 1674
   },
   "daemon.listRoomCorners": {
-    "input": 1979,
-    "output": 1672
+    "input": 1981,
+    "output": 1674
   },
   "daemon.listRoomMembers": {
     "input": 1485,
-    "output": 1981
+    "output": 1983
   },
   "daemon.listRooms": {
     "input": 1485,
-    "output": 1985
+    "output": 1987
   },
   "daemon.listServiceSubscriptionEvents": {
     "input": 1485,
-    "output": 1988
+    "output": 1990
   },
   "daemon.listTurnAgentGrants": {
     "input": 1529,
-    "output": 1951
+    "output": 1953
   },
   "daemon.listUntrackedCorners": {
     "input": 1485,
-    "output": 1672
+    "output": 1674
   },
   "daemon.listWorkItems": {
-    "input": 2000,
-    "output": 2001
-  },
-  "daemon.loadWorkspaceSkill": {
     "input": 2002,
     "output": 2003
   },
+  "daemon.loadWorkspaceSkill": {
+    "input": 2004,
+    "output": 2005
+  },
   "daemon.markAgentTurnSilent": {
-    "input": 2005,
-    "output": 2007
+    "input": 2007,
+    "output": 2009
   },
   "daemon.mergeCorner": {
     "input": 1494,
-    "output": 2009
+    "output": 2011
   },
   "daemon.message": {
-    "input": 2015,
-    "output": 2019
+    "input": 2017,
+    "output": 2021
   },
   "daemon.notifyFeedbackFixed": {
-    "input": 2024,
-    "output": 2026
+    "input": 2026,
+    "output": 2028
   },
   "daemon.offerConnector": {
-    "input": 2027,
-    "output": 2030
+    "input": 2029,
+    "output": 2032
   },
   "daemon.openRoomPoll": {
-    "input": 2032,
+    "input": 2034,
     "output": 1516
   },
   "daemon.postAgentActivity": {
-    "input": 2034,
+    "input": 2036,
     "output": 1489
   },
   "daemon.postAgentAttachment": {
-    "input": 2038,
-    "output": 1489
-  },
-  "daemon.postAgentAvatar": {
     "input": 2040,
     "output": 1489
   },
-  "daemon.postAgentCommands": {
+  "daemon.postAgentAvatar": {
     "input": 2042,
     "output": 1489
   },
-  "daemon.postAgentDraft": {
-    "input": 2046,
+  "daemon.postAgentCommands": {
+    "input": 2044,
     "output": 1489
   },
-  "daemon.postAgentMachineReport": {
+  "daemon.postAgentDraft": {
     "input": 2048,
     "output": 1489
   },
+  "daemon.postAgentMachineReport": {
+    "input": 2050,
+    "output": 1489
+  },
   "daemon.postAgentModelCatalog": {
-    "input": 2049,
+    "input": 2051,
     "output": 1489
   },
   "daemon.postAgentRunningModel": {
-    "input": 2061,
-    "output": 1489
-  },
-  "daemon.postAgentThought": {
-    "input": 2046,
-    "output": 1489
-  },
-  "daemon.postAgentToolMandate": {
     "input": 2063,
     "output": 1489
   },
+  "daemon.postAgentThought": {
+    "input": 2048,
+    "output": 1489
+  },
+  "daemon.postAgentToolMandate": {
+    "input": 2065,
+    "output": 1489
+  },
   "daemon.postAgentTurnReceipt": {
-    "input": 2095,
+    "input": 2097,
     "output": 1489
   },
   "daemon.postAgentUsage": {
-    "input": 2113,
+    "input": 2115,
     "output": 1489
   },
   "daemon.postBackgroundToolCompletion": {
-    "input": 2117,
+    "input": 2119,
     "output": 1489
   },
   "daemon.postComputerSession": {
-    "input": 2120,
-    "output": 2122
+    "input": 2122,
+    "output": 2124
   },
   "daemon.postConnectionUsage": {
-    "input": 2123,
+    "input": 2125,
     "output": 1489
   },
   "daemon.postConnectorStatus": {
-    "input": 2128,
+    "input": 2130,
     "output": 1489
   },
   "daemon.postConnectorVault": {
-    "input": 2131,
-    "output": 1489
-  },
-  "daemon.postCornerPlan": {
     "input": 2133,
     "output": 1489
   },
+  "daemon.postCornerPlan": {
+    "input": 2135,
+    "output": 1489
+  },
   "daemon.postCornerRemoteState": {
-    "input": 2137,
+    "input": 2139,
     "output": 1489
   },
   "daemon.postPermissionExecution": {
-    "input": 2143,
+    "input": 2145,
     "output": 1489
   },
   "daemon.postPermissionRequest": {
-    "input": 2147,
+    "input": 2149,
     "output": 1489
   },
   "daemon.postRepositoryOnboarding": {
-    "input": 2149,
+    "input": 2151,
     "output": 363
   },
   "daemon.postRoomEvent": {
-    "input": 2152,
+    "input": 2154,
     "output": 1489
   },
   "daemon.postRoomInvite": {
     "input": 1485,
-    "output": 2154
+    "output": 2156
   },
   "daemon.postRoomMessage": {
-    "input": 2155,
-    "output": 2159
+    "input": 2157,
+    "output": 2161
   },
   "daemon.postSquireApproval": {
-    "input": 2160,
+    "input": 2162,
     "output": 1489
   },
   "daemon.postSquireApprovalDecision": {
-    "input": 2163,
+    "input": 2165,
     "output": 1489
   },
   "daemon.postSquireLoginWall": {
-    "input": 2166,
-    "output": 2172
+    "input": 2168,
+    "output": 2174
   },
   "daemon.postStarterGame": {
     "input": 1485,
-    "output": 2173
+    "output": 2175
   },
   "daemon.postStarterWelcome": {
     "input": 1485,
-    "output": 2175
+    "output": 2177
   },
   "daemon.postTargetBranchProposal": {
-    "input": 2176,
-    "output": 1489
-  },
-  "daemon.postVaultSaveCard": {
     "input": 2178,
     "output": 1489
   },
-  "daemon.publishAgentUsageAccount": {
+  "daemon.postVaultSaveCard": {
     "input": 2180,
-    "output": 2183
+    "output": 1489
+  },
+  "daemon.publishAgentUsageAccount": {
+    "input": 2182,
+    "output": 2185
   },
   "daemon.reactToRoomMessage": {
-    "input": 2185,
+    "input": 2187,
     "output": 1489
   },
   "daemon.read": {
-    "input": 2187,
-    "output": 1846
+    "input": 2189,
+    "output": 1848
   },
   "daemon.readAgentWorkbench": {
     "input": 1485,
-    "output": 2189
+    "output": 2191
   },
   "daemon.readCornerPullRequest": {
-    "input": 2207,
-    "output": 2209
+    "input": 2209,
+    "output": 2211
   },
   "daemon.readOperatorSystemDm": {
-    "input": 2220,
-    "output": 2222
+    "input": 2222,
+    "output": 2224
   },
   "daemon.refreshComputerSession": {
-    "input": 2223,
-    "output": 2225
+    "input": 2225,
+    "output": 2227
   },
   "daemon.renameCorner": {
-    "input": 2226,
-    "output": 2228
+    "input": 2228,
+    "output": 2230
   },
   "daemon.reportAgentSignIn": {
-    "input": 2229,
+    "input": 2231,
     "output": 546
   },
   "daemon.reportFeedback": {
-    "input": 2242,
-    "output": 2244
-  },
-  "daemon.reportInstitutionalMemoryUsed": {
-    "input": 2245,
+    "input": 2244,
     "output": 2246
   },
-  "daemon.requestAgentGrant": {
+  "daemon.reportInstitutionalMemoryUsed": {
     "input": 2247,
-    "output": 2249
+    "output": 2248
+  },
+  "daemon.requestAgentGrant": {
+    "input": 2249,
+    "output": 2251
   },
   "daemon.retractAgentLiveOutput": {
-    "input": 2265,
+    "input": 2267,
     "output": 1489
   },
   "daemon.retrieveLinkSpendRequest": {
-    "input": 2269,
-    "output": 2271
+    "input": 2271,
+    "output": 2273
   },
   "daemon.reviseCornerBrief": {
-    "input": 2280,
-    "output": 2282
+    "input": 2282,
+    "output": 2284
   },
   "daemon.revokeConnectionGrants": {
-    "input": 1717,
-    "output": 2285
+    "input": 1719,
+    "output": 2287
   },
   "daemon.saveInstitutionalMemory": {
-    "input": 2286,
-    "output": 1629
+    "input": 2288,
+    "output": 1631
   },
   "daemon.saveSkill": {
-    "input": 2290,
-    "output": 2292
+    "input": 2292,
+    "output": 2294
   },
   "daemon.saveWorkflow": {
-    "input": 2295,
-    "output": 2297
-  },
-  "daemon.searchInstitutionalHistory": {
-    "input": 2298,
+    "input": 2297,
     "output": 2299
   },
+  "daemon.searchInstitutionalHistory": {
+    "input": 2300,
+    "output": 2301
+  },
   "daemon.searchInstitutionalMemory": {
-    "input": 2302,
-    "output": 2303
+    "input": 2304,
+    "output": 2305
   },
   "daemon.searchMcpRegistry": {
-    "input": 2308,
-    "output": 2310
+    "input": 2310,
+    "output": 2312
   },
   "daemon.sendOperatorSystemDm": {
-    "input": 2312,
-    "output": 2314
+    "input": 2314,
+    "output": 2316
   },
   "daemon.setAgentWakePaused": {
-    "input": 2315,
-    "output": 2317
+    "input": 2317,
+    "output": 2319
   },
   "daemon.setCornerHold": {
-    "input": 2319,
-    "output": 2321
+    "input": 2321,
+    "output": 2323
   },
   "daemon.setEventSubscriptions": {
-    "input": 2322,
-    "output": 1974
+    "input": 2324,
+    "output": 1976
   },
   "daemon.startAgentTurn": {
-    "input": 2324,
+    "input": 2326,
     "output": 1489
   },
   "daemon.startWorkflow": {
-    "input": 2326,
-    "output": 2330
+    "input": 2328,
+    "output": 2332
   },
   "daemon.stopAgentTurn": {
-    "input": 2331,
-    "output": 2333
+    "input": 2333,
+    "output": 2335
   },
   "daemon.updateAgentSchedule": {
-    "input": 2334,
-    "output": 1585
+    "input": 2336,
+    "output": 1587
   },
   "daemon.updateInstitutionalMemory": {
-    "input": 2337,
-    "output": 1629
+    "input": 2339,
+    "output": 1631
   },
   "daemon.updateWorkItem": {
-    "input": 2338,
+    "input": 2340,
     "output": 1489
   },
   "daemon.walletContractCall": {
-    "input": 2341,
-    "output": 2346
+    "input": 2343,
+    "output": 2348
   },
   "daemon.walletPay": {
-    "input": 2348,
-    "output": 2350
+    "input": 2350,
+    "output": 2352
   },
   "daemon.walletSignTypedData": {
-    "input": 2352,
-    "output": 2359
+    "input": 2354,
+    "output": 2361
   },
   "daemon.walletSwap": {
-    "input": 2363,
-    "output": 2365
+    "input": 2365,
+    "output": 2367
   },
   "daemon.watchCorner": {
-    "input": 2368,
-    "output": 2370
+    "input": 2370,
+    "output": 2372
   }
 } as const;

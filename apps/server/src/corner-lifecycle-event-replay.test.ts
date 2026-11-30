@@ -69,7 +69,7 @@ describe('corner lifecycle recorded event sequences', () => {
     },
   );
 
-  it('auto-approves the shared emulator without a waiting state or resume after review handback', async () => {
+  it('auto-approves a resource in YOLO without a waiting state or resume after review handback', async () => {
     const cornerId = await inReview();
     const [review] = await commands(B, cornerId);
     await claim(review!);
@@ -79,11 +79,11 @@ describe('corner lifecycle recorded event sequences', () => {
     await advanceCorner(rootFixture.db, cornerId, { kind: 'reconcile' });
     const repair = (await commands(A, cornerId)).find(command => command.reason === 'message');
     await claim(repair!);
-    await rootFixture.db.query('UPDATE agents SET yolo_mode=false WHERE agent_id=$1', [A]);
+    await rootFixture.db.query('UPDATE agents SET yolo_mode=true WHERE agent_id=$1', [A]);
     const grant = await rootFixture.daemon.execute('requestAgentGrant', {
       action: 'Use the requested resource', roomId: cornerId, requestId: repair!.turnRequestId,
-      kind: 'host', target: '127.0.0.1:5037', purpose: 'Capture required phone screenshots',
-      reason: 'Use the shared emulator for the approved visual proof.',
+      kind: 'mcp', target: 'capture', purpose: 'Capture required phone screenshots',
+      reason: 'Use the capture service for the approved visual proof.',
     }, A);
     expect(grant).toMatchObject({ status: 'approved', auto: true });
     expect(grant.messageId).toBeUndefined();
@@ -91,7 +91,7 @@ describe('corner lifecycle recorded event sequences', () => {
       .toEqual([{ status: 'approved', auto: true }]);
     await advanceCorner(rootFixture.db, cornerId, { kind: 'reconcile' });
     expect(await machine(cornerId)).toMatchObject({ state: 'working' });
-    await terminalResult(repair!, 'The shared emulator is available for the requested screenshots.');
+    await terminalResult(repair!, 'The capture service is available for the requested screenshots.');
     await advanceCorner(rootFixture.db, cornerId, { kind: 'reconcile' });
     expect((await machine(cornerId)).state).not.toBe('waiting');
     expect((await commands(A, cornerId)).filter(command => command.reason === 'resume')).toEqual([]);
@@ -114,7 +114,7 @@ describe('corner lifecycle recorded event sequences', () => {
       if (event.table === 'corner_state') changes.push(event.roomId);
     });
     try {
-      const ask = await rootFixture.daemon.execute('requestAgentGrant', {action: 'Use the requested resource',  roomId: cornerId, requestId: repair!.turnRequestId, kind: 'host', target: 'owner-proof-host', purpose: 'Capture required phone screenshots', reason: 'Use the owner host for the approved visual proof.' }, A);
+      const ask = await rootFixture.daemon.execute('requestAgentGrant', {action: 'Use the requested resource',  roomId: cornerId, requestId: repair!.turnRequestId, kind: 'host', target: 'owner@proof-host', purpose: 'Capture required phone screenshots', reason: 'Use the owner host for the approved visual proof.' }, A);
       expect(ask).toMatchObject({ status: 'pending', auto: false });
       // The card sits in the corner where the agent asked.
       expect((await rootFixture.db.query('SELECT room_id FROM messages WHERE id=$1', [ask.messageId])).rows[0]!.room_id)

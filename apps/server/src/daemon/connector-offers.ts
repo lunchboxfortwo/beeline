@@ -1,7 +1,7 @@
 import { normalizeAgentApprovalIntent } from '../tray-approval-ask.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { machineSquireReport } from '../squire-machine.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createPrivateKey, randomUUID, sign } from 'node:crypto';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { ensureSystemDirectMessageRoom, systemIdentityMention, systemLine } from '../system-line.js';
 import { appIdentity, registryServerAppKey } from '@beeline/api-contract/workbench';
@@ -32,6 +32,16 @@ import { daemonOfferContext } from './workbench.js';
       target: typeof input.target === 'string' ? input.target.trim() : '',
     });
     if (gate.kind === 'refuse') return { allowed: false };
+    let signer;
+    if (input.challenge !== undefined) {
+      if (input.consume === false || !ctx.authorizedCommand || typeof input.operation !== 'string' || !input.operation ||
+          typeof input.challenge !== 'string' || !/^[a-f0-9]{64}$/.test(input.challenge) || input.operation.length > 240)
+        throw new Error('invalid resource receipt request');
+      const key = process.env.BEELINE_RESOURCE_SIGNING_KEY;
+      if (!key) throw new Error('resource receipt signing is unavailable');
+      signer = createPrivateKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'pkcs8' });
+      if (signer.asymmetricKeyType !== 'ed25519') throw new Error('invalid resource signing key');
+    }
     const result = await daemonAuthorizeScopedGrant(ctx, { ...input, ...(gate.kind === 'app' ? { appId: gate.appId } : {}) }, agentId, 'mcp', gate.target);
     if (gate.kind === 'app' && result.allowed && input.consume !== false) {
       const requester = await daemonGrantRequester(ctx);
@@ -47,6 +57,13 @@ import { daemonOfferContext } from './workbench.js';
             : 'call',
         ...(result.grantId ? { grantId: result.grantId } : {}),
       });
+    }
+    if (signer && result.allowed) {
+      const payload = Buffer.from(JSON.stringify({
+        protocol: 'beeline-resource-call-v1', challenge: input.challenge, agentId, target: gate.target,
+        operation: input.operation, expires: Date.now() + 30000, id: randomUUID(),
+      })).toString('base64url');
+      return { ...result, receipt: payload + '.' + sign(null, Buffer.from(payload), signer).toString('base64url') };
     }
     return result;
   }

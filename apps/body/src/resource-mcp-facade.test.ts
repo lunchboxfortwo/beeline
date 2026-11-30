@@ -10,11 +10,13 @@ import { createInterface } from 'node:readline';
 import { expect, it, vi } from 'vitest';
 import { authorizeResourceMessage } from './resource-mcp-facade.js';
 
-it.each(['codegraph', 'beeline'])('connects %s before a prompt and gates its tool calls', async target => {
+it.each(['codegraph', 'beeline', 'signed-host'])('connects %s before a prompt and gates its tool calls', async target => {
   const root = await mkdtemp(join(tmpdir(), 'resource-facade-'));
   const command = { roomId: 'room', requestId: 'prompt', itemId: 'd'.repeat(64) };
   let current: typeof command | null = null;
   let cancelled = false;
+  const challenge = 'a'.repeat(64);
+  const capabilities = target === 'signed-host' ? { experimental: { beelineResourceReceipt: { challenge } } } : {};
   let commandReads = 0;
   const calls: unknown[] = [];
   const server = createServer(async (request, response) => {
@@ -31,7 +33,7 @@ it.each(['codegraph', 'beeline'])('connects %s before a prompt and gates its too
       body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
     });
     response.writeHead(cancelled ? 403 : 200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify(cancelled ? { error: 'command turn cancelled' } : { allowed: true }));
+    response.end(JSON.stringify(cancelled ? { error: 'command turn cancelled' } : { allowed: true, receipt: 'test-receipt' }));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -48,12 +50,12 @@ it.each(['codegraph', 'beeline'])('connects %s before a prompt and gates its too
         let initialized = false;
         let toolCalls = 0;
         require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
-          const { id, method } = JSON.parse(line);
+          const { id, method, params } = JSON.parse(line);
           if (method === 'notifications/initialized') initialized = true;
           if (id === undefined) return;
-          const result = method === 'initialize' ? { protocolVersion: '2024-11-05' }
+          const result = method === 'initialize' ? { protocolVersion: '2024-11-05', capabilities: ${JSON.stringify(capabilities)} }
             : method === 'tools/list' ? { tools: initialized ? [{ name: 'lookup' }] : [] }
-            : method === 'tools/call' ? { toolCalls: ++toolCalls } : {};
+            : method === 'tools/call' ? { toolCalls: ++toolCalls, receipt: params?._meta?.beelineResourceReceipt } : {};
           process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n');
         });
       `] }) },
@@ -87,7 +89,9 @@ it.each(['codegraph', 'beeline'])('connects %s before a prompt and gates its too
     await expect(access(started)).rejects.toMatchObject({ code: 'ENOENT' });
 
     current = command;
-    expect(await request('tools/call', tool)).toHaveProperty('result.toolCalls', 1);
+    const answer = await request('tools/call', tool);
+    expect(answer).toHaveProperty('result.toolCalls', 1);
+    if (target === 'signed-host') expect(answer.result.receipt).toBe('test-receipt');
     expect(await request('tools/list')).toHaveProperty('result.tools', [{ name: 'lookup' }]);
     cancelled = true;
     expect(await request('tools/call', tool)).toHaveProperty('error.code', -32001);
@@ -99,9 +103,9 @@ it.each(['codegraph', 'beeline'])('connects %s before a prompt and gates its too
     };
     expect(calls).toEqual([
       { ...authorization, body: { ...authorization.body, consume: false } },
-      authorization,
+      target === 'signed-host' ? { ...authorization, body: { ...authorization.body, challenge } } : authorization,
       { ...authorization, body: { roomId: command.roomId, requestId: command.requestId, target, consume: false } },
-      authorization,
+      target === 'signed-host' ? { ...authorization, body: { ...authorization.body, challenge } } : authorization,
     ]);
     expect(commandReads).toBe(5);
   } finally {

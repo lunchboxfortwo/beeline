@@ -2,7 +2,6 @@ import { MESSAGE_ASK_SCHEMA, MESSAGE_ID_FIELD, MESSAGE_TEXT_FIELD, NATIVE_MESSAG
 import { APPROVAL_ACTION_SCHEMA, APPROVAL_PURPOSE_SCHEMA, SUBSCRIPTION_FILTER_SCHEMA } from '@beeline/api-contract/phone';
 import { COMMAND_SECRET_NAME } from '@beeline/api-contract/agent-grants';
 import { ARTIFACT_MIME_TYPES,INSTITUTIONAL_HISTORY_QUERY_SCHEMA,INSTITUTIONAL_HISTORY_RESULT_MAX,INSTITUTIONAL_HISTORY_RESULT_MIN,INSTITUTIONAL_SEARCH_QUERY_MAX_CHARACTERS } from '@beeline/api-contract/daemon';
-import { HOST_EMULATOR_RULE } from './host-emulator.js';
 import { ToolDefinition } from './minimal-tool-surface.js';
 import { WORK_BOARD_ACTION_TOOLS } from './work-board-action-tools.js';
 
@@ -508,7 +507,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
   },
   {
     "name": "request_grant",
-    "description": "Request or list scoped grants. Private cache copies need no approval; configure them under your private HOME. Existing human approvals and exact command/secret safeguards apply; listing reveals no secrets. " + HOST_EMULATOR_RULE,
+    "description": "Request or list scoped grants. Private cache copies need no approval; configure them under your private HOME. Existing human approvals and exact command/secret safeguards apply; listing reveals no secrets.",
     "inputSchema": {
       "type": "object",
       "properties": {

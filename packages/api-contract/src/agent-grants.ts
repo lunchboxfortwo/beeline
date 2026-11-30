@@ -703,15 +703,12 @@ export function interpreterScriptArgument(
   return { index: head, path: '<stdin>', stdin: true };
 }
 
-/** The one shared host adb server; using an existing emulator needs no approval. */
-export const HOST_EMULATOR_TARGET = '127.0.0.1:5037';
-
 /** One decision for request-time and per-call outside-resource authority. */
 export function agentGrantAutoApproves(input: {
   kind: AgentGrantKind; target: string; escalations?: readonly AgentGrantEscalation[];
   requireOwnerApproval?: boolean; ownApp?: boolean; yolo?: boolean; requesterIsOwner?: boolean;
 }): boolean {
-  if (input.kind === 'shared_asset' || (input.kind === 'host' && input.target === HOST_EMULATOR_TARGET)) return true;
+  if (input.kind === 'shared_asset') return true;
   // A host grant lets the agent run any command on that login, so only the owner's card approves it.
   if (input.kind === 'host') return false;
   return !input.requireOwnerApproval && !input.escalations?.length && input.yolo === true &&

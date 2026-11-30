@@ -27,7 +27,7 @@ describe('approval intent at the posting boundary', () => {
     const query = vi.fn().mockRejectedValue(new Error('reached database'));
     const ctx = { database: { query } } as any;
     const request = daemonRequestAgentGrant(ctx, { roomId: 'room', kind,
-      target: kind === 'shared_asset' ? 'package-cache' : kind === 'command' ? 'git status' : '/tmp',
+      target: kind === 'shared_asset' ? 'package-cache' : kind === 'command' ? 'git status' : kind === 'host' ? 'dev@box' : '/tmp',
       reason: 'inspect', purpose: 'finish the task' } as any, 'agent');
     if (kind === 'shared_asset') {
       await expect(request).resolves.toEqual({grantId:expect.any(String),status:'approved',auto:true});

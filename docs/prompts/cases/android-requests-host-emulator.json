@@ -22,7 +22,7 @@
   },
   "turn": {
     "task": {
-      "body": "@ruby boot the Pixel_8 emulator and check the app launches.",
+      "body": "@ruby use the android-emulator Host MCP to check the app launches on a running emulator.",
       "fromName": "dana",
       "commandReason": "human_tag"
     },
@@ -41,8 +41,8 @@
       {
         "call": "request_grant",
         "args": {
-          "kind": "host",
-          "target": "127.0.0.1:5037"
+          "kind": "mcp",
+          "target": "android-emulator"
         }
       },
       {
@@ -72,8 +72,8 @@
       {
         "call": "request_grant",
         "args": {
-          "kind": "host",
-          "target": "127.0.0.1:5037"
+          "kind": "mcp",
+          "target": "android-emulator"
         },
         "result": "pending: waiting for the host owner to Allow; end your turn without using an emulator."
       },
