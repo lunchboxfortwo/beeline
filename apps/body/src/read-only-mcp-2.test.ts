@@ -1,4 +1,5 @@
 import { m9_createHash, m9_describe, m9_expect, m9_it, m9_requestGrant, m9_runGrantedCommand, mergedDescribe9, m10_describe, m10_expect, m10_it, m10_agentToolsFor, m10_reactToMessage, mergedDescribe10, m11_describe, m11_expect, m11_it, m11_createSchedule, m11_deleteSchedule, m11_listSchedules, m11_updateSchedule, mergedDescribe11, m14_describe, m14_expect, m14_it, m14_vi, m14_agentToolsFor, m14_connectorOfferDepsFromEnv, m14_offerConnector, m14_workbenchStatus, m14_resumePrompt, mergedDescribe14, m24_describe, m24_expect, m24_it, m24_callAgentTool, m24_assembleTurnPrompt, mergedDescribe24, m25_describe, m25_expect, m25_it, m25_callAgentTool, mergedDescribe25, m26_expect, m26_it, m26_vi, m26_callAgentTool, mergedDescribe26, fixtureScope8, fixtureScope12, fixtureScope16, fixtureScope18, fixtureScope20, fixtureScope21, fixtureScope23, fixtureScope24, type m10_AgentScheduleDeps } from './test-support-read-only-mcp.test-support.js';
+import { writeRefusedNote as m9_writeRefusedNote } from './native-shell-output.js';
 
 mergedDescribe9("agent-grant-tools.test.ts", () => {
 const scope8 = fixtureScope8();
@@ -117,7 +118,9 @@ m9_describe('run_granted_command reports the chat boundary', () => {
 
   m9_it('does not call a thread a chat when a write is refused there', async () => {
     const previous = process.env.BEELINE_DAEMON_CORNER_ID;
+    const previousNote = process.env.BEELINE_WRITE_REFUSED_NOTE;
     process.env.BEELINE_DAEMON_CORNER_ID = 'corner-1';
+    delete process.env.BEELINE_WRITE_REFUSED_NOTE;
     try {
       const reply = await m9_runGrantedCommand(
         { argv: ['cp', 'a', 'b'] },
@@ -132,6 +135,32 @@ m9_describe('run_granted_command reports the chat boundary', () => {
     } finally {
       if (previous === undefined) delete process.env.BEELINE_DAEMON_CORNER_ID;
       else process.env.BEELINE_DAEMON_CORNER_ID = previous;
+      if (previousNote !== undefined) process.env.BEELINE_WRITE_REFUSED_NOTE = previousNote;
+    }
+  });
+
+
+  m9_it('names the thread checkout and scratch folder when a write is refused there', async () => {
+    const previous = process.env.BEELINE_DAEMON_CORNER_ID;
+    const previousNote = process.env.BEELINE_WRITE_REFUSED_NOTE;
+    process.env.BEELINE_DAEMON_CORNER_ID = 'corner-1';
+    process.env.BEELINE_WRITE_REFUSED_NOTE = m9_writeRefusedNote('/srv/corners/c1', '/var/tmp/beeline-0123456789ab');
+    try {
+      const reply = await m9_runGrantedCommand(
+        { argv: ['cp', 'a', 'b'] },
+        {
+          roomId: 'corner-1',
+          run: async () => ({ grantId: 'g-1', exitCode: 1, timedOut: false, output: "cp: cannot create 'b': Read-only file system", writeRefused: true }),
+        },
+      );
+      m9_expect(reply).toContain(
+        'That folder is read-only. You can write in /srv/corners/c1 and /var/tmp/beeline-0123456789ab.',
+      );
+    } finally {
+      if (previous === undefined) delete process.env.BEELINE_DAEMON_CORNER_ID;
+      else process.env.BEELINE_DAEMON_CORNER_ID = previous;
+      if (previousNote === undefined) delete process.env.BEELINE_WRITE_REFUSED_NOTE;
+      else process.env.BEELINE_WRITE_REFUSED_NOTE = previousNote;
     }
   });
 

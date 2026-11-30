@@ -622,6 +622,17 @@ describe('prompt assembly guards', () => {
   });
 
 
+  it('tells a code thread, and only a code thread, where to save the files it creates', () => {
+    const sentence =
+      'Save files you create in your checkout, or in your scratch folder ($TMPDIR) when they should not be committed.';
+    const thread = assembleSessionPrompt(SESSION_VARIANTS['code-corner-reviewed']!).systemPrompt;
+    expect(thread).toContain(`targeting main.\n${sentence}`);
+    for (const [name, variant] of Object.entries(SESSION_VARIANTS))
+      if (!name.startsWith('code-corner'))
+        expect(assembleSessionPrompt(variant).systemPrompt, name).not.toContain(sentence);
+  });
+
+
   it('tells an unbriefed code thread to write the brief before any code', () => {
     const { brief: _brief, ...unbriefed } = SESSION_VARIANTS['code-corner-reviewed']!;
     const session = assembleSessionPrompt(unbriefed).systemPrompt;

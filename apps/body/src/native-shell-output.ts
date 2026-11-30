@@ -1,5 +1,13 @@
 import { AGENT_BEHAVIORS } from './agent-command.js';
 
+/** Session env carrying the agent-facing line for a refused write. */
+export const WRITE_REFUSED_NOTE_ENV = 'BEELINE_WRITE_REFUSED_NOTE';
+
+/** Names the folders a thread session can write after a read-only refusal. */
+export function writeRefusedNote(checkout: string, scratch: string): string {
+  return `That folder is read-only. You can write in ${checkout} and ${scratch}.`;
+}
+
 // Standalone: native hooks cannot import the helper's dependency tree.
 export const NATIVE_SHELL_OUTPUT_SCRIPT = String.raw`
 const fs = require('node:fs');
@@ -10,9 +18,12 @@ if (process.argv[2] === 'stream') {
   const fd = fs.openSync(file, 'w', 0o600);
   const notice = Buffer.from('\n[Shell output capped; full output: ' + file + '. Read a bounded range to recover omitted text.]\n');
   const size = 1024;
-  let shown = 0, tail = Buffer.alloc(0), capped = false;
+  let shown = 0, tail = Buffer.alloc(0), capped = false, refused = false, seam = '';
   process.stdin.on('data', chunk => {
     fs.writeSync(fd, chunk);
+    const text = seam + chunk.toString('latin1');
+    refused ||= /Read-only file system|EROFS/.test(text);
+    seam = text.slice(-32);
     const head = chunk.subarray(0, Math.max(0, size - shown));
     if (head.length) { process.stdout.write(head); shown += head.length; }
     const rest = chunk.subarray(head.length);
@@ -24,6 +35,8 @@ if (process.argv[2] === 'stream') {
   process.stdin.on('end', () => {
     fs.closeSync(fd);
     if (capped) process.stdout.write(tail);
+    const note = process.env.${WRITE_REFUSED_NOTE_ENV};
+    if (refused && note) process.stdout.write('\n' + note + '\n');
   });
   return;
 }

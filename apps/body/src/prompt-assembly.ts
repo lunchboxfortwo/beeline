@@ -237,6 +237,10 @@ function shellLine(shell: RoomShellState | undefined): string {
   return `This session has no native shell tool; try the other available routes before reporting a capability gap.${shell.detail ? ` Tell the person: ${shell.detail}` : ''}`;
 }
 
+/** Other folders are read-only in a code thread; say where its files belong. */
+export const CORNER_WRITE_PLACES_RULE =
+  'Save files you create in your checkout, or in your scratch folder ($TMPDIR) when they should not be committed.';
+
 function writableHomeLine(home: string | undefined): string {
   return home ? `post_artifact posts files saved in your home, ${home}.` : '';
 }
@@ -285,6 +289,7 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
       'room.place': 'A repo-less chat agent implied a checkout existed and sent the person elsewhere instead of showing Link or Create.',
       'dm.place': 'A DM is a driving surface for work across every chat the agent belongs to.',
       'corner.worktree': 'Every agent in a code thread must know its branch and target, whether or not it writes code.',
+      'corner.write-places': 'A thread agent saved files in the read-only thread folder, hit read-only errors and asked for host grants because nothing said where it could write.',
       'core.android': 'Host emulator use requires permission; the helper never owns an emulator.',
       'corner.repo-less': 'A repo-less thread has no repository; the agent delivers files, not commits.',
     },
@@ -325,6 +330,7 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
           (repositoryPending
             ? 'Repository context loads through read(facet:session). Before repository work, call read(facet:session,name:prepare) for GitHub setup and workspace to create your isolated checkout; use the branch and target it returns. If the tool confirms there is no linked repository, create files in this thread and deliver them with post_artifact.'
             : `You are in an isolated git worktree on ${worktree?.featureBranch ?? 'the feature branch'}, targeting ${worktree?.targetBranch ?? 'the target branch'}.`),
+        surface === 'code-corner' && CORNER_WRITE_PLACES_RULE,
         HOST_EMULATOR_RULE,
         surface === 'repo-less-corner' &&
           "This is a repo-less thread with no repository checkout and no GitHub workflow. Work in this thread's writable workspace: create files with your native tools (or use scratch_io when mounted), then send them with post_artifact.\nDo not initialize a repository, create a branch, commit, push, open a pull request, or wait for GitHub checks.",

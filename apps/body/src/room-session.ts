@@ -5,6 +5,7 @@ import type { McpServerWire } from './acp.js';
 import type { BodyConfig } from './config.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import type { GrantRunnerEndpoint } from './grant-runner.js';
+import { WRITE_REFUSED_NOTE_ENV } from './native-shell-output.js';
 import { BEELINE_AGENT_MCP_SERVER_NAME, READ_ONLY_MCP_SERVER_NAME } from './read-only-policy.js';
 
 export class ReadOnlyToolsUnavailableError extends Error {
@@ -32,6 +33,8 @@ export function beelineAgentMcpServer(
      *  TMPDIR): a second legal post_artifact root covering anywhere the
      *  harness itself could have put a file it generated. */
     attachScratchRoot?: string;
+    /** The line naming this thread's writable folders after a refused write. */
+    writeRefusedNote?: string;
     /** Chat-only corner's bounded workspace, including the agent home. */
     cornerScratchRoot?: string;
     directMessage?: boolean;
@@ -88,6 +91,9 @@ export function beelineAgentMcpServer(
       ...(context.attachRoot ? [{ name: 'BEELINE_ATTACH_ROOT', value: context.attachRoot }] : []),
       ...(context.attachScratchRoot
         ? [{ name: 'BEELINE_ATTACH_SCRATCH_ROOT', value: context.attachScratchRoot }]
+        : []),
+      ...(context.writeRefusedNote
+        ? [{ name: WRITE_REFUSED_NOTE_ENV, value: context.writeRefusedNote }]
         : []),
       ...(context.cornerScratchRoot
         ? [{ name: 'BEELINE_CORNER_SCRATCH_ROOT', value: context.cornerScratchRoot }]
