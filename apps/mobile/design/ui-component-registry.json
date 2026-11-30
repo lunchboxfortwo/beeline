@@ -1001,6 +1001,7 @@
       "TabRail"
     ],
     "ui/shell/WorkspaceTabShell.tsx": [
+      "PathnameWorkspaceShell",
       "PhoneWorkspaceShell",
       "WorkspaceTabShell"
     ],
