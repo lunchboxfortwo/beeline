@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo, type MutableRefObject } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type MutableRefObject } from 'react';
 import { router } from 'expo-router';
 import { type WorkflowRunSummaryView } from '@beeline/api-contract/phone';
 import { conversationIdentityByPubkey, displayRoomMessages, mergeDisplayPages, type ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -8,7 +8,14 @@ import { liveDraftMessages } from '@/buzz/live-turn-stream';
 import { createTranscriptRowFolder, foldTranscriptRows } from '@/buzz/room-message-store';
 import { useRoomMessageRecords } from '@/buzz/room-message-records';
 import { type RoomSurfaceSessionBindings } from './useRoomSurfaceSession';
-import { visibleTranscriptWindow } from '@/buzz/transcript-presentation';
+import {
+  advanceMonotonicTranscriptWindow,
+  EMPTY_MONOTONIC_WINDOW_STATE,
+  TRANSCRIPT_COMPACT_IDLE_MS,
+  TRANSCRIPT_WINDOW_COMPACT_TARGET,
+  TRANSCRIPT_WINDOW_HIGH_WATER,
+  visibleTranscriptWindow,
+} from '@/buzz/transcript-presentation';
 import { EMPTY_TRANSCRIPT_ARRIVAL_STATE, observeTranscriptArrivals } from '@/buzz/transcript-motion';
 import { messageBoundaryIds } from '@/buzz/room-new-message-boundary';
 import { useUnreadLineControl } from '@/buzz/use-new-message-control';
@@ -51,6 +58,7 @@ type Props = [
   transcriptNewerStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
   retryNewerTranscriptMessages: () => void,
   transcriptHistoryStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
+  compactVisibleCount?: (target: number) => void,
 ];
 
 export function useChatTranscriptHistory([
@@ -60,7 +68,7 @@ export function useChatTranscriptHistory([
   firstUnreadMessageId, visibleMessageCount, cornerTask, resolvedChannelName, loadOlderHistory,
   allowOlderHistoryRef, retryOlderHistory, transcriptJump, scrollController,
   jumpToTranscriptMessage, transcriptNewerStatus, retryNewerTranscriptMessages,
-  transcriptHistoryStatus,
+  transcriptHistoryStatus, compactVisibleCount,
 ]: Props): [
   transcriptHostIdsRef: React.RefObject<ReadonlyMap<string, string>>,
   foldedMessages: ChatDisplayMessage[],
@@ -236,10 +244,61 @@ export function useChatTranscriptHistory([
     transcriptArrivalStateRef.current = transcriptArrivalObservation.state;
   }, [transcriptArrivalObservation.state]);
 
-  const unprojectedMessages = useMemo(
-    () => visibleTranscriptWindow(foldedMessages, visibleMessageCount),
-    [foldedMessages, visibleMessageCount],
+  const monotonicWindowStateRef = useRef(EMPTY_MONOTONIC_WINDOW_STATE);
+  const [compactionEpoch, setCompactionEpoch] = useState(0);
+
+  const monotonicWindow = useMemo(
+    () =>
+      advanceMonotonicTranscriptWindow(monotonicWindowStateRef.current, {
+        roomId: decodedId,
+        windowId: transcriptWindowId,
+        rows: foldedMessages,
+        requestedCount: visibleMessageCount,
+        compactionEpoch,
+      }),
+    [compactionEpoch, decodedId, foldedMessages, transcriptWindowId, visibleMessageCount],
   );
+
+  useLayoutEffect(() => {
+    monotonicWindowStateRef.current = monotonicWindow.state;
+  }, [monotonicWindow.state]);
+
+  useEffect(
+    () => () => {
+      monotonicWindowStateRef.current = EMPTY_MONOTONIC_WINDOW_STATE;
+    },
+    [],
+  );
+
+  const unprojectedMessages = monotonicWindow.rows;
+
+  // High-water idle compaction: live arrivals grow the displayed window
+  // monotonically so index 0 is never popped during active streaming, then
+  // batch-compact 200 -> 60 rows once idle and pinned at the tail.
+  useEffect(() => {
+    if (anchoredSegmentActive || unprojectedMessages.length < TRANSCRIPT_WINDOW_HIGH_WATER) return;
+    const timer = setTimeout(() => {
+      if (
+        !scrollController.isPinnedToTail?.() ||
+        scrollController.isUserDragging?.() ||
+        scrollController.isLanding?.() ||
+        scrollController.isHoldingLanding?.()
+      ) {
+        return;
+      }
+      compactVisibleCount?.(TRANSCRIPT_WINDOW_COMPACT_TARGET);
+      setCompactionEpoch((epoch) => epoch + 1);
+    }, TRANSCRIPT_COMPACT_IDLE_MS);
+    return () => clearTimeout(timer);
+  }, [
+    anchoredSegmentActive,
+    compactVisibleCount,
+    decodedId,
+    foldedMessages,
+    scrollController,
+    transcriptWindowId,
+    unprojectedMessages.length,
+  ]);
 
   // The immutable summary stored on the corner Room is the objective for its
   // entire lifecycle; it names the empty transcript. Mutable plans never rewrite it.

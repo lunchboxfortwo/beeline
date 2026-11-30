@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ViewProps, ViewToken } from 'react-native';
+import type { ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { type ComposerAckPresentation } from '@/buzz/room-indicators';
@@ -30,13 +30,13 @@ type Props = {
   sendPreview: RoomSendPreview;
   flatListRef: React.RefObject<RoomSendListRef | null>;
   phoneRowKey: (rowId: string) => string;
-  PhoneTranscriptCell: (props: ViewProps & { cellKey: string; index: number; item: ChatDisplayMessage }) => React.JSX.Element;
   isArchived: boolean;
   composerAck: ComposerAckPresentation | null;
   settledTurn: { line: string; } | null;
   anchoredSegmentActive: boolean;
+  phoneContentHeightRef: React.RefObject<number>;
   phoneScrollOffsetRef: React.RefObject<number>;
-  observePhoneTailOffset: (offsetY: number) => void;
+  observePhoneTailOffset: (tailDistance: number) => void;
   transcriptPositions: { getSnapshot: () => import("@/buzz/use-transcript-scrubber").TranscriptScrubberSnapshot; subscribe(listener: () => void): () => void; reveal: (position?: number) => void; observeScroll(event: { contentOffset: { y: number; }; contentSize: { height: number; }; layoutMeasurement: { height: number; }; }, readerScrolling?: boolean): void; observeContentSize(contentHeight: number): void; observeVisibleRows(rows: readonly ChatDisplayMessage[]): void; reset(): void; dispose(): void; };
   loadNewerTranscriptMessages: () => void;
   observeVisibleTranscriptMessages: ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[]; }) => void;
@@ -44,8 +44,6 @@ type Props = {
   phoneListHeightRef: React.RefObject<number>;
   phoneUnderfill: { observeListHeight: (height: number) => void; observeContentHeight: (height: number) => void; };
   detachedFillMeasuredRef: React.RefObject<boolean>;
-  holdPhoneLanding: (height: number) => void;
-  phoneScrollList: import("@/buzz/transcript-scroll-controller").TranscriptScrollList & { scrollToIndexFailed(info: { averageItemLength: number; }): void; };
   loadOlderTranscriptIfReaderAsked: () => void;
   starPrompt: ReturnType<typeof import('@/components/buzz/StarPromptCard').useStarPrompt>;
   loadOlderTranscriptMessages: () => void;
@@ -55,6 +53,10 @@ type Props = {
   newMessageBadgeCount: number;
   newestJumpDiscShown: boolean;
   landAtNewestMessage: () => void;
+  /** True on the render before an opening unread or message landing registers. */
+  openingLandingPending?: boolean;
+  /** Chronological index for first-frame unread or message-anchor landing. */
+  initialScrollTargetIndex?: number | null;
   /** The transcript's first (oldest) block: a thread's title block (header B). */
   leadBlock?: React.ReactNode;
 };
@@ -76,11 +78,11 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   sendPreview,
   flatListRef,
   phoneRowKey,
-  PhoneTranscriptCell: _PhoneTranscriptCell,
   isArchived,
   composerAck,
   settledTurn,
   anchoredSegmentActive,
+  phoneContentHeightRef,
   phoneScrollOffsetRef,
   observePhoneTailOffset,
   transcriptPositions,
@@ -90,8 +92,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   phoneListHeightRef,
   phoneUnderfill,
   detachedFillMeasuredRef,
-  holdPhoneLanding,
-  phoneScrollList: _phoneScrollList,
   loadOlderTranscriptIfReaderAsked,
   starPrompt,
   loadOlderTranscriptMessages,
@@ -101,21 +101,37 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   newMessageBadgeCount,
   newestJumpDiscShown,
   landAtNewestMessage,
+  openingLandingPending = false,
+  initialScrollTargetIndex = null,
   leadBlock,
 }: Props) {
   const { native, dismissMode } = chatKeyboardPlatform();
   const pinTailOnLayout = React.useCallback(
     () =>
       !anchoredSegmentActive &&
+      !openingLandingPending &&
       scrollController.isPinnedToTail() &&
       !scrollController.isUserDragging() &&
       !scrollController.isLanding() &&
       !scrollController.isHoldingLanding(),
-    [anchoredSegmentActive, scrollController],
+    [anchoredSegmentActive, openingLandingPending, scrollController],
   );
   const handleLayoutCommitted = React.useCallback(() => {
     if (scrollController.isLanding()) scrollController.observeLayout();
   }, [scrollController]);
+
+  const tailDistanceFromEvent = React.useCallback(
+    (nativeEvent: {
+      contentOffset: { y: number };
+      contentSize?: { height: number };
+      layoutMeasurement?: { height: number };
+    }) => {
+      const contentH = nativeEvent.contentSize?.height ?? phoneContentHeightRef?.current ?? 0;
+      const viewportH = nativeEvent.layoutMeasurement?.height ?? phoneListHeightRef?.current ?? 0;
+      return Math.max(0, contentH - viewportH - nativeEvent.contentOffset.y);
+    },
+    [phoneContentHeightRef, phoneListHeightRef],
+  );
 
   const controls = <>
     {!desktopTranscript && (
@@ -198,6 +214,8 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   headAligned={Boolean(leadBlock) || Boolean(anchoredSegmentActive)}
                   preview={sendPreview}
                   pinTailOnLayout={pinTailOnLayout}
+                  openingLandingPending={openingLandingPending}
+                  initialScrollTargetIndex={initialScrollTargetIndex}
                   onLayoutCommitted={handleLayoutCommitted}
                   testID="chat-messages"
                   ref={flatListRef}
@@ -207,17 +225,25 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   keyboardDismissMode={dismissMode}
                   // The transcript scrubber below is this list's scroll bar.
                   showsVerticalScrollIndicator={false}
-                  onScroll={(event) => {
-                    phoneScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+                  onScroll={(event, meta) => {
+                    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+                    phoneScrollOffsetRef.current = contentOffset.y;
+                    if (contentSize?.height && phoneContentHeightRef) {
+                      phoneContentHeightRef.current = contentSize.height;
+                    }
                     scrollController.observeScroll();
-                    observePhoneTailOffset(event.nativeEvent.contentOffset.y);
+                    const tailDistance = tailDistanceFromEvent(event.nativeEvent);
+                    if (!meta?.layoutLag) observePhoneTailOffset(tailDistance);
                     transcriptPositions.observeScroll(
-                      event.nativeEvent,
+                      {
+                        ...event.nativeEvent,
+                        contentOffset: { ...contentOffset, y: tailDistance },
+                      },
                       !native || scrollController.isUserDragging() || scrollController.isLanding(),
                     );
                     if (
                       anchoredSegmentActive &&
-                      event.nativeEvent.contentOffset.y <= TAIL_PIN_THRESHOLD &&
+                      tailDistance <= TAIL_PIN_THRESHOLD &&
                       !scrollController.isLanding() &&
                       // Native can deliver a queued tail offset after landing.
                       // Keep the target until a reader gesture releases it.
@@ -246,7 +272,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                     // No momentum follows, so this is where the list rests. With
                     // momentum it is an in-flight offset; momentum-end rests it.
                     if (!momentumMayFollow)
-                      observePhoneTailOffset(event.nativeEvent.contentOffset.y);
+                      observePhoneTailOffset(tailDistanceFromEvent(event.nativeEvent));
                     scrollController.dragEnded(momentumMayFollow);
                   }}
                   onMomentumScrollBegin={() => {
@@ -254,7 +280,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                     scrollController.momentumStarted();
                   }}
                   onMomentumScrollEnd={(event) => {
-                    observePhoneTailOffset(event.nativeEvent.contentOffset.y);
+                    observePhoneTailOffset(tailDistanceFromEvent(event.nativeEvent));
                     scrollController.momentumEnded();
                   }}
                   // React Native Web has no drag events; a wheel or touch
@@ -279,18 +305,29 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                     if (scrollController.isLanding()) scrollController.observeLayout();
                   }}
                   onContentSizeChange={(_width, height) => {
+                    if (phoneContentHeightRef) phoneContentHeightRef.current = height;
                     transcriptPositions.observeContentSize(height);
                     detachedFillMeasuredRef.current = true;
                     phoneUnderfill.observeContentHeight(height);
-                    holdPhoneLanding(height);
                     scrollController.observeLayout();
                   }}
                   renderItem={renderItem}
-                  onEndReached={loadOlderTranscriptIfReaderAsked}
-                  onEndReachedThreshold={0.5}
+                  onStartReached={loadOlderTranscriptIfReaderAsked}
+                  onStartReachedThreshold={0.5}
                   ListEmptyComponent={emptyLedger}
-                  // Visual tail slot (rendered at the bottom of the chronological FlashList).
+                  // Visual head slot (rendered at the top of the chronological FlashList
+                  // across both empty and populated states so `leadBlock` never remounts).
                   ListHeaderComponent={
+                    leadBlock || transcriptHistoryLine || (transcriptMessages.length > 0 && emptyLedger) ? (
+                      <>
+                        {leadBlock}
+                        {transcriptHistoryLine}
+                        {transcriptMessages.length > 0 && emptyLedger}
+                      </>
+                    ) : null
+                  }
+                  // Visual tail slot (rendered at the bottom of the chronological FlashList).
+                  ListFooterComponent={
                     starPrompt.prompt || starPrompt.starred || transcriptForwardLine ? (
                       <YStack>
                         {transcriptForwardLine}
@@ -305,17 +342,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                           </YStack>
                         ) : null}
                       </YStack>
-                    ) : null
-                  }
-                  // Visual head slot (rendered at the top of the chronological FlashList
-                  // across both empty and populated states so `leadBlock` never remounts).
-                  ListFooterComponent={
-                    leadBlock || transcriptHistoryLine || (transcriptMessages.length > 0 && emptyLedger) ? (
-                      <>
-                        {leadBlock}
-                        {transcriptHistoryLine}
-                        {transcriptMessages.length > 0 && emptyLedger}
-                      </>
                     ) : null
                   }
                 />

@@ -160,6 +160,12 @@ export function useRoomMessageStore({
     visibleCountRef.current = Math.max(visibleCountRef.current, count);
     setVisibleMessageCount(visibleCountRef.current);
   }, []);
+  const compactVisibleCount = useCallback((target: number) => {
+    const next = Math.max(0, target);
+    if (visibleCountRef.current <= next) return;
+    visibleCountRef.current = next;
+    setVisibleMessageCount(next);
+  }, []);
 
   const previousTail = previousTailRef.current;
   if (tailMessages) previousTailRef.current = { roomId, rows: tailMessages };
@@ -688,6 +694,7 @@ export function useRoomMessageStore({
     jumpTo,
     endJump,
     revealThrough: reveal,
+    compactVisibleCount,
     reset,
   };
 }
@@ -733,12 +740,20 @@ export function foldTranscriptRows(
   return { rows, hostIds };
 }
 
-/** Reuse unchanged folded card rows; retain a bounded recent projection for live/history handoffs. */
+/**
+ * Reuse unchanged folded card rows; retain a bounded recent projection for
+ * live/history handoffs and keep any active unread fold split stable for the
+ * lifetime of the room visit so retiring `firstNewMessageId` removes the
+ * hairline without merging or re-keying on-screen folded groups.
+ */
 export function createTranscriptRowFolder() {
   let previous: ChatDisplayMessage[] = [];
+  let retainedBoundaryId: string | null = null;
   const byId = new Map<string, ChatDisplayMessage>();
   return (messages: readonly ChatDisplayMessage[], firstNewMessageId: string | null | undefined) => {
-    const folded = foldTranscriptRows(messages, firstNewMessageId);
+    if (firstNewMessageId) retainedBoundaryId = firstNewMessageId;
+    const foldBoundaryId = firstNewMessageId ?? retainedBoundaryId;
+    const folded = foldTranscriptRows(messages, foldBoundaryId);
     const rows = folded.rows.map(row => {
       const held = byId.get(row.id);
       return held && equal(held, row) ? held : row;

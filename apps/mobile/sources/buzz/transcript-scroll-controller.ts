@@ -19,16 +19,16 @@ import { scheduleAnimationFrame } from './host-scheduler';
  *   forward source): the feature may open a store window around it and
  *   flashes it on landing. Without, a row that is already shown (the code
  *   reader's return).
- * - `firstUnread`: the row that holds the unread boundary, with its preceding row at the top
- *   when available. Visibility confirms the scroll.
- * - `offset`: a raw list offset (the scrubber). Runs at once. During
- *   momentum the list may coast past it, so it stays active and runs again
- *   when momentum ends. A drag on the list cancels it.
+ * - `firstUnread`: the row that holds the unread boundary, aligned to the top
+ *   so its "New" hairline sits cleanly at the top of the viewport. Alignment
+ *   verification confirms the scroll before settling.
+ * - `offset`: a raw chronological list offset (the scrubber). Runs at once.
+ *   During momentum the list may coast past it, so it stays active and runs
+ *   again when momentum ends. A drag on the list cancels it.
  *
- * A landed row request the feature holds (`holdsLanding`) keeps its row in
- * place while newer rows grow the list below it (`holdLanding`), and nothing
- * follows the newest end meanwhile. The hold ends with the next request, a
- * drag, a cancel or a reset.
+ * A landed row request the feature holds (`holdsLanding`) prevents tail-follow
+ * and detached newer-page loading from pulling the reader away until the next
+ * request, a drag, a cancel, or a reset.
  */
 export type TranscriptScrollDestination =
   | { kind: 'newest'; untilRowId?: string }
@@ -48,25 +48,23 @@ export type TranscriptScrollCancelReason = 'replaced' | 'drag' | 'cancelled';
 /** The calls a platform list answers. Only the adapters below implement it. */
 export type TranscriptScrollList = {
   currentOffset?(): number | undefined;
-  isRowVisible?(rowId: string): boolean | null;
-  contextFitsViewport?(contextRowId: string, unreadRowId: string): boolean;
+  /** Whether `rowId` is measured and positioned at `align` (clamped at scroll bounds),
+   * or null when the adapter cannot verify geometry. */
+  isRowAligned?(rowId: string, align: TranscriptRowAlign): boolean | null;
   toNewest(): void;
-  /** False if unreachable, true for a native request, synced after a DOM move,
+  /** False if unreachable/unmeasured, true for a native request, synced after a DOM move,
    * or no-op when the requested alignment cannot move the viewport. */
   toRow(index: number, rowId: string, align: TranscriptRowAlign): boolean | 'no-op' | 'synced';
-  /** Scroll near a row the list could not reach, so its neighbours measure. */
-  toEstimatedRow(index: number): void;
+  /** Cancellable one-shot scroll near an unmeasured row so its neighbours measure. */
+  toEstimatedRow(index: number, align?: TranscriptRowAlign): void;
   toOffset(offset: number): void;
-  /** Move by `delta` px to keep a reading row in place. */
-  shiftBy(delta: number): void;
 };
 
 export type TranscriptScrollRow = { readonly id: string };
 
 export type TranscriptScrollControllerOptions<Row extends TranscriptScrollRow> = {
   list(): TranscriptScrollList | null;
-  precedingRowStep?(): number;
-  /** Rows in list index order. */
+  /** Rows in chronological list index order (`[oldest, ..., newest]`). */
   rows(): readonly Row[];
   /** Index in `rows` of the row that shows the destination, or -1. */
   rowIndex(destination: TranscriptRowDestination, rows: readonly Row[]): number;
@@ -79,7 +77,7 @@ export type TranscriptScrollControllerOptions<Row extends TranscriptScrollRow> =
   onUnreachable?(destination: TranscriptRowDestination): void;
   /** First successful scroll of a row request. */
   onScrolled?(destination: TranscriptRowDestination, rowId: string): void;
-  /** A visibility report shows the row; the request is done. */
+  /** A visibility or alignment report confirms the row; the request is done. */
   onLanded?(destination: TranscriptRowDestination, rowId: string): void;
   /** Whether a row that lands now stays held in place. */
   holdsLanding?(destination: TranscriptRowDestination): boolean;
@@ -101,10 +99,6 @@ export type TranscriptScrollController<Row extends TranscriptScrollRow> = {
   enterCall(): boolean;
   /** Same as `follow`, without waiting a frame (a measured desktop resize). */
   followNow(): void;
-  /** Keep a reading row in place while nothing else owns the list. */
-  holdReadingPosition(delta: number, onlyVisibleRowId?: string): void;
-  /** The content changed: move a held landing to `offset`, where it keeps its place. */
-  holdLanding(offset: number): void;
   cancel(): void;
   /** The room changed: drop the request and the visible rows, no callbacks. */
   reset(): void;
@@ -143,9 +137,9 @@ type Active = {
   verifyScroll?: () => void;
   scrollAttempt: number;
   lastScrollVisibilitySeq: number;
-  contextScrolled: boolean;
-  skipContextRow: boolean;
 };
+
+const ALIGN_TOLERANCE = 2;
 
 function isRowDestination(
   destination: TranscriptScrollDestination,
@@ -201,7 +195,11 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     if (!current.scrolled || visibilitySeq <= current.lastScrollVisibilitySeq) return null;
     if (visibleRowsOf !== options.rows()) return null;
     const index = options.rowIndex(destination, visibleRows);
-    return index >= 0 ? visibleRows[index]! : null;
+    if (index < 0) return null;
+    const row = visibleRows[index]!;
+    const align = destination.kind === 'message' ? destination.align : 'top';
+    const aligned = options.list()?.isRowAligned?.(row.id, align) ?? null;
+    return aligned === false ? null : row;
   };
 
   const attempt = (current: Active) => {
@@ -241,33 +239,19 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     }
     const rowId = rows[index]!.id;
     const align = destination.kind === 'message' ? destination.align : 'top';
-    const contextIndex = index + (options.precedingRowStep?.() ?? 0);
-    const context = rows[contextIndex];
-    let target = index;
-    if (destination.kind === 'firstUnread' && context && contextIndex !== index && !current.skipContextRow) {
-      // A fresh report that could not settle the boundary means the context
-      // hid it. Align the unread row itself for the rest of this request.
-      if ((current.contextScrolled && visibilitySeq > current.lastScrollVisibilitySeq && visibleRowsOf === rows) ||
-          list.contextFitsViewport?.(context.id, rowId) === false) {
-        current.skipContextRow = true;
-      } else {
-        target = contextIndex;
-      }
-    }
     const scrollVisibilitySeq = visibilitySeq;
     const scrollAttempt = ++current.scrollAttempt;
     current.verifyScroll = undefined;
     const beforeOffset = list.currentOffset?.();
     current.lastScrollVisibilitySeq = scrollVisibilitySeq;
-    const result = list.toRow(target, rows[target]!.id, align);
+    const result = list.toRow(index, rowId, align);
     if (!result) {
-      // Scroll near the row so the list draws and measures it. A list that
-      // has nothing left to draw sends no later pass by itself, and a row
-      // request waiting for one never lands.
-      list.toEstimatedRow(target);
+      // Scroll near the unmeasured row with one cancellable estimate so the
+      // list draws and measures it; the next layout commit refines to exact
+      // measured alignment unless a reader gesture cancels first.
+      list.toEstimatedRow(index, align);
       return;
     }
-    current.contextScrolled = target !== index;
     if (!current.scrolled) {
       current.scrolled = true;
       options.onScrolled?.(destination, rowId);
@@ -275,16 +259,13 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     const verify = () => {
       if (active !== current || current.scrollAttempt !== scrollAttempt ||
           visibilitySeq !== scrollVisibilitySeq || rows !== options.rows()) return;
-      let visible = list.isRowVisible?.(rowId) ?? null;
-      // Only an unchanged viewport can reuse its pre-scroll visibility report.
-      if (visible === null && result === 'no-op' && visibleRowsOf === rows) {
-        visible = options.rowIndex(destination, visibleRows) >= 0;
+      let aligned = list.isRowAligned?.(rowId, align) ?? null;
+      // Only an unchanged viewport can reuse its pre-scroll visibility report
+      // when the adapter does not supply geometry verification.
+      if (aligned === null && result === 'no-op' && visibleRowsOf === rows) {
+        aligned = options.rowIndex(destination, visibleRows) >= 0;
       }
-      if (visible) land(current, rowId);
-      else if (visible === false && current.contextScrolled) {
-        current.skipContextRow = true;
-        attempt(current);
-      }
+      if (aligned) land(current, rowId);
     };
     current.verifyScroll = () => {
       // A queued native scroll event can still carry the pre-command offset.
@@ -300,7 +281,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     end('replaced');
     const current: Active = {
       destination, scrolled: false, following,
-      scrollAttempt: 0, lastScrollVisibilitySeq: visibilitySeq, contextScrolled: false, skipContextRow: false,
+      scrollAttempt: 0, lastScrollVisibilitySeq: visibilitySeq,
     };
     active = current;
     if (destination.kind === 'offset') {
@@ -338,15 +319,6 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     followNow() {
       if (!followAllowed()) return;
       options.list()?.toNewest();
-    },
-    holdReadingPosition(delta, onlyVisibleRowId) {
-      if (onlyVisibleRowId && (visibleRows.length !== 1 || visibleRows[0]?.id !== onlyVisibleRowId)) return;
-      if (active || pinned || delta === 0) return;
-      options.list()?.shiftBy(delta);
-    },
-    holdLanding(offset) {
-      if (!held || active) return;
-      options.list()?.toOffset(offset);
     },
     cancel() {
       end('cancelled');
@@ -457,7 +429,6 @@ export function useTranscriptScrollController<Row extends TranscriptScrollRow>(
   optionsRef.current = options;
   const [controller] = useState(() =>
     createTranscriptScrollController<Row>({
-      precedingRowStep: () => optionsRef.current.precedingRowStep?.() ?? 0,
       list: () => optionsRef.current.list(),
       rows: () => optionsRef.current.rows(),
       rowIndex: (destination, rows) => optionsRef.current.rowIndex(destination, rows),
@@ -487,95 +458,86 @@ type PhoneListGeometry = {
   contentHeight(): number;
 };
 
-function phoneTargetOffset(row: PhoneRowLayout, viewport: number, content: number, position: number) {
-  const target = row.y - position * (viewport - row.height);
-  return Math.max(0, Math.min(target, content - viewport));
+function phoneTargetOffset(
+  row: PhoneRowLayout,
+  viewport: number,
+  content: number,
+  align: TranscriptRowAlign,
+) {
+  const maxOffset = Math.max(0, content - viewport);
+  const raw = align === 'top' ? row.y : row.y - (viewport - row.height) / 2;
+  return Math.max(0, Math.min(raw, maxOffset));
 }
 
 /**
  * The phone transcript list (`RoomSendList` over chronological FlashList v2).
- * `RoomSendList` translates distance-from-tail coordinates: offset 0 is the
- * newest end (visual bottom), and view position 1 puts a row's start at the
- * top of the viewport. `isMeasured` reports whether the list has measured a
- * row's real height; unmeasured rows fall back to `scrollToIndex` until layout
- * settles and confirms visibility.
+ * Coordinates are chronological end-to-end: offset 0 is the oldest end (visual
+ * top), `contentHeight - viewportHeight` is the newest end (visual bottom), and
+ * viewPosition 0 puts a row's start at the top of the viewport. `isMeasured`
+ * reports whether the list has measured a row's real height; unmeasured rows
+ * use a single cancellable estimate scroll until layout settles and confirms
+ * measured alignment.
  */
 export function phoneTranscriptList(
   getList: () => PhoneList | null,
   isMeasured: (rowId: string) => boolean,
   getOffsetRef?: () => { current: number },
   geometry?: PhoneListGeometry,
-): TranscriptScrollList & {
-  scrollToIndexFailed(info: { averageItemLength: number }): void;
-} {
-  let failed = false;
-  let averageItemLength = 0;
+): TranscriptScrollList {
   return {
     currentOffset: () => getOffsetRef?.().current,
-    isRowVisible(rowId) {
-      const row = geometry?.row(rowId);
-      const viewport = geometry?.viewportHeight();
+    isRowAligned(rowId, align) {
+      if (!geometry) return null;
+      const viewport = geometry.viewportHeight();
+      const content = geometry.contentHeight();
+      if (viewport <= 0 || content <= 0 || !isMeasured(rowId)) return false;
+      const row = geometry.row(rowId);
+      if (!row) return false;
+      if (content <= viewport) return true;
       const offset = getOffsetRef?.().current;
-      if (!row || !viewport || offset === undefined) return null;
-      return row.y + row.height > offset && row.y < offset + viewport;
-    },
-    contextFitsViewport(contextId, unreadId) {
-      const context = geometry?.row(contextId);
-      const unread = geometry?.row(unreadId);
-      const viewport = geometry?.viewportHeight();
-      const content = geometry?.contentHeight();
-      if (!context || !unread || !viewport || !content) return true;
-      const offset = phoneTargetOffset(context, viewport, content, 1);
-      return context.height < viewport && unread.y + unread.height > offset && unread.y < offset + viewport;
+      if (offset === undefined) return null;
+      const target = phoneTargetOffset(row, viewport, content, align);
+      return Math.abs(target - offset) <= ALIGN_TOLERANCE;
     },
     toNewest() {
-      getList()?.scrollToOffset({ offset: 0, animated: false });
+      const list = getList();
+      if (!list) return;
+      if (list.scrollToEnd) {
+        list.scrollToEnd({ animated: false });
+        return;
+      }
+      const maxOffset = Math.max(
+        0,
+        (geometry?.contentHeight() ?? 0) - (geometry?.viewportHeight() ?? 0),
+      );
+      list.scrollToOffset({ offset: maxOffset, animated: false });
     },
-    toRow(index, rowId, align) {
+    toRow(_index, rowId, align) {
       const list = getList();
       if (!list) return false;
-      failed = false;
-      const viewPosition = align === 'top' ? 1 : 0.5;
       const row = geometry?.row(rowId);
       const viewport = geometry?.viewportHeight() ?? 0;
       const content = geometry?.contentHeight() ?? 0;
       const offset = getOffsetRef?.().current;
-      // A row this window has laid out lands at its exact offset in one
-      // scroll; scrollToIndex can place it by the list's estimates first.
-      if (row && viewport > 0 && content > 0 && isMeasured(rowId)) {
-        if (content <= viewport) return 'no-op';
-        const target = phoneTargetOffset(row, viewport, content, viewPosition);
-        if (offset !== undefined && Math.abs(target - offset) <= 1) return 'no-op';
-        list.scrollToOffset({ offset: target, animated: false });
-        return true;
-      }
-      list.scrollToIndex({ index, viewPosition, animated: false });
-      if (failed || !isMeasured(rowId)) return false;
-      if (!geometry) return true;
-      if (!row || viewport <= 0 || content <= 0) return false;
+      // A row this window has laid out lands at its exact chronological offset
+      // in one scroll. Unmeasured rows return false so the controller issues a
+      // single cancellable estimate scroll via `toEstimatedRow`.
+      if (!row || viewport <= 0 || content <= 0 || !isMeasured(rowId)) return false;
       if (content <= viewport) return 'no-op';
-      const target = phoneTargetOffset(row, viewport, content, viewPosition);
-      return offset !== undefined && Math.abs(target - offset) <= 1 ? 'no-op' : true;
+      const target = phoneTargetOffset(row, viewport, content, align);
+      if (offset !== undefined && Math.abs(target - offset) <= ALIGN_TOLERANCE) return 'no-op';
+      list.scrollToOffset({ offset: target, animated: false });
+      return true;
     },
-    toEstimatedRow(index) {
-      // Variable-height rows cannot provide getItemLayout. Scroll near the
-      // row, let that window measure, then the next pass resolves it again.
-      // A row below the measured ones was already scrolled near by its estimate.
-      if (failed && averageItemLength > 0)
-        getList()?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+    toEstimatedRow(index, align = 'top') {
+      getList()?.scrollToIndex({
+        index,
+        viewPosition: align === 'top' ? 0 : 0.5,
+        animated: false,
+      });
     },
     toOffset(offset) {
       getList()?.scrollToOffset({ offset, animated: false });
-    },
-    shiftBy(delta) {
-      const offsetRef = getOffsetRef?.();
-      if (!offsetRef) return;
-      offsetRef.current = Math.max(0, offsetRef.current + delta);
-      getList()?.scrollToOffset({ offset: offsetRef.current, animated: false });
-    },
-    scrollToIndexFailed(info) {
-      failed = true;
-      averageItemLength = info.averageItemLength;
     },
   };
 }
@@ -598,17 +560,28 @@ export function desktopTranscriptList(
   getRowNode: (rowId: string) => DesktopRowNode | undefined,
 ): TranscriptScrollList {
   return {
-    isRowVisible(rowId) {
-      const viewport = getScrollNode()?.getBoundingClientRect?.();
+    isRowAligned(rowId, align) {
+      const node = getScrollNode();
+      const viewport = node?.getBoundingClientRect?.();
       const row = getRowNode(rowId)?.getBoundingClientRect?.();
-      if (!viewport || !row || row.bottom === undefined || viewport.bottom <= viewport.top) return null;
-      return row.bottom > viewport.top && row.top < viewport.bottom;
-    },
-    contextFitsViewport(contextId, unreadId) {
-      const height = getScrollNode()?.clientHeight;
-      const context = getRowNode(contextId)?.getBoundingClientRect?.();
-      const unread = getRowNode(unreadId)?.getBoundingClientRect?.();
-      return !height || !context || !unread || unread.top - context.top < height;
+      if (!node || !viewport || !row || viewport.bottom <= viewport.top) return null;
+      const viewportHeight = node.clientHeight ?? viewport.bottom - viewport.top;
+      if (viewportHeight <= 0) return null;
+      if (node.scrollHeight <= viewportHeight) return true;
+      const maxScrollTop = Math.max(0, node.scrollHeight - viewportHeight);
+      const rowContentTop = node.scrollTop + (row.top - viewport.top);
+      let targetScrollTop: number;
+      if (align === 'top') {
+        targetScrollTop = Math.max(0, Math.min(rowContentTop, maxScrollTop));
+      } else {
+        if (row.bottom === undefined) return null;
+        const rowHeight = row.bottom - row.top;
+        targetScrollTop = Math.max(
+          0,
+          Math.min(rowContentTop - (viewportHeight - rowHeight) / 2, maxScrollTop),
+        );
+      }
+      return Math.abs(node.scrollTop - targetScrollTop) <= ALIGN_TOLERANCE;
     },
     toNewest() {
       const node = getScrollNode();
@@ -626,10 +599,6 @@ export function desktopTranscriptList(
     toOffset(offset) {
       const node = getScrollNode();
       if (node) node.scrollTop = offset;
-    },
-    shiftBy(delta) {
-      const node = getScrollNode();
-      if (node) node.scrollTop += delta;
     },
   };
 }

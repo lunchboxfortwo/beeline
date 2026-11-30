@@ -24,8 +24,22 @@ import { YStack } from 'tamagui';
 import { AndroidChatScrollView, IOSChatScrollView, hasAndroidChatChrome } from '@/ui/grammar-chat-keyboard';
 import { ContainedList } from '@/ui/grammar';
 import type { ChatDisplayMessage } from './room-view-presentation';
+import { hasCardBody, isPillMessage } from './transcript-pills';
 
 type PendingSend = { message: ChatDisplayMessage; key: string };
+
+/** Coarse immutable recycling buckets for FlashList cell reuse. */
+export type TranscriptItemType = 'prose' | 'pill' | 'activity' | 'card';
+
+/** Classify a transcript row into one of four stable recycling buckets. */
+export function transcriptItemType(item: ChatDisplayMessage): TranscriptItemType {
+  if (item.pillRun || isPillMessage(item)) return 'pill';
+  if (item.isAgentActivity) return 'activity';
+  if (hasCardBody(item) && (!item.choice || item.choice.mode === 'poll' || item.choice.runId)) {
+    return 'card';
+  }
+  return 'prose';
+}
 
 /**
  * Ephemeral single-pass optimistic send holder. The provisional message appends
@@ -100,20 +114,26 @@ export class RoomSendPreview {
 
 export type RoomSendListRowLayout = { y: number; height: number };
 
+export type RoomSendListScrollMeta = {
+  /** True when the reported tail gap comes from content growth, viewport shrink,
+   * or IME/MVCP settlement while pinned rather than a reader upward scroll. */
+  layoutLag: boolean;
+};
+
 export type RoomSendListRef = {
-  /** Scroll to a distance-from-tail offset (0 = newest/bottom, maxOffset = oldest/top). */
+  /** Scroll to a chronological offset (`0` = oldest/top, `maxOffset` = newest/bottom). */
   scrollToOffset(params: { offset: number; animated?: boolean }): void;
-  /** Scroll to a `data` index (0 = newest) with tail-oriented viewPosition (1 = top, 0.5 = center). */
+  /** Cancellable one-shot scroll to a chronological `data` index (`0` = oldest, viewPosition `0` = top, `0.5` = center). */
   scrollToIndex(params: { index: number; viewPosition?: number; animated?: boolean }): void;
   /** Scroll synchronously to the newest/bottom end of the transcript. */
   scrollToEnd(params?: { animated?: boolean }): void;
-  /** Measured layout of `rowId` in distance-from-tail coordinates, or undefined if unmeasured. */
+  /** Measured layout of `rowId` in chronological coordinates (`y = 0` at top), or undefined if unmeasured. */
   getRowLayout(rowId: string): RoomSendListRowLayout | undefined;
   /** Whether FlashList has measured the row's real height. */
   isRowMeasured(rowId: string): boolean;
-  /** Current list viewport height. */
+  /** Current list viewport height (excluding native floating chrome inset). */
   getViewportHeight(): number;
-  /** Current total scrollable content height. */
+  /** Current total scrollable content height (including any active collapse slack). */
   getContentHeight(): number;
 };
 
@@ -132,9 +152,12 @@ type Props = Omit<
   | 'inverted'
   | 'maintainVisibleContentPosition'
   | 'onViewableItemsChanged'
+  | 'onScroll'
+  | 'onStartReached'
   | 'onEndReached'
+  | 'getItemType'
 > & {
-  /** Transcript rows in newest-first order (`[newest, ..., oldest]`). */
+  /** Transcript rows in chronological order (`[oldest, ..., newest]`). */
   data: ChatDisplayMessage[];
   preview: RoomSendPreview;
   extraContentPadding?: SharedValue<number>;
@@ -146,6 +169,10 @@ type Props = Omit<
   headAligned?: boolean;
   /** Returns true when synchronous layout commits should keep the viewport pinned to the newest tail. */
   pinTailOnLayout?: () => boolean;
+  /** True on the render before an opening unread or message-anchor landing registers. */
+  openingLandingPending?: boolean;
+  /** Chronological index to land on frame 1 (e.g. first unread row or message anchor). */
+  initialScrollTargetIndex?: number | null;
   /** Notifies the scroll controller after FlashList commits a layout pass. */
   onLayoutCommitted?: () => void;
   /** Forwarded from ListPad; applied as chronological top/bottom/horizontal padding. */
@@ -153,7 +180,8 @@ type Props = Omit<
   /** Accepted from ListPad for API compatibility; chronological flexGrow already fills empty state. */
   emptyContentContainerStyle?: StyleProp<ViewStyle>;
   /** Called when the reader reaches the oldest (visual top) end of loaded history. */
-  onEndReached?: (() => void) | null;
+  onStartReached?: (() => void) | null;
+  onScroll?: ((event: ListScrollEvent, meta?: RoomSendListScrollMeta) => void) | null;
   onViewableItemsChanged?: ((info: {
     viewableItems: ViewToken<ChatDisplayMessage>[];
     changed: ViewToken<ChatDisplayMessage>[];
@@ -203,8 +231,8 @@ function normalizeContentContainerStyle(
 ): { container: ViewStyle; headPad: number; tailPad: number; isHeadAligned: boolean } {
   const flat = flattenViewStyle(style);
   // ListPad consumes its own `headAligned` prop and encodes it as
-  // `justifyContent: 'flex-end'` (for the legacy inverted list). Detect both
-  // that marker and an explicit `headAligned` prop.
+  // `justifyContent: 'flex-end'` (for legacy callers). Detect both that marker
+  // and an explicit `headAligned` prop.
   const isHeadAligned = headAligned || flat.justifyContent === 'flex-end';
   const headPad = typeof flat.paddingVertical === 'number' ? flat.paddingVertical : 0;
   const tailPad = typeof flat.paddingTop === 'number' ? flat.paddingTop : headPad;
@@ -218,21 +246,15 @@ function normalizeContentContainerStyle(
   return { container, headPad, tailPad, isHeadAligned };
 }
 
-function toTailOffset(nativeY: number, contentHeight: number, viewportHeight: number): number {
-  const maxOffset = Math.max(0, contentHeight - viewportHeight);
-  return Math.max(0, maxOffset - nativeY);
-}
-
 /**
  * Single-pass, non-inverted, bottom-anchored phone transcript engine backed by
  * `@shopify/flash-list` v2.
  *
- * Rows render chronologically (`[oldest, ..., newest]`) without `inverted`
- * scale/rotate transforms, eliminating 0->1 orientation flips and two-step
- * `ListHeaderComponent` preview swaps. Public scroll offsets and row layouts
- * stay in distance-from-tail coordinates (`0` = newest/bottom) so the scroll
- * controller, unread/jump landings, and transcript scrubber share one exact
- * coordinate contract.
+ * Rows, offsets, row layouts, and slots operate in chronological coordinates
+ * end-to-end (`0` = oldest/top, `maxOffset` = newest/bottom). Native keyboard
+ * and composer chrome deltas are owned by `KeyboardChatScrollView`, while a
+ * single synchronous `onCommitLayoutEffect` handles tail pinning and list-level
+ * collapse anchor preservation.
  */
 export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSendList(
   {
@@ -246,6 +268,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     renderItem,
     headAligned = false,
     pinTailOnLayout,
+    openingLandingPending = false,
+    initialScrollTargetIndex,
     onLayoutCommitted,
     ListHeaderComponent,
     ListFooterComponent,
@@ -255,11 +279,14 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onLayout,
     onContentSizeChange,
     onScroll,
+    onScrollBeginDrag,
     onScrollEndDrag,
     onMomentumScrollEnd,
     onViewableItemsChanged,
-    onEndReached,
-    onEndReachedThreshold,
+    onStartReached,
+    onStartReachedThreshold,
+    onWheel,
+    onTouchMove,
     ...props
   },
   ref,
@@ -268,32 +295,93 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const pending = useSyncExternalStore(preview.subscribe, preview.snapshot, preview.snapshot);
 
   const ids = useMemo(() => new Set(data.map((message) => message.id)), [data]);
-  const hasUncommittedPreview = Boolean(pending && !ids.has(pending.message.id));
 
   // Chronological order: index 0 is oldest, last index is newest (plus an
   // uncommitted optimistic send appended directly in its final tail slot).
   const chronologicalData = useMemo(() => {
-    const ordered = [...data].reverse();
-    if (pending && !ids.has(pending.message.id)) ordered.push(pending.message);
-    return ordered;
+    if (pending && !ids.has(pending.message.id)) return [...data, pending.message];
+    return data;
   }, [data, ids, pending]);
+
+  const itemTypesByKeyRef = useRef(new Map<string, TranscriptItemType>());
+  const measuredRowHeightsRef = useRef(new Map<string, number>());
+
+  const resolveKey = useCallback(
+    (item: ChatDisplayMessage, index: number) =>
+      keyExtractor?.({ ...item, id: preview.key(item.id) }, index) ?? preview.key(item.id),
+    [keyExtractor, preview],
+  );
+
+  // Blank space under the newest row that stands in for an in-place collapse
+  // (e.g. closing an open pill) near the tail, so the shorter content does not
+  // clamp the scroll offset and pull everything above the collapse down. It
+  // trims smoothly as the reader scrolls away from the tail, strictly from
+  // below the viewport.
+  const [tailSlack, setTailSlack] = useState(0);
+  const tailSlackRef = useRef(0);
+  tailSlackRef.current = tailSlack;
+  // When FlashList shrinks its child container before our commit-time spacer
+  // mounts, the host ScrollView can clamp scrollY downward in commit 1 before
+  // commit 2 mounts tailSlack. Restore the exact pre-collapse scrollY
+  // synchronously before paint and ignore any stale clamped scroll echo.
+  const pendingCollapseRestoreYRef = useRef<number | null>(null);
+  const collapseRestoreGuardRef = useRef<{ restoreY: number; clampedY: number; expiresAt: number } | null>(null);
+
+  const rowSignature = `${chronologicalData.length}:${chronologicalData[0]?.id ?? ''}:${chronologicalData.at(-1)?.id ?? ''}`;
+  const prevRowSignatureRef = useRef(rowSignature);
+
+  useLayoutEffect(() => {
+    const restoreY = pendingCollapseRestoreYRef.current;
+    if (restoreY === null) return;
+    pendingCollapseRestoreYRef.current = null;
+    if (tailSlack > 0) {
+      flashListRef.current?.scrollToOffset({
+        offset: restoreY,
+        animated: false,
+        skipFirstItemOffset: true,
+      });
+    }
+  }, [tailSlack]);
 
   useLayoutEffect(() => {
     const current = preview.snapshot();
     if (current && ids.has(current.message.id)) preview.remove(current.message.id);
     preview.retainKeys(ids);
-  }, [ids, preview]);
+
+    const activeKeys = new Set<string>();
+    for (let i = 0; i < chronologicalData.length; i += 1) {
+      activeKeys.add(resolveKey(chronologicalData[i]!, i));
+    }
+    for (const key of itemTypesByKeyRef.current.keys()) {
+      if (!activeKeys.has(key)) itemTypesByKeyRef.current.delete(key);
+    }
+    for (const key of measuredRowHeightsRef.current.keys()) {
+      if (!activeKeys.has(key)) measuredRowHeightsRef.current.delete(key);
+    }
+    if (prevRowSignatureRef.current !== rowSignature) {
+      prevRowSignatureRef.current = rowSignature;
+      pendingCollapseRestoreYRef.current = null;
+      collapseRestoreGuardRef.current = null;
+      if (tailSlackRef.current > 0) {
+        tailSlackRef.current = 0;
+        setTailSlack(0);
+      }
+    }
+  }, [chronologicalData, ids, preview, resolveKey, rowSignature]);
 
   const { container, tailPad } = useMemo(
     () => normalizeContentContainerStyle(contentContainerStyle, headAligned),
     [contentContainerStyle, headAligned],
   );
 
-  // Capture the mount-time tail index once so opening a populated room or
-  // thread engages the newest viewport immediately on first layout.
-  const initialScrollIndexRef = useRef<number | undefined>(
+  // Capture the mount-time tail index once so opening a populated read room
+  // engages the newest viewport immediately on first layout.
+  const initialTailIndexRef = useRef<number | undefined>(
     chronologicalData.length > 0 ? chronologicalData.length - 1 : undefined,
   );
+  if (initialTailIndexRef.current === undefined && chronologicalData.length > 0) {
+    initialTailIndexRef.current = chronologicalData.length - 1;
+  }
 
   const bottomInset = useRef(0);
   const insetAtLastScroll = useRef(0);
@@ -302,15 +390,18 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const contentHeightRef = useRef(0);
   const footerHeightRef = useRef(0);
   const nativeScrollYRef = useRef(0);
+  const mvcpShiftPendingRef = useRef(false);
+  const userGesturingRef = useRef(false);
+  const committedContentHeightRef = useRef(0);
+  const committedChildHeightRef = useRef(0);
+  const committedRowSignatureRef = useRef(rowSignature);
   const tailPadRef = useRef(tailPad);
   tailPadRef.current = tailPad;
 
   const chronDataRef = useRef(chronologicalData);
   chronDataRef.current = chronologicalData;
-  const dataLengthRef = useRef(data.length);
-  dataLengthRef.current = data.length;
-  const hasPreviewRef = useRef(hasUncommittedPreview);
-  hasPreviewRef.current = hasUncommittedPreview;
+  const rowSignatureRef = useRef(rowSignature);
+  rowSignatureRef.current = rowSignature;
 
   const callbacksRef = useRef({
     onVisibleHeightChange,
@@ -319,10 +410,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onLayout,
     onContentSizeChange,
     onScroll,
+    onScrollBeginDrag,
     onScrollEndDrag,
     onMomentumScrollEnd,
     onViewableItemsChanged,
-    onEndReached,
+    onStartReached,
+    onWheel,
+    onTouchMove,
   });
   callbacksRef.current = {
     onVisibleHeightChange,
@@ -331,10 +425,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onLayout,
     onContentSizeChange,
     onScroll,
+    onScrollBeginDrag,
     onScrollEndDrag,
     onMomentumScrollEnd,
     onViewableItemsChanged,
-    onEndReached,
+    onStartReached,
+    onWheel,
+    onTouchMove,
   };
 
   const getViewportHeight = useCallback(() => {
@@ -375,14 +472,31 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     publishVisible();
   }, [getViewportHeight, publishVisible]);
 
+  /** FlashList's measured content height excluding temporary collapse slack. */
+  const getBaseContentHeight = useCallback(() => {
+    const list = flashListRef.current;
+    if (list && chronDataRef.current.length > 0) {
+      const dims = list.getChildContainerDimensions?.();
+      const firstOffset = list.getFirstItemOffset?.() ?? 0;
+      if (dims && dims.height > 0) {
+        return firstOffset + dims.height + footerHeightRef.current + tailPadRef.current;
+      }
+    }
+    return Math.max(0, contentHeightRef.current - tailSlackRef.current);
+  }, []);
+
+  /**
+   * Return FlashList's measured `computed` height directly whenever children
+   * are measured (never clamping upward with `Math.max(contentHeightRef, computed)`),
+   * so shrinking pills settle synchronously without a stale-height bounce.
+   */
   const getContentHeight = useCallback(() => {
     const list = flashListRef.current;
     if (list && chronDataRef.current.length > 0) {
       const dims = list.getChildContainerDimensions?.();
       const firstOffset = list.getFirstItemOffset?.() ?? 0;
       if (dims && dims.height > 0) {
-        const computed = firstOffset + dims.height + footerHeightRef.current + tailPadRef.current;
-        return Math.max(contentHeightRef.current, computed);
+        return firstOffset + dims.height + footerHeightRef.current + tailSlackRef.current + tailPadRef.current;
       }
     }
     return contentHeightRef.current;
@@ -396,15 +510,22 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const viewportH = getViewportHeight();
       const target = Math.max(0, contentH - viewportH);
       if (target <= 0 && nativeScrollYRef.current <= 0.5) return;
-      // Deduplicate only against the last scroll offset confirmed by the
-      // ScrollView itself: a commit-time scroll can clamp to an older native
-      // contentSize without emitting onScroll, so onContentSizeChange must
-      // still be allowed to issue the follow-up correction.
       if (!animated && Math.abs(target - nativeScrollYRef.current) <= 0.5) return;
       list.scrollToOffset({ offset: target, animated, skipFirstItemOffset: true });
     },
     [getContentHeight, getViewportHeight],
   );
+
+  // Trim collapse slack strictly from below the viewport as the reader scrolls up.
+  const trimTailSlack = useCallback((nativeY: number, baseContentH: number, viewportH: number) => {
+    const current = tailSlackRef.current;
+    if (current <= 0 || baseContentH <= 0 || viewportH <= 0) return;
+    const visibleSlack = nativeY + viewportH - baseContentH;
+    const next = visibleSlack < 0.5 ? 0 : Math.min(current, visibleSlack);
+    if (current - next < 0.5 && next > 0) return;
+    tailSlackRef.current = next;
+    setTailSlack(next);
+  }, []);
 
   const getRowLayout = useCallback(
     (rowId: string): RoomSendListRowLayout | undefined => {
@@ -416,15 +537,12 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const layout = list.getLayout?.(chronIndex);
       if (!layout || !layout.isHeightMeasured) return undefined;
       const firstOffset = list.getFirstItemOffset?.() ?? 0;
-      const chronTop = firstOffset + layout.y;
-      const totalContent = getContentHeight();
-      if (totalContent <= 0) return undefined;
       return {
-        y: Math.max(0, totalContent - (chronTop + layout.height)),
+        y: firstOffset + layout.y,
         height: layout.height,
       };
     },
-    [getContentHeight],
+    [],
   );
 
   useImperativeHandle(
@@ -433,28 +551,37 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       scrollToOffset({ offset, animated = false }) {
         const list = flashListRef.current;
         if (!list) return;
-        if (offset <= 0) {
-          scrollToBottomSync(animated);
-          return;
-        }
         const maxOffset = Math.max(0, getContentHeight() - getViewportHeight());
-        const chronOffset = Math.max(0, maxOffset - offset);
-        list.scrollToOffset({ offset: chronOffset, animated, skipFirstItemOffset: true });
+        const target = Math.max(0, Math.min(offset, maxOffset));
+        if (!animated && Math.abs(target - nativeScrollYRef.current) <= 0.5) return;
+        list.scrollToOffset({ offset: target, animated, skipFirstItemOffset: true });
       },
-      scrollToIndex({ index, viewPosition = 1, animated = false }) {
+      scrollToIndex({ index, viewPosition = 0, animated = false }) {
+        // Use a single synchronous cancellable scrollToOffset from FlashList's
+        // layout estimate instead of FlashList's uncancellable 5-step async
+        // scrollToIndex loop, so any reader drag/wheel/touch immediately wins.
         const list = flashListRef.current;
         const rows = chronDataRef.current;
         if (!list || rows.length === 0) return;
-        const dataLen = dataLengthRef.current;
-        const baseLen = hasPreviewRef.current ? Math.max(0, rows.length - 1) : rows.length;
-        const chronIndex = Math.max(0, Math.min(rows.length - 1, (dataLen > 0 ? baseLen : rows.length) - 1 - index));
-        const chronViewPosition = Math.max(0, Math.min(1, 1 - viewPosition));
-        void list.scrollToIndex({
-          index: chronIndex,
-          viewPosition: chronViewPosition,
-          ...(bottomInset.current ? { viewOffset: bottomInset.current * chronViewPosition } : {}),
-          animated,
-        });
+        const chronIndex = Math.max(0, Math.min(rows.length - 1, index));
+        const contentH = getContentHeight();
+        const viewportH = getViewportHeight();
+        if (contentH <= 0 || viewportH <= 0) return;
+        const maxOffset = Math.max(0, contentH - viewportH);
+        const layout = list.getLayout?.(chronIndex);
+        let target: number;
+        if (layout) {
+          const firstOffset = list.getFirstItemOffset?.() ?? 0;
+          const clampedPosition = Math.max(0, Math.min(1, viewPosition));
+          const raw = firstOffset + layout.y - (viewportH - layout.height) * clampedPosition;
+          target = Math.max(0, Math.min(raw, maxOffset));
+        } else {
+          target =
+            rows.length > 1
+              ? Math.max(0, Math.min((chronIndex / (rows.length - 1)) * maxOffset, maxOffset))
+              : 0;
+        }
+        list.scrollToOffset({ offset: target, animated, skipFirstItemOffset: true });
       },
       scrollToEnd(params) {
         scrollToBottomSync(Boolean(params?.animated));
@@ -469,47 +596,57 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     [getContentHeight, getRowLayout, getViewportHeight, scrollToBottomSync],
   );
 
-  const mapScrollEvent = useCallback(
+  const normalizeScrollEvent = useCallback(
     (
       event: ListScrollEvent,
       preservePinnedGrowth: boolean,
-    ): { mapped: ListScrollEvent; pinnedGrowthLag: boolean } => {
+    ): { mapped: ListScrollEvent; layoutLag: boolean; rawTailDistance: number } => {
       const native = event.nativeEvent;
       const nativeY = native.contentOffset?.y ?? 0;
-      const contentH = native.contentSize?.height || contentHeightRef.current;
+      const prevContentH = contentHeightRef.current;
+      const contentH = native.contentSize?.height || prevContentH;
       if (Platform.OS === 'ios' && native.contentInset) bottomInset.current = native.contentInset.bottom;
       const viewportH = Math.max(0, (native.layoutMeasurement?.height || viewportHeightRef.current) - bottomInset.current);
       const insetChanged = insetAtLastScroll.current !== bottomInset.current;
       insetAtLastScroll.current = bottomInset.current;
-      const geometryChanged = contentH !== contentHeightRef.current ||
-        (native.layoutMeasurement?.height ?? viewportHeightRef.current) !== viewportHeightRef.current;
       const prevNativeY = nativeScrollYRef.current;
       nativeScrollYRef.current = nativeY;
       if (native.contentSize?.height) contentHeightRef.current = native.contentSize.height;
       if (native.layoutMeasurement?.height) viewportHeightRef.current = native.layoutMeasurement.height;
-      const rawTailY = toTailOffset(nativeY, contentH, viewportH);
-      // On a chronological list, cold-open estimation settle, growing content at
-      // the bottom (live drafts, tool rows), or a viewport shrink increases
-      // rawTailY while nativeY stays unchanged or increases. Never report that
-      // layout lag as a reader scrolling upward, or observePhoneTailOffset would
-      // unpin the tail.
-      const pinnedGrowthLag =
+      const maxOffset = Math.max(0, contentH - viewportH);
+      const rawTailDistance = Math.max(0, maxOffset - nativeY);
+      const contentChanged = Boolean(
+        native.contentSize?.height &&
+        prevContentH > 0 &&
+        Math.abs(native.contentSize.height - prevContentH) > 0.5,
+      );
+      if (!preservePinnedGrowth || rawTailDistance <= 0.5) {
+        mvcpShiftPendingRef.current = false;
+      }
+      // On a chronological list, cold-open settle, bottom content growth, or
+      // IME inset frames increase maxOffset without the reader scrolling up.
+      // Report that lag as metadata instead of falsely unpinning or issuing a
+      // competing scroll command from onScroll.
+      const layoutShiftActive = mvcpShiftPendingRef.current || contentChanged;
+      const layoutLag =
         preservePinnedGrowth &&
-        rawTailY > 0.5 &&
-        (extraContentPadding || insetChanged || nativeY >= prevNativeY - 0.5) &&
+        rawTailDistance > 0.5 &&
+        !userGesturingRef.current &&
+        (insetChanged || nativeY >= prevNativeY - 0.5 || layoutShiftActive) &&
         Boolean(callbacksRef.current.pinTailOnLayout?.());
-      const tailY = pinnedGrowthLag ? 0 : rawTailY;
+      if (layoutLag && nativeY < prevNativeY - 0.5 && !contentChanged) {
+        mvcpShiftPendingRef.current = false;
+      }
       return {
-        // Android publishes the target inset at IME start. Its remaining
-        // scroll events are intermediate positions owned by the UI thread.
-        pinnedGrowthLag: pinnedGrowthLag && !insetChanged && (!extraContentPadding || geometryChanged),
+        layoutLag,
+        rawTailDistance,
         mapped: {
           ...event,
           nativeEvent: {
             ...native,
             contentOffset: {
               ...native.contentOffset,
-              y: tailY,
+              y: nativeY,
             },
             contentSize: native.contentSize ?? { width: 0, height: contentH },
             layoutMeasurement: { width: native.layoutMeasurement?.width ?? 0, height: viewportH },
@@ -517,79 +654,209 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         } as ListScrollEvent,
       };
     },
-    [extraContentPadding],
+    [],
   );
 
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
       viewportHeightRef.current = event.nativeEvent.layout.height;
-      if (callbacksRef.current.pinTailOnLayout?.()) {
-        scrollToBottomSync(false);
-      }
       callbacksRef.current.onVisibleHeightChange?.(getViewportHeight());
       callbacksRef.current.onLayout?.(event);
     },
-    [getViewportHeight, scrollToBottomSync],
+    [getViewportHeight],
   );
 
   const handleContentSizeChange = useCallback(
     (width: number, height: number) => {
+      const prevHeight = contentHeightRef.current;
       contentHeightRef.current = height;
-      if (callbacksRef.current.pinTailOnLayout?.()) {
-        scrollToBottomSync(false);
+      if (height > 0 && Math.abs(height - prevHeight) > 0.5 && callbacksRef.current.pinTailOnLayout?.()) {
+        mvcpShiftPendingRef.current = true;
       }
       callbacksRef.current.onContentSizeChange?.(width, height);
     },
-    [scrollToBottomSync],
+    [],
   );
 
   const handleScroll = useCallback(
     (event: ListScrollEvent) => {
-      const { mapped, pinnedGrowthLag } = mapScrollEvent(event, true);
-      callbacksRef.current.onScroll?.(mapped);
+      const { mapped, layoutLag, rawTailDistance } = normalizeScrollEvent(event, true);
+      const scrollY = mapped.nativeEvent.contentOffset.y;
+      const guard = collapseRestoreGuardRef.current;
+      let skipSlackTrim = false;
+      if (guard !== null) {
+        if (
+          scrollY >= guard.restoreY - 1 ||
+          userGesturingRef.current ||
+          Date.now() > guard.expiresAt
+        ) {
+          collapseRestoreGuardRef.current = null;
+        } else if (Math.abs(scrollY - guard.clampedY) <= 4) {
+          // One-shot stale clamped scroll event queued from the shrink commit
+          // before our synchronous pre-paint scrollToOffset(restoreY) landed.
+          collapseRestoreGuardRef.current = null;
+          skipSlackTrim = true;
+          flashListRef.current?.scrollToOffset({
+            offset: guard.restoreY,
+            animated: false,
+            skipFirstItemOffset: true,
+          });
+        } else {
+          collapseRestoreGuardRef.current = null;
+        }
+      }
+      if (!skipSlackTrim) {
+        trimTailSlack(
+          scrollY,
+          getBaseContentHeight(),
+          mapped.nativeEvent.layoutMeasurement.height,
+        );
+      }
+      callbacksRef.current.onScroll?.(mapped, { layoutLag: layoutLag || skipSlackTrim });
       if (extraContentPadding) {
         if (keyboardPinThreshold !== undefined) {
-          setReadingHistory(mapped.nativeEvent.contentOffset.y > keyboardPinThreshold);
+          setReadingHistory(!layoutLag && !skipSlackTrim && rawTailDistance > keyboardPinThreshold);
         }
         publishVisible();
       }
-      if (pinnedGrowthLag) {
-        scrollToBottomSync(false);
-      }
     },
-    [mapScrollEvent, scrollToBottomSync, extraContentPadding, keyboardPinThreshold, publishVisible],
+    [
+      extraContentPadding,
+      getBaseContentHeight,
+      keyboardPinThreshold,
+      normalizeScrollEvent,
+      publishVisible,
+      trimTailSlack,
+    ],
   );
+
+  const handleScrollBeginDrag = useCallback((event: ListScrollEvent) => {
+    userGesturingRef.current = true;
+    mvcpShiftPendingRef.current = false;
+    collapseRestoreGuardRef.current = null;
+    callbacksRef.current.onScrollBeginDrag?.(event);
+  }, []);
 
   const handleScrollEndDrag = useCallback(
     (event: ListScrollEvent) => {
-      const { mapped } = mapScrollEvent(event, false);
+      const velocity = event.nativeEvent.velocity?.y;
+      if (velocity !== undefined && Math.abs(velocity) <= 0.01) {
+        userGesturingRef.current = false;
+      }
+      const { mapped } = normalizeScrollEvent(event, false);
       callbacksRef.current.onScrollEndDrag?.(mapped);
     },
-    [mapScrollEvent],
+    [normalizeScrollEvent],
   );
 
   const handleMomentumScrollEnd = useCallback(
     (event: ListScrollEvent) => {
-      const { mapped } = mapScrollEvent(event, false);
+      userGesturingRef.current = false;
+      const { mapped } = normalizeScrollEvent(event, false);
       callbacksRef.current.onMomentumScrollEnd?.(mapped);
     },
-    [mapScrollEvent],
+    [normalizeScrollEvent],
   );
 
-  const handleStartReached = useCallback(() => {
-    callbacksRef.current.onEndReached?.();
+  const handleWheel = useCallback((event: unknown) => {
+    mvcpShiftPendingRef.current = false;
+    collapseRestoreGuardRef.current = null;
+    callbacksRef.current.onWheel?.(event);
   }, []);
 
-  const committedContentHeight = useRef(0);
+  const handleTouchMove = useCallback((event: unknown) => {
+    mvcpShiftPendingRef.current = false;
+    collapseRestoreGuardRef.current = null;
+    callbacksRef.current.onTouchMove?.(event);
+  }, []);
+
+  const handleStartReached = useCallback(() => {
+    callbacksRef.current.onStartReached?.();
+  }, []);
+
   const handleCommitLayoutEffect = useCallback(() => {
+    const list = flashListRef.current;
+    const rows = chronDataRef.current;
+    const dims = list?.getChildContainerDimensions?.();
+    const childHeight = dims?.height ?? 0;
+    const prevChildHeight = committedChildHeightRef.current;
+    const currentSignature = rowSignatureRef.current;
+    const sameRows = currentSignature === committedRowSignatureRef.current && rows.length > 0;
+
+    // Detect whether an already-measured row shrank in place (e.g. a pill
+    // collapsing) rather than an unmeasured row finishing cold-open estimation.
+    const hadMeasuredRows = measuredRowHeightsRef.current.size > 0;
+    let measuredRowShrank = false;
+    if (list && rows.length > 0) {
+      for (let i = 0; i < rows.length; i += 1) {
+        const layout = list.getLayout?.(i);
+        if (!layout || !layout.isHeightMeasured) continue;
+        const key = resolveKey(rows[i]!, i);
+        const prevHeight = measuredRowHeightsRef.current.get(key);
+        if (prevHeight !== undefined && layout.height < prevHeight - 0.5) {
+          measuredRowShrank = true;
+        }
+        measuredRowHeightsRef.current.set(key, layout.height);
+      }
+    }
+
+    let absorbedShrink = false;
+    const baseContentHeight = getBaseContentHeight();
+    if (sameRows && prevChildHeight > 0 && childHeight > 0) {
+      const delta = childHeight - prevChildHeight;
+      if (delta < -0.5 && (measuredRowShrank || !hadMeasuredRows)) {
+        const viewportH = getViewportHeight();
+        const scrollY = nativeScrollYRef.current;
+        const neededSlack =
+          scrollY <= 0.5 || viewportH <= 0
+            ? 0
+            : Math.max(0, scrollY + viewportH - baseContentHeight);
+        if (neededSlack > tailSlackRef.current + 0.5) {
+          tailSlackRef.current = neededSlack;
+          pendingCollapseRestoreYRef.current = scrollY;
+          collapseRestoreGuardRef.current = {
+            restoreY: scrollY,
+            clampedY: Math.max(0, baseContentHeight - viewportH),
+            expiresAt: Date.now() + 150,
+          };
+          setTailSlack(neededSlack);
+          absorbedShrink = true;
+        }
+      } else if (delta > 0.5 && tailSlackRef.current > 0) {
+        // Expanding a row consumes active collapse slack before pushing the tail.
+        const remainingSlack = tailSlackRef.current - delta;
+        const nextSlack = remainingSlack < 0.5 ? 0 : remainingSlack;
+        if (nextSlack !== tailSlackRef.current) {
+          tailSlackRef.current = nextSlack;
+          setTailSlack(nextSlack);
+        }
+      }
+    }
+
+    committedChildHeightRef.current = childHeight;
+    committedRowSignatureRef.current = currentSignature;
+
     callbacksRef.current.onLayoutCommitted?.();
+
     const contentHeight = getContentHeight();
-    const changed = committedContentHeight.current !== contentHeight;
-    committedContentHeight.current = contentHeight;
-    if ((!extraContentPadding || changed) && callbacksRef.current.pinTailOnLayout?.()) {
+    const changed = Math.abs(committedContentHeightRef.current - contentHeight) > 0.5;
+    committedContentHeightRef.current = contentHeight;
+    if (
+      !absorbedShrink &&
+      (!extraContentPadding || changed) &&
+      callbacksRef.current.pinTailOnLayout?.()
+    ) {
+      if (changed) mvcpShiftPendingRef.current = true;
       scrollToBottomSync(false);
     }
-  }, [extraContentPadding, getContentHeight, scrollToBottomSync]);
+  }, [
+    extraContentPadding,
+    getBaseContentHeight,
+    getContentHeight,
+    getViewportHeight,
+    resolveKey,
+    scrollToBottomSync,
+  ]);
 
   const handleViewableItemsChanged = useCallback(
     (info: {
@@ -606,23 +873,24 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     [extraContentPadding, publishVisible],
   );
 
-  const resolveKey = useCallback(
-    (item: ChatDisplayMessage, index: number) =>
-      keyExtractor?.({ ...item, id: preview.key(item.id) }, index) ?? preview.key(item.id),
-    [keyExtractor, preview],
+  const getItemType = useCallback(
+    (item: ChatDisplayMessage, index: number): TranscriptItemType => {
+      const key = resolveKey(item, index);
+      const cached = itemTypesByKeyRef.current.get(key);
+      if (cached) return cached;
+      const type = transcriptItemType(item);
+      itemTypesByKeyRef.current.set(key, type);
+      return type;
+    },
+    [resolveKey],
   );
 
   const flashRenderItem = useCallback<NonNullable<FlashListProps<ChatDisplayMessage>['renderItem']>>(
     ({ item, index }) => {
       if (!renderItem) return null;
-      const rowKey = resolveKey(item, index);
-      return (
-        <React.Fragment key={rowKey}>
-          {renderItem({ item, index, separators })}
-        </React.Fragment>
-      );
+      return renderItem({ item, index, separators });
     },
-    [renderItem, resolveKey],
+    [renderItem],
   );
 
   const handleFooterLayout = useCallback(
@@ -633,17 +901,31 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   );
 
   const visualTailFooter = useMemo(() => {
-    const content = renderSlot(ListHeaderComponent);
-    if (!content) {
+    const content = renderSlot(ListFooterComponent);
+    if (!content && tailSlack === 0) {
       footerHeightRef.current = 0;
       return null;
     }
-    return <YStack onLayout={handleFooterLayout}>{content}</YStack>;
-  }, [ListHeaderComponent, handleFooterLayout]);
+    return (
+      <YStack>
+        {content ? <YStack onLayout={handleFooterLayout}>{content}</YStack> : null}
+        {tailSlack > 0 ? <YStack height={tailSlack} testID="transcript-collapse-slack" /> : null}
+      </YStack>
+    );
+  }, [ListFooterComponent, handleFooterLayout, tailSlack]);
 
   const nativeChrome = Platform.OS === 'android' && hasAndroidChatChrome && !!extraContentPadding;
-  const initialScrollIndex =
-    pinTailOnLayout && !pinTailOnLayout() ? undefined : initialScrollIndexRef.current;
+  const hasInitialTarget =
+    initialScrollTargetIndex != null &&
+    initialScrollTargetIndex >= 0 &&
+    initialScrollTargetIndex < chronologicalData.length;
+  const initialScrollIndex = hasInitialTarget
+    ? initialScrollTargetIndex
+    : openingLandingPending || (pinTailOnLayout && !pinTailOnLayout())
+      ? undefined
+      : initialTailIndexRef.current;
+  const initialScrollIndexParams =
+    !hasInitialTarget && initialScrollIndex !== undefined ? INITIAL_TAIL_SCROLL_PARAMS : undefined;
 
   return (
     <ContainedList
@@ -669,24 +951,26 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       ref={flashListRef}
       data={chronologicalData}
       keyExtractor={resolveKey}
+      getItemType={getItemType}
       renderItem={flashRenderItem}
       initialScrollIndex={initialScrollIndex}
-      initialScrollIndexParams={initialScrollIndex !== undefined ? INITIAL_TAIL_SCROLL_PARAMS : undefined}
+      initialScrollIndexParams={initialScrollIndexParams}
       maintainVisibleContentPosition={MVCP_CONFIG}
-      // Chronological list: visual top is the oldest end (`ListHeaderComponent`
-      // + `onStartReached`), visual bottom is the newest end (`ListFooterComponent`).
-      ListHeaderComponent={ListFooterComponent}
+      ListHeaderComponent={ListHeaderComponent}
       ListFooterComponent={visualTailFooter}
       ListEmptyComponent={chronologicalData.length === 0 ? ListEmptyComponent : null}
       onStartReached={handleStartReached}
-      onStartReachedThreshold={onEndReachedThreshold}
+      onStartReachedThreshold={onStartReachedThreshold}
       onCommitLayoutEffect={handleCommitLayoutEffect}
       onLayout={handleLayout}
       onContentSizeChange={handleContentSizeChange}
       onScroll={handleScroll}
+      onScrollBeginDrag={handleScrollBeginDrag}
       onScrollEndDrag={handleScrollEndDrag}
       onMomentumScrollEnd={handleMomentumScrollEnd}
       onViewableItemsChanged={handleViewableItemsChanged}
+      {...(onWheel ? { onWheel: handleWheel } : null)}
+      {...(onTouchMove ? { onTouchMove: handleTouchMove } : null)}
     />
   );
 });
