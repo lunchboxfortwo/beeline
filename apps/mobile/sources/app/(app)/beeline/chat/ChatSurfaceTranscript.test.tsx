@@ -78,30 +78,48 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
   expect(client.history).toHaveBeenCalledExactlyOnceWith('room', { createdAt: 1000, id: 'newest-0' });
 });
 
-it('keeps a short-message viewport in the eager phone window through draft replacement and arrivals (R1)', () => {
+it('keeps phone transcript non-inverted through draft replacement and arrivals, pinning tail only when eligible (R1)', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
   const history = Array.from({ length: 20 }, (_, n) => row(`earlier-${n}`));
+  let pinned = true;
+  let dragging = false;
+  let landing = false;
+  let holding = false;
+  const observeLayout = vi.fn();
+  const scrollController = {
+    isPinnedToTail: () => pinned,
+    isUserDragging: () => dragging,
+    isLanding: () => landing,
+    isHoldingLanding: () => holding,
+    observeLayout,
+  };
   const props = {
     desktopTranscript: false, transcriptMessages: [row('draft'), ...history],
-    scrollController: {}, phoneScrollList: {}, starPrompt: { prompt: null },
+    scrollController, phoneScrollList: {}, starPrompt: { prompt: null },
     renderItem: ({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>,
   } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   for (const messages of [props.transcriptMessages, [row('committed'), ...history], [row('next-draft'), row('committed'), ...history]]) {
     act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={messages} />));
     const list = renderer.root.findByType('RoomSendList');
-    // RN retains the initial cells even when its moving window has not caught
-    // up. Eight short 72dp rows fill this 576dp phone viewport without waiting
-    // for another batch. Two eager rows leave three quarters of it unprotected.
-    const eagerRows = list.props.data.slice(0, list.props.initialNumToRender);
-    expect(eagerRows.length * 72).toBeGreaterThanOrEqual(576);
-    expect(eagerRows.map((message: ChatDisplayMessage) => message.id)).toContain('earlier-5');
-    expect(list.props.maxToRenderPerBatch).toBe(4);
-    expect(list.props.windowSize).toBe(5);
-    expect(list.props.maintainVisibleContentPosition.autoscrollToTopThreshold).toBe(8);
-    expect(list.props.maintainVisibleContentPosition.minIndexForVisible).toBe(1);
+    expect(list.props.inverted).toBeUndefined();
+    expect(list.props.data).toEqual(messages);
+    expect(list.props.pinTailOnLayout()).toBe(true);
   }
+  const list = () => renderer.root.findByType('RoomSendList');
+  pinned = false;
+  expect(list().props.pinTailOnLayout()).toBe(false);
+  pinned = true; dragging = true;
+  expect(list().props.pinTailOnLayout()).toBe(false);
+  dragging = false; landing = true;
+  expect(list().props.pinTailOnLayout()).toBe(false);
+  list().props.onLayoutCommitted();
+  expect(observeLayout).toHaveBeenCalledTimes(1);
+  landing = false; holding = true;
+  expect(list().props.pinTailOnLayout()).toBe(false);
+  list().props.onLayoutCommitted();
+  expect(observeLayout).toHaveBeenCalledTimes(1);
 });
 
 it('does not redraw unchanged transcript rows when surrounding conversation state updates', () => {
@@ -294,16 +312,18 @@ it.each(['onWheel', 'onTouchMove'])('pages older history after a narrow web %s g
   }
 });
 
-it('anchors a short thread at the header instead of leaving blank space above it', () => {
+it('anchors a short thread and detached jump windows at the head instead of leaving blank space above them', () => {
   const props={desktopTranscript:false,leadBlock:<header>Thread</header>,transcriptMessages:[{id:'one',text:'one',timestamp:1,isUser:false}],scrollController:{},phoneScrollList:{},starPrompt:{prompt:null},renderItem:()=>null} as unknown as Props;
   act(()=>{renderer=create(<ChatSurfaceTranscript {...props}/>);});
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(true);
   act(()=>renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null}/>));
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);
+  act(()=>renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} anchoredSegmentActive/>));
+  expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(true);
 });
 
 
-it('uses the same head gutter before an empty thread and the oldest block of a filled thread', () => {
+it('uses the same non-inverted head gutter and keeps leadBlock mounted across 0 -> 1 -> 2 messages', () => {
   const props = {
     desktopTranscript: false, leadBlock: <header>Thread</header>, transcriptMessages: [],
     scrollController: {}, phoneScrollList: {}, starPrompt: { prompt: null },
@@ -311,20 +331,31 @@ it('uses the same head gutter before an empty thread and the oldest block of a f
   } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   const empty = renderer.root.findByType('RoomSendList').props;
-  // No top override on a non-inverted empty thread: ListPad's y="4" is
-  // the same 16pt gutter as the visual top (paddingBottom) when inverted.
-  expect(empty.inverted).toBe(false);
-  expect(empty.top).toBeUndefined();
+  // Chronological list: never inverted, headAligned stays true, and top (mapped
+  // to visual bottom tail padding) stays uniform across 0 -> 1 -> 2 messages.
+  expect(empty.inverted).toBeUndefined();
+  expect(empty.top).toBe(40);
+  expect(empty.headAligned).toBe(true);
+  expect(empty.ListFooterComponent).toBeTruthy();
   act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={[
     { id: 'one', text: 'one', timestamp: 1, isUser: false },
   ]} />));
-  const filled = renderer.root.findByType('RoomSendList').props;
-  expect(filled.inverted).toBe(true);
-  expect(filled.top).toBe(40); // remains at the visual tail, away from the title
-  expect(filled.headAligned).toBe(true);
+  const one = renderer.root.findByType('RoomSendList').props;
+  expect(one.inverted).toBeUndefined();
+  expect(one.top).toBe(40);
+  expect(one.headAligned).toBe(true);
+  act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={[
+    { id: 'two', text: 'two', timestamp: 2, isUser: false },
+    { id: 'one', text: 'one', timestamp: 1, isUser: false },
+  ]} />));
+  const two = renderer.root.findByType('RoomSendList').props;
+  expect(two.inverted).toBeUndefined();
+  expect(two.top).toBe(40);
+  expect(two.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
-  // Ordinary empty chats keep their composer-facing inset.
+  // Ordinary chats keep their tail padding and bottom-anchored alignment.
   expect(renderer.root.findByType('RoomSendList').props.top).toBe(40);
+  expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);
 });
 
 it('holds the same streaming cell through growth and collapse until another row can anchor it', async () => {

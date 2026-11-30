@@ -477,6 +477,7 @@ export function useTranscriptScrollController<Row extends TranscriptScrollRow>(
 type PhoneList = {
   scrollToIndex(params: { index: number; viewPosition: number; animated: boolean }): void;
   scrollToOffset(params: { offset: number; animated: boolean }): void;
+  scrollToEnd?(params?: { animated?: boolean }): void;
 };
 
 type PhoneRowLayout = { y: number; height: number };
@@ -492,12 +493,12 @@ function phoneTargetOffset(row: PhoneRowLayout, viewport: number, content: numbe
 }
 
 /**
- * The inverted phone FlatList. Offset 0 is the newest end, and view position 1
- * puts a row's start at the top of the viewport. Pass `scrollToIndexFailed`
- * as the list's `onScrollToIndexFailed`: the list calls it synchronously from
- * `scrollToIndex` when the row is beyond every row it measured. `isMeasured`
- * says whether the list has laid out a row's cell; the list places a row it
- * has not measured by an estimate, so that row is not reached yet.
+ * The phone transcript list (`RoomSendList` over chronological FlashList v2).
+ * `RoomSendList` translates distance-from-tail coordinates: offset 0 is the
+ * newest end (visual bottom), and view position 1 puts a row's start at the
+ * top of the viewport. `isMeasured` reports whether the list has measured a
+ * row's real height; unmeasured rows fall back to `scrollToIndex` until layout
+ * settles and confirms visibility.
  */
 export function phoneTranscriptList(
   getList: () => PhoneList | null,

@@ -1,8 +1,8 @@
 import React, { useCallback, useState, useRef } from 'react';
-import type { FlatList, ViewProps } from 'react-native';
+import type { ViewProps } from 'react-native';
 import { ListCell } from '@/ui/grammar-root';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { RoomSendPreview } from '@/buzz/room-send-list';
+import { RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
 import { desktopTranscriptList, phoneTranscriptList, useTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
 import { landingFlashesArrival } from '@/buzz/room-arrival-flash';
 import { hostRowIndex } from '@/buzz/room-message-store';
@@ -45,32 +45,35 @@ export function useChatScrollState([
   transcriptWindowIdRef: React.RefObject<number>,
   scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
   handledNotificationAnchorRef: React.RefObject<string | null>,
-  flatListRef: React.RefObject<FlatList<ChatDisplayMessage> | null>,
+  flatListRef: React.RefObject<RoomSendListRef | null>,
   phoneRowKey: (rowId: string) => string,
   PhoneTranscriptCell: (props: ViewProps & { cellKey: string; index: number; item: ChatDisplayMessage }) => React.JSX.Element,
   phoneScrollList: import("@/buzz/transcript-scroll-controller").TranscriptScrollList & { scrollToIndexFailed(info: { averageItemLength: number; }): void; },
 ] {
 
-  const flatListRef = useRef<FlatList<ChatDisplayMessage>>(null);
-  // The phone list's row keys, and the keys of the rows it has laid out. Each
-  // window's rows get their own keys (`transcriptWindowId`, set below): the
-  // list caches a row's position by key, and a row kept from the rows a new
-  // window replaced would keep its old position.
+  const flatListRef = useRef<RoomSendListRef>(null);
+  // The phone list's row keys, and fallback cell layout cache for tests. Each
+  // window's rows get their own keys (`transcriptWindowId`) so a detached jump
+  // window starts with fresh measurements.
   const transcriptWindowIdRef = useRef(0);
   const sendPreviewRef = useRef(sendPreview);
   sendPreviewRef.current = sendPreview;
   const phoneRowKey = useCallback(
     (rowId: string) => `${transcriptWindowIdRef.current}:${sendPreviewRef.current.key(rowId)}`, []);
   const [phoneRowLayouts] = useState(() => new Map<string, { y: number; height: number }>());
+  const readMeasuredRowLayout = (rowId: string) =>
+    flatListRef.current?.getRowLayout?.(rowId) ?? phoneRowLayouts.get(phoneRowKey(rowId));
   const [phoneScrollList] = useState(() =>
     phoneTranscriptList(
       () => flatListRef.current,
-      (rowId) => phoneRowLayouts.has(phoneRowKey(rowId)),
+      (rowId) => Boolean(readMeasuredRowLayout(rowId)),
       readPhoneScrollOffsetRef,
       {
-        row: (id) => phoneRowLayouts.get(phoneRowKey(id)),
-        viewportHeight: () => readPhoneListHeightRef().current,
-        contentHeight: () => readPhoneContentHeightRef().current,
+        row: (id) => readMeasuredRowLayout(id),
+        viewportHeight: () =>
+          flatListRef.current?.getViewportHeight?.() || readPhoneListHeightRef().current,
+        contentHeight: () =>
+          flatListRef.current?.getContentHeight?.() || readPhoneContentHeightRef().current,
       },
     ),
   );

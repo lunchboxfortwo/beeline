@@ -30,9 +30,9 @@ export function phoneTranscriptTailPadding(_chrome: { turnChromeVisible: boolean
   return PHONE_TRANSCRIPT_TAIL_PADDING;
 }
 
-/** Phone inverted lists already show the newest row; a chronological desktop
- *  list must scroll to it. A message-id open (bookmark, notification) must
- *  not take that landing — the transcript has to keep that id in view. */
+/** Phone bottom-anchored lists already show the newest row on open; desktop's
+ *  plain DOM list must scroll to it. A message-id open (bookmark, notification)
+ *  must not take that landing — the transcript has to keep that id in view. */
 export function roomOpenLandsOnTail({
   desktopTranscript,
   messageAnchorId,
