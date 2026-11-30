@@ -1,6 +1,7 @@
 import React, {
   forwardRef,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -23,6 +24,8 @@ import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flas
 import { YStack } from 'tamagui';
 import { AndroidChatScrollView, IOSChatScrollView, hasAndroidChatChrome } from '@/ui/grammar-chat-keyboard';
 import { ContainedList } from '@/ui/grammar';
+import { OpeningScrollGuard } from './opening-scroll-guard';
+import { normalizeContentContainerStyle } from './room-send-list-layout';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import { hasCardBody, isPillMessage } from './transcript-pills';
 
@@ -210,42 +213,6 @@ function renderSlot(
   return React.isValidElement(slot) ? slot : React.createElement(slot);
 }
 
-function flattenViewStyle(style: unknown): ViewStyle {
-  if (!style) return {};
-  if (!Array.isArray(style)) return typeof style === 'object' ? (style as ViewStyle) : {};
-  const merged: ViewStyle = {};
-  for (const entry of style) {
-    if (entry) Object.assign(merged, flattenViewStyle(entry));
-  }
-  return merged;
-}
-
-/**
- * Extract horizontal, head (visual top), and tail (visual bottom) padding from
- * ListPad's container style and produce a chronological bottom-anchored or
- * head-aligned FlashList contentContainerStyle.
- */
-function normalizeContentContainerStyle(
-  style: StyleProp<ViewStyle>,
-  headAligned: boolean,
-): { container: ViewStyle; headPad: number; tailPad: number; isHeadAligned: boolean } {
-  const flat = flattenViewStyle(style);
-  // ListPad consumes its own `headAligned` prop and encodes it as
-  // `justifyContent: 'flex-end'` (for legacy callers). Detect both that marker
-  // and an explicit `headAligned` prop.
-  const isHeadAligned = headAligned || flat.justifyContent === 'flex-end';
-  const headPad = typeof flat.paddingVertical === 'number' ? flat.paddingVertical : 0;
-  const tailPad = typeof flat.paddingTop === 'number' ? flat.paddingTop : headPad;
-  const container: ViewStyle = {
-    ...(flat.paddingHorizontal !== undefined ? { paddingHorizontal: flat.paddingHorizontal } : null),
-    paddingTop: headPad,
-    paddingBottom: tailPad,
-    flexGrow: 1,
-    justifyContent: isHeadAligned ? 'flex-start' : 'flex-end',
-  };
-  return { container, headPad, tailPad, isHeadAligned };
-}
-
 /**
  * Single-pass, non-inverted, bottom-anchored phone transcript engine backed by
  * `@shopify/flash-list` v2.
@@ -327,6 +294,18 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const pendingCollapseRestoreYRef = useRef<number | null>(null);
   const collapseRestoreGuardRef = useRef<{ restoreY: number; clampedY: number; expiresAt: number } | null>(null);
 
+  const [initialScrollCancelled, setInitialScrollCancelled] = useState(false);
+  const [openingScrollGuard] = useState(() => new OpeningScrollGuard());
+  const scrollFlashToOffset = useCallback(
+    (params: Parameters<FlashListRef<ChatDisplayMessage>['scrollToOffset']>[0]) => {
+      openingScrollGuard.runAppScroll(() => {
+        flashListRef.current?.scrollToOffset(params);
+      });
+    },
+    [openingScrollGuard],
+  );
+  useEffect(() => () => openingScrollGuard.dispose(), [openingScrollGuard]);
+
   const rowSignature = `${chronologicalData.length}:${chronologicalData[0]?.id ?? ''}:${chronologicalData.at(-1)?.id ?? ''}`;
   const prevRowSignatureRef = useRef(rowSignature);
 
@@ -335,13 +314,9 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     if (restoreY === null) return;
     pendingCollapseRestoreYRef.current = null;
     if (tailSlack > 0) {
-      flashListRef.current?.scrollToOffset({
-        offset: restoreY,
-        animated: false,
-        skipFirstItemOffset: true,
-      });
+      scrollFlashToOffset({ offset: restoreY, animated: false, skipFirstItemOffset: true });
     }
-  }, [tailSlack]);
+  }, [scrollFlashToOffset, tailSlack]);
 
   useLayoutEffect(() => {
     const current = preview.snapshot();
@@ -511,9 +486,9 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const target = Math.max(0, contentH - viewportH);
       if (target <= 0 && nativeScrollYRef.current <= 0.5) return;
       if (!animated && Math.abs(target - nativeScrollYRef.current) <= 0.5) return;
-      list.scrollToOffset({ offset: target, animated, skipFirstItemOffset: true });
+      scrollFlashToOffset({ offset: target, animated, skipFirstItemOffset: true });
     },
-    [getContentHeight, getViewportHeight],
+    [getContentHeight, getViewportHeight, scrollFlashToOffset],
   );
 
   // Trim collapse slack strictly from below the viewport as the reader scrolls up.
@@ -554,7 +529,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         const maxOffset = Math.max(0, getContentHeight() - getViewportHeight());
         const target = Math.max(0, Math.min(offset, maxOffset));
         if (!animated && Math.abs(target - nativeScrollYRef.current) <= 0.5) return;
-        list.scrollToOffset({ offset: target, animated, skipFirstItemOffset: true });
+        scrollFlashToOffset({ offset: target, animated, skipFirstItemOffset: true });
       },
       scrollToIndex({ index, viewPosition = 0, animated = false }) {
         // Use a single synchronous cancellable scrollToOffset from FlashList's
@@ -581,7 +556,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
               ? Math.max(0, Math.min((chronIndex / (rows.length - 1)) * maxOffset, maxOffset))
               : 0;
         }
-        list.scrollToOffset({ offset: target, animated, skipFirstItemOffset: true });
+        scrollFlashToOffset({ offset: target, animated, skipFirstItemOffset: true });
       },
       scrollToEnd(params) {
         scrollToBottomSync(Boolean(params?.animated));
@@ -593,7 +568,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       getViewportHeight,
       getContentHeight,
     }),
-    [getContentHeight, getRowLayout, getViewportHeight, scrollToBottomSync],
+    [getContentHeight, getRowLayout, getViewportHeight, scrollFlashToOffset, scrollToBottomSync],
   );
 
   const normalizeScrollEvent = useCallback(
@@ -696,11 +671,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
           // before our synchronous pre-paint scrollToOffset(restoreY) landed.
           collapseRestoreGuardRef.current = null;
           skipSlackTrim = true;
-          flashListRef.current?.scrollToOffset({
-            offset: guard.restoreY,
-            animated: false,
-            skipFirstItemOffset: true,
-          });
+          scrollFlashToOffset({ offset: guard.restoreY, animated: false, skipFirstItemOffset: true });
         } else {
           collapseRestoreGuardRef.current = null;
         }
@@ -726,16 +697,24 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       keyboardPinThreshold,
       normalizeScrollEvent,
       publishVisible,
+      scrollFlashToOffset,
       trimTailSlack,
     ],
   );
+
+  const cancelOpeningScroll = useCallback(() => {
+    if (openingScrollGuard.cancel(flashListRef.current?.getNativeScrollRef?.())) {
+      setInitialScrollCancelled(true);
+    }
+  }, [openingScrollGuard]);
 
   const handleScrollBeginDrag = useCallback((event: ListScrollEvent) => {
     userGesturingRef.current = true;
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
+    cancelOpeningScroll();
     callbacksRef.current.onScrollBeginDrag?.(event);
-  }, []);
+  }, [cancelOpeningScroll]);
 
   const handleScrollEndDrag = useCallback(
     (event: ListScrollEvent) => {
@@ -761,14 +740,16 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const handleWheel = useCallback((event: unknown) => {
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
+    cancelOpeningScroll();
     callbacksRef.current.onWheel?.(event);
-  }, []);
+  }, [cancelOpeningScroll]);
 
   const handleTouchMove = useCallback((event: unknown) => {
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
+    cancelOpeningScroll();
     callbacksRef.current.onTouchMove?.(event);
-  }, []);
+  }, [cancelOpeningScroll]);
 
   const handleStartReached = useCallback(() => {
     callbacksRef.current.onStartReached?.();
@@ -779,6 +760,10 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     const rows = chronDataRef.current;
     const dims = list?.getChildContainerDimensions?.();
     const childHeight = dims?.height ?? 0;
+    openingScrollGuard.attach(list?.getNativeScrollRef?.());
+    if (rows.length > 0 && childHeight > 0) {
+      openingScrollGuard.markFirstLayoutCommitted();
+    }
     const prevChildHeight = committedChildHeightRef.current;
     const currentSignature = rowSignatureRef.current;
     const sameRows = currentSignature === committedRowSignatureRef.current && rows.length > 0;
@@ -854,6 +839,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     getBaseContentHeight,
     getContentHeight,
     getViewportHeight,
+    openingScrollGuard,
     resolveKey,
     scrollToBottomSync,
   ]);
@@ -919,13 +905,23 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     initialScrollTargetIndex != null &&
     initialScrollTargetIndex >= 0 &&
     initialScrollTargetIndex < chronologicalData.length;
-  const initialScrollIndex = hasInitialTarget
-    ? initialScrollTargetIndex
-    : openingLandingPending || (pinTailOnLayout && !pinTailOnLayout())
-      ? undefined
-      : initialTailIndexRef.current;
+  const initialScrollIndex = initialScrollCancelled
+    ? undefined
+    : hasInitialTarget
+      ? initialScrollTargetIndex
+      : openingLandingPending || (pinTailOnLayout && !pinTailOnLayout())
+        ? undefined
+        : initialTailIndexRef.current;
   const initialScrollIndexParams =
-    !hasInitialTarget && initialScrollIndex !== undefined ? INITIAL_TAIL_SCROLL_PARAMS : undefined;
+    !initialScrollCancelled && !hasInitialTarget && initialScrollIndex !== undefined
+      ? INITIAL_TAIL_SCROLL_PARAMS
+      : undefined;
+  if (initialScrollIndex !== undefined) openingScrollGuard.arm();
+  useLayoutEffect(() => {
+    if (initialScrollIndex !== undefined) {
+      openingScrollGuard.attach(flashListRef.current?.getNativeScrollRef?.());
+    }
+  }, [initialScrollIndex, openingScrollGuard]);
 
   return (
     <ContainedList
@@ -969,8 +965,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       onScrollEndDrag={handleScrollEndDrag}
       onMomentumScrollEnd={handleMomentumScrollEnd}
       onViewableItemsChanged={handleViewableItemsChanged}
-      {...(onWheel ? { onWheel: handleWheel } : null)}
-      {...(onTouchMove ? { onTouchMove: handleTouchMove } : null)}
+      {...(Platform.OS === 'web' || onWheel ? { onWheel: handleWheel } : null)}
+      {...(Platform.OS === 'web' || onTouchMove ? { onTouchMove: handleTouchMove } : null)}
     />
   );
 });

@@ -33,6 +33,7 @@ vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({ TranscriptLine: (prop
 vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCard: (props: any) => React.createElement('WorkflowRunCard', props) }));
 
 import { createTranscriptRowFolder } from '@/buzz/room-message-store';
+import { createTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
 import { useChatTranscriptHistory } from './useChatTranscriptHistory';
 
 const msg = (index: number, overrides: Partial<ChatDisplayMessage> = {}): ChatDisplayMessage => ({
@@ -85,16 +86,14 @@ it('retains loading and confirmed missing-message explanations, with no beginnin
 it('grows visible window monotonically on live arrivals without popping index 0, compacts 200 -> 60 when idle and pinned, and resets on unmount', async () => {
   vi.useFakeTimers();
   let rows = Array.from({ length: 40 }, (_, i) => msg(i));
-  let pinned = true;
-  let dragging = false;
   let latestSlice: ChatDisplayMessage[] = [];
   const compactVisibleCount = vi.fn();
-  const scrollController = {
-    isPinnedToTail: () => pinned,
-    isUserDragging: () => dragging,
-    isLanding: () => false,
-    isHoldingLanding: () => false,
-  };
+  const scrollController = createTranscriptScrollController<ChatDisplayMessage>({
+    list: () => null,
+    rows: () => rows,
+    rowIndex: () => -1,
+    schedule: (cb) => cb(),
+  });
 
   function LiveTranscript({ roomId = 'room-live', visibleCount = 30, data }: { roomId?: string; visibleCount?: number; data: ChatDisplayMessage[] }) {
     fixture.rows = data;
@@ -130,7 +129,7 @@ it('grows visible window monotonically on live arrivals without popping index 0,
   expect(latestSlice.at(-1)!.id).toBe('msg-41');
 
   // Reach the 200-row high-water mark while scrolled up (unpinned): must NOT compact.
-  pinned = false;
+  scrollController.observeTailPinned(false);
   rows = Array.from({ length: 10 + TRANSCRIPT_WINDOW_HIGH_WATER }, (_, i) => msg(i));
   await act(async () => { tree.update(<LiveTranscript data={rows} />); });
   expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
@@ -140,16 +139,22 @@ it('grows visible window monotonically on live arrivals without popping index 0,
   expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
   expect(compactVisibleCount).not.toHaveBeenCalled();
 
-  // Once pinned at the tail and idle, batch-compacts 200 -> 60 rows cleanly.
-  pinned = true;
-  rows = [...rows, msg(10 + TRANSCRIPT_WINDOW_HIGH_WATER)];
-  await act(async () => { tree.update(<LiveTranscript data={rows} />); });
-  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER + 1);
+  // Returning to the tail schedules compaction without a new message, and
+  // starting a drag before the idle window expires cancels that timer.
+  act(() => { scrollController.observeTailPinned(true); });
+  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS - 200); });
+  act(() => { scrollController.dragStarted(); });
+  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS + 100); });
+  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
+  expect(compactVisibleCount).not.toHaveBeenCalled();
 
+  // Releasing the drag at the tail transitions to idle+pinned and compacts 200 -> 60
+  // with NO extra message arriving.
+  act(() => { scrollController.dragEnded(false); });
   await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS); });
   expect(compactVisibleCount).toHaveBeenCalledExactlyOnceWith(TRANSCRIPT_WINDOW_COMPACT_TARGET);
   expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_COMPACT_TARGET);
-  expect(latestSlice.at(-1)!.id).toBe(`msg-${10 + TRANSCRIPT_WINDOW_HIGH_WATER}`);
+  expect(latestSlice.at(-1)!.id).toBe(`msg-${10 + TRANSCRIPT_WINDOW_HIGH_WATER - 1}`);
 
   // Unmounting and remounting resets the monotonic window back to the initial 30-row cap.
   await act(async () => { tree.unmount(); });

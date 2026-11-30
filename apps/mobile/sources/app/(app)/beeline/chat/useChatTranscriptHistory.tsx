@@ -277,19 +277,33 @@ export function useChatTranscriptHistory([
   // batch-compact 200 -> 60 rows once idle and pinned at the tail.
   useEffect(() => {
     if (anchoredSegmentActive || unprojectedMessages.length < TRANSCRIPT_WINDOW_HIGH_WATER) return;
-    const timer = setTimeout(() => {
-      if (
-        !scrollController.isPinnedToTail?.() ||
-        scrollController.isUserDragging?.() ||
-        scrollController.isLanding?.() ||
-        scrollController.isHoldingLanding?.()
-      ) {
-        return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const isIdleAtTail = () =>
+      Boolean(scrollController.isPinnedToTail?.()) &&
+      !scrollController.isUserDragging?.() &&
+      !scrollController.isLanding?.() &&
+      !scrollController.isHoldingLanding?.();
+
+    const syncTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
       }
-      compactVisibleCount?.(TRANSCRIPT_WINDOW_COMPACT_TARGET);
-      setCompactionEpoch((epoch) => epoch + 1);
-    }, TRANSCRIPT_COMPACT_IDLE_MS);
-    return () => clearTimeout(timer);
+      if (!isIdleAtTail()) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (!isIdleAtTail()) return;
+        compactVisibleCount?.(TRANSCRIPT_WINDOW_COMPACT_TARGET);
+        setCompactionEpoch((epoch) => epoch + 1);
+      }, TRANSCRIPT_COMPACT_IDLE_MS);
+    };
+
+    syncTimer();
+    const unsubscribe = scrollController.subscribeState?.(syncTimer);
+    return () => {
+      unsubscribe?.();
+      if (timer !== null) clearTimeout(timer);
+    };
   }, [
     anchoredSegmentActive,
     compactVisibleCount,

@@ -128,6 +128,8 @@ export type TranscriptScrollController<Row extends TranscriptScrollRow> = {
   isHoldingLanding(): boolean;
   isPinnedToTail(): boolean;
   isUserDragging(): boolean;
+  /** Subscribe to transitions in idle tail-pinned readiness (for idle compaction). */
+  subscribeState?(listener: () => void): () => void;
 };
 
 type Active = {
@@ -170,13 +172,28 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
   let held = false;
   let readerMoved = false;
   let followPendingLayout = false;
+  const stateListeners = new Set<() => void>();
+
+  const canCompactAtTail = () =>
+    pinned && !dragging && !momentum && !held && !(active && isRowDestination(active.destination));
+  let lastCanCompact = canCompactAtTail();
+  const notifyState = () => {
+    const next = canCompactAtTail();
+    if (next === lastCanCompact) return;
+    lastCanCompact = next;
+    for (const listener of stateListeners) listener();
+  };
 
   const end = (reason: TranscriptScrollCancelReason) => {
     followPendingLayout = false;
     held = false;
     const ended = active;
-    if (!ended) return;
+    if (!ended) {
+      notifyState();
+      return;
+    }
     active = null;
+    notifyState();
     options.onCancelled?.(ended.destination, reason);
   };
 
@@ -185,6 +202,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     active = null;
     const destination = current.destination as TranscriptRowDestination;
     held = options.holdsLanding?.(destination) ?? false;
+    notifyState();
     options.onLanded?.(destination, rowId);
   };
 
@@ -215,6 +233,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       if (!waiting) active = null;
       list?.toNewest();
       pinned = true;
+      notifyState();
       return;
     }
     if (destination.kind === 'offset') {
@@ -291,6 +310,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     // The viewer asked for the newest end; an arrival in the meantime follows.
     if (destination.kind === 'newest') pinned = true;
     if (isRowDestination(destination)) pinned = false;
+    notifyState();
     schedule(() => attempt(current));
   };
 
@@ -332,6 +352,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       readerMoved = false;
       visibleRows = [];
       visibleRowsOf = null;
+      notifyState();
     },
     observeLayout() {
       if (active) attempt(active);
@@ -339,6 +360,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
         followPendingLayout = false;
         options.list()?.toNewest();
         pinned = true;
+        notifyState();
       }
     },
     observeScroll() {
@@ -357,6 +379,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       if (!next && followPendingLayout) return;
       if (!next && active?.following) active = null;
       pinned = next;
+      notifyState();
     },
     dragStarted() {
       readerMoved = true;
@@ -365,25 +388,34 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       momentum = false;
       momentumOwed = false;
       end('drag');
+      notifyState();
     },
     momentumStarted() {
       dragSequence += 1;
       momentum = true;
       const fromDrag = dragging || momentumOwed;
       momentumOwed = false;
-      if (!fromDrag) return;
+      if (!fromDrag) {
+        notifyState();
+        return;
+      }
       dragging = true;
       end('drag');
+      notifyState();
     },
     dragEnded(momentumMayFollow) {
       const current = ++dragSequence;
       if (!momentumMayFollow) {
         dragging = false;
+        notifyState();
         return;
       }
       momentumOwed = true;
       schedule(() => {
-        if (dragSequence === current) dragging = false;
+        if (dragSequence === current) {
+          dragging = false;
+          notifyState();
+        }
       });
     },
     momentumEnded() {
@@ -391,6 +423,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       dragging = false;
       momentum = false;
       momentumOwed = false;
+      notifyState();
       if (active?.destination.kind === 'offset') attempt(active);
     },
     userScrolled() {
@@ -402,6 +435,12 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     isHoldingLanding: () => held && !active,
     isPinnedToTail: () => pinned,
     isUserDragging: () => dragging,
+    subscribeState(listener) {
+      stateListeners.add(listener);
+      return () => {
+        stateListeners.delete(listener);
+      };
+    },
   };
 }
 

@@ -4,14 +4,25 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { ChatDisplayMessage } from './room-view-presentation';
 
-const flashMock = vi.hoisted(() => ({
-  scrollToOffset: vi.fn(),
-  scrollToIndex: vi.fn(),
-  layouts: new Map<number, { x: number; y: number; width: number; height: number; isHeightMeasured: boolean }>(),
-  firstItemOffset: 16,
-  windowHeight: 600,
-  childHeight: 1744,
-}));
+const flashMock = vi.hoisted(() => {
+  const nativeScrollTo = vi.fn();
+  const nativeScrollHost = {
+    scrollTo: (...args: unknown[]) => nativeScrollTo(...args),
+  };
+  const scrollToOffset = vi.fn((params: { offset: number; animated?: boolean }) => {
+    nativeScrollHost.scrollTo({ x: 0, y: params.offset, animated: Boolean(params.animated) });
+  });
+  return {
+    nativeScrollTo,
+    nativeScrollHost,
+    scrollToOffset,
+    scrollToIndex: vi.fn(),
+    layouts: new Map<number, { x: number; y: number; width: number; height: number; isHeightMeasured: boolean }>(),
+    firstItemOffset: 16,
+    windowHeight: 600,
+    childHeight: 1744,
+  };
+});
 
 const platform = vi.hoisted(() => ({ OS: 'android' }));
 vi.mock('../../modules/chat-chrome', () => ({ ChatChromeHost: 'ChatChromeHost' }));
@@ -34,6 +45,7 @@ vi.mock('@shopify/flash-list', async () => {
     ReactMod.useImperativeHandle(ref, () => ({
       scrollToOffset: flashMock.scrollToOffset,
       scrollToIndex: flashMock.scrollToIndex,
+      getNativeScrollRef: () => flashMock.nativeScrollHost,
       getLayout: (index: number) => flashMock.layouts.get(index),
       getFirstItemOffset: () => flashMock.firstItemOffset,
       getWindowSize: () => ({ width: 390, height: flashMock.windowHeight }),
@@ -66,12 +78,15 @@ afterEach(() => {
     act(() => renderer!.unmount());
     renderer = undefined;
   }
+  flashMock.nativeScrollTo.mockClear();
+  flashMock.nativeScrollHost.scrollTo = (...args: unknown[]) => flashMock.nativeScrollTo(...args);
   flashMock.scrollToOffset.mockClear();
   flashMock.scrollToIndex.mockClear();
   flashMock.layouts.clear();
   flashMock.firstItemOffset = 16;
   flashMock.windowHeight = 600;
   flashMock.childHeight = 1744;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -642,6 +657,110 @@ it('lands unread opens on initialScrollIndex frame 1, suppresses tail jumps whil
   expect(list().props.initialScrollIndex).toBe(2);
   expect(list().props.initialScrollIndexParams).toEqual({ viewOffset: 100_000 });
 });
+
+it.each(['drag', 'wheel', 'touch'] as const)(
+  'keeps frame-1 initialScrollIndex placement and cancels FlashList queued opening corrections on reader %s',
+  (inputKind) => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    vi.useFakeTimers();
+    platform.OS = inputKind === 'drag' ? 'android' : 'web';
+    try {
+      const preview = new RoomSendPreview();
+      const ref = React.createRef<RoomSendListRef>();
+      const rows = [message('one'), message('unread'), message('three')];
+      flashMock.layouts.set(0, { x: 0, y: 0, width: 390, height: 800, isHeightMeasured: true });
+      flashMock.layouts.set(1, { x: 0, y: 800, width: 390, height: 400, isHeightMeasured: true });
+      flashMock.layouts.set(2, { x: 0, y: 1200, width: 390, height: 400, isHeightMeasured: true });
+      flashMock.childHeight = 1600;
+
+      act(() => {
+        renderer = create(
+          <RoomSendList
+            ref={ref}
+            preview={preview}
+            data={rows}
+            renderItem={() => null}
+            openingLandingPending
+            initialScrollTargetIndex={1}
+            pinTailOnLayout={() => false}
+          />,
+        );
+      });
+      const list = () => renderer!.root.findByType('flash-list' as never);
+
+      // Frame-1 placement is preserved on mount.
+      expect(list().props.initialScrollIndex).toBe(1);
+
+      // Simulate FlashList v2.3.0 useRecyclerViewController.applyInitialScrollIndex:
+      // sync scrollToOffset + delay-0 setTimeout + commit re-apply until its 100 ms completion timer.
+      let isInitialScrollComplete = false;
+      const applyInitialScrollIndex = () => {
+        const idx = list().props.initialScrollIndex;
+        if (idx == null || isInitialScrollComplete) return;
+        setTimeout(() => {
+          isInitialScrollComplete = true;
+        }, 100);
+        const offset = 800 + flashMock.firstItemOffset;
+        flashMock.nativeScrollHost.scrollTo({ x: 0, y: offset, animated: false });
+        setTimeout(() => {
+          flashMock.nativeScrollHost.scrollTo({ x: 0, y: offset, animated: false });
+        }, 0);
+      };
+
+      act(() => {
+        applyInitialScrollIndex();
+        list().props.onCommitLayoutEffect();
+      });
+      // First-frame placement ran once before any reader input.
+      expect(flashMock.nativeScrollTo).toHaveBeenCalledTimes(1);
+      expect(flashMock.nativeScrollTo).toHaveBeenLastCalledWith({ x: 0, y: 816, animated: false });
+
+      // Reader interacts BEFORE the queued delay-0 setTimeout or a subsequent commit fires.
+      flashMock.nativeScrollTo.mockClear();
+      act(() => {
+        if (inputKind === 'drag') {
+          list().props.onScrollBeginDrag({
+            nativeEvent: {
+              contentOffset: { y: 740 },
+              contentSize: { height: 1632 },
+              layoutMeasurement: { height: 600 },
+            },
+          });
+        } else if (inputKind === 'wheel') {
+          list().props.onWheel({ deltaY: -80 });
+        } else {
+          list().props.onTouchMove({});
+        }
+      });
+
+      // FlashList's already-queued delay-0 timer fires AND a subsequent commit runs inside 100 ms:
+      // neither may scroll the host ScrollView back to the opening index.
+      act(() => {
+        vi.advanceTimersByTime(0);
+        applyInitialScrollIndex();
+        vi.advanceTimersByTime(100);
+      });
+      expect(list().props.initialScrollIndex).toBeUndefined();
+      expect(flashMock.nativeScrollTo).not.toHaveBeenCalled();
+
+      // Explicit app/user jump (e.g. jump-to-bottom or scrubber) still works immediately.
+      act(() => {
+        ref.current!.scrollToEnd();
+      });
+      expect(flashMock.nativeScrollTo).toHaveBeenCalledTimes(1);
+
+      // After the 200 ms opening window, the native host scrollTo is cleanly restored.
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      flashMock.nativeScrollTo.mockClear();
+      flashMock.nativeScrollHost.scrollTo({ x: 0, y: 120, animated: false });
+      expect(flashMock.nativeScrollTo).toHaveBeenCalledWith({ x: 0, y: 120, animated: false });
+    } finally {
+      platform.OS = 'android';
+    }
+  },
+);
 
 it('discards a departing preview cleanly on dispose and accepts the next visit after activate', async () => {
   const preview = new RoomSendPreview();
