@@ -331,9 +331,6 @@
       "PhoneSheetScrollView",
       "SheetDragContext"
     ],
-    "components/buzz/PinGlyph.tsx": [
-      "PinGlyph"
-    ],
     "components/buzz/PrLifecycleCard.tsx": [
       "NotificationLifecycleCard",
       "RepositoryLifecycleRow",
