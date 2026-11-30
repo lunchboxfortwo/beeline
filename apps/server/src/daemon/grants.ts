@@ -404,9 +404,22 @@ import { daemonWriteResult } from './corner-messages.js';
   }
 
 
+  /** Workspace-wide turn authority matching `daemonRequestAgentGrant` reuse. */
+  function grantsTurnWorkspaceCapability(row: {
+    kind: AgentGrantKind;
+    status: 'approved' | 'once';
+    auto: boolean;
+    target: string;
+  }): boolean {
+    if (row.kind === 'command') return true;
+    if (row.status !== 'approved' || row.auto) return false;
+    if (row.kind === 'host') return parseHostGrantTarget(row.target.trim()) !== undefined;
+    return row.kind === 'path';
+  }
+
   /** Every live rule for this agent: approved or once, unexpired, not revoked. */
   export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string, roomId?: string,
-    options: { personDecidedOnly?: boolean } = {}) {
+    options: { personDecidedOnly?: boolean; turnScope?: { roomId: string; requesterId: string } } = {}) {
     const rows = await ctx.database.query<{
       id: string;
       workspace_id: string;
@@ -414,13 +427,14 @@ import { daemonWriteResult } from './corner-messages.js';
       kind: AgentGrantKind;
       target: string;
       status: 'approved' | 'once';
+      auto: boolean;
       requested_by: string;
       requester_name: string | null;
       expires_at: Date | null;
       script: CommandGrantScript | null;
       capabilities: string | null;
     }>(
-      `SELECT g.id,g.workspace_id,g.room_id,g.kind,g.target,g.status,g.requested_by,
+      `SELECT g.id,g.workspace_id,g.room_id,g.kind,g.target,g.status,g.auto,g.requested_by,
               requester.name requester_name,g.expires_at,g.script,g.capabilities
        FROM agent_grants g LEFT JOIN identities requester ON requester.id=g.requested_by
        WHERE g.agent_id=$1 AND g.status IN ('approved','once')
@@ -445,8 +459,16 @@ import { daemonWriteResult } from './corner-messages.js';
        ORDER BY g.created_at DESC,g.id`,
       [agentId, roomId ?? null, HOST_EMULATOR_TARGET, options.personDecidedOnly === true],
     );
+    const turnScope = options.turnScope;
+    const matched = turnScope
+      ? rows.rows.filter(
+          (row) =>
+            grantsTurnWorkspaceCapability(row) ||
+            (row.room_id === turnScope.roomId && row.requested_by === turnScope.requesterId),
+        )
+      : rows.rows;
     return {
-      grants: rows.rows.map((row) => ({
+      grants: matched.map((row) => ({
         grantId: row.id,
         workspaceId: row.workspace_id,
         roomId: row.room_id,
@@ -460,6 +482,20 @@ import { daemonWriteResult } from './corner-messages.js';
         ...(isCommandGrantScript(row.script) ? { script: row.script } : {}),
       })),
     };
+  }
+
+  /**
+   * Live grants for a turn's tool execution. Standing commands and
+   * owner-approved Always host logins / paths carry across rooms in the same
+   * workspace, matching `daemonRequestAgentGrant` reuse; Once grants, yolo
+   * path grants, secrets, devices and MCP grants stay scoped to this room and
+   * requester.
+   */
+  export async function daemonListTurnAgentGrants(ctx: DaemonContext, agentId: string, roomId: string) {
+    const requester = await daemonGrantRequester(ctx);
+    return daemonListAgentGrants(ctx, agentId, roomId, {
+      turnScope: { roomId, requesterId: requester.id },
+    });
   }
 
   /** A 'once' grant is spent by its first run: it stops matching immediately. */
