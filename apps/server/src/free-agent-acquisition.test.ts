@@ -47,6 +47,13 @@ const config = () =>
     { BEELINE_FREE_AGENT_SEAL_KEY: 'synthetic', FLY_FREE_AGENT_IMAGE: image },
     'https://synthetic.test',
   )!;
+/** The composer line the app draws from a server room view: working turns only. */
+const composerLine = async () => {
+  const room = (await phone.readRoom(MODEL_ROOM, MODEL_OWNER))!;
+  return selectComposerAckPresentation({ isCorner: false, now: Date.now(), viewerPubkey: MODEL_OWNER, viewerCanSend: true,
+    activeTurns: room.latestAgentTurns.filter(turn => turn.status === 'working'),
+    conversationIdentities: new Map([[MODEL_AGENT, { pubkey: MODEL_AGENT, kind: 'agent', name: 'Beebee' }]]) });
+};
 const send = (text: string) =>
   phone.execute('sendRoomMessage', { roomId: MODEL_ROOM, text: `@beebee ${text}` }, MODEL_OWNER);
 
@@ -63,6 +70,8 @@ it('queues the first message before a machine exists and completes it after boot
     expect(await phone.liveRoomCommands(MODEL_ROOM, MODEL_OWNER)).toEqual([
       expect.objectContaining({ requestId: item.turnRequestId, runtimePhase: { phase: 'starting', operationId: expect.any(String) } }),
     ]);
+    // The machine is still being created: nothing runs, so no working line and no Stop.
+    expect(await composerLine()).toBeNull();
     return Response.json({ id: 'first-machine' });
   });
   const provider = new FlyMachines('synthetic', 'first-boot', async (url, init) =>
@@ -70,7 +79,12 @@ it('queues the first message before a machine exists and completes it after boot
   await new FreeAgentService(fixture.db, config(), provider, async () => ({ exchangeToken: 'synthetic' })).reconcile(MODEL_AGENT);
   expect(create).toHaveBeenCalledTimes(1);
   await daemon.execute('startAgentTurn', { roomId: MODEL_ROOM, requestId: item.turnRequestId }, MODEL_AGENT);
+  // The turn is running before its first output: the line and Stop appear now.
+  const running = await composerLine();
+  expect(running?.label).toBe(`Beebee ${running!.verb!.gerund.toLowerCase()}…`);
+  expect(running?.stop).toEqual({ agentPubkey: MODEL_AGENT, requestId: item.turnRequestId });
   await daemon.execute('postRoomMessage', { roomId: MODEL_ROOM, requestId: item.turnRequestId, text: 'First message answered.' }, MODEL_AGENT);
+  expect(await composerLine()).toBeNull();
   expect((await fixture.db.query('SELECT state FROM agent_commands WHERE source_message_id=$1', [sent.messageId])).rows).toEqual([{ state: 'complete' }]);
   const room = await phone.readRoom(MODEL_ROOM, MODEL_OWNER);
   expect(room?.messages.some(message => message.text === 'First message answered.')).toBe(true);
@@ -97,7 +111,6 @@ it('uses the provisioned model credential through runtime catch-up', async () =>
   expect(workingRoom.pendingAgentCommands).toHaveLength(1);
   const workingAck = selectComposerAckPresentation({ isCorner: false, now: Date.now(),
     activeTurnPubkey: working.agentPubkey, activeTurnRequestId: working.requestId,
-    pendingAgentCommands: first.pendingAgentCommands,
     conversationIdentities: new Map([[MODEL_AGENT, { pubkey: MODEL_AGENT, kind: 'agent', name: 'Beebee' }]]) });
   expect(workingAck?.label).not.toContain('starting');
   expect(workingAck).not.toBeNull();
@@ -184,7 +197,7 @@ it('hands a peer work committed during suspension and resumes the completed snap
   await off();await peer.reconcile(MODEL_AGENT);
 });
 
-it('free-thinking-1 shows startup before the VM responds and clears it on wake failure', async () => {
+it('free-thinking-1 projects startup before the VM responds without a working line, and clears it on wake failure', async () => {
   const runtime = lab();
   const receipt = await send('saved');
   const notifications: { table: string; roomId: string; agentId?: string }[] = [];
@@ -194,10 +207,7 @@ it('free-thinking-1 shows startup before the VM responds and clears it on wake f
     const room = await phone.readRoom(MODEL_ROOM, MODEL_OWNER);
     expect(commands).toEqual(room!.pendingAgentCommands);
     expect(commands?.[0]?.requestId).toBe(receipt.pendingAgentCommands![0]!.requestId);
-    return selectComposerAckPresentation({
-      isCorner: false, now: Date.now(), viewerPubkey: MODEL_OWNER, viewerCanSend: true, pendingAgentCommands: commands ?? [],
-      conversationIdentities: new Map([[MODEL_AGENT, { pubkey: MODEL_AGENT, kind: 'agent', name: 'Beebee' }]]),
-    });
+    return composerLine();
   };
   runtime.hooks.update = async () => {
     const progress = await startupLine();
@@ -205,10 +215,9 @@ it('free-thinking-1 shows startup before the VM responds and clears it on wake f
       expect.objectContaining({ roomId: MODEL_ROOM }),
     ]);
     expect(notifications.find(event => event.table === 'agent_commands')).not.toHaveProperty('agentId');
-    expect(progress?.stop).toEqual({ agentPubkey: MODEL_AGENT, requestId: receipt.pendingAgentCommands![0]!.requestId });
-    expect(progress?.turnKey).toBe(`${MODEL_AGENT}:${receipt.pendingAgentCommands![0]!.requestId}`);
-    expect(progress?.label).toBe(`Beebee ${progress!.verb!.gerund.toLowerCase()}…`);
-    expect(progress?.startedAt).toBeUndefined();
+    // The command is projected as starting, but no turn runs yet: no line, no Stop.
+    expect((await phone.liveRoomCommands(MODEL_ROOM, MODEL_OWNER))?.[0]?.runtimePhase?.phase).toBe('starting');
+    expect(progress).toBeNull();
   };
   runtime.hooks.failUpdate = true;
   await expect(runtime.service().reconcile(MODEL_AGENT, true)).rejects.toThrow('HTTP 500');
@@ -225,8 +234,7 @@ it('full read and send receipt show the accepted pending command without a synth
   expect(room.pendingAgentCommands).toEqual(receipt.pendingAgentCommands);
   expect((await fixture.db.query(`SELECT 1 FROM agent_turns WHERE status='working'`)).rowCount).toBe(0);
   const pending=room.pendingAgentCommands![0]!;
-  const ack=selectComposerAckPresentation({isCorner:false,now:Date.now(),viewerPubkey:MODEL_OWNER,viewerCanSend:true,
-    pendingAgentCommands:room.pendingAgentCommands,conversationIdentities:new Map([[MODEL_AGENT,{pubkey:MODEL_AGENT,kind:'agent',name:'Beebee'}]])});
+  const ack=await composerLine();
   expect(pending.runtimePhase).toBeUndefined();
   expect(ack).toBeNull();
 });

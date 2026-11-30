@@ -34,23 +34,34 @@ it('keeps the server-assigned face when only membership detail is available', ()
   expect(ack?.agents?.map(agent=>agent.face)).toEqual(['owl','owl','owl','owl']);
 });
 
-it('keeps a starting free agent beside a regular turn through helper pickup', () => {
+it('lights a starting free agent only once its server turn is running', () => {
   const ruby = turns[0]!;
-  const beebee = { ...turns[1]!, agentPubkey: 'Beebee', requestId: ruby.requestId };
-  const pending = { agentPubkey: beebee.agentPubkey, requestId: beebee.requestId, createdAt: 90,
+  const beebee = { ...turns[1]!, agentPubkey: 'Beebee', requestId: 'beebee-request' };
+  const starting = { agentPubkey: beebee.agentPubkey, requestId: beebee.requestId, createdAt: 90,
     runtimePhase: { phase: 'starting' as const, operationId: 'wake' } };
-  const mixed = { ...input, conversationIdentities: new Map([...conversationIdentities,
-    ['Beebee', { pubkey: 'Beebee', kind: 'agent', name: 'Beebee' } as RoomViewIdentity]]),
-    activeTurnPubkey: ruby.agentPubkey, activeTurnRequestId: ruby.requestId,
-    activeTurnStartedAt: ruby.startedAt, pendingAgentCommands: [pending] };
-  for (const activeTurns of [undefined, [ruby], [ruby, beebee]]) {
-    const ack = selectComposerAckPresentation({ ...mixed, activeTurns });
-    expect(ack?.label).toBe('Ruby, Beebee brewing…');
-    expect(ack?.agents?.map(agent => [agent.pubkey, agent.startedAt, agent.stop])).toEqual([
-      ['Ruby', ruby.startedAt, { agentPubkey: 'Ruby', requestId: ruby.requestId }],
-      ['Beebee', activeTurns?.includes(beebee) ? beebee.startedAt : undefined,
-        { agentPubkey: 'Beebee', requestId: beebee.requestId }],
-    ]);
-    expect(ack?.startedAt).toBe(ruby.startedAt);
-  }
+  const withBeebee = { ...input, conversationIdentities: new Map([...conversationIdentities,
+    ['Beebee', { pubkey: 'Beebee', kind: 'agent', name: 'Beebee' } as RoomViewIdentity]]) };
+  // The server projects the queued command as starting while its machine is created.
+  // Before startAgentTurn there is no running turn, so no line and no Stop.
+  const projected = { ...withBeebee, pendingAgentCommands: [starting] };
+  expect(selectComposerAckPresentation(projected)).toBeNull();
+  const beside = selectComposerAckPresentation({ ...projected, activeTurns: [ruby] });
+  expect(beside?.agents?.map(agent => agent.pubkey)).toEqual(['Ruby']);
+  expect(beside?.stop).toEqual({ agentPubkey: 'Ruby', requestId: ruby.requestId });
+  // startAgentTurn commits the WORKING turn before any output streams; the line lights then.
+  const started = selectComposerAckPresentation({ ...withBeebee, activeTurns: [beebee] });
+  expect(started?.label).toMatch(/^Beebee \w+…$/);
+  expect(started?.startedAt).toBe(beebee.startedAt);
+  expect(started?.stop).toEqual({ agentPubkey: 'Beebee', requestId: beebee.requestId });
+});
+
+it('shows no working line for a queued command that no agent is running', () => {
+  const queued = [
+    { agentPubkey: 'Ruby', requestId: 'queued-0', createdAt: 90 },
+    { agentPubkey: 'Jellybean', requestId: 'queued-1', createdAt: 95,
+      runtimePhase: { phase: 'unavailable' as const, operationId: 'offline' } },
+  ];
+  const projected = { ...input, pendingAgentCommands: queued };
+  expect(selectComposerAckPresentation(projected)).toBeNull();
+  expect(selectComposerAckPresentation({ ...projected, activeTurns: [] })).toBeNull();
 });

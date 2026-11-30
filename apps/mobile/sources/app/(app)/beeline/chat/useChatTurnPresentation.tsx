@@ -125,16 +125,14 @@ export function useChatTurnPresentation([
    * canonical Corner lease still owns the pinned Corner bar, but cannot hide a
    * channel-local reply that is visibly streaming now.
    *
-   * `pendingAck` bridges only the send round trip. After acceptance, the
-   * unclaimed free-agent commands display their committed runtime phase.
-   * A claimed WORKING receipt supplies the execution counter.
+   * `pendingAck` bridges only the send round trip. After acceptance, only a
+   * server WORKING turn lights the line; a queued or starting command does not.
    */
   const composerAck = useMemo((): ComposerAckPresentation | null => {
     return selectComposerAckPresentation({
       isCorner,
       activeTurns: agentTurnMarkers.filter(isAgentTurnActive),
       viewerCanSend: roomSurface?.viewer.permissions.send,
-      pendingAgentCommands: roomSurface?.pendingAgentCommands,
       ...(activeAgentTurn?.agentPubkey ? { activeTurnPubkey: activeAgentTurn.agentPubkey } : {}),
       ...(activeAgentTurn
         ? {
@@ -158,7 +156,6 @@ export function useChatTurnPresentation([
     activeAgentTurn,
     agentTurnMarkers,
     roomSurface?.viewer.permissions.send,
-    roomSurface?.pendingAgentCommands,
     agentByPubkey,
     conversationIdentities,
     isCorner,

@@ -688,3 +688,36 @@ it('Reproduction 13: a corner order closes when its final reply commits without 
   expect(room?.messages.some(message => message.text === 'Finished the requested work')).toBe(true);
   expect(room?.latestAgentTurns?.some(turn => turn.agentPubkey === A && turn.status === 'working')).toBe(false);
 });
+
+// ghost-turn-1: Crayon's 29 Nov request f773bf7b delegated to another agent,
+// got its reply, then posted a closing answer whose tool output held a PNG
+// read as text. The NUL in that output failed the activity write inside the
+// publish transaction, every retry failed the same way, and the request stayed
+// pending with its turn shown as working.
+it('closes a delegated request whose closing answer carries a NUL byte in tool output', async () => {
+  await send('@hoots run an audit and ask goosy for a second opinion');
+  const [root] = await commands();
+  const invocation = { id: randomUUID(), requestId: root!.turnRequestId };
+  await daemon.execute('startAgentTurn', { roomId: R, requestId: root!.turnRequestId, invocationId: invocation.id }, A);
+  await daemon.execute('message', { roomId: R, requestId: root!.turnRequestId, type: 'normal',
+    address: `${B}@${R}`, text: 'Please audit option B', invocation }, A);
+  const [delegated] = await commands(B);
+  expect(delegated?.rootCommandId).toBe(root!.id);
+  await claim(delegated!);
+  await result(delegated!, 'Option B holds up.');
+
+  const png = 'cat desktop.png <==\r\n�PNG\r\n\u001a\n\0\0\0\rIHDR';
+  const final = await daemon.execute('postRoomMessage', {
+    roomId: R, requestId: root!.turnRequestId, text: 'Both audits are done.', harnessEnded: true, invocation,
+    steps: [{ kind: 'tool', title: 'Run shell', status: 'completed', operation: 'execute', output: png }],
+  }, A);
+  expect(final).toMatchObject({ completed: true, published: true });
+  const state = (await db.query(`SELECT command.state,turn.status FROM agent_commands command
+    JOIN agent_turns turn ON turn.agent_id=command.agent_id AND turn.request_id=command.turn_request_id
+    WHERE command.id=$1`, [root!.id])).rows[0];
+  expect(state).toEqual({ state: 'complete', status: 'complete' });
+  expect((await db.query('SELECT activity FROM messages WHERE id=$1', [final.id])).rows[0]?.activity?.[0]?.output)
+    .toBe(png.replaceAll('\0', ''));
+  const room = await phone.readRoom(R, H);
+  expect(room?.latestAgentTurns?.some(turn => turn.requestId === root!.turnRequestId && turn.status === 'working')).toBe(false);
+});

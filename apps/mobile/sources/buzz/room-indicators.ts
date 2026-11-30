@@ -1,6 +1,6 @@
 import { resolveAgentDisplayIdentity } from './agent-display';
 import { pickTurnVerb, type TurnVerb } from './turn-clock';
-import type { RoomViewPendingAgentCommand, CornerState } from '@beeline/api-contract/phone';
+import type { CornerState } from '@beeline/api-contract/phone';
 import type { Agent, RoomViewAgentTurn, RoomViewIdentity } from '@beeline/buzz-client';
 
 /**
@@ -120,7 +120,6 @@ export type ComposerAckPresentationInput = ComposerAckInput & {
   agentsByPubkey?: ReadonlyMap<string, AgentDisplaySource>;
   /** A human steer the server routed while this exact turn was working. */
   receivedSteer?: { agentPubkey: string; turnRequestId: string };
-  pendingAgentCommands?: readonly RoomViewPendingAgentCommand[];
   activeTurns?: readonly RoomViewAgentTurn[];
 };
 
@@ -231,11 +230,6 @@ export function selectComposerAckPresentation(
     const turn = { agentPubkey: input.activeTurnPubkey, requestId: input.activeTurnRequestId,
       startedAt: input.activeTurnStartedAt };
     receipts.set(keyOf(turn), turn);
-  }
-  for (const command of input.pendingAgentCommands ?? []) {
-    if (command.runtimePhase?.phase === 'starting' && !receipts.has(keyOf(command))) {
-      receipts.set(keyOf(command), command);
-    }
   }
   const turns = [...receipts.values()];
   if (turns.length > 1) {
