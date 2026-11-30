@@ -206,17 +206,54 @@ export async function readArtifactObject(
   };
 }
 
+type ArtifactLocalUriOptions = Readonly<{
+  bytes: Uint8Array;
+  isCurrent(): boolean;
+  signal?: AbortSignal;
+}>;
+
 export async function artifactObjectLocalUri(
   key: string,
-  bytes?: Uint8Array,
-  signal?: AbortSignal,
+  options?: ArtifactLocalUriOptions,
 ): Promise<string> {
+  const checkCurrent = () => {
+    if (options?.signal?.aborted || (options && !options.isCurrent())) {
+      throw new Error('The file is no longer visible.');
+    }
+  };
+  checkCurrent();
   let uri = await store.localUri(key).catch(cause => { throw new ArtifactByteError(cause); });
-  if (!uri && bytes) {
+  checkCurrent();
+  if (!uri && options) {
     // Disk LRU eviction can drop a file while bytes remain warm in RAM;
-    // re-persist the verified bytes to obtain a fresh local file URI.
-    await store.set(key, bytes, signal).catch(cause => { throw new ArtifactByteError(cause); });
-    uri = await store.localUri(key).catch(cause => { throw new ArtifactByteError(cause); });
+    // fence the fallback re-persist with session validity and boundary abort
+    // so logout/client reset never queues old-session bytes after clear().
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    options.signal?.addEventListener('abort', abort, { once: true });
+    const stopBoundary = mediaCacheConnection.subscribeMediaCacheBoundary(abort);
+    let writeStarted = false;
+    try {
+      checkCurrent();
+      writeStarted = true;
+      await store.set(key, options.bytes, controller.signal).catch(cause => {
+        if (controller.signal.aborted || !options.isCurrent()) {
+          throw new Error('The file is no longer visible.');
+        }
+        throw new ArtifactByteError(cause);
+      });
+      checkCurrent();
+      uri = await store.localUri(key).catch(cause => { throw new ArtifactByteError(cause); });
+      checkCurrent();
+    } catch (error) {
+      if (writeStarted && !options.isCurrent()) {
+        await store.remove(key).catch(() => {});
+      }
+      throw error;
+    } finally {
+      options.signal?.removeEventListener('abort', abort);
+      stopBoundary();
+    }
   }
   if (!uri) throw new ArtifactByteError(new Error('The file could not be saved to the local cache.'));
   return uri;

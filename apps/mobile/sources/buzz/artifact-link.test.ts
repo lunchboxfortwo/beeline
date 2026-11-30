@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   disk: new Map<string, Uint8Array>(),
   diskSet: vi.fn(),
   onDiskDelete: undefined as ((keys: readonly string[] | null) => void) | undefined,
+  localUriHook: undefined as ((key: string) => Promise<string | null>) | undefined,
+  serial: Promise.resolve(),
 }));
 
 vi.mock('react-native', () => ({
@@ -33,22 +35,30 @@ vi.mock('@/auth/buzz-identity-storage', () => ({
 vi.mock('./artifact-byte-store', () => ({
   createArtifactByteStore: (_details?: unknown, onDelete?: (keys: readonly string[] | null) => void) => {
     mocks.onDiskDelete = onDelete;
+    const run = <T,>(work: () => Promise<T>): Promise<T> => {
+      const next = mocks.serial.then(work);
+      mocks.serial = next.then(() => {}, () => {});
+      return next;
+    };
     return {
-      get: async (key: string) => mocks.disk.get(key) ?? null,
-      set: async (key: string, bytes: Uint8Array) => {
+      get: (key: string) => run(async () => mocks.disk.get(key) ?? null),
+      set: (key: string, bytes: Uint8Array) => run(async () => {
         mocks.diskSet(key, bytes);
         mocks.disk.set(key, bytes);
-      },
-      remove: async (key: string) => {
+      }),
+      remove: (key: string) => run(async () => {
         mocks.disk.delete(key);
         onDelete?.([key]);
-      },
-      clear: async () => {
+      }),
+      clear: () => run(async () => {
         mocks.disk.clear();
         onDelete?.(null);
-      },
+      }),
       revoke: async () => [],
-      localUri: async (key: string) => (mocks.disk.has(key) ? 'file:///cache/immutable-photo.jpg' : null),
+      localUri: (key: string) => run(async () => {
+        if (mocks.localUriHook) return mocks.localUriHook(key);
+        return mocks.disk.has(key) ? 'file:///cache/immutable-photo.jpg' : null;
+      }),
     };
   },
 }));
@@ -65,6 +75,7 @@ import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import {
   artifactBase64,
   artifactImageSource,
+  artifactLocalUri,
   artifactMediaUrl,
   runnableArtifactUrl,
   releaseArtifactImageSource,
@@ -87,8 +98,10 @@ function bytesResponse(bytes: Uint8Array) {
 }
 
 beforeEach(async () => {
+  mocks.localUriHook = undefined;
   resetClientState();
   await drain();
+  await mocks.serial;
   mocks.disk.clear();
   mocks.diskSet.mockReset();
   mocks.authorization.mockReset();
@@ -154,6 +167,40 @@ describe('the authenticated image source', () => {
     expect(mocks.disk.has(evictedKey)).toBe(true);
     expect(mocks.diskSet).toHaveBeenCalledTimes(2);
     expect(peekPreparedArtifactImage(file)).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
+  });
+
+  it('fences fallback disk re-persist against logout while awaiting a missing localUri with no AbortSignal', async () => {
+    mocks.fetch.mockResolvedValue(bytesResponse(new Uint8Array([1, 2, 3])));
+    const file = attachment(`/v1/media/${ID}`);
+    await artifactLocalUri(file);
+    const oldKey = [...mocks.disk.keys()][0]!;
+    expect(mocks.diskSet).toHaveBeenCalledTimes(1);
+
+    // Pause the missing localUri lookup on the serial disk queue (picture actions pass no AbortSignal).
+    let releaseLookup!: (uri: string | null) => void;
+    let lookupStarted!: () => void;
+    const started = new Promise<void>(resolve => { lookupStarted = resolve; });
+    mocks.localUriHook = () => {
+      lookupStarted();
+      return new Promise<string | null>(resolve => { releaseLookup = resolve; });
+    };
+
+    const pending = artifactLocalUri(file);
+    await started;
+
+    // Logout / client reset queues store.clear() while localUri is paused.
+    resetClientState();
+    mocks.localUriHook = undefined;
+    releaseLookup(null);
+
+    await expect(pending).rejects.toThrow('no longer visible');
+    await mocks.serial;
+    await drain();
+
+    // The stale session must never enqueue store.set after clear(), leaving the old key absent from disk.
+    expect(mocks.diskSet).toHaveBeenCalledTimes(1);
+    expect(mocks.disk.has(oldKey)).toBe(false);
+    expect(mocks.disk.size).toBe(0);
   });
 
   it('never hands the token to a host the stored url named', async () => {
