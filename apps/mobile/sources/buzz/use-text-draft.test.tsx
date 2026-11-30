@@ -113,4 +113,13 @@ it('forgets a warm draft once it is sent, cleared, or the account signs out with
   resetClientState();
   expect((await open('signout-room'))[0]).toBe('');
   act(() => tree.unmount());
+  // A storage read that resolves after sign-out, before its field unmounts.
+  let resolveRead!: (raw: string) => void;
+  storage.getItem.mockImplementationOnce(() => new Promise<string | null>((resolve) => { resolveRead = resolve; }));
+  await open('pending-room');
+  resetClientState();
+  await act(async () => { resolveRead(JSON.stringify('old account words')); });
+  act(() => tree.unmount());
+  expect((await open('pending-room'))[0]).toBe('');
+  act(() => tree.unmount());
 });

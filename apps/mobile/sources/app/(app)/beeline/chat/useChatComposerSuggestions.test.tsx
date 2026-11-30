@@ -9,16 +9,20 @@ import {agentPresenceTier,mergeAgentPresenceBatch,type RoomAgentPresence} from '
 vi.mock('@/sync/transport',()=>({BuzzRigTransport:vi.fn()}));
 vi.mock('@/auth/buzz-identity-storage',()=>({loadBuzzIdentity:vi.fn()}));
 vi.mock('expo-haptics',()=>({selectionAsync:vi.fn(),notificationAsync:vi.fn()}));
-const corners=vi.hoisted(()=>({resident:{} as Record<string,any>,subscribed:[] as (string|undefined)[]}));
-vi.mock('@/buzz/use-room-corners',()=>({useRoomCorners:(roomId?:string)=>{
-  corners.subscribed.push(roomId);
-  return {record:roomId?corners.resident[roomId]??null:null};
-}}));
-vi.mock('@/buzz/room-corner-store',()=>({
-  getRoomCorners:(roomId:string)=>corners.resident[roomId]??{openMore:[]},
+// `real` runs the actual corner hook and store, so a test can count reads.
+const corners=vi.hoisted(()=>({resident:{} as Record<string,any>,subscribed:[] as (string|undefined)[],real:false}));
+vi.mock('@/buzz/use-room-corners',async(load)=>{const actual=await load<typeof import('@/buzz/use-room-corners')>();return {useRoomCorners:(...args:Parameters<typeof actual.useRoomCorners>)=>{
+  if(corners.real)return actual.useRoomCorners(...args);
+  corners.subscribed.push(args[0]);
+  return {record:args[0]?corners.resident[args[0]]??null:null};
+}};});
+vi.mock('@/sync/transport/live-connection',()=>({sharedLiveConnection:()=>({register:async()=>()=>undefined})}));
+vi.mock('@/buzz/surface-storage',()=>({mobileSurfaceCache:{read:async()=>null,write:async()=>undefined},surfaceAddress:()=>undefined}));
+vi.mock('@/buzz/room-corner-store',async(load)=>{const actual=await load<typeof import('@/buzz/room-corner-store')>();return {...actual,
+  getRoomCorners:(roomId:string)=>corners.real?actual.getRoomCorners(roomId):corners.resident[roomId]??{openMore:[]},
   roomCornerListView:(record:any)=>record.header&&record.rows?{room:record.header.room}:undefined,
   roomOpenCornerRows:(record:any)=>[...(record.rows??[]),...record.openMore],
-}));
+};});
 vi.mock('@/components/buzz/StarPromptCard',()=>({useStarPrompt:()=>null}));
 vi.mock('./chat-surface-values',()=>({
   CHANNEL_MENTION_OPTION:{pubkey:'@channel',name:'Everyone',handle:'channel',kind:'agent'},
@@ -53,7 +57,7 @@ function Composer({text='@claude',members=[claude],presences={},roomClient=null}
   });
   return null;
 }
-beforeEach(()=>{Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});corners.resident={};corners.subscribed=[];});
+beforeEach(()=>{Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});corners.resident={};corners.subscribed=[];corners.real=false;});
 afterEach(()=>{if(tree)act(()=>tree.unmount());});
 
 it('offers @claude when an old disconnected session is cached despite a current connected server projection',()=>{
@@ -101,4 +105,21 @@ it('keeps a cold Room’s corner read lazy until the first #',()=>{
   act(()=>tree.update(<Composer text="#" roomClient={{}}/>));
   expect(current[14].matches.map(match=>match.token)).not.toContain('design/launch-plan');
   expect(corners.subscribed.filter(Boolean)).toContain('room');
+});
+
+it('reuses a current resident record on the first # and reads a cold Room once',async()=>{
+  corners.real=true;
+  const store=await import('@/buzz/room-corner-store');
+  const view={room:{id:'room',name:'design'},corners:[{corner:{id:'corner-1',name:'launch-plan'},stateAt:5}]};
+  store.noteCornerLaneSubscribed('room');
+  store.applyCornerListRead('room',view as never,store.cornerReadMark('room'));
+  const warm={corners:vi.fn(async()=>view)};
+  await act(async()=>{tree=create(<Composer text="#" roomClient={warm}/>);});
+  expect(current[14].matches.map(match=>match.token)).toContain('design/launch-plan');
+  expect(warm.corners).not.toHaveBeenCalled();
+  act(()=>tree.unmount());
+  store.noteCornerLaneReleased('room');
+  const cold={corners:vi.fn(async()=>view)};
+  await act(async()=>{tree=create(<Composer text="#" roomClient={cold}/>);});
+  expect(cold.corners).toHaveBeenCalledTimes(1);
 });

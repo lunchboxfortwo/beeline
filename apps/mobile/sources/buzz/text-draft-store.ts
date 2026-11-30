@@ -1,4 +1,4 @@
-import { subscribeClientReset } from '@/sync/client-reset';
+import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 
 const activeDrafts = new Set<{ flush: () => Promise<void> }>();
 
@@ -51,6 +51,8 @@ export class TextDraft<T extends string | string[]> {
   /** Started from this session's newest text, which storage cannot replace. */
   private warmed = false;
   private listeners = new Set<() => void>();
+  // A draft made before the last sign-out never writes the warm cache again.
+  private readonly generation = clientResetGeneration();
   constructor(
     readonly key: string | null,
     private storage: DraftStorage,
@@ -63,7 +65,7 @@ export class TextDraft<T extends string | string[]> {
     this.storageRevision = key ? (revisions.get(key) ?? 0) : 0;
   }
   private rememberWarm() {
-    if (this.key && this.isCurrentStorageRevision())
+    if (this.key && this.generation === clientResetGeneration() && this.isCurrentStorageRevision())
       warm.set(this.key, { value: this.value, storageRevision: this.storageRevision });
   }
 
@@ -102,7 +104,8 @@ export class TextDraft<T extends string | string[]> {
         this.edited ||
         this.revision !== hydrationRevision ||
         this.revision > 0 ||
-        this.disposed
+        this.disposed ||
+        this.generation !== clientResetGeneration()
       )
         return;
       const value: unknown = JSON.parse(raw);

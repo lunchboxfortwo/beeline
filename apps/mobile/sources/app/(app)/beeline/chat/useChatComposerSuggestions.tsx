@@ -119,6 +119,8 @@ export function useChatComposerSuggestions([
   const channelCornerRecord = useRoomCorners(
     channelCornersRoomId === channelCornerRoomId ? (channelCornerRoomId ?? undefined) : undefined,
     roomClient,
+    // A current resident record needs no read; cold or stale ones still fetch.
+    false,
   );
 
   // Until the subscription above catches up with the first `#`, a record this
