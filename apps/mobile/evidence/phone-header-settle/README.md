@@ -42,6 +42,17 @@ reached through `adb reverse`). They record the screen through Search,
 tab switches, scrolling and three back-outs (Back key, the chat's Back button,
 an edge swipe), and find the first chat row in every recorded frame.
 
-Not yet captured: the shared emulator was in use by another session during
-this run (a foreign "Open with Beeline" chooser came up over the capture), so
-no Android results are recorded here.
+Not yet captured. Two runs on the shared emulator (`emulator-5554`) stopped
+before the back-out steps:
+
+- In the first run, another session was driving the emulator, and an "Open
+  with Beeline" chooser came up over the capture.
+- In the second run (main, Bone), opening Search, switching tabs and scrolling
+  had no visible overlap. Then a second `beeline://review/` launch reached the
+  capture app, which reported the single-use link as expired. Several installed
+  Beeline builds handle the `beeline://` scheme, so on a shared emulator
+  links can open in the wrong app.
+
+`screenrecord` also kept only 4 frames of the Search opening, so it can't show
+a short overlap frame by frame. An Android proof needs the emulator to itself,
+and per-frame layout logging rather than screen recording.
