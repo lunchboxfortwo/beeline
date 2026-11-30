@@ -14,7 +14,8 @@ repo="$(cd "$kit/../../../../.." && pwd -P)"
 db="beeline_latency_rig_phone_settle_$$"
 export LATENCY_RIG_DATABASE_URL="postgresql://localhost/${db}?host=%2Fvar%2Frun%2Fpostgresql"
 export DATABASE_URL="$LATENCY_RIG_DATABASE_URL" MIGRATION_DATABASE_URL="$LATENCY_RIG_DATABASE_URL"
-export BEELINE_REVIEW_SECRET="phone-settle-local-review-$(openssl rand -hex 8)"
+BEELINE_REVIEW_SECRET="phone-settle-local-review-$(openssl rand -hex 8)"
+export BEELINE_REVIEW_SECRET
 export NODE_ENV=development HOST=127.0.0.1 PORT=9180 BEELINE_SERVER_MACHINES=1
 export PUBLIC_ORIGIN="http://127.0.0.1:9180" BEELINE_WEB_APP_ORIGINS="http://127.0.0.1:9182"
 export BEELINE_AUTH_TENANTS_JSON='[{"host":"127.0.0.1:9180","community":"latency-rig","roomCommunityIds":["latency-rig"],"origin":"http://127.0.0.1:9180"}]'
