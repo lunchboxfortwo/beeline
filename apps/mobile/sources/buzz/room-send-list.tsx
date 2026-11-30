@@ -286,7 +286,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const contentHeightRef = useRef(0);
   const footerHeightRef = useRef(0);
   const nativeScrollYRef = useRef(0);
-  const hasConfirmedScrollRef = useRef(false);
   const tailPadRef = useRef(tailPad);
   tailPadRef.current = tailPad;
 
@@ -431,20 +430,18 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const contentH = native.contentSize?.height || contentHeightRef.current;
       const viewportH = native.layoutMeasurement?.height || viewportHeightRef.current;
       const prevNativeY = nativeScrollYRef.current;
-      const hadConfirmedScroll = hasConfirmedScrollRef.current;
       nativeScrollYRef.current = nativeY;
-      hasConfirmedScrollRef.current = true;
       if (native.contentSize?.height) contentHeightRef.current = native.contentSize.height;
       if (native.layoutMeasurement?.height) viewportHeightRef.current = native.layoutMeasurement.height;
       const rawTailY = toTailOffset(nativeY, contentH, viewportH);
-      // On a chronological list, growing content at the bottom (live drafts,
-      // tool rows) or a viewport shrink increases rawTailY while nativeY stays
-      // unchanged or increases. Never report that layout lag as a reader
-      // scrolling upward, or observePhoneTailOffset would unpin the tail.
+      // On a chronological list, cold-open estimation settle, growing content at
+      // the bottom (live drafts, tool rows), or a viewport shrink increases
+      // rawTailY while nativeY stays unchanged or increases. Never report that
+      // layout lag as a reader scrolling upward, or observePhoneTailOffset would
+      // unpin the tail.
       const pinnedGrowthLag =
         preservePinnedGrowth &&
         rawTailY > 0.5 &&
-        hadConfirmedScroll &&
         nativeY >= prevNativeY - 0.5 &&
         Boolean(callbacksRef.current.pinTailOnLayout?.());
       const tailY = pinnedGrowthLag ? 0 : rawTailY;

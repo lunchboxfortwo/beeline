@@ -405,6 +405,26 @@ it('does not unpin on content-growth or viewport-shrink scroll lag, while still 
   });
   const list = renderer!.root.findByType('flash-list' as never);
 
+  // Cold-open initialScrollIndex can land short of the final measured bottom
+  // on the very first onScroll (nativeY = 1040 vs bottom 1200). That settle
+  // lag must not unpin the reader and must immediately catch up to 1200.
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 1040 },
+        contentSize: { width: 390, height: 1800 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  expect(pinned).toBe(true);
+  expect(reportedOffsets.at(-1)).toBe(0);
+  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
+    offset: 1200,
+    animated: false,
+    skipFirstItemOffset: true,
+  });
+
   // Confirm resting at the bottom (1800 - 600 = 1200).
   act(() => {
     list.props.onScroll({
