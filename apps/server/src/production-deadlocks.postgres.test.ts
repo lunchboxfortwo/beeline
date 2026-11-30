@@ -601,4 +601,131 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
       }
     },
   );
+
+  // Plain blocker replacement (with or without resetId) and an option tap on the
+  // prior structured blocker in the same thread must both lock corner_facts before
+  // rooms/messages/room_choices so neither deadlocks on corner_facts <-> rooms.
+  it.each([undefined, null] as const)(
+    'blocked-choice-lock-order: plain blocker replacement (resetId=%s) and answerChoice serialize without deadlock in both directions',
+    async (resetId) => {
+      const pid = async (db: PostgresDatabase) =>
+        (await db.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]!.pid;
+      const [firstBackend, secondBackend] = [await pid(first), await pid(second)];
+
+      const seedBlockerChoice = async () => {
+        const threadId = randomUUID();
+        await first.query(
+          `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name)
+           VALUES($1,$2,$3,$4,'Replacement lock proof')`,
+          [threadId, workspace, room, agent],
+        );
+        await first.query('INSERT INTO corner_facts(corner_id) VALUES($1)', [threadId]);
+        const daemon = new HelperDaemonService(first, new LiveHub());
+        const sent = await daemon.execute(
+          'message',
+          {
+            roomId: threadId,
+            type: 'blocked',
+            text: 'Choose an emulator policy.',
+            ask: { question: 'Which emulator policy?', options: ['Stop and start', 'Keep pause'] },
+          },
+          agent,
+        );
+        const choiceId = (
+          await first.query<{ id: string }>(
+            'SELECT id FROM room_choices WHERE message_id=$1',
+            [sent.messageId],
+          )
+        ).rows[0]!.id;
+        return { threadId, messageId: sent.messageId!, choiceId };
+      };
+
+      const pauseAfterSql = (
+        db: PostgresDatabase,
+        match: string,
+        onPaused: () => Promise<void>,
+      ): SqlDatabase => {
+        let paused = false;
+        const wrap = (inner: SqlDatabase): SqlDatabase => ({
+          ...inner,
+          query: async (sql, values, preparedName) => {
+            const result = await inner.query(sql, values, preparedName);
+            if (!paused && sql.includes(match)) {
+              paused = true;
+              await onPaused();
+            }
+            return result;
+          },
+          transaction: (work) => inner.transaction((tx) => work(wrap(tx))),
+        });
+        return wrap(db);
+      };
+
+      const replaceBlocker = (db: SqlDatabase, threadId: string) =>
+        new HelperDaemonService(db, new LiveHub()).execute(
+          'message',
+          {
+            roomId: threadId,
+            type: 'blocked',
+            text: 'Plain blocker replacing earlier choice.',
+            ...(resetId !== undefined ? { resetId } : {}),
+          },
+          agent,
+        );
+
+      // Direction 1: plain replacement holds corner_facts + rooms; answerChoice waits
+      // cleanly at corner_facts and then sees the superseded choice as closed.
+      const dir1 = await seedBlockerChoice();
+      try {
+        const phone2 = new PhoneService(second, 'http://test');
+        const contenders: Promise<unknown>[] = [];
+        const wrappedFirst = pauseAfterSql(first, 'FROM rooms WHERE id=$1 FOR UPDATE', async () => {
+          const tap = phone2.execute('answerChoice', { choiceId: dir1.choiceId, optionId: 'A' }, owner);
+          contenders.push(tap);
+          void tap.catch(() => {});
+          await waiting(observer, secondBackend, firstBackend);
+        });
+        const [replaceOutcome] = await Promise.allSettled([replaceBlocker(wrappedFirst, dir1.threadId)]);
+        const [tapOutcome] = await Promise.allSettled(contenders);
+        expect(replaceOutcome!.status, replaceOutcome!.status === 'rejected' ? String(replaceOutcome!.reason) : '').toBe('fulfilled');
+        expect(tapOutcome!.status).toBe('rejected');
+        const reason = (tapOutcome as PromiseRejectedResult).reason as { code?: string; message?: string };
+        expect(reason.code).not.toBe('40P01');
+        expect(reason.message).toContain('already decided');
+        expect(
+          (await first.query('SELECT status FROM room_choices WHERE id=$1', [dir1.choiceId])).rows,
+        ).toEqual([{ status: 'closed' }]);
+        expect(
+          (await first.query('SELECT cleared_reason FROM needs_you_marks WHERE message_id=$1', [dir1.messageId])).rows,
+        ).toEqual([{ cleared_reason: 'superseded' }]);
+      } finally {
+        await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [dir1.threadId]);
+      }
+
+      // Direction 2: answerChoice holds corner_facts -> messages -> room_choices;
+      // plain replacement waits cleanly at corner_facts and commits without deadlock.
+      const dir2 = await seedBlockerChoice();
+      try {
+        const contenders: Promise<unknown>[] = [];
+        const wrappedFirst = pauseAfterSql(first, 'FROM room_choices WHERE id::text=$1 FOR UPDATE', async () => {
+          const replacing = replaceBlocker(second, dir2.threadId);
+          contenders.push(replacing);
+          void replacing.catch(() => {});
+          await waiting(observer, secondBackend, firstBackend);
+        });
+        const phone1 = new PhoneService(wrappedFirst, 'http://test');
+        const [tapOutcome] = await Promise.allSettled([
+          phone1.execute('answerChoice', { choiceId: dir2.choiceId, optionId: 'A' }, owner),
+        ]);
+        const [replaceOutcome] = await Promise.allSettled(contenders);
+        expect(tapOutcome!.status, tapOutcome!.status === 'rejected' ? String(tapOutcome!.reason) : '').toBe('fulfilled');
+        expect(replaceOutcome!.status, replaceOutcome!.status === 'rejected' ? String(replaceOutcome!.reason) : '').toBe('fulfilled');
+        expect(
+          (await first.query('SELECT status FROM room_choices WHERE id=$1', [dir2.choiceId])).rows,
+        ).toEqual([{ status: 'answered' }]);
+      } finally {
+        await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [dir2.threadId]);
+      }
+    },
+  );
 });
