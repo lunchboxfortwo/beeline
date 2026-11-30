@@ -81,30 +81,23 @@ export function useChatTranscriptWindow([
     fillTranscript(visibleTranscriptWindow(foldedMessages, Number.MAX_SAFE_INTEGER).length);
   }, [anchoredSegmentActive, fillTranscript, foldedMessages, scrollController]);
 
-  // A held jump landing keeps its distance from the oldest end of the phone
-  // content while newer rows grow it at the newest end (native offset 0).
-  // Native lists keep a visible row in place, but not while the content is
-  // shorter than the list; React Native Web never does.
+  // Track the phone list's latest reported content height. In the chronological
+  // bottom-anchored list, detached jump windows are head-aligned so newer rows
+  // append below the target without shifting its offset — no reactive offset
+  // correction is needed on content-size changes.
   const phoneContentHeightRef = useRef(0);
 
   const phoneScrollOffsetRef = useRef(0);
 
   const heldLandingFromOldestRef = useRef(0);
 
-  // Only a window shorter than the list grows by newer rows after its
-  // landing (the short-list fill). A window that fills the list grows only
-  // at its oldest end, as the list draws rows above the target, and the
-  // native offset keeps the target in place by itself.
   const phoneListHeightRef = useRef(0);
 
   const heldLandingShortRef = useRef(false);
 
   const holdPhoneLanding = useCallback((height: number) => {
     phoneContentHeightRef.current = height;
-    if (!scrollController.isHoldingLanding() || !heldLandingShortRef.current) return;
-    const offset = Math.max(0, height - heldLandingFromOldestRef.current);
-    if (Math.abs(offset - phoneScrollOffsetRef.current) > 1) scrollController.holdLanding(offset);
-  }, [heldLandingFromOldestRef, phoneContentHeightRef, phoneScrollOffsetRef, scrollController]);
+  }, [phoneContentHeightRef]);
 
   // The fill waits for the Room connection: the store drops a page request
   // made without one, and nothing else would re-check a short saved copy.

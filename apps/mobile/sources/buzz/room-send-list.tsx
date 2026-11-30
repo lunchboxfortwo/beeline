@@ -1,73 +1,66 @@
 import React, {
   forwardRef,
   useCallback,
-  useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
 } from 'react';
-import { FlatList, type FlatListProps } from 'react-native';
+import {
+  StyleSheet,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type StyleProp,
+  type ViewStyle,
+  type ViewToken,
+} from 'react-native';
+import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { YStack } from 'tamagui';
 import { ContainedList } from '@/ui/grammar';
 import type { ChatDisplayMessage } from './room-view-presentation';
-import { yieldToNextPaint } from './host-scheduler';
 
-type PendingSend = { message: ChatDisplayMessage; key: string; painted: boolean };
+type PendingSend = { message: ChatDisplayMessage; key: string };
 
-/** Ephemeral first-frame ownership only. The durable outbox and server DTOs still own delivery. */
+/**
+ * Ephemeral single-pass optimistic send holder. The provisional message appends
+ * directly into the chronological transcript data under a stable key; when the
+ * signed outbox/server row arrives it inherits that exact key in-place without
+ * mounting a separate header preview cell or waiting on a two-step handoff.
+ */
 export class RoomSendPreview {
   private value: PendingSend | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly keys = new Map<string, string>();
-  private finish?: () => void;
-  private layoutScheduled = false;
   private disposed = false;
+
   activate(): void {
     this.disposed = false;
   }
+
   snapshot = () => this.value;
+
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
     };
   };
+
   private publish() {
     for (const listener of this.listeners) listener();
   }
 
   show(message: ChatDisplayMessage): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    this.finish?.();
-    this.layoutScheduled = false;
     this.keys.set(message.id, message.id);
     this.value = {
       message: { ...message, isPendingSend: true, isNew: false },
       key: message.id,
-      painted: false,
     };
-    const painted = new Promise<void>((resolve) => {
-      this.finish = resolve;
-    });
     this.publish();
-    return painted;
-  }
-
-  /** Wait for this cell's native layout and the following frame before preparation can resume. */
-  laidOut(id: string): void {
-    const current = this.value;
-    if (!current || current.message.id !== id || current.painted || this.layoutScheduled) return;
-    this.layoutScheduled = true;
-    void yieldToNextPaint().then(() => {
-      if (this.value?.key !== current.key) return;
-      this.value = { ...this.value, painted: true };
-      this.publish();
-      const resolve = this.finish;
-      this.finish = undefined;
-      resolve?.();
-    });
+    return Promise.resolve();
   }
 
   reconcile(from: string, to: string): void {
@@ -76,206 +69,488 @@ export class RoomSendPreview {
     this.value = { ...this.value, message: { ...this.value.message, id: to } };
     this.publish();
   }
+
   key(id: string): string {
     return this.keys.get(id) ?? id;
   }
+
   retainKeys(ids: ReadonlySet<string>): void {
-    for (const id of this.keys.keys())
+    for (const id of this.keys.keys()) {
       if (!ids.has(id) && this.value?.message.id !== id) this.keys.delete(id);
+    }
   }
+
   remove(id: string): void {
     if (this.value?.message.id !== id) return;
-    const resolve = this.finish;
-    this.finish = undefined;
     this.value = null;
     this.publish();
-    resolve?.();
   }
+
   dispose(): void {
     this.disposed = true;
     this.listeners.clear();
-    if (this.value) this.remove(this.value.message.id);
+    this.value = null;
     this.keys.clear();
   }
 }
 
-type Props = Omit<FlatListProps<ChatDisplayMessage>, 'data'> & {
+export type RoomSendListRowLayout = { y: number; height: number };
+
+export type RoomSendListRef = {
+  /** Scroll to a distance-from-tail offset (0 = newest/bottom, maxOffset = oldest/top). */
+  scrollToOffset(params: { offset: number; animated?: boolean }): void;
+  /** Scroll to a `data` index (0 = newest) with tail-oriented viewPosition (1 = top, 0.5 = center). */
+  scrollToIndex(params: { index: number; viewPosition?: number; animated?: boolean }): void;
+  /** Scroll synchronously to the newest/bottom end of the transcript. */
+  scrollToEnd(params?: { animated?: boolean }): void;
+  /** Measured layout of `rowId` in distance-from-tail coordinates, or undefined if unmeasured. */
+  getRowLayout(rowId: string): RoomSendListRowLayout | undefined;
+  /** Whether FlashList has measured the row's real height. */
+  isRowMeasured(rowId: string): boolean;
+  /** Current list viewport height. */
+  getViewportHeight(): number;
+  /** Current total scrollable content height. */
+  getContentHeight(): number;
+};
+
+type ListScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
+
+type RenderItemFn = (info: {
+  item: ChatDisplayMessage;
+  index: number;
+  separators: { highlight(): void; unhighlight(): void; updateProps(): void };
+}) => React.ReactElement | null;
+
+type Props = Omit<
+  FlashListProps<ChatDisplayMessage>,
+  | 'data'
+  | 'renderItem'
+  | 'inverted'
+  | 'maintainVisibleContentPosition'
+  | 'onViewableItemsChanged'
+  | 'onEndReached'
+> & {
+  /** Transcript rows in newest-first order (`[newest, ..., oldest]`). */
   data: ChatDisplayMessage[];
   preview: RoomSendPreview;
-  emptyContentContainerStyle?: FlatListProps<ChatDisplayMessage>['contentContainerStyle'];
+  renderItem?: RenderItemFn | null;
+  /** Keep short transcripts anchored at the visual top (threads with a lead block, detached jump windows). */
+  headAligned?: boolean;
+  /** Returns true when synchronous layout commits should keep the viewport pinned to the newest tail. */
+  pinTailOnLayout?: () => boolean;
+  /** Notifies the scroll controller after FlashList commits a layout pass. */
+  onLayoutCommitted?: () => void;
+  /** Forwarded from ListPad; applied as chronological top/bottom/horizontal padding. */
+  contentContainerStyle?: StyleProp<ViewStyle>;
+  /** Accepted from ListPad for API compatibility; chronological flexGrow already fills empty state. */
+  emptyContentContainerStyle?: StyleProp<ViewStyle>;
+  /** Called when the reader reaches the oldest (visual top) end of loaded history. */
+  onEndReached?: (() => void) | null;
+  onViewableItemsChanged?: ((info: {
+    viewableItems: ViewToken<ChatDisplayMessage>[];
+    changed: ViewToken<ChatDisplayMessage>[];
+  }) => void) | null;
+  /** Web wheel/touch handlers forwarded onto the underlying ScrollView. */
+  onWheel?: (event: unknown) => void;
+  onTouchMove?: (event: unknown) => void;
 };
 
 const separators = { highlight() {}, unhighlight() {}, updateProps() {} };
 
-/** Only this one row subscribes to its payload; the Room and FlatList data stay unchanged. */
-const PreviewMessage = React.memo(function PreviewMessage({
-  message,
-  renderItem,
-}: {
-  message: ChatDisplayMessage;
-  renderItem: Props['renderItem'];
-}) {
-  return renderItem?.({ item: message, index: 0, separators }) ?? null;
-});
+const MVCP_CONFIG = {
+  disabled: false,
+  startRenderingFromBottom: false,
+} as const;
 
-function SendHeader({
-  preview,
-  renderItem,
-  header,
-}: {
-  preview: RoomSendPreview;
-  renderItem: Props['renderItem'];
-  header: Props['ListHeaderComponent'];
-}) {
-  const pending = useSyncExternalStore(preview.subscribe, preview.snapshot, preview.snapshot);
-  return (
-    <>
-      {pending && (
-        <YStack
-          key={pending.key}
-          testID="room-send-preview"
-          onLayout={() => preview.laidOut(pending.message.id)}
-        >
-          <PreviewMessage message={pending.message} renderItem={renderItem} />
-        </YStack>
-      )}
-      {React.isValidElement(header) ? header : header ? React.createElement(header) : null}
-    </>
-  );
+// Push FlashList's initial index scroll past the bottom of even a multi-screen
+// newest message so the ScrollView clamps cleanly to the visual tail instead of
+// stopping at the top edge of a tall last item.
+const INITIAL_TAIL_SCROLL_PARAMS = { viewOffset: 100_000 } as const;
+
+function renderSlot(
+  slot: React.ComponentType<any> | React.ReactElement | null | undefined,
+): React.ReactElement | null {
+  if (!slot) return null;
+  return React.isValidElement(slot) ? slot : React.createElement(slot);
 }
 
-/** The normal outbox/server row takes over in the same commit that removes its preview. */
-function SendHandoff({
-  preview,
-  id,
-  children,
-}: {
-  preview: RoomSendPreview;
-  id: string;
-  children: React.ReactNode;
-}) {
-  const hiddenSnapshot = useCallback(() => preview.snapshot()?.message.id === id, [id, preview]);
-  const hidden = useSyncExternalStore(preview.subscribe, hiddenSnapshot, hiddenSnapshot);
-  return hidden ? null : children;
+/**
+ * Extract horizontal, head (visual top), and tail (visual bottom) padding from
+ * ListPad's container style and produce a chronological bottom-anchored or
+ * head-aligned FlashList contentContainerStyle.
+ */
+function normalizeContentContainerStyle(
+  style: StyleProp<ViewStyle>,
+  headAligned: boolean,
+): { container: ViewStyle; headPad: number; tailPad: number; isHeadAligned: boolean } {
+  const flat = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
+  // ListPad consumes its own `headAligned` prop and encodes it as
+  // `justifyContent: 'flex-end'` (for the legacy inverted list). Detect both
+  // that marker and an explicit `headAligned` prop.
+  const isHeadAligned = headAligned || flat.justifyContent === 'flex-end';
+  const headPad = typeof flat.paddingVertical === 'number' ? flat.paddingVertical : 0;
+  const tailPad = typeof flat.paddingTop === 'number' ? flat.paddingTop : headPad;
+  const container: ViewStyle = {
+    ...(flat.paddingHorizontal !== undefined ? { paddingHorizontal: flat.paddingHorizontal } : null),
+    paddingTop: headPad,
+    paddingBottom: tailPad,
+    flexGrow: 1,
+    justifyContent: isHeadAligned ? 'flex-start' : 'flex-end',
+  };
+  return { container, headPad, tailPad, isHeadAligned };
 }
 
-/** A send paints only the newest slot. Whole-Room projections and list reindexing follow its first frame. */
-export const RoomSendList = forwardRef<FlatList<ChatDisplayMessage>, Props>(function RoomSendList(
+function toTailOffset(nativeY: number, contentHeight: number, viewportHeight: number): number {
+  const maxOffset = Math.max(0, contentHeight - viewportHeight);
+  return Math.max(0, maxOffset - nativeY);
+}
+
+/**
+ * Single-pass, non-inverted, bottom-anchored phone transcript engine backed by
+ * `@shopify/flash-list` v2.
+ *
+ * Rows render chronologically (`[oldest, ..., newest]`) without `inverted`
+ * scale/rotate transforms, eliminating 0->1 orientation flips and two-step
+ * `ListHeaderComponent` preview swaps. Public scroll offsets and row layouts
+ * stay in distance-from-tail coordinates (`0` = newest/bottom) so the scroll
+ * controller, unread/jump landings, and transcript scrubber share one exact
+ * coordinate contract.
+ */
+export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSendList(
   {
     data,
     preview,
     keyExtractor,
     renderItem,
+    headAligned = false,
+    pinTailOnLayout,
+    onLayoutCommitted,
     ListHeaderComponent,
+    ListFooterComponent,
     ListEmptyComponent,
     contentContainerStyle,
-    emptyContentContainerStyle,
+    emptyContentContainerStyle: _emptyContentContainerStyle,
+    onLayout,
     onContentSizeChange,
     onScroll,
+    onScrollEndDrag,
+    onMomentumScrollEnd,
     onViewableItemsChanged,
+    onEndReached,
+    onEndReachedThreshold,
     ...props
   },
   ref,
 ) {
+  const flashListRef = useRef<FlashListRef<ChatDisplayMessage>>(null);
+  const pending = useSyncExternalStore(preview.subscribe, preview.snapshot, preview.snapshot);
+
   const ids = useMemo(() => new Set(data.map((message) => message.id)), [data]);
-  // An empty Room has no existing cells to preserve; just switch off its empty state.
-  const emptySnapshot = useCallback(
-    () => data.length === 0 && preview.snapshot() !== null,
-    [data.length, preview],
-  );
-  const previewInEmptyRoom = useSyncExternalStore(preview.subscribe, emptySnapshot, emptySnapshot);
-  const [atAutoFollowTail, setAtAutoFollowTail] = useState(true);
-  const autoFollowThreshold = props.maintainVisibleContentPosition?.autoscrollToTopThreshold;
-  const callbacks = useRef({ onContentSizeChange, onScroll, onViewableItemsChanged });
-  callbacks.current = { onContentSizeChange, onScroll, onViewableItemsChanged };
-  const deferred = useRef(new Map<string, () => void>());
-  const notify = useCallback(
-    (key: string, callback: () => void) => {
-      if (preview.snapshot()?.painted === false) deferred.current.set(key, callback);
-      else callback();
-    },
-    [preview],
-  );
+  const hasUncommittedPreview = Boolean(pending && !ids.has(pending.message.id));
+
+  // Chronological order: index 0 is oldest, last index is newest (plus an
+  // uncommitted optimistic send appended directly in its final tail slot).
+  const chronologicalData = useMemo(() => {
+    const ordered = [...data].reverse();
+    if (pending && !ids.has(pending.message.id)) ordered.push(pending.message);
+    return ordered;
+  }, [data, ids, pending]);
+
   useLayoutEffect(() => {
-    const pending = preview.snapshot();
-    if (pending && ids.has(pending.message.id)) preview.remove(pending.message.id);
+    const current = preview.snapshot();
+    if (current && ids.has(current.message.id)) preview.remove(current.message.id);
     preview.retainKeys(ids);
   }, [ids, preview]);
-  useEffect(() => {
-    const unsubscribe = preview.subscribe(() => {
-      if (preview.snapshot()?.painted === false) return;
-      const work = [...deferred.current.values()];
-      deferred.current.clear();
-      for (const callback of work) callback();
-    });
-    return () => {
-      unsubscribe();
-      deferred.current.clear();
-    };
-  }, [preview]);
-  const viewable = useCallback<NonNullable<Props['onViewableItemsChanged']>>(
-    (info) => {
-      notify('viewable', () => callbacks.current.onViewableItemsChanged?.(info));
-    },
-    [notify],
+
+  const { container, tailPad } = useMemo(
+    () => normalizeContentContainerStyle(contentContainerStyle, headAligned),
+    [contentContainerStyle, headAligned],
   );
-  const scroll = useCallback<NonNullable<Props['onScroll']>>(
-    (event) => {
-      event.persist?.();
-      if (autoFollowThreshold != null) {
-        setAtAutoFollowTail(event.nativeEvent.contentOffset.y <= autoFollowThreshold);
+
+  // Capture the mount-time tail index once so opening a populated room or
+  // thread engages the newest viewport immediately on first layout.
+  const initialScrollIndexRef = useRef<number | undefined>(
+    chronologicalData.length > 0 ? chronologicalData.length - 1 : undefined,
+  );
+
+  const viewportHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const footerHeightRef = useRef(0);
+  const nativeScrollYRef = useRef(0);
+  const tailPadRef = useRef(tailPad);
+  tailPadRef.current = tailPad;
+
+  const chronDataRef = useRef(chronologicalData);
+  chronDataRef.current = chronologicalData;
+  const dataLengthRef = useRef(data.length);
+  dataLengthRef.current = data.length;
+  const hasPreviewRef = useRef(hasUncommittedPreview);
+  hasPreviewRef.current = hasUncommittedPreview;
+
+  const callbacksRef = useRef({
+    pinTailOnLayout,
+    onLayoutCommitted,
+    onLayout,
+    onContentSizeChange,
+    onScroll,
+    onScrollEndDrag,
+    onMomentumScrollEnd,
+    onViewableItemsChanged,
+    onEndReached,
+  });
+  callbacksRef.current = {
+    pinTailOnLayout,
+    onLayoutCommitted,
+    onLayout,
+    onContentSizeChange,
+    onScroll,
+    onScrollEndDrag,
+    onMomentumScrollEnd,
+    onViewableItemsChanged,
+    onEndReached,
+  };
+
+  const getViewportHeight = useCallback(() => {
+    const winHeight = flashListRef.current?.getWindowSize?.()?.height ?? 0;
+    return winHeight > 0 ? winHeight : viewportHeightRef.current;
+  }, []);
+
+  const getContentHeight = useCallback(() => {
+    const list = flashListRef.current;
+    if (list && chronDataRef.current.length > 0) {
+      const dims = list.getChildContainerDimensions?.();
+      const firstOffset = list.getFirstItemOffset?.() ?? 0;
+      if (dims && dims.height > 0) {
+        const computed = firstOffset + dims.height + footerHeightRef.current + tailPadRef.current;
+        return Math.max(contentHeightRef.current, computed);
       }
-      notify('scroll', () => callbacks.current.onScroll?.(event));
+    }
+    return contentHeightRef.current;
+  }, []);
+
+  const scrollToBottomSync = useCallback(
+    (animated = false) => {
+      const list = flashListRef.current;
+      if (!list) return;
+      const contentH = getContentHeight();
+      const viewportH = getViewportHeight();
+      const target = Math.max(0, contentH - viewportH);
+      if (target <= 0 && nativeScrollYRef.current <= 0.5) return;
+      if (!animated && Math.abs(target - nativeScrollYRef.current) <= 0.5) return;
+      nativeScrollYRef.current = target;
+      list.scrollToOffset({ offset: target, animated, skipFirstItemOffset: true });
     },
-    [autoFollowThreshold, notify],
+    [getContentHeight, getViewportHeight],
   );
-  const content = useCallback(
+
+  const getRowLayout = useCallback(
+    (rowId: string): RoomSendListRowLayout | undefined => {
+      const list = flashListRef.current;
+      if (!list) return undefined;
+      const rows = chronDataRef.current;
+      const chronIndex = rows.findIndex((row) => row.id === rowId);
+      if (chronIndex < 0) return undefined;
+      const layout = list.getLayout?.(chronIndex);
+      if (!layout || !layout.isHeightMeasured) return undefined;
+      const firstOffset = list.getFirstItemOffset?.() ?? 0;
+      const chronTop = firstOffset + layout.y;
+      const totalContent = getContentHeight();
+      if (totalContent <= 0) return undefined;
+      return {
+        y: Math.max(0, totalContent - (chronTop + layout.height)),
+        height: layout.height,
+      };
+    },
+    [getContentHeight],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      scrollToOffset({ offset, animated = false }) {
+        const list = flashListRef.current;
+        if (!list) return;
+        if (offset <= 0) {
+          scrollToBottomSync(animated);
+          return;
+        }
+        const maxOffset = Math.max(0, getContentHeight() - getViewportHeight());
+        const chronOffset = Math.max(0, maxOffset - offset);
+        nativeScrollYRef.current = chronOffset;
+        list.scrollToOffset({ offset: chronOffset, animated, skipFirstItemOffset: true });
+      },
+      scrollToIndex({ index, viewPosition = 1, animated = false }) {
+        const list = flashListRef.current;
+        const rows = chronDataRef.current;
+        if (!list || rows.length === 0) return;
+        const dataLen = dataLengthRef.current;
+        const baseLen = hasPreviewRef.current ? Math.max(0, rows.length - 1) : rows.length;
+        const chronIndex = Math.max(0, Math.min(rows.length - 1, (dataLen > 0 ? baseLen : rows.length) - 1 - index));
+        const chronViewPosition = Math.max(0, Math.min(1, 1 - viewPosition));
+        void list.scrollToIndex({
+          index: chronIndex,
+          viewPosition: chronViewPosition,
+          animated,
+        });
+      },
+      scrollToEnd(params) {
+        scrollToBottomSync(Boolean(params?.animated));
+      },
+      getRowLayout,
+      isRowMeasured(rowId: string) {
+        return getRowLayout(rowId) !== undefined;
+      },
+      getViewportHeight,
+      getContentHeight,
+    }),
+    [getContentHeight, getRowLayout, getViewportHeight, scrollToBottomSync],
+  );
+
+  const mapScrollEvent = useCallback((event: ListScrollEvent): ListScrollEvent => {
+    const native = event.nativeEvent;
+    const nativeY = native.contentOffset?.y ?? 0;
+    const contentH = native.contentSize?.height || contentHeightRef.current;
+    const viewportH = native.layoutMeasurement?.height || viewportHeightRef.current;
+    nativeScrollYRef.current = nativeY;
+    if (native.contentSize?.height) contentHeightRef.current = native.contentSize.height;
+    if (native.layoutMeasurement?.height) viewportHeightRef.current = native.layoutMeasurement.height;
+    const tailY = toTailOffset(nativeY, contentH, viewportH);
+    return {
+      ...event,
+      nativeEvent: {
+        ...native,
+        contentOffset: {
+          ...native.contentOffset,
+          y: tailY,
+        },
+        contentSize: native.contentSize ?? { width: 0, height: contentH },
+        layoutMeasurement: native.layoutMeasurement ?? { width: 0, height: viewportH },
+      },
+    } as ListScrollEvent;
+  }, []);
+
+  const handleLayout = useCallback((event: LayoutChangeEvent) => {
+    viewportHeightRef.current = event.nativeEvent.layout.height;
+    callbacksRef.current.onLayout?.(event);
+  }, []);
+
+  const handleContentSizeChange = useCallback(
     (width: number, height: number) => {
-      notify('content', () => callbacks.current.onContentSizeChange?.(width, height));
+      contentHeightRef.current = height;
+      if (callbacksRef.current.pinTailOnLayout?.()) {
+        scrollToBottomSync(false);
+      }
+      callbacksRef.current.onContentSizeChange?.(width, height);
     },
-    [notify],
+    [scrollToBottomSync],
   );
-  const render = useCallback<NonNullable<Props['renderItem']>>(
-    (info) => (
-      <SendHandoff preview={preview} id={info.item.id}>
-        {renderItem?.(info)}
-      </SendHandoff>
-    ),
-    [preview, renderItem],
+
+  const handleScroll = useCallback(
+    (event: ListScrollEvent) => {
+      callbacksRef.current.onScroll?.(mapScrollEvent(event));
+    },
+    [mapScrollEvent],
   );
-  // The caller's container layout passes straight through; this list adds no styling of its own.
-  const container: Props['contentContainerStyle'] = [
-    contentContainerStyle,
-    data.length === 0 && !previewInEmptyRoom ? emptyContentContainerStyle : null,
-  ];
+
+  const handleScrollEndDrag = useCallback(
+    (event: ListScrollEvent) => {
+      callbacksRef.current.onScrollEndDrag?.(mapScrollEvent(event));
+    },
+    [mapScrollEvent],
+  );
+
+  const handleMomentumScrollEnd = useCallback(
+    (event: ListScrollEvent) => {
+      callbacksRef.current.onMomentumScrollEnd?.(mapScrollEvent(event));
+    },
+    [mapScrollEvent],
+  );
+
+  const handleStartReached = useCallback(() => {
+    callbacksRef.current.onEndReached?.();
+  }, []);
+
+  const handleCommitLayoutEffect = useCallback(() => {
+    callbacksRef.current.onLayoutCommitted?.();
+    if (callbacksRef.current.pinTailOnLayout?.()) {
+      scrollToBottomSync(false);
+    }
+  }, [scrollToBottomSync]);
+
+  const handleViewableItemsChanged = useCallback(
+    (info: {
+      viewableItems: ViewToken<ChatDisplayMessage>[];
+      changed: ViewToken<ChatDisplayMessage>[];
+    }) => {
+      callbacksRef.current.onViewableItemsChanged?.(info);
+    },
+    [],
+  );
+
+  const resolveKey = useCallback(
+    (item: ChatDisplayMessage, index: number) =>
+      keyExtractor?.({ ...item, id: preview.key(item.id) }, index) ?? preview.key(item.id),
+    [keyExtractor, preview],
+  );
+
+  const flashRenderItem = useCallback<NonNullable<FlashListProps<ChatDisplayMessage>['renderItem']>>(
+    ({ item, index }) => {
+      if (!renderItem) return null;
+      const rowKey = resolveKey(item, index);
+      return (
+        <React.Fragment key={rowKey}>
+          {renderItem({ item, index, separators })}
+        </React.Fragment>
+      );
+    },
+    [renderItem, resolveKey],
+  );
+
+  const handleFooterLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number } } }) => {
+      footerHeightRef.current = event.nativeEvent.layout.height;
+    },
+    [],
+  );
+
+  const visualTailFooter = useMemo(() => {
+    const content = renderSlot(ListHeaderComponent);
+    if (!content) {
+      footerHeightRef.current = 0;
+      return null;
+    }
+    return <YStack onLayout={handleFooterLayout}>{content}</YStack>;
+  }, [ListHeaderComponent, handleFooterLayout]);
+
+  const initialScrollIndex =
+    pinTailOnLayout && !pinTailOnLayout() ? undefined : initialScrollIndexRef.current;
+
   return (
     <ContainedList
-      list={FlatList<ChatDisplayMessage>}
+      list={FlashList<ChatDisplayMessage>}
       container={container}
       {...props}
-      ref={ref}
-      data={data}
-      inverted={data.length > 0 || previewInEmptyRoom}
-      // The scroll controller owns live-tail follow. Native anchoring at zero
-      // can produce no scroll event after a prepend, leaving VirtualizedList's
-      // pending-scroll counter stuck and its rendered window unable to fill.
-      // Keep native anchoring for readers in history and detached jump windows.
-      maintainVisibleContentPosition={
-        autoFollowThreshold != null && atAutoFollowTail
-          ? undefined
-          : props.maintainVisibleContentPosition
-      }
-      renderItem={render}
-      ListHeaderComponent={
-        <SendHeader preview={preview} renderItem={renderItem} header={ListHeaderComponent} />
-      }
-      ListEmptyComponent={previewInEmptyRoom ? null : ListEmptyComponent}
-      onViewableItemsChanged={viewable}
-      onScroll={scroll}
-      onContentSizeChange={content}
-      keyExtractor={(item, index) =>
-        keyExtractor?.({ ...item, id: preview.key(item.id) }, index) ?? preview.key(item.id)
-      }
+      ref={flashListRef}
+      data={chronologicalData}
+      keyExtractor={resolveKey}
+      renderItem={flashRenderItem}
+      initialScrollIndex={initialScrollIndex}
+      initialScrollIndexParams={initialScrollIndex !== undefined ? INITIAL_TAIL_SCROLL_PARAMS : undefined}
+      maintainVisibleContentPosition={MVCP_CONFIG}
+      // Chronological list: visual top is the oldest end (`ListHeaderComponent`
+      // + `onStartReached`), visual bottom is the newest end (`ListFooterComponent`).
+      ListHeaderComponent={ListFooterComponent}
+      ListFooterComponent={visualTailFooter}
+      ListEmptyComponent={chronologicalData.length === 0 ? ListEmptyComponent : null}
+      onStartReached={handleStartReached}
+      onStartReachedThreshold={onEndReachedThreshold}
+      onCommitLayoutEffect={handleCommitLayoutEffect}
+      onLayout={handleLayout}
+      onContentSizeChange={handleContentSizeChange}
+      onScroll={handleScroll}
+      onScrollEndDrag={handleScrollEndDrag}
+      onMomentumScrollEnd={handleMomentumScrollEnd}
+      onViewableItemsChanged={handleViewableItemsChanged}
     />
   );
 });

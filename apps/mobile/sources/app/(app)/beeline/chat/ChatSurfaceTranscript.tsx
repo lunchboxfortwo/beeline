@@ -1,16 +1,16 @@
 import React from 'react';
-import { Platform, type FlatList, type ViewProps, type ViewToken } from 'react-native';
+import { Platform, type ViewProps, type ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { type ComposerAckPresentation } from '@/buzz/room-indicators';
-import { RoomSendList, RoomSendPreview } from '@/buzz/room-send-list';
+import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
 import { StarPromptCard } from '@/components/buzz/StarPromptCard';
 import { phoneTranscriptTailPadding } from '@/buzz/room-scroll-follow';
 import { transcriptKeyboardDismissMode } from '@/buzz/composer-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
 import { TranscriptScrubber } from '@/components/buzz/TranscriptScrubber';
 import { DesktopScroll, ListPad } from '@/ui/grammar';
-import { PHONE_FIRST_RENDER_ROWS, TAIL_PIN_THRESHOLD } from './chat-surface-values';
+import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
   desktopTranscript: boolean;
@@ -25,7 +25,7 @@ type Props = {
   renderItem: ({ item }: { item: ChatDisplayMessage; }) => import("react/jsx-runtime").JSX.Element;
   transcriptForwardLine: import("react/jsx-runtime").JSX.Element | null;
   sendPreview: RoomSendPreview;
-  flatListRef: React.RefObject<FlatList<ChatDisplayMessage> | null>;
+  flatListRef: React.RefObject<RoomSendListRef | null>;
   phoneRowKey: (rowId: string) => string;
   PhoneTranscriptCell: (props: ViewProps & { cellKey: string; index: number; item: ChatDisplayMessage }) => React.JSX.Element;
   isArchived: boolean;
@@ -71,7 +71,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   sendPreview,
   flatListRef,
   phoneRowKey,
-  PhoneTranscriptCell,
+  PhoneTranscriptCell: _PhoneTranscriptCell,
   isArchived,
   composerAck,
   settledTurn,
@@ -86,7 +86,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   phoneUnderfill,
   detachedFillMeasuredRef,
   holdPhoneLanding,
-  phoneScrollList,
+  phoneScrollList: _phoneScrollList,
   loadOlderTranscriptIfReaderAsked,
   starPrompt,
   loadOlderTranscriptMessages,
@@ -98,6 +98,19 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   landAtNewestMessage,
   leadBlock,
 }: Props) {
+  const pinTailOnLayout = React.useCallback(
+    () =>
+      !anchoredSegmentActive &&
+      scrollController.isPinnedToTail() &&
+      !scrollController.isUserDragging() &&
+      !scrollController.isLanding() &&
+      !scrollController.isHoldingLanding(),
+    [anchoredSegmentActive, scrollController],
+  );
+  const handleLayoutCommitted = React.useCallback(() => {
+    if (scrollController.isLanding()) scrollController.observeLayout();
+  }, [scrollController]);
+
   return (<YStack flex={1} position="relative">
               {desktopTranscript ? (
                 // A plain scrollable View over real DOM — no FlatList/
@@ -148,42 +161,22 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   list={RoomSendList}
                   x="4"
                   y="4"
-                  // Inverted list: the top pad is the visual tail, measured
-                  // from the whole newest row (including reaction chips).
-                  // The absolute turn canvas fits inside this fixed inset.
-                  // An empty thread is not inverted: its title needs the
-                  // ordinary head gutter, not the composer-facing tail inset.
-                  top={isArchived || (leadBlock && transcriptMessages.length === 0) ? undefined : phoneTranscriptTailPadding({
+                  // Chronological bottom-anchored list (`RoomSendList` maps
+                  // `top` to the visual tail padding at the bottom while
+                  // keeping `y="4"` as the consistent visual head gutter
+                  // before both empty and filled transcripts).
+                  top={isArchived ? undefined : phoneTranscriptTailPadding({
                     turnChromeVisible: Boolean(composerAck || settledTurn),
                   })}
                   emptyGrow
-                  headAligned={Boolean(leadBlock) && transcriptMessages.length > 0}
+                  headAligned={Boolean(leadBlock) || Boolean(anchoredSegmentActive)}
                   preview={sendPreview}
+                  pinTailOnLayout={pinTailOnLayout}
+                  onLayoutCommitted={handleLayoutCommitted}
                   testID="chat-messages"
                   ref={flatListRef}
-                  inverted={transcriptMessages.length > 0}
-                  initialNumToRender={PHONE_FIRST_RENDER_ROWS}
-                  // Keep history outside the viewport from monopolizing the
-                  // JS thread while the newly opened Room accepts a gesture.
-                  maxToRenderPerBatch={4}
-                  windowSize={5}
                   data={transcriptMessages}
                   keyExtractor={(item: ChatDisplayMessage) => phoneRowKey(item.id)}
-                  CellRendererComponent={PhoneTranscriptCell}
-                  maintainVisibleContentPosition={{
-                    // Native records the first eligible visible child's real
-                    // frame and compensates by its measured movement. That
-                    // preserves variable-height history without getItemLayout,
-                    // eager rendering, or an estimated offset. Index 0 is
-                    // excluded because optimistic settlement and streams can
-                    // replace it in place.
-                    minIndexForVisible: 1,
-                    // Native offset 0 is the visual bottom. A detached window's
-                    // newest row is not the live tail: newer rows load below a
-                    // jump target there, and following them would carry the
-                    // reader away from it.
-                    ...(anchoredSegmentActive ? {} : { autoscrollToTopThreshold: TAIL_PIN_THRESHOLD }),
-                  }}
                   keyboardShouldPersistTaps="handled"
                   keyboardDismissMode={transcriptKeyboardDismissMode(Platform.OS)}
                   // The transcript scrubber below is this list's scroll bar.
@@ -265,11 +258,10 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                     scrollController.observeLayout();
                   }}
                   renderItem={renderItem}
-                  onScrollToIndexFailed={phoneScrollList.scrollToIndexFailed}
                   onEndReached={loadOlderTranscriptIfReaderAsked}
                   onEndReachedThreshold={0.5}
-                  ListEmptyComponent={leadBlock ? <>{leadBlock}{emptyLedger}</> : emptyLedger}
-                  // Inverted native list: the header is the newest end of the transcript.
+                  ListEmptyComponent={emptyLedger}
+                  // Visual tail slot (rendered at the bottom of the chronological FlashList).
                   ListHeaderComponent={
                     starPrompt.prompt || starPrompt.starred || transcriptForwardLine ? (
                       <YStack>
@@ -287,13 +279,16 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                       </YStack>
                     ) : null
                   }
-                  // Inverted native list: the footer is the visual top.
+                  // Visual head slot (rendered at the top of the chronological FlashList
+                  // across both empty and populated states so `leadBlock` never remounts).
                   ListFooterComponent={
-                    <>
-                      {transcriptMessages.length > 0 && leadBlock}
-                      {transcriptHistoryLine}
-                      {transcriptMessages.length > 0 && emptyLedger}
-                    </>
+                    leadBlock || transcriptHistoryLine || (transcriptMessages.length > 0 && emptyLedger) ? (
+                      <>
+                        {leadBlock}
+                        {transcriptHistoryLine}
+                        {transcriptMessages.length > 0 && emptyLedger}
+                      </>
+                    ) : null
                   }
                 />
               )}
