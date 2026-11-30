@@ -12,7 +12,7 @@ import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import { type RoomSurfaceSessionBindings, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 import { BuzzCommunityShell } from '@/components/buzz/CommunityRail';
 import { RoomActionsBackground } from '@/components/buzz/RoomRepositoryChoice';
-import { RoomReviewerSurfaceNotice } from '@/components/buzz/RoomReviewerActions';
+import { RoomReviewerSurfaceNotice, RoomReviewerAutoMergeNotice } from '@/components/buzz/RoomReviewerActions';
 export { ChatOpeningSurface } from '@/components/buzz/ChatOpeningSurface';
 import { useChatRoute, type NotificationAnchor } from './useChatRoute';
 import { useChatScrollState } from './useChatScrollState';
@@ -237,15 +237,24 @@ export function BuzzChatSurface({
     desktopExperience, viewerIsAgent, emptyLedgerVariant, isDirectMessage, displayRoomName,
     roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro,
   ]);
-  // Keep late repository settings inside the scroll content so a notice
-  // cannot resize the transcript viewport. Show the empty state after hydration.
+  const reviewerNoticeEligible = canManageWorkspace && !isCorner && Boolean(roomSurface?.room.reviewerAgentId);
+  const showReviewerNotice = reviewerNoticeEligible && roomRepository?.allowAutoMerge === true;
+  // An empty ledger is centered in the remaining space. Reserve the warning's
+  // actual wrapped height in eligible empty rooms while settings change.
+  const reserveReviewerNotice = reviewerNoticeEligible && transcriptMessages.length === 0;
   const emptyLedger = roomSurface ? <>
-    <RoomReviewerSurfaceNotice
-      allowAutoMerge={roomRepository?.allowAutoMerge}
-      canManage={canManageWorkspace}
-      isCorner={isCorner}
-      reviewerAgentId={roomSurface.room.reviewerAgentId}
-    />
+    {reserveReviewerNotice && !showReviewerNotice ? (
+      <YStack opacity={0} aria-hidden importantForAccessibility="no-hide-descendants" pointerEvents="none">
+        <RoomReviewerAutoMergeNotice visible surface testID="room-reviewer-notice-space" />
+      </YStack>
+    ) : (
+      <RoomReviewerSurfaceNotice
+        allowAutoMerge={roomRepository?.allowAutoMerge}
+        canManage={canManageWorkspace}
+        isCorner={isCorner}
+        reviewerAgentId={roomSurface.room.reviewerAgentId}
+      />
+    )}
     {projectedEmptyLedger}
   </> : null;
   const threadHeader = useChatThreadHeader({
