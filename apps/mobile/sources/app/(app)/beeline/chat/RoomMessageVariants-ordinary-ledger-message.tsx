@@ -50,7 +50,6 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
   personAvatar,
   personFace,
   viewerPubkey,
-  speakerWorking,
   continued,
   immediatelyPrecedingMessage,
   firstBylineOfDay,
@@ -165,7 +164,6 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
                   kind: isAgent ? ('agent' as const) : ('human' as const),
                   ...(speakerFace ? { face: speakerFace } : {}),
                   ...(speakerAvatar ? { avatarUrl: speakerAvatar } : {}),
-                  ...(isAgent ? { alive: speakerWorking } : {}),
                 },
               }),
         };
@@ -281,13 +279,12 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
                 ? {
                     seed: markSeed,
                     kind: 'agent',
-                    // Same axes the settled byline mark renders (its creature,
-                    // and working → gold ring): the streaming lane is the same
-                    // speaker, so it must not wear a different animal for the
-                    // length of the turn.
+                    // Same axes the settled byline mark renders (its creature
+                    // and avatar): the streaming lane is the same speaker, so
+                    // it must not wear a different animal for the length of
+                    // the turn.
                     ...(speakerFace ? { face: speakerFace } : {}),
                     ...(speakerAvatar ? { avatarUrl: speakerAvatar } : {}),
-                    alive: message.isAgentLiveTurn === true,
                   }
                 : undefined
             }

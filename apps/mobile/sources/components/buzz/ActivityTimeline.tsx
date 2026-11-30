@@ -5,7 +5,7 @@ import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
-import { Spinner, T, TypedView } from '@/ui/grammar';
+import { T, TypedView } from '@/ui/grammar';
 import type { AgentActivityItem } from '@/sync/transport/rig-transport';
 import { buildTurnActivity } from '@/buzz/activity-timeline';
 import type { ToolIdentityLookup } from '@/buzz/tool-identity-lookup';
@@ -464,7 +464,7 @@ function ToolRunGroupRow({
         accessibilityState={{ expanded }}
         rowTestID={`tool-run-group-${run.id}`}
         singleLine={singleLine}
-        indicator={activeLine ? <Spinner size={14} color="secondary" accessibilityLabel="Tool running" /> : undefined}
+        chevronDirection={activeLine ? 'right' : undefined}
       >
         {activeLine?.label ?? summaryParts.map((part, index) => (
           <React.Fragment key={`${part.text}-${index}`}>

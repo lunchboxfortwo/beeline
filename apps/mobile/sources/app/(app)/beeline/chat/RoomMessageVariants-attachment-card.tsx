@@ -339,12 +339,6 @@ export interface OrdinaryLedgerMessageProps {
   personAvatar?: string;
   personFace?: string;
   viewerPubkey: string;
-  /**
-   * The speaker is WORKING right now — its own fresh working receipt
-   * (`selectWorkingAgents`). Lights the byline's gold ring. Never the
-   * delivery availability: an available daemon may not be working yet (C77).
-   */
-  speakerWorking: boolean;
   continued: boolean;
   immediatelyPrecedingMessage?: ChatDisplayMessage;
   firstBylineOfDay?: boolean;

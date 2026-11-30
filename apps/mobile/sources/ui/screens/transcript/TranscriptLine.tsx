@@ -13,8 +13,6 @@ export type TranscriptSenderMark = {
     kind: 'agent' | 'human';
     face?: string;
     avatarUrl?: string;
-    /** Agents only: working right now → the ring. */
-    alive?: boolean;
 };
 
 /** Who opens a sender group: face, name and time. Follow-ups omit it. */
@@ -34,7 +32,7 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
     const mark = sender.mark;
     const face = mark ? (
         mark.kind === 'agent' ? (
-            <IdentityMark seed={mark.seed} kind="agent" face={mark.face} avatarUrl={mark.avatarUrl} alive={Boolean(mark.alive)}
+            <IdentityMark seed={mark.seed} kind="agent" face={mark.face} avatarUrl={mark.avatarUrl}
                 name={sender.name} size={TRANSCRIPT_FACE_SIZE} testID="chat-byline-mark" />
         ) : (
             <IdentityMark seed={mark.seed} kind="human" face={mark.face} avatarUrl={mark.avatarUrl}

@@ -55,30 +55,6 @@ export function selectTurnProgressAgentPubkey(input: TurnProgressInput): string 
   return input.activeTurnPubkey ?? null;
 }
 
-export type WorkingAgentsInput = {
-  /** Every agent named by a fresh server-indexed WORKING receipt in this
-   * channel. Concurrent turns are ordinary: one message can address two
-   * agents, and both rings light. */
-  activeTurnPubkeys?: readonly string[];
-};
-
-/**
- * The agents whose identity marks wear the gold ring right now, keyed by
- * pubkey. The ring means WORKING — the agent's own live turn — and this is
- * the same proof `selectTurnProgressAgentPubkey` and the corner header read.
- * A corner being worked in is not enough: a reviewer's turn in someone
- * else's corner must not light the corner owner's ring.
- * Delivery availability is deliberately not an input: a daemon can be online
- * before it has claimed work (C77), so it says nothing about whether the agent
- * is working. An empty record is the ordinary
- * result; the keys hold only agents genuinely working.
- */
-export function selectWorkingAgents(input: WorkingAgentsInput): Readonly<Record<string, true>> {
-  const working: Record<string, true> = {};
-  for (const pubkey of input.activeTurnPubkeys ?? []) if (pubkey) working[pubkey] = true;
-  return working;
-}
-
 /** How long a locally-armed "buzzing" ack waits for the real WORKING receipt
  * before it must stop implying the daemon is still on its way. */
 export const COMPOSER_ACK_BOUND_MS = 15_000;
