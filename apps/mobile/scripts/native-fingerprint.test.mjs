@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { readPublishedNativeRecord, shippedRuntimesFromRecord } from '../../../packages/scripts/shipped-native-runtimes.mjs';
+import { readPublishedNativeRecord, readShippedRuntimes, shippedRuntimesFromRecord } from '../../../packages/scripts/shipped-native-runtimes.mjs';
 import { compareNativeFingerprints } from './native-fingerprint.mjs';
 
 const baseline = (android, androidHash, ios = '41') => ({
@@ -87,7 +87,7 @@ test('published lookup selects the newest record including prereleases and skips
   }
 });
 
-test('R1: the fingerprint CLI rewrites the open pin, rejects drift after a beta upload, and fails closed if release lookup is unavailable', t => {
+test('R1: the fingerprint CLI rewrites the open pin, rejects drift after a beta upload, and fails closed if release lookup is unavailable', async t => {
   const root = mkdtempSync(join(tmpdir(), 'native-fingerprint-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, 'apps/mobile');
@@ -143,9 +143,55 @@ test('R1: the fingerprint CLI rewrites the open pin, rejects drift after a beta 
   assert.equal(run().status, 0);
   assert.equal(cli().status, 0);
 
-  const betaSha = committed(candidate);
-  record.storeRuntime = { builds: [{ platform: 'android', runtimeVersion: '54', evidence: `v0.1.4-rc.2 (${betaSha})` }] };
-  write('release.json', JSON.stringify(record));
+  const betaSha = committed({ ...candidate, fingerprints: { ...candidate.fingerprints, ios: 'ios-pending' }, ios: { runtimeVersion: '42' } });
+  const iosLive = { platform: 'ios', buildNumber: '123', runtimeVersion: '41' };
+  const betaRecord = {
+    version: 'v0.1.4-rc.2', sourceSha: betaSha,
+    supersedes: { version: 'v0.1.3', sourceSha: nativeSha },
+    components: { 'mobile-native': { sourceSha: betaSha, storeTrack: 'beta' } },
+    storeRuntime: {
+      builds: [{ platform: 'android', runtimeVersion: '54', evidence: `v0.1.4-rc.2 (${betaSha})` }],
+      previouslyLive: [iosLive],
+    },
+  };
+  const productionRecord = { ...record, version: 'v0.1.3', sourceSha: nativeSha };
+  const asset = release => `https://github.com/example/beeline/releases/download/${release.version}/release.json`;
+  const release = (entry, prerelease) => ({ tag_name: entry.version, prerelease, assets: [{ name: 'release.json', browser_download_url: asset(entry) }] });
+  const api = 'https://api.github.com/repos/example/beeline/releases';
+  const responses = new Map([
+    [`${api}?per_page=20`, [release(betaRecord, true)]],
+    [asset(betaRecord), betaRecord],
+    [`${api}/tags/v0.1.3`, release(productionRecord, false)],
+    [asset(productionRecord), productionRecord],
+  ]);
+  const shipped = await readShippedRuntimes({
+    cwd: project, env: { GITHUB_REPOSITORY: 'example/beeline' }, fetchImpl: async url => {
+      assert.ok(responses.has(url), url);
+      return Response.json(responses.get(url));
+    },
+  });
+  for (const [ios, expected] of [['41', true], ['42', false]]) {
+    const stored = baseline('54', 'android-second', ios);
+    const verdict = compareNativeFingerprints({
+      runtimeVersion: { android: '54', ios }, computed: stored.fingerprints, baseline: stored, shipped,
+    });
+    assert.equal(verdict.ok, expected, verdict.message);
+    if (!expected) assert.match(verdict.message, /ios\.runtimeVersion.*native inputs still match shipped runtime "41"/);
+  }
+
+  betaRecord.storeRuntime.previouslyLive = [{ ...iosLive, evidence: `ASC build fixture; source-commit derived from v0.1.3@${nativeSha.slice(0, 12)} (${nativeSha})` }];
+  write('release.json', JSON.stringify(betaRecord));
+  write('native-fingerprint.json', JSON.stringify(candidate));
+  write('config.json', JSON.stringify(candidate));
+  const unchanged = run();
+  assert.equal(unchanged.status, 0, unchanged.stderr);
+  const unnecessaryIosBump = baseline('54', 'android-second', '42');
+  write('native-fingerprint.json', JSON.stringify(unnecessaryIosBump));
+  write('config.json', JSON.stringify(unnecessaryIosBump));
+  const unnecessary = run();
+  assert.equal(unnecessary.status, 1);
+  assert.match(unnecessary.stderr, /ios\.runtimeVersion.*native inputs still match shipped runtime "41"/);
+
   const changed = baseline('54', 'android-third');
   write('config.json', JSON.stringify(changed));
   // Even a manually re-recorded baseline cannot overwrite the published fingerprint.

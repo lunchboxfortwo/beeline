@@ -29,33 +29,37 @@ function pinAt(record, platform) {
   return numericRuntimeVersion(record?.[platform]?.runtimeVersion ?? record?.runtimeVersion);
 }
 
-export function shippedRuntimesFromRecord(record, readFingerprint) {
+function nativeSources(record, platform, readFingerprint) {
   const native = record?.components?.['mobile-native'];
-  const committed = native?.sourceSha ? readFingerprint(native.sourceSha) : null;
-  const builds = record?.storeRuntime?.builds ?? [];
-  const live = record?.storeRuntime?.previouslyLive ?? [];
+  // The beta source contains an iOS pin even though the release uploads only Android.
+  const shippedPlatform = native?.sourceSha && !(platform === 'ios' && native.storeTrack === 'beta');
+  const committed = shippedPlatform ? readFingerprint(native.sourceSha) : null;
+  const entries = [...(record?.storeRuntime?.previouslyLive ?? []), ...(record?.storeRuntime?.builds ?? [])]
+    .filter(entry => entry.platform === platform);
+  return { committed, entries };
+}
+
+function fingerprintFromSources({ committed, entries }, platform, runtime, readFingerprint) {
+  if (pinAt(committed, platform) === runtime && committed.fingerprints?.[platform]) {
+    return committed.fingerprints[platform];
+  }
+  for (const entry of entries.toReversed()) {
+    if (numericRuntimeVersion(entry.runtimeVersion) !== runtime) continue;
+    const sha = entry.evidence?.match(/\(([a-f0-9]{40})\)\s*$/i)?.[1];
+    if (!sha) continue;
+    const built = readFingerprint(sha);
+    if (pinAt(built, platform) === runtime && built.fingerprints?.[platform]) return built.fingerprints[platform];
+  }
+  return undefined;
+}
+
+export function shippedRuntimesFromRecord(record, readFingerprint) {
   return Object.fromEntries(platforms.map(platform => {
-    // Unified release uploads Android only on the beta track. Its source also
-    // contains iOS's current pin, which may still be waiting for a store build.
-    const nativePin = platform === 'ios' && native?.storeTrack === 'beta' ? null : pinAt(committed, platform);
-    const pins = [nativePin, ...[...builds, ...live]
-      .filter(entry => entry.platform === platform)
-      .map(entry => numericRuntimeVersion(entry.runtimeVersion))];
+    const sources = nativeSources(record, platform, readFingerprint);
+    const pins = [pinAt(sources.committed, platform), ...sources.entries.map(entry => numericRuntimeVersion(entry.runtimeVersion))];
     const highest = Math.max(...pins.filter(pin => pin !== null));
     if (!Number.isFinite(highest)) throw new Error(`Release record has no shipped ${platform} runtime.`);
-
-    let fingerprint = highest === nativePin ? committed.fingerprints?.[platform] : undefined;
-    if (!fingerprint) {
-      for (const build of builds.toReversed()) {
-        if (build.platform !== platform || numericRuntimeVersion(build.runtimeVersion) !== highest) continue;
-        const sha = build.evidence?.match(/\(([a-f0-9]{40})\)\s*$/i)?.[1];
-        if (!sha) continue;
-        const built = readFingerprint(sha);
-        if (pinAt(built, platform) !== highest) continue;
-        fingerprint = built.fingerprints?.[platform];
-        if (fingerprint) break;
-      }
-    }
+    const fingerprint = fingerprintFromSources(sources, platform, highest, readFingerprint);
     return [platform, { runtimeVersion: String(highest), fingerprint }];
   }));
 }
@@ -66,13 +70,17 @@ async function githubJson(fetchImpl, url, headers) {
   return response.json();
 }
 
-export async function readPublishedNativeRecord({ repository, token, fetchImpl = fetch }) {
+export async function readPublishedNativeRecord({ repository, token, fetchImpl = fetch, version }) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '')) throw new Error('Set GITHUB_REPOSITORY or use a GitHub origin.');
   const api = `https://api.github.com/repos/${repository}/releases`;
   const auth = token ? { Authorization: `Bearer ${token}` } : {};
-  const releases = await githubJson(fetchImpl, `${api}?per_page=20`, { ...auth, Accept: 'application/vnd.github+json' });
-  const release = publishedReleases(releases, 'next').find(entry => entry.assets?.some(asset => asset.name === RELEASE_RECORD_ASSET));
-  if (!release) throw new Error('No published GitHub release carries release.json.');
+  const headers = { ...auth, Accept: 'application/vnd.github+json' };
+  const releases = version
+    ? [await githubJson(fetchImpl, `${api}/tags/${encodeURIComponent(version)}`, headers)]
+    : await githubJson(fetchImpl, `${api}?per_page=20`, headers);
+  const release = publishedReleases(releases, 'next').find(entry =>
+    (!version || entry.tag_name === version) && entry.assets?.some(asset => asset.name === RELEASE_RECORD_ASSET));
+  if (!release) throw new Error(version ? `No published release.json for ${version}.` : 'No published GitHub release carries release.json.');
   const asset = release.assets.find(entry => entry.name === RELEASE_RECORD_ASSET);
   const url = token ? `${api}/assets/${asset.id}` : asset.browser_download_url;
   const record = await githubJson(fetchImpl, url, { ...auth, Accept: 'application/octet-stream' });
@@ -80,14 +88,38 @@ export async function readPublishedNativeRecord({ repository, token, fetchImpl =
   return record;
 }
 
-export async function readShippedRuntimes({ cwd, recordPath } = {}) {
+async function findPublishedIosFingerprint(record, runtime, readPublished, readFingerprint) {
+  const seen = new Set([record.version]);
+  // A record can retain the observed iOS runtime after losing its source evidence.
+  // Follow the published release chain until that same runtime has a proven source.
+  while (record.supersedes?.version) {
+    const { version, sourceSha: expectedSha } = record.supersedes;
+    if (seen.has(version)) throw new Error(`Published release history repeats ${version}.`);
+    seen.add(version);
+    record = await readPublished(version);
+    if (record.sourceSha !== expectedSha) throw new Error(`Published release ${version} has a different source commit.`);
+    const sources = nativeSources(record, 'ios', readFingerprint);
+    const fingerprint = fingerprintFromSources(sources, 'ios', Number(runtime), readFingerprint);
+    if (fingerprint) return fingerprint;
+  }
+  throw new Error(`No published source could verify shipped ios.runtimeVersion "${runtime}".`);
+}
+
+export async function readShippedRuntimes({ cwd, recordPath, env = process.env, fetchImpl = fetch } = {}) {
   try {
-    const record = recordPath ? JSON.parse(readFileSync(recordPath, 'utf8')) : await readPublishedNativeRecord({
-      repository: process.env.GITHUB_REPOSITORY || git(cwd, 'remote', 'get-url', 'origin')
-        .match(/^(?:https:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([^/]+\/[^/]+?)(?:\.git)?$/i)?.[1],
-      token: process.env.GH_TOKEN || process.env.GITHUB_TOKEN,
-    });
-    return shippedRuntimesFromRecord(record, sha => gitFingerprint(cwd, sha));
+    let repository = env.GITHUB_REPOSITORY;
+    const readPublished = version => {
+      repository ||= git(cwd, 'remote', 'get-url', 'origin')
+        .match(/^(?:https:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([^/]+\/[^/]+?)(?:\.git)?$/i)?.[1];
+      return readPublishedNativeRecord({ repository, token: env.GH_TOKEN || env.GITHUB_TOKEN, fetchImpl, version });
+    };
+    const record = recordPath ? JSON.parse(readFileSync(recordPath, 'utf8')) : await readPublished();
+    const readFingerprint = sha => gitFingerprint(cwd, sha);
+    const shipped = shippedRuntimesFromRecord(record, readFingerprint);
+    if (!shipped.ios.fingerprint && record.components?.['mobile-native']?.storeTrack === 'beta') {
+      shipped.ios.fingerprint = await findPublishedIosFingerprint(record, shipped.ios.runtimeVersion, readPublished, readFingerprint);
+    }
+    return shipped;
   } catch (error) {
     const guidance = recordPath ? `Check ${recordPath} and its source commits.` : 'Check GitHub access or pass --shipped <release.json>.';
     throw new Error(`Cannot resolve shipped store runtimes: ${error.message} ${guidance}`, { cause: error });

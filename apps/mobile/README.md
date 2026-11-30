@@ -63,7 +63,8 @@ npm run fingerprint:write                   # record native changes under the op
 
 To use a downloaded release record, append `-- --shipped /path/to/release.json`
 to either npm script. A write requires a published record to establish the
-shipped runtime.
+shipped runtime. If an Android-only beta record lacks the shipped iOS build's
+source evidence, the gate checks earlier published records on GitHub.
 
 ## Monorepo integration (isolated install)
 
