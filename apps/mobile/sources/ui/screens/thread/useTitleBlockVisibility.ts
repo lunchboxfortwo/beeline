@@ -6,7 +6,7 @@ type Measurable = { measureInWindow?(callback: (x: number, y: number, width: num
 /** The phone transcript's position store: an inverted list, so offset 0 is the newest message. */
 type TranscriptPositions = {
     subscribe(listener: () => void): () => void;
-    getSnapshot(): { metrics: { offset: number; viewportHeight?: number } | null; position: number | null };
+    getSnapshot(): { metrics: { offset: number } | null; travel: number };
 };
 
 /**
@@ -41,8 +41,7 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
     // Where the reader last turned, or how far they have gone since, in the
     // direction the header already follows.
     const turn = useRef<number | null>(null);
-    const lastPosition = useRef<number | null>(null);
-    const lastViewport = useRef<number | null>(null);
+    const lastTravel = useRef<number | null>(null);
     const [collapsed, setCollapsed] = useState(false);
     const [revealed, setRevealed] = useState(false);
     const collapsedRef = useRef(false);
@@ -97,22 +96,15 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
         if (positions) {
             stops.push(positions.subscribe(() => {
                 measure();
-                const { metrics, position } = positions.getSnapshot();
+                const { metrics, travel } = positions.getSnapshot();
                 if (!metrics) return;
-                // Only the reader's own scroll moves `position`; native anchoring
-                // moves the offset alone, and must not read as a scroll up. A
-                // resized viewport (the full header showing or hiding) moves the
-                // offset without the reader too.
-                const viewport = metrics.viewportHeight ?? null;
-                const resized = lastViewport.current !== null && viewport !== lastViewport.current;
-                lastViewport.current = viewport;
-                if (position === lastPosition.current || resized) {
-                    lastPosition.current = position;
-                    turn.current = metrics.offset;
-                    return;
-                }
-                lastPosition.current = position;
-                observeDistance(metrics.offset);
+                // Direction comes from the reader's own travel: it leaves out
+                // native anchoring and frames where the list's geometry changed,
+                // such as the full header resizing the viewport, and keeps
+                // subpixel steps adding up.
+                const step = lastTravel.current === null ? 0 : travel - lastTravel.current;
+                lastTravel.current = travel;
+                if (step !== 0 || turn.current === null) observeDistance(travel);
             }));
         }
         if (Platform.OS === 'web' && typeof window !== 'undefined') {

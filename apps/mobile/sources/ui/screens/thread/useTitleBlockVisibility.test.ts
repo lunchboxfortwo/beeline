@@ -170,6 +170,48 @@ it.each(['android', 'web'] as const)('%s: a full header that re-pins the list to
   positions.dispose();
 });
 
+it.each(['android', 'web'] as const)('%s: sustained subpixel scrolling adds up and changes the header each way', (platform) => {
+  Platform.OS = platform;
+  const positions = createTranscriptScrubberStore();
+  const header = mount(positions);
+  let offset = 400;
+  const scroll = () => act(() => positions.observeScroll({
+    contentOffset: { y: offset }, contentSize: { height: 4000 }, layoutMeasurement: { height: 600 },
+  }));
+  scroll();
+  // Half-point steps: the scrubber's position only moves every few frames.
+  for (let step = 0; step < 40; step++) { offset += 0.5; scroll(); }
+  expect(header.current.expanded).toBe(true);
+  for (let step = 0; step < 40; step++) { offset -= 0.5; scroll(); }
+  expect(header.current.expanded).toBe(false);
+  header.unmount();
+  positions.dispose();
+});
+
+it.each(['android', 'web'] as const)('%s: an older page landing, and the offset correction after it, do not read as a scroll back', (platform) => {
+  Platform.OS = platform;
+  const positions = createTranscriptScrubberStore();
+  const header = mount(positions);
+  let content = 9400;
+  let offset = 8400;
+  const scroll = () => act(() => positions.observeScroll({
+    contentOffset: { y: offset }, contentSize: { height: content }, layoutMeasurement: { height: 600 },
+  }));
+  scroll();
+  for (let step = 0; step < 5; step++) { offset += 6; scroll(); }
+  expect(header.current.expanded).toBe(true);
+  content = 11200; // The page lands; the list settles its offset a frame later.
+  scroll();
+  offset -= 136;
+  scroll();
+  expect(header.current.expanded).toBe(true);
+  offset += 6;
+  scroll();
+  expect(header.current.expanded).toBe(true);
+  header.unmount();
+  positions.dispose();
+});
+
 it('web: captured transcript scrolls reverse immediately, taps expand, and listeners clean up', () => {
   Platform.OS = 'web';
   const listeners = new Set<(event: Event) => void>();
