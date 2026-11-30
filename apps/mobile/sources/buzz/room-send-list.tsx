@@ -286,6 +286,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const contentHeightRef = useRef(0);
   const footerHeightRef = useRef(0);
   const nativeScrollYRef = useRef(0);
+  const hasConfirmedScrollRef = useRef(false);
   const tailPadRef = useRef(tailPad);
   tailPadRef.current = tailPad;
 
@@ -320,8 +321,11 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   };
 
   const getViewportHeight = useCallback(() => {
-    const winHeight = flashListRef.current?.getWindowSize?.()?.height ?? 0;
-    return winHeight > 0 ? winHeight : viewportHeightRef.current;
+    // Prefer the live ScrollView layout/scroll viewport height over FlashList's
+    // cached window size so viewport shrinks (e.g. thinking bar or keyboard)
+    // immediately compute the exact bottom offset.
+    if (viewportHeightRef.current > 0) return viewportHeightRef.current;
+    return flashListRef.current?.getWindowSize?.()?.height ?? 0;
   }, []);
 
   const getContentHeight = useCallback(() => {
@@ -417,33 +421,62 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     [getContentHeight, getRowLayout, getViewportHeight, scrollToBottomSync],
   );
 
-  const mapScrollEvent = useCallback((event: ListScrollEvent): ListScrollEvent => {
-    const native = event.nativeEvent;
-    const nativeY = native.contentOffset?.y ?? 0;
-    const contentH = native.contentSize?.height || contentHeightRef.current;
-    const viewportH = native.layoutMeasurement?.height || viewportHeightRef.current;
-    nativeScrollYRef.current = nativeY;
-    if (native.contentSize?.height) contentHeightRef.current = native.contentSize.height;
-    if (native.layoutMeasurement?.height) viewportHeightRef.current = native.layoutMeasurement.height;
-    const tailY = toTailOffset(nativeY, contentH, viewportH);
-    return {
-      ...event,
-      nativeEvent: {
-        ...native,
-        contentOffset: {
-          ...native.contentOffset,
-          y: tailY,
-        },
-        contentSize: native.contentSize ?? { width: 0, height: contentH },
-        layoutMeasurement: native.layoutMeasurement ?? { width: 0, height: viewportH },
-      },
-    } as ListScrollEvent;
-  }, []);
+  const mapScrollEvent = useCallback(
+    (
+      event: ListScrollEvent,
+      preservePinnedGrowth: boolean,
+    ): { mapped: ListScrollEvent; pinnedGrowthLag: boolean } => {
+      const native = event.nativeEvent;
+      const nativeY = native.contentOffset?.y ?? 0;
+      const contentH = native.contentSize?.height || contentHeightRef.current;
+      const viewportH = native.layoutMeasurement?.height || viewportHeightRef.current;
+      const prevNativeY = nativeScrollYRef.current;
+      const hadConfirmedScroll = hasConfirmedScrollRef.current;
+      nativeScrollYRef.current = nativeY;
+      hasConfirmedScrollRef.current = true;
+      if (native.contentSize?.height) contentHeightRef.current = native.contentSize.height;
+      if (native.layoutMeasurement?.height) viewportHeightRef.current = native.layoutMeasurement.height;
+      const rawTailY = toTailOffset(nativeY, contentH, viewportH);
+      // On a chronological list, growing content at the bottom (live drafts,
+      // tool rows) or a viewport shrink increases rawTailY while nativeY stays
+      // unchanged or increases. Never report that layout lag as a reader
+      // scrolling upward, or observePhoneTailOffset would unpin the tail.
+      const pinnedGrowthLag =
+        preservePinnedGrowth &&
+        rawTailY > 0.5 &&
+        hadConfirmedScroll &&
+        nativeY >= prevNativeY - 0.5 &&
+        Boolean(callbacksRef.current.pinTailOnLayout?.());
+      const tailY = pinnedGrowthLag ? 0 : rawTailY;
+      return {
+        pinnedGrowthLag,
+        mapped: {
+          ...event,
+          nativeEvent: {
+            ...native,
+            contentOffset: {
+              ...native.contentOffset,
+              y: tailY,
+            },
+            contentSize: native.contentSize ?? { width: 0, height: contentH },
+            layoutMeasurement: native.layoutMeasurement ?? { width: 0, height: viewportH },
+          },
+        } as ListScrollEvent,
+      };
+    },
+    [],
+  );
 
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    viewportHeightRef.current = event.nativeEvent.layout.height;
-    callbacksRef.current.onLayout?.(event);
-  }, []);
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      viewportHeightRef.current = event.nativeEvent.layout.height;
+      if (callbacksRef.current.pinTailOnLayout?.()) {
+        scrollToBottomSync(false);
+      }
+      callbacksRef.current.onLayout?.(event);
+    },
+    [scrollToBottomSync],
+  );
 
   const handleContentSizeChange = useCallback(
     (width: number, height: number) => {
@@ -458,15 +491,18 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
 
   const handleScroll = useCallback(
     (event: ListScrollEvent) => {
-      const mapped = mapScrollEvent(event);
+      const { mapped, pinnedGrowthLag } = mapScrollEvent(event, true);
       callbacksRef.current.onScroll?.(mapped);
+      if (pinnedGrowthLag) {
+        scrollToBottomSync(false);
+      }
     },
-    [mapScrollEvent],
+    [mapScrollEvent, scrollToBottomSync],
   );
 
   const handleScrollEndDrag = useCallback(
     (event: ListScrollEvent) => {
-      const mapped = mapScrollEvent(event);
+      const { mapped } = mapScrollEvent(event, false);
       callbacksRef.current.onScrollEndDrag?.(mapped);
     },
     [mapScrollEvent],
@@ -474,7 +510,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
 
   const handleMomentumScrollEnd = useCallback(
     (event: ListScrollEvent) => {
-      const mapped = mapScrollEvent(event);
+      const { mapped } = mapScrollEvent(event, false);
       callbacksRef.current.onMomentumScrollEnd?.(mapped);
     },
     [mapScrollEvent],

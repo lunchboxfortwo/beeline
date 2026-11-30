@@ -381,6 +381,98 @@ it('re-issues the tail scroll on onContentSizeChange when a commit-time scroll c
   expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
 });
 
+it('does not unpin on content-growth or viewport-shrink scroll lag, while still unpinning on real upward scrolls', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preview = new RoomSendPreview();
+  let pinned = true;
+  const reportedOffsets: number[] = [];
+
+  act(() => {
+    renderer = create(
+      <RoomSendList
+        preview={preview}
+        data={[message('two'), message('one')]}
+        renderItem={() => null}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 16, paddingTop: 40 }}
+        pinTailOnLayout={() => pinned}
+        onScroll={(event) => {
+          const tailOffset = event.nativeEvent.contentOffset.y;
+          reportedOffsets.push(tailOffset);
+          pinned = tailOffset <= 24;
+        }}
+      />,
+    );
+  });
+  const list = renderer!.root.findByType('flash-list' as never);
+
+  // Confirm resting at the bottom (1800 - 600 = 1200).
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 1200 },
+        contentSize: { width: 390, height: 1800 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  expect(pinned).toBe(true);
+  flashMock.scrollToOffset.mockClear();
+
+  // Live draft grows by +160pt and emits an onScroll with the old nativeY
+  // against the grown contentSize. That layout lag must not unpin the tail and
+  // must trigger a catch-up scroll to the new bottom (1960 - 600 = 1360).
+  flashMock.childHeight += 160;
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 1200 },
+        contentSize: { width: 390, height: 1960 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  expect(pinned).toBe(true);
+  expect(reportedOffsets.at(-1)).toBe(0);
+  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
+    offset: 1360,
+    animated: false,
+    skipFirstItemOffset: true,
+  });
+
+  // Confirm settling at 1360, then shrink the viewport by 56pt (thinking bar).
+  flashMock.scrollToOffset.mockClear();
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 1360 },
+        contentSize: { width: 390, height: 1960 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+    list.props.onLayout({ nativeEvent: { layout: { width: 390, height: 544 } } });
+  });
+  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
+    offset: 1416,
+    animated: false,
+    skipFirstItemOffset: true,
+  });
+
+  // A real upward scroll decreases nativeY (1360 -> 1000) and unpins immediately.
+  flashMock.scrollToOffset.mockClear();
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 1000 },
+        contentSize: { width: 390, height: 1960 },
+        layoutMeasurement: { width: 390, height: 544 },
+      },
+    });
+  });
+  expect(pinned).toBe(false);
+  expect(reportedOffsets.at(-1)).toBe(416);
+  expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
+});
+
 it('head-aligns short threads while keeping a consistent head gutter across empty and filled states', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const preview = new RoomSendPreview();
