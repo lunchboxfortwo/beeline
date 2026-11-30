@@ -52,6 +52,8 @@ type Props = {
   newMessageBadgeCount: number;
   newestJumpDiscShown: boolean;
   landAtNewestMessage: () => void;
+  /** True on the render before an opening unread or message landing registers. */
+  openingLandingPending?: boolean;
   /** The transcript's first (oldest) block: a thread's title block (header B). */
   leadBlock?: React.ReactNode;
 };
@@ -96,16 +98,18 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   newMessageBadgeCount,
   newestJumpDiscShown,
   landAtNewestMessage,
+  openingLandingPending = false,
   leadBlock,
 }: Props) {
   const pinTailOnLayout = React.useCallback(
     () =>
       !anchoredSegmentActive &&
+      !openingLandingPending &&
       scrollController.isPinnedToTail() &&
       !scrollController.isUserDragging() &&
       !scrollController.isLanding() &&
       !scrollController.isHoldingLanding(),
-    [anchoredSegmentActive, scrollController],
+    [anchoredSegmentActive, openingLandingPending, scrollController],
   );
   const handleLayoutCommitted = React.useCallback(() => {
     if (scrollController.isLanding()) scrollController.observeLayout();

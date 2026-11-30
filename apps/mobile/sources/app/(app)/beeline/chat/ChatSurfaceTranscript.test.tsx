@@ -78,6 +78,97 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
   expect(client.history).toHaveBeenCalledExactlyOnceWith('room', { createdAt: 1000, id: 'newest-0' });
 });
 
+it('suppresses initial tail pin on opening unread landing and aligns the first unread row directly at top', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const rows: ChatDisplayMessage[] = [
+    { id: 'newest', text: 'newest', timestamp: 3, isUser: false },
+    { id: 'unread', text: 'unread', timestamp: 2, isUser: false },
+    { id: 'read', text: 'read', timestamp: 1, isUser: false },
+  ];
+  const frames: Array<() => void> = [];
+  const toRow = vi.fn(() => true);
+  const toNewest = vi.fn();
+  const controller = createTranscriptScrollController<ChatDisplayMessage>({
+    rows: () => rows,
+    rowIndex: (destination, candidates) => candidates.findIndex(row => row.id === destination.messageId),
+    list: () => ({ toRow, toNewest, toOffset() {}, toEstimatedRow() {}, shiftBy() {} }),
+    holdsLanding: () => true,
+    schedule: work => { frames.push(work); },
+  });
+  const noop = () => {};
+  const observedPinAtRender: boolean[] = [];
+  function UnreadOpen() {
+    const [, observePhoneTailOffset, landAtNewestMessage, openingLandingPending] = useChatTranscriptLanding([
+      controller, noop, false, noop, rows, null, false, 'unread', '', 'room-unread-direct',
+      noop, { subscribeCommit: () => noop }, { call: null }, [...rows].reverse(), undefined, undefined,
+      undefined, { current: null }, { current: new Map() }, () => true, null, '', null, noop, false,
+      'idle', { current: null }, noop,
+    ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+    observedPinAtRender.push(!openingLandingPending);
+    return <ChatSurfaceTranscript {...{
+      desktopTranscript: false, transcriptMessages: rows, scrollController: controller,
+      phoneScrollList: {}, starPrompt: { prompt: null }, phoneScrollOffsetRef: { current: 0 },
+      observePhoneTailOffset, landAtNewestMessage, openingLandingPending,
+      transcriptPositions: { observeScroll: noop, observeContentSize: noop, observeVisibleRows: noop },
+      allowOlderHistoryRef: { current: false }, phoneListHeightRef: { current: 600 },
+      phoneUnderfill: { observeListHeight: noop, observeContentHeight: noop },
+      detachedFillMeasuredRef: { current: true }, holdPhoneLanding: noop,
+      renderItem: ({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>,
+    } as unknown as Props} />;
+  }
+  await act(async () => { renderer = create(<UnreadOpen />); });
+  // On the opening render before layout effects run, tail pinning is already suppressed.
+  expect(observedPinAtRender[0]).toBe(false);
+  expect(renderer.root.findByType('RoomSendList').props.pinTailOnLayout()).toBe(false);
+  await act(async () => { while (frames.length) frames.shift()!(); });
+  expect(toRow).toHaveBeenCalledExactlyOnceWith(1, 'unread', 'top');
+  expect(toNewest).not.toHaveBeenCalled();
+});
+
+it('keeps cold-open phone transcripts pinned to the tail through hydration until the reader drags away', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const rows: ChatDisplayMessage[] = [
+    { id: 'newest', text: 'newest', timestamp: 2, isUser: false },
+    { id: 'older', text: 'older', timestamp: 1, isUser: false },
+  ];
+  let displayed: ChatDisplayMessage[] = [];
+  const toNewest = vi.fn();
+  const controller = createTranscriptScrollController<ChatDisplayMessage>({
+    rows: () => displayed,
+    rowIndex: (destination, candidates) => candidates.findIndex(row => row.id === destination.messageId),
+    list: () => ({ toRow: () => true, toNewest, toOffset() {}, toEstimatedRow() {}, shiftBy() {} }),
+    schedule: work => work(),
+  });
+  const noop = () => {};
+  function ColdReadOpen({ messages }: { messages: ChatDisplayMessage[] }) {
+    displayed = messages;
+    const [, observePhoneTailOffset, landAtNewestMessage, openingLandingPending] = useChatTranscriptLanding([
+      controller, noop, false, noop, messages, null, false, null, '', 'room-cold-read',
+      noop, { subscribeCommit: () => noop }, { call: null }, [...messages].reverse(), undefined, undefined,
+      undefined, { current: null }, { current: new Map() }, () => true, null, '', null, noop, false,
+      'idle', { current: null }, noop,
+    ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+    return <ChatSurfaceTranscript {...{
+      desktopTranscript: false, transcriptMessages: messages, scrollController: controller,
+      phoneScrollList: {}, starPrompt: { prompt: null }, phoneScrollOffsetRef: { current: 0 },
+      observePhoneTailOffset, landAtNewestMessage, openingLandingPending,
+      transcriptPositions: { observeScroll: noop, observeContentSize: noop, observeVisibleRows: noop },
+      allowOlderHistoryRef: { current: false }, phoneListHeightRef: { current: 600 },
+      phoneUnderfill: { observeListHeight: noop, observeContentHeight: noop },
+      detachedFillMeasuredRef: { current: true }, holdPhoneLanding: noop,
+      renderItem: ({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>,
+    } as unknown as Props} />;
+  }
+  await act(async () => { renderer = create(<ColdReadOpen messages={[]} />); });
+  const list = () => renderer.root.findByType('RoomSendList');
+  expect(list().props.pinTailOnLayout()).toBe(true);
+  await act(async () => renderer.update(<ColdReadOpen messages={rows} />));
+  expect(list().props.pinTailOnLayout()).toBe(true);
+  // A real reader drag immediately releases the tail pin.
+  act(() => list().props.onScrollBeginDrag());
+  expect(list().props.pinTailOnLayout()).toBe(false);
+});
+
 it('keeps phone transcript non-inverted through draft replacement and arrivals, pinning tail only when eligible (R1)', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });

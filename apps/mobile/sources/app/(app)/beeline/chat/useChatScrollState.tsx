@@ -92,7 +92,6 @@ export function useChatScrollState([
   const scrollController = useTranscriptScrollController<ChatDisplayMessage>({
     list: () => (readDesktopTranscript() ? desktopScrollList : phoneScrollList),
     rows: () => readTranscriptMessagesRef().current,
-    precedingRowStep: () => readDesktopTranscript() ? -1 : 1,
     rowIndex: (destination, rows) =>
       destination.kind === 'firstUnread'
         ? boundaryRowIndex(rows, destination.messageId)

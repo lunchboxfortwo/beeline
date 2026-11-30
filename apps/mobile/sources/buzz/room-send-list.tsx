@@ -242,11 +242,14 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onLayout,
     onContentSizeChange,
     onScroll,
+    onScrollBeginDrag,
     onScrollEndDrag,
     onMomentumScrollEnd,
     onViewableItemsChanged,
     onEndReached,
     onEndReachedThreshold,
+    onWheel,
+    onTouchMove,
     ...props
   },
   ref,
@@ -276,16 +279,23 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     [contentContainerStyle, headAligned],
   );
 
-  // Capture the mount-time tail index once so opening a populated room or
+  // Capture the first non-empty tail index once so opening a populated room or
   // thread engages the newest viewport immediately on first layout.
   const initialScrollIndexRef = useRef<number | undefined>(
     chronologicalData.length > 0 ? chronologicalData.length - 1 : undefined,
   );
+  if (initialScrollIndexRef.current === undefined && chronologicalData.length > 0) {
+    initialScrollIndexRef.current = chronologicalData.length - 1;
+  }
 
   const viewportHeightRef = useRef(0);
   const contentHeightRef = useRef(0);
   const footerHeightRef = useRef(0);
   const nativeScrollYRef = useRef(0);
+  const mvcpShiftPendingRef = useRef(false);
+  const lastCommittedContentHeightRef = useRef(0);
+  const prevChronLengthRef = useRef(chronologicalData.length);
+  const inFlightScrollToIndexRef = useRef<string | null>(null);
   const tailPadRef = useRef(tailPad);
   tailPadRef.current = tailPad;
 
@@ -302,10 +312,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onLayout,
     onContentSizeChange,
     onScroll,
+    onScrollBeginDrag,
     onScrollEndDrag,
     onMomentumScrollEnd,
     onViewableItemsChanged,
     onEndReached,
+    onWheel,
+    onTouchMove,
   });
   callbacksRef.current = {
     pinTailOnLayout,
@@ -313,10 +326,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onLayout,
     onContentSizeChange,
     onScroll,
+    onScrollBeginDrag,
     onScrollEndDrag,
     onMomentumScrollEnd,
     onViewableItemsChanged,
     onEndReached,
+    onWheel,
+    onTouchMove,
   };
 
   const getViewportHeight = useCallback(() => {
@@ -327,23 +343,29 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     return flashListRef.current?.getWindowSize?.()?.height ?? 0;
   }, []);
 
-  const getContentHeight = useCallback(() => {
+  const getComputedContentHeight = useCallback(() => {
     const list = flashListRef.current;
     if (list && chronDataRef.current.length > 0) {
       const dims = list.getChildContainerDimensions?.();
       const firstOffset = list.getFirstItemOffset?.() ?? 0;
       if (dims && dims.height > 0) {
-        const computed = firstOffset + dims.height + footerHeightRef.current + tailPadRef.current;
-        return Math.max(contentHeightRef.current, computed);
+        return firstOffset + dims.height + footerHeightRef.current + tailPadRef.current;
       }
     }
-    return contentHeightRef.current;
+    return 0;
   }, []);
+
+  const getContentHeight = useCallback(() => {
+    const computed = getComputedContentHeight();
+    if (computed > 0) return Math.max(contentHeightRef.current, computed);
+    return contentHeightRef.current;
+  }, [getComputedContentHeight]);
 
   const scrollToBottomSync = useCallback(
     (animated = false) => {
       const list = flashListRef.current;
       if (!list) return;
+      inFlightScrollToIndexRef.current = null;
       const contentH = getContentHeight();
       const viewportH = getViewportHeight();
       const target = Math.max(0, contentH - viewportH);
@@ -357,6 +379,18 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     },
     [getContentHeight, getViewportHeight],
   );
+
+  // Cold open: FlashList mounted with empty data has already marked initial
+  // scroll complete, so drive the first non-empty hydration straight to the
+  // tail when no unread or message landing owns the open.
+  useLayoutEffect(() => {
+    const previous = prevChronLengthRef.current;
+    prevChronLengthRef.current = chronologicalData.length;
+    if (previous === 0 && chronologicalData.length > 0 && callbacksRef.current.pinTailOnLayout?.()) {
+      mvcpShiftPendingRef.current = true;
+      scrollToBottomSync(false);
+    }
+  }, [chronologicalData.length, scrollToBottomSync]);
 
   const getRowLayout = useCallback(
     (rowId: string): RoomSendListRowLayout | undefined => {
@@ -385,6 +419,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       scrollToOffset({ offset, animated = false }) {
         const list = flashListRef.current;
         if (!list) return;
+        inFlightScrollToIndexRef.current = null;
         if (offset <= 0) {
           scrollToBottomSync(animated);
           return;
@@ -401,11 +436,20 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         const baseLen = hasPreviewRef.current ? Math.max(0, rows.length - 1) : rows.length;
         const chronIndex = Math.max(0, Math.min(rows.length - 1, (dataLen > 0 ? baseLen : rows.length) - 1 - index));
         const chronViewPosition = Math.max(0, Math.min(1, 1 - viewPosition));
-        void list.scrollToIndex({
+        const key = `${chronIndex}:${chronViewPosition}:${rows.length}`;
+        if (inFlightScrollToIndexRef.current === key) return;
+        const pending = list.scrollToIndex({
           index: chronIndex,
           viewPosition: chronViewPosition,
           animated,
         });
+        if (pending && typeof (pending as Promise<unknown>).then === 'function') {
+          inFlightScrollToIndexRef.current = key;
+          void (pending as Promise<unknown>).finally(() => {
+            if (inFlightScrollToIndexRef.current === key) inFlightScrollToIndexRef.current = null;
+            callbacksRef.current.onLayoutCommitted?.();
+          });
+        }
       },
       scrollToEnd(params) {
         scrollToBottomSync(Boolean(params?.animated));
@@ -430,20 +474,33 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const contentH = native.contentSize?.height || contentHeightRef.current;
       const viewportH = native.layoutMeasurement?.height || viewportHeightRef.current;
       const prevNativeY = nativeScrollYRef.current;
+      const prevContentH = contentHeightRef.current;
       nativeScrollYRef.current = nativeY;
       if (native.contentSize?.height) contentHeightRef.current = native.contentSize.height;
       if (native.layoutMeasurement?.height) viewportHeightRef.current = native.layoutMeasurement.height;
       const rawTailY = toTailOffset(nativeY, contentH, viewportH);
+      const contentChanged = Boolean(
+        native.contentSize?.height &&
+        prevContentH > 0 &&
+        Math.abs(native.contentSize.height - prevContentH) > 0.5,
+      );
+      if (!preservePinnedGrowth || rawTailY <= 0.5) {
+        mvcpShiftPendingRef.current = false;
+      }
       // On a chronological list, cold-open estimation settle, growing content at
-      // the bottom (live drafts, tool rows), or a viewport shrink increases
-      // rawTailY while nativeY stays unchanged or increases. Never report that
-      // layout lag as a reader scrolling upward, or observePhoneTailOffset would
-      // unpin the tail.
+      // the bottom (live drafts, tool rows), viewport shrinks, or FlashList v2
+      // MVCP layout-measurement shifts can move nativeY relative to contentH
+      // without any user gesture. Never report that layout lag as a reader
+      // scrolling upward, or observePhoneTailOffset would unpin the tail.
+      const layoutShiftActive = mvcpShiftPendingRef.current || contentChanged;
       const pinnedGrowthLag =
         preservePinnedGrowth &&
         rawTailY > 0.5 &&
-        nativeY >= prevNativeY - 0.5 &&
+        (nativeY >= prevNativeY - 0.5 || layoutShiftActive) &&
         Boolean(callbacksRef.current.pinTailOnLayout?.());
+      if (pinnedGrowthLag && nativeY < prevNativeY - 0.5 && !contentChanged) {
+        mvcpShiftPendingRef.current = false;
+      }
       const tailY = pinnedGrowthLag ? 0 : rawTailY;
       return {
         pinnedGrowthLag,
@@ -477,8 +534,12 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
 
   const handleContentSizeChange = useCallback(
     (width: number, height: number) => {
+      const prevHeight = contentHeightRef.current;
       contentHeightRef.current = height;
       if (callbacksRef.current.pinTailOnLayout?.()) {
+        if (height > 0 && Math.abs(height - prevHeight) > 0.5) {
+          mvcpShiftPendingRef.current = true;
+        }
         scrollToBottomSync(false);
       }
       callbacksRef.current.onContentSizeChange?.(width, height);
@@ -495,6 +556,33 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       }
     },
     [mapScrollEvent, scrollToBottomSync],
+  );
+
+  const handleScrollBeginDrag = useCallback(
+    (event: ListScrollEvent) => {
+      mvcpShiftPendingRef.current = false;
+      inFlightScrollToIndexRef.current = null;
+      callbacksRef.current.onScrollBeginDrag?.(event);
+    },
+    [],
+  );
+
+  const handleWheel = useCallback(
+    (event: unknown) => {
+      mvcpShiftPendingRef.current = false;
+      inFlightScrollToIndexRef.current = null;
+      callbacksRef.current.onWheel?.(event);
+    },
+    [],
+  );
+
+  const handleTouchMove = useCallback(
+    (event: unknown) => {
+      mvcpShiftPendingRef.current = false;
+      inFlightScrollToIndexRef.current = null;
+      callbacksRef.current.onTouchMove?.(event);
+    },
+    [],
   );
 
   const handleScrollEndDrag = useCallback(
@@ -518,11 +606,18 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   }, []);
 
   const handleCommitLayoutEffect = useCallback(() => {
+    const computed = getComputedContentHeight();
+    if (computed > 0 && Math.abs(computed - lastCommittedContentHeightRef.current) > 0.5) {
+      lastCommittedContentHeightRef.current = computed;
+      if (callbacksRef.current.pinTailOnLayout?.()) {
+        mvcpShiftPendingRef.current = true;
+      }
+    }
     callbacksRef.current.onLayoutCommitted?.();
     if (callbacksRef.current.pinTailOnLayout?.()) {
       scrollToBottomSync(false);
     }
-  }, [scrollToBottomSync]);
+  }, [getComputedContentHeight, scrollToBottomSync]);
 
   const handleViewableItemsChanged = useCallback(
     (info: {
@@ -595,9 +690,12 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       onLayout={handleLayout}
       onContentSizeChange={handleContentSizeChange}
       onScroll={handleScroll}
+      onScrollBeginDrag={handleScrollBeginDrag}
       onScrollEndDrag={handleScrollEndDrag}
       onMomentumScrollEnd={handleMomentumScrollEnd}
       onViewableItemsChanged={handleViewableItemsChanged}
+      {...(onWheel ? { onWheel: handleWheel } : null)}
+      {...(onTouchMove ? { onTouchMove: handleTouchMove } : null)}
     />
   );
 });

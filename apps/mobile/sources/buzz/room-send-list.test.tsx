@@ -598,6 +598,176 @@ it('opens populated transcripts with a tail-clamping viewOffset and suppresses i
   expect(list().props.initialScrollIndexParams).toBeUndefined();
 });
 
+it('stays pinned to tail through cold-open hydration and negative MVCP measurement shifts, while reader drag/wheel unpins immediately', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preview = new RoomSendPreview();
+  let pinned = true;
+  let dragging = false;
+  const reportedOffsets: number[] = [];
+
+  // Cold open: mounts empty before messages hydrate.
+  act(() => {
+    renderer = create(
+      <RoomSendList
+        preview={preview}
+        data={[]}
+        renderItem={() => null}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 16, paddingTop: 40 }}
+        pinTailOnLayout={() => pinned && !dragging}
+        onScrollBeginDrag={() => { dragging = true; }}
+        onWheel={() => { /* web wheel clears MVCP grace */ }}
+        onScroll={(event) => {
+          const tailOffset = event.nativeEvent.contentOffset.y;
+          reportedOffsets.push(tailOffset);
+          pinned = tailOffset <= 24;
+        }}
+      />,
+    );
+  });
+  const list = () => renderer!.root.findByType('flash-list' as never);
+  expect(list().props.initialScrollIndex).toBeUndefined();
+
+  // Messages hydrate 0 -> 3: drives straight to the tail (1800 - 600 = 1200).
+  act(() => {
+    renderer!.update(
+      <RoomSendList
+        preview={preview}
+        data={[message('three'), message('two'), message('one')]}
+        renderItem={() => null}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 16, paddingTop: 40 }}
+        pinTailOnLayout={() => pinned && !dragging}
+        onScrollBeginDrag={() => { dragging = true; }}
+        onWheel={() => {}}
+        onScroll={(event) => {
+          const tailOffset = event.nativeEvent.contentOffset.y;
+          reportedOffsets.push(tailOffset);
+          pinned = tailOffset <= 24;
+        }}
+      />,
+    );
+  });
+  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
+    offset: 1200,
+    animated: false,
+    skipFirstItemOffset: true,
+  });
+
+  // Confirm resting at 1200, then simulate FlashList measuring an item above
+  // shorter by 300px so MVCP shifts nativeY backward (1200 -> 900) BEFORE
+  // native contentSize shrinks from 1800 to 1500.
+  act(() => {
+    list().props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 1200 },
+        contentSize: { width: 390, height: 1800 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  flashMock.scrollToOffset.mockClear();
+  flashMock.childHeight -= 300;
+  act(() => {
+    list().props.onCommitLayoutEffect();
+    list().props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 900 },
+        contentSize: { width: 390, height: 1800 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  expect(pinned).toBe(true);
+  expect(reportedOffsets.at(-1)).toBe(0);
+
+  // Native contentSize catches up to 1500 and settles at 900 (tailOffset = 0).
+  act(() => {
+    list().props.onContentSizeChange(390, 1500);
+    list().props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 900 },
+        contentSize: { width: 390, height: 1500 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  expect(pinned).toBe(true);
+
+  // A real reader wheel gesture right after a layout commit clears MVCP grace and unpins immediately.
+  flashMock.childHeight += 200;
+  flashMock.scrollToOffset.mockClear();
+  act(() => {
+    list().props.onCommitLayoutEffect();
+    list().props.onWheel({});
+    list().props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 600 },
+        contentSize: { width: 390, height: 1500 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  expect(pinned).toBe(false);
+  expect(reportedOffsets.at(-1)).toBe(300);
+
+  // Re-pin and verify native drag also unpins immediately even during a layout commit.
+  pinned = true;
+  act(() => {
+    list().props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 900 },
+        contentSize: { width: 390, height: 1500 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  flashMock.childHeight += 100;
+  act(() => {
+    list().props.onCommitLayoutEffect();
+    list().props.onScrollBeginDrag({});
+    list().props.onScroll({
+      nativeEvent: {
+        contentOffset: { y: 700 },
+        contentSize: { width: 390, height: 1500 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    });
+  });
+  expect(pinned).toBe(false);
+  expect(reportedOffsets.at(-1)).toBe(200);
+});
+
+it('deduplicates in-flight FlashList scrollToIndex promises and re-notifies layout commit on completion', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preview = new RoomSendPreview();
+  const ref = React.createRef<RoomSendListRef>();
+  const onLayoutCommitted = vi.fn();
+  let resolveScroll!: () => void;
+  flashMock.scrollToIndex.mockImplementationOnce(() => new Promise<void>(resolve => { resolveScroll = resolve; }));
+
+  act(() => {
+    renderer = create(
+      <RoomSendList
+        ref={ref}
+        preview={preview}
+        data={[message('newest'), message('unread'), message('oldest')]}
+        renderItem={() => null}
+        onLayoutCommitted={onLayoutCommitted}
+      />,
+    );
+  });
+
+  // Two rapid calls for the same unmeasured target while FlashList's async scrollToIndex is in flight.
+  ref.current!.scrollToIndex({ index: 1, viewPosition: 1, animated: false });
+  ref.current!.scrollToIndex({ index: 1, viewPosition: 1, animated: false });
+  expect(flashMock.scrollToIndex).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    resolveScroll();
+    await Promise.resolve();
+  });
+  expect(onLayoutCommitted).toHaveBeenCalledTimes(1);
+});
+
 it('discards a departing preview cleanly on dispose and accepts the next visit after activate', async () => {
   const preview = new RoomSendPreview();
   await preview.show(message('first'));

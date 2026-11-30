@@ -67,7 +67,6 @@ function desktop() {
   const frames: Array<() => void> = [];
   const controller = createTranscriptScrollController({
     rows: () => rows,
-    precedingRowStep: () => -1,
     rowIndex: (destination, items) => items.findIndex(item => item.id === destination.messageId),
     list: () => ({ toNewest, toRow, shiftBy, toOffset: noop, toEstimatedRow: noop }),
     schedule: work => frames.push(work),
@@ -206,7 +205,7 @@ it('yields to an unread landing registered earlier in the same commit', async ()
   chat.resize('viewport');
   expect(chat.toNewest).not.toHaveBeenCalled();
   for (const frame of chat.frames) frame();
-  expect(chat.toRow).toHaveBeenCalledWith(0, 'oldest', 'top');
+  expect(chat.toRow).toHaveBeenCalledWith(1, 'unread', 'top');
 });
 
 it('leaves an explicit message open alone while the jump is pending', async () => {

@@ -293,7 +293,7 @@ export function BuzzChatSurface({
     observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
   ]);
   const [
-    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage,
+    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage, openingLandingPending,
   ] = useChatTranscriptLanding([
     scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor,
     transcriptMessages, transcriptJump, isCorner, firstUnreadMessageId, messageAnchorId, decodedId,
@@ -560,6 +560,7 @@ export function BuzzChatSurface({
   newMessageBadgeCount={newMessageBadgeCount}
   newestJumpDiscShown={newestJumpDiscShown}
   landAtNewestMessage={landAtNewestMessage}
+  openingLandingPending={openingLandingPending}
   leadBlock={threadHeader.titleBlock}
 />
 

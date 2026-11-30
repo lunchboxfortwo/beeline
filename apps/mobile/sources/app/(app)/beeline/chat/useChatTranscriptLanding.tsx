@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { Platform } from 'react-native';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { roomOpenLandsOnTail, useScrollFollowOnArrival } from '@/buzz/room-scroll-follow';
@@ -50,6 +50,7 @@ export function useChatTranscriptLanding([
   landAtOwnSend: (messageId: string) => void,
   observePhoneTailOffset: (offsetY: number) => void,
   landAtNewestMessage: () => void,
+  openingLandingPending: boolean,
 ] {
 
   // Pinned? Native offset 0 is the visual bottom of the inverted list. iOS
@@ -91,14 +92,30 @@ export function useChatTranscriptLanding([
   );
   const residentBoundary = React.useMemo(() => Boolean(openingBoundary && (!desktopTranscript ||
     boundaryRowIndex(foldedMessages, openingBoundary) >= 0)), [openingBoundary, desktopTranscript, foldedMessages]);
+  const lastObservedAnchorRef = useRef<string | null>(null);
+  const lastRequestedBoundaryRef = useRef<string | null>(null);
+  const anchorKey = messageAnchorId ? `${decodedId}:${messageAnchorId}` : null;
+  const boundaryKey =
+    residentBoundary && firstUnreadMessageId && !messageAnchorId
+      ? `${decodedId}:${firstUnreadMessageId}`
+      : null;
+  // True on the render before layout effects register an unread or message
+  // landing so RoomSendList suppresses its mount-time initial tail scroll.
+  const openingLandingPending = Boolean(
+    (anchorKey && lastObservedAnchorRef.current !== anchorKey) ||
+    (boundaryKey && lastRequestedBoundaryRef.current !== boundaryKey),
+  );
   useLayoutEffect(() => {
-    if (messageAnchorId) scrollController.observeTailPinned(false);
-  }, [messageAnchorId, scrollController]);
+    if (!anchorKey) return;
+    lastObservedAnchorRef.current = anchorKey;
+    scrollController.observeTailPinned(false);
+  }, [anchorKey, scrollController]);
 
   useLayoutEffect(() => {
-    if (!residentBoundary || !firstUnreadMessageId || messageAnchorId) return;
+    if (!boundaryKey || !firstUnreadMessageId) return;
+    lastRequestedBoundaryRef.current = boundaryKey;
     scrollController.request({ kind: 'firstUnread', messageId: firstUnreadMessageId });
-  }, [decodedId, firstUnreadMessageId, residentBoundary, messageAnchorId, scrollController]);
+  }, [boundaryKey, firstUnreadMessageId, scrollController]);
 
   // The disc's one job. It lands on the tail itself rather than on a queued
   // boundary row, so a reader who is merely re-reading history — no queue at
@@ -228,6 +245,6 @@ export function useChatTranscriptLanding([
     loadNewerTranscriptMessages,
   ]);
   return [
-    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage,
+    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage, openingLandingPending,
   ];
 }
