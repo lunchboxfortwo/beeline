@@ -203,6 +203,13 @@ function extractCommand(call: ToolCallEntry): string | undefined {
   return undefined;
 }
 
+/** Redacted command text for a live step, withheld on credential paths like the stored step. */
+export function liveToolCommand(call: ToolCallEntry): string | undefined {
+  const masked = maskCredentialResult(call);
+  const identity = `${masked.name ?? ''} ${masked.title ?? ''} ${JSON.stringify(masked.rawInput ?? {})} ${JSON.stringify(masked.locations ?? [])}`;
+  return CREDENTIAL_IDENTITY_PATTERN.test(identity) ? undefined : extractCommand(masked);
+}
+
 function extractSummary(args: Record<string, unknown> | undefined): string | undefined {
   if (!args) return undefined;
   const raw =

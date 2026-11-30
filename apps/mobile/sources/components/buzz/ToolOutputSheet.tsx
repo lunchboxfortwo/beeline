@@ -59,6 +59,7 @@ export type ToolOutputSheetProps = {
   terminalOnly?: boolean;
   requester?: string;
   fileChange?: boolean;
+  commandMissing?: boolean;
   lookup?: ToolIdentityLookup;
   error?: string | null;
   outputHidden?: boolean;
@@ -116,6 +117,7 @@ export function ToolOutputSheet({
   terminalOnly,
   requester,
   fileChange,
+  commandMissing,
   lookup,
   outputHidden,
   error,
@@ -156,6 +158,7 @@ export function ToolOutputSheet({
         outputHidden,
         requester,
         fileChange,
+        commandMissing,
         lookup,
       }),
     [
@@ -181,6 +184,7 @@ export function ToolOutputSheet({
       outputHidden,
       requester,
       fileChange,
+      commandMissing,
       lookup,
     ],
   );

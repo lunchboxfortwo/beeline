@@ -7,7 +7,7 @@ import {
   type ToolIdentityLookup,
 } from './tool-identity-lookup';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
-import { fileChangeNotCapturedBlock } from './tool-file-change';
+import { emptyCaptureOptions, withCaptureGap } from './tool-capture-gaps';
 import {
   cleanToolOutputText,
   formatBytesCompact,
@@ -458,6 +458,7 @@ export function buildToolSheetPresentation(params: {
   outputHidden?: boolean;
   requester?: string;
   fileChange?: boolean;
+  commandMissing?: boolean;
   lookup?: ToolIdentityLookup;
 }): ToolSheetPresentation {
   const inputObj = parseInputObject(params.input);
@@ -585,9 +586,7 @@ export function buildToolSheetPresentation(params: {
       finalBadges.push({ label: 'Sanitized', tone: 'muted' });
     }
     const finalRaw = opts.rawTextOverride ?? rawText;
-    // An edit or write with output but no diff still says its change was not captured.
-    const noChange = params.fileChange && !opts.blocks.some((b) => b.kind === 'diff' || (b.kind === 'empty' && b.heading.startsWith('Change not captured')));
-    if (noChange) opts.blocks = [...opts.blocks, fileChangeNotCapturedBlock(params.files?.[0]?.path, params.outcome === 'running')];
+    opts.blocks = withCaptureGap(opts.blocks, params);
     return {
       title: opts.titleOverride ?? title,
       subtitle: opts.subtitleOverride ?? subtitle,
@@ -893,10 +892,6 @@ export function buildToolSheetPresentation(params: {
     const summaryAddsDetail = Boolean(
       shownSummary && shownSummary.replace(/\s+/g, ' ') !== title.replace(/\s+/g, ' '),
     );
-    if (params.fileChange) {
-      const block = fileChangeNotCapturedBlock(params.files?.[0]?.path, params.outcome === 'running');
-      return finalize({ blocks: [block], rawLabel: 'Raw arguments' });
-    }
     if (params.outcome === 'running' && !params.command?.trim() && !params.input?.trim()) {
       return finalize({
         blocks: summaryAddsDetail ? [{ kind: 'caption', text: shownSummary! }] : [],
@@ -929,6 +924,8 @@ export function buildToolSheetPresentation(params: {
         rawTextOverride: rawText || shownSummary,
       });
     }
+    const gapOptions = emptyCaptureOptions(params);
+    if (gapOptions) return finalize(gapOptions);
     const heading = params.signal
       ? `Signalled · ${params.signal}`
       : params.outcome === 'failure'

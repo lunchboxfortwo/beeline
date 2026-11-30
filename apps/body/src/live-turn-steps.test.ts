@@ -64,6 +64,24 @@ it('publishes each completed step before the prompt returns and omits it from th
   expect(execute).toHaveBeenCalledTimes(2);
 });
 
+it('carries the redacted command of a running command step, and withholds it on credential paths', () => {
+  const turn = { agentId: 'agent', roomId: 'room', requestId: 'turn', activityGeneration: 'first' };
+  const publish = vi.fn();
+  const tracker = new ActiveToolSteps(turn, publish);
+  const bash = { id: 'bash', kind: 'execute', status: 'in_progress', rawInput: { command: 'npm test -- --run' } };
+  tracker.accept(bash);
+  const id = publish.mock.calls[0]![0].id;
+  expect(publish).toHaveBeenLastCalledWith({ id, kind: 'command', command: 'npm test -- --run' });
+  tracker.accept({ ...bash, status: 'completed' });
+  expect(publish).toHaveBeenLastCalledWith({ id, kind: 'command', command: 'npm test -- --run', outcome: 'success' });
+  const secret = new ActiveToolSteps({ ...turn, activityGeneration: 'second' }, publish);
+  secret.accept({ id: 'cat', kind: 'execute', status: 'in_progress', rawInput: { command: 'cat ~/.aws/credentials' } });
+  expect(publish.mock.calls.at(-1)![0]).not.toHaveProperty('command');
+  const token = new ActiveToolSteps({ ...turn, activityGeneration: 'third' }, publish);
+  token.accept({ id: 'curl', kind: 'execute', status: 'in_progress', rawInput: { command: 'curl -H "Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"' } });
+  expect(JSON.stringify(publish.mock.calls.at(-1))).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789');
+});
+
 it('retains a failed live write in the final history', async () => {
   const execute = vi.fn().mockRejectedValue(new Error('disconnected'));
   const stream = new LiveTurnSteps({ execute } as unknown as DaemonApiClient, {

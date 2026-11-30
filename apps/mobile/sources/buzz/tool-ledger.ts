@@ -71,6 +71,8 @@ export type ToolLedgerLine = {
   verb?: string;
   /** True for an edit or write step, whose sheet shows the change or says it was not captured. */
   fileChange?: true;
+  /** True for a live command step that arrived without its command text. */
+  commandMissing?: true;
   outcome: 'running' | 'success' | 'failure';
   /** Distilled failure reason; undefined on success. */
   reason?: string;
@@ -112,6 +114,8 @@ export function liveToolLedgerLine(step: ActiveToolStep): ToolLedgerLine {
     glyph: GLYPH_TOOL,
     outcome: step.outcome ?? 'running',
     inspectable: true,
+    ...(step.command ? { command: step.command } : {}),
+    ...(!step.command && (step.kind === 'command' || step.kind === 'build') ? { commandMissing: true as const } : {}),
     ...(step.progress !== undefined ? { summary: `${step.progress}% complete` } : {}),
   };
 }
