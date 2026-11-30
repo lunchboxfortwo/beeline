@@ -65,8 +65,11 @@ it('keeps the bar slim, and gives it the title with a work-state glyph once the 
   const chat = byTestID(tree, 'thread-chat-link')[0];
   expect(chat.props).toMatchObject({
     accessible: true, accessibilityRole: 'button', accessibilityLabel: 'Open chat #beeline',
-    minHeight: 44, minWidth: 44,
+    minWidth: 44,
   });
+  // The chat row is one text line tall; the 44pt tap target comes from hit slop so no band sits above the title.
+  expect(chat.props.minHeight).toBeUndefined();
+  expect(19 + chat.props.hitSlop.top + chat.props.hitSlop.bottom).toBe(44);
   expect(chat.findByType('T').props.children).toBe('#beeline');
   expect(chat.findByType('T').props.color).toBe('secondary');
   expect(chat.findAllByType('Glyph')).toHaveLength(0);
