@@ -77,7 +77,7 @@ it('COMPOSER-SIZE-1: settles ref measurements, grows and shrinks, then sends the
 it.each([false, true])('COMPOSER-KEYBOARD-1: desktop=%s, only the phone chrome lets the list give up height', (desktop) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const props = {
-    commandController: {}, desktopExperience: desktop, mentionMenuVisible: true, keyboardHeight: 300,
+    commandController: {}, desktopExperience: desktop, mentionMenuVisible: true, keyboardOpen: true,
     mentionSuggestions: { matches: [], overflow: 18 }, personProfileByPubkey: new Map(),
     pendingAttachments: [{ uri: 'file:///29819.jpg', name: '29819.jpg', mimeType: 'image/jpeg', size: 1 }],
     pendingAttachmentsRef: { current: [{ uri: 'file:///29819.jpg', name: '29819.jpg', mimeType: 'image/jpeg', size: 1 }] },

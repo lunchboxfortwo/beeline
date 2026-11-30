@@ -13,7 +13,11 @@ const flashMock = vi.hoisted(() => ({
   childHeight: 1744,
 }));
 
+const platform = vi.hoisted(() => ({ OS: 'android' }));
+vi.mock('../../modules/chat-chrome', () => ({ ChatChromeHost: 'ChatChromeHost' }));
+vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView' }));
 vi.mock('react-native', () => ({
+  Platform: platform,
   StyleSheet: {
     flatten: (style: unknown) => {
       if (!style) return {};
@@ -46,6 +50,7 @@ vi.mock('tamagui', () => ({
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
+import { IOSChatScrollView } from '@/ui/grammar-chat-keyboard';
 import { RoomSendList, RoomSendPreview, type RoomSendListRef } from './room-send-list';
 
 const message = (id: string, text = id): ChatDisplayMessage => ({
@@ -91,7 +96,7 @@ it('transitions 0 -> 1 -> 2 messages in single-pass chronological order without 
   const list = () => renderer!.root.findByType('flash-list' as never);
 
   // Empty chat: chronological (no inverted prop), bottom-anchored flex container, empty state shown.
-  expect(list().props.inverted).toBeUndefined();
+  expect(list().props.inverted).toBe(false);
   expect(list().props.data).toEqual([]);
   expect(list().props.ListEmptyComponent).toBe(empty);
   expect(list().props.contentContainerStyle).toEqual({
@@ -112,7 +117,7 @@ it('transitions 0 -> 1 -> 2 messages in single-pass chronological order without 
     settled = preview.show(message('pending-1', 'Hello'));
   });
   await settled;
-  expect(list().props.inverted).toBeUndefined();
+  expect(list().props.inverted).toBe(false);
   expect(list().props.data.map((m: ChatDisplayMessage) => m.id)).toEqual(['pending-1']);
   expect(list().props.ListEmptyComponent).toBeNull();
   expect(list().props.keyExtractor(list().props.data[0], 0)).toBe('pending-1');
@@ -609,4 +614,83 @@ it('discards a departing preview cleanly on dispose and accepts the next visit a
   expect(preview.snapshot()?.message.id).toBe('second');
   preview.remove('second');
   expect(preview.snapshot()).toBeNull();
+});
+
+it('passes live chrome padding and keyboard lift behavior only to the native scroll component', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const padding = { value: 54 } as import('react-native-reanimated').SharedValue<number>;
+  const preview = new RoomSendPreview();
+  const ref = React.createRef<RoomSendListRef>();
+  const render = () => <RoomSendList ref={ref} data={[]} preview={preview} pinTailOnLayout={() => true} extraContentPadding={padding} keyboardOffset={24} />;
+  try {
+    act(() => { renderer = create(render()); });
+    const list = () => renderer!.root.findByType('flash-list');
+    expect(list().props.renderScrollComponent).toBe('KeyboardChatScrollView');
+    expect(list().props.extraContentPadding).toBe(padding);
+    expect(list().props.offset).toBe(24);
+    expect(list().props.keyboardLiftBehavior).toBe('whenAtEnd');
+    expect(list().props.freeze).toBe(true);
+    expect(list().props.onContentInsetChange).toBeUndefined();
+    act(() => list().props.onNativeChromeInset({ bottom: 240 }));
+    expect(ref.current?.getViewportHeight()).toBe(360);
+    // Android reports the final inset before the native scroll reaches it.
+    // A second intermediate frame must not jump ahead to the final offset.
+    const scroll = (y: number) => list().props.onScroll({ nativeEvent: {
+      contentOffset: { y }, contentSize: { height: 1800 }, layoutMeasurement: { height: 600 },
+    } });
+    act(() => scroll(1260));
+    flashMock.scrollToOffset.mockClear();
+    act(() => scroll(1300));
+    expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
+    expect(list().props.ScrollViewComponent).toBeDefined();
+    expect(list().props.chromePadding).toBe(padding);
+    platform.OS = 'ios';
+    act(() => renderer!.update(render()));
+    expect(list().props.ScrollViewComponent).toBe(IOSChatScrollView);
+    expect(list().props.chromePadding).toBe(padding);
+    expect(list().props.keyboardOffset).toBe(24);
+    expect(list().props.freeze).toBeUndefined();
+    expect(list().props.onContentInsetChange).toBeTypeOf('function');
+    expect(list().props.extraContentPadding).toBe(padding);
+    platform.OS = 'web';
+    act(() => renderer!.update(render()));
+    expect(list().props.renderScrollComponent).toBeUndefined();
+    expect(list().props.extraContentPadding).toBeUndefined();
+  } finally {
+    platform.OS = 'android';
+  }
+});
+
+it('keeps native jumps, row visibility and keyboard lift in visible transcript coordinates', () => {
+  const ref = React.createRef<RoomSendListRef>();
+  const padding = { value: 80 } as import('react-native-reanimated').SharedValue<number>;
+  const data = [message('new'), message('old')];
+  const viewable = vi.fn();
+  const onScroll = vi.fn();
+  flashMock.layouts.set(0, { x: 0, y: 0, width: 390, height: 100, isHeightMeasured: true });
+  flashMock.layouts.set(1, { x: 0, y: 520, width: 390, height: 100, isHeightMeasured: true });
+  act(() => {
+    renderer = create(<RoomSendList ref={ref} data={data} preview={new RoomSendPreview()}
+      extraContentPadding={padding} keyboardPinThreshold={8} onScroll={onScroll} onViewableItemsChanged={viewable} />);
+  });
+  const list = () => renderer!.root.findByType('flash-list');
+  act(() => {
+    list().props.onNativeChromeInset({ bottom: 240 });
+    list().props.onViewableItemsChanged({
+      viewableItems: [data[1], data[0]].map((item, index) => ({ key: item.id, item, index, isViewable: true })),
+      changed: [],
+    });
+  });
+  expect(viewable.mock.lastCall?.[0].viewableItems.map((token: { key: string }) => token.key)).toEqual(['old']);
+  act(() => list().props.onScroll({ nativeEvent: {
+    contentOffset: { y: 1200 }, contentSize: { height: 1800 }, layoutMeasurement: { height: 600 },
+  } }));
+  expect(onScroll.mock.lastCall?.[0].nativeEvent.contentOffset.y).toBe(240);
+  expect(list().props.keyboardLiftBehavior).toBe('never');
+  expect(ref.current?.getContentHeight()).toBe(1800);
+  expect(ref.current?.getRowLayout('new')).toEqual({ y: 1164, height: 100 });
+  act(() => ref.current?.scrollToEnd());
+  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({ offset: 1440, animated: false, skipFirstItemOffset: true });
+  act(() => ref.current?.scrollToIndex({ index: 0, viewPosition: 0.5 }));
+  expect(flashMock.scrollToIndex).toHaveBeenLastCalledWith({ index: 1, viewPosition: 0.5, viewOffset: 120, animated: false });
 });

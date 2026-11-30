@@ -15,6 +15,7 @@ vi.mock('tamagui', () => ({ YStack: 'YStack' }));
 vi.mock('@/ui/grammar', async () => {
   const { createElement } = await import('react');
   return {
+    KeyboardChatControls: 'KeyboardChatControls',
     DesktopScroll: 'DesktopScroll',
     ListPad: ({ list, x: _x, y: _y, emptyGrow: _grow, ...rest }: any) => createElement(list, rest),
   };
@@ -99,7 +100,10 @@ it('keeps phone transcript non-inverted through draft replacement and arrivals, 
     scrollController, phoneScrollList: {}, starPrompt: { prompt: null },
     renderItem: ({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>,
   } as unknown as Props;
-  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+  const chromeHeight = { value: 62 } as NonNullable<Props['chromeHeight']>;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} chromeHeight={chromeHeight} />); });
+  expect(renderer.root.findByType('RoomSendList').props.extraContentPadding).toBe(chromeHeight);
+  expect(renderer.root.findByType('KeyboardChatControls').props.chromeHeight).toBe(chromeHeight);
   for (const messages of [props.transcriptMessages, [row('committed'), ...history], [row('next-draft'), row('committed'), ...history]]) {
     act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={messages} />));
     const list = renderer.root.findByType('RoomSendList');

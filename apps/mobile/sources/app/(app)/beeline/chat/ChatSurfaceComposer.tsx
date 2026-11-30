@@ -52,7 +52,7 @@ type Props = {
   runSlashVerb: (verb: BuiltInSlashVerbId) => void;
   mentionMenuVisible: boolean;
   highlightedMentionIndex: number;
-  keyboardHeight: number;
+  keyboardOpen: boolean;
   mentionSuggestions: { matches: RoomRosterParticipant[]; overflow: number; };
   selectMention: (participant: RoomMemberOption) => void;
   personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>;
@@ -137,7 +137,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
   runSlashVerb,
   mentionMenuVisible,
   highlightedMentionIndex,
-  keyboardHeight,
+  keyboardOpen,
   mentionSuggestions,
   selectMention,
   personProfileByPubkey,
@@ -342,7 +342,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                     {mentionMenuVisible && (
                       <MentionSuggestionMenu
                         highlightedIndex={highlightedMentionIndex}
-                        keyboardOpen={keyboardHeight > 0}
+                        keyboardOpen={keyboardOpen}
                         matches={mentionSuggestions.matches}
                         onSelect={selectMention}
                         overflow={mentionSuggestions.overflow}
@@ -356,7 +356,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                           highlightedMentionIndex,
                           channelSuggestions.matches.length - 1,
                         )}
-                        keyboardOpen={keyboardHeight > 0}
+                        keyboardOpen={keyboardOpen}
                         matches={channelSuggestions.matches}
                         onSelect={selectChannel}
                         overflow={channelSuggestions.overflow}

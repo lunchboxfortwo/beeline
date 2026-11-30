@@ -553,11 +553,20 @@
     "components/UpdateReadyPrompt.tsx": [
       "UpdateReadyPrompt"
     ],
+    "ui/grammar-chat-keyboard.tsx": [
+      "AndroidChatScrollView",
+      "IOSChatScrollView",
+      "list"
+    ],
     "ui/grammar-image.tsx": [
       "PixelImage"
     ],
     "ui/grammar-overlay.tsx": [
       "KeyboardBody",
+      "KeyboardChatBody",
+      "KeyboardChatControls",
+      "KeyboardChatFooter",
+      "NativeChatFooter",
       "OverlaySheet",
       "SheetFrame",
       "SheetKeyboardBody",
@@ -593,6 +602,9 @@
       "Indent",
       "Inked",
       "KeyboardBody",
+      "KeyboardChatBody",
+      "KeyboardChatControls",
+      "KeyboardChatFooter",
       "ListPad",
       "Motion",
       "MotionLayer",
