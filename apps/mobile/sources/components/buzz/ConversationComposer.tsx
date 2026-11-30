@@ -13,6 +13,7 @@ import {
   type TextInputKeyPressEventData,
   type TextInputSelectionChangeEventData,
 } from 'react-native';
+import { getComposerInput } from '../../../modules/composer-input';
 import { runOnUISync } from 'react-native-worklets';
 import { dispatchCommand, useAnimatedRef, useEvent, useSharedValue } from 'react-native-reanimated';
 import { useWindowDimensions } from '@/ui/window-dimensions';
@@ -69,6 +70,19 @@ function useNativeInputEvents(
     if (Platform.OS === 'web' || !revision || !fieldMounted) return;
     const tag = findNodeHandle(input.current);
     if (tag == null) return;
+    const androidInput = Platform.OS === 'android' ? getComposerInput() : null;
+    if (androidInput) {
+      revision.replaceNativeText = text => {
+        const applied = androidInput.replaceText(tag, text);
+        if (applied === null) return;
+        consumed.current = applied;
+        replacedRevision.current = revision.current;
+      };
+      return () => {
+        replacedRevision.current = null;
+        delete revision.replaceNativeText;
+      };
+    }
     nativeInput(input.current);
     count.value = 0;
     // Register on the existing TextInput, as Reanimated's useScrollOffset does.

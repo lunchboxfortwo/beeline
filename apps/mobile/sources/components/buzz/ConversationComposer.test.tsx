@@ -7,9 +7,10 @@ vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismis
 const nativeChanges = vi.hoisted(() => ({
   count: { value: -1, get() { return this.value; } },
   handle: undefined as undefined | ((event: { eventCount: number }) => void),
-  input: vi.fn(), dispatch: vi.fn(),
+  input: vi.fn(), dispatch: vi.fn(), replace: vi.fn(),
   registration: { workletEventHandler: { registerForEvents: vi.fn(), unregisterFromEvents: vi.fn() } },
 }));
+vi.mock('expo-modules-core', () => ({ requireOptionalNativeModule: () => ({ replaceText: nativeChanges.replace }) }));
 vi.mock('react-native-worklets', () => ({ runOnUISync: (fn: Function, ...args: unknown[]) => fn(...args) }));
 vi.mock('react-native-reanimated', () => ({
   useAnimatedRef: () => nativeChanges.input,
@@ -111,10 +112,12 @@ it.each(['android', 'ios'] as const)('accepts a fresh %s edit before the send re
   const input = () => tree.root.findByType('NativeTypeInput' as any);
   const original = input();
   for (let send = 0; send < 2; send++) {
-    nativeChanges.handle!({ eventCount: send * 2 });
+    if (os === 'ios') nativeChanges.handle!({ eventCount: send * 2 });
+    else nativeChanges.replace.mockReturnValueOnce(send * 2);
     nativeRevision.current = ++revision;
     nativeRevision.replaceNativeText!('');
-    expect(nativeChanges.dispatch).toHaveBeenLastCalledWith(nativeChanges.input, 'setTextAndSelection', [send * 2, '', 0, 0]);
+    if (os === 'android') expect(nativeChanges.replace).toHaveBeenLastCalledWith(42, '');
+    else expect(nativeChanges.dispatch).toHaveBeenLastCalledWith(nativeChanges.input, 'setTextAndSelection', [send * 2, '', 0, 0]);
     const stale = { nativeEvent: { eventCount: send * 2, text: 'sent' } };
     input().props.onChange(stale);
     const fresh = { nativeEvent: { eventCount: send * 2 + 1, text: 'n' } };
@@ -127,6 +130,47 @@ it.each(['android', 'ios'] as const)('accepts a fresh %s edit before the send re
   }
   expect(onChangeText.mock.calls).toEqual([['n'], ['n']]);
   act(() => tree.unmount());
+});
+
+it('fences an Android IME edit made while the replacement is queued', () => {
+  Platform.OS = 'android';
+  const revision = { current: 0 } as { current: number; replaceNativeText?(text: string): void };
+  const onChangeText = vi.fn();
+  let tree: ReturnType<typeof create>;
+  act(() => { tree = create(<ConversationComposer {...props} value="sent" inputRevision={0}
+    nativeInputRevision={revision} isInputRevisionCurrent={r => r === revision.current} onChangeText={onChangeText} />); });
+  const deliver = tree.root.findByType('NativeTypeInput' as any).props.onChange;
+  let nativeCount = 4;
+  let nativeText = 'sent';
+  const imeEdit = () => {
+    nativeText += '!';
+    return { nativeEvent: { text: nativeText, eventCount: ++nativeCount } };
+  };
+  let queuedEdit!: ReturnType<typeof imeEdit>;
+  // Android rejects a Fabric command whose count predates an IME edit.
+  nativeChanges.dispatch.mockImplementationOnce((_ref, _name, [count, text]) => {
+    queuedEdit = imeEdit();
+    if (count >= nativeCount) nativeText = text;
+  });
+  nativeChanges.replace.mockImplementationOnce((_tag, text) => {
+    queuedEdit = imeEdit();
+    nativeText = text;
+    return ++nativeCount;
+  });
+  try {
+    nativeChanges.handle!({ eventCount: nativeCount });
+    revision.current++;
+    revision.replaceNativeText!('');
+    deliver(queuedEdit);
+    expect(onChangeText).not.toHaveBeenCalled();
+    expect(nativeText).toBe('');
+    deliver({ nativeEvent: { text: 'sent', eventCount: ++nativeCount } });
+    expect(onChangeText.mock.calls).toEqual([['sent']]);
+  } finally {
+    nativeChanges.dispatch.mockReset();
+    nativeChanges.replace.mockReset();
+    act(() => tree.unmount());
+  }
 });
 
 it('shrinks the web textarea in the deletion commit and reports each size once', () => {
