@@ -78,7 +78,7 @@ describe('Talk to agent', () => {
         // In flow above the pill: no absolute offset computed from an earlier pill height.
         expect(transcript.props.position).toBeUndefined();
         expect(transcript.props.bottom).toBeUndefined();
-        expect(transcript.props).toMatchObject({ marginBottom: 9, flexShrink: 1, maxHeight: 300 });
+        expect(transcript.props).toMatchObject({ marginBottom: "2", flexShrink: 1, maxHeight: 300 });
         const pill = byId('viewer-conversation-pill');
         expect(pill.props.onLayout).toBeUndefined();
         // The pill frame takes its composer's height: a multiline draft grows it instead of being clipped.

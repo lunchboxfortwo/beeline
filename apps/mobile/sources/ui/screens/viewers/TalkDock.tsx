@@ -56,7 +56,7 @@ export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight,
             onLayout={event => setAvailableWidth(event.nativeEvent.layout.width - 24)}>
             <YStack position="absolute" top={top} left={12} right={12} bottom={bottom} justifyContent="flex-end" alignItems="flex-end"
                 pointerEvents="box-none" testID="viewer-conversation-column">
-            {showTranscript ? <YStack alignSelf="stretch" marginHorizontal="1" marginBottom={9} flexShrink={1} minHeight={0} maxHeight={maxTranscriptHeight}
+            {showTranscript ? <YStack alignSelf="stretch" marginHorizontal="1" marginBottom="2" flexShrink={1} minHeight={0} maxHeight={maxTranscriptHeight}
                 padding="4" borderRadius="transcript" borderWidth={1} borderColor="strongStroke" backgroundColor="raised" overflow="hidden" testID="viewer-conversation-transcript">
                 <Copy small quiet>{heading}</Copy>
                 <ScrollView ref={scroll as never} flexShrink={1} maxHeight={maxTranscriptHeight} keyboardShouldPersistTaps="handled" onLayout={scrollToNewest} onContentSizeChange={scrollToNewest} testID="viewer-conversation-scroll">
