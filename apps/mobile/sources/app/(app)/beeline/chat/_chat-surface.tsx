@@ -1,12 +1,21 @@
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
-import { useLayoutEffect, useCallback, useRef, type MutableRefObject, type Ref } from 'react';
+import { useLayoutEffect, useCallback, useMemo, useRef, type MutableRefObject, type Ref } from 'react';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useSharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import { YStack } from 'tamagui';
 import { useScrollFollowOnLayoutChange } from '@/buzz/room-scroll-follow';
 import { composerBottomPadding } from '@/buzz/composer-keyboard';
-import { KeyboardChatBody, KeyboardChatFooter, T } from '@/ui/grammar';
+import {
+  chatChromeDraftLineCount,
+  chatChromeHeightCacheKey,
+  readCachedChatChromeHeight,
+  recordCachedChatChromeHeight,
+  type ChatChromeHeightKeyInput,
+} from '@/buzz/chat-chrome-height-cache';
+import { KeyboardChatBody, KeyboardChatFooter, T, useTextSize } from '@/ui/grammar';
+import { useWindowDimensions } from '@/ui/window-dimensions';
+import { COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import { type RoomSurfaceSessionBindings, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
@@ -332,11 +341,71 @@ export function BuzzChatSurface({
   // Keep the measured footer stable during IME movement. The scroll view
   // and the footer both subtract the covered safe area from the keyboard lift.
   const { os, native, interactiveDismiss, nativeChrome } = chatKeyboardPlatform();
+  const { width: windowWidth, fontScale = 1 } = useWindowDimensions();
+  const textSize = useTextSize();
   const closedPadding = composerBottomPadding(os, insets.bottom, 0);
   const keyboardOffset = isArchived || isReadOnlyDirectMessage ? 0
     : closedPadding - composerBottomPadding(os, insets.bottom, 1);
   const keyboardOpen = useKeyboardState(state => state.height > 0);
-  const chromeHeight = useSharedValue(0);
+  const isReadOnlyFooter = isArchived || isReadOnlyDirectMessage;
+  const hasTurnChrome = Boolean(composerAck || settledTurn);
+  const draftLineCount = isReadOnlyFooter
+    ? 0
+    : chatChromeDraftLineCount(inputText, composerHeight, COMPOSER_MIN_HEIGHT);
+  const chromeHeightInput = useMemo<ChatChromeHeightKeyInput>(() => ({
+    os,
+    windowWidth,
+    fontScale,
+    insetsBottom: insets.bottom,
+    hasTurnChrome,
+    isReadOnlyFooter,
+    draftLineCount,
+    textSize,
+  }), [os, windowWidth, fontScale, insets.bottom, hasTurnChrome, isReadOnlyFooter, draftLineCount, textSize]);
+  const chromeHeightKey = chatChromeHeightCacheKey(chromeHeightInput);
+  const hasTransientFooterTray =
+    Boolean(replyTarget) ||
+    pendingAttachments.length > 0 ||
+    mentionMenuVisible ||
+    channelMenuVisible ||
+    commandController.slashMenuVisible ||
+    cornerOpenRepoPrompt ||
+    (transcriptHydrationFailed && Boolean(transcriptHydrationError));
+  const cachedChromeHeight = native && !hasTransientFooterTray
+    ? readCachedChatChromeHeight(chromeHeightInput)
+    : null;
+  const chromeHeight = useSharedValue(cachedChromeHeight ?? 0);
+  const previousChromeScopeRef = useRef({ roomId: decodedId, key: chromeHeightKey });
+  useLayoutEffect(() => {
+    const previous = previousChromeScopeRef.current;
+    if (previous.roomId === decodedId && previous.key === chromeHeightKey) return;
+    const roomChanged = previous.roomId !== decodedId;
+    previousChromeScopeRef.current = { roomId: decodedId, key: chromeHeightKey };
+    if (!native || keyboardOpen || hasTransientFooterTray) return;
+    if (cachedChromeHeight !== null) {
+      chromeHeight.value = cachedChromeHeight;
+    } else if (roomChanged) {
+      chromeHeight.value = 0;
+    }
+  }, [cachedChromeHeight, chromeHeight, chromeHeightKey, decodedId, hasTransientFooterTray, keyboardOpen, native]);
+  const chromeCacheContextRef = useRef({
+    key: chromeHeightKey,
+    input: chromeHeightInput,
+    keyboardOpen,
+    hasTransientFooterTray,
+  });
+  chromeCacheContextRef.current = {
+    key: chromeHeightKey,
+    input: chromeHeightInput,
+    keyboardOpen,
+    hasTransientFooterTray,
+  };
+  const handleRestingChromeHeight = useCallback((measuredHeight: number, measuredKey: string) => {
+    const context = chromeCacheContextRef.current;
+    if (context.keyboardOpen || context.hasTransientFooterTray) return;
+    if (measuredKey !== context.key) return;
+    recordCachedChatChromeHeight(context.input, measuredHeight, { keyboardOpen: context.keyboardOpen });
+  }, []);
   const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
   const composerBottomInset = useAnimatedStyle(
     () => ({ height: !native
@@ -590,7 +659,14 @@ export function BuzzChatSurface({
 />
 
             {!native && <WebComposerFollow composerHeight={composerHeight} turnVisible={Boolean(composerAck)} scroll={scrollController} />}
-            <KeyboardChatFooter native={native} nativeChrome={nativeChrome} chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>
+            <KeyboardChatFooter
+              native={native}
+              nativeChrome={nativeChrome}
+              chromeHeight={chromeHeight}
+              keyboardOffset={keyboardOffset}
+              restingKey={hasTransientFooterTray ? undefined : chromeHeightKey}
+              onRestingChromeHeight={handleRestingChromeHeight}
+            >
             {/* P2: Archived channels are read-only */}
             {isArchived ? (
               <>

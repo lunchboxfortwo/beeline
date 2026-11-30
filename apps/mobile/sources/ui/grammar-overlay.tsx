@@ -1,11 +1,11 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { KeyboardGestureArea, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { measure, useAnimatedRef, useAnimatedStyle, useFrameCallback, type SharedValue } from 'react-native-reanimated';
+import Animated, { measure, runOnJS, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { PhoneSheetHeader, PhoneSheetScrollView } from '@/components/buzz/PhoneSheet';
 import { HullFloatingSurface, HullModal, useIsDesktop } from './overlay-host';
 import { Btn, Copy, Glyph, HEIGHT, T, useStep } from './grammar';
@@ -36,28 +36,65 @@ export function KeyboardChatBody({ interactiveDismiss, children }: { interactive
 
 /** Float the chat footer inside the space between the header and keyboard. */
 type ChatLayerProps = { chromeHeight: SharedValue<number>; keyboardOffset?: number; children: React.ReactNode };
-export function KeyboardChatFooter({ native, ...props }: ChatLayerProps & { native: boolean; nativeChrome?: boolean }) {
+type ChatFooterProps = ChatLayerProps & {
+    nativeChrome?: boolean;
+    /** Stable key for the current resting layout inputs; omit while transient trays are open. */
+    restingKey?: string;
+    /** Receives live measured resting footer height and the layout key captured when measured. */
+    onRestingChromeHeight?: (height: number, restingKey: string) => void;
+};
+export function KeyboardChatFooter({ native, ...props }: ChatFooterProps & { native: boolean }) {
     if (!native) return <>{props.children}</>;
     return <NativeChatFooter {...props} />;
 }
 
-function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeChrome }: ChatLayerProps & { nativeChrome?: boolean }) {
+function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeChrome, restingKey, onRestingChromeHeight }: ChatFooterProps) {
     const { height, progress } = useReanimatedKeyboardAnimation();
     // Keep the footer's layout origin fixed. Moving a Yoga edge can round its
     // measured height differently on adjacent frames and trigger an extra scroll.
     const translate = useAnimatedStyle(() => ({
-        transform: [{ translateY: height.value + keyboardOffset * progress.value }],
+        transform: [{ translateY: height.value + keyboardOffset * (progress?.value ?? 0) }],
     }));
     // Keep tall menus inside the visible area without relaying out the translated layer.
-    const clearance = useAnimatedStyle(() => ({ height: -height.value - keyboardOffset * progress.value }));
-    const { scale } = useWindowDimensions();
+    const clearance = useAnimatedStyle(() => ({ height: -height.value - keyboardOffset * (progress?.value ?? 0) }));
+    const { scale = 1 } = useWindowDimensions();
     const footer = useAnimatedRef<Animated.View>();
+    const resolvedRestingKey = onRestingChromeHeight && restingKey ? restingKey : null;
+    const reportRestingRef = useRef(onRestingChromeHeight);
+    reportRestingRef.current = onRestingChromeHeight;
+    const currentRestingKeyRef = useRef<string | null>(resolvedRestingKey);
+    currentRestingKeyRef.current = resolvedRestingKey;
+    const publishRestingHeight = useCallback((measured: number, measuredKey: string) => {
+        if (!measuredKey || measuredKey !== currentRestingKeyRef.current) return;
+        reportRestingRef.current?.(measured, measuredKey);
+    }, []);
+    const activeRestingKey = useSharedValue<string | null>(resolvedRestingKey);
+    const lastReportedKey = useSharedValue<string | null>(null);
+    const lastReportedHeight = useSharedValue(-1);
+    useLayoutEffect(() => {
+        activeRestingKey.value = resolvedRestingKey;
+        lastReportedKey.value = null;
+        lastReportedHeight.value = -1;
+    }, [activeRestingKey, lastReportedHeight, lastReportedKey, resolvedRestingKey]);
     // The Android coordinator measures before draw. Layout events suffice to
     // publish its resting chrome height to the floating controls.
     useFrameCallback(() => {
         const layout = measure(footer);
-        if (layout && Math.abs(chromeHeight.value - layout.height) * scale > 1) {
+        if (!layout) return;
+        if (Math.abs(chromeHeight.value - layout.height) * scale > 1) {
             chromeHeight.value = layout.height;
+        }
+        const measuredKey = activeRestingKey.value;
+        if (
+            measuredKey !== null &&
+            layout.height > 0 &&
+            height.value === 0 &&
+            (progress?.value ?? 0) === 0 &&
+            (lastReportedKey.value !== measuredKey || Math.abs(lastReportedHeight.value - layout.height) * scale > 1)
+        ) {
+            lastReportedKey.value = measuredKey;
+            lastReportedHeight.value = layout.height;
+            runOnJS(publishRestingHeight)(layout.height, measuredKey);
         }
     }, !nativeChrome);
     return (
@@ -68,7 +105,13 @@ function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeCh
                 ref={footer}
                 collapsable={false}
                 style={{ flexShrink: 1 }}
-                onLayout={nativeChrome ? event => { chromeHeight.value = event.nativeEvent.layout.height; } : undefined}
+                onLayout={nativeChrome ? event => {
+                    const measured = event.nativeEvent.layout.height;
+                    chromeHeight.value = measured;
+                    if (resolvedRestingKey !== null && measured > 0 && height.value === 0 && (progress?.value ?? 0) === 0) {
+                        publishRestingHeight(measured, resolvedRestingKey);
+                    }
+                } : undefined}
             >
                 {children}
             </Animated.View>
