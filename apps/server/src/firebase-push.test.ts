@@ -287,10 +287,10 @@ it('replaces an activity slot without losing its unique message destination', ()
 describe('push title', () => {
   const corner = '44444444-4444-4444-8444-444444444444';
 
-  it('uses the in-app title: #room, #room/corner, or @peer for a DM', () => {
+  it('uses the in-app title: #room, #room ↳ corner, or @peer for a DM', () => {
     expect(pushTitleFor('beeline-dev', null, null)).toEqual({ title: '#beeline-dev' });
     expect(pushTitleFor('beeline-dev', 'push-title', corner)).toEqual({
-      title: '#beeline-dev/push-title',
+      title: '#beeline-dev ↳ push-title',
     });
     expect(pushTitleFor(null, null, null)).toEqual({});
     expect(pushTitleFor('  ', 'corner', corner)).toEqual({});
@@ -301,8 +301,8 @@ describe('push title', () => {
 
   // Audit 9.1/9.2: a legacy `room/` corner name reads as it does in the app.
   it('drops a legacy room prefix and falls back to the id slug', () => {
-    expect(pushTitleFor('alpha', 'alpha/fix-auth', corner).title).toBe('#alpha/fix-auth');
-    expect(pushTitleFor('alpha', '', corner).title).toBe('#alpha/corner-44444444');
+    expect(pushTitleFor('alpha', 'alpha/fix-auth', corner).title).toBe('#alpha ↳ fix-auth');
+    expect(pushTitleFor('alpha', '', corner).title).toBe('#alpha ↳ corner-44444444');
   });
 
   it('cuts long names so the title stays on one line', () => {
@@ -313,7 +313,7 @@ describe('push title', () => {
       'reviewer-wake-checks-and-merge-webhook',
       corner,
     ).title!;
-    expect(title).toBe('#workspace-oper…/reviewer-wake-checks-a…');
+    expect(title).toBe('#workspace-oper… ↳ reviewer-wake-checks…');
     expect(Array.from(title)).toHaveLength(40);
     expect(pushTitleFor('🐝'.repeat(50), null, null).title).toBe(`#${'🐝'.repeat(38)}…`);
   });

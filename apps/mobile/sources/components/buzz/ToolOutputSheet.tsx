@@ -10,12 +10,15 @@ import type { ToolIdentityLookup } from '@/buzz/tool-identity-lookup';
 import {
   buildToolSheetPresentation,
   formatBytesCompact,
-  type ToolSheetBody,
+  type SheetCodeBlock,
+  type SheetDiffFile,
 } from '@/buzz/tool-output-format';
 import { HULL_SHEET_INSET, HullActionSheetModal } from './HullActionSheet';
 import { Button } from './Button';
 import { CodeHighlighter } from './CodeHighlighter';
 import { LedgerDisclosure } from './LedgerDisclosure';
+import { ToolCodeSheet } from './ToolCodeSheet';
+import { ToolCodeWell, ToolDiffWell } from './ToolCodeViewer';
 
 /** The source line every machine body is written to. */
 const OUTPUT_COLUMNS = 80;
@@ -58,6 +61,8 @@ export type ToolOutputSheetProps = {
   sanitized?: boolean;
   terminalOnly?: boolean;
   requester?: string;
+  fileChange?: boolean;
+  commandMissing?: boolean;
   lookup?: ToolIdentityLookup;
   error?: string | null;
   outputHidden?: boolean;
@@ -66,6 +71,8 @@ export type ToolOutputSheetProps = {
    * which renders result-first structured blocks or wrapped machine text.
    */
   language?: string | null;
+  roomId?: string;
+  agentHandle?: string;
   visible: boolean;
   onClose: () => void;
   testID?: string;
@@ -114,10 +121,14 @@ export function ToolOutputSheet({
   sanitized,
   terminalOnly,
   requester,
+  fileChange,
+  commandMissing,
   lookup,
   outputHidden,
   error,
   language,
+  roomId,
+  agentHandle,
   visible,
   onClose,
   testID = 'tool-output-sheet',
@@ -153,6 +164,8 @@ export function ToolOutputSheet({
         terminalOnly,
         outputHidden,
         requester,
+        fileChange,
+        commandMissing,
         lookup,
       }),
     [
@@ -177,6 +190,8 @@ export function ToolOutputSheet({
       terminalOnly,
       outputHidden,
       requester,
+      fileChange,
+      commandMissing,
       lookup,
     ],
   );
@@ -230,6 +245,55 @@ export function ToolOutputSheet({
       !error &&
       (shownCommand || shownInput || showRawOutputInZone2),
   );
+
+  const singleCodeBlock: SheetCodeBlock | undefined =
+    !error &&
+    !isLoading &&
+    !highlight &&
+    presentation.blocks.length === 1 &&
+    presentation.blocks[0]?.kind === 'code'
+      ? presentation.blocks[0]
+      : undefined;
+  const singleDiffFiles: readonly SheetDiffFile[] | undefined =
+    !error &&
+    !isLoading &&
+    !highlight &&
+    presentation.blocks.length === 1 &&
+    presentation.blocks[0]?.kind === 'diff'
+      ? presentation.blocks[0].files
+      : undefined;
+
+  if (singleCodeBlock || singleDiffFiles) {
+    return (
+      <ToolCodeSheet
+        codeBlock={singleCodeBlock}
+        diffFiles={singleDiffFiles}
+        subtitle={presentation.subtitle}
+        statusLine={presentation.statusLine}
+        statusTone={presentation.statusTone}
+        badges={presentation.badges}
+        rawLabel={presentation.rawLabel}
+        copyPayload={copyPayload}
+        copied={copied}
+        canCopy={canCopy}
+        onCopy={copy}
+        rawExpanded={rawExpanded}
+        onToggleRaw={() => setRawExpanded((value) => !value)}
+        shownCommand={shownCommand}
+        shownInput={shownInput}
+        input={input}
+        showRawOutputInZone2={showRawOutputInZone2}
+        rawZone2Output={rawZone2Output}
+        hasZone2Content={hasZone2Content}
+        contentMaxWidth={TOOL_OUTPUT_SHEET_MAX_WIDTH}
+        roomId={roomId}
+        agentHandle={agentHandle}
+        visible={visible}
+        onClose={onClose}
+        testID={testID}
+      />
+    );
+  }
 
   return (
     <HullActionSheetModal
@@ -353,82 +417,12 @@ export function ToolOutputSheet({
                     );
                   }
 
+                  if (block.kind === 'code') {
+                    return <ToolCodeWell block={block} wrap />;
+                  }
+
                   if (block.kind === 'diff') {
-                    return (
-                      <YStack gap="3" testID="tool-output-diff">
-                        {block.files.map((file, fileIndex) => (
-                          <YStack
-                            key={`${file.path}-${fileIndex}`}
-                            backgroundColor="raised"
-                            borderWidth={1}
-                            borderColor="stroke"
-                            borderRadius="sm"
-                            overflow="hidden"
-                          >
-                            <XStack
-                              alignItems="center"
-                              justifyContent="space-between"
-                              gap="2"
-                              paddingHorizontal="3"
-                              paddingVertical="2"
-                              backgroundColor="highlight"
-                              borderBottomWidth={0.5}
-                              borderBottomColor="stroke"
-                            >
-                              <XStack alignItems="center" gap="2" flex={1} minWidth={0}>
-                                {file.status ? (
-                                  <T v="metaStrong" color="ink" flexShrink={0}>
-                                    {file.status}
-                                  </T>
-                                ) : null}
-                                <T v="code" color="secondary" flex={1} minWidth={0} numberOfLines={1}>
-                                  {file.path}
-                                </T>
-                              </XStack>
-                              {file.truncated ? (
-                                <T v="code" color="secondary" flexShrink={0}>
-                                  partial
-                                </T>
-                              ) : null}
-                            </XStack>
-                            <YStack paddingVertical="1">
-                              {file.lines.map((line, lineIndex) => (
-                                <YStack
-                                  key={lineIndex}
-                                  paddingHorizontal="3"
-                                  paddingVertical="0.5"
-                                  backgroundColor={line.kind === 'hunk' ? 'highlight' : 'transparent'}
-                                  borderLeftWidth={line.kind === 'add' || line.kind === 'del' ? 2 : 0}
-                                  borderLeftColor={
-                                    line.kind === 'add'
-                                      ? 'added'
-                                      : line.kind === 'del'
-                                        ? 'removed'
-                                        : 'transparent'
-                                  }
-                                >
-                                  <T
-                                    v="code"
-                                    color={
-                                      line.kind === 'add'
-                                        ? 'added'
-                                        : line.kind === 'del'
-                                          ? 'removed'
-                                          : line.kind === 'hunk'
-                                            ? 'secondary'
-                                            : 'ink'
-                                    }
-                                    userSelect="text"
-                                  >
-                                    {line.text}
-                                  </T>
-                                </YStack>
-                              ))}
-                            </YStack>
-                          </YStack>
-                        ))}
-                      </YStack>
-                    );
+                    return <ToolDiffWell files={block.files} wrap showFileHeaders />;
                   }
 
                   if (block.kind === 'matches') {

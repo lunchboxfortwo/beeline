@@ -673,6 +673,8 @@ export const TurnStepsLine = React.memo(function TurnStepsLine({
         terminalOnly={sheetLine?.terminalOnly}
         outputHidden={sheetLine?.outputHidden}
         requester={sheetLine?.requester}
+        fileChange={sheetLine?.fileChange}
+        commandMissing={sheetLine?.commandMissing}
         lookup={lookup}
         error={sheetError}
         onClose={closeLine}
@@ -785,7 +787,10 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         terminalOnly={displayedSheet?.terminalOnly}
         outputHidden={displayedSheet?.outputHidden}
         requester={displayedSheet?.requester}
+        fileChange={displayedSheet?.fileChange}
+        commandMissing={displayedSheet?.commandMissing}
         lookup={lookup}
+        agentHandle={handle}
         error={sheetError}
         onClose={() => {
           setLiveSheetId(undefined);

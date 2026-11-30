@@ -4,6 +4,8 @@ import {
   institutionalSearchQueryHasNul,
   REPOSITORY_SUBSCRIPTION_EVENTS,
   fixCornerText,
+  validateMessageAsk,
+  type MessageAsk,
 } from '@beeline/api-contract/daemon';
 import { SUBSCRIBABLE_EVENT_KINDS } from '@beeline/api-contract/phone';
 import { builtinBeelineApp } from '@beeline/api-contract/workbench';
@@ -261,6 +263,13 @@ export function validateToolInput(tool: ToolDefinition, args: JsonObject): void 
   }
   if (tool.name === 'search' && typeof args.query === 'string' && institutionalSearchQueryHasNul(args.query))
     throw new Error('search: query: expected a non-whitespace string of 1–500 characters without NUL');
+  if (tool.name === 'message' && args.ask !== undefined) {
+    if (requestedMessageType !== 'blocked')
+      throw new Error('message: ask is only allowed on type "blocked".');
+    if (!args.ask || typeof args.ask !== 'object' || Array.isArray(args.ask))
+      throw new Error('message: ask must be an object');
+    validateMessageAsk(args.ask as MessageAsk);
+  }
   if (!Check(tool.inputSchema, args)) {
     if (tool.name === 'search') {
       const properties = asObject(tool.inputSchema.properties);

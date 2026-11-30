@@ -140,6 +140,13 @@
     "components/buzz/ConnectionStatus.tsx": [
       "ConnectionStatus"
     ],
+    "components/buzz/ContentTarget.tsx": [
+      "ContentTarget"
+    ],
+    "components/buzz/ContentTarget.web.tsx": [
+      "ContentTarget",
+      "WebContentPressable"
+    ],
     "components/buzz/ConversationComposer.tsx": [
       "ConversationComposer",
       "ConversationComposerContent"
@@ -194,6 +201,9 @@
     "components/buzz/ForwardMessagePickerSheet.tsx": [
       "ForwardMessagePickerSheet"
     ],
+    "components/buzz/FullScreenCodeReader.tsx": [
+      "FullScreenCodeReader"
+    ],
     "components/buzz/GitHubMark.tsx": [
       "GitHubMark"
     ],
@@ -227,13 +237,6 @@
       "IdentityMark",
       "PlateFill",
       "WorkspacePlate"
-    ],
-    "components/buzz/ContentTarget.tsx": [
-      "ContentTarget"
-    ],
-    "components/buzz/ContentTarget.web.tsx": [
-      "ContentTarget",
-      "WebContentPressable"
     ],
     "components/buzz/IndexRow.tsx": [
       "ContentTarget",
@@ -422,6 +425,21 @@
     "components/buzz/SurfaceGlyphLoader.tsx": [
       "SurfaceGlyphLoader"
     ],
+    "components/buzz/ToolCodeSheet.tsx": [
+      "ToolCodeSheet"
+    ],
+    "components/buzz/ToolCodeViewer.tsx": [
+      "CodeArgumentsPanel",
+      "CodeRangeBar",
+      "CodeSheetFooter",
+      "CodeSheetHeader",
+      "DiffFileSection",
+      "ToolCodeWell",
+      "ToolDiffWell",
+      "TwoInksSpan",
+      "renderIntralineContent",
+      "renderTokenizedContent"
+    ],
     "components/buzz/ToolOutputSheet.tsx": [
       "TOOL_OUTPUT_SHEET_MAX_WIDTH",
       "ToolOutputSheet"
@@ -553,11 +571,20 @@
     "components/UpdateReadyPrompt.tsx": [
       "UpdateReadyPrompt"
     ],
+    "ui/grammar-chat-keyboard.tsx": [
+      "AndroidChatScrollView",
+      "IOSChatScrollView",
+      "list"
+    ],
     "ui/grammar-image.tsx": [
       "PixelImage"
     ],
     "ui/grammar-overlay.tsx": [
       "KeyboardBody",
+      "KeyboardChatBody",
+      "KeyboardChatControls",
+      "KeyboardChatFooter",
+      "NativeChatFooter",
       "OverlaySheet",
       "SheetFrame",
       "SheetKeyboardBody",
@@ -568,7 +595,6 @@
     "ui/grammar-root.tsx": [
       "AppRoot",
       "KeyboardBody",
-      "ListCell",
       "NativeListScroll",
       "NativeTypeInput",
       "PaneResizer"
@@ -578,6 +604,7 @@
       "Btn",
       "ChatMark",
       "ChatName",
+      "CodeLineSlot",
       "ContainedList",
       "Copy",
       "CopyLine",
@@ -593,6 +620,9 @@
       "Indent",
       "Inked",
       "KeyboardBody",
+      "KeyboardChatBody",
+      "KeyboardChatControls",
+      "KeyboardChatFooter",
       "ListPad",
       "Motion",
       "MotionLayer",

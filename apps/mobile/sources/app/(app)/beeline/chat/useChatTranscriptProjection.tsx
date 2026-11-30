@@ -131,16 +131,11 @@ export function useChatTranscriptProjection([
   // did not change any run boundary so rows are not rebuilt for nothing.
   const continuedAttributionIds = useStable(rawContinuedAttributionIds, sameStringSet);
 
-  // Native keeps the established inverted list. React Native Web implements
-  // `inverted` with scale transforms, which can leave variable-height rows at
-  // stale coordinates after a send. Every desktop-platform transcript uses
-  // ordinary chronological flow, including a packaged Windows window resized
-  // below the persistent-sidebar breakpoint.
+  // Both phone (FlashList v2) and desktop (plain DOM) render chronologically
+  // from oldest to newest.
   const desktopTranscript = desktopExperience;
 
-  const invertedMessages = useMemo(() => [...visibleMessages].reverse(), [visibleMessages]);
-
-  const transcriptMessages = desktopTranscript ? visibleMessages : invertedMessages;
+  const transcriptMessages = visibleMessages;
 
   const showEmptyLedger = isCorner
     ? !viewerIsAgent && cornerNeedsStarter(transcriptMessages)
@@ -160,7 +155,7 @@ export function useChatTranscriptProjection([
   ) : null;
 
   // Landing retries can outlive the render that scheduled them. Read the
-  // current inverted order so arrivals during measurement cannot shift the
+  // current chronological rows so arrivals during measurement cannot shift the
   // durable boundary away from the numeric index we retry.
   const transcriptMessagesRef = useRef(transcriptMessages);
 

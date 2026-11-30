@@ -30,17 +30,14 @@ export function phoneTranscriptTailPadding(_chrome: { turnChromeVisible: boolean
   return PHONE_TRANSCRIPT_TAIL_PADDING;
 }
 
-/** Phone bottom-anchored lists already show the newest row on open; desktop's
- *  plain DOM list must scroll to it. A message-id open (bookmark, notification)
- *  must not take that landing — the transcript has to keep that id in view. */
-export function roomOpenLandsOnTail({
-  desktopTranscript,
-  messageAnchorId,
-}: {
+/** Both phone and desktop transcripts render chronologically from oldest to
+ *  newest, so neither lands on the tail automatically like a legacy inverted
+ *  list; cold opens without an unread or message anchor ask for a tail scroll. */
+export function roomOpenLandsOnTail(_params: {
   desktopTranscript: boolean;
   messageAnchorId?: string | null;
 }): boolean {
-  return !desktopTranscript && !messageAnchorId?.trim();
+  return false;
 }
 
 export function scrollFollowOnArrival({

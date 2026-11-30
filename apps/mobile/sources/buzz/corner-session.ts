@@ -13,7 +13,7 @@ export type ChannelKind = 'room' | 'corner' | 'unknown';
 /**
  * The chat header's title under the captain's `#` channel-mark convention
  * (2026-08, extended to every surface): a Room renders `#<name>`, a Corner
- * renders `#<room>/<corner>` composed from stored names at render time.
+ * renders `#<room> ↳ <corner>` composed from stored names at render time.
  * Presentation only — the stored name, cache entries, and navigation params
  * never see the mark; `roomTitle` / `cornerTitle` in the contract's
  * chat-title module are the one naming model.
@@ -35,7 +35,7 @@ export type ChannelTitleOptions = {
   /** A direct message renders its peer identity unmarked. */
   directMessage?: boolean;
   /**
-   * The corner's parent Room STORED name, for the `#<room>/<corner>` form.
+   * The corner's parent Room STORED name, for the `#<room> ↳ <corner>` form.
    * `undefined` when the channel is not a corner; `null` when it is a corner
    * whose parent Room name has not resolved yet (the header degrades to the
    * honest `#<corner>` rather than blocking on another read).

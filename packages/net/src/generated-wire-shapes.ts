@@ -2020,7 +2020,7 @@ export const wireShapes: readonly WireShape[] = [
   shape({"kind":"literal","value":"queued"}),
   shape({"kind":"object","properties":{"status":{"node":416,"optional":false},"blocker":{"node":1,"optional":false},"holds":{"node":1775,"optional":true}}}),
   shape({"kind":"intersection","choices":[1485,1486,2018]}),
-  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"resetId":{"node":423,"optional":true},"type":{"node":2019,"optional":false},"text":{"node":1,"optional":false},"address":{"node":5,"optional":true},"quoteMsgId":{"node":5,"optional":true}}}),
+  shape({"kind":"object","properties":{"invocation":{"node":1496,"optional":true},"resetId":{"node":423,"optional":true},"type":{"node":2019,"optional":false},"text":{"node":1,"optional":false},"address":{"node":5,"optional":true},"quoteMsgId":{"node":5,"optional":true},"ask":{"node":1687,"optional":true}}}),
   shape({"kind":"union","choices":[411,416,2020]}),
   shape({"kind":"literal","value":"normal"}),
   shape({"kind":"object","properties":{"id":{"node":5,"optional":true},"messageId":{"node":5,"optional":true},"commandId":{"node":5,"optional":true},"createdAt":{"node":16,"optional":true},"queued":{"node":19,"optional":true},"destination":{"node":1682,"optional":true},"to":{"node":2022,"optional":true},"repliesTo":{"node":2024,"optional":true},"messageLink":{"node":5,"optional":true},"stored":{"node":19,"optional":true},"visible":{"node":19,"optional":true},"receipt":{"node":5,"optional":true}}}),

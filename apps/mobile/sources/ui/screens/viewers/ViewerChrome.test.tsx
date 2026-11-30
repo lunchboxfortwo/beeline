@@ -6,11 +6,12 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+const insets = vi.hoisted(() => ({ top: 0, bottom: 0, left: 0, right: 0 }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
 
 import { Download, ExternalLink } from 'lucide-react-native';
 import { Btn } from '@/ui/grammar';
-import { ViewerAction, ViewerHeader } from './ViewerChrome';
+import { ViewerAction, ViewerHeader, ViewerPager } from './ViewerChrome';
 
 const texts = (node: any): string[] => node.findAllByType('Text').flatMap((text: any) =>
     [text.props.children].flat().filter((child: unknown) => typeof child === 'string'));
@@ -64,5 +65,21 @@ describe('viewer header actions on desktop web', () => {
         expect(texts(tree.root.findByProps({ testID: 'download-name' }))).toEqual(['Download']);
         act(() => button.props.onHoverOut());
         expect(tree.root.findAllByProps({ testID: 'download-name' })).toHaveLength(0);
+    });
+});
+
+describe('viewer pager on a phone', () => {
+    const pager = (safeBottom: boolean) => render(
+        <ViewerPager index={0} count={2} noun="file" onPrevious={vi.fn()} onNext={vi.fn()} safeBottom={safeBottom} />);
+    const spacers = (tree: any) => tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.height === 48);
+
+    it('clears the system navigation bar when asked', () => {
+        insets.bottom = 48;
+        try {
+            expect(spacers(pager(true))).toHaveLength(1);
+            expect(spacers(pager(false))).toHaveLength(0);
+        } finally {
+            insets.bottom = 0;
+        }
     });
 });

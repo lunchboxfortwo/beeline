@@ -58,7 +58,20 @@ type ThemeColorFields = {
   readonly humanRail: string;
   readonly agentRail: string;
   readonly diffAdded: string;
+  readonly diffAddedInk: string;
+  readonly diffAddedWash: string;
+  readonly diffAddedGutter: string;
+  readonly diffAddedIntra: string;
   readonly diffRemoved: string;
+  readonly diffRemovedInk: string;
+  readonly diffRemovedWash: string;
+  readonly diffRemovedGutter: string;
+  readonly diffRemovedIntra: string;
+  readonly codeWell: string;
+  readonly codeGutter: string;
+  readonly codeGutterInk: string;
+  readonly codeFocusWash: string;
+  readonly codeFocusBar: string;
   readonly syntaxStructure: string;
   readonly syntaxName: string;
   readonly syntaxValue: string;
@@ -163,8 +176,21 @@ export const stone = {
     humanRail: '#d6d3d1',
     agentRail: '#57534e',
     diffAdded: '#3FB950',
+    diffAddedInk: '#7ee787',
+    diffAddedWash: 'rgba(63, 185, 80, 0.12)',
+    diffAddedGutter: 'rgba(63, 185, 80, 0.18)',
+    diffAddedIntra: 'rgba(63, 185, 80, 0.28)',
     diffRemoved: '#F85149',
-    syntaxStructure: '#78716c',
+    diffRemovedInk: '#ffa198',
+    diffRemovedWash: 'rgba(248, 81, 73, 0.12)',
+    diffRemovedGutter: 'rgba(248, 81, 73, 0.18)',
+    diffRemovedIntra: 'rgba(248, 81, 73, 0.28)',
+    codeWell: '#171717',
+    codeGutter: '#1c1c1c',
+    codeGutterInk: '#78716c',
+    codeFocusWash: 'rgba(214, 211, 209, 0.06)',
+    codeFocusBar: '#a8a29e',
+    syntaxStructure: '#8d8680',
     syntaxName: '#c4b5d6',
     syntaxValue: '#a8cde8',
     ledgerBright: '#fafaf9',
@@ -243,7 +269,20 @@ export const stone = {
     humanRail: '#57534e',
     agentRail: '#d6d3d1',
     diffAdded: '#1a7f37',
+    diffAddedInk: '#14632b',
+    diffAddedWash: 'rgba(26, 127, 55, 0.085)',
+    diffAddedGutter: 'rgba(26, 127, 55, 0.13)',
+    diffAddedIntra: 'rgba(26, 127, 55, 0.20)',
     diffRemoved: '#cf222e',
+    diffRemovedInk: '#a41d27',
+    diffRemovedWash: 'rgba(207, 34, 46, 0.08)',
+    diffRemovedGutter: 'rgba(207, 34, 46, 0.12)',
+    diffRemovedIntra: 'rgba(207, 34, 46, 0.18)',
+    codeWell: '#f5f5f4',
+    codeGutter: '#f0efed',
+    codeGutterInk: '#78716c',
+    codeFocusWash: 'rgba(87, 83, 78, 0.08)',
+    codeFocusBar: '#57534e',
     syntaxStructure: '#6b6560',
     syntaxName: '#6b5a83',
     syntaxValue: '#1e4460',
@@ -329,8 +368,21 @@ export const brass = {
     humanRail: '#b08a4a',
     agentRail: '#3b3048',
     diffAdded: '#3FB950',
+    diffAddedInk: '#7ee787',
+    diffAddedWash: 'rgba(63, 185, 80, 0.13)',
+    diffAddedGutter: 'rgba(63, 185, 80, 0.19)',
+    diffAddedIntra: 'rgba(63, 185, 80, 0.29)',
     diffRemoved: '#F85149',
-    syntaxStructure: '#6c6c76',
+    diffRemovedInk: '#ffa198',
+    diffRemovedWash: 'rgba(248, 81, 73, 0.13)',
+    diffRemovedGutter: 'rgba(248, 81, 73, 0.19)',
+    diffRemovedIntra: 'rgba(248, 81, 73, 0.29)',
+    codeWell: '#14091A',
+    codeGutter: '#180d20',
+    codeGutterInk: '#6c6c76',
+    codeFocusWash: 'rgba(176, 138, 74, 0.10)',
+    codeFocusBar: '#b08a4a',
+    syntaxStructure: '#83838d',
     syntaxName: '#a58ec6',
     syntaxValue: '#a8cde8',
     ledgerBright: '#f0f0f3',
@@ -409,7 +461,20 @@ export const brass = {
     humanRail: '#8a6323',
     agentRail: '#C9BBA0',
     diffAdded: '#1a7f37',
+    diffAddedInk: '#14632b',
+    diffAddedWash: 'rgba(26, 127, 55, 0.09)',
+    diffAddedGutter: 'rgba(26, 127, 55, 0.14)',
+    diffAddedIntra: 'rgba(26, 127, 55, 0.21)',
     diffRemoved: '#cf222e',
+    diffRemovedInk: '#a41d27',
+    diffRemovedWash: 'rgba(207, 34, 46, 0.085)',
+    diffRemovedGutter: 'rgba(207, 34, 46, 0.13)',
+    diffRemovedIntra: 'rgba(207, 34, 46, 0.19)',
+    codeWell: '#ECE4D5',
+    codeGutter: '#e6dccb',
+    codeGutterInk: '#8B7F6E',
+    codeFocusWash: 'rgba(138, 99, 35, 0.10)',
+    codeFocusBar: '#8a6323',
     syntaxStructure: '#8B7F6E',
     syntaxName: '#6b5a83',
     syntaxValue: '#1e4460',

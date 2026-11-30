@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildToolSheetPresentation, parseReadableProse } from './tool-output-format';
+import { computeIntralineDiff, parseUnifiedDiffFile, wrapMonospaceSpans } from './code-viewer-model';
 
 describe('parseReadableProse', () => {
   it('formats web search summaries with separated links/citations cleanly', () => {
@@ -121,5 +122,238 @@ describe('buildToolSheetPresentation (prose & web search)', () => {
         'The remote web search provider returned an upstream gateway timeout after retrying three times.',
     });
     expect(failedSheet.body.kind).toBe('mono');
+  });
+});
+
+describe('buildToolSheetPresentation (code viewer & Option A diff)', () => {
+  it('Reproduction code-viewer-prose-slab: parses numbered file reads into structured code with clean copyText and Two Inks language', () => {
+    const numberedExcerpt = [
+      '424:   const fetched = toolPageLines(page, lookup);',
+      '425:   setLoaded((previous) => [...previous, ...fetched]);',
+      '426:   setCursor(page.next);',
+      '427:   if (!page.next) setRemoteIndex((index) => index + 1);',
+      '428: })',
+      '429: .catch(() => setFailed(true))',
+      '430: .finally(() => {',
+      '431:   pending.current = false;',
+      '432:   setLoading(false);',
+      '433: });',
+    ].join('\n');
+
+    expect(parseReadableProse(numberedExcerpt)).toBeUndefined();
+
+    const sheet = buildToolSheetPresentation({
+      title: 'Read ActivityTimeline.tsx:420-500',
+      input: JSON.stringify({
+        Path: 'apps/mobile/sources/components/buzz/ActivityTimeline.tsx',
+        StartLine: 420,
+        EndLine: 500,
+      }),
+      detail: numberedExcerpt,
+      rawOutput: numberedExcerpt,
+    });
+
+    expect(sheet.title).toBe('ActivityTimeline.tsx');
+    expect(sheet.subtitle).toBe('components/buzz · lines 420–500');
+    expect(sheet.rawLabel).toBe('Arguments');
+    expect(sheet.body.kind).toBe('code');
+    if (sheet.body.kind === 'code') {
+      expect(sheet.body.language).toBe('tsx');
+      expect(sheet.body.extLabel).toBe('tsx');
+      expect(sheet.body.lines).toHaveLength(10);
+      expect(sheet.body.lines[0]).toEqual({
+        line: 424,
+        indent: 2,
+        content: 'const fetched = toolPageLines(page, lookup);',
+        raw: '  const fetched = toolPageLines(page, lookup);',
+      });
+      expect(sheet.body.lines[4]).toEqual({
+        line: 428,
+        indent: 0,
+        content: '})',
+        raw: '})',
+      });
+      // Clean copy omits all line-number prefixes.
+      expect(sheet.rawText).toBe(sheet.body.copyText);
+      expect(sheet.rawText).not.toMatch(/^\d+:/m);
+      expect(sheet.rawText).toContain('  const fetched = toolPageLines(page, lookup);');
+      expect(sheet.body.inscription).toMatch(/^tsx · 81 lines · /);
+    }
+  });
+
+  it('normalizes common excess indentation on deeply nested excerpts while preserving original indentation in copyText', () => {
+    const deep = [
+      '10:         if (ready) {',
+      '11:           return renderNode(child);',
+      '12:         }',
+    ].join('\n');
+    const sheet = buildToolSheetPresentation({
+      title: 'Read Panel.tsx:10-12',
+      detail: deep,
+    });
+    expect(sheet.body.kind).toBe('code');
+    if (sheet.body.kind === 'code') {
+      expect(sheet.body.lines.map((l) => l.indent)).toEqual([0, 2, 0]);
+      expect(sheet.body.copyText).toBe(
+        '        if (ready) {\n          return renderNode(child);\n        }',
+      );
+    }
+  });
+
+  it('parses unified diffs with dual old/new line numbers, hunk context, and intraline token spans', () => {
+    const diff = [
+      '@@ -428,4 +428,4 @@ loadPage',
+      '   })',
+      '-  .catch(() => setFailed(true))',
+      '+  .catch(() => recordPageFailure())',
+      '   .finally(() => {',
+      '     pending.current = false;',
+      '@@ -435,5 +435,5 @@ summaryParts',
+      ' const summaryParts = useMemo(() => {',
+      '-    (line) => line.outcome === \'failure\',',
+      '+    (line) => line.outcome === \'failure\' && !line.startupWarning,',
+      '-  const failedCount = loadedFailed;',
+      '+  const failedCount = hasRemote ? Math.max(run.failed, loadedFailed) : loadedFailed;',
+    ].join('\n');
+
+    const parsed = parseUnifiedDiffFile({
+      path: 'apps/mobile/sources/components/buzz/ActivityTimeline.tsx',
+      status: 'M',
+      diff,
+    });
+
+    expect(parsed.filename).toBe('ActivityTimeline.tsx');
+    expect(parsed.parentDir).toBe('components/buzz');
+    expect(parsed.language).toBe('tsx');
+    expect(parsed.addedCount).toBe(3);
+    expect(parsed.removedCount).toBe(3);
+    expect(parsed.hunkCount).toBe(2);
+
+    const hunk0 = parsed.lines[0]!;
+    expect(hunk0.kind).toBe('hunk');
+    expect(hunk0.hunkRange).toBe('@@ −428,4 +428,4 @@');
+    expect(hunk0.hunkContext).toBe('loadPage');
+
+    const delCatch = parsed.lines.find((l) => l.kind === 'del' && l.oldLine === 429)!;
+    const addCatch = parsed.lines.find((l) => l.kind === 'add' && l.newLine === 429)!;
+    expect(delCatch.newLine).toBeUndefined();
+    expect(addCatch.oldLine).toBeUndefined();
+    expect(delCatch.intraline).toEqual([
+      { text: '.catch(() => ', changed: false },
+      { text: 'setFailed(true)', changed: true },
+      { text: ')', changed: false },
+    ]);
+    expect(addCatch.intraline).toEqual([
+      { text: '.catch(() => ', changed: false },
+      { text: 'recordPageFailure()', changed: true },
+      { text: ')', changed: false },
+    ]);
+
+    const intra = computeIntralineDiff(
+      "const failedCount = loadedFailed;",
+      "const failedCount = hasRemote ? Math.max(run.failed, loadedFailed) : loadedFailed;",
+    );
+    expect(intra.delSegments?.find((s) => s.changed)?.text).toBe('loadedFailed');
+    expect(intra.addSegments?.find((s) => s.changed)?.text).toBe(
+      'hasRemote ? Math.max(run.failed, loadedFailed) : loadedFailed',
+    );
+  });
+
+  it('wraps long monospace code spans into continuation rows honoring a -2 ch continuation budget without losing token styles, whitespace, or grapheme boundaries', () => {
+    const spans = [
+      { text: 'const', meta: 'structure' },
+      { text: ' fetched = ', meta: 'plain' },
+      { text: 'toolPageLines', meta: 'name' },
+      { text: '(page, lookup, { includeRemote: ', meta: 'plain' },
+      { text: 'true', meta: 'value' },
+      { text: ', preserveOrder: ', meta: 'plain' },
+      { text: 'true', meta: 'value' },
+      { text: ' });', meta: 'plain' },
+    ];
+    const rows = wrapMonospaceSpans(spans, 34, 2);
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    const rowTexts = rows.map((row) => row.map((s) => s.text).join(''));
+    expect(rowTexts[0]!.length).toBeLessThanOrEqual(34);
+    for (const cont of rowTexts.slice(1)) {
+      expect(cont.length).toBeLessThanOrEqual(32);
+    }
+    expect(rowTexts.join('')).toBe(
+      'const fetched = toolPageLines(page, lookup, { includeRemote: true, preserveOrder: true });',
+    );
+    expect(rows.flat().filter((s) => s.meta === 'value').map((s) => s.text)).toEqual(['true', 'true']);
+
+    // Hard-wraps an unspaced token longer than a single row.
+    const longUrl = wrapMonospaceSpans([{ text: 'a'.repeat(50), meta: 'value' }], 20, 2);
+    expect(longUrl.map((r) => r.map((s) => s.text).join(''))).toEqual([
+      'a'.repeat(20),
+      'a'.repeat(18),
+      'a'.repeat(12),
+    ]);
+
+    // Preserves surrogate pairs, multi-codepoint emoji clusters, and combining marks at wrap boundaries.
+    const hasLoneSurrogate = (text: string) =>
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text);
+
+    const emojiRows = wrapMonospaceSpans([{ text: 'abcdefghijk😀suffix', meta: 'value' }], 12, 2);
+    const emojiRowTexts = emojiRows.map((r) => r.map((s) => s.text).join(''));
+    expect(emojiRowTexts.join('')).toBe('abcdefghijk😀suffix');
+    expect(emojiRowTexts.every((r) => !hasLoneSurrogate(r))).toBe(true);
+    expect(emojiRowTexts).toEqual(['abcdefghijk', '😀suffix']);
+
+    const zwjInput = 'abcdefghijk👨‍👩‍👧‍👦end';
+    const zwjRows = wrapMonospaceSpans([{ text: zwjInput, meta: 'value' }], 12, 2);
+    const zwjTexts = zwjRows.map((r) => r.map((s) => s.text).join(''));
+    expect(zwjTexts.join('')).toBe(zwjInput);
+    expect(zwjTexts.every((r) => !hasLoneSurrogate(r))).toBe(true);
+    expect(zwjTexts).toEqual(['abcdefghijk', '👨‍👩‍👧‍👦end']);
+
+    const combiningInput = 'abcdefghijke\u0301suffix';
+    const combiningRows = wrapMonospaceSpans([{ text: combiningInput, meta: 'value' }], 12, 2);
+    const combiningTexts = combiningRows.map((r) => r.map((s) => s.text).join(''));
+    expect(combiningTexts.join('')).toBe(combiningInput);
+    expect(combiningTexts).toEqual(['abcdefghijke\u0301', 'suffix']);
+
+    // Keeps graphemes intact even when a combining mark starts a new style span.
+    const crossSpanRows = wrapMonospaceSpans(
+      [
+        { text: 'abcdefghijkl', meta: 0 },
+        { text: '\u0301suffix', meta: 1 },
+      ],
+      12,
+      2,
+    );
+    expect(crossSpanRows).toEqual([
+      [
+        { text: 'abcdefghijkl', meta: 0 },
+        { text: '\u0301', meta: 1 },
+      ],
+      [{ text: 'suffix', meta: 1 }],
+    ]);
+
+    // Keeps regional indicator flag pairs intact when Intl.Segmenter is unavailable.
+    const originalSegmenter = Intl.Segmenter;
+    try {
+      (Intl as unknown as { Segmenter?: typeof Intl.Segmenter }).Segmenter = undefined;
+      const flagRows = wrapMonospaceSpans([{ text: 'abcdefghij🇨🇦suffix', meta: 'value' }], 12, 2);
+      const flagTexts = flagRows.map((r) => r.map((s) => s.text).join(''));
+      expect(flagTexts).toEqual(['abcdefghij🇨🇦', 'suffix']);
+
+      const overflowFlagRows = wrapMonospaceSpans(
+        [{ text: 'abcdefghijk🇨🇦🇺🇸end', meta: 'value' }],
+        12,
+        2,
+      );
+      const overflowFlagTexts = overflowFlagRows.map((r) => r.map((s) => s.text).join(''));
+      expect(overflowFlagTexts).toEqual(['abcdefghijk', '🇨🇦🇺🇸end']);
+    } finally {
+      (Intl as unknown as { Segmenter?: typeof Intl.Segmenter }).Segmenter = originalSegmenter;
+    }
+
+    // Preserves whitespace runs at leading, boundary, and trailing positions.
+    const wsInput = '  alpha   beta    gamma   ';
+    const wsRows = wrapMonospaceSpans([{ text: wsInput, meta: 'plain' }], 12, 2);
+    const wsTexts = wsRows.map((r) => r.map((s) => s.text).join(''));
+    expect(wsTexts.join('')).toBe(wsInput);
+    expect(wsRows.length).toBeGreaterThanOrEqual(2);
   });
 });

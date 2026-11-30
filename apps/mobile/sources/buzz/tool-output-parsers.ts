@@ -349,6 +349,8 @@ export type ParsedProseResult = {
 const CODE_OR_LOG_LINE =
   /^(?:PASS|FAIL|SKIP|RUN|✓|✗|●|\s*at\s+\S+\s*\(|sh:\s*\d*:|npm\s+(?:ERR!|warn)|pnpm\s+|import\s+|export\s+|const\s+|let\s+|function\s+|class\s+|interface\s+|type\s+|return\s+|SELECT\s+|INSERT\s+|UPDATE\s+|@@\s+-\d+|---\s+\S+|\+\+\+\s+\S+|\[…\s*omitted\s*…\])/;
 
+const NUMBERED_CODE_LINE = /^ *[1-9]\d{0,6}(?:→|\t|: ?)/;
+
 const SOURCES_HEADING = /^(?:#{1,4}\s*)?(?:sources?|citations?|references?|links?)\s*:?\s*$/i;
 const STANDALONE_URL_LINE = /^(?:[-*•]\s*|\[\d+\]\s*|\d+\.\s*)?(?:\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/\S+))\s*$/i;
 const INLINE_MARKDOWN_LINK = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
@@ -383,6 +385,13 @@ export function parseReadableProse(
         CODE_OR_LOG_LINE.test(line),
     )
   ) {
+    return undefined;
+  }
+
+  const numberedHits = rawLines.filter(
+    (line) => !LOG_LEVEL_OR_TIMESTAMP.test(line.trim()) && NUMBERED_CODE_LINE.test(line),
+  ).length;
+  if (numberedHits >= 2 && numberedHits / rawLines.length >= 0.6) {
     return undefined;
   }
 
@@ -469,4 +478,94 @@ export function parseReadableProse(
     paragraphs,
     ...(links.length ? { links } : {}),
   };
+}
+
+export type SheetItemCard = {
+  lead: string;
+  badge?: string;
+  meta?: string;
+};
+
+export function summarizeCardItem(item: unknown, lookup?: ToolIdentityLookup): SheetItemCard {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return { lead: sanitizeIdsInText(String(item), lookup) };
+  }
+  const rec = item as Record<string, unknown>;
+  const leadKey = ['title', 'name', 'summary', 'subject', 'path', 'workflowName', 'text', 'id', 'scheduleId'].find(
+    (k) => typeof rec[k] === 'string' && (rec[k] as string).trim(),
+  );
+  const lead = leadKey
+    ? sanitizeIdsInText(String(rec[leadKey]).replace(/\s+/g, ' ').trim().slice(0, 120), lookup)
+    : 'Item';
+  let badge: string | undefined;
+  if (typeof rec.status === 'string' && rec.status.trim()) {
+    badge = rec.status.charAt(0).toUpperCase() + rec.status.slice(1);
+  } else if (typeof rec.paused === 'boolean') {
+    badge = rec.paused ? 'Paused' : 'Active';
+  } else if (typeof rec.active === 'boolean') {
+    badge = rec.active ? 'Active' : 'Inactive';
+  }
+  const hasHumanLead = Boolean(leadKey && leadKey !== 'id' && leadKey !== 'scheduleId');
+  const metaParts: string[] = [];
+  for (const [k, v] of Object.entries(rec)) {
+    if (
+      k === leadKey ||
+      k === 'status' ||
+      k === 'paused' ||
+      k === 'active' ||
+      k === '_omittedCount' ||
+      (hasHumanLead && /(?:^id$|Id$)/.test(k)) ||
+      v === undefined ||
+      v === null ||
+      v === ''
+    ) {
+      continue;
+    }
+    if (k === 'roomName' && typeof v === 'string') {
+      metaParts.push(v.startsWith('#') ? v : `#${v}`);
+      continue;
+    }
+    if (k === 'repliesTo' && v && typeof v === 'object') {
+      const formatted = formatScalarValue(v, lookup).text;
+      if (formatted && formatted !== 'None') metaParts.push(`replies to ${formatted}`);
+      continue;
+    }
+    if (k === 'cadence' && v && typeof v === 'object') {
+      const cad = v as Record<string, unknown>;
+      if (typeof cad.expression === 'string') metaParts.push(cad.expression);
+      else if (typeof cad.everyMinutes === 'number') metaParts.push(`every ${cad.everyMinutes}m`);
+      continue;
+    }
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+      const text = sanitizeIdsInText(String(v).replace(/\s+/g, ' ').trim(), lookup);
+      if (text && text.length <= 64) {
+        metaParts.push(k === 'author' || k === 'handle' ? text : `${humanizeFieldKey(k).toLowerCase()} ${text}`);
+      }
+    }
+    if (metaParts.length >= 4) break;
+  }
+  return {
+    lead,
+    ...(badge ? { badge } : {}),
+    ...(metaParts.length ? { meta: metaParts.join(' · ') } : {}),
+  };
+}
+
+export function parseInputObject(input: string | null | undefined): Record<string, unknown> | undefined {
+  if (!input?.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(input.trim()) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function queryChips(inputObj: Record<string, unknown> | undefined): string[] | undefined {
+  const rawQuery = typeof inputObj?.query === 'string' ? inputObj.query.trim() : undefined;
+  if (!rawQuery) return undefined;
+  const parts = rawQuery.split(/\s+/).filter(Boolean).slice(0, 8);
+  return parts.length ? parts : undefined;
 }

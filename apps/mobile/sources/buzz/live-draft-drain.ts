@@ -294,7 +294,8 @@ export function applyLiveOverlayStructure(
   if (update.closed) store.stop(storeKey);
   if (sameRequest && previous.closed === update.closed && previous.hasDraftText === hasDraftText &&
       previous.activeTool?.id === activeTool?.id && previous.activeTool?.kind === activeTool?.kind &&
-      previous.activeTool?.progress === activeTool?.progress && previous.activeTool?.outcome === activeTool?.outcome)
+      previous.activeTool?.progress === activeTool?.progress && previous.activeTool?.outcome === activeTool?.outcome &&
+      previous.activeTool?.command === activeTool?.command)
     return current;
 
   const structural: Extract<LiveOverlay, { kind: 'draft' }> = {

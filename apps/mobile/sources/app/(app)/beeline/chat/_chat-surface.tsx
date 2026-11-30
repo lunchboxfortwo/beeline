@@ -1,12 +1,12 @@
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
-import { useCallback, useRef, type MutableRefObject, type Ref } from 'react';
-import { Platform } from 'react-native';
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import { useAnimatedStyle } from 'react-native-reanimated';
+import { useLayoutEffect, useCallback, useRef, type MutableRefObject, type Ref } from 'react';
+import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
+import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { useSharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import { YStack } from 'tamagui';
+import { useScrollFollowOnLayoutChange } from '@/buzz/room-scroll-follow';
 import { composerBottomPadding } from '@/buzz/composer-keyboard';
-import { T } from '@/ui/grammar';
-import { KeyboardBody } from '@/ui/grammar-root';
+import { KeyboardChatBody, KeyboardChatFooter, T } from '@/ui/grammar';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import { type RoomSurfaceSessionBindings, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
@@ -56,6 +56,22 @@ import { openChatMessageLink } from '@/buzz/message-link';
 
 
 
+function WebComposerFollow({ composerHeight, turnVisible, scroll }: {
+  composerHeight: number;
+  turnVisible: boolean;
+  scroll: import('@/buzz/transcript-scroll-controller').TranscriptScrollController<import('@/buzz/room-view-presentation').ChatDisplayMessage>;
+}) {
+  const footprint = composerHeight + useKeyboardState(state => state.height);
+  const decision = useScrollFollowOnLayoutChange({
+    footprint, layoutKey: turnVisible ? 'turn' : 'no-turn',
+    isPinnedToTail: scroll.isPinnedToTail(), isUserDragging: scroll.isUserDragging(),
+  });
+  useLayoutEffect(() => {
+    if (decision === 'scroll') scroll.follow();
+  }, [decision, footprint, turnVisible, scroll]);
+  return null;
+}
+
 export function BuzzChatSurface({
   anchor,
   session,
@@ -73,15 +89,13 @@ export function BuzzChatSurface({
   ] = useChatRoute(anchor);
   const [
     transcriptWindowIdRef, scrollController, handledNotificationAnchorRef, flatListRef, phoneRowKey,
-    PhoneTranscriptCell, phoneScrollList,
   ] = useChatScrollState([
     sendPreview, () => desktopScrollNodeRef, () => desktopRowNodesRef, () => desktopTranscript,
     () => transcriptMessagesRef, () => transcriptHostIdsRef, () => messageJumpCanScrollTo,
     () => foldedMessages, () => revealTranscriptThrough, () => transcriptHistoryStatus,
     () => loadOlderTranscriptMessages, () => transcriptJump, () => endTranscriptJump,
-    () => heldLandingFromOldestRef, () => phoneContentHeightRef, () => phoneScrollOffsetRef,
-    () => heldLandingShortRef, () => phoneListHeightRef, () => raiseSourceLandingFlash,
-    () => messageAnchorIdRef, () => raiseArrivalFlash, () => anchoredSegmentActive,
+    () => phoneContentHeightRef, () => phoneScrollOffsetRef, () => phoneListHeightRef,
+    () => raiseSourceLandingFlash, () => messageAnchorIdRef, () => raiseArrivalFlash,
   ]);
   const [
     inputTextRef, composerRef, roomMessageProjector, selectedAgentMentionsRef, selectedMentionsRef,
@@ -163,7 +177,7 @@ export function BuzzChatSurface({
     transcriptPositions, loadNewerTranscriptMessages, loadLatestTranscriptMessages, voice,
     workspaceChatList, captureUntaggedSend, roomRepositoryResolved, canRenameTitle,
     openDesktopCorner, handleOpenChannelReference, handleOpenMention, channelReferenceIndex,
-    handleOpenProfile, hintMessageIds, channelReferenceKey, communities,
+    handleOpenProfile, hintMessageIds, channelReferenceKey, communities, compactVisibleCount,
   ] = useChatRoomPresentation([
     chatListKey, decodedId, roomSurface, userPubkey, isFocused, isDirectMessage, isArchived,
     isCorner, activeCommunityId, surfaceParentId, roomRepoAccessIssue, setCornerOpenRepoPrompt,
@@ -184,7 +198,7 @@ export function BuzzChatSurface({
     firstUnreadMessageId, visibleMessageCount, cornerTask, resolvedChannelName, loadOlderHistory,
     allowOlderHistoryRef, retryOlderHistory, transcriptJump, scrollController,
     jumpToTranscriptMessage, transcriptNewerStatus, retryNewerTranscriptMessages,
-    transcriptHistoryStatus,
+    transcriptHistoryStatus, compactVisibleCount,
   ]);
   const [
     roomParticipants, agentPresences, describedRoomParticipants, participantsHydrated,
@@ -265,11 +279,11 @@ export function BuzzChatSurface({
     conversationIdentities, agentByPubkey,
   });
   const [
-    desktopScrollNodeRef, heldLandingFromOldestRef, phoneContentHeightRef, phoneScrollOffsetRef,
-    heldLandingShortRef, phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef,
+    desktopScrollNodeRef, phoneContentHeightRef, phoneScrollOffsetRef,
+    phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef,
     newMessageHasObservedVisibility, newestTranscriptMessageId, desktopContentObserverRef,
     desktopContentNodeRef, observeTailPinned, applyComposerPrefill, composerPrefillRef,
-    phoneUnderfill, detachedFillMeasuredRef, holdPhoneLanding, newMessageBadgeCount,
+    phoneUnderfill, detachedFillMeasuredRef, newMessageBadgeCount,
     newestJumpDiscShown,
   ] = useChatTranscriptWindow([
     anchoredSegmentActive, scrollController, fillTranscript, foldedMessages, desktopTranscript,
@@ -293,7 +307,8 @@ export function BuzzChatSurface({
     observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
   ]);
   const [
-    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage,
+    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage, openingLandingPending,
+    initialScrollTargetIndex,
   ] = useChatTranscriptLanding([
     scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor,
     transcriptMessages, transcriptJump, isCorner, firstUnreadMessageId, messageAnchorId, decodedId,
@@ -305,20 +320,29 @@ export function BuzzChatSurface({
   useChatDesktopScrollLayout(commitDesktopScroll);
   const [
     bylineOpeners, answerByMessageId, visibleMessageById, immediatelyPrecedingVisibleMessageById,
-    composerAck, settledTurn, stoppingThisTurn, handleStopTurn, ,
-    keyboardHeight,
+    composerAck, settledTurn, stoppingThisTurn, handleStopTurn,
   ] = useChatTurnPresentation([
     visibleMessages, pendingAck, agentTurnMarkers, setPendingAck, receivedSteer, activeAgentTurn,
     setReceivedSteer, isCorner, roomSurface, viewerPubkey, conversationIdentities, agentByPubkey,
-    insets, composerHeight, scrollController, decodedId, readRoom, desktopExperience,
+    decodedId, readRoom, desktopExperience,
     setDesktopDeliveryState, agentPresences, setPresenceNow, presenceNow, combinedMessages,
   ]);
   // The composer's foot follows the keyboard on the UI thread: the same inset
   // as the turn presentation's padding, drawn as the height under the row.
+  // Keep the measured footer stable during IME movement. The scroll view
+  // and the footer both subtract the covered safe area from the keyboard lift.
+  const { os, native, interactiveDismiss, nativeChrome } = chatKeyboardPlatform();
+  const closedPadding = composerBottomPadding(os, insets.bottom, 0);
+  const keyboardOffset = isArchived || isReadOnlyDirectMessage ? 0
+    : closedPadding - composerBottomPadding(os, insets.bottom, 1);
+  const keyboardOpen = useKeyboardState(state => state.height > 0);
+  const chromeHeight = useSharedValue(0);
   const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
   const composerBottomInset = useAnimatedStyle(
-    () => ({ height: composerBottomPadding(Platform.OS, insets.bottom, keyboardProgress.value) }),
-    [insets.bottom],
+    () => ({ height: !native
+      ? composerBottomPadding('web', insets.bottom, keyboardProgress.value)
+      : closedPadding }),
+    [closedPadding, insets.bottom, native],
   );
   const [
     replyTargetForMessage, beginForward, beginReply, openMessageActions, handleReactToMessage,
@@ -517,10 +541,12 @@ export function BuzzChatSurface({
             onOpenThread={openLinkedThread}
             onOpenMessage={openLinkedMessage}
           >
-          <KeyboardBody>
+          <KeyboardChatBody interactiveDismiss={interactiveDismiss}>
             {/* A corner's title, status, PR, objective and brief are the
             transcript's first block (header B, `useChatThreadHeader`). */}
             <ChatSurfaceTranscript
+  chromeHeight={native ? chromeHeight : undefined}
+  keyboardOffset={keyboardOffset}
   desktopTranscript={desktopTranscript}
   setDesktopScrollNode={setDesktopScrollNode}
   handleDesktopScroll={handleDesktopScroll}
@@ -535,11 +561,11 @@ export function BuzzChatSurface({
   sendPreview={sendPreview}
   flatListRef={flatListRef}
   phoneRowKey={phoneRowKey}
-  PhoneTranscriptCell={PhoneTranscriptCell}
   isArchived={isArchived}
   composerAck={composerAck}
   settledTurn={settledTurn}
   anchoredSegmentActive={anchoredSegmentActive}
+  phoneContentHeightRef={phoneContentHeightRef}
   phoneScrollOffsetRef={phoneScrollOffsetRef}
   observePhoneTailOffset={observePhoneTailOffset}
   transcriptPositions={transcriptPositions}
@@ -549,8 +575,6 @@ export function BuzzChatSurface({
   phoneListHeightRef={phoneListHeightRef}
   phoneUnderfill={phoneUnderfill}
   detachedFillMeasuredRef={detachedFillMeasuredRef}
-  holdPhoneLanding={holdPhoneLanding}
-  phoneScrollList={phoneScrollList}
   loadOlderTranscriptIfReaderAsked={loadOlderTranscriptIfReaderAsked}
   starPrompt={starPrompt}
   loadOlderTranscriptMessages={loadOlderTranscriptMessages}
@@ -560,9 +584,13 @@ export function BuzzChatSurface({
   newMessageBadgeCount={newMessageBadgeCount}
   newestJumpDiscShown={newestJumpDiscShown}
   landAtNewestMessage={landAtNewestMessage}
+  openingLandingPending={openingLandingPending}
+  initialScrollTargetIndex={initialScrollTargetIndex}
   leadBlock={threadHeader.titleBlock}
 />
 
+            {!native && <WebComposerFollow composerHeight={composerHeight} turnVisible={Boolean(composerAck)} scroll={scrollController} />}
+            <KeyboardChatFooter native={native} nativeChrome={nativeChrome} chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>
             {/* P2: Archived channels are read-only */}
             {isArchived ? (
               <>
@@ -603,7 +631,7 @@ export function BuzzChatSurface({
   runSlashVerb={runSlashVerb}
   mentionMenuVisible={mentionMenuVisible}
   highlightedMentionIndex={highlightedMentionIndex}
-  keyboardHeight={keyboardHeight}
+  keyboardOpen={keyboardOpen}
   mentionSuggestions={mentionSuggestions}
   selectMention={selectMention}
   personProfileByPubkey={personProfileByPubkey}
@@ -668,7 +696,8 @@ export function BuzzChatSurface({
   setInputSelection={setInputSelection}
 />
             )}
-          </KeyboardBody>
+            </KeyboardChatFooter>
+          </KeyboardChatBody>
           </ChatLinkProvider>
           {reportToast}
         </YStack>

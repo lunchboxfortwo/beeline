@@ -19,6 +19,7 @@ import { buildCommunityInviteUrl } from '@/buzz/community-invite';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { isWorkspaceOwnerRole } from '@/buzz/workspace-role';
 import { ROOM_LABEL, WORKSPACE_LABEL } from '@/buzz/vocabulary';
+import { CHAT_VISIBILITY_EFFECTS, CHAT_VISIBILITY_LABELS } from '@/buzz/chat-visibility';
 import { BuzzRigTransport } from '@/sync/transport';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { roomHref } from '@/buzz/corner-navigation';
@@ -26,8 +27,6 @@ import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { Btn, Copy, Glyph, HEIGHT, Row, Section, SheetFrame, SheetRow, T } from '@/ui/grammar';
 
 export const WORKSPACE_VISIBILITY_LABELS = { public: 'Public', 'invite-only': 'Invite-only' } as const;
-// Chats are public to the whole workspace or private (spec decision 4).
-const CHAT_VISIBILITY_LABELS = { public: 'Public', 'invite-only': 'Private' } as const;
 
 type ChatSetting = { id: string; name: string; visibility: 'public' | 'invite-only'; joined?: boolean };
 
@@ -265,7 +264,7 @@ export function WorkspaceSettings({ workspaceId }: { workspaceId: string }) {
                         {sheetChat.joined === false ? <SheetRow icon={null} label={`Join ${ROOM_LABEL.toLowerCase()}`} detail="Adds you as a member and opens it." onPress={() => joinChat(sheetChat)} testID="room-sheet-join" /> : null}
                         {sheetChat.joined === true ? <SheetRow icon={null} chevron label={`Open ${ROOM_LABEL.toLowerCase()}`} onPress={() => { setSheet(null); router.push(roomHref(sheetChat.id, workspaceId)); }} testID="room-sheet-open" /> : null}
                         <SheetRow icon={null} label={`Make ${CHAT_VISIBILITY_LABELS[sheetChat.visibility === 'public' ? 'invite-only' : 'public']}`}
-                            detail={sheetChat.visibility === 'public' ? 'Existing members keep their access.' : `Anyone in the ${WORKSPACE_LABEL} can find and join.`}
+                            detail={CHAT_VISIBILITY_EFFECTS[sheetChat.visibility === 'public' ? 'invite-only' : 'public']}
                             onPress={() => changeChatVisibility(sheetChat)} testID="room-sheet-visibility" />
                         <SheetRow icon={null} label={`Copy ${ROOM_LABEL} ID`} detail={sheetChat.id} onPress={() => { setSheet(null); void Clipboard.setStringAsync(sheetChat.id); }} testID="room-sheet-copy-id" />
                     </>

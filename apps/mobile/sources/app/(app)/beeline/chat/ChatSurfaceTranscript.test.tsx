@@ -10,11 +10,11 @@ import { createTranscriptScrollController } from '@/buzz/transcript-scroll-contr
 import { useChatTranscriptLanding } from './useChatTranscriptLanding';
 
 vi.mock('react-native', () => ({ View: 'View', FlatList: 'FlatList', Platform: { OS: 'android' } }));
-vi.mock('@/ui/grammar-root', () => ({ ListCell: 'ListCell' }));
 vi.mock('tamagui', () => ({ YStack: 'YStack' }));
 vi.mock('@/ui/grammar', async () => {
   const { createElement } = await import('react');
   return {
+    KeyboardChatControls: 'KeyboardChatControls',
     DesktopScroll: 'DesktopScroll',
     ListPad: ({ list, x: _x, y: _y, emptyGrow: _grow, ...rest }: any) => createElement(list, rest),
   };
@@ -50,7 +50,7 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
   const controller = createTranscriptScrollController<ChatDisplayMessage>({
     rows: () => displayed,
     rowIndex: (destination, rows) => rows.findIndex(row => row.id === destination.messageId),
-    list: () => ({ toRow: () => true, toNewest() {}, toOffset() {}, toEstimatedRow() {}, shiftBy() {} }),
+    list: () => ({ toRow: () => true, toNewest() {}, toOffset() {}, toEstimatedRow() {} }),
     onUnreachable: () => history.loadOlder(displayed.length),
     schedule: work => { frames.push(work); },
   });
@@ -95,12 +95,15 @@ it('keeps phone transcript non-inverted through draft replacement and arrivals, 
     observeLayout,
   };
   const props = {
-    desktopTranscript: false, transcriptMessages: [row('draft'), ...history],
-    scrollController, phoneScrollList: {}, starPrompt: { prompt: null },
+    desktopTranscript: false, transcriptMessages: [...history, row('draft')],
+    scrollController, starPrompt: { prompt: null },
     renderItem: ({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>,
   } as unknown as Props;
-  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
-  for (const messages of [props.transcriptMessages, [row('committed'), ...history], [row('next-draft'), row('committed'), ...history]]) {
+  const chromeHeight = { value: 62 } as NonNullable<Props['chromeHeight']>;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} chromeHeight={chromeHeight} />); });
+  expect(renderer.root.findByType('RoomSendList').props.extraContentPadding).toBe(chromeHeight);
+  expect(renderer.root.findByType('KeyboardChatControls').props.chromeHeight).toBe(chromeHeight);
+  for (const messages of [props.transcriptMessages, [...history, row('committed')], [...history, row('committed'), row('next-draft')]]) {
     act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={messages} />));
     const list = renderer.root.findByType('RoomSendList');
     expect(list.props.inverted).toBeUndefined();
@@ -122,6 +125,57 @@ it('keeps phone transcript non-inverted through draft replacement and arrivals, 
   expect(observeLayout).toHaveBeenCalledTimes(1);
 });
 
+it('targets the first unread row directly via initialScrollTargetIndex and suppresses initial tail pin on open', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const messages = [row('read-1'), row('read-2'), row('unread-1'), row('unread-2')];
+  const frames: Array<() => void> = [];
+  const controller = createTranscriptScrollController<ChatDisplayMessage>({
+    rows: () => messages,
+    rowIndex: (destination, rows) => rows.findIndex((m) => m.id === destination.messageId),
+    list: () => ({ toRow: () => true, toNewest() {}, toOffset() {}, toEstimatedRow() {} }),
+    holdsLanding: () => true,
+    schedule: (work) => frames.push(work),
+  });
+  const noop = () => {};
+  const firstRenderPending: boolean[] = [];
+
+  function UnreadOpen() {
+    const [, observePhoneTailOffset, , openingLandingPending, initialScrollTargetIndex] =
+      useChatTranscriptLanding([
+        controller, noop, false, noop, messages, null, false, 'unread-1', '', 'room-unread',
+        noop, { subscribeCommit: () => noop }, { call: null }, messages, undefined, undefined,
+        undefined, { current: null }, { current: new Map() }, () => true, null, 'reader',
+        { room: { id: 'room-unread' } }, noop, false, 'complete', { current: null }, noop,
+      ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+    firstRenderPending.push(openingLandingPending);
+    return (
+      <ChatSurfaceTranscript
+        {...({
+          desktopTranscript: false,
+          transcriptMessages: messages,
+          scrollController: controller,
+          starPrompt: { prompt: null },
+          phoneContentHeightRef: { current: 1800 },
+          phoneScrollOffsetRef: { current: 0 },
+          phoneListHeightRef: { current: 600 },
+          observePhoneTailOffset,
+          openingLandingPending,
+          initialScrollTargetIndex,
+          renderItem: ({ item }: { item: ChatDisplayMessage }) => <>{item.text}</>,
+        } as unknown as Props)}
+      />
+    );
+  }
+
+  act(() => { renderer = create(<UnreadOpen />); });
+  const list = renderer.root.findByType('RoomSendList');
+  expect(firstRenderPending[0]).toBe(true);
+  expect(list.props.initialScrollTargetIndex).toBe(2);
+  expect(list.props.pinTailOnLayout()).toBe(false);
+  expect(controller.active()).toEqual({ kind: 'firstUnread', messageId: 'unread-1' });
+});
+
 it('does not redraw unchanged transcript rows when surrounding conversation state updates', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const renderItem = vi.fn(({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>);
@@ -129,7 +183,7 @@ it('does not redraw unchanged transcript rows when surrounding conversation stat
     desktopTranscript: true,
     transcriptMessages: [{ id: 'one', text: 'one', timestamp: 1, isUser: false }],
     getDesktopRowRefCallback: () => undefined,
-    scrollController: {}, phoneScrollList: {}, starPrompt: { prompt: null }, renderItem,
+    scrollController: {}, starPrompt: { prompt: null }, renderItem,
   } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   expect(renderItem).toHaveBeenCalledTimes(1);
@@ -157,7 +211,7 @@ it('keeps an older notification target after native landing events, with 80 newe
   const controller = createTranscriptScrollController<ChatDisplayMessage>({
     rows: () => displayed.current,
     rowIndex: (destination, rows) => rows.findIndex(message => message.id === destination.messageId),
-    list: () => ({ toRow: () => true, toEstimatedRow() {}, toNewest() {}, toOffset() {}, shiftBy() {} }),
+    list: () => ({ toRow: () => true, toEstimatedRow() {}, toNewest() {}, toOffset() {} }),
     holdsLanding: () => !history.attached,
     onScrolled: () => history.endJump(),
     schedule: work => { frames.push(work); },
@@ -169,20 +223,21 @@ it('keeps an older notification target after native landing events, with 80 newe
     history = useRoomMessageStore({
       roomId: 'corner', tailMessages: newer, roomClient: client, enabled: true, initialVisibleCount: 200,
     });
-    displayed.current = [...(history.attached ? newer : history.rows)].reverse().map(message => ({
+    displayed.current = (history.attached ? newer : history.rows).map(message => ({
       id: message.id, text: message.text, timestamp: message.createdAt, isUser: false,
     }));
     const handled = React.useRef<string | null>(null);
     useChatTranscriptLanding([
       controller, noop, false, noop, displayed.current, history.jump, true, null, target.id, 'corner',
-      noop, drafts, { call: null }, [...displayed.current].reverse(), target.id, target.id, 'corner',
+      noop, drafts, { call: null }, displayed.current, target.id, target.id, 'corner',
       handled, { current: new Map() }, () => true, client, 'viewer', surface, history.jumpTo,
       !history.attached, history.newerStatus, { current: null }, history.loadNewer,
     ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
     return <ChatSurfaceTranscript {...{
       desktopTranscript: false, transcriptMessages: displayed.current, anchoredSegmentActive: !history.attached,
-      scrollController: controller, phoneScrollList: {}, starPrompt: { prompt: null },
-      phoneScrollOffsetRef: { current: 0 }, observePhoneTailOffset: noop,
+      scrollController: controller, starPrompt: { prompt: null },
+      phoneContentHeightRef: { current: 1800 }, phoneScrollOffsetRef: { current: 0 }, phoneListHeightRef: { current: 600 },
+      observePhoneTailOffset: noop,
       transcriptPositions: history.positions, loadNewerTranscriptMessages: history.loadNewer,
       allowOlderHistoryRef: { current: false },
       renderItem: ({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>,
@@ -196,10 +251,10 @@ it('keeps an older notification target after native landing events, with 80 newe
   act(() => controller.observeVisibleRows([targetRow]));
   expect(controller.isHoldingLanding()).toBe(true);
   const landedRows = list().props.data;
-  // Android queues this old tail-offset event behind the programmatic landing.
-  // It is not a reader asking to page toward the 80 newer messages.
+  // Android queues an old chronological tail-offset event (y = 1200, content = 1800, viewport = 600)
+  // behind the programmatic landing. It is not a reader asking to page toward the 80 newer messages.
   const tailEvent = { nativeEvent: {
-    contentOffset: { y: 0 }, contentSize: { height: 1800 }, layoutMeasurement: { height: 600 },
+    contentOffset: { y: 1200 }, contentSize: { height: 1800 }, layoutMeasurement: { height: 600 },
   } };
   act(() => list().props.onScroll(tailEvent));
   expect(list().props.data).toEqual(landedRows);
@@ -232,7 +287,7 @@ it.each(['lands', 'cancelled'])('waits for the complete killed-notification targ
   const controller = createTranscriptScrollController<ChatDisplayMessage>({
     rows: () => rows.current,
     rowIndex: (destination, messages) => messages.findIndex(m => m.id === destination.messageId),
-    list: () => ({ toRow: scroll, toEstimatedRow() {}, toNewest() {}, toOffset() {}, shiftBy() {} }),
+    list: () => ({ toRow: scroll, toEstimatedRow() {}, toNewest() {}, toOffset() {} }),
     holdsLanding: () => !history.attached,
     onScrolled: () => history.endJump(),
     onCancelled: () => history.endJump(),
@@ -244,13 +299,13 @@ it.each(['lands', 'cancelled'])('waits for the complete killed-notification targ
     history = useRoomMessageStore({
       roomId: 'corner', tailMessages: newer.slice(-30), roomClient: client, enabled: true, initialVisibleCount: 200,
     });
-    rows.current = [...(history.attached ? newer.slice(-30) : history.rows)].reverse().map(m => ({
+    rows.current = (history.attached ? newer.slice(-30) : history.rows).map(m => ({
       id: m.id, text: m.text, timestamp: m.createdAt, isUser: false,
     }));
     const handled = React.useRef<string | null>(null);
     useChatTranscriptLanding([
       controller, noop, false, noop, rows.current, history.jump, true, null, target.id, 'corner',
-      noop, drafts, { call: null }, [...rows.current].reverse(), target.id, target.id, 'corner',
+      noop, drafts, { call: null }, rows.current, target.id, target.id, 'corner',
       handled, { current: new Map() }, () => true, client, 'viewer', { room: { id: 'corner' } }, history.jumpTo,
       !history.attached, history.newerStatus, { current: null }, history.loadNewer,
     ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
@@ -260,9 +315,8 @@ it.each(['lands', 'cancelled'])('waits for the complete killed-notification targ
   await act(async () => { renderer = create(<ColdNotification />); });
   act(() => { while (frames.length) frames.shift()!(); });
   expect(scroll).not.toHaveBeenCalled();
-  // The server returns at most fourteen newer rows around the target. That
-  // short page can trigger native underfill after landing. Finish the bounded
-  // window first, instead of declaring that first page ready.
+  // The server returns at most fourteen newer rows around the target. Finish
+  // the bounded window first before declaring the first page ready.
   await act(async () => answerAround({ roomId: 'corner', messages: [target, ...newer.slice(0, 14)] }));
   expect(history.jump).toEqual({ messageId: target.id, status: 'loading' });
   expect(client.historyAfter).toHaveBeenCalledExactlyOnceWith('corner', newer[13]!.id);
@@ -276,14 +330,14 @@ it.each(['lands', 'cancelled'])('waits for the complete killed-notification targ
     return;
   }
   expect(rows.current).toHaveLength(21);
-  expect(scroll).toHaveBeenCalledWith(20, target.id, 'top');
+  // Chronological order: target is at index 0.
+  expect(scroll).toHaveBeenCalledWith(0, target.id, 'top');
   const targetRow = rows.current.find(m => m.id === target.id)!;
   act(() => controller.observeVisibleRows([targetRow]));
   expect(controller.isHoldingLanding()).toBe(true);
   expect(client.historyAround).toHaveBeenCalledOnce();
   expect(client.historyAfter).toHaveBeenCalledOnce();
 });
-
 
 it.each(['onWheel', 'onTouchMove'])('pages older history after a narrow web %s gesture (history-14)', (gesture) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -295,16 +349,16 @@ it.each(['onWheel', 'onTouchMove'])('pages older history after a narrow web %s g
     const userScrolled = vi.fn();
     const props = {
       desktopTranscript: false, transcriptMessages: [],
-      scrollController: { userScrolled }, phoneScrollList: {}, starPrompt: { prompt: null },
+      scrollController: { userScrolled }, starPrompt: { prompt: null },
       allowOlderHistoryRef,
       loadOlderTranscriptIfReaderAsked: () => { if (allowOlderHistoryRef.current) loadOlder(); },
     } as unknown as Props;
     act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
     const list = renderer.root.findByType('RoomSendList');
-    act(() => list.props.onEndReached());
+    act(() => list.props.onStartReached());
     expect(loadOlder).not.toHaveBeenCalled();
     act(() => list.props[gesture]());
-    act(() => list.props.onEndReached());
+    act(() => list.props.onStartReached());
     expect(loadOlder).toHaveBeenCalledOnce();
     expect(userScrolled).toHaveBeenCalledOnce();
   } finally {
@@ -313,30 +367,27 @@ it.each(['onWheel', 'onTouchMove'])('pages older history after a narrow web %s g
 });
 
 it('anchors a short thread and detached jump windows at the head instead of leaving blank space above them', () => {
-  const props={desktopTranscript:false,leadBlock:<header>Thread</header>,transcriptMessages:[{id:'one',text:'one',timestamp:1,isUser:false}],scrollController:{},phoneScrollList:{},starPrompt:{prompt:null},renderItem:()=>null} as unknown as Props;
-  act(()=>{renderer=create(<ChatSurfaceTranscript {...props}/>);});
+  const props = { desktopTranscript: false, leadBlock: <header>Thread</header>, transcriptMessages: [{ id: 'one', text: 'one', timestamp: 1, isUser: false }], scrollController: {}, starPrompt: { prompt: null }, renderItem: () => null } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(true);
-  act(()=>renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null}/>));
+  act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);
-  act(()=>renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} anchoredSegmentActive/>));
+  act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} anchoredSegmentActive />));
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(true);
 });
 
-
-it('uses the same non-inverted head gutter and keeps leadBlock mounted across 0 -> 1 -> 2 messages', () => {
+it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHeaderComponent across 0 -> 1 -> 2 messages', () => {
   const props = {
     desktopTranscript: false, leadBlock: <header>Thread</header>, transcriptMessages: [],
-    scrollController: {}, phoneScrollList: {}, starPrompt: { prompt: null },
+    scrollController: {}, starPrompt: { prompt: null },
     emptyLedger: <aside>Start this thread</aside>, renderItem: () => null,
   } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   const empty = renderer.root.findByType('RoomSendList').props;
-  // Chronological list: never inverted, headAligned stays true, and top (mapped
-  // to visual bottom tail padding) stays uniform across 0 -> 1 -> 2 messages.
   expect(empty.inverted).toBeUndefined();
   expect(empty.top).toBe(40);
   expect(empty.headAligned).toBe(true);
-  expect(empty.ListFooterComponent).toBeTruthy();
+  expect(empty.ListHeaderComponent).toBeTruthy();
   act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={[
     { id: 'one', text: 'one', timestamp: 1, isUser: false },
   ]} />));
@@ -345,49 +396,14 @@ it('uses the same non-inverted head gutter and keeps leadBlock mounted across 0 
   expect(one.top).toBe(40);
   expect(one.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={[
-    { id: 'two', text: 'two', timestamp: 2, isUser: false },
     { id: 'one', text: 'one', timestamp: 1, isUser: false },
+    { id: 'two', text: 'two', timestamp: 2, isUser: false },
   ]} />));
   const two = renderer.root.findByType('RoomSendList').props;
   expect(two.inverted).toBeUndefined();
   expect(two.top).toBe(40);
   expect(two.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
-  // Ordinary chats keep their tail padding and bottom-anchored alignment.
   expect(renderer.root.findByType('RoomSendList').props.top).toBe(40);
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);
-});
-
-it('holds the same streaming cell through growth and collapse until another row can anchor it', async () => {
-  const { useChatScrollState } = await import('./useChatScrollState');
-  const live = { id: 'live', text: 'Draft', timestamp: 1, isUser: false };
-  const other = { ...live, id: 'earlier' };
-  const offset = { current: 25 };
-  const scrollToOffset = vi.fn();
-  let controller!: ReturnType<typeof useChatScrollState>[1];
-  function Transcript({ cellKey }: { cellKey: string }) {
-    const noop = () => undefined;
-    const args = [{ key: (id: string) => id }, noop, noop, () => false, () => ({ current: [live, other] }),
-      noop, noop, noop, noop, noop, noop, noop, noop, noop, noop, () => offset, noop, noop, noop, noop, noop, noop];
-    const [, scroll, , list, , Cell] = useChatScrollState(args as unknown as Parameters<typeof useChatScrollState>[0]);
-    controller = scroll;
-    list.current = { scrollToOffset } as never;
-    return <Cell cellKey={cellKey} index={0} item={live} />;
-  }
-  act(() => { renderer = create(<Transcript cellKey="live" />); });
-  const layout = (height: number) => act(() => {
-    renderer.root.findAllByType('ListCell')[0]!
-      .props.onLayout({ nativeEvent: { layout: { height } } });
-  });
-  controller.observeTailPinned(false);
-  controller.observeVisibleRows([live]);
-  layout(1200);
-  layout(1230);
-  controller.observeVisibleRows([live, other]);
-  layout(1280);
-  controller.observeVisibleRows([live]);
-  layout(1260);
-  act(() => renderer.update(<Transcript cellKey="replacement" />));
-  layout(250);
-  expect(scrollToOffset.mock.calls.map(([arg]) => arg.offset)).toEqual([55, 35]);
 });

@@ -36,6 +36,11 @@ function themeValues(mode: Mode, palette: Palette): Record<string, string> & { n
         stroke: c.border, strongStroke: c.borderStrong,
         ink: c.textPrimary, secondary: c.textSecondary,
         needsYou: c.accent, added: c.diffAdded, removed: c.diffRemoved,
+        diffAddedInk: c.diffAddedInk, diffAddedWash: c.diffAddedWash, diffAddedGutter: c.diffAddedGutter, diffAddedIntra: c.diffAddedIntra,
+        diffRemovedInk: c.diffRemovedInk, diffRemovedWash: c.diffRemovedWash, diffRemovedGutter: c.diffRemovedGutter, diffRemovedIntra: c.diffRemovedIntra,
+        codeWell: c.codeWell, codeGutter: c.codeGutter, codeGutterInk: c.codeGutterInk,
+        codeFocusWash: c.codeFocusWash, codeFocusBar: c.codeFocusBar,
+        syntaxStructure: c.syntaxStructure, syntaxName: c.syntaxName, syntaxValue: c.syntaxValue,
         primaryFill: c.buttonPrimaryFill, primaryInk: c.buttonPrimaryText,
         attachmentBadgeFill: `${brass.bone.textPrimary}b8`, attachmentBadgeInk: brass.bone.bgBase,
     };
@@ -75,6 +80,12 @@ const body = {
     face: { 400: { normal: bodyTypeface }, 600: { normal: strongTypeface } },
 };
 
+const mono = {
+    ...body,
+    family: monoTypeface,
+    face: { 400: { normal: monoTypeface }, 600: { normal: monoTypeface } },
+};
+
 export const tamaguiConfig = createTamagui({
     ...defaultConfig,
     // Historical browser surfaces retain their pre-redesign geometry.
@@ -83,7 +94,7 @@ export const tamaguiConfig = createTamagui({
     // Longhand style props (paddingHorizontal, backgroundColor) are the grammar's spelling.
     settings: { ...defaultConfig.settings, onlyAllowShorthands: false },
     themes,
-    fonts: { ...defaultConfig.fonts, body, heading: body, mono: { ...body, family: monoTypeface } },
+    fonts: { ...defaultConfig.fonts, body, heading: body, mono },
 });
 
 export type AppTamaguiConfig = typeof tamaguiConfig;

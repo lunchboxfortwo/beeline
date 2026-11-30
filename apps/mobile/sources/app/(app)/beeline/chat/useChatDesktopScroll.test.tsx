@@ -63,13 +63,11 @@ function desktop() {
   let rows = openingRows;
   const toNewest = vi.fn(() => { viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight; });
   const toRow = vi.fn(() => 'synced' as const);
-  const shiftBy = vi.fn((delta: number) => { viewport.scrollTop += delta; });
   const frames: Array<() => void> = [];
   const controller = createTranscriptScrollController({
     rows: () => rows,
-    precedingRowStep: () => -1,
     rowIndex: (destination, items) => items.findIndex(item => item.id === destination.messageId),
-    list: () => ({ toNewest, toRow, shiftBy, toOffset: noop, toEstimatedRow: noop }),
+    list: () => ({ toNewest, toRow, toOffset: noop, toEstimatedRow: noop }),
     schedule: work => frames.push(work),
   });
   const layoutOffsets: number[] = [];
@@ -120,7 +118,7 @@ function desktop() {
   }
 
   return {
-    viewport, frames, toNewest, toRow, shiftBy, controller, layoutOffsets,
+    viewport, frames, toNewest, toRow, controller, layoutOffsets,
     scroll: () => scroll(),
     resize: (target: 'viewport' | 'content') => {
       for (const observer of observers) observer.resize(target === 'viewport' ? viewport : content);
@@ -194,7 +192,6 @@ it('keeps the reading row through an arrival, composer growth and older history'
   expect(chat.viewport.scrollTop).toBe(210);
   chat.prepend();
   await chat.render({ messages: [row('history'), ...messages] });
-  expect(chat.shiftBy).toHaveBeenCalledExactlyOnceWith(100);
   expect(chat.viewport.scrollTop).toBe(310);
   expect(chat.toNewest).not.toHaveBeenCalled();
 });
@@ -206,7 +203,7 @@ it('yields to an unread landing registered earlier in the same commit', async ()
   chat.resize('viewport');
   expect(chat.toNewest).not.toHaveBeenCalled();
   for (const frame of chat.frames) frame();
-  expect(chat.toRow).toHaveBeenCalledWith(0, 'oldest', 'top');
+  expect(chat.toRow).toHaveBeenCalledWith(1, 'unread', 'top');
 });
 
 it('leaves an explicit message open alone while the jump is pending', async () => {
