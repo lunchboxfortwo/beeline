@@ -2,7 +2,7 @@ import { fixCornerText, type ThreadApproverLink } from '@beeline/api-contract/da
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { authorizeCommandOutput,type CommandRow } from '../agent-command.js';
 import { CommandRefusalError } from '../commander.js';
-import { currentCornerBrief,resolveCornerBriefApproval,resolveCornerBriefAttachments,resolvePendingCornerBriefAttachments,validateCornerBrief } from '../corner-brief.js';
+import { currentCornerBrief,resolveCornerBriefApproval,resolveCornerBriefAttachments,resolvePendingCornerBriefAttachments,validateCornerBrief,writeFirstCornerBrief } from '../corner-brief.js';
 import { cornerLifecycleSql } from '../corner-github-cache.js';
 import { lockCornerLifecycle,recordCornerGithubFact } from '../corner-lifecycle.js';
 import { cornerObjectiveSql,writeCornerObjective } from '../corner-objective.js';
@@ -184,23 +184,7 @@ import { id,Input,Output } from './values.js';
             db, sourceRoomIds, brief, attachments, command.private_payload ? command.id : command.root_source_message_id,
           );
           installedBrief = true;
-          const approverName =
-            (await db.query<{ name: string | null }>('SELECT NULLIF(name,\'\') name FROM identities WHERE id=$1', [authority.approvalBasis.approvedBy])).rows[0]?.name ?? undefined;
-          approvedBy = {
-            identityId: authority.approvalBasis.approvedBy,
-            ...(approverName ? { name: approverName } : {}),
-            ...(authority.approvalBasis.sourceMessageId ? { sourceMessageId: authority.approvalBasis.sourceMessageId } : {}),
-            ...(authority.approvalBasis.kind ? { kind: authority.approvalBasis.kind } : {}),
-          };
-          await db.query(
-            `INSERT INTO corner_brief_revisions(
-               corner_id,revision,spec,approval_basis,revision_hash,change,author_id,
-               source_room_id,source_message_id,attachments,objective
-             ) VALUES($1,1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-            [input.cornerId, brief.spec.trim(), JSON.stringify(authority.approvalBasis),
-              authority.revisionHash, brief.change ?? null, agentId, authority.sourceRoomId,
-              brief.approval?.sourceMessageId, JSON.stringify(attachments), objective ?? corner.objective],
-          );
+          approvedBy = await writeFirstCornerBrief(db, input.cornerId, brief, attachments, authority, agentId, objective ?? corner.objective);
         }
       }
       if (name !== undefined) await writeCornerTitle(db, input.cornerId, name);
