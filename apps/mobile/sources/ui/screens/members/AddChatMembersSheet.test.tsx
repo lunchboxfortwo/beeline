@@ -114,6 +114,8 @@ describe('Agents + in a chat', () => {
 
     it('says so and points to People when every agent is already in', () => {
         const tree = render([]);
+        expect(text(tree)).toContain('Add agents');
+        expect(text(tree)).not.toContain('Agents in Beeline Work that are not in #beeline yet.');
         expect(text(tree)).toContain('Every Beeline Work agent is already in #beeline. To invite an outside agent or create one, use People.');
         expect(tree.root.findAll((node: any) => node.props.testID === 'add-agents-confirm')).toHaveLength(0);
     });
@@ -174,6 +176,7 @@ describe('People + in a chat', () => {
             tree = create(<AddChatMembersSheet kind="people" close={close} room={room}
                 roomTag="#beeline" roster={roster({ people: [newcomer] })} onAdded={onAdded} />);
         });
+        expect(text(tree)).toContain('People in Beeline Work that are not in #beeline yet.');
         const confirm = () => tree.root.find((node: any) => node.type === 'Button' && node.props.testID === 'add-people-confirm');
         act(() => tree.root.findByType('ListItem').props.onPress());
         await act(async () => confirm().props.onPress());
@@ -190,11 +193,14 @@ describe('People + in a chat', () => {
         const sheet = (morePeople: boolean) => <AddChatMembersSheet kind="people" close={vi.fn()} room={room}
             roomTag="#beeline" roster={roster({ morePeople, loadMore })} onAdded={vi.fn()} />;
         act(() => { tree = create(sheet(true)); });
+        expect(text(tree)).toContain('People in Beeline Work that are not in #beeline yet.');
         expect(text(tree).join(' ')).not.toContain('Every Beeline Work person');
         const more = tree.root.find((node: any) => node.type === 'Button' && node.props['aria-label'] === 'Show more people');
         await act(async () => more.props.onPress());
         expect(loadMore).toHaveBeenCalledWith('human');
         act(() => tree.update(sheet(false)));
+        expect(text(tree)).toContain('Add people');
+        expect(text(tree)).not.toContain('People in Beeline Work that are not in #beeline yet.');
         expect(text(tree)).toContain('Every Beeline Work person is already in #beeline. To invite someone new to the workspace, use the People tab.');
         expect(tree.root.findAll((node: any) => node.props.testID === 'add-people-confirm')).toHaveLength(0);
     });

@@ -58,6 +58,8 @@ export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, open
     barRef?: React.Ref<View>; onBarLayout?: () => void;
 }) {
     const lineHeight = typeStyle('meta', useTextSize()).lineHeight;
+    const vSlop = Math.max(0, (HEIGHT.control - lineHeight) / 2);
+    const chatSlop = { top: vSlop, bottom: vSlop, left: 0, right: 0 };
     const activity = threadActivityLabel({ state: h.activityState ?? h.state, workingAgentName: h.workingAgentName });
     return (
         // The title block counts as away once it is under this whole header,
@@ -73,8 +75,9 @@ export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, open
                         {/* The chat and the title stack, so each wraps across the bar's full width and neither starves the other. */}
                         <YStack flex={1} minWidth={0} justifyContent="center" minHeight={HEIGHT.control} testID="thread-bar-names">
                             {h.chatTag ? (
-                                <XStack minHeight={HEIGHT.control} minWidth={HEIGHT.control} alignSelf="flex-start" maxWidth="100%"
-                                    alignItems="center" onPress={openChat} cursor="pointer" accessible
+                                // The tap target grows by hit slop, not layout height, so the title sits right under the chat name.
+                                <XStack minWidth={HEIGHT.control} alignSelf="flex-start" maxWidth="100%"
+                                    hitSlop={chatSlop} alignItems="center" onPress={openChat} cursor="pointer" accessible
                                     accessibilityLabel={`Open chat ${h.chatTag}`} accessibilityRole="button" testID="thread-chat-link">
                                     <T v="meta" color="secondary" flexShrink={1}>{h.chatTag}</T>
                                 </XStack>

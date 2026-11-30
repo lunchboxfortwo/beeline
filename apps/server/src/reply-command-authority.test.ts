@@ -60,17 +60,27 @@ it('reads an agent’s own long reply parent and searches history through Room m
     expect(command.turnRequestId).toBe(command.id);
     expect(command.reason).toBe('human_tag');
 
+    const linkOf = async (id: string) => {
+      const { chat_seq } = (await db.query<{ chat_seq: number }>('SELECT chat_seq FROM messages WHERE id=$1', [id])).rows[0]!;
+      expect(chat_seq).toBeGreaterThan(0);
+      return `¶ruby-${chat_seq}`;
+    };
+    const parentLink = await linkOf(parent.id);
     const readParent = async (requestId?: string) => {
       const request = requestId ? { requestId } : {};
       const result = JSON.parse(await callAgentTool('read', { ...request, facet: 'message', messageId: parent.id }, 'read-parent'));
-      expect(result).toMatchObject({ messageId: parent.id, body: parentText });
+      expect(result).toMatchObject({ messageId: parent.id, body: parentText, messageLink: parentLink });
       const history = JSON.parse(await callAgentTool('search', { ...request, scope: 'history', query: 'Sentry' }, 'search-parent'));
-      expect(JSON.stringify(history)).toContain(parent.id);
+      expect(history.results.find((hit: { messageId: string }) => hit.messageId === parent.id))
+        .toMatchObject({ messageLink: parentLink });
     };
     await readParent();
     await readParent(command.turnRequestId);
     // Ruby's feedback retained the source message ID as its request ID.
     await readParent(sent.messageId);
+    await daemon.execute('startAgentTurn', { roomId: room, requestId: command.id, invocationId: randomUUID() }, agent);
+    const receipt = JSON.parse(await callAgentTool('message', { type: 'reply', text: 'Thread coming up.' }, 'reply-link'));
+    expect(receipt.messageLink).toBe(await linkOf(receipt.messageId));
     // Finishing the queue item does not revoke subsequent reads by that turn.
     await daemon.execute('postRoomMessage', { roomId: room, requestId: command.turnRequestId, text: 'Opening the thread.' }, agent);
     await readParent();
