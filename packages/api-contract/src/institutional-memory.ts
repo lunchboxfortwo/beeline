@@ -388,6 +388,8 @@ export interface InstitutionalHistoryResult {
   readonly createdAt: number;
   readonly snippet: string;
   readonly rank: number;
+  /** ¶author-N link; absent when the message has no chat sequence. */
+  readonly messageLink?: string;
 }
 
 export interface SearchInstitutionalHistoryResult {
