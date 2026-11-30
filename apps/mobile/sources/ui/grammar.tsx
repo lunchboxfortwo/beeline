@@ -116,7 +116,7 @@ export function T({ v = 'body', regular = false, style: styleProp, children, ...
     const nativeStyle = typeof document === 'undefined'
         ? (styleProp ? [NO_FONT_PADDING, styleProp] : NO_FONT_PADDING)
         : styleProp;
-    return <Text {...type} fontFamily={v === 'code' && typeof document === 'undefined' ? ('$mono' as any) : type.fontFamily} fontWeight="400" flexShrink={1} color="ink" {...rest} {...(nativeStyle ? { style: nativeStyle as any } : null)}>{children}</Text>;
+    return <Text {...type} fontWeight="400" flexShrink={1} color="ink" {...rest} {...(nativeStyle ? { style: nativeStyle as any } : null)}>{children}</Text>;
 }
 
 /** A name in its owner's identity hue: `tint.light` on light themes, `tint.dark` on dark ones. */

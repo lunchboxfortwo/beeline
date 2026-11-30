@@ -223,7 +223,7 @@ it('disables native includeFontPadding on T while preserving points() and keepin
 
     let codeTree: any;
     act(() => { codeTree = create(<T v="code">const x = 1;</T>); });
-    expect(textOf(codeTree).fontFamily).toBe('$mono');
+    expect(textOf(codeTree).fontFamily).toBe('IBMPlexMono-Regular');
     act(() => codeTree.unmount());
 
     const hadDocument = 'document' in globalThis;
