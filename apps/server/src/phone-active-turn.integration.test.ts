@@ -117,7 +117,7 @@ it.each([['chat', parent], ['thread', thread]])('THREAD-DRAFT-1: a second %s vie
       client.emit('session/update', { sessionId: 'fixture', update: { sessionUpdate, toolCallId, ...fields } });
     };
     vi.spyOn(client, 'request').mockImplementation(async () => {
-      emit('tool_call', 'build', { kind: 'build', status: 'in_progress', rawInput: { command: 'planted-argument' } });
+      emit('tool_call', 'build', { kind: 'build', status: 'in_progress', rawInput: { command: 'npm run build' } });
       const finishBuild = holdCommand('build', false);
       // The first baseline is accepted, but the phone has not subscribed.
       await vi.waitFor(() => expect(firstBaselineRevision).toBeDefined());
@@ -126,6 +126,8 @@ it.each([['chat', parent], ['thread', thread]])('THREAD-DRAFT-1: a second %s vie
       await vi.waitFor(() => expect(observed('build')).toBe(true));
       const visibleBaseline = frames.find(frame => frame.overlayV1?.activeTool?.kind === 'build');
       expect(visibleBaseline?.overlayV1?.viewingRevision).toBeGreaterThan(firstBaselineRevision!);
+      // The redacted command reaches viewers, as it does on the saved step; output and thoughts never do.
+      expect(visibleBaseline?.overlayV1?.activeTool?.command).toBe('npm run build');
       emit('tool_call_update', 'build', { rawOutput: 'planted-stdout', _meta: { 'beeline/roomSafeProgress': 50 } });
       await vi.waitFor(() => expect(observed('build', undefined, 50)).toBe(true));
       emit('agent_thought_chunk', 'thought', { content: { type: 'text', text: 'planted-thought' } });

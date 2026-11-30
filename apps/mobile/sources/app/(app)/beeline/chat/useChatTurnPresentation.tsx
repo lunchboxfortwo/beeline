@@ -1,17 +1,12 @@
 import { type PendingComposerAck } from '@/buzz/room-indicators';
-import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { transcriptBylineOpeners } from '@/buzz/message-dates';
-import { Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import { useAnimatedStyle } from 'react-native-reanimated';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { cornerProposalDecision } from '@/buzz/corner-proposal';
 import { selectComposerAckPresentation, type ComposerAckPresentation } from '@/buzz/room-indicators';
 import { useSendConfirmationReceipts } from './send-confirmation';
 import { formatTerminalTurnOverlay, type TurnVerb } from '@/buzz/turn-clock';
-import { useScrollFollowOnLayoutChange } from '@/buzz/room-scroll-follow';
-import { composerBottomPadding } from '@/buzz/composer-keyboard';
 import { requestAgentTurnStop } from './stop-agent-turn';
 import { isAgentTurnActive, nextAgentPresenceTransitionAt } from '@/buzz/agent-presence';
 import { sameMessageRefMap, sameRecordValueMap, sameStringSet, useStable } from '@/buzz/use-stable';
@@ -29,9 +24,6 @@ type Props = [
   viewerPubkey: string | undefined,
   conversationIdentities: Map<string, import("@beeline/api-contract/phone").RoomViewIdentity>,
   agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  insets: import("react-native-safe-area-context/lib/typescript/src/SafeArea.types").EdgeInsets,
-  composerHeight: number,
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
   decodedId: string,
   readRoom: () => void,
   desktopExperience: boolean,
@@ -45,7 +37,7 @@ type Props = [
 export function useChatTurnPresentation([
   visibleMessages, pendingAck, agentTurnMarkers, setPendingAck, receivedSteer, activeAgentTurn,
   setReceivedSteer, isCorner, roomSurface, viewerPubkey, conversationIdentities, agentByPubkey,
-  insets, composerHeight, scrollController, decodedId, readRoom, desktopExperience,
+  decodedId, readRoom, desktopExperience,
   setDesktopDeliveryState, agentPresences, setPresenceNow, presenceNow, residentMessages,
 ]: Props): [
   bylineOpeners: Set<string>,
@@ -56,8 +48,6 @@ export function useChatTurnPresentation([
   settledTurn: { line: string; } | null,
   stoppingThisTurn: boolean,
   handleStopTurn: (stop: { agentPubkey: string; requestId: string; }) => Promise<boolean>,
-  composerBottomInsetStyle: import("react-native-reanimated/lib/typescript/hook/commonTypes").AnimatedStyleHandle<{ paddingBottom: number; }>,
-  keyboardHeight: number,
 ] {
 
   // A reconciled draft/final bubble keeps a stable display `id` across the
@@ -163,45 +153,6 @@ export function useChatTurnPresentation([
     receivedSteer,
     viewerPubkey,
   ]);
-
-
-  // C97: the fixed chrome below the inverted list changes independently of
-  // transcript rows. A send resets the composer's height while retaining the
-  // keyboard; native layout can update the pinned ref before an effect runs,
-  // preserving the old offset as an empty gap. Capture the verdict in render.
-  //
-  // The phone turn line is NOT part of that chrome any more. It is absolute,
-  // anchored to the composer's top edge (`room-bottom-chrome`), so it takes
-  // no height out of the list whether or not an agent is working and the
-  // newest row never moves when it comes or goes.
-  // `bottomChromeLayoutKey` still carries turn/no-turn, but that is now a
-  // no-op re-pin.
-  const keyboardHeight = useKeyboardState((state) => state.height);
-
-  const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
-
-  const composerBottomInsetStyle = useAnimatedStyle(
-    () => ({
-      paddingBottom: composerBottomPadding(Platform.OS, insets.bottom, keyboardProgress.value),
-    }),
-    [insets.bottom],
-  );
-
-  const composerFootprint = composerHeight + keyboardHeight;
-
-  const bottomChromeLayoutKey = composerAck ? 'turn' : 'no-turn';
-
-  const composerLayoutFollow = useScrollFollowOnLayoutChange({
-    footprint: composerFootprint,
-    layoutKey: bottomChromeLayoutKey,
-    isPinnedToTail: scrollController.isPinnedToTail(),
-    isUserDragging: scrollController.isUserDragging(),
-  });
-
-  useLayoutEffect(() => {
-    if (composerLayoutFollow === 'hold') return;
-    scrollController.follow();
-  }, [bottomChromeLayoutKey, composerFootprint, composerLayoutFollow, scrollController]);
 
 
   /**
@@ -368,7 +319,6 @@ export function useChatTurnPresentation([
   }, [agentPresences, agentTurnMarkers, presenceNow]);
   return [
     bylineOpeners, answerByMessageId, visibleMessageById, immediatelyPrecedingVisibleMessageById,
-    composerAck, settledTurn, stoppingThisTurn, handleStopTurn, composerBottomInsetStyle,
-    keyboardHeight,
+    composerAck, settledTurn, stoppingThisTurn, handleStopTurn,
   ];
 }

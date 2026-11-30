@@ -56,7 +56,7 @@ export interface PushSender {
           cornerState?: DerivedCornerState;
           target: 'message' | 'corner';
           type: 'message';
-          /** The in-app title: `#room`, `#room/corner` or `@peer`. */
+          /** The in-app title: `#room`, `#room ↳ corner` or `@peer`. */
           title?: string;
         }
     ),

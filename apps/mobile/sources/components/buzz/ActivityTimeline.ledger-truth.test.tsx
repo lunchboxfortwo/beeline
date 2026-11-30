@@ -441,3 +441,44 @@ describe('Reproduction tool-ledger-32233', () => {
     expect(editedVerb.props.minWidth).toBe(68);
   });
 });
+
+describe('edit and write rows', () => {
+  it.each([
+    ['edit', { status: 'M', diff: '@@ -1,1 +1,1 @@\n-<title>Old</title>\n+<title>New</title>' }, '+<title>New</title>', undefined, undefined],
+    ['edit', { status: 'M' }, 'Change not captured', undefined, undefined],
+    ['write', {}, 'Change not captured', undefined, undefined],
+    ['edit', { status: 'M' }, 'Change not captured', 'Successfully replaced text in web/head.html.', 'completed'],
+    ['write', {}, 'Change not captured', 'EACCES: permission denied, open web/head.html', 'failed'],
+  ])('a tapped %s row opens the change or says it was not captured', (toolKind, file, expected, output, status) => {
+    const renderer = render(
+      <TurnStepsLine
+        items={[
+          {
+            kind: 'tool',
+            id: 'edit',
+            title: toolKind,
+            toolKind,
+            input: 'web/head.html',
+            status: status ?? 'completed',
+            ...(output ? { output } : {}),
+            files: [{ path: 'web/head.html', ...file }],
+          },
+        ]}
+      />,
+    );
+    expandRun(renderer, 'edit');
+    const pressable = renderer.root
+      .findByProps({ testID: 'tool-ledger-line-edit' })
+      .findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0];
+    expect(pressable?.props.onPress).toBeTypeOf('function');
+    act(() => pressable.props.onPress());
+    const sheet = JSON.stringify(
+      renderer.root.findByProps({ testID: 'tool-output-scroll' }).findAll(() => true).map((n: any) => n.props.children).filter((c: unknown) => typeof c === 'string'),
+    );
+    expect(sheet).toContain(expected);
+    if (expected === 'Change not captured') {
+      expect(sheet).toContain("The agent's runtime did not send the change to web/head.html.");
+    }
+    if (output) expect(sheet).toContain(output.split(',')[0]);
+  });
+});

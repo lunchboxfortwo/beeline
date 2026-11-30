@@ -13,7 +13,7 @@ type Entry = { id: string; speaker: string; text: string; context?: string };
 
 /** Small conversation controls that float above a full-height viewer. */
 export function ViewerConversationDock({
-  kind, title, roomId, agentHandle, artifact, captureScreen, keyboardAvoidedByParent = false,
+  kind, title, roomId, agentHandle, artifact, captureScreen, keyboardAvoidedByParent = false, bottomInset = 0,
 }: {
   kind: 'artifact' | 'computer';
   title: string;
@@ -23,8 +23,11 @@ export function ViewerConversationDock({
   captureScreen?: () => Promise<string | null>;
   /** HullModal already moves its content above the keyboard; warm viewers do not. */
   keyboardAvoidedByParent?: boolean;
+  /** Height of bottom chrome (such as a pager) the dock must float above, safe area included. */
+  bottomInset?: number;
 }) {
   const insets = useSafeAreaInsets();
+  const floor = Math.max(insets.bottom, bottomInset);
   const { height: windowHeight } = useWindowDimensions();
   const conversation = React.useSyncExternalStore(
     subscribeViewerConversation,
@@ -49,7 +52,7 @@ export function ViewerConversationDock({
   const keyboardLift = Platform.OS !== 'web' && focused && open ? keyboardHeight : 0;
   const bottom = keyboardLift > 0
     ? (keyboardAvoidedByParent ? 12 : keyboardLift + 12)
-    : insets.bottom + (kind === 'computer' ? 12 + 44 + 12 : 12);
+    : floor + (kind === 'computer' ? 12 + 44 + 12 : 12);
   // The transcript rises above a pill at least one control tall. A taller
   // compact pill shrinks the transcript in its own layout pass.
   const top = insets.top + 12;

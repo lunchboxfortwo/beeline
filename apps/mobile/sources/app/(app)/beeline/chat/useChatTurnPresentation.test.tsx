@@ -41,11 +41,10 @@ it.each([true, false])('resolves an offscreen parent on the first reply render (
   const parent: ChatDisplayMessage = { id: 'turn:parent', relayId: 'parent', text: 'Original quote', timestamp: 1, isUser: false };
   const reply: ChatDisplayMessage = { id: 'reply', text: 'Answer', timestamp: 2, isUser, replyToId: 'parent' };
   const no = () => undefined;
-  const scroll = { isPinnedToTail: () => true, isUserDragging: () => false, follow: no };
   let index!: Map<string, ChatDisplayMessage>;
   function Harness() {
     const args = [[reply], null, [], no, null, undefined, no, false, null, 'viewer', new Map(), new Map(),
-      { bottom: 0 }, 0, scroll, 'room', no, false, no, {}, no, 0, [parent, reply]];
+      'room', no, false, no, {}, no, 0, [parent, reply]];
     [, , index] = useChatTurnPresentation(args as unknown as Parameters<typeof useChatTurnPresentation>[0]);
     return <blockquote>{index.get(reply.replyToId!)?.text}</blockquote>;
   }
@@ -60,7 +59,6 @@ it.each([true, false])('resolves an offscreen parent on the first reply render (
 function renderStopHarness(readRoom: () => void | Promise<void>) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const no = () => undefined;
-  const scroll = { isPinnedToTail: () => true, isUserDragging: () => false, follow: no };
   const workingTurn: RoomViewAgentTurn = {
     agentPubkey: 'carbon',
     requestId: 'req-1',
@@ -76,7 +74,7 @@ function renderStopHarness(readRoom: () => void | Promise<void>) {
   function Harness({ active }: { active: RoomViewAgentTurn | undefined }) {
     const markers = active ? [active] : [{ ...workingTurn, status: 'cancelled' as const }];
     const args = [[], null, markers, no, null, active, no, true, roomSurface, 'viewer', identities, new Map(),
-      { bottom: 0 }, 0, scroll, 'room-a', readRoom, false, no, {}, no, 0, []];
+      'room-a', readRoom, false, no, {}, no, 0, []];
     [, , , , , , latestStopping, latestHandleStop] = useChatTurnPresentation(
       args as unknown as Parameters<typeof useChatTurnPresentation>[0],
     );

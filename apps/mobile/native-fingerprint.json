@@ -1,13 +1,13 @@
 {
   "note": "Runtime pin plus the Expo native fingerprint it belongs to. Regenerate with `npm run fingerprint:write --prefix apps/mobile`; the NATIVE FINGERPRINT gate compares this to the tree.",
   "android": {
-    "runtimeVersion": "55"
+    "runtimeVersion": "56"
   },
   "ios": {
     "runtimeVersion": "42"
   },
   "fingerprints": {
-    "android": "0392010164c6f686dc4978d7899f4d2a934f6129",
+    "android": "0399144159c4519f83f714ec3677806ea662ea80",
     "ios": "478181d01736fefcd6d8f1aad0e09803071926df"
   }
 }

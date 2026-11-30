@@ -6,8 +6,10 @@ import React, {
   useMemo,
   useRef,
   useSyncExternalStore,
+  useState,
 } from 'react';
 import {
+  Platform,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -15,8 +17,11 @@ import {
   type ViewStyle,
   type ViewToken,
 } from 'react-native';
+import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
+import type { SharedValue } from 'react-native-reanimated';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { YStack } from 'tamagui';
+import { AndroidChatScrollView, IOSChatScrollView, hasAndroidChatChrome } from '@/ui/grammar-chat-keyboard';
 import { ContainedList } from '@/ui/grammar';
 import type { ChatDisplayMessage } from './room-view-presentation';
 
@@ -132,6 +137,10 @@ type Props = Omit<
   /** Transcript rows in newest-first order (`[newest, ..., oldest]`). */
   data: ChatDisplayMessage[];
   preview: RoomSendPreview;
+  extraContentPadding?: SharedValue<number>;
+  keyboardOffset?: number;
+  keyboardPinThreshold?: number;
+  onVisibleHeightChange?: (height: number) => void;
   renderItem?: RenderItemFn | null;
   /** Keep short transcripts anchored at the visual top (threads with a lead block, detached jump windows). */
   headAligned?: boolean;
@@ -229,6 +238,10 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   {
     data,
     preview,
+    extraContentPadding,
+    onVisibleHeightChange,
+    keyboardOffset,
+    keyboardPinThreshold,
     keyExtractor,
     renderItem,
     headAligned = false,
@@ -282,6 +295,9 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     chronologicalData.length > 0 ? chronologicalData.length - 1 : undefined,
   );
 
+  const bottomInset = useRef(0);
+  const insetAtLastScroll = useRef(0);
+  const [readingHistory, setReadingHistory] = useState(false);
   const viewportHeightRef = useRef(0);
   const contentHeightRef = useRef(0);
   const footerHeightRef = useRef(0);
@@ -297,6 +313,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   hasPreviewRef.current = hasUncommittedPreview;
 
   const callbacksRef = useRef({
+    onVisibleHeightChange,
     pinTailOnLayout,
     onLayoutCommitted,
     onLayout,
@@ -308,6 +325,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onEndReached,
   });
   callbacksRef.current = {
+    onVisibleHeightChange,
     pinTailOnLayout,
     onLayoutCommitted,
     onLayout,
@@ -323,9 +341,39 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     // Prefer the live ScrollView layout/scroll viewport height over FlashList's
     // cached window size so viewport shrinks (e.g. thinking bar or keyboard)
     // immediately compute the exact bottom offset.
-    if (viewportHeightRef.current > 0) return viewportHeightRef.current;
-    return flashListRef.current?.getWindowSize?.()?.height ?? 0;
+    const height = viewportHeightRef.current || flashListRef.current?.getWindowSize?.()?.height || 0;
+    return Math.max(0, height - bottomInset.current);
   }, []);
+
+  // FlashList measures its entire host. Rows behind floating chrome are outside
+  // the reader's viewport even when FlashList includes them in its candidates.
+  type Token = ViewToken<ChatDisplayMessage>;
+  const candidates = useRef<Token[]>([]);
+  const visible = useRef(new Map<string, Token>());
+  const publishVisible = useCallback(() => {
+    const list = flashListRef.current;
+    if (!list || !callbacksRef.current.onViewableItemsChanged) return;
+    const top = nativeScrollYRef.current;
+    const bottom = top + getViewportHeight();
+    const first = list.getFirstItemOffset?.() ?? 0;
+    const next = new Map<string, Token>();
+    for (const token of candidates.current) {
+      const row = token.index == null ? undefined : list.getLayout(token.index);
+      if (row && first + row.y < bottom && first + row.y + row.height > top) next.set(token.key, token);
+    }
+    const changed = [...next.values()].filter(token => !visible.current.has(token.key));
+    for (const [key, token] of visible.current) {
+      if (!next.has(key)) changed.push({ ...token, isViewable: false });
+    }
+    visible.current = next;
+    if (changed.length) callbacksRef.current.onViewableItemsChanged({ changed, viewableItems: [...next.values()] });
+  }, [getViewportHeight]);
+
+  const onContentInsetChange = useCallback((insets: { bottom: number }) => {
+    bottomInset.current = insets.bottom;
+    callbacksRef.current.onVisibleHeightChange?.(getViewportHeight());
+    publishVisible();
+  }, [getViewportHeight, publishVisible]);
 
   const getContentHeight = useCallback(() => {
     const list = flashListRef.current;
@@ -404,6 +452,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         void list.scrollToIndex({
           index: chronIndex,
           viewPosition: chronViewPosition,
+          ...(bottomInset.current ? { viewOffset: bottomInset.current * chronViewPosition } : {}),
           animated,
         });
       },
@@ -428,7 +477,12 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const native = event.nativeEvent;
       const nativeY = native.contentOffset?.y ?? 0;
       const contentH = native.contentSize?.height || contentHeightRef.current;
-      const viewportH = native.layoutMeasurement?.height || viewportHeightRef.current;
+      if (Platform.OS === 'ios' && native.contentInset) bottomInset.current = native.contentInset.bottom;
+      const viewportH = Math.max(0, (native.layoutMeasurement?.height || viewportHeightRef.current) - bottomInset.current);
+      const insetChanged = insetAtLastScroll.current !== bottomInset.current;
+      insetAtLastScroll.current = bottomInset.current;
+      const geometryChanged = contentH !== contentHeightRef.current ||
+        (native.layoutMeasurement?.height ?? viewportHeightRef.current) !== viewportHeightRef.current;
       const prevNativeY = nativeScrollYRef.current;
       nativeScrollYRef.current = nativeY;
       if (native.contentSize?.height) contentHeightRef.current = native.contentSize.height;
@@ -442,11 +496,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const pinnedGrowthLag =
         preservePinnedGrowth &&
         rawTailY > 0.5 &&
-        nativeY >= prevNativeY - 0.5 &&
+        (extraContentPadding || insetChanged || nativeY >= prevNativeY - 0.5) &&
         Boolean(callbacksRef.current.pinTailOnLayout?.());
       const tailY = pinnedGrowthLag ? 0 : rawTailY;
       return {
-        pinnedGrowthLag,
+        // Android publishes the target inset at IME start. Its remaining
+        // scroll events are intermediate positions owned by the UI thread.
+        pinnedGrowthLag: pinnedGrowthLag && !insetChanged && (!extraContentPadding || geometryChanged),
         mapped: {
           ...event,
           nativeEvent: {
@@ -456,12 +512,12 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
               y: tailY,
             },
             contentSize: native.contentSize ?? { width: 0, height: contentH },
-            layoutMeasurement: native.layoutMeasurement ?? { width: 0, height: viewportH },
+            layoutMeasurement: { width: native.layoutMeasurement?.width ?? 0, height: viewportH },
           },
         } as ListScrollEvent,
       };
     },
-    [],
+    [extraContentPadding],
   );
 
   const handleLayout = useCallback(
@@ -470,9 +526,10 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       if (callbacksRef.current.pinTailOnLayout?.()) {
         scrollToBottomSync(false);
       }
+      callbacksRef.current.onVisibleHeightChange?.(getViewportHeight());
       callbacksRef.current.onLayout?.(event);
     },
-    [scrollToBottomSync],
+    [getViewportHeight, scrollToBottomSync],
   );
 
   const handleContentSizeChange = useCallback(
@@ -490,11 +547,17 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     (event: ListScrollEvent) => {
       const { mapped, pinnedGrowthLag } = mapScrollEvent(event, true);
       callbacksRef.current.onScroll?.(mapped);
+      if (extraContentPadding) {
+        if (keyboardPinThreshold !== undefined) {
+          setReadingHistory(mapped.nativeEvent.contentOffset.y > keyboardPinThreshold);
+        }
+        publishVisible();
+      }
       if (pinnedGrowthLag) {
         scrollToBottomSync(false);
       }
     },
-    [mapScrollEvent, scrollToBottomSync],
+    [mapScrollEvent, scrollToBottomSync, extraContentPadding, keyboardPinThreshold, publishVisible],
   );
 
   const handleScrollEndDrag = useCallback(
@@ -517,21 +580,30 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     callbacksRef.current.onEndReached?.();
   }, []);
 
+  const committedContentHeight = useRef(0);
   const handleCommitLayoutEffect = useCallback(() => {
     callbacksRef.current.onLayoutCommitted?.();
-    if (callbacksRef.current.pinTailOnLayout?.()) {
+    const contentHeight = getContentHeight();
+    const changed = committedContentHeight.current !== contentHeight;
+    committedContentHeight.current = contentHeight;
+    if ((!extraContentPadding || changed) && callbacksRef.current.pinTailOnLayout?.()) {
       scrollToBottomSync(false);
     }
-  }, [scrollToBottomSync]);
+  }, [extraContentPadding, getContentHeight, scrollToBottomSync]);
 
   const handleViewableItemsChanged = useCallback(
     (info: {
       viewableItems: ViewToken<ChatDisplayMessage>[];
       changed: ViewToken<ChatDisplayMessage>[];
     }) => {
-      callbacksRef.current.onViewableItemsChanged?.(info);
+      if (extraContentPadding) {
+        candidates.current = info.viewableItems;
+        publishVisible();
+      } else {
+        callbacksRef.current.onViewableItemsChanged?.(info);
+      }
     },
-    [],
+    [extraContentPadding, publishVisible],
   );
 
   const resolveKey = useCallback(
@@ -569,6 +641,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     return <YStack onLayout={handleFooterLayout}>{content}</YStack>;
   }, [ListHeaderComponent, handleFooterLayout]);
 
+  const nativeChrome = Platform.OS === 'android' && hasAndroidChatChrome && !!extraContentPadding;
   const initialScrollIndex =
     pinTailOnLayout && !pinTailOnLayout() ? undefined : initialScrollIndexRef.current;
 
@@ -577,6 +650,22 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       list={FlashList<ChatDisplayMessage>}
       container={container}
       {...props}
+      {...(Platform.OS !== 'web' && {
+        renderScrollComponent: KeyboardChatScrollView,
+        ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView, chromePadding: extraContentPadding }),
+        ...(Platform.OS === 'ios' && extraContentPadding && {
+          ScrollViewComponent: IOSChatScrollView, chromePadding: extraContentPadding, keyboardOffset, readingHistory,
+        }),
+        keyboardLiftBehavior: readingHistory ? 'never' : 'whenAtEnd',
+        inverted: false,
+        offset: keyboardOffset,
+        extraContentPadding,
+        ...(nativeChrome ? {
+          freeze: true,
+          chromePinThreshold: keyboardPinThreshold,
+          onNativeChromeInset: onContentInsetChange,
+        } : { onContentInsetChange }),
+      })}
       ref={flashListRef}
       data={chronologicalData}
       keyExtractor={resolveKey}

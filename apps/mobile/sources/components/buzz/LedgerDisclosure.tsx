@@ -11,7 +11,7 @@ export function LedgerDisclosure({
   rowTestID,
   accessibilityLabel,
   accessibilityState,
-  indicator,
+  chevronDirection,
   singleLine = false,
   textToggle = false,
 }: {
@@ -23,7 +23,7 @@ export function LedgerDisclosure({
   rowTestID?: string;
   accessibilityLabel: string;
   accessibilityState: { expanded: boolean };
-  indicator?: React.ReactNode;
+  chevronDirection?: 'right' | 'down' | 'up';
   singleLine?: boolean;
 }) {
   if (textToggle)
@@ -59,12 +59,12 @@ export function LedgerDisclosure({
         {children}
       </T>
       <YStack width={CHEVRON_ROW_SIZE} flexShrink={0} justifyContent="center">
-        {indicator ?? <Inked
+        <Inked
           color="secondary"
           glyph={ChevronGlyph}
-          direction={expanded ? 'up' : 'down'}
+          direction={chevronDirection ?? (expanded ? 'up' : 'down')}
           size={CHEVRON_ROW_SIZE}
-        />}
+        />
       </YStack>
     </XStack>
   );

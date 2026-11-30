@@ -11,9 +11,13 @@ export const ACTIVE_TOOL_LABELS = {
   tool: 'Running tool',
 } as const;
 
+/** Longest command text a live tool step carries (matches the stored step's cap). */
+export const ACTIVE_TOOL_COMMAND_MAX = 500;
 export interface ActiveToolStep {
   readonly id: string;
   readonly kind: keyof typeof ACTIVE_TOOL_LABELS;
+  /** Redacted command text for a running command or build, when the runtime sent one. */
+  readonly command?: string;
   readonly progress?: number;
   readonly outcome?: 'success' | 'failure';
 }
@@ -57,10 +61,13 @@ export function readActiveToolStep(value: unknown): ActiveToolStep | undefined {
   if (!object(value) || typeof value.id !== 'string' || !/^[a-f0-9]{64}$/.test(value.id) ||
       typeof value.kind !== 'string' || !Object.hasOwn(ACTIVE_TOOL_LABELS, value.kind) ||
       (value.outcome !== undefined && value.outcome !== 'success' && value.outcome !== 'failure') ||
-      (value.progress !== undefined && (value.outcome !== undefined || !integer(value.progress) || value.progress > 100))) return;
+      (value.progress !== undefined && (value.outcome !== undefined || !integer(value.progress) || value.progress > 100)) ||
+      (value.command !== undefined && (typeof value.command !== 'string' || !value.command.trim() ||
+        value.command.length > ACTIVE_TOOL_COMMAND_MAX))) return;
   return {
     id: value.id,
     kind: value.kind as ActiveToolStep['kind'],
+    ...(value.command !== undefined ? { command: value.command as string } : {}),
     ...(value.progress !== undefined ? { progress: value.progress as number } : {}),
     ...(value.outcome !== undefined ? { outcome: value.outcome } : {}),
   };

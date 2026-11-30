@@ -36,7 +36,9 @@ vi.mock('@/modal', () => ({ Modal: modal }));
 vi.mock('@/buzz/corner-navigation', () => ({ cornerHref: (id: string, parent: string, title: string) => ({ pathname: 'corner', params: { id, parent, title } }) }));
 vi.mock('@/components/buzz/RepoList', () => ({ RepoList: (props: any) => React.createElement('RepoList', props) }));
 const data = vi.hoisted(() => ({ room: null as any, archived: [] as any[], openCorners: 0, total: 27 }));
-vi.mock('@/ui/screens/members/use-room-view', () => ({ useRoomView: () => { infoReads(); return { room: data.room, error: null, refresh }; } }));
+vi.mock('@/ui/screens/members/use-room-view', () => ({ useRoomView: () => { infoReads(); return { room: data.room, error: null, refresh, viewerPubkey: 'a', relayUrl: 'https://relay.test' }; } }));
+const chatList = vi.hoisted(() => ({ refreshChatList: vi.fn() }));
+vi.mock('@/buzz/chat-list-store', () => chatList);
 vi.mock('@/ui/screens/people/use-workspace-roster', () => ({ useWorkspaceRoster: () => ({ surface: { workspace: { name: 'Beeline Work' } } }) }));
 vi.mock('@/buzz/scheduled-work', () => ({
     useScheduledWork: () => ({ work: null }),
@@ -70,7 +72,7 @@ beforeEach(() => {
     data.openCorners = 0;
     refresh.mockImplementation(async () => {
         const [name, input] = operation.mock.calls.at(-1) ?? [];
-        if (name === 'updateRoom') data.room = { ...data.room, room: { ...data.room.room, name: input.name } };
+        if (name === 'updateRoom') { const { roomId: _roomId, ...changes } = input; data.room = { ...data.room, room: { ...data.room.room, ...changes } }; }
         if (name === 'setRoomRepository') data.room = { ...data.room, repository: input };
         if (name === 'removeRoomRepository') data.room = { ...data.room, repository: undefined };
     });
@@ -88,6 +90,35 @@ describe('Chat info', () => {
         expect(flat(tree)).toContain('Public · anyone in Beeline Work can join · 2 members');
         act(() => { pressable(tree, 'chat-members').props.onPress(); });
         expect(panel.openPlace).toHaveBeenCalledWith({ kind: 'members', roomId: ROOM }, false);
+    });
+
+    it('lets a workspace admin switch the chat between Public and Private from a Visibility row', async () => {
+        const tree = render();
+        expect(control(tree, 'chat-visibility').props['aria-label']).toBe('Visibility');
+        expect(flat(tree)).toContain('Visibility|Public');
+        act(() => pressable(tree, 'chat-visibility').props.onPress());
+        expect(pressable(tree, 'visibility-public').props['aria-checked']).toBe(true);
+        expect(flat(tree)).toContain('Existing members keep their access.');
+        await act(async () => pressable(tree, 'visibility-invite-only').props.onPress());
+        expect(operation).toHaveBeenLastCalledWith('updateRoom', { roomId: ROOM, visibility: 'invite-only' });
+        expect(refresh).toHaveBeenCalled();
+        expect(chatList.refreshChatList).toHaveBeenCalledWith({ relayUrl: 'https://relay.test', viewerPubkey: 'a', workspaceId: WORKSPACE });
+        act(() => tree.update(<ChatInfoScreen roomId={ROOM} close={vi.fn()} />));
+        expect(flat(tree)).toContain('Visibility|Private');
+        expect(flat(tree)).toContain('Private · 2 members');
+    });
+
+    it('shows Visibility read-only to people who cannot manage the workspace, and not on threads', () => {
+        data.room.viewer.permissions.manage = false;
+        data.room.room.visibility = 'invite-only';
+        const tree = render();
+        expect(flat(tree)).toContain('Visibility|Private');
+        expect(tree.root.findAll((node: any) => node.type === 'ListItem' && node.props.testID === 'chat-visibility')).toHaveLength(0);
+        act(() => tree.unmount());
+        data.room.viewer.permissions.manage = true;
+        data.room.room.parentId = CORNER;
+        const thread = render();
+        expect(flat(thread)).not.toContain('Visibility');
     });
 
     it('keeps all 25 reviewers in the sheet scroll body and selects the last agent or None', async () => {

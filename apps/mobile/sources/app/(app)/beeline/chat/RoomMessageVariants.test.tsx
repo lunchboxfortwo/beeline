@@ -62,6 +62,7 @@ vi.mock('@/components/buzz/TranscriptCard', () => ({
 
 import { ChoiceCard, SwipeToReply } from './RoomMessageVariants';
 import { OrdinaryLedgerMessage } from './RoomMessageVariants-ordinary-ledger-message';
+import { ActivityTimeline } from '@/components/buzz/ActivityTimeline';
 import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
 import { ArtifactCard } from '@/components/buzz/ArtifactCard';
 import { LedgerEntry, LedgerSteer } from '@/components/buzz/Ledger';
@@ -235,13 +236,13 @@ it.each([
       10: { current: { focus } },
     });
     const [, , beginReply] = useChatMessageActions(inputs as Parameters<typeof useChatMessageActions>[0]);
-    const args: unknown[] = Array(68).fill(undefined);
+    const args: unknown[] = Array(66).fill(undefined);
     Object.assign(args, {
       0: false, 4: null, 10: new Map(), 11: new Map(), 12: new Map(),
       13: [], 14: stored.room_id, 15: VIEWER, 17: {}, 20: false,
       21: onAnswer, 41: beginReply, 50: false,
       51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: {}, 56: new Map(), 61: [messageRow],
+      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: [messageRow],
     });
     const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: messageRow });
@@ -307,12 +308,12 @@ it.each([
   };
   const beginReply = vi.fn();
   function Fixture() {
-    const args: unknown[] = Array(68).fill(undefined);
+    const args: unknown[] = Array(66).fill(undefined);
     Object.assign(args, {
       0: false, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
       14: roomId, 15: VIEWER, 17: {}, 20: !!scenario.desktop, 35: !!scenario.announcement,
       41: beginReply, 50: !!scenario.desktop, 51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: {}, 56: new Map(), 61: [row],
+      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: [row],
     });
     const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: row });
@@ -392,12 +393,12 @@ it.each(cardRendererCases)('wraps the $name renderer once and replies to that ca
       10: { current: { focus: vi.fn() } },
     });
     const [, , beginReply] = useChatMessageActions(inputs as Parameters<typeof useChatMessageActions>[0]);
-    const args: unknown[] = Array(68).fill(undefined);
+    const args: unknown[] = Array(66).fill(undefined);
     Object.assign(args, {
       0: false, 4: null, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
       14: source.room_id, 15: VIEWER, 17: {}, 20: false, 21: onAnswer,
       41: beginReply, 50: false, 51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: {}, 56: new Map(), 61: [row],
+      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: [row],
     });
     const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: row });
@@ -476,13 +477,13 @@ it('renders the morning workflow approval as its question and choices only', () 
   expect(folded.rows.map(row => row.id)).toEqual([askId]);
   expect(folded.hostIds.get(askId)).toBe(askId);
   function Fixture() {
-    const args: unknown[] = Array(68).fill(undefined);
+    const args: unknown[] = Array(66).fill(undefined);
     Object.assign(args, {
       0: false, 4: null, 10: new Map(), 11: new Map(), 12: new Map(),
       13: [], 14: syntheticImageChoice.room_id, 15: owner, 17: {}, 20: false,
       21: onAnswer, 50: false,
       51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: {}, 56: new Map(), 61: folded.rows,
+      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: folded.rows,
     });
     const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
     return <>{folded.rows.map(item => <React.Fragment key={item.id}>{render({ item })}</React.Fragment>)}</>;
@@ -634,7 +635,7 @@ function ordinaryProps(): React.ComponentProps<typeof OrdinaryLedgerMessage> {
   vi.mocked(splitViewerContext).mockImplementation(text => ({ body: text }));
   return {
     message: { id: 'pending', text: 'Please check the market', isUser: true, pubkey: VIEWER, timestamp: 1 },
-    viewerPubkey: VIEWER, personName: 'Kai', participantsHydrated: true, speakerWorking: false,
+    viewerPubkey: VIEWER, personName: 'Kai', participantsHydrated: true,
     continued: true, firstBylineOfDay: false, participantHandles: [], channelIndex: { rooms: [], corners: [] },
     deliveryFailed: false, onChannelReference() {}, onReply() {}, onCopy() {}, onDismiss() {},
   };
@@ -781,13 +782,13 @@ it('R1: a reply whose original is not loaded quotes the server preview, not "Mes
   };
   vi.mocked(LedgerSteer).mockImplementation((ledger: any) => React.createElement('LedgerSteer', ledger, ledger.replyReference));
   function Fixture() {
-    const args: unknown[] = Array(68).fill(undefined);
+    const args: unknown[] = Array(66).fill(undefined);
     Object.assign(args, {
       0: false, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
       14: 'room', 15: VIEWER, 17: {}, 20: true, 28: true, 46: false, 47: false, 50: true,
       51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: {}, 56: new Map(),
-      59: new Map([[row.id, row]]), 61: [row],
+      54: { states: new Map(), retry: vi.fn() }, 55: new Map(),
+      58: new Map([[row.id, row]]), 60: [row],
     });
     const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: row });
@@ -812,13 +813,13 @@ it('removes desktop New thread when an ordinary message Room is archived', () =>
   const row: ChatDisplayMessage = { id: 'message', text: 'Start here', timestamp: 1, isUser: false };
   const forward = vi.fn();
   function Fixture({ archived }: { archived: boolean }) {
-    const args: unknown[] = Array(68).fill(undefined);
+    const args: unknown[] = Array(66).fill(undefined);
     Object.assign(args, {
       0: false, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
       14: 'room', 15: VIEWER, 17: { handleForwardToNewCorner: forward },
       20: true, 28: true, 46: false, 47: archived, 50: true,
       51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: {}, 56: new Map(), 61: [row],
+      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: [row],
     });
     const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: row });
@@ -831,4 +832,28 @@ it('removes desktop New thread when an ordinary message Room is archived', () =>
   act(() => { renderer.update(<Fixture archived={false} />); });
   act(() => renderer.root.findByProps({ testID: 'thread-button-message' }).props.onPress());
   expect(forward).toHaveBeenCalledTimes(2);
+});
+
+it('single-turn-progress-1: omits the alive ring on settled and live agent transcript avatars', () => {
+  const props = ordinaryProps();
+  const agent = { pubkey: choice.agent.pubkey, displayName: 'Crayon', face: 'fox' };
+  const settled: ChatDisplayMessage = {
+    ...props.message, id: 'settled-agent', text: 'Earlier reply', isUser: false,
+    isAgentAuthor: true, pubkey: agent.pubkey, authorIdentity: choice.agent,
+  };
+  const live: ChatDisplayMessage = {
+    ...settled, id: 'live-agent', text: '', isAgentActivity: true, isAgentLiveTurn: true,
+    activity: [], agentMessageDraft: 'Working...',
+  };
+  vi.mocked(LedgerEntry).mockClear();
+  act(() => { renderer = create(<OrdinaryLedgerMessage {...props} continued={false} agent={agent} message={settled} />); });
+  const settledMark = vi.mocked(LedgerEntry).mock.calls.at(-1)?.[0].byline?.mark as Record<string, unknown> | undefined;
+  expect(settledMark).toMatchObject({ seed: agent.pubkey, kind: 'agent', face: 'fox' });
+  expect(settledMark).not.toHaveProperty('alive');
+
+  vi.mocked(ActivityTimeline).mockClear();
+  act(() => { renderer = create(<OrdinaryLedgerMessage {...props} continued={false} agent={agent} message={live} />); });
+  const liveMark = vi.mocked(ActivityTimeline).mock.calls.at(-1)?.[0].mark as Record<string, unknown> | undefined;
+  expect(liveMark).toMatchObject({ seed: agent.pubkey, kind: 'agent', face: 'fox' });
+  expect(liveMark).not.toHaveProperty('alive');
 });

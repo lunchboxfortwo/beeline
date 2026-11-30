@@ -395,12 +395,10 @@ export function extractStepFiles(
     if (typeof args.patch === 'string' && args.patch.includes('*** ')) {
       for (const entry of parseApplyPatchFiles(args.patch)) upsert(entry.path, entry);
     }
-    if (
-      primaryPath &&
-      typeof args.old_string === 'string' &&
-      typeof args.new_string === 'string'
-    ) {
-      const bounded = buildUnifiedDiff(args.old_string, args.new_string);
+    const oldArg = typeof args.old_string === 'string' ? args.old_string : args.oldText;
+    const newArg = typeof args.new_string === 'string' ? args.new_string : args.newText;
+    if (primaryPath && typeof oldArg === 'string' && typeof newArg === 'string') {
+      const bounded = buildUnifiedDiff(oldArg, newArg);
       if (bounded) {
         upsert(primaryPath, {
           status: 'M',
@@ -415,10 +413,10 @@ export function extractStepFiles(
       const hunks = args.edits
         .map((entry) => {
           const rec = asRecord(entry);
-          if (typeof rec?.old_string !== 'string' || typeof rec?.new_string !== 'string') {
-            return undefined;
-          }
-          return buildUnifiedDiff(rec.old_string, rec.new_string)?.diff;
+          const oldText = typeof rec?.old_string === 'string' ? rec.old_string : rec?.oldText;
+          const newText = typeof rec?.new_string === 'string' ? rec.new_string : rec?.newText;
+          if (typeof oldText !== 'string' || typeof newText !== 'string') return undefined;
+          return buildUnifiedDiff(oldText, newText)?.diff;
         })
         .filter((hunk): hunk is string => Boolean(hunk));
       if (hunks.length) {
@@ -439,6 +437,24 @@ export function extractStepFiles(
       if (bounded) {
         upsert(primaryPath, {
           status: 'M',
+          diff: bounded.diff,
+          diffTruncated: bounded.truncated,
+          addedLines: bounded.addedLines,
+          removedLines: bounded.removedLines,
+        });
+      }
+    }
+    // A whole-file write: show the written content when no adapter diff arrived.
+    const writeTarget = primaryPath ? normalizeFilePath(primaryPath) : undefined;
+    if (
+      writeTarget &&
+      typeof args.content === 'string' &&
+      (call.kind === 'edit' || /\bwrite\b/i.test(`${call.name ?? ''} ${call.title ?? ''}`)) &&
+      ![...entries.values()].some((file) => file.path === writeTarget && file.diff)
+    ) {
+      const bounded = buildUnifiedDiff('', args.content);
+      if (bounded) {
+        upsert(primaryPath, {
           diff: bounded.diff,
           diffTruncated: bounded.truncated,
           addedLines: bounded.addedLines,

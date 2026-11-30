@@ -595,10 +595,10 @@ describe('background advisory-lock ownership', () => {
           roomId: room,
           channelId: corner,
           cornerId: corner,
-          title: '#Room/Corner',
+          title: '#Room ↳ Corner',
         }),
       );
-      // G9-R9: a corner under a DM takes the same `#<parent>/<corner>` title
+      // G9-R9: a corner under a DM takes the same `#<parent> ↳ <corner>` title
       // the app gives it, not a DM peer title and not none.
       const dmCorner = '55555555-5555-4555-8555-555555555555';
       await db.query(
@@ -621,7 +621,7 @@ describe('background advisory-lock ownership', () => {
           title: cornerTitle('Direct', 'fix-auth', dmCorner),
         }),
       );
-      expect(cornerTitle('Direct', 'fix-auth', dmCorner)).toBe('#Direct/fix-auth');
+      expect(cornerTitle('Direct', 'fix-auth', dmCorner)).toBe('#Direct ↳ fix-auth');
     } finally {
       await db.close();
     }

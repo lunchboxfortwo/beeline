@@ -18,7 +18,7 @@ import Svg, { Circle, G, Path } from 'react-native-svg';
 import type { ColorValue, TextStyle, ViewProps, ViewStyle } from 'react-native';
 import { QR_INK, QR_PAPER, SCRIM } from '@beeline/design-tokens';
 import { bodyTypeface, monoTypeface, strongTypeface } from '@/utils/typefaces';
-export { KeyboardBody, OverlaySheet, SheetFrame, SheetRow, SheetScroll, type OverlaySheetProps } from './grammar-overlay';
+export { KeyboardBody, KeyboardChatBody, KeyboardChatControls, KeyboardChatFooter, OverlaySheet, SheetFrame, SheetRow, SheetScroll, type OverlaySheetProps } from './grammar-overlay';
 
 /**
  * The one design grammar (build spec → "The grammar (one page)"). Six type
@@ -706,6 +706,9 @@ export function ListPad<P extends object>({ list: List, x = '0', y = '0', top, e
     const pad = { contentContainerStyle: content, ...(emptyGrow ? { emptyContentContainerStyle: LIST_GROW } : null) };
     return <List {...(rest as unknown as P)} {...pad} />;
 }
+/** The native transcript scroll host shares the available height with its parent. */
+export const CHAT_SCROLL_HOST_LAYOUT = { style: { flexGrow: 1, flexShrink: 1 } } as const;
+
 const LIST_GROW = { flexGrow: 1 } as const;
 
 /**

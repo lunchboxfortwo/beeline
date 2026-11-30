@@ -6,7 +6,6 @@ import { YStack, useTheme, useThemeName } from 'tamagui';
 import { statusBarStyleForTheme } from '@/components/StatusBarProvider';
 import { ConnectionStatus } from '@/components/buzz/ConnectionStatus';
 import { CornerOpenToast } from '@/components/buzz/CornerOpenToast';
-import { useIsDesktop } from '@/utils/responsive';
 import { PhoneTabScreen } from '@/ui/shell/PhoneTabScreen';
 import { WorkspaceTabShell } from '@/ui/shell/WorkspaceTabShell';
 import { useRememberLastPage } from '@/navigation/use-remember-last-page';
@@ -36,8 +35,15 @@ function RememberLastPage() {
   return null;
 }
 
+const renderWorkspaceLayout: NonNullable<React.ComponentProps<typeof Stack>['layout']> = ({ state, children }) => (
+  <WorkspaceTabShell routePath={`/${state.routes[state.index]?.name ?? ''}`}>{children}</WorkspaceTabShell>
+);
+
+// The stack calls screenLayout while building descriptors. Render the component
+// inside the scene so it reads the workspace shell's height providers.
+const renderPhoneTabScreen = (props: React.ComponentProps<typeof PhoneTabScreen>) => <PhoneTabScreen {...props} />;
+
 export default function RootLayout() {
-  const isDesktop = useIsDesktop();
   const t = useTheme();
   const dark = useThemeName().startsWith('dark');
   const canvas = t.canvas?.val;
@@ -47,10 +53,10 @@ export default function RootLayout() {
       <SessionRequired />
       <RememberLastPage />
       <ConnectionStatus>
-      <WorkspaceTabShell>
       <Stack
         initialRouteName="index"
-        screenLayout={isDesktop ? undefined : PhoneTabScreen}
+        layout={renderWorkspaceLayout}
+        screenLayout={renderPhoneTabScreen}
         screenOptions={{
           // Status bar glyphs follow the app theme: dark icons over Bone,
           // light icons over Obsidian, on every platform the stack runs on.
@@ -216,7 +222,6 @@ export default function RootLayout() {
         <Stack.Screen name="artifact-viewer" options={{ headerShown: false }} />
         <Stack.Screen name="text-selection" options={{ headerShown: false }} />
       </Stack>
-      </WorkspaceTabShell>
       </ConnectionStatus>
       {/* One corner-open notice over every screen: pending, or a failed action with Retry. */}
       <CornerOpenToast />

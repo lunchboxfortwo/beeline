@@ -13,8 +13,6 @@ export type TranscriptSenderMark = {
     kind: 'agent' | 'human';
     face?: string;
     avatarUrl?: string;
-    /** Agents only: working right now → the ring. */
-    alive?: boolean;
 };
 
 /** Who opens a sender group: face, name and time. Follow-ups omit it. */
@@ -34,7 +32,7 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
     const mark = sender.mark;
     const face = mark ? (
         mark.kind === 'agent' ? (
-            <IdentityMark seed={mark.seed} kind="agent" face={mark.face} avatarUrl={mark.avatarUrl} alive={Boolean(mark.alive)}
+            <IdentityMark seed={mark.seed} kind="agent" face={mark.face} avatarUrl={mark.avatarUrl}
                 name={sender.name} size={TRANSCRIPT_FACE_SIZE} testID="chat-byline-mark" />
         ) : (
             <IdentityMark seed={mark.seed} kind="human" face={mark.face} avatarUrl={mark.avatarUrl}
@@ -84,14 +82,17 @@ export function TranscriptLine({ sender, faceOnly = false, children, testID }: {
             {sender ? <SenderFace sender={sender} /> : <YStack width={HEIGHT.control} />}
             <YStack flex={1} minWidth={0} gap="2">
                 {sender && !faceOnly ? (
-                    <XStack gap="2" alignItems="baseline" minWidth={0} testID="chat-byline-words">
-                        {sender.name ? (
-                            <T v="metaStrong" color={sender.isViewer ? 'needsYou' : 'ink'} numberOfLines={1} testID="chat-byline-name">{sender.name}</T>
-                        ) : null}
-                        <T v="meta" color="secondary" numberOfLines={1} testID="chat-byline-stamp">{sender.stamp}</T>
-                        {sender.feedbackReported ? (
-                            <T v="meta" color="secondary" aria-label="Reported to Beeline" testID="chat-reported-marker">Reported</T>
-                        ) : null}
+                    // The name and time sit centred on the face; the meta line (at most 22) fits its 28.
+                    <XStack height={TRANSCRIPT_FACE_SIZE} alignItems="center" minWidth={0}>
+                        <XStack gap="2" alignItems="baseline" minWidth={0} testID="chat-byline-words">
+                            {sender.name ? (
+                                <T v="metaStrong" color={sender.isViewer ? 'needsYou' : 'ink'} numberOfLines={1} testID="chat-byline-name">{sender.name}</T>
+                            ) : null}
+                            <T v="meta" color="secondary" numberOfLines={1} testID="chat-byline-stamp">{sender.stamp}</T>
+                            {sender.feedbackReported ? (
+                                <T v="meta" color="secondary" aria-label="Reported to Beeline" testID="chat-reported-marker">Reported</T>
+                            ) : null}
+                        </XStack>
                     </XStack>
                 ) : null}
                 {children}

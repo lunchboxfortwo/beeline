@@ -46,8 +46,11 @@ export function cornerShortTitle(
   return corner;
 }
 
+/** Joins a Room and its thread in a title: the thread glyph, spaced. */
+const THREAD_JOIN = ' ↳ ';
+
 /**
- * A corner titled `#<room>/<corner>`. When the parent Room's name is not
+ * A corner titled `#<room> ↳ <corner>`, with the thread glyph between them. When the parent Room's name is not
  * known yet, use the bare corner name.
  */
 export function cornerTitle(
@@ -57,7 +60,7 @@ export function cornerTitle(
 ): string {
   const room = bareName(parentRoomName);
   const corner = cornerShortTitle(room, cornerStoredName, cornerId);
-  return room ? `#${room}/${corner}` : corner;
+  return room ? `#${room}${THREAD_JOIN}${corner}` : corner;
 }
 
 /**
@@ -89,7 +92,7 @@ export function cutCornerTitle(
   const corner = cornerShortTitle(parentRoomName, cornerStoredName, cornerId);
   if (!room) return cutTitle(corner, length);
   const roomPart = cutTitle(room, roomLength);
-  return `${roomPart}/${cutTitle(corner, length - Array.from(roomPart).length - 1)}`;
+  return `${roomPart}${THREAD_JOIN}${cutTitle(corner, length - Array.from(roomPart).length - Array.from(THREAD_JOIN).length)}`;
 }
 
 export type ChatTitleIdentity = {

@@ -61,6 +61,7 @@ export function ArtifactViewerScreen({
   onClose: () => void;
 }) {
   const paging = useFilePaging(initialAttachment, groupAttachments);
+  const [pagerHeight, setPagerHeight] = React.useState(0);
   const attachment = paging.file;
   // A message of photos pages as photos; a mixed message pages as files.
   const noun = groupAttachments?.every((file) => artifactFormat(file.mimeType) === 'image') ? 'photo' : 'file';
@@ -157,10 +158,10 @@ export function ArtifactViewerScreen({
         )}
       </ViewerBody>
       {paging.paged ? (
-        <ViewerPager index={paging.index} count={paging.count} noun={noun}
+        <ViewerPager index={paging.index} count={paging.count} noun={noun} safeBottom onHeight={setPagerHeight}
           onPrevious={() => paging.step(-1)} onNext={() => paging.step(1)} />
       ) : null}
-      <ViewerConversationDock keyboardAvoidedByParent kind="artifact" title={attachment?.name ?? title} roomId={roomId} agentHandle={authorHandle}
+      <ViewerConversationDock keyboardAvoidedByParent kind="artifact" bottomInset={paging.paged ? pagerHeight : 0} title={attachment?.name ?? title} roomId={roomId} agentHandle={authorHandle}
         {...(attachment ? { artifact: attachment } : {})} />
       {toast}
     </ViewerScreen>
