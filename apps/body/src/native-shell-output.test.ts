@@ -72,12 +72,18 @@ describe('native shell output in a thread session', () => {
     const secret = join(dir, 'secret.txt');
     writeFileSync(secret, 'x');
     chmodSync(secret, 0o000);
-    mkdirSync(join(dir, 'closed'), { mode: 0o000 });
+    mkdirSync(join(dir, 'closed'), { mode: 0o755 });
+    const hidden = join(dir, 'closed', 'photo.jpg');
+    writeFileSync(hidden, 'x');
+    chmodSync(join(dir, 'closed'), 0o000);
     for (const line of [
       `cat: ${secret}: Permission denied`,
       `PermissionError: [Errno 13] Permission denied: '${secret}'`,
       `ls: cannot open directory '${join(dir, 'closed')}': Permission denied`,
       `cp: cannot open '${secret}' for reading: Permission denied`,
+      // Python's open(..., "rb") beneath a folder the session cannot traverse.
+      `PermissionError: [Errno 13] Permission denied: '${hidden}'`,
+      `PermissionError: [Errno 13] Permission denied: '${join(dir, 'closed', 'sub', 'photo.jpg')}'`,
     ])
       expect(stream(`${line}\n`, note), line).toBe(`${line}\n`);
     chmodSync(join(dir, 'closed'), 0o755);

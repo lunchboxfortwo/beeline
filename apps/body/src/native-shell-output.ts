@@ -32,17 +32,29 @@ if (process.argv[2] === 'stream') {
     if (/cannot (create|touch|remove|move|overwrite|write|make)|for writing|(failed|unable|could not) to (create|write|save)/i.test(line)) return true;
     const target = line.match(/['"‘“]([^'"’”\n]+)['"’”]/)?.[1] ?? line.match(/(?:^|\s)(\/[^\s:'"]+)/)?.[1];
     if (!target) return false;
+    // Only a path known to exist, or known to be missing, is evidence. A stat
+    // the session may not make (an untraversable parent) proves no write.
+    const probe = target => {
+      try { fs.statSync(target); return 'exists'; } catch (error) {
+        return error.code === 'ENOENT' || error.code === 'ENOTDIR' ? 'missing' : 'unknown';
+      }
+    };
     let found = path.resolve(target);
-    if (fs.existsSync(found)) {
+    let state = probe(found);
+    if (state === 'exists') {
       // An unreadable path means the refusal was a read; a readable one, a write.
       try { fs.accessSync(found, fs.constants.R_OK); } catch { return false; }
       return !writable(found);
     }
-    while (!fs.existsSync(found)) {
+    while (state === 'missing') {
       const parent = path.dirname(found);
       if (parent === found) return false;
       found = parent;
+      state = probe(found);
     }
+    if (state !== 'exists') return false;
+    // A new file needs a folder the session can enter but not write.
+    try { fs.accessSync(found, fs.constants.X_OK); } catch { return false; }
     return !writable(found);
   };
   process.stdin.on('data', chunk => {
