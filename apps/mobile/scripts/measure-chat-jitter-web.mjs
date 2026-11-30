@@ -12,6 +12,7 @@ const { workspaceId } = fixture('open-corner');
 const listRoute = `/beeline/channels?communityId=${workspaceId}`;
 const settleFrames = 12;
 const timeout = 15_000;
+const singleLineDraft = 'Wrap this sentence';
 const multiLine = 'A message that grows\nacross several lines\nwhile the transcript follows.';
 
 const usage = `Usage: node apps/mobile/scripts/measure-chat-jitter-web.mjs --mode mobile|desktop --scheme dark|light --out DIR [--strict]
@@ -31,7 +32,7 @@ function loopbackOrigin(value) {
   return url;
 }
 
-function installFrameRecorder(room) {
+function installFrameRecorder({ room, desktop }) {
   const frames = [];
   const nodes = new WeakMap();
   let nextNode = 1;
@@ -39,6 +40,13 @@ function installFrameRecorder(room) {
   let messageMarker = null;
   let acceptBadge = false;
   let frameIndex = 0;
+  let chatListBackCount = 0;
+  const isChatList = () => location.pathname.replace(/\/$/, '') === '/beeline/channels';
+  if (desktop) {
+    addEventListener('popstate', () => {
+      if (isChatList()) chatListBackCount++;
+    });
+  }
   const box = (element) => {
     if (!element?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
     const { top, right, bottom, left, width, height } = element.getBoundingClientRect();
@@ -117,7 +125,6 @@ function installFrameRecorder(room) {
     const composer = box(composerNode);
     const header = headerState();
     const chatRow = box(byId(`room-${room}`));
-    const onChatList = location.pathname.replace(/\/$/, '') === '/beeline/channels';
     const badge = byId('newest-jump-badge');
     let scroll = null;
     if (transcript) {
@@ -144,7 +151,11 @@ function installFrameRecorder(room) {
         height: innerHeight,
         visualHeight: visualViewport?.height ?? null,
       },
-      onChatList,
+      onChatList: isChatList(),
+      chatListBackCount,
+      chatListMounted: Boolean(
+        byId('room-list-idle') ?? byId('room-list-refreshing') ?? byId('rooms-loader-gate'),
+      ),
       title: box(byId('chat-title') ?? byId('chat-title-skeleton')),
       header,
       chatRow,
@@ -307,37 +318,65 @@ async function capture(browser, options, state) {
   const { mode, out, roomId } = options;
   const chatRoute = `/beeline/chat/${roomId}?communityId=${workspaceId}`;
   const context = await session(browser, options, state);
-  await context.addInitScript(installFrameRecorder, roomId);
+  await context.addInitScript(installFrameRecorder, { room: roomId, desktop: mode === 'desktop' });
   const page = await context.newPage();
   const scenarios = [];
   let singleLineHeight;
-  const room = visible(page, `room-${roomId}`);
-  const readyList = async () => {
-    await waitForSample(page, 'onChatList', true);
-    await room.waitFor();
-    if (mode === 'mobile') await visible(page, 'shared-tab-header').waitFor();
-  };
+  const room =
+    mode === 'desktop'
+      ? visible(page, 'desktop-chat-tree').getByTestId(`room-${roomId}`)
+      : visible(page, `room-${roomId}`);
   const back = async () => {
-    if (mode === 'mobile') await visible(page, 'chat-back').click();
-    // Desktop keeps its sidebar open and has no dedicated Back control.
-    // Visit the Chats route explicitly so Expo's singular navigation cannot
-    // take the browser back to another Chat entry.
-    else await page.goto(listRoute, { waitUntil: 'domcontentloaded' });
-    await readyList();
+    if (mode === 'mobile') {
+      await visible(page, 'chat-back').click();
+      await waitForSample(page, 'onChatList', true);
+      await visible(page, 'shared-tab-header').waitFor();
+    } else {
+      // The desktop sidebar stays mounted while the center opens a Chat.
+      // Give the browser a known same-document Chats entry even on a deep
+      // link or when the desktop's first-Chat redirect replaced its entry.
+      const before = await page.evaluate((path) => {
+        const { state } = history;
+        const current = location.href;
+        history.replaceState(null, '', path);
+        history.pushState(state, '', current);
+        const frame = window.chatJitter.frames.at(-1);
+        return { index: frame.index, count: frame.chatListBackCount, nodeId: frame.input?.nodeId };
+      }, listRoute);
+      await page.goBack({ waitUntil: 'commit' });
+      // Desktop can replace the Chats route with its first Chat before the
+      // next paint. Observe the Back event and the center pane's response.
+      await page.waitForFunction(
+        ({ index, count, nodeId }) =>
+          window.chatJitter.frames.some(
+            (frame) =>
+              frame.index > index &&
+              frame.chatListBackCount > count &&
+              (frame.chatListMounted || frame.input?.nodeId !== nodeId),
+          ),
+        before,
+      );
+    }
+    await room.waitFor();
   };
   const record = async (id, action, { navigation = false } = {}) => {
     try {
       if (!navigation) await waitFrames(page, 2);
       const start = navigation
-        ? 0
-        : await page.evaluate(() => window.chatJitter.frames.at(-1).index);
+        ? null
+        : await page.evaluate(() => ({
+            index: window.chatJitter.frames.at(-1).index,
+            timeOrigin: performance.timeOrigin,
+          }));
       await action();
       await waitFrames(page);
-      const frames = await page.evaluate(
-        (from) => window.chatJitter.frames.filter(({ index }) => index >= from),
-        start,
-      );
-      if (frames.length <= settleFrames || frames[0].index !== start)
+      const frames = await page.evaluate((baseline) => {
+        if (baseline && performance.timeOrigin !== baseline.timeOrigin) {
+          throw new Error('Interaction replaced the recorder document');
+        }
+        return window.chatJitter.frames.filter(({ index }) => index >= (baseline?.index ?? 0));
+      }, start);
+      if (frames.length <= settleFrames || frames[0].index !== (start?.index ?? 0))
         throw new Error('Incomplete frame window');
       const summary = summarizeJitterFrames(id, frames, { singleLineHeight });
       scenarios.push({ id, entry: navigation ? 'document' : 'interaction', ...summary, frames });
@@ -360,13 +399,20 @@ async function capture(browser, options, state) {
       },
       { navigation: true },
     );
-    await record('B1', back, { navigation: mode === 'desktop' });
+    await record('B1', back);
+    if (mode === 'desktop' && new URL(page.url()).pathname === `/beeline/chat/${roomId}`) {
+      // When Chats auto-opens the same Room, select another row before the
+      // measured sidebar tap so the warm open changes the active Chat.
+      const otherRoom = fixture('open-corner').roomId;
+      await visible(page, 'desktop-chat-tree').getByTestId(`room-${otherRoom}`).click();
+      await page.waitForURL(`**/beeline/chat/${otherRoom}**`);
+    }
     await record('A2', async () => {
       await room.click();
       await page.waitForURL(`**/beeline/chat/${roomId}**`);
       await waitChat(page);
     });
-    await record('B2', back, { navigation: mode === 'desktop' });
+    await record('B2', back);
     await room.click();
     await waitChat(page);
     const input = visible(page, 'chat-input');
@@ -379,7 +425,7 @@ async function capture(browser, options, state) {
       // Long words with spaces exercise actual line wrapping in addition to
       // explicit line breaks. insertText preserves ordinary browser input events.
       await page.keyboard.insertText(
-        'Wrap this sentence across the composer width. '.repeat(5).trimEnd(),
+        `${singleLineDraft} across the composer width. `.repeat(5).trimEnd(),
       );
       await page.keyboard.insertText('\nAnother line');
       await page.waitForFunction(
@@ -388,9 +434,16 @@ async function capture(browser, options, state) {
       );
     });
     await record('C2', async () => {
-      await input.press('Control+a');
+      await input.evaluate((node, prefix) => {
+        node.setSelectionRange(prefix.length, node.value.length);
+      }, singleLineDraft);
       await input.press('Backspace');
-      await page.waitForFunction(() => window.chatJitter.frames.at(-1)?.input?.length === 0);
+      await page.waitForFunction(
+        (length) => window.chatJitter.frames.at(-1)?.input?.length === length,
+        singleLineDraft.length,
+      );
+      if ((await input.inputValue()) !== singleLineDraft)
+        throw new Error('Expected the single-line draft');
     });
 
     const fullViewport = page.viewportSize();

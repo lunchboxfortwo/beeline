@@ -48,7 +48,10 @@ export function summarizeJitterFrames(scenario, frames, { singleLineHeight } = {
 
   if (scenario === 'B1' || scenario === 'B2') {
     let previousRow;
-    for (const frame of frames.filter((sample) => sample.onChatList)) {
+    for (const frame of frames) {
+      // Desktop keeps the Chats sidebar visible if it opens a transcript
+      // before the Chats route itself paints.
+      if (!frame.onChatList && !(frame.chatListBackCount > first.chatListBackCount)) continue;
       if (frame.header && frame.header.alpha < 1) {
         flag(frame.header.alpha === 0 ? 'transparent-header' : 'translucent-header', frame);
       }
@@ -77,12 +80,18 @@ export function summarizeJitterFrames(scenario, frames, { singleLineHeight } = {
   }
 
   if (['C2', 'E2'].includes(scenario) && Number.isFinite(singleLineHeight)) {
-    const cleared = frames.find((frame) => frame.input?.length === 0);
-    if (cleared) {
+    // C2 ends at the fixture's shorter, single-line draft. E2 ends empty.
+    const targetLength = scenario === 'C2' ? last?.input?.length : 0;
+    const shrunkInput =
+      first?.input?.length > targetLength &&
+      frames.find((frame) => frame.input?.length === targetLength);
+    if (shrunkInput) {
       const withinLine = (frame) =>
         frame.composer && frame.composer.height <= singleLineHeight + HEIGHT_TOLERANCE;
-      const collapsed = frames.find((frame) => frame.index >= cleared.index && withinLine(frame));
-      metrics.collapseMs = collapsed ? collapsed.tMs - cleared.tMs : null;
+      const collapsed = frames.find(
+        (frame) => frame.index >= shrunkInput.index && withinLine(frame),
+      );
+      metrics.collapseMs = collapsed ? collapsed.tMs - shrunkInput.tMs : null;
       if (last?.composer && !withinLine(last)) {
         flag('stuck-tall-composer', last, { height: last.composer.height, singleLineHeight });
       } else if (metrics.collapseMs > COLLAPSE_BUDGET_MS) {

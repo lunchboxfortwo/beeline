@@ -44,6 +44,17 @@ describe('summarizeJitterFrames', () => {
     expect(clean.anomalies).toEqual([]);
   });
 
+  it('detects a stuck-tall composer when a nonempty single line remains', () => {
+    const before = { composer: tall };
+    const shortened = { input: { ...input, length: 9 }, composer: tall };
+    const stuck = result('C2', before, shortened, shortened);
+    expect(stuck.counts).toEqual({ 'stuck-tall-composer': 1 });
+    expect(stuck.metrics.collapseMs).toBeNull();
+    const clean = result('C2', before, shortened, { ...shortened, composer });
+    expect(clean.metrics.collapseMs).toBe(17);
+    expect(clean.anomalies).toEqual([]);
+  });
+
   it('detects header alpha, overlap, and row movement after return', () => {
     const bad = {
       onChatList: true,
@@ -60,6 +71,13 @@ describe('summarizeJitterFrames', () => {
       'chat-list-row-jump': 1,
     });
     expect(result('B2', { ...bad, onChatList: false }, good, good).anomalies).toEqual([]);
+  });
+
+  it('tracks desktop Chats row movement after Back if the first Chat opens immediately', () => {
+    const before = { onChatList: false, chatListBackCount: 1, chatRow: { top: 60 } };
+    const returned = { ...before, chatListBackCount: 2 };
+    const moved = { ...returned, chatRow: { top: 74 } };
+    expect(result('B2', before, returned, moved).counts).toEqual({ 'chat-list-row-jump': 1 });
   });
 
   it('detects a cold-open top flash after rows first paint', () => {
