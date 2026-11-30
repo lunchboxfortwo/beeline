@@ -54,3 +54,13 @@ it('keeps a starting free agent beside a regular turn through helper pickup', ()
     expect(ack?.startedAt).toBe(ruby.startedAt);
   }
 });
+
+it('shows no working line for a queued command that no agent is running', () => {
+  const queued = [
+    { agentPubkey: 'Ruby', requestId: 'queued-0', createdAt: 90 },
+    { agentPubkey: 'Jellybean', requestId: 'queued-1', createdAt: 95,
+      runtimePhase: { phase: 'unavailable' as const, operationId: 'offline' } },
+  ];
+  expect(selectComposerAckPresentation({ ...input, pendingAgentCommands: queued })).toBeNull();
+  expect(selectComposerAckPresentation({ ...input, pendingAgentCommands: queued, activeTurns: [] })).toBeNull();
+});
