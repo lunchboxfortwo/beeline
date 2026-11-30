@@ -3,9 +3,11 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { RoomViewHttpError, type ChatListView, type RoomViewMessage } from '@beeline/buzz-client';
+import { RoomViewHttpError, type ChatListView, type RoomView, type RoomViewMessage } from '@beeline/buzz-client';
 import * as runtimeConfig from '@/buzz/runtime-config';
+import * as roomViewClient from '@/sync/transport/room-view-client';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
+import { dispatchRoomOpenTap } from '@/buzz/room-open-prefetch';
 import { identityScope } from '@/buzz/identity-records';
 import {
   offerRoomView,
@@ -210,5 +212,90 @@ describe('coherent room open session integration', () => {
     expect(current.roomSurface?.messages.map((m) => m.id)).toEqual(['msg-02']);
 
     await act(async () => renderer.unmount());
+  });
+
+  it('cold room and thread taps navigate synchronously with zero network wait while reads stream asynchronously', async () => {
+    const configSpy = vi.spyOn(runtimeConfig, 'getBuzzRuntimeConfig').mockReturnValue({
+      monolithUrl: RELAY,
+      relayUrl: 'https://usebeeline.app',
+    });
+    const pendingResolvers: Array<(view: RoomView) => void> = [];
+    const readSpy = vi.spyOn(roomViewClient, 'readPushedMonolithRoom').mockImplementation(() => {
+      controls.roomReads += 1;
+      return new Promise<RoomView>((resolve) => {
+        pendingResolvers.push(resolve);
+      });
+    });
+    const targets = [
+      { id: 'cold-chat', name: 'Cold Chat', corner: undefined },
+      {
+        id: 'cold-thread',
+        name: 'Cold Thread',
+        corner: { parentRoomId: ROOM, status: 'active' as const },
+      },
+    ];
+
+    try {
+      for (const target of targets) {
+        controls.hotViewer = true;
+        controls.cached = null;
+        const readsBefore = controls.roomReads;
+        const events: string[] = [];
+        const navigate = vi.fn((roomId: string) => {
+          events.push(`navigate:${roomId}`);
+        });
+
+        // Tap returns synchronously before any network response resolves (0 ms hold).
+        dispatchRoomOpenTap(target.id, { navigate });
+        expect(navigate).toHaveBeenCalledExactlyOnceWith(target.id);
+        expect(events).toEqual([`navigate:${target.id}`]);
+        expect(controls.roomReads).toBe(readsBefore + 1);
+        expect(pendingResolvers).toHaveLength(1);
+
+        // Mounting the screen immediately succeeds while the network read is still pending.
+        let firstRender: UseRoomSurfaceSessionResult | undefined;
+        let current!: UseRoomSurfaceSessionResult;
+        let renderer!: ReactTestRenderer;
+        await act(async () => {
+          renderer = create(
+            React.createElement(Harness, {
+              channelId: target.id,
+              capture: (value: UseRoomSurfaceSessionResult) => {
+                firstRender ??= value;
+                current = value;
+              },
+            }),
+          );
+        });
+        await flushEffects();
+
+        expect(firstRender?.roomSurface).toBeNull();
+        expect(firstRender?.hydrationFailed).toBe(false);
+        expect(firstRender?.hydrationError).toBeNull();
+        expect(firstRender?.outbox).toBeDefined();
+
+        // Once the in-flight network read resolves, the transcript streams in cleanly.
+        const freshView = {
+          ...roomView(target.id),
+          room: {
+            ...roomView(target.id).room,
+            name: target.name,
+            ...(target.corner ? { corner: target.corner } : {}),
+          },
+          messages: [msg(1)],
+        };
+        await act(async () => {
+          pendingResolvers.shift()!(freshView);
+        });
+        await flushEffects();
+        expect(current.roomSurface?.room.id).toBe(target.id);
+        expect(current.roomSurface?.messages.map((m) => m.id)).toEqual(['msg-01']);
+
+        await act(async () => renderer.unmount());
+      }
+    } finally {
+      readSpy.mockRestore();
+      configSpy.mockRestore();
+    }
   });
 });

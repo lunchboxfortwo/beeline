@@ -7,6 +7,7 @@ import {
   restorePreparedMessageOutboxSync,
 } from './room-corner-storage';
 import { foldRoomDeltaJournal } from './room-live-state';
+import { MAX_TAP_SYNC_PARSE_BYTES } from './room-idle-prewarm';
 import {
   mobileSurfaceCache,
   restoreStoredSurface,
@@ -36,7 +37,7 @@ export function prepareRoomVisit(
   if (!relayOrigin || !viewerPubkey || !roomId) return null;
   const scope = identityScope(relayOrigin, viewerPubkey);
   const address = surfaceAddress(relayOrigin, viewerPubkey, `/room/${roomId}`);
-  const restored = restoreStoredSurface(address, isRoomView);
+  const restored = restoreStoredSurface(address, isRoomView, { maxSyncBytes: MAX_TAP_SYNC_PARSE_BYTES });
 
   restorePreparedMessageOutboxSync(relayOrigin, viewerPubkey);
 
@@ -65,11 +66,11 @@ export function prepareRoomVisit(
   const workspaceId = folded.room.workspaceId;
   if (workspaceId) {
     const workspaceAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id', { workspaceId });
-    restoreStoredSurface(workspaceAddress, isWorkspaceView);
+    restoreStoredSurface(workspaceAddress, isWorkspaceView, { maxSyncBytes: MAX_TAP_SYNC_PARSE_BYTES });
 
     if (getRoomCornerSummary(roomId) === undefined) {
       const chatsAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id/chats', { workspaceId });
-      const list = restoreStoredSurface(chatsAddress, isChatListView);
+      const list = restoreStoredSurface(chatsAddress, isChatListView, { maxSyncBytes: MAX_TAP_SYNC_PARSE_BYTES });
       if (list) applyChatListCorners(list.chats, -1);
     }
   }

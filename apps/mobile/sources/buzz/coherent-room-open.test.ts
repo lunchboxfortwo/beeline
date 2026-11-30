@@ -28,7 +28,12 @@ import {
   seedOpeningPresences,
 } from './room-live-state';
 import { createChatLinkStore } from './chat-link-store';
-import { SurfaceRegistry } from './surface-registry';
+import {
+  MAX_TAP_SYNC_PARSE_BYTES,
+  MAX_WARM_INACTIVE_ROOMS,
+  observeIdleRoomPrewarm,
+} from './room-idle-prewarm';
+import { parseStoredSurface, SurfaceRegistry } from './surface-registry';
 import { nextSurfaceStamp } from './surface-clock';
 
 const ROOM = '11111111-1111-4111-8111-111111111111';
@@ -283,5 +288,146 @@ describe('coherent room open (R1)', () => {
 
     expect(store.read(ROOM, '↳fix')).toEqual(thread);
     expect(store.read(ROOM, '↳old')).toBeNull();
+  });
+
+  it('pre-warms visible sidebar chats and open threads incrementally on idle ticks and cancels on reset', async () => {
+    const disk = new Map<string, string>();
+    const diskReads: string[] = [];
+    const durable = new SurfaceResponseCache({
+      get: async (key) => disk.get(key) ?? null,
+      set: async (key, value) => { disk.set(key, value); },
+      remove: async (key) => { disk.delete(key); },
+    });
+    const chatA = '11111111-1111-4111-8111-111111111101';
+    const chatB = '11111111-1111-4111-8111-111111111102';
+    const chatC = '11111111-1111-4111-8111-111111111103';
+    const thread1 = '11111111-1111-4111-8111-111111111104';
+
+    const seed = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords, MAX_WARM_INACTIVE_ROOMS);
+    for (const id of [chatA, chatB, chatC, thread1]) {
+      await seed.write(
+        { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${id}` },
+        makeRoomView([makeMessage(1)], id),
+        isRoomView,
+        nextSurfaceStamp(),
+      );
+    }
+    resetClientState();
+
+    const registry = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords, MAX_WARM_INACTIVE_ROOMS);
+    // Warm chatA in RAM beforehand; chatB and thread1 remain cold on disk.
+    const addrOf = (id: string) => ({ relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${id}` });
+    registry.publish(addrOf(chatA), makeRoomView([makeMessage(1)], chatA), isRoomView, nextSurfaceStamp());
+
+    const idleQueue: Array<{ run: () => void; cancelled: boolean }> = [];
+    const restoreOutbox = vi.fn();
+    const restoreWorkspace = vi.fn();
+    const restoreRoom = vi.fn((address) =>
+      registry.restoreStored(address, isRoomView, (key) => {
+        diskReads.push(key);
+        return parseStoredSurface(disk.get(key) ?? null);
+      }),
+    );
+
+    stops.push(observeIdleRoomPrewarm(registry, restoreRoom, {
+      restoreOutbox,
+      restoreWorkspace,
+      scheduleIdle: (work) => {
+        const entry = { run: work, cancelled: false };
+        idleQueue.push(entry);
+        return () => { entry.cancelled = true; };
+      },
+    }));
+
+    const listAddress = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: '/workspace/:id/chats', params: { workspaceId: WORKSPACE } };
+    const listView = {
+      workspace: { id: WORKSPACE, name: 'Beeline', role: 'owner', updatedAt: 1 },
+      viewer: viewerIdentity,
+      chats: [
+        {
+          room: { id: chatA, name: 'Chat A', workspaceId: WORKSPACE },
+          latestMessage: makeMessage(1),
+          openCorners: [{ id: thread1, name: 'Thread 1', state: 'working' as const }],
+        },
+        {
+          room: { id: chatB, name: 'Chat B', workspaceId: WORKSPACE },
+          latestMessage: makeMessage(1),
+        },
+      ],
+      watchFilters: [],
+      truncated: false,
+    } as ChatListView;
+
+    registry.publish(listAddress, listView, isChatListView, nextSurfaceStamp());
+
+    // Zero synchronous disk reads happen while publishing the sidebar list.
+    expect(diskReads).toHaveLength(0);
+    expect(idleQueue).toHaveLength(1);
+
+    // First idle slice warms workspace/outbox once and restores ONLY chatB (skipping already-hot chatA).
+    idleQueue.shift()!.run();
+    expect(restoreOutbox).toHaveBeenCalledTimes(1);
+    expect(restoreWorkspace).toHaveBeenCalledTimes(1);
+    expect(diskReads).toHaveLength(1);
+    expect(registry.peek(addrOf(chatB), isRoomView)).not.toBeNull();
+    expect(registry.peek(addrOf(thread1), isRoomView)).toBeNull();
+    expect(idleQueue).toHaveLength(1);
+
+    // Second idle slice warms the open thread into RAM.
+    idleQueue.shift()!.run();
+    expect(diskReads).toHaveLength(2);
+    expect(registry.peek(addrOf(thread1), isRoomView)).not.toBeNull();
+    expect(idleQueue).toHaveLength(0);
+
+    // Reset fencing cancels pending idle pre-warm work immediately.
+    const listWithC = {
+      ...listView,
+      chats: [{ room: { id: chatC, name: 'Chat C', workspaceId: WORKSPACE }, latestMessage: makeMessage(1) }],
+    } as ChatListView;
+    registry.publish(listAddress, listWithC, isChatListView, nextSurfaceStamp());
+    expect(idleQueue).toHaveLength(1);
+    resetClientState();
+    expect(idleQueue[0]!.cancelled).toBe(true);
+    expect(diskReads).toHaveLength(2);
+  });
+
+  it('skips synchronous JSON.parse on tap for oversized cold snapshots while keeping warm RAM hits instant', async () => {
+    const disk = new Map<string, string>();
+    const durable = new SurfaceResponseCache({
+      get: async (key) => disk.get(key) ?? null,
+      set: async (key, value) => { disk.set(key, value); },
+      remove: async (key) => { disk.delete(key); },
+    });
+    const address = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${ROOM}` };
+    const oversizedMessage: RoomViewMessage = {
+      ...makeMessage(1),
+      text: 'x'.repeat(MAX_TAP_SYNC_PARSE_BYTES + 4_096),
+    };
+    const writer = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords);
+    await writer.write(address, makeRoomView([oversizedMessage]), isRoomView, nextSurfaceStamp());
+    resetClientState();
+
+    const registry = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords, MAX_WARM_INACTIVE_ROOMS);
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    try {
+      const tapResult = registry.restoreStored(address, isRoomView, (key) =>
+        parseStoredSurface(disk.get(key) ?? null, MAX_TAP_SYNC_PARSE_BYTES),
+      );
+      expect(tapResult).toBeNull();
+      expect(parseSpy).not.toHaveBeenCalled();
+    } finally {
+      parseSpy.mockRestore();
+    }
+
+    // Async read / idle hydration still loads the snapshot cleanly, after which tap hits RAM directly.
+    const hydrated = await registry.read(address, isRoomView);
+    expect(hydrated?.messages[0]?.text.length).toBe(MAX_TAP_SYNC_PARSE_BYTES + 4_096);
+
+    const diskReadSpy = vi.fn(() => {
+      throw new Error('warm RAM hit must not read disk');
+    });
+    const warmHit = registry.restoreStored(address, isRoomView, diskReadSpy);
+    expect(warmHit?.messages[0]?.id).toBe(oversizedMessage.id);
+    expect(diskReadSpy).not.toHaveBeenCalled();
   });
 });

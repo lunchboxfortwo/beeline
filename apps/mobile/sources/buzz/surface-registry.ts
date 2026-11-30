@@ -7,6 +7,18 @@ type Select = (address: SurfaceCacheAddress, value: unknown, stamp: number) => u
 type Observer = (address: SurfaceCacheAddress, value: unknown, stamp: number) => void;
 const MAX_HOT_SURFACES = 128;
 const MAX_INACTIVE_ROOMS = 3;
+
+/** Parse a stored surface JSON string, skipping oversized payloads when a
+ * synchronous byte ceiling is provided so tap handlers never stall. */
+export function parseStoredSurface(encoded: string | null, maxSyncBytes?: number): unknown {
+  if (encoded === null) return undefined;
+  if (maxSyncBytes !== undefined && encoded.length > maxSyncBytes) return undefined;
+  try {
+    return JSON.parse(encoded) as unknown;
+  } catch {
+    return undefined;
+  }
+}
 type DeferWrite = (key: string, work: () => Promise<void>) => Promise<void>;
 type StoreOptions = {
   readonly metadataOnly?: boolean;
@@ -39,6 +51,7 @@ export class SurfaceRegistry {
     private readonly select: Select = (_address, value) => value,
     private readonly deferWrite: DeferWrite = (_key, work) => work(),
     private readonly records?: Records,
+    private readonly maxInactiveRooms = MAX_INACTIVE_ROOMS,
   ) {
     records?.subscribe((scope, roomId) => {
       for (const key of [...this.values.keys()]) {
@@ -135,7 +148,7 @@ export class SurfaceRegistry {
     for (const observer of this.observers.get(address.endpoint) ?? []) observer(address, value, stamp);
     const inactiveRooms = [...this.values.keys()].filter((candidate) =>
       !this.listeners.has(candidate) && /^\/room\/[^/]+$/.test(String((JSON.parse(candidate) as unknown[])[3])));
-    for (const oldest of inactiveRooms.slice(0, Math.max(0, inactiveRooms.length - MAX_INACTIVE_ROOMS))) {
+    for (const oldest of inactiveRooms.slice(0, Math.max(0, inactiveRooms.length - this.maxInactiveRooms))) {
       this.values.delete(oldest);
       this.stamps.delete(oldest);
       this.selected.delete(oldest);

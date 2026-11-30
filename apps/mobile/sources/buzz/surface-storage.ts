@@ -1,6 +1,8 @@
 import { MMKV } from 'react-native-mmkv';
 import { webStringStorage } from '@/sync/browser-string-storage';
 import {
+  isRoomView,
+  isWorkspaceView,
   SurfaceResponseCache,
   type SurfaceCacheAddress,
 } from '@beeline/buzz-client';
@@ -13,7 +15,9 @@ import {
 } from './message-outbox-storage';
 export { configureMessageOutboxDelivery, getMessageOutbox, createRoomOutbox, resetMessageOutboxes } from './message-outbox-storage';
 import { clearStoredRoomCornerSummaries, configureRoomVisitStorage } from './room-corner-storage';
-import { SurfaceRegistry } from './surface-registry';
+import { getRoomCornerSummary } from './room-corner-store';
+import { MAX_WARM_INACTIVE_ROOMS, observeIdleRoomPrewarm } from './room-idle-prewarm';
+import { parseStoredSurface, SurfaceRegistry } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
 import { roomSurfaceRecords } from './room-message-records';
 import { webRuntimeStorage } from '@/utils/web-storage';
@@ -65,23 +69,33 @@ const durableSurfaceCache = new SurfaceResponseCache(
 export const mobileSurfaceCache = new SurfaceRegistry(
   durableSurfaceCache, stripRetiredAgentNotices, selectIdentities,
   (key, work) => /^\/room\/[^/]+$/.test(String((JSON.parse(key) as unknown[])[3]))
-    ? deferRoomWrite(key, work) : work(), roomSurfaceRecords);
-
-function storedValue(encoded: string | null): unknown {
-  if (encoded === null) return undefined;
-  try {
-    return JSON.parse(encoded) as unknown;
-  } catch {
-    return undefined;
-  }
-}
+    ? deferRoomWrite(key, work) : work(),
+  roomSurfaceRecords,
+  MAX_WARM_INACTIVE_ROOMS,
+);
 
 /** MMKV already provides the response synchronously. Restore it on the tap
- * stack so the first Room render has its complete validated DTO. */
-export function restoreStoredSurface<T>(address: SurfaceCacheAddress, guard: (value: unknown) => value is T): T | null {
+ * stack so the first Room render has its complete validated DTO, skipping
+ * synchronous JSON.parse when a cold payload exceeds maxSyncBytes so tap
+ * navigation never stalls. */
+export function restoreStoredSurface<T>(
+  address: SurfaceCacheAddress,
+  guard: (value: unknown) => value is T,
+  options?: { readonly maxSyncBytes?: number },
+): T | null {
   return mobileSurfaceCache.restoreStored(address, guard,
-    (key) => storedValue(responses.getString(storageKey(key)) ?? null));
+    (key) => parseStoredSurface(responses.getString(storageKey(key)) ?? null, options?.maxSyncBytes));
 }
+
+observeIdleRoomPrewarm(
+  mobileSurfaceCache,
+  (address) => restoreStoredSurface(address, isRoomView),
+  {
+    restoreWorkspace: (address) => restoreStoredSurface(address, isWorkspaceView),
+    restoreOutbox: (relayOrigin, viewerPubkey) => restoreMessageOutboxSync(relayOrigin, viewerPubkey),
+    openCornersFor: (roomId) => getRoomCornerSummary(roomId)?.openCorners,
+  },
+);
 
 // Another tab's write or removal of one response reaches this tab's copy of
 // that response only. Clearing the whole storage drops every hot copy, so
@@ -96,7 +110,7 @@ if (web?.storage && typeof window.addEventListener === 'function') {
     }
     if (!event.key.startsWith(RESPONSE_NAMESPACE)) return;
     const key = decodedStorageKey(event.key.slice(RESPONSE_NAMESPACE.length));
-    if (key !== null) mobileSurfaceCache.adoptStored(key, storedValue(event.newValue));
+    if (key !== null) mobileSurfaceCache.adoptStored(key, parseStoredSurface(event.newValue));
   });
 }
 
