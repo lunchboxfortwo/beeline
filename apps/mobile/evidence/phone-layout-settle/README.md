@@ -44,3 +44,57 @@ the transcript stays directly above it with the keyboard up. In the Obsidian
 The Room repository heading did not move in this fixture on either side or
 platform, so these captures prove no change there. The unit test
 `RepositoryChoice.test.tsx` covers that fix.
+
+## Signed-in Mobile Web (squire, local `@beeline/server`, Chrome 390x844 @2x)
+
+This run uses the real app, not the fixture. `kit/live-web.sh` creates a
+disposable `beeline_latency_rig_phone_settle_<pid>` database, migrates it,
+seeds it with `packages/scripts/latency-rig/seed-local.mjs` and builds the web
+app against a local server. It then signs in through the local `/review/` link
+and runs `kit/capture-live-web.mjs` in Bone (light) and Obsidian (dark):
+
+```sh
+bash apps/mobile/evidence/phone-layout-settle/kit/live-web.sh <checkout> <main|branch> <out root>
+```
+
+Every step has a timeout: database 30 s, migrate 300 s, seed 120 s, web export
+900 s, each capture 240 s, servers 1800 s. Each Playwright action times out
+after 15 s. On exit or interrupt, the script stops both servers and drops the
+database. The capture always closes the browser.
+
+Each step records, per frame, the top of the first content text, the header
+height and the tab bar top. A step "settles" when the page moves again after
+the tab switch has landed. `captures/live-web-runs.json` lists all runs.
+
+| step | main (Bone + Obsidian) | branch (Bone + Obsidian) |
+| --- | --- | --- |
+| Team after Chats with search open | text lands at 143, then moves to 83 (4 of 8 runs) | lands at 83 (0 of 13 runs moved) |
+| Chats collapsed, Tasks, Settings | steady | steady |
+| Tab bar top | 764 every frame | 764 every frame |
+
+Opening Chats search (`2-chats-search`) moves the list down by the search row
+on both sides. That movement follows the tap and is the same on main and the
+branch.
+
+## Android TalkDock rotation (squire shared emulator, fixture, Bone)
+
+`kit/capture-android-rotation.py` opens the compact TalkDock, sends one
+message, types a multiline draft and turns the screen. Each adb call times out
+after 60 s. The emulator's rotation settings are restored in a `finally` block.
+
+```sh
+python3 apps/mobile/evidence/phone-layout-settle/kit/capture-android-rotation.py 127.0.0.1:5037 <serial> <out dir>
+```
+
+Results in `captures/android-rotation-bone/rotation.json`, in px:
+
+| state | composer field top | transcript bottom | gap |
+| --- | --- | --- | --- |
+| portrait, keyboard up | 1313 | 1234 | 79 |
+| landscape, keyboard up | 744 | 653 | 91 |
+| landscape, keyboard down | 744 | 653 | 91 |
+| portrait, keyboard down | 1986 | 1907 | 79 |
+| portrait, keyboard up again | 1313 | 1234 | 79 |
+
+The transcript stays directly above the composer in each orientation. It
+returns to the same position after a full rotation and a keyboard cycle.
