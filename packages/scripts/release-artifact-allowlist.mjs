@@ -7,16 +7,19 @@
 //
 // This check parses every release workflow and every local action they use,
 // and fails on any artifact upload/download or cache step whose name is not
-// on the allow-list below, on any cross-run artifact download, and on any
-// script that looks artifacts up through the Actions API.
+// on the allow-list below, on cross-run downloads outside the Mac installer
+// handoff, and on any script that looks artifacts up through the Actions API.
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
+const MAC_DESKTOP_WORKFLOW = '.github/workflows/mac-desktop.yml';
+const MAC_INSTALLER_ARTIFACT = '${{ steps.build.outputs.artifact }}';
 export const RELEASE_WORKFLOWS = [
   '.github/workflows/unified-release.yml',
   '.github/workflows/desktop.yml',
+  MAC_DESKTOP_WORKFLOW,
   '.github/workflows/mobile-ota-rollback.yml',
   '.github/workflows/server-rollback.yml',
   '.github/workflows/server-image.yml',
@@ -47,8 +50,8 @@ export const ALLOWED = [
 const ARTIFACT_API = /\b(?:listArtifactsForRepo|listWorkflowRunArtifacts|downloadArtifact|getArtifact)\b|actions\/artifacts|gh run download/;
 
 function stepsOf(document) {
-  if (document?.runs?.steps) return [document.runs.steps];
-  return Object.values(document?.jobs ?? {}).map((job) => job.steps ?? []);
+  if (document?.runs?.steps) return [[null, document.runs.steps]];
+  return Object.entries(document?.jobs ?? {}).map(([id, job]) => [id, job.steps ?? []]);
 }
 
 function kindOf(uses) {
@@ -63,7 +66,7 @@ export function checkDocument(file, text) {
   const violations = [];
   const document = parse(text);
   const localActions = [];
-  for (const steps of stepsOf(document)) {
+  for (const [job, steps] of stepsOf(document)) {
     for (const step of steps) {
       const label = `${file}: step "${step.name ?? step.uses ?? step.run?.split('\n')[0]}"`;
       const uses = String(step.uses ?? '');
@@ -74,11 +77,17 @@ export function checkDocument(file, text) {
       }
       const kind = kindOf(uses);
       if (!kind) continue;
-      if (kind === 'artifact' && step.with?.['run-id'] !== undefined) {
+      const macInstallerHandoff = file === MAC_DESKTOP_WORKFLOW && job === 'deliver' &&
+        kind === 'artifact' && step.with?.name === MAC_INSTALLER_ARTIFACT;
+      const verifiedMacAttempt = macInstallerHandoff && uses === 'actions/download-artifact@v4' &&
+        step.with['run-id'] === '${{ steps.build.outputs.run_id }}' &&
+        step.with['github-token'] === '${{ github.token }}' &&
+        step.with.repository === undefined && step.with['artifact-ids'] === undefined && step.with.pattern === undefined;
+      if (kind === 'artifact' && step.with?.['run-id'] !== undefined && !verifiedMacAttempt) {
         violations.push(`${label} downloads an artifact from another run (run-id); a run may only read build outputs it made itself`);
       }
       const name = String(kind === 'cache' ? step.with?.key ?? '' : step.with?.name ?? step.with?.pattern ?? '');
-      const allowed = ALLOWED.some((entry) =>
+      const allowed = macInstallerHandoff || ALLOWED.some((entry) =>
         entry.kind === kind && (!entry.file || entry.file === file) && entry.pattern.test(name));
       if (!allowed) {
         violations.push(`${label} ${kind === 'cache' ? 'caches' : 'hands over'} "${name}", which is not an allowed build output (${[...new Set(ALLOWED.map((entry) => entry.category))].join(', ')})`);

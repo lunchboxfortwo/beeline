@@ -7,8 +7,8 @@ on:
       BEELINE_GITHUB_APP_PRIVATE_KEY:
         required: false
     outputs:
-      labels:
-        value: ${{ jobs.select.outputs.labels }}
+      runner:
+        value: ${{ jobs.select.outputs.runner }}
 permissions:
   contents: read
 jobs:
@@ -16,7 +16,7 @@ jobs:
     name: Check donymac availability
     runs-on: ubuntu-latest
     outputs:
-      labels: ${{ steps.runner.outputs.labels }}
+      runner: ${{ steps.runner.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +29,7 @@ jobs:
           GITHUB_APP_PRIVATE_KEY: ${{ secrets.BEELINE_GITHUB_APP_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          labels='["macos-latest"]'
+          runner=hosted
           if token=$(timeout 10s node packages/scripts/github-app-installation-token.mjs --runner-inventory); then
             echo "::add-mask::$token"
             unset GITHUB_APP_PRIVATE_KEY
@@ -39,10 +39,10 @@ jobs:
                 .status == "online" and .busy == false and
                 ((["self-hosted", "macOS", "ARM64", "donymac"] - [.labels[].name]) | length == 0))' \
                 <<< "$inventory" >/dev/null; then
-              labels='["self-hosted","macOS","ARM64","donymac"]'
+              runner=donymac
             fi
           else
             echo "::warning::Could not mint a runner inventory token."
           fi
-          echo "labels=$labels" >> "$GITHUB_OUTPUT"
-          echo "macOS desktop runner: $labels" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          echo "Mac desktop first attempt: $runner" | tee -a "$GITHUB_STEP_SUMMARY"

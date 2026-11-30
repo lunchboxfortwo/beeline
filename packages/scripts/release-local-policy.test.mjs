@@ -14,6 +14,7 @@ import { localToolPlan } from './release-local-tools.mjs';
 import { droppedChecks, localWorkflow, quickChecks, releasePlan } from './release-local-policy.mjs';
 import { Processes } from './release-local-process.mjs';
 import { githubMacDesktop, githubMacHelpers } from './release-local-mac-github.mjs';
+import { deliverMacDesktop, MAC_BUILD_JOB, MAC_DELIVERY_JOB, MAC_DELIVERY_STEP } from './mac-desktop-delivery.mjs';
 import { DesktopBuild } from './release-local-desktop.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -507,48 +508,25 @@ function signer() {
 }
 
 
-test('the dispatched Mac desktop workflow retains the signed macOS production steps', () => {
-  const desktop = read('desktop.yml').jobs.build, mac = read('mac-desktop.yml');
-  const github = mac.jobs.build;
-  const omitted = new Set([
-    'Install the Linux webview toolchain', 'Select the macOS signing mode',
-    'Capture Windows native notification', 'Upload native notification diagnostics',
-    'Exercise codesign verification on an ad-hoc test copy', 'Prove the build produced installers',
-  ]);
-  const expected = desktop.steps.filter(step => !omitted.has(step.name) && step.if !== "inputs.variant != 'production'")
-    .map(step => {
-      const retained = structuredClone(step);
-      if (!['Remove temporary macOS signing credentials', 'Verify the bundled macOS executable is universal'].includes(retained.name)) {
-        delete retained.if;
-      }
-      if (retained.uses === 'actions/checkout@v4') retained.with.ref = '${{ inputs.release_sha }}';
-      if (retained.name === 'Build the desktop bundle') {
-        retained.env.EXPO_PUBLIC_BEELINE_RELEASE_SHA = '${{ inputs.release_sha }}';
-        retained.env.EXPO_PUBLIC_BEELINE_DESKTOP_UPDATES = '1';
-      }
-      return retained;
-    });
-  assert.deepEqual(Object.keys(mac.jobs), ['select_mac_runner', 'build']);
-  const selector = read('desktop.yml').jobs.select_mac_runner;
-  assert.equal(mac.jobs.select_mac_runner.uses, selector.uses);
-  assert.deepEqual(mac.jobs.select_mac_runner.secrets, selector.secrets);
-  assert.equal(github.needs, 'select_mac_runner');
-  assert.ok(desktop.needs.includes(github.needs));
-  assert.deepEqual(github.steps.map(step => step.name ?? step.uses ?? step.run), expected.map(step => step.name ?? step.uses ?? step.run));
-  for (const [index, step] of github.steps.entries()) {
-    const original = expected[index];
-    if (['Build the desktop bundle', 'Stage stable public installer names'].includes(step.name)) {
-      const { run: actualRun, ...actual } = step, { run: originalRun, ...metadata } = original;
-      assert.deepEqual(actual, metadata);
-    } else assert.deepEqual(step, original);
-  }
-  assert.deepEqual(github.strategy.matrix.include, desktop.strategy.matrix.include.filter(row => row.label === 'macos-universal'));
-  for (const key of ['name', 'runs-on', 'timeout-minutes']) assert.deepEqual(github[key], desktop[key]);
-  assert.equal(github.env, undefined);
-  assert.deepEqual(mac.permissions, { contents: 'read' });
-  assert.deepEqual(mac.defaults, read('desktop.yml').defaults);
-  assert.deepEqual(Object.keys(mac.on), ['workflow_dispatch']);
-  assert.deepEqual(Object.keys(mac.on.workflow_dispatch.inputs), ['release_sha', 'release_version', 'desktop_version', 'request_id']);
+test('both desktop entry points use the same Mac build and return its artifact to the caller', () => {
+  const desktop = read('desktop.yml').jobs, mac = read('mac-desktop.yml');
+  const { deliver, build } = mac.jobs;
+  assert.equal(desktop.build_mac.uses, './.github/workflows/mac-desktop.yml');
+  assert.equal(desktop.build_mac.permissions.actions, 'write');
+  assert.equal(desktop.build_mac.secrets, 'inherit');
+  assert.equal(desktop.build_mac.with.require_signing, false);
+  assert.equal(mac.on.workflow_dispatch.inputs.require_signing.default, true);
+  assert.deepEqual(desktop.build.strategy.matrix.include.map(row => row.label), ['linux-x86_64', 'windows-x86_64']);
+  assert.equal(build['timeout-minutes'], 60);
+  assert.ok(build.if.includes("inputs.worker == 'hosted'") && build.if.includes("inputs.worker == 'donymac'"));
+  assert.equal(deliver.name, MAC_DELIVERY_JOB);
+  assert.equal(deliver.needs, 'select_mac_runner');
+  assert.equal(deliver.steps.find(step => step.name === MAC_DELIVERY_STEP).run, 'node packages/scripts/mac-desktop-delivery.mjs');
+  const download = deliver.steps.find(step => step.uses === 'actions/download-artifact@v4');
+  const upload = deliver.steps.find(step => step.uses === 'actions/upload-artifact@v4');
+  assert.equal(download.with['run-id'], '${{ steps.build.outputs.run_id }}');
+  assert.equal(upload.with.name, download.with.name);
+  assert.ok(build.steps.some(step => step.name === 'Require Developer ID signing for the standalone production build'));
 });
 
 test('the macOS desktop selector falls back when donymac cannot take a job', async () => {
@@ -563,9 +541,9 @@ test('the macOS desktop selector falls back when donymac cannot take a job', asy
       name: 'donymac-desktop', status: 'online', busy: false,
       labels: ['self-hosted', 'macOS', 'ARM64', 'donymac'].map(name => ({ name })),
     };
-    const hosted = ['macos-latest'];
+    const hosted = 'hosted';
     for (const [label, runners, expected] of [
-      ['ready', [runner], ['self-hosted', 'macOS', 'ARM64', 'donymac']],
+      ['ready', [runner], 'donymac'],
       ['offline', [{ ...runner, status: 'offline' }], hosted],
       ['busy', [{ ...runner, busy: true }], hosted],
       ['missing', [], hosted],
@@ -583,8 +561,8 @@ test('the macOS desktop selector falls back when donymac cannot take a job', asy
         RUNNER_INVENTORY: runners ? JSON.stringify([{ runners }]) : '',
         MINT_FAIL: label === 'mint failure' ? '1' : '0',
       } });
-      assert.equal(readFileSync(output, 'utf8').trim(), `labels=${JSON.stringify(expected)}`, label);
-      assert.match(stdout, /macOS desktop runner:/, label);
+      assert.equal(readFileSync(output, 'utf8').trim(), `runner=${expected}`, label);
+      assert.match(stdout, /Mac desktop first attempt:/, label);
     }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
@@ -601,7 +579,7 @@ require('node:fs').writeFileSync(process.env.ARGS_PATH, JSON.stringify({ args: p
     await run('bash', ['-c', build.run.replaceAll('${{ matrix.target }}', 'universal-apple-darwin')], {
       cwd: directory,
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: directory, ARGS_PATH: argsPath,
-        TAURI_UPDATER_CONFIG: join(directory, 'production updater.json'), APPLE_API_KEY: 'not-for-tauri', VARIANT: 'dev' },
+        TAURI_UPDATER_CONFIG: join(directory, 'production updater.json'), APPLE_API_KEY: 'not-for-tauri', VARIANT: 'production' },
     });
     assert.deepEqual(JSON.parse(readFileSync(argsPath, 'utf8')), {
       args: ['tauri', 'build', '--target', 'universal-apple-darwin', '--config', join(directory, 'production updater.json')],
@@ -634,7 +612,54 @@ test('the Mac production stage requires exactly the signed macOS installer set',
 });
 
 const signedSteps = ['Notarize and staple the macOS disk image', 'Verify the signed and notarized macOS download'];
-function fakeDesktopGithub({ conclusion = 'success', steps = signedSteps.map(name => ({ name, conclusion: 'success' })), artifact = () => {} } = {}) {
+test('Reproduction mac-desktop-assignment-gap: loss of donymac after selection starts a hosted build', async () => {
+  const inputs = { variant: 'production', release_sha: 'e'.repeat(40), release_version: 'v1.2.3', desktop_version: '0.2.9', require_signing: true };
+  for (const started of [false, true]) {
+    let clock = 0;
+    let cancelled = false;
+    const workers = [];
+    const api = async (method, path, body) => {
+      if (method === 'POST' && path.endsWith('/dispatches')) {
+        assert.equal(body.ref, 'fixture-ref');
+        assert.equal(body.return_run_details, true);
+        assert.equal(body.inputs.release_sha, inputs.release_sha);
+        assert.equal(body.inputs.require_signing, true);
+        if (body.inputs.worker === 'hosted') assert.equal(cancelled, true);
+        workers.push(body.inputs.worker);
+        return { workflow_run_id: workers.length };
+      }
+      if (method === 'POST' && path.endsWith('/cancel')) {
+        assert.match(path, /\/runs\/1\/cancel$/);
+        assert.equal(started, false);
+        assert.ok(clock >= 60_000);
+        cancelled = true;
+        return;
+      }
+      const id = Number(path.match(/\/runs\/(\d+)/)[1]);
+      if (path.includes('/jobs?')) {
+        return { jobs: [{ name: MAC_BUILD_JOB, runner_name: id === 2 ? 'hosted Mac' : started ? 'donymac-desktop' : '',
+          conclusion: id === 2 ? 'success' : started ? 'failure' : null,
+          steps: id === 2 ? signedSteps.map(name => ({ name, conclusion: 'success' }))
+            : started ? [{ status: 'completed', conclusion: 'failure' }] : [] }] };
+      }
+      const conclusion = id === 2 ? 'success' : started ? 'failure' : cancelled ? 'cancelled' : null;
+      return { id, status: conclusion ? 'completed' : 'queued', conclusion };
+    };
+    const pending = deliverMacDesktop({
+      api, repository: 'fixture/repo', ref: 'fixture-ref', runId: 'parent', attempt: '1',
+      inputs, preferredRunner: 'donymac', log: () => {}, now: () => clock, sleep: async (ms) => { clock += ms; },
+    });
+    if (started) {
+      await assert.rejects(pending, /Mac desktop build failed/);
+      assert.deepEqual(workers, ['donymac']);
+    } else {
+      assert.deepEqual(await pending, { run_id: 2, artifact: `beeline-desktop-release-v1.2.3-${inputs.release_sha}-macos-universal` });
+      assert.deepEqual(workers, ['donymac', 'hosted']);
+    }
+  }
+});
+
+function fakeDesktopGithub({ conclusion = 'success', steps = signedSteps.map(name => ({ name, conclusion: 'success' })), artifact = () => {}, jobName = MAC_BUILD_JOB } = {}) {
   const calls = [];
   let requestId;
   const run = { id: 91, html_url: 'https://github.com/fixture/repo/actions/runs/91' };
@@ -645,7 +670,7 @@ function fakeDesktopGithub({ conclusion = 'success', steps = signedSteps.map(nam
     if (args[0] === 'workflow') { requestId = args.at(-1).slice('request_id='.length); return ''; }
     if (args[0] === 'run' && args[1] === 'download') { artifact(args.at(-1)); return ''; }
     if (args[1].includes('/workflows/mac-desktop.yml/runs')) return JSON.stringify({ workflow_runs: [{ ...run, display_title: `Mac desktop v1.2.3 · ${requestId}` }] });
-    if (args[1].endsWith('/jobs?per_page=10')) return JSON.stringify({ jobs: [{ name: 'DESKTOP BUILD (macos-universal)', conclusion, steps, html_url: `${run.html_url}/job/1` }] });
+    if (args[1].endsWith('/jobs?per_page=10')) return JSON.stringify({ jobs: [{ name: jobName, conclusion, steps, html_url: `${run.html_url}/job/1` }] });
     if (args[1].endsWith('/runs/91')) return JSON.stringify({ ...run, status: 'completed' });
     throw new Error(`unexpected gh call ${args.join(' ')}`);
   };
@@ -657,7 +682,7 @@ test('the macOS desktop row builds on GitHub, verifies its updater signature and
   try {
     const keys = signer(), sha = 'd'.repeat(40);
     let downloads = 0;
-    const { calls, processes } = fakeDesktopGithub({ artifact: path => {
+    const { calls, processes } = fakeDesktopGithub({ jobName: MAC_DELIVERY_JOB, steps: [{ name: MAC_DELIVERY_STEP, conclusion: 'success' }], artifact: path => {
       for (const name of ['Beeline-universal.dmg', 'Beeline-universal.app.tar.gz']) writeFileSync(join(path, name), name);
       keys.sign(join(path, 'Beeline-universal.app.tar.gz'));
       // A second run returns a payload that no longer matches its updater signature.

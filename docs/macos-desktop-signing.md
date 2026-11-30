@@ -1,15 +1,15 @@
 # macOS desktop signing and notarization
 
 The squire release controller dispatches `.github/workflows/mac-desktop.yml`
-on donymac with GitHub-hosted macOS as fallback. Its downloadable `Beeline-universal.dmg`
+to build on donymac with GitHub-hosted macOS as fallback. Its downloadable `Beeline-universal.dmg`
 must be signed with the Moon Rice Limited Developer ID, notarized, stapled,
 and checked with `codesign`, `spctl`, and `stapler` before publication.
 Missing credentials fail this build; there is no unsigned fallback. The
 controller requires successful notarization and verification steps before
 downloading the artifact and verifies its updater signature locally.
 
-The separate `.github/workflows/desktop.yml`, used by the hosted unified
-release and tester dispatches, retains its optional signing policy. Trusted
+The hosted unified release and tester dispatches reach the same Mac build
+through `.github/workflows/desktop.yml` with optional signing. Trusted
 in-repo preview builds exercise the signed path when all credentials are
 present, while retaining their separate preview identity. Dev builds are
 intentionally unsigned. Fork previews and production builds with missing

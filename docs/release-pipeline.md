@@ -193,15 +193,15 @@ The desktop updater manifest has one version for all platforms. A normal
 `npm run release` stages the signed installer set from the next commit using `.github/workflows/desktop.yml`: universal macOS (Apple
 silicon and Intel) on donymac or hosted macOS, Linux x86_64 on Squire, and Windows
 x86_64 in Chad's existing `win10` VM through SSH and QEMU Guest Agent.
-For macOS the controller dispatches `.github/workflows/mac-desktop.yml` (ref
-`main`, building the release SHA), whose job is `desktop.yml`'s
-`macos-universal` production build with only its signed macOS production steps
-(a test keeps the retained steps aligned). Both workflows check GitHub's runner
-inventory before queuing the Mac job. They mint a repository-scoped
-Administration-read token from the existing Beeline GitHub App credentials and
-use `donymac-desktop` when it is online and idle. An absent or busy runner, or
-an inventory lookup failure, selects `macos-latest`. GitHub assigns the job
-after the inventory check, so availability can change between the two.
+The local controller dispatches `.github/workflows/mac-desktop.yml` (ref
+`main`, building the release SHA). The hosted desktop workflow calls the
+same workflow. It uses the existing GitHub App to read runner inventory and
+dispatches a separate build attempt on `donymac-desktop` when it is online
+and idle. If GitHub cannot start the attempt within 60 seconds, delivery
+cancels it and starts a new attempt on `macos-latest`. An unavailable runner or
+inventory lookup starts directly on hosted macOS. A build that starts and
+fails reports its original failure. Delivery verifies the successful
+attempt and returns its installer files to the calling run.
 See [macOS desktop signing and notarization](./macos-desktop-signing.md) for
 the signing requirements. The controller downloads the verified
 `beeline-desktop-release-*-macos-universal` artifact into its private state.
@@ -932,9 +932,10 @@ keeps its old workflow and scripts and cannot pick up this handoff fix.
 No Actions artifact, cache or run lookup carries state between jobs or runs. Artifacts carry build
 outputs only: Mac helper binaries, the Android AAB for the emulator proof,
 desktop installers, the R8 mapping, and proof evidence.
-`packages/scripts/release-artifact-allowlist.mjs` parses every release workflow and the
-local actions they use, and CI fails on any other upload, download, cache,
-cross-run download or Actions-artifact lookup.
+`packages/scripts/release-artifact-allowlist.mjs` checks release workflow and
+action transfers. Mac desktop delivery can download the installer artifact
+from the exact successful child run it dispatched in the same repository.
+Other cross-run downloads and Actions-artifact lookups fail the check.
 
 ## Release bookkeeping
 
