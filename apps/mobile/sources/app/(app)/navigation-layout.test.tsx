@@ -5,15 +5,23 @@ import { expect, it, vi } from 'vitest';
 
 const route = vi.hoisted(() => ({ path: '/beeline/channels', listeners: new Set<() => void>() }));
 const stackRender = vi.hoisted(() => vi.fn());
-let screenLayout: any;
+type StackLayout = (props: { state: { index: number; routes: { name: string }[] }; children: React.ReactNode }) => React.ReactNode;
+let stackLayout: StackLayout | undefined;
+type ScreenLayout = (props: { route: { name: string }; children: React.ReactElement }) => React.ReactElement;
+let setStackRoutes: React.Dispatch<React.SetStateAction<string[]>>;
 const replace = vi.hoisted(() => vi.fn());
 const session = vi.hoisted(() => ({ mayRedirect: undefined as undefined | (() => boolean) }));
 vi.mock('expo-router', async () => {
   const React = await import('react');
-  const Stack = Object.assign(({ children, screenLayout: layout }: { children: React.ReactNode; screenLayout?: unknown }) => {
-    screenLayout = layout;
+  const Stack = Object.assign(({ layout, screenLayout: wrapScreen }: { layout?: StackLayout; screenLayout?: ScreenLayout }) => {
+    const [names, setNames] = React.useState(['index']);
+    setStackRoutes = setNames;
+    stackLayout = layout;
     stackRender();
-    return React.createElement('Stack', null, children);
+    const index = names.length - 1;
+    const scene = React.createElement('Scene', { name: names[index] });
+    const wrapped = wrapScreen?.({ route: { name: names[index] }, children: scene }) ?? scene;
+    return layout ? layout({ state: { index, routes: names.map(name => ({ name })) }, children: wrapped }) : wrapped;
   }, { Screen: () => null });
   return {
     Stack, router: { replace },
@@ -30,9 +38,15 @@ vi.mock('@/auth/session-required', () => ({ watchSessionRequired: (_onRequired: 
 vi.mock('@/components/StatusBarProvider', () => ({ statusBarStyleForTheme: () => 'light' }));
 vi.mock('@/components/buzz/ConnectionStatus', () => ({ ConnectionStatus: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/components/buzz/CornerOpenToast', () => ({ CornerOpenToast: () => null }));
-vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
-vi.mock('@/ui/shell/PhoneTabScreen', () => ({ PhoneTabScreen: (props: any) => React.createElement('TabScreen', props) }));
-vi.mock('@/ui/shell/WorkspaceTabShell', () => ({ WorkspaceTabShell: ({ children }: { children: React.ReactNode }) => children }));
+const ShellPath = React.createContext<string | undefined>(undefined);
+vi.mock('@/ui/shell/PhoneTabScreen', () => ({
+  PhoneTabScreen: (props: { route: { name: string }; children: React.ReactElement }) =>
+    React.createElement('TabScreen', { ...props, shellPath: React.useContext(ShellPath) }),
+}));
+vi.mock('@/ui/shell/WorkspaceTabShell', () => ({
+  WorkspaceTabShell: ({ routePath, children }: { routePath?: string; children: React.ReactNode }) =>
+    <ShellPath.Provider value={routePath}>{React.createElement('WorkspaceShell', { routePath }, children)}</ShellPath.Provider>,
+}));
 import RootLayout from './_layout';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,10 +66,31 @@ it('moves between list, Room and redemption without rebuilding the stack options
 it('places tabs inside each native screen so a chat never resizes the retained list', async () => {
   let tree: ReturnType<typeof create>;
   await act(async () => { tree = create(<RootLayout />); });
-  expect(screenLayout).toBeTypeOf('function');
-  let deck: ReturnType<typeof create>;
-  await act(async () => { deck = create(screenLayout({ route: { name: 'index' }, children: React.createElement('List') })); });
-  expect(deck.root.findByType('TabScreen').props.route.name).toBe('index');
+  expect(tree.root.findByType('TabScreen').props).toMatchObject({ route: { name: 'index' }, shellPath: '/index' });
   expect(tree.root.findAllByType('Tabs')).toHaveLength(0);
-  await act(async () => { deck.unmount(); tree.unmount(); });
+  await act(async () => tree.unmount());
+});
+
+it('passes the active stack route to the same shell in every push and pop commit', async () => {
+  route.path = '/beeline/channels';
+  let tree: ReturnType<typeof create>;
+  const commits: Array<[string, string]> = [];
+  await act(async () => { tree = create(<React.Profiler id="stack" onRender={(_id, phase) => {
+    if (phase === 'mount') return;
+    commits.push([tree.root.findByType('Scene').props.name, tree.root.findByType('WorkspaceShell').props.routePath]);
+  }}><RootLayout /></React.Profiler>); });
+  const shell = tree.root.findByType('WorkspaceShell');
+  const layout = stackLayout;
+  for (const root of ['index', 'beeline/channels', 'beeline/tray', 'beeline/people', 'beeline/settings/index']) {
+    const chat = 'beeline/chat/[channelId]';
+    await act(async () => setStackRoutes([root]));
+    commits.length = 0;
+    // Expo's global pathname remains stale while the navigator commits both changes.
+    await act(async () => setStackRoutes([root, chat]));
+    await act(async () => setStackRoutes([root]));
+    expect(commits).toEqual([[chat, `/${chat}`], [root, `/${root}`]]);
+    expect(tree.root.findByType('WorkspaceShell')).toBe(shell);
+    expect(stackLayout).toBe(layout);
+  }
+  await act(async () => tree.unmount());
 });

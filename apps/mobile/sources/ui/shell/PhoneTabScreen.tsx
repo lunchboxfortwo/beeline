@@ -5,8 +5,8 @@ import { useActiveCommunityId } from '@/buzz/use-active-community';
 import { TabBar } from './TabBar';
 import { isTabRootPath, tabForPath, type Tab } from './tab-routes';
 
-/** The height of the one tab bar the shell keeps mounted over the four tab roots; null without that shell. */
-export const SharedTabBarHeight = createContext<number | null>(null);
+/** The shared bar's height on phone, null on desktop, or undefined outside the workspace shell. */
+export const SharedTabBarHeight = createContext<number | null | undefined>(undefined);
 /** The space the phone shell's overlaid header occupies on a tab root. */
 export const SharedTabHeaderHeight = createContext<number | null>(null);
 /** The shell's header, for a tab root to draw in that space while a page is pushed over it; null otherwise. */
@@ -31,6 +31,7 @@ export function PhoneTabScreen({ route, children }: { route: { name: string }; c
     const active = tabForPath(path);
     if (!active) return children;
     const root = isTabRootPath(path);
+    // Keep the scene inside the same wrapper across breakpoint changes.
     return (
         <YStack flex={1}>
             {root && sharedHeader !== null && (
@@ -40,7 +41,7 @@ export function PhoneTabScreen({ route, children }: { route: { name: string }; c
                 </YStack>
             )}
             {children}
-            {root && shared !== null ? <YStack height={shared} /> : <PhoneTabBar active={active} />}
+            {shared !== null && (root && shared !== undefined ? <YStack height={shared} /> : <PhoneTabBar active={active} />)}
         </YStack>
     );
 }

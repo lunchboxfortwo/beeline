@@ -21,15 +21,23 @@ import {TAB_ROUTES,isTabRootPath,tabForPath} from './tab-routes';
 import {PhoneTabBar,SharedTabBarHeight} from './PhoneTabScreen';
 import {tabBarHeightEstimate} from './TabBar';
 
-/** Mounted above the phone stack, so changing tabs cannot reload its name. */
-export function WorkspaceTabShell({children}:{children:React.ReactNode}) {
+/** Wraps the stack's screens, so changing tabs cannot reload its name. */
+export function WorkspaceTabShell({children,routePath}:{children:React.ReactNode;routePath?:string}) {
     const desktop=useIsDesktop();
     // One tree at every width: a window resized across the breakpoint keeps its open route and draft.
-    return <PhoneWorkspaceShell phone={!desktop}>{children}</PhoneWorkspaceShell>;
+    return routePath===undefined
+        ? <PathnameWorkspaceShell phone={!desktop}>{children}</PathnameWorkspaceShell>
+        : <PhoneWorkspaceShell phone={!desktop} pathname={routePath}>{children}</PhoneWorkspaceShell>;
 }
 
-function PhoneWorkspaceShell({children,phone}:{children:React.ReactNode;phone:boolean}) {
+type WorkspaceShellProps={children:React.ReactNode;phone:boolean};
+
+function PathnameWorkspaceShell({children,phone}:WorkspaceShellProps) {
     const pathname=usePathname();
+    return <PhoneWorkspaceShell phone={phone} pathname={pathname}>{children}</PhoneWorkspaceShell>;
+}
+
+function PhoneWorkspaceShell({children,phone,pathname}:WorkspaceShellProps&{pathname:string}) {
     const active=useActiveCommunityId();
     const reset=useSyncExternalStore(subscribeClientReset,clientResetGeneration);
     const [scope,setScope]=useState<{relay:string;viewer:string;reset:number}|null>(null);
