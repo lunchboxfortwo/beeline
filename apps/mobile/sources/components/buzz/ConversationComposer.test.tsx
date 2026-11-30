@@ -5,8 +5,10 @@ import { expect, it, vi } from 'vitest';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} }, Linking: {} }));
 vi.mock('tamagui', () => ({ YStack: 'YStack', useTheme: () => ({}) }));
-vi.mock('@/ui/grammar', () => ({ useTextSize: () => 'large' }));
-vi.mock('@/ui/grammar-root', () => ({ NativeTypeInput: 'NativeTypeInput', NativeTypeMeasure: 'NativeTypeMeasure' }));
+const settings = vi.hoisted(() => ({ size: 16, scale: 1 }));
+vi.mock('@/ui/window-dimensions', () => ({ useWindowDimensions: () => ({ fontScale: settings.scale }) }));
+vi.mock('@/ui/grammar', () => ({ useTextSize: () => 'medium', typeStyle: () => ({ fontSize: settings.size, lineHeight: settings.size + 7 }) }));
+vi.mock('@/ui/grammar-root', () => ({ NativeTypeInput: 'NativeTypeInput' }));
 vi.mock('@beeline/design-tokens', () => ({ typeRoles: { body: { lineHeight: 22 } } }));
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: () => null }));
 vi.mock('./HullDialog', () => ({ HullDialog: () => null }));
@@ -28,23 +30,55 @@ vi.mock('@/ui/screens/composer/ComposerChrome', () => {
 
 import { ConversationComposer } from './ConversationComposer';
 
-const line = (height: number) => ({ height, ascender: 20, descender: 6, capHeight: 15, width: 200, x: 0, y: 0, text: '' });
+import { Platform } from 'react-native';
 
-it('COMPOSER-HINT-1: an empty field grows to show every line of a wrapped hint, then returns to its text height', () => {
-  const props = {
-    value: '', height: 26, maxHeight: 132, focused: false, disabled: false, canSend: false, placeholder: 'Message #design-proof',
-    onChangeText: () => {}, onContentSizeChange: () => {}, onFocus: () => {}, onBlur: () => {}, onKeyPress: () => {}, onSend: () => {},
-  };
+const props = {
+  value: '', height: 26, maxHeight: 132, focused: false, disabled: false, placeholder: 'Message #design-proof',
+  onChangeText: () => {}, onContentSizeChange: () => {}, onFocus: () => {}, onBlur: () => {}, onKeyPress: () => {}, onSend: () => {},
+};
+
+for (const os of ['ios', 'android', 'web'] as const) {
+  it.each([15, 16, 19])(`paints the final ${os} baseline and intrinsically sized hint at %i pt`, size => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    Platform.OS = os;
+    settings.size = size;
+    settings.scale = 1.3;
+    const commits: string[] = [];
+    const draw = (value: string, height: number) => <React.Profiler id="composer" onRender={(_, phase) => commits.push(phase)}>
+      <ConversationComposer {...props} value={value} height={height} />
+    </React.Profiler>;
+    let tree: any;
+    act(() => { tree = create(draw('', 26)); });
+    const input = () => tree.root.findByType('NativeTypeInput' as any);
+    expect(commits).toEqual(['mount']);
+    expect(input().props.box.height).toBeUndefined();
+    expect(input().props.placeholder).toBe(props.placeholder);
+    const baseline = input().props.translateY;
+    const capOffset = size * (os === 'web' ? 1 : settings.scale) * 0.004;
+    expect(baseline).toBeCloseTo(capOffset + (os === 'web' ? 3 : 0));
+    act(() => tree.update(draw('first\nsecond\nthird', 84)));
+    if (os === 'android') expect(input().props.box.height).toBe(84);
+    act(() => tree.update(draw('', 26)));
+    expect(input().props.translateY).toBe(baseline);
+    expect(commits).toEqual(['mount', 'update', 'update']);
+    act(() => tree.unmount());
+  });
+}
+
+it('ignores native size reports from the input consumed by send', () => {
+  Platform.OS = 'android';
+  let revision = 0;
+  const onContentSizeChange = vi.fn();
+  const render = () => <ConversationComposer {...props} inputRevision={revision}
+    isInputRevisionCurrent={input => input === revision} onContentSizeChange={onContentSizeChange} />;
   let tree: any;
-  act(() => { tree = create(<ConversationComposer {...props} />); });
+  act(() => { tree = create(render()); });
   const input = () => tree.root.findByType('NativeTypeInput' as any);
-  const hint = tree.root.findByProps({ testID: 'chat-placeholder-measurement' });
-  expect(hint.props.children).toBe('Message #design-proof');
-  // At Large the hint wraps onto two 31dp lines.
-  act(() => hint.props.onTextLayout({ nativeEvent: { lines: [line(31), line(31)] } }));
-  expect(input().props.box.height).toBe(62);
-  // Typed text owns the height again once the hint is gone.
-  act(() => tree.update(<ConversationComposer {...props} value="hi" height={31} />));
-  expect(input().props.box.height).toBe(31);
-  expect(tree.root.findAllByProps({ testID: 'chat-placeholder-measurement' })).toHaveLength(0);
+  const oldSize = input().props.onContentSizeChange;
+  revision++;
+  act(() => tree.update(render()));
+  oldSize({ nativeEvent: { contentSize: { height: 84 } } });
+  input().props.onContentSizeChange({ nativeEvent: { contentSize: { height: 26 } } });
+  expect(onContentSizeChange.mock.calls.map(([event]) => event.nativeEvent.contentSize.height)).toEqual([26]);
+  act(() => tree.unmount());
 });

@@ -1,6 +1,6 @@
 import React from 'react';
 import type * as Native from 'react-native';
-import { Pressable, ScrollView, View, Text as NativeText, TextInput as NativeTextInput, type ViewProps } from 'react-native';
+import { Pressable, ScrollView, View, TextInput as NativeTextInput, type ViewProps } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { canvasColor } from '@beeline/design-tokens';
 import { useTheme } from 'tamagui';
@@ -77,25 +77,6 @@ export function NativeTypeInput({ v, line, color, centered = false, hidden = fal
                 centered ? { includeFontPadding: false, textAlignVertical: 'center' } : null,
                 { transform: [{ translateY }] },
                 hidden ? { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 } : null,
-            ]}
-        />
-    );
-}
-export function NativeTypeMeasure({ v, line, color, centered = false, fill = false, ...rest }:
-    Omit<Native.TextProps, 'style'> & NativeTypeProps & {
-        /** Lay out at the parent's full width, so the text wraps where the field does. */
-        fill?: boolean;
-    }) {
-    const theme = useTheme() as Record<string, { val: string } | undefined>;
-    const textSize = useTextSize();
-    return (
-        <NativeText
-            {...rest}
-            style={[
-                nativeType({ v, line, color }, textSize, theme),
-                { position: 'absolute', opacity: 0 },
-                fill ? { left: 0, right: 0 } : null,
-                centered ? { includeFontPadding: false, textAlignVertical: 'center' } : null,
             ]}
         />
     );
