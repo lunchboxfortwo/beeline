@@ -18,7 +18,7 @@ import { NativeTypeInput, NativeTypeMeasure } from '@/ui/grammar-root';
 import { typeRoles } from '@beeline/design-tokens';
 import { HullDialog } from './HullDialog';
 import { COMPOSER_GLYPH_SIZE } from './MicGlyph';
-import { VoiceAgentStrip, VoiceBar } from './VoiceBar';
+import { VoiceBar } from './VoiceBar';
 import { RuntimeErrorBoundary } from './RuntimeErrorBoundary';
 import type { VoiceCallState } from '@/buzz/use-voice-call';
 import { SurfaceGlyphLoader } from './SurfaceGlyphLoader';
@@ -427,7 +427,6 @@ function ConversationComposerContent({
   const permissionDeniedNative = speech.state === 'permission-denied' && Platform.OS !== 'web';
   return (
     <>
-    {(conversationActive || voice?.connecting) && voice && <VoiceAgentStrip voice={voice} />}
     <YStack ref={containerRef as never} {...containerProps}>
       <ComposerFrame focused={focused} pill={viewerPill}>
       {(reply || attachments.length > 0) && (
