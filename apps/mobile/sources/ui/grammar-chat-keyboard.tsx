@@ -14,6 +14,7 @@ export function chatKeyboardPlatform() {
         os,
         native: os !== 'web',
         interactiveDismiss,
+        nativeChrome: os === 'android' && hasAndroidChatChrome,
         dismissMode: interactiveDismiss ? 'none' as const : transcriptKeyboardDismissMode(os),
     };
 }

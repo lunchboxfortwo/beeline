@@ -36,12 +36,12 @@ export function KeyboardChatBody({ interactiveDismiss, children }: { interactive
 
 /** Float the chat footer inside the space between the header and keyboard. */
 type ChatLayerProps = { chromeHeight: SharedValue<number>; keyboardOffset?: number; children: React.ReactNode };
-export function KeyboardChatFooter({ native, ...props }: ChatLayerProps & { native: boolean }) {
+export function KeyboardChatFooter({ native, ...props }: ChatLayerProps & { native: boolean; nativeChrome?: boolean }) {
     if (!native) return <>{props.children}</>;
     return <NativeChatFooter {...props} />;
 }
 
-function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children }: ChatLayerProps) {
+function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeChrome }: ChatLayerProps & { nativeChrome?: boolean }) {
     const { height, progress } = useReanimatedKeyboardAnimation();
     // Keep the footer's layout origin fixed. Moving a Yoga edge can round its
     // measured height differently on adjacent frames and trigger an extra scroll.
@@ -52,16 +52,26 @@ function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children }: ChatLa
     const clearance = useAnimatedStyle(() => ({ height: -height.value - keyboardOffset * progress.value }));
     const { scale } = useWindowDimensions();
     const footer = useAnimatedRef<Animated.View>();
+    // The Android coordinator measures before draw. Layout events suffice to
+    // publish its resting chrome height to the floating controls.
     useFrameCallback(() => {
         const layout = measure(footer);
         if (layout && Math.abs(chromeHeight.value - layout.height) * scale > 1) {
             chromeHeight.value = layout.height;
         }
-    });
+    }, !nativeChrome);
     return (
         <Animated.View pointerEvents="box-none" style={[CHAT_LAYER, { bottom: 0, justifyContent: 'flex-end' }, translate]}>
             <Animated.View pointerEvents="none" style={clearance} />
-            <Animated.View nativeID="chat-keyboard-footer" ref={footer} collapsable={false} style={{ flexShrink: 1 }}>{children}</Animated.View>
+            <Animated.View
+                nativeID="chat-keyboard-footer"
+                ref={footer}
+                collapsable={false}
+                style={{ flexShrink: 1 }}
+                onLayout={nativeChrome ? event => { chromeHeight.value = event.nativeEvent.layout.height; } : undefined}
+            >
+                {children}
+            </Animated.View>
         </Animated.View>
     );
 }

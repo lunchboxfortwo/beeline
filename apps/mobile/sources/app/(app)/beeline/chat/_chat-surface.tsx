@@ -332,7 +332,7 @@ export function BuzzChatSurface({
   // as the turn presentation's padding, drawn as the height under the row.
   // Keep the measured footer stable during IME movement. The scroll view
   // and the footer both subtract the covered safe area from the keyboard lift.
-  const { os, native, interactiveDismiss } = chatKeyboardPlatform();
+  const { os, native, interactiveDismiss, nativeChrome } = chatKeyboardPlatform();
   const closedPadding = composerBottomPadding(os, insets.bottom, 0);
   const keyboardOffset = isArchived || isReadOnlyDirectMessage ? 0
     : closedPadding - composerBottomPadding(os, insets.bottom, 1);
@@ -591,7 +591,7 @@ export function BuzzChatSurface({
 />
 
             {!native && <WebComposerFollow composerHeight={composerHeight} turnVisible={Boolean(composerAck)} scroll={scrollController} />}
-            <KeyboardChatFooter native={native} chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>
+            <KeyboardChatFooter native={native} nativeChrome={nativeChrome} chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>
             {/* P2: Archived channels are read-only */}
             {isArchived ? (
               <>
