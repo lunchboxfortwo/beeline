@@ -137,11 +137,12 @@ client renders validated catalog/write receipts, never a guessed voice choice.
 Voice and dictation share the existing scrolling composer waveform. Its newest
 visible bar follows each volume event directly, without smoothing or offscreen
 entry delay. The history retains its 120 ms sample spacing and native glide;
-that history timer never gates the current visible level. The loudest current
-microphone or remote audio track drives the bars. Muting the local microphone
-still lets the agent animate them; silence stays flat.
-Web uses unsmoothed audio analysers; native uses the same volume processor
-for local and remote tracks.
+that history timer never gates the current visible level. Only the caller's
+own microphone drives the bars, so muting flattens them even while the agent
+talks. While the agent speaks, the turn status line shows a still voice glyph
+and "Name speaking" (with "· working" and the timer if its work is running).
+Web uses unsmoothed audio analysers; native uses the volume processor on the
+local microphone track.
 
 The existing native WebView hosts short audio previews without adding a native
 dependency or changing the native runtime.

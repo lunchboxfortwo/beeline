@@ -39,3 +39,15 @@ it('listens, mutes and ends the call from the bar without an agent strip', async
     expect(voice.end).toHaveBeenCalled();
   } finally { await act(async () => tree.unmount()); }
 });
+
+
+it('keeps the caller waveform while the agent speaks', async () => {
+  const voice = { agents: [{ pubkey: 'monarch', kind: 'agent' as const, name: 'Monarch' }], target: null, speaker: 'monarch', muted: false, level: 0.2,
+    connecting: false, aim: vi.fn(), toggleMute: vi.fn(), end: vi.fn() } as unknown as VoiceCallState;
+  let tree: any;
+  await act(async () => { tree = create(<VoiceBar voice={voice} />); });
+  try {
+    expect(tree.root.find((node: any) => node.type === 'XStack' && node.props.testID === 'voice-waveform').props['aria-label']).toBe('Listening');
+    expect(tree.root.findAll((node: any) => node.props?.testID === 'voice-level-line')).not.toHaveLength(0);
+  } finally { await act(async () => tree.unmount()); }
+});

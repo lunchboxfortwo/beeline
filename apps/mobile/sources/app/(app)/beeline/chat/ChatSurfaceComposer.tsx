@@ -221,6 +221,10 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
     if (!desktopExperience && hasAgentMembers) composerPlaceholder = '@agent #chat /skill';
     else if (roomName) composerPlaceholder = `Message #${roomName}`;
   }
+  const callVoice = isDirectMessage && !isCorner && hasAgentMembers ? voice : undefined;
+  // On a call, the status line names the agent while it talks (the composer waveform is the caller's mic).
+  const speakingName = callVoice?.call && callVoice.speaker
+    ? callVoice.agents.find(agent => agent.pubkey === callVoice.speaker)?.name ?? 'Agent' : null;
   const mentionPlace = isCorner ? 'this thread' : !isDirectMessage && roomName ? `#${roomName}` : undefined;
   // Keep the hanging line and every gap around the field above the scrolling
   // transcript, on the same opaque canvas (`buzz/room-bottom-chrome.ts`).
@@ -256,7 +260,8 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                       <TurnProgressLine
                         agents={composerAck.agents}
                         onStopAgent={handleStopTurn}
-                        label={composerAck.label}
+                        label={speakingName ? `${speakingName} speaking` : composerAck.label}
+                        speaking={!!speakingName}
                         live={composerAck.live}
                         startedAt={composerAck.startedAt}
                         received={composerAck.received}
@@ -268,6 +273,8 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                         }
                         testID="turn-progress-line"
                       />
+                    ) : speakingName ? (
+                      <TurnProgressLine label={`${speakingName} speaking`} speaking testID="turn-speaking-line" />
                     ) : settledTurn ? (
                       <TurnSettledLine line={settledTurn.line} testID="turn-settled-line" />
                     ) : null}
@@ -427,7 +434,8 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                             inset={false}
                             agents={composerAck.agents}
                             onStopAgent={handleStopTurn}
-                            label={composerAck.label}
+                            label={speakingName ? `${speakingName} speaking` : composerAck.label}
+                            speaking={!!speakingName}
                             live={composerAck.live}
                             startedAt={composerAck.startedAt}
                             received={composerAck.received}
@@ -439,6 +447,8 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                             }
                             testID="turn-progress-line"
                           />
+                        ) : speakingName ? (
+                          <TurnProgressLine inset={false} label={`${speakingName} speaking`} speaking testID="turn-speaking-line" />
                         ) : desktopDeliveryState && desktopDeliveryState !== 'sending' ? (
                           <T v="code" color={desktopDeliveryState === 'failed' ? 'removed' : 'secondary'} paddingHorizontal="4">
                             {desktopDeliveryState === 'delivered'
@@ -455,7 +465,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                       isDirectMessage={isDirectMessage}
                       placeholder={composerPlaceholder}
                       hasAgentMembers={hasAgentMembers}
-                      voice={isDirectMessage && !isCorner && hasAgentMembers ? voice : undefined}
+                      voice={callVoice}
                       onStop={
                         composerAck?.stop ? () => handleStopTurn(composerAck.stop!) : undefined
                       }
