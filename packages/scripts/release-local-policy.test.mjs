@@ -618,7 +618,7 @@ test('Reproduction mac-desktop-assignment-gap: loss of donymac after selection s
     let clock = 0;
     let cancelled = false;
     const workers = [];
-    const api = async (method, path, body) => {
+    const api = async (method, path, body, options) => {
       if (method === 'POST' && path.endsWith('/dispatches')) {
         assert.equal(body.ref, 'fixture-ref');
         assert.equal(body.return_run_details, true);
@@ -637,6 +637,10 @@ test('Reproduction mac-desktop-assignment-gap: loss of donymac after selection s
       }
       const id = Number(path.match(/\/runs\/(\d+)/)[1]);
       if (path.includes('/jobs?')) {
+        if (id === 1 && !started && clock === 0) {
+          assert.equal(options?.allowNotFound, true);
+          return undefined;
+        }
         return { jobs: [{ name: MAC_BUILD_JOB, runner_name: id === 2 ? 'hosted Mac' : started ? 'donymac-desktop' : '',
           conclusion: id === 2 ? 'success' : started ? 'failure' : null,
           steps: id === 2 ? signedSteps.map(name => ({ name, conclusion: 'success' }))

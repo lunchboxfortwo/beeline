@@ -34,9 +34,11 @@ export async function deliverMacDesktop({
   }
   const actions = `repos/${repository}/actions`;
   const runPath = (id) => `${actions}/runs/${id}`;
-  const runState = (id) => api('GET', runPath(id));
+  // Dispatch returns an ID before the run and jobs are visible to every API reader.
+  const read = (path) => api('GET', path, undefined, { allowNotFound: true });
+  const runState = async (id) => await read(runPath(id)) ?? { id, status: 'queued' };
   const macJob = async (id) =>
-    (await api('GET', `${runPath(id)}/jobs?per_page=10`)).jobs.find((job) => job.name === MAC_BUILD_JOB);
+    (await read(`${runPath(id)}/jobs?per_page=10`))?.jobs.find((job) => job.name === MAC_BUILD_JOB);
   const dispatch = async (worker) => {
     const result = await api('POST', `${actions}/workflows/mac-desktop.yml/dispatches`, {
       ref,
@@ -112,7 +114,7 @@ async function main() {
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, () => abort.abort(new Error('Mac desktop delivery cancelled')));
   }
-  const api = async (method, path, body, { allowConflict = false, cleanup = false } = {}) => {
+  const api = async (method, path, body, { allowConflict = false, allowNotFound = false, cleanup = false } = {}) => {
     const timeout = AbortSignal.timeout(cleanup ? 5_000 : 15_000);
     const response = await fetch(`${env.GITHUB_API_URL}/${path}`, {
       method,
@@ -125,7 +127,7 @@ async function main() {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: cleanup ? timeout : AbortSignal.any([abort.signal, timeout]),
     });
-    if (allowConflict && response.status === 409) return;
+    if ((allowConflict && response.status === 409) || (allowNotFound && response.status === 404)) return;
     if (!response.ok) throw new Error(`GitHub ${method} ${path} returned HTTP ${response.status}`);
     if (response.status === 200 || response.status === 201) return response.json();
   };
