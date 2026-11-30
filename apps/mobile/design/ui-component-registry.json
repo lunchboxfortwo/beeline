@@ -571,7 +571,6 @@
       "ListCell",
       "NativeListScroll",
       "NativeTypeInput",
-      "NativeTypeMeasure",
       "PaneResizer"
     ],
     "ui/grammar.tsx": [

@@ -12,7 +12,7 @@ import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import { type RoomSurfaceSessionBindings, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 import { BuzzCommunityShell } from '@/components/buzz/CommunityRail';
 import { RoomActionsBackground } from '@/components/buzz/RoomRepositoryChoice';
-import { RoomReviewerSurfaceNotice } from '@/components/buzz/RoomReviewerActions';
+import { RoomReviewerSurfaceNotice, RoomReviewerAutoMergeNotice } from '@/components/buzz/RoomReviewerActions';
 export { ChatOpeningSurface } from '@/components/buzz/ChatOpeningSurface';
 import { useChatRoute, type NotificationAnchor } from './useChatRoute';
 import { useChatScrollState } from './useChatScrollState';
@@ -230,13 +230,33 @@ export function BuzzChatSurface({
   const [
     desktopTranscript, transcriptMessagesRef, transcriptMessages, visibleMessages,
     cornerAgentPubkey, dismissComposerKeyboard, speakerWorking, continuedAttributionIds,
-    cornerOwnerDisplay, cornerHeaderSource, emptyLedger,
+    cornerOwnerDisplay, cornerHeaderSource, projectedEmptyLedger,
   ] = useChatTranscriptProjection([
     isCorner, parentChannelId, decodedId, isArchived, roomClient, messages, agentByPubkey,
     roomSurface, activeAgentTurns, participantsHydrated, optimisticDeletes, optimisticReactions,
     desktopExperience, viewerIsAgent, emptyLedgerVariant, isDirectMessage, displayRoomName,
     roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro,
   ]);
+  const reviewerNoticeEligible = canManageWorkspace && !isCorner && Boolean(roomSurface?.room.reviewerAgentId);
+  const showReviewerNotice = reviewerNoticeEligible && roomRepository?.allowAutoMerge === true;
+  // An empty ledger is centered in the remaining space. Reserve the warning's
+  // actual wrapped height in eligible empty rooms while settings change.
+  const reserveReviewerNotice = reviewerNoticeEligible && transcriptMessages.length === 0;
+  const emptyLedger = roomSurface ? <>
+    {reserveReviewerNotice && !showReviewerNotice ? (
+      <YStack opacity={0} aria-hidden importantForAccessibility="no-hide-descendants" pointerEvents="none">
+        <RoomReviewerAutoMergeNotice visible surface testID="room-reviewer-notice-space" />
+      </YStack>
+    ) : (
+      <RoomReviewerSurfaceNotice
+        allowAutoMerge={roomRepository?.allowAutoMerge}
+        canManage={canManageWorkspace}
+        isCorner={isCorner}
+        reviewerAgentId={roomSurface.room.reviewerAgentId}
+      />
+    )}
+    {projectedEmptyLedger}
+  </> : null;
   const threadHeader = useChatThreadHeader({
     sourceMessageId:notificationMessageId??notificationTarget,
     isCorner, roomSurface, resolvedChannelName, decodedId, parentChannelId,
@@ -463,7 +483,7 @@ export function BuzzChatSurface({
   desktop={isDesktop}
   showBack={!isDesktop || isCorner}
   handleBack={handleBack}
-  title={displayHeaderTitle}
+  title={displayHeaderTitle ?? (isCorner ? CORNER_TITLE : ROOM_TITLE)}
   memberCount={roomParticipantTotal}
   repositoryHomepageIcon={roomSurface?.room.homepageIcon}
   openChatInfo={openChatInfo}
@@ -488,13 +508,6 @@ export function BuzzChatSurface({
             </YStack>
           )}
 
-          <RoomReviewerSurfaceNotice
-            allowAutoMerge={roomRepository?.allowAutoMerge}
-            canManage={canManageWorkspace}
-            isCorner={isCorner}
-            reviewerAgentId={roomSurface?.room.reviewerAgentId}
-          />
-
           <ChatLinkProvider
             roomId={decodedId}
             store={sharedChatLinkStore()}
@@ -505,7 +518,7 @@ export function BuzzChatSurface({
           <KeyboardBody>
             {/* A corner's title, status, PR, objective and brief are the
             transcript's first block (header B, `useChatThreadHeader`). */}
-            {roomSurface ? <ChatSurfaceTranscript
+            <ChatSurfaceTranscript
   desktopTranscript={desktopTranscript}
   setDesktopScrollNode={setDesktopScrollNode}
   handleDesktopScroll={handleDesktopScroll}
@@ -546,7 +559,7 @@ export function BuzzChatSurface({
   newestJumpDiscShown={newestJumpDiscShown}
   landAtNewestMessage={landAtNewestMessage}
   leadBlock={threadHeader.titleBlock}
-/> : <YStack flex={1} testID="room-transcript-pending" />}
+/>
 
             {/* P2: Archived channels are read-only */}
             {isArchived ? (

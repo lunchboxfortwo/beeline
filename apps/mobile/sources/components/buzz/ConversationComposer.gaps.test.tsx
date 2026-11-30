@@ -10,7 +10,7 @@ vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-ho
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
-vi.mock('@/ui/grammar-root', () => ({ NativeTypeInput: 'NativeTypeInput', NativeTypeMeasure: 'NativeTypeMeasure' }));
+vi.mock('@/ui/grammar-root', () => ({ NativeTypeInput: 'NativeTypeInput' }));
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: () => null }));
 vi.mock('./HullDialog', () => ({ HullDialog: () => null }));
 vi.mock('./VoiceBar', () => ({ VoiceBar: () => null }));
