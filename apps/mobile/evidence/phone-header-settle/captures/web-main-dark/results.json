@@ -1,0 +1,532 @@
+[
+  {
+    "name": "1-search-open",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 3,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 113,
+        "headerBottom": 113,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": true,
+        "bare": false
+      },
+      {
+        "frame": 9,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 113,
+        "headerBottom": 113,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 125,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 6,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": true
+  },
+  {
+    "name": "2-search-close",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 113,
+        "headerBottom": 113,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 125,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 4,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": false
+  },
+  {
+    "name": "3-search-reopen",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 3,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 113,
+        "headerBottom": 113,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 125,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": false
+  },
+  {
+    "name": "4-team-from-search",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 113,
+        "headerBottom": 113,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 125,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 3,
+        "path": "/beeline/people",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": false
+  },
+  {
+    "name": "5-chats-collapsed",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/people",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 4,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": false
+  },
+  {
+    "name": "7-tasks",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 4,
+        "path": "/beeline/tray",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": false
+  },
+  {
+    "name": "8-settings",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/tray",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 4,
+        "path": "/beeline/settings",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": false
+  },
+  {
+    "name": "9-chats",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/settings",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 3,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": false
+  },
+  {
+    "name": "10-scroll-under-header",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 5,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": -11,
+        "scrollTop": 600,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": false
+  },
+  {
+    "name": "11-scroll-top",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": -11,
+        "scrollTop": 600,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 4,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 90,
+    "rowJumped": false
+  },
+  {
+    "name": "12-open-chat",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 4,
+        "path": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8",
+        "source": null,
+        "inChat": true,
+        "headerHeight": 0,
+        "headerBottom": null,
+        "headerBg": null,
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 4,
+    "rowJumped": false
+  },
+  {
+    "name": "13-back-button",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8",
+        "source": null,
+        "inChat": true,
+        "headerHeight": 0,
+        "headerBottom": null,
+        "headerBg": null,
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 3,
+        "path": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 5,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 87,
+    "rowJumped": false
+  },
+  {
+    "name": "14-open-chat-again",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 3,
+        "path": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8",
+        "source": null,
+        "inChat": true,
+        "headerHeight": 0,
+        "headerBottom": null,
+        "headerBg": null,
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 3,
+    "rowJumped": false
+  },
+  {
+    "name": "15-browser-back",
+    "frames": 90,
+    "states": [
+      {
+        "frame": 0,
+        "path": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8",
+        "source": null,
+        "inChat": true,
+        "headerHeight": 0,
+        "headerBottom": null,
+        "headerBg": null,
+        "rowTop": null,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      },
+      {
+        "frame": 1,
+        "path": "/beeline/channels",
+        "source": "overlay",
+        "inChat": false,
+        "headerHeight": 53,
+        "headerBottom": 53,
+        "headerBg": "rgba(0, 0, 0, 0)",
+        "rowTop": 65,
+        "scrollTop": 0,
+        "overlap": false,
+        "bare": false
+      }
+    ],
+    "overlapFrames": 0,
+    "bareFrames": 0,
+    "transparentHeaderFrames": 89,
+    "rowJumped": false
+  }
+]
