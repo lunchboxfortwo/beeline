@@ -382,8 +382,13 @@ export function applyChatListCorners(
       readStartedAt,
     );
     if (next === current) continue;
-    write(item.room.id, openRowsDisagree(next, readStartedAt)
-      ? { ...next, current: false, wantsRead: true }
+    write(item.room.id, openRowsDisagree(next, current.summary, readStartedAt)
+      ? {
+        ...next, current: false, wantsRead: true,
+        // A thread on a later page can leave the first page unchanged, so the
+        // first-page read alone would never drop it; refill those pages too.
+        openMoreStale: next.openMoreStale || next.openMore.length > 0,
+      }
       : next);
   }
 }
@@ -391,13 +396,21 @@ export function applyChatListCorners(
 /**
  * A whole summary read after the held open rows that disagrees with them
  * proves the rows missed a change, such as a thread archived while nobody
- * held the Room's lane. Only a complete held set is compared.
+ * held the Room's lane. A changed open count is enough; a fully loaded set
+ * is also compared thread by thread.
  */
-function openRowsDisagree(held: Entry, summaryStartedAt: number): boolean {
+function openRowsDisagree(
+  held: Entry,
+  before: RoomCornerSummary | undefined,
+  summaryStartedAt: number,
+): boolean {
   const summary = held.summary;
-  if (!summary || !held.rows || held.nextOpen) return false;
+  if (!summary || !held.rows) return false;
   if (summaryStartedAt <= Math.max(held.changedAt, held.rowsReadAt ?? 0)) return false;
+  if (before && before.cornerCount !== summary.cornerCount) return true;
   const rows = roomOpenCornerRows(held);
+  // Unloaded pages only add threads, so more held rows than open threads is stale.
+  if (held.nextOpen) return rows.length > summary.cornerCount;
   if (rows.length !== summary.cornerCount) return true;
   // A preview that lists every open thread must name the same threads.
   if (summary.openCorners.length !== summary.cornerCount) return false;

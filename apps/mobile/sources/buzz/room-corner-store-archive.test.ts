@@ -44,6 +44,37 @@ describe('open rows after a thread is archived elsewhere', () => {
     expect(store.getRoomCorners(ROOM).wantsRead).toBe(false);
   });
 
+  it('refills later pages when a thread archived there leaves the first page unchanged', () => {
+    const firstPage = { ...view([row('a'), row('b')]), nextOpen: 'page-2' } as CornerListView;
+    store.applyCornerListRead(ROOM, firstPage, store.cornerReadMark(ROOM));
+    store.applyOpenCornerPage(ROOM, [row('c', 'review'), row('d')], undefined, store.cornerReadMark(ROOM));
+    store.applyChatListCorners([summaryOf(['a', 'b', 'c', 'd'])], store.cornerStoreClock());
+    expect(store.getRoomCorners(ROOM).wantsRead).toBe(false);
+
+    // `c` is archived; the newer summary counts three open threads.
+    store.applyChatListCorners([{ ...summaryOf(['a', 'b', 'd']) }], store.cornerStoreClock());
+    const marked = store.getRoomCorners(ROOM);
+    expect(marked.wantsRead).toBe(true);
+    expect(marked.openMoreStale).toBe(true);
+
+    // The reader's first-page read comes back unchanged and keeps the later page stale ...
+    store.applyCornerListRead(ROOM, firstPage, store.cornerReadMark(ROOM));
+    expect(store.getRoomCorners(ROOM).openMoreStale).toBe(true);
+    // ... so it refills the later pages, which drops `c`.
+    store.applyOpenCornerPage(ROOM, [row('d')], undefined, store.cornerReadMark(ROOM), true);
+    const after = store.getRoomCorners(ROOM);
+    expect(store.roomOpenCornerRows(after).map((item) => item.corner.id)).toEqual(['a', 'b', 'd']);
+    expect(after.openMoreStale).toBe(false);
+  });
+
+  it('marks a partly loaded list stale when the open count drops', () => {
+    store.applyCornerListRead(ROOM, { ...view([row('a'), row('b')]), nextOpen: 'page-2' } as CornerListView,
+      store.cornerReadMark(ROOM));
+    store.applyChatListCorners([{ ...summaryOf(['a', 'b']), cornerCount: 5 }], store.cornerStoreClock());
+    store.applyChatListCorners([{ ...summaryOf(['a', 'b']), cornerCount: 4 }], store.cornerStoreClock());
+    expect(store.getRoomCorners(ROOM).wantsRead).toBe(true);
+  });
+
   it('ignores a summary older than the held rows', () => {
     const before = store.cornerStoreClock();
     store.applyCornerListRead(ROOM, view([row('a', 'review'), row('b')]), store.cornerReadMark(ROOM));
