@@ -456,6 +456,8 @@ export function buildToolSheetPresentation(params: {
   terminalOnly?: boolean;
   outputHidden?: boolean;
   requester?: string;
+  /** An edit or write step: with no diff, the sheet says the change was not captured. */
+  fileChange?: boolean;
   lookup?: ToolIdentityLookup;
 }): ToolSheetPresentation {
   const inputObj = parseInputObject(params.input);
@@ -888,6 +890,21 @@ export function buildToolSheetPresentation(params: {
     const summaryAddsDetail = Boolean(
       shownSummary && shownSummary.replace(/\s+/g, ' ') !== title.replace(/\s+/g, ' '),
     );
+    if (params.fileChange) {
+      const path = params.files?.[0]?.path;
+      return finalize({
+        blocks: [
+          {
+            kind: 'empty',
+            heading: params.outcome === 'running' ? 'Change not captured yet' : 'Change not captured',
+            detail: path
+              ? `The agent's runtime did not send the change to ${stripRecognizedDisplayPrefix(path)}.`
+              : "The agent's runtime did not send this change.",
+          },
+        ],
+        rawLabel: 'Raw arguments',
+      });
+    }
     if (params.outcome === 'running' && !params.command?.trim() && !params.input?.trim()) {
       return finalize({
         blocks: summaryAddsDetail ? [{ kind: 'caption', text: shownSummary! }] : [],

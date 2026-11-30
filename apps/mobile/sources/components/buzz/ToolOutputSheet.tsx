@@ -58,6 +58,7 @@ export type ToolOutputSheetProps = {
   sanitized?: boolean;
   terminalOnly?: boolean;
   requester?: string;
+  fileChange?: boolean;
   lookup?: ToolIdentityLookup;
   error?: string | null;
   outputHidden?: boolean;
@@ -114,6 +115,7 @@ export function ToolOutputSheet({
   sanitized,
   terminalOnly,
   requester,
+  fileChange,
   lookup,
   outputHidden,
   error,
@@ -153,6 +155,7 @@ export function ToolOutputSheet({
         terminalOnly,
         outputHidden,
         requester,
+        fileChange,
         lookup,
       }),
     [
@@ -177,6 +180,7 @@ export function ToolOutputSheet({
       terminalOnly,
       outputHidden,
       requester,
+      fileChange,
       lookup,
     ],
   );

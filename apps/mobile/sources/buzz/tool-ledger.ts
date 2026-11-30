@@ -69,6 +69,8 @@ export type ToolLedgerLine = {
   /** Full un-truncated action heading for ToolOutputSheet. */
   sheetTitle?: string;
   verb?: string;
+  /** True for an edit or write step, whose sheet shows the change or says it was not captured. */
+  fileChange?: true;
   outcome: 'running' | 'success' | 'failure';
   /** Distilled failure reason; undefined on success. */
   reason?: string;
@@ -167,6 +169,7 @@ export function toolLedgerLines(
     const hasPlan = Boolean(step.plan?.items.length);
     const hasRequester = Boolean('requester' in detailProps && detailProps.requester);
     const hasMessageBody = hasSentMessageBody(step.input);
+    const fileChange = rowModel?.verb === 'edited' || rowModel?.verb === 'wrote';
 
     const cleanedOutput = toolCallOutput(step.output).join('\n').trim();
     // Output earns a chevron unless it is purely redundant with the single-line failure reason already on the row.
@@ -205,6 +208,7 @@ export function toolLedgerLines(
         hasBlocks ||
         outputAddsFact ||
         hasDiff ||
+        fileChange ||
         hasPlan ||
         outputHidden ||
         hasRequester ||
@@ -234,6 +238,7 @@ export function toolLedgerLines(
       ...(rowModel?.searchScope ? { searchScope: rowModel.searchScope } : {}),
       ...(rowModel ? { sheetTitle: rowModel.sheetTitle } : {}),
       verb: rowModel?.verb,
+      ...(fileChange ? { fileChange: true as const } : {}),
       outcome,
       ...(outcome === 'failure' && step.reason ? { reason: step.reason } : {}),
       ...(durationMs ? { durationMs } : {}),

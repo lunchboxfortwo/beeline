@@ -357,6 +357,51 @@ describe('roomReplySteps', () => {
     });
   });
 
+  it('extracts diffs from pi-style oldText/newText edits and whole-file write content', () => {
+    const rows = roomReplySteps([
+      {
+        kind: 'tool',
+        call: {
+          title: 'edit',
+          kind: 'edit',
+          rawInput: { path: 'web/head.html', oldText: '<title>Old</title>', newText: '<title>New</title>' },
+        },
+      },
+      {
+        kind: 'tool',
+        call: {
+          title: 'edit',
+          kind: 'edit',
+          rawInput: { path: 'web/body.html', edits: [{ oldText: 'a', newText: 'b' }] },
+        },
+      },
+      {
+        kind: 'tool',
+        call: {
+          title: 'write',
+          kind: 'edit',
+          rawInput: { path: 'web/new.html', content: '<p>hi</p>\n<p>there</p>' },
+        },
+      },
+      {
+        kind: 'tool',
+        call: { title: 'send', kind: 'other', rawInput: { path: 'notes.txt', content: 'not a file write' } },
+      },
+    ]);
+    expect(rows[0]!.files?.[0]).toMatchObject({
+      path: 'web/head.html',
+      status: 'M',
+      diff: '@@ -1,1 +1,1 @@\n-<title>Old</title>\n+<title>New</title>',
+    });
+    expect(rows[1]!.files?.[0]).toMatchObject({ path: 'web/body.html', diff: '@@ -1,1 +1,1 @@\n-a\n+b' });
+    expect(rows[2]!.files?.[0]).toMatchObject({
+      path: 'web/new.html',
+      diff: '@@ -1,0 +1,2 @@\n+<p>hi</p>\n+<p>there</p>',
+      addedLines: 2,
+    });
+    expect(rows[3]!.files?.[0]?.diff).toBeUndefined();
+  });
+
   it('extracts bounded diffs from ACP diff blocks, Edit, MultiEdit, edit_file, and apply_patch', () => {
     const rows = roomReplySteps([
       {
