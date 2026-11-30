@@ -39,7 +39,7 @@ export function emptyCaptureOptions(params: GapParams) {
   if (gap) return { blocks: [gap], rawLabel: 'Raw arguments' };
   if (params.outcome === 'running' && params.command?.trim()) {
     return {
-      blocks: [{ kind: 'empty' as const, heading: 'Running', detail: 'No output yet.' }],
+      blocks: [{ kind: 'empty' as const, heading: 'No output yet' }],
       autoExpandZone2: true,
       silentCommandOnly: true,
       rawLabel: 'Command',
