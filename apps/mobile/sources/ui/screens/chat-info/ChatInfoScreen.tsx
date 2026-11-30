@@ -17,6 +17,8 @@ import { cornerHref } from '@/buzz/corner-navigation';
 import { leaveRoomWithConfirmation } from '@/buzz/room-leave';
 import { ROOM_SLUG_HINT, roomNameEntry, validRoomSlug } from '@/buzz/room-name';
 import { CORNER_LABEL, ROOM_LABEL } from '@/buzz/vocabulary';
+import { CHAT_VISIBILITY_EFFECTS, CHAT_VISIBILITY_LABELS, type ChatVisibility } from '@/buzz/chat-visibility';
+import { refreshChatList } from '@/buzz/chat-list-store';
 import { Modal } from '@/modal';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { handleOf } from '@/ui/screens/people/people-rows';
@@ -34,14 +36,15 @@ import { chatKindLine, finishedWhen, scheduledRows } from './chat-info-lines';
 export function ChatInfoScreen({ roomId, close }: { roomId: string; close: () => void }) {
     useLatencyRouteFrame('/beeline/chat-info');
     const desktop = useIsDesktop();
-    const { room, error: roomError, refresh } = useRoomView(roomId);
+    const { room, error: roomError, refresh, viewerPubkey, relayUrl } = useRoomView(roomId);
     const workspaceId = room?.room.workspaceId;
     const roster = useWorkspaceRoster(workspaceId);
     const scheduled = useScheduledWork(roomId);
     const corners = useRoomCorners(roomId);
     const [muted, setMuted] = useState<boolean | null>(null);
     const [reviewerOpen, setReviewerOpen] = useState(false);
-    const [busy, setBusy] = useState<'mute' | 'reviewer' | 'leave' | 'delete' | 'name' | 'repository' | null>(null);
+    const [visibilityOpen, setVisibilityOpen] = useState(false);
+    const [busy, setBusy] = useState<'mute' | 'reviewer' | 'visibility' | 'leave' | 'delete' | 'name' | 'repository' | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [editor, setEditor] = useState<'name' | null>(null);
     const [nameDraft, setNameDraft] = useState('');
@@ -57,6 +60,8 @@ export function ChatInfoScreen({ roomId, close }: { roomId: string; close: () =>
     const canManage = room?.viewer.permissions.manage === true;
     const canEditRepository = canManage && !direct;
     const canRename = canEditRepository && room?.viewer.identity.kind === 'human';
+    // Threads take their parent chat's visibility, so only top-level chats show it.
+    const visibility = !direct && !room?.room.parentId ? room?.room.visibility : undefined;
     const workspaceName = roster.surface?.workspace.name ?? '';
     const pushMuted = muted ?? room?.viewer.pushMuted === true;
     const agents = (room?.members ?? []).filter((member) => member.identity.kind === 'agent');
@@ -78,6 +83,21 @@ export function ChatInfoScreen({ roomId, close }: { roomId: string; close: () =>
             setEditor(null);
         } catch (reason) { setEditError(appErrorCopy(reason, 'Could not rename chat.')); }
         finally { setBusy(null); }
+    };
+    const chooseVisibility = async (next: ChatVisibility) => {
+        setVisibilityOpen(false);
+        if (!canManage || busy || next === visibility) return;
+        setBusy('visibility');
+        setError(null);
+        try {
+            await monolithPhoneOperation('updateRoom', { roomId, visibility: next });
+            await refresh();
+            if (relayUrl && viewerPubkey && workspaceId) refreshChatList({ relayUrl, viewerPubkey, workspaceId });
+        } catch (reason) {
+            setError(appErrorCopy(reason, `Could not change ${ROOM_LABEL} visibility.`));
+        } finally {
+            setBusy(null);
+        }
     };
     const leaveToChats = () => {
         router.replace({ pathname: '/beeline/channels', ...(workspaceId ? { params: { communityId: workspaceId } } : {}) } as Href);
@@ -172,6 +192,10 @@ export function ChatInfoScreen({ roomId, close }: { roomId: string; close: () =>
                             </XStack>
                         </YStack>
                     ) : null}
+                    {visibility ? (
+                        <Row label="Visibility" value={CHAT_VISIBILITY_LABELS[visibility]}
+                            onPress={canManage && busy === null ? () => setVisibilityOpen(true) : undefined} testID="chat-visibility" />
+                    ) : null}
                     <ChatRepositoryEditor roomId={roomId} current={room?.repository ?? null} canEditRepository={canEditRepository}
                         disabled={busy !== null} openCorners={corners.record?.summary?.cornerCount ?? 0} refresh={refresh}
                         onBusyChange={saving => setBusy(saving ? 'repository' : null)} onOpen={() => { if (editor) setEditor(null); }} />
@@ -231,6 +255,14 @@ export function ChatInfoScreen({ roomId, close }: { roomId: string; close: () =>
                     ) : null}
                 </Card>
             )}
+
+            <SheetFrame open={visibilityOpen && canManage && Boolean(visibility)} close={() => setVisibilityOpen(false)} title="Visibility" testID="sheet-visibility">
+                {(['public', 'invite-only'] as const).map((option) => (
+                    <SheetRow key={option} icon={null} selected={option === visibility} right={option === visibility ? <Glyph icon={Check} accent /> : null}
+                        label={CHAT_VISIBILITY_LABELS[option]} detail={CHAT_VISIBILITY_EFFECTS[option]}
+                        onPress={() => void chooseVisibility(option)} testID={`visibility-${option}`} />
+                ))}
+            </SheetFrame>
 
             <SheetFrame open={reviewerOpen} close={() => setReviewerOpen(false)} title="Reviewer" testID="sheet-reviewer" scrollable>
                 <SheetRow icon={null} right={reviewer ? null : <Glyph icon={Check} accent />} selected={!reviewer} label="None" onPress={() => void chooseReviewer(null)} testID="reviewer-none" />
