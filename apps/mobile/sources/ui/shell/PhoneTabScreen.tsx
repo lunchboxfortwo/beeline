@@ -9,6 +9,8 @@ import { isTabRootPath, tabForPath, type Tab } from './tab-routes';
 export const SharedTabBarHeight = createContext<number | null>(null);
 /** The space the phone shell's overlaid header occupies on a tab root. */
 export const SharedTabHeaderHeight = createContext<number | null>(null);
+/** The shell's header, for a tab root to draw in that space while a page is pushed over it; null otherwise. */
+export const SharedTabHeaderStandIn = createContext<React.ReactNode>(null);
 
 /**
  * A phone stack screen and the tab bar its route draws. The four tab roots
@@ -18,17 +20,25 @@ export const SharedTabHeaderHeight = createContext<number | null>(null);
  * browser and setup. A bar in flow under the stack disappeared only after a
  * pushed chat's first frame, and the composer started one bar height too
  * high, then dropped; the shared bar sits over the stack and never resizes it.
+ * A root under a pushed page draws the shell's header in its reserved space,
+ * so a back gesture reveals the root with its header in place.
  */
 export function PhoneTabScreen({ route, children }: { route: { name: string }; children: React.ReactElement }) {
     const shared = useContext(SharedTabBarHeight);
     const sharedHeader = useContext(SharedTabHeaderHeight);
+    const standIn = useContext(SharedTabHeaderStandIn);
     const path = `/${route.name}`;
     const active = tabForPath(path);
     if (!active) return children;
     const root = isTabRootPath(path);
     return (
         <YStack flex={1}>
-            {root && sharedHeader !== null && <YStack height={sharedHeader} flexShrink={0} />}
+            {root && sharedHeader !== null && (
+                <YStack height={sharedHeader} flexShrink={0} overflow="hidden" backgroundColor="canvas"
+                    pointerEvents={standIn ? 'none' : undefined} testID="tab-header-space">
+                    {standIn}
+                </YStack>
+            )}
             {children}
             {root && shared !== null ? <YStack height={shared} /> : <PhoneTabBar active={active} />}
         </YStack>

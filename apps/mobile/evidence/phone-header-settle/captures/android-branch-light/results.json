@@ -1,0 +1,1740 @@
+{
+ "coldDeepLinkLaunch": false,
+ "restHeaderHeight": 105,
+ "restRowTop": 53,
+ "density": 2.625,
+ "unverified": [],
+ "steps": [
+  {
+   "name": "1-search-open",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    113
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1663,
+    "t": 96956188,
+    "h": [
+     0,
+     -52,
+     411,
+     165
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     165
+    ],
+    "r": [
+     0,
+     113,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 1662,
+     "t": 96947289,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 1663,
+     "t": 96956188,
+     "h": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "r": [
+      0,
+      113,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "2-search-close",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1854,
+    "t": 96959638,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 1853,
+     "t": 96956188,
+     "h": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "r": [
+      0,
+      113,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 1854,
+     "t": 96959638,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "3-search-reopen",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    113
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2020,
+    "t": 96962790,
+    "h": [
+     0,
+     -52,
+     411,
+     165
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     165
+    ],
+    "r": [
+     0,
+     113,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 2019,
+     "t": 96959638,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 2020,
+     "t": 96962790,
+     "h": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "r": [
+      0,
+      113,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "4-team-from-search",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2199,
+    "t": 96966145,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": null,
+    "c": 0,
+    "p": "/beeline/people"
+   },
+   "states": [
+    {
+     "f": 2198,
+     "t": 96962790,
+     "h": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "r": [
+      0,
+      113,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 2199,
+     "t": 96966145,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/people"
+    }
+   ]
+  },
+  {
+   "name": "5-chats",
+   "newStates": 2,
+   "frames": 2,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2314,
+    "t": 96969779,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 2312,
+     "t": 96966145,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/people",
+     "carried": true
+    },
+    {
+     "f": 2313,
+     "t": 96969241,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/channels"
+    },
+    {
+     "f": 2314,
+     "t": 96969779,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "6-tasks",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2342,
+    "t": 96973216,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": null,
+    "c": 0,
+    "p": "/beeline/tray"
+   },
+   "states": [
+    {
+     "f": 2341,
+     "t": 96969779,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 2342,
+     "t": 96973216,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/tray"
+    }
+   ]
+  },
+  {
+   "name": "7-chats",
+   "newStates": 2,
+   "frames": 2,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2468,
+    "t": 96976418,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 2466,
+     "t": 96973216,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/tray",
+     "carried": true
+    },
+    {
+     "f": 2467,
+     "t": 96975975,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/channels"
+    },
+    {
+     "f": 2468,
+     "t": 96976418,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "8-settings",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2501,
+    "t": 96979967,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": null,
+    "c": 0,
+    "p": "/beeline/settings"
+   },
+   "states": [
+    {
+     "f": 2500,
+     "t": 96976418,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 2501,
+     "t": 96979967,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/settings"
+    }
+   ]
+  },
+  {
+   "name": "8b-chats",
+   "newStates": 2,
+   "frames": 2,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2570,
+    "t": 96983390,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 2568,
+     "t": 96979967,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/settings",
+     "carried": true
+    },
+    {
+     "f": 2569,
+     "t": 96982719,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/channels"
+    },
+    {
+     "f": 2570,
+     "t": 96983390,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "11-open-chat",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": null,
+   "final": {
+    "f": 2597,
+    "t": 96986905,
+    "h": null,
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 1,
+    "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8"
+   },
+   "states": [
+    {
+     "f": 2596,
+     "t": 96983390,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 2597,
+     "t": 96986905,
+     "h": null,
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 1,
+     "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8"
+    }
+   ]
+  },
+  {
+   "name": "12-back-key",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2685,
+    "t": 96989401,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 2684,
+     "t": 96986905,
+     "h": null,
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 1,
+     "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8",
+     "carried": true
+    },
+    {
+     "f": 2685,
+     "t": 96989401,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "13-open-chat",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": null,
+   "final": {
+    "f": 2812,
+    "t": 96992993,
+    "h": null,
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 1,
+    "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8"
+   },
+   "states": [
+    {
+     "f": 2811,
+     "t": 96989401,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 2812,
+     "t": 96992993,
+     "h": null,
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 1,
+     "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8"
+    }
+   ]
+  },
+  {
+   "name": "14-back-button",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2951,
+    "t": 96995690,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 2950,
+     "t": 96992993,
+     "h": null,
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 1,
+     "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8",
+     "carried": true
+    },
+    {
+     "f": 2951,
+     "t": 96995690,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "15-open-chat",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": null,
+   "final": {
+    "f": 3079,
+    "t": 96999324,
+    "h": null,
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 1,
+    "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8"
+   },
+   "states": [
+    {
+     "f": 3078,
+     "t": 96995690,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 3079,
+     "t": 96999324,
+     "h": null,
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 1,
+     "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8"
+    }
+   ]
+  },
+  {
+   "name": "16-back-swipe",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 3230,
+    "t": 97002405,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 3229,
+     "t": 96999324,
+     "h": null,
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 1,
+     "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8",
+     "carried": true
+    },
+    {
+     "f": 3230,
+     "t": 97002405,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "9-scroll-under-header",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    -150
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 3355,
+    "t": 97006326,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     -150,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 3354,
+     "t": 97002405,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 3355,
+     "t": 97006326,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      -150,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "10-scroll-top",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 3453,
+    "t": 97009083,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": 3452,
+     "t": 97006326,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      -150,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 3453,
+     "t": 97009083,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  },
+  {
+   "name": "17-cold-chat-link",
+   "newStates": 2,
+   "frames": 3,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": null,
+   "final": {
+    "f": 2,
+    "t": 97015696,
+    "h": null,
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 1,
+    "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8"
+   },
+   "states": [
+    {
+     "f": -1,
+     "t": 97009083,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels",
+     "carried": true
+    },
+    {
+     "f": 0,
+     "t": 97015155,
+     "h": null,
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 1,
+     "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8"
+    },
+    {
+     "f": 2,
+     "t": 97015696,
+     "h": null,
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 1,
+     "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8"
+    }
+   ]
+  },
+  {
+   "name": "18-back-from-cold-chat",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 280,
+    "t": 97023239,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/"
+   },
+   "states": [
+    {
+     "f": 279,
+     "t": 97015696,
+     "h": null,
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 1,
+     "p": "/beeline/chat/f13fbac4-e500-4f81-8c20-78bc02c3aac8",
+     "carried": true
+    },
+    {
+     "f": 280,
+     "t": 97023239,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/"
+    }
+   ]
+  },
+  {
+   "name": "19-cold-chats-link",
+   "newStates": 2,
+   "frames": 3,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 2,
+    "t": 97029479,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "p": "/beeline/channels"
+   },
+   "states": [
+    {
+     "f": -1,
+     "t": 97023239,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/",
+     "carried": true
+    },
+    {
+     "f": 0,
+     "t": 97029110,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "p": "/beeline/channels"
+    },
+    {
+     "f": 2,
+     "t": 97029479,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "p": "/beeline/channels"
+    }
+   ]
+  }
+ ]
+}

@@ -984,7 +984,8 @@
       "PhoneTabBar",
       "PhoneTabScreen",
       "SharedTabBarHeight",
-      "SharedTabHeaderHeight"
+      "SharedTabHeaderHeight",
+      "SharedTabHeaderStandIn"
     ],
     "ui/shell/tab-routes.ts": [],
     "ui/shell/TabBar.tsx": [

@@ -227,3 +227,73 @@ it('keeps an open Chats search height out of other tabs and collapsed Chats',asy
     f.path='/beeline/people';await act(async()=>tree.update(render()));
     expect(header()).toBe(77);
 });
+
+const canvasOf=(node:any)=>node.props.backgroundColor;
+
+it('paints the shared header and both Chats header states on opaque canvas',async()=>{
+    const closed={open:false,query:'',chips:[] as never[]};
+    const render=(search:typeof closed)=><WorkspaceTabShell><Spaces label="Workspace" search={search}/></WorkspaceTabShell>;
+    f.path='/beeline/channels';
+    await act(async()=>{tree=create(render(closed));});
+    expect(canvasOf(byTestID('shared-tab-header'))).toBe('canvas');
+    expect(canvasOf(byTestID('chat-list-header'))).toBe('canvas');
+    await act(async()=>tree.update(render({...closed,open:true})));
+    expect(canvasOf(byTestID('shared-tab-header'))).toBe('canvas');
+    expect(canvasOf(byTestID('header-search'))).toBe('canvas');
+});
+
+it.each([
+    [{fontScale:1,textSize:'medium'}],
+    [{fontScale:2,textSize:'large'}],
+] as const)('reserves the open search header in the commit that opens it, before it is measured (%o)',async({fontScale,textSize})=>{
+    f.fontScale=fontScale;
+    const {TextSizeContext}=await import('@/ui/grammar');
+    const closed={open:false,query:'',chips:[] as never[]};const open={...closed,open:true};
+    const render=(search:typeof closed)=><TextSizeContext.Provider value={textSize}>
+        <WorkspaceTabShell><Spaces label="Workspace" search={search}/></WorkspaceTabShell></TextSizeContext.Provider>;
+    const header=()=>Number(spaces().split('/')[0]);
+    f.path='/beeline/channels';
+    await act(async()=>{tree=create(render(closed));});
+    act(()=>byTestID('shared-tab-header').props.onLayout({nativeEvent:{layout:{height:24+52+1}}}));
+    // Safe area, 8 px padding, the 44 px field row, 8 px gap, the 44 px chip row, 8 px padding, edge.
+    await act(async()=>tree.update(render(open)));
+    expect(header()).toBe(24+8+44+8+44+8+1);
+    expect(byTestID('header-search').findByProps({testID:'room-search-input'}).parent.props.height).toBe(44);
+    // The measurement agrees, so onLayout changes nothing.
+    act(()=>byTestID('shared-tab-header').props.onLayout({nativeEvent:{layout:{height:24+112+1}}}));
+    expect(header()).toBe(24+112+1);
+    await act(async()=>tree.update(render(closed)));
+    expect(header()).toBe(24+52+1);
+    // No search height leaks into another tab.
+    f.path='/beeline/people';await act(async()=>tree.update(<TextSizeContext.Provider value={textSize}>
+        <WorkspaceTabShell><Spaces label="Workspace"/></WorkspaceTabShell></TextSizeContext.Provider>));
+    expect(header()).toBe(24+52+1);
+});
+
+it('keeps the Chats header on the Chats page under a pushed chat and through the back-out',async()=>{
+    const {PhoneTabScreen}=await import('./PhoneTabScreen');
+    function Chats(){return <><TabHeader workspaceName="Workspace" scrolled onNew={()=>undefined}
+        search={{open:false,query:'',chips:[]}} onSearch={()=>undefined}/><span id="first-row">Row</span></>;}
+    const render=()=><WorkspaceTabShell><PhoneTabScreen route={{name:'beeline/channels'}}><Chats/></PhoneTabScreen></WorkspaceTabShell>;
+    f.path='/beeline/channels';
+    await act(async()=>{tree=create(render());});
+    act(()=>byTestID('shared-tab-header').props.onLayout({nativeEvent:{layout:{height:77}}}));
+    const space=()=>byTestID('tab-header-space');
+    const inSpace=()=>space().findAll((node:any)=>typeof node.type==='string'&&node.props.testID==='workspace-switcher');
+    expect(space().props.height).toBe(77);
+    expect(inSpace()).toHaveLength(0);
+    expect(byTestID('shared-tab-header').props.display).toBe('flex');
+    // A chat pushed over Chats: the overlay hides and the page carries the same header in its space.
+    f.path='/beeline/chat/room';await act(async()=>tree.update(render()));
+    expect(byTestID('shared-tab-header').props.display).toBe('none');
+    expect(space().props).toMatchObject({height:77,backgroundColor:'canvas',pointerEvents:'none'});
+    expect(inSpace()).toHaveLength(1);
+    expect(space().findByType(ChatListHeader).props.workspaceName).toBe('Tubing Crew');
+    expect(space().findByProps({testID:'tab-header-edge'}).props.borderColor).toBe('stroke');
+    // Back on Chats: one commit swaps the page's copy for the overlay at the same height.
+    f.path='/beeline/channels';await act(async()=>tree.update(render()));
+    expect(byTestID('shared-tab-header').props.display).toBe('flex');
+    expect(inSpace()).toHaveLength(0);
+    expect(space().props.height).toBe(77);
+    expect(tree.root.findAllByType(SafeTop)).toHaveLength(1);
+});
