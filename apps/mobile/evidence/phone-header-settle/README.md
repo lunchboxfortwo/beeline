@@ -63,19 +63,26 @@ until the overlay hides; if no chat opens the run stops instead of pressing
 Back. Steps 17-19 start the signed-in app cold from deep links: into a chat,
 Back to Chats, and into Chats.
 
-### First runs (01:04-01:18 ET, `captures/android-*`)
+### Results
+
+Branch: `captures/android-branch-light` (01:39 ET) and
+`captures/android-branch-dark` (01:34 ET), every one of the 19 steps verified.
+Main: `captures/android-main-light` and `android-main-dark` (01:04 ET, earlier
+script; main Bone reached all three back-outs, main Obsidian did not open a
+chat, so its back-outs are unverified).
 
 | step | main (Bone, Obsidian) | branch (Bone, Obsidian) |
 | --- | --- | --- |
 | Open Search: frames with the row above the header's bottom | 1, 1 | 0, 0 |
-| Magenta inside the header | 3,240 px at rest, 23,760 px with Search open | 0 on every step |
+| Magenta inside the header (header not opaque) | 3,240 px at rest, 23,760 px with Search open | 0 on every step |
 | Search close/reopen, tab switches, scroll | no overlap | no overlap |
-| Back key / Back button / edge swipe | Bone: 0 overlap, no jump, 1 frame with no header each; Obsidian: chat did not open | chat did not open |
+| Chat open over Chats | overlay hidden, Chats page has no header | overlay hidden, Chats page draws the header copy at the same height (`c: 1`) |
+| Back key / Back button / edge swipe: overlap, jump | Bone: 0, none | 0, none |
+| Back-outs: frames with no header at all | Bone: 1 each | 0 (copy to overlay in one frame, row stays at 53) |
+| Cold link into a chat, Back to Chats, cold link into Chats | not run | verified, 0 overlap, 0 magenta |
 
-Those runs tapped a fixed point to open a chat, and it did not register in
-three of the four runs, so the back-outs after it are marked unverified. The
-next run uses the measured, retried tap above.
-
-The review sign-in link failed on most cold starts and worked when opened
-again on the running app. That is the review sign-in route, outside this
-change; steps 17-19 cover deep-link starts after sign-in.
+The review sign-in link failed on some cold starts and worked when opened
+again on the running app (branch Bone reached Chats cold). That is the review
+sign-in route, outside this change. Chat rows sometimes ignored the first
+scripted tap on both builds; the script retries and stops rather than press
+Back if no chat opens.

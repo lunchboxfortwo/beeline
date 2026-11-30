@@ -156,9 +156,6 @@ if not ANALYZE:
             step(name, lambda x=x, y=y: tap((x, y, x, y)))
             if name == '1-search-open':
                 screenshot('2-search-open')
-        step('9-scroll-under-header', lambda: adb('shell', 'input', 'swipe', '540', '1600', '540', '1000', '400'), 1.5)
-        screenshot('3-scrolled')
-        step('10-scroll-top', lambda: adb('shell', 'input', 'swipe', '540', '700', '540', '2100', '200'), 3)
         backs = [('back-key', lambda: adb('shell', 'input', 'keyevent', '4')),
                  ('back-button', lambda: tap((90, 244, 90, 244))),
                  ('back-swipe', lambda: adb('shell', 'input', 'swipe', '2', '1200', '800', '1200', '300'))]
@@ -191,6 +188,10 @@ if not ANALYZE:
         for index, (name, back) in enumerate(backs):
             open_chat(f'{11 + 2 * index}-open-chat')
             step(f'{12 + 2 * index}-{name}', back, 3)
+
+        step('9-scroll-under-header', lambda: adb('shell', 'input', 'swipe', '540', '1600', '540', '1000', '400'), 1.5)
+        screenshot('3-scrolled')
+        step('10-scroll-top', lambda: adb('shell', 'input', 'swipe', '540', '700', '540', '2100', '200'), 3)
 
         # Deep-link starts on the signed-in app: cold into a chat, back out to
         # Chats (the header's display comes back on after a deep-link start), and

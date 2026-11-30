@@ -1,0 +1,94 @@
+--------- beginning of main
+0-deep-link-launch
+Running "main"
+'[ConsoleLogging] Initialized', '(output suppressed)'
+[PUSH ROUTING] cold getLastResponse is null
+HDRPROBE {"f":0,"t":93475435,"h":null,"s":[0,-52,411,105],"r":null,"c":1}
+'[beeline-push] token acquisition failed phase=token-failed:', 'Make sure to complete the guide at https://docs.expo.dev/push-notifications/fcm-credentials/ : Default FirebaseApp is not initialized in this process app.usebeeline.hdrsettle. Make sure to call FirebaseApp.initializeApp(Context) first.'
+'[beeline-push] lifecycle:', 'registration not completed: phase=token-failed'
+'[beeline-push] lifecycle:', 'The connection closed before the server answered. The result is unknown.'
+'[beeline-push] lifecycle:', 'The connection closed before the server answered. The result is unknown.'
+HDRPROBE {"f":1649,"t":93509593,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":null,"c":0}
+setup-switch-workspace
+'[beeline-push] token acquisition failed phase=token-failed:', 'Make sure to complete the guide at https://docs.expo.dev/push-notifications/fcm-credentials/ : Default FirebaseApp is not initialized in this process app.usebeeline.hdrsettle. Make sure to call FirebaseApp.initializeApp(Context) first.'
+'[beeline-push] lifecycle:', 'registration not completed: phase=token-failed'
+'[beeline-push] token acquisition failed phase=token-failed:', 'Make sure to complete the guide at https://docs.expo.dev/push-notifications/fcm-credentials/ : Default FirebaseApp is not initialized in this process app.usebeeline.hdrsettle. Make sure to call FirebaseApp.initializeApp(Context) first.'
+'[beeline-push] lifecycle:', 'registration not completed: phase=token-failed'
+HDRPROBE {"f":1812,"t":93513006,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,100],"c":0}
+HDRPROBE {"f":1923,"t":93515517,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":null,"c":0}
+HDRPROBE {"f":1929,"t":93516261,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+1-search-open
+HDRPROBE {"f":2278,"t":93525227,"h":[0,-52,411,165],"s":[0,-52,411,165],"r":[0,113,411,119],"c":0}
+--------- beginning of main
+2-search-close
+HDRPROBE {"f":2428,"t":93528333,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+3-search-reopen
+HDRPROBE {"f":3442,"t":93545607,"h":[0,-52,411,165],"s":[0,-52,411,165],"r":[0,113,411,119],"c":0}
+--------- beginning of main
+4-team-from-search
+HDRPROBE {"f":3607,"t":93548901,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":null,"c":0}
+--------- beginning of main
+5-chats
+HDRPROBE {"f":3717,"t":93552481,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+6-tasks
+HDRPROBE {"f":3726,"t":93555548,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":null,"c":0}
+--------- beginning of main
+7-chats
+HDRPROBE {"f":3866,"t":93559193,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+8-settings
+HDRPROBE {"f":3876,"t":93562336,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":null,"c":0}
+--------- beginning of main
+8b-chats
+HDRPROBE {"f":3930,"t":93565984,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+9-scroll-under-header
+HDRPROBE {"f":3942,"t":93569619,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,-149,411,119],"c":0}
+--------- beginning of main
+10-scroll-top
+HDRPROBE {"f":4009,"t":93572549,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+11-open-chat
+HDRPROBE {"f":4176,"t":93575809,"h":null,"s":[0,-52,411,105],"r":[0,53,411,119],"c":1}
+InteractionManager has been deprecated and will be removed in a future release. Please refactor long tasks into smaller ones, and  use 'requestIdleCallback' instead.
+--------- beginning of main
+12-back-key
+HDRPROBE {"f":4310,"t":93578654,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+13-open-chat
+HDRPROBE {"f":4443,"t":93582682,"h":null,"s":[0,-52,411,105],"r":[0,53,411,119],"c":1}
+--------- beginning of main
+14-back-button
+HDRPROBE {"f":4562,"t":93585384,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+15-open-chat
+HDRPROBE {"f":4645,"t":93589339,"h":null,"s":[0,-52,411,105],"r":[0,53,411,119],"c":1}
+--------- beginning of main
+16-back-swipe
+HDRPROBE {"f":4803,"t":93592918,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+17-cold-chat-link
+Running "main"
+'[ConsoleLogging] Initialized', '(output suppressed)'
+[PUSH ROUTING] cold getLastResponse is null
+HDRPROBE {"f":0,"t":93600457,"h":null,"s":[0,-52,411,105],"r":null,"c":1}
+HDRPROBE {"f":2,"t":93601582,"h":null,"s":[0,-52,411,105],"r":[0,53,411,119],"c":1}
+InteractionManager has been deprecated and will be removed in a future release. Please refactor long tasks into smaller ones, and  use 'requestIdleCallback' instead.
+'[beeline-push] token acquisition failed phase=token-failed:', 'Make sure to complete the guide at https://docs.expo.dev/push-notifications/fcm-credentials/ : Default FirebaseApp is not initialized in this process app.usebeeline.hdrsettle. Make sure to call FirebaseApp.initializeApp(Context) first.'
+'[beeline-push] lifecycle:', 'registration not completed: phase=token-failed'
+--------- beginning of main
+18-back-from-cold-chat
+HDRPROBE {"f":159,"t":93610365,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+--------- beginning of main
+19-cold-chats-link
+Running "main"
+'[ConsoleLogging] Initialized', '(output suppressed)'
+[PUSH ROUTING] cold getLastResponse is null
+HDRPROBE {"f":0,"t":93618402,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":null,"c":0}
+HDRPROBE {"f":1,"t":93618876,"h":[0,-52,411,105],"s":[0,-52,411,105],"r":[0,53,411,119],"c":0}
+'[beeline-push] token acquisition failed phase=token-failed:', 'Make sure to complete the guide at https://docs.expo.dev/push-notifications/fcm-credentials/ : Default FirebaseApp is not initialized in this process app.usebeeline.hdrsettle. Make sure to call FirebaseApp.initializeApp(Context) first.'
+--------- beginning of main
+end
