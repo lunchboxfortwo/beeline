@@ -97,7 +97,7 @@ jobs:
   build:
     name: DESKTOP BUILD (${{ matrix.label }})
     if: inputs.worker == 'hosted' || (inputs.worker == 'donymac' && github.repository == 'lunchboxfortwo/beeline')
-    runs-on: ${{ fromJSON(inputs.worker == 'donymac' && '["self-hosted","macOS","ARM64","donymac"]' || '["macos-latest"]') }}
+    runs-on: ${{ fromJSON(inputs.worker == 'donymac' && '["self-hosted","macOS","ARM64","donymac","donymac-offline-proof"]' || '["macos-latest"]') }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
