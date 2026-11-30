@@ -720,10 +720,19 @@ const scope1 = fixtureScope1();
 
 it('prepares the first brief of a human-opened corner from a member DM', async () => {
   const opened = await rootFixture.phone.execute('createHumanCorner', { roomId: ROOM, title: 'Widget' }, HUMAN);
+  const sourceMessageId = rootFixture.order.sourceMessageId;
   await expect(rootFixture.daemon.execute('renameCorner', { ...authority(rootFixture.order), cornerId: opened.id,
     name: 'Prepared', objective: 'Build the widget',
-    brief: { spec: 'Build the widget', repositoryWork: false, approval: { sourceMessageId: rootFixture.order.sourceMessageId } } }, RUBY))
-    .resolves.toMatchObject({ name: 'Prepared' });
+    brief: { spec: ' Build the widget ', repositoryWork: false, approval: { sourceMessageId } } }, RUBY))
+    .resolves.toEqual({ cornerId: opened.id, name: 'Prepared', receipt: 'Installed brief on #Prepared (r1) · approved by Captain',
+      approvedBy: { identityId: HUMAN, name: 'Captain', sourceMessageId, kind: 'initiating-command' } });
+  const saved = await rootFixture.db.query(`SELECT revision,spec,approval_basis,revision_hash,change,author_id,
+    source_room_id,source_message_id,attachments,objective FROM corner_brief_revisions WHERE corner_id=$1`, [opened.id]);
+  expect(saved.rows).toMatchObject([{ revision: 1, spec: 'Build the widget', change: null, author_id: RUBY,
+    source_room_id: DM, source_message_id: sourceMessageId, attachments: [], objective: 'Build the widget',
+    revision_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    approval_basis: { kind: 'initiating-command', sourceMessageId, approvedBy: HUMAN,
+      snapshot: 'Build the widget in the target Room', repositoryWork: false, briefHash: saved.rows[0]?.revision_hash } }]);
   expect(await readCornerObjective(rootFixture.db, opened.id)).toBe('Build the widget');
 });
 

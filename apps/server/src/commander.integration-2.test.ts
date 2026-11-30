@@ -257,14 +257,22 @@ it('records background completion in its original invocation without a bookkeepi
 });
 
 
-it('makes an owner-approved systemctl user-bus command available in a subsequent corner turn', async () => {
+it('makes owner-approved Always command, host, and path grants available in a subsequent corner turn without leaking once or secret grants', async () => {
   const opened = await open(), turn = await worker(opened.cornerId);
   const target = 'env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user';
   await rootFixture.db.query(`INSERT INTO agent_grants(id,agent_id,workspace_id,room_id,kind,target,reason,requested_by,status,decided_by)
-    VALUES('10000000-0000-4000-8000-000000000099',$1,$2,$3,'command',$4,'Manage user service',$5,'approved',$6)`,
+    VALUES('10000000-0000-4000-8000-000000000099',$1,$2,$3,'command',$4,'Manage user service',$5,'approved',$6),
+          ('10000000-0000-4000-8000-000000000100',$1,$2,$3,'host','firstmate@100.126.74.60','Inspect box',$5,'approved',$6),
+          ('10000000-0000-4000-8000-000000000101',$1,$2,$3,'path','/host/shared','Write shared cache',$5,'approved',$6),
+          ('10000000-0000-4000-8000-000000000102',$1,$2,$3,'host','once@100.126.74.60','One-shot ssh',$5,'once',$6),
+          ('10000000-0000-4000-8000-000000000103',$1,$2,$3,'secret','DEPLOY_TOKEN','Deploy',$5,'approved',$6)`,
     [WORKER, WS, ROOM, target, RUBY, HUMAN]);
-  expect((await rootFixture.daemon.execute('listTurnAgentGrants', authority(turn), WORKER)).grants)
-    .toContainEqual(expect.objectContaining({ target }));
+  const grants = (await rootFixture.daemon.execute('listTurnAgentGrants', authority(turn), WORKER)).grants;
+  expect(grants).toContainEqual(expect.objectContaining({ target }));
+  expect(grants).toContainEqual(expect.objectContaining({ kind: 'host', target: 'firstmate@100.126.74.60' }));
+  expect(grants).toContainEqual(expect.objectContaining({ kind: 'path', target: '/host/shared' }));
+  expect(grants.map(g => g.target)).not.toContain('once@100.126.74.60');
+  expect(grants.map(g => g.target)).not.toContain('DEPLOY_TOKEN');
 });
 
 

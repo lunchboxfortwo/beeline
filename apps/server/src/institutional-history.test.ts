@@ -116,6 +116,7 @@ describe('authorized institutional history search', () => {
       BEELINE_DAEMON_BASE_URL: `http://127.0.0.1:${port}`, BEELINE_DAEMON_TOKEN: 'test',
     })) vi.stubEnv(key, value);
     try {
+      await database.query(`UPDATE identities SET handle='requester' WHERE id=$1`, [REQUESTER]);
       const schema = agentToolsFor(true, false).find(tool => tool.name === 'search')!.inputSchema;
       for (const query of ['"release marker"', 'é'.repeat(500), '🙂'.repeat(500)]) {
         const args = { scope: 'history', query, limit: 10 };
@@ -123,8 +124,13 @@ describe('authorized institutional history search', () => {
         const result = JSON.parse(await callAgentTool('search', args, 'hsa-1'));
         expect(result.results).toBeInstanceOf(Array);
         expect(result.windowDays).toBe(180);
-        if (query === '"release marker"')
-          expect(result.results.map((row: { messageId: string }) => row.messageId)).toContain('shared-result');
+        if (query === '"release marker"') {
+          const hit = result.results.find((row: { messageId: string }) => row.messageId === 'shared-result');
+          const { handle, chat_seq } = (await database.query<{ handle: string; chat_seq: number }>(
+            `SELECT beeline_room_handle(author_id,room_id) handle,chat_seq FROM messages WHERE id='shared-result'`)).rows[0]!;
+          expect(chat_seq).toBeGreaterThan(0);
+          expect(hit?.messageLink).toBe(`¶${handle}-${chat_seq}`);
+        }
       }
     } finally {
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

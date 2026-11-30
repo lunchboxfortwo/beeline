@@ -11,7 +11,7 @@ import {
   type SearchInstitutionalHistoryResult,
 } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
-import { AccessDeniedError } from './daemon/values.js';
+import { AccessDeniedError, messageLinkSql } from './daemon/values.js';
 import { unreadablePrivateHandoffSql } from './private-handoff-access.js';
 
 type SearchRow = {
@@ -22,6 +22,7 @@ type SearchRow = {
   text: string;
   created_at: Date;
   rank: number;
+  message_link: string | null;
   matched_count: string;
   authorized_room_count: string;
 };
@@ -231,7 +232,7 @@ export async function searchInstitutionalHistory(
        ), ranked AS (
          SELECT message.id message_id,message.room_id,room.name room_name,
                 message.author_id,message.text,message.created_at,
-                matches.rank,
+                matches.rank,${messageLinkSql('message')} message_link,
                 count(*) OVER() matched_count
          FROM matches
          JOIN messages message ON message.id=matches.id
@@ -270,6 +271,7 @@ export async function searchInstitutionalHistory(
         createdAt: Math.floor(row.created_at.getTime() / 1_000),
         snippet: snippet(row.text, query),
         rank: row.rank,
+        ...(row.message_link ? { messageLink: row.message_link } : {}),
       }));
     return {
       results: result,

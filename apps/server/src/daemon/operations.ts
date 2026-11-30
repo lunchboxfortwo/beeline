@@ -39,7 +39,7 @@ import { daemonCreateAgentSchedule, daemonSetEventSubscriptions, daemonListEvent
 import { daemonWriteResult, daemonReach, daemonReactToRoomMessage } from './corner-messages.js';
 import { daemonCorners, daemonApproveCornerMerge, daemonMergeCorner, daemonCornerRestore, daemonListCornerBriefRevisions, daemonRepository, daemonTargetBranch } from './corner-reads.js';
 import { daemonReviseCornerBrief, daemonCreateCorner, daemonArchiveCorner, daemonEnsureMembership } from './corner-writes.js';
-import { daemonRepositoryOnboardingRequester, daemonRequestAgentGrant, daemonGrantRequester, daemonAskRoomChoice, daemonOpenRoomPoll, daemonListAgentGrants, daemonConsumeAgentGrant, daemonListAgentGrantRequests, daemonAuthorizeSquireCall } from './grants.js';
+import { daemonRepositoryOnboardingRequester, daemonRequestAgentGrant, daemonGrantRequester, daemonAskRoomChoice, daemonOpenRoomPoll, daemonListAgentGrants, daemonListTurnAgentGrants, daemonConsumeAgentGrant, daemonListAgentGrantRequests, daemonAuthorizeSquireCall } from './grants.js';
 import { daemonIdentitySuccession, daemonConfiguration, daemonPresence } from './configuration.js';
 import { daemonCompletion, daemonPostAgentAttachment, daemonLiveOutput, daemonRetract } from './messages.js';
 import { daemonTurnReceipt, daemonActivity } from './turn-receipts.js';
@@ -780,17 +780,12 @@ export async function daemonExecuteOperation<Name extends keyof DaemonOperationM
           authenticatedAgentId,
           (input as Input<'listAgentGrantRequests'>).roomId,
         )) as Output<Name>;
-      case 'listTurnAgentGrants': {
-        const requester = await daemonGrantRequester(ctx);
-        const roomId = (input as Input<'listTurnAgentGrants'>).roomId;
-        const listed = await daemonListAgentGrants(ctx, authenticatedAgentId, roomId);
-        return {
-          grants: listed.grants.filter(
-            (grant) => grant.kind === 'command' ||
-              (grant.roomId === roomId && grant.requestedBy === requester.id),
-          ),
-        } as Output<Name>;
-      }
+      case 'listTurnAgentGrants':
+        return (await daemonListTurnAgentGrants(
+          ctx,
+          authenticatedAgentId,
+          (input as Input<'listTurnAgentGrants'>).roomId,
+        )) as Output<Name>;
       case 'authorizeResourceCall':
         return (await daemonAuthorizeResource(ctx,
           input as Input<'authorizeResourceCall'>,
