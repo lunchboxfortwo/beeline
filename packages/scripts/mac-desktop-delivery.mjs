@@ -22,7 +22,8 @@ export function verifyMacBuild(job, url, requireSigning) {
 }
 
 function beganOnRunner(job) {
-  return job?.runner_name && job.steps?.some((step) => ['in_progress', 'completed'].includes(step.status));
+  return job?.runner_name && job.steps?.some((step) =>
+    step.status === 'in_progress' || (step.status === 'completed' && step.conclusion !== 'skipped'));
 }
 
 export async function deliverMacDesktop({
@@ -67,7 +68,6 @@ export async function deliverMacDesktop({
         run = await runState(active);
         const job = await macJob(active);
         if (beganOnRunner(job) || run.conclusion === 'success') break;
-        if (run.status === 'completed' && run.conclusion !== 'cancelled') break;
         if (run.status === 'completed' || now() >= deadline) {
           log('Donymac did not start the Mac build. Switching to macos-latest.');
           if (run.status !== 'completed') {

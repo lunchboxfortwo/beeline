@@ -614,7 +614,8 @@ test('the Mac production stage requires exactly the signed macOS installer set',
 const signedSteps = ['Notarize and staple the macOS disk image', 'Verify the signed and notarized macOS download'];
 test('Reproduction mac-desktop-assignment-gap: loss of donymac after selection starts a hosted build', async () => {
   const inputs = { variant: 'production', release_sha: 'e'.repeat(40), release_version: 'v1.2.3', desktop_version: '0.2.9', require_signing: true };
-  for (const started of [false, true]) {
+  for (const initialState of ['queued', 'failed before starting', 'failed after starting']) {
+    const started = initialState === 'failed after starting';
     let clock = 0;
     let cancelled = false;
     const workers = [];
@@ -624,7 +625,7 @@ test('Reproduction mac-desktop-assignment-gap: loss of donymac after selection s
         assert.equal(body.return_run_details, true);
         assert.equal(body.inputs.release_sha, inputs.release_sha);
         assert.equal(body.inputs.require_signing, true);
-        if (body.inputs.worker === 'hosted') assert.equal(cancelled, true);
+        if (body.inputs.worker === 'hosted') assert.equal(cancelled || initialState === 'failed before starting', true);
         workers.push(body.inputs.worker);
         return { workflow_run_id: workers.length };
       }
@@ -646,7 +647,7 @@ test('Reproduction mac-desktop-assignment-gap: loss of donymac after selection s
           steps: id === 2 ? signedSteps.map(name => ({ name, conclusion: 'success' }))
             : started ? [{ status: 'completed', conclusion: 'failure' }] : [] }] };
       }
-      const conclusion = id === 2 ? 'success' : started ? 'failure' : cancelled ? 'cancelled' : null;
+      const conclusion = id === 2 ? 'success' : initialState !== 'queued' ? 'failure' : cancelled ? 'cancelled' : null;
       return { id, status: conclusion ? 'completed' : 'queued', conclusion };
     };
     const pending = deliverMacDesktop({
