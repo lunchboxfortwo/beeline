@@ -1,4 +1,5 @@
-# Adds the temporary probe refs to a checkout (main or branch sources).
+# Adds the temporary probe refs, the opacity band and the build's own link
+# scheme to a checkout (main or branch sources). Never committed to sources.
 import sys, shutil
 root = sys.argv[1] + '/apps/mobile/sources'
 shutil.copy(__import__('os').path.join(__import__('os').path.dirname(__file__), 'hdr-probe.ts'), root + '/ui/shell/hdr-probe.ts')
@@ -9,6 +10,15 @@ def patch(path, old, new, imp):
     s = imp + '\n' + s
     open(p, 'w').write(s)
 patch('/ui/shell/TabHeader.tsx', 'testID="shared-tab-header"', 'ref={(el: any) => { probe.header = el; }} testID="shared-tab-header"', "import { probe } from './hdr-probe';")
+# Opacity check: a magenta band under the header overlay (above the pages).
+# Any magenta pixel inside the header in a screenshot means the header lets
+# what is behind it show through.
+p = root + '/ui/shell/TabHeader.tsx'; s = open(p).read()
+if '#ff00ff' not in s:
+    old = '{host ? <YStack position="absolute" top={0}'
+    assert old in s
+    s = s.replace(old, '{host && visible ? <YStack position="absolute" top={0} left={0} right={0} height={60} backgroundColor="#ff00ff" pointerEvents="none" /> : null}\n        ' + old, 1)
+    open(p, 'w').write(s)
 ph = open(root + '/ui/shell/PhoneTabScreen.tsx').read()
 if 'testID="tab-header-space"' in ph:
     patch('/ui/shell/PhoneTabScreen.tsx', 'testID="tab-header-space"', 'ref={(el: any) => { probe.space = el; probe.standIn = Boolean(standIn); }} testID="tab-header-space"', "import { probe } from './hdr-probe';")

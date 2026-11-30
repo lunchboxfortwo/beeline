@@ -50,6 +50,6 @@ for pair in "$@"; do
   timeout 300 "${adb[@]}" install -r "$apk" > "$logs/install-$name.log" 2>&1
   for scheme in ${SCHEMES:-light dark}; do
     timeout 600 python3 "$kit/capture-android-probe.py" "$hostport" "$serial" "$package" "$url_scheme" "$BEELINE_REVIEW_SECRET" "$scheme" \
-      "$out_root/android-$name-$scheme"
+      "$out_root/android-$name-$scheme" || echo "android-$name-$scheme: capture failed or left steps unverified" >&2
   done
 done
