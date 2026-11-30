@@ -172,17 +172,18 @@ export function useChatComposerSend([
       // Empties the composer of what this send took. Runs once when its first row appears.
       const submittedDraft = composerDraft.value;
       let composerCleared = false;
+      let draftCleared = false;
       const clearComposer = () => {
         if (sendShortcut || composerCleared) return;
         composerCleared = true;
-        const draftCleared = clearSubmittedDraft();
+        draftCleared = clearSubmittedDraft();
         if (activeComposerDraftRef.current !== composerDraft) return;
         if (draftCleared) {
           const nextInputRevision = composerInputRevisionRef.current + 1;
           composerInputRevisionRef.current = nextInputRevision;
-          composerInputRevisionRef.captureNativeChanges?.();
           // Reconcile only the remaining draft, including typing appended during send.
-          if (!composerDraft.value) composerRef.current?.clear();
+          if (composerInputRevisionRef.replaceNativeText) composerInputRevisionRef.replaceNativeText(composerDraft.value);
+          else if (!composerDraft.value) composerRef.current?.clear();
           inputTextRef.current = composerDraft.value;
           setComposerInputRevision(nextInputRevision);
           if (!composerDraft.value) setComposerHeight(COMPOSER_MIN_HEIGHT);
@@ -202,13 +203,16 @@ export function useChatComposerSend([
         if (!composerCleared || messageCommitted || activeComposerDraftRef.current !== composerDraft) return false;
         messageCommitted = true;
         composerRestored = true;
-        if (!composerDraft.value && text) {
-          composerDraft.set(text);
-          inputTextRef.current = text;
+        const nextDraft = composerDraft.value;
+        if (draftCleared && text && (!nextDraft || activePendingAttachments.length === 0)) {
+          const restored = nextDraft ? text + '\n' + nextDraft : text;
+          composerDraft.set(restored);
+          inputTextRef.current = restored;
           const nextInputRevision = composerInputRevisionRef.current + 1;
           composerInputRevisionRef.current = nextInputRevision;
           setComposerInputRevision(nextInputRevision);
-          setInputSelection({ start: text.length, end: text.length });
+          composerInputRevisionRef.replaceNativeText?.(restored);
+          setInputSelection({ start: restored.length, end: restored.length });
         }
         replacePendingAttachments((current) => [
           ...activePendingAttachments.filter((attachment) => !current.includes(attachment)),

@@ -98,11 +98,22 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     // A preparation failure keeps the next draft and reports failed delivery.
     draft.value = 'Keep this draft';
     inputRef.current = draft.value;
-    transport.composeMessage.mockRejectedValueOnce(new Error('signing failed'));
-    await act(async () => { await send(); });
+    let rejectPreparation!: (error: Error) => void;
+    compose.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPreparation = reject; }));
+    await act(async () => { pending = send(); });
+    if (!withAttachment) {
+      expect(inputRef.current).toBe('');
+      draft.set('Next draft');
+      inputRef.current = draft.value;
+    }
+    await act(async () => {
+      rejectPreparation(new Error('signing failed'));
+      expect(await pending).toBe(false);
+    });
     expect(tree.root.findAllByType('p')).toHaveLength(1);
     expect(tree.root.findByType('span').props.children).toBe('');
     expect(tree.root.findByType('output').props['data-delivery']).toBe('failed');
-    expect(draft.value).toBe('Keep this draft');
+    expect(draft.value).toBe(withAttachment ? 'Keep this draft' : 'Keep this draft\nNext draft');
+    expect(inputRef.current).toBe(draft.value);
   } finally { act(() => tree.unmount()); }
 });

@@ -7,9 +7,13 @@ vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismis
 const nativeChanges = vi.hoisted(() => ({
   count: { value: -1, get() { return this.value; } },
   handle: undefined as undefined | ((event: { eventCount: number }) => void),
+  input: vi.fn(), dispatch: vi.fn(),
   registration: { workletEventHandler: { registerForEvents: vi.fn(), unregisterFromEvents: vi.fn() } },
 }));
+vi.mock('react-native-worklets', () => ({ runOnUISync: (fn: Function, ...args: unknown[]) => fn(...args) }));
 vi.mock('react-native-reanimated', () => ({
+  useAnimatedRef: () => nativeChanges.input,
+  dispatchCommand: nativeChanges.dispatch,
   useSharedValue: () => nativeChanges.count,
   useEvent: (handle: typeof nativeChanges.handle) => {
     nativeChanges.handle = handle;
@@ -95,11 +99,11 @@ it('ignores native size reports from the input consumed by send', () => {
   act(() => tree.unmount());
 });
 
-it('retains the input across sends and accepts the next native edit immediately', () => {
-  Platform.OS = 'android';
+it.each(['android', 'ios'] as const)('accepts a fresh %s edit before the send revision renders', os => {
+  Platform.OS = os;
   let revision = 0;
   const onChangeText = vi.fn();
-  const nativeRevision: { current: number; captureNativeChanges?(): void } = { current: 0 };
+  const nativeRevision: { current: number; replaceNativeText?(text: string): void } = { current: 0 };
   const render = () => <ConversationComposer {...props} inputRevision={revision}
     nativeInputRevision={nativeRevision} isInputRevisionCurrent={input => input === revision} onChangeText={onChangeText} />;
   let tree: ReturnType<typeof create>;
@@ -108,13 +112,18 @@ it('retains the input across sends and accepts the next native edit immediately'
   const original = input();
   for (let send = 0; send < 2; send++) {
     nativeChanges.handle!({ eventCount: send * 2 });
-    nativeRevision.captureNativeChanges!();
-    revision++;
-    act(() => tree.update(render()));
-    expect(input() === original).toBe(true);
+    nativeRevision.current = ++revision;
+    nativeRevision.replaceNativeText!('');
+    expect(nativeChanges.dispatch).toHaveBeenLastCalledWith(nativeChanges.input, 'setTextAndSelection', [send * 2, '', 0, 0]);
     const stale = { nativeEvent: { eventCount: send * 2, text: 'sent' } };
     input().props.onChange(stale);
-    input().props.onChange({ nativeEvent: { eventCount: send * 2 + 1, text: 'n' } });
+    const fresh = { nativeEvent: { eventCount: send * 2 + 1, text: 'n' } };
+    input().props.onChange(fresh);
+    expect(onChangeText).toHaveBeenCalledTimes(send + 1);
+    act(() => tree.update(render()));
+    expect(input() === original).toBe(true);
+    input().props.onChange(stale);
+    input().props.onChange(fresh);
   }
   expect(onChangeText.mock.calls).toEqual([['n'], ['n']]);
   act(() => tree.unmount());

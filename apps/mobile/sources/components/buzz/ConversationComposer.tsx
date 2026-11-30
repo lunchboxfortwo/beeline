@@ -13,7 +13,8 @@ import {
   type TextInputKeyPressEventData,
   type TextInputSelectionChangeEventData,
 } from 'react-native';
-import { useEvent, useSharedValue } from 'react-native-reanimated';
+import { runOnUISync } from 'react-native-worklets';
+import { dispatchCommand, useAnimatedRef, useEvent, useSharedValue } from 'react-native-reanimated';
 import { useWindowDimensions } from '@/ui/window-dimensions';
 import { ScrollView, XStack, YStack, useTheme } from 'tamagui';
 import { Spinner, typeStyle, useTextSize } from '@/ui/grammar';
@@ -47,39 +48,52 @@ import {
  */
 export type DictatedSend = { cancelled: boolean; committed: boolean; timing?: DictationTiming; removeDictation?(text: string): string };
 
-export type ComposerInputRevision = React.RefObject<number> & { captureNativeChanges?(): void };
+export type ComposerInputRevision = React.RefObject<number> & { replaceNativeText?(text: string): void };
 
-/** Android may queue an EditText change before clear and deliver it to the next
- * render's callback. Snapshot the UI thread's event count while consuming the
- * draft, so the first edit after clear can pass even with no frame between. */
+/** Native changes can cross a render in either direction. Record the edit
+ * count when replacing text so the callback can identify the current draft. */
 function useNativeInputEvents(
   input: React.RefObject<TextInput | null>,
   revision: ComposerInputRevision | undefined,
   consumed: React.RefObject<number>,
   fieldMounted: boolean,
 ) {
+  const nativeInput = useAnimatedRef<TextInput>();
+  const replacedRevision = React.useRef<number | null>(null);
   const count = useSharedValue(-1);
   const handler = useEvent<{ eventCount: number }>(event => {
     'worklet';
     count.value = event.eventCount;
   }, ['onChange']);
   React.useLayoutEffect(() => {
-    if (Platform.OS !== 'android' || !revision || !fieldMounted) return;
+    if (Platform.OS === 'web' || !revision || !fieldMounted) return;
     const tag = findNodeHandle(input.current);
     if (tag == null) return;
+    nativeInput(input.current);
+    count.value = 0;
     // Register on the existing TextInput, as Reanimated's useScrollOffset does.
     const { workletEventHandler } = handler as unknown as {
       workletEventHandler: { registerForEvents(tag: number): void; unregisterFromEvents(tag: number): void };
     };
     workletEventHandler.registerForEvents(tag);
-    revision.captureNativeChanges = () => {
-      consumed.current = Math.max(consumed.current, count.get());
+    revision.replaceNativeText = text => {
+      // Read the watermark and issue the same command as TextInput.clear()
+      // together on the UI thread. A following IME edit has a higher count.
+      consumed.current = runOnUISync((lastSeen: number) => {
+        'worklet';
+        const boundary = Math.max(0, lastSeen, count.value);
+        dispatchCommand(nativeInput, 'setTextAndSelection', [boundary, text, text.length, text.length]);
+        return boundary;
+      }, consumed.current);
+      replacedRevision.current = revision.current;
     };
     return () => {
-      delete revision.captureNativeChanges;
+      replacedRevision.current = null;
+      delete revision.replaceNativeText;
       workletEventHandler.unregisterFromEvents(tag);
     };
-  }, [input, revision, consumed, count, handler, fieldMounted]);
+  }, [input, revision, consumed, count, handler, fieldMounted, nativeInput]);
+  return replacedRevision;
 }
 
 type Props = {
@@ -308,7 +322,12 @@ function ConversationComposerContent({
     const { eventCount, text: nextText } = event.nativeEvent;
     if (eventCount <= latestNativeEvent.current) return;
     latestNativeEvent.current = eventCount;
-    if (isInputRevisionCurrent?.(inputRevision) === false) return;
+    if (isInputRevisionCurrent?.(inputRevision) === false) {
+      // This callback still has the consumed text and tag selection. The
+      // native count identifies a new edit even before React renders it.
+      if (replacedRevision.current === nativeInputRevision?.current) onChangeText(nextText);
+      return;
+    }
     // Android keyboards often send no Backspace key event, so a one-character
     // deletion at the end of a tag is read from the text instead.
     const cursor = composerBackspaceCursor(value, nextText, selectionRef.current);
@@ -360,7 +379,7 @@ function ConversationComposerContent({
   const sendDisabled = disabled || sendingSpeech || (!hasSomethingToSend && !isListening);
   const dailyLimitError = voice?.error?.startsWith('Calls resume at ') ? voice.error : null;
   const conversationActive = Boolean(!voice?.connecting && voice?.call);
-  useNativeInputEvents(ownInputRef, nativeInputRevision, latestNativeEvent, !conversationActive);
+  const replacedRevision = useNativeInputEvents(ownInputRef, nativeInputRevision, latestNativeEvent, !conversationActive);
   React.useEffect(() => {
     if (Platform.OS !== 'web' || !showConversation || conversationActive) return;
     containerRef.current?.querySelector(`[data-testid="${testIDPrefix}-conversation"]`)
