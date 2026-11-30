@@ -1,24 +1,66 @@
 // Runs only the isolated single-turn-progress proof entry and restores apps/mobile/index.ts
 // (and metro.config.js in native Expo Go mode) on exit.
+// Refuses to run if either file has uncommitted changes so local edits are never overwritten.
 // Set PROOF_NATIVE=1 to start Expo Go Metro for Android emulator capture; default starts Expo Web.
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const mobile = fileURLToPath(new URL('../../', import.meta.url));
+const repoRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+  cwd: mobile,
+  encoding: 'utf8',
+}).trim();
+const native = process.env.PROOF_NATIVE === '1';
 const entry = `${mobile}index.ts`;
 const metro = `${mobile}metro.config.js`;
-const originalEntry = execFileSync('git', ['show', 'HEAD:apps/mobile/index.ts'], {
-  cwd: mobile,
-  encoding: 'utf8',
-});
-const originalMetro = execFileSync('git', ['show', 'HEAD:apps/mobile/metro.config.js'], {
-  cwd: mobile,
-  encoding: 'utf8',
-});
+
+const targets = [
+  { rel: 'apps/mobile/index.ts', abs: entry },
+  ...(native ? [{ rel: 'apps/mobile/metro.config.js', abs: metro }] : []),
+];
+
+const originals = new Map();
+const dirty = [];
+for (const { rel, abs } of targets) {
+  const status = execFileSync('git', ['status', '--porcelain', '--', rel], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  }).trim();
+  const headContent = execFileSync('git', ['show', `HEAD:${rel}`], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  const diskContent = readFileSync(abs, 'utf8');
+  if (status.length > 0 || diskContent !== headContent) {
+    dirty.push(rel);
+  }
+  originals.set(abs, diskContent);
+}
+
+if (dirty.length > 0) {
+  console.error(
+    `Refusing to overwrite dirty file(s): ${dirty.join(', ')}. Commit or stash changes first.`,
+  );
+  process.exit(1);
+}
+
+const originalEntry = originals.get(entry);
+const originalMetro = originals.get(metro);
+
+let wroteEntry = false;
+let wroteMetro = false;
+let restored = false;
+const restore = () => {
+  if (restored) return;
+  restored = true;
+  if (wroteEntry) writeFileSync(entry, originalEntry);
+  if (wroteMetro) writeFileSync(metro, originalMetro);
+};
 
 writeFileSync(entry, "import './evidence/single-turn-progress/proof';\n");
-const native = process.env.PROOF_NATIVE === '1';
+wroteEntry = true;
+
 if (native) {
   const svgDir = process.env.PROOF_SVG_DIR ? JSON.stringify(process.env.PROOF_SVG_DIR) : 'null';
   let patched = originalMetro.replace(
@@ -48,6 +90,7 @@ config.watchFolders = [
   }`,
   );
   writeFileSync(metro, patched);
+  wroteMetro = true;
 }
 
 const args = native
@@ -63,10 +106,6 @@ const child = spawn('npx', args, {
     EXPO_PUBLIC_BUZZY_MONOLITH_URL: 'http://127.0.0.1:8134',
   },
 });
-const restore = () => {
-  writeFileSync(entry, originalEntry);
-  if (native) writeFileSync(metro, originalMetro);
-};
 process.once('SIGINT', () => child.kill('SIGINT'));
 process.once('SIGTERM', () => child.kill('SIGTERM'));
 child.once('exit', (code) => {
