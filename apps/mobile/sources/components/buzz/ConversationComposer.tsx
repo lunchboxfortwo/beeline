@@ -461,8 +461,7 @@ function ConversationComposerContent({
         <ComposerAdjuncts testID={`${testIDPrefix}-composer-adjuncts`}>
           {reply && <ComposerReply handle={reply.handle} preview={reply.preview} onCancel={onCancelReply} />}
           {attachments.length > 0 && <ScrollView horizontal keyboardShouldPersistTaps="handled" keyboardDismissMode="none" showsHorizontalScrollIndicator={false} testID={`${testIDPrefix}-attachment-scroll`}>
-          {/* Under a reply the reply's own 8 px is the gap; a second padding would make it 16. */}
-          <XStack gap="2" paddingHorizontal="2" paddingTop={reply ? 0 : '2'} paddingBottom="2" testID={`${testIDPrefix}-attachment-row`}>
+          <XStack gap="2" paddingHorizontal="2" paddingVertical="2" testID={`${testIDPrefix}-attachment-row`}>
           {attachments.map((attachment, index) => (
             <ComposerAttachment
               key={`${attachment.uri}:${index}`}
