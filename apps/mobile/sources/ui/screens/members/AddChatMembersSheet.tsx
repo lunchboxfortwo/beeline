@@ -84,7 +84,7 @@ export function AddChatMembersSheet({ kind, close, room, roomTag, roster, viewer
     return (
         <SheetFrame open close={close} title={title} testID={sheetId} scrollable footer={footer}>
             <YStack gap="3">
-                {inChat && (roster.surface || candidates.length || morePeople) ? (
+                {inChat && (candidates.length > 0 || morePeople) ? (
                     <Copy small quiet>{`${kind === 'people' ? 'People' : 'Agents'} in ${workspaceName} that are not in ${roomTag} yet.`}</Copy>
                 ) : null}
                 {error ? <Copy small quiet role="alert">{error}</Copy> : null}
