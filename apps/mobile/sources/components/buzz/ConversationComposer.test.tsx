@@ -8,7 +8,7 @@ vi.mock('tamagui', () => ({ YStack: 'YStack', useTheme: () => ({}) }));
 const settings = vi.hoisted(() => ({ size: 16, scale: 1 }));
 vi.mock('@/ui/window-dimensions', () => ({ useWindowDimensions: () => ({ fontScale: settings.scale }) }));
 vi.mock('@/ui/grammar', () => ({ useTextSize: () => 'medium', typeStyle: () => ({ fontSize: settings.size, lineHeight: settings.size + 7 }) }));
-vi.mock('@/ui/grammar-root', () => ({ NativeTypeInput: 'NativeTypeInput', NativeTypeMeasure: 'NativeTypeMeasure' }));
+vi.mock('@/ui/grammar-root', () => ({ NativeTypeInput: 'NativeTypeInput' }));
 vi.mock('@beeline/design-tokens', () => ({ typeRoles: { body: { lineHeight: 22 } } }));
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: () => null }));
 vi.mock('./HullDialog', () => ({ HullDialog: () => null }));
