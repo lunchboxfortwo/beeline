@@ -71,7 +71,6 @@ export function checkNoEmulatorStart(root) {
     }
   }
   walk(resolve(root, 'apps/body'));
-  walk(resolve(root, 'packages/android-emulator-mcp'));
   return errors;
 }
 

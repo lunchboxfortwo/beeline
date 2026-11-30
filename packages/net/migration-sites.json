@@ -1008,42 +1008,6 @@
       "compatibility": "legacy-only",
       "phase": "M5",
       "reason": "Centralize existing helper socket requests and kernel locks in ask and tryLock."
-    },
-    {
-      "id": "packages/android-emulator-mcp/adb.mjs::import:node:net",
-      "file": "packages/android-emulator-mcp/adb.mjs",
-      "kind": "import:node:net",
-      "count": 1,
-      "compatibility": "legacy-only",
-      "phase": "M4",
-      "reason": "Serve lease-scoped loopback proxies and send framed requests to the existing local ADB server."
-    },
-    {
-      "id": "packages/android-emulator-mcp/broker.mjs::import:node:net",
-      "file": "packages/android-emulator-mcp/broker.mjs",
-      "kind": "import:node:net",
-      "count": 1,
-      "compatibility": "legacy-only",
-      "phase": "M4",
-      "reason": "Accept lease clients on the operator-owned Unix socket."
-    },
-    {
-      "id": "packages/android-emulator-mcp/server.mjs::import:node:net",
-      "file": "packages/android-emulator-mcp/server.mjs",
-      "kind": "import:node:net",
-      "count": 1,
-      "compatibility": "legacy-only",
-      "phase": "M4",
-      "reason": "Keep one Unix socket connection to the lease broker for each MCP client."
-    },
-    {
-      "id": "packages/android-emulator-mcp/server.mjs::import:@modelcontextprotocol/sdk",
-      "file": "packages/android-emulator-mcp/server.mjs",
-      "kind": "import:@modelcontextprotocol/sdk",
-      "count": 3,
-      "compatibility": "legacy-only",
-      "phase": "M4",
-      "reason": "Expose lease operations through the MCP SDK over stdio."
     }
   ]
 }

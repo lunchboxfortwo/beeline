@@ -1,8 +1,0 @@
-[Socket]
-ListenStream=/run/beeline-emulator-mcp.sock
-SocketMode=0666
-Accept=yes
-RemoveOnStop=yes
-
-[Install]
-WantedBy=sockets.target
