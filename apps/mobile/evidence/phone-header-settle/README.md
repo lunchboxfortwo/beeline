@@ -65,24 +65,28 @@ Back to Chats, and into Chats.
 
 ### Results
 
-Branch: `captures/android-branch-light` (01:39 ET) and
-`captures/android-branch-dark` (01:34 ET), every one of the 19 steps verified.
-Main: `captures/android-main-light` and `android-main-dark` (01:04 ET, earlier
-script; main Bone reached all three back-outs, main Obsidian did not open a
-chat, so its back-outs are unverified).
+All four runs are from 02:29-02:40 ET on `emulator-5554`, with Brass selected.
+Before any frame is collected, each run checks the header canvas pixel:
+`#F3EEE4` (Bone) and `#14091A` (Obsidian). Every one of the 20 steps in each
+run logged new frames and ended on its expected route (`p` in each frame; the
+landing alias `/` counts as Chats, as in `tab-routes`), and the tab steps also
+checked that screen's own marker. Traces:
+`captures/android-{main,branch}-{light,dark}/results.json`. Review links in
+`logcat.txt` are replaced with `<review-secret>`.
 
 | step | main (Bone, Obsidian) | branch (Bone, Obsidian) |
 | --- | --- | --- |
+| Steps verified | 20 of 20, 20 of 20 | 20 of 20, 20 of 20 |
 | Open Search: frames with the row above the header's bottom | 1, 1 | 0, 0 |
 | Magenta inside the header (header not opaque) | 3,240 px at rest, 23,760 px with Search open | 0 on every step |
-| Search close/reopen, tab switches, scroll | no overlap | no overlap |
+| Search close/reopen, Team/Tasks/Settings from Search, scroll | no overlap | no overlap |
 | Chat open over Chats | overlay hidden, Chats page has no header | overlay hidden, Chats page draws the header copy at the same height (`c: 1`) |
-| Back key / Back button / edge swipe: overlap, jump | Bone: 0, none | 0, none |
-| Back-outs: frames with no header at all | Bone: 1 each | 0 (copy to overlay in one frame, row stays at 53) |
-| Cold link into a chat, Back to Chats, cold link into Chats | not run | verified, 0 overlap, 0 magenta |
+| Back key, Back button, edge swipe, Back from a cold chat link: overlap, jump | 0, none | 0, none |
+| Same four back-outs: frames with no header at all | 1 each | 0 (copy to overlay in one frame, row stays at 53) |
+| Cold link into a chat, cold link into Chats | verified, 0 overlap | verified, 0 overlap, 0 magenta |
 
 The review sign-in link failed on some cold starts and worked when opened
-again on the running app (branch Bone reached Chats cold). That is the review
+again on the running app (in this run both Obsidian sign-ins reached Chats cold, both Bone sign-ins needed the retry). That is the review
 sign-in route, outside this change. Chat rows sometimes ignored the first
 scripted tap on both builds; the script retries and stops rather than press
 Back if no chat opens.

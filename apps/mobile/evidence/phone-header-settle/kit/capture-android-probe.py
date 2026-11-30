@@ -128,13 +128,19 @@ if not ANALYZE:
         # set, back to Chats. Then the header's canvas must be Brass's before
         # any frame is collected.
         tap((944, 2244, 944, 2244))
-        for _ in range(6):
-            if any(n.get('resource-id') == 'palette-brass' for n in dump()):
+        # Scroll until the Brass radio sits fully above the tab bar.
+        for _ in range(8):
+            radio = [bounds(n) for n in dump() if n.get('resource-id') == 'palette-brass']
+            if radio and radio[0][3] > radio[0][1] and radio[0][3] < 2000:
                 break
-            adb('shell', 'input', 'swipe', '540', '1800', '540', '900', '300')
+            adb('shell', 'input', 'swipe', '540', '1500', '540', '1000', '600')
             time.sleep(1)
+        nodes = [n for n in dump() if 'palette-brass' in (n.get('resource-id') or '') or (n.get('text') or '') == 'Brass']
+        with open(f'{out}/palette-nodes.txt', 'w') as f:
+            f.write('\n'.join(f"{n.get('class')} {n.get('resource-id')} {n.get('text')!r} {n.get('bounds')} clickable={n.get('clickable')}" for n in nodes))
         tap(find(by_id('palette-brass')))
-        time.sleep(1)
+        time.sleep(1.5)
+        screenshot('0-settings-brass')
         tap((134, 2244, 134, 2244))
         find(lambda n: (n.get('text') or '').endswith('Rig room 001'), 30)
         time.sleep(3)
@@ -276,7 +282,11 @@ ROUTES = {'search': '/beeline/channels', 'chats': '/beeline/channels', 'team': '
 
 
 def on(f, route):
-    return (f.get('p') or '').startswith(ROUTES[route])
+    path = f.get('p') or ''
+    # The saved-session root `/` mounts Chats directly (tab-routes isTabRootPath).
+    if ROUTES[route] == '/beeline/channels' and path == '/':
+        return True
+    return path.startswith(ROUTES[route])
 
 
 def expected(name, f):
