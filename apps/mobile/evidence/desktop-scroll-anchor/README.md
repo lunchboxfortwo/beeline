@@ -7,8 +7,9 @@ and the requested theme before navigating directly to the Room. A second
 context signed in as the same fixture user sent messages over the local
 server's normal live connection.
 
-Both Bone light and Obsidian dark recorded the same geometry. The before build
-used `dbf25046d`. The after build includes the desktop scroll hook change.
+Both Bone light and Obsidian dark recorded the same geometry. The retained
+before capture used `dbf25046d`. Both after captures use the synchronous
+layout-commit build.
 [Before and after frame data](frames.zip) ·
 [Composer screenshots](composer-before-after.png)
 
@@ -25,12 +26,13 @@ The capture includes cold opening, typing from one to four lines, a live
 arrival, a local send, and a live arrival while typing in history. The PNG
 shows the built transcript and composer at the end of composer growth.
 
-The hook queues a microtask from its layout effect so unread landing and
-composer measurement can finish in the same commit before it reads the
-viewport. The viewport and content observers call the scroll controller
-synchronously when a real resize leaves a bottom gap. Unit tests also cover
-explicit message landings and older-history prepends. Mobile typecheck and
-the full mobile test suite passed (3,031 tests). The named
+The desktop scroll layout effect runs after transcript landing registration
+and writes through the scroll controller during the same commit. A later
+layout effect in the unit test measures the corrected offset on cold open
+and on row arrival. The viewport and content observers call the scroll
+controller synchronously when a resize leaves a bottom gap. Unit tests
+also cover explicit message landings and older-history prepends. Mobile
+typecheck and the full mobile test suite passed (3,031 tests). The named
 `transcript-scroll.boundary.test.ts` file is absent from the baseline checkout.
 Desktop Web was verified directly. The packaged Mac app was untested.
 

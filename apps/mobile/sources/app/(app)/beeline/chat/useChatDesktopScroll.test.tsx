@@ -4,7 +4,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { createTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
-import { useChatDesktopScroll } from './useChatDesktopScroll';
+import { useChatDesktopScroll, useChatDesktopScrollLayout } from './useChatDesktopScroll';
 import { useChatTranscriptLanding } from './useChatTranscriptLanding';
 
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
@@ -72,6 +72,7 @@ function desktop() {
     list: () => ({ toNewest, toRow, shiftBy, toOffset: noop, toEstimatedRow: noop }),
     schedule: work => frames.push(work),
   });
+  const layoutOffsets: number[] = [];
   let scroll: () => void;
 
   function Transcript({
@@ -92,14 +93,20 @@ function desktop() {
       noop, messagesRef, false, () => true, false, messages.at(-1)?.id ?? null,
       messages, messagesRef, messages, messages, noop, observerRef, contentRef, noop, noop, noop,
     ]);
-    const [, canScroll, , , , restoreAnchor, , , , , setViewport, onScroll, setContent, rowRef] =
-      scrollBindings;
+    const [
+      , canScroll, , , , restoreAnchor, , , , , setViewport, onScroll, setContent, rowRef, ,
+      commitDesktopScroll,
+    ] = scrollBindings;
     useChatTranscriptLanding([
       controller, noop, true, restoreAnchor, messages, null, false, firstUnread, messageAnchor,
       'desktop-test', noop, liveDrafts, { call: null }, messages, undefined, undefined, undefined,
       { current: null }, { current: new Map() }, canScroll, null, '', null, noop, false, 'idle',
       viewportRef, noop,
     ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+    useChatDesktopScrollLayout(commitDesktopScroll);
+    useLayoutEffect(() => {
+      layoutOffsets.push(viewport.scrollTop);
+    });
     useLayoutEffect(() => {
       scroll = () => onScroll({ currentTarget: viewportRef.current! });
     }, [onScroll]);
@@ -113,7 +120,7 @@ function desktop() {
   }
 
   return {
-    viewport, frames, toNewest, toRow, shiftBy, controller,
+    viewport, frames, toNewest, toRow, shiftBy, controller, layoutOffsets,
     scroll: () => scroll(),
     resize: (target: 'viewport' | 'content') => {
       for (const observer of observers) observer.resize(target === 'viewport' ? viewport : content);
@@ -135,15 +142,15 @@ function desktop() {
   };
 }
 
-it('opens and follows new rows without waiting for a scroll frame or resize notification', async () => {
+it('opens and follows new rows synchronously during their layout commits', async () => {
   const chat = desktop();
   await chat.render({ messages: [] });
   expect(chat.toNewest).not.toHaveBeenCalled();
   await chat.render();
-  expect(chat.viewport.scrollTop).toBe(1000);
+  expect(chat.layoutOffsets.at(-1)).toBe(1000);
   chat.viewport.scrollHeight += 81;
   await chat.render({ messages: [...openingRows, row('live')] });
-  expect(chat.viewport.scrollTop).toBe(1081);
+  expect(chat.layoutOffsets.at(-1)).toBe(1081);
   expect(chat.toNewest).toHaveBeenCalledTimes(2);
 });
 
@@ -192,9 +199,10 @@ it('keeps the reading row through an arrival, composer growth and older history'
   expect(chat.toNewest).not.toHaveBeenCalled();
 });
 
-it('yields to an unread landing registered later in the same commit', async () => {
+it('yields to an unread landing registered earlier in the same commit', async () => {
   const chat = desktop();
   await chat.render({ firstUnread: 'unread' });
+  expect(chat.layoutOffsets.at(-1)).toBe(0);
   chat.resize('viewport');
   expect(chat.toNewest).not.toHaveBeenCalled();
   for (const frame of chat.frames) frame();

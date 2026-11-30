@@ -39,6 +39,11 @@ type Props = [
   loadOlderTranscriptMessages: () => void,
 ];
 
+// Call after useChatTranscriptLanding so its requests own the opening layout.
+export function useChatDesktopScrollLayout(commitDesktopScroll: () => void) {
+  useLayoutEffect(commitDesktopScroll);
+}
+
 export function useChatDesktopScroll([
   desktopScrollNodeRef, scrollController, messageAnchorId, decodedId, desktopTranscript,
   transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor,
@@ -62,6 +67,7 @@ export function useChatDesktopScroll([
   setDesktopContentNode: (node: HTMLElement | null) => void,
   getDesktopRowRefCallback: (id: string) => (node: HTMLElement | null) => void,
   observeVisibleTranscriptMessages: ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[]; }) => void,
+  commitDesktopScroll: () => void,
 ] {
 
   // Row DOM nodes by message id, for id-based jumps (notification anchor,
@@ -268,21 +274,15 @@ export function useChatDesktopScroll([
     return true;
   }, [desktopScrollNodeRef, scrollController]);
 
-  useLayoutEffect(() => {
+  function commitDesktopScroll() {
     if (!desktopTranscript || transcriptMessages.length === 0 ||
       (messageAnchorId && !newMessageHasObservedVisibility)
     ) return;
 
-    // The next layout effects can register an unread landing for these rows.
     // The composer also measures at its minimum height on each commit, which
     // can clamp scrollTop even when the final viewport size has not changed.
-    // Recheck after those effects, before the browser paints.
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled && !followDesktopTail()) restoreDesktopReadingAnchor();
-    });
-    return () => { cancelled = true; };
-  });
+    if (!followDesktopTail()) restoreDesktopReadingAnchor();
+  }
 
   const observeDesktopResize = useCallback(() => {
     desktopContentObserverRef.current?.disconnect();
@@ -414,5 +414,6 @@ export function useChatDesktopScroll([
     raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource,
     arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll,
     setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages,
+    commitDesktopScroll,
   ];
 }
