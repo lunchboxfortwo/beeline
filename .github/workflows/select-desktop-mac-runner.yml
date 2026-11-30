@@ -1,0 +1,48 @@
+name: Select macOS desktop runner
+on:
+  workflow_call:
+    secrets:
+      BEELINE_GITHUB_APP_ID:
+        required: false
+      BEELINE_GITHUB_APP_PRIVATE_KEY:
+        required: false
+    outputs:
+      labels:
+        value: ${{ jobs.select.outputs.labels }}
+permissions:
+  contents: read
+jobs:
+  select:
+    name: Check donymac availability
+    runs-on: ubuntu-latest
+    outputs:
+      labels: ${{ steps.runner.outputs.labels }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select an idle Mac or use hosted macOS
+        id: runner
+        shell: bash
+        env:
+          GITHUB_APP_ID: ${{ secrets.BEELINE_GITHUB_APP_ID }}
+          GITHUB_APP_PRIVATE_KEY: ${{ secrets.BEELINE_GITHUB_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          labels='["macos-latest"]'
+          if token=$(timeout 10s node packages/scripts/github-app-installation-token.mjs --runner-inventory); then
+            echo "::add-mask::$token"
+            unset GITHUB_APP_PRIVATE_KEY
+            if inventory=$(GH_TOKEN="$token" timeout 12s gh api --paginate --slurp \
+                "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100") &&
+              jq -e 'any(.[].runners[]; .name == "donymac-desktop" and
+                .status == "online" and .busy == false and
+                ((["self-hosted", "macOS", "ARM64", "donymac"] - [.labels[].name]) | length == 0))' \
+                <<< "$inventory" >/dev/null; then
+              labels='["self-hosted","macOS","ARM64","donymac"]'
+            fi
+          else
+            echo "::warning::Could not mint a runner inventory token."
+          fi
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+          echo "macOS desktop runner: $labels" | tee -a "$GITHUB_STEP_SUMMARY"

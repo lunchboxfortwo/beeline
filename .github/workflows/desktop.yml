@@ -34,6 +34,12 @@ on:
         required: false
         type: string
     secrets:
+      BEELINE_GITHUB_APP_ID:
+        description: Beeline GitHub App ID for runner inventory access
+        required: false
+      BEELINE_GITHUB_APP_PRIVATE_KEY:
+        description: Beeline GitHub App private key for minting a runner inventory token
+        required: false
       APPLE_CERTIFICATE:
         description: Base64-encoded Developer ID Application .p12
         required: false
@@ -113,12 +119,19 @@ jobs:
         working-directory: apps/mobile
         run: npm run tauri:icons:check
         if: steps.changes.outputs.run == 'true'
+  select_mac_runner:
+    if: github.repository == 'lunchboxfortwo/beeline' && (github.event_name == 'workflow_dispatch' || inputs.release_sha != '')
+    uses: ./.github/workflows/select-desktop-mac-runner.yml
+    secrets:
+      BEELINE_GITHUB_APP_ID: ${{ secrets.BEELINE_GITHUB_APP_ID }}
+      BEELINE_GITHUB_APP_PRIVATE_KEY: ${{ secrets.BEELINE_GITHUB_APP_PRIVATE_KEY }}
   build:
     name: DESKTOP BUILD (${{ matrix.label }})
     needs:
       - icons
+      - select_mac_runner
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.icons.result == 'success' || inputs.release_sha != '') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON(matrix.label == 'macos-universal' && needs.select_mac_runner.outputs.labels || format('["{0}"]', matrix.os)) }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -142,6 +155,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_sha || github.event.pull_request.head.sha || github.sha }}
+          clean: true
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -198,10 +213,18 @@ jobs:
           MACOS_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
         run: |
           set -euo pipefail
-          certificate_path="$RUNNER_TEMP/certificate.p12"
-          keychain_path="$RUNNER_TEMP/build.keychain"
+          umask 077
+          signing_dir="$RUNNER_TEMP/beeline-desktop-signing"
+          mkdir "$signing_dir"
+          certificate_path="$signing_dir/certificate.p12"
+          keychain_path="$signing_dir/build.keychain-db"
           keychain_password=$(openssl rand -base64 32)
-          key_path="$RUNNER_TEMP/AuthKey_${MACOS_ASC_KEY_ID}.p8"
+          key_path="$signing_dir/AuthKey_${MACOS_ASC_KEY_ID}.p8"
+          existing_keychains=$(security list-keychains -d user)
+          keychains=()
+          while IFS='"' read -r _ path _; do
+            if [[ -n "$path" ]]; then keychains+=("$path"); fi
+          done <<< "$existing_keychains"
           printf '%s' "$MACOS_APPLE_CERTIFICATE" | base64 -d > "$certificate_path"
           security create-keychain -p "$keychain_password" "$keychain_path"
           security set-keychain-settings -lut 21600 "$keychain_path"
@@ -216,7 +239,7 @@ jobs:
             -s \
             -k "$keychain_password" \
             "$keychain_path"
-          security list-keychains -d user -s "$keychain_path" login.keychain
+          security list-keychains -d user -s "$keychain_path" ${keychains[@]+"${keychains[@]}"}
           security find-identity -v -p codesigning "$keychain_path" | grep -F "$MACOS_APPLE_SIGNING_IDENTITY"
           rm -f "$certificate_path"
           case "$EXPO_ASC_API_KEY_P8" in
@@ -335,6 +358,27 @@ jobs:
           test -n "$log_id" || { echo '::error::DMG notarization returned no log id'; exit 1; }
           echo "Notarization log id: $log_id"
           xcrun stapler staple -v "$dmg"
+      - name: Remove temporary macOS signing credentials
+        if: always() && runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          signing_dir="$RUNNER_TEMP/beeline-desktop-signing"
+          keychain_path="$signing_dir/build.keychain-db"
+          trap 'rm -rf "$signing_dir"' EXIT
+          if [[ -f "$keychain_path" ]]; then
+            security delete-keychain "$keychain_path"
+          fi
+      - name: Verify the bundled macOS executable is universal
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
+          app=$(find "$bundle" -type d -name '*.app' -print -quit)
+          test -n "$app" || { echo '::error::macOS build produced no .app'; exit 1; }
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          binary="$app/Contents/MacOS/$executable"
+          lipo -info "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
+          lipo -verify_arch arm64 x86_64 "$binary"
       - name: Verify the signed and notarized macOS download
         if: steps.macos_signing.outputs.enabled == 'true'
         run: |
