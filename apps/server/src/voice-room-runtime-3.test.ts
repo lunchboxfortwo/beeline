@@ -587,5 +587,10 @@ it('VOICE-BUSY-LIVE: busy agent work never silences the live router', async () =
     await runtime.utterance('human', 'Ruby also check the logs');
     expect(service.dispatch).toHaveBeenCalledTimes(2);
     expect(speech.synthesize).toHaveBeenCalledTimes(1);
+
+    // A failed lookup is not a chosen handoff: the caller gets the call error, not silence.
+    service.config.brain.answer.mockResolvedValueOnce({ text: '', order: true, failed: new Error('Search failed') });
+    await expect(runtime.utterance('human', 'Ruby look up the release date')).rejects.toThrow('Request delivered; voice reply unavailable');
+    expect(service.dispatch).toHaveBeenCalledTimes(3);
   } finally { await runtime.close(); }
 });

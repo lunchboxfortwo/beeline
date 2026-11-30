@@ -208,7 +208,7 @@ it('still delegates a failed search when its spoken acknowledgement also fails',
   const answer = await new OpenRouterVoiceBrain('test', fetcher).answer(
     { id: 'a', name: 'Ruby', handle: 'ruby', soul: '', voice: 'luna' }, [], vi.fn(), new AbortController().signal,
     { announce: async () => { throw new Error('TTS failed'); }, search: async () => { throw new Error('Search failed'); } });
-  expect(answer).toEqual({ text: '', order: true });
+  expect(answer).toEqual({ text: '', order: true, failed: new Error('Search failed') });
 });
 
 it.each([

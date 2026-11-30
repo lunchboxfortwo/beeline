@@ -323,7 +323,11 @@ async function voiceAgentBusy(ctx: VoiceRoomRuntime, agentId: string): Promise<b
       console.info('[voice-router-decision]', JSON.stringify({ traceId, callId: ctx.callId, decision: reply.order ? 'order' : 'answer' }));
       if (generation.signal.aborted || ctx.closed) return;
       // Busy input is already with the working agent; skip a repeated handoff line.
-      if (busyDelivered && reply.order) return;
+      // A failed lookup is not a handoff: report it through the call error.
+      if (busyDelivered && reply.order) {
+        if (reply.failed !== undefined) throw reply.failed;
+        return;
+      }
       let committed = false;
       const commitReply = async () => {
         if (committed) return;
