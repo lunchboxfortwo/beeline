@@ -33,15 +33,15 @@ export function roomIsArchived(room: { readonly archived?: boolean } | undefined
 
 /**
  * A corner's header state is its row in the parent Room's corner record, the
- * same row the Corners screen paints. With no row yet, an archived corner
- * shows archived; anything else shows no state until the row lands.
+ * same row the Corners screen paints. The server's `archived` fact outranks a
+ * row still held as open: that row is stale, so the header shows archived.
+ * Without a row, anything else shows no state until the row lands.
  */
 export function cornerHeaderItem(
   row: CornerDisplayItem | undefined,
   archived: boolean,
 ): CornerDisplayItem | undefined {
-  if (row) return row;
-  if (archived)
-    return { ...threadState({ ended: true }), lifecycle: { lifecycle: 'unknown', checks: 'unknown' } };
-  return undefined;
+  if (archived && row?.state !== 'archived')
+    return { ...threadState({ ended: true }), lifecycle: row?.lifecycle ?? { lifecycle: 'unknown', checks: 'unknown' } };
+  return row;
 }
