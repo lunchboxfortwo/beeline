@@ -17,6 +17,7 @@ import {
   subscribeArtifactBytesPurge,
 } from '@/buzz/artifact-link';
 import {
+  invalidatePreparedArtifactImageUri,
   peekPreparedArtifactImage,
   reportPreparedArtifactImageSize,
   retainPreparedArtifactImage,
@@ -119,11 +120,17 @@ export function ArtifactImage({
     targetKey: string;
     source: ImageSource | null;
     failed: boolean;
-  }>(() => ({
-    targetKey,
-    source: peekPreparedArtifactImage(attachment, { preview }),
-    failed: false,
-  }));
+    fromWarmCache: boolean;
+  }>(() => {
+    const peeked = peekPreparedArtifactImage(attachment, { preview });
+    return {
+      targetKey,
+      source: peeked,
+      failed: false,
+      fromWarmCache: Boolean(peeked),
+    };
+  });
+  const warmErrorRecoveryRef = useRef<(() => void) | undefined>(undefined);
 
   // A fresh Room DTO is not new byte demand. Only fields used by the byte
   // owner can replace this read; recovery only consumes a failed read's handoff.
@@ -134,22 +141,25 @@ export function ArtifactImage({
     const controller = new AbortController();
     const currentAttachment = attachmentRef.current;
     reread.current = undefined;
+    warmErrorRecoveryRef.current = undefined;
     const stopPurge = subscribeArtifactBytesPurge(currentAttachment, () => {
       reread.current = undefined;
+      warmErrorRecoveryRef.current = undefined;
       controller.abort();
       retained?.release();
       retained = null;
       releaseArtifactImageSource(loaded);
       loaded = null;
-      setViewState({ targetKey, source: null, failed: true });
+      setViewState({ targetKey, source: null, failed: true, fromWarmCache: false });
     });
     const read = (afterRecovery = false) => {
-      setViewState({ targetKey, source: null, failed: false });
+      warmErrorRecoveryRef.current = undefined;
+      setViewState({ targetKey, source: null, failed: false, fromWarmCache: false });
       void artifactImageSource(currentAttachment, { signal: controller.signal, preview })
         .then((next) => {
           loaded = next;
           if (live && !controller.signal.aborted) {
-            setViewState({ targetKey, source: next, failed: false });
+            setViewState({ targetKey, source: next, failed: false, fromWarmCache: false });
           } else {
             releaseArtifactImageSource(next);
           }
@@ -160,6 +170,7 @@ export function ArtifactImage({
             targetKey,
             source: null,
             failed: cause instanceof ArtifactByteError || Boolean(appReadErrorCopy(cause)),
+            fromWarmCache: false,
           });
           if (!afterRecovery) reread.current = () => read(true);
         });
@@ -167,16 +178,25 @@ export function ArtifactImage({
     const warm = retainPreparedArtifactImage(currentAttachment, { preview });
     if (warm) {
       retained = warm;
+      warmErrorRecoveryRef.current = () => {
+        if (!live || controller.signal.aborted) return;
+        warmErrorRecoveryRef.current = undefined;
+        invalidatePreparedArtifactImageUri(warm.uri);
+        retained?.release();
+        retained = null;
+        read();
+      };
       setViewState((previous) =>
-        previous.targetKey === targetKey && previous.source?.uri === warm.uri && !previous.failed
+        previous.targetKey === targetKey && previous.source?.uri === warm.uri && !previous.failed && previous.fromWarmCache
           ? previous
-          : { targetKey, source: { uri: warm.uri }, failed: false },
+          : { targetKey, source: { uri: warm.uri }, failed: false, fromWarmCache: true },
       );
     } else {
       read();
     }
     return () => {
       reread.current = undefined;
+      warmErrorRecoveryRef.current = undefined;
       live = false;
       controller.abort();
       stopPurge();
@@ -210,7 +230,13 @@ export function ArtifactImage({
     <ArtifactRaster
       label={attachment.title ?? attachment.name}
       onLoadImageSize={onLoadImageSize}
-      onError={() => setViewState({ targetKey, source: null, failed: true })}
+      onError={() => {
+        if (warmErrorRecoveryRef.current) {
+          warmErrorRecoveryRef.current();
+          return;
+        }
+        setViewState({ targetKey, source: null, failed: true, fromWarmCache: false });
+      }}
       fit={fit}
       source={source}
       testID={testID}

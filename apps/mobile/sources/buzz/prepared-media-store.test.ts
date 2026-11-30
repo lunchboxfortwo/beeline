@@ -144,6 +144,85 @@ describe('PreparedMediaStore', () => {
     });
   });
 
+  it('keeps overlapping referenced versions of the same object alive until release and revokes all versions on purge', async () => {
+    let seq = 0;
+    const createObjectURL = vi.fn(() => `blob:ver/${++seq}`);
+    const revokeObjectURL = vi.fn();
+    const decodeImage = vi.fn(async () => ({ width: 50, height: 50 }));
+
+    const store = new PreparedMediaStore(
+      { maxItems: 1, maxEncodedBytes: 1024 * 1024, maxDecodedPixelBytes: 1024 * 1024 },
+      { createObjectURL, revokeObjectURL, decodeImage },
+    );
+
+    const k1 = keyFor('shared-img', { version: 'v1' });
+    const k2 = keyFor('shared-img', { version: 'v2' });
+    const k3 = keyFor('shared-img', { version: 'v3' });
+
+    const first = store.acquireWebBlob(k1, {
+      parentId: 'shared-img', bytes: new Uint8Array([1, 2]), mimeType: 'image/png',
+    });
+    const second = store.acquireWebBlob(k2, {
+      parentId: 'shared-img', bytes: new Uint8Array([3, 4]), mimeType: 'image/png',
+    });
+    await Promise.resolve();
+
+    // Acquiring v2 must NOT revoke v1 while v1 is still referenced.
+    expect(first.uri).toBe('blob:ver/1');
+    expect(second.uri).toBe('blob:ver/2');
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    expect(store.peekSync(k1)).toEqual({ uri: 'blob:ver/1' });
+    expect(store.peekSync(k2)).toEqual({ uri: 'blob:ver/2' });
+
+    // Releasing v1 under maxItems=1 evicts and revokes only v1; v2 stays live.
+    first.release();
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:ver/1');
+    expect(store.peekSync(k1)).toBeNull();
+    expect(store.peekSync(k2)).toEqual({ uri: 'blob:ver/2' });
+
+    // Acquiring v3 while v2 is still referenced keeps both live until purge revokes both.
+    const third = store.acquireWebBlob(k3, {
+      parentId: 'shared-img', bytes: new Uint8Array([5, 6]), mimeType: 'image/png',
+    });
+    await Promise.resolve();
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(store.peekSync(k2)).toEqual({ uri: 'blob:ver/2' });
+    expect(store.peekSync(k3)).toEqual({ uri: 'blob:ver/3' });
+
+    store.purge(new Set(['shared-img']));
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:ver/2');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:ver/3');
+    expect(store.diagnostics().blobUrls).toBe(0);
+    second.release();
+    third.release();
+  });
+
+  it('invalidates only matching native handles on disk key eviction without touching Web blobs', async () => {
+    const revokeObjectURL = vi.fn();
+    const store = new PreparedMediaStore(
+      {},
+      { createObjectURL: () => 'blob:keep/1', revokeObjectURL, decodeImage: async () => ({ width: 20, height: 20 }) },
+    );
+    const nativeA = keyFor('nat-a');
+    const nativeB = keyFor('nat-b');
+    const webC = keyFor('web-c');
+    store.registerNativeUri(nativeA, { parentId: 'nat-a', diskKey: 'disk-a', uri: 'file:///a.png', encodedBytes: 100 });
+    store.registerNativeUri(nativeB, { parentId: 'nat-b', diskKey: 'disk-b', uri: 'file:///b.png', encodedBytes: 100 });
+    store.acquireWebBlob(webC, { parentId: 'web-c', bytes: new Uint8Array([1]), mimeType: 'image/png' });
+    await Promise.resolve();
+
+    store.invalidateNativeDiskKeys(['disk-a']);
+    expect(store.peekSync(nativeA)).toBeNull();
+    expect(store.peekSync(nativeB)).toEqual({ uri: 'file:///b.png' });
+    expect(store.peekSync(webC)).toEqual({ uri: 'blob:keep/1' });
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+
+    store.invalidateNativeDiskKeys(null);
+    expect(store.peekSync(nativeB)).toBeNull();
+    expect(store.peekSync(webC)).toEqual({ uri: 'blob:keep/1' });
+  });
+
   it('evicts oversized zero-ref images when actual dimensions exceed decoded pixel budget', async () => {
     const revokeObjectURL = vi.fn();
     const store = new PreparedMediaStore(

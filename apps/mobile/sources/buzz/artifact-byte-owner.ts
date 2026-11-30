@@ -27,16 +27,20 @@ export type ArtifactByteOptions = Readonly<{
 
 type Details = { format: string; objectId: string; parentId: string; size?: number };
 const details = new Map<string, Details>();
-const store = createArtifactByteStore(key => details.get(key) ?? { format: 'bin' });
+const listeners = new Set<(ids: ReadonlySet<string> | null) => void>();
+const watchedIds = new Map<string, number>();
+let epoch = 0;
+let lastResolvedPrincipal: { sessionEpoch: number; principal: string } | null = null;
+let onDiskEvict: (keys: readonly string[] | null) => void = () => {};
+const store = createArtifactByteStore(
+  key => details.get(key) ?? { format: 'bin' },
+  keys => onDiskEvict(keys),
+);
 const cache: ImmutableByteCache = new ImmutableByteCache(store, async (address, bytes, signal): Promise<boolean> => {
   const size = details.get(cache.key(address))?.size;
   return (size === undefined || bytes.byteLength === size) &&
     (!/^[a-f0-9]{64}$/.test(address.version) || await artifactByteDigest(bytes, signal) === address.version);
 });
-const listeners = new Set<(ids: ReadonlySet<string> | null) => void>();
-const watchedIds = new Map<string, number>();
-let epoch = 0;
-let lastResolvedPrincipal: { sessionEpoch: number; principal: string } | null = null;
 
 function formatOf(mime: string): string {
   if (mime === 'application/pdf') return 'pdf';
@@ -107,6 +111,7 @@ export function peekArtifactSessionContext(): { origin: string; principal: strin
 const preparedMediaBinding = bindPreparedMediaSession({
   peekContext: peekArtifactSessionContext,
 });
+onDiskEvict = keys => preparedMediaBinding.onDiskEvict(keys);
 
 cache.subscribePurge(keys => {
   const ids = keys && new Set(keys.flatMap(key => { const held = details.get(key); return held ? [held.objectId, held.parentId] : []; }));
@@ -201,8 +206,18 @@ export async function readArtifactObject(
   };
 }
 
-export async function artifactObjectLocalUri(key: string): Promise<string> {
-  const uri = await store.localUri(key).catch(cause => { throw new ArtifactByteError(cause); });
+export async function artifactObjectLocalUri(
+  key: string,
+  bytes?: Uint8Array,
+  signal?: AbortSignal,
+): Promise<string> {
+  let uri = await store.localUri(key).catch(cause => { throw new ArtifactByteError(cause); });
+  if (!uri && bytes) {
+    // Disk LRU eviction can drop a file while bytes remain warm in RAM;
+    // re-persist the verified bytes to obtain a fresh local file URI.
+    await store.set(key, bytes, signal).catch(cause => { throw new ArtifactByteError(cause); });
+    uri = await store.localUri(key).catch(cause => { throw new ArtifactByteError(cause); });
+  }
   if (!uri) throw new ArtifactByteError(new Error('The file could not be saved to the local cache.'));
   return uri;
 }

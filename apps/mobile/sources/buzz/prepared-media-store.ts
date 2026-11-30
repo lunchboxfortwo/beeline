@@ -87,12 +87,14 @@ type PreparedEntry = {
   objectId: string;
   parentId: string;
   version: string;
+  diskKey?: string;
   uri: string;
   kind: 'native' | 'blob';
   encodedBytes: number;
   decodedPixelBytes: number;
   refCount: number;
   warm: boolean;
+  retired: boolean;
   revoked: boolean;
 };
 
@@ -102,7 +104,14 @@ export const DEFAULT_MAX_PREPARED_DECODED_PIXEL_BYTES = 64 * 1024 * 1024;
 const UNKNOWN_DIMENSION_PIXEL_FLOOR = 64 * 1024;
 
 function mapKeyOf(key: PreparedMediaKey): string {
-  return JSON.stringify([key.origin, key.principal, key.sessionEpoch, key.objectId, key.variant]);
+  return JSON.stringify([
+    key.origin,
+    key.principal,
+    key.sessionEpoch,
+    key.objectId,
+    key.variant,
+    key.version ?? key.objectId,
+  ]);
 }
 
 function estimateDecodedPixelBytes(
@@ -156,6 +165,7 @@ function defaultDecodeImage(url: string): Promise<{ width?: number; height?: num
 export class PreparedMediaStore {
   private readonly entries = new Map<string, PreparedEntry>();
   private readonly entriesByUri = new Map<string, PreparedEntry>();
+  private readonly retiredEntries = new Set<PreparedEntry>();
   private readonly maxItems: number;
   private readonly maxEncodedBytes: number;
   private readonly maxDecodedPixelBytes: number;
@@ -216,7 +226,7 @@ export class PreparedMediaStore {
       if (params.initialRef !== false) existing.refCount += 1;
       return this.makeHandle(existing, params.initialRef !== false);
     }
-    if (existing) this.removeEntry(existing, true);
+    if (existing) this.retireOrRemove(existing);
 
     const uri = this.createObjectURL(new Blob([params.bytes as unknown as BlobPart], { type: params.mimeType }));
     const encodedBytes = params.bytes.byteLength;
@@ -232,6 +242,7 @@ export class PreparedMediaStore {
       decodedPixelBytes,
       refCount: params.initialRef === false ? 0 : 1,
       warm: false,
+      retired: false,
       revoked: false,
     };
     this.insertEntry(entry);
@@ -267,6 +278,7 @@ export class PreparedMediaStore {
     key: PreparedMediaKey,
     params: Readonly<{
       parentId: string;
+      diskKey?: string;
       uri: string;
       encodedBytes: number;
       width?: number;
@@ -278,11 +290,12 @@ export class PreparedMediaStore {
     const version = key.version ?? key.objectId;
     const existing = this.entries.get(mapKey);
     if (existing && !existing.revoked && existing.kind === 'native' && existing.version === version && existing.uri === params.uri) {
+      if (params.diskKey) existing.diskKey = params.diskKey;
       this.touch(existing);
       if (params.initialRef !== false) existing.refCount += 1;
       return this.makeHandle(existing, params.initialRef !== false);
     }
-    if (existing) this.removeEntry(existing, true);
+    if (existing) this.retireOrRemove(existing);
 
     const decodedPixelBytes = estimateDecodedPixelBytes(params.width, params.height, params.encodedBytes);
     const entry: PreparedEntry = {
@@ -290,12 +303,14 @@ export class PreparedMediaStore {
       objectId: key.objectId,
       parentId: params.parentId,
       version,
+      ...(params.diskKey ? { diskKey: params.diskKey } : {}),
       uri: params.uri,
       kind: 'native',
       encodedBytes: params.encodedBytes,
       decodedPixelBytes,
       refCount: params.initialRef === false ? 0 : 1,
       warm: true,
+      retired: false,
       revoked: false,
     };
     if (
@@ -326,17 +341,43 @@ export class PreparedMediaStore {
     this.evictIfNeeded();
   }
 
+  /**
+   * Drop warm native `file://` handles whose backing files were evicted or
+   * removed from the owned disk store, so the next mount rereads safely.
+   */
+  invalidateNativeDiskKeys(diskKeys: readonly string[] | null): void {
+    const keySet = diskKeys ? new Set(diskKeys) : null;
+    for (const entry of [...this.entries.values(), ...this.retiredEntries]) {
+      if (entry.kind !== 'native') continue;
+      if (!keySet || (entry.diskKey !== undefined && keySet.has(entry.diskKey))) {
+        this.removeEntry(entry, false);
+      }
+    }
+  }
+
+  /** Drop a specific handle (e.g. after an out-of-band OS cache eviction triggered onError). */
+  invalidateUri(uri: string): void {
+    const entry = this.entriesByUri.get(uri);
+    if (!entry) return;
+    if (entry.kind === 'native') {
+      this.removeEntry(entry, false);
+      return;
+    }
+    this.retireOrRemove(entry);
+  }
+
   /** Purge matching object IDs (or everything when `null`), revoking all purged `blob:` URLs. */
   purge(objectIds: ReadonlySet<string> | null): void {
+    const all = [...this.entries.values(), ...this.retiredEntries];
     if (!objectIds) {
-      for (const entry of [...this.entries.values()]) {
+      for (const entry of all) {
         this.removeEntry(entry, true);
       }
       this.totalEncodedBytes = 0;
       this.totalDecodedPixelBytes = 0;
       return;
     }
-    for (const entry of [...this.entries.values()]) {
+    for (const entry of all) {
       if (objectIds.has(entry.objectId) || objectIds.has(entry.parentId)) {
         this.removeEntry(entry, true);
       }
@@ -354,6 +395,9 @@ export class PreparedMediaStore {
     let blobUrls = 0;
     for (const entry of this.entries.values()) {
       if (entry.warm) warmItems += 1;
+      if (entry.kind === 'blob' && !entry.revoked) blobUrls += 1;
+    }
+    for (const entry of this.retiredEntries) {
       if (entry.kind === 'blob' && !entry.revoked) blobUrls += 1;
     }
     return {
@@ -377,8 +421,26 @@ export class PreparedMediaStore {
     };
   }
 
+  private retireOrRemove(entry: PreparedEntry): void {
+    if (entry.refCount <= 0) {
+      this.removeEntry(entry, true);
+      return;
+    }
+    if (this.entries.get(entry.mapKey) === entry) {
+      this.entries.delete(entry.mapKey);
+      this.totalEncodedBytes = Math.max(0, this.totalEncodedBytes - entry.encodedBytes);
+      this.totalDecodedPixelBytes = Math.max(0, this.totalDecodedPixelBytes - entry.decodedPixelBytes);
+    }
+    entry.retired = true;
+    this.retiredEntries.add(entry);
+  }
+
   private releaseEntry(entry: PreparedEntry): void {
     if (entry.refCount > 0) entry.refCount -= 1;
+    if (entry.retired) {
+      if (entry.refCount === 0) this.removeEntry(entry, true);
+      return;
+    }
     if (
       !entry.revoked &&
       entry.refCount === 0 &&
@@ -404,7 +466,9 @@ export class PreparedMediaStore {
 
   private updateDecodedBytes(entry: PreparedEntry, width: number, height: number): void {
     const next = estimateDecodedPixelBytes(width, height, entry.encodedBytes);
-    this.totalDecodedPixelBytes = Math.max(0, this.totalDecodedPixelBytes - entry.decodedPixelBytes + next);
+    if (!entry.retired) {
+      this.totalDecodedPixelBytes = Math.max(0, this.totalDecodedPixelBytes - entry.decodedPixelBytes + next);
+    }
     entry.decodedPixelBytes = next;
   }
 
@@ -414,6 +478,7 @@ export class PreparedMediaStore {
       this.totalEncodedBytes = Math.max(0, this.totalEncodedBytes - entry.encodedBytes);
       this.totalDecodedPixelBytes = Math.max(0, this.totalDecodedPixelBytes - entry.decodedPixelBytes);
     }
+    this.retiredEntries.delete(entry);
     if (this.entriesByUri.get(entry.uri) === entry) {
       this.entriesByUri.delete(entry.uri);
     }
@@ -483,12 +548,16 @@ export function bindPreparedMediaSession(hooks: Readonly<{
   peekContext: () => PreparedMediaSessionContext | null;
 }>): {
   onPurge(ids: ReadonlySet<string> | null): void;
+  onDiskEvict(diskKeys: readonly string[] | null): void;
   onSessionBoundary(): void;
 } {
   sessionContextReader = hooks.peekContext;
   return {
     onPurge(ids) {
       preparedMediaStore.purge(ids);
+    },
+    onDiskEvict(diskKeys) {
+      preparedMediaStore.invalidateNativeDiskKeys(diskKeys);
     },
     onSessionBoundary() {
       cancelAllWarming();
@@ -547,6 +616,10 @@ export function retainPreparedArtifactImage(
 
 export function reportPreparedArtifactImageSize(uri: string, width: number, height: number): void {
   preparedMediaStore.reportDimensions(uri, width, height);
+}
+
+export function invalidatePreparedArtifactImageUri(uri: string): void {
+  preparedMediaStore.invalidateUri(uri);
 }
 
 export type OpeningRasterCandidateMessage = Readonly<{

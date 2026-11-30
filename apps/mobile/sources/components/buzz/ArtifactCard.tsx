@@ -22,6 +22,7 @@ import {
   fetchArtifactText,
 } from '@/buzz/artifact-link';
 import {
+  invalidatePreparedArtifactImageUri,
   peekPreparedArtifactImage,
   retainPreparedArtifactImage,
   type RetainedPreparedMedia,
@@ -377,6 +378,7 @@ export function ArtifactSandboxPreview({
   );
   const [failed, setFailed] = useState(false);
   const [renderDocument, setRenderDocument] = useState(false);
+  const warmErrorRecoveryRef = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     let live = true;
     let loaded: Awaited<ReturnType<typeof artifactImageSource>> | null = null;
@@ -384,8 +386,10 @@ export function ArtifactSandboxPreview({
     const controller = new AbortController();
     const currentAttachment = attachmentRef.current;
     reread.current = undefined;
+    warmErrorRecoveryRef.current = undefined;
     const stopPurge = subscribeArtifactBytesPurge(currentAttachment, () => {
       reread.current = undefined;
+      warmErrorRecoveryRef.current = undefined;
       controller.abort();
       retained?.release();
       retained = null;
@@ -396,6 +400,7 @@ export function ArtifactSandboxPreview({
       setFailed(true);
     });
     const read = (afterRecovery = false) => {
+      warmErrorRecoveryRef.current = undefined;
       setFailed(false);
       setSource(null);
       setRenderDocument(false);
@@ -419,6 +424,14 @@ export function ArtifactSandboxPreview({
     const warm = retainPreparedArtifactImage(currentAttachment, { preview: true, thumbnail: true });
     if (warm) {
       retained = warm;
+      warmErrorRecoveryRef.current = () => {
+        if (!live || controller.signal.aborted) return;
+        warmErrorRecoveryRef.current = undefined;
+        invalidatePreparedArtifactImageUri(warm.uri);
+        retained?.release();
+        retained = null;
+        read();
+      };
       setFailed(false);
       setRenderDocument(false);
       setSource({ uri: warm.uri });
@@ -427,6 +440,7 @@ export function ArtifactSandboxPreview({
     }
     return () => {
       reread.current = undefined;
+      warmErrorRecoveryRef.current = undefined;
       live = false;
       controller.abort();
       stopPurge();
@@ -438,7 +452,21 @@ export function ArtifactSandboxPreview({
     <PreviewFailed />
   );
   if (renderDocument) return <ArtifactDocumentPreview attachment={attachment} format={format} />;
-  if (source) return <YStack height={ARTIFACT_MAX_PREVIEW_HEIGHT} testID="artifact-preview-snapshot"><ArtifactRaster source={source} fit="cover" onError={() => setFailed(true)} /></YStack>;
+  if (source) return (
+    <YStack height={ARTIFACT_MAX_PREVIEW_HEIGHT} testID="artifact-preview-snapshot">
+      <ArtifactRaster
+        source={source}
+        fit="cover"
+        onError={() => {
+          if (warmErrorRecoveryRef.current) {
+            warmErrorRecoveryRef.current();
+            return;
+          }
+          setFailed(true);
+        }}
+      />
+    </YStack>
+  );
   return <PreviewLoading />;
 }
 

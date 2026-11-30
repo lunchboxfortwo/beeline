@@ -228,4 +228,28 @@ describe('synchronous Frame-1 warm ArtifactImage mount and cell recycling', () =
     expect(tree!.root.findByProps({ testID: 'artifact-image-failed' })).toBeDefined();
     expect(host.image).not.toHaveBeenCalled();
   });
+
+  it('rereads once via artifactImageSource if a warm native file fails onError, then settles on a second error', async () => {
+    host.image.mockResolvedValueOnce({ uri: 'file:///cache/a-refreshed.png' });
+    await act(async () => {
+      tree = create(<ArtifactImage attachment={fileA} fit="cover" testID="warm-image" />);
+    });
+    expect(tree!.root.findByType('Image').props.source).toEqual({ uri: 'file:///cache/a.png' });
+    expect(host.image).not.toHaveBeenCalled();
+
+    // Missing disk file triggers onError -> invalidates stale warm URI and rereads once.
+    await act(async () => {
+      tree!.root.findByType('Image').props.onError();
+    });
+    expect(host.image).toHaveBeenCalledTimes(1);
+    expect(preparedMediaStore.peekSync({ ...session, objectId: idA, variant: 'original', version: idA })).toBeNull();
+    expect(tree!.root.findByType('Image').props.source).toEqual({ uri: 'file:///cache/a-refreshed.png' });
+
+    // A decode failure on the freshly loaded image settles to failed without looping.
+    await act(async () => {
+      tree!.root.findByType('Image').props.onError();
+    });
+    expect(host.image).toHaveBeenCalledTimes(1);
+    expect(tree!.root.findByProps({ testID: 'artifact-image-failed' })).toBeDefined();
+  });
 });

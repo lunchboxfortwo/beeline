@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   openExternalUrl: vi.fn(),
   writeAsStringAsync: vi.fn(),
   platformOS: { value: 'ios' as 'ios' | 'android' | 'web' },
+  disk: new Map<string, Uint8Array>(),
+  diskSet: vi.fn(),
+  onDiskDelete: undefined as ((keys: readonly string[] | null) => void) | undefined,
 }));
 
 vi.mock('react-native', () => ({
@@ -28,14 +31,26 @@ vi.mock('@/auth/buzz-identity-storage', () => ({
   peekBuzzViewerContext: () => ({ relayUrl: mocks.monolithUrl, viewerPubkey: 'synthetic-reader' }),
 }));
 vi.mock('./artifact-byte-store', () => ({
-  createArtifactByteStore: () => ({
-    get: async () => null,
-    set: async () => {},
-    remove: async () => {},
-    clear: async () => {},
-    revoke: async () => [],
-    localUri: async () => 'file:///cache/immutable-photo.jpg',
-  }),
+  createArtifactByteStore: (_details?: unknown, onDelete?: (keys: readonly string[] | null) => void) => {
+    mocks.onDiskDelete = onDelete;
+    return {
+      get: async (key: string) => mocks.disk.get(key) ?? null,
+      set: async (key: string, bytes: Uint8Array) => {
+        mocks.diskSet(key, bytes);
+        mocks.disk.set(key, bytes);
+      },
+      remove: async (key: string) => {
+        mocks.disk.delete(key);
+        onDelete?.([key]);
+      },
+      clear: async () => {
+        mocks.disk.clear();
+        onDelete?.(null);
+      },
+      revoke: async () => [],
+      localUri: async (key: string) => (mocks.disk.has(key) ? 'file:///cache/immutable-photo.jpg' : null),
+    };
+  },
 }));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn() }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
@@ -74,6 +89,8 @@ function bytesResponse(bytes: Uint8Array) {
 beforeEach(async () => {
   resetClientState();
   await drain();
+  mocks.disk.clear();
+  mocks.diskSet.mockReset();
   mocks.authorization.mockReset();
   mocks.fetch.mockReset();
   vi.mocked(monolithPhoneOperation).mockReset();
@@ -113,6 +130,30 @@ describe('the authenticated image source', () => {
     expect(mocks.fetch).toHaveBeenCalledWith(`${mocks.monolithUrl}/v1/media/${ID}`, { signal: expect.any(AbortSignal) }, { timeoutMs: 20_000 });
     expect(mocks.authorization).not.toHaveBeenCalled();
     expect(monolithPhoneOperation).not.toHaveBeenCalled();
+  });
+
+  it('invalidates a warm native handle on disk LRU eviction and cleanly repersists on reopen', async () => {
+    mocks.fetch.mockResolvedValue(bytesResponse(new Uint8Array([1, 2, 3])));
+    const file = attachment(`/v1/media/${ID}`);
+    const first = await artifactImageSource(file);
+    expect(first).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
+    expect(peekPreparedArtifactImage(file)).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
+    expect(mocks.diskSet).toHaveBeenCalledTimes(1);
+
+    // Simulate NativeArtifactByteStore.set deleting this file as an LRU victim.
+    const evictedKey = [...mocks.disk.keys()][0]!;
+    mocks.disk.delete(evictedKey);
+    mocks.onDiskDelete?.([evictedKey]);
+
+    // The stale native URI must be evicted immediately so reopen does not paint a deleted file.
+    expect(peekPreparedArtifactImage(file)).toBeNull();
+
+    // Reopening re-persists the file to disk and restores a fresh warm native handle.
+    const reopened = await artifactImageSource(file);
+    expect(reopened).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
+    expect(mocks.disk.has(evictedKey)).toBe(true);
+    expect(mocks.diskSet).toHaveBeenCalledTimes(2);
+    expect(peekPreparedArtifactImage(file)).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
   });
 
   it('never hands the token to a host the stored url named', async () => {

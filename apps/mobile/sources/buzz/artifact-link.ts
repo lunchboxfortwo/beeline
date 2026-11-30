@@ -71,10 +71,11 @@ export async function artifactImageSource(attachment: AttachmentReference, optio
   }
   // Native decodes the exact same authenticated immutable bytes as the web,
   // viewer and save paths. It never starts an untracked Image HTTP request.
-  const uri = await artifactObjectLocalUri(value.key);
+  const uri = await artifactObjectLocalUri(value.key, value.bytes, options.signal);
   if (options.signal?.aborted || !value.isCurrent()) throw new Error('The file is no longer visible.');
   preparedMediaStore.registerNativeUri(mediaKey, {
     parentId: value.parentId,
+    diskKey: value.key,
     uri,
     encodedBytes: value.bytes.byteLength,
     width,
@@ -108,10 +109,11 @@ export async function warmArtifactImageSource(
     });
     return;
   }
-  const uri = await artifactObjectLocalUri(value.key);
+  const uri = await artifactObjectLocalUri(value.key, value.bytes, options.signal);
   if (options.signal?.aborted || !value.isCurrent()) return;
   preparedMediaStore.registerNativeUri(mediaKey, {
     parentId: value.parentId,
+    diskKey: value.key,
     uri,
     encodedBytes: value.bytes.byteLength,
     width,
@@ -175,7 +177,7 @@ export async function fetchArtifactText(attachment: AttachmentReference, options
 }
 export async function artifactLocalUri(attachment: AttachmentReference, options: ArtifactByteOptions = {}): Promise<string> {
   const value = await readObject(attachment, options);
-  const uri = await artifactObjectLocalUri(value.key);
+  const uri = await artifactObjectLocalUri(value.key, value.bytes, options.signal);
   if (options.signal?.aborted || !value.isCurrent()) throw new Error('The file is no longer visible.');
   return uri;
 }
