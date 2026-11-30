@@ -754,10 +754,74 @@ export type StyledCodeSpan<TMeta> = {
   meta: TMeta;
 };
 
+const GRAPHEME_SEGMENTER =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+
+function isCombiningOrJoiner(cp: number): boolean {
+  return (
+    cp === 0x200d ||
+    cp === 0xfe0e ||
+    cp === 0xfe0f ||
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f) ||
+    (cp >= 0x1f3fb && cp <= 0x1f3ff)
+  );
+}
+
+function splitGraphemes(text: string): string[] {
+  if (!text) return [];
+  if (GRAPHEME_SEGMENTER) {
+    return Array.from(GRAPHEME_SEGMENTER.segment(text), (entry) => entry.segment);
+  }
+  const clusters: string[] = [];
+  let joinNext = false;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (clusters.length > 0 && (joinNext || isCombiningOrJoiner(cp))) {
+      clusters[clusters.length - 1] += ch;
+      joinNext = cp === 0x200d;
+    } else {
+      clusters.push(ch);
+      joinNext = false;
+    }
+  }
+  return clusters;
+}
+
+function isWideCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x231a && cp <= 0x23ff) ||
+    (cp >= 0x2600 && cp <= 0x27bf) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
+    (cp >= 0x1f300 && cp <= 0x1faff) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  );
+}
+
+function graphemeCols(cluster: string): number {
+  const cp = cluster.codePointAt(0) ?? 0;
+  if (isWideCodePoint(cp) || cluster.includes('\u200d') || cluster.includes('\ufe0f')) return 2;
+  return 1;
+}
+
 /**
  * Splits one styled monospace source line into visual wrapped rows so native
  * renderers (which lack CSS `text-indent: -2ch`) can apply a +2 ch hanging
- * continuation indent on rows 1..N while preserving syntax and diff spans.
+ * continuation indent on rows 1..N while preserving grapheme boundaries,
+ * source whitespace, and syntax/diff spans.
  */
 export function wrapMonospaceSpans<TMeta>(
   spans: readonly StyledCodeSpan<TMeta>[],
@@ -767,38 +831,48 @@ export function wrapMonospaceSpans<TMeta>(
   const firstLimit = Math.max(8, Math.floor(firstCols));
   const contLimit = Math.max(8, firstLimit - Math.max(0, Math.floor(continuationIndentCols)));
 
-  let totalLen = 0;
-  for (const span of spans) totalLen += span.text.length;
-  if (totalLen === 0) return [[]];
-  if (totalLen <= firstLimit) {
-    return [spans.map((span) => ({ text: span.text, meta: span.meta }))];
-  }
+  type Grapheme = { text: string; cols: number };
+  type Piece = { graphemes: Grapheme[]; cols: number; meta: TMeta };
+  type Group = { kind: 'space' | 'word'; cols: number; pieces: Piece[] };
 
-  type Group = { kind: 'space' | 'word'; len: number; pieces: Array<StyledCodeSpan<TMeta>> };
   const groups: Group[] = [];
+  let totalCols = 0;
+
   for (const span of spans) {
     if (!span.text) continue;
     const parts = span.text.split(/(\s+)/);
     for (const part of parts) {
       if (!part) continue;
       const kind: 'space' | 'word' = /^\s+$/.test(part) ? 'space' : 'word';
+      const graphemes = splitGraphemes(part).map((text) => ({ text, cols: graphemeCols(text) }));
+      let cols = 0;
+      for (const g of graphemes) cols += g.cols;
+      totalCols += cols;
+      const piece: Piece = { graphemes, cols, meta: span.meta };
       const last = groups.at(-1);
       if (last && last.kind === kind) {
-        last.pieces.push({ text: part, meta: span.meta });
-        last.len += part.length;
+        last.pieces.push(piece);
+        last.cols += cols;
       } else {
-        groups.push({ kind, len: part.length, pieces: [{ text: part, meta: span.meta }] });
+        groups.push({ kind, cols, pieces: [piece] });
       }
     }
   }
 
+  if (totalCols === 0) return [[]];
+  if (totalCols <= firstLimit) {
+    return [spans.map((span) => ({ text: span.text, meta: span.meta }))];
+  }
+
   const rows: Array<Array<StyledCodeSpan<TMeta>>> = [];
   let cur: Array<StyledCodeSpan<TMeta>> = [];
-  let curLen = 0;
-  let pendingSpaces: Array<StyledCodeSpan<TMeta>> = [];
-  let pendingSpaceLen = 0;
+  let curCols = 0;
+  let pendingSpaces: Piece[] = [];
+  let pendingSpaceCols = 0;
 
-  const pushSpan = (text: string, meta: TMeta) => {
+  const rowLimit = () => (rows.length === 0 ? firstLimit : contLimit);
+
+  const pushText = (text: string, cols: number, meta: TMeta) => {
     if (!text) return;
     const prev = cur.at(-1);
     if (prev && prev.meta === meta) {
@@ -806,69 +880,75 @@ export function wrapMonospaceSpans<TMeta>(
     } else {
       cur.push({ text, meta });
     }
-    curLen += text.length;
+    curCols += cols;
+  };
+
+  const pushPieceWhole = (piece: Piece) => {
+    let joined = '';
+    for (const g of piece.graphemes) joined += g.text;
+    pushText(joined, piece.cols, piece.meta);
   };
 
   const flushRow = () => {
     rows.push(cur);
     cur = [];
-    curLen = 0;
-    pendingSpaces = [];
-    pendingSpaceLen = 0;
+    curCols = 0;
   };
 
-  const rowLimit = () => (rows.length === 0 ? firstLimit : contLimit);
+  const emitPendingSpaces = () => {
+    if (pendingSpaces.length === 0) return;
+    for (const sp of pendingSpaces) pushPieceWhole(sp);
+    pendingSpaces = [];
+    pendingSpaceCols = 0;
+  };
+
+  const pushPiecesHard = (pieces: readonly Piece[]) => {
+    for (const piece of pieces) {
+      for (const g of piece.graphemes) {
+        if (curCols > 0 && curCols + g.cols > rowLimit()) {
+          flushRow();
+        }
+        pushText(g.text, g.cols, piece.meta);
+      }
+    }
+  };
 
   for (const group of groups) {
     if (group.kind === 'space') {
-      if (curLen === 0) continue;
-      if (curLen + pendingSpaceLen + group.len <= rowLimit()) {
+      if (curCols === 0 && rows.length === 0) {
+        pushPiecesHard(group.pieces);
+        continue;
+      }
+      if (curCols + pendingSpaceCols + group.cols <= rowLimit()) {
         pendingSpaces.push(...group.pieces);
-        pendingSpaceLen += group.len;
+        pendingSpaceCols += group.cols;
       } else {
-        flushRow();
+        emitPendingSpaces();
+        pushPiecesHard(group.pieces);
       }
       continue;
     }
 
-    const limit = rowLimit();
-    if (curLen > 0 && curLen + pendingSpaceLen + group.len <= limit) {
-      for (const sp of pendingSpaces) pushSpan(sp.text, sp.meta);
-      pendingSpaces = [];
-      pendingSpaceLen = 0;
-      for (const piece of group.pieces) pushSpan(piece.text, piece.meta);
+    if (curCols + pendingSpaceCols + group.cols <= rowLimit()) {
+      emitPendingSpaces();
+      for (const piece of group.pieces) pushPieceWhole(piece);
       continue;
     }
 
-    if (curLen > 0) {
+    emitPendingSpaces();
+    if (curCols > 0) {
       flushRow();
     }
 
-    const freshLimit = rowLimit();
-    if (group.len <= freshLimit) {
-      for (const piece of group.pieces) pushSpan(piece.text, piece.meta);
+    if (group.cols <= rowLimit()) {
+      for (const piece of group.pieces) pushPieceWhole(piece);
       continue;
     }
 
-    // Hard-break words longer than an entire row across continuation lines.
-    for (const piece of group.pieces) {
-      let offset = 0;
-      while (offset < piece.text.length) {
-        const remaining = rowLimit() - curLen;
-        if (remaining <= 0) {
-          flushRow();
-          continue;
-        }
-        const slice = piece.text.slice(offset, offset + remaining);
-        pushSpan(slice, piece.meta);
-        offset += slice.length;
-        if (curLen >= rowLimit() && offset < piece.text.length) {
-          flushRow();
-        }
-      }
-    }
+    pushPiecesHard(group.pieces);
   }
 
+  emitPendingSpaces();
   if (cur.length > 0 || rows.length === 0) {
     rows.push(cur);
   }

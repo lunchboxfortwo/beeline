@@ -259,7 +259,7 @@ describe('buildToolSheetPresentation (code viewer & Option A diff)', () => {
     );
   });
 
-  it('wraps long monospace code spans into continuation rows honoring a -2 ch continuation budget without losing token styles', () => {
+  it('wraps long monospace code spans into continuation rows honoring a -2 ch continuation budget without losing token styles, whitespace, or grapheme boundaries', () => {
     const spans = [
       { text: 'const', meta: 'structure' },
       { text: ' fetched = ', meta: 'plain' },
@@ -277,7 +277,7 @@ describe('buildToolSheetPresentation (code viewer & Option A diff)', () => {
     for (const cont of rowTexts.slice(1)) {
       expect(cont.length).toBeLessThanOrEqual(32);
     }
-    expect(rowTexts.join(' ')).toBe(
+    expect(rowTexts.join('')).toBe(
       'const fetched = toolPageLines(page, lookup, { includeRemote: true, preserveOrder: true });',
     );
     expect(rows.flat().filter((s) => s.meta === 'value').map((s) => s.text)).toEqual(['true', 'true']);
@@ -289,5 +289,35 @@ describe('buildToolSheetPresentation (code viewer & Option A diff)', () => {
       'a'.repeat(18),
       'a'.repeat(12),
     ]);
+
+    // Preserves surrogate pairs, multi-codepoint emoji clusters, and combining marks at wrap boundaries.
+    const hasLoneSurrogate = (text: string) =>
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text);
+
+    const emojiRows = wrapMonospaceSpans([{ text: 'abcdefghijk😀suffix', meta: 'value' }], 12, 2);
+    const emojiRowTexts = emojiRows.map((r) => r.map((s) => s.text).join(''));
+    expect(emojiRowTexts.join('')).toBe('abcdefghijk😀suffix');
+    expect(emojiRowTexts.every((r) => !hasLoneSurrogate(r))).toBe(true);
+    expect(emojiRowTexts).toEqual(['abcdefghijk', '😀suffix']);
+
+    const zwjInput = 'abcdefghijk👨‍👩‍👧‍👦end';
+    const zwjRows = wrapMonospaceSpans([{ text: zwjInput, meta: 'value' }], 12, 2);
+    const zwjTexts = zwjRows.map((r) => r.map((s) => s.text).join(''));
+    expect(zwjTexts.join('')).toBe(zwjInput);
+    expect(zwjTexts.every((r) => !hasLoneSurrogate(r))).toBe(true);
+    expect(zwjTexts).toEqual(['abcdefghijk', '👨‍👩‍👧‍👦end']);
+
+    const combiningInput = 'abcdefghijke\u0301suffix';
+    const combiningRows = wrapMonospaceSpans([{ text: combiningInput, meta: 'value' }], 12, 2);
+    const combiningTexts = combiningRows.map((r) => r.map((s) => s.text).join(''));
+    expect(combiningTexts.join('')).toBe(combiningInput);
+    expect(combiningTexts).toEqual(['abcdefghijke\u0301', 'suffix']);
+
+    // Preserves whitespace runs at leading, boundary, and trailing positions.
+    const wsInput = '  alpha   beta    gamma   ';
+    const wsRows = wrapMonospaceSpans([{ text: wsInput, meta: 'plain' }], 12, 2);
+    const wsTexts = wsRows.map((r) => r.map((s) => s.text).join(''));
+    expect(wsTexts.join('')).toBe(wsInput);
+    expect(wsRows.length).toBeGreaterThanOrEqual(2);
   });
 });
