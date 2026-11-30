@@ -107,7 +107,7 @@ export default {
             }
         },
         android: {
-            runtimeVersion: runtimeVersionOverride || "54",
+            runtimeVersion: runtimeVersionOverride || "55",
             versionCode: 27,
             adaptiveIcon: {
                 foregroundImage: "./sources/assets/images/icon-adaptive.png",
