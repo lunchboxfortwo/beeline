@@ -33,9 +33,24 @@ Results (`results.json`):
   sends nothing.
 - No page errors in any case.
 
-Android: the shared emulators were in use by other agents' proof apps during this work. They took
-the foreground mid-capture, so no valid Android captures were made. The phone-viewport captures
-above are the stand-in. They use the same React Native Web renderer, not the native Android build.
+Android: `capture-android.mjs` loads the same two builds in Chrome 133 on an Android emulator
+(1080 × 2400, `emulator-5556`). It serves them through `adb reverse` and drives the page through
+Chrome DevTools with real touch events. Screenshots come from `adb screencap`. These show the
+row in the web renderer on an Android phone, not the native app build.
+
+| Case | Before | After |
+| --- | --- | --- |
+| Android, Bone, admin | [before](before-android-bone-admin.png) | [row](after-android-bone-admin.png) · [sheet](after-android-bone-admin-sheet.png) · [Private](after-android-bone-admin-private.png) |
+| Android, Obsidian, admin | [before](before-android-obsidian-admin.png) | [row](after-android-obsidian-admin.png) · [sheet](after-android-obsidian-admin-sheet.png) · [Private](after-android-obsidian-admin-private.png) |
+| Android, Bone, member | [before](before-android-bone-member.png) | [read-only](after-android-bone-member.png) |
+| Android, Obsidian, member | [before](before-android-obsidian-member.png) | [read-only](after-android-obsidian-member.png) |
+
+The Android results (`android-results.json`) match the browser ones. No case has a row before.
+After, admin taps open the sheet, and choosing Private sends `updateRoom` with `invite-only`
+and refreshes the chat list. The header then reads "Private · 3 members". Member taps open
+nothing and send nothing.
 
 Rebuild: `node frame/build.mjs <mobile-root> <out> [<mobile-root-with-node_modules>]`, then
 `CIV_PLAYWRIGHT=<playwright-core>/index.mjs node capture-web.mjs <before-out> <after-out> <shots>`.
+Android: serve both builds on ports 18601 (before) and 18602 (after), then run
+`node capture-android.mjs <serial> <shots>`.
