@@ -84,7 +84,6 @@ export {
   AcpResourceLimitError,
   AcpRuntimeExitedError,
   agentMessageChunkText,
-  agentMessageRuns,
   agentStreamSnapshot,
   agentTurnSteps,
   finalAgentMessageText,
@@ -661,7 +660,7 @@ export class AcpClient extends EventEmitter {
     text: string | readonly AcpPromptBlock[],
     onChunk?: AcpTextChunkHandler,
     onActivity?: AcpStreamHandler,
-    onToolCalls?: (calls: readonly ToolCallEntry[]) => void,
+    onToolCalls?: (calls: readonly ToolCallEntry[], roomSafeProgress?: number) => void,
     onBackgroundToolCompletion?: (call: ToolCallEntry) => void,
   ): Promise<PromptResult> {
     return acpClientSessionPrompt(

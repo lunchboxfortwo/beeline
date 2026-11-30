@@ -1,4 +1,5 @@
 import { verifyEvent, type NostrEvent } from '@beeline/nostr';
+import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import {
   KIND_AGENT_DRAFT,
   TAG_AGENT_DRAFT,
@@ -16,6 +17,8 @@ export type LiveOverlay =
       readonly agentPubkey: string;
       readonly requestId: string;
       readonly text?: string;
+      readonly hasDraftText?: boolean;
+      readonly activeTool?: ActiveToolStep;
       readonly closed: boolean;
       readonly createdAt: number;
     }
@@ -210,7 +213,8 @@ export function visibleLiveOverlays(
 ): readonly LiveOverlay[] {
   const completed = new Set(
     durable.flatMap((message) =>
-      message.requestId ? [`${message.author.pubkey}:${message.requestId}`] : [],
+      message.presentation === 'message' && message.requestId
+        ? [`${message.author.pubkey}:${message.requestId}`] : [],
     ),
   );
   const settled = new Set(

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { verifyEvent, type NostrEvent } from '@beeline/nostr';
-import { LiveOverlayDecoder } from './live-overlay.js';
+import { LiveOverlayDecoder, visibleLiveOverlays, type LiveOverlay } from './live-overlay.js';
+import type { RoomViewMessage } from './room-view.js';
 import { KIND_AGENT_DRAFT, TAG_AGENT_DRAFT } from './kinds.js';
 
 vi.mock('@beeline/nostr', () => ({ verifyEvent: vi.fn(() => true) }));
@@ -13,6 +14,16 @@ const event = (overrides: Partial<NostrEvent> = {}): NostrEvent => ({
   ...overrides,
 });
 beforeEach(() => vi.mocked(verifyEvent).mockReset().mockReturnValue(true));
+
+it('THREAD-DRAFT-1: a saved tool row does not settle the viewer’s public draft', () => {
+  const draft: LiveOverlay = {
+    kind: 'draft', key: 'draft', stableId: 'draft', agentPubkey: agent,
+    requestId: 'turn', text: 'The command is finished.', closed: false, createdAt: 1,
+  };
+  const tool = { author: { pubkey: agent }, requestId: 'turn', presentation: 'activity' } as RoomViewMessage;
+  expect(visibleLiveOverlays([draft], [tool])).toEqual([draft]);
+  expect(visibleLiveOverlays([draft], [tool, { ...tool, presentation: 'message' }])).toEqual([]);
+});
 describe('live overlay verification budget', () => {
   it.each<{ name: string; overrides: Partial<NostrEvent> }>([
     { name: 'unknown signer', overrides: { pubkey: 'c'.repeat(64) } },

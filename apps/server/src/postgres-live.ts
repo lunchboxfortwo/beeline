@@ -2,7 +2,7 @@ import type { SqlDatabase } from "./database.js";
 import type { LiveHub, LiveEvent } from "./live.js";
 import { Client } from "pg";
 import { notifyCommandCompletion } from "./command-completion.js";
-import { readHelperOverlayFrame } from "@beeline/api-contract/helper-overlay";
+import { readHelperOverlayMetadata } from "@beeline/api-contract/helper-overlay";
 import type { AgentSignInStep } from "./agent-sign-in.js";
 import type { UsageRefreshOutcome } from "@beeline/api-contract/daemon";
 import { decodePayload } from './postgres-live-decode-payload.js';
@@ -614,7 +614,7 @@ export class PostgresLiveListener {
       if (!row) return;
       if (payload.kind === 'draft' || payload.kind === 'thought') {
         if (typeof row.body.text !== 'string') return;
-        const overlayV1=readHelperOverlayFrame(row.body.overlayV1);
+        const overlayV1=readHelperOverlayMetadata(row.body.overlayV1);
         if(row.body.overlayV1!==undefined && (!overlayV1 || overlayV1.agentId!==payload.agentId ||
             overlayV1.roomId!==payload.roomId || overlayV1.turnId!==payload.turnId || overlayV1.kind!==payload.kind))return;
         if(overlayV1 && (overlayV1.type==='end'||overlayV1.type==='retract')){

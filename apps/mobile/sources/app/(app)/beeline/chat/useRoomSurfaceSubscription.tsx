@@ -1,3 +1,4 @@
+import { readActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import type { MessageSendState } from '@/buzz/message-outbox';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
@@ -179,7 +180,7 @@ export function useRoomSurfaceSubscription([
       const selectedView = selectRoomViewRecords(messageRecordScopeRef.current, view);
       const stableView = (reconcileRoomView(reconciledViewRef.current, selectedView));
       for (const message of stableView.messages) {
-        if (message.requestId) {
+        if (message.presentation === 'message' && message.requestId) {
           liveDraftDrainStore.finalize(liveDraftDrainKey(message.author.pubkey, message.requestId));
         }
       }
@@ -441,6 +442,7 @@ export function useRoomSurfaceSubscription([
                 ...(live.held === true ? { held: true } : {}),
               });
             } else if (live.type === 'draft') {
+              const activeTool = readActiveToolStep(live.overlayV1?.activeTool);
               applyDecodedOverlay({
                 kind: 'draft',
                 key: `draft:${live.agentId}:${live.turnId}`,
@@ -448,6 +450,7 @@ export function useRoomSurfaceSubscription([
                 agentPubkey: live.agentId,
                 requestId: live.turnId,
                 text: live.text,
+                ...(activeTool ? { activeTool } : {}),
                 closed: false,
                 createdAt: liveLaneStamp(),
               });

@@ -868,7 +868,7 @@ export class PlaceSession {
       invocation,
       resetId: this.options.resetId,
     });
-    const liveSteps = this.options.parentRoomId
+    const liveSteps = this.options.parentRoomId || stream.supportsActiveTools
       ? new LiveTurnSteps(this.options.api, {
           agentId: this.options.agent.publicKey,
           roomId: item.roomId,
@@ -888,7 +888,10 @@ export class PlaceSession {
         images.length ? [{ type: 'text', text: prompt }, ...images] : prompt,
         stream.onChunk,
         undefined,
-        liveSteps?.onToolCalls,
+        liveSteps && ((calls, progress) => {
+          stream.onToolCalls(calls, progress);
+          liveSteps.onToolCalls(calls);
+        }),
       );
       this.resources.refresh();
       this.running.prompt();

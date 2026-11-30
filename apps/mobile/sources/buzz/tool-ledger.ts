@@ -1,4 +1,5 @@
 import type { ActionWeight, TurnActivityAction, TurnActivityFile } from '@/buzz/activity-timeline';
+import { ACTIVE_TOOL_LABELS, type ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { displayFilePath, extractMcpReceipt } from './tool-call-classify';
 import type { ToolIdentityLookup } from './tool-identity-lookup';
 import {
@@ -99,6 +100,19 @@ export type ToolLedgerLine = {
   /** True ONLY when tapping opens at least one stored fact not already visible on the row. */
   inspectable: boolean;
 };
+
+export function liveToolLedgerLine(step: ActiveToolStep): ToolLedgerLine {
+  const label = ACTIVE_TOOL_LABELS[step.kind];
+  return {
+    id: `${step.id}:0`,
+    kind: 'tool',
+    label,
+    glyph: GLYPH_TOOL,
+    outcome: step.outcome ?? 'running',
+    inspectable: true,
+    ...(step.progress !== undefined ? { summary: `${step.progress}% complete` } : {}),
+  };
+}
 
 function hasSentMessageBody(input: string | undefined): boolean {
   if (!input?.trim()) return false;

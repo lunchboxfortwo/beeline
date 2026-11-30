@@ -1,4 +1,4 @@
-import { maskCredentialResult } from './mask-credential-result.js';
+import { AgentMessageRunProjection, PromptToolCalls } from './acp-stderr-tail-max-chars.js';
 import { CodexPromptDelivery } from './codex-prompt-delivery.js';
 
 
@@ -26,11 +26,8 @@ import {
   ToolCallEntry,
   PromptResult,
   SessionUpdate,
-  toolCallEntries,
   asyncTaskCall,
   agentStreamSnapshot,
-  agentMessageChunkText,
-  agentMessageRuns,
   finalAgentMessageText,
 } from './acp.js';
 
@@ -305,13 +302,15 @@ export async function acpClientSessionPrompt(
   text: string | readonly AcpPromptBlock[],
   onChunk?: AcpTextChunkHandler,
   onActivity?: AcpStreamHandler,
-  onToolCalls?: (calls: readonly ToolCallEntry[]) => void,
+  onToolCalls?: (calls: readonly ToolCallEntry[], roomSafeProgress?: number) => void,
   _onBackgroundToolCompletion?: (call: ToolCallEntry) => void,
 ): Promise<PromptResult> {
   ctx.lastPromptByteCount = typeof text === 'string' ? Buffer.byteLength(text, 'utf8') : undefined;
   const updates: SessionUpdate[] = [];
   let promptRunId: string | undefined;
   let completed = false;
+  const toolCalls = new PromptToolCalls(sessionId);
+  const messageRuns = onChunk ? new AgentMessageRunProjection(ctx.agentLabel) : undefined;
   const asyncTasks = new Map<string, ToolCallEntry>();
   const onUpdate = (u: SessionUpdate) => {
     const meta = u.update._meta && typeof u.update._meta === 'object' ? (u.update._meta as Record<string, unknown>) : undefined;
@@ -319,27 +318,23 @@ export async function acpClientSessionPrompt(
       (typeof u.update.parentSessionId === 'string' ? u.update.parentSessionId : undefined) ??
       (typeof meta?.parentSessionId === 'string' ? meta.parentSessionId : undefined);
     if (u.sessionId !== sessionId && parentSessionId !== sessionId) return;
-    if (['tool_call', 'tool_call_update', 'tool_result'].includes(String(u.update.sessionUpdate))) {
-      const calls = [...toolCallEntries(updates), ...asyncTasks.values()];
-      const previous = u.update.toolCallId
-        ? calls.find((call) => call.id === u.update.toolCallId && (!call.sessionId || call.sessionId === u.sessionId))
-        : u.update.sessionUpdate === 'tool_call'
-          ? undefined
-          : calls.at(-1);
-      u = { ...u, update: maskCredentialResult(u.update, { ...previous, ...u.update }) };
-    }
-    updates.push(u);
+    const { event, call } = toolCalls.push(u, updates.length);
+    updates.push(event);
     const asyncTask = asyncTaskCall(u.update);
-    if (asyncTask?.id)
-      asyncTasks.set(asyncTask.id, { ...asyncTasks.get(asyncTask.id), ...asyncTask });
+    let changed = call;
+    if (asyncTask?.id) {
+      changed = { ...asyncTasks.get(asyncTask.id), ...asyncTask };
+      asyncTasks.set(asyncTask.id, changed);
+    }
     promptRunId ??= ctx.activeRunIdFromUpdate(u.update);
     onActivity?.(agentStreamSnapshot(updates, ctx.agentLabel));
-    const calls = [...toolCallEntries(updates), ...asyncTasks.values()];
-    onToolCalls?.(calls);
-    if (onChunk && agentMessageChunkText(u.update)) {
-      const currentRun = agentMessageRuns(updates, ctx.agentLabel).at(-1);
-      if (currentRun) onChunk(currentRun);
+    if (changed) {
+      const progress = meta?.['beeline/roomSafeProgress'];
+      onToolCalls?.([changed], typeof progress === 'number' && Number.isInteger(progress) &&
+        progress >= 0 && progress <= 100 ? progress : undefined);
     }
+    const currentRun = messageRuns?.push(event, updates.length - 1);
+    if (currentRun) onChunk?.(currentRun);
   };
   ctx.on('session/update', onUpdate);
   ctx.permissionNarration.delete(sessionId);
@@ -360,7 +355,6 @@ export async function acpClientSessionPrompt(
       : undefined;
     const providerError = piTurn?.kind === 'error' ? piTurn.text : undefined;
 
-    const toolCalls = [...toolCallEntries(updates), ...asyncTasks.values()];
     completed = result?.stopReason !== 'cancelled';
     const tokenUsage = harnessTurnTokens(result, updates);
 
@@ -368,7 +362,7 @@ export async function acpClientSessionPrompt(
       stopReason,
       updates,
       agentText,
-      toolCalls,
+      toolCalls: [...toolCalls.entries(), ...asyncTasks.values()],
       ...(providerError ? { providerError } : {}),
       ...(tokenUsage ? { tokenUsage } : {}),
     };

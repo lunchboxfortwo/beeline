@@ -229,6 +229,27 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
       const overlayViewer=new HelperOverlayViewer(event=>{
         void fenceHelperOverlayEnqueue(ctx.options.database,event,()=>enqueueHelperOverlay(event),principal.identityId);
       });
+      const commitPhoneView = async (roomId: string, viewing: boolean) => {
+        if (phoneViewClosed) return;
+        const overlay = helperOverlayEnabled() && viewing;
+        if (overlay) overlayViewer.enter(roomId);
+        try {
+          const revision = await ctx.phoneViewing.view(viewingSession, principal.identityId, roomId, viewing);
+          if (!overlay) return;
+          if (revision !== undefined) {
+            overlayViewer.commit(roomId, revision);
+            return;
+          }
+        } catch (error) {
+          if (overlay) {
+            overlayViewer.leave(roomId);
+            viewedRooms.delete(roomId);
+          }
+          throw error;
+        }
+        overlayViewer.leave(roomId);
+        viewedRooms.delete(roomId);
+      };
       ctx.socketSubscriptions.set(client, () => releases.size);
       let socketTaskTail = Promise.resolve();
       const pendingPaintTraces = new Map<
@@ -360,6 +381,7 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
             );
             for (const roomId of requestedRoomIds) {
               if (!readableRooms.has(roomId)) continue;
+              const newSubscription = !releases.has(roomId);
               releases.get(roomId)?.();
               if (item.sidebarPreviews === true) previewRooms.add(roomId);
               // Agents whose draft this socket has already been handed live.
@@ -553,6 +575,12 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
               };
               releases.set(roomId, ctx.options.live.subscribe(roomId, forwardEvent));
               sendLive(JSON.stringify({ type: 'subscribed', roomId }));
+              // Focus already holds pushes, even before a Room subscription.
+              // Request a fresh baseline in case the helper has sent one already.
+              if (helperOverlayEnabled() && newSubscription && viewedRooms.has(roomId)) {
+                const revision = await ctx.phoneViewing.refreshOverlay(viewingSession, roomId);
+                if (revision !== undefined) overlayViewer.commit(roomId, revision);
+              }
               // A live lane carries only what is written after this point, so a
               // reader who joins a turn already in progress has missed the draft
               // it is writing. Hand over the running one now; every later delta
@@ -580,24 +608,12 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
             ROOM_ID_PATTERN.test(item.roomId) &&
             typeof item.viewing === 'boolean'
           ) {
-            if(helperOverlayEnabled()){
-              if(item.viewing && !viewedRooms.has(item.roomId))overlayViewer.enter(item.roomId);
-              else if(!item.viewing)overlayViewer.leave(item.roomId);
-            }
             if (item.viewing) viewedRooms.add(item.roomId);
-            else viewedRooms.delete(item.roomId);
-            if (!phoneViewClosed){
-              try {
-                const revision=await ctx.phoneViewing.view(viewingSession, principal.identityId, item.roomId, item.viewing);
-                if(helperOverlayEnabled() && item.viewing) {
-                  if(revision!==undefined)overlayViewer.commit(item.roomId,revision);
-                  else { overlayViewer.leave(item.roomId); viewedRooms.delete(item.roomId); }
-                }
-              } catch(error) {
-                if(helperOverlayEnabled() && item.viewing) { overlayViewer.leave(item.roomId); viewedRooms.delete(item.roomId); }
-                throw error;
-              }
+            else {
+              viewedRooms.delete(item.roomId);
+              overlayViewer.leave(item.roomId);
             }
+            await commitPhoneView(item.roomId, item.viewing);
             return;
           }
           if (item.type === 'unsubscribe' && typeof item.roomId === 'string') {

@@ -68,12 +68,15 @@ describe.skipIf(!url)('overlay real PostgreSQL remote listener and viewer fences
         });
         await initial.promise;
         for(let i=0;i<1000;i++)helper.update(`hidden 🌍 ${i}`);
+        const activeTool = { id: 'a'.repeat(64), kind: 'build' as const, progress: 50 };
+        helper.updateActiveTool(activeTool);
         expect(uploaded).toEqual([]);
         expect((await writer.query('SELECT * FROM live_outputs')).rows).toEqual([]);
         viewer.enter(room);viewer.commit(room,1);
         const baseline=waitFrame(1);
         await writer.query(`INSERT INTO room_push_views VALUES($1,'reader','phone-on-other-server',NULL,NULL)`,[room]);await baseline;
         expect(uploaded).toHaveLength(1);expect(uploaded[0]).toMatchObject({type:'baseline',text:'hidden 🌍 999'});
+        expect(frames.at(-1)).toMatchObject({overlayV1:{activeTool}});
         let text='hidden 🌍 999';
         for(let i=0;i<100;i++){
           const next=waitFrame(i+2);text+='é🌍';helper.update(text);await next;
@@ -87,6 +90,7 @@ describe.skipIf(!url)('overlay real PostgreSQL remote listener and viewer fences
         const reset=waitFrame(102);helper.beginRun();await reset;
         const restarted=waitFrame(103);helper.update('new 🌍');await restarted;
         expect(uploaded[101]).toMatchObject({type:'baseline',runGeneration:1,text:''});
+        expect(uploaded[101]).not.toHaveProperty('activeTool');
         const ended=waitFrame(104);await helper.close();await ended;
         expect(frames.at(-1)).toMatchObject({type:'retract',overlayV1:{runGeneration:1,revision:104}});
         const before=uploaded.length;helper.update('late terminal');expect(uploaded).toHaveLength(before);

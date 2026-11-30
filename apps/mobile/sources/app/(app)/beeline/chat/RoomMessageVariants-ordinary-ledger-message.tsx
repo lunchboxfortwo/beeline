@@ -272,6 +272,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
         >
           <ActivityTimeline
             active={message.isAgentLiveTurn === true}
+            activeTool={message.activeTool}
             chronological={desktopLayout}
             handle={!continuedRun && isAgent ? voiceName : undefined}
             lookup={stepLookup}

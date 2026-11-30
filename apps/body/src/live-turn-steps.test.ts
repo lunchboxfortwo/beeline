@@ -2,6 +2,33 @@ import { expect, it, vi } from 'vitest';
 import { agentTurnSteps, asyncTaskCall, finalAgentMessageText, toolCallEntries } from './acp.js';
 import { LiveTurnSteps } from './live-turn-steps.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
+import { ActiveToolSteps } from './active-tool-step.js';
+
+it('tracks overlapping calls in one generation and emits only the selected room-safe step', () => {
+  const turn = { agentId: 'agent', roomId: 'room', requestId: 'turn', activityGeneration: 'first' };
+  const publish = vi.fn();
+  const tracker = new ActiveToolSteps(turn, publish);
+  const build = { id: 'build', kind: 'build', status: 'in_progress', rawInput: { secret: 'planted' } };
+  const read = { id: 'read', kind: 'read', status: 'in_progress' };
+  tracker.accept(build);
+  tracker.accept(read);
+  tracker.accept({ ...read, status: 'completed' });
+  expect(publish).toHaveBeenCalledTimes(1);
+  const id = publish.mock.calls[0]![0].id;
+  expect(publish).toHaveBeenLastCalledWith({ id, kind: 'build' });
+  tracker.accept({ ...build, rawOutput: 'planted' });
+  expect(publish).toHaveBeenCalledTimes(1);
+  tracker.accept(build, 50);
+  expect(publish).toHaveBeenLastCalledWith({ id, kind: 'build', progress: 50 });
+  tracker.accept({ ...build, status: 'completed', rawOutput: { exitCode: 1 } });
+  expect(publish).toHaveBeenLastCalledWith({ id, kind: 'build', outcome: 'failure' });
+  tracker.accept(build);
+  expect(publish).toHaveBeenCalledTimes(3);
+  const next = new ActiveToolSteps({ ...turn, activityGeneration: 'second' }, publish);
+  next.accept(build);
+  expect(publish.mock.calls.at(-1)![0].id).not.toBe(id);
+  expect(JSON.stringify(publish.mock.calls)).not.toContain('planted');
+});
 
 it('publishes each completed step before the prompt returns and omits it from the final history', async () => {
   const execute = vi.fn().mockResolvedValue({});

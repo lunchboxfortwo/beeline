@@ -1,3 +1,4 @@
+import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import type {
   Agent,
   AttachmentReference,
@@ -224,6 +225,7 @@ export type ChatDisplayMessage = {
   requestId?: string;
   relayId?: string;
   activity?: AgentActivityItem[];
+  activeTool?: ActiveToolStep;
   agentThought?: string;
   /** Stable key for the queued native live-text lane. Text never enters list data. */
   agentMessageDraftKey?: string;

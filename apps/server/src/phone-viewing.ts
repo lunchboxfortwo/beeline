@@ -18,6 +18,23 @@ export class PhoneViewing {
     return this.track(this.setView(sessionId, identityId, roomId, viewing));
   }
 
+  /** The Room subscription may arrive after the first helper baseline. */
+  refreshOverlay(sessionId: string, roomId: string): Promise<number | undefined> {
+    return this.track(this.requestOverlayBaseline(sessionId, roomId));
+  }
+
+  private async requestOverlayBaseline(sessionId: string, roomId: string): Promise<number | undefined> {
+    const session = this.sessions.get(sessionId);
+    if (!session?.rooms.has(roomId)) return;
+    const requested = await this.database.query(
+      `SELECT beeline_helper_overlay_demand(room_id) FROM room_push_views
+       WHERE room_id=$1 AND identity_id=$2 AND session_id=$3`,
+      [roomId, session.identityId, sessionId],
+    );
+    if (requested.rowCount && this.sessions.get(sessionId) === session)
+      return (await helperOverlayDemand(this.database, roomId)).viewingRevision;
+  }
+
   private async setView(sessionId: string, identityId: string, roomId: string, viewing: boolean): Promise<number|undefined> {
     if (!viewing) {
       const session = this.sessions.get(sessionId);

@@ -4,6 +4,23 @@ import type { ToolCallEntry, AgentTurnStep } from './acp.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { roomReplySteps } from './room-turn-steps.js';
 
+export function toolCallKey(call: ToolCallEntry, index = 0): string {
+  const scope = call.origin?.sessionId ?? call.sessionId ?? '';
+  const base = call.id ?? `anonymous-${index}`;
+  return scope ? `${scope}\0${base}` : base;
+}
+
+export function toolCallFinished(call: ToolCallEntry): boolean {
+  return Boolean(call.resultReceived) ||
+    ['completed', 'failed', 'error', 'cancelled', 'canceled', 'signalled', 'signaled'].includes(
+      (call.status ?? '').toLowerCase(),
+    );
+}
+
+export function toolActivityKey(turnGeneration: string, callKey: string): string {
+  return createHash('sha256').update(JSON.stringify([turnGeneration, callKey])).digest('hex');
+}
+
 /** Completed tool rows use the existing activity ledger, serialized in completion order. */
 export class LiveTurnSteps {
   private readonly seen = new Set<string>();
@@ -20,27 +37,14 @@ export class LiveTurnSteps {
     },
   ) {}
 
-  private callKey(call: ToolCallEntry, index: number): string {
-    const scope = call.origin?.sessionId ?? call.sessionId ?? '';
-    const base = call.id ?? `anonymous-${index}`;
-    return scope ? `${scope}\0${base}` : base;
-  }
-
   readonly onToolCalls = (calls: readonly ToolCallEntry[]): void => {
     calls.forEach((call, index) => {
-      if (
-        !call.resultReceived &&
-        !['completed', 'failed', 'error', 'cancelled', 'canceled', 'signalled', 'signaled'].includes(
-          (call.status ?? '').toLowerCase(),
-        )
-      ) {
-        return;
-      }
-      const key = this.callKey(call, index);
+      if (!toolCallFinished(call)) return;
+      const key = toolCallKey(call, index);
       if (this.seen.has(key)) return;
       this.seen.add(key);
       // ACP appends background tasks after ordinary calls; snapshot positions move.
-      const activityKey = createHash('sha256').update(JSON.stringify([this.turn.invocation?.id ?? this.turn.requestId, key])).digest('hex');
+      const activityKey = toolActivityKey(this.turn.invocation?.id ?? this.turn.requestId, key);
       // A result may retain the earlier in-progress status until another update.
       const lowerStatus = (call.status ?? '').toLowerCase();
       const settledStatus =
@@ -72,7 +76,7 @@ export class LiveTurnSteps {
     return steps.filter((step) => {
       if (step.kind !== 'tool') return true;
       const index = toolIndex++;
-      return !this.saved.has(this.callKey(step.call, index));
+      return !this.saved.has(toolCallKey(step.call, index));
     });
   }
 }
