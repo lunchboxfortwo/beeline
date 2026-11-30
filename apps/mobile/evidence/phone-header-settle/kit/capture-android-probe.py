@@ -150,8 +150,8 @@ if not ANALYZE:
               'tab-tags': (404, 2244), 'tab-people': (674, 2244), 'tab-settings': (944, 2244)}
         for name, target in [('1-search-open', 'room-search-open'), ('2-search-close', 'room-search-close'),
                              ('3-search-reopen', 'room-search-open'), ('4-team-from-search', 'tab-people'),
-                             ('5-chats', 'tab-chats'), ('6-tasks', 'tab-tags'), ('7-settings', 'tab-settings'),
-                             ('8-chats', 'tab-chats')]:
+                             ('5-chats', 'tab-chats'), ('6-tasks', 'tab-tags'), ('7-chats', 'tab-chats'),
+                             ('8-settings', 'tab-settings'), ('8b-chats', 'tab-chats')]:
             x, y = at[target]
             step(name, lambda x=x, y=y: tap((x, y, x, y)))
             if name == '1-search-open':
@@ -164,7 +164,7 @@ if not ANALYZE:
                  ('back-swipe', lambda: adb('shell', 'input', 'swipe', '2', '1200', '800', '1200', '300'))]
         for index, (name, back) in enumerate(backs):
             # The first row, Rig room 001, under the resting header.
-            step(f'{11 + 2 * index}-open-chat', lambda: tap((500, 400, 500, 400)), 3)
+            step(f'{11 + 2 * index}-open-chat', lambda: tap((500, 330, 500, 330)), 3)
             step(f'{12 + 2 * index}-{name}', back, 3)
             screenshot(f'4-after-{name}')
         mark('end')

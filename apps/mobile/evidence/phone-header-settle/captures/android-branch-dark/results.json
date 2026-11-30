@@ -1,0 +1,1290 @@
+{
+ "coldDeepLinkLaunch": true,
+ "restHeaderHeight": 105,
+ "restRowTop": 53,
+ "density": 2.625,
+ "unverified": [
+  "11-open-chat",
+  "12-back-key",
+  "13-open-chat",
+  "14-back-button",
+  "15-open-chat",
+  "16-back-swipe"
+ ],
+ "steps": [
+  {
+   "name": "1-search-open",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    113
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 847,
+    "t": 92054486,
+    "h": [
+     0,
+     -52,
+     411,
+     165
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     165
+    ],
+    "r": [
+     0,
+     113,
+     411,
+     119
+    ],
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 846,
+     "t": 92046148,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 847,
+     "t": 92054486,
+     "h": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "r": [
+      0,
+      113,
+      411,
+      119
+     ],
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "2-search-close",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1008,
+    "t": 92057581,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1007,
+     "t": 92054486,
+     "h": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "r": [
+      0,
+      113,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1008,
+     "t": 92057581,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "3-search-reopen",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    113
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1165,
+    "t": 92060464,
+    "h": [
+     0,
+     -52,
+     411,
+     165
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     165
+    ],
+    "r": [
+     0,
+     113,
+     411,
+     119
+    ],
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1164,
+     "t": 92057581,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1165,
+     "t": 92060464,
+     "h": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "r": [
+      0,
+      113,
+      411,
+      119
+     ],
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "4-team-from-search",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1333,
+    "t": 92063502,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": null,
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1332,
+     "t": 92060464,
+     "h": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      165
+     ],
+     "r": [
+      0,
+      113,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1333,
+     "t": 92063502,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "5-chats",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1458,
+    "t": 92066562,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1457,
+     "t": 92063502,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1458,
+     "t": 92066562,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "6-tasks",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1504,
+    "t": 92069157,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": null,
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1503,
+     "t": 92066562,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1504,
+     "t": 92069157,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "7-chats",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1642,
+    "t": 92072284,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1641,
+     "t": 92069157,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1642,
+     "t": 92072284,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "8-settings",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1688,
+    "t": 92075153,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": null,
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1687,
+     "t": 92072284,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1688,
+     "t": 92075153,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "8b-chats",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1760,
+    "t": 92078267,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1759,
+     "t": 92075153,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": null,
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1760,
+     "t": 92078267,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "9-scroll-under-header",
+   "newStates": 2,
+   "frames": 2,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    -201,
+    -193
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1804,
+    "t": 92081735,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     -201,
+     411,
+     119
+    ],
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1802,
+     "t": 92078267,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1803,
+     "t": 92081418,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      -193,
+      411,
+      119
+     ],
+     "c": 0
+    },
+    {
+     "f": 1804,
+     "t": 92081735,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      -201,
+      411,
+      119
+     ],
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "10-scroll-top",
+   "newStates": 1,
+   "frames": 1,
+   "verified": true,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [
+    53
+   ],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1876,
+    "t": 92083835,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0
+   },
+   "states": [
+    {
+     "f": 1875,
+     "t": 92081735,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      -201,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    },
+    {
+     "f": 1876,
+     "t": 92083835,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0
+    }
+   ]
+  },
+  {
+   "name": "11-open-chat",
+   "newStates": 0,
+   "frames": 0,
+   "verified": false,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1876,
+    "t": 92083835,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "carried": true
+   },
+   "states": [
+    {
+     "f": 1876,
+     "t": 92083835,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    }
+   ]
+  },
+  {
+   "name": "12-back-key",
+   "newStates": 0,
+   "frames": 0,
+   "verified": false,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1876,
+    "t": 92083835,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "carried": true
+   },
+   "states": [
+    {
+     "f": 1876,
+     "t": 92083835,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    }
+   ]
+  },
+  {
+   "name": "13-open-chat",
+   "newStates": 0,
+   "frames": 0,
+   "verified": false,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1876,
+    "t": 92083835,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "carried": true
+   },
+   "states": [
+    {
+     "f": 1876,
+     "t": 92083835,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    }
+   ]
+  },
+  {
+   "name": "14-back-button",
+   "newStates": 0,
+   "frames": 0,
+   "verified": false,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1876,
+    "t": 92083835,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "carried": true
+   },
+   "states": [
+    {
+     "f": 1876,
+     "t": 92083835,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    }
+   ]
+  },
+  {
+   "name": "15-open-chat",
+   "newStates": 0,
+   "frames": 0,
+   "verified": false,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1876,
+    "t": 92083835,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "carried": true
+   },
+   "states": [
+    {
+     "f": 1876,
+     "t": 92083835,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    }
+   ]
+  },
+  {
+   "name": "16-back-swipe",
+   "newStates": 0,
+   "frames": 0,
+   "verified": false,
+   "overlapFrames": 0,
+   "bareFrames": 0,
+   "rowTopsAfterOverlay": [],
+   "jumped": false,
+   "magentaPixels": 0,
+   "final": {
+    "f": 1876,
+    "t": 92083835,
+    "h": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "s": [
+     0,
+     -52,
+     411,
+     105
+    ],
+    "r": [
+     0,
+     53,
+     411,
+     119
+    ],
+    "c": 0,
+    "carried": true
+   },
+   "states": [
+    {
+     "f": 1876,
+     "t": 92083835,
+     "h": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "s": [
+      0,
+      -52,
+      411,
+      105
+     ],
+     "r": [
+      0,
+      53,
+      411,
+      119
+     ],
+     "c": 0,
+     "carried": true
+    }
+   ]
+  }
+ ]
+}
