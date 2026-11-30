@@ -674,4 +674,33 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     });
     expect(onCloseAll).toHaveBeenCalledTimes(1);
   });
+
+  it('wraps a long native read line onto continuation rows with +2 ch hanging indent while keeping Copy unwrapped', async () => {
+    vi.mocked(Clipboard.setStringAsync).mockClear();
+    const longLine =
+      '  const fetched = toolPageLines(page, lookup, { includeRemote: true, preserveOrder: true, fallbackTitle: "ActivityTimeline" });';
+    const renderer = render(
+      <ToolOutputSheet
+        visible
+        onClose={() => undefined}
+        title="Read ActivityTimeline.tsx:424-425"
+        detail={`424: ${longLine}\n425:   return fetched;`}
+        rawOutput={`424: ${longLine}\n425:   return fetched;`}
+      />,
+    );
+
+    const wrappedSlots = renderer.root.findAllByProps({ testID: 'code-line-wrapped' });
+    expect(wrappedSlots.length).toBeGreaterThanOrEqual(2);
+    const longSlot = wrappedSlots[0]!;
+    const firstRow = longSlot.findByProps({ testID: 'code-line-row-first' });
+    const contRow = longSlot.findByProps({ testID: 'code-line-row-cont-1' });
+    expect(contRow.props.paddingLeft).toBeGreaterThan(firstRow.props.paddingLeft);
+    // Medium code size (13 pt * 0.6 = 7.8 ch): +2 ch offset is 15-16 pt.
+    expect(contRow.props.paddingLeft - firstRow.props.paddingLeft).toBeGreaterThanOrEqual(15);
+
+    await act(async () => {
+      await renderer.root.findByProps({ testID: 'tool-output-copy' }).props.onPress();
+    });
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(`${longLine}\n  return fetched;`);
+  });
 });

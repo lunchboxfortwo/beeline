@@ -746,3 +746,129 @@ export function buildCodeArgumentsRows(params: {
   }
   return rows;
 }
+
+export type StyledCodeSpan<TMeta> = {
+  text: string;
+  meta: TMeta;
+};
+
+/**
+ * Splits one styled monospace source line into visual wrapped rows so native
+ * renderers (which lack CSS `text-indent: -2ch`) can apply a +2 ch hanging
+ * continuation indent on rows 1..N while preserving syntax and diff spans.
+ */
+export function wrapMonospaceSpans<TMeta>(
+  spans: readonly StyledCodeSpan<TMeta>[],
+  firstCols: number,
+  continuationIndentCols = 2,
+): Array<Array<StyledCodeSpan<TMeta>>> {
+  const firstLimit = Math.max(8, Math.floor(firstCols));
+  const contLimit = Math.max(8, firstLimit - Math.max(0, Math.floor(continuationIndentCols)));
+
+  let totalLen = 0;
+  for (const span of spans) totalLen += span.text.length;
+  if (totalLen === 0) return [[]];
+  if (totalLen <= firstLimit) {
+    return [spans.map((span) => ({ text: span.text, meta: span.meta }))];
+  }
+
+  type Group = { kind: 'space' | 'word'; len: number; pieces: Array<StyledCodeSpan<TMeta>> };
+  const groups: Group[] = [];
+  for (const span of spans) {
+    if (!span.text) continue;
+    const parts = span.text.split(/(\s+)/);
+    for (const part of parts) {
+      if (!part) continue;
+      const kind: 'space' | 'word' = /^\s+$/.test(part) ? 'space' : 'word';
+      const last = groups.at(-1);
+      if (last && last.kind === kind) {
+        last.pieces.push({ text: part, meta: span.meta });
+        last.len += part.length;
+      } else {
+        groups.push({ kind, len: part.length, pieces: [{ text: part, meta: span.meta }] });
+      }
+    }
+  }
+
+  const rows: Array<Array<StyledCodeSpan<TMeta>>> = [];
+  let cur: Array<StyledCodeSpan<TMeta>> = [];
+  let curLen = 0;
+  let pendingSpaces: Array<StyledCodeSpan<TMeta>> = [];
+  let pendingSpaceLen = 0;
+
+  const pushSpan = (text: string, meta: TMeta) => {
+    if (!text) return;
+    const prev = cur.at(-1);
+    if (prev && prev.meta === meta) {
+      prev.text += text;
+    } else {
+      cur.push({ text, meta });
+    }
+    curLen += text.length;
+  };
+
+  const flushRow = () => {
+    rows.push(cur);
+    cur = [];
+    curLen = 0;
+    pendingSpaces = [];
+    pendingSpaceLen = 0;
+  };
+
+  const rowLimit = () => (rows.length === 0 ? firstLimit : contLimit);
+
+  for (const group of groups) {
+    if (group.kind === 'space') {
+      if (curLen === 0) continue;
+      if (curLen + pendingSpaceLen + group.len <= rowLimit()) {
+        pendingSpaces.push(...group.pieces);
+        pendingSpaceLen += group.len;
+      } else {
+        flushRow();
+      }
+      continue;
+    }
+
+    const limit = rowLimit();
+    if (curLen > 0 && curLen + pendingSpaceLen + group.len <= limit) {
+      for (const sp of pendingSpaces) pushSpan(sp.text, sp.meta);
+      pendingSpaces = [];
+      pendingSpaceLen = 0;
+      for (const piece of group.pieces) pushSpan(piece.text, piece.meta);
+      continue;
+    }
+
+    if (curLen > 0) {
+      flushRow();
+    }
+
+    const freshLimit = rowLimit();
+    if (group.len <= freshLimit) {
+      for (const piece of group.pieces) pushSpan(piece.text, piece.meta);
+      continue;
+    }
+
+    // Hard-break words longer than an entire row across continuation lines.
+    for (const piece of group.pieces) {
+      let offset = 0;
+      while (offset < piece.text.length) {
+        const remaining = rowLimit() - curLen;
+        if (remaining <= 0) {
+          flushRow();
+          continue;
+        }
+        const slice = piece.text.slice(offset, offset + remaining);
+        pushSpan(slice, piece.meta);
+        offset += slice.length;
+        if (curLen >= rowLimit() && offset < piece.text.length) {
+          flushRow();
+        }
+      }
+    }
+  }
+
+  if (cur.length > 0 || rows.length === 0) {
+    rows.push(cur);
+  }
+  return rows;
+}

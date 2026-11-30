@@ -13,7 +13,7 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 const insets = vi.hoisted(() => ({ top: 24, bottom: 48, left: 0, right: 0 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
 import { CornerDownRight, Hash } from 'lucide-react-native';
-import { Btn, ChatName, Glyph, HEIGHT, Indent, Inked, opticalCenterOffset, OverlaySheet, PlaceHeader, ScreenHeader, SheetFrame, STEP_PRESETS, T, TextSizeContext, ThreadGlyph, TYPE_SCALE, useStep, type TextSize, type Variant } from './grammar';
+import { Btn, ChatName, CodeLineSlot, codeSlotColumns, Glyph, HEIGHT, Indent, Inked, opticalCenterOffset, OverlaySheet, PlaceHeader, ScreenHeader, SheetFrame, STEP_PRESETS, T, TextSizeContext, ThreadGlyph, TYPE_SCALE, useStep, type TextSize, type Variant } from './grammar';
 
 beforeEach(() => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -341,4 +341,28 @@ it('shifts ThreadGlyph arrow shaft onto Space Grotesk lowercase x-height center 
     const inkedShaftY = Number(inkedHead.props.d.match(/L20 ([\d.]+)L15/)![1]);
     expect(((inkedShaftY - 12) / 24) * 13).toBeCloseTo(opticalCenterOffset('meta', 'medium'), 1);
     act(() => inkedTree.unmount());
+});
+
+it('applies a +2 ch hanging continuation indent on native wrapped CodeLineSlot rows', () => {
+    expect(codeSlotColumns(352, 2, 'medium')).toBeGreaterThanOrEqual(36);
+    let tree!: ReturnType<typeof create>;
+    act(() => {
+        tree = create(
+            <CodeLineSlot
+                indent={2}
+                wrap
+                wrappedRows={[
+                    <T key="0" v="code">const fetched = toolPageLines(page,</T>,
+                    <T key="1" v="code">lookup, options);</T>,
+                ]}
+            />,
+        );
+    });
+    const firstRow = tree.root.findByProps({ testID: 'code-line-row-first' });
+    const contRow = tree.root.findByProps({ testID: 'code-line-row-cont-1' });
+    // Medium code size = 13 -> ch = 7.8 -> indent=2 is 8 + round(15.6) = 24, continuation (+2 ch) is 8 + round(31.2) = 39.
+    expect(firstRow.props.paddingLeft).toBe(24);
+    expect(contRow.props.paddingLeft).toBe(39);
+    expect(contRow.props.paddingLeft - firstRow.props.paddingLeft).toBe(15);
+    act(() => tree.unmount());
 });

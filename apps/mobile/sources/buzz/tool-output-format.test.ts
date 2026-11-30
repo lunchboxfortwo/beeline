@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildToolSheetPresentation, parseReadableProse } from './tool-output-format';
-import { computeIntralineDiff, parseUnifiedDiffFile } from './code-viewer-model';
+import { computeIntralineDiff, parseUnifiedDiffFile, wrapMonospaceSpans } from './code-viewer-model';
 
 describe('parseReadableProse', () => {
   it('formats web search summaries with separated links/citations cleanly', () => {
@@ -257,5 +257,37 @@ describe('buildToolSheetPresentation (code viewer & Option A diff)', () => {
     expect(intra.addSegments?.find((s) => s.changed)?.text).toBe(
       'hasRemote ? Math.max(run.failed, loadedFailed) : loadedFailed',
     );
+  });
+
+  it('wraps long monospace code spans into continuation rows honoring a -2 ch continuation budget without losing token styles', () => {
+    const spans = [
+      { text: 'const', meta: 'structure' },
+      { text: ' fetched = ', meta: 'plain' },
+      { text: 'toolPageLines', meta: 'name' },
+      { text: '(page, lookup, { includeRemote: ', meta: 'plain' },
+      { text: 'true', meta: 'value' },
+      { text: ', preserveOrder: ', meta: 'plain' },
+      { text: 'true', meta: 'value' },
+      { text: ' });', meta: 'plain' },
+    ];
+    const rows = wrapMonospaceSpans(spans, 34, 2);
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    const rowTexts = rows.map((row) => row.map((s) => s.text).join(''));
+    expect(rowTexts[0]!.length).toBeLessThanOrEqual(34);
+    for (const cont of rowTexts.slice(1)) {
+      expect(cont.length).toBeLessThanOrEqual(32);
+    }
+    expect(rowTexts.join(' ')).toBe(
+      'const fetched = toolPageLines(page, lookup, { includeRemote: true, preserveOrder: true });',
+    );
+    expect(rows.flat().filter((s) => s.meta === 'value').map((s) => s.text)).toEqual(['true', 'true']);
+
+    // Hard-wraps an unspaced token longer than a single row.
+    const longUrl = wrapMonospaceSpans([{ text: 'a'.repeat(50), meta: 'value' }], 20, 2);
+    expect(longUrl.map((r) => r.map((s) => s.text).join(''))).toEqual([
+      'a'.repeat(20),
+      'a'.repeat(18),
+      'a'.repeat(12),
+    ]);
   });
 });

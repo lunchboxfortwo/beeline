@@ -1,17 +1,49 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import { useWindowDimensions } from 'react-native';
 import { ScrollView, XStack, YStack } from 'tamagui';
 import { Check, Copy as CopyIcon, Maximize2 } from 'lucide-react-native';
-import { Btn, CodeLineSlot, Glyph, HEIGHT, T, useCodeLineHeight } from '@/ui/grammar';
+import {
+  Btn,
+  CodeLineSlot,
+  Glyph,
+  HEIGHT,
+  T,
+  codeSlotColumns,
+  useCodeLineHeight,
+  useTextSize,
+} from '@/ui/grammar';
 import { tokenizeCode, type HighlightToken, type TokenizedLine } from '@/buzz/syntax-highlight';
 import {
   MAX_HIGHLIGHTED_CODE_CHARS,
+  wrapMonospaceSpans,
   type CodeArgumentRow,
   type IntralineSegment,
   type SheetCodeBlock,
   type SheetDiffFile,
   type SheetDiffLine,
+  type StyledCodeSpan,
 } from '@/buzz/code-viewer-model';
 import { LedgerDisclosure } from './LedgerDisclosure';
+
+function tokenizedToSpans(
+  tokens: TokenizedLine | undefined,
+  fallback: string,
+): Array<StyledCodeSpan<HighlightToken>> {
+  if (!tokens || tokens.length === 0) {
+    return [{ text: fallback || ' ', meta: 'plain' }];
+  }
+  return tokens.map((span) => ({ text: span.text, meta: span.token }));
+}
+
+function intralineToSpans(
+  segments: readonly IntralineSegment[] | undefined,
+  fallback: string,
+): Array<StyledCodeSpan<boolean>> {
+  if (!segments || segments.length === 0) {
+    return [{ text: fallback || ' ', meta: false }];
+  }
+  return segments.map((segment) => ({ text: segment.text, meta: segment.changed }));
+}
 
 function TwoInksSpan({ token, text }: { token: HighlightToken; text: string }) {
   return (
@@ -46,6 +78,9 @@ function renderIntralineContent(
   fallback: string,
 ) {
   if (!segments || segments.length === 0) return fallback || ' ';
+  if (segments.length === 1 && !segments[0]!.changed) {
+    return segments[0]!.text || ' ';
+  }
   return segments.map((segment, index) =>
     segment.changed ? (
       <T
@@ -172,8 +207,13 @@ export function ToolCodeWell({
   testID?: string;
 }) {
   const lineHeight = useCodeLineHeight();
+  const textSize = useTextSize();
+  const { width: windowWidth, fontScale = 1 } = useWindowDimensions();
+  const [wellWidth, setWellWidth] = useState(0);
+  const isNative = typeof document === 'undefined';
   const maxLine = block.lines.at(-1)?.line ?? 1;
   const gutterWidth = codeGutterWidth(maxLine);
+  const slotWidth = Math.max(160, (wellWidth > 0 ? wellWidth : windowWidth) - gutterWidth);
 
   const tokenizedLines = useMemo(() => {
     const joined = block.lines.map((l) => l.content).join('\n');
@@ -262,10 +302,19 @@ export function ToolCodeWell({
       borderBottomWidth={1}
       borderColor="stroke"
       paddingVertical="1"
+      onLayout={
+        isNative
+          ? (event) => {
+              const next = Math.round(event.nativeEvent.layout.width);
+              if (next > 0 && next !== wellWidth) setWellWidth(next);
+            }
+          : undefined
+      }
       testID={testID}
     >
       {block.lines.map((line, index) => {
         const focus = isFocused(line.line);
+        const lineTokens = tokenizedLines?.[index];
         return (
           <XStack
             key={`${line.line}-${index}`}
@@ -296,10 +345,31 @@ export function ToolCodeWell({
                 {String(line.line)}
               </T>
             </YStack>
-            <CodeLineSlot indent={line.indent} wrap>
-              <T v="code" color="ink" userSelect="text">
-                {renderTokenizedContent(tokenizedLines?.[index], line.content)}
-              </T>
+            <CodeLineSlot
+              indent={line.indent}
+              wrap
+              fontScale={fontScale}
+              wrappedRows={
+                isNative
+                  ? wrapMonospaceSpans(
+                      tokenizedToSpans(lineTokens, line.content),
+                      codeSlotColumns(slotWidth, line.indent, textSize, fontScale),
+                    ).map((rowSpans, rIdx) => (
+                      <T key={rIdx} v="code" color="ink" userSelect="text">
+                        {renderTokenizedContent(
+                          rowSpans.map((span) => ({ token: span.meta, text: span.text })),
+                          '',
+                        )}
+                      </T>
+                    ))
+                  : undefined
+              }
+            >
+              {isNative ? null : (
+                <T v="code" color="ink" userSelect="text">
+                  {renderTokenizedContent(lineTokens, line.content)}
+                </T>
+              )}
             </CodeLineSlot>
           </XStack>
         );
@@ -341,6 +411,10 @@ function DiffFileSection({
   showHeader: boolean;
 }) {
   const lineHeight = useCodeLineHeight();
+  const textSize = useTextSize();
+  const { width: windowWidth, fontScale = 1 } = useWindowDimensions();
+  const [sectionWidth, setSectionWidth] = useState(0);
+  const isNative = typeof document === 'undefined';
   const maxLine = useMemo(() => {
     let max = 1;
     for (const line of file.lines) {
@@ -350,6 +424,8 @@ function DiffFileSection({
     return max;
   }, [file.lines]);
   const lnWidth = diffLineNumberWidth(maxLine);
+  const diffGutterWidth = lnWidth * 2 + 18 + 2;
+  const slotWidth = Math.max(160, (sectionWidth > 0 ? sectionWidth : windowWidth) - diffGutterWidth);
   const sections = useMemo(() => groupDiffHunks(file.lines), [file.lines]);
 
   // Tokenize context lines for Two Inks highlighting, bounded to MAX_HIGHLIGHTED_CODE_CHARS.
@@ -376,7 +452,17 @@ function DiffFileSection({
   }, [file.lines, file.language]);
 
   return (
-    <YStack width="100%">
+    <YStack
+      width="100%"
+      onLayout={
+        isNative
+          ? (event) => {
+              const next = Math.round(event.nativeEvent.layout.width);
+              if (next > 0 && next !== sectionWidth) setSectionWidth(next);
+            }
+          : undefined
+      }
+    >
       {showHeader ? (
         <XStack
           alignItems="center"
@@ -543,22 +629,61 @@ function DiffFileSection({
                     {row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ' '}
                   </T>
                 </YStack>
-                <CodeLineSlot indent={row.indent ?? 0} wrap>
-                  <T
-                    v="code"
-                    color={
-                      row.kind === 'add'
-                        ? 'diffAddedInk'
-                        : row.kind === 'del'
-                          ? 'diffRemovedInk'
-                          : 'ink'
-                    }
-                    userSelect="text"
-                  >
-                    {row.kind === 'add' || row.kind === 'del'
-                      ? renderIntralineContent(row.kind, row.intraline, row.content ?? '')
-                      : renderTokenizedContent(contextTokens.get(row), row.content ?? '')}
-                  </T>
+                <CodeLineSlot
+                  indent={row.indent ?? 0}
+                  wrap
+                  fontScale={fontScale}
+                  wrappedRows={
+                    isNative
+                      ? row.kind === 'add' || row.kind === 'del'
+                        ? wrapMonospaceSpans(
+                            intralineToSpans(row.intraline, row.content ?? ''),
+                            codeSlotColumns(slotWidth, row.indent ?? 0, textSize, fontScale),
+                          ).map((rowSpans, rIdx) => (
+                            <T
+                              key={rIdx}
+                              v="code"
+                              color={row.kind === 'add' ? 'diffAddedInk' : 'diffRemovedInk'}
+                              userSelect="text"
+                            >
+                              {renderIntralineContent(
+                                row.kind as 'add' | 'del',
+                                rowSpans.map((span) => ({ text: span.text, changed: span.meta })),
+                                '',
+                              )}
+                            </T>
+                          ))
+                        : wrapMonospaceSpans(
+                            tokenizedToSpans(contextTokens.get(row), row.content ?? ''),
+                            codeSlotColumns(slotWidth, row.indent ?? 0, textSize, fontScale),
+                          ).map((rowSpans, rIdx) => (
+                            <T key={rIdx} v="code" color="ink" userSelect="text">
+                              {renderTokenizedContent(
+                                rowSpans.map((span) => ({ token: span.meta, text: span.text })),
+                                '',
+                              )}
+                            </T>
+                          ))
+                      : undefined
+                  }
+                >
+                  {isNative ? null : (
+                    <T
+                      v="code"
+                      color={
+                        row.kind === 'add'
+                          ? 'diffAddedInk'
+                          : row.kind === 'del'
+                            ? 'diffRemovedInk'
+                            : 'ink'
+                      }
+                      userSelect="text"
+                    >
+                      {row.kind === 'add' || row.kind === 'del'
+                        ? renderIntralineContent(row.kind, row.intraline, row.content ?? '')
+                        : renderTokenizedContent(contextTokens.get(row), row.content ?? '')}
+                    </T>
+                  )}
                 </CodeLineSlot>
               </XStack>
             ))
