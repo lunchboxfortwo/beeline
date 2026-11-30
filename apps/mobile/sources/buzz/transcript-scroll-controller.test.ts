@@ -1,28 +1,68 @@
 import { expect, it, vi } from 'vitest';
-import { createTranscriptScrollController, desktopTranscriptList, phoneTranscriptList, type TranscriptScrollList } from './transcript-scroll-controller';
+import {
+  createTranscriptScrollController,
+  desktopTranscriptList,
+  phoneTranscriptList,
+  type TranscriptScrollList,
+} from './transcript-scroll-controller';
 
-function transcript(step = 1, adapter?: TranscriptScrollList) {
-  const rows = ['live', 'unread', 'read'].map(id => ({ id }));
-  if (step < 0) rows.reverse();
-  const list = { ...adapter, toRow: vi.fn<TranscriptScrollList['toRow']>(adapter?.toRow ?? (() => true)),
-    toNewest: vi.fn(), toOffset: vi.fn(), toEstimatedRow: vi.fn(), shiftBy: vi.fn() };
+function transcript(adapter?: TranscriptScrollList) {
+  const rows = ['read', 'unread', 'live'].map((id) => ({ id }));
+  const list: TranscriptScrollList & {
+    toRow: ReturnType<typeof vi.fn<TranscriptScrollList['toRow']>>;
+    toNewest: ReturnType<typeof vi.fn>;
+    toOffset: ReturnType<typeof vi.fn>;
+    toEstimatedRow: ReturnType<typeof vi.fn>;
+  } = {
+    ...adapter,
+    toRow: vi.fn<TranscriptScrollList['toRow']>(adapter?.toRow ?? (() => true)),
+    toNewest: vi.fn(adapter?.toNewest),
+    toOffset: vi.fn(adapter?.toOffset),
+    toEstimatedRow: vi.fn(adapter?.toEstimatedRow),
+  };
   const frames: Array<() => void> = [];
   const controller = createTranscriptScrollController({
-    list: () => list, rows: () => rows, precedingRowStep: () => step,
-    rowIndex: (target, candidates) => candidates.findIndex(row => row.id === target.messageId),
-    schedule: work => frames.push(work), holdsLanding: () => true,
+    list: () => list,
+    rows: () => rows,
+    rowIndex: (target, candidates) => candidates.findIndex((row) => row.id === target.messageId),
+    schedule: (work) => frames.push(work),
+    holdsLanding: () => true,
   });
-  return { rows, list, controller, flush: () => frames.splice(0).forEach(work => work()) };
+  return { rows, list, controller, flush: () => frames.splice(0).forEach((work) => work()) };
 }
 
-it.each([1, -1])('aligns the preceding read row before settling a visible unread boundary (%i)', step => {
-  const { controller, rows, list, flush } = transcript(step);
+function phone(
+  viewport: number,
+  content: number,
+  offset: { current: number },
+  layouts: Record<string, { y: number; height: number }>,
+) {
+  const native = {
+    scrollToIndex: vi.fn(),
+    scrollToOffset: vi.fn(),
+    scrollToEnd: vi.fn(),
+  };
+  const adapter = phoneTranscriptList(
+    () => native,
+    (id) => Boolean(layouts[id]),
+    () => offset,
+    {
+      row: (id) => layouts[id],
+      viewportHeight: () => viewport,
+      contentHeight: () => content,
+    },
+  );
+  return { adapter, native };
+}
+
+it('targets the first unread row directly at top and holds the landing against follow()', () => {
+  const { controller, rows, list, flush } = transcript();
   controller.observeVisibleRows(rows);
   controller.request({ kind: 'firstUnread', messageId: 'unread' });
   expect(controller.isLanding()).toBe(true);
   expect(controller.isPinnedToTail()).toBe(false);
   flush();
-  expect(list.toRow).toHaveBeenCalledWith(1 + step, 'read', 'top');
+  expect(list.toRow).toHaveBeenCalledWith(1, 'unread', 'top');
   expect(controller.isLanding()).toBe(true);
   controller.observeVisibleRows(rows);
   controller.observeTailPinned(true);
@@ -32,19 +72,13 @@ it.each([1, -1])('aligns the preceding read row before settling a visible unread
   expect(list.toNewest).not.toHaveBeenCalled();
 });
 
-function phone(viewport: number, content: number, offset: { current: number },
-  layouts: Record<string, { y: number; height: number }>) {
-  const native = { scrollToIndex: vi.fn(), scrollToOffset: vi.fn() };
-  return phoneTranscriptList(() => native, id => Boolean(layouts[id]), () => offset, {
-    row: id => layouts[id], viewportHeight: () => viewport, contentHeight: () => content,
-  });
-}
-
 it('holds a short unread transcript when a clamped scroll emits no visibility change', () => {
-  const adapter = phone(600, 300, { current: 0 }, {
-    unread: { y: 100, height: 100 }, read: { y: 200, height: 100 },
+  const { adapter } = phone(600, 300, { current: 0 }, {
+    read: { y: 0, height: 100 },
+    unread: { y: 100, height: 100 },
+    live: { y: 200, height: 100 },
   });
-  const { controller, rows, list, flush } = transcript(1, adapter);
+  const { controller, rows, list, flush } = transcript(adapter);
   controller.observeVisibleRows(rows);
   controller.request({ kind: 'firstUnread', messageId: 'unread' });
   flush();
@@ -55,138 +89,125 @@ it('holds a short unread transcript when a clamped scroll emits no visibility ch
   expect(list.toRow).toHaveBeenCalledTimes(1);
 });
 
-it('confirms the desktop landing after scrolling with the same rows visible', () => {
-  const node = { scrollTop: 0, scrollHeight: 1200, clientHeight: 600,
-    getBoundingClientRect: () => ({ top: 0, bottom: 600 }) };
-  const starts: Record<string, number> = { read: 120, unread: 240, live: 480 };
-  const adapter = desktopTranscriptList(() => node, id => ({
-    scrollIntoView() { node.scrollTop = starts[id]!; },
+it('confirms the desktop landing only once the unread row top edge is aligned', () => {
+  const node = {
+    scrollTop: 0,
+    scrollHeight: 1200,
+    clientHeight: 600,
+    getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
+  };
+  const starts: Record<string, number> = { read: 0, unread: 240, live: 480 };
+  const adapter = desktopTranscriptList(() => node, (id) => ({
+    scrollIntoView() {
+      node.scrollTop = starts[id]!;
+    },
     getBoundingClientRect() {
       const top = starts[id]! - node.scrollTop;
       return { top, bottom: top + 120 };
     },
   }));
-  const { controller, rows, flush } = transcript(-1, adapter);
+  const { controller, rows, flush } = transcript(adapter);
   controller.observeVisibleRows(rows);
   controller.request({ kind: 'firstUnread', messageId: 'unread' });
   flush();
-  expect(node.scrollTop).toBe(120);
+  expect(node.scrollTop).toBe(240);
   expect(controller.isLanding()).toBe(false);
   expect(controller.isHoldingLanding()).toBe(true);
 });
 
-it('confirms the phone landing from the delivered offset when the visible rows stay the same', () => {
-  const offset = { current: 0 };
-  const adapter = phone(600, 1200, offset, {
-    live: { y: 0, height: 240 }, unread: { y: 240, height: 240 }, read: { y: 480, height: 240 },
+it('refuses partial visibility and settles phone unread landing only when top-aligned', () => {
+  const offset = { current: 600 };
+  const { adapter, native } = phone(600, 1800, offset, {
+    read: { y: 0, height: 300 },
+    unread: { y: 300, height: 900 },
+    live: { y: 1200, height: 600 },
   });
-  const { controller, rows, flush } = transcript(1, adapter);
+  const { controller, rows, flush } = transcript(adapter);
   controller.observeVisibleRows(rows);
   controller.request({ kind: 'firstUnread', messageId: 'unread' });
   flush();
-  flush();
+  // Targets chronological top edge of `unread` (y = 300), not offset 600 where
+  // only the lower half of the tall unread message was visible.
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 300, animated: false });
   expect(controller.isLanding()).toBe(true);
-  controller.observeScroll(); // A queued event still at the old offset.
+
+  // Queued event still at old offset 600 (where unread is visible, but top edge
+  // is scrolled 300 px above viewport) must NOT settle the landing.
+  controller.observeScroll();
+  controller.observeVisibleRows([rows[1]!]);
   expect(controller.isLanding()).toBe(true);
-  offset.current = 120;
+
+  // Once the viewport delivers offset 300 (top edge aligned), landing settles.
+  offset.current = 300;
   controller.observeScroll();
   expect(controller.isLanding()).toBe(false);
   expect(controller.isHoldingLanding()).toBe(true);
 });
 
-it('skips a measured viewport-tall context row on the inverted phone list', () => {
-  const adapter = phone(600, 1800, { current: 0 }, {
-    unread: { y: 650, height: 100 }, read: { y: 750, height: 600 },
-  });
-  const { controller, rows, list, flush } = transcript(1, adapter);
-  controller.request({ kind: 'firstUnread', messageId: 'unread' });
-  flush();
-  expect(list.toRow.mock.calls).toEqual([[1, 'unread', 'top']]);
-  flush();
-  expect(controller.isLanding()).toBe(true);
-  controller.observeVisibleRows([rows[1]!]);
-  expect(controller.isHoldingLanding()).toBe(true);
-});
-
-it('uses the clamped top or center target to identify an already aligned phone row', () => {
-  const offset = { current: 200 };
-  const adapter = phone(600, 1500, offset, { unread: { y: 700, height: 100 } });
-  expect(adapter.toRow(1, 'unread', 'top')).toBe('no-op');
-  expect(adapter.toRow(1, 'unread', 'center')).toBe(true);
-  offset.current = 450;
-  expect(adapter.toRow(1, 'unread', 'center')).toBe('no-op');
-});
-
-it.each(['visibility', 'scroll'])('waits for the native %s report before falling back from a tall context row', report => {
+it('clamps chronological top and center targets cleanly at the scroll bounds', () => {
   const offset = { current: 0 };
-  const layouts = { read: { y: 560, height: 90 }, unread: { y: 490, height: 70 } };
-  const { controller, rows, list, flush } = transcript(1, phone(600, 1800, offset, layouts));
-  // Native accepts the command before the JS offset or visible rows change.
-  controller.observeVisibleRows(rows);
-  controller.request({ kind: 'firstUnread', messageId: 'unread' });
-  flush();
-  flush();
-  expect(controller.isLanding()).toBe(true);
-  expect(list.toRow.mock.calls).toEqual([[2, 'read', 'top']]);
-
-  // The context row occupies the entire viewport after its top alignment.
-  layouts.read.height = 600;
-  offset.current = 560;
-  if (report === 'scroll') controller.observeScroll();
-  else controller.observeVisibleRows([rows[2]!]);
-  expect(list.toRow.mock.calls).toEqual([[2, 'read', 'top'], [1, 'unread', 'top']]);
-  expect(controller.isLanding()).toBe(true);
-  flush();
-  expect(controller.isLanding()).toBe(true);
-  offset.current = 0;
-  if (report === 'scroll') controller.observeScroll();
-  else controller.observeVisibleRows([rows[1]!]);
-  expect(controller.isHoldingLanding()).toBe(true);
-  expect(list.toRow).toHaveBeenCalledTimes(2);
-});
-
-it('skips the context scroll when desktop measurements put New below the viewport', () => {
-  const rows = [{ id: 'read' }, { id: 'unread' }];
-  const scrollContext = vi.fn();
-  const scrollUnread = vi.fn();
-  const list = desktopTranscriptList(
-    () => ({ scrollTop: 0, scrollHeight: 1200, clientHeight: 600 }),
-    id => id === 'read'
-      ? { getBoundingClientRect: () => ({ top: 30 }), scrollIntoView: scrollContext }
-      : { getBoundingClientRect: () => ({ top: 630 }), scrollIntoView: scrollUnread },
-  );
-  const controller = createTranscriptScrollController({
-    list: () => list, rows: () => rows, precedingRowStep: () => -1,
-    rowIndex: (target, candidates) => candidates.findIndex(row => row.id === target.messageId),
-    schedule: work => work(),
+  const { adapter, native } = phone(600, 1800, offset, {
+    unread: { y: 800, height: 100 },
+    tailUnread: { y: 1500, height: 100 },
   });
-  controller.request({ kind: 'firstUnread', messageId: 'unread' });
-  expect(scrollContext).not.toHaveBeenCalled();
-  expect(scrollUnread).toHaveBeenCalledExactlyOnceWith({ block: 'start', behavior: 'instant' });
-  expect(controller.isLanding()).toBe(true);
-  controller.observeVisibleRows([rows[1]!]);
-  expect(controller.isLanding()).toBe(false);
+  // Top alignment: chronological y = 800.
+  expect(adapter.toRow(1, 'unread', 'top')).toBe(true);
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 800, animated: false });
+  expect(native.scrollToIndex).not.toHaveBeenCalled();
+
+  // Center alignment: 800 - (600 - 100) / 2 = 550.
+  expect(adapter.toRow(1, 'unread', 'center')).toBe(true);
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 550, animated: false });
+  offset.current = 550;
+  expect(adapter.toRow(1, 'unread', 'center')).toBe('no-op');
+
+  // Unread row near the bottom clamps cleanly to maxOffset = 1800 - 600 = 1200.
+  expect(adapter.toRow(2, 'tailUnread', 'top')).toBe(true);
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 1200, animated: false });
+  offset.current = 1200;
+  expect(adapter.toRow(2, 'tailUnread', 'top')).toBe('no-op');
 });
 
-it('compensates streaming growth and collapse only while the live row owns the viewport', () => {
-  const { controller, rows, list } = transcript();
-  controller.observeVisibleRows(rows.slice(0, 1));
-  controller.holdReadingPosition(30, 'live');
-  controller.observeTailPinned(false);
-  controller.holdReadingPosition(28, 'live');
-  controller.holdReadingPosition(-16, 'live');
-  controller.observeVisibleRows(rows);
-  controller.holdReadingPosition(20, 'live');
-  expect(list.shiftBy.mock.calls).toEqual([[28], [-16]]);
-});
+it.each(['drag', 'userScrolled'] as const)(
+  'cancels an unmeasured unread landing on %s and issues no later scroll commands when queued work flushes',
+  (interrupt) => {
+    const offset = { current: 1200 };
+    const layouts: Record<string, { y: number; height: number }> = {};
+    const { adapter, native } = phone(600, 1800, offset, layouts);
+    const { controller, rows, flush } = transcript(adapter);
 
-it('accumulates phone corrections between scroll events and clamps at the tail', () => {
-  const offset = { current: 25 };
-  const list = { scrollToIndex: vi.fn(), scrollToOffset: vi.fn() };
-  const adapter = phoneTranscriptList(() => list, () => true, () => offset);
-  for (const delta of [12, 7, -60]) adapter.shiftBy(delta);
-  expect(list.scrollToOffset.mock.calls.map(([request]) => request.offset)).toEqual([37, 44, 0]);
-});
+    // Start landing on an unmeasured unread row: issues one estimate scroll.
+    controller.request({ kind: 'firstUnread', messageId: 'unread' });
+    flush();
+    expect(controller.isLanding()).toBe(true);
+    expect(native.scrollToIndex).toHaveBeenCalledTimes(1);
+    expect(native.scrollToIndex).toHaveBeenCalledWith({
+      index: 1,
+      viewPosition: 0,
+      animated: false,
+    });
+    expect(native.scrollToOffset).not.toHaveBeenCalled();
+
+    // Reader grabs or wheels the transcript before the row finishes measuring.
+    native.scrollToIndex.mockClear();
+    native.scrollToOffset.mockClear();
+    if (interrupt === 'drag') controller.dragStarted();
+    else controller.userScrolled();
+    expect(controller.isLanding()).toBe(false);
+
+    // Later measurement arrives and queued layout/visibility/scroll work flushes.
+    layouts.unread = { y: 400, height: 120 };
+    controller.observeLayout();
+    controller.observeScroll();
+    controller.observeVisibleRows(rows);
+    flush();
+
+    expect(native.scrollToIndex).not.toHaveBeenCalled();
+    expect(native.scrollToOffset).not.toHaveBeenCalled();
+    expect(controller.isLanding()).toBe(false);
+    expect(controller.isHoldingLanding()).toBe(false);
+  },
+);
 
 it('respects an off-tail observation after layout and native momentum', () => {
   const { controller, list, flush } = transcript();
@@ -199,28 +220,4 @@ it('respects an off-tail observation after layout and native momentum', () => {
   controller.momentumEnded();
   expect(controller.isPinnedToTail()).toBe(false);
   expect(list.toNewest).not.toHaveBeenCalled();
-});
-
-it('lands a measured phone row at its exact clamped offset without an index scroll first', () => {
-  const offset = { current: 0 };
-  const layouts: Record<string, { y: number; height: number }> = { unread: { y: 900, height: 100 }, top: { y: 1700, height: 100 } };
-  const native = { scrollToIndex: vi.fn(), scrollToOffset: vi.fn() };
-  const adapter = phoneTranscriptList(() => native, id => Boolean(layouts[id]), () => offset, {
-    row: id => layouts[id], viewportHeight: () => 600, contentHeight: () => 1800,
-  });
-  // View position 1 puts the row's start at the viewport top: 900 - (600 - 100).
-  expect(adapter.toRow(4, 'unread', 'top')).toBe(true);
-  expect(native.scrollToOffset).toHaveBeenCalledWith({ offset: 400, animated: false });
-  expect(native.scrollToIndex).not.toHaveBeenCalled();
-  // Centered, and clamped at the oldest end.
-  adapter.toRow(4, 'unread', 'center');
-  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 650, animated: false });
-  adapter.toRow(9, 'top', 'top');
-  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 1200, animated: false });
-  offset.current = 1200;
-  expect(adapter.toRow(9, 'top', 'top')).toBe('no-op');
-  expect(native.scrollToIndex).not.toHaveBeenCalled();
-  // A row this window has not laid out keeps the estimate path.
-  expect(adapter.toRow(20, 'unmeasured', 'top')).toBe(false);
-  expect(native.scrollToIndex).toHaveBeenCalledWith({ index: 20, viewPosition: 1, animated: false });
 });

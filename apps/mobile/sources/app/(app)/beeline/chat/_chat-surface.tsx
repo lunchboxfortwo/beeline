@@ -89,15 +89,13 @@ export function BuzzChatSurface({
   ] = useChatRoute(anchor);
   const [
     transcriptWindowIdRef, scrollController, handledNotificationAnchorRef, flatListRef, phoneRowKey,
-    PhoneTranscriptCell, phoneScrollList,
   ] = useChatScrollState([
     sendPreview, () => desktopScrollNodeRef, () => desktopRowNodesRef, () => desktopTranscript,
     () => transcriptMessagesRef, () => transcriptHostIdsRef, () => messageJumpCanScrollTo,
     () => foldedMessages, () => revealTranscriptThrough, () => transcriptHistoryStatus,
     () => loadOlderTranscriptMessages, () => transcriptJump, () => endTranscriptJump,
-    () => heldLandingFromOldestRef, () => phoneContentHeightRef, () => phoneScrollOffsetRef,
-    () => heldLandingShortRef, () => phoneListHeightRef, () => raiseSourceLandingFlash,
-    () => messageAnchorIdRef, () => raiseArrivalFlash, () => anchoredSegmentActive,
+    () => phoneContentHeightRef, () => phoneScrollOffsetRef, () => phoneListHeightRef,
+    () => raiseSourceLandingFlash, () => messageAnchorIdRef, () => raiseArrivalFlash,
   ]);
   const [
     inputTextRef, composerRef, roomMessageProjector, selectedAgentMentionsRef, selectedMentionsRef,
@@ -179,7 +177,7 @@ export function BuzzChatSurface({
     transcriptPositions, loadNewerTranscriptMessages, loadLatestTranscriptMessages, voice,
     workspaceChatList, captureUntaggedSend, roomRepositoryResolved, canRenameTitle,
     openDesktopCorner, handleOpenChannelReference, handleOpenMention, channelReferenceIndex,
-    handleOpenProfile, hintMessageIds, channelReferenceKey, communities,
+    handleOpenProfile, hintMessageIds, channelReferenceKey, communities, compactVisibleCount,
   ] = useChatRoomPresentation([
     chatListKey, decodedId, roomSurface, userPubkey, isFocused, isDirectMessage, isArchived,
     isCorner, activeCommunityId, surfaceParentId, roomRepoAccessIssue, setCornerOpenRepoPrompt,
@@ -200,7 +198,7 @@ export function BuzzChatSurface({
     firstUnreadMessageId, visibleMessageCount, cornerTask, resolvedChannelName, loadOlderHistory,
     allowOlderHistoryRef, retryOlderHistory, transcriptJump, scrollController,
     jumpToTranscriptMessage, transcriptNewerStatus, retryNewerTranscriptMessages,
-    transcriptHistoryStatus,
+    transcriptHistoryStatus, compactVisibleCount,
   ]);
   const [
     roomParticipants, agentPresences, describedRoomParticipants, participantsHydrated,
@@ -281,11 +279,11 @@ export function BuzzChatSurface({
     conversationIdentities, agentByPubkey,
   });
   const [
-    desktopScrollNodeRef, heldLandingFromOldestRef, phoneContentHeightRef, phoneScrollOffsetRef,
-    heldLandingShortRef, phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef,
+    desktopScrollNodeRef, phoneContentHeightRef, phoneScrollOffsetRef,
+    phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef,
     newMessageHasObservedVisibility, newestTranscriptMessageId, desktopContentObserverRef,
     desktopContentNodeRef, observeTailPinned, applyComposerPrefill, composerPrefillRef,
-    phoneUnderfill, detachedFillMeasuredRef, holdPhoneLanding, newMessageBadgeCount,
+    phoneUnderfill, detachedFillMeasuredRef, newMessageBadgeCount,
     newestJumpDiscShown,
   ] = useChatTranscriptWindow([
     anchoredSegmentActive, scrollController, fillTranscript, foldedMessages, desktopTranscript,
@@ -309,7 +307,8 @@ export function BuzzChatSurface({
     observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
   ]);
   const [
-    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage,
+    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage, openingLandingPending,
+    initialScrollTargetIndex,
   ] = useChatTranscriptLanding([
     scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor,
     transcriptMessages, transcriptJump, isCorner, firstUnreadMessageId, messageAnchorId, decodedId,
@@ -562,11 +561,11 @@ export function BuzzChatSurface({
   sendPreview={sendPreview}
   flatListRef={flatListRef}
   phoneRowKey={phoneRowKey}
-  PhoneTranscriptCell={PhoneTranscriptCell}
   isArchived={isArchived}
   composerAck={composerAck}
   settledTurn={settledTurn}
   anchoredSegmentActive={anchoredSegmentActive}
+  phoneContentHeightRef={phoneContentHeightRef}
   phoneScrollOffsetRef={phoneScrollOffsetRef}
   observePhoneTailOffset={observePhoneTailOffset}
   transcriptPositions={transcriptPositions}
@@ -576,8 +575,6 @@ export function BuzzChatSurface({
   phoneListHeightRef={phoneListHeightRef}
   phoneUnderfill={phoneUnderfill}
   detachedFillMeasuredRef={detachedFillMeasuredRef}
-  holdPhoneLanding={holdPhoneLanding}
-  phoneScrollList={phoneScrollList}
   loadOlderTranscriptIfReaderAsked={loadOlderTranscriptIfReaderAsked}
   starPrompt={starPrompt}
   loadOlderTranscriptMessages={loadOlderTranscriptMessages}
@@ -587,6 +584,8 @@ export function BuzzChatSurface({
   newMessageBadgeCount={newMessageBadgeCount}
   newestJumpDiscShown={newestJumpDiscShown}
   landAtNewestMessage={landAtNewestMessage}
+  openingLandingPending={openingLandingPending}
+  initialScrollTargetIndex={initialScrollTargetIndex}
   leadBlock={threadHeader.titleBlock}
 />
 

@@ -45,10 +45,8 @@ export function useChatTranscriptWindow([
   setInputSelection, arrivalMessages, unreadLine, transcriptArrivalObservation, isCorner,
 ]: Props): [
   desktopScrollNodeRef: React.RefObject<HTMLElement | null>,
-  heldLandingFromOldestRef: React.RefObject<number>,
   phoneContentHeightRef: React.RefObject<number>,
   phoneScrollOffsetRef: React.RefObject<number>,
-  heldLandingShortRef: React.RefObject<boolean>,
   phoneListHeightRef: React.RefObject<number>,
   observeVisibleMessages: (visible: readonly ChatDisplayMessage[]) => void,
   chronologicalMessagesRef: React.RefObject<ChatDisplayMessage[]>,
@@ -61,7 +59,6 @@ export function useChatTranscriptWindow([
   composerPrefillRef: React.RefObject<ComposerPrefill | null>,
   phoneUnderfill: { observeListHeight: (height: number) => void; observeContentHeight: (height: number) => void; },
   detachedFillMeasuredRef: React.RefObject<boolean>,
-  holdPhoneLanding: (height: number) => void,
   newMessageBadgeCount: number,
   newestJumpDiscShown: boolean,
 ] {
@@ -81,23 +78,12 @@ export function useChatTranscriptWindow([
     fillTranscript(visibleTranscriptWindow(foldedMessages, Number.MAX_SAFE_INTEGER).length);
   }, [anchoredSegmentActive, fillTranscript, foldedMessages, scrollController]);
 
-  // Track the phone list's latest reported content height. In the chronological
-  // bottom-anchored list, detached jump windows are head-aligned so newer rows
-  // append below the target without shifting its offset — no reactive offset
-  // correction is needed on content-size changes.
+  // Track the phone list's latest reported content height and chronological scroll offset.
   const phoneContentHeightRef = useRef(0);
 
   const phoneScrollOffsetRef = useRef(0);
 
-  const heldLandingFromOldestRef = useRef(0);
-
   const phoneListHeightRef = useRef(0);
-
-  const heldLandingShortRef = useRef(false);
-
-  const holdPhoneLanding = useCallback((height: number) => {
-    phoneContentHeightRef.current = height;
-  }, [phoneContentHeightRef]);
 
   // The fill waits for the Room connection: the store drops a page request
   // made without one, and nothing else would re-check a short saved copy.
@@ -263,11 +249,11 @@ export function useChatTranscriptWindow([
     fill: fillShortTranscript,
   });
   return [
-    desktopScrollNodeRef, heldLandingFromOldestRef, phoneContentHeightRef, phoneScrollOffsetRef,
-    heldLandingShortRef, phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef,
+    desktopScrollNodeRef, phoneContentHeightRef, phoneScrollOffsetRef,
+    phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef,
     newMessageHasObservedVisibility, newestTranscriptMessageId, desktopContentObserverRef,
     desktopContentNodeRef, observeTailPinned, applyComposerPrefill, composerPrefillRef,
-    phoneUnderfill, detachedFillMeasuredRef, holdPhoneLanding, newMessageBadgeCount,
+    phoneUnderfill, detachedFillMeasuredRef, newMessageBadgeCount,
     newestJumpDiscShown,
   ];
 }

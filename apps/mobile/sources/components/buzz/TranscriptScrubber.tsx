@@ -62,9 +62,10 @@ export function TranscriptScrubber({
   const grabbedAt = useRef(0);
 
   const scrubTo = useCallback((metrics: TranscriptScrollMetrics, next: number) => {
-    const offset = scrubOffset(metrics, next);
-    live.current.scrollController.request({ kind: 'offset', offset });
-    if (scrubReachesOldest(metrics, offset)) live.current.loadOlder();
+    const tailOffset = scrubOffset(metrics, next);
+    const range = Math.max(0, metrics.contentHeight - metrics.viewportHeight);
+    live.current.scrollController.request({ kind: 'offset', offset: Math.max(0, range - tailOffset) });
+    if (scrubReachesOldest(metrics, tailOffset)) live.current.loadOlder();
   }, []);
 
   // Older rows that load under a finger held at the top change the list's

@@ -100,13 +100,12 @@ export function useChatDesktopScroll([
     const node = desktopScrollNodeRef.current;
     const anchor = desktopReadingAnchorRef.current;
     const row = anchor ? desktopRowNodesRef.current.get(anchor.id) : undefined;
-    if (node && row && anchor) {
-      scrollController.holdReadingPosition(
-        row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset,
-      );
+    if (node && row && anchor && !scrollController.active() && !scrollController.isPinnedToTail()) {
+      const delta = row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset;
+      if (delta !== 0) node.scrollTop += delta;
     }
     captureDesktopReadingAnchor();
-  }, [captureDesktopReadingAnchor, scrollController]);
+  }, [captureDesktopReadingAnchor, desktopScrollNodeRef, scrollController]);
 
   // The row a completed notification landing is pointing at, for as long as
   // the pointer plays. Cleared on its own timer, so the next landing on the
@@ -175,14 +174,12 @@ export function useChatDesktopScroll([
     desktopReadingAnchorRef.current = null;
   }, [decodedId, scrollController]);
 
-  // A message jump reaches its row by one scroll once the row is near the
-  // newest end of the phone list, which draws only its first rows at once. A
-  // row further up lands through a store window that keeps it near that end.
-  // A row that is already shown lands now, even while a read for it is still
-  // out; the landing ends that read.
+  // A message jump reaches its row in one scroll once the row is near the
+  // newest end of the chronological phone list. A row further up lands through
+  // a store window that keeps it near that end.
   const messageJumpCanScrollTo = (messageId: string, index: number) =>
     desktopTranscript ||
-    index < PHONE_FIRST_RENDER_ROWS ||
+    index >= transcriptMessagesRef.current.length - PHONE_FIRST_RENDER_ROWS ||
     (transcriptJump?.messageId === messageId &&
       (transcriptJump.status === 'ready' || transcriptJump.status === 'loading'));
 

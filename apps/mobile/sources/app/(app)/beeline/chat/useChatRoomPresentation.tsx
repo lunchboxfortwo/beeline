@@ -91,6 +91,7 @@ export function useChatRoomPresentation([
   hintMessageIds: ReadonlySet<string>,
   channelReferenceKey: string,
   communities: { avatar?: string | undefined; communityId: string; name: string; }[],
+  compactVisibleCount: (target: number) => void,
 ] {
 
   const workspaceChatList = useChatList(chatListKey, { transcriptRoomId: decodedId });
@@ -429,6 +430,7 @@ export function useChatRoomPresentation([
     loadOlder: loadOlderHistory,
     retryOlder: retryOlderHistory,
     revealThrough: revealTranscriptThrough,
+    compactVisibleCount,
     reset: resetTranscriptHistory,
   } = useRoomMessageStore({
     roomId: decodedId,
@@ -446,6 +448,6 @@ export function useChatRoomPresentation([
     transcriptPositions, loadNewerTranscriptMessages, loadLatestTranscriptMessages, voice,
     workspaceChatList, captureUntaggedSend, roomRepositoryResolved, canRenameTitle,
     openDesktopCorner, handleOpenChannelReference, handleOpenMention, channelReferenceIndex,
-    handleOpenProfile, hintMessageIds, channelReferenceKey, communities,
+    handleOpenProfile, hintMessageIds, channelReferenceKey, communities, compactVisibleCount,
   ];
 }
