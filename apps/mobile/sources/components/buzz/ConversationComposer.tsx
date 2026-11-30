@@ -10,11 +10,11 @@ import {
   type TextInputContentSizeChangeEventData,
   type TextInputKeyPressEventData,
   type TextInputSelectionChangeEventData,
-  type TextLayoutEvent,
 } from 'react-native';
+import { useWindowDimensions } from '@/ui/window-dimensions';
 import { ScrollView, XStack, YStack, useTheme } from 'tamagui';
-import { Spinner, useTextSize } from '@/ui/grammar';
-import { NativeTypeInput, NativeTypeMeasure } from '@/ui/grammar-root';
+import { Spinner, typeStyle, useTextSize } from '@/ui/grammar';
+import { NativeTypeInput } from '@/ui/grammar-root';
 import { typeRoles } from '@beeline/design-tokens';
 import { HullDialog } from './HullDialog';
 import { COMPOSER_GLYPH_SIZE } from './MicGlyph';
@@ -176,45 +176,20 @@ function ConversationComposerContent({
   const textSize = useTextSize();
   const containerRef = React.useRef<HTMLElement | null>(null);
   const ownInputRef = React.useRef<TextInput | null>(null);
-  const [textOffset, setTextOffset] = React.useState(0);
-  const [nativeLineHeight, setNativeLineHeight] = React.useState(COMPOSER_SINGLE_LINE_INPUT_HEIGHT);
-  // An empty field shows its hint. At a large Text size the hint can wrap, and
-  // the field must grow to show every line (the content size counts only text).
+  const body = typeStyle('body', textSize);
+  const { fontScale = 1 } = useWindowDimensions();
+  const em = body.fontSize * (Platform.OS === 'web' ? 1 : fontScale);
+  // Space Grotesk Regular uses 1000 units per em, ascent 984, descent 292,
+  // and cap height 700. Center the caps within the natural line fragment.
+  const capOffset = em * (700 - 984 + 292) / 2000;
+  const lineHeight = Platform.OS === 'android' ? em * 1.276 : body.lineHeight * fontScale;
+  const inputHeight = Platform.OS === 'android' ? Math.max(height, Math.ceil(lineHeight)) : height;
+  const multiline = height > Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, Math.ceil(lineHeight));
+  const webLineHeight = 20;
+  const extraLeading = Platform.OS === 'web' ? COMPOSER_SINGLE_LINE_INPUT_HEIGHT - webLineHeight
+    : Platform.OS === 'ios' && !multiline ? Math.max(0, COMPOSER_SINGLE_LINE_INPUT_HEIGHT - lineHeight) : 0;
+  const drawingOffset = capOffset + extraLeading / 2;
   const placeholderText = placeholder ?? (!isDirectMessage && hasAgentMembers ? 'Tag an agent with @' : 'Message');
-  const [placeholderHeight, setPlaceholderHeight] = React.useState(0);
-  const emptyHeight = value ? 0 : Math.min(maxHeight, placeholderHeight);
-  // A caller can keep an empty field at 26dp (the viewer does). A scaled
-  // natural line must still fit before Android can center its baseline.
-  const inputHeight = Platform.OS === 'android'
-    ? Math.max(height, Math.ceil(nativeLineHeight), emptyHeight)
-    : Math.max(height, emptyHeight);
-  // A scaled single line is still one line. Bottom-align only a paragraph
-  // taller than the measured line, so the viewer's spare space stays balanced.
-  const multiline = Math.max(height, emptyHeight) > Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, Math.ceil(nativeLineHeight));
-  // iOS top-aligns its intrinsic text. Its 26dp minimum leaves extra space
-  // only for a short single line; a grown paragraph has no such extra inset.
-  const drawingOffset = textOffset + (Platform.OS === 'ios' && !multiline
-    ? Math.max(0, COMPOSER_SINGLE_LINE_INPUT_HEIGHT - nativeLineHeight) / 2
-    : 0);
-  const measurePlaceholder = React.useCallback((event: TextLayoutEvent) => {
-    const lines = event.nativeEvent.lines;
-    setPlaceholderHeight(Math.ceil(lines.reduce((sum, line) => sum + line.height, 0)));
-  }, []);
-  const measureTextBody = React.useCallback((event: TextLayoutEvent) => {
-    const line = event.nativeEvent.lines[0];
-    if (!line) return;
-    // Center the cap-to-baseline body, rather than the font's asymmetric
-    // ascent/descent box. Text and TextInput use the same natural metrics.
-    // Moving the drawing does not change contentSize or inline span layout.
-    // iOS reports the used glyph rect as `height`; ascent + descent describe
-    // its full line fragment, including paragraph leading.
-    const lineHeight = Platform.OS === 'ios' ? line.ascender + line.descender : line.height;
-    const offset = lineHeight / 2 - line.ascender + line.capHeight / 2;
-    if (Number.isFinite(offset)) {
-      setTextOffset(offset);
-      setNativeLineHeight(lineHeight);
-    }
-  }, []);
   const setInputRef = React.useCallback(
     (node: TextInput | null) => {
       ownInputRef.current = node;
@@ -248,7 +223,12 @@ function ConversationComposerContent({
     if (Platform.OS !== 'web') return;
     const measuredTextarea = ownInputRef.current as unknown as HTMLTextAreaElement | null;
     if (!measuredTextarea || typeof measuredTextarea.scrollHeight !== 'number') return;
+    // scrollHeight includes the assigned height. Read at the one-line minimum
+    // so deleting a wrapped line can shrink in this same layout pass.
+    const assignedHeight = measuredTextarea.style.height;
+    measuredTextarea.style.height = `${COMPOSER_SINGLE_LINE_INPUT_HEIGHT}px`;
     const contentHeight = measuredTextarea.scrollHeight;
+    measuredTextarea.style.height = assignedHeight;
     const contentWidth = measuredTextarea.scrollWidth;
     const reported = reportedContentSize.current;
     // A replaced input (a new revision) reports once, as RN-web did on attach.
@@ -299,39 +279,6 @@ function ConversationComposerContent({
     if (Platform.OS === 'web') input?.setSelectionRange?.(cursor, cursor);
     else input?.setSelection?.(cursor, cursor);
   }, [value]);
-
-  React.useLayoutEffect(() => {
-    if (Platform.OS !== 'web') return;
-    const input = ownInputRef.current as unknown as HTMLTextAreaElement | null;
-    if (!input || typeof input.getBoundingClientRect !== 'function') return;
-    let active = true;
-    const measure = () => {
-      if (!active || typeof CanvasRenderingContext2D === 'undefined') return;
-      const css = getComputedStyle(input);
-      const context = document.createElement('canvas').getContext('2d');
-      if (!context) return;
-      context.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
-      const metrics = context.measureText('M');
-      const lineHeight = parseFloat(css.lineHeight);
-      const inputHeight = Math.min(input.clientHeight, COMPOSER_SINGLE_LINE_INPUT_HEIGHT);
-      const offset = (inputHeight - lineHeight) / 2 +
-        (metrics.actualBoundingBoxAscent - metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent) / 2;
-      if (Number.isFinite(offset)) setTextOffset(offset);
-    };
-    measure();
-    // Re-measure after the actual face arrives, and after responsive resizing.
-    void document.fonts?.ready.then(measure);
-    document.fonts?.addEventListener('loadingdone', measure);
-    window.addEventListener('resize', measure);
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
-    observer?.observe(input);
-    return () => {
-      active = false;
-      document.fonts?.removeEventListener('loadingdone', measure);
-      window.removeEventListener('resize', measure);
-      observer?.disconnect();
-    };
-  }, [height, inputRevision, textSize]);
 
   // Speech recognition — internal hook, scoped to the composer.
   // What the current take added to the text, so Stop can take exactly that out.
@@ -469,36 +416,6 @@ function ConversationComposerContent({
           </ComposerButton>
         )}
         <YStack flex={1} position="relative" minWidth={0} justifyContent="center" minHeight={44} paddingVertical="1" paddingLeft={viewerPill ? '2' : undefined}>
-          {Platform.OS !== 'web' ? (
-            <NativeTypeMeasure
-              line={Platform.OS === 'android' ? 'unset' : 'type'}
-              centered={Platform.OS === 'android'}
-              accessible={false}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-              pointerEvents="none"
-              numberOfLines={1}
-              onTextLayout={measureTextBody}
-              testID={`${testIDPrefix}-text-measurement`}
-            >
-              Message
-            </NativeTypeMeasure>
-          ) : null}
-          {Platform.OS !== 'web' && !value ? (
-            <NativeTypeMeasure
-              line={Platform.OS === 'android' ? 'unset' : 'type'}
-              centered={Platform.OS === 'android'}
-              fill
-              accessible={false}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-              pointerEvents="none"
-              onTextLayout={measurePlaceholder}
-              testID={`${testIDPrefix}-placeholder-measurement`}
-            >
-              {placeholderText}
-            </NativeTypeMeasure>
-          ) : null}
           <NativeTypeInput
             key={inputRevision}
             ref={setInputRef}
@@ -511,12 +428,15 @@ function ConversationComposerContent({
             // (`chat.composer-layout.test.ts`). Android unsets it: an inline tag
             // starts the text span mid-line and Android's partial relayout then
             // drops the tag's line from the measured height on alternate keystrokes.
-            line={Platform.OS === 'ios' ? 'type' : Platform.OS === 'android' ? 'unset' : 20}
+            line={Platform.OS === 'ios' ? 'type' : Platform.OS === 'android' ? 'unset' : webLineHeight}
             centered={Platform.OS === 'android'}
             // Web sets the changing height on the element (growth loop note above).
-            box={Platform.OS === 'ios' || Platform.OS === 'web'
-              ? { minHeight: COMPOSER_SINGLE_LINE_INPUT_HEIGHT, maxHeight: COMPOSER_MAX_INPUT_HEIGHT }
-              : { minHeight: COMPOSER_SINGLE_LINE_INPUT_HEIGHT, height: inputHeight, maxHeight }}
+            // Native layout measures the wrapped placeholder at the actual field width.
+            box={{
+              minHeight: COMPOSER_SINGLE_LINE_INPUT_HEIGHT,
+              maxHeight: Platform.OS === 'android' ? maxHeight : COMPOSER_MAX_INPUT_HEIGHT,
+              height: Platform.OS === 'android' && value ? inputHeight : undefined,
+            }}
             translateY={drawingOffset}
             // The input stays mounted under the listening line; its typed text
             // returns when dictation ends.
@@ -524,7 +444,9 @@ function ConversationComposerContent({
             value={value}
             onChangeText={Platform.OS === 'web' ? commitInputChange : commitNativeChange}
             // Web reads its content size after commit (growth loop note above).
-            onContentSizeChange={Platform.OS === 'web' ? undefined : onContentSizeChange}
+            onContentSizeChange={Platform.OS === 'web' ? undefined : event => {
+              if (isInputRevisionCurrent?.(inputRevision) !== false) onContentSizeChange(event);
+            }}
             onFocus={onFocus}
             onBlur={onBlur}
             onKeyPress={(event) => {

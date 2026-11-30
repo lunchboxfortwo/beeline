@@ -230,13 +230,24 @@ export function BuzzChatSurface({
   const [
     desktopTranscript, transcriptMessagesRef, transcriptMessages, visibleMessages,
     cornerAgentPubkey, dismissComposerKeyboard, speakerWorking, continuedAttributionIds,
-    cornerOwnerDisplay, cornerHeaderSource, emptyLedger,
+    cornerOwnerDisplay, cornerHeaderSource, projectedEmptyLedger,
   ] = useChatTranscriptProjection([
     isCorner, parentChannelId, decodedId, isArchived, roomClient, messages, agentByPubkey,
     roomSurface, activeAgentTurns, participantsHydrated, optimisticDeletes, optimisticReactions,
     desktopExperience, viewerIsAgent, emptyLedgerVariant, isDirectMessage, displayRoomName,
     roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro,
   ]);
+  // Keep late repository settings inside the scroll content so a notice
+  // cannot resize the transcript viewport. Show the empty state after hydration.
+  const emptyLedger = roomSurface ? <>
+    <RoomReviewerSurfaceNotice
+      allowAutoMerge={roomRepository?.allowAutoMerge}
+      canManage={canManageWorkspace}
+      isCorner={isCorner}
+      reviewerAgentId={roomSurface.room.reviewerAgentId}
+    />
+    {projectedEmptyLedger}
+  </> : null;
   const threadHeader = useChatThreadHeader({
     sourceMessageId:notificationMessageId??notificationTarget,
     isCorner, roomSurface, resolvedChannelName, decodedId, parentChannelId,
@@ -463,7 +474,7 @@ export function BuzzChatSurface({
   desktop={isDesktop}
   showBack={!isDesktop || isCorner}
   handleBack={handleBack}
-  title={displayHeaderTitle}
+  title={displayHeaderTitle ?? (isCorner ? CORNER_TITLE : ROOM_TITLE)}
   memberCount={roomParticipantTotal}
   repositoryHomepageIcon={roomSurface?.room.homepageIcon}
   openChatInfo={openChatInfo}
@@ -488,13 +499,6 @@ export function BuzzChatSurface({
             </YStack>
           )}
 
-          <RoomReviewerSurfaceNotice
-            allowAutoMerge={roomRepository?.allowAutoMerge}
-            canManage={canManageWorkspace}
-            isCorner={isCorner}
-            reviewerAgentId={roomSurface?.room.reviewerAgentId}
-          />
-
           <ChatLinkProvider
             roomId={decodedId}
             store={sharedChatLinkStore()}
@@ -505,7 +509,7 @@ export function BuzzChatSurface({
           <KeyboardBody>
             {/* A corner's title, status, PR, objective and brief are the
             transcript's first block (header B, `useChatThreadHeader`). */}
-            {roomSurface ? <ChatSurfaceTranscript
+            <ChatSurfaceTranscript
   desktopTranscript={desktopTranscript}
   setDesktopScrollNode={setDesktopScrollNode}
   handleDesktopScroll={handleDesktopScroll}
@@ -546,7 +550,7 @@ export function BuzzChatSurface({
   newestJumpDiscShown={newestJumpDiscShown}
   landAtNewestMessage={landAtNewestMessage}
   leadBlock={threadHeader.titleBlock}
-/> : <YStack flex={1} testID="room-transcript-pending" />}
+/>
 
             {/* P2: Archived channels are read-only */}
             {isArchived ? (

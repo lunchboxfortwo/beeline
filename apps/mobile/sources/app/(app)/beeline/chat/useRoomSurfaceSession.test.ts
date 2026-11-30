@@ -80,11 +80,13 @@ describe('useRoomSurfaceSession', () => {
     prefetchPushRoom('cached-tap', 'room-a', 'target');
     await flushEffects();
     let session!: UseRoomSurfaceSessionResult;
+    let firstRender: UseRoomSurfaceSessionResult | undefined;
     let renderer!: ReactTestRenderer;
     await act(async () => { renderer = create(React.createElement(Harness, {
-      channelId: 'room-a', notificationResponseId: 'cached-tap', capture: (value) => { session = value; },
+      channelId: 'room-a', notificationResponseId: 'cached-tap', capture: (value) => { firstRender ??= value; session = value; },
     })); });
     await flushEffects();
+    expect(firstRender?.roomSurface?.messages[0]?.id).toBe('target');
     expect(session.roomSurface?.messages[0]?.id).toBe('target');
     expect(controls.transportCount).toBe(1);
     await act(async () => renderer.unmount());
