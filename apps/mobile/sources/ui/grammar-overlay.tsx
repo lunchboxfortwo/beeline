@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { KeyboardGestureArea, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
@@ -40,8 +40,8 @@ type ChatFooterProps = ChatLayerProps & {
     nativeChrome?: boolean;
     /** Stable key for the current resting layout inputs; omit while transient trays are open. */
     restingKey?: string;
-    /** Receives live measured resting footer height while the keyboard is closed. */
-    onRestingChromeHeight?: (height: number) => void;
+    /** Receives live measured resting footer height and the layout key captured when measured. */
+    onRestingChromeHeight?: (height: number, restingKey: string) => void;
 };
 export function KeyboardChatFooter({ native, ...props }: ChatFooterProps & { native: boolean }) {
     if (!native) return <>{props.children}</>;
@@ -59,16 +59,23 @@ function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeCh
     const clearance = useAnimatedStyle(() => ({ height: -height.value - keyboardOffset * (progress?.value ?? 0) }));
     const { scale = 1 } = useWindowDimensions();
     const footer = useAnimatedRef<Animated.View>();
+    const resolvedRestingKey = onRestingChromeHeight && restingKey ? restingKey : null;
     const reportRestingRef = useRef(onRestingChromeHeight);
     reportRestingRef.current = onRestingChromeHeight;
-    const publishRestingHeight = useCallback((measured: number) => {
-        reportRestingRef.current?.(measured);
+    const currentRestingKeyRef = useRef<string | null>(resolvedRestingKey);
+    currentRestingKeyRef.current = resolvedRestingKey;
+    const publishRestingHeight = useCallback((measured: number, measuredKey: string) => {
+        if (!measuredKey || measuredKey !== currentRestingKeyRef.current) return;
+        reportRestingRef.current?.(measured, measuredKey);
     }, []);
+    const activeRestingKey = useSharedValue<string | null>(resolvedRestingKey);
+    const lastReportedKey = useSharedValue<string | null>(null);
     const lastReportedHeight = useSharedValue(-1);
-    const canReportResting = Boolean(onRestingChromeHeight && restingKey);
-    useEffect(() => {
+    useLayoutEffect(() => {
+        activeRestingKey.value = resolvedRestingKey;
+        lastReportedKey.value = null;
         lastReportedHeight.value = -1;
-    }, [lastReportedHeight, restingKey]);
+    }, [activeRestingKey, lastReportedHeight, lastReportedKey, resolvedRestingKey]);
     // The Android coordinator measures before draw. Layout events suffice to
     // publish its resting chrome height to the floating controls.
     useFrameCallback(() => {
@@ -77,15 +84,17 @@ function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeCh
         if (Math.abs(chromeHeight.value - layout.height) * scale > 1) {
             chromeHeight.value = layout.height;
         }
+        const measuredKey = activeRestingKey.value;
         if (
-            canReportResting &&
+            measuredKey !== null &&
             layout.height > 0 &&
             height.value === 0 &&
             (progress?.value ?? 0) === 0 &&
-            Math.abs(lastReportedHeight.value - layout.height) * scale > 1
+            (lastReportedKey.value !== measuredKey || Math.abs(lastReportedHeight.value - layout.height) * scale > 1)
         ) {
+            lastReportedKey.value = measuredKey;
             lastReportedHeight.value = layout.height;
-            runOnJS(publishRestingHeight)(layout.height);
+            runOnJS(publishRestingHeight)(layout.height, measuredKey);
         }
     }, !nativeChrome);
     return (
@@ -99,8 +108,8 @@ function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeCh
                 onLayout={nativeChrome ? event => {
                     const measured = event.nativeEvent.layout.height;
                     chromeHeight.value = measured;
-                    if (canReportResting && measured > 0 && height.value === 0 && (progress?.value ?? 0) === 0) {
-                        publishRestingHeight(measured);
+                    if (resolvedRestingKey !== null && measured > 0 && height.value === 0 && (progress?.value ?? 0) === 0) {
+                        publishRestingHeight(measured, resolvedRestingKey);
                     }
                 } : undefined}
             >

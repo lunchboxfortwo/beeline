@@ -8,8 +8,18 @@ const state = vi.hoisted(() => ({
   keyboardHeight: { value: 0 },
   keyboardProgress: { value: 0 },
   frameCallbacks: [] as Array<{ fn: () => void; active: boolean }>,
+  deferRunOnJS: false,
+  queuedJs: [] as Array<() => void>,
 }));
 
+vi.mock('react-native-mmkv', () => ({
+  MMKV: class {
+    private readonly map = new Map<string, string>();
+    getString(key: string) { return this.map.get(key); }
+    set(key: string, value: string) { this.map.set(key, value); }
+    delete(key: string) { this.map.delete(key); }
+  },
+}));
 vi.mock('@/ui/window-dimensions', () => ({
   useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
 }));
@@ -31,7 +41,13 @@ vi.mock('react-native-reanimated', () => ({
     Text: (props: Record<string, unknown>) => React.createElement('AnimatedText', props),
   },
   measure: () => ({ height: state.measuredHeight, width: 390, x: 0, y: 0, pageX: 0, pageY: 0 }),
-  runOnJS: (fn: (...args: unknown[]) => unknown) => fn,
+  runOnJS: (fn: (...args: unknown[]) => unknown) => (...args: unknown[]) => {
+    if (state.deferRunOnJS) {
+      state.queuedJs.push(() => fn(...args));
+      return;
+    }
+    return fn(...args);
+  },
   useAnimatedRef: () => () => null,
   useAnimatedStyle: (factory: () => unknown) => factory(),
   useFrameCallback: (fn: () => void, active = true) => {
@@ -39,7 +55,7 @@ vi.mock('react-native-reanimated', () => ({
     state.frameCallbacks.push(entry);
     return { setActive: vi.fn(), isActive: active };
   },
-  useSharedValue: (initial: number) => {
+  useSharedValue: (initial: unknown) => {
     const ref = React.useRef({ value: initial });
     return ref.current;
   },
@@ -50,6 +66,11 @@ vi.mock('react-native-reanimated', () => ({
   withTiming: (v: unknown) => v,
 }));
 
+import {
+  chatChromeHeightCacheKey,
+  createChatChromeHeightCache,
+  type ChatChromeHeightKeyInput,
+} from '@/buzz/chat-chrome-height-cache';
 import { KeyboardChatFooter } from './grammar-overlay';
 
 describe('KeyboardChatFooter resting chrome height reporting', () => {
@@ -59,11 +80,18 @@ describe('KeyboardChatFooter resting chrome height reporting', () => {
     state.keyboardHeight.value = 0;
     state.keyboardProgress.value = 0;
     state.frameCallbacks = [];
+    state.deferRunOnJS = false;
+    state.queuedJs = [];
   });
 
   const runLatestFrameCallback = () => {
     const latest = state.frameCallbacks.at(-1);
     if (latest?.active) latest.fn();
+  };
+
+  const flushQueuedJs = () => {
+    const pending = state.queuedJs.splice(0);
+    for (const work of pending) work();
   };
 
   it('keeps Frame-1 seeded chromeHeight steady when live measurement matches, and still overwrites when geometry changes', () => {
@@ -189,6 +217,108 @@ describe('KeyboardChatFooter resting chrome height reporting', () => {
     act(() => footer.props.onLayout({ nativeEvent: { layout: { height: 85 } } }));
     expect(chromeHeight.value).toBe(85);
     expect(reported).toEqual([85]);
+    act(() => tree.unmount());
+  });
+
+  it('discards a queued runOnJS resting report if the layout key changes before the callback runs', () => {
+    state.deferRunOnJS = true;
+    const cache = createChatChromeHeightCache(null);
+    const portrait: ChatChromeHeightKeyInput = {
+      os: 'ios',
+      windowWidth: 390,
+      fontScale: 1,
+      insetsBottom: 34,
+      hasTurnChrome: false,
+      isReadOnlyFooter: false,
+      draftLineCount: 0,
+      textSize: 'medium',
+    };
+    const landscape: ChatChromeHeightKeyInput = {
+      ...portrait,
+      windowWidth: 844,
+      insetsBottom: 21,
+    };
+    const portraitKey = chatChromeHeightCacheKey(portrait);
+    const landscapeKey = chatChromeHeightCacheKey(landscape);
+
+    const latestSurface = { input: portrait, key: portraitKey };
+    const reported: Array<{ height: number; key: string | undefined }> = [];
+    const onRestingChromeHeight = (measuredHeight: number, measuredKey?: string) => {
+      reported.push({ height: measuredHeight, key: measuredKey });
+      if (measuredKey !== undefined && measuredKey !== latestSurface.key) return;
+      cache.record(latestSurface.input, measuredHeight);
+    };
+
+    const chromeHeight = { value: 0 } as import('react-native-reanimated').SharedValue<number>;
+    state.measuredHeight = 87;
+
+    let tree: any;
+    act(() => {
+      tree = create(
+        <KeyboardChatFooter
+          native
+          chromeHeight={chromeHeight}
+          restingKey={portraitKey}
+          onRestingChromeHeight={onRestingChromeHeight}
+        >
+          {React.createElement('View', { testID: 'composer' })}
+        </KeyboardChatFooter>,
+      );
+    });
+
+    // UI thread measures portrait height 87 and queues the runOnJS report.
+    runLatestFrameCallback();
+    expect(state.queuedJs).toHaveLength(1);
+
+    // Before the queued JS callback runs, rotation commits the new landscape key.
+    latestSurface.input = landscape;
+    latestSurface.key = landscapeKey;
+    act(() => {
+      tree.update(
+        <KeyboardChatFooter
+          native
+          chromeHeight={chromeHeight}
+          restingKey={landscapeKey}
+          onRestingChromeHeight={onRestingChromeHeight}
+        >
+          {React.createElement('View', { testID: 'composer' })}
+        </KeyboardChatFooter>,
+      );
+    });
+
+    // Delivering the stale portrait report must NOT persist 87 under the landscape key.
+    flushQueuedJs();
+    expect(reported).toEqual([]);
+    expect(cache.read(landscape)).toBeNull();
+    expect(cache.read(portrait)).toBeNull();
+
+    // A fresh frame measuring landscape height 74 writes cleanly under the landscape key.
+    state.measuredHeight = 74;
+    runLatestFrameCallback();
+    expect(state.queuedJs).toHaveLength(1);
+    flushQueuedJs();
+    expect(reported).toEqual([{ height: 74, key: landscapeKey }]);
+    expect(cache.read(landscape)).toBe(74);
+
+    // A queued report that arrives after a transient tray clears restingKey is also discarded.
+    state.measuredHeight = 96;
+    runLatestFrameCallback();
+    expect(state.queuedJs).toHaveLength(1);
+    act(() => {
+      tree.update(
+        <KeyboardChatFooter
+          native
+          chromeHeight={chromeHeight}
+          restingKey={undefined}
+          onRestingChromeHeight={onRestingChromeHeight}
+        >
+          {React.createElement('View', { testID: 'composer' })}
+        </KeyboardChatFooter>,
+      );
+    });
+    flushQueuedJs();
+    expect(reported).toEqual([{ height: 74, key: landscapeKey }]);
+    expect(cache.read(landscape)).toBe(74);
     act(() => tree.unmount());
   });
 });

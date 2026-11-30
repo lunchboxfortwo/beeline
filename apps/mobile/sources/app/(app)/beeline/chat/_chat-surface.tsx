@@ -389,18 +389,21 @@ export function BuzzChatSurface({
     }
   }, [cachedChromeHeight, chromeHeight, chromeHeightKey, decodedId, hasTransientFooterTray, keyboardOpen, native]);
   const chromeCacheContextRef = useRef({
+    key: chromeHeightKey,
     input: chromeHeightInput,
     keyboardOpen,
     hasTransientFooterTray,
   });
   chromeCacheContextRef.current = {
+    key: chromeHeightKey,
     input: chromeHeightInput,
     keyboardOpen,
     hasTransientFooterTray,
   };
-  const handleRestingChromeHeight = useCallback((measuredHeight: number) => {
+  const handleRestingChromeHeight = useCallback((measuredHeight: number, measuredKey: string) => {
     const context = chromeCacheContextRef.current;
     if (context.keyboardOpen || context.hasTransientFooterTray) return;
+    if (measuredKey !== context.key) return;
     recordCachedChatChromeHeight(context.input, measuredHeight, { keyboardOpen: context.keyboardOpen });
   }, []);
   const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
