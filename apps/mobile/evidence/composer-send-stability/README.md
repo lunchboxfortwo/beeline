@@ -26,3 +26,15 @@ The last recorded frame with the three-line draft is at (0.549 s). The next reco
 Gboard stayed visible. Android reported the same native EditText, input connection, client sequence and last start-input entry across send. The field height changed from (161 px) to (69 px). Gboard switched from word suggestions to its empty-field toolbar and accepted the next draft, `Next`. The test APK was uninstalled and the original hardware-keyboard setting restored.
 
 APK SHA-256 (`e529c4dc2fe2af455fd3269405bf1731b93b00cdfcaab9ddd24e6e788bdad898`). Bundled Hermes bytecode SHA-256 (`96d8c2e114525d07353d8da9b38ac803af9ce911fc8c8cce67214a8dceebc0c3`).
+
+
+## Android after the native clear fix
+
+The release APK used the production composer and native module from commit (213c83930), Android runtime (55), and a disposable local Room. The final word of each multiline message and the next draft, `Next`, were typed by tapping Gboard. The emulator reported the same served view, input connection and start-input sequence across each send. The field shrank from (161 px) to (69 px). Gboard remained visible and changed from word suggestions to its empty-field toolbar.
+
+| Send | First recorded empty field | First recorded new row | Recording and IME snapshots |
+| --- | --- | --- | --- |
+| First message in the Room | 0.411 s | 1.105 s | [Video](android-review/send.mp4) · [IME](android-review/ime.json) |
+| Next send in the same Room | 0.534 s | 0.807 s | [Video](android-warm/send.mp4) · [IME](android-warm/ime.json) |
+
+Neither recording shows the sent draft duplicated in the transcript and composer. In both recordings the field cleared before the transcript visibly updated. These timestamps identify sampled frames and do not establish exact paint times between frames. The deterministic unit regression covers the IME edit between dispatch and native clear.
