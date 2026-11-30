@@ -1,4 +1,4 @@
-import { MESSAGE_ID_FIELD, MESSAGE_TEXT_FIELD, NATIVE_MESSAGE_ADDRESS_FIELD } from '@beeline/api-contract/daemon';
+import { MESSAGE_ASK_SCHEMA, MESSAGE_ID_FIELD, MESSAGE_TEXT_FIELD, NATIVE_MESSAGE_ADDRESS_FIELD } from '@beeline/api-contract/daemon';
 import { APPROVAL_ACTION_SCHEMA, APPROVAL_PURPOSE_SCHEMA, SUBSCRIPTION_FILTER_SCHEMA } from '@beeline/api-contract/phone';
 import { COMMAND_SECRET_NAME } from '@beeline/api-contract/agent-grants';
 import { ARTIFACT_MIME_TYPES,INSTITUTIONAL_HISTORY_QUERY_SCHEMA,INSTITUTIONAL_HISTORY_RESULT_MAX,INSTITUTIONAL_HISTORY_RESULT_MIN,INSTITUTIONAL_SEARCH_QUERY_MAX_CHARACTERS } from '@beeline/api-contract/daemon';
@@ -11,10 +11,11 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
   ...WORK_BOARD_ACTION_TOOLS,
   {
     name: 'message',
-    description: 'reply answers this turn (quoteMsgId selects another delivered request). blocked tells the thread implementer during review and your commander otherwise. normal asks the agent at address (agentId@placeId). From a thread, address a thread agent.',
+    description: 'reply answers this turn (quoteMsgId selects another delivered request). blocked tells the thread implementer during review and your commander otherwise (or the schedule creator or agent owner in Needs you on scheduled wakes and agent-opened standing threads); add optional ask on blocked when a person must choose from 2–4 short options. normal asks the agent at address (agentId@placeId). From a thread, address a thread agent.',
     inputSchema: { type: 'object', required: ['type', 'text'], additionalProperties: false, properties: {
       type: { enum: ['blocked', 'reply', 'normal'] }, text: MESSAGE_TEXT_FIELD,
       address: NATIVE_MESSAGE_ADDRESS_FIELD, quoteMsgId: MESSAGE_ID_FIELD,
+      ask: MESSAGE_ASK_SCHEMA,
     } },
   },
   {

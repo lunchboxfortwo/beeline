@@ -239,20 +239,29 @@ export async function closeRunChoices(
   roomId: string,
   runId: string,
 ): Promise<number> {
-  const closed = await database.query<{ message_id: string }>(
-    `UPDATE room_choices choice SET status='closed'
-     FROM messages message
-     WHERE choice.message_id=message.id AND choice.room_id=$1
-       AND message.card->>'runId'=$2 AND choice.status='open'
-     RETURNING choice.message_id`,
-    [roomId, runId],
-  );
-  if (!closed.rowCount) return 0;
-  await database.query(
-    `UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=ANY($1::text[])`,
-    [closed.rows.map((row) => row.message_id)],
-  );
-  return closed.rowCount;
+  return database.transaction(async (tx) => {
+    await tx.query(
+      `SELECT message.id FROM messages message
+       JOIN room_choices choice ON choice.message_id=message.id
+       WHERE choice.room_id=$1 AND message.card->>'runId'=$2 AND choice.status='open'
+       ORDER BY message.id FOR UPDATE OF message`,
+      [roomId, runId],
+    );
+    const closed = await tx.query<{ message_id: string }>(
+      `UPDATE room_choices choice SET status='closed'
+       FROM messages message
+       WHERE choice.message_id=message.id AND choice.room_id=$1
+         AND message.card->>'runId'=$2 AND choice.status='open'
+       RETURNING choice.message_id`,
+      [roomId, runId],
+    );
+    if (!closed.rowCount) return 0;
+    await tx.query(
+      `UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=ANY($1::text[])`,
+      [closed.rows.map((row) => row.message_id)],
+    );
+    return closed.rowCount;
+  });
 }
 
 /**
@@ -269,23 +278,36 @@ async function closeEndedRunChoices(
   database: SqlDatabase,
   input: { roomId: string; agentId: string },
 ): Promise<number> {
-  const closed = await database.query<{ message_id: string }>(
-    `UPDATE room_choices choice SET status='closed'
-     FROM messages message
-     LEFT JOIN messages run ON run.id=(message.card->>'runId') AND run.card_type='workflow-handoff'
-     WHERE choice.message_id=message.id AND choice.room_id=$1 AND choice.agent_id=$2
-       AND choice.status='open'
-       AND message.card->>'runId' IS NOT NULL
-       AND ${workflowRunIsLiveSql('run.card')} IS NOT TRUE
-     RETURNING choice.message_id`,
-    [input.roomId, input.agentId],
-  );
-  if (!closed.rowCount) return 0;
-  await database.query(
-    `UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=ANY($1::text[])`,
-    [closed.rows.map((row) => row.message_id)],
-  );
-  return closed.rowCount;
+  return database.transaction(async (tx) => {
+    await tx.query(
+      `SELECT message.id FROM messages message
+       JOIN room_choices choice ON choice.message_id=message.id
+       LEFT JOIN messages run ON run.id=(message.card->>'runId') AND run.card_type='workflow-handoff'
+       WHERE choice.room_id=$1 AND choice.agent_id=$2
+         AND choice.status='open'
+         AND message.card->>'runId' IS NOT NULL
+         AND ${workflowRunIsLiveSql('run.card')} IS NOT TRUE
+       ORDER BY message.id FOR UPDATE OF message`,
+      [input.roomId, input.agentId],
+    );
+    const closed = await tx.query<{ message_id: string }>(
+      `UPDATE room_choices choice SET status='closed'
+       FROM messages message
+       LEFT JOIN messages run ON run.id=(message.card->>'runId') AND run.card_type='workflow-handoff'
+       WHERE choice.message_id=message.id AND choice.room_id=$1 AND choice.agent_id=$2
+         AND choice.status='open'
+         AND message.card->>'runId' IS NOT NULL
+         AND ${workflowRunIsLiveSql('run.card')} IS NOT TRUE
+       RETURNING choice.message_id`,
+      [input.roomId, input.agentId],
+    );
+    if (!closed.rowCount) return 0;
+    await tx.query(
+      `UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=ANY($1::text[])`,
+      [closed.rows.map((row) => row.message_id)],
+    );
+    return closed.rowCount;
+  });
 }
 
 export async function postRoomChoice(
@@ -462,11 +484,29 @@ type ChoiceRow = {
   status: ChoiceStatus;
 };
 
-async function loadChoice(database: SqlDatabase, choiceId: string): Promise<ChoiceRow | undefined> {
+async function lockChoice(database: SqlDatabase, choiceId: string): Promise<ChoiceRow | undefined> {
+  // Lock corner_facts -> messages -> room_choices -> needs_you_marks to match
+  // queueMessage (sendRoomReply), maintain_needs_you_marks, refresh_needs_you_mark,
+  // closeBlock, supersedeOpenBlocks and closeAgentAsk.
+  await database.query(
+    `SELECT fact.corner_id FROM corner_facts fact
+     JOIN room_choices c ON c.id::text=$1
+     JOIN messages m ON m.id=c.message_id
+     WHERE fact.corner_id=c.room_id
+        OR fact.corner_id::text=m.card->'route'->'from'->>'place'
+        OR fact.corner_id=m.block_corner_id
+     ORDER BY fact.corner_id FOR UPDATE OF fact`,
+    [choiceId],
+  );
+  await database.query(
+    `SELECT m.id FROM messages m JOIN room_choices c ON c.message_id=m.id
+     WHERE c.id::text=$1 FOR UPDATE OF m`,
+    [choiceId],
+  );
   return (
     await database.query<ChoiceRow>(
       `SELECT id,room_id,agent_id,message_id,mode,prompt,constraint_text,options,electorate,closes_at,status
-       FROM room_choices WHERE id::text=$1`,
+       FROM room_choices WHERE id::text=$1 FOR UPDATE`,
       [choiceId],
     )
   ).rows[0];
@@ -616,9 +656,9 @@ export async function answerRoomChoice(
   input: { choiceId: string; optionId: string; viewerId: string; note?: unknown },
   { wake = true }: { wake?: boolean } = {},
 ): Promise<{ choiceId: string; status: ChoiceStatus; roomId: string }> {
-    database = new CornerAccessDatabase(database);
   const note = normalizeChoiceNote(input.note);
-  const choice = await loadChoice(database, input.choiceId);
+  return new CornerAccessDatabase(database).transaction(async (database) => {
+  const choice = await lockChoice(database, input.choiceId);
   if (!choice) throw new Error('choice not found');
   if (choice.status !== 'open') throw new Error('choice conflict: already decided');
   if (!choice.options.some((option) => option.optionId === input.optionId)) {
@@ -728,6 +768,7 @@ export async function answerRoomChoice(
     },
   });
   return { choiceId: choice.id, status: 'answered', roomId: choice.room_id };
+  });
 }
 
 export async function skipRoomChoice(
@@ -735,8 +776,8 @@ export async function skipRoomChoice(
   input: { choiceId: string; viewerId: string },
   { wake = true }: { wake?: boolean } = {},
 ): Promise<{ choiceId: string; status: ChoiceStatus; roomId: string }> {
-    database = new CornerAccessDatabase(database);
-  const choice = await loadChoice(database, input.choiceId);
+  return new CornerAccessDatabase(database).transaction(async (database) => {
+  const choice = await lockChoice(database, input.choiceId);
   if (!choice) throw new Error('choice not found');
   if (choice.mode !== 'question') throw new Error('skip is invalid on a poll');
   if (choice.status !== 'open') throw new Error('choice conflict: already decided');
@@ -752,4 +793,5 @@ export async function skipRoomChoice(
   if (!member) throw new Error('room access denied');
   await skipOpenChoice(database, choice, viewer, 'skip', wake);
   return { choiceId: choice.id, status: 'skipped', roomId: choice.room_id };
+  });
 }

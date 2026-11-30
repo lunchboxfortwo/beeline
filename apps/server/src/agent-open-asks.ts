@@ -112,11 +112,26 @@ export async function closeAgentAsk(
     if (!question.rowCount)
       throw new CommandRefusalError('close_ask: that id is not one of your asks', 404);
     const reason = question.rows[0]!.ask_closed_reason as AgentAskCloseReason;
+    if (!blockClosed) {
+      await tx.query(
+        `SELECT id FROM room_choices WHERE message_id=$1 AND mode='question' AND status='open' ORDER BY id FOR UPDATE`,
+        [messageId],
+      );
+    }
     const closed = await tx.query(
       `UPDATE needs_you_marks SET cleared_at=now(),cleared_reason=$2
        WHERE message_id=$1 AND cleared_at IS NULL`,
       [messageId, reason],
     );
+    if (!blockClosed) {
+      const closedChoice = await tx.query(
+        `UPDATE room_choices SET status='closed' WHERE message_id=$1 AND mode='question' AND status='open' RETURNING message_id`,
+        [messageId],
+      );
+      if (closedChoice.rowCount) {
+        await tx.query(`UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=$1`, [messageId]);
+      }
+    }
     const closedCount = closed.rowCount ?? 0;
     const kind = blockClosed ? 'block' : 'ask';
     const clearedNote = closedCount

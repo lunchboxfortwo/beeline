@@ -94,11 +94,35 @@ BEGIN
   -- Question rows refresh the mark from their own trigger.
   IF TG_OP='INSERT' AND NEW.presentation IS DISTINCT FROM 'message' AND NEW.card_type IS DISTINCT FROM 'agent-command'
     AND NEW.card_type IS DISTINCT FROM 'work-assignment'
+    AND NOT ${agentReportSql('NEW')}
     AND NOT EXISTS (SELECT 1 FROM work_questions question WHERE question.message_id=NEW.id)
     AND NOT EXISTS (SELECT 1 FROM room_choices choice WHERE choice.message_id=NEW.id AND choice.mode='question') THEN
     RETURN NEW;
   END IF;
   IF (NEW.presentation='message' OR NEW.card_type='agent-command') AND NEW.system_event IS NULL AND NEW.deleted_at IS NULL THEN
+    -- Serialize with answerRoomChoice/skipRoomChoice/closeBlock/closeAgentAsk:
+    -- lock the asking message row first, then room_choices, then needs_you_marks.
+    IF NEW.reply_to_message_id IS NOT NULL THEN
+      PERFORM 1 FROM messages m
+      WHERE m.id=NEW.reply_to_message_id OR m.id=reply_block_root(NEW.reply_to_message_id)
+      ORDER BY m.id FOR UPDATE;
+    END IF;
+    IF NEW.presentation='message' AND NEW.reply_to_message_id IS NOT NULL THEN
+      WITH closed_choices AS (
+        UPDATE room_choices choice SET status='closed'
+        FROM messages m
+        WHERE choice.message_id=m.id AND choice.mode='question' AND choice.status='open'
+          AND m.card->>'reportStatus' IN ('blocked','needs-decision')
+          AND m.card->>'reportToId'=NEW.author_id
+          AND m.author_id<>NEW.author_id
+          AND (m.id=NEW.reply_to_message_id OR m.id=reply_block_root(NEW.reply_to_message_id))
+          AND (m.block_reasked_at IS NULL OR NEW.created_at>m.block_reasked_at)
+        RETURNING choice.message_id
+      )
+      UPDATE messages SET card=card || '{"status":"closed"}'::jsonb
+      WHERE id IN (SELECT message_id FROM closed_choices)
+        AND card->>'status' IS DISTINCT FROM 'closed';
+    END IF;
     UPDATE needs_you_marks mark SET cleared_at=now(),cleared_reason='answered'
     FROM messages m WHERE (mark.identity_id=NEW.author_id OR mark.message_id=NEW.reply_to_message_id)
       AND mark.cleared_at IS NULL

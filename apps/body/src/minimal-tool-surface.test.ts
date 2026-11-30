@@ -66,6 +66,29 @@ describe('Beeline tool surface across harnesses', () => {
       .rejects.toThrow('Give the full answer in your final response, or send type "reply" with the full answer in text. The tool posts text immediately.');
   });
 
+  it('validates optional ask on message(type:blocked) and rejects ask on reply/normal', async () => {
+    const tool = advertisedAgentTool('message');
+    const ask = {
+      question: 'Which emulator policy?',
+      brief: 'Resume hangs after nightly sleep.',
+      options: ['Stop and start', 'Keep pause'],
+      recommended: 'Stop and start',
+    };
+    expect(() => validateAdvertisedToolInput(tool, { type: 'blocked', text: 'Choose a policy.', ask })).not.toThrow();
+    await expect(callAgentTool('message', { type: 'reply', text: 'Done', quoteMsgId: 'm1', ask }, 'ask-on-reply'))
+      .rejects.toThrow('ask is only allowed on type "blocked"');
+    await expect(callAgentTool('message', { type: 'normal', address: 'a@b', text: 'Hi', ask }, 'ask-on-normal'))
+      .rejects.toThrow('ask is only allowed on type "blocked"');
+    await expect(callAgentTool('message', {
+      type: 'blocked', text: 'Too long.',
+      ask: { question: `${'q'.repeat(120)}?`, options: ['Yes', 'No'] },
+    }, 'ask-too-long')).rejects.toThrow('ask.question is 121 characters; the limit is 120');
+    await expect(callAgentTool('message', {
+      type: 'blocked', text: 'Bad options.',
+      ask: { question: 'Pick?', options: ['Too many words here', 'No'] },
+    }, 'ask-bad-options')).rejects.toThrow('Shorten options to 2–4 labels of 3 words or fewer');
+  });
+
   it('names the field and the limit when a value is too long', async () => {
     await expect(callAgentTool('remember', {
       kind: 'fact', action: 'save', subject_is_requester: false, canonical_key: 'deploy',
