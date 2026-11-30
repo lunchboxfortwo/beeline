@@ -1,15 +1,19 @@
 // Proof entry for Reproduction single-turn-progress-1. Not imported by the
 // shipped app. Mounts the production OrdinaryLedgerMessage (settled agent
 // message + human reply + live ActivityTimeline with running activeTool) and
-// TurnProgressLine in Bone (?theme=light) and Obsidian (?theme=dark).
+// TurnProgressLine in Bone and Obsidian across native Android (Expo Go) and web.
 import 'react-native-get-random-values';
 import '@/polyfills/arrayFindLast';
 import '@/polyfills/usePressability';
 import * as Font from 'expo-font';
+import * as Linking from 'expo-linking';
 import React, { useEffect, useState } from 'react';
+import { LogBox, Platform, Pressable } from 'react-native';
+
+LogBox.ignoreAllLogs();
 import { registerRootComponent } from 'expo';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TamaguiProvider, Theme, XStack, YStack } from 'tamagui';
 import { tamaguiConfig, themeName } from '@/ui/tamagui.config';
 import { T } from '@/ui/grammar';
@@ -17,9 +21,12 @@ import { OrdinaryLedgerMessage } from '@/app/(app)/beeline/chat/RoomMessageVaria
 import { TurnProgressLine } from '@/components/buzz/TurnProgressLine';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 
-const params = new URLSearchParams(window.location.search);
-const dark = params.get('theme') === 'dark';
-const desktop = params.get('desktop') === '1';
+const webParams =
+  Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.search
+    ? new URLSearchParams(window.location.search)
+    : null;
+const initialDark = webParams?.get('theme') === 'dark';
+const desktop = webParams?.get('desktop') === '1';
 
 const VIEWER = '34cf4160723acd12d205dfbe292614bfec9489b78812d1cd9846c00346903334';
 const CRAYON = '784c9656dbf5b4ca97f1ffc471981766a88e86ae2c965df213c6bbe1421146f4';
@@ -93,6 +100,14 @@ const LIVE_ACTIVITY_MSG: ChatDisplayMessage = {
 };
 
 function ProofChat() {
+  const [dark, setDark] = useState(initialDark);
+  const url = Linking.useURL();
+  useEffect(() => {
+    if (!url) return;
+    if (url.includes('theme=dark')) setDark(true);
+    else if (url.includes('theme=light')) setDark(false);
+  }, [url]);
+  const insets = useSafeAreaInsets();
   const name = themeName(dark ? 'dark' : 'light', 'brass');
   const commonProps = {
     participantsHydrated: true,
@@ -113,85 +128,91 @@ function ProofChat() {
   const legacyWorkingProp = { speakerWorking: true } as Record<string, unknown>;
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
-        <TamaguiProvider config={tamaguiConfig} defaultTheme={name}>
-          <Theme name={name}>
-            <YStack
-              flex={1}
-              height="100vh"
-              backgroundColor="canvas"
+    <TamaguiProvider config={tamaguiConfig} defaultTheme={name}>
+      <Theme name={name}>
+        <YStack
+          flex={1}
+          {...(Platform.OS === 'web' ? { height: '100vh' as never } : {})}
+          paddingTop={Platform.OS === 'web' ? 0 : insets.top}
+          paddingBottom={Platform.OS === 'web' ? 0 : insets.bottom}
+          backgroundColor="canvas"
+          alignItems="center"
+          testID="proof-root"
+        >
+          <YStack
+            flex={1}
+            width="100%"
+            maxWidth={desktop ? 760 : undefined}
+            backgroundColor="canvas"
+            borderLeftWidth={desktop ? 1 : 0}
+            borderRightWidth={desktop ? 1 : 0}
+            borderColor="stroke"
+          >
+            <XStack
+              height={52}
+              paddingHorizontal="4"
               alignItems="center"
-              testID="proof-root"
+              justifyContent="space-between"
+              borderBottomWidth={1}
+              borderColor="stroke"
             >
-              <YStack
-                flex={1}
-                width="100%"
-                maxWidth={desktop ? 760 : undefined}
-                backgroundColor="canvas"
-                borderLeftWidth={desktop ? 1 : 0}
-                borderRightWidth={desktop ? 1 : 0}
-                borderColor="stroke"
+              <T v="metaStrong" color="ink">#beeline</T>
+              <Pressable
+                onPress={() => setDark((current) => !current)}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Switch proof theme"
+                testID="proof-theme-toggle"
               >
-                <XStack
-                  height={52}
-                  paddingHorizontal="4"
-                  alignItems="center"
-                  justifyContent="space-between"
-                  borderBottomWidth={1}
-                  borderColor="stroke"
-                >
-                  <T v="metaStrong" color="ink">#beeline</T>
-                  <T v="meta" color="secondary">{dark ? 'Obsidian' : 'Bone'}</T>
-                </XStack>
-                <YStack flex={1} paddingHorizontal="4" paddingVertical="3" gap="2">
-                  <OrdinaryLedgerMessage
-                    {...commonProps}
-                    {...(legacyWorkingProp as any)}
-                    message={SETTLED_AGENT_MSG}
-                    agent={CRAYON_AGENT}
-                  />
-                  <OrdinaryLedgerMessage
-                    {...commonProps}
-                    {...({ speakerWorking: false } as any)}
-                    message={HUMAN_MSG}
-                    personName="lunchboxfortwo"
-                  />
-                  <OrdinaryLedgerMessage
-                    {...commonProps}
-                    {...(legacyWorkingProp as any)}
-                    message={LIVE_ACTIVITY_MSG}
-                    agent={CRAYON_AGENT}
-                  />
-                </YStack>
-                <YStack paddingBottom="3">
-                  <TurnProgressLine
-                    label="Crayon mulling..."
-                    startedAt={NOW_SEC - 9}
-                    agents={[{ pubkey: CRAYON, name: 'Crayon', face: 'fox', startedAt: NOW_SEC - 9 }]}
-                    onStop={NOOP}
-                    testID="turn-progress"
-                  />
-                  <XStack
-                    marginHorizontal="4"
-                    marginTop="2"
-                    height={44}
-                    paddingHorizontal="3"
-                    alignItems="center"
-                    borderWidth={1}
-                    borderColor="stroke"
-                    borderRadius="lg"
-                    backgroundColor="raised"
-                  >
-                    <T v="body" color="secondary">Message #beeline</T>
-                  </XStack>
-                </YStack>
-              </YStack>
+                <T v="meta" color="secondary">{dark ? 'Obsidian' : 'Bone'}</T>
+              </Pressable>
+            </XStack>
+            <YStack flex={1} paddingHorizontal="4" paddingVertical="3" gap="2">
+              <OrdinaryLedgerMessage
+                {...commonProps}
+                {...(legacyWorkingProp as any)}
+                message={SETTLED_AGENT_MSG}
+                agent={CRAYON_AGENT}
+              />
+              <OrdinaryLedgerMessage
+                {...commonProps}
+                {...({ speakerWorking: false } as any)}
+                message={HUMAN_MSG}
+                personName="lunchboxfortwo"
+              />
+              <OrdinaryLedgerMessage
+                {...commonProps}
+                {...(legacyWorkingProp as any)}
+                message={LIVE_ACTIVITY_MSG}
+                agent={CRAYON_AGENT}
+              />
             </YStack>
-          </Theme>
-        </TamaguiProvider>
-      </SafeAreaProvider>
-    </GestureHandlerRootView>
+            <YStack paddingBottom="3">
+              <TurnProgressLine
+                label="Crayon mulling..."
+                startedAt={NOW_SEC - 9}
+                agents={[{ pubkey: CRAYON, name: 'Crayon', face: 'fox', startedAt: NOW_SEC - 9 }]}
+                onStop={NOOP}
+                testID="turn-progress"
+              />
+              <XStack
+                marginHorizontal="4"
+                marginTop="2"
+                height={44}
+                paddingHorizontal="3"
+                alignItems="center"
+                borderWidth={1}
+                borderColor="stroke"
+                borderRadius="lg"
+                backgroundColor="raised"
+              >
+                <T v="body" color="secondary">Message #beeline</T>
+              </XStack>
+            </YStack>
+          </YStack>
+        </YStack>
+      </Theme>
+    </TamaguiProvider>
   );
 }
 
@@ -206,7 +227,13 @@ function Root() {
     }).then(() => setFontsReady(true));
   }, []);
   if (!fontsReady) return null;
-  return <ProofChat />;
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ProofChat />
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
 }
 
 registerRootComponent(Root);
