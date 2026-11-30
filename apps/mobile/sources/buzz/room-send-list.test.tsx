@@ -619,15 +619,25 @@ it('passes live chrome padding and keyboard lift behavior only to the native scr
   const padding = { value: 54 } as import('react-native-reanimated').SharedValue<number>;
   const preview = new RoomSendPreview();
   const ref = React.createRef<RoomSendListRef>();
-  const render = () => <RoomSendList ref={ref} data={[]} preview={preview} extraContentPadding={padding} />;
+  const render = () => <RoomSendList ref={ref} data={[]} preview={preview} pinTailOnLayout={() => true} extraContentPadding={padding} keyboardOffset={24} />;
   try {
     act(() => { renderer = create(render()); });
     const list = () => renderer!.root.findByType('flash-list');
     expect(list().props.renderScrollComponent).toBe('KeyboardChatScrollView');
     expect(list().props.extraContentPadding).toBe(padding);
+    expect(list().props.offset).toBe(24);
     expect(list().props.keyboardLiftBehavior).toBe('whenAtEnd');
     act(() => list().props.onContentInsetChange({ bottom: 240 }));
     expect(ref.current?.getViewportHeight()).toBe(360);
+    // Android reports the final inset before the native scroll reaches it.
+    // A second intermediate frame must not jump ahead to the final offset.
+    const scroll = (y: number) => list().props.onScroll({ nativeEvent: {
+      contentOffset: { y }, contentSize: { height: 1800 }, layoutMeasurement: { height: 600 },
+    } });
+    act(() => scroll(1260));
+    flashMock.scrollToOffset.mockClear();
+    act(() => scroll(1300));
+    expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
     platform.OS = 'web';
     act(() => renderer!.update(render()));
     expect(list().props.renderScrollComponent).toBeUndefined();

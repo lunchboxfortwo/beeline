@@ -137,6 +137,7 @@ type Props = Omit<
   data: ChatDisplayMessage[];
   preview: RoomSendPreview;
   extraContentPadding?: SharedValue<number>;
+  keyboardOffset?: number;
   keyboardPinThreshold?: number;
   onVisibleHeightChange?: (height: number) => void;
   renderItem?: RenderItemFn | null;
@@ -238,6 +239,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     preview,
     extraContentPadding,
     onVisibleHeightChange,
+    keyboardOffset,
     keyboardPinThreshold,
     keyExtractor,
     renderItem,
@@ -478,6 +480,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const viewportH = Math.max(0, (native.layoutMeasurement?.height || viewportHeightRef.current) - bottomInset.current);
       const insetChanged = insetAtLastScroll.current !== bottomInset.current;
       insetAtLastScroll.current = bottomInset.current;
+      const geometryChanged = contentH !== contentHeightRef.current ||
+        (native.layoutMeasurement?.height ?? viewportHeightRef.current) !== viewportHeightRef.current;
       const prevNativeY = nativeScrollYRef.current;
       nativeScrollYRef.current = nativeY;
       if (native.contentSize?.height) contentHeightRef.current = native.contentSize.height;
@@ -491,11 +495,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       const pinnedGrowthLag =
         preservePinnedGrowth &&
         rawTailY > 0.5 &&
-        (insetChanged || nativeY >= prevNativeY - 0.5) &&
+        (extraContentPadding || insetChanged || nativeY >= prevNativeY - 0.5) &&
         Boolean(callbacksRef.current.pinTailOnLayout?.());
       const tailY = pinnedGrowthLag ? 0 : rawTailY;
       return {
-        pinnedGrowthLag: pinnedGrowthLag && !insetChanged,
+        // Android publishes the target inset at IME start. Its remaining
+        // scroll events are intermediate positions owned by the UI thread.
+        pinnedGrowthLag: pinnedGrowthLag && !insetChanged && (!extraContentPadding || geometryChanged),
         mapped: {
           ...event,
           nativeEvent: {
@@ -510,7 +516,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         } as ListScrollEvent,
       };
     },
-    [],
+    [extraContentPadding],
   );
 
   const handleLayout = useCallback(
@@ -573,12 +579,16 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     callbacksRef.current.onEndReached?.();
   }, []);
 
+  const committedContentHeight = useRef(0);
   const handleCommitLayoutEffect = useCallback(() => {
     callbacksRef.current.onLayoutCommitted?.();
-    if (callbacksRef.current.pinTailOnLayout?.()) {
+    const contentHeight = getContentHeight();
+    const changed = committedContentHeight.current !== contentHeight;
+    committedContentHeight.current = contentHeight;
+    if ((!extraContentPadding || changed) && callbacksRef.current.pinTailOnLayout?.()) {
       scrollToBottomSync(false);
     }
-  }, [scrollToBottomSync]);
+  }, [extraContentPadding, getContentHeight, scrollToBottomSync]);
 
   const handleViewableItemsChanged = useCallback(
     (info: {
@@ -642,6 +652,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         renderScrollComponent: KeyboardChatScrollView,
         keyboardLiftBehavior: readingHistory ? 'never' : 'whenAtEnd',
         inverted: false,
+        offset: keyboardOffset,
         extraContentPadding,
         onContentInsetChange,
       })}

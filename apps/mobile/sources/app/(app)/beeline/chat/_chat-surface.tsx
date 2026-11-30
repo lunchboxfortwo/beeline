@@ -330,12 +330,19 @@ export function BuzzChatSurface({
   ]);
   // The composer's foot follows the keyboard on the UI thread: the same inset
   // as the turn presentation's padding, drawn as the height under the row.
-  const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
+  // Keep the measured footer stable during IME movement. The scroll view
+  // and the footer both subtract the covered safe area from the keyboard lift.
+  const closedPadding = composerBottomPadding(Platform.OS, insets.bottom, 0);
+  const keyboardOffset = isArchived || isReadOnlyDirectMessage ? 0
+    : closedPadding - composerBottomPadding(Platform.OS, insets.bottom, 1);
   const keyboardOpen = useKeyboardState(state => state.height > 0);
   const chromeHeight = useSharedValue(0);
+  const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
   const composerBottomInset = useAnimatedStyle(
-    () => ({ height: composerBottomPadding(Platform.OS, insets.bottom, keyboardProgress.value) }),
-    [insets.bottom],
+    () => ({ height: Platform.OS === 'web'
+      ? composerBottomPadding('web', insets.bottom, keyboardProgress.value)
+      : closedPadding }),
+    [closedPadding, insets.bottom],
   );
   const [
     replyTargetForMessage, beginForward, beginReply, openMessageActions, handleReactToMessage,
@@ -539,6 +546,7 @@ export function BuzzChatSurface({
             transcript's first block (header B, `useChatThreadHeader`). */}
             <ChatSurfaceTranscript
   chromeHeight={Platform.OS === 'web' ? undefined : chromeHeight}
+  keyboardOffset={keyboardOffset}
   desktopTranscript={desktopTranscript}
   setDesktopScrollNode={setDesktopScrollNode}
   handleDesktopScroll={handleDesktopScroll}
@@ -582,7 +590,7 @@ export function BuzzChatSurface({
 />
 
             {Platform.OS === 'web' && <WebComposerFollow composerHeight={composerHeight} turnVisible={Boolean(composerAck)} scroll={scrollController} />}
-            <KeyboardChatFooter chromeHeight={chromeHeight}>
+            <KeyboardChatFooter chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>
             {/* P2: Archived channels are read-only */}
             {isArchived ? (
               <>

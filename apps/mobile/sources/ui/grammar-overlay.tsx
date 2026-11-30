@@ -36,15 +36,15 @@ export function KeyboardChatBody({ children }: { children: React.ReactNode }) {
 }
 
 /** Float the chat footer inside the space between the header and keyboard. */
-type ChatLayerProps = { chromeHeight: SharedValue<number>; children: React.ReactNode };
+type ChatLayerProps = { chromeHeight: SharedValue<number>; keyboardOffset?: number; children: React.ReactNode };
 export function KeyboardChatFooter(props: ChatLayerProps) {
     if (Platform.OS === 'web') return <>{props.children}</>;
     return <NativeChatFooter {...props} />;
 }
 
-function NativeChatFooter({ chromeHeight, children }: ChatLayerProps) {
-    const { height } = useReanimatedKeyboardAnimation();
-    const bounds = useAnimatedStyle(() => ({ bottom: -height.value }));
+function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children }: ChatLayerProps) {
+    const { height, progress } = useReanimatedKeyboardAnimation();
+    const bounds = useAnimatedStyle(() => ({ bottom: -height.value - keyboardOffset * progress.value }));
     const footer = useAnimatedRef<Animated.View>();
     useFrameCallback(() => {
         const layout = measure(footer);
@@ -58,9 +58,9 @@ function NativeChatFooter({ chromeHeight, children }: ChatLayerProps) {
 }
 
 /** Give floating transcript controls the same visible viewport as the messages. */
-export function KeyboardChatControls({ chromeHeight, children }: ChatLayerProps) {
-    const { height } = useReanimatedKeyboardAnimation();
-    const bounds = useAnimatedStyle(() => ({ bottom: chromeHeight.value - height.value }));
+export function KeyboardChatControls({ chromeHeight, keyboardOffset = 0, children }: ChatLayerProps) {
+    const { height, progress } = useReanimatedKeyboardAnimation();
+    const bounds = useAnimatedStyle(() => ({ bottom: chromeHeight.value - height.value - keyboardOffset * progress.value }));
     return <Animated.View pointerEvents="box-none" style={[CHAT_LAYER, bounds]}>{children}</Animated.View>;
 }
 const CHAT_LAYER = { position: 'absolute', top: 0, left: 0, right: 0 } as const;

@@ -15,6 +15,7 @@ import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
   chromeHeight?: SharedValue<number>;
+  keyboardOffset?: number;
   desktopTranscript: boolean;
   setDesktopScrollNode: (node: HTMLElement | null) => void;
   handleDesktopScroll: (event: { currentTarget: HTMLElement; }) => void;
@@ -60,6 +61,7 @@ type Props = {
 
 export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   chromeHeight,
+  keyboardOffset,
   desktopTranscript,
   setDesktopScrollNode,
   handleDesktopScroll,
@@ -180,6 +182,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                 <ListPad
                   list={RoomSendList}
                   extraContentPadding={chromeHeight}
+                  keyboardOffset={keyboardOffset}
                   keyboardPinThreshold={TAIL_PIN_THRESHOLD}
                   x="4"
                   y="4"
@@ -317,6 +320,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   }
                 />
               )}
-              {chromeHeight ? <KeyboardChatControls chromeHeight={chromeHeight}>{controls}</KeyboardChatControls> : controls}
+              {chromeHeight ? <KeyboardChatControls chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>{controls}</KeyboardChatControls> : controls}
             </YStack>);
 });
