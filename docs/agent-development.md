@@ -17,6 +17,8 @@ Paths and commands below are relative to the repository root. Read these invaria
 
 ## Dead code and lifecycle proofs
 
+- Measure chat transitions against a disposable local fixture with `bash apps/mobile/scripts/run-chat-jitter-web.sh --out /tmp/chat-jitter`. Add `--strict` to gate on measured anomalies, or `--reuse-web /tmp/chat-jitter/web` to reuse an export built for the same backend. Run the analyzer tests from the repository root with `npx vitest run apps/mobile/scripts/chat-jitter-analyzer.test.mjs`. For Android, see `python3 apps/mobile/scripts/measure-chat-jitter-android.py --help` and use a fixture APK on the existing emulator.
+
 - Write corner evidence under `.beeline-proof/` and publish evidence needed after close. The manifest labels provenance only: a confirmed archived corner deletes all per-corner data, including proof, dirty work and unpushed commits, after stopping attributable processes. Open/unknown corner lifecycle never authorizes archive deletion.
 - After building the body, `node packages/scripts/prove-archived-output.mjs` demonstrates `ARCHIVED-OUTPUT-1` through the built storage report and archive sweep in a throwaway checkout, including a live child and dirty source.
 
