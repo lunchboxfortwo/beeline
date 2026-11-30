@@ -561,6 +561,7 @@
       "KeyboardChatBody",
       "KeyboardChatControls",
       "KeyboardChatFooter",
+      "NativeChatFooter",
       "OverlaySheet",
       "SheetFrame",
       "SheetKeyboardBody",

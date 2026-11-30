@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import React, { useEffect } from 'react';
 import { KeyboardGestureArea, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
@@ -28,8 +27,8 @@ export function KeyboardBody({ children }: { children?: React.ReactNode }) {
 }
 const KEYBOARD_BODY = { flex: 1 } as const;
 
-export function KeyboardChatBody({ children }: { children: React.ReactNode }) {
-    if (Platform.OS === 'android' && Number(Platform.Version) >= 30) {
+export function KeyboardChatBody({ interactiveDismiss, children }: { interactiveDismiss: boolean; children: React.ReactNode }) {
+    if (interactiveDismiss) {
         return <KeyboardGestureArea interpolator="ios" style={KEYBOARD_BODY}>{children}</KeyboardGestureArea>;
     }
     return <YStack flex={1}>{children}</YStack>;
@@ -37,8 +36,8 @@ export function KeyboardChatBody({ children }: { children: React.ReactNode }) {
 
 /** Float the chat footer inside the space between the header and keyboard. */
 type ChatLayerProps = { chromeHeight: SharedValue<number>; keyboardOffset?: number; children: React.ReactNode };
-export function KeyboardChatFooter(props: ChatLayerProps) {
-    if (Platform.OS === 'web') return <>{props.children}</>;
+export function KeyboardChatFooter({ native, ...props }: ChatLayerProps & { native: boolean }) {
+    if (!native) return <>{props.children}</>;
     return <NativeChatFooter {...props} />;
 }
 

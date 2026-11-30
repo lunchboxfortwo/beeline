@@ -541,7 +541,7 @@ export function BuzzChatSurface({
             onOpenThread={openLinkedThread}
             onOpenMessage={openLinkedMessage}
           >
-          <KeyboardChatBody>
+          <KeyboardChatBody interactiveDismiss={Platform.OS === 'android' && Number(Platform.Version) >= 30}>
             {/* A corner's title, status, PR, objective and brief are the
             transcript's first block (header B, `useChatThreadHeader`). */}
             <ChatSurfaceTranscript
@@ -590,7 +590,7 @@ export function BuzzChatSurface({
 />
 
             {Platform.OS === 'web' && <WebComposerFollow composerHeight={composerHeight} turnVisible={Boolean(composerAck)} scroll={scrollController} />}
-            <KeyboardChatFooter chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>
+            <KeyboardChatFooter native={Platform.OS !== 'web'} chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>
             {/* P2: Archived channels are read-only */}
             {isArchived ? (
               <>
