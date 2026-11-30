@@ -1,8 +1,5 @@
 name: Mac desktop build
-# The squire release (packages/scripts/release-local-mac-github.mjs) dispatches
-# this for the macOS desktop installers and downloads the artifact. The job is
-# desktop.yml's macos-universal production build row.
-# It signs with the Developer ID secrets, notarizes, and publishes nothing.
+# Builds and verifies the universal Mac installer for both release entry points.
 run-name: Mac desktop ${{ inputs.release_version }} · ${{ inputs.request_id }}
 on:
   workflow_dispatch:
@@ -23,28 +20,100 @@ on:
         description: Unique dispatch id, so the release finds this run
         type: string
         required: true
+      variant:
+        type: choice
+        options: [dev, preview, production]
+        default: production
+      require_signing:
+        type: boolean
+        default: true
+      worker:
+        description: Runner for an individual attempt dispatched by the delivery job
+        type: choice
+        options: [delivery, donymac, hosted]
+        default: delivery
+  workflow_call:
+    inputs:
+      release_sha:
+        type: string
+        required: true
+      release_version:
+        type: string
+      desktop_version:
+        type: string
+      variant:
+        type: string
+        required: true
+      require_signing:
+        type: boolean
+        default: true
 permissions:
   contents: read
 defaults:
   run:
     shell: bash
 jobs:
+  select_mac_runner:
+    if: github.repository == 'lunchboxfortwo/beeline' && (inputs.worker == '' || inputs.worker == 'delivery')
+    uses: ./.github/workflows/select-desktop-mac-runner.yml
+    secrets:
+      BEELINE_GITHUB_APP_ID: ${{ secrets.BEELINE_GITHUB_APP_ID }}
+      BEELINE_GITHUB_APP_PRIVATE_KEY: ${{ secrets.BEELINE_GITHUB_APP_PRIVATE_KEY }}
+  deliver:
+    name: DESKTOP MAC DELIVERY
+    needs: select_mac_runner
+    if: ${{ !cancelled() && (inputs.worker == '' || inputs.worker == 'delivery') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select a completed Mac installer build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFERRED_RUNNER: ${{ needs.select_mac_runner.outputs.runner }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          DESKTOP_VERSION: ${{ inputs.desktop_version }}
+          VARIANT: ${{ inputs.variant }}
+          REQUIRE_SIGNING: ${{ inputs.require_signing }}
+        run: node packages/scripts/mac-desktop-delivery.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run_id }}
+          name: ${{ steps.build.outputs.artifact }}
+          path: ${{ runner.temp }}/desktop-delivery
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.artifact }}
+          path: ${{ runner.temp }}/desktop-delivery/
+          if-no-files-found: error
+          retention-days: ${{ inputs.variant == 'production' && 7 || 14 }}
   build:
     name: DESKTOP BUILD (${{ matrix.label }})
-    runs-on: ${{ matrix.os }}
+    if: inputs.worker == 'hosted' || (inputs.worker == 'donymac' && github.repository == 'lunchboxfortwo/beeline')
+    runs-on: ${{ fromJSON(inputs.worker == 'donymac' && '["self-hosted","macOS","ARM64","donymac"]' || '["macos-latest"]') }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - label: macos-universal
-            os: macos-latest
             target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+    env:
+      VARIANT: ${{ inputs.variant }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_sha }}
+          clean: true
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -67,7 +136,23 @@ jobs:
       - name: Install mobile dependencies
         working-directory: apps/mobile
         run: bash ../../packages/scripts/npm-ci-timed.sh
+      - name: Select the macOS signing mode
+        id: macos_signing
+        env:
+          MACOS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          MACOS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          MACOS_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          MACOS_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
+          MACOS_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
+          MACOS_ASC_API_KEY_P8: ${{ secrets.EXPO_ASC_API_KEY_P8 }}
+        run: node packages/scripts/desktop-signing.mjs
+      - name: Require Developer ID signing for the standalone production build
+        if: inputs.require_signing && steps.macos_signing.outputs.enabled != 'true'
+        run: |
+          echo '::error::The Mac desktop build requires all Apple signing credentials.'
+          exit 1
       - name: Materialize the macOS signing credentials
+        if: steps.macos_signing.outputs.enabled == 'true'
         env:
           MACOS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           MACOS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -77,10 +162,18 @@ jobs:
           MACOS_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
         run: |
           set -euo pipefail
-          certificate_path="$RUNNER_TEMP/certificate.p12"
-          keychain_path="$RUNNER_TEMP/build.keychain"
+          umask 077
+          signing_dir="$RUNNER_TEMP/beeline-desktop-signing"
+          mkdir "$signing_dir"
+          certificate_path="$signing_dir/certificate.p12"
+          keychain_path="$signing_dir/build.keychain-db"
           keychain_password=$(openssl rand -base64 32)
-          key_path="$RUNNER_TEMP/AuthKey_${MACOS_ASC_KEY_ID}.p8"
+          key_path="$signing_dir/AuthKey_${MACOS_ASC_KEY_ID}.p8"
+          existing_keychains=$(security list-keychains -d user)
+          keychains=()
+          while IFS='"' read -r _ path _; do
+            if [[ -n "$path" ]]; then keychains+=("$path"); fi
+          done <<< "$existing_keychains"
           printf '%s' "$MACOS_APPLE_CERTIFICATE" | base64 -d > "$certificate_path"
           security create-keychain -p "$keychain_password" "$keychain_path"
           security set-keychain-settings -lut 21600 "$keychain_path"
@@ -95,7 +188,7 @@ jobs:
             -s \
             -k "$keychain_password" \
             "$keychain_path"
-          security list-keychains -d user -s "$keychain_path" login.keychain
+          security list-keychains -d user -s "$keychain_path" ${keychains[@]+"${keychains[@]}"}
           security find-identity -v -p codesigning "$keychain_path" | grep -F "$MACOS_APPLE_SIGNING_IDENTITY"
           rm -f "$certificate_path"
           case "$EXPO_ASC_API_KEY_P8" in
@@ -118,6 +211,7 @@ jobs:
       - name: Clear stale bundle output from the restored cache
         run: rm -rf "apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
       - name: Prepare the signed production updater configuration
+        if: inputs.variant == 'production'
         env:
           DESKTOP_VERSION: ${{ inputs.desktop_version }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
@@ -139,15 +233,44 @@ jobs:
         env:
           EXPO_PUBLIC_BEELINE_RELEASE_VERSION: ${{ inputs.release_version }}
           EXPO_PUBLIC_BEELINE_RELEASE_SHA: ${{ inputs.release_sha }}
-          EXPO_PUBLIC_BEELINE_DESKTOP_UPDATES: '1'
+          EXPO_PUBLIC_BEELINE_DESKTOP_UPDATES: ${{ inputs.variant == 'production' && '1' || '0' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          config=()
+          case "$VARIANT" in
+            production) config=(--config "$TAURI_UPDATER_CONFIG") ;;
+            dev) config=(--config src-tauri/tauri.dev.conf.json) ;;
+            preview) config=(--config src-tauri/tauri.preview.conf.json) ;;
+            *) echo "::error::unknown variant '$VARIANT'"; exit 1 ;;
+          esac
           env -u APPLE_API_KEY -u APPLE_API_ISSUER -u APPLE_API_KEY_PATH \
-            npx tauri build --target "${{ matrix.target }}" --config "$TAURI_UPDATER_CONFIG" \
+            npx tauri build --target "${{ matrix.target }}" ${config[@]+"${config[@]}"} \
             2>&1 | tee "$RUNNER_TEMP/tauri-build.log"
+      - name: Exercise codesign verification on an ad-hoc test copy
+        if: runner.os == 'macOS' && steps.macos_signing.outputs.enabled != 'true'
+        run: |
+          set -euo pipefail
+          bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
+          app=$(find "$bundle" -type d -name '*.app' -print -quit)
+          test -n "$app" || { echo '::error::macOS build produced no .app'; exit 1; }
+          set +e
+          unsigned_assessment=$(spctl --assess --type execute --verbose "$app" 2>&1)
+          unsigned_status=$?
+          set -e
+          printf 'Unsigned preview assessment (expected rejection):\n%s\n' "$unsigned_assessment"
+          test "$unsigned_status" -ne 0 || {
+            echo '::error::unsigned preview unexpectedly passed Gatekeeper assessment'; exit 1;
+          }
+          test_app="$RUNNER_TEMP/codesign-test/$(basename "$app")"
+          mkdir -p "$(dirname "$test_app")"
+          ditto "$app" "$test_app"
+          codesign --force --deep --sign - "$test_app"
+          codesign --verify --deep --strict --verbose=2 "$test_app"
+          echo '::notice::ad-hoc codesign verification passed; this does not represent Developer ID or notarization'
       - name: Notarize and staple the macOS disk image
+        if: steps.macos_signing.outputs.enabled == 'true'
         env:
           APPLE_API_KEY: ${{ secrets.EXPO_ASC_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.EXPO_ASC_ISSUER_ID }}
@@ -170,7 +293,30 @@ jobs:
           test -n "$log_id" || { echo '::error::DMG notarization returned no log id'; exit 1; }
           echo "Notarization log id: $log_id"
           xcrun stapler staple -v "$dmg"
+      - name: Remove temporary macOS signing credentials
+        if: always() && runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          signing_dir="$RUNNER_TEMP/beeline-desktop-signing"
+          keychain_path="$signing_dir/build.keychain-db"
+          trap 'rm -rf "$signing_dir"' EXIT
+          if [[ -f "$keychain_path" ]]; then
+            security delete-keychain "$keychain_path"
+          fi
+      - name: Verify the bundled macOS executable is universal
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
+          app=$(find "$bundle" -type d -name '*.app' -print -quit)
+          test -n "$app" || { echo '::error::macOS build produced no .app'; exit 1; }
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          binary="$app/Contents/MacOS/$executable"
+          lipo -info "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
+          lipo "$binary" -verify_arch arm64
+          lipo "$binary" -verify_arch x86_64
       - name: Verify the signed and notarized macOS download
+        if: steps.macos_signing.outputs.enabled == 'true'
         run: |
           set -euo pipefail
           bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
@@ -190,6 +336,7 @@ jobs:
           }
           xcrun stapler validate "$dmg"
       - name: Prove the bundled macOS app icon
+        if: runner.os == 'macOS'
         run: |
           set -euo pipefail
           bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
@@ -214,7 +361,45 @@ jobs:
             sips --getProperty pixelWidth --getProperty pixelHeight --getProperty hasAlpha "$master"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Prove the build produced installers
+        run: |
+          set -euo pipefail
+          dir="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
+          if [ ! -d "$dir" ]; then
+            echo "::error::no bundle directory at $dir"
+            exit 1
+          fi
+          # The .app bundle is a directory, and it is the only artifact a
+          # macOS `dev` build produces (that variant bundles no installer).
+          found=$(
+            {
+              find "$dir" -type f \
+                \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.deb' -o -name '*.rpm' \
+                   -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' \)
+              find "$dir" -type d -name '*.app'
+            } | sort
+          )
+          if [ -z "$found" ]; then
+            echo "::error::$dir contains no installer or app bundle for ${{ matrix.label }}"
+            find "$dir" -type f | head -n 50
+            exit 1
+          fi
+          {
+            echo "### ${{ matrix.label }} ($VARIANT)"
+            echo
+            echo '```'
+            echo "$found"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: inputs.variant != 'production'
+        with:
+          name: beeline-desktop-${{ inputs.variant || 'preview' }}-${{ matrix.label }}
+          path: apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle/**
+          if-no-files-found: error
+          retention-days: 14
       - name: Stage stable public installer names
+        if: inputs.variant == 'production'
         run: |
           set -euo pipefail
           bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
@@ -230,6 +415,7 @@ jobs:
           one '*.app.tar.gz' 'Beeline-universal.app.tar.gz'
           one '*.app.tar.gz.sig' 'Beeline-universal.app.tar.gz.sig'
       - uses: actions/upload-artifact@v4
+        if: inputs.variant == 'production'
         with:
           name: beeline-desktop-release-${{ inputs.release_version }}-${{ inputs.release_sha }}-${{ matrix.label }}
           path: ${{ runner.temp }}/desktop-release/*

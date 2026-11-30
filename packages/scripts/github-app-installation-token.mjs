@@ -9,6 +9,7 @@ export const RELEASE_START_PERMISSIONS = Object.freeze({
   actions: 'read',
   metadata: 'read',
 });
+const RUNNER_INVENTORY_PERMISSIONS = Object.freeze({ administration: 'read' });
 
 const API = 'https://api.github.com';
 
@@ -41,7 +42,9 @@ async function readJson(request, method, url, headers, body) {
 }
 
 /** Installation lookup, then one repository-scoped access token. */
-export async function mintInstallationToken({ appId, privateKey, repository, request, now }) {
+export async function mintInstallationToken({
+  appId, privateKey, repository, request, now, permissions = RELEASE_START_PERMISSIONS,
+}) {
   const jwt = appJwt({ privateKey, appId, now });
   const headers = {
     authorization: `Bearer ${jwt}`,
@@ -53,7 +56,7 @@ export async function mintInstallationToken({ appId, privateKey, repository, req
     throw new Error('GitHub installation response is invalid');
   const minted = await readJson(request, 'POST', `${API}/app/installations/${installation.id}/access_tokens`, headers, {
     repositories: [repositoryName(repository)],
-    permissions: RELEASE_START_PERMISSIONS,
+    permissions,
   });
   if (typeof minted.token !== 'string' || !minted.token || typeof minted.expires_at !== 'string')
     throw new Error('GitHub installation token response is invalid');
@@ -76,6 +79,7 @@ async function main() {
     privateKey: process.env.GITHUB_APP_PRIVATE_KEY,
     repository: process.env.GITHUB_REPOSITORY,
     request: githubRequest,
+    permissions: process.argv[2] === '--runner-inventory' ? RUNNER_INVENTORY_PERMISSIONS : RELEASE_START_PERMISSIONS,
   });
   process.stdout.write(`${token}\n`);
 }

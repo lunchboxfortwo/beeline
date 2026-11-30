@@ -15,9 +15,19 @@ export const WINDOWS_DESKTOP = 'skip';
 const WINDOWS_CARRIED = ['Beeline-x86_64-setup.exe', 'Beeline-x86_64-setup.exe.sig', 'Beeline-x86_64.msi'];
 
 export function desktopWorkflow(workflow, windows = WINDOWS_DESKTOP) {
-  if (windows === 'build') return workflow;
   const local = structuredClone(workflow);
-  local.jobs.build.strategy.matrix.include = local.jobs.build.strategy.matrix.include.filter(row => row.label !== 'windows-x86_64');
+  // The local controller dispatches mac-desktop.yml, which selects its own Mac.
+  const { build } = local.jobs;
+  if (local.jobs.build_mac) {
+    delete local.jobs.build_mac;
+    build.strategy.matrix.include.unshift({ label: 'macos-universal' });
+  } else if (local.jobs.select_mac_runner) {
+    delete local.jobs.select_mac_runner;
+    build.needs = build.needs.filter(job => job !== 'select_mac_runner');
+  }
+  if (windows !== 'build') {
+    build.strategy.matrix.include = build.strategy.matrix.include.filter(row => row.label !== 'windows-x86_64');
+  }
   return local;
 }
 

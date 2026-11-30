@@ -105,15 +105,24 @@ test('release entrypoint executes through a symlink, including macOS /tmp aliase
 test('the committed Desktop job runs through the shared delivery queue without rewriting its steps', async () => {
   const calls = [];
   const engine = { localDelivery: { run: async (...args) => { calls.push(args); return { result: 'success' }; } } };
-  const include = ['macos-universal', 'linux-x86_64', 'windows-x86_64'].map(label => ({ label }));
-  const workflow = { jobs: { build: { strategy: { matrix: { include } }, steps: [{ name: 'Build the desktop bundle', run: 'workflow-owned build command' }] } } };
+  const include = ['linux-x86_64', 'windows-x86_64'].map(label => ({ label }));
+  const workflow = { jobs: {
+    build_mac: { uses: './.github/workflows/mac-desktop.yml' },
+    build: {
+      needs: ['icons'],
+      strategy: { matrix: { include } },
+      steps: [{ name: 'Build the desktop bundle', run: 'workflow-owned build command' }],
+    },
+  } };
   const hooks = await localHooks('/state', {}).workflow({ file: '.github/workflows/desktop.yml', workflow, engine });
   const context = { github: { job: 'build', sha: 'a'.repeat(40) }, matrix: { label: 'macos-universal' } };
   assert.equal(WINDOWS_DESKTOP, 'skip');
   // Skipping Windows removes only its row, so the Windows VM is never contacted.
   assert.deepEqual(hooks.workflow.jobs.build.strategy.matrix.include.map(row => row.label), ['macos-universal', 'linux-x86_64']);
+  assert.equal(hooks.workflow.jobs.build_mac, undefined);
+  assert.deepEqual(hooks.workflow.jobs.build.needs, ['icons']);
   assert.deepEqual(hooks.workflow.jobs.build.steps, workflow.jobs.build.steps);
-  assert.equal(include.length, 3);
+  assert.equal(include.length, 2);
   await hooks.job(hooks.workflow.jobs.build, context, 'desktop/mac', { VARIANT: 'production' });
   assert.equal(calls[0][0], hooks.workflow.jobs.build);
   assert.equal(calls[0][1].github.job, 'desktop_build');

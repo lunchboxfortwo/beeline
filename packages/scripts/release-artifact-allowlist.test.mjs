@@ -11,9 +11,26 @@ test('every release workflow and the actions it uses hand over build outputs onl
   const { violations, checked } = checkRepository();
   assert.deepEqual(violations, []);
   for (const file of ['.github/workflows/unified-release.yml', '.github/actions/mobile-ota-leg/action.yml',
-    '.github/actions/server-leg/action.yml', '.github/actions/daemon-leg/action.yml', '.github/workflows/desktop.yml']) {
+    '.github/actions/server-leg/action.yml', '.github/actions/daemon-leg/action.yml', '.github/workflows/desktop.yml',
+    '.github/workflows/mac-desktop.yml']) {
     assert.ok(checked.includes(file), file);
   }
+});
+
+test('Mac installer delivery can copy only the artifact from its verified same-repository attempt', () => {
+  const mac = '.github/workflows/mac-desktop.yml';
+  const transfer = workflow([
+    '      - uses: actions/download-artifact@v4',
+    '        with:',
+    '          name: ${{ steps.build.outputs.artifact }}',
+    '          github-token: ${{ github.token }}',
+    '          run-id: ${{ steps.build.outputs.run_id }}',
+    '',
+  ].join('\n')).replace('  job:\n', '  deliver:\n');
+  assert.deepEqual(checkDocument(mac, transfer).violations, []);
+  assert.match(checkDocument(mac, transfer.replace('outputs.run_id', 'outputs.other_id')).violations[0], /from another run/);
+  assert.match(checkDocument(mac, transfer + '          repository: another/repo\n').violations[0], /from another run/);
+  assert.match(checkDocument(mac, transfer.replace('  deliver:', '  other:')).violations[0], /from another run/);
 });
 
 test('release test coverage is allowed only within its own run and release workflow', () => {

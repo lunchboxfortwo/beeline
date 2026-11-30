@@ -1,24 +1,18 @@
 // Both Mac helpers build on GitHub-hosted macOS runners (macos-15 for ARM,
-// macos-15-intel for Intel), and so do the macOS desktop installers
-// (mac-desktop.yml, signed with the Developer ID secrets and notarized). One
+// macos-15-intel for Intel). The macOS desktop workflow prefers donymac and
+// falls back to GitHub-hosted macOS. It signs and notarizes the installers. One
 // squire release leg dispatches each workflow once, waits for it and downloads
 // its artifacts. The runs build only; publication stays on squire.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { githubRunNotFound } from './release-github-run.mjs';
+import { MAC_BUILD_JOB, MAC_DELIVERY_JOB, MAC_DELIVERY_STEP, verifyMacBuild } from './mac-desktop-delivery.mjs';
 
 const MAC_HELPERS_WORKFLOW = 'mac-helpers.yml';
 const MAC_DESKTOP_WORKFLOW = 'mac-desktop.yml';
 const MAC_PLATFORMS = ['darwin-arm64', 'darwin-x64'];
 const jobName = (platform) => `HELPER BUILD (${platform})`;
-const DESKTOP_JOB = 'DESKTOP BUILD (macos-universal)';
-// desktop.yml signs only when every Apple secret is present and otherwise
-// builds unsigned; the release accepts only a run whose signed path ran.
-const DESKTOP_SIGNED_STEPS = [
-  'Notarize and staple the macOS disk image',
-  'Verify the signed and notarized macOS download',
-];
 const wait = (what) => (ms, signal) =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -213,14 +207,18 @@ export async function githubMacDesktop({
     now,
     sleep,
   });
-  const job = jobs.find((candidate) => candidate.name === DESKTOP_JOB),
+  const delivery = jobs.find((candidate) => candidate.name === MAC_DELIVERY_JOB);
+  const job = delivery ?? jobs.find((candidate) => candidate.name === MAC_BUILD_JOB),
     url = job?.html_url ?? run.html_url;
-  if (job?.conclusion !== 'success') throw new Error(`Mac desktop build failed on GitHub: ${url}`);
-  for (const step of DESKTOP_SIGNED_STEPS)
-    if (job.steps?.find((candidate) => candidate.name === step)?.conclusion !== 'success')
-      throw new Error(
-        `Mac desktop build is not Developer ID signed and notarized (${step} did not run): ${url}`,
-      );
+  if (delivery) {
+    if (delivery.conclusion !== 'success' ||
+        delivery.steps?.find((step) => step.name === MAC_DELIVERY_STEP)?.conclusion !== 'success') {
+      throw new Error(`Mac desktop build failed on GitHub: ${url}`);
+    }
+  } else {
+    // Older workflow refs had the signed build directly in the dispatched run.
+    verifyMacBuild(job, url, true);
+  }
   const name = `beeline-desktop-release-${releaseVersion}-${sha}-macos-universal`,
     path = join(directory, name);
   mkdirSync(path, { recursive: true, mode: 0o700 });

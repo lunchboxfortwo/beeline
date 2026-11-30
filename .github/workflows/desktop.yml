@@ -34,6 +34,12 @@ on:
         required: false
         type: string
     secrets:
+      BEELINE_GITHUB_APP_ID:
+        description: Beeline GitHub App ID for runner inventory access
+        required: false
+      BEELINE_GITHUB_APP_PRIVATE_KEY:
+        description: Beeline GitHub App private key for minting a runner inventory token
+        required: false
       APPLE_CERTIFICATE:
         description: Base64-encoded Developer ID Application .p12
         required: false
@@ -113,6 +119,20 @@ jobs:
         working-directory: apps/mobile
         run: npm run tauri:icons:check
         if: steps.changes.outputs.run == 'true'
+  build_mac:
+    needs: icons
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.icons.result == 'success' || inputs.release_sha != '') }}
+    uses: ./.github/workflows/mac-desktop.yml
+    permissions:
+      contents: read
+      actions: write
+    with:
+      variant: ${{ inputs.variant || 'preview' }}
+      release_sha: ${{ inputs.release_sha || github.sha }}
+      release_version: ${{ inputs.release_version }}
+      desktop_version: ${{ inputs.desktop_version }}
+      require_signing: false
+    secrets: inherit
   build:
     name: DESKTOP BUILD (${{ matrix.label }})
     needs:
@@ -124,10 +144,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: macos-universal
-            os: macos-latest
-            target: universal-apple-darwin
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
           - label: linux-x86_64
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
@@ -142,6 +158,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_sha || github.event.pull_request.head.sha || github.sha }}
+          clean: true
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -177,65 +195,6 @@ jobs:
       - name: Install mobile dependencies
         working-directory: apps/mobile
         run: bash ../../packages/scripts/npm-ci-timed.sh
-      - name: Select the macOS signing mode
-        id: macos_signing
-        env:
-          MACOS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          MACOS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          MACOS_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          MACOS_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
-          MACOS_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
-          MACOS_ASC_API_KEY_P8: ${{ secrets.EXPO_ASC_API_KEY_P8 }}
-        run: node packages/scripts/desktop-signing.mjs
-      - name: Materialize the macOS signing credentials
-        if: steps.macos_signing.outputs.enabled == 'true'
-        env:
-          MACOS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          MACOS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          MACOS_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          EXPO_ASC_API_KEY_P8: ${{ secrets.EXPO_ASC_API_KEY_P8 }}
-          MACOS_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
-          MACOS_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
-        run: |
-          set -euo pipefail
-          certificate_path="$RUNNER_TEMP/certificate.p12"
-          keychain_path="$RUNNER_TEMP/build.keychain"
-          keychain_password=$(openssl rand -base64 32)
-          key_path="$RUNNER_TEMP/AuthKey_${MACOS_ASC_KEY_ID}.p8"
-          printf '%s' "$MACOS_APPLE_CERTIFICATE" | base64 -d > "$certificate_path"
-          security create-keychain -p "$keychain_password" "$keychain_path"
-          security set-keychain-settings -lut 21600 "$keychain_path"
-          security unlock-keychain -p "$keychain_password" "$keychain_path"
-          security import "$certificate_path" \
-            -k "$keychain_path" \
-            -P "$MACOS_APPLE_CERTIFICATE_PASSWORD" \
-            -T /usr/bin/codesign \
-            -T /usr/bin/security
-          security set-key-partition-list \
-            -S apple-tool:,apple:,codesign: \
-            -s \
-            -k "$keychain_password" \
-            "$keychain_path"
-          security list-keychains -d user -s "$keychain_path" login.keychain
-          security find-identity -v -p codesigning "$keychain_path" | grep -F "$MACOS_APPLE_SIGNING_IDENTITY"
-          rm -f "$certificate_path"
-          case "$EXPO_ASC_API_KEY_P8" in
-            '-----BEGIN'*) printf '%s\n' "$EXPO_ASC_API_KEY_P8" > "$key_path" ;;
-            *) printf '%s' "$EXPO_ASC_API_KEY_P8" | base64 -d > "$key_path" ;;
-          esac
-          openssl pkey -in "$key_path" -noout >/dev/null || {
-            echo '::error::EXPO_ASC_API_KEY_P8 is not a valid App Store Connect private key'; exit 1;
-          }
-          chmod 600 "$key_path"
-          write_env() {
-            delimiter="BEELINE_$(openssl rand -hex 16)"
-            printf '%s<<%s\n%s\n%s\n' "$1" "$delimiter" "$2" "$delimiter" >> "$GITHUB_ENV"
-          }
-          write_env APPLE_SIGNING_IDENTITY "$MACOS_APPLE_SIGNING_IDENTITY"
-          write_env APPLE_KEYCHAIN "$keychain_path"
-          write_env APPLE_API_KEY "$MACOS_ASC_KEY_ID"
-          write_env APPLE_API_ISSUER "$MACOS_ASC_ISSUER_ID"
-          write_env APPLE_API_KEY_PATH "$key_path"
       - name: Clear stale bundle output from the restored cache
         run: rm -rf "apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
       - name: Prepare the signed production updater configuration
@@ -284,103 +243,12 @@ jobs:
       - name: Upload native notification diagnostics
         uses: actions/upload-artifact@v4
         continue-on-error: true
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (runner.os == 'macOS' || runner.os == 'Windows')
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && runner.os == 'Windows'
         with:
           name: desktop-native-notification-${{ matrix.label }}
           path: ${{ runner.temp }}/desktop-native-notification-*
           if-no-files-found: warn
           retention-days: 14
-      - name: Exercise codesign verification on an ad-hoc test copy
-        if: runner.os == 'macOS' && steps.macos_signing.outputs.enabled != 'true'
-        run: |
-          set -euo pipefail
-          bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
-          app=$(find "$bundle" -type d -name '*.app' -print -quit)
-          test -n "$app" || { echo '::error::macOS build produced no .app'; exit 1; }
-          set +e
-          unsigned_assessment=$(spctl --assess --type execute --verbose "$app" 2>&1)
-          unsigned_status=$?
-          set -e
-          printf 'Unsigned preview assessment (expected rejection):\n%s\n' "$unsigned_assessment"
-          test "$unsigned_status" -ne 0 || {
-            echo '::error::unsigned preview unexpectedly passed Gatekeeper assessment'; exit 1;
-          }
-          test_app="$RUNNER_TEMP/codesign-test/$(basename "$app")"
-          mkdir -p "$(dirname "$test_app")"
-          ditto "$app" "$test_app"
-          codesign --force --deep --sign - "$test_app"
-          codesign --verify --deep --strict --verbose=2 "$test_app"
-          echo '::notice::ad-hoc codesign verification passed; this does not represent Developer ID or notarization'
-      - name: Notarize and staple the macOS disk image
-        if: steps.macos_signing.outputs.enabled == 'true'
-        env:
-          APPLE_API_KEY: ${{ secrets.EXPO_ASC_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.EXPO_ASC_ISSUER_ID }}
-        run: |
-          set -euo pipefail
-          bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
-          dmg=$(find "$bundle" -type f -name '*.dmg' -print -quit)
-          test -n "$dmg" || { echo '::error::signed macOS build produced no .dmg'; exit 1; }
-
-          result=$(xcrun notarytool submit "$dmg" \
-            --key "$APPLE_API_KEY_PATH" \
-            --key-id "$APPLE_API_KEY" \
-            --issuer "$APPLE_API_ISSUER" \
-            --wait --output-format json)
-          printf '%s\n' "$result"
-          printf '%s\n' "$result" > "$RUNNER_TEMP/dmg-notarization.json"
-          status=$(node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).status ?? "")' "$RUNNER_TEMP/dmg-notarization.json")
-          log_id=$(node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).id ?? "")' "$RUNNER_TEMP/dmg-notarization.json")
-          test "$status" = Accepted || { echo "::error::DMG notarization ended with status '$status'"; exit 1; }
-          test -n "$log_id" || { echo '::error::DMG notarization returned no log id'; exit 1; }
-          echo "Notarization log id: $log_id"
-          xcrun stapler staple -v "$dmg"
-      - name: Verify the signed and notarized macOS download
-        if: steps.macos_signing.outputs.enabled == 'true'
-        run: |
-          set -euo pipefail
-          bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
-          app=$(find "$bundle" -type d -name '*.app' -print -quit)
-          dmg=$(find "$bundle" -type f -name '*.dmg' -print -quit)
-          test -n "$app" && test -n "$dmg"
-
-          codesign --verify --deep --strict --verbose=2 "$app"
-          set +e
-          assessment=$(spctl --assess --type execute --verbose "$app" 2>&1)
-          assessment_status=$?
-          set -e
-          printf '%s\n' "$assessment"
-          test "$assessment_status" -eq 0 || exit "$assessment_status"
-          printf '%s\n' "$assessment" | grep -qi accepted || {
-            echo '::error::spctl did not report accepted'; exit 1;
-          }
-          xcrun stapler validate "$dmg"
-      - name: Prove the bundled macOS app icon
-        if: runner.os == 'macOS'
-        run: |
-          set -euo pipefail
-          bundle="apps/mobile/src-tauri/target/${{ matrix.target }}/release/bundle"
-          app=$(find "$bundle" -type d -name '*.app' -print -quit)
-          if [ -z "$app" ]; then
-            echo "::error::the macOS bundle has no .app"
-            exit 1
-          fi
-          icon=$(find "$app/Contents/Resources" -type f -name '*.icns' -print -quit)
-          if [ -z "$icon" ]; then
-            echo "::error::$app has no .icns icon"
-            exit 1
-          fi
-          iconset="$RUNNER_TEMP/beeline-app-icon.iconset"
-          iconutil --convert iconset "$icon" --output "$iconset"
-          master="$iconset/icon_512x512@2x.png"
-          {
-            echo '### Bundled macOS app icon'
-            echo
-            echo '```'
-            echo "$icon"
-            sips --getProperty pixelWidth --getProperty pixelHeight --getProperty hasAlpha "$master"
-            echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prove the build produced installers
         run: |
           set -euo pipefail
@@ -432,11 +300,6 @@ jobs:
             cp "$source" "$release/$2"
           }
           case "${{ matrix.label }}" in
-            macos-universal)
-              one '*.dmg' 'Beeline-universal.dmg'
-              one '*.app.tar.gz' 'Beeline-universal.app.tar.gz'
-              one '*.app.tar.gz.sig' 'Beeline-universal.app.tar.gz.sig'
-              ;;
             windows-x86_64)
               one '*.exe' 'Beeline-x86_64-setup.exe'
               one '*.exe.sig' 'Beeline-x86_64-setup.exe.sig'
