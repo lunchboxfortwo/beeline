@@ -628,17 +628,21 @@ submissions follow the [mobile store runbook](../apps/mobile/docs/store-submissi
 owner explicitly commands a listing publish. The pre-commit gate stops on any
 listing change; a passing build edit commits without `changesNotSentForReview`.
 
-On pull requests, NATIVE FINGERPRINT also compares the committed runtime pins
-against the PR base with `packages/scripts/pr-store-build.mjs`. A changed pin adds a
-warning annotation and a Store build required job summary naming the affected
-platforms. This notice is informational and does not block merge; it brings
-the store-track decision into PR review before release planning.
+NATIVE FINGERPRINT reads the newest published release record, including
+prereleases, to find each platform's highest shipped runtime. Native changes
+waiting for a store build share the next pin. After a beta or production
+store build is recorded, later native changes require another increment.
+On pull requests, `packages/scripts/pr-store-build.mjs` compares the committed
+pins and fingerprints against the PR base. It annotates changed pins and
+native changes under an open pin. Lowering a pin to a shipped runtime calls
+out the requirement for explicit pin-restore approval. The notice is informational.
 
-The per-platform native runtime pins no longer gate an OTA release. When
-`apps/mobile/native-fingerprint.json` changes a runtime pin and `store_track`
-is `none`, the plan ships the OTA to the runtimes live in the stores and prints
-a notice; the new runtime gets OTAs once a store release puts it live. With an
-explicit beta track, next builds Android. The `allow_pin_restore` input is accepted and ignored.
+The release planner compares the current pins to the published `mobile-native`
+source so pending pin changes carry across OTA-only releases. When a runtime pin
+has changed and `store_track` is `none`, the plan ships the OTA to the runtimes
+live in the stores and prints a notice. The new runtime gets OTAs once a store
+release puts it live. With an explicit beta track, next builds Android. The
+`allow_pin_restore` input is accepted and ignored.
 
 The Android beta leg uses the existing Linux runner and Google Play
 authentication. Production store submissions run outside unified release.

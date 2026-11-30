@@ -54,18 +54,11 @@ export default {
         // from this package's release version. `version:check` rejects a tag
         // that does not match it before a release build starts.
         version: releaseVersion,
-        // The runtime is a hand-pinned label, not a computed policy: an
-        // installed binary carries whatever stamp it was BUILT with, so a
-        // policy that recomputes the stamp per commit silently cuts every
-        // already-installed app off from OTA updates (v0.0.42 did exactly
-        // that). Each platform pins its own runtime below. A bump says
-        // "a new native build is shipping for this platform". `scripts/native-fingerprint.mjs`
-        // (the NATIVE FINGERPRINT gate) fails a PR that changes native inputs
-        // without bumping it. The gate hashes the installed native dependency
-        // tree for both platforms, so a patch to one platform's native source
-        // (apps/mobile/patches) moves the other platform's stamp too; both pins
-        // move together. OTA automatically targets each pin plus the two highest
-        // shipped runtimes below it, excluding explicit retirements.
+        // Installed binaries keep the runtime they were built with. Each platform
+        // shares one pin bump across all native changes waiting for a store build.
+        // The NATIVE FINGERPRINT gate seals that pin once the build is recorded
+        // in a published release. OTA targets the three newest distinct runtimes
+        // confirmed live in the stores, excluding explicit retirements.
         backgroundColor: "#FAFAF9",
         orientation: "default",
         icon: "./sources/assets/images/icon.png",
@@ -107,7 +100,7 @@ export default {
             }
         },
         android: {
-            runtimeVersion: runtimeVersionOverride || "56",
+            runtimeVersion: runtimeVersionOverride || "54",
             versionCode: 27,
             adaptiveIcon: {
                 foregroundImage: "./sources/assets/images/icon-adaptive.png",

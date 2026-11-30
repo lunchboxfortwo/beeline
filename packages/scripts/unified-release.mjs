@@ -309,7 +309,9 @@ export function runtimePinChangeFromPublishedInputs(previous, releaseSha, {
   validateReleaseIdentity(previous?.version, previous?.sourceSha);
   validateReleaseIdentity(previous.version, releaseSha);
   const readPin = (sha) => runtimeVersionsFromConfig(JSON.parse(gitShow(sha)));
-  const previousPin = readPin(previous.sourceSha);
+  const nativeSha = previous.components?.['mobile-native']?.sourceSha ?? previous.sourceSha;
+  validateReleaseIdentity(previous.version, nativeSha);
+  const previousPin = readPin(nativeSha);
   const nextPin = readPin(releaseSha);
   const changedPlatforms = ['android', 'ios'].filter((platform) => previousPin[platform] !== nextPin[platform]);
   return { changed: changedPlatforms.length > 0, changedPlatforms, previous: previousPin, next: nextPin };
