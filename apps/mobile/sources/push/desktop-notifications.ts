@@ -24,7 +24,7 @@ import { isTauri } from '@/utils/isTauri';
 
 /**
  * The notification's title, from the same chat-title module as the in-app
- * header and list: `@peer` for a DM, `#room/corner` for a corner (when its
+ * header and list: `@peer` for a DM, `#room ↳ corner` for a corner (when its
  * parent Room is known), `#room` for a Room.
  */
 export function desktopNotificationTitle(
