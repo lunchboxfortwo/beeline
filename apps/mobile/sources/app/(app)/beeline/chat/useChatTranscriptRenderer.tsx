@@ -87,7 +87,6 @@ type Props = [
   hintMessageIds: ReadonlySet<string>,
   failedOutboxIds: ReadonlySet<string>,
   outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle,
-  speakerWorking: Readonly<Record<string, true>>,
   answerByMessageId: Map<string, { decision: "open" | "cancel" | null; handle: string; }>,
   cornerProposalAction: { messageId: string; decision: "open" | "cancel"; } | null,
   speakerRoleByPubkey: Map<string, string>,
@@ -114,7 +113,7 @@ export function useChatTranscriptRenderer([
   handleOpenProfile, dismissComposerKeyboard, beginReply, handleCopyLedgerMessage,
   openMessageActions, handleReactToMessage, handleReportMessage,
   isDirectMessage, isArchived, handleCornerProposalDecision, dismissOutboxMessage, isDesktop,
-  bylineOpeners, hintMessageIds, failedOutboxIds, outbox, speakerWorking, answerByMessageId,
+  bylineOpeners, hintMessageIds, failedOutboxIds, outbox, answerByMessageId,
   cornerProposalAction, speakerRoleByPubkey, visibleMessageById, channelReferenceKey,
   visibleMessages, continuedAttributionIds, immediatelyPrecedingVisibleMessageById,
   firstNewMessageId, arrivalFlashMessageId, sourceLandingFlashMessageId,
@@ -156,7 +155,6 @@ export function useChatTranscriptRenderer([
         desktopLayout: rowDesktopLayout = false,
         sendState,
         sendFailureIds,
-        speakerWorking: rowSpeakerWorking = false,
         cornerProposalAnswer,
         cornerProposalAction: rowCornerProposalAction,
         roomArchived: rowRoomArchived,
@@ -543,7 +541,6 @@ export function useChatTranscriptRenderer([
           {...(profileAvatar ? { personAvatar: profileAvatar } : {})}
           {...(profileFace ? { personFace: profileFace } : {})}
           viewerPubkey={cacheViewerPubkey}
-          speakerWorking={rowSpeakerWorking}
           continued={attributionContinued}
           {...(immediatelyPrecedingMessage ? { immediatelyPrecedingMessage } : {})}
           {...(referencedTarget ? { referencedTarget } : {})}
@@ -660,8 +657,7 @@ export function useChatTranscriptRenderer([
   );
 
   // Resolve changing transcript-wide indexes before the memo boundary. A new
-  // hint, byline opener, working speaker, or this row's roster paint changes
-  // only that row's props.
+  // hint, byline opener, or this row's roster paint changes only that row's props.
   const failureGroups = useMemo(() => messageFailureGroups(visibleMessages, outbox.states), [visibleMessages, outbox.states]);
   const presentationForMessage = useCallback((item: ChatDisplayMessage): RoomMessagePresentation => ({
     desktopLayout: isDesktop,
@@ -670,7 +666,6 @@ export function useChatTranscriptRenderer([
     deliveryFailed: failedOutboxIds.has(item.id),
     sendState: outbox.states?.get(item.id),
     sendFailureIds: failureGroups.get(item.id),
-    speakerWorking: Boolean(item.pubkey && speakerWorking[item.pubkey]),
     cornerProposalAnswer: answerByMessageId.get(item.relayId ?? item.id) ?? null,
     cornerProposalAction: cornerProposalAction?.messageId === item.id ? cornerProposalAction.decision : null,
     ...liveCardPresentation(item, {
@@ -709,7 +704,6 @@ export function useChatTranscriptRenderer([
     failedOutboxIds,
     outbox.states,
     failureGroups,
-    speakerWorking,
     answerByMessageId,
     cornerProposalAction,
     permissionActionId,

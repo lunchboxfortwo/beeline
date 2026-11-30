@@ -220,7 +220,7 @@ describe('one-line tool ledger', () => {
     expect(failed.props.fontFamily).toBe('SpaceGrotesk-SemiBold');
   });
 
-  it('the live turn’s running step shows the Running verb and no row spinner', () => {
+  it('the live turn’s running step shows the Running verb and no row spinner (single-turn-progress-1)', () => {
     const renderer = render(
       <ActivityTimeline
         active
@@ -242,6 +242,22 @@ describe('one-line tool ledger', () => {
     ).toHaveLength(0);
     expect(renderer.root.findAllByType(Spinner)).toHaveLength(0);
     expect(renderer.root.findAll((node: any) => node.props.children === 'Running').length).toBeGreaterThan(0);
+
+    // A live activeTool row renders its live label and opens output on tap without a duplicate Spinner.
+    const activeToolId = 'a'.repeat(64);
+    const liveRow = render(
+      <ActivityTimeline
+        active
+        items={[]}
+        activeTool={{ id: activeToolId, kind: 'command' }}
+      />,
+    );
+    expect(liveRow.root.findAllByType(Spinner)).toHaveLength(0);
+    const trigger = hostNodes(liveRow, /^tool-run-group-/)[0]!;
+    expect(trigger.props.accessibilityLabel).toBe('Running command, open output');
+    expect(renderedText(liveRow)).toContain('Running command');
+    act(() => trigger.props.onPress());
+    expect(liveRow.root.findByType('HullActionSheetModal').props.visible).toBe(true);
   });
 
   it('omits chevron and onPress on zero-detail & path-only rows while inspectable rows remain 44pt buttons', () => {
@@ -733,13 +749,14 @@ describe('agent prose and drafts', () => {
         stamp="14:02"
         items={[{ kind: 'tool', id: 'edit', title: 'Edit files', toolKind: 'edit' }]}
         messageDraft="Working on it now."
-        mark={{ seed: 'agent-pubkey', kind: 'agent', alive: true }}
+        mark={{ seed: 'agent-pubkey', kind: 'agent' }}
       />,
     );
     const mark = renderer.root.findByProps({ testID: 'chat-byline-mark' });
     expect(mark.props).toEqual(
-      expect.objectContaining({ seed: 'agent-pubkey', kind: 'agent', alive: true, size: 28 }),
+      expect.objectContaining({ seed: 'agent-pubkey', kind: 'agent', size: 28 }),
     );
+    expect(mark.props.alive).toBeUndefined();
     expect(renderer.root.findByProps({ testID: 'chat-byline-name' }).props.children).toBe('Codex');
     expect(renderer.root.findByProps({ testID: 'chat-byline-stamp' }).props.children).toBe('14:02');
   });

@@ -12,6 +12,12 @@ export type TranscriptScrubberSnapshot = {
   date: string | null;
   /** The list is scrolling or just stopped. */
   visible: boolean;
+  /**
+   * How far the reader's own scrolling has moved the list, summed over every
+   * reader frame, subpixel steps included. Anchoring, and frames where the
+   * content or viewport height changed, are left out.
+   */
+  travel: number;
 };
 
 /** The fields of a native scroll event the bar reads. */
@@ -29,9 +35,11 @@ export type TranscriptScrubberStore = ReturnType<typeof createTranscriptScrubber
  * message store owns one per Room as its `positions`.
  */
 export function createTranscriptScrubberStore() {
-  let snapshot: TranscriptScrubberSnapshot = { metrics: null, position: null, date: null, visible: false };
+  let snapshot: TranscriptScrubberSnapshot = { metrics: null, position: null, date: null, visible: false, travel: 0 };
   let linger: ReturnType<typeof setTimeout> | null = null;
   let positionedOffset: number | null = null;
+  let lastOffset: number | null = null;
+  let settled = false;
   const listeners = new Set<() => void>();
   const update = (next: Partial<TranscriptScrubberSnapshot>) => {
     snapshot = { ...snapshot, ...next };
@@ -66,8 +74,20 @@ export function createTranscriptScrubberStore() {
       // movement beyond the one-point rounding tolerance.
       const moved = readerScrolling && (positionedOffset === null || Math.abs(metrics.offset - positionedOffset) > 1);
       if (moved || !readerScrolling) positionedOffset = metrics.offset;
+      // A frame that changed the list's geometry (rows measured, a page
+      // landing, the viewport resizing) moves the offset without the reader,
+      // and so can the frame after it, where the list corrects its offset.
+      const previous = snapshot.metrics;
+      const sameGeometry = previous === null ||
+        (previous.contentHeight === metrics.contentHeight && previous.viewportHeight === metrics.viewportHeight);
+      const travel = readerScrolling && sameGeometry && settled && lastOffset !== null
+        ? snapshot.travel + metrics.offset - lastOffset
+        : snapshot.travel;
+      settled = sameGeometry;
+      lastOffset = metrics.offset;
       update({
         metrics,
+        travel,
         position: moved ? scrollBarPosition(metrics) : snapshot.position,
       });
       if (moved) reveal();
@@ -80,6 +100,7 @@ export function createTranscriptScrubberStore() {
     observeContentSize(contentHeight: number) {
       const { metrics } = snapshot;
       if (!metrics || metrics.contentHeight === contentHeight) return;
+      settled = false;
       update({ metrics: { ...metrics, contentHeight } });
     },
     observeVisibleRows(rows: readonly ChatDisplayMessage[]) {
@@ -91,6 +112,8 @@ export function createTranscriptScrubberStore() {
       if (linger) clearTimeout(linger);
       linger = null;
       positionedOffset = null;
+      lastOffset = null;
+      settled = false;
       update({ metrics: null, position: null, date: null, visible: false });
     },
     dispose() {

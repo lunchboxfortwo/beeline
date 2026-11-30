@@ -3,6 +3,7 @@ import type { MessageAddress } from '@beeline/api-contract/daemon';
 import type { CommandRow } from './agent-command.js';
 import { sendMessage } from './agent-messaging.js';
 import { CommandRefusalError } from './command-refusal.js';
+import { messageLinkSql } from './daemon/values.js';
 import { assignmentBeforeBlock, commanderReportAddress } from './commander.js';
 import type { SqlDatabase } from './database.js';
 import { openBlocksSql, supersedeOpenBlocks } from './implementer-blocks.js';
@@ -17,6 +18,17 @@ type SessionMessage = {
 };
 
 export async function sendSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: CommandRow, id?: string) {
+  return database.transaction(async db => {
+    const saved = await saveSessionMessage(db, agent, input, parent, id);
+    if (!saved.messageId) return saved;
+    // The chat sequence is assigned on insert, so this reads the real number.
+    const link = (await db.query<{ message_link: string | null }>(
+      `SELECT ${messageLinkSql()} message_link FROM messages WHERE id=$1`, [saved.messageId])).rows[0]?.message_link;
+    return link ? { ...saved, messageLink: link } : saved;
+  });
+}
+
+async function saveSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: CommandRow, id?: string) {
   const from = { agent, place: input.roomId };
   return database.transaction(async db => {
     if (typeof input.text !== 'string' || ['to','ask','question','brief','options'].some(field => field in input))

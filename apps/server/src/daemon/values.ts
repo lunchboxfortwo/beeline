@@ -180,6 +180,12 @@ export function daemonTranscriptVisibilitySql(alias: string): string {
   return `${alias}.deleted_at IS NULL`;
 }
 
+/** The ¶author-N link of a message row; NULL when the row has no chat sequence. */
+export function messageLinkSql(alias?: string): string {
+  const column = (name: string) => (alias ? `${alias}.${name}` : name);
+  return `CASE WHEN ${column('chat_seq')} IS NOT NULL THEN '¶'||beeline_room_handle(${column('author_id')},${column('room_id')})||'-'||${column('chat_seq')} END`;
+}
+
 /** The one projection an inbox or conversation row is read through. */
 export function conversationColumnsSql(agentExpr: string, borrowedSourceExpr = 'false'): string {
   const readableParent = `parent.id=messages.reply_to_message_id AND parent.deleted_at IS NULL AND NOT ${unreadablePrivateHandoffSql('parent', agentExpr, borrowedSourceExpr)}`;
@@ -196,7 +202,7 @@ export function conversationColumnsSql(agentExpr: string, borrowedSourceExpr = '
         root_message_id,request_id,
         (SELECT request.author_id FROM messages request WHERE request.id=messages.request_id AND request.deleted_at IS NULL) request_author_id,
         agent_hop_count,attachments,system_event,
-        CASE WHEN chat_seq IS NOT NULL THEN '¶'||beeline_room_handle(author_id,room_id)||'-'||chat_seq END message_link,
+        ${messageLinkSql()} message_link,
         ${MESSAGE_CURSOR_MS_SQL} cursor_ms,
         floor(extract(epoch FROM now())*1000)::bigint now_ms`;
 }

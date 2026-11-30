@@ -3,12 +3,12 @@ import React,{useEffect} from 'react';
 import {act,create} from 'react-test-renderer';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 
-const f=vi.hoisted(()=>({path:'/beeline/people',desktop:false,titleRenders:0,bottom:0,fontScale:1,tasks:0,identity:vi.fn(),read:vi.fn(),replace:vi.fn()}));
+const f=vi.hoisted(()=>({path:'/beeline/people',desktop:false,titleRenders:0,bottom:0,fontScale:1,tasks:0,identity:vi.fn(),read:vi.fn(),replace:vi.fn(),usePathname:vi.fn()}));
 vi.mock('react-native',()=>({Platform:{OS:'ios',select:(choices:any)=>choices.ios??choices.default},useWindowDimensions:()=>({width:390,height:844,scale:3,fontScale:f.fontScale})}));
 vi.mock('tamagui',async()=> (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native',async()=> (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context',()=>({useSafeAreaInsets:()=>({top:24,right:0,bottom:f.bottom,left:0})}));
-vi.mock('expo-router',()=>({usePathname:()=>f.path,router:{replace:f.replace,push:vi.fn()}}));
+vi.mock('expo-router',()=>({usePathname:f.usePathname,router:{replace:f.replace,push:vi.fn()}}));
 vi.mock('@/utils/responsive',()=>({useIsDesktop:()=>f.desktop}));
 vi.mock('@/buzz/use-active-community',()=>({useActiveCommunityId:()=> 'ws'}));
 vi.mock('@/buzz/work-board-store',()=>({useWorkBoardNeedsYouCount:()=>f.tasks}));
@@ -22,13 +22,14 @@ vi.mock('@/ui/grammar',async()=>{
 
 import {WorkspaceTabShell} from './WorkspaceTabShell';
 import {TabHeader} from './TabHeader';
-import {SharedTabBarHeight,SharedTabHeaderHeight} from './PhoneTabScreen';
+import {PhoneTabScreen,SharedTabBarHeight,SharedTabHeaderHeight} from './PhoneTabScreen';
 import {ChatListHeader} from '@/ui/screens/chats/ChatListHeader';
 import {SafeTop} from '@/ui/grammar';
 import {BuzzCommunityShell} from '@/components/buzz/CommunityRail';
 
 let tree:any;
 beforeEach(()=>{(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;f.path='/beeline/people';f.desktop=false;f.titleRenders=0;f.bottom=0;f.fontScale=1;f.tasks=0;
+    f.usePathname.mockReset().mockImplementation(()=>f.path);
     f.identity.mockReset().mockResolvedValue({publicKey:'viewer'});f.read.mockReset().mockResolvedValue(null);});
 afterEach(()=>{if(tree)act(()=>tree.unmount());tree=undefined;});
 function Tab({label}:{label:string}){return <><TabHeader workspaceName={label} scrolled={false}/><span>{label}</span></>;}
@@ -106,17 +107,20 @@ it('keeps one named header across tab mounts, with no placeholder or repeated ca
 });
 
 it('keeps one tab bar mounted across the four tabs and hides it over a pushed chat',async()=>{
-    await act(async()=>{tree=create(app('Workspace'));});
+    const render=(routePath:string)=><WorkspaceTabShell routePath={routePath}><span>{routePath}</span></WorkspaceTabShell>;
+    await act(async()=>{tree=create(render('/index'));});
     const bar=()=>tree.root.find((node:any)=>typeof node.type==='string'&&node.props.testID==='shared-tab-bar');
     const tabs=bar().find((node:any)=>typeof node.type==='string'&&node.props.testID==='tab-bar');
-    for(const [path,active] of [['/beeline/tray','tags'],['/beeline/people','people'],['/beeline/settings','settings'],['/beeline/channels','chats']] as const){
-        f.path=path;await act(async()=>tree.update(app('Workspace')));
+    for(const [path,active] of [['/index','chats'],['/beeline/tray','tags'],['/beeline/people','people'],['/beeline/settings/index','settings'],['/beeline/channels','chats']] as const){
+        await act(async()=>tree.update(render('/beeline/chat/[channelId]')));
+        expect(bar().props.display).toBe('none');
+        expect(byTestID('shared-tab-header').props.display).toBe('none');
+        await act(async()=>tree.update(render(path)));
         expect(bar().find((node:any)=>typeof node.type==='string'&&node.props.testID==='tab-bar')).toBe(tabs);
         expect(bar().props.display).toBe('flex');
+        expect(byTestID('shared-tab-header').props.display).toBe('flex');
         expect(tabs.props.value).toBe(active);
     }
-    f.path='/beeline/chat/room';await act(async()=>tree.update(app('Workspace')));
-    expect(bar().props.display).toBe('none');
 });
 
 it('overlays the header and retains its last positive height across a push',async()=>{
@@ -141,22 +145,30 @@ it('overlays the header and retains its last positive height across a push',asyn
     expect(mounts).toBe(1);
 });
 
-it('keeps the route and draft mounted when the viewport changes between phone and desktop',async()=>{
+it('keeps the tab route, draft and measured chrome when the viewport changes between phone and desktop',async()=>{
     let mounts=0;
     function Route(){
         const [draft,setDraft]=React.useState('');
         useEffect(()=>{mounts++;},[]);
         return <input value={draft} onChange={event=>setDraft(event.target.value)}/>;
     }
-    // A chat screen nests its own Workspace shell; it must render the same way at both widths.
-    const render=()=><WorkspaceTabShell><BuzzCommunityShell communities={[]} activeCommunityId={null} onSelect={()=>undefined} onAdd={()=>undefined}>
-        <Route/></BuzzCommunityShell></WorkspaceTabShell>;
+    const render=()=><WorkspaceTabShell routePath="/index"><PhoneTabScreen route={{name:'index'}}>
+        <BuzzCommunityShell communities={[]} activeCommunityId={null} onSelect={()=>undefined} onAdd={()=>undefined}>
+            <Route/><Spaces label="Workspace"/>
+        </BuzzCommunityShell>
+    </PhoneTabScreen></WorkspaceTabShell>;
     await act(async()=>{tree=create(render());});
     act(()=>tree.root.findByType('input').props.onChange({target:{value:'Unsent draft'}}));
+    act(()=>{
+        byTestID('shared-tab-header').props.onLayout({nativeEvent:{layout:{height:89}}});
+        byTestID('shared-tab-bar').props.onLayout({nativeEvent:{layout:{height:91}}});
+    });
     for(const desktop of [true,false,true]){
         f.desktop=desktop;await act(async()=>tree.update(render()));
         expect(mounts).toBe(1);
         expect(tree.root.findByType('input').props.value).toBe('Unsent draft');
+        expect(tree.root.findAll((node:any)=>typeof node.type==='string'&&node.props.testID==='tab-bar')).toHaveLength(desktop?0:1);
+        expect(spaces()).toBe(desktop?'null/null':'89/91');
     }
 });
 
@@ -271,10 +283,24 @@ it.each([
 });
 
 it('keeps the Chats header on the Chats page under a pushed chat and through the back-out',async()=>{
-    const {PhoneTabScreen}=await import('./PhoneTabScreen');
-    function Chats(){return <><TabHeader workspaceName="Workspace" scrolled onNew={()=>undefined}
-        search={{open:false,query:'',chips:[]}} onSearch={()=>undefined}/><span id="first-row">Row</span></>;}
-    const render=()=><WorkspaceTabShell><PhoneTabScreen route={{name:'beeline/channels'}}><Chats/></PhoneTabScreen></WorkspaceTabShell>;
+    const onAction=()=>undefined;
+    const search={open:false,query:'',chips:[]};
+    const chats=<PhoneTabScreen route={{name:'beeline/channels'}}>
+        <><TabHeader workspaceName="Workspace" scrolled onNew={onAction} search={search} onSearch={onAction}/>
+            <span id="first-row">Row</span></>
+    </PhoneTabScreen>;
+    const commits:Array<[boolean,string,string]>=[];
+    const sample=(_id:string,phase:string)=>{
+        if(phase==='mount')return;
+        const chat=tree.root.findAllByProps({id:'chat-screen'}).length>0;
+        commits.push([chat,byTestID('shared-tab-header').props.display,byTestID('shared-tab-bar').props.display]);
+    };
+    const render=(chat=false)=><React.Profiler id="workspace" onRender={sample}>
+        <WorkspaceTabShell routePath={chat?'/beeline/chat/[channelId]':'/beeline/channels'}>
+            {chats}
+            {chat&&<span id="chat-screen">Chat</span>}
+        </WorkspaceTabShell>
+    </React.Profiler>;
     f.path='/beeline/channels';
     await act(async()=>{tree=create(render());});
     act(()=>byTestID('shared-tab-header').props.onLayout({nativeEvent:{layout:{height:77}}}));
@@ -284,14 +310,19 @@ it('keeps the Chats header on the Chats page under a pushed chat and through the
     expect(inSpace()).toHaveLength(0);
     expect(byTestID('shared-tab-header').props.display).toBe('flex');
     // A chat pushed over Chats: the overlay hides and the page carries the same header in its space.
-    f.path='/beeline/chat/room';await act(async()=>tree.update(render()));
+    commits.length=0;
+    await act(async()=>tree.update(render(true)));
+    expect(commits).toEqual([[true,'none','none']]);
     expect(byTestID('shared-tab-header').props.display).toBe('none');
     expect(space().props).toMatchObject({height:77,backgroundColor:'canvas',pointerEvents:'none'});
     expect(inSpace()).toHaveLength(1);
     expect(space().findByType(ChatListHeader).props.workspaceName).toBe('Tubing Crew');
     expect(space().findByProps({testID:'tab-header-edge'}).props.borderColor).toBe('stroke');
     // Back on Chats: one commit swaps the page's copy for the overlay at the same height.
-    f.path='/beeline/channels';await act(async()=>tree.update(render()));
+    commits.length=0;
+    f.path='/beeline/chat/room';await act(async()=>tree.update(render()));
+    expect(commits).toEqual([[false,'flex','flex']]);
+    expect(f.usePathname).not.toHaveBeenCalled();
     expect(byTestID('shared-tab-header').props.display).toBe('flex');
     expect(inSpace()).toHaveLength(0);
     expect(space().props.height).toBe(77);

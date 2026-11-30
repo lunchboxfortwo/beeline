@@ -25,7 +25,6 @@ export type RoomMessagePresentation = {
   firstBylineOfDay?: boolean;
   untaggedHint?: boolean;
   deliveryFailed?: boolean;
-  speakerWorking?: boolean;
   cornerProposalAnswer?: { decision: 'open' | 'cancel' | null; handle: string } | null;
   cornerProposalAction?: 'open' | 'cancel' | null;
   /** Live card inputs. Only the row that paints from a value receives it. */
@@ -438,7 +437,6 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
   firstBylineOfDay,
   untaggedHint,
   deliveryFailed,
-  speakerWorking,
   cornerProposalAnswer,
   cornerProposalAction,
   ...live
@@ -467,7 +465,6 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
         firstBylineOfDay,
         untaggedHint,
         deliveryFailed,
-        speakerWorking,
         cornerProposalAnswer,
         cornerProposalAction,
         ...live,

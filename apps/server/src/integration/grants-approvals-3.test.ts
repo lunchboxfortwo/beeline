@@ -540,6 +540,86 @@ const fixture = monolithFixture();
     expect(ttl).toBeGreaterThan(3500);
   });
 
+  it('Reproduction host-grant-scope-1: Always host and path grants carry across rooms and requesters while once, yolo path, secret, revoked, expired, auto host, and other-workspace grants stay gated', async () => {
+    await fixture.database.query(`UPDATE agents SET yolo_mode=false WHERE agent_id=$1`, [AGENT]);
+    const room2 = '22222222-2222-4222-8222-222222222299';
+    const memberToken = await fixture.phoneToken('host-scope-member');
+    const memberId = createHash('sha256').update('github:host-scope-member').digest('hex');
+    await fixture.operation('addWorkspaceMember', { workspaceId: WORKSPACE, memberId, role: 'member' });
+    await fixture.operation('addRoomMember', { roomId: ROOM, memberId });
+    await fixture.database.query(`INSERT INTO rooms(id,workspace_id,name,created_by) VALUES($1,$2,'Second Room',$3)`, [room2, WORKSPACE, HUMAN]);
+    await fixture.database.query(
+      `INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member'),($1,$2,$4,'member'),($1,$2,$5,'member')`,
+      [WORKSPACE, room2, HUMAN, memberId, AGENT],
+    );
+    const askMessage = async (roomId: string, token?: string) => (await (await fixture.operation('sendRoomMessage', {
+      roomId, text: '@bee check host', mentions: [AGENT],
+    }, token)).json()) as { messageId: string };
+    const r1Owner = await askMessage(ROOM);
+    const r1Member = await askMessage(ROOM, memberToken);
+    const r2Member = await askMessage(room2, memberToken);
+    const turnIds = async (roomId: string, requestId: string) => ((await (await fixture.daemonOperation('listTurnAgentGrants', {
+      roomId, requestId,
+    })).json()) as { grants: Array<{ grantId: string }> }).grants.map(g => g.grantId);
+
+    const hostAlways = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'host', target: 'firstmate@100.126.74.60' });
+    const hostOnce = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'host', target: 'once@100.126.74.60' });
+    const secretAlways = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'secret', target: 'DEPLOY_KEY' });
+    const pathAlways = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'path', target: '/host/shared-cache', capabilities: 'write' });
+    expect((await fixture.operation('decideAgentGrant', { grantId: hostAlways.grantId, decision: 'always' })).status).toBe(200);
+    expect((await fixture.operation('decideAgentGrant', { grantId: hostOnce.grantId, decision: 'once' })).status).toBe(200);
+    expect((await fixture.operation('decideAgentGrant', { grantId: secretAlways.grantId, decision: 'always' })).status).toBe(200);
+    expect((await fixture.operation('decideAgentGrant', { grantId: pathAlways.grantId, decision: 'always' })).status).toBe(200);
+    await fixture.database.query(`UPDATE agents SET yolo_mode=true WHERE agent_id=$1`, [AGENT]);
+    const pathYolo = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'path', target: '/host/yolo-only', capabilities: 'write' });
+    expect(pathYolo).toMatchObject({ status: 'approved', auto: true });
+
+    // requestAgentGrant in room2 reuses the Always host and path grants without opening a new card.
+    expect(await askGrant({ roomId: room2, requestId: r2Member.messageId, kind: 'host', target: 'firstmate@100.126.74.60' }))
+      .toMatchObject({ grantId: hostAlways.grantId, status: 'approved', auto: true });
+    expect(await askGrant({ roomId: room2, requestId: r2Member.messageId, kind: 'path', target: '/host/shared-cache', capabilities: 'write' }))
+      .toMatchObject({ grantId: pathAlways.grantId, status: 'approved', auto: true });
+
+    // Original room + requester sees all five grants; another room or requester sees only Always host + Always path.
+    expect(await turnIds(ROOM, r1Owner.messageId)).toEqual(expect.arrayContaining([
+      hostAlways.grantId, hostOnce.grantId, secretAlways.grantId, pathAlways.grantId, pathYolo.grantId,
+    ]));
+    for (const [roomId, requestId] of [[room2, r2Member.messageId], [ROOM, r1Member.messageId]] as const) {
+      const ids = await turnIds(roomId, requestId);
+      expect(ids).toContain(hostAlways.grantId);
+      expect(ids).toContain(pathAlways.grantId);
+      expect(ids).not.toContain(hostOnce.grantId);
+      expect(ids).not.toContain(secretAlways.grantId);
+      expect(ids).not.toContain(pathYolo.grantId);
+    }
+
+    // Revoking Always host immediately stops matching in every room.
+    expect((await fixture.operation('revokeAgentGrant', { grantId: hostAlways.grantId })).status).toBe(200);
+    expect(await turnIds(ROOM, r1Owner.messageId)).not.toContain(hostAlways.grantId);
+    expect(await turnIds(room2, r2Member.messageId)).not.toContain(hostAlways.grantId);
+    expect(await askGrant({ roomId: room2, requestId: r2Member.messageId, kind: 'host', target: 'firstmate@100.126.74.60' }))
+      .toMatchObject({ status: 'pending', auto: false });
+
+    // Expiring Always path immediately stops matching in every room.
+    await fixture.database.query(`UPDATE agent_grants SET expires_at=now()-interval '1 second' WHERE id::text=$1`, [pathAlways.grantId]);
+    expect(await turnIds(room2, r2Member.messageId)).not.toContain(pathAlways.grantId);
+
+    // Auto-approved non-emulator host and other-workspace Always host are excluded everywhere.
+    const autoHost = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'host', target: 'auto@100.126.74.60' });
+    expect((await fixture.operation('decideAgentGrant', { grantId: autoHost.grantId, decision: 'always' })).status).toBe(200);
+    await fixture.database.query(`UPDATE agent_grants SET auto=true WHERE id::text=$1`, [autoHost.grantId]);
+    expect(await turnIds(room2, r2Member.messageId)).not.toContain(autoHost.grantId);
+
+    const foreignHost = await askGrant({ roomId: ROOM, requestId: r1Owner.messageId, kind: 'host', target: 'foreign@100.126.74.60' });
+    expect((await fixture.operation('decideAgentGrant', { grantId: foreignHost.grantId, decision: 'always' })).status).toBe(200);
+    const otherWorkspace = '33333333-3333-4333-8333-333333333333';
+    await fixture.database.query(`INSERT INTO workspaces(id,name) VALUES($1,'Other')`, [otherWorkspace]);
+    await fixture.database.query(`UPDATE agent_grants SET workspace_id=$2 WHERE id::text=$1`, [foreignHost.grantId, otherWorkspace]);
+    expect(await turnIds(room2, r2Member.messageId)).not.toContain(foreignHost.grantId);
+    expect(await askGrant({ roomId: room2, requestId: r2Member.messageId, kind: 'host', target: 'foreign@100.126.74.60' }))
+      .toMatchObject({ status: 'pending', auto: false });
+  });
+
   it.each([false, true])('shared host emulator needs no human approval with yolo=%s', async yolo => {
     await fixture.database.query(`UPDATE agents SET yolo_mode=$2 WHERE agent_id=$1`, [AGENT, yolo]);
     const ask = await (await fixture.daemonOperation('requestAgentGrant', {

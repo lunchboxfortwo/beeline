@@ -6,9 +6,8 @@ import { continuedSpeakerIds, ledgerSpeakerKey } from '@/buzz/ledger-attribution
 import { useCornerHeaderItem } from '@/buzz/use-room-corners';
 import { projectActiveTurnStream } from '@/buzz/live-turn-stream';
 import { resolvePendingAgentDisplay } from '@/buzz/agent-display';
-import { selectWorkingAgents } from '@/buzz/room-indicators';
 import { resolveCornerViewAgentPubkey } from '@/buzz/corner-session';
-import { sameStringSet, shallowEqualRecord, useStable } from '@/buzz/use-stable';
+import { sameStringSet, useStable } from '@/buzz/use-stable';
 import { EmptyLedgerState, cornerNeedsStarter, type EmptyLedgerVariant } from '@/components/buzz/EmptyLedgerState';
 import { knownAgentPubkeysFor } from './chat-surface-values';
 
@@ -50,7 +49,6 @@ export function useChatTranscriptProjection([
   visibleMessages: ChatDisplayMessage[],
   cornerAgentPubkey: string | undefined,
   dismissComposerKeyboard: () => void,
-  speakerWorking: Readonly<Record<string, true>>,
   continuedAttributionIds: Set<string>,
   cornerOwnerDisplay: import("@/buzz/agent-display").AgentDisplayIdentity | null | undefined,
   cornerHeaderSource: import("@/buzz/corner-display-state").CornerDisplayItem | undefined,
@@ -83,16 +81,6 @@ export function useChatTranscriptProjection([
       ),
     [agentByPubkey, messages, roomSurface?.cornerOpenerAgentId],
   );
-
-  const rawSpeakerWorking = useMemo(
-    () =>
-      selectWorkingAgents({
-        activeTurnPubkeys: activeAgentTurns.map((turn) => turn.agentPubkey),
-      }),
-    [activeAgentTurns],
-  );
-
-  const speakerWorking = useStable(rawSpeakerWorking, shallowEqualRecord);
 
   // The projected owner stays stable while another agent works in the corner.
   // Transcript-derived identity fills in only before the server projection lands;
@@ -179,7 +167,7 @@ export function useChatTranscriptProjection([
   transcriptMessagesRef.current = transcriptMessages;
   return [
     desktopTranscript, transcriptMessagesRef, transcriptMessages, visibleMessages,
-    cornerAgentPubkey, dismissComposerKeyboard, speakerWorking, continuedAttributionIds,
+    cornerAgentPubkey, dismissComposerKeyboard, continuedAttributionIds,
     cornerOwnerDisplay, cornerHeaderSource, emptyLedger,
   ];
 }

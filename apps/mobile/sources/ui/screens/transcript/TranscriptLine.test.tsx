@@ -51,7 +51,7 @@ describe('TranscriptLine', () => {
     it('opens a sender group with a 28 px face in a 44 px tap target, the name and the time', () => {
         const open = vi.fn();
         const tree = render(
-            <TranscriptLine sender={{ name: 'Alan', stamp: '10:15', mark: { seed: 'alan', kind: 'agent', alive: true }, onOpenProfile: open }}>
+            <TranscriptLine sender={{ name: 'Alan', stamp: '10:15', mark: { seed: 'alan', kind: 'agent' }, onOpenProfile: open }}>
                 <React.Fragment>body</React.Fragment>
             </TranscriptLine>,
         );
@@ -59,8 +59,9 @@ describe('TranscriptLine', () => {
         expect(target.props.width).toBe(44);
         expect(target.props.minHeight).toBe(44);
         expect(target.props['aria-label']).toBe('Open Alan profile');
-        expect(tree.root.findByProps({ testID: 'chat-byline-mark' }).props).toEqual(
-            expect.objectContaining({ kind: 'agent', seed: 'alan', size: 28, alive: true }));
+        const markProps = tree.root.findByProps({ testID: 'chat-byline-mark' }).props;
+        expect(markProps).toEqual(expect.objectContaining({ kind: 'agent', seed: 'alan', size: 28 }));
+        expect(markProps.alive).toBeUndefined();
         expect(tree.root.findByProps({ testID: 'chat-byline-name' }).props.children).toBe('Alan');
         const stamp = tree.root.findByProps({ testID: 'chat-byline-stamp' });
         expect(stamp.props.children).toBe('10:15');
