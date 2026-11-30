@@ -48,12 +48,23 @@ time instead, by the `NATIVE FINGERPRINT` gate
 recomputes the Expo native fingerprint of both platforms
 (`fingerprint.config.js` decides what counts) and fails when
 [`native-fingerprint.json`](native-fingerprint.json) no longer describes the
-tree, naming both platforms' old and new stamps. Run it locally with
+tree, naming both platforms' old and new stamps. CI also reads the newest
+published release record, including beta releases, to learn each platform's
+highest shipped runtime. Native changes waiting for a store build share the
+next pin, one above the shipped runtime. After that pin ships, the next
+native change needs a new pin.
 
 ```sh
-cd apps/mobile && npm run fingerprint:check     # what CI runs
-cd apps/mobile && npm run fingerprint:write     # after a deliberate pin bump
+cd apps/mobile
+npm run fingerprint:check                   # offline tree check
+npm run fingerprint:check -- --shipped      # also enforce shipped runtime pins
+npm run fingerprint:write                   # record native changes under the open pin
 ```
+
+To use a downloaded release record, append `-- --shipped /path/to/release.json`
+to either npm script. A write requires a published record to establish the
+shipped runtime. If an Android-only beta record lacks the shipped iOS build's
+source evidence, the gate checks earlier published records on GitHub.
 
 ## Monorepo integration (isolated install)
 

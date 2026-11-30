@@ -10,6 +10,7 @@ import {
   changedPathsFromPublishedInputs,
   initializeRelease,
   planOutputs,
+  runtimePinChangeFromPublishedInputs,
   selectReleaseComponents,
   selectReleaseComponentsFromPublishedInputs,
 } from './unified-release.mjs';
@@ -23,6 +24,22 @@ const publishedRelease = () => {
   for (const entry of Object.values(previous.components)) entry.state = 'checked';
   return previous;
 };
+
+test('R1: runtime pin planning uses the shipped native source across intervening OTA releases', () => {
+  const nativeSha = 'c'.repeat(40);
+  const previous = publishedRelease();
+  previous.components['mobile-native'] = { ...previous.components['mobile-native'], sourceSha: nativeSha, state: 'carried' };
+  const readPins = (android, ios) => JSON.stringify({ android: { runtimeVersion: android }, ios: { runtimeVersion: ios } });
+  const pins = { [nativeSha]: readPins('53', '41'), [previousSha]: readPins('54', '42'), [releaseSha]: readPins('54', '42') };
+  const options = { gitShow: sha => pins[sha] };
+  assert.deepEqual(runtimePinChangeFromPublishedInputs(previous, releaseSha, options), {
+    changed: true, changedPlatforms: ['android', 'ios'], previous: { android: '53', ios: '41' }, next: { android: '54', ios: '42' },
+  });
+  delete previous.components['mobile-native'].sourceSha;
+  assert.deepEqual(runtimePinChangeFromPublishedInputs(previous, releaseSha, options), {
+    changed: false, changedPlatforms: [], previous: { android: '54', ios: '42' }, next: { android: '54', ios: '42' },
+  });
+});
 
 for (const path of [
   'apps/mobile/sources/components/buzz/room-list-row.ts',

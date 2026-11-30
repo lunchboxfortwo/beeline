@@ -752,15 +752,18 @@ jobs:
         continue-on-error: true
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$PR_BASE_SHA"
-          node packages/scripts/pr-store-build.mjs "$PR_BASE_SHA"
+          node packages/scripts/pr-store-build.mjs "$PR_BASE_SHA" --shipped
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
         if: steps.changes.outputs.run == 'true'
       - name: Execute native-fingerprint in its own checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: timeout 15m bash packages/scripts/ci-workspace-tasks.sh native-fingerprint
         if: steps.changes.outputs.run == 'true'
   app-link-associations:

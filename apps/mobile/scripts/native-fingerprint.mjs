@@ -14,18 +14,17 @@
 // both fingerprints and fails when the committed record no longer describes
 // the tree.
 //
-//   npm run fingerprint:check   # what CI runs
-//   npm run fingerprint:write   # after a deliberate native change + pin bump
+//   npm run fingerprint:check                 # offline tree check
+//   npm run fingerprint:check -- --shipped    # also enforce store pins in CI
+//   npm run fingerprint:write                 # record native changes
 //
-// `--write` refuses to record moved fingerprints under an unchanged pin: that
-// is the case that strands installed binaries, so it must be a deliberate bump.
-// `--write --force` records them anyway, for the one case where the stamps move
-// without native code moving: an edit to fingerprint.config.js's own skip
-// policy. It is a visible line in the PR either way.
+// CI and writes read the published release record. Once a pin ships, native
+// changes need the next pin. Further changes can share that pin until it ships.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { numericRuntimeVersion, readShippedRuntimes } from '../../../packages/scripts/shipped-native-runtimes.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PROJECT_DIR = resolve(scriptDir, '..');
@@ -33,15 +32,20 @@ export const BASELINE_FILENAME = 'native-fingerprint.json';
 export const PLATFORMS = ['android', 'ios'];
 
 function parseArgs(argv) {
-  const options = { write: false, force: false, projectDir: DEFAULT_PROJECT_DIR, baseline: null };
+  const options = { write: false, shipped: false, projectDir: DEFAULT_PROJECT_DIR, baseline: null };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (token === '--write') {
       options.write = true;
       continue;
     }
-    if (token === '--force') {
-      options.force = true;
+    if (token === '--shipped') {
+      const value = argv[index + 1];
+      options.shipped = true;
+      if (value && !value.startsWith('--')) {
+        options.shipped = resolve(value);
+        index += 1;
+      }
       continue;
     }
     if (token === '--project-dir' || token === '--baseline') {
@@ -168,49 +172,53 @@ function describeMove(baseline, computed) {
   ).join('\n');
 }
 
-function nextRuntimeSuggestion(runtimeVersion) {
-  const numeric = Number.parseInt(runtimeVersion, 10);
-  return Number.isNaN(numeric) ? 'the next runtime version' : String(numeric + 1);
+function shippedPinProblem(platform, pin, computed, shipped) {
+  const label = `${platform}.runtimeVersion`;
+  const released = shipped.runtimeVersion;
+  const number = numericRuntimeVersion(pin);
+  const next = Number(released) + 1;
+  if (number === null || String(number) !== pin) return `${label} must be a numeric runtime pin.`;
+  if (number > next) {
+    return `${label} is "${pin}", but runtime "${next}" has not shipped to a store yet. Keep ${label} at "${next}".`;
+  }
+  if (number < Number(released)) {
+    return `${label} is "${pin}", below the highest shipped runtime "${released}". Keep "${released}" if native inputs match it, or bump to "${next}".`;
+  }
+  if (number === next) {
+    if (shipped.fingerprint && computed === shipped.fingerprint) {
+      return `${label} is "${next}", but its native inputs still match shipped runtime "${released}". Keep ${label} at "${released}".`;
+    }
+    return null;
+  }
+  if (shipped.fingerprint && computed === shipped.fingerprint) return null;
+
+  const reason = shipped.fingerprint ? 'Native inputs changed since' : 'Cannot verify native inputs for';
+  return `${reason} shipped ${label} "${released}". Bump ${label} in apps/mobile/app.config.js to "${next}".`;
 }
 
-// The one comparison the gate makes. `computed` is this tree's fingerprints,
-// `baseline` the committed record, `runtimeVersion` the pin in app.config.js.
-export function compareNativeFingerprints({ runtimeVersion, computed, baseline }) {
-  const moved = PLATFORMS.filter(
-    (platform) => baseline.fingerprints[platform] !== computed[platform],
-  );
+export function compareNativeFingerprints({ runtimeVersion, computed, baseline, shipped, write = false }) {
   const pins =
     typeof runtimeVersion === 'string'
       ? Object.fromEntries(PLATFORMS.map((platform) => [platform, runtimeVersion]))
       : runtimeVersion;
-  const previous = runtimeVersionsFromConfig(baseline);
-  const bumped = PLATFORMS.filter((platform) => previous[platform] !== pins[platform]);
-  const pinMoved = bumped.length > 0;
-  const unbumped = moved.filter((platform) => !bumped.includes(platform));
-  if (moved.length === 0 && !pinMoved) return { ok: true, moved, pinMoved, unbumped };
-
-  const detail = describeMove(baseline, computed);
-  let message;
-  if (unbumped.length) {
-    message = unbumped
-      .map(
-        (platform) =>
-          `Native inputs changed but ${platform}.runtimeVersion is still "${pins[platform]}".\n` +
-          `Fix: bump ${platform}.runtimeVersion in apps/mobile/app.config.js to "${nextRuntimeSuggestion(pins[platform])}" and ship that platform's new native build.`,
-      )
-      .join('\n');
-  } else if (moved.length) {
-    message = 'The runtime pin moved but the committed baseline still records the old stamps.';
-  } else {
-    message =
-      'The runtime pin moved but no native input changed. A bump strands every installed binary on that platform until its new native build ships.';
+  const recordHint = `Run \`npm run fingerprint:write --prefix apps/mobile\` and commit ${BASELINE_FILENAME}.`;
+  if (shipped) {
+    const problems = PLATFORMS.map(platform => shippedPinProblem(platform, pins[platform], computed[platform], shipped[platform])).filter(Boolean);
+    if (problems.length) return { ok: false, message: [...problems, recordHint].join('\n') };
   }
+  if (write) return { ok: true };
+
+  const previous = runtimeVersionsFromConfig(baseline);
+  const mismatches = PLATFORMS.filter(platform => previous[platform] !== pins[platform]);
+  const hashesMatch = PLATFORMS.every(platform => baseline.fingerprints[platform] === computed[platform]);
+  if (hashesMatch && !mismatches.length) return { ok: true };
+
+  const pinDetails = mismatches.map(platform =>
+    `  ${platform}.runtimeVersion: "${previous[platform]}" in the baseline, "${pins[platform]}" in app.config.js`,
+  );
   return {
     ok: false,
-    moved,
-    pinMoved,
-    unbumped,
-    message: `${message}\n${detail}\nRun \`npm run fingerprint:write --prefix apps/mobile\` and commit ${BASELINE_FILENAME}.`,
+    message: ['The committed native fingerprint record does not describe this tree.', ...pinDetails, describeMove(baseline, computed), recordHint].join('\n'),
   };
 }
 
@@ -231,6 +239,10 @@ export async function run(argv, { log = console.log, error = console.error } = {
   const options = parseArgs(argv);
   const baselineFile = options.baseline ?? baselinePath(options.projectDir);
   const runtimeVersion = readPinnedRuntimeVersion(options.projectDir);
+  const shipped = options.shipped || options.write ? await readShippedRuntimes({
+    cwd: options.projectDir,
+    recordPath: typeof options.shipped === 'string' ? options.shipped : undefined,
+  }) : undefined;
   const computed = await computeNativeFingerprints(options.projectDir);
 
   let baseline = null;
@@ -245,16 +257,13 @@ export async function run(argv, { log = console.log, error = console.error } = {
     }
   }
 
+  const verdict = compareNativeFingerprints({ runtimeVersion, computed, baseline, shipped, write: options.write });
+  if (!verdict.ok) {
+    error(verdict.message);
+    return 1;
+  }
+
   if (options.write) {
-    if (baseline && !options.force) {
-      const verdict = compareNativeFingerprints({ runtimeVersion, computed, baseline });
-      if (verdict.unbumped.length > 0) {
-        error(
-          `${verdict.message}\n\nIf the stamps moved because fingerprint.config.js changed what it counts, and not\nbecause native code changed, re-record them with \`--write --force\`.`,
-        );
-        return 1;
-      }
-    }
     const record = writeBaseline(baselineFile, runtimeVersion, computed, baseline);
     log(
       `Recorded runtime ${JSON.stringify(runtimeVersion)}: android ${record.fingerprints.android}, ios ${record.fingerprints.ios}`,
@@ -262,11 +271,6 @@ export async function run(argv, { log = console.log, error = console.error } = {
     return 0;
   }
 
-  const verdict = compareNativeFingerprints({ runtimeVersion, computed, baseline });
-  if (!verdict.ok) {
-    error(verdict.message);
-    return 1;
-  }
   log(
     `runtime ${JSON.stringify(runtimeVersion)} still describes this tree: android ${computed.android}, ios ${computed.ios}`,
   );

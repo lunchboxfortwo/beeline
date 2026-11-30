@@ -30,6 +30,13 @@ test('merging to main triggers no push workflow; PRs, merge-queue groups and man
   assert.ok(checks.on.workflow_dispatch.inputs.suite.options.includes('coverage-map'));
   assert.equal(checks.jobs.typecheck.name, 'TYPECHECK');
   assert.equal(checks.jobs['shared-package-tests'].name, 'SHARED PACKAGE TESTS');
+  const fingerprint = checks.jobs['native-fingerprint'];
+  assert.equal(fingerprint.name, 'NATIVE FINGERPRINT');
+  const notice = fingerprint.steps.find(step => step.name === 'Flag store builds before merge');
+  const gate = fingerprint.steps.find(step => step.run?.endsWith('ci-workspace-tasks.sh native-fingerprint'));
+  for (const step of [notice, gate]) assert.equal(step.env.GH_TOKEN, '${{ github.token }}');
+  assert.match(notice.run, /pr-store-build\.mjs .*--shipped/);
+  assert.match(readFileSync('packages/scripts/ci-workspace-tasks.sh', 'utf8'), /npm run fingerprint:check -- --shipped/);
 });
 
 test('full Checks checks out the exact release SHA and never applies PR selection during release', () => {

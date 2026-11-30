@@ -227,10 +227,9 @@ test('a local release hands its exact tarball to the publish-only job and fails 
 }));
 
 test('offline next workflow plan', () => fixture(directory => {
-  const previous = delivered();
   // The CLI reads native pins with git show. Both fixture releases use the
   // current pins, so HEAD supplies that input without requiring its parent.
-  previous.sourceSha = sha;
+  const previous = delivered('v0.1.1', sha);
   const next = nextRecord();
   writeFileSync(join(directory, 'previous.json'), JSON.stringify(previous));
   writeFileSync(join(directory, 'paths.txt'), 'apps/body/src/self-update-manifest.ts\napps/mobile/sources/app/index.tsx\n');

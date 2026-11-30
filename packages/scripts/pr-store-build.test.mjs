@@ -11,6 +11,19 @@ test('metadata and unchanged runtime pins stay quiet', () => {
   assert.equal(storeBuildNotice(pins('41','36'), {...pins('41','36'), fingerprints:{android:'new'}}), '');
 });
 
+test('R1: the PR notice distinguishes an unshipped collapse from restoring a shipped pin', () => {
+  const shipped = pins('53', '41');
+  const before = { ...pins('56', '42'), fingerprints: { android: 'before', ios: 'same' } };
+  const collapsed = { ...before, ...pins('54', '42') };
+  const notice = storeBuildNotice(before, collapsed, shipped);
+  assert.match(notice, /Store build required \(android: 56 → 54\)/);
+  assert.doesNotMatch(notice, /pin-restore approval/);
+  assert.match(storeBuildNotice(before, pins('53', '42'), shipped), /pin-restore approval/);
+  assert.match(storeBuildNotice(collapsed, { ...collapsed, fingerprints: { android: 'after', ios: 'same' } }, shipped),
+    /android: runtime 54 is still awaiting a store build/);
+  assert.equal(storeBuildNotice(collapsed, collapsed, shipped), '');
+});
+
 test('Reproduction store-build: PR command annotates a real git pin diff and stays quiet otherwise', async () => {
   const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -20,7 +33,7 @@ test('Reproduction store-build: PR command annotates a real git pin diff and sta
   const root = mkdtempSync(join(tmpdir(), 'pr-store-build-'));
   const summary = join(root, 'summary.md');
   const git = (...args) => execFileSync('git', args, {cwd:root, encoding:'utf8'}).trim();
-  const cli = base => execFileSync(process.execPath, [fileURLToPath(new URL('./pr-store-build.mjs', import.meta.url)), base], {
+  const cli = (base, ...args) => execFileSync(process.execPath, [fileURLToPath(new URL('./pr-store-build.mjs', import.meta.url)), base, ...args], {
     cwd:root, encoding:'utf8', env:{...process.env, GITHUB_STEP_SUMMARY:summary},
   });
   try {
@@ -34,5 +47,13 @@ test('Reproduction store-build: PR command annotates a real git pin diff and sta
     write('41'); git('add','.'); git('commit','-qm','runtime bump');
     assert.match(cli(base), /::warning title=Store build required::.*android: 40 → 41/);
     assert.match(readFileSync(summary,'utf8'), /Store build required/);
+    const release = join(root, 'release.json');
+    writeFileSync(release, JSON.stringify({ components: { 'mobile-native': { sourceSha: base } } }));
+    write('43'); git('add','apps/mobile'); git('commit','-qm','redundant bump');
+    const overbumped = git('rev-parse','HEAD');
+    write('41'); git('add','apps/mobile'); git('commit','-qm','open pin');
+    const notice = cli(overbumped, '--shipped', release);
+    assert.match(notice, /::warning title=Store build required::.*android: 43 → 41/);
+    assert.doesNotMatch(notice, /pin-restore approval/);
   } finally { rmSync(root, {recursive:true,force:true}); }
 });

@@ -66,12 +66,10 @@ dead_code() {
 
 
 native_fingerprint() {
-  # Compare the native fingerprint with the committed runtime pin
+  # Enforce both the committed fingerprint and the shipped runtime pins.
   ( cd "apps/mobile"
-    npm run fingerprint:check
-  )
-  # Run the native fingerprint regression in isolation
-  ( cd "apps/mobile"
+    npm run fingerprint:check -- --shipped
+    node --test scripts/native-fingerprint.test.mjs
   )
 }
 
