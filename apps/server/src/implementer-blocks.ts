@@ -51,7 +51,13 @@ export async function closeBlock(db:SqlDatabase,actor:string,id:string,reason:st
     throw new CommandRefusalError('Only a member of this thread can clear this block.',403);
   await db.query(`UPDATE messages SET ask_closed_reason=COALESCE(ask_closed_reason,$2),ask_closed_by=COALESCE(ask_closed_by,$3) WHERE id=$1`,[id,reason,actor]);
   // Close the block's own question card before the refresh so the thread state sees both closed.
-  await db.query("UPDATE room_choices SET status='closed' WHERE message_id=$1 AND mode='question' AND status='open'",[id]);
+  const closedChoice = await db.query(
+    "UPDATE room_choices SET status='closed' WHERE message_id=$1 AND mode='question' AND status='open' RETURNING message_id",
+    [id],
+  );
+  if (closedChoice.rowCount) {
+    await db.query(`UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=$1`, [id]);
+  }
   await refreshCornerAttention(db,block.corner);
   return true;
 }
@@ -73,14 +79,20 @@ export async function supersedeOpenBlocks(
     [replaced, note, agent],
   );
   await db.query(
-    `UPDATE room_choices SET status='closed' WHERE message_id=ANY($1::text[]) AND mode='question' AND status='open'`,
-    [replaced],
-  );
-  await db.query(
     `UPDATE needs_you_marks SET cleared_at=now(),cleared_reason='superseded'
      WHERE message_id=ANY($1::text[]) AND cleared_at IS NULL`,
     [replaced],
   );
+  const closedChoices = await db.query<{ message_id: string }>(
+    `UPDATE room_choices SET status='closed' WHERE message_id=ANY($1::text[]) AND mode='question' AND status='open' RETURNING message_id`,
+    [replaced],
+  );
+  if (closedChoices.rowCount) {
+    await db.query(
+      `UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=ANY($1::text[])`,
+      [closedChoices.rows.map((row) => row.message_id)],
+    );
+  }
   await refreshCornerAttention(db, cornerId);
   return replaced;
 }

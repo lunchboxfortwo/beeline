@@ -94,6 +94,7 @@ BEGIN
   -- Question rows refresh the mark from their own trigger.
   IF TG_OP='INSERT' AND NEW.presentation IS DISTINCT FROM 'message' AND NEW.card_type IS DISTINCT FROM 'agent-command'
     AND NEW.card_type IS DISTINCT FROM 'work-assignment'
+    AND NOT ${agentReportSql('NEW')}
     AND NOT EXISTS (SELECT 1 FROM work_questions question WHERE question.message_id=NEW.id)
     AND NOT EXISTS (SELECT 1 FROM room_choices choice WHERE choice.message_id=NEW.id AND choice.mode='question') THEN
     RETURN NEW;

@@ -165,11 +165,15 @@ export async function sendMessage(db: SqlDatabase, input: {
             : 'An acknowledgement of an informational reply wakes no one; add ask or use message() to reach them.')
           : actionReceipt };
     }
+    const sourceRoomId = reportStatus && input.parent?.private_payload?.reportStatus === 'blocked'
+      ? (await tx.query<{origin:string}>("SELECT card->>'sourceRoomId' origin FROM messages WHERE id=$1",[input.parent.id])).rows[0]?.origin
+      : undefined;
     if (input.ask) {
       const choice = await postRoomChoice(tx, {
         roomId: to.place, agentId: route.from.agent, requesterId: to.agent, mode: 'question',
-        messageId: id, messageText: modelText(input.text), messageCard: { route, sourceRoomId: route.from.place, ...(reportStatus ? {reportStatus,reportToId:to.agent}: {}) },
-        replyTo:input.replyTo,parentCommand:input.parent,messageAttachments:input.attachments,messageOrigin:route.from,messageAudienceId:input.replyTo ? to.agent : undefined,
+        messageId: id, messageText: modelText(input.text), messageCard: { route, sourceRoomId: sourceRoomId ?? route.from.place, ...(reportStatus ? {reportStatus,reportToId:to.agent}: {}) },
+        replyTo: input.replyTo ?? (reportStatus && input.parent?.private_payload?.reportStatus === 'blocked' ? input.parent.id : undefined),
+        parentCommand:input.parent,messageAttachments:input.attachments,messageOrigin:route.from,messageAudienceId:input.replyTo || reportStatus ? to.agent : undefined,
         prompt: input.ask.question, ask: input.ask.question, requestId: input.parent?.turn_request_id,
         options: input.ask.options.map(label => ({ label })),
       });
@@ -182,15 +186,12 @@ export async function sendMessage(db: SqlDatabase, input: {
         VALUES($1,$2,$3::jsonb,$4,$5,$6) ON CONFLICT(message_id) DO NOTHING`,
         [id,to.place,JSON.stringify(about),
           input.ask.question,input.ask.brief ?? null,options.find(option=>option.label===input.ask!.recommended)?.optionId ?? null]);
-      await updateWorkItem(tx,{id,roomId:to.place,state:'needs-you',assigneeId:to.agent},route.from.agent,input.replyTo ? to.agent : undefined);
+      await updateWorkItem(tx,{id,roomId:to.place,state:'needs-you',assigneeId:to.agent},route.from.agent,input.replyTo || reportStatus ? to.agent : undefined);
       return { id, messageId: id, destination: to, to: toMeta,
         ...(repliesToMeta ? { repliesTo: repliesToMeta } : {}),
         queued: false, stored: true, visible: true, createdAt: Math.floor(Date.now()/1000),
         receipt: actionReceipt };
     }
-    const sourceRoomId = reportStatus && input.parent?.private_payload?.reportStatus === 'blocked'
-      ? (await tx.query<{origin:string}>("SELECT card->>'sourceRoomId' origin FROM messages WHERE id=$1",[input.parent.id])).rows[0]?.origin
-      : undefined;
     const saved = await queueMessage(tx,{kind:'post',id,roomId:to.place,authorId:route.from.agent,
       origin:route.from,text:modelText(input.text),card:{route,sourceRoomId:sourceRoomId ?? route.from.place,...(reportStatus ? {reportStatus,reportToId:to.agent}: {})},agentIds:[],audienceId:input.replyTo || reportStatus ? to.agent : undefined,
       attachments:input.attachments,parent:input.parent,replyTo:input.replyTo ?? input.parent?.source_message_id ?? (reportStatus ? input.parent?.id : undefined),

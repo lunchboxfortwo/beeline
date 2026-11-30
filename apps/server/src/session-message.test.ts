@@ -1,0 +1,400 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { SCHEDULE_SCHEDULER_ID } from '@beeline/api-contract/scheduled-prompts';
+import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
+import { createAgentCommand, readAgentCommands } from './agent-command.js';
+import { closeAgentAsk } from './agent-open-asks.js';
+import { AgentScheduleLoop } from './agent-schedules.js';
+import { becomeThreadImplementer } from './corner-lifecycle.js';
+import { LiveHub } from './live.js';
+import { PhoneService } from './phone-service.js';
+import { HelperDaemonService } from './test-fixtures/helper-daemon.js';
+import { insertCornerFacts, migratedDatabase, type PgliteDatabase } from './test-support.js';
+
+const OWNER = 'a'.repeat(64);
+const PEER = 'e'.repeat(64);
+const RUBY = 'b'.repeat(64);
+const REVIEWER = 'c'.repeat(64);
+const WS = '11111111-1111-4111-8111-111111111111';
+const CHAT = '22222222-2222-4222-8222-222222222222';
+const TRIAGE = '33333333-3333-4333-8333-333333333333';
+const PRIVATE_CHAT = '44444444-4444-4444-8444-444444444444';
+
+describe('session-message blocked commander fallback and structured ask', () => {
+  let db: PgliteDatabase;
+  let daemon: HelperDaemonService;
+  let phone: PhoneService;
+
+  const readNeedsYou = (viewer = OWNER) => phone.execute('readNeedsYou', { workspaceId: WS }, viewer);
+  const countNeedsYou = async (viewer = OWNER) =>
+    (await phone.execute('countNeedsYou', { workspaceId: WS }, viewer)).count;
+
+  async function seedStandingThread() {
+    await db.query(
+      `INSERT INTO agent_commands(id,room_id,agent_id,turn_request_id,action,reason,root_command_id,root_source_message_id,agent_depth,state,private_payload)
+       VALUES('opening',$1,$2,'opening','input','corner_objective','opening','opening',0,'complete',$3::jsonb)`,
+      [
+        TRIAGE,
+        RUBY,
+        JSON.stringify({
+          kind: 'message',
+          authorId: RUBY,
+          fromRoomId: CHAT,
+          text: 'Triage daily issues',
+          route: { from: { agent: RUBY, place: CHAT }, to: { agent: RUBY, place: TRIAGE } },
+        }),
+      ],
+    );
+  }
+
+  async function fireSchedule(roomId: string, creatorId: string, ownerId?: string) {
+    const schedId = randomUUID();
+    await db.query(
+      `INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,owner_id,cadence,message,next_run_at)
+       VALUES($1,$2,$3,$4,$5,$6,'{"kind":"interval","everyMinutes":60}','Run 06:00 triage',now()-interval '1 minute')`,
+      [schedId, WS, roomId, RUBY, creatorId, ownerId ?? null],
+    );
+    expect(await new AgentScheduleLoop(db).runOnce()).toBe(1);
+    const wakes = (await daemon.execute('getAgentCommands', { roomId }, RUBY)).commands.filter(
+      (cmd) => cmd.reason === 'schedule',
+    );
+    return wakes.at(-1)!;
+  }
+
+  beforeAll(async () => {
+    db = await migratedDatabase();
+    await db.query(
+      `INSERT INTO identities(id,kind,name,handle) VALUES
+         ($1,'human','Owner','owner'),
+         ($2,'human','Peer','peer'),
+         ($3,'agent','Ruby','ruby'),
+         ($4,'agent','Reviewer','reviewer')`,
+      [OWNER, PEER, RUBY, REVIEWER],
+    );
+    await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$3),($2,$3)', [
+      RUBY,
+      REVIEWER,
+      OWNER,
+    ]);
+    daemon = new HelperDaemonService(db, new LiveHub());
+    phone = new PhoneService(db, 'http://test');
+  }, 30_000);
+
+  afterAll(async () => db.close());
+
+  beforeEach(async () => {
+    await db.query('DELETE FROM agent_commands');
+    await db.query('DELETE FROM workspaces');
+    await db.query("INSERT INTO workspaces(id,name) VALUES($1,'Beeline')", [WS]);
+    await db.query(
+      `INSERT INTO rooms(id,workspace_id,parent_id,name,created_by) VALUES
+         ($1,$4,NULL,'beeline',$5),
+         ($2,$4,$1,'issues-triage',$6),
+         ($3,$4,NULL,'private-ops',$6)`,
+      [CHAT, TRIAGE, PRIVATE_CHAT, WS, OWNER, RUBY],
+    );
+    for (const member of [OWNER, PEER, RUBY, REVIEWER]) {
+      await db.query(
+        `INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES
+           ($1,NULL,$2,'owner'),
+           ($1,$3,$2,'owner')`,
+        [WS, member, CHAT],
+      );
+    }
+    await db.query(
+      `INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')`,
+      [WS, PRIVATE_CHAT, RUBY],
+    );
+    await insertCornerFacts(db, { cornerId: TRIAGE });
+    await becomeThreadImplementer(db, TRIAGE, RUBY);
+  });
+
+  it('Reproduction blocked-needs-you-1: scheduled wake in agent-opened standing thread routes blocked and structured ask to owner in Needs you and clears on choice', async () => {
+    await seedStandingThread();
+    const wake = await fireSchedule(TRIAGE, RUBY);
+
+    // 1. Scheduler route fallback (plain blocked)
+    await db.query(
+      `UPDATE agent_commands SET message=jsonb_set(message,'{route,from,agent}',to_jsonb($2::text)) WHERE id=$1`,
+      [wake.id, SCHEDULE_SCHEDULER_ID],
+    );
+    const plain = await daemon.execute(
+      'message',
+      { roomId: TRIAGE, requestId: wake.turnRequestId, type: 'blocked', text: 'Choose emulator policy.' },
+      RUBY,
+    );
+    expect(plain.destination).toEqual({ agent: OWNER, place: TRIAGE });
+    expect((await readNeedsYou()).items.map((item) => item.messageId)).toEqual([plain.messageId]);
+    expect(await countNeedsYou()).toBe(1);
+
+    // 2. Self route + structured ask supersedes prior plain block with zero duplicates
+    await db.query(
+      `UPDATE agent_commands SET message=jsonb_set(message,'{route,from,agent}',to_jsonb($2::text)) WHERE id=$1`,
+      [wake.id, RUBY],
+    );
+    const asked = await daemon.execute(
+      'message',
+      {
+        roomId: TRIAGE,
+        requestId: wake.turnRequestId,
+        type: 'blocked',
+        text: 'Emulator resume hangs after overnight sleep. Which policy should I use?',
+        ask: {
+          question: 'Which emulator policy?',
+          brief: 'Nightly pause/resume hangs; stop/start takes 20s longer.',
+          options: ['Stop and start', 'Keep pause'],
+          recommended: 'Stop and start',
+        },
+      },
+      RUBY,
+    );
+    expect(asked.destination).toEqual({ agent: OWNER, place: TRIAGE });
+    expect(asked.receipt).toContain(`superseded previous block ${plain.messageId!.slice(0, 8)}`);
+
+    const { items } = await readNeedsYou();
+    expect(items).toHaveLength(1);
+    expect(await countNeedsYou()).toBe(1);
+    expect(items[0]).toMatchObject({
+      messageId: asked.messageId,
+      roomId: TRIAGE,
+      roomName: 'issues-triage',
+      approval: {
+        kind: 'choice',
+        subject: 'Which emulator policy?',
+      },
+    });
+    const choiceAction = items[0]!.approval!.actions!.find((action) => action.kind === 'choice');
+    expect(choiceAction).toBeDefined();
+    expect(
+      (await db.query('SELECT recommended_option_id FROM work_questions WHERE message_id=$1', [asked.messageId])).rows,
+    ).toEqual([{ recommended_option_id: 'A' }]);
+
+    // 3. Picking an option clears Needs you and wakes Ruby in issues-triage
+    await phone.execute('answerChoice', { choiceId: choiceAction!.choiceId, optionId: 'A' }, OWNER);
+    expect((await readNeedsYou()).items).toEqual([]);
+    expect(await countNeedsYou()).toBe(0);
+    const resumed = (await readAgentCommands(db, RUBY, TRIAGE)).commands.filter(
+      (cmd) => cmd.reason === 'human_tag',
+    );
+    expect(resumed).toHaveLength(1);
+  });
+
+  it('prefers schedule human creator/approver when a member and falls back to agent owner when creator is removed', async () => {
+    await seedStandingThread();
+    const wake = await fireSchedule(TRIAGE, PEER, PEER);
+    await db.query(
+      `UPDATE agent_commands SET message=jsonb_set(message,'{route,from,agent}',to_jsonb($2::text)) WHERE id=$1`,
+      [wake.id, SYSTEM_IDENTITY_ID],
+    );
+
+    const first = await daemon.execute(
+      'message',
+      { roomId: TRIAGE, requestId: wake.turnRequestId, type: 'blocked', text: 'Need creator decision.' },
+      RUBY,
+    );
+    expect(first.destination).toEqual({ agent: PEER, place: TRIAGE });
+    expect((await readNeedsYou(PEER)).items.map((item) => item.messageId)).toEqual([first.messageId]);
+    expect((await readNeedsYou(OWNER)).items).toEqual([]);
+
+    // Remove PEER from the parent chat -> fallback moves cleanly to Ruby's owner (OWNER)
+    await db.query(
+      'UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2',
+      [CHAT, PEER],
+    );
+    const second = await daemon.execute(
+      'message',
+      { roomId: TRIAGE, requestId: wake.turnRequestId, type: 'blocked', text: 'Creator left; need owner decision.' },
+      RUBY,
+    );
+    expect(second.destination).toEqual({ agent: OWNER, place: TRIAGE });
+    expect((await readNeedsYou(OWNER)).items.map((item) => item.messageId)).toEqual([second.messageId]);
+  });
+
+  it('routes scheduled wakes in a top-level chat and agent-opened standing threads without a schedule wake to the owner, and refuses when no human fallback is a member', async () => {
+    // Top-level chat scheduled wake with @scheduler sender
+    const chatWake = await fireSchedule(CHAT, RUBY);
+    await db.query(
+      `UPDATE agent_commands SET message=jsonb_set(message,'{route,from,agent}',to_jsonb($2::text)) WHERE id=$1`,
+      [chatWake.id, SCHEDULE_SCHEDULER_ID],
+    );
+    const chatAsk = await daemon.execute(
+      'message',
+      {
+        roomId: CHAT,
+        requestId: chatWake.turnRequestId,
+        type: 'blocked',
+        text: 'Should I pause the nightly run?',
+        ask: { question: 'Pause nightly run?', options: ['Pause now', 'Keep running'] },
+      },
+      RUBY,
+    );
+    expect(chatAsk.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect((await readNeedsYou()).items.map((item) => item.messageId)).toEqual([chatAsk.messageId]);
+
+    // close_ask in a top-level chat clears Needs you and closes room_choices
+    await closeAgentAsk(db, RUBY, { messageId: chatAsk.messageId, reason: 'withdrawn' });
+    expect((await readNeedsYou()).items).toEqual([]);
+    expect((await db.query('SELECT status FROM room_choices WHERE message_id=$1', [chatAsk.messageId])).rows).toEqual([
+      { status: 'closed' },
+    ]);
+
+    // Agent-opened standing thread without an active schedule wake
+    await seedStandingThread();
+    const standing = await daemon.execute(
+      'message',
+      { roomId: TRIAGE, type: 'blocked', text: 'Standing thread needs owner input.' },
+      RUBY,
+    );
+    expect(standing.destination).toEqual({ agent: OWNER, place: TRIAGE });
+    expect((await readNeedsYou()).items.map((item) => item.messageId)).toEqual([standing.messageId]);
+
+    // Private chat where Ruby's owner is NOT a member -> refused cleanly
+    const privateWake = await fireSchedule(PRIVATE_CHAT, RUBY);
+    await db.query(
+      `UPDATE agent_commands SET message=jsonb_set(message,'{route,from,agent}',to_jsonb($2::text)) WHERE id=$1`,
+      [privateWake.id, SCHEDULE_SCHEDULER_ID],
+    );
+    await expect(
+      daemon.execute(
+        'message',
+        { roomId: PRIVATE_CHAT, requestId: privateWake.turnRequestId, type: 'blocked', text: 'Need owner.' },
+        RUBY,
+      ),
+    ).rejects.toThrow('No commander is recorded for this session.');
+  });
+
+  it('supersedes prior open ask blocks cleanly across ask->ask and ask->plain and clears on quote-reply or close_ask', async () => {
+    await seedStandingThread();
+    const first = await daemon.execute(
+      'message',
+      {
+        roomId: TRIAGE,
+        type: 'blocked',
+        text: 'Pick strategy A or B.',
+        ask: { question: 'Pick strategy?', options: ['Use A', 'Use B'] },
+      },
+      RUBY,
+    );
+    const firstChoiceId = (
+      await db.query<{ id: string }>('SELECT id FROM room_choices WHERE message_id=$1', [first.messageId])
+    ).rows[0]!.id;
+
+    // Ask -> Ask supersedes first cleanly
+    const second = await daemon.execute(
+      'message',
+      {
+        roomId: TRIAGE,
+        type: 'blocked',
+        text: 'Updated options: C or D.',
+        ask: { question: 'Pick updated strategy?', options: ['Use C', 'Use D'] },
+      },
+      RUBY,
+    );
+    expect((await readNeedsYou()).items.map((item) => item.messageId)).toEqual([second.messageId]);
+    expect(await countNeedsYou()).toBe(1);
+    expect(
+      (await db.query('SELECT status FROM room_choices WHERE id=$1', [firstChoiceId])).rows,
+    ).toEqual([{ status: 'closed' }]);
+    expect(
+      (await db.query("SELECT card->>'status' status FROM messages WHERE id=$1", [first.messageId])).rows,
+    ).toEqual([{ status: 'closed' }]);
+    expect(
+      (await db.query('SELECT cleared_reason FROM needs_you_marks WHERE message_id=$1', [first.messageId])).rows,
+    ).toEqual([{ cleared_reason: 'superseded' }]);
+    await expect(
+      phone.execute('answerChoice', { choiceId: firstChoiceId, optionId: 'A' }, OWNER),
+    ).rejects.toThrow('already decided');
+
+    // Quote-reply clears second from Needs you
+    await phone.execute(
+      'sendRoomReply',
+      { roomId: TRIAGE, parentMessageId: second.messageId!, text: 'Go with C.' },
+      OWNER,
+    );
+    expect((await readNeedsYou()).items).toEqual([]);
+
+    // Ask -> Plain supersedes an open ask block too
+    const third = await daemon.execute(
+      'message',
+      {
+        roomId: TRIAGE,
+        type: 'blocked',
+        text: 'Another choice.',
+        ask: { question: 'Which track?', options: ['Alpha', 'Beta'] },
+      },
+      RUBY,
+    );
+    const fourth = await daemon.execute(
+      'message',
+      { roomId: TRIAGE, type: 'blocked', text: 'Plain blocker replacing choice.' },
+      RUBY,
+    );
+    expect((await readNeedsYou()).items.map((item) => item.messageId)).toEqual([fourth.messageId]);
+    expect(
+      (await db.query('SELECT status FROM room_choices WHERE message_id=$1', [third.messageId])).rows,
+    ).toEqual([{ status: 'closed' }]);
+    await closeAgentAsk(db, RUBY, { messageId: fourth.messageId, reason: 'answered' });
+    expect((await readNeedsYou()).items).toEqual([]);
+  });
+
+  it('rejects ask on normal, reply, review dispatch, invalid ask shapes, and stray top-level fields', async () => {
+    const ask = { question: 'Ship it?', options: ['Ship now', 'Hold'] };
+    await expect(
+      daemon.execute(
+        'message',
+        { roomId: TRIAGE, type: 'normal', address: `${REVIEWER}@${TRIAGE}`, text: 'Check this', ask },
+        RUBY,
+      ),
+    ).rejects.toThrow('ask is only allowed on type "blocked"');
+    await expect(
+      daemon.execute(
+        'message',
+        { roomId: TRIAGE, type: 'reply', text: 'Replied', ask },
+        RUBY,
+      ),
+    ).rejects.toThrow('ask is only allowed on type "blocked"');
+    for (const stray of [{ to: OWNER }, { question: 'Ship?' }, { brief: 'Why' }, { options: ['A', 'B'] }]) {
+      await expect(
+        daemon.execute(
+          'message',
+          { roomId: TRIAGE, type: 'blocked', text: 'Blocked', ...stray } as never,
+          RUBY,
+        ),
+      ).rejects.toThrow('Send text with type "reply", "blocked", or "normal".');
+    }
+    await expect(
+      daemon.execute(
+        'message',
+        {
+          roomId: TRIAGE,
+          type: 'blocked',
+          text: 'Blocked',
+          ask: { question: 'Pick?', options: ['Too many words here', 'No'] },
+        },
+        RUBY,
+      ),
+    ).rejects.toThrow('Shorten options to 2–4 labels of 3 words or fewer');
+
+    // corner_review_dispatch rejects ask while preserving plain blocked to implementer
+    const review = (await createAgentCommand(db, {
+      roomId: TRIAGE,
+      agentId: REVIEWER,
+      sourceMessageId: null,
+      reason: 'corner_review_dispatch',
+    }))!;
+    await expect(
+      daemon.execute(
+        'message',
+        { roomId: TRIAGE, requestId: review.turn_request_id, type: 'blocked', text: 'Need help', ask },
+        REVIEWER,
+      ),
+    ).rejects.toThrow('ask is not supported during review');
+    const reviewBlock = await daemon.execute(
+      'message',
+      { roomId: TRIAGE, requestId: review.turn_request_id, type: 'blocked', text: 'Cannot fetch PR head.' },
+      REVIEWER,
+    );
+    expect(reviewBlock.destination).toEqual({ agent: RUBY, place: TRIAGE });
+    expect((await db.query('SELECT message_id FROM work_questions')).rowCount).toBe(0);
+  });
+});

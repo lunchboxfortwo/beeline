@@ -263,7 +263,7 @@ function sourceClosedSql(message: string): string {
 
 /** A report from an agent, whatever its status. */
 export function agentReportSql(message: string): string {
-  return `(${message}.presentation='message' AND ${message}.deleted_at IS NULL AND ${message}.card->>'reportToId' IS NOT NULL
+  return `((${message}.presentation='message' OR ${message}.card_type='${CHOICE_CARD_TYPE}') AND ${message}.deleted_at IS NULL AND ${message}.card->>'reportToId' IS NOT NULL
     AND ${message}.card->>'reportStatus' IN ('blocked','needs-decision','done','failed'))`;
 }
 

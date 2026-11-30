@@ -108,7 +108,7 @@ export function beelineCornersSkillMarkdown(releaseId: string): string {
 
 ## Messages, asks and feedback
 
-- Send blockers with message(type:blocked, text). During review, this wakes the implementer in the thread. In other turns, the server reaches your commander.
+- Send blockers with message(type:blocked, text). During review, this wakes the implementer in the thread. In other turns, the server reaches your commander (falling back to the schedule creator or agent owner in Needs you on scheduled wakes and agent-opened standing threads). Add optional ask ({question, options, brief?, recommended?}) on blocked when a person must choose between 2–4 short options.
 - Clear resolved blocks with close_ask. Your turn text and post_artifact files appear together here.
 
 - For friction in Beeline itself, call report_feedback with tool_name and error_excerpt when a tool failed.

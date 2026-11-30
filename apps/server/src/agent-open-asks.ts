@@ -117,6 +117,15 @@ export async function closeAgentAsk(
        WHERE message_id=$1 AND cleared_at IS NULL`,
       [messageId, reason],
     );
+    if (!blockClosed) {
+      const closedChoice = await tx.query(
+        `UPDATE room_choices SET status='closed' WHERE message_id=$1 AND mode='question' AND status='open' RETURNING message_id`,
+        [messageId],
+      );
+      if (closedChoice.rowCount) {
+        await tx.query(`UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=$1`, [messageId]);
+      }
+    }
     const closedCount = closed.rowCount ?? 0;
     const kind = blockClosed ? 'block' : 'ask';
     const clearedNote = closedCount

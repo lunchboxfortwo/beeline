@@ -208,7 +208,7 @@ mergedDescribe7('agent-choice-tools.test.ts', () => {
         const schema = tools.find((tool) => tool.name === 'message')!.inputSchema;
         m7_expect(schema.required ?? []).not.toContain('ask');
         m7_expect(names).not.toContain('reply');
-        m7_expect(schema.properties).not.toHaveProperty('ask');
+        m7_expect(schema.properties).toHaveProperty('ask');
       }
     });
 
