@@ -577,7 +577,6 @@
     "ui/grammar-root.tsx": [
       "AppRoot",
       "KeyboardBody",
-      "ListCell",
       "NativeListScroll",
       "NativeTypeInput",
       "PaneResizer"

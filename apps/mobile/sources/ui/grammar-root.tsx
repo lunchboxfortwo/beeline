@@ -25,14 +25,6 @@ export function AppRoot({ children, desktop, mode, palette, ...rest }: React.Com
     return <GestureHandlerRootView {...rest} style={desktop ? { flex: 1 } : { flex: 1, backgroundColor: canvas }}>{children}</GestureHandlerRootView>;
 }
 
-/**
- * A list's own cell host (FlatList `CellRendererComponent`): a plain view that
- * forwards the layout props the list hands its cells untouched.
- */
-export function ListCell(props: ViewProps) {
-    return <View {...props} />;
-}
-
 /** FlatList and VirtualizedList use the scroll view's native ref to manage their window. */
 export function NativeListScroll(props: React.ComponentPropsWithRef<typeof ScrollView>) {
     return <ScrollView {...props} />;
