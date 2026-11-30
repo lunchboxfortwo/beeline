@@ -1,11 +1,11 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { KeyboardGestureArea, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { measure, useAnimatedRef, useAnimatedStyle, useFrameCallback, type SharedValue } from 'react-native-reanimated';
+import Animated, { measure, runOnJS, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { PhoneSheetHeader, PhoneSheetScrollView } from '@/components/buzz/PhoneSheet';
 import { HullFloatingSurface, HullModal, useIsDesktop } from './overlay-host';
 import { Btn, Copy, Glyph, HEIGHT, T, useStep } from './grammar';
@@ -36,28 +36,56 @@ export function KeyboardChatBody({ interactiveDismiss, children }: { interactive
 
 /** Float the chat footer inside the space between the header and keyboard. */
 type ChatLayerProps = { chromeHeight: SharedValue<number>; keyboardOffset?: number; children: React.ReactNode };
-export function KeyboardChatFooter({ native, ...props }: ChatLayerProps & { native: boolean; nativeChrome?: boolean }) {
+type ChatFooterProps = ChatLayerProps & {
+    nativeChrome?: boolean;
+    /** Stable key for the current resting layout inputs; omit while transient trays are open. */
+    restingKey?: string;
+    /** Receives live measured resting footer height while the keyboard is closed. */
+    onRestingChromeHeight?: (height: number) => void;
+};
+export function KeyboardChatFooter({ native, ...props }: ChatFooterProps & { native: boolean }) {
     if (!native) return <>{props.children}</>;
     return <NativeChatFooter {...props} />;
 }
 
-function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeChrome }: ChatLayerProps & { nativeChrome?: boolean }) {
+function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeChrome, restingKey, onRestingChromeHeight }: ChatFooterProps) {
     const { height, progress } = useReanimatedKeyboardAnimation();
     // Keep the footer's layout origin fixed. Moving a Yoga edge can round its
     // measured height differently on adjacent frames and trigger an extra scroll.
     const translate = useAnimatedStyle(() => ({
-        transform: [{ translateY: height.value + keyboardOffset * progress.value }],
+        transform: [{ translateY: height.value + keyboardOffset * (progress?.value ?? 0) }],
     }));
     // Keep tall menus inside the visible area without relaying out the translated layer.
-    const clearance = useAnimatedStyle(() => ({ height: -height.value - keyboardOffset * progress.value }));
-    const { scale } = useWindowDimensions();
+    const clearance = useAnimatedStyle(() => ({ height: -height.value - keyboardOffset * (progress?.value ?? 0) }));
+    const { scale = 1 } = useWindowDimensions();
     const footer = useAnimatedRef<Animated.View>();
+    const reportRestingRef = useRef(onRestingChromeHeight);
+    reportRestingRef.current = onRestingChromeHeight;
+    const publishRestingHeight = useCallback((measured: number) => {
+        reportRestingRef.current?.(measured);
+    }, []);
+    const lastReportedHeight = useSharedValue(-1);
+    const canReportResting = Boolean(onRestingChromeHeight && restingKey);
+    useEffect(() => {
+        lastReportedHeight.value = -1;
+    }, [lastReportedHeight, restingKey]);
     // The Android coordinator measures before draw. Layout events suffice to
     // publish its resting chrome height to the floating controls.
     useFrameCallback(() => {
         const layout = measure(footer);
-        if (layout && Math.abs(chromeHeight.value - layout.height) * scale > 1) {
+        if (!layout) return;
+        if (Math.abs(chromeHeight.value - layout.height) * scale > 1) {
             chromeHeight.value = layout.height;
+        }
+        if (
+            canReportResting &&
+            layout.height > 0 &&
+            height.value === 0 &&
+            (progress?.value ?? 0) === 0 &&
+            Math.abs(lastReportedHeight.value - layout.height) * scale > 1
+        ) {
+            lastReportedHeight.value = layout.height;
+            runOnJS(publishRestingHeight)(layout.height);
         }
     }, !nativeChrome);
     return (
@@ -68,7 +96,13 @@ function NativeChatFooter({ chromeHeight, keyboardOffset = 0, children, nativeCh
                 ref={footer}
                 collapsable={false}
                 style={{ flexShrink: 1 }}
-                onLayout={nativeChrome ? event => { chromeHeight.value = event.nativeEvent.layout.height; } : undefined}
+                onLayout={nativeChrome ? event => {
+                    const measured = event.nativeEvent.layout.height;
+                    chromeHeight.value = measured;
+                    if (canReportResting && measured > 0 && height.value === 0 && (progress?.value ?? 0) === 0) {
+                        publishRestingHeight(measured);
+                    }
+                } : undefined}
             >
                 {children}
             </Animated.View>

@@ -478,6 +478,87 @@ describe('PillRow', () => {
             act(() => targeted.unmount());
         });
 
+        it('expands a targeted folded child on the initial mount commit without post-paint effect jumps, and keeps it readable when targetId clears', () => {
+            const longRun: PillItem = {
+                id: 'g1', system: false, from: github, time: '21:05', body: null,
+                run: [
+                    event('g1', 101, 'First merge'),
+                    event('g2', 102, 'Second merge'),
+                    event('g3', 103, 'Third merge'),
+                    event('g4', 104, 'Fourth merge'),
+                ],
+            };
+            const phases: string[] = [];
+            let tree: any;
+            act(() => {
+                tree = create(
+                    <React.Profiler id="targeted-pill" onRender={(_id, phase) => { phases.push(phase); }}>
+                        <PillRow items={[longRun]} targetId="g4" />
+                    </React.Profiler>,
+                );
+            });
+            // Frame 1 mount alone must render the targeted group and hidden event expanded (no effect-driven second/third commit).
+            expect(phases).toEqual(['mount']);
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && /^pill-event-g\d$/.test(node.props.testID ?? ''))
+                .map((node: any) => node.props.testID)).toEqual(['pill-event-g1', 'pill-event-g2', 'pill-event-g3', 'pill-event-g4']);
+            expect(tree.root.findByProps({ testID: 'run-pill' }).props['aria-expanded']).toBe(true);
+
+            // Clearing targetId when the landing flash timer finishes keeps the opened run readable.
+            act(() => {
+                tree.update(
+                    <React.Profiler id="targeted-pill" onRender={(_id, phase) => { phases.push(phase); }}>
+                        <PillRow items={[longRun]} targetId={undefined} />
+                    </React.Profiler>,
+                );
+            });
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && /^pill-event-g\d$/.test(node.props.testID ?? ''))
+                .map((node: any) => node.props.testID)).toEqual(['pill-event-g1', 'pill-event-g2', 'pill-event-g3', 'pill-event-g4']);
+
+            // Reader can still close the targeted pill manually.
+            act(() => tree.root.findByProps({ testID: 'run-pill' }).props.onPress());
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open')).toHaveLength(0);
+            act(() => tree.unmount());
+        });
+
+        it('resets disclosure cleanly when FlashList recycles a PillRow cell across folded groups', () => {
+            const groupA: PillItem = {
+                id: 'ga1', system: false, from: github, time: '21:00', body: null,
+                run: [event('ga1', 201, 'Alpha 1'), event('ga2', 202, 'Alpha 2'), event('ga3', 203, 'Alpha 3'), event('ga4', 204, 'Alpha 4')],
+            };
+            const groupB: PillItem = {
+                id: 'gb1', system: false, from: github, time: '21:05', body: null,
+                run: [event('gb1', 301, 'Beta 1'), event('gb2', 302, 'Beta 2'), event('gb3', 303, 'Beta 3'), event('gb4', 304, 'Beta 4')],
+            };
+            const recyclePhases: string[] = [];
+            let recordPhases = false;
+            const renderCell = (cellItems: readonly PillItem[], cellTargetId?: string) => (
+                <React.Profiler id="recycled-pill" onRender={(_id, phase) => { if (recordPhases) recyclePhases.push(phase); }}>
+                    <PillRow items={cellItems} targetId={cellTargetId} />
+                </React.Profiler>
+            );
+            let tree: any;
+            // Open groupA via manual tap + "N more" disclosure.
+            act(() => { tree = create(renderCell([groupA])); });
+            act(() => tree.root.findByProps({ testID: 'run-pill' }).props.onPress());
+            act(() => tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-event-more-ga1').props.onPress());
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-event-ga4')).toHaveLength(1);
+
+            // Recycle the same cell instance to unrelated groupB: must render closed with no bleed.
+            act(() => { tree.update(renderCell([groupB])); });
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open')).toHaveLength(0);
+
+            // Recycle back to groupA without targetId: old open state from before recycling must stay cleared.
+            act(() => { tree.update(renderCell([groupA])); });
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open')).toHaveLength(0);
+
+            // Recycle directly to groupB targeting hidden child gb4: opens immediately in the single recycle commit.
+            recordPhases = true;
+            act(() => { tree.update(renderCell([groupB], 'gb4')); });
+            expect(recyclePhases).toEqual(['update']);
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-event-gb4')).toHaveLength(1);
+            act(() => tree.unmount());
+        });
+
         it('keeps source headings when an event-only run mixes GitHub and Beeline events', () => {
             let tree: any;
             const multiSource: PillItem = {

@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { XStack, YStack, useThemeName } from 'tamagui';
 import { ArrowRight, CircleCheck, CircleDot, CircleX, CornerDownRight, GitMerge, GitPullRequest, GitPullRequestClosed } from 'lucide-react-native';
 import { Btn, Copy, Glyph, HEIGHT, T } from '@/ui/grammar';
@@ -300,12 +300,38 @@ function EventLine({ id, event }: { id: string; event: PillEvent }) {
     );
 }
 
+type EventGroupDisclosure = {
+    groupKey: string;
+    all: boolean;
+    lastTargetId: string | undefined;
+};
+
 /** Back-to-back events from one source, under a "ring · time" heading when mixed with other blocks; more than three show two and "N more". */
 function EventGroup({ events, targetId, showHeading = true }: { targetId?: string; events: readonly (PillRunEntry & { event: PillEvent })[]; showHeading?: boolean }) {
-    const [all, setAll] = useState(false);
-    const hiddenTarget = events.length > EVENT_GROUP_SHOWN && events.slice(2).some(entry => entry.id === targetId);
-    useLayoutEffect(() => { if (hiddenTarget) setAll(true); }, [hiddenTarget]);
     const first = events[0]!;
+    const groupKey = first.id;
+    const hiddenTarget = events.length > EVENT_GROUP_SHOWN && events.slice(2).some(entry => entry.id === targetId);
+    const matchedTargetId = hiddenTarget ? targetId : undefined;
+    const [disclosure, setDisclosure] = useState<EventGroupDisclosure>(() => ({
+        groupKey,
+        all: hiddenTarget,
+        lastTargetId: matchedTargetId,
+    }));
+    let all: boolean;
+    if (disclosure.groupKey !== groupKey) {
+        all = hiddenTarget;
+    } else if (hiddenTarget && disclosure.lastTargetId !== matchedTargetId) {
+        all = true;
+    } else {
+        all = disclosure.all;
+    }
+    if (
+        disclosure.groupKey !== groupKey ||
+        disclosure.lastTargetId !== matchedTargetId ||
+        disclosure.all !== all
+    ) {
+        setDisclosure({ groupKey, all, lastTargetId: matchedTargetId });
+    }
     const source = SOURCE_NAMES[first.event.source];
     const shown = all || events.length <= EVENT_GROUP_SHOWN ? events : events.slice(0, 2);
     return (
@@ -320,7 +346,8 @@ function EventGroup({ events, targetId, showHeading = true }: { targetId?: strin
                 {shown.map((entry) => <EventLine key={entry.id} id={entry.id} event={entry.event} />)}
                 {shown.length < events.length ? (
                     <LedgerDisclosure expanded={false} accessibilityState={{ expanded: false }}
-                        accessibilityLabel={`${events.length - shown.length} more ${source} events`} onPress={() => setAll(true)}
+                        accessibilityLabel={`${events.length - shown.length} more ${source} events`}
+                        onPress={() => setDisclosure({ groupKey, all: true, lastTargetId: matchedTargetId })}
                         rowTestID={`pill-event-more-${first.id}`}>{`${events.length - shown.length} more`}</LedgerDisclosure>
                 ) : null}
             </YStack>
@@ -383,6 +410,17 @@ function RunList({ run, targetId }: { targetId?: string; run: readonly PillRunEn
     );
 }
 
+type PillDisclosureState = {
+    groupKey: string;
+    openId: string | null;
+    lastTargetId: string | undefined;
+};
+
+function resolveTargetItem(items: readonly PillItem[], targetId?: string): string | null {
+    if (!targetId) return null;
+    return items.find((item) => item.id === targetId || item.run?.some((entry) => entry.id === targetId))?.id ?? null;
+}
+
 /**
  * Stops, agent-to-agent messages and GitHub and thread events in one wrapping row. Every
  * pill is faces and marks only; a tap opens the full message under the row.
@@ -392,9 +430,29 @@ function RunList({ run, targetId }: { targetId?: string; run: readonly PillRunEn
  * a pill too, and opens on tap like any other.
  */
 export function PillRow({ items, testID, targetId }: { targetId?: string; items: readonly PillItem[]; testID?: string }) {
-    const [openId, setOpenId] = useState<string | null>(null);
-    const targetItem = targetId && items.find(item => item.id === targetId || item.run?.some(entry => entry.id === targetId))?.id;
-    useLayoutEffect(() => { if (targetItem) setOpenId(targetItem); }, [targetItem, targetId]);
+    const groupKey = items.map((item) => item.id).join('\0');
+    const targetItem = resolveTargetItem(items, targetId);
+    const matchedTargetId = targetItem ? targetId : undefined;
+    const [disclosure, setDisclosure] = useState<PillDisclosureState>(() => ({
+        groupKey,
+        openId: targetItem,
+        lastTargetId: matchedTargetId,
+    }));
+    let openId: string | null;
+    if (disclosure.groupKey !== groupKey) {
+        openId = targetItem;
+    } else if (targetItem !== null && disclosure.lastTargetId !== matchedTargetId) {
+        openId = targetItem;
+    } else {
+        openId = disclosure.openId;
+    }
+    if (
+        disclosure.groupKey !== groupKey ||
+        disclosure.lastTargetId !== matchedTargetId ||
+        disclosure.openId !== openId
+    ) {
+        setDisclosure({ groupKey, openId, lastTargetId: matchedTargetId });
+    }
     const open = items.find((item) => item.id === openId);
     return (
         <YStack gap="3" width="100%" minWidth={0} testID={testID ?? 'pill-row'}>
@@ -414,7 +472,7 @@ export function PillRow({ items, testID, targetId }: { targetId?: string; items:
                             borderColor={expanded ? 'strongStroke' : 'stroke'}
                             backgroundColor="raised"
                             aria-expanded={expanded}
-                            onPress={() => setOpenId(expanded ? null : item.id)}
+                            onPress={() => setDisclosure({ groupKey, openId: expanded ? null : item.id, lastTargetId: matchedTargetId })}
                             testID={item.run ? 'run-pill' : item.event ? 'event-pill' : item.stop ? 'stop-pill' : item.system ? 'system-pill' : 'agent-pill'}
                         >
                             {item.run ? (
