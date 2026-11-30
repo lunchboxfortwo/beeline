@@ -1,7 +1,7 @@
 # macOS desktop signing and notarization
 
 The squire release controller dispatches `.github/workflows/mac-desktop.yml`
-on a GitHub-hosted macOS runner. Its downloadable `Beeline-universal.dmg`
+on donymac with GitHub-hosted macOS as fallback. Its downloadable `Beeline-universal.dmg`
 must be signed with the Moon Rice Limited Developer ID, notarized, stapled,
 and checked with `codesign`, `spctl`, and `stapler` before publication.
 Missing credentials fail this build; there is no unsigned fallback. The
@@ -73,6 +73,10 @@ variables:
 - `APPLE_SIGNING_IDENTITY` pins the expected Developer ID Application identity.
 - `APPLE_API_KEY`, `APPLE_API_ISSUER`, and `APPLE_API_KEY_PATH` authenticate
   `notarytool` with the App Store Connect key.
+
+The build imports the certificate into a temporary keychain and keeps the
+existing search list entries. The cleanup step deletes the temporary keychain
+and notarization files after the job's signing work, including on failure.
 
 Tauri signs the app with the hardened runtime. Its build runs without the
 notarization variables so the workflow submits only the outer `.dmg` to

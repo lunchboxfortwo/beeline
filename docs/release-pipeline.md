@@ -191,16 +191,20 @@ release carries the entire helper component.
 
 The desktop updater manifest has one version for all platforms. A normal
 `npm run release` stages the signed installer set from the next commit using `.github/workflows/desktop.yml`: universal macOS (Apple
-silicon and Intel) on a GitHub-hosted runner, Linux x86_64 on Squire, and Windows
+silicon and Intel) on donymac or hosted macOS, Linux x86_64 on Squire, and Windows
 x86_64 in Chad's existing `win10` VM through SSH and QEMU Guest Agent.
 For macOS the controller dispatches `.github/workflows/mac-desktop.yml` (ref
 `main`, building the release SHA), whose job is `desktop.yml`'s
 `macos-universal` production build with only its signed macOS production steps
-(a test keeps the retained steps aligned). Signing requirements and repository
-secrets are owned by [macOS desktop signing and notarization](./macos-desktop-signing.md).
-The controller downloads the verified
+(a test keeps the retained steps aligned). Both workflows check GitHub's runner
+inventory before queuing the Mac job. They mint a repository-scoped
+Administration-read token from the existing Beeline GitHub App credentials and
+use `donymac-desktop` when it is online and idle. An absent or busy runner, or
+an inventory lookup failure, selects `macos-latest`. GitHub assigns the job
+after the inventory check, so availability can change between the two.
+See [macOS desktop signing and notarization](./macos-desktop-signing.md) for
+the signing requirements. The controller downloads the verified
 `beeline-desktop-release-*-macos-universal` artifact into its private state.
-Nothing in the desktop leg reaches the Mac host.
 Windows builds use the already logged-in user's interactive Scheduled Task
 token for WiX; no new listener or login policy is provisioned. Windows uses
 the workflow's Tauri updater signing, which has no Authenticode step.

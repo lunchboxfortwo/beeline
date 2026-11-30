@@ -518,7 +518,9 @@ test('the dispatched Mac desktop workflow retains the signed macOS production st
   const expected = desktop.steps.filter(step => !omitted.has(step.name) && step.if !== "inputs.variant != 'production'")
     .map(step => {
       const retained = structuredClone(step);
-      delete retained.if;
+      if (!['Remove temporary macOS signing credentials', 'Verify the bundled macOS executable is universal'].includes(retained.name)) {
+        delete retained.if;
+      }
       if (retained.uses === 'actions/checkout@v4') retained.with.ref = '${{ inputs.release_sha }}';
       if (retained.name === 'Build the desktop bundle') {
         retained.env.EXPO_PUBLIC_BEELINE_RELEASE_SHA = '${{ inputs.release_sha }}';
@@ -526,7 +528,12 @@ test('the dispatched Mac desktop workflow retains the signed macOS production st
       }
       return retained;
     });
-  assert.deepEqual(Object.keys(mac.jobs), ['build']);
+  assert.deepEqual(Object.keys(mac.jobs), ['select_mac_runner', 'build']);
+  const selector = read('desktop.yml').jobs.select_mac_runner;
+  assert.equal(mac.jobs.select_mac_runner.uses, selector.uses);
+  assert.deepEqual(mac.jobs.select_mac_runner.secrets, selector.secrets);
+  assert.equal(github.needs, 'select_mac_runner');
+  assert.ok(desktop.needs.includes(github.needs));
   assert.deepEqual(github.steps.map(step => step.name ?? step.uses ?? step.run), expected.map(step => step.name ?? step.uses ?? step.run));
   for (const [index, step] of github.steps.entries()) {
     const original = expected[index];
@@ -542,6 +549,44 @@ test('the dispatched Mac desktop workflow retains the signed macOS production st
   assert.deepEqual(mac.defaults, read('desktop.yml').defaults);
   assert.deepEqual(Object.keys(mac.on), ['workflow_dispatch']);
   assert.deepEqual(Object.keys(mac.on.workflow_dispatch.inputs), ['release_sha', 'release_version', 'desktop_version', 'request_id']);
+});
+
+test('the macOS desktop selector falls back when donymac cannot take a job', async () => {
+  const directory = temporary();
+  try {
+    const step = read('select-desktop-mac-runner.yml').jobs.select.steps.find(({ id }) => id === 'runner');
+    const bin = join(directory, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'node'), '#!/bin/bash\n[[ "$2" == --runner-inventory && "${MINT_FAIL:-}" != 1 ]] && echo fixture-token\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'gh'), '#!/bin/bash\n[[ -z "${GITHUB_APP_PRIVATE_KEY+x}" && "$GH_TOKEN" == fixture-token && -n "$RUNNER_INVENTORY" ]] && echo "$RUNNER_INVENTORY"\n', { mode: 0o755 });
+    const runner = {
+      name: 'donymac-desktop', status: 'online', busy: false,
+      labels: ['self-hosted', 'macOS', 'ARM64', 'donymac'].map(name => ({ name })),
+    };
+    const hosted = ['macos-latest'];
+    for (const [label, runners, expected] of [
+      ['ready', [runner], ['self-hosted', 'macOS', 'ARM64', 'donymac']],
+      ['offline', [{ ...runner, status: 'offline' }], hosted],
+      ['busy', [{ ...runner, busy: true }], hosted],
+      ['missing', [], hosted],
+      ['wrong label', [{ ...runner, labels: runner.labels.slice(0, 3) }], hosted],
+      ['inventory failure', null, hosted],
+      ['mint failure', [runner], hosted],
+    ]) {
+      const output = join(directory, label);
+      const { stdout } = await run('bash', ['-c', step.run], { env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        GITHUB_APP_PRIVATE_KEY: 'fixture-key',
+        GITHUB_REPOSITORY: 'fixture/repo',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: `${output}.summary`,
+        RUNNER_INVENTORY: runners ? JSON.stringify([{ runners }]) : '',
+        MINT_FAIL: label === 'mint failure' ? '1' : '0',
+      } });
+      assert.equal(readFileSync(output, 'utf8').trim(), `labels=${JSON.stringify(expected)}`, label);
+      assert.match(stdout, /macOS desktop runner:/, label);
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('the Mac production build always uses its updater configuration', async () => {
