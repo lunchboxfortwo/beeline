@@ -1,5 +1,6 @@
 import { removeRetiredStarterTurnRule } from '@beeline/api-contract/beeline-guides';
 import { wall, type AgentCommand, type AgentInvocation, type DaemonOperationMap } from '@beeline/api-contract/daemon';
+import { WRITE_REFUSED_NOTE_ENV, writeRefusedNote } from './native-shell-output.js';
 import { mkdir, rm } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
@@ -485,6 +486,8 @@ export class PlaceSession {
     );
     const { stateDirs, tmpDir } = harnessStateDirsFromEnv(agentEnv);
     this.scratch = tmpDir;
+    // A thread may write only its checkout and scratch; a refused write names them.
+    if (corner && tmpDir) agentEnv[WRITE_REFUSED_NOTE_ENV] = writeRefusedNote(folder, tmpDir);
     const homeStateDirs = harnessHomeStateDirs(harnessLabel, agentEnv.HOME ?? operatorHome);
     await Promise.all(homeStateDirs.map((dir) => mkdir(dir, { recursive: true })));
     const attachScratchRoot = homeOverlay.HOME ? dirname(homeOverlay.HOME) : tmpDir;
@@ -543,6 +546,9 @@ export class PlaceSession {
           agentCommand: harnessLabel,
           attachRoot: folder,
           ...(attachScratchRoot ? { attachScratchRoot } : {}),
+          ...(agentEnv[WRITE_REFUSED_NOTE_ENV]
+            ? { writeRefusedNote: agentEnv[WRITE_REFUSED_NOTE_ENV] }
+            : {}),
           ...(corner && !repositoryBacked ? { cornerScratchRoot: folder } : {}),
           operatorAgent: this.operatorAgent,
           resetId: this.options.resetId,

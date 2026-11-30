@@ -7,6 +7,7 @@ import {
 } from '@beeline/api-contract/daemon';
 import { SUBSCRIBABLE_EVENT_KINDS } from '@beeline/api-contract/phone';
 import { builtinBeelineApp } from '@beeline/api-contract/workbench';
+import { WRITE_REFUSED_NOTE_ENV } from './native-shell-output.js';
 import { Check, Errors } from 'typebox/value';
 import {
   CAPABILITY_ROUTES,
@@ -120,7 +121,7 @@ export async function runGrantedCommand(
   const refused =
     result.writeRefused === true
       ? (process.env.BEELINE_DAEMON_CORNER_ID
-          ? '\nA write was refused outside your scratch directory.'
+          ? `\n${process.env[WRITE_REFUSED_NOTE_ENV] ?? 'A write was refused outside your scratch directory.'}`
           : '\nThis chat is read-only outside your scratch directory. Open a thread with open_thread to change files;') +
         ' For host work, ask with request_grant(mode:request, kind:command, target, action, purpose, reason), then use run_granted_command.'
       : '';
