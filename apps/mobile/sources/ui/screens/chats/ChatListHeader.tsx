@@ -1,7 +1,7 @@
 import React from 'react';
 import { Input, ToggleGroup, XStack, YStack } from 'tamagui';
 import { ChevronDown, Plus, Search, X } from 'lucide-react-native';
-import { Btn, Glyph, HEIGHT, T } from '@/ui/grammar';
+import { Btn, Glyph, HEIGHT, STEP, T } from '@/ui/grammar';
 import type { SearchChip } from './chat-tree-model';
 
 export type ChatSearch = { open: boolean; query: string; chips: SearchChip[] };
@@ -11,6 +11,14 @@ const CHIPS: { value: SearchChip; label: string }[] = [
   { value: 'unread', label: 'Unread' },
   { value: 'pinned', label: 'Pinned' },
 ];
+
+/**
+ * The open search header's height: its padding, the field row and the chip
+ * row. Both rows have a fixed control height and the padding is the fixed
+ * `$2` step, so Text size and system font scale do not change it. The phone
+ * shell reserves this on the frame search opens, before it is measured.
+ */
+export const SEARCH_HEADER_HEIGHT = 3 * STEP['2'] + 2 * HEIGHT.control;
 
 /** The workspace title is static across tab controls, searches and row updates. */
 const WorkspaceSwitcher=React.memo(function WorkspaceSwitcher({name,open}:{name:string;open?:()=>void}) {
@@ -41,8 +49,8 @@ export function ChatListHeader({ workspaceName, onWorkspace, onNew, search, onSe
   const open=React.useCallback(()=>openRef.current?.(),[]);
   if (search?.open && onSearch) {
     return (
-      <YStack paddingHorizontal="3" paddingTop="2" paddingBottom="2" gap="2" testID="header-search">
-        <XStack gap="2" alignItems="center">
+      <YStack paddingHorizontal="3" paddingTop="2" paddingBottom="2" gap="2" backgroundColor="canvas" testID="header-search">
+        <XStack gap="2" alignItems="center" height={HEIGHT.control}>
           <Glyph icon={Search} />
           <Input
             flex={1}
@@ -93,7 +101,7 @@ export function ChatListHeader({ workspaceName, onWorkspace, onNew, search, onSe
     );
   }
   return (
-    <XStack paddingHorizontal="2" height={HEIGHT.tabBar} alignItems="center" gap="1" testID="chat-list-header">
+    <XStack paddingHorizontal="2" height={HEIGHT.tabBar} alignItems="center" gap="1" backgroundColor="canvas" testID="chat-list-header">
       <XStack flex={1} minWidth={0}><WorkspaceSwitcher name={workspaceName} open={onWorkspace?open:undefined} /></XStack>
       <XStack gap="1">
         {search && onSearch ? <Btn kind="icon" label="Search" onPress={() => onSearch({ ...search, open: true })} testID="room-search-open"><Glyph icon={Search} /></Btn> : null}

@@ -15,6 +15,7 @@ import {BuzzCommunityShell} from '@/components/buzz/CommunityRail';
 import {useIsDesktop} from '@/utils/responsive';
 import {HEIGHT,useTextSize} from '@/ui/grammar';
 import {useWorkBoardNeedsYouCount} from '@/buzz/work-board-store';
+import {SEARCH_HEADER_HEIGHT} from '@/ui/screens/chats/ChatListHeader';
 import {TAB_HEADER_EDGE_HEIGHT,TabHeaderHost} from './TabHeader';
 import {TAB_ROUTES,isTabRootPath,tabForPath} from './tab-routes';
 import {PhoneTabBar,SharedTabBarHeight} from './PhoneTabScreen';
@@ -65,9 +66,9 @@ function PhoneWorkspaceShell({children,phone}:{children:React.ReactNode;phone:bo
         onAdd={()=>router.push('/beeline/community')} drawer={phone}>
         <YStack flex={1} minHeight={0}>
             <SharedTabBarHeight.Provider value={phone?barHeight:null}>
-                {/* Reserve the resting header before onLayout, then measure taller states such as search. */}
+                {/* Reserve the resting and open-search headers before onLayout; a measured height replaces either. */}
                 <TabHeaderHost workspaceName={workspace?.name??''} visible={root} host={phone} tab={tab}
-                    restingHeight={top+HEIGHT.tabBar+TAB_HEADER_EDGE_HEIGHT}>
+                    restingHeight={top+HEIGHT.tabBar+TAB_HEADER_EDGE_HEIGHT} searchHeight={top+SEARCH_HEADER_HEIGHT+TAB_HEADER_EDGE_HEIGHT}>
                     {children}
                 </TabHeaderHost>
             </SharedTabBarHeight.Provider>
