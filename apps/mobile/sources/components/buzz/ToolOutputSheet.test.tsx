@@ -34,14 +34,29 @@ vi.mock('./Button', () => ({
 }));
 vi.mock('./HullActionSheet', () => ({
   HULL_SHEET_INSET: 22,
-  HullActionSheetModal: (props: any) =>
-    React.createElement('HullActionSheetModal', props, props.children),
+  HullActionSheetModal: ({ navigation, footer, children, ...rest }: any) =>
+    React.createElement('HullActionSheetModal', rest, navigation, children, footer),
+}));
+vi.mock('@/modal/ModalManager', () => ({
+  Modal: { show: vi.fn(), hide: vi.fn() },
+}));
+vi.mock('@/components/buzz/ViewerConversationDock', () => ({
+  ViewerConversationDock: (props: any) =>
+    React.createElement('ViewerConversationDock', props, null),
+}));
+vi.mock('@/components/buzz/CopiedToast', () => ({
+  useCopiedToast: () => ({ showCopied: vi.fn(), showCopyFailed: vi.fn(), toast: null }),
+}));
+vi.mock('@/utils/responsive', () => ({
+  useIsDesktop: () => false,
 }));
 vi.mock('expo-clipboard', () => ({
   setStringAsync: vi.fn().mockResolvedValue(undefined),
 }));
 
 import * as Clipboard from 'expo-clipboard';
+import { Modal } from '@/modal/ModalManager';
+import { FullScreenCodeReader } from './FullScreenCodeReader';
 import { ToolOutputSheet } from './ToolOutputSheet';
 
 const originalConsoleError = console.error;
@@ -194,7 +209,7 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(treeText(renderer)).toContain('2026-11-25');
   });
 
-  it('renders file edit unified diffs with added/removed tokens and Raw patch footer', () => {
+  it('renders file edit unified diffs with Option A red/green tokens, dual line gutters, and Raw patch footer', () => {
     const renderer = render(
       <ToolOutputSheet
         visible
@@ -210,10 +225,25 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         detail=""
       />,
     );
+    expect(renderer.root.findByProps({ testID: 'tool-code-filename' }).props.children).toBe(
+      'room-turn-steps.ts',
+    );
+    expect(renderer.root.findByProps({ testID: 'tool-code-subtitle' }).props.children).toBe(
+      'Edited · body/src',
+    );
+    const stat = renderer.root.findByProps({ testID: 'tool-diff-stat' });
+    const statTexts = stat.findAllByType('Text');
+    expect(statTexts.some((n: any) => n.props.color === 'added' && n.props.children === '+2')).toBe(true);
+    expect(statTexts.some((n: any) => n.props.color === 'removed' && n.props.children === '−1')).toBe(true);
+
     const diff = renderer.root.findByProps({ testID: 'tool-output-diff' });
     const texts = diff.findAllByType('Text');
-    expect(texts.some((n: any) => n.props.color === 'added' && String(n.props.children).includes("'app'"))).toBe(true);
-    expect(texts.some((n: any) => n.props.color === 'removed' && String(n.props.children).includes("-  'state'"))).toBe(true);
+    expect(texts.some((n: any) => n.props.color === 'diffAddedInk' && String(n.props.children).includes("'app'"))).toBe(true);
+    expect(texts.some((n: any) => n.props.color === 'diffRemovedInk' && n.props.children === '−')).toBe(true);
+    expect(texts.some((n: any) => n.props.color === 'diffAddedInk' && n.props.children === '+')).toBe(true);
+    expect(renderer.root.findByProps({ testID: 'tool-output-inscription' }).props.children).toBe(
+      '1 hunk · ts',
+    );
     expect(treeText(renderer)).toContain('Raw patch');
   });
 
@@ -431,14 +461,14 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(badge1.props.borderColor).toBe('strongStroke');
     expect(badge1.findByType('Text').props.color).toBe('secondary');
 
-    // Diff file header status uses monochrome ink while diff lines keep added/removed.
+    // Diff lines use Option A diffAddedInk/diffRemovedInk + intraline highlights while badges stay monochrome.
     const diff = diffSheet.root.findByProps({ testID: 'tool-output-diff' });
     const diffTexts = diff.findAllByType('Text');
-    const fileStatus = diffTexts.find((n: any) => n.props.children === 'M');
-    expect(fileStatus.props.color).toBe('ink');
-    expect(diffTexts.some((n: any) => n.props.color === 'added' && n.props.children === '+new line')).toBe(true);
-    expect(diffTexts.some((n: any) => n.props.color === 'removed' && n.props.children === '-old line')).toBe(true);
-    expect(diffSheet.root.findByProps({ testID: 'tool-output-copy' }).props.variant).toBe('quiet');
+    expect(diffTexts.some((n: any) => n.props.color === 'diffAddedInk' && n.props.children === '+')).toBe(true);
+    expect(diffTexts.some((n: any) => n.props.color === 'diffRemovedInk' && n.props.children === '−')).toBe(true);
+    expect(diffTexts.some((n: any) => n.props.backgroundColor === 'diffAddedIntra' && n.props.children === 'new')).toBe(true);
+    expect(diffTexts.some((n: any) => n.props.backgroundColor === 'diffRemovedIntra' && n.props.children === 'old')).toBe(true);
+    expect(diffSheet.root.findByProps({ testID: 'tool-output-copy' })).toBeTruthy();
 
     // Checklist uses monochrome Stone (zero added/needsYou/removed).
     const checklistSheet = render(
@@ -491,5 +521,157 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-panel' })).toHaveLength(0);
     act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
     expect(renderer.root.findByProps({ testID: 'tool-output-raw-panel' })).toBeTruthy();
+  });
+
+  it('Reproduction code-viewer-prose-slab: renders file-read excerpts with Two Inks, tabular gutter, clean Copy, stacked Arguments, and full-screen Expand', async () => {
+    vi.mocked(Clipboard.setStringAsync).mockClear();
+    vi.mocked(Modal.show).mockClear();
+    const excerpt = [
+      '424:   const fetched = toolPageLines(page, lookup);',
+      '425:   setLoaded((previous) => [...previous, ...fetched]);',
+      '426:   setCursor(page.next);',
+      '427:   if (!page.next) setRemoteIndex((index) => index + 1);',
+      '428: })',
+      '429: .catch(() => setFailed(true))',
+    ].join('\n');
+
+    const renderer = render(
+      <ToolOutputSheet
+        visible
+        onClose={() => undefined}
+        title="Read ActivityTimeline.tsx:420-500"
+        input={JSON.stringify({
+          Path: 'apps/mobile/sources/components/buzz/ActivityTimeline.tsx',
+          StartLine: 420,
+          EndLine: 500,
+        })}
+        detail={excerpt}
+        rawOutput={excerpt}
+        agentHandle="carbon"
+      />,
+    );
+
+    // Must NEVER misclassify as prose; renders edge-to-edge code well instead.
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-prose' })).toHaveLength(0);
+    expect(renderer.root.findByProps({ testID: 'tool-output-code' })).toBeTruthy();
+    expect(renderer.root.findByProps({ testID: 'tool-code-filename' }).props.children).toBe(
+      'ActivityTimeline.tsx',
+    );
+    expect(renderer.root.findByProps({ testID: 'tool-code-subtitle' }).props.children).toBe(
+      'components/buzz · lines 420–500',
+    );
+
+    // Two Inks tokens + non-selectable tabular gutter numbers.
+    const codeWell = renderer.root.findByProps({ testID: 'tool-output-code' });
+    const texts = codeWell.findAllByType('Text');
+    expect(texts.some((n: any) => n.props.color === 'syntaxName' && n.props.children === 'const')).toBe(true);
+    expect(texts.some((n: any) => n.props.color === 'syntaxValue' && n.props.children === 'true')).toBe(true);
+    expect(texts.some((n: any) => n.props.color === 'syntaxStructure' && n.props.children === '=')).toBe(true);
+    expect(
+      texts.some(
+        (n: any) =>
+          n.props.color === 'codeGutterInk' &&
+          n.props.userSelect === 'none' &&
+          n.props.children === '424',
+      ),
+    ).toBe(true);
+
+    // Copy copies clean source without `424:` line-number prefixes.
+    await act(async () => {
+      await renderer.root.findByProps({ testID: 'tool-output-copy' }).props.onPress();
+    });
+    expect(Clipboard.setStringAsync).toHaveBeenCalledTimes(1);
+    const copiedText = vi.mocked(Clipboard.setStringAsync).mock.calls[0]![0];
+    expect(copiedText).not.toMatch(/^\d+:/m);
+    expect(copiedText).toContain('  const fetched = toolPageLines(page, lookup);');
+
+    // Unfolding Arguments reveals stacked File path and Range.
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-panel' })).toHaveLength(0);
+    act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+    const argsText = renderer.root
+      .findByProps({ testID: 'tool-output-raw-panel' })
+      .findAllByType('Text')
+      .map((n: any) => String(n.props.children))
+      .join(' ');
+    expect(argsText).toContain('apps/mobile/sources/components/buzz/ActivityTimeline.tsx');
+    expect(argsText).toContain('420–500 (81 lines)');
+
+    // Tapping Expand opens FullScreenCodeReader in a fill modal.
+    await act(async () => {
+      await renderer.root.findByProps({ testID: 'tool-output-expand' }).props.onPress();
+    });
+    expect(Modal.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placement: 'fill',
+        props: expect.objectContaining({
+          mode: 'code',
+          title: 'ActivityTimeline.tsx',
+          agentHandle: 'carbon',
+        }),
+      }),
+    );
+  });
+
+  it('renders FullScreenCodeReader with Wrap/Scroll toggle, pinned gutter in Scroll mode, focus range, Copy, and ViewerConversationDock', async () => {
+    vi.mocked(Clipboard.setStringAsync).mockClear();
+    const onClose = vi.fn();
+    const onCloseAll = vi.fn();
+    const reader = render(
+      <FullScreenCodeReader
+        mode="code"
+        title="ActivityTimeline.tsx"
+        detail="420–500 of 800 · tsx"
+        copyText={'const a = 1;\nconst b = 2;'}
+        codeBlock={{
+          kind: 'code',
+          filename: 'ActivityTimeline.tsx',
+          language: 'tsx',
+          extLabel: 'tsx',
+          lines: [
+            { line: 424, indent: 2, content: 'const a = 1;', raw: '  const a = 1;' },
+            { line: 425, indent: 2, content: 'const b = 2;', raw: '  const b = 2;' },
+          ],
+          rangeStart: 420,
+          rangeEnd: 500,
+          totalLines: 800,
+          copyText: '  const a = 1;\n  const b = 2;',
+          inscription: 'tsx · 81 lines · 28 B',
+          byteSize: 28,
+        }}
+        focusRange={{ start: 420, end: 500 }}
+        agentHandle="carbon"
+        onClose={onClose}
+        onCloseAll={onCloseAll}
+      />,
+    );
+
+    expect(reader.root.findByProps({ testID: 'full-screen-code-reader' })).toBeTruthy();
+    expect(reader.root.findByType('ViewerConversationDock')).toBeTruthy();
+    expect(reader.root.findAllByProps({ testID: 'code-well-scroll-x' })).toHaveLength(0);
+
+    // Toggle Wrap -> Scroll: switches to pinned gutter + horizontal scroll well.
+    act(() => reader.root.findByProps({ testID: 'code-reader-wrap-toggle' }).props.onPress());
+    expect(reader.root.findByProps({ testID: 'code-well-gutter' })).toBeTruthy();
+    expect(reader.root.findByProps({ testID: 'code-well-scroll-x' })).toBeTruthy();
+
+    // Copy clean source.
+    await act(async () => {
+      reader.root.findAllByProps({ testID: 'code-reader-copy' }).at(-1)!.props.onPress();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith('const a = 1;\nconst b = 2;');
+
+    // Back returns to sheet; Close dismisses reader and sheet.
+    act(() => {
+      reader.root.findAllByProps({ testID: 'code-reader-back' }).at(-1)!.props.onPress();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onCloseAll).not.toHaveBeenCalled();
+
+    act(() => {
+      reader.root.findAllByProps({ testID: 'code-reader-close' }).at(-1)!.props.onPress();
+    });
+    expect(onCloseAll).toHaveBeenCalledTimes(1);
   });
 });

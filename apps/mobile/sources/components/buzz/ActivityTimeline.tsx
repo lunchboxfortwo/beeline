@@ -786,6 +786,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         outputHidden={displayedSheet?.outputHidden}
         requester={displayedSheet?.requester}
         lookup={lookup}
+        agentHandle={handle}
         error={sheetError}
         onClose={() => {
           setLiveSheetId(undefined);

@@ -116,7 +116,7 @@ export function T({ v = 'body', regular = false, style: styleProp, children, ...
     const nativeStyle = typeof document === 'undefined'
         ? (styleProp ? [NO_FONT_PADDING, styleProp] : NO_FONT_PADDING)
         : styleProp;
-    return <Text {...type} fontWeight="400" flexShrink={1} color="ink" {...rest} {...(nativeStyle ? { style: nativeStyle as any } : null)}>{children}</Text>;
+    return <Text {...type} fontFamily={v === 'code' && typeof document === 'undefined' ? ('$mono' as any) : type.fontFamily} fontWeight="400" flexShrink={1} color="ink" {...rest} {...(nativeStyle ? { style: nativeStyle as any } : null)}>{children}</Text>;
 }
 
 /** A name in its owner's identity hue: `tint.light` on light themes, `tint.dark` on dark ones. */
@@ -383,6 +383,59 @@ export function Indent({ depth, children }: { depth: number; children: React.Rea
     return <YStack width="100%" paddingLeft={Math.max(0, depth) * step('4')}>{children}</YStack>;
 }
 
+const CODE_CHAR_ADVANCE = 0.6;
+const MAX_CODE_INDENT_CHARS = 12;
+
+/** Current line height of the `code` type role in points. */
+export function useCodeLineHeight(): number {
+    return TYPE_PRESETS[useTextSize()].code.line;
+}
+
+/**
+ * Code/diff text cell inside a guttered code well: applies normalized leading
+ * indentation and, on web when wrapping, a +2 ch hanging continuation indent so
+ * wrapped tails never collide underneath line numbers.
+ */
+export function CodeLineSlot({
+    indent = 0,
+    wrap = true,
+    children,
+}: {
+    indent?: number;
+    wrap?: boolean;
+    children: React.ReactNode;
+}) {
+    const textSize = useTextSize();
+    const step = useStep();
+    const clamped = Math.max(0, Math.min(MAX_CODE_INDENT_CHARS, indent));
+    const ch = Math.round(TYPE_PRESETS[textSize].code.size * CODE_CHAR_ADVANCE * 10) / 10;
+    if (typeof document !== 'undefined') {
+        const basePad = step('2');
+        const webStyle = wrap
+            ? {
+                  paddingLeft: `calc(${basePad}px + ${clamped + 2}ch)`,
+                  textIndent: '-2ch',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+              }
+            : {
+                  paddingLeft: `calc(${basePad}px + ${clamped}ch)`,
+                  whiteSpace: 'pre',
+              };
+        return (
+            <YStack flex={wrap ? 1 : undefined} minWidth={0} paddingRight="2" style={webStyle as any}>
+                {children}
+            </YStack>
+        );
+    }
+    const padLeft = step('2') + Math.round(clamped * ch);
+    return (
+        <YStack flex={wrap ? 1 : undefined} minWidth={0} paddingRight="2" paddingLeft={padLeft}>
+            {children}
+        </YStack>
+    );
+}
+
 /** One copyable line (a link, a command, a join line): the whole row copies it. */
 export function CopyLine({ line, label, onCopy }: { line: string; label: string; onCopy: (line: string) => void | Promise<void> }) {
     const [copied, setCopied] = useState(false);
@@ -509,7 +562,12 @@ export function SafeSides({ children }: { children: React.ReactNode }) {
  * style in one colour token as a plain, memoised TextStyle for them.
  */
 export type ColorToken = 'canvas' | 'raised' | 'highlight' | 'stroke' | 'strongStroke' | 'ink' | 'secondary'
-    | 'needsYou' | 'added' | 'removed' | 'primaryFill' | 'primaryInk' | 'attachmentBadgeFill' | 'attachmentBadgeInk' | 'transparent';
+    | 'needsYou' | 'added' | 'removed'
+    | 'diffAddedInk' | 'diffAddedWash' | 'diffAddedGutter' | 'diffAddedIntra'
+    | 'diffRemovedInk' | 'diffRemovedWash' | 'diffRemovedGutter' | 'diffRemovedIntra'
+    | 'codeWell' | 'codeGutter' | 'codeGutterInk' | 'codeFocusWash' | 'codeFocusBar'
+    | 'syntaxStructure' | 'syntaxName' | 'syntaxValue'
+    | 'primaryFill' | 'primaryInk' | 'attachmentBadgeFill' | 'attachmentBadgeInk' | 'transparent';
 function useTypeStyle(v: Variant, color: ColorToken = 'ink'): import('react-native').TextStyle {
     const textSize = useTextSize();
     const ink = (useTheme() as Record<string, { val: string } | undefined>)[color]?.val;
