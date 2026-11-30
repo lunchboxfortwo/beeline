@@ -79,8 +79,6 @@ pg_args=(-h /var/run/postgresql -p 5432 -U "$(id -un)" -w)
 unset PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGSERVICE PGPASSWORD PGOPTIONS PGSSLMODE
 export PGCONNECT_TIMEOUT=3
 
-# Called by the EXIT trap.
-# shellcheck disable=SC2317
 stop_job() {
   local pid="$1"
   [[ -n "$pid" ]] || return 0
@@ -94,10 +92,10 @@ stop_job() {
   wait "$pid" 2>/dev/null || true
 }
 
-# shellcheck disable=SC2317
 cleanup() {
-  local status=$?
+  local status="$1"
   trap '' INT TERM
+  trap - EXIT
   stop_job "$active_pid"
   stop_job "$web_pid"
   stop_job "$server_pid"
@@ -116,7 +114,7 @@ cleanup() {
   fi
   exit "$status"
 }
-trap cleanup EXIT
+trap 'cleanup "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -225,4 +223,4 @@ for capture in mobile-dark mobile-light desktop-dark; do
     status=1
   fi
 done
-exit "$status"
+cleanup "$status"
