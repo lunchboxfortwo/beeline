@@ -105,37 +105,49 @@ try:
     find(lambda n: (n.get('text') or '').endswith('Rig room 001'), 60)
     time.sleep(3)
     screenshot('1-chats')
+    chunks_setup = adb('logcat', '-d', '-v', 'raw', '-s', 'HDRSTEP:I', 'ReactNativeJS:I')
+    adb('logcat', '-c')
+
+    chunks = [chunks_setup]
+
+    def drain():
+        # Read and clear the log after every step, so the ring buffer never wraps.
+        chunks.append(adb('logcat', '-d', '-v', 'raw', '-s', 'HDRSTEP:I', 'ReactNativeJS:I'))
+        adb('logcat', '-c')
 
     def step(name, action, wait=2.5):
         mark(name)
         action()
         time.sleep(wait)
+        drain()
 
+    # After setup the steps tap fixed places (1080x2400, 420 dpi) instead of
+    # reading the screen: uiautomator cannot run beside another UI automation
+    # client, and a Room with a running turn never goes idle for it.
+    at = {'room-search-open': (876, 204), 'room-search-close': (992, 214), 'tab-chats': (134, 2244),
+          'tab-tags': (404, 2244), 'tab-people': (674, 2244), 'tab-settings': (944, 2244)}
     for name, target in [('1-search-open', 'room-search-open'), ('2-search-close', 'room-search-close'),
                          ('3-search-reopen', 'room-search-open'), ('4-team-from-search', 'tab-people'),
                          ('5-chats', 'tab-chats'), ('6-tasks', 'tab-tags'), ('7-settings', 'tab-settings'),
                          ('8-chats', 'tab-chats')]:
-        box = find(by_id(target))
-        step(name, lambda box=box: tap(box))
+        x, y = at[target]
+        step(name, lambda x=x, y=y: tap((x, y, x, y)))
         if name == '1-search-open':
             screenshot('2-search-open')
     step('9-scroll-under-header', lambda: adb('shell', 'input', 'swipe', '540', '1600', '540', '1000', '400'), 1.5)
     screenshot('3-scrolled')
     step('10-scroll-top', lambda: adb('shell', 'input', 'swipe', '540', '700', '540', '2100', '200'), 3)
     backs = [('back-key', lambda: adb('shell', 'input', 'keyevent', '4')),
-             ('back-button', None),
+             ('back-button', lambda: tap((90, 244, 90, 244))),
              ('back-swipe', lambda: adb('shell', 'input', 'swipe', '2', '1200', '800', '1200', '300'))]
     for index, (name, back) in enumerate(backs):
-        row = find(lambda n: (n.get('text') or '').endswith('Rig room 001'))
-        step(f'{11 + 2 * index}-open-chat', lambda row=row: tap(row), 0.5)
-        chat_back = find(lambda n: n.get('resource-id') == 'chat-back' or n.get('content-desc') == 'Back', 30)
-        time.sleep(1.5)
-        if back is None:
-            back = lambda box=chat_back: tap(box)
+        # The first row, Rig room 001, under the resting header.
+        step(f'{11 + 2 * index}-open-chat', lambda: tap((500, 400, 500, 400)), 3)
         step(f'{12 + 2 * index}-{name}', back, 3)
-        find(by_id('workspace-switcher'), 20)
+        screenshot(f'4-after-{name}')
     mark('end')
-    log = adb('logcat', '-d', '-v', 'raw', '-s', 'HDRSTEP:I', 'ReactNativeJS:I')
+    drain()
+    log = ''.join(chunks)
 finally:
     mode = 'yes' if 'yes' in night else 'no' if 'no' in night else 'auto'
     adb('shell', 'cmd', 'uimode', 'night', mode, check=False)

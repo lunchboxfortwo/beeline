@@ -48,7 +48,7 @@ curl -fsS -m 2 "$PUBLIC_ORIGIN/healthz" >/dev/null
 for pair in "$@"; do
   name="${pair%%=*}"; apk="${pair#*=}"
   timeout 300 "${adb[@]}" install -r "$apk" > "$logs/install-$name.log" 2>&1
-  for scheme in light dark; do
+  for scheme in ${SCHEMES:-light dark}; do
     timeout 600 python3 "$kit/capture-android-probe.py" "$hostport" "$serial" "$package" "$url_scheme" "$BEELINE_REVIEW_SECRET" "$scheme" \
       "$out_root/android-$name-$scheme"
   done
