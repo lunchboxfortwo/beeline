@@ -169,6 +169,8 @@ export type RoomMessageResult = {
   readonly attachments: readonly DaemonAttachment[];
   readonly authorId?: string;
   readonly authorHandle?: string;
+  /** ¶author-N link; absent when the message has no chat sequence. */
+  readonly messageLink?: string;
   readonly createdAt?: number;
   readonly repliesTo?: MessageReplyProvenance;
   readonly rootMessageId?: string;
@@ -470,6 +472,8 @@ export type MessageSendResult = {
     readonly authorHandle?: string;
     readonly authorName?: string;
   };
+  /** ¶author-N link of the saved message; absent when it has no chat sequence. */
+  readonly messageLink?: string;
   readonly stored?: boolean;
   readonly visible?: boolean;
   readonly receipt?: string;

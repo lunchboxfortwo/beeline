@@ -3,7 +3,7 @@ import { MESSAGE_PAGE_REPLY_EXCERPT_MAX, type DaemonAttachment, type RoomAttachm
 import { roomAudienceCanReadSourceSql } from '../institutional-history.js';
 import { mediaIdFromUrl } from '../media-ttl.js';
 import type { DaemonContext } from './context.js';
-import { Input, AccessDeniedError, daemonTranscriptVisibilitySql, markExpiredAttachments, seconds } from './values.js';
+import { Input, AccessDeniedError, daemonTranscriptVisibilitySql, markExpiredAttachments, messageLinkSql, seconds } from './values.js';
 import { agentRoomMembershipJoins } from './access.js';
 import { daemonReach } from './corner-messages.js';
 import { deliveredMessage } from '../corner-brief.js';
@@ -27,6 +27,7 @@ type ReadableMessageRow = {
   reply_to_excerpt?: string | null;
   root_message_id?: string | null;
   request_author_id?: string | null;
+  message_link?: string | null;
 };
 
 const readableParentSql = `parent.id=message.reply_to_message_id AND parent.room_id=message.room_id AND parent.deleted_at IS NULL AND NOT ${unreadablePrivateHandoffSql('parent', '$3', '$4::boolean')}`;
@@ -34,6 +35,7 @@ const readableParentSql = `parent.id=message.reply_to_message_id AND parent.room
 const messageMetadataColumns = `
   message.author_id,
   beeline_room_handle(message.author_id,message.room_id) author_handle,
+  ${messageLinkSql('message')} message_link,
   message.created_at,
   CASE WHEN EXISTS(SELECT 1 FROM messages parent
    WHERE ${readableParentSql})
@@ -57,6 +59,7 @@ const citedInBriefSql = (idExpr: string) =>
 const reviewOnlyMessageMetadataColumns = `
   message.author_id,
   beeline_room_handle(message.author_id,message.room_id) author_handle,
+  ${messageLinkSql('message')} message_link,
   message.created_at,
   CASE WHEN EXISTS(SELECT 1 FROM messages parent
    WHERE parent.id=message.reply_to_message_id AND parent.room_id=message.room_id
@@ -209,6 +212,7 @@ const readableScope = `${readableMessage} AND (message.room_id=$1 OR (NOT $4::bo
       attachments: await ctx.withStoredDigests(attachments),
       ...(row.author_id ? { authorId: row.author_id } : {}),
       ...(row.author_handle ? { authorHandle: row.author_handle } : {}),
+      ...(row.message_link ? { messageLink: row.message_link } : {}),
       ...(row.created_at ? { createdAt: seconds(row.created_at) } : {}),
       ...(row.reply_to_message_id
         ? {
