@@ -7,6 +7,7 @@ import {
   type ToolIdentityLookup,
 } from './tool-identity-lookup';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
+import { emptyCaptureOptions, withCaptureGap } from './tool-capture-gaps';
 import {
   cleanToolOutputText,
   formatBytesCompact,
@@ -456,6 +457,8 @@ export function buildToolSheetPresentation(params: {
   terminalOnly?: boolean;
   outputHidden?: boolean;
   requester?: string;
+  fileChange?: boolean;
+  commandMissing?: boolean;
   lookup?: ToolIdentityLookup;
 }): ToolSheetPresentation {
   const inputObj = parseInputObject(params.input);
@@ -583,6 +586,7 @@ export function buildToolSheetPresentation(params: {
       finalBadges.push({ label: 'Sanitized', tone: 'muted' });
     }
     const finalRaw = opts.rawTextOverride ?? rawText;
+    opts.blocks = withCaptureGap(opts.blocks, params);
     return {
       title: opts.titleOverride ?? title,
       subtitle: opts.subtitleOverride ?? subtitle,
@@ -920,6 +924,8 @@ export function buildToolSheetPresentation(params: {
         rawTextOverride: rawText || shownSummary,
       });
     }
+    const gapOptions = emptyCaptureOptions(params);
+    if (gapOptions) return finalize(gapOptions);
     const heading = params.signal
       ? `Signalled · ${params.signal}`
       : params.outcome === 'failure'

@@ -118,6 +118,18 @@ it('keeps a single disclosure mounted and updates the open sheet from running to
   expect(JSON.stringify(renderer.toJSON())).toContain('Build passed.');
 });
 
+it.each([
+  [{ command: 'npm test -- --run' }, 'npm test -- --run'],
+  [{}, 'Command not captured yet'],
+])('a tapped live command row shows its command or says it was not captured (%o)', (extra, expected) => {
+  const activeTool = { id: 'c'.repeat(64), kind: 'command' as const, ...extra };
+  const renderer = render(<ActivityTimeline active items={[]} activeTool={activeTool} />);
+  act(() => renderer.root.findByType(LedgerDisclosure).props.onPress());
+  const text = JSON.stringify(renderer.toJSON());
+  expect(text).toContain(expected);
+  if (!('command' in extra)) expect(text).toContain("The agent's runtime did not send the command for this step.");
+});
+
 describe('universal ACP twin-item fetch & missing-item handling', () => {
   it('matches same-message twin items by itemIndex, keeps path-only twin non-tappable, carries new fields, and handles missing-item response', async () => {
     toolReader.mockReset();

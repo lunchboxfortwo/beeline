@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import type { ToolCallEntry } from './acp.js';
 import { toolActivityKey, toolCallFinished, toolCallKey } from './live-turn-steps.js';
-import { extractExecutionOutcome } from './room-turn-steps.js';
+import { extractExecutionOutcome, liveToolCommand } from './room-turn-steps.js';
 
 function roomToolKind(call: ToolCallEntry): ActiveToolStep['kind'] {
   const kind = call.kind?.toLowerCase();
@@ -37,7 +37,8 @@ export class ActiveToolSteps {
       const failed = extractExecutionOutcome(call).isError ||
         /^(failed|error|cancelled|canceled|signalled|signaled)$/i.test(call.status ?? '');
       const outcome = failed ? 'failure' : 'success';
-      this.show(this.running.values().next().value ?? { id: previous.id, kind: previous.kind, outcome });
+      this.show(this.running.values().next().value ??
+        { id: previous.id, kind: previous.kind, ...(previous.command ? { command: previous.command } : {}), outcome });
       return;
     }
 
@@ -47,7 +48,10 @@ export class ActiveToolSteps {
       .digest('hex');
     const kind = roomToolKind(call);
     const progress = roomSafeProgress ?? previous?.progress;
-    const next: ActiveToolStep = { id, kind, ...(progress !== undefined ? { progress } : {}) };
+    const command = kind === 'command' || kind === 'build' ? liveToolCommand(call) ?? previous?.command : undefined;
+    const next: ActiveToolStep = {
+      id, kind, ...(command ? { command } : {}), ...(progress !== undefined ? { progress } : {}),
+    };
     this.running.set(key, next);
     this.show(this.running.values().next().value!);
   }
@@ -55,7 +59,7 @@ export class ActiveToolSteps {
   private show(step: ActiveToolStep): void {
     const previous = this.showing;
     if (previous?.id === step.id && previous.kind === step.kind && previous.progress === step.progress &&
-        previous.outcome === step.outcome) return;
+        previous.outcome === step.outcome && previous.command === step.command) return;
     this.showing = step;
     this.publish(step);
   }
