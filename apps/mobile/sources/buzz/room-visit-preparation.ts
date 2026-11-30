@@ -2,7 +2,7 @@ import { isChatListView, isRoomView, isWorkspaceView, type RoomView } from '@bee
 import { clientResetGeneration } from '@/sync/client-reset';
 import { sharedChatLinkStore } from './chat-link-store';
 import { identityScope } from './identity-records';
-import { applyChatListCorners, getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store';
+import { getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store';
 import {
   readStoredRoomCornerSummary,
   restorePreparedMessageOutboxSync,
@@ -57,7 +57,13 @@ export function prepareRoomVisit(
   if (workspaceId && getRoomCornerSummary(roomId) === undefined) {
     const chatsAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id/chats', { workspaceId });
     const list = mobileSurfaceCache.peek(chatsAddress, isChatListView);
-    if (list) applyChatListCorners(list.chats, -1);
+    const chat = list?.chats.find((item) => item.room.id === roomId);
+    if (chat && chat.cornerCount !== undefined) {
+      seedRoomCornerSummary(roomId, {
+        cornerCount: chat.cornerCount,
+        openCorners: chat.openCorners ?? [],
+      });
+    }
   }
 
   return {
@@ -106,7 +112,13 @@ export async function hydrateRoomVisitFromDisk(
     if (getRoomCornerSummary(roomId) === undefined) {
       const chatsAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id/chats', { workspaceId });
       const list = await mobileSurfaceCache.read(chatsAddress, isChatListView).catch(() => null);
-      if (generation === clientResetGeneration() && list) applyChatListCorners(list.chats, -1);
+      const chat = list?.chats.find((item) => item.room.id === roomId);
+      if (generation === clientResetGeneration() && chat && chat.cornerCount !== undefined) {
+        seedRoomCornerSummary(roomId, {
+          cornerCount: chat.cornerCount,
+          openCorners: chat.openCorners ?? [],
+        });
+      }
     }
   }
 

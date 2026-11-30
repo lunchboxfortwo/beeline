@@ -13,6 +13,8 @@ import {
 const storage = vi.hoisted(() => ({
   stores: new Map<string, Map<string, string>>(),
   getStringCalls: [] as Array<{ id: string; key: string }>,
+  setCalls: [] as Array<{ id: string; key: string }>,
+  deleteCalls: [] as Array<{ id: string; key: string }>,
   networkReads: [] as string[],
   viewer: { relayUrl: 'https://relay.test', viewerPubkey: 'a'.repeat(64) } as {
     relayUrl: string;
@@ -37,10 +39,12 @@ vi.mock('react-native-mmkv', () => ({
     }
 
     set(key: string, value: string) {
+      storage.setCalls.push({ id: this.id, key });
       this.map.set(key, value);
     }
 
     delete(key: string) {
+      storage.deleteCalls.push({ id: this.id, key });
       this.map.delete(key);
     }
 
@@ -76,6 +80,8 @@ vi.mock('@/sync/transport/room-view-client', () => ({
 import { resetClientState } from '@/sync/client-reset';
 import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
 import { dispatchRoomOpenTap } from './room-open-prefetch';
+import { getRoomCornerSummary } from './room-corner-store';
+import { registerCornerSummaryViewer } from './room-corner-storage';
 import { observeRoomLiveState } from './room-live-state';
 import {
   clearMobileSurfaceStorage,
@@ -131,7 +137,10 @@ describe('tap navigation never reads or parses stored surfaces before dispatch',
 
   beforeEach(() => {
     storage.getStringCalls.length = 0;
+    storage.setCalls.length = 0;
+    storage.deleteCalls.length = 0;
     storage.networkReads.length = 0;
+    registerCornerSummaryViewer(() => storage.viewer);
     clearMobileSurfaceStorage();
     resetClientState();
   });
@@ -142,7 +151,7 @@ describe('tap navigation never reads or parses stored surfaces before dispatch',
     resetClientState();
   });
 
-  it('performs zero MMKV reads and zero JSON.parse calls before navigate() on both warm and cold/unprewarmed taps', async () => {
+  it('performs zero MMKV reads, writes, deletes, and zero JSON.parse calls before navigate() on both warm and cold/unprewarmed taps', async () => {
     // Seed disk with an unprewarmed room, workspace, and chat list.
     const coldRoom = makeRoom(COLD_DISK_ROOM, [makeMessage(1), makeMessage(2)]);
     const warmRoom = makeRoom(WARM_ROOM, [makeMessage(10), makeMessage(11)]);
@@ -155,7 +164,15 @@ describe('tap navigation never reads or parses stored surfaces before dispatch',
     const listView: ChatListView = {
       workspace: { id: WORKSPACE, name: 'Beeline', role: 'owner', updatedAt: 1 },
       viewer: viewerIdentity,
-      chats: [{ room: coldRoom.room, latestMessage: makeMessage(2) }],
+      chats: [
+        {
+          room: warmRoom.room,
+          latestMessage: makeMessage(11),
+          cornerCount: 2,
+          openCorners: [{ id: 'c1', name: 'thread-a', state: 'working' }],
+        },
+        { room: coldRoom.room, latestMessage: makeMessage(2) },
+      ],
       watchFilters: [],
       truncated: false,
     } as ChatListView;
@@ -164,8 +181,15 @@ describe('tap navigation never reads or parses stored surfaces before dispatch',
     seedStoredSurface('/workspace/:id', workspaceView, { workspaceId: WORKSPACE });
     seedStoredSurface('/workspace/:id/chats', listView, { workspaceId: WORKSPACE });
 
-    // Seed WARM_ROOM in RAM and record an uncompacted cursor delta so tap exercises RAM folding too.
+    // Seed WARM_ROOM and ChatListView in RAM (leaving WARM_ROOM's corner summary unseeded
+    // so warm tap exercises RAM-only corner-summary seeding without persisting to MMKV).
     stops.push(observeRoomLiveState(mobileSurfaceCache, () => storage.viewer));
+    mobileSurfaceCache.publish(
+      surfaceAddress(RELAY, VIEWER, '/workspace/:id/chats', { workspaceId: WORKSPACE }),
+      listView,
+      isChatListView,
+      nextSurfaceStamp(),
+    );
     mobileSurfaceCache.publish(
       surfaceAddress(RELAY, VIEWER, `/room/${WARM_ROOM}`),
       warmRoom,
@@ -178,43 +202,67 @@ describe('tap navigation never reads or parses stored surfaces before dispatch',
       readCursor: { messageId: makeMessage(11).id, firstUnreadMessageId: null },
     });
 
-    // Sanity check: WARM_ROOM is in RAM, COLD_DISK_ROOM is ONLY on disk (not in RAM).
+    // Sanity check: WARM_ROOM + ChatListView are in RAM (corner summary still absent),
+    // while COLD_DISK_ROOM is ONLY on disk (not in RAM).
     expect(mobileSurfaceCache.peek(surfaceAddress(RELAY, VIEWER, `/room/${WARM_ROOM}`), isRoomView)).not.toBeNull();
+    expect(mobileSurfaceCache.peek(surfaceAddress(RELAY, VIEWER, '/workspace/:id/chats', { workspaceId: WORKSPACE }), isChatListView)).not.toBeNull();
+    expect(getRoomCornerSummary(WARM_ROOM)).toBeUndefined();
     expect(mobileSurfaceCache.peek(surfaceAddress(RELAY, VIEWER, `/room/${COLD_DISK_ROOM}`), isRoomView)).toBeNull();
     expect(mobileSurfaceCache.peek(surfaceAddress(RELAY, VIEWER, '/workspace/:id', { workspaceId: WORKSPACE }), isWorkspaceView)).toBeNull();
-    expect(mobileSurfaceCache.peek(surfaceAddress(RELAY, VIEWER, '/workspace/:id/chats', { workspaceId: WORKSPACE }), isChatListView)).toBeNull();
 
     const parseSpy = vi.spyOn(JSON, 'parse');
     try {
-      // 1. Warm tap: zero disk reads and zero JSON.parse before navigate().
+      // 1. Warm tap (with missing corner summary + uncompacted RAM cursor delta):
+      //    zero disk reads, zero disk writes/deletes, and zero JSON.parse before navigate(),
+      //    while seeding the tapped room's corner summary in RAM.
       storage.getStringCalls.length = 0;
+      storage.setCalls.length = 0;
+      storage.deleteCalls.length = 0;
       parseSpy.mockClear();
       let warmGetsBeforeNavigate = -1;
+      let warmSetsBeforeNavigate = -1;
+      let warmDeletesBeforeNavigate = -1;
       let warmParsesBeforeNavigate = -1;
       const warmNavigate = vi.fn(() => {
         warmGetsBeforeNavigate = storage.getStringCalls.length;
+        warmSetsBeforeNavigate = storage.setCalls.length;
+        warmDeletesBeforeNavigate = storage.deleteCalls.length;
         warmParsesBeforeNavigate = parseSpy.mock.calls.length;
       });
 
       dispatchRoomOpenTap(WARM_ROOM, { navigate: warmNavigate });
       expect(warmNavigate).toHaveBeenCalledExactlyOnceWith(WARM_ROOM);
       expect(warmGetsBeforeNavigate).toBe(0);
+      expect(warmSetsBeforeNavigate).toBe(0);
+      expect(warmDeletesBeforeNavigate).toBe(0);
       expect(warmParsesBeforeNavigate).toBe(0);
+      expect(getRoomCornerSummary(WARM_ROOM)).toEqual({
+        cornerCount: 2,
+        openCorners: [{ id: 'c1', name: 'thread-a', state: 'working' }],
+      });
 
       // 2. Cold/unprewarmed tap (room exists in MMKV on disk, NOT in RAM):
-      //    zero disk reads and zero JSON.parse before navigate(), and network read fires asynchronously.
+      //    zero disk reads, writes, deletes, and zero JSON.parse before navigate().
       storage.getStringCalls.length = 0;
+      storage.setCalls.length = 0;
+      storage.deleteCalls.length = 0;
       parseSpy.mockClear();
       let coldGetsBeforeNavigate = -1;
+      let coldSetsBeforeNavigate = -1;
+      let coldDeletesBeforeNavigate = -1;
       let coldParsesBeforeNavigate = -1;
       const coldNavigate = vi.fn(() => {
         coldGetsBeforeNavigate = storage.getStringCalls.length;
+        coldSetsBeforeNavigate = storage.setCalls.length;
+        coldDeletesBeforeNavigate = storage.deleteCalls.length;
         coldParsesBeforeNavigate = parseSpy.mock.calls.length;
       });
 
       dispatchRoomOpenTap(COLD_DISK_ROOM, { navigate: coldNavigate });
       expect(coldNavigate).toHaveBeenCalledExactlyOnceWith(COLD_DISK_ROOM);
       expect(coldGetsBeforeNavigate).toBe(0);
+      expect(coldSetsBeforeNavigate).toBe(0);
+      expect(coldDeletesBeforeNavigate).toBe(0);
       expect(coldParsesBeforeNavigate).toBe(0);
       expect(storage.networkReads).toContain(COLD_DISK_ROOM);
     } finally {

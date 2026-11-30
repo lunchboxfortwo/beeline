@@ -515,6 +515,78 @@ describe('coherent room open (R1)', () => {
     expect(gatedSet).not.toHaveBeenCalled();
   });
 
+  it('retains evicted dirty room deltas across a failed compaction write so a later flush survives reload', async () => {
+    const disk = new Map<string, string>();
+    let failWrites = false;
+    const setSpy = vi.fn(async (key: string, value: string) => {
+      if (failWrites) throw new Error('disk write failed');
+      disk.set(key, value);
+    });
+    const durable = new SurfaceResponseCache({
+      get: async (key) => disk.get(key) ?? null,
+      set: setSpy,
+      remove: async (key) => { disk.delete(key); },
+    });
+    const registry = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords);
+    const viewer = { relayUrl: RELAY, viewerPubkey: VIEWER };
+
+    // Seed 5 rooms so room 0 rotates past MAX_INACTIVE_ROOMS = 3.
+    const roomIds = Array.from({ length: 5 }, (_, idx) =>
+      `${String(idx + 1).padStart(8, '0')}-3333-4111-8111-111111111111`,
+    );
+    for (let i = 0; i < roomIds.length; i++) {
+      const id = roomIds[i]!;
+      const addr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${id}` };
+      await registry.write(addr, makeRoomView([makeMessage(1, i + 1)], id), isRoomView, nextSurfaceStamp());
+    }
+    setSpy.mockClear();
+
+    const evictedId = roomIds[0]!;
+    const evictedAddr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${evictedId}` };
+    expect(registry.peek(evictedAddr, isRoomView)).toBeNull();
+
+    stops.push(observeRoomLiveState(registry, () => viewer));
+
+    const deltaMessage = makeMessage(2, 1);
+    const deltaCursor = { messageId: deltaMessage.id, firstUnreadMessageId: null };
+    const deltaCommands = [{ agentPubkey: AGENT, requestId: 'req-retry', createdAt: 3_000 }];
+    const deltaTurn: RoomViewAgentTurn = {
+      agentPubkey: AGENT,
+      requestId: 'req-retry',
+      status: 'working',
+      createdAt: 3_000,
+      version: 3,
+    };
+
+    // Fail the first compaction write.
+    failWrites = true;
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: evictedId, message: deltaMessage });
+    publishPhoneLiveEvent({ type: 'turn-delta', roomId: evictedId, turn: deltaTurn });
+    publishPhoneLiveEvent({ type: 'read-state', roomId: evictedId, readCursor: deltaCursor });
+    publishPhoneLiveEvent({ type: 'room-commands', roomId: evictedId, commands: deltaCommands });
+
+    await flushRoomDeltaJournal(registry);
+    expect(setSpy).toHaveBeenCalledTimes(1);
+
+    // Storage recovers with NO new live events arriving; the next flush retries and persists cleanly.
+    failWrites = false;
+    await flushRoomDeltaJournal(registry);
+    expect(setSpy).toHaveBeenCalledTimes(2);
+
+    // Once persisted cleanly, a subsequent flush performs zero redundant writes.
+    await flushRoomDeltaJournal(registry);
+    expect(setSpy).toHaveBeenCalledTimes(2);
+
+    // Process restart / cold reload proves the retried deltas survived on disk.
+    resetClientState();
+    const reloaded = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords);
+    const reloadedView = await reloaded.read(evictedAddr, isRoomView);
+    expect(reloadedView?.messages.map((m) => m.id)).toEqual([makeMessage(1, 1).id, deltaMessage.id]);
+    expect(reloadedView?.latestAgentTurns[0]?.requestId).toBe('req-retry');
+    expect(reloadedView?.viewer.readCursor).toEqual(deltaCursor);
+    expect(reloadedView?.pendingAgentCommands).toEqual(deltaCommands);
+  });
+
   it('skips parsing oversized payloads when a byte ceiling is provided while keeping warm RAM hits instant', async () => {
     const disk = new Map<string, string>();
     const durable = new SurfaceResponseCache({
