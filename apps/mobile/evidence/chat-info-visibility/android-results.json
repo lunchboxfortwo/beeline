@@ -1,0 +1,84 @@
+[
+  {
+    "name": "before-android-bone-admin",
+    "visibilityRow": false,
+    "header": "Public · anyone in Tubing Crew can join · 3 members"
+  },
+  {
+    "name": "before-android-bone-member",
+    "visibilityRow": false,
+    "header": "Public · anyone in Tubing Crew can join · 3 members"
+  },
+  {
+    "name": "before-android-obsidian-admin",
+    "visibilityRow": false,
+    "header": "Public · anyone in Tubing Crew can join · 3 members"
+  },
+  {
+    "name": "before-android-obsidian-member",
+    "visibilityRow": false,
+    "header": "Public · anyone in Tubing Crew can join · 3 members"
+  },
+  {
+    "name": "after-android-bone-admin",
+    "visibilityRow": true,
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "sheetOpened": true,
+    "headerAfter": "Private · 3 members",
+    "calls": [
+      [
+        "updateRoom",
+        {
+          "roomId": "room",
+          "visibility": "invite-only"
+        }
+      ],
+      [
+        "refreshChatList",
+        {
+          "relayUrl": "https://relay.test",
+          "viewerPubkey": "a",
+          "workspaceId": "w"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "after-android-bone-member",
+    "visibilityRow": true,
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "sheetOpened": false,
+    "calls": []
+  },
+  {
+    "name": "after-android-obsidian-admin",
+    "visibilityRow": true,
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "sheetOpened": true,
+    "headerAfter": "Private · 3 members",
+    "calls": [
+      [
+        "updateRoom",
+        {
+          "roomId": "room",
+          "visibility": "invite-only"
+        }
+      ],
+      [
+        "refreshChatList",
+        {
+          "relayUrl": "https://relay.test",
+          "viewerPubkey": "a",
+          "workspaceId": "w"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "after-android-obsidian-member",
+    "visibilityRow": true,
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "sheetOpened": false,
+    "calls": []
+  }
+]

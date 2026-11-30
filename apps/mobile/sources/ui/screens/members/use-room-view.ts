@@ -79,5 +79,5 @@ export function useRoomView(roomId: string | undefined) {
         return () => { cancelled = true; stop?.(); };
     }, [address, roomId, refresh]);
 
-    return { room, viewerPubkey: viewer?.identity.publicKey, error, refresh, accept };
+    return { room, viewerPubkey: viewer?.identity.publicKey, relayUrl: viewer?.relayUrl, error, refresh, accept };
 }

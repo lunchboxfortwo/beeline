@@ -1,0 +1,186 @@
+[
+  {
+    "name": "before-phone-bone-admin",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": null
+  },
+  {
+    "name": "before-phone-bone-member",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": null
+  },
+  {
+    "name": "before-phone-obsidian-admin",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": null
+  },
+  {
+    "name": "before-phone-obsidian-member",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": null
+  },
+  {
+    "name": "before-web-bone-admin",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": null
+  },
+  {
+    "name": "before-web-bone-member",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": null
+  },
+  {
+    "name": "before-web-obsidian-admin",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": null
+  },
+  {
+    "name": "before-web-obsidian-member",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": null
+  },
+  {
+    "name": "after-phone-bone-admin",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": "Visibility\nPublic",
+    "sheet": "Visibility\nPublic\nAnyone in the Workspace can find and join.\nPrivate\nExisting members keep their access.",
+    "headerAfter": "Private · 3 members",
+    "rowAfter": "Visibility\nPrivate",
+    "calls": [
+      [
+        "updateRoom",
+        {
+          "roomId": "room",
+          "visibility": "invite-only"
+        }
+      ],
+      [
+        "refreshChatList",
+        {
+          "relayUrl": "https://relay.test",
+          "viewerPubkey": "a",
+          "workspaceId": "w"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "after-phone-bone-member",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": "Visibility\nPublic",
+    "sheetOpenedOnTap": false,
+    "calls": []
+  },
+  {
+    "name": "after-phone-obsidian-admin",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": "Visibility\nPublic",
+    "sheet": "Visibility\nPublic\nAnyone in the Workspace can find and join.\nPrivate\nExisting members keep their access.",
+    "headerAfter": "Private · 3 members",
+    "rowAfter": "Visibility\nPrivate",
+    "calls": [
+      [
+        "updateRoom",
+        {
+          "roomId": "room",
+          "visibility": "invite-only"
+        }
+      ],
+      [
+        "refreshChatList",
+        {
+          "relayUrl": "https://relay.test",
+          "viewerPubkey": "a",
+          "workspaceId": "w"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "after-phone-obsidian-member",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": "Visibility\nPublic",
+    "sheetOpenedOnTap": false,
+    "calls": []
+  },
+  {
+    "name": "after-web-bone-admin",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": "Visibility\nPublic",
+    "sheet": "Visibility\nPublic\nAnyone in the Workspace can find and join.\nPrivate\nExisting members keep their access.",
+    "headerAfter": "Private · 3 members",
+    "rowAfter": "Visibility\nPrivate",
+    "calls": [
+      [
+        "updateRoom",
+        {
+          "roomId": "room",
+          "visibility": "invite-only"
+        }
+      ],
+      [
+        "refreshChatList",
+        {
+          "relayUrl": "https://relay.test",
+          "viewerPubkey": "a",
+          "workspaceId": "w"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "after-web-bone-member",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": "Visibility\nPublic",
+    "sheetOpenedOnTap": false,
+    "calls": []
+  },
+  {
+    "name": "after-web-obsidian-admin",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": "Visibility\nPublic",
+    "sheet": "Visibility\nPublic\nAnyone in the Workspace can find and join.\nPrivate\nExisting members keep their access.",
+    "headerAfter": "Private · 3 members",
+    "rowAfter": "Visibility\nPrivate",
+    "calls": [
+      [
+        "updateRoom",
+        {
+          "roomId": "room",
+          "visibility": "invite-only"
+        }
+      ],
+      [
+        "refreshChatList",
+        {
+          "relayUrl": "https://relay.test",
+          "viewerPubkey": "a",
+          "workspaceId": "w"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "after-web-obsidian-member",
+    "errors": [],
+    "header": "Public · anyone in Tubing Crew can join · 3 members",
+    "visibilityRow": "Visibility\nPublic",
+    "sheetOpenedOnTap": false,
+    "calls": []
+  }
+]
