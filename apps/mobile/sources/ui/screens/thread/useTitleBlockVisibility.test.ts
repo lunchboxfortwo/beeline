@@ -5,28 +5,34 @@ import { afterEach, expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 import { Platform } from 'react-native';
 import { createTranscriptScrubberStore } from '@/buzz/use-transcript-scrubber';
-import { headerRevealAfterScroll, useTitleBlockVisibility } from './useTitleBlockVisibility';
+import { HEADER_SCROLL_THRESHOLD, headerRevealAfterScroll, useTitleBlockVisibility } from './useTitleBlockVisibility';
 
 it('follows direction anywhere, including a scroll up close to the newest message', () => {
-  expect(headerRevealAfterScroll(false, 450, 456)).toBe(true);
-  expect(headerRevealAfterScroll(true, 456, 400)).toBe(false);
-  expect(headerRevealAfterScroll(false, 400, 406)).toBe(true);
-  expect(headerRevealAfterScroll(false, 0, 6)).toBe(true);
-  expect(headerRevealAfterScroll(true, 6, 0)).toBe(false);
+  expect(headerRevealAfterScroll(false, 450, 460)).toBe(true);
+  expect(headerRevealAfterScroll(true, 460, 400)).toBe(false);
+  expect(headerRevealAfterScroll(false, 400, 410)).toBe(true);
+  expect(headerRevealAfterScroll(false, 0, 10)).toBe(true);
+  expect(headerRevealAfterScroll(true, 10, 0)).toBe(false);
 });
 
-it('keeps visibility on the first observation, stationary frames and rounding noise', () => {
+it('keeps visibility on the first observation, stationary frames and small reverse moves', () => {
   for (const shown of [false, true]) {
     expect(headerRevealAfterScroll(shown, null, 450)).toBe(shown);
     expect(headerRevealAfterScroll(shown, 450, 450)).toBe(shown);
     expect(headerRevealAfterScroll(shown, 450, 450.5)).toBe(shown);
     expect(headerRevealAfterScroll(shown, 450, 449.5)).toBe(shown);
+    expect(headerRevealAfterScroll(shown, 450, 450 + HEADER_SCROLL_THRESHOLD)).toBe(shown);
+    expect(headerRevealAfterScroll(shown, 450, 450 - HEADER_SCROLL_THRESHOLD)).toBe(shown);
   }
 });
 
 afterEach(() => { vi.unstubAllGlobals(); Platform.OS = 'android'; });
 
-function mount(positions?: Parameters<typeof useTitleBlockVisibility>[1]) {
+type Frame = (cb: (x: number, y: number, width: number, height: number) => void) => void;
+
+function mount(positions?: Parameters<typeof useTitleBlockVisibility>[1], geometry?: {
+  block(expanded: boolean): number; header(expanded: boolean): number;
+}) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   let current!: ReturnType<typeof useTitleBlockVisibility>;
   let renders = 0;
@@ -39,8 +45,10 @@ function mount(positions?: Parameters<typeof useTitleBlockVisibility>[1]) {
   let tree!: ReturnType<typeof create>;
   act(() => { tree = create(React.createElement(Header)); });
   // The real title block stays at the oldest end of the transcript.
-  current.blockRef.current = { measureInWindow: (cb: (x: number, y: number, width: number, height: number) => void) => cb(0, top, 390, 120) } as never;
-  current.barRef.current = { measureInWindow: (cb: (x: number, y: number, width: number, height: number) => void) => cb(0, 0, 390, 50) } as never;
+  const block: Frame = (cb) => cb(0, geometry ? geometry.block(current.expanded) : top, 390, 120);
+  const header: Frame = (cb) => cb(0, 0, 390, geometry ? geometry.header(current.expanded) : 50);
+  current.blockRef.current = { measureInWindow: block } as never;
+  current.barRef.current = { measureInWindow: header } as never;
   act(() => current.onBarLayout());
   return {
     get current() { return current; },
@@ -73,7 +81,7 @@ it.each(['android', 'web'] as const)('%s inverted list: reverses in mid-transcri
   expect(header.current.expanded).toBe(false);
   scroll(790);
   expect(header.current.expanded).toBe(false);
-  scroll(796);
+  scroll(800);
   expect(header.current.expanded).toBe(true);
   scroll(200, false);
   expect(header.current.expanded).toBe(true);
@@ -84,6 +92,80 @@ it.each(['android', 'web'] as const)('%s inverted list: reverses in mid-transcri
   scroll(210);
   scroll(220);
   expect(header.renders).toBe(topRenders);
+  header.unmount();
+  positions.dispose();
+});
+
+it.each(['android', 'web'] as const)('%s: one slow scroll changes the header once each way, though the full header moves the block and the viewport', (platform) => {
+  Platform.OS = platform;
+  const positions = createTranscriptScrubberStore();
+  const full = 120; // The full header's height under the bar.
+  let reader = 0; // How far the reader has scrolled toward older messages.
+  // The block sits just above the bar's bottom edge. The full header grows
+  // the header and pushes the transcript, block included, down by its height.
+  const header = mount(positions, {
+    block: (expanded) => -150 + reader + (expanded ? full : 0),
+    header: (expanded) => 50 + (expanded ? full : 0),
+  });
+  const changes = { expanded: 0, collapsed: 0 };
+  let seen = { expanded: header.current.expanded, collapsed: header.current.collapsed };
+  const frame = () => {
+    // The shrunken viewport moves the tail offset by the full header's height.
+    const expanded = header.current.expanded;
+    act(() => positions.observeScroll({
+      contentOffset: { y: 1000 + reader + (expanded ? full : 0) },
+      contentSize: { height: 4000 }, layoutMeasurement: { height: expanded ? 600 - full : 600 },
+    }));
+    if (header.current.expanded !== seen.expanded) changes.expanded++;
+    if (header.current.collapsed !== seen.collapsed) changes.collapsed++;
+    seen = { expanded: header.current.expanded, collapsed: header.current.collapsed };
+  };
+  frame();
+  expect(header.current.collapsed).toBe(true);
+  // A slow scroll toward older messages, with the small reverse moves of a fling.
+  for (let step = 1; step <= 50; step++) {
+    reader += step % 5 === 0 ? -4 : 2;
+    frame();
+  }
+  expect(header.current.expanded).toBe(true);
+  expect(changes).toEqual({ expanded: 1, collapsed: 0 });
+  for (let step = 1; step <= 50; step++) {
+    reader += step % 5 === 0 ? 4 : -2;
+    frame();
+  }
+  expect(header.current.expanded).toBe(false);
+  expect(changes).toEqual({ expanded: 2, collapsed: 0 });
+  header.unmount();
+  positions.dispose();
+});
+
+it.each(['android', 'web'] as const)('%s: a full header that re-pins the list to its newest message does not read as a scroll back', (platform) => {
+  Platform.OS = platform;
+  const positions = createTranscriptScrubberStore();
+  let reader = 0; // How far the reader has scrolled from the newest message.
+  const header = mount(positions, { block: () => -5000, header: (expanded) => 50 + (expanded ? 72 : 0) });
+  let shown = header.current.expanded;
+  let changes = 0;
+  const frame = () => {
+    act(() => positions.observeScroll({
+      contentOffset: { y: reader }, contentSize: { height: 9000 },
+      layoutMeasurement: { height: header.current.expanded ? 528 : 600 },
+    }));
+    if (header.current.expanded !== shown) {
+      changes++;
+      shown = header.current.expanded;
+      // The resized list keeps its newest message in place: offset back to 0.
+      reader = 0;
+      frame();
+    }
+  };
+  frame();
+  for (let step = 1; step <= 30; step++) {
+    reader += 3;
+    frame();
+  }
+  expect(header.current.expanded).toBe(true);
+  expect(changes).toBe(1);
   header.unmount();
   positions.dispose();
 });

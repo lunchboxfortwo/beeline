@@ -60,8 +60,11 @@ export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, open
     const lineHeight = typeStyle('meta', useTextSize()).lineHeight;
     const activity = threadActivityLabel({ state: h.activityState ?? h.state, workingAgentName: h.workingAgentName });
     return (
-        <YStack backgroundColor="raised" borderBottomWidth={1} borderColor="stroke" testID="corner-session-header">
-            <YStack ref={barRef as never} onLayout={onBarLayout}>
+        // The title block counts as away once it is under this whole header,
+        // the full header included, so revealing it cannot bring the block back.
+        <YStack ref={barRef as never} onLayout={onBarLayout}
+            backgroundColor="raised" borderBottomWidth={1} borderColor="stroke" testID="corner-session-header">
+            <YStack>
                 {safeTop ? <SafeTop fill="raised" /> : null}
                 <XStack paddingHorizontal="4" paddingVertical="1" gap="2" alignItems="center" testID="thread-header">
                     {back ? <Btn kind="icon" label="Back" onPress={back} testID="chat-back"><Glyph icon={ArrowLeft} /></Btn> : null}
