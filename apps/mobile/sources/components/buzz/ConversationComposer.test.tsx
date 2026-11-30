@@ -3,7 +3,19 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 
-vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} }, Linking: {} }));
+vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} }, findNodeHandle: () => 42, Linking: {} }));
+const nativeChanges = vi.hoisted(() => ({
+  count: { value: -1, get() { return this.value; } },
+  handle: undefined as undefined | ((event: { eventCount: number }) => void),
+  registration: { workletEventHandler: { registerForEvents: vi.fn(), unregisterFromEvents: vi.fn() } },
+}));
+vi.mock('react-native-reanimated', () => ({
+  useSharedValue: () => nativeChanges.count,
+  useEvent: (handle: typeof nativeChanges.handle) => {
+    nativeChanges.handle = handle;
+    return nativeChanges.registration;
+  },
+}));
 vi.mock('tamagui', () => ({ YStack: 'YStack', useTheme: () => ({}) }));
 const settings = vi.hoisted(() => ({ size: 16, scale: 1 }));
 vi.mock('@/ui/window-dimensions', () => ({ useWindowDimensions: () => ({ fontScale: settings.scale }) }));
@@ -80,5 +92,52 @@ it('ignores native size reports from the input consumed by send', () => {
   oldSize({ nativeEvent: { contentSize: { height: 84 } } });
   input().props.onContentSizeChange({ nativeEvent: { contentSize: { height: 26 } } });
   expect(onContentSizeChange.mock.calls.map(([event]) => event.nativeEvent.contentSize.height)).toEqual([26]);
+  act(() => tree.unmount());
+});
+
+it('retains the input across sends and accepts the next native edit immediately', () => {
+  Platform.OS = 'android';
+  let revision = 0;
+  const onChangeText = vi.fn();
+  const nativeRevision: { current: number; captureNativeChanges?(): void } = { current: 0 };
+  const render = () => <ConversationComposer {...props} inputRevision={revision}
+    nativeInputRevision={nativeRevision} isInputRevisionCurrent={input => input === revision} onChangeText={onChangeText} />;
+  let tree: ReturnType<typeof create>;
+  act(() => { tree = create(render()); });
+  const input = () => tree.root.findByType('NativeTypeInput' as any);
+  const original = input();
+  for (let send = 0; send < 2; send++) {
+    nativeChanges.handle!({ eventCount: send * 2 });
+    nativeRevision.captureNativeChanges!();
+    revision++;
+    act(() => tree.update(render()));
+    expect(input() === original).toBe(true);
+    const stale = { nativeEvent: { eventCount: send * 2, text: 'sent' } };
+    input().props.onChange(stale);
+    input().props.onChange({ nativeEvent: { eventCount: send * 2 + 1, text: 'n' } });
+  }
+  expect(onChangeText.mock.calls).toEqual([['n'], ['n']]);
+  act(() => tree.unmount());
+});
+
+it('shrinks the web textarea in the deletion commit and reports each size once', () => {
+  Platform.OS = 'web';
+  let lines = 4;
+  const textarea = {
+    style: { height: '' }, scrollWidth: 300,
+    get scrollHeight() { return Math.max(parseInt(this.style.height), lines * 20); },
+  };
+  const onContentSizeChange = vi.fn();
+  const render = () => <ConversationComposer {...props} height={80} value={Array(lines).fill('line').join('\n')}
+    onContentSizeChange={onContentSizeChange} />;
+  let tree: ReturnType<typeof create>;
+  act(() => { tree = create(render(), { createNodeMock: (element: React.ReactElement) =>
+    element.type === 'NativeTypeInput' ? textarea : null }); });
+  expect(textarea.style.height).toBe('80px');
+  lines = 1;
+  act(() => tree.update(render()));
+  act(() => tree.update(render()));
+  expect(textarea.style.height).toBe('26px');
+  expect(onContentSizeChange.mock.calls.map(([event]) => event.nativeEvent.contentSize.height)).toEqual([80, 26]);
   act(() => tree.unmount());
 });

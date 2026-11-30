@@ -73,6 +73,7 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     let pending!: ReturnType<typeof send>;
     await act(async () => {
       pending = send();
+      if (!ready) expect(inputRef.current).toBe('');
       if (ready) expect(sendingWrites).not.toHaveBeenCalled();
     });
     expect(tree.root.findByType('p').props.children).toBe('Hello agent');

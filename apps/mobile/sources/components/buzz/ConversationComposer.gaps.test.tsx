@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 
 // Every gap in the composer card is 8 px: reply to buttons, reply to file
 // thumbnails, and file thumbnails to buttons. The quote reply draws no line.
+vi.mock('react-native-reanimated', () => ({ useEvent: () => ({}), useSharedValue: () => ({ value: -1 }) }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} }, Linking: {} }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());

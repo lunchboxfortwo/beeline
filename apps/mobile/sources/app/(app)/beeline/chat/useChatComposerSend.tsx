@@ -21,7 +21,7 @@ import { looksLikeCornerOpenIntent, type RepoCandidate } from '@/buzz/room-repo-
 import { type PickedChatAttachment } from '@/buzz/chat-attachment';
 import { prepareMessageReply, type MessageReplyDisplayTarget, type MessageReplyTarget } from '@/buzz/message-reply';
 import { type RoomRosterParticipant } from '@/buzz/room-participants';
-import { type DictatedSend } from '@/components/buzz/ConversationComposer';
+import { type ComposerInputRevision, type DictatedSend } from '@/components/buzz/ConversationComposer';
 import { MessageShortcut, NO_SELECTED_MENTIONS, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 
 type Props = [
@@ -65,7 +65,7 @@ type Props = [
   decodedId: string,
   reconcileOptimistic: (optimisticId: string, eventId: string) => void,
   activeComposerDraftRef: React.RefObject<import("@/buzz/text-draft-store").TextDraft<string>>,
-  composerInputRevisionRef: React.RefObject<number>,
+  composerInputRevisionRef: ComposerInputRevision,
   composerRef: React.RefObject<TextInput | null>,
   setComposerInputRevision: React.Dispatch<React.SetStateAction<number>>,
   setComposerHeight: React.Dispatch<React.SetStateAction<number>>,
@@ -169,8 +169,7 @@ export function useChatComposerSend([
         activePendingAttachments.every(attachment => attachmentUploader.state(attachment) === 'uploaded');
       const updateSendStatus = () => confirmation.begin(addressesAgent);
       if (!listPreview && !filesReady) updateSendStatus();
-      // Empties the composer of what this send took. Runs once: early for an
-      // attachment send that still has to upload, otherwise after enqueue.
+      // Empties the composer of what this send took. Runs once when its first row appears.
       const submittedDraft = composerDraft.value;
       let composerCleared = false;
       const clearComposer = () => {
@@ -181,6 +180,7 @@ export function useChatComposerSend([
         if (draftCleared) {
           const nextInputRevision = composerInputRevisionRef.current + 1;
           composerInputRevisionRef.current = nextInputRevision;
+          composerInputRevisionRef.captureNativeChanges?.();
           // Reconcile only the remaining draft, including typing appended during send.
           if (!composerDraft.value) composerRef.current?.clear();
           inputTextRef.current = composerDraft.value;
@@ -198,17 +198,17 @@ export function useChatComposerSend([
       // files and reply target back. Text typed since then is kept as is.
       let messageCommitted = false;
       let composerRestored = false;
-      const restoreComposer = () => {
+      const restoreComposer = (text = submittedDraft) => {
         if (!composerCleared || messageCommitted || activeComposerDraftRef.current !== composerDraft) return false;
         messageCommitted = true;
         composerRestored = true;
-        if (!composerDraft.value && submittedDraft) {
-          composerDraft.set(submittedDraft);
-          inputTextRef.current = submittedDraft;
+        if (!composerDraft.value && text) {
+          composerDraft.set(text);
+          inputTextRef.current = text;
           const nextInputRevision = composerInputRevisionRef.current + 1;
           composerInputRevisionRef.current = nextInputRevision;
           setComposerInputRevision(nextInputRevision);
-          setInputSelection({ start: submittedDraft.length, end: submittedDraft.length });
+          setInputSelection({ start: text.length, end: text.length });
         }
         replacePendingAttachments((current) => [
           ...activePendingAttachments.filter((attachment) => !current.includes(attachment)),
@@ -225,60 +225,58 @@ export function useChatComposerSend([
       // frame on a cold Android device.
       // Each viewport inserts its provisional row before preparation.
       const provisionalId = filesReady ? null : `pending:${Date.now()}:${Math.random()}`;
-      if (provisionalId) {
-        const provisional = {
-          id: provisionalId,
-          ...(activePendingAttachments.length ? {
-            attachmentUploadPending: true,
-            attachments: activePendingAttachments.map(({ uri, name, mimeType, size }) => ({ url: uri, name, mimeType, size })),
-          } : {}),
-          text,
-          isUser: true,
-          timestamp: Math.floor(Date.now() / 1_000),
-          authorIdentity: roomSurface?.viewer.identity ?? {
-            pubkey: userPubkey,
-            kind: 'human',
-            name: fallbackMemberName(userPubkey),
-          },
-          pubkey: userPubkey,
-          ...(mentionedPubkeys.length ? { mentionPubkeys: mentionedPubkeys } : {}),
-          ...(preparedReply?.reference ? { replyToId: preparedReply.reference.eventId } : {}),
-        } satisfies ChatDisplayMessage;
-        if (listPreview) {
-          // Only the list's new cell renders now. Window resets, status and
-          // the Room-wide projections wait until native layout and a frame.
-          const painted = sendPreview.show(provisional);
-          scrollController.request({ kind: 'newest' });
-          await painted;
-          updateSendStatus();
-          landAtOwnSend(provisionalId);
-        } else {
-          addMessages([provisional]);
-          landAtOwnSend(provisionalId);
-          // Files still uploading: the composer empties in the same frame as
-          // the Loading… row instead of after the upload.
-          if (activePendingAttachments.length && !sendShortcut) {
-            releaseUploads = attachmentUploader.hold(activePendingAttachments);
-            clearComposer();
-          }
-          await yieldToNextPaint();
-        }
-      }
-      // Repository guidance is optional; the agent must still receive the request.
-      if (
-        !isDirectMessage &&
-        !isCorner &&
-        ((!roomRepository && roomRepositoryResolved) || roomRepoAccessIssue) &&
-        looksLikeCornerOpenIntent(rawText)
-      ) {
-        setCornerOpenRepoPrompt(true);
-        if (activeCommunityId && roomRepoCandidates.length === 0 && transport) {
-          if (githubScope) void readGitHubAccess(transport, githubScope, true)
-            .catch(() => undefined);
-        }
-      }
       let preparedEvent: Awaited<ReturnType<BuzzRigTransport['composeMessage']>> | undefined;
       try {
+        if (provisionalId) {
+          const provisional = {
+            id: provisionalId,
+            ...(activePendingAttachments.length ? {
+              attachmentUploadPending: true,
+              attachments: activePendingAttachments.map(({ uri, name, mimeType, size }) => ({ url: uri, name, mimeType, size })),
+            } : {}),
+            text,
+            isUser: true,
+            timestamp: Math.floor(Date.now() / 1_000),
+            authorIdentity: roomSurface?.viewer.identity ?? {
+              pubkey: userPubkey,
+              kind: 'human',
+              name: fallbackMemberName(userPubkey),
+            },
+            pubkey: userPubkey,
+            ...(mentionedPubkeys.length ? { mentionPubkeys: mentionedPubkeys } : {}),
+            ...(preparedReply?.reference ? { replyToId: preparedReply.reference.eventId } : {}),
+          } satisfies ChatDisplayMessage;
+          if (activePendingAttachments.length && !sendShortcut) {
+            releaseUploads = attachmentUploader.hold(activePendingAttachments);
+          }
+          clearComposer();
+          if (listPreview) {
+            // Only the list's new cell renders now. Window resets, status and
+            // the Room-wide projections wait until native layout and a frame.
+            const painted = sendPreview.show(provisional);
+            scrollController.request({ kind: 'newest' });
+            await painted;
+            updateSendStatus();
+            landAtOwnSend(provisionalId);
+          } else {
+            addMessages([provisional]);
+            landAtOwnSend(provisionalId);
+            await yieldToNextPaint();
+          }
+        }
+        // Repository guidance is optional; the agent must still receive the request.
+        if (
+          !isDirectMessage &&
+          !isCorner &&
+          ((!roomRepository && roomRepositoryResolved) || roomRepoAccessIssue) &&
+          looksLikeCornerOpenIntent(rawText)
+        ) {
+          setCornerOpenRepoPrompt(true);
+          if (activeCommunityId && roomRepoCandidates.length === 0 && transport) {
+            if (githubScope) void readGitHubAccess(transport, githubScope, true)
+              .catch(() => undefined);
+          }
+        }
         // A warm/partial snapshot can paint before the hydration effect has
         // published its transport state. Sending is still a valid operation:
         // construct the monolith transport on demand rather than
@@ -294,7 +292,7 @@ export function useChatComposerSend([
         const dictationCancelled = () => {
           if (!dictated?.cancelled) return false;
           confirmation.cancelled();
-          restoreComposer();
+          restoreComposer(dictated.removeDictation?.(submittedDraft) ?? submittedDraft);
           if (provisionalId) {
             sendPreview.remove(preparedEvent?.id ?? provisionalId);
             removeOptimistic(preparedEvent?.id ?? provisionalId);
