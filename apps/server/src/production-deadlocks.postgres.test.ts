@@ -23,6 +23,8 @@ import { PostgresLiveListener } from './postgres-live.js';
 import { ensureSystemIdentity } from './system-line.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { HelperDaemonService } from './test-fixtures/helper-daemon.js';
+import { closeAgentAsk } from './agent-open-asks.js';
+import type { SqlDatabase } from './database.js';
 
 const url = process.env.BEELINE_COMMAND_TEST_POSTGRES_URL;
 if (url && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname))
@@ -448,4 +450,155 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
       await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [id]);
     }
   });
+
+  // PR #321 deadlock regression: quote-reply settlement in maintain_needs_you_marks
+  // and answerChoice / skipChoice / closeAgentAsk must lock the asking message row
+  // before room_choices and needs_you_marks so concurrent settlements from separate
+  // clients serialize without PostgreSQL 40P01 deadlocks or duplicate decisions.
+  it.each(['answerChoice', 'skipChoice', 'closeAgentAsk'] as const)(
+    'blocked-choice-lock-order: concurrent quote-reply and %s serialize without deadlock in both directions',
+    async (action) => {
+      const pid = async (db: PostgresDatabase) =>
+        (await db.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]!.pid;
+      const [firstBackend, secondBackend] = [await pid(first), await pid(second)];
+
+      const seedBlockerChoice = async () => {
+        const threadId = randomUUID();
+        await first.query(
+          `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name)
+           VALUES($1,$2,$3,$4,'Choice lock proof')`,
+          [threadId, workspace, room, agent],
+        );
+        await first.query('INSERT INTO corner_facts(corner_id) VALUES($1)', [threadId]);
+        const daemon = new HelperDaemonService(first, new LiveHub());
+        const sent = await daemon.execute(
+          'message',
+          {
+            roomId: threadId,
+            type: 'blocked',
+            text: 'Choose an emulator policy.',
+            ask: { question: 'Which emulator policy?', options: ['Stop and start', 'Keep pause'] },
+          },
+          agent,
+        );
+        const choiceId = (
+          await first.query<{ id: string }>(
+            'SELECT id FROM room_choices WHERE message_id=$1',
+            [sent.messageId],
+          )
+        ).rows[0]!.id;
+        return { threadId, messageId: sent.messageId!, choiceId };
+      };
+
+      const runAction = (db: SqlDatabase, choiceId: string, messageId: string) => {
+        const phone = new PhoneService(db, 'http://test');
+        if (action === 'answerChoice')
+          return phone.execute('answerChoice', { choiceId, optionId: 'A' }, owner);
+        if (action === 'skipChoice')
+          return phone.execute('skipChoice', { choiceId }, owner);
+        return closeAgentAsk(db, agent, { messageId, reason: 'withdrawn' });
+      };
+
+      const pauseAfterSql = (
+        db: PostgresDatabase,
+        match: string,
+        onPaused: () => Promise<void>,
+      ): SqlDatabase => {
+        let paused = false;
+        const wrap = (inner: SqlDatabase): SqlDatabase => ({
+          ...inner,
+          query: async (sql, values, preparedName) => {
+            const result = await inner.query(sql, values, preparedName);
+            if (!paused && sql.includes(match)) {
+              paused = true;
+              await onPaused();
+            }
+            return result;
+          },
+          transaction: (work) => inner.transaction((tx) => work(wrap(tx))),
+        });
+        return wrap(db);
+      };
+
+      // Direction 1: answerChoice/skipChoice/closeAgentAsk locks the asking message first;
+      // quote-reply queues behind it without deadlocking.
+      const dir1 = await seedBlockerChoice();
+      try {
+        const phone2 = new PhoneService(second, 'http://test');
+        const contenders: Promise<unknown>[] = [];
+        const matchSql = action === 'closeAgentAsk'
+          ? 'SELECT id FROM messages WHERE id=$1 FOR UPDATE'
+          : 'FROM room_choices WHERE id::text=$1 FOR UPDATE';
+        const wrappedFirst = pauseAfterSql(first, matchSql, async () => {
+          const reply = phone2.execute(
+            'sendRoomReply',
+            { roomId: dir1.threadId, parentMessageId: dir1.messageId, text: 'Go with A.' },
+            owner,
+          );
+          contenders.push(reply);
+          void reply.catch(() => {});
+          await waiting(observer, secondBackend, firstBackend);
+        });
+        const firstOutcome = await Promise.allSettled([
+          runAction(wrappedFirst, dir1.choiceId, dir1.messageId),
+        ]);
+        const secondOutcome = await Promise.allSettled(contenders);
+        for (const outcome of [...firstOutcome, ...secondOutcome]) {
+          expect(outcome.status, outcome.status === 'rejected' ? String(outcome.reason) : '').toBe('fulfilled');
+        }
+        const expectedStatus = action === 'answerChoice' ? 'answered' : action === 'skipChoice' ? 'skipped' : 'closed';
+        expect(
+          (await first.query('SELECT status FROM room_choices WHERE id=$1', [dir1.choiceId])).rows,
+        ).toEqual([{ status: expectedStatus }]);
+        expect(
+          (await first.query('SELECT cleared_at IS NOT NULL cleared FROM needs_you_marks WHERE message_id=$1', [dir1.messageId])).rows,
+        ).toEqual([{ cleared: true }]);
+      } finally {
+        await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [dir1.threadId]);
+      }
+
+      // Direction 2: quote-reply locks the asking message and settles the choice first;
+      // answerChoice/skipChoice/closeAgentAsk queues behind it without deadlocking, and
+      // answerChoice/skipChoice is cleanly rejected as already decided.
+      const dir2 = await seedBlockerChoice();
+      try {
+        const contenders: Promise<unknown>[] = [];
+        const wrappedFirst = pauseAfterSql(first, 'INSERT INTO messages(', async () => {
+          const competing = runAction(second, dir2.choiceId, dir2.messageId);
+          contenders.push(competing);
+          void competing.catch(() => {});
+          await waiting(observer, secondBackend, firstBackend);
+        });
+        const phone1 = new PhoneService(wrappedFirst, 'http://test');
+        const [replyOutcome] = await Promise.allSettled([
+          phone1.execute(
+            'sendRoomReply',
+            { roomId: dir2.threadId, parentMessageId: dir2.messageId, text: 'Go with C.' },
+            owner,
+          ),
+        ]);
+        const [competingOutcome] = await Promise.allSettled(contenders);
+        expect(replyOutcome!.status, replyOutcome!.status === 'rejected' ? String(replyOutcome!.reason) : '').toBe('fulfilled');
+        if (action === 'closeAgentAsk') {
+          expect(competingOutcome!.status).toBe('fulfilled');
+        } else {
+          expect(competingOutcome!.status).toBe('rejected');
+          const reason = (competingOutcome as PromiseRejectedResult).reason as { code?: string; message?: string };
+          expect(reason.code).not.toBe('40P01');
+          expect(reason.message).toContain('already decided');
+        }
+        expect(
+          (await first.query('SELECT status FROM room_choices WHERE id=$1', [dir2.choiceId])).rows,
+        ).toEqual([{ status: 'closed' }]);
+        expect(
+          (await first.query("SELECT card->>'status' status FROM messages WHERE id=$1", [dir2.messageId])).rows,
+        ).toEqual([{ status: 'closed' }]);
+        expect(
+          (await first.query('SELECT cleared_reason FROM needs_you_marks WHERE message_id=$1', [dir2.messageId])).rows,
+        ).toEqual([{ cleared_reason: 'answered' }]);
+      } finally {
+        await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [dir2.threadId]);
+      }
+    },
+  );
 });

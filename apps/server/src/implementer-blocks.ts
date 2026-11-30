@@ -42,8 +42,13 @@ export async function closeBlock(db:SqlDatabase,actor:string,id:string,reason:st
     SELECT room.id corner,room.workspace_id workspace,room.parent_id parent
     FROM messages message LEFT JOIN messages parent_block ON parent_block.id=message.block_parent_id
     JOIN rooms room ON room.id=COALESCE(message.block_corner_id,parent_block.block_corner_id)
-    JOIN corner_facts fact ON fact.corner_id=room.id WHERE message.id=$1 FOR UPDATE OF message,room,fact`,[id])).rows[0];
+    JOIN corner_facts fact ON fact.corner_id=room.id WHERE message.id=$1`,[id])).rows[0];
   if(!block) return false;
+  // Lock corner_facts -> rooms -> messages -> room_choices to match queueMessage and choice settlement.
+  await db.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE',[block.corner]);
+  await db.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE',[block.corner]);
+  const locked=(await db.query('SELECT id FROM messages WHERE id=$1 FOR UPDATE',[id])).rows[0];
+  if(!locked) return false;
   const member=(await db.query(`SELECT 1 FROM identities person
     JOIN memberships member ON member.identity_id=person.id AND member.workspace_id=$2 AND member.room_id IS NULL AND member.removed_at IS NULL
     WHERE person.id=$1 AND EXISTS(SELECT 1 FROM room_access access WHERE access.room_id=$3 AND access.identity_id=$1 AND access.removed_at IS NULL)`,[actor,block.workspace,block.parent])).rows[0];
@@ -70,9 +75,15 @@ export async function supersedeOpenBlocks(
   replacementId: string,
   openIds: readonly string[],
 ): Promise<string[]> {
-  const replaced = openIds.filter((id) => id !== replacementId);
+  const replaced = [...new Set(openIds.filter((id) => id !== replacementId))].sort();
   if (!replaced.length) return [];
   const note = `superseded by ${replacementId}`;
+  // Lock messages -> room_choices -> needs_you_marks in deterministic ID order.
+  await db.query('SELECT id FROM messages WHERE id=ANY($1::text[]) ORDER BY id FOR UPDATE', [replaced]);
+  await db.query(
+    `SELECT id FROM room_choices WHERE message_id=ANY($1::text[]) AND mode='question' AND status='open' ORDER BY id FOR UPDATE`,
+    [replaced],
+  );
   await db.query(
     `UPDATE messages SET ask_closed_reason=COALESCE(ask_closed_reason,$2),ask_closed_by=COALESCE(ask_closed_by,$3)
      WHERE id=ANY($1::text[]) AND ask_closed_reason IS NULL`,
