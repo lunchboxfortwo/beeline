@@ -1,0 +1,70 @@
+[
+  {
+    "id": "phone-bone",
+    "label": "Phone 390×844 · Bone (Light)",
+    "metrics": {
+      "readMediaMetadataCalls": 0,
+      "mediaFetchCalls": 1,
+      "createObjectUrlCalls": 1,
+      "revokeObjectUrlCalls": 0,
+      "warmPeekHitOnRemount": true,
+      "warmRemountSawLoading": false,
+      "firstBlobUrl": "blob:http://127.0.0.1:38473/de0dc2bb-541c-4435-9fb4-2da4e3cc88d7",
+      "remountBlobUrl": "blob:http://127.0.0.1:38473/de0dc2bb-541c-4435-9fb4-2da4e3cc88d7",
+      "domImgSrc": "blob:http://127.0.0.1:38473/de0dc2bb-541c-4435-9fb4-2da4e3cc88d7",
+      "domNaturalWidth": 512,
+      "domNaturalHeight": 512
+    }
+  },
+  {
+    "id": "phone-obsidian",
+    "label": "Phone 390×844 · Obsidian (Dark)",
+    "metrics": {
+      "readMediaMetadataCalls": 0,
+      "mediaFetchCalls": 1,
+      "createObjectUrlCalls": 1,
+      "revokeObjectUrlCalls": 0,
+      "warmPeekHitOnRemount": true,
+      "warmRemountSawLoading": false,
+      "firstBlobUrl": "blob:http://127.0.0.1:38473/3c3495ba-03b7-4fdc-b3ec-726a9950a0d1",
+      "remountBlobUrl": "blob:http://127.0.0.1:38473/3c3495ba-03b7-4fdc-b3ec-726a9950a0d1",
+      "domImgSrc": "blob:http://127.0.0.1:38473/3c3495ba-03b7-4fdc-b3ec-726a9950a0d1",
+      "domNaturalWidth": 512,
+      "domNaturalHeight": 512
+    }
+  },
+  {
+    "id": "desktop-bone",
+    "label": "Desktop Web 1440×900 · Bone (Light)",
+    "metrics": {
+      "readMediaMetadataCalls": 0,
+      "mediaFetchCalls": 1,
+      "createObjectUrlCalls": 1,
+      "revokeObjectUrlCalls": 0,
+      "warmPeekHitOnRemount": true,
+      "warmRemountSawLoading": false,
+      "firstBlobUrl": "blob:http://127.0.0.1:38473/744e2602-3277-488d-8b0c-161511877c0b",
+      "remountBlobUrl": "blob:http://127.0.0.1:38473/744e2602-3277-488d-8b0c-161511877c0b",
+      "domImgSrc": "blob:http://127.0.0.1:38473/744e2602-3277-488d-8b0c-161511877c0b",
+      "domNaturalWidth": 512,
+      "domNaturalHeight": 512
+    }
+  },
+  {
+    "id": "desktop-obsidian",
+    "label": "Desktop Web 1440×900 · Obsidian (Dark)",
+    "metrics": {
+      "readMediaMetadataCalls": 0,
+      "mediaFetchCalls": 1,
+      "createObjectUrlCalls": 1,
+      "revokeObjectUrlCalls": 0,
+      "warmPeekHitOnRemount": true,
+      "warmRemountSawLoading": false,
+      "firstBlobUrl": "blob:http://127.0.0.1:38473/ee384e4a-d0ba-4415-8dc2-b27da0e16597",
+      "remountBlobUrl": "blob:http://127.0.0.1:38473/ee384e4a-d0ba-4415-8dc2-b27da0e16597",
+      "domImgSrc": "blob:http://127.0.0.1:38473/ee384e4a-d0ba-4415-8dc2-b27da0e16597",
+      "domNaturalWidth": 512,
+      "domNaturalHeight": 512
+    }
+  }
+]

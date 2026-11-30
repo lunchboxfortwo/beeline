@@ -165,14 +165,20 @@ describe('owned immutable native byte disk', () => {
   });
   // The native adapter receives real 25MiB views; the virtual filesystem
   // records resident and atomic temporary sizes independently of the codec.
-  it('keeps resident plus atomic temporary bytes below128MiB, including same-key replacement', async () => {
-    const store = createArtifactByteStore(); const bytes = new Uint8Array(25 * 1024 * 1024);
+  it('keeps resident plus atomic temporary bytes below128MiB, including same-key replacement, and notifies onDelete for evicted keys', async () => {
+    const onDelete = vi.fn();
+    const store = createArtifactByteStore(undefined, onDelete); const bytes = new Uint8Array(25 * 1024 * 1024);
     for (let i = 0; i < 5; i++) await store.set(`key-${i}`, bytes);
     await store.set('key-0', bytes); // old file must leave before the new temp is written.
     await store.set('small', new Uint8Array(4 * 1024 * 1024));
     expect(mocks.peak).toBeLessThanOrEqual(128 * 1024 * 1024);
     expect(await store.localUri('key-1')).toBeNull(); expect(await store.localUri('key-0')).not.toBeNull();
+    expect(onDelete).toHaveBeenCalledWith(['key-1']);
     await expect(store.set('oversized', new Uint8Array(25 * 1024 * 1024 + 1))).rejects.toThrow('budget');
+    await store.remove('key-0');
+    expect(onDelete).toHaveBeenCalledWith(['key-0']);
+    await store.clear();
+    expect(onDelete).toHaveBeenCalledWith(null);
   }, 30_000);
 
   it('an invalid index cannot restore caller-controlled paths or touch files outside its owned cache', async () => {

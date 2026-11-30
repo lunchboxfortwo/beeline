@@ -7,7 +7,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { resetClientState } from '@/sync/client-reset';
 
 const host = vi.hoisted(() => ({
-  os: 'web', disk: new Map<string, Uint8Array>(), fetch: vi.fn(), operation: vi.fn(),
+  os: 'web', disk: new Map<string, Uint8Array>(), fetch: vi.fn(), operation: vi.fn(), recovery: 0,
 }));
 vi.mock('react-native', () => ({
   Platform: { get OS() { return host.os; } },
@@ -36,8 +36,11 @@ vi.mock('@/buzz/artifact-pdf', async importOriginal => ({
 }));
 vi.mock('@/buzz/desktop-artifact-pane', () => ({ openArtifactInDesktopWorkPane: vi.fn() }));
 vi.mock('@/buzz/viewer-conversation', () => ({ currentViewerConversation: () => null }));
-vi.mock('@/buzz/use-artifact-recovery', () => ({ useArtifactRecoveryGeneration: () => 0 }));
-vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: async () => ({ publicKey: 'reader' }) }));
+vi.mock('@/buzz/use-artifact-recovery', () => ({ useArtifactRecoveryGeneration: () => host.recovery }));
+vi.mock('@/auth/buzz-identity-storage', () => ({
+  loadBuzzIdentity: async () => ({ publicKey: 'reader' }),
+  peekBuzzViewerContext: () => ({ relayUrl: 'https://media.test', viewerPubkey: 'reader' }),
+}));
 vi.mock('@/auth/monolith-session', () => ({ monolithSession: { fetch: host.fetch } }));
 vi.mock('@/buzz/runtime-config', () => ({ getBuzzRuntimeConfig: () => ({ monolithUrl: 'https://media.test' }) }));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: host.operation }));
@@ -83,12 +86,13 @@ function install(content = html, mimeType = 'text/html', thumbnail = false) {
   const metadata = { objectId, mimeType, sha256: bytesToHex(sha256(bytes)), size: bytes.length, expiresAt: Date.now() + 60_000 };
   host.operation.mockResolvedValue({ ...metadata, ...(thumbnail ? { thumbnail: { ...metadata, objectId: '22222222-2222-4222-8222-222222222222', mimeType: 'image/png', size: 3, sha256: bytesToHex(sha256(new Uint8Array([1, 2, 3]))) } } : {}) });
   host.fetch.mockImplementation(async (url: string) => new Response(url.endsWith('22222222-2222-4222-8222-222222222222') ? new Uint8Array([1, 2, 3]) : bytes));
+  return bytes;
 }
 beforeEach(async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   resetClientState();
   await Promise.resolve();
-  host.disk.clear(); host.fetch.mockReset(); host.operation.mockReset(); host.os = 'web';
+  host.disk.clear(); host.fetch.mockReset(); host.operation.mockReset(); host.os = 'web'; host.recovery = 0;
   vi.mocked(openArtifactInDesktopWorkPane).mockReset();
   vi.mocked(Modal.show).mockClear();
   install();
@@ -120,15 +124,15 @@ describe('agent-posted artifact card previews', () => {
     expect(webview.props.onShouldStartLoadWithRequest({ url: 'https://outside.test' })).toBe(false);
   });
   it('renders an SVG post in the same script-off web sandbox', async () => {
-    install('<svg><text>Agent diagram</text></svg>', 'image/svg+xml');
-    const tree = await render({ attachment: { ...attachment, mimeType: 'image/svg+xml', name: 'diagram.svg' } });
+    const bytes = install('<svg><text>Agent diagram</text></svg>', 'image/svg+xml');
+    const tree = await render({ attachment: { ...attachment, mimeType: 'image/svg+xml', name: 'diagram.svg', size: bytes.byteLength } });
     expect(tree.root.findByType('iframe').props.srcDoc).toContain('<svg><text>Agent diagram</text></svg>');
     expect(tree.root.findByType('iframe').props.sandbox).toBe('');
   });
   it.each(['web', 'android', 'ios'])('renders a PDF post larger than the excerpt limit on %s', async os => {
     host.os = os;
-    install('%PDF-' + 'data'.repeat(8000), 'application/pdf');
-    const tree = await render({ attachment: { ...attachment, mimeType: 'application/pdf', name: 'spec.pdf' } });
+    const bytes = install('%PDF-' + 'data'.repeat(8000), 'application/pdf');
+    const tree = await render({ attachment: { ...attachment, mimeType: 'application/pdf', name: 'spec.pdf', size: bytes.byteLength } });
     if (os === 'web') expect(tree.root.findByType('iframe').props.src).toMatch(/^blob:/);
     else if (os === 'ios') expect(tree.root.findByType('WebView').props.source).toEqual({ uri: 'file:///cache/spec.pdf' });
     else {
@@ -137,14 +141,16 @@ describe('agent-posted artifact card previews', () => {
     }
     if (os !== 'ios') expect(loadPdfViewerDocument).toHaveBeenCalledWith({ pdfBase64: expect.any(String), mode: 'preview' });
     expect(host.fetch).toHaveBeenCalledTimes(1);
+    expect(host.operation).not.toHaveBeenCalled();
   });
-  it('keeps an available thumbnail without downloading the original document', async () => {
+  it('keeps an available thumbnail without downloading the original document or calling readMediaMetadata', async () => {
     install(html, 'text/html', true);
-    const tree = await render();
+    const tree = await render({ attachment: { ...attachment, thumbnailUrl: '/v1/media/22222222-2222-4222-8222-222222222222' } });
     expect(tree.root.findByProps({ testID: 'artifact-preview-snapshot' })).toBeDefined();
     expect(tree.root.findByType('img').props.src).toMatch(/^blob:/);
     expect(host.fetch).toHaveBeenCalledTimes(1);
     expect(host.fetch.mock.calls[0][0]).toContain('22222222-2222-4222-8222-222222222222');
+    expect(host.operation).not.toHaveBeenCalled();
   });
   it('does not start a hidden card preview', async () => {
     await render({ visible: false });
@@ -158,21 +164,69 @@ describe('agent-posted artifact card previews', () => {
     expect(tree.root.findAllByType('iframe')).toHaveLength(0);
     expect(tree.root.findByProps({ testID: 'artifact-preview-failed' })).toBeDefined();
   });
-  it('keeps real metadata failures visible without downloading a document', async () => {
-    host.operation.mockRejectedValue(new Error('Access denied'));
+  it('keeps download failures visible without calling readMediaMetadata', async () => {
+    host.fetch.mockRejectedValue(new Error('Access denied'));
     const tree = await render();
     expect(tree.root.findByProps({ testID: 'artifact-preview-failed' })).toBeDefined();
-    expect(host.fetch).not.toHaveBeenCalled();
+    expect(host.operation).not.toHaveBeenCalled();
   });
   it('keeps a failed single preview at the loading height, so the title and Open stay put', async () => {
     const box = (tree: ReactTestRenderer) => tree.root.findByProps({ testID: `artifact-preview-${attachment.name}` });
     const loading = await render({ visible: false });
     expect(box(loading).findByProps({ testID: 'artifact-preview-loading' }).props.height).toBe(ARTIFACT_MAX_PREVIEW_HEIGHT);
     expect(box(loading).props).toMatchObject({ height: ARTIFACT_MAX_PREVIEW_HEIGHT, justifyContent: 'center', overflow: 'hidden' });
-    host.operation.mockRejectedValue(new Error('Access denied'));
+    host.fetch.mockRejectedValue(new Error('Access denied'));
     const failed = await render();
     expect(box(failed).findByProps({ testID: 'artifact-preview-failed' })).toBeDefined();
     expect(box(failed).props).toMatchObject({ height: ARTIFACT_MAX_PREVIEW_HEIGHT, justifyContent: 'center', overflow: 'hidden' });
+  });
+  it('does not restart ready HTML or Markdown previews when parent DTO objects clone or recovery ticks', async () => {
+    const htmlTree = await render({ isDesktop: true });
+    expect(htmlTree.root.findByType('iframe')).toBeDefined();
+    expect(host.fetch).toHaveBeenCalledTimes(1);
+    host.recovery += 1;
+    await act(async () => {
+      htmlTree.update(<ArtifactCard attachment={{ ...attachment }} isDesktop />);
+    });
+    expect(htmlTree.root.findByType('iframe')).toBeDefined();
+    expect(htmlTree.root.findAllByProps({ testID: 'artifact-preview-loading' })).toHaveLength(0);
+    expect(host.fetch).toHaveBeenCalledTimes(1);
+
+    const mdBytes = install('# Notes\nReady markdown preview.', 'text/markdown');
+    const mdAttachment = { ...attachment, url: '/v1/media/77777777-7777-4777-8777-777777777777', name: 'notes.md', mimeType: 'text/markdown', size: mdBytes.byteLength };
+    let mdTree!: ReactTestRenderer;
+    await act(async () => { mdTree = create(<ArtifactCard attachment={mdAttachment} />); });
+    renderers.push(mdTree);
+    await vi.waitFor(async () => {
+      await act(async () => { await Promise.resolve(); });
+      expect(mdTree.root.findByProps({ testID: 'artifact-preview-markdown' })).toBeDefined();
+    });
+    expect(host.fetch).toHaveBeenCalledTimes(2);
+    host.recovery += 1;
+    await act(async () => {
+      mdTree.update(<ArtifactCard attachment={{ ...mdAttachment }} />);
+    });
+    expect(mdTree.root.findByProps({ testID: 'artifact-preview-markdown' })).toBeDefined();
+    expect(mdTree.root.findAllByProps({ testID: 'artifact-preview-loading' })).toHaveLength(0);
+    expect(host.fetch).toHaveBeenCalledTimes(2);
+  });
+  it('allows openingRasterWarm to mount raster cards on Frame 1 without waking hidden document cards', async () => {
+    const image = { ...attachment, name: 'warm.png', mimeType: 'image/png', size: 100 };
+    let rasterTree!: ReactTestRenderer;
+    await act(async () => {
+      rasterTree = create(<ArtifactCard attachment={image} visible={false} openingRasterWarm />);
+    });
+    renderers.push(rasterTree);
+    expect(rasterTree.root.findByType('ArtifactImage')).toBeDefined();
+
+    // Non-raster cards ignore openingRasterWarm when hidden.
+    let docTree!: ReactTestRenderer;
+    await act(async () => {
+      docTree = create(<ArtifactCard attachment={attachment} visible={false} openingRasterWarm />);
+    });
+    renderers.push(docTree);
+    expect(docTree.root.findByProps({ testID: 'artifact-preview-loading' })).toBeDefined();
+    expect(host.fetch).not.toHaveBeenCalled();
   });
   it('keeps a file with no device preview a content-sized row', async () => {
     const tree = await render({ attachment: { ...attachment, mimeType: 'application/zip', name: 'bundle.zip' }, visible: false });

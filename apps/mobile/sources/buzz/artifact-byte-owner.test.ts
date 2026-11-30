@@ -3,82 +3,170 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { resetClientState } from '@/sync/client-reset';
 import { ArtifactByteError } from './artifact-byte-error';
-const mocks = vi.hoisted(() => ({ disk: new Map<string, Uint8Array>(), origin: 'https://media.test', principal: 'ada' }));
-vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: async () => ({ publicKey: mocks.principal }) }));
+
+const mocks = vi.hoisted(() => ({
+  disk: new Map<string, Uint8Array>(),
+  origin: 'https://media.test',
+  principal: 'ada',
+}));
+
+vi.mock('@/auth/buzz-identity-storage', () => ({
+  loadBuzzIdentity: async () => ({ publicKey: mocks.principal }),
+  peekBuzzViewerContext: () => ({ relayUrl: mocks.origin, viewerPubkey: mocks.principal }),
+}));
 vi.mock('./runtime-config', () => ({ getBuzzRuntimeConfig: () => ({ monolithUrl: mocks.origin }) }));
-vi.mock('./artifact-byte-store', () => ({ createArtifactByteStore: () => ({
-  get: async (key: string) => mocks.disk.get(key) ?? null,
-  set: async (key: string, bytes: Uint8Array) => { mocks.disk.set(key, bytes); },
-  remove: async (key: string) => { mocks.disk.delete(key); }, clear: async () => { mocks.disk.clear(); },
-  revoke: async () => [], localUri: async () => 'file:///synthetic/cache.png',
-}) }));
+vi.mock('./artifact-byte-store', () => ({
+  createArtifactByteStore: () => ({
+    get: async (key: string) => mocks.disk.get(key) ?? null,
+    set: async (key: string, bytes: Uint8Array) => { mocks.disk.set(key, bytes); },
+    remove: async (key: string) => { mocks.disk.delete(key); },
+    clear: async () => { mocks.disk.clear(); },
+    revoke: async () => [],
+    localUri: async () => 'file:///synthetic/cache.png',
+  }),
+}));
+
 import { readArtifactObject, subscribeArtifactBytesPurge } from './artifact-byte-owner';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
-vi.mock('@/sync/transport/monolith-operation', () => ({monolithPhoneOperation: vi.fn()}));
-const id = '11111111-1111-4111-8111-111111111111';
-const attachment = { url: `/v1/media/${id}`, name: 'photo.png', mimeType: 'image/png', size: 3, kind: 'artifact' as const };
-const bytes = new Uint8Array([1, 2, 3]);
-const drain = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
-function install(size = 3, mimeType = 'image/png', content = bytes) {
-  vi.mocked(monolithPhoneOperation).mockResolvedValue({objectId:id, sha256:bytesToHex(sha256(content)),size,mimeType,expiresAt:Date.now()+60_000});
-}
 
-beforeEach(async () => { resetClientState(); await drain(); mocks.disk.clear(); mocks.origin = 'https://media.test'; mocks.principal = 'ada'; });
+vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn() }));
+
+const id = '11111111-1111-4111-8111-111111111111';
+const thumbId = '22222222-2222-4222-8222-222222222222';
+const bytes = new Uint8Array([1, 2, 3]);
+const digest = bytesToHex(sha256(bytes));
+const attachment = {
+  url: `/v1/media/${id}`,
+  name: 'photo.png',
+  mimeType: 'image/png',
+  size: 3,
+  sha256: digest,
+  kind: 'artifact' as const,
+};
+const drain = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+
+beforeEach(async () => {
+  resetClientState();
+  await drain();
+  mocks.disk.clear();
+  mocks.origin = 'https://media.test';
+  mocks.principal = 'ada';
+  vi.mocked(monolithPhoneOperation).mockReset();
+});
+
 describe('the shared artifact byte owner', () => {
-  it.each(['transfer', 'integrity'])('identifies a %s failure after metadata as a file failure', async kind => {
-    install();
+  it('never invokes readMediaMetadata and restores directly from local disk cache across sessions', async () => {
+    const firstRead = vi.fn(async () => bytes);
+    const first = await readArtifactObject(attachment, firstRead);
+    expect(first.bytes).toEqual(bytes);
+    expect(firstRead).toHaveBeenCalledTimes(1);
+    expect(monolithPhoneOperation).not.toHaveBeenCalled();
+
+    // Simulate a cold process restart: preserve persisted disk bytes while resetting RAM state.
+    const persisted = new Map(mocks.disk);
+    resetClientState();
+    await drain();
+    for (const [k, v] of persisted) mocks.disk.set(k, v);
+
+    const coldRestartRead = vi.fn(async () => new Uint8Array([9, 9, 9]));
+    const restored = await readArtifactObject(attachment, coldRestartRead);
+    expect(restored.bytes).toEqual(bytes);
+    expect(coldRestartRead).not.toHaveBeenCalled();
+    expect(monolithPhoneOperation).not.toHaveBeenCalled();
+  });
+
+  it.each(['transfer', 'integrity'] as const)('identifies a %s failure as an ArtifactByteError', async kind => {
     const cause = new Error('artifact fetch failed: 404');
-    const read = kind === 'transfer' ? async () => { throw cause; } : async () => new Uint8Array([3, 2, 1]);
+    const read = kind === 'transfer'
+      ? async () => { throw cause; }
+      : async () => new Uint8Array([3, 2, 1]);
     const failure = await readArtifactObject(attachment, read).catch(error => error);
     expect(failure).toBeInstanceOf(ArtifactByteError);
     if (kind === 'transfer') expect(failure.cause).toBe(cause);
     else expect(failure.message).toContain('immutable integrity check');
+    expect(monolithPhoneOperation).not.toHaveBeenCalled();
   });
-  it('retains the socket metadata failure for its existing recovery owner', async () => {
-    const cause = Object.assign(new Error('The connection closed before the server answered.'), { socketRequest: true });
-    vi.mocked(monolithPhoneOperation).mockRejectedValueOnce(cause);
-    const read = vi.fn(async () => bytes);
-    await expect(readArtifactObject(attachment, read)).rejects.toBe(cause);
-    expect(read).not.toHaveBeenCalled();
-  });
+
   it('preview, native view and save use one current immutable object flight and completion', async () => {
-    install(); let resolve!: (value: Uint8Array) => void;
+    let resolve!: (value: Uint8Array) => void;
     const read = vi.fn(() => new Promise<Uint8Array>(done => { resolve = done; }));
-    const requests = [readArtifactObject(attachment, read, { preview: true }), readArtifactObject(attachment, read), readArtifactObject(attachment, read)];
-    await drain(); expect(read).toHaveBeenCalledTimes(1); resolve(bytes); await Promise.all(requests);
-    expect((await readArtifactObject(attachment, read)).bytes).toEqual(bytes); expect(read).toHaveBeenCalledTimes(1);
+    const requests = [
+      readArtifactObject(attachment, read, { preview: true }),
+      readArtifactObject(attachment, read),
+      readArtifactObject(attachment, read),
+    ];
+    await drain();
+    expect(read).toHaveBeenCalledTimes(1);
+    resolve(bytes);
+    await Promise.all(requests);
+    expect((await readArtifactObject(attachment, read)).bytes).toEqual(bytes);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(monolithPhoneOperation).not.toHaveBeenCalled();
   });
+
   it('shares a 497 KiB image without a thumbnail across card, viewer and save', async () => {
     const content = new Uint8Array(497 * 1024).fill(137);
-    install(content.byteLength, 'image/png', content);
-    const image = { ...attachment, size: content.byteLength };
+    const image = { ...attachment, size: content.byteLength, sha256: bytesToHex(sha256(content)) };
     const read = vi.fn(async () => content);
-    const values = await Promise.all([readArtifactObject(image, read, { preview: true }),
-      readArtifactObject(image, read), readArtifactObject(image, read)]);
+    const values = await Promise.all([
+      readArtifactObject(image, read, { preview: true }),
+      readArtifactObject(image, read),
+      readArtifactObject(image, read),
+    ]);
     for (const value of values) expect(Buffer.from(value.bytes).equals(Buffer.from(content))).toBe(true);
     expect(read).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledWith(id, expect.any(AbortSignal), 25 * 1024 * 1024);
+    expect(monolithPhoneOperation).not.toHaveBeenCalled();
   });
-  it('preserves document preview behavior and explicit thumbnail requests', async () => {
-    install(32 * 1024, 'application/pdf'); const read = vi.fn(async () => bytes);
-    await expect(readArtifactObject({ ...attachment, mimeType: 'application/pdf', size: 32 * 1024 }, read, { preview: true })).rejects.toThrow('bounded preview');
-    await expect(readArtifactObject(attachment, read, { preview: true, thumbnail: true })).rejects.toThrow('bounded preview');
+
+  it('preserves document 16 KiB preview cap and explicit thumbnail requests directly from AttachmentReference', async () => {
+    const read = vi.fn(async () => bytes);
+    await expect(
+      readArtifactObject({ ...attachment, mimeType: 'application/pdf', size: 32 * 1024 }, read, { preview: true }),
+    ).rejects.toThrow('bounded preview');
+    await expect(
+      readArtifactObject({ ...attachment, mimeType: 'application/pdf', size: undefined as unknown as number }, read, { preview: true }),
+    ).rejects.toThrow('bounded preview');
+    await expect(
+      readArtifactObject(attachment, read, { preview: true, thumbnail: true }),
+    ).rejects.toThrow('bounded preview');
+    // A thumbnailUrl that points at the same objectId is not a distinct thumbnail.
+    await expect(
+      readArtifactObject({ ...attachment, thumbnailUrl: `/v1/media/${id}` }, read, { preview: true, thumbnail: true }),
+    ).rejects.toThrow('bounded preview');
     expect(read).not.toHaveBeenCalled();
+
+    // A distinct thumbnailUrl is fetched directly without readMediaMetadata.
+    const thumbResult = await readArtifactObject(
+      { ...attachment, mimeType: 'application/pdf', size: 32 * 1024, thumbnailUrl: `/v1/media/${thumbId}` },
+      read,
+      { preview: true, thumbnail: true },
+    );
+    expect(thumbResult.objectId).toBe(thumbId);
+    expect(thumbResult.useThumbnail).toBe(true);
+    expect(read).toHaveBeenCalledWith(thumbId, expect.any(AbortSignal), 25 * 1024 * 1024);
+    expect(monolithPhoneOperation).not.toHaveBeenCalled();
   });
-  it('a known large document cannot use a small legacy attachment size to start an eager preview', async () => {
-    install(32 * 1024, 'application/pdf'); const read = vi.fn(async () => bytes);
-    await expect(readArtifactObject({ ...attachment, mimeType: 'application/pdf' }, read, { preview: true })).rejects.toThrow('bounded preview');
-    expect(read).not.toHaveBeenCalled();
-  });
+
   it('identity changes purge private bytes without starting another read', async () => {
-    install(); const read=vi.fn(async()=>bytes), clear=vi.fn();
-    const stop=subscribeArtifactBytesPurge(attachment, clear);
-    await readArtifactObject(attachment,read); resetClientState(); await drain();
-    expect(clear).toHaveBeenCalled(); expect(mocks.disk.size).toBe(0); expect(read).toHaveBeenCalledTimes(1); stop();
+    const read = vi.fn(async () => bytes);
+    const clear = vi.fn();
+    const stop = subscribeArtifactBytesPurge(attachment, clear);
+    await readArtifactObject(attachment, read);
+    resetClientState();
+    await drain();
+    expect(clear).toHaveBeenCalled();
+    expect(mocks.disk.size).toBe(0);
+    expect(read).toHaveBeenCalledTimes(1);
+    stop();
   });
-  it('a view that disappears while metadata is pending starts no byte transfer', async () => {
-    install(); const controller = new AbortController(); const read = vi.fn(async () => bytes);
-    const pending = readArtifactObject(attachment, read, { signal: controller.signal }); controller.abort();
-    await expect(pending).rejects.toThrow(); expect(read).not.toHaveBeenCalled();
+
+  it('a view that disappears before loading starts no byte transfer', async () => {
+    const controller = new AbortController();
+    const read = vi.fn(async () => bytes);
+    const pending = readArtifactObject(attachment, read, { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(read).not.toHaveBeenCalled();
   });
 });

@@ -16,8 +16,19 @@ import {
   releaseArtifactImageSource,
   subscribeArtifactBytesPurge,
 } from '@/buzz/artifact-link';
+import {
+  invalidatePreparedArtifactImageUri,
+  peekPreparedArtifactImage,
+  reportPreparedArtifactImageSize,
+  retainPreparedArtifactImage,
+  type RetainedPreparedMedia,
+} from '@/buzz/prepared-media-store';
 
 type ImageSource = Awaited<ReturnType<typeof artifactImageSource>>;
+
+function imageTargetKey(attachment: AttachmentReference, fit: 'cover' | 'contain'): string {
+  return `${attachment.url}\0${attachment.thumbnailUrl ?? ''}\0${attachment.mimeType}\0${attachment.size}\0${attachment.sha256 ?? ''}\0${attachment.expired ? '1' : '0'}\0${fit}`;
+}
 
 export function ArtifactRaster({ source, fit, label, onLoadImageSize, onError, testID }: {
   source: ImageSource;
@@ -36,7 +47,10 @@ export function ArtifactRaster({ source, fit, label, onLoadImageSize, onError, t
         className={`artifact-raster artifact-raster-${fit}`}
         onLoad={({ currentTarget }) => {
           const { naturalWidth, naturalHeight } = currentTarget;
-          if (naturalWidth > 0 && naturalHeight > 0) onLoadImageSize?.(naturalWidth, naturalHeight);
+          if (naturalWidth > 0 && naturalHeight > 0) {
+            reportPreparedArtifactImageSize(source.uri, naturalWidth, naturalHeight);
+            onLoadImageSize?.(naturalWidth, naturalHeight);
+          }
         }}
         onError={onError}
         data-testid={testID}
@@ -51,7 +65,10 @@ export function ArtifactRaster({ source, fit, label, onLoadImageSize, onError, t
         const native = event?.nativeEvent;
         const width = native?.source?.width ?? native?.target?.naturalWidth ?? event?.target?.naturalWidth ?? 0;
         const height = native?.source?.height ?? native?.target?.naturalHeight ?? event?.target?.naturalHeight ?? 0;
-        if (width > 0 && height > 0) onLoadImageSize?.(width, height);
+        if (width > 0 && height > 0) {
+          reportPreparedArtifactImageSize(source.uri, width, height);
+          onLoadImageSize?.(width, height);
+        }
       }}
       onError={onError}
       resizeMode={fit}
@@ -79,11 +96,9 @@ function useArtifactRecoveryRead() {
 /**
  * A raster artifact — PNG, JPEG, GIF, WebP — painted wherever the artifact
  * appears: cropped to the card as its own thumbnail, and fitted whole in the
- * viewer and the desktop pane. The bytes come through the app's session on
- * every surface, so nothing here leans on the signed browser link; the card's
- * `Open in browser` keeps that path for the reader who wants it. It fills
- * its parent; image callers own the frame, including compact transcript
- * thumbnails.
+ * viewer and the desktop pane. Warm handles paint synchronously on Frame 1 via
+ * PreparedMediaStore.peekSync() without flashing `Loading…`; cold loads fill in
+ * asynchronously through the app's session without blocking navigation.
  */
 export function ArtifactImage({
   attachment,
@@ -97,41 +112,105 @@ export function ArtifactImage({
   testID: string;
 }) {
   const reread = useArtifactRecoveryRead();
-  const [source, setSource] = useState<ImageSource | null>(null);
-  const [failed, setFailed] = useState(false);
+  const preview = fit === 'cover';
+  const targetKey = imageTargetKey(attachment, fit);
+  const attachmentRef = useRef(attachment);
+  attachmentRef.current = attachment;
+  const [viewState, setViewState] = useState<{
+    targetKey: string;
+    source: ImageSource | null;
+    failed: boolean;
+    fromWarmCache: boolean;
+  }>(() => {
+    const peeked = peekPreparedArtifactImage(attachment, { preview });
+    return {
+      targetKey,
+      source: peeked,
+      failed: false,
+      fromWarmCache: Boolean(peeked),
+    };
+  });
+  const warmErrorRecoveryRef = useRef<(() => void) | undefined>(undefined);
+
   // A fresh Room DTO is not new byte demand. Only fields used by the byte
   // owner can replace this read; recovery only consumes a failed read's handoff.
   useEffect(() => {
     let live = true;
     let loaded: ImageSource | null = null;
+    let retained: RetainedPreparedMedia | null = null;
     const controller = new AbortController();
+    const currentAttachment = attachmentRef.current;
     reread.current = undefined;
-    const stopPurge = subscribeArtifactBytesPurge(attachment, () => {
+    warmErrorRecoveryRef.current = undefined;
+    const stopPurge = subscribeArtifactBytesPurge(currentAttachment, () => {
       reread.current = undefined;
-      controller.abort(); releaseArtifactImageSource(loaded); setSource(null); setFailed(true);
+      warmErrorRecoveryRef.current = undefined;
+      controller.abort();
+      retained?.release();
+      retained = null;
+      releaseArtifactImageSource(loaded);
+      loaded = null;
+      setViewState({ targetKey, source: null, failed: true, fromWarmCache: false });
     });
     const read = (afterRecovery = false) => {
-      setFailed(false);
-      setSource(null);
-      void artifactImageSource(attachment, { signal: controller.signal, preview: fit === 'cover' })
+      warmErrorRecoveryRef.current = undefined;
+      setViewState({ targetKey, source: null, failed: false, fromWarmCache: false });
+      void artifactImageSource(currentAttachment, { signal: controller.signal, preview })
         .then((next) => {
           loaded = next;
-          if (live && !controller.signal.aborted) setSource(next);
-          else releaseArtifactImageSource(next);
+          if (live && !controller.signal.aborted) {
+            setViewState({ targetKey, source: next, failed: false, fromWarmCache: false });
+          } else {
+            releaseArtifactImageSource(next);
+          }
         })
         .catch((cause) => {
           if (!live || controller.signal.aborted) return;
-          setFailed(cause instanceof ArtifactByteError || Boolean(appReadErrorCopy(cause)));
+          setViewState({
+            targetKey,
+            source: null,
+            failed: cause instanceof ArtifactByteError || Boolean(appReadErrorCopy(cause)),
+            fromWarmCache: false,
+          });
           if (!afterRecovery) reread.current = () => read(true);
         });
     };
-    read();
+    const warm = retainPreparedArtifactImage(currentAttachment, { preview });
+    if (warm) {
+      retained = warm;
+      warmErrorRecoveryRef.current = () => {
+        if (!live || controller.signal.aborted) return;
+        warmErrorRecoveryRef.current = undefined;
+        invalidatePreparedArtifactImageUri(warm.uri);
+        retained?.release();
+        retained = null;
+        read();
+      };
+      setViewState((previous) =>
+        previous.targetKey === targetKey && previous.source?.uri === warm.uri && !previous.failed && previous.fromWarmCache
+          ? previous
+          : { targetKey, source: { uri: warm.uri }, failed: false, fromWarmCache: true },
+      );
+    } else {
+      read();
+    }
     return () => {
       reread.current = undefined;
-      live = false; controller.abort(); stopPurge();
+      warmErrorRecoveryRef.current = undefined;
+      live = false;
+      controller.abort();
+      stopPurge();
+      retained?.release();
       releaseArtifactImageSource(loaded);
     };
-  }, [attachment.url, attachment.mimeType, attachment.size, attachment.sha256, attachment.expired, fit]);
+  }, [targetKey, preview, reread]);
+
+  // Synchronous render projection prevents recycled FlashList cells from
+  // flashing the previous row's URI for a frame before the effect runs.
+  const matching = viewState.targetKey === targetKey;
+  const source = matching ? viewState.source : peekPreparedArtifactImage(attachment, { preview });
+  const failed = matching ? viewState.failed : false;
+
   if (failed) {
     return (
       <YStack width="100%" height="100%" alignItems="center" justifyContent="center" gap="2" padding="4" testID="artifact-image-failed">
@@ -151,7 +230,13 @@ export function ArtifactImage({
     <ArtifactRaster
       label={attachment.title ?? attachment.name}
       onLoadImageSize={onLoadImageSize}
-      onError={() => setFailed(true)}
+      onError={() => {
+        if (warmErrorRecoveryRef.current) {
+          warmErrorRecoveryRef.current();
+          return;
+        }
+        setViewState({ targetKey, source: null, failed: true, fromWarmCache: false });
+      }}
       fit={fit}
       source={source}
       testID={testID}

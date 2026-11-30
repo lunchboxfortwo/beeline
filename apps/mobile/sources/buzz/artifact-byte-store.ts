@@ -11,6 +11,7 @@ const OBJECT_LIMIT = 25 * 1024 * 1024;
 type Meta = { name: string; size: number; used: number };
 type Details = { format: string };
 export type ArtifactByteStore = ImmutableByteStore & { localUri(key: string): Promise<string | null> };
+export type ArtifactByteStoreDeleteListener = (keys: readonly string[] | null) => void;
 
 /** The raw byte API already ships in runtime40. Older native cohorts retain
  * their local legacy codec; absence never selects a different transport.
@@ -60,7 +61,13 @@ class NativeArtifactByteStore implements ArtifactByteStore {
   private serial: Promise<void> = Promise.resolve();
   private initialized = false;
   private sequence = 0;
-  constructor(private readonly details: (key: string) => Details) {}
+  constructor(
+    private readonly details: (key: string) => Details,
+    private readonly onDelete?: ArtifactByteStoreDeleteListener,
+  ) {}
+  private notifyDeleted(keys: readonly string[] | null): void {
+    if (keys === null || keys.length > 0) this.onDelete?.(keys);
+  }
   private run<T>(work: () => Promise<T>): Promise<T> {
     const result = this.serial.then(work);
     this.serial = result.then(() => {}, () => {}); return result;
@@ -92,6 +99,7 @@ class NativeArtifactByteStore implements ArtifactByteStore {
     } catch {
       // Owned cache only. A malformed or interrupted index never restores bytes.
       this.index.clear();
+      this.notifyDeleted(null);
       await deleteAsync(this.directory, { idempotent: true });
       await makeDirectoryAsync(this.directory, { intermediates: true });
     }
@@ -101,23 +109,29 @@ class NativeArtifactByteStore implements ArtifactByteStore {
       // Crash leftovers in this owned cache never escape the disk budget.
       await deleteAsync(`${this.directory}${name}`, { idempotent: true });
     }
+    const removed: string[] = [];
     for (const [key, entry] of this.index) {
       const info = await getInfoAsync(`${this.directory}${entry.name}`);
       if (info.exists && !info.isDirectory && 'size' in info && info.size === entry.size && info.size <= OBJECT_LIMIT) continue;
       this.index.delete(key);
+      removed.push(key);
       await deleteAsync(`${this.directory}${entry.name}`, { idempotent: true });
     }
+    this.notifyDeleted(removed);
     this.initialized = true;
     await this.saveIndex();
   }
   private async saveIndex(): Promise<void> {
     let encoded = JSON.stringify([...this.index]);
+    const evicted: string[] = [];
     while (utf8ToBytes(encoded).byteLength > 1024 * 1024) {
       const [key, value] = [...this.index].sort((a, b) => a[1].used - b[1].used)[0]!;
       this.index.delete(key);
+      evicted.push(key);
       await deleteAsync(`${this.directory}${value.name}`, { idempotent: true });
       encoded = JSON.stringify([...this.index]);
     }
+    this.notifyDeleted(evicted);
     const temp = `${this.directory}index.next`;
     await writeAsStringAsync(temp, encoded, { encoding: EncodingType.UTF8 });
     await moveAsync({ from: temp, to: `${this.directory}index.json` });
@@ -144,6 +158,7 @@ class NativeArtifactByteStore implements ArtifactByteStore {
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') throw error;
       this.index.delete(key);
+      this.notifyDeleted([key]);
       await deleteAsync(`${this.directory}${meta.name}`, { idempotent: true });
       await this.saveIndex(); return null;
     }
@@ -156,13 +171,19 @@ class NativeArtifactByteStore implements ArtifactByteStore {
     this.index.delete(key);
     // Remove a superseded file before staging its replacement. Otherwise its
     // old bytes plus the atomic temporary file could exceed the disk ceiling.
-    if (previous) await deleteAsync(`${this.directory}${previous.name}`, { idempotent: true });
+    if (previous) {
+      await deleteAsync(`${this.directory}${previous.name}`, { idempotent: true });
+      this.notifyDeleted([key]);
+    }
     let total = [...this.index.values()].reduce((sum, value) => sum + value.size, 0);
+    const evicted: string[] = [];
     for (const [oldKey, value] of [...this.index].sort((a, b) => a[1].used - b[1].used)) {
       if (total + bytes.byteLength <= DISK_LIMIT && this.index.size < 512) break;
       this.index.delete(oldKey); total -= value.size;
+      evicted.push(oldKey);
       await deleteAsync(`${this.directory}${value.name}`, { idempotent: true });
     }
+    this.notifyDeleted(evicted);
     const requested = this.details(key).format;
     const format = /^(pdf|png|jpg|gif|webp|svg|txt)$/.test(requested) ? requested : 'bin';
     const name = `${bytesToHex(sha256(utf8ToBytes(key)))}.${format}`;
@@ -187,6 +208,7 @@ class NativeArtifactByteStore implements ArtifactByteStore {
       await this.saveIndex();
     } catch (error) {
       this.index.delete(key); this.initialized = false;
+      this.notifyDeleted([key]);
       try {
         await deleteAsync(temp, { idempotent: true });
         if (moved) await deleteAsync(destination, { idempotent: true });
@@ -198,10 +220,12 @@ class NativeArtifactByteStore implements ArtifactByteStore {
   remove(key: string): Promise<void> { return this.run(async () => {
     await this.initialize(); const value = this.index.get(key); this.index.delete(key);
     if (value) await deleteAsync(`${this.directory}${value.name}`, { idempotent: true });
+    this.notifyDeleted([key]);
     await this.saveIndex();
   }); }
   clear(): Promise<void> { return this.run(async () => {
     this.index.clear(); this.initialized = false;
+    this.notifyDeleted(null);
     if (this.directory) await deleteAsync(this.directory, { idempotent: true });
   }); }
 
@@ -213,7 +237,10 @@ class NativeArtifactByteStore implements ArtifactByteStore {
 
 type WebRow = { key: string; bytes: ArrayBuffer; size: number; used: number };
 class WebArtifactByteStore implements ArtifactByteStore {
-  constructor(private readonly details: (key: string) => Details) {}
+  constructor(
+    private readonly details: (key: string) => Details,
+    private readonly onDelete?: ArtifactByteStoreDeleteListener,
+  ) {}
   private database?: Promise<IDBDatabase>;
   private open(): Promise<IDBDatabase> {
     return this.database ??= new Promise((resolve, reject) => {
@@ -248,7 +275,8 @@ class WebArtifactByteStore implements ArtifactByteStore {
   }
   async set(key: string, bytes: Uint8Array): Promise<void> {
     if (bytes.byteLength > OBJECT_LIMIT) throw new Error('File cache object exceeds budget.');
-    return this.transaction(transaction => {
+    const evicted: string[] = [];
+    await this.transaction(transaction => {
       const metadata = transaction.objectStore('metadata');
       const used = Date.now();
       transaction.objectStore('objects').put({ key, bytes: bytes.slice().buffer, size: bytes.byteLength, used });
@@ -260,24 +288,33 @@ class WebArtifactByteStore implements ArtifactByteStore {
         for (const row of rows.sort((a, b) => a.used - b.used)) {
           if (total <= DISK_LIMIT && count <= 512) break;
           if (row.key === key) continue;
-          total -= row.size; count--; metadata.delete(row.key); transaction.objectStore('objects').delete(row.key);
+          total -= row.size; count--; evicted.push(row.key);
+          metadata.delete(row.key); transaction.objectStore('objects').delete(row.key);
         }
       };
     });
+    if (evicted.length) this.onDelete?.(evicted);
   }
-  remove(key: string): Promise<void> {
-    return this.transaction(transaction => {
+  async remove(key: string): Promise<void> {
+    await this.transaction(transaction => {
       transaction.objectStore('objects').delete(key); transaction.objectStore('metadata').delete(key);
     });
+    this.onDelete?.([key]);
   }
-  clear(): Promise<void> {
-    return this.transaction(transaction => {
+  async clear(): Promise<void> {
+    await this.transaction(transaction => {
       transaction.objectStore('objects').clear(); transaction.objectStore('metadata').clear();
     });
+    this.onDelete?.(null);
   }
 
   async localUri(): Promise<null> { return null; }
 }
-export function createArtifactByteStore(details: (key: string) => Details = () => ({ format: 'bin' })): ArtifactByteStore {
-  return Platform.OS === 'web' ? new WebArtifactByteStore(details) : new NativeArtifactByteStore(details);
+export function createArtifactByteStore(
+  details: (key: string) => Details = () => ({ format: 'bin' }),
+  onDelete?: ArtifactByteStoreDeleteListener,
+): ArtifactByteStore {
+  return Platform.OS === 'web'
+    ? new WebArtifactByteStore(details, onDelete)
+    : new NativeArtifactByteStore(details, onDelete);
 }

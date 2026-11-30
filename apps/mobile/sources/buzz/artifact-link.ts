@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import { readArtifactObject, artifactObjectLocalUri, subscribeArtifactBytesPurge, type ArtifactByteOptions } from './artifact-byte-owner';
 import { bytesToBase64 } from './byte-base64';
 import { requestMediaLink, requestMediaPlayback } from './media-cache-connection';
+import { preparedMediaStore, registerOpeningRasterWarmLoader, type PreparedMediaKey } from './prepared-media-store';
 
 import { Modal } from '@/modal';
 import { monolithSession } from '@/auth/monolith-session';
@@ -32,10 +33,21 @@ export function artifactMediaUrl(attachment: AttachmentReference): string {
   return `${getBuzzRuntimeConfig().monolithUrl}/v1/media/${objectId}`;
 }
 
+function preparedKeyFromRead(value: Awaited<ReturnType<typeof readObject>>): PreparedMediaKey {
+  return {
+    origin: value.address.origin,
+    principal: value.address.principal,
+    sessionEpoch: value.sessionEpoch,
+    objectId: value.objectId,
+    variant: value.useThumbnail ? 'thumbnail' : 'original',
+    version: value.address.version,
+  };
+}
+
 /**
  * Images use the same authenticated byte flight as view/save. Native receives
- * an owned local cache URI; web receives an object URL which the caller
- * revokes with `releaseArtifactImageSource`.
+ * an owned local cache URI; web receives a ref-counted pooled object URL which
+ * the caller releases with `releaseArtifactImageSource`.
  */
 export async function artifactImageSource(attachment: AttachmentReference, options: ArtifactByteOptions = {}): Promise<{
   uri: string;
@@ -43,19 +55,92 @@ export async function artifactImageSource(attachment: AttachmentReference, optio
 }> {
   const value = await readObject(attachment, options);
   if (options.signal?.aborted || !value.isCurrent()) throw new Error('The file is no longer visible.');
-  if (Platform.OS === 'web') return {
-    uri: URL.createObjectURL(new Blob([value.bytes as unknown as BlobPart], { type: value.mimeType })),
-  };
+  const mediaKey = preparedKeyFromRead(value);
+  const width = value.useThumbnail ? undefined : attachment.width;
+  const height = value.useThumbnail ? undefined : attachment.height;
+  if (Platform.OS === 'web') {
+    const handle = preparedMediaStore.acquireWebBlob(mediaKey, {
+      parentId: value.parentId,
+      bytes: value.bytes,
+      mimeType: value.mimeType,
+      width,
+      height,
+      initialRef: true,
+    });
+    return { uri: handle.uri };
+  }
   // Native decodes the exact same authenticated immutable bytes as the web,
   // viewer and save paths. It never starts an untracked Image HTTP request.
-  const uri = await artifactObjectLocalUri(value.key);
+  const uri = await artifactObjectLocalUri(value.key, {
+    bytes: value.bytes,
+    isCurrent: value.isCurrent,
+    signal: options.signal,
+  });
   if (options.signal?.aborted || !value.isCurrent()) throw new Error('The file is no longer visible.');
+  preparedMediaStore.registerNativeUri(mediaKey, {
+    parentId: value.parentId,
+    diskKey: value.key,
+    uri,
+    encodedBytes: value.bytes.byteLength,
+    width,
+    height,
+    initialRef: true,
+  });
   return { uri };
 }
 
-/** Frees an object URL minted above; a native uri is left alone. */
+/**
+ * Best-effort background warm into PreparedMediaStore with zero active ref count
+ * so unused warmed handles can be LRU-evicted cleanly. Never blocks navigation.
+ */
+export async function warmArtifactImageSource(
+  attachment: AttachmentReference,
+  options: ArtifactByteOptions = {},
+): Promise<void> {
+  const value = await readObject(attachment, options);
+  if (options.signal?.aborted || !value.isCurrent()) return;
+  const mediaKey = preparedKeyFromRead(value);
+  const width = value.useThumbnail ? undefined : attachment.width;
+  const height = value.useThumbnail ? undefined : attachment.height;
+  if (Platform.OS === 'web') {
+    preparedMediaStore.acquireWebBlob(mediaKey, {
+      parentId: value.parentId,
+      bytes: value.bytes,
+      mimeType: value.mimeType,
+      width,
+      height,
+      initialRef: false,
+    });
+    return;
+  }
+  const uri = await artifactObjectLocalUri(value.key, {
+    bytes: value.bytes,
+    isCurrent: value.isCurrent,
+    signal: options.signal,
+  });
+  if (options.signal?.aborted || !value.isCurrent()) return;
+  preparedMediaStore.registerNativeUri(mediaKey, {
+    parentId: value.parentId,
+    diskKey: value.key,
+    uri,
+    encodedBytes: value.bytes.byteLength,
+    width,
+    height,
+    initialRef: false,
+  });
+}
+
+registerOpeningRasterWarmLoader((attachment, signal) => warmArtifactImageSource(attachment, { signal, preview: true }));
+
+/**
+ * Releases one reference to an image source. Pooled Web `blob:` URLs stay warm
+ * at refCount 0 and are revoked only on LRU eviction, byte purge, or client reset.
+ * Non-pooled `blob:` URLs are revoked directly; native URIs are left alone.
+ */
 export function releaseArtifactImageSource(source: { uri: string } | null | undefined): void {
-  if (source?.uri.startsWith('blob:')) URL.revokeObjectURL(source.uri);
+  if (!source?.uri) return;
+  if (preparedMediaStore.releaseUri(source.uri)) return;
+  if (source.uri.startsWith('blob:')) URL.revokeObjectURL(source.uri);
 }
 
 /** The file's bytes as base64, for the hosts that take a PDF as a string. */
@@ -100,14 +185,13 @@ export async function fetchArtifactText(attachment: AttachmentReference, options
 }
 export async function artifactLocalUri(attachment: AttachmentReference, options: ArtifactByteOptions = {}): Promise<string> {
   const value = await readObject(attachment, options);
-  const uri = await artifactObjectLocalUri(value.key);
+  const uri = await artifactObjectLocalUri(value.key, {
+    bytes: value.bytes,
+    isCurrent: value.isCurrent,
+    signal: options.signal,
+  });
   if (options.signal?.aborted || !value.isCurrent()) throw new Error('The file is no longer visible.');
   return uri;
-}
-
-interface ArtifactLinkResponse {
-  url?: string;
-  link?: string;
 }
 
 /** Only the trusted app mints capabilities. The game receives no bearer. */
