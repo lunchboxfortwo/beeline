@@ -30,6 +30,7 @@ type RoomDeltaJournalEntry = {
   readonly roomId: string;
   readonly address: SurfaceCacheAddress;
   readonly generation: number;
+  readonly lifecycleEpoch: number;
   messages: Map<string, RoomViewMessage>;
   turns: Map<string, RoomViewAgentTurn>;
   readCursor?: { value: NonNullable<RoomView['viewer']['readCursor']>; stamp: number };
@@ -42,6 +43,7 @@ type RoomDeltaJournalEntry = {
 const MAX_JOURNAL_ROOMS = 64;
 const deltaJournal = new Map<string, RoomDeltaJournalEntry>();
 const retryableEvicted = new Map<string, RoomDeltaJournalEntry>();
+const roomLifecycleEpoch = new Map<string, number>();
 const purgedKeys = new Set<string>();
 const inFlightCompactions = new Map<string, Promise<void>>();
 const livePresencesByScope = new Map<string, Record<string, RoomAgentPresence>>();
@@ -56,11 +58,16 @@ function retireEntry(entry: RoomDeltaJournalEntry | undefined): void {
   entry.dirty = false;
 }
 
+function advanceRoomLifecycleEpoch(key: string): void {
+  roomLifecycleEpoch.set(key, (roomLifecycleEpoch.get(key) ?? 0) + 1);
+}
+
 subscribeClientReset(() => {
   for (const entry of deltaJournal.values()) retireEntry(entry);
   for (const entry of retryableEvicted.values()) retireEntry(entry);
   deltaJournal.clear();
   retryableEvicted.clear();
+  roomLifecycleEpoch.clear();
   purgedKeys.clear();
   inFlightCompactions.clear();
   livePresencesByScope.clear();
@@ -72,9 +79,9 @@ function isEntryLive(entry: RoomDeltaJournalEntry, cache: Cache, generation: num
     !entry.retired &&
     entry.generation === generation &&
     generation === clientResetGeneration() &&
+    entry.lifecycleEpoch === (roomLifecycleEpoch.get(entry.key) ?? 0) &&
     !purgedKeys.has(entry.key) &&
-    !cache.isRemoved?.(entry.address) &&
-    (deltaJournal.get(entry.key) === entry || retryableEvicted.get(entry.key) === entry)
+    !cache.isRemoved?.(entry.address)
   );
 }
 
@@ -89,7 +96,9 @@ function rememberRetryableEvicted(entry: RoomDeltaJournalEntry): void {
   while (retryableEvicted.size > MAX_JOURNAL_ROOMS) {
     const oldest = retryableEvicted.keys().next().value;
     if (oldest === undefined) break;
-    retireEntry(retryableEvicted.get(oldest));
+    // Drop from the retry map without retiring: any already-queued compaction
+    // remains eligible to finish writing under healthy storage while still
+    // fenced by generation, lifecycleEpoch, purgedKeys, and cache.isRemoved.
     retryableEvicted.delete(oldest);
   }
 }
@@ -105,9 +114,10 @@ function touchJournalEntry(
   generation: number,
 ): RoomDeltaJournalEntry {
   const key = journalKey(scope, roomId);
+  const currentEpoch = roomLifecycleEpoch.get(key) ?? 0;
   let entry = deltaJournal.get(key) ?? retryableEvicted.get(key);
   retryableEvicted.delete(key);
-  if (entry && (entry.retired || entry.generation !== generation)) {
+  if (entry && (entry.retired || entry.generation !== generation || entry.lifecycleEpoch !== currentEpoch)) {
     retireEntry(entry);
     deltaJournal.delete(key);
     entry = undefined;
@@ -119,6 +129,7 @@ function touchJournalEntry(
       roomId,
       address,
       generation,
+      lifecycleEpoch: currentEpoch,
       messages: new Map(),
       turns: new Map(),
       version: 0,
@@ -283,7 +294,10 @@ export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, 
   retireEntry(retryableEvicted.get(key));
   retryableEvicted.delete(key);
   const entry = deltaJournal.get(key);
-  if (!entry) return;
+  if (!entry) {
+    advanceRoomLifecycleEpoch(key);
+    return;
+  }
   if (entry.readCursor && entry.readCursor.stamp <= readStamp) entry.readCursor = undefined;
   if (entry.pendingAgentCommands && entry.pendingAgentCommands.stamp <= readStamp) {
     entry.pendingAgentCommands = undefined;
@@ -293,6 +307,7 @@ export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, 
   if (!entry.readCursor && !entry.pendingAgentCommands) {
     retireEntry(entry);
     deltaJournal.delete(key);
+    advanceRoomLifecycleEpoch(key);
   }
 }
 
@@ -301,6 +316,7 @@ export function purgeRoomDeltaJournal(scope: string | null, roomId: string): voi
   if (!scope) return;
   const key = journalKey(scope, roomId);
   purgedKeys.add(key);
+  advanceRoomLifecycleEpoch(key);
   retireEntry(deltaJournal.get(key));
   retireEntry(retryableEvicted.get(key));
   deltaJournal.delete(key);
@@ -430,7 +446,7 @@ export function flushRoomDeltaJournal(cache: Cache | null = activeFlushCache): P
   flushScheduled = false;
   if (!cache) return Promise.resolve();
   const generation = clientResetGeneration();
-  const pending: Array<Promise<void>> = [];
+  const pending: Array<Promise<void>> = [...inFlightCompactions.values()];
   const entries = new Map<string, RoomDeltaJournalEntry>([
     ...retryableEvicted.entries(),
     ...deltaJournal.entries(),

@@ -682,6 +682,55 @@ describe('coherent room open (R1)', () => {
     expect(setSpy).not.toHaveBeenCalled();
   });
 
+  it('lets already-queued compactions finish and survive reload when a burst overflows both journal limits', async () => {
+    const disk = new Map<string, string>();
+    const durable = new SurfaceResponseCache({
+      get: async (key) => disk.get(key) ?? null,
+      set: async (key, value) => { disk.set(key, value); },
+      remove: async (key) => { disk.delete(key); },
+    });
+    const registry = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords);
+    const viewer = { relayUrl: RELAY, viewerPubkey: VIEWER };
+
+    // 140 rooms exceeds BOTH deltaJournal (64) and retryableEvicted (64) limits (64 + 64 = 128).
+    const totalRooms = 140;
+    const roomIds = Array.from({ length: totalRooms }, (_, idx) =>
+      `${String(idx + 1).padStart(8, '0')}-5555-4111-8111-111111111111`,
+    );
+    for (let i = 0; i < totalRooms; i++) {
+      const id = roomIds[i]!;
+      const addr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${id}` };
+      await registry.write(addr, makeRoomView([makeMessage(1, i + 1)], id), isRoomView, nextSurfaceStamp());
+    }
+
+    const oldestId = roomIds[0]!;
+    const oldestAddr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${oldestId}` };
+    expect(registry.peek(oldestAddr, isRoomView)).toBeNull();
+
+    stops.push(observeRoomLiveState(registry, () => viewer));
+
+    // Fire a synchronous burst across all 140 rooms so room 0 overflows deltaJournal AND retryableEvicted.
+    const oldestDelta = makeMessage(2, 1);
+    const oldestCursor = { messageId: oldestDelta.id, firstUnreadMessageId: null };
+    for (let i = 0; i < totalRooms; i++) {
+      const id = roomIds[i]!;
+      publishPhoneLiveEvent({ type: 'message-delta', roomId: id, message: makeMessage(2, i + 1) });
+      if (i === 0) {
+        publishPhoneLiveEvent({ type: 'read-state', roomId: id, readCursor: oldestCursor });
+      }
+    }
+
+    // Wait for all queued compactions (including overflowed room 0) to complete.
+    await flushRoomDeltaJournal(registry);
+
+    // Process restart / cold reload proves the oldest overflowed room's delta survived on disk.
+    resetClientState();
+    const reloaded = new SurfaceRegistry(durable, undefined, undefined, undefined, roomSurfaceRecords);
+    const reloadedOldest = await reloaded.read(oldestAddr, isRoomView);
+    expect(reloadedOldest?.messages.map((m) => m.id)).toEqual([makeMessage(1, 1).id, oldestDelta.id]);
+    expect(reloadedOldest?.viewer.readCursor).toEqual(oldestCursor);
+  });
+
   it('skips parsing oversized payloads when a byte ceiling is provided while keeping warm RAM hits instant', async () => {
     const disk = new Map<string, string>();
     const durable = new SurfaceResponseCache({
