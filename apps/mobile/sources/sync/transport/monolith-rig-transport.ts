@@ -14,7 +14,7 @@ import type {
   WritePermissionDecision,
 } from '@beeline/buzz-client';
 import type { SidebarPreview, PushLevel } from '@beeline/api-contract/phone';
-import type { AgentMessageWriteResult, ChatListCorner, ChatListItem, CornerListItem, MessageBookmarkView, NeedsYouItemView, RoomRepositoryResult, RoomView, StarPrompt, WorkflowRunSummaryView } from '@beeline/api-contract/phone';
+import type { AgentMessageWriteResult, ChatListCorner, ChatListItem, CornerListItem, MessageBookmarkView, NeedsYouItemView, RoomChatLinks, RoomRepositoryResult, RoomView, StarPrompt, WorkflowRunSummaryView } from '@beeline/api-contract/phone';
 import type { MessageSubmitInput } from './rig-transport';
 import { monolithSession, MONOLITH_REQUEST_TIMEOUT_MS } from '@/auth/monolith-session';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
@@ -47,7 +47,7 @@ export type LiveWireEvent = (
       /** A fallback for an earlier invalidation's delta that could not be read. */
       reconcilesDelivery?: string;
     }
-  | { type: 'subscribed'; roomId: string }
+  | { type: 'subscribed'; roomId: string; coverageWatermark?: string }
   | { type: 'sync-ok' }
   | { type: 'bookmark-delta'; roomId: ''; workspaceId: string; messageId: string;
       bookmark: MessageBookmarkView | null }
@@ -69,6 +69,7 @@ export type LiveWireEvent = (
       /** The row's write counter; a lower one is older than a copy already held. */
       version?: number;
       deckPreview?: ChatListItem['latestMessage'] | null;
+      chatLinks?: RoomChatLinks;
       workflowRuns?: readonly WorkflowRunSummaryView[];
       starPrompt?: StarPrompt | null;
       trace?: LiveWireTrace;
@@ -108,6 +109,8 @@ export type LiveWireEvent = (
 export type MonolithSurfaceEvent = {
   readonly monolithLive: LiveWireEvent;
   readonly acknowledgePaint?: () => void;
+  /** True only when the matching subscribe sent a watermark token and admitted without a gap. */
+  readonly watermarkReplayed?: boolean;
 };
 
 function eventId(): string {

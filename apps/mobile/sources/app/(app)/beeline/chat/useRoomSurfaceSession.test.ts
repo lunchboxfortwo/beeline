@@ -849,8 +849,7 @@ describe('useRoomSurfaceSession', () => {
   });
 
 
-  for (const hasCache of [true, false]) it(`yields only for cached content before the live watch (cache=${hasCache})`, async () => {
-    const { queued, receivers } = stubFrameScheduler();
+  for (const hasCache of [true, false]) it(`starts live watch and read immediately without yieldToPaint waits (cache=${hasCache})`, async () => {
     controls.cached = hasCache ? roomView('room-a') : null;
     controls.roomResponse = null;
     let current!: UseRoomSurfaceSessionResult;
@@ -864,27 +863,10 @@ describe('useRoomSurfaceSession', () => {
       );
     });
     await flushMicrotasks();
-    if (!hasCache) {
-      expect(controls.transportCount).toBe(1);
-      expect(controls.subscriptions).toHaveLength(1);
-      await act(async () => renderer.unmount());
-      return;
-    }
-    expect(current.roomSurface?.room.id).toBe('room-a');
-    expect(controls.subscriptions).toHaveLength(0);
-    expect(controls.transportCount).toBe(0);
-
-    await act(async () => {
-      const first = queued.splice(0);
-      first.forEach((callback) => callback(0));
-      const second = queued.splice(0);
-      second.forEach((callback) => callback(0));
-    });
-    await flushMicrotasks();
-    expect(controls.subscriptions).toHaveLength(1);
+    if (hasCache) expect(current.roomSurface?.room.id).toBe('room-a');
     expect(controls.transportCount).toBe(1);
-    expect(receivers.length).toBeGreaterThan(0);
-    expect(receivers.every((receiver) => receiver === globalThis)).toBe(true);
+    expect(controls.subscriptions).toHaveLength(1);
+    expect(controls.roomReads).toBe(1);
     await act(async () => renderer.unmount());
   });
 });

@@ -2,11 +2,12 @@ import { readActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import type { MessageSendState } from '@/buzz/message-outbox';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import { AppState } from 'react-native';
 import { router } from 'expo-router';
 import { finishRestoredRoom } from '@/navigation/restored-page';
 import { KIND_AGENT_DRAFT, LiveOverlayDecoder, isRoomView, type LiveOverlay, type RoomView, type RoomViewMessage } from '@beeline/buzz-client';
+import { clientResetGeneration } from '@/sync/client-reset';
 import { RoomViewClient, RoomViewHttpError } from '@/sync/transport/room-view-client';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { isPhoneSocketTransportError } from '@/sync/transport/phone-socket-error';
@@ -14,7 +15,15 @@ import { loadBuzzIdentity, loadBuzzViewerPubkey, peekBuzzViewerContext, getEffec
 import { markRoomOpen, markRoomOpenWeight } from '@/buzz/room-open-trace';
 import { displayRoomMessages, reconcileRoomView, reconcileRoomMessageDelta } from '@/buzz/room-view-presentation';
 import { offerRoomView, purgeRoomMessageRecords, selectRoomViewRecords } from '@/buzz/room-message-records';
-import { memberPresencesFromRoomView, noteAuthoritativeRoomRead, purgeRoomDeltaJournal } from '@/buzz/room-live-state';
+import {
+  clearRoomCoverageWatermark,
+  memberPresencesFromRoomView,
+  noteAuthoritativeRoomRead,
+  projectRoomDeltaJournal,
+  purgeRoomDeltaJournal,
+  readRoomCoverageWatermark,
+  recordRoomCoverageWatermark,
+} from '@/buzz/room-live-state';
 import { purgeRoomCornerSummary } from '@/buzz/room-corner-store';
 import { removeStoredRoomCornerSummary } from '@/buzz/room-corner-storage';
 import { prepareRoomVisit } from '@/buzz/room-visit-preparation';
@@ -29,7 +38,7 @@ import { BuzzRigTransport } from '@/sync/transport';
 import type { MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
 import { mergeAgentPresenceBatch, type RoomAgentPresence } from '@/buzz/agent-presence';
 import { takePrefetchedPushRoom } from '@/push/push-room-prefetch';
-import { LIVE_CACHE_WRITE_DELAY_MS, ROOM_READ_UNCHANGED_REASONS, ReceivedLiveTrace, logLiveTrace, queueNewestFrameMark, yieldToPaint, logLivePaintAck, eventTag, eventMarkers, reopenIfDismissed, RoomSurfaceSessionBindings } from './useRoomSurfaceSession';
+import { LIVE_CACHE_WRITE_DELAY_MS, ROOM_READ_UNCHANGED_REASONS, ReceivedLiveTrace, logLiveTrace, queueNewestFrameMark, logLivePaintAck, eventTag, eventMarkers, reopenIfDismissed, RoomSurfaceSessionBindings } from './useRoomSurfaceSession';
 
 type Props = [
   liveDraftDrainStore: LiveDraftDrainStore,
@@ -84,10 +93,13 @@ export function useRoomSurfaceSubscription([
 ]: Props): [
 
 ] {
+  const visitEpochRef = useRef(0);
 
   useEffect(() => {
     if ((!channelId)) return;
     if (!sessionActivated) return;
+    const visitEpoch = ++visitEpochRef.current;
+    const sessionEpoch = clientResetGeneration();
     isCornerRef.current = false;
     setFirstUnreadMessageId(openingCache?.view.room.id === channelId ? openingCache.view.viewer.readCursor?.firstUnreadMessageId ?? null : null);
     liveDraftDrainStore.setActive(true);
@@ -96,15 +108,43 @@ export function useRoomSurfaceSubscription([
     let stopOutbox: (() => void) | undefined;
     let unsubscribe: (() => void) | undefined;
     let readRoom: ((opening?: boolean) => Promise<void>) | undefined;
-    const readVisibleRoom = () => {
+    let boundViewer: { relayUrl: string; viewerPubkey: string } | null = null;
+    let terminalDenied = false;
+    const isCurrentVisit = () => {
+      if (cancelled || terminalDenied || visitEpoch !== visitEpochRef.current || sessionEpoch !== clientResetGeneration()) {
+        return false;
+      }
+      if (boundViewer) {
+        const liveViewer = peekBuzzViewerContext();
+        if (liveViewer && (liveViewer.relayUrl !== boundViewer.relayUrl || liveViewer.viewerPubkey !== boundViewer.viewerPubkey)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const readVisibleRoom = (): Promise<void> | undefined => {
       if (
+        !isCurrentVisit() ||
         !isFocusedRef.current ||
         AppState.currentState === 'background' ||
         AppState.currentState === 'inactive'
       ) {
         return undefined;
       }
-      void readRoom?.();
+      return readRoom?.();
+    };
+    let pendingGapRead: Promise<void> | null = null;
+    let gapCoveredGeneration: number | undefined;
+    const readForWatermarkGap = () => {
+      if (pendingGapRead) return;
+      const promise = readVisibleRoom();
+      if (!promise) return;
+      gapCoveredGeneration = sharedLiveConnection().diagnostics().generation;
+      const clearFlight = () => {
+        if (pendingGapRead === flight) pendingGapRead = null;
+      };
+      const flight = promise.then(clearFlight, clearFlight);
+      pendingGapRead = flight;
     };
     // Any frame on this watch since the last applied read. A read that finds a
     // newer message while the socket stayed silent proves the socket missed it.
@@ -119,7 +159,6 @@ export function useRoomSurfaceSubscription([
     const activeReadFlights = new Set<ReadFlight>();
     let nextReadSeq = 0;
     let appliedReadSeq = 0;
-    let terminalDenied = false;
     let decoder: LiveOverlayDecoder | undefined;
     let pendingOverlayEvents: Parameters<LiveOverlayDecoder['decode']>[0][] = [];
     let watchGeneration = 0;
@@ -333,7 +372,7 @@ export function useRoomSurfaceSubscription([
       const stop = await client.surfaceSubscribe(
         [{ '#h': [channelId] }],
         (event: Parameters<LiveOverlayDecoder['decode']>[0] | MonolithSurfaceEvent) => {
-          if (cancelled || generation !== watchGeneration) return;
+          if (!isCurrentVisit() || generation !== watchGeneration) return;
 
           if ('monolithLive' in event) {
             const surfaceEvent = event as MonolithSurfaceEvent;
@@ -345,18 +384,31 @@ export function useRoomSurfaceSubscription([
             if (live.type === 'sync-ok') return;
             if (live.type === 'subscribed') {
               markRoomOpen('subscribed', live.roomId);
+              const scope = messageRecordScopeRef.current;
+              if (live.coverageWatermark) {
+                recordRoomCoverageWatermark(scope, live.roomId, live.coverageWatermark);
+              }
               // First admission covers a cold open whose read already failed
-              // on the socket. Later admissions cover missed push updates.
-              const generation = sharedLiveConnection().diagnostics().generation;
+              // on the socket. Later admissions cover missed push updates unless
+              // the matching subscribe actually sent a watermark token and replayed
+              // without a gap, or watermark-gap already triggered a covering read.
+              const socketGeneration = sharedLiveConnection().diagnostics().generation;
+              const replayedCleanly =
+                subscribedGeneration !== undefined &&
+                surfaceEvent.watermarkReplayed === true &&
+                Boolean(live.coverageWatermark) &&
+                gapCoveredGeneration !== socketGeneration;
               const needsCoveringRead = subscribedGeneration === undefined
                 ? openingReadTransportFailed && !hasPainted
-                : generation !== subscribedGeneration;
-              subscribedGeneration = generation;
-              if (needsCoveringRead) readVisibleRoom();
+                : socketGeneration !== subscribedGeneration &&
+                  gapCoveredGeneration !== socketGeneration &&
+                  !replayedCleanly;
+              subscribedGeneration = socketGeneration;
+              if (needsCoveringRead) void readVisibleRoom();
               return;
             }
             if (live.type === 'sidebar-preview') {
-              if (live.roomId === channelId) readVisibleRoom();
+              if (live.roomId === channelId) void readVisibleRoom();
               return;
             }
             if (live.type === 'read-state' || live.type === 'room-commands') {
@@ -374,6 +426,9 @@ export function useRoomSurfaceSubscription([
               // The shared committed-frame owner has already published this
               // response. This listener owns only visit effects and read replay.
               if (live.type === 'message-delta') {
+                if (live.chatLinks) {
+                  sharedChatLinkStore().seed(live.roomId, live.chatLinks, nextSurfaceStamp());
+                }
                 if (live.message.author.pubkey === readCursorViewerRef.current)
                   readCursorRef.current?.acknowledge(live.message.id);
               }
@@ -389,6 +444,13 @@ export function useRoomSurfaceSubscription([
               return;
             }
             if (live.type === 'invalidate') {
+              if (live.reason === 'watermark-gap') {
+                if (live.roomId === channelId) {
+                  clearRoomCoverageWatermark(messageRecordScopeRef.current, channelId);
+                  readForWatermarkGap();
+                }
+                return;
+              }
               // Wait for replacement admission rather than starting a second
               // Room read during recovery. An in-place resync still reads now.
               if (live.reason === 'reconnect' && !sharedLiveConnection().commandState().ready) return;
@@ -533,7 +595,7 @@ export function useRoomSurfaceSubscription([
         },
       );
       replaying = false;
-      if (cancelled || generation !== watchGeneration) {
+      if (!isCurrentVisit() || generation !== watchGeneration) {
         stop();
         return;
       }
@@ -567,10 +629,6 @@ export function useRoomSurfaceSubscription([
     let transportForEffect: BuzzRigTransport | undefined;
     void (async () => {
       try {
-        if (openingFrame) {
-          await yieldToPaint();
-          if (cancelled) return;
-        }
         markRoomOpen('session-effect', channelId);
         markRoomOpen('identity-start');
         const viewerPubkey = await loadBuzzViewerPubkey();
@@ -579,13 +637,14 @@ export function useRoomSurfaceSubscription([
           router.replace('/beeline/onboarding');
           return;
         }
-        if (cancelled) return;
+        if (!isCurrentVisit()) return;
         setUserPubkey(viewerPubkey);
 
         markRoomOpen('relay-start');
         const relayUrl = await getEffectiveRelayUrl();
         markRoomOpen('relay-ready');
-        if (cancelled) return;
+        if (!isCurrentVisit()) return;
+        boundViewer = { relayUrl, viewerPubkey };
         observeResponse(relayUrl, viewerPubkey);
         const scope = identityScope(relayUrl, viewerPubkey);
         messageRecordScopeRef.current = scope;
@@ -597,16 +656,16 @@ export function useRoomSurfaceSubscription([
         const cached = (await mobileSurfaceCache.read(address, isRoomView));
         markRoomOpen('cache-read-end', cached ? 'hit' : 'miss');
         let paintedCache: RoomView | null = null;
-        if (cached && !cancelled) {
+        if (cached && isCurrentVisit()) {
+          if (cached.coverageWatermark && !readRoomCoverageWatermark(scope, channelId)) {
+            recordRoomCoverageWatermark(scope, channelId, cached.coverageWatermark);
+          }
           paintedCache = paintView(cached, false);
           const cachedNewest = cached.messages.at(-1)?.id;
           markRoomOpen('cache-apply', cachedNewest);
           queueNewestFrameMark(cachedNewest, channelId);
         }
-        markRoomOpen('occupancy-yield-start');
-        if (cached && (!openingFrame || cached !== openingCache.view)) await yieldToPaint();
-        markRoomOpen('occupancy-yield-end');
-        if (cancelled) return;
+        if (!isCurrentVisit()) return;
 
         markRoomOpen('auth-start');
         const identity = await loadBuzzIdentity();
@@ -662,7 +721,7 @@ export function useRoomSurfaceSubscription([
 
         let openingPrefetch = takePrefetchedPushRoom(notificationResponseId ?? `room-open:${channelId}`, channelId);
         readRoom = async (opening = false) => {
-          if (cancelled || terminalDenied) return;
+          if (!isCurrentVisit()) return;
 
           const traces = pendingReadTraces;
           pendingReadTraces = [];
@@ -682,22 +741,31 @@ export function useRoomSurfaceSubscription([
             markRoomOpenWeight(view);
             pendingPaintTracesRef.current = traces;
 
-            if (cancelled || terminalDenied || flight.seq < appliedReadSeq) return;
+            if (!isCurrentVisit() || flight.seq < appliedReadSeq) return;
             appliedReadSeq = flight.seq;
             if (finishRestoredRoom(channelId, view.room.archived !== true)) {
               router.replace('/');
               return;
             }
             if (view.chatLinks) sharedChatLinkStore().seed(view.room.id, view.chatLinks, effectiveReadStamp);
+            const viewWithDeltas = projectRoomDeltaJournal(
+              messageRecordScopeRef.current,
+              channelId,
+              view,
+              effectiveReadStamp,
+            );
             noteAuthoritativeRoomRead(messageRecordScopeRef.current, channelId, effectiveReadStamp);
+            if (view.coverageWatermark) {
+              recordRoomCoverageWatermark(messageRecordScopeRef.current, channelId, view.coverageWatermark);
+            }
             roomReadStampRef.current = effectiveReadStamp;
             setTransport(nextTransport);
             setRoomClient(nextRoomClient);
             applyView(
               {
-                ...view,
+                ...viewWithDeltas,
                 ...(flight.commandsDuringRead ? { pendingAgentCommands: flight.commandsDuringRead } : {}),
-                ...(flight.cursorDuringRead ? { viewer: { ...view.viewer, readCursor: flight.cursorDuringRead } } : {}),
+                ...(flight.cursorDuringRead ? { viewer: { ...viewWithDeltas.viewer, readCursor: flight.cursorDuringRead } } : {}),
               },
               identity.publicKey,
               relayUrl,
@@ -749,6 +817,8 @@ export function useRoomSurfaceSubscription([
               void mobileSurfaceCache.remove(address);
               purgeRoomMessageRecords(messageRecordScopeRef.current, channelId);
               purgeRoomDeltaJournal(messageRecordScopeRef.current, channelId);
+              clearRoomCoverageWatermark(messageRecordScopeRef.current, channelId);
+              sharedChatLinkStore().clearRoom(channelId);
               purgeRoomCornerSummary(channelId);
               if (typeof removeStoredRoomCornerSummary === 'function') {
                 removeStoredRoomCornerSummary(relayUrl, identity.publicKey, channelId);
@@ -770,9 +840,8 @@ export function useRoomSurfaceSubscription([
           await readRoom?.();
         };
         markRoomOpen('watch-install');
-        await installWatch();
-        if (cancelled) return;
-        await readRoom(true);
+        await Promise.all([installWatch(), readRoom(true)]);
+        if (!isCurrentVisit()) return;
         markRoomOpen('watch-ready');
       } catch (error) {
         if (cancelled) return;

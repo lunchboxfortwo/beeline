@@ -10,7 +10,11 @@ import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import { reconcileRoomView } from '@/buzz/room-view-presentation';
 import { identityScope } from '@/buzz/identity-records';
 import { roomTailNeedsCoverage, selectRoomViewRecords } from '@/buzz/room-message-records';
-import { noteAuthoritativeRoomRead } from '@/buzz/room-live-state';
+import {
+  noteAuthoritativeRoomRead,
+  projectRoomDeltaJournal,
+  recordRoomCoverageWatermark,
+} from '@/buzz/room-live-state';
 import { hydrateRoomVisitFromDisk, prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 
@@ -25,7 +29,6 @@ type PendingRoom = {
   generation: number;
   startedAt: number;
   view: Promise<OpeningRead>;
-  releaseRead: () => void;
 };
 
 let pending: PendingRoom | null = null;
@@ -36,7 +39,7 @@ subscribeClientReset(() => {
   pending = null;
 });
 
-/** Start the push's single Room read while initial landing is still resolving. */
+/** Start the push or tap's single Room read immediately without waiting for paint. */
 export function prefetchPushRoom(responseId: string, roomId: string, messageId?: string): void {
   const config = getBuzzRuntimeConfig();
   if (pending?.responseId === responseId && pending.roomId === roomId) return;
@@ -46,8 +49,6 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
   const warmViewer = peekBuzzViewerContext();
   const hotViewer = warmViewer?.relayUrl === config.monolithUrl ? warmViewer.viewerPubkey : null;
   const viewer = hotViewer ? Promise.resolve(hotViewer) : loadBuzzViewerPubkey().catch(() => null);
-  let releaseRead!: () => void;
-  const afterPaint = new Promise<void>((resolve) => { releaseRead = resolve; });
   const read = async (): Promise<OpeningRead> => {
     if (generation !== clientResetGeneration() || config.monolithUrl !== getBuzzRuntimeConfig().monolithUrl)
       throw new Error('The Room open belongs to another account or server.');
@@ -65,32 +66,28 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
     const tailNeedsCoverage = roomTailNeedsCoverage(scope, roomId);
     const hasAnchor = !messageId || Boolean(cached?.messages.some((message) => message.id === messageId));
     const hasNewest = !newestId || Boolean(cached?.messages.some((message) => message.id === newestId));
-    // A received row paints from the scoped response first ONLY when the
-    // transcript window is coherent (!tailNeedsCoverage) and holds the target
-    // anchor. Otherwise start the covering read immediately on tap.
     const received = Boolean(cached && !tailNeedsCoverage && hasAnchor && hasNewest);
     markRoomOpen('prefetch-cache', `${received ? 'received' : 'missing'}:${cached?.messages.at(-1)?.id ?? 'empty'}`);
-    if (received) {
-      return afterPaint.then(read);
-    }
     if (!address) return read();
     // On a RAM miss, kick off disk hydration asynchronously off the tap stack
     // so tap navigation runs with zero synchronous disk reads or JSON parsing.
     if (!cached && pubkey) {
       void hydrateRoomVisitFromDisk(config.monolithUrl, pubkey, roomId);
     }
-    // An opening read can finish before the Room's asynchronous session setup.
-    // Publish its authorized response now so that setup sees the fresh rows.
+    // Start the covering Room read immediately on tap; publish its authorized
+    // response if it finishes before route setup adopts this flight.
     const { view, readStamp } = await read();
     if (generation !== clientResetGeneration() ||
         config.monolithUrl !== getBuzzRuntimeConfig().monolithUrl ||
         pubkey !== await loadBuzzViewerPubkey())
       throw new Error('The opening Room was read for another account or server.');
     if (view.chatLinks) sharedChatLinkStore().seed(roomId, view.chatLinks, readStamp);
+    const foldedView = projectRoomDeltaJournal(scope, roomId, view, readStamp);
     noteAuthoritativeRoomRead(scope, roomId, readStamp);
+    if (view.coverageWatermark) recordRoomCoverageWatermark(scope, roomId, view.coverageWatermark);
     const response = mobileSurfaceCache.publish(
       address,
-      reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), view),
+      reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), foldedView),
       isRoomView,
       readStamp,
       { authoritative: true },
@@ -117,7 +114,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
   // The route may never mount (for example, if the tap is superseded). Its
   // read must not produce an unhandled rejection in that case.
   void view.catch(() => undefined);
-  pending = { responseId, roomId, origin: config.monolithUrl, viewer, generation, startedAt: Date.now(), view, releaseRead };
+  pending = { responseId, roomId, origin: config.monolithUrl, viewer, generation, startedAt: Date.now(), view };
 }
 
 /**
@@ -131,7 +128,6 @@ export function takePrefetchedPushRoom(responseId: string, roomId: string): Prom
   if (Date.now() - current.startedAt > MAX_PREFETCH_AGE_MS) return null;
   if (current.generation !== clientResetGeneration() ||
       current.origin !== getBuzzRuntimeConfig().monolithUrl) return null;
-  current.releaseRead();
   return Promise.all([current.view, current.viewer, loadBuzzViewerPubkey()]).then(([view, started, viewer]) => {
     if (started !== viewer || current.generation !== clientResetGeneration())
       throw new Error('The pushed Room was read for another account.');

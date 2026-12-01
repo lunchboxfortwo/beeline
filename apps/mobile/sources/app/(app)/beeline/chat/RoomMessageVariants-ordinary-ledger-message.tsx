@@ -81,7 +81,6 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
   onDismiss,
   announcementFeed = false,
   desktopLayout = false,
-  openingRasterWarm = false,
 }: OrdinaryLedgerMessageProps) {
   const zone = useReaderZone();
   const liveDraftDrainStore = React.useContext(RoomPresentationContext);
@@ -391,7 +390,6 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
       return (
         <ArtifactCard
           visible={!message.attachmentUploadPending && artifactVisible}
-          openingRasterWarm={!message.attachmentUploadPending && openingRasterWarm}
           attachment={attachment}
           authorHandle={
             attachment.author ??

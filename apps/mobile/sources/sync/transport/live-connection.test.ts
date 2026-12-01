@@ -740,3 +740,123 @@ it('a rejected notification operation releases ownership so the next press gets 
   expect(previous.requests()).toHaveLength(1);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('attaches sinceWatermarks on subscribe and reconnect, marks watermarkReplayed only when a token was sent without a gap, and clears watermarks on watermark-gap and identity reset', async () => {
+  const { connection, changeIdentity } = setup();
+  const admissions: Array<{ watermark?: string; replayed?: boolean }> = [];
+  const stop = await connection.register([{ '#h': ['room-a'] }], (event) => {
+    if ('monolithLive' in event && event.monolithLive.type === 'subscribed') {
+      admissions.push({
+        watermark: event.monolithLive.coverageWatermark,
+        replayed: event.watermarkReplayed,
+      });
+    }
+  });
+  const first = await open();
+  const initialSubscribe = first.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(initialSubscribe).toEqual({
+    type: 'subscribe',
+    roomIds: ['room-a'],
+    sidebarPreviews: false,
+    roomStateProjections: true,
+  });
+
+  // Initial subscribe sent no token: fresh watermark is recorded, but not marked replayed.
+  first.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-sub-1' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-sub-1', replayed: undefined });
+
+  // Reconnect attaches sinceWatermarks automatically and marks clean admission replayed.
+  first.drop();
+  const second = await open();
+  const reconnectSubscribe = second.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(reconnectSubscribe).toEqual({
+    type: 'subscribe',
+    roomIds: ['room-a'],
+    sidebarPreviews: false,
+    roomStateProjections: true,
+    sinceWatermarks: { 'room-a': 'wm-sub-1' },
+  });
+  second.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-sub-2' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-sub-2', replayed: true });
+
+  // readRoom response updates watermark; watermark-gap clears it and blocks replay proof on that admission.
+  const readPromise = connection.request('readRoom', { roomId: 'room-a' });
+  second.reply({ coverageWatermark: 'wm-read-2' });
+  await readPromise;
+  second.drop();
+  const gapped = await open();
+  gapped.emit({ type: 'invalidate', roomId: 'room-a', reason: 'watermark-gap' });
+  gapped.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-post-gap' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-post-gap', replayed: undefined });
+
+  // A gap without a subsequent subscribed clears the token so the next reconnect omits sinceWatermarks.
+  gapped.emit({ type: 'invalidate', roomId: 'room-a', reason: 'watermark-gap' });
+  gapped.drop();
+  const third = await open();
+  const postGapSubscribe = third.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(postGapSubscribe.sinceWatermarks).toBeUndefined();
+  third.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-before-reset' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-before-reset', replayed: undefined });
+
+  // Identity reset clears watermarks too.
+  changeIdentity();
+  connection.reconnectNow();
+  const fourth = await open();
+  const postResetSubscribe = fourth.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(postResetSubscribe.sinceWatermarks).toBeUndefined();
+  stop();
+});
+
+it('does not report watermarkReplayed when a token-bearing subscribe is silently skipped before a tokenless admission', async () => {
+  let storedWatermark: string | undefined = 'wm-prior';
+  const connection = new LiveConnection({
+    authorization: async () => 'fixture-access',
+    liveUrl: () => 'ws://fixture.invalid/v1/phone/live',
+    subscribeIdentityChange: () => () => {},
+    coverageWatermark: (roomId) => (roomId === 'room-a' ? storedWatermark : undefined),
+    onCoverageWatermark: (roomId, watermark) => {
+      if (roomId === 'room-a') storedWatermark = watermark;
+    },
+    onWatermarkGap: (roomId) => {
+      if (roomId === 'room-a') storedWatermark = undefined;
+    },
+  });
+  connections.push(connection);
+  const admissions: Array<{ watermark?: string; replayed?: boolean }> = [];
+  const stopFirst = await connection.register([{ '#h': ['room-a'] }], (event) => {
+    if ('monolithLive' in event && event.monolithLive.type === 'subscribed') {
+      admissions.push({
+        watermark: event.monolithLive.coverageWatermark,
+        replayed: event.watermarkReplayed,
+      });
+    }
+  });
+  const socket = await open();
+  const firstSubscribe = socket.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === 'subscribe');
+  expect(firstSubscribe).toHaveLength(1);
+  expect(firstSubscribe[0].sinceWatermarks).toEqual({ 'room-a': 'wm-prior' });
+
+  // Server silently skips the token-bearing subscribe (no subscribed frame emitted).
+  // Later on the same socket, the token is gone and another subscribe sends no sinceWatermarks.
+  storedWatermark = undefined;
+  const stopSecond = await connection.register([{ '#h': ['room-a'] }], () => undefined);
+  const subscribes = socket.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === 'subscribe');
+  expect(subscribes).toHaveLength(2);
+  expect(subscribes[1].sinceWatermarks).toBeUndefined();
+
+  // The server admits the tokenless subscribe with a fresh watermark; replay must NOT be claimed.
+  socket.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-fresh' });
+  expect(storedWatermark).toBe('wm-fresh');
+  expect(admissions).toEqual([{ watermark: 'wm-fresh', replayed: undefined }]);
+
+  // After a clean socket reconnect, single-flight replay proof works again.
+  socket.drop();
+  const nextSocket = await open();
+  const reconnectSubscribe = nextSocket.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(reconnectSubscribe.sinceWatermarks).toEqual({ 'room-a': 'wm-fresh' });
+  nextSocket.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-replayed' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-replayed', replayed: true });
+
+  stopSecond();
+  stopFirst();
+});
