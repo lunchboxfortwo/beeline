@@ -321,9 +321,15 @@ export function projectedMessage(
   };
   if (row.deleted_at || !row.card) return base;
   const command = row.card as NonNullable<RoomViewMessage['agentCommand']>;
-  if (row.card.reportStatus === 'blocked' && command.recipient?.kind === 'agent') {
-    const { kind, recipient, text } = command;
-    return { ...base, agentCommand: { kind, recipient, text } };
+  if (
+    (row.card.reportStatus === 'blocked' || (row.card_type === null && command.kind === 'reply')) &&
+    command.recipient?.kind === 'agent'
+  ) {
+    const { kind, recipient, text, placeName } = command;
+    return {
+      ...base,
+      agentCommand: { kind, recipient, text, ...(typeof placeName === 'string' && placeName.trim() ? { placeName } : {}) },
+    };
   }
   switch (row.card_type) {
     case 'away-warning': return { ...base, awayWarning: true };

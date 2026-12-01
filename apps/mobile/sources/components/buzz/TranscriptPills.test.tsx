@@ -44,13 +44,14 @@ it.each(['message', 'reply'] as const)('renders an addressed %s with the recorde
     id: 'addressed', text: 'Please review the phone layout', isUser: false, timestamp: 1_800_000_000,
     pubkey: 'ruby', authorIdentity: { pubkey: 'ruby', name: 'Ruby', kind: 'agent' },
     agentCommand: { kind, recipient: { id: 'claude', name: 'Claude', handle: 'claude', kind: 'agent' },
-      text: 'Please review the phone layout' },
+      text: 'Please review the phone layout', ...(kind === 'reply' ? { placeName: 'apm' } : {}) },
   };
   let tree: any;
   act(() => { tree = create(<TranscriptPills run={[message]} resolve={resolve} />); });
   const [item] = tree.root.findByType(PillRow).props.items;
   expect(item).toMatchObject({ id: 'addressed', system: false,
-    from: { seed: 'ruby', name: 'Ruby' }, to: { seed: 'claude', name: 'Claude' } });
+    from: { seed: 'ruby', name: 'Ruby' }, to: { seed: 'claude', name: 'Claude' },
+    ...(kind === 'reply' ? { placeName: 'apm' } : {}) });
   expect(item.body.props.markdown).toBe('Please review the phone layout');
   act(() => tree.unmount());
 });

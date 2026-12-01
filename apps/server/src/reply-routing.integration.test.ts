@@ -41,7 +41,7 @@ it('interleaves two thread sessions without mixing their output or report recipi
   await expect(report(OTHER,first.id,'Working note')).rejects.toThrow('Quote a message');
   const one = await report(THREAD,first.id,'done: counted twelve');
   const two = await report(OTHER,second.id,'done: counted three');
-  expect((await db.query("SELECT room_id,text FROM messages WHERE author_id=$1 AND card IS NULL ORDER BY text",[B])).rows)
+  expect((await db.query("SELECT room_id,text FROM messages WHERE author_id=$1 AND presentation='message' AND card_type IS NULL AND card->'route' IS NULL ORDER BY text",[B])).rows)
     .toEqual([{room_id:THREAD,text:'12 widgets'},{room_id:OTHER,text:'3 widgets'}]);
   expect((await db.query("SELECT room_id,card->'route'->'to' recipient FROM messages WHERE id=$1",[one.id])).rows)
     .toEqual([{room_id:CHAT,recipient:{agent:H,place:CHAT}}]);
@@ -82,13 +82,14 @@ it.each([true,false])('keeps file-only output home with report first=%s', async 
   expect((await db.query('SELECT room_id FROM messages WHERE id=$1',[late.id])).rows).toEqual([{room_id:CHAT}]);
 });
 
-it('finishes a chat order silently when the worker only produces output', async () => {
+it('wakes the sender once when a chat order finishes with plain output', async () => {
   const work=await task(A,OTHER);
   const result=await output(OTHER,work.id,'Counts ready');
   expect((await db.query('SELECT state,result_message_id FROM agent_commands WHERE id=$1',[work.id])).rows)
     .toEqual([{state:'complete',result_message_id:result.id}]);
   expect((await db.query('SELECT room_id FROM messages WHERE author_id=$1',[B])).rows).toEqual([{room_id:OTHER}]);
-  expect((await db.query('SELECT id FROM agent_commands WHERE agent_id=$1',[A])).rows).toEqual([]);
+  expect((await db.query('SELECT room_id,reason FROM agent_commands WHERE agent_id=$1',[A])).rows)
+    .toEqual([{room_id:CHAT,reason:'reply'}]);
 });
 
 it('a watched event from an archived thread completes in the watching chat', async () => {
