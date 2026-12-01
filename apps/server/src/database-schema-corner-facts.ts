@@ -254,8 +254,10 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS width integer CHECK (width IS NULL 
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS height integer CHECK (height IS NULL OR height > 0);
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS thumbhash text;
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS preview_object_id uuid REFERENCES objects(id) ON DELETE SET NULL;
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS preview_failed_at timestamptz;
 CREATE INDEX IF NOT EXISTS objects_preview_object_idx ON objects(preview_object_id) WHERE preview_object_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS objects_preview_pending_idx ON objects(created_at ASC, id ASC) WHERE state='ready' AND thumbhash IS NULL;
+DROP INDEX IF EXISTS objects_preview_pending_idx;
+CREATE INDEX IF NOT EXISTS objects_preview_pending_idx ON objects(created_at ASC, id ASC) WHERE state='ready' AND thumbhash IS NULL AND preview_failed_at IS NULL;
 
 -- One row per swept object id, so the media read answers 410 Gone instead of 404.
 CREATE TABLE IF NOT EXISTS object_expirations (

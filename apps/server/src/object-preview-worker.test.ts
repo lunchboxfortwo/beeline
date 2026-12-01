@@ -407,7 +407,7 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
       objects,
       live,
       fakeWorker,
-      { concurrency: 1, maxQueueSize: 2 },
+      { concurrency: 1, maxQueueSize: 2, recoverOnStart: false },
     );
 
     const ids: string[] = [];
@@ -526,4 +526,157 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     ).toBeNull();
     await failClosedWorker.close();
   });
+
+  it('recovers pending uploads on startup and retries transient refill query failures with backoff', async () => {
+    // Pause the fixture scheduler so our pre-restart upload stays pending in `objects`.
+    await scheduler.close();
+
+    const strandedPng = await sharp({
+      create: { width: 800, height: 500, channels: 3, background: { r: 30, g: 160, b: 90 } },
+    })
+      .png()
+      .toBuffer();
+    const sha = createHash('sha256').update(strandedPng).digest('hex');
+    const created = await objects.createUpload(AGENT, {
+      kind: 'media',
+      mimeType: 'image/png',
+      size: strandedPng.byteLength,
+      sha256: sha,
+      title: 'stranded-before-restart.png',
+    });
+    await storage.asStorage().putObject(`media/${AGENT}/${sha}`, strandedPng, 'image/png');
+    await database.query(`UPDATE objects SET state='ready' WHERE id=$1`, [created.objectId]);
+
+    // Fail the first two durable refill queries transiently, then succeed on the third.
+    let refillAttempts = 0;
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const flakyDb = {
+      query: (sql: string, params?: unknown[]) => {
+        if (sql.includes('preview_failed_at IS NULL')) {
+          refillAttempts += 1;
+          if (refillAttempts <= 2) {
+            return Promise.reject(new Error('transient refill db error'));
+          }
+        }
+        return database.query(sql, params);
+      },
+      transaction: database.transaction.bind(database),
+    };
+
+    const restartScheduler = new ObjectPreviewScheduler(
+      flakyDb,
+      storage.asStorage(),
+      objects,
+      live,
+      undefined,
+      { retryBaseMs: 25, retryMaxMs: 100 },
+    );
+    try {
+      await restartScheduler.drain();
+      expect(refillAttempts).toBeGreaterThanOrEqual(3);
+      const row = (
+        await database.query<{
+          width: number | null;
+          height: number | null;
+          thumbhash: string | null;
+          preview_object_id: string | null;
+          preview_failed_at: Date | null;
+        }>(
+          `SELECT width,height,thumbhash,preview_object_id::text preview_object_id,preview_failed_at
+           FROM objects WHERE id=$1`,
+          [created.objectId],
+        )
+      ).rows[0]!;
+      expect(row.width).toBe(800);
+      expect(row.height).toBe(500);
+      expect(readThumbhash(row.thumbhash)).toBe(row.thumbhash);
+      expect(row.preview_object_id).toBeTruthy();
+      expect(row.preview_failed_at).toBeNull();
+    } finally {
+      warnSpy.mockRestore();
+      await restartScheduler.close();
+    }
+  }, 15_000);
+
+  it('records terminal decode failures durably so corrupt uploads never re-enter recovery or starve newer uploads', async () => {
+    await scheduler.close();
+
+    // Seed an older corrupt PNG followed by a newer valid PNG.
+    const corruptBytes = Buffer.from('not-a-valid-png-payload');
+    const corruptSha = createHash('sha256').update(corruptBytes).digest('hex');
+    const corruptUpload = await objects.createUpload(AGENT, {
+      kind: 'media',
+      mimeType: 'image/png',
+      size: corruptBytes.byteLength,
+      sha256: corruptSha,
+      title: 'corrupt-old.png',
+    });
+    await storage.asStorage().putObject(`media/${AGENT}/${corruptSha}`, corruptBytes, 'image/png');
+    await database.query(
+      `UPDATE objects SET state='ready', created_at=now() - interval '1 hour' WHERE id=$1`,
+      [corruptUpload.objectId],
+    );
+
+    const validPng = await sharp({
+      create: { width: 48, height: 32, channels: 3, background: { r: 100, g: 50, b: 200 } },
+    })
+      .png()
+      .toBuffer();
+    const validSha = createHash('sha256').update(validPng).digest('hex');
+    const validUpload = await objects.createUpload(AGENT, {
+      kind: 'media',
+      mimeType: 'image/png',
+      size: validPng.byteLength,
+      sha256: validSha,
+      title: 'valid-new.png',
+    });
+    await storage.asStorage().putObject(`media/${AGENT}/${validSha}`, validPng, 'image/png');
+    await database.query(`UPDATE objects SET state='ready' WHERE id=$1`, [validUpload.objectId]);
+
+    const firstScheduler = new ObjectPreviewScheduler(database, storage.asStorage(), objects, live);
+    try {
+      await firstScheduler.drain();
+    } finally {
+      await firstScheduler.close();
+    }
+
+    const corruptRow = (
+      await database.query<{ thumbhash: string | null; preview_failed_at: Date | null }>(
+        `SELECT thumbhash, preview_failed_at FROM objects WHERE id=$1`,
+        [corruptUpload.objectId],
+      )
+    ).rows[0]!;
+    expect(corruptRow.thumbhash).toBeNull();
+    expect(corruptRow.preview_failed_at).not.toBeNull();
+
+    const validRow = (
+      await database.query<{ width: number | null; thumbhash: string | null; preview_failed_at: Date | null }>(
+        `SELECT width, thumbhash, preview_failed_at FROM objects WHERE id=$1`,
+        [validUpload.objectId],
+      )
+    ).rows[0]!;
+    expect(validRow.width).toBe(48);
+    expect(readThumbhash(validRow.thumbhash)).toBe(validRow.thumbhash);
+    expect(validRow.preview_failed_at).toBeNull();
+
+    // After a restart, a new scheduler must NEVER re-attempt the durably failed corrupt object.
+    const spyWorker = {
+      hasBoundary: () => true,
+      generate: vi.fn(async () => ({ width: 32, height: 32, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=' })),
+      close: vi.fn(async () => undefined),
+    } as unknown as ObjectPreviewWorker;
+    const secondScheduler = new ObjectPreviewScheduler(
+      database,
+      storage.asStorage(),
+      objects,
+      live,
+      spyWorker,
+    );
+    try {
+      await secondScheduler.drain();
+      expect(spyWorker.generate).not.toHaveBeenCalled();
+    } finally {
+      await secondScheduler.close();
+    }
+  }, 15_000);
 });

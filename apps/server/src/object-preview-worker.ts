@@ -2,6 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import type { SqlDatabase } from './database.js';
 import type { LiveHub } from './live.js';
 import type { ObjectStorage } from './object-storage.js';
+import { OwnerScheduleClock } from './owner-schedule-clock.js';
 import { finishLiveClose } from './shutdown.js';
 import {
   DOCUMENT_PREVIEW_MIME_TYPES,
@@ -21,7 +22,8 @@ export { isPreviewableMimeType, rgbaToThumbHash, sanitizeSvgForPreview };
 
 const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
 const BOUNDARY_PROBE_TIMEOUT_MS = 2_000;
-const MAX_FAILED_OBJECT_IDS = 512;
+const DEFAULT_RETRY_BASE_MS = 1_000;
+const DEFAULT_RETRY_MAX_MS = 30_000;
 const PREVIEWABLE_MIME_LIST = [...RASTER_PREVIEW_MIME_TYPES, ...DOCUMENT_PREVIEW_MIME_TYPES];
 
 export interface PreviewExecutionBoundary {
@@ -171,6 +173,11 @@ export class ObjectPreviewWorker {
       );
     }
     return detected;
+  }
+
+  /** Whether a verified OS network-denied execution boundary is available. */
+  hasBoundary(): boolean {
+    return this.#resolveBoundary() !== null;
   }
 
   generate(input: ObjectPreviewInput): Promise<ObjectPreviewResult | null> {
@@ -375,26 +382,38 @@ export interface PreviewObjectStore {
 export interface ObjectPreviewSchedulerOptions {
   readonly concurrency?: number;
   readonly maxQueueSize?: number;
+  readonly recoverOnStart?: boolean;
+  readonly retryBaseMs?: number;
+  readonly retryMaxMs?: number;
 }
 
 /**
  * Off-critical-path coordinator connecting ObjectService uploads to the isolated
- * ObjectPreviewWorker. Queues object IDs only (bounded), fetches object bytes
- * strictly after a worker slot is available, stamps preview metadata onto
- * `objects`, and bumps already-posted referencing messages.
+ * ObjectPreviewWorker. Queues object IDs only (bounded), recovers pending
+ * uploads from durable `objects` state on startup and after queue overflow with
+ * exponential backoff on transient failures, records terminal decode failures
+ * durably (`preview_failed_at`) so corrupt inputs never starve newer uploads,
+ * fetches bytes strictly after a worker slot is available, stamps preview
+ * metadata onto `objects`, and bumps already-posted referencing messages.
  */
 export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
   readonly #worker: ObjectPreviewWorker;
   readonly #ownsWorker: boolean;
   readonly #maxConcurrency: number;
   readonly #maxQueueSize: number;
+  readonly #retryBaseMs: number;
+  readonly #retryMaxMs: number;
+  readonly #retryClock: OwnerScheduleClock;
   readonly #queue: ObjectPreviewJob[] = [];
   readonly #queuedIds = new Set<string>();
   readonly #activeIds = new Set<string>();
   readonly #activeTasks = new Set<Promise<void>>();
-  readonly #failedIds = new Set<string>();
   #hasDeferred = false;
   #refillTask: Promise<void> | null = null;
+  #refillFailures = 0;
+  #retryPending = false;
+  #retryWait: Promise<void> | null = null;
+  #resolveRetryWait: (() => void) | null = null;
   #closed = false;
 
   constructor(
@@ -410,8 +429,21 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
       Math.max(1, options.concurrency ?? PREVIEW_MAX_CONCURRENCY),
     );
     this.#maxQueueSize = Math.max(0, options.maxQueueSize ?? PREVIEW_MAX_QUEUED_JOBS);
+    this.#retryBaseMs = Math.max(1, options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS);
+    this.#retryMaxMs = Math.max(this.#retryBaseMs, options.retryMaxMs ?? DEFAULT_RETRY_MAX_MS);
     this.#worker = worker ?? new ObjectPreviewWorker({ concurrency: this.#maxConcurrency });
     this.#ownsWorker = !worker;
+    this.#retryClock = new OwnerScheduleClock(() => {
+      this.#retryPending = false;
+      this.#finishRetryWait();
+      if (!this.#closed) this.#pump();
+    });
+    if (options.recoverOnStart !== false && this.storage) {
+      this.#hasDeferred = true;
+      setImmediate(() => {
+        if (!this.#closed) this.#pump();
+      });
+    }
   }
 
   /** Current number of jobs waiting in the bounded in-memory queue. */
@@ -422,10 +454,9 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
   schedule(job: ObjectPreviewJob): void {
     if (this.#closed || !isPreviewableMimeType(job.mimeType)) return;
     if (this.#activeIds.has(job.objectId) || this.#queuedIds.has(job.objectId)) return;
-    this.#failedIds.delete(job.objectId);
     if (this.#activeIds.size >= this.#maxConcurrency && this.#queue.length >= this.#maxQueueSize) {
       // Keep the in-memory queue strictly bounded; durable `objects` rows with
-      // `thumbhash IS NULL` will be recovered as worker capacity frees up.
+      // `thumbhash IS NULL AND preview_failed_at IS NULL` are recovered as slots free up.
       this.#hasDeferred = true;
       return;
     }
@@ -434,12 +465,44 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     this.#pump();
   }
 
-  #rememberFailed(objectId: string): void {
-    if (this.#failedIds.size >= MAX_FAILED_OBJECT_IDS) {
-      const oldest = this.#failedIds.values().next().value;
-      if (oldest) this.#failedIds.delete(oldest);
+  #finishRetryWait(): void {
+    const resolve = this.#resolveRetryWait;
+    this.#resolveRetryWait = null;
+    this.#retryWait = null;
+    resolve?.();
+  }
+
+  #armRetryBackoff(): void {
+    if (this.#closed || this.#retryPending) return;
+    this.#refillFailures += 1;
+    const delayMs = Math.min(
+      this.#retryMaxMs,
+      this.#retryBaseMs * (2 ** Math.min(this.#refillFailures - 1, 10)),
+    );
+    this.#retryPending = true;
+    this.#retryWait = new Promise<void>((resolve) => {
+      this.#resolveRetryWait = resolve;
+    });
+    this.#retryClock.arm(delayMs);
+  }
+
+  async #markTerminalFailure(objectId: string): Promise<void> {
+    if (this.#closed) return;
+    try {
+      await this.database.query(
+        `UPDATE objects
+         SET preview_failed_at=COALESCE(preview_failed_at, now())
+         WHERE id=$1::uuid AND thumbhash IS NULL`,
+        [objectId],
+      );
+    } catch (error) {
+      if (!this.#closed) {
+        console.warn(
+          '[object-preview] failed to record terminal preview failure',
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     }
-    this.#failedIds.add(objectId);
   }
 
   #pump(): void {
@@ -456,13 +519,15 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     }
     if (
       !this.#closed &&
+      this.storage &&
       this.#hasDeferred &&
       !this.#refillTask &&
+      !this.#retryPending &&
       (this.#activeIds.size < this.#maxConcurrency || this.#queue.length < this.#maxQueueSize)
     ) {
       this.#refillTask = this.#refillFromDurable().finally(() => {
         this.#refillTask = null;
-        if (!this.#closed && (this.#queue.length > 0 || this.#hasDeferred)) {
+        if (!this.#closed && (this.#queue.length > 0 || (this.#hasDeferred && !this.#retryPending))) {
           this.#pump();
         }
       });
@@ -470,13 +535,13 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
   }
 
   async #refillFromDurable(): Promise<void> {
-    if (this.#closed) return;
+    if (this.#closed || !this.storage) return;
     const freeSlots = Math.max(
       this.#maxConcurrency - this.#activeIds.size,
       this.#maxQueueSize - this.#queue.length,
     );
     if (freeSlots <= 0) return;
-    const excludedIds = [...this.#activeIds, ...this.#queuedIds, ...this.#failedIds];
+    const excludedIds = [...this.#activeIds, ...this.#queuedIds];
     try {
       const rows = (
         await this.database.query<{
@@ -490,6 +555,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
            FROM objects
            WHERE state='ready'
              AND thumbhash IS NULL
+             AND preview_failed_at IS NULL
              AND expires_at > now()
              AND key NOT LIKE 'preview/%'
              AND split_part(lower(trim(mime)), ';', 1) = ANY($1::text[])
@@ -500,6 +566,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         )
       ).rows;
       if (this.#closed) return;
+      this.#refillFailures = 0;
       const moreWaiting = rows.length > freeSlots;
       this.#hasDeferred = moreWaiting;
       for (const row of rows.slice(0, freeSlots)) {
@@ -518,10 +585,11 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         });
       }
     } catch (error) {
-      this.#hasDeferred = false;
       if (!this.#closed) {
+        this.#hasDeferred = true;
+        this.#armRetryBackoff();
         console.warn(
-          '[object-preview] deferred preview recovery query failed',
+          '[object-preview] deferred preview recovery query failed; retrying with backoff',
           error instanceof Error ? error.message : String(error),
         );
       }
@@ -531,7 +599,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
   async #run(job: ObjectPreviewJob): Promise<void> {
     // Yield off the upload critical path before touching DB/storage/worker.
     await new Promise<void>((resolve) => setImmediate(resolve));
-    if (this.#closed) return;
+    if (this.#closed || !this.storage) return;
     try {
       const existing = (
         await this.database.query<{
@@ -539,31 +607,38 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
           state: string;
           thumbhash: string | null;
           preview_object_id: string | null;
+          preview_failed_at: Date | null;
         }>(
-          `SELECT key,state,thumbhash,preview_object_id::text preview_object_id
+          `SELECT key,state,thumbhash,preview_object_id::text preview_object_id,preview_failed_at
            FROM objects WHERE id=$1::uuid`,
           [job.objectId],
         )
       ).rows[0];
-      if (!existing || existing.state !== 'ready') return;
+      if (!existing || existing.state !== 'ready' || existing.preview_failed_at) return;
       const mime = job.mimeType.split(';')[0]!.trim().toLowerCase();
       if (existing.thumbhash && (RASTER_PREVIEW_MIME_TYPES.has(mime) || existing.preview_object_id)) {
         return;
       }
 
-      const bytes = this.storage ? await this.storage.getObject(existing.key) : undefined;
-      if (!bytes?.byteLength || this.#closed) {
-        if (!this.#closed) this.#rememberFailed(job.objectId);
+      const bytes = await this.storage.getObject(existing.key);
+      if (this.#closed) return;
+      if (!bytes?.byteLength) {
+        await this.#markTerminalFailure(job.objectId);
         return;
       }
 
+      const workerHasBoundary =
+        typeof this.#worker.hasBoundary === 'function' ? this.#worker.hasBoundary() : true;
       const generated = await this.#worker.generate({
         bytes,
         mimeType: job.mimeType,
         title: job.title,
       });
-      if (!generated || this.#closed) {
-        if (!this.#closed) this.#rememberFailed(job.objectId);
+      if (this.#closed) return;
+      if (!generated) {
+        if (workerHasBoundary) {
+          await this.#markTerminalFailure(job.objectId);
+        }
         return;
       }
 
@@ -587,7 +662,8 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
          SET width=COALESCE($2,width),
              height=COALESCE($3,height),
              thumbhash=COALESCE($4,thumbhash),
-             preview_object_id=COALESCE($5::uuid,preview_object_id)
+             preview_object_id=COALESCE($5::uuid,preview_object_id),
+             preview_failed_at=NULL
          WHERE id=$1::uuid AND state='ready'`,
         [job.objectId, generated.width, generated.height, generated.thumbhash, previewObjectId],
       );
@@ -618,9 +694,11 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
       }
     } catch (error) {
       if (!this.#closed) {
-        this.#rememberFailed(job.objectId);
+        // Transient DB/storage error: leave `preview_failed_at` unset and retry via backoff.
+        this.#hasDeferred = true;
+        this.#armRetryBackoff();
         console.warn(
-          '[object-preview] background preview generation failed',
+          '[object-preview] background preview generation failed; will retry with backoff',
           error instanceof Error ? error.message : String(error),
         );
       }
@@ -631,17 +709,25 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     while (
       this.#activeTasks.size > 0 ||
       this.#refillTask !== null ||
-      (!this.#closed && (this.#queue.length > 0 || this.#hasDeferred))
+      (!this.#closed && (this.#queue.length > 0 || this.#hasDeferred || this.#retryPending))
     ) {
-      if (this.#activeTasks.size === 0 && !this.#refillTask) this.#pump();
+      if (this.#activeTasks.size === 0 && !this.#refillTask && !this.#retryPending) {
+        this.#pump();
+      }
       if (this.#refillTask) await this.#refillTask;
       if (this.#activeTasks.size > 0) await Promise.all([...this.#activeTasks]);
+      if (!this.#closed && this.#retryPending && this.#retryWait) {
+        await this.#retryWait;
+      }
     }
   }
 
   async close(): Promise<void> {
     this.#closed = true;
     this.#hasDeferred = false;
+    this.#retryPending = false;
+    this.#retryClock.stop();
+    this.#finishRetryWait();
     this.#queue.length = 0;
     this.#queuedIds.clear();
     if (this.#ownsWorker) {
