@@ -61,8 +61,6 @@ export type MessageOutboxLoadSyncResult = {
   readonly migrated?: boolean;
   readonly invalidIds?: readonly string[];
   readonly pendingWrites?: readonly MessageOutboxRecord[];
-  readonly v1PresentIds?: readonly string[];
-  readonly previouslyMigratedV1Ids?: readonly string[];
   readonly storedV2Ids?: readonly string[];
 };
 
@@ -85,8 +83,8 @@ export class MessageOutbox {
       save(records: readonly MessageOutboxRecord[]): Promise<void>;
       putRecordSync?(record: MessageOutboxRecord): void;
       deleteRecordSync?(id: string): boolean | void;
-      commitMigratedIdSync?(id: string): boolean;
-      trackUnmarkedV1IdSync?(id: string): void;
+      trackUnpersistedV1IdSync?(id: string): void;
+      canAutoDeliverSync?(record: MessageOutboxRecord): boolean;
       send(event: NostrEvent): Promise<AgentMessageWriteResult>;
       sendWithCause?(event: NostrEvent, cause: 'send' | 'reconnect'): Promise<AgentMessageWriteResult>;
       rejection(error: unknown): string | undefined;
@@ -146,31 +144,24 @@ export class MessageOutbox {
         loaded.records.filter((r) => r?.event?.id).map((record) => [record.event.id, record]),
       );
       const pendingWriteIds = new Set((loaded.pendingWrites ?? []).map((record) => record.event.id));
-      const persistedIds = new Set<string>(storedV2Ids);
       for (const record of normalized) {
         const raw = rawById.get(record.event.id);
+        const needsInitialV2Write = pendingWriteIds.has(record.event.id);
         if (
-          pendingWriteIds.has(record.event.id) ||
+          needsInitialV2Write ||
           !raw ||
           raw.status !== record.status ||
           raw.queuedAt !== record.queuedAt
         ) {
           try {
             this.deps.putRecordSync!(record);
-            persistedIds.add(record.event.id);
           } catch {
-            // Do not mark unpersisted v1 records migrated; a later restore will retry.
+            // A v1-only record that could not persist to v2 must defer automatic
+            // delivery until storage can durably record acceptance.
+            if (needsInitialV2Write && !storedV2Ids.has(record.event.id)) {
+              this.deps.trackUnpersistedV1IdSync?.(record.event.id);
+            }
           }
-        }
-      }
-      if (this.deps.commitMigratedIdSync || this.deps.trackUnmarkedV1IdSync) {
-        const previouslyMigrated = new Set(loaded.previouslyMigratedV1Ids ?? []);
-        for (const id of loaded.v1PresentIds ?? []) {
-          if (previouslyMigrated.has(id)) continue;
-          if (persistedIds.has(id) && this.deps.commitMigratedIdSync?.(id)) continue;
-          // Either the v2 write failed or the marker write hit quota; track so
-          // retirement performs durable acknowledgement bookkeeping before drop.
-          this.deps.trackUnmarkedV1IdSync?.(id);
         }
       }
       this.restoring = Promise.resolve();
@@ -254,7 +245,7 @@ export class MessageOutbox {
   async remove(id: string) {
     if (this.hasPerRecordSync()) {
       if (!this.records.some((record) => record.event.id === id)) return;
-      this.deps.deleteRecordSync!(id);
+      if (this.deps.deleteRecordSync!(id) === false) return;
       this.records = this.records.filter((record) => record.event.id !== id);
       this.publish();
       return;
@@ -267,8 +258,14 @@ export class MessageOutbox {
     const removed = this.records.filter((record) => ids.has(record.event.id));
     if (!removed.length) return;
     if (this.hasPerRecordSync()) {
-      for (const record of removed) this.deps.deleteRecordSync!(record.event.id);
-      this.records = this.records.filter((record) => !ids.has(record.event.id));
+      const retiredIds = new Set<string>();
+      for (const record of removed) {
+        if (this.deps.deleteRecordSync!(record.event.id) !== false) {
+          retiredIds.add(record.event.id);
+        }
+      }
+      if (!retiredIds.size) return;
+      this.records = this.records.filter((record) => !retiredIds.has(record.event.id));
       this.publish();
       return;
     }
@@ -414,7 +411,12 @@ export class MessageOutbox {
     await Promise.all(
       this.records
         .filter((record) => record.status === 'pending')
-        .map((record) => this.send(record.event.id, 'reconnect')),
+        .map((record) => {
+          if (this.deps.canAutoDeliverSync && !this.deps.canAutoDeliverSync(record)) {
+            return Promise.resolve(undefined);
+          }
+          return this.send(record.event.id, 'reconnect');
+        }),
     );
   }
 

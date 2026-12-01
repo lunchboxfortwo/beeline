@@ -18,7 +18,7 @@ const mutations = web
 
 const OUTBOX_V1_PREFIX = 'outbox.';
 const OUTBOX_V2_PREFIX = 'outbox.v2:';
-const OUTBOX_V2_MIGRATED_PREFIX = 'outbox.v2-migrated:';
+const ACKNOWLEDGED_TOMBSTONE = '{"acknowledged":true}';
 
 /**
  * Persist one outbox key durably and surface quota/denial failures instead of
@@ -58,10 +58,6 @@ export function outboxV2RecordKey(scope: string, messageId: string): string {
   return `${OUTBOX_V2_PREFIX}${scope}:${messageId}`;
 }
 
-function outboxV2MigratedKey(scope: string, messageId: string): string {
-  return `${OUTBOX_V2_MIGRATED_PREFIX}${scope}:${messageId}`;
-}
-
 const appOutboxes = new Map<string, MessageOutbox>();
 const roomHandles = new Map<string, ReturnType<typeof roomOutboxHandle>>();
 let delivery: {
@@ -72,28 +68,40 @@ export function configureMessageOutboxDelivery(next: typeof delivery): void {
   delivery = next;
 }
 
-function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOutboxLoadSyncResult {
+type StoredV2Entry = MessageOutboxRecord | { readonly acknowledged: true };
+
+function isAcknowledgedTombstone(value: unknown): value is { readonly acknowledged: true } {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      (value as { acknowledged?: unknown }).acknowledged === true,
+  );
+}
+
+function readStoredOutboxSync(
+  relayOrigin: string,
+  publicKey: string,
+  v1BackedIds: Set<string>,
+): MessageOutboxLoadSyncResult {
   const scope = outboxV2Scope(relayOrigin, publicKey);
   const v2Prefix = `${OUTBOX_V2_PREFIX}${scope}:`;
-  const migratedPrefix = `${OUTBOX_V2_MIGRATED_PREFIX}${scope}:`;
   const v1Prefix = `${OUTBOX_V1_PREFIX}${relayScope(relayOrigin)}.${publicKey}.`;
   const allKeys = mutations.getAllKeys();
 
   const v2Records = new Map<string, MessageOutboxRecord>();
   const storedV2Ids: string[] = [];
   const invalidIds: string[] = [];
-  const migratedIds = new Set<string>();
+  const acknowledgedV1Ids = new Set<string>();
   for (const key of allKeys) {
-    if (key.startsWith(migratedPrefix)) {
-      const migratedId = key.slice(migratedPrefix.length);
-      if (migratedId) migratedIds.add(migratedId);
-      continue;
-    }
     if (!key.startsWith(v2Prefix)) continue;
     const suffixId = key.slice(v2Prefix.length);
     try {
-      const parsed = JSON.parse(mutations.getString(key) ?? 'null') as MessageOutboxRecord | null;
-      if (parsed && typeof parsed === 'object' && parsed.event?.id) {
+      const parsed = JSON.parse(mutations.getString(key) ?? 'null') as StoredV2Entry | null;
+      if (isAcknowledgedTombstone(parsed)) {
+        if (suffixId) acknowledgedV1Ids.add(suffixId);
+        continue;
+      }
+      if (parsed && typeof parsed === 'object' && 'event' in parsed && parsed.event?.id) {
         v2Records.set(parsed.event.id, parsed);
         if (parsed.event.id !== suffixId) invalidIds.push(suffixId);
         else storedV2Ids.push(parsed.event.id);
@@ -106,10 +114,11 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
   }
 
   // Import v1 array keys non-destructively so an older tab or OTA rollback keeps its
-  // format intact and never deletes our isolated `outbox.v2:` entries. Per-message
-  // migration markers are committed only after each valid v2 record persists durably
-  // (or on retirement after server acceptance).
-  const currentV1Ids = new Set<string>();
+  // format intact and never deletes our isolated `outbox.v2:` entries. Accepted
+  // v1-backed messages replace their `outbox.v2:<scope>:<id>` entry in place with
+  // a tiny `{"acknowledged":true}` tombstone so delivery retirement succeeds even
+  // at zero free quota without adding a second key.
+  v1BackedIds.clear();
   const pendingWrites: MessageOutboxRecord[] = [];
   const v1Keys = allKeys.filter((candidate) => candidate.startsWith(v1Prefix));
   for (const storedKey of v1Keys) {
@@ -120,8 +129,8 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
         const record = candidate as MessageOutboxRecord | null;
         const id = record?.event?.id;
         if (!id) continue;
-        currentV1Ids.add(id);
-        if (!v2Records.has(id) && !migratedIds.has(id)) {
+        v1BackedIds.add(id);
+        if (!v2Records.has(id) && !acknowledgedV1Ids.has(id)) {
           v2Records.set(id, record);
           pendingWrites.push(record);
         }
@@ -131,10 +140,10 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
     }
   }
 
-  // Prune per-message markers whose v1 array entry is no longer present.
-  for (const id of migratedIds) {
-    if (!currentV1Ids.has(id)) {
-      mutations.delete(outboxV2MigratedKey(scope, id));
+  // Prune acknowledgement tombstones once the v1 array entry is no longer present.
+  for (const id of acknowledgedV1Ids) {
+    if (!v1BackedIds.has(id)) {
+      mutations.delete(outboxV2RecordKey(scope, id));
     }
   }
 
@@ -143,8 +152,6 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
     migrated: pendingWrites.length > 0,
     invalidIds,
     pendingWrites,
-    v1PresentIds: [...currentV1Ids],
-    previouslyMigratedV1Ids: [...migratedIds].filter((id) => currentV1Ids.has(id)),
     storedV2Ids,
   };
 }
@@ -156,81 +163,74 @@ export function getMessageOutbox(
   const scope = outboxV2Scope(relayOrigin, identity.publicKey);
   let owner = appOutboxes.get(scope);
   if (owner) return owner;
-  const unmarkedV1Ids = new Set<string>();
-  const pendingBookkeepingRetireIds = new Set<string>();
+  const v1BackedIds = new Set<string>();
+  const unpersistedV1Ids = new Set<string>();
 
-  const commitMigratedIdSync = (id: string): boolean => {
+  const putRecordSync = (record: MessageOutboxRecord) => {
+    writeDurableKey(outboxV2RecordKey(scope, record.event.id), JSON.stringify(record));
+  };
+
+  const trackUnpersistedV1IdSync = (id: string): void => {
+    unpersistedV1Ids.add(id);
+  };
+
+  const canAutoDeliverSync = (record: MessageOutboxRecord): boolean => {
+    const id = record.event.id;
+    if (!unpersistedV1Ids.has(id)) return true;
+    // Defer automatic delivery of a v1-only record until its v2 key can be
+    // persisted durably, guaranteeing atomic in-place acknowledgement on accept.
     try {
-      writeDurableKey(outboxV2MigratedKey(scope, id), '1');
-      unmarkedV1Ids.delete(id);
+      putRecordSync(record);
+      unpersistedV1Ids.delete(id);
       return true;
     } catch {
       return false;
     }
   };
 
-  const trackUnmarkedV1IdSync = (id: string): void => {
-    unmarkedV1Ids.add(id);
-  };
-
-  const retireOneRecordSync = (id: string): boolean => {
+  const deleteRecordSync = (id: string): boolean => {
     const v2Key = outboxV2RecordKey(scope, id);
-    if (!unmarkedV1Ids.has(id)) {
+    if (!v1BackedIds.has(id)) {
       mutations.delete(v2Key);
       return true;
     }
-    // Commit durable acknowledgement bookkeeping before retiring a v1-backed record.
-    if (commitMigratedIdSync(id)) {
-      mutations.delete(v2Key);
-      pendingBookkeepingRetireIds.delete(id);
+    // Atomically replace the v2 record at the same key with a smaller tombstone
+    // so acceptance bookkeeping succeeds even when remaining quota is 0 bytes.
+    try {
+      writeDurableKey(v2Key, ACKNOWLEDGED_TOMBSTONE);
+      unpersistedV1Ids.delete(id);
       return true;
+    } catch {
+      // Fallback for storages that check new size before freeing replaced value.
     }
-    // If a v2 record occupies the remaining quota, free it to make room for the
-    // smaller 1-byte marker; restore v2 if bookkeeping still cannot persist.
     const previousV2 = mutations.getString(v2Key);
     if (previousV2 !== undefined) {
       mutations.delete(v2Key);
-      if (commitMigratedIdSync(id)) {
-        pendingBookkeepingRetireIds.delete(id);
-        return true;
-      }
       try {
-        writeDurableKey(v2Key, previousV2);
+        writeDurableKey(v2Key, ACKNOWLEDGED_TOMBSTONE);
+        unpersistedV1Ids.delete(id);
+        return true;
       } catch {
-        /* Storage remains completely unwritable. */
+        try {
+          writeDurableKey(v2Key, previousV2);
+        } catch {
+          /* Storage remains unwritable. */
+        }
       }
     }
-    pendingBookkeepingRetireIds.add(id);
     return false;
   };
 
-  const flushPendingRetirements = (): void => {
-    if (!pendingBookkeepingRetireIds.size) return;
-    for (const id of [...pendingBookkeepingRetireIds]) {
-      retireOneRecordSync(id);
-    }
-  };
-
-  const putRecordSync = (record: MessageOutboxRecord) => {
-    writeDurableKey(outboxV2RecordKey(scope, record.event.id), JSON.stringify(record));
-  };
-
-  const deleteRecordSync = (id: string): boolean => {
-    const retired = retireOneRecordSync(id);
-    flushPendingRetirements();
-    return retired;
-  };
-
   owner = new MessageOutbox({
-    load: async () => readStoredOutboxSync(relayOrigin, identity.publicKey).records,
-    loadSync: () => readStoredOutboxSync(relayOrigin, identity.publicKey),
+    load: async () => readStoredOutboxSync(relayOrigin, identity.publicKey, v1BackedIds).records,
+    loadSync: () => readStoredOutboxSync(relayOrigin, identity.publicKey, v1BackedIds),
     save: async (records) => {
       for (const record of records) putRecordSync(record);
     },
     putRecordSync,
     deleteRecordSync,
-    commitMigratedIdSync,
-    trackUnmarkedV1IdSync,
+    trackUnpersistedV1IdSync,
+    canAutoDeliverSync,
     send: (event) => delivery.send(event),
     sendWithCause: (event, cause) => delivery.send(event, cause),
     rejection: (error) => delivery.rejection(error),
@@ -299,11 +299,7 @@ export function resetMessageOutboxes(): void {
 export function clearMessageOutboxStorage(): void {
   resetMessageOutboxes();
   for (const key of mutations.getAllKeys()) {
-    if (
-      key.startsWith(OUTBOX_V1_PREFIX) ||
-      key.startsWith(OUTBOX_V2_PREFIX) ||
-      key.startsWith(OUTBOX_V2_MIGRATED_PREFIX)
-    ) {
+    if (key.startsWith(OUTBOX_V1_PREFIX) || key.startsWith(OUTBOX_V2_PREFIX)) {
       mutations.delete(key);
     }
   }

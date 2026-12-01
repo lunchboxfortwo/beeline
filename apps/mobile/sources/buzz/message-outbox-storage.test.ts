@@ -200,7 +200,7 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
 
     // Deliver only the migrated legacyId while v2Id stays queued offline.
     await owner.reconcile(new Set([legacyId]));
-    expect(store.has(legacyV2Key)).toBe(false);
+    expect(JSON.parse(store.get(legacyV2Key)!)).toEqual({ acknowledged: true });
     expect(store.has(v2Key)).toBe(true);
 
     // Restart app: legacyId must NOT resurrect, v2Id stays, and laterLegacyId from old tab imports cleanly.
@@ -210,9 +210,15 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
     expect(restarted.get(v2Id)).toBeDefined();
     expect(restarted.get(laterLegacyId)).toBeDefined();
     expect(store.has(storage.outboxV2RecordKey(scope, laterLegacyId))).toBe(true);
+
+    // Once the untouched v1 key no longer lists legacyId, its tombstone prunes cleanly.
+    store.delete(legacyAppKey);
+    storage.resetMessageOutboxes();
+    storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+    expect(store.has(legacyV2Key)).toBe(false);
   });
 
-  it('keeps an unpersisted v1 record unmarked on Web quota failure and recovers it on a fresh restore', async () => {
+  it('keeps an unpersisted v1 record recoverable on Web quota failure and restores it once space is freed', async () => {
     const smallId = 'e'.repeat(64);
     const largeId = 'f'.repeat(64);
     const encodedOrigin = encodeURIComponent(ORIGIN);
@@ -237,7 +243,6 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
     };
     webMap.set(v1FullKey, JSON.stringify([smallRecord, largeRecord]));
 
-    // Allow small keys (including the migration marker) while rejecting large record writes.
     let maxWriteBytes = 1_000;
     const fakeLocalStorage = {
       get length() {
@@ -275,15 +280,11 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
       const scope = storage.outboxV2Scope(ORIGIN, PUBKEY);
       const smallV2FullKey = `${webNamespace}${storage.outboxV2RecordKey(scope, smallId)}`;
       const largeV2FullKey = `${webNamespace}${storage.outboxV2RecordKey(scope, largeId)}`;
-      const smallMigratedFullKey = `${webNamespace}outbox.v2-migrated:${scope}:${smallId}`;
-      const largeMigratedFullKey = `${webNamespace}outbox.v2-migrated:${scope}:${largeId}`;
 
       storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
-      // Small record persisted and was marked migrated; large record hit quota and stayed unmarked.
+      // Small record persisted; large record hit quota and stayed unpersisted without any skip marker.
       expect(webMap.has(smallV2FullKey)).toBe(true);
       expect(webMap.has(largeV2FullKey)).toBe(false);
-      expect(webMap.get(smallMigratedFullKey)).toBe('1');
-      expect(webMap.has(largeMigratedFullKey)).toBe(false);
 
       // Free space and perform a fresh restore: the large unsent message MUST recover into v2.
       maxWriteBytes = Number.POSITIVE_INFINITY;
@@ -291,14 +292,12 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
       const recovered = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
       expect(recovered.get(largeId)).toBeDefined();
       expect(webMap.has(largeV2FullKey)).toBe(true);
-      expect(webMap.get(smallMigratedFullKey)).toBe('1');
-      expect(webMap.get(largeMigratedFullKey)).toBe('1');
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it('commits acknowledgement bookkeeping on accepted delivery when v2 filled remaining quota (quota -> delivery -> fresh restore)', async () => {
+  it('replaces the v2 record atomically in place with an acknowledged tombstone at zero remaining quota (quota -> delivery -> fresh restore)', async () => {
     const id = '7'.repeat(64);
     const encodedOrigin = encodeURIComponent(ORIGIN);
     const webNamespace = 'beeline.outbox.';
@@ -313,7 +312,6 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
     const v1Payload = JSON.stringify([record]);
     const v2Payload = JSON.stringify(record);
     const v2FullKey = `${webNamespace}outbox.v2:${encodedOrigin}.${PUBKEY}:${id}`;
-    const migratedFullKey = `${webNamespace}outbox.v2-migrated:${encodedOrigin}.${PUBKEY}:${id}`;
 
     const webMap = new Map<string, string>([[v1FullKey, v1Payload]]);
     const totalBytes = () => {
@@ -321,9 +319,9 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
       for (const [k, v] of webMap) sum += k.length + v.length;
       return sum;
     };
-    // Exact tight quota window: v1 + v2 fit, leaving too few bytes for the marker while v2 is present.
+    // Exact zero-free-space quota after v2 is written: zero bytes remain for any second key.
     const quotaBytes =
-      v1FullKey.length + v1Payload.length + v2FullKey.length + v2Payload.length + 10;
+      v1FullKey.length + v1Payload.length + v2FullKey.length + v2Payload.length;
 
     const fakeLocalStorage = {
       get length() {
@@ -366,15 +364,13 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
       });
 
       const owner = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
-      // v2 persisted and filled remaining quota, so the marker could not be saved yet.
       expect(webMap.has(v2FullKey)).toBe(true);
-      expect(webMap.has(migratedFullKey)).toBe(false);
+      expect(totalBytes()).toBe(quotaBytes);
 
-      // Accepted auto-delivery frees v2 and durably records the acknowledgement marker.
+      // Accepted auto-delivery overwrites the SAME key in place with the smaller tombstone.
       await owner.connectionChanged(true);
       expect(sendCount).toBe(1);
-      expect(webMap.has(v2FullKey)).toBe(false);
-      expect(webMap.get(migratedFullKey)).toBe('1');
+      expect(JSON.parse(webMap.get(v2FullKey)!)).toEqual({ acknowledged: true });
       expect(webMap.has(v1FullKey)).toBe(true);
 
       // Fresh restore MUST NOT re-queue or resend the already-accepted v1 message.
@@ -389,7 +385,7 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
     }
   });
 
-  it('commits acknowledgement bookkeeping on accepted delivery even when the v2 write itself failed on restore', async () => {
+  it('defers automatic delivery of a v1-only record at zero free space until durable persistence is possible', async () => {
     const id = '8'.repeat(64);
     const encodedOrigin = encodeURIComponent(ORIGIN);
     const webNamespace = 'beeline.outbox.';
@@ -403,7 +399,6 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
     };
     const v1Payload = JSON.stringify([record]);
     const v2FullKey = `${webNamespace}outbox.v2:${encodedOrigin}.${PUBKEY}:${id}`;
-    const migratedFullKey = `${webNamespace}outbox.v2-migrated:${encodedOrigin}.${PUBKEY}:${id}`;
 
     const webMap = new Map<string, string>([[v1FullKey, v1Payload]]);
     const totalBytes = () => {
@@ -411,8 +406,8 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
       for (const [k, v] of webMap) sum += k.length + v.length;
       return sum;
     };
-    // Quota too tight for the full v2 record, but large enough for the 1-byte acknowledgement marker.
-    const quotaBytes = v1FullKey.length + v1Payload.length + migratedFullKey.length + 16;
+    // Zero free bytes at restore: neither the v2 record nor any acknowledgement key can fit.
+    let quotaBytes = v1FullKey.length + v1Payload.length;
 
     const fakeLocalStorage = {
       get length() {
@@ -454,16 +449,31 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
         rejection: () => undefined,
       });
 
+      // Restore at 0 free space -> v2 write fails -> reconnect MUST defer automatic delivery.
       const owner = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
-      // v2 write failed under quota and id stayed unmarked before delivery.
       expect(webMap.has(v2FullKey)).toBe(false);
-      expect(webMap.has(migratedFullKey)).toBe(false);
-
-      // Accepted delivery records the durable acknowledgement marker so v1 never replays.
       await owner.connectionChanged(true);
-      expect(sendCount).toBe(1);
-      expect(webMap.get(migratedFullKey)).toBe('1');
+      expect(sendCount).toBe(0);
+      expect(owner.get(id)).toBeDefined();
 
+      // Reconcile/remove at 0 free space MUST NOT drop the record while acceptance cannot be persisted.
+      await owner.reconcile(new Set([id]));
+      expect(owner.get(id)).toBeDefined();
+
+      // Fresh restore while still at 0 free space still defers auto-delivery (no duplicate sends).
+      storage.resetMessageOutboxes();
+      const stillFull = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+      await stillFull.connectionChanged(true);
+      expect(sendCount).toBe(0);
+
+      // Once space is freed, reconnect persists v2, delivers exactly once, and commits the tombstone.
+      quotaBytes = Number.POSITIVE_INFINITY;
+      await stillFull.flush();
+      expect(sendCount).toBe(1);
+      expect(stillFull.get(id)).toBeUndefined();
+      expect(JSON.parse(webMap.get(v2FullKey)!)).toEqual({ acknowledged: true });
+
+      // Fresh restore after acceptance MUST NOT re-queue or resend.
       storage.resetMessageOutboxes();
       const restarted = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
       expect(restarted.get(id)).toBeUndefined();
