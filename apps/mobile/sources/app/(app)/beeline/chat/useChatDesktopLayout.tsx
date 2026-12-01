@@ -1,5 +1,5 @@
 import { useDesktopParentRoom } from '@/buzz/use-desktop-parent-room';
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { getEffectiveRelayUrl, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { useGitHubAccess } from '@/buzz/github-access-surface';
 import { type GitHubInstallationAccess } from '@beeline/buzz-client';
@@ -7,26 +7,19 @@ import { roomIsArchived, roomViewParentId } from '@/buzz/corner-display-state';
 import { type RepoCandidate } from '@/buzz/room-repo-picker';
 import { type ChannelKind } from '@/buzz/corner-session';
 import { useRoomRoster } from '@/buzz/use-room-roster';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatActionState } from './useChatActionState';
 
 // Shared empty lists keep the memoized composer's props equal across renders.
 const NO_REPO_CANDIDATES: RepoCandidate[] = [];
 const NO_INSTALLATIONS: GitHubInstallationAccess[] = [];
 
-type Props = {
-  desktopExperience: boolean;
-  decodedId: string;
-  userPubkey: string;
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
-  routeParentChannelId: string | undefined;
-  isDirectMessage: boolean;
+type Props = Pick<ReturnType<typeof useChatRoute>, 'desktopExperience' | 'decodedId' | 'routeParentChannelId' | 'allowOlderHistoryRef' | 'routeChannelTitle' | 'routeCommunityId'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'userPubkey' | 'roomSurface' | 'roomClient' | 'firstUnreadMessageId'> &
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'participantPickerVisible' | 'setMembershipError'> &
+  {
   desktopWorkPaneContent: import("@/buzz/desktop-workbench-state").DesktopWorkPaneContent | null;
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
-  firstUnreadMessageId: string | null;
-  allowOlderHistoryRef: React.RefObject<boolean>;
-  routeChannelTitle: string | undefined;
-  routeCommunityId: string | undefined;
-  participantPickerVisible: boolean;
-  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>;
 };
 
 export function useChatDesktopLayout({

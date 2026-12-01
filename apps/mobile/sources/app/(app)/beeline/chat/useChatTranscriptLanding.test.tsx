@@ -1,4 +1,3 @@
-import React from 'react';
 // @ts-expect-error No renderer declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';

@@ -1,13 +1,14 @@
 import React, { useCallback, useState, useRef } from 'react';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
+import { type RoomSendListRef } from '@/buzz/room-send-list';
 import { desktopTranscriptList, phoneTranscriptList, useTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
 import { landingFlashesArrival } from '@/buzz/room-arrival-flash';
 import { hostRowIndex } from '@/buzz/room-message-store';
 import { boundaryRowIndex } from '@/buzz/room-new-message-boundary';
+import type { useChatRoute } from './useChatRoute';
 
-type Props = {
-  sendPreview: RoomSendPreview;
+type Props = Pick<ReturnType<typeof useChatRoute>, 'sendPreview'> &
+  {
   readDesktopScrollNodeRef: () => React.RefObject<HTMLElement | null>;
   readDesktopRowNodesRef: () => React.RefObject<Map<string, HTMLElement>>;
   readDesktopTranscript: () => boolean;

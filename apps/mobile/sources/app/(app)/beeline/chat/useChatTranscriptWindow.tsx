@@ -1,5 +1,4 @@
-import React, { useEffect, useRef, useCallback, useMemo } from 'react';
-import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { cancelScheduledAnimationFrame, scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { answerPrefillCandidate, planAnswerPrefill, type ComposerPrefill, type ComposerPrefillPlan } from '@/buzz/composer-prefill';
 import { visibleTranscriptWindow } from '@/buzz/transcript-presentation';
@@ -7,34 +6,31 @@ import { newestTranscriptRowId } from '@/buzz/room-new-message-boundary';
 import { useNewMessageControl } from '@/buzz/use-new-message-control';
 import { useDesktopUnderfillHistory, usePhoneUnderfillHistory } from '@/buzz/phone-underfill-history';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
+import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
+import type { useChatScrollState } from './useChatScrollState';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatTranscriptProjection } from './useChatTranscriptProjection';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoster } from './useChatRoster';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatComposerRefs } from './useChatComposerRefs';
+import type { useChatComposerDraft } from './useChatComposerDraft';
 
-type Props = {
-  anchoredSegmentActive: boolean;
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>;
-  fillTranscript: (residentRowCount: number) => void;
-  foldedMessages: ChatDisplayMessage[];
-  desktopTranscript: boolean;
-  transcriptMessages: ChatDisplayMessage[];
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
-  cacheViewerPubkey: string;
-  transcriptFillStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus;
-  visibleMessageCount: number;
-  visibleMessages: ChatDisplayMessage[];
-  viewerIsAgent: boolean;
-  userPubkey: string;
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
-  isDirectMessage: boolean;
-  decodedId: string;
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>;
-  selectedMentionsRef: React.RefObject<Map<string, string>>;
-  inputTextRef: React.RefObject<string>;
+type Props = Pick<ReturnType<typeof useChatTranscriptHistory>, 'anchoredSegmentActive' | 'foldedMessages' | 'arrivalMessages' | 'unreadLine' | 'transcriptArrivalObservation'> &
+  Pick<ReturnType<typeof useChatScrollState>, 'scrollController'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'fillTranscript' | 'transcriptFillStatus' | 'visibleMessageCount' | 'viewerIsAgent'> &
+  Pick<ReturnType<typeof useChatTranscriptProjection>, 'desktopTranscript' | 'transcriptMessages' | 'visibleMessages'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'userPubkey' | 'roomSurface'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'cacheViewerPubkey' | 'isCorner'> &
+  Pick<ReturnType<typeof useChatRoster>, 'agentByPubkey'> &
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'selectedAgentMentionsRef' | 'selectedMentionsRef' | 'inputTextRef'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'setInputSelection'> &
+  {
   setInputText: (update: string | ((previous: string) => string)) => void;
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
-  arrivalMessages: ChatDisplayMessage[];
-  unreadLine: { dividerMessageId: string | null; retire: () => void; };
-  transcriptArrivalObservation: import("@/buzz/transcript-motion").TranscriptArrivalObservation;
-  isCorner: boolean;
 };
 
 export function useChatTranscriptWindow({

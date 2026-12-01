@@ -1,41 +1,33 @@
-import React, { useRef, useCallback, useMemo } from 'react';
+import { useRef, useCallback, useMemo } from 'react';
 import { Keyboard } from 'react-native';
 import { YStack } from 'tamagui';
-import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { continuedSpeakerIds, ledgerSpeakerKey } from '@/buzz/ledger-attribution';
 import { useCornerHeaderItem } from '@/buzz/use-room-corners';
 import { projectActiveTurnStream } from '@/buzz/live-turn-stream';
 import { resolvePendingAgentDisplay } from '@/buzz/agent-display';
 import { resolveCornerViewAgentPubkey } from '@/buzz/corner-session';
 import { sameStringSet, useStable } from '@/buzz/use-stable';
-import { EmptyLedgerState, cornerNeedsStarter, type EmptyLedgerVariant } from '@/components/buzz/EmptyLedgerState';
+import { EmptyLedgerState, cornerNeedsStarter,  } from '@/components/buzz/EmptyLedgerState';
 import { knownAgentPubkeysFor } from './chat-surface-values';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
+import type { useChatRoster } from './useChatRoster';
+import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatHeader } from './useChatHeader';
+import type { useChatActionState } from './useChatActionState';
 
-type Props = {
-  isCorner: boolean;
-  parentChannelId: string | undefined;
-  decodedId: string;
-  isArchived: boolean;
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
-  messages: ChatDisplayMessage[];
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
-  activeAgentTurns: import("@beeline/api-contract/phone").RoomViewAgentTurn[];
-  participantsHydrated: boolean;
-  optimisticDeletes: Record<string, true>;
-  optimisticReactions: Record<string, readonly import("@beeline/api-contract/phone").MessageReactionView[] | undefined>;
-  desktopExperience: boolean;
-  viewerIsAgent: boolean;
-  emptyLedgerVariant: EmptyLedgerVariant;
-  isDirectMessage: boolean;
-  displayRoomName: string;
-  roomName: string;
-  firstRoomAgent: import("@beeline/api-contract/phone").RoomViewIdentity | undefined;
-  startCornerMessage: () => void;
-  focusComposer: () => void;
-  starterPrompts: { lead: string; detail: string; testID: string; onPress: () => void; }[] | null | undefined;
-  starterIntro: string | undefined;
-};
+type Props = Pick<ReturnType<typeof useChatDesktopLayout>, 'isCorner' | 'parentChannelId' | 'isArchived'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId' | 'desktopExperience'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'roomSurface'> &
+  Pick<ReturnType<typeof useChatComposerSuggestions>, 'messages' | 'activeAgentTurns'> &
+  Pick<ReturnType<typeof useChatRoster>, 'agentByPubkey' | 'participantsHydrated'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'optimisticDeletes' | 'optimisticReactions'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerIsAgent'> &
+  Pick<ReturnType<typeof useChatHeader>, 'emptyLedgerVariant' | 'displayRoomName' | 'roomName' | 'firstRoomAgent' | 'startCornerMessage' | 'focusComposer' | 'starterPrompts' | 'starterIntro'> &
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage'>;
 
 export function useChatTranscriptProjection({
   isCorner, parentChannelId, decodedId, isArchived, roomClient, messages, agentByPubkey, roomSurface, activeAgentTurns, participantsHydrated, optimisticDeletes, optimisticReactions, desktopExperience, viewerIsAgent, emptyLedgerVariant, isDirectMessage, displayRoomName, roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro,

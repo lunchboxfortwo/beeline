@@ -1,7 +1,5 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { type RoomRepository, type ChatListItem } from '@beeline/buzz-client';
-import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { activeChannelAtCursor, channelSuggestionCandidates, filterChannelSuggestions, type ChannelSuggestion } from '@/buzz/channel-suggestions';
+import { useEffect, useState, useMemo } from 'react';
+import { activeChannelAtCursor, channelSuggestionCandidates, filterChannelSuggestions,  } from '@/buzz/channel-suggestions';
 import { useRoomCorners } from '@/buzz/use-room-corners';
 import { getRoomCorners, roomCornerListView, roomOpenCornerRows, type RoomCorners } from '@/buzz/room-corner-store';
 import { activeMentionAtCursor, filterMentionCandidates } from '@/buzz/room-participants';
@@ -9,28 +7,24 @@ import { useStarPrompt } from '@/components/buzz/StarPromptCard';
 import { isAgentTurnActive } from '@/buzz/agent-presence';
 import { sameElementRefs, useStable } from '@/buzz/use-stable';
 import { roomMemberManagementState } from '@/buzz/room-member-management';
-import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { CHANNEL_MENTION_OPTION, SYSTEM_MENTION_OPTION } from './chat-surface-values';
+import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { useChatRoster } from './useChatRoster';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
 
-type Props = {
-  inputSelection: { start: number; end: number; };
-  inputText: string;
-  describedRoomParticipants: RoomRosterParticipant[];
-  composerFocused: boolean;
-  dismissedMentionKey: string | null;
-  isDirectMessage: boolean;
-  parentChannelId: string | undefined;
-  decodedId: string;
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
-  workspaceChats: readonly ChatListItem[];
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
-  presenceReconnectGrace: Record<string, number>;
-  unprojectedMessages: ChatDisplayMessage[];
-  participantsHydrated: boolean;
-  participantPickerVisible: boolean;
-  combinedMessages: ChatDisplayMessage[];
-  roomRepository: RoomRepository | null;
-};
+type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'inputSelection' | 'inputText' | 'dismissedMentionKey'> &
+  Pick<ReturnType<typeof useChatRoster>, 'describedRoomParticipants' | 'participantsHydrated'> &
+  Pick<ReturnType<typeof useChatActionState>, 'composerFocused' | 'isDirectMessage' | 'participantPickerVisible'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'parentChannelId'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'roomSurface' | 'presenceReconnectGrace'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'workspaceChats' | 'roomRepository'> &
+  Pick<ReturnType<typeof useChatTranscriptHistory>, 'unprojectedMessages' | 'combinedMessages'>;
 
 export function useChatComposerSuggestions({
   inputSelection, inputText, describedRoomParticipants, composerFocused, dismissedMentionKey, isDirectMessage, parentChannelId, decodedId, roomClient, workspaceChats, roomSurface, presenceReconnectGrace, unprojectedMessages, participantsHydrated, participantPickerVisible, combinedMessages, roomRepository,

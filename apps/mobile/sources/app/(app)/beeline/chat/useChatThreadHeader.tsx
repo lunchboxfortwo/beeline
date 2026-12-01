@@ -1,5 +1,5 @@
 import { useRecordedWorkItem } from '@/buzz/work-board-store';
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { cornerShortTitle, roomTitle, threadState as threadStateOf, type CornerState, type RoomView, type RoomViewAgentTurn, type RoomViewIdentity } from '@beeline/api-contract/phone';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { Modal } from '@/modal';

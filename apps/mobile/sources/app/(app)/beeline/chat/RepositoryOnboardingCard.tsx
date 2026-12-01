@@ -6,7 +6,7 @@ import { useRepositoryOnboarding } from '@/buzz/onboarding-rollout';
 import { HullDialogInput } from '@/components/buzz/HullDialog';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import type { RoomViewIdentity } from '@beeline/api-contract/phone';
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AppState, Platform } from 'react-native';
 import { YStack } from 'tamagui';

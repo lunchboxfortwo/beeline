@@ -6,14 +6,14 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import { AppState } from 'react-native';
 import { router } from 'expo-router';
 import { finishRestoredRoom } from '@/navigation/restored-page';
-import { KIND_AGENT_DRAFT, LiveOverlayDecoder, isRoomView, type LiveOverlay, type RoomView, type RoomViewMessage } from '@beeline/buzz-client';
+import { KIND_AGENT_DRAFT, LiveOverlayDecoder, isRoomView, type LiveOverlay, type RoomView,  } from '@beeline/buzz-client';
 import { clientResetGeneration } from '@/sync/client-reset';
 import { RoomViewClient, RoomViewHttpError } from '@/sync/transport/room-view-client';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { isPhoneSocketTransportError } from '@/sync/transport/phone-socket-error';
 import { loadBuzzIdentity, loadBuzzViewerPubkey, peekBuzzViewerContext, getEffectiveRelayUrl } from '@/auth/buzz-identity-storage';
 import { markRoomOpen, markRoomOpenWeight } from '@/buzz/room-open-trace';
-import { displayRoomMessages, reconcileRoomView, reconcileRoomMessageDelta } from '@/buzz/room-view-presentation';
+import { displayRoomMessages, reconcileRoomView,  } from '@/buzz/room-view-presentation';
 import { offerRoomView, purgeRoomMessageRecords, selectRoomViewRecords } from '@/buzz/room-message-records';
 import {
   clearRoomCoverageWatermark,

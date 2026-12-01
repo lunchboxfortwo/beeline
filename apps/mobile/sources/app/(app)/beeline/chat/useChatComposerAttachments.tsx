@@ -1,6 +1,6 @@
 import { focusComposerSelection } from '@/buzz/composer-selection';
-import React, { useCallback } from 'react';
-import { type TextInput, Platform } from 'react-native';
+import { useCallback } from 'react';
+import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
@@ -9,23 +9,17 @@ import { Modal } from '@/modal';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { channelSuggestionText, replaceActiveChannel, type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { activeMentionAtCursor, recordMentionPick, replaceActiveMention } from '@/buzz/room-participants';
-import { MAX_MESSAGE_ATTACHMENTS, pastedImageAttachment, pickedPhotoAttachments, type PickedChatAttachment } from '@/buzz/chat-attachment';
+import { MAX_MESSAGE_ATTACHMENTS, pastedImageAttachment, pickedPhotoAttachments,  } from '@/buzz/chat-attachment';
 import { RoomMemberOption } from './chat-surface-values';
+import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
+import type { useChatComposerRefs } from './useChatComposerRefs';
 
-type Props = {
-  pendingAttachments: PickedChatAttachment[];
-  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void;
-  setAttachmentPickerVisible: React.Dispatch<React.SetStateAction<boolean>>;
-  activeMention: import("@/buzz/room-participants").ActiveMention | null;
-  inputTextRef: React.RefObject<string>;
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>;
-  selectedMentionsRef: React.RefObject<Map<string, string>>;
+type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'pendingAttachments' | 'replacePendingAttachments' | 'setAttachmentPickerVisible' | 'setInputSelection' | 'setDismissedMentionKey' | 'setHighlightedMentionIndex'> &
+  Pick<ReturnType<typeof useChatComposerSuggestions>, 'activeMention' | 'activeChannel'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'selectedAgentMentionsRef' | 'selectedMentionsRef' | 'composerRef'> &
+  {
   setInputText: (update: string | ((previous: string) => string)) => void;
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
-  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>;
-  setHighlightedMentionIndex: React.Dispatch<React.SetStateAction<number>>;
-  composerRef: React.RefObject<TextInput | null>;
-  activeChannel: import("@/buzz/channel-suggestions").ActiveChannel | null;
 };
 
 export function useChatComposerAttachments({

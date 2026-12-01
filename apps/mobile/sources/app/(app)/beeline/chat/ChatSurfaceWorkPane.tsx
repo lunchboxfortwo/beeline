@@ -1,4 +1,3 @@
-import React from 'react';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import type { DesktopWorkPaneContent } from '@/buzz/desktop-workbench-state';
 

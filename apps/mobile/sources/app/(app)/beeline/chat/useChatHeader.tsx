@@ -1,7 +1,5 @@
 import React, { useCallback, useMemo } from 'react';
-import type { TextInput } from 'react-native';
 import { router } from 'expo-router';
-import { type ChatListItem } from '@beeline/buzz-client';
 import { directMessageTitle } from '@beeline/api-contract/phone';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { planComposerFill, type ComposerMention } from '@/buzz/composer-fill';
@@ -10,42 +8,32 @@ import { ROOM_TITLE } from '@/buzz/vocabulary';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { directMessageHeaderIdentity } from '@/buzz/member-display';
 import { directMessageAgentHeaderMeta, directMessageHeaderPresence } from '@/buzz/direct-message-header-presence';
-import { channelHeaderTitle, type ChannelKind } from '@/buzz/corner-session';
+import { channelHeaderTitle,  } from '@/buzz/corner-session';
 import { type EmptyLedgerVariant } from '@/components/buzz/EmptyLedgerState';
 import { isConnectorLogoUrl } from '@beeline/api-contract/phone';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
 import type { DirectMessagePeerMark } from './ChatSurfaceHeader';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatRoster } from './useChatRoster';
+import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
+import type { useChatComposerRefs } from './useChatComposerRefs';
+import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
 
-type Props = {
-  parentChannelId: string | undefined;
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
-  resolvedChannelName: string | null;
-  isCorner: boolean;
-  channelKind: ChannelKind;
-  decodedId: string;
-  isDirectMessage: boolean;
-  userPubkey: string;
-  directMessage: import("@beeline/api-contract/phone").RoomDirectMessageView | null;
-  personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>;
-  directMessageListItem: ChatListItem | null;
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
-  presenceNow: number;
-  workspaceRoster: { members: import("@beeline/api-contract/phone").RoomViewMember[]; agents: import("@beeline/api-contract/phone").WorkspaceAgentView[]; workspace: import("@beeline/api-contract/phone").ChatListWorkspace & { readonly about?: string; readonly createdAt: number; }; managerSettings?: { readonly allowFixSweep?: boolean; readonly visibility: "public" | "invite-only"; readonly rooms?: readonly import("@beeline/api-contract/phone").WorkspaceManagedRoomView[]; readonly roomsTruncated?: boolean; }; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; viewer: import("@beeline/api-contract/phone").RoomViewer; watchFilters: readonly import("@beeline/api-contract/phone").SurfaceWatchFilter[]; } | null;
-  isReadOnlyDirectMessage: boolean;
-  composerRef: React.RefObject<TextInput | null>;
-  inputTextRef: React.RefObject<string>;
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>;
-  selectedMentionsRef: React.RefObject<Map<string, string>>;
+type Props = Pick<ReturnType<typeof useChatDesktopLayout>, 'parentChannelId' | 'resolvedChannelName' | 'isCorner' | 'channelKind' | 'workspaceRoster' | 'activeCommunityId' | 'openWorkspaceRoster'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomSurface' | 'userPubkey' | 'presenceNow'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'directMessage' | 'setAgentConnectVisible' | 'setMembershipError' | 'setParticipantPickerKind' | 'setParticipantPickerVisible'> &
+  Pick<ReturnType<typeof useChatRoster>, 'personProfileByPubkey' | 'agentByPubkey'> &
+  Pick<ReturnType<typeof useChatComposerSuggestions>, 'directMessageListItem' | 'isReadOnlyDirectMessage'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'composerRef' | 'inputTextRef' | 'selectedAgentMentionsRef' | 'selectedMentionsRef'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'setInputSelection'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerIsAgent' | 'canManageWorkspace'> &
+  {
   setInputText: (update: string | ((previous: string) => string)) => void;
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
-  activeCommunityId: string | null;
-  viewerIsAgent: boolean;
-  setAgentConnectVisible: React.Dispatch<React.SetStateAction<boolean>>;
-  canManageWorkspace: boolean;
-  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>;
-  setParticipantPickerKind: React.Dispatch<React.SetStateAction<"agent" | "person" | null>>;
-  openWorkspaceRoster: () => void;
-  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>;
 };
 
 export function useChatHeader({

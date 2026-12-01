@@ -2,13 +2,12 @@ import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import { showVoiceJoinError } from '@/buzz/voice-update';
 import { useUntaggedMessageHints } from '@/buzz/use-untagged-message-hints';
-import React, { useEffect, useRef, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { router, type Href } from 'expo-router';
 import { Modal } from '@/modal';
-import { BuzzRigTransport } from '@/sync/transport';
 import { type RoomRepository, type ChatListItem } from '@beeline/buzz-client';
-import { roomViewTranscriptMessages, type ChatDisplayMessage, workspaceRailItem } from '@/buzz/room-view-presentation';
+import { roomViewTranscriptMessages, workspaceRailItem } from '@/buzz/room-view-presentation';
 import { buildChannelReferenceIndex, isUnavailableChannelReferenceError, resolveCornerFromList, type ChannelReferenceIndex, type ChannelReferenceTarget } from '@/buzz/channel-reference';
 import { subscribeDesktopArtifact } from '@/buzz/desktop-artifact-pane';
 import { subscribeDesktopComputer } from '@/buzz/desktop-computer-pane';
@@ -21,29 +20,17 @@ import { useVoiceCall } from '@/buzz/use-voice-call';
 import { subscribeDesktopWorkCorner } from '@/buzz/desktop-work-pane';
 import { INITIAL_CORNER_MESSAGE_WINDOW, INITIAL_MESSAGE_WINDOW } from './chat-surface-values';
 import { openPlace } from '@/ui/shell/panel';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatActionState } from './useChatActionState';
 
-type Props = {
-  chatListKey: { relayUrl: string; viewerPubkey: string; workspaceId: string; } | null;
-  decodedId: string;
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
-  userPubkey: string;
-  isFocused: () => boolean;
-  isDirectMessage: boolean;
-  isArchived: boolean;
-  isCorner: boolean;
-  activeCommunityId: string | null;
-  surfaceParentId: string | undefined;
-  roomRepoAccessIssue: { fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null;
-  setCornerOpenRepoPrompt: React.Dispatch<React.SetStateAction<boolean>>;
-  parentChannelId: string | undefined;
-  resolvedChannelName: string | null;
-  routeChannelTitle: string | undefined;
+type Props = Pick<ReturnType<typeof useChatDesktopLayout>, 'chatListKey' | 'isArchived' | 'isCorner' | 'activeCommunityId' | 'surfaceParentId' | 'parentChannelId' | 'resolvedChannelName' | 'desktopWorkRoomId' | 'cacheViewerPubkey'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId' | 'routeChannelTitle' | 'desktopExperience'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomSurface' | 'userPubkey' | 'isFocused' | 'roomClient' | 'transport'> &
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'roomRepoAccessIssue' | 'setCornerOpenRepoPrompt'> &
+  {
   commitDesktopWorkPane: (event: DesktopWorkPaneEvent) => import("@/buzz/desktop-workbench-state").DesktopWorkPaneTransition;
-  desktopExperience: boolean;
-  desktopWorkRoomId: string;
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
-  cacheViewerPubkey: string;
-  transport: BuzzRigTransport | null;
 };
 
 export function useChatRoomPresentation({

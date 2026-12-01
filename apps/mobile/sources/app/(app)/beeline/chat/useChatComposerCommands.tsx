@@ -1,11 +1,7 @@
-import React, { useCallback } from 'react';
-import type { TextInput } from 'react-native';
+import { useCallback } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
-import { BuzzRigTransport } from '@/sync/transport';
-import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { type ChannelReferenceTarget } from '@/buzz/channel-reference';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { type BuiltInSlashVerbId } from '@/buzz/slash-verbs';
@@ -13,43 +9,40 @@ import { useNewThread } from '@/ui/screens/chats/use-new-thread';
 import { copyEntireTurn } from '@/buzz/message-copy';
 import { storeTempText } from '@/sync/persistence';
 import { useScopedCallbacks } from '@/buzz/use-stable';
-import { type DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { ChatComposerCommandController } from './useChatComposerCommandController';
-import { MessageShortcut, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
+import { COMPOSER_MIN_HEIGHT } from './chat-surface-values';
+import type { useChatComposerRefs } from './useChatComposerRefs';
+import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
+import type { useChatCardActions } from './useChatCardActions';
+import type { useChatCornerActions } from './useChatCornerActions';
+import type { useChatNavigation } from './useChatNavigation';
+import type { useChatMembershipActions } from './useChatMembershipActions';
+import type { useChatComposerSend } from './useChatComposerSend';
+import type { useChatMessageActions } from './useChatMessageActions';
 
-type Props = {
-  inputTextRef: React.RefObject<string>;
+type Props = Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'composerRef'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'setInputSelection' | 'setComposerHeight' | 'setDismissedSlashText' | 'setHighlightedSlashVerbIndex' | 'inputText' | 'highlightedSlashVerbIndex'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'activeCommunityId' | 'openWorkspaceRoster' | 'cacheViewerPubkey'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'transport'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatActionState>, 'setCreatePollVisible' | 'setMembershipError' | 'setParticipantPickerKind' | 'setParticipantPickerVisible'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'canManageWorkspace' | 'handleOpenChannelReference' | 'handleOpenMention'> &
+  Pick<ReturnType<typeof useChatComposerSuggestions>, 'pendingCornerRequest' | 'pendingTargetBranchProposal'> &
+  Pick<ReturnType<typeof useChatCardActions>, 'handleWritePermission' | 'handleConfirmTargetBranch'> &
+  Pick<ReturnType<typeof useChatCornerActions>, 'startRenameFromTitle' | 'handleForwardToNewCorner'> &
+  Pick<ReturnType<typeof useChatNavigation>, 'handleCloseCorner'> &
+  Pick<ReturnType<typeof useChatMembershipActions>, 'handleConnectAgent'> &
+  Pick<ReturnType<typeof useChatComposerSend>, 'handleSend'> &
+  Pick<ReturnType<typeof useChatMessageActions>, 'beginForward'> &
+  {
   setInputText: (update: string | ((previous: string) => string)) => void;
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
-  setComposerHeight: React.Dispatch<React.SetStateAction<number>>;
-  setDismissedSlashText: React.Dispatch<React.SetStateAction<string | null>>;
-  setHighlightedSlashVerbIndex: React.Dispatch<React.SetStateAction<number>>;
-  composerRef: React.RefObject<TextInput | null>;
-  inputText: string;
   commandController: ChatComposerCommandController;
-  activeCommunityId: string | null;
-  transport: BuzzRigTransport | null;
-  decodedId: string;
-  setCreatePollVisible: React.Dispatch<React.SetStateAction<boolean>>;
-  canManageWorkspace: boolean;
-  pendingCornerRequest: ChatDisplayMessage | undefined;
-  handleWritePermission: (message: ChatDisplayMessage, decision: "allow" | "deny") => Promise<void>;
-  startRenameFromTitle: () => void;
-  handleCloseCorner: () => Promise<void>;
-  pendingTargetBranchProposal: ChatDisplayMessage | undefined;
-  handleConfirmTargetBranch: (message: ChatDisplayMessage) => Promise<void>;
-  handleConnectAgent: () => void;
-  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>;
-  setParticipantPickerKind: React.Dispatch<React.SetStateAction<"agent" | "person" | null>>;
-  openWorkspaceRoster: () => void;
-  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>;
-  highlightedSlashVerbIndex: number;
-  handleSend: (shortcut?: MessageShortcut, dictated?: DictatedSend) => Promise<boolean | undefined>;
-  beginForward: (message: ChatDisplayMessage) => Promise<void>;
-  handleForwardToNewCorner: (message: ChatDisplayMessage) => void;
-  handleOpenChannelReference: (target: ChannelReferenceTarget, text?: string) => Promise<void>;
-  handleOpenMention: (participantId: string) => Promise<void>;
-  cacheViewerPubkey: string;
 };
 
 export function useChatComposerCommands({

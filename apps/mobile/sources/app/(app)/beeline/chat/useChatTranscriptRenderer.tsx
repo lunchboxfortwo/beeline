@@ -1,13 +1,11 @@
 import { VaultSaveCard } from '@/components/buzz/VaultSaveCard';
 import { RepositoryOnboardingCard } from './RepositoryOnboardingCard';
-import React, { useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { router } from 'expo-router';
 import { Modal } from '@/modal';
-import { type RoomRepository, type MessageReactionEmoji } from '@beeline/buzz-client';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { type ChannelReferenceIndex, type ChannelReferenceTarget } from '@/buzz/channel-reference';
 import { continuedSpeakerIds, ledgerSpeakerKey } from '@/buzz/ledger-attribution';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { openAppSignIn } from '@/buzz/app-sign-in';
@@ -15,13 +13,12 @@ import { AgentSignInCard } from '@/components/buzz/AgentSignInCard';
 import { ComputerSessionCard } from '@/components/buzz/ComputerSession';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { messageJumpHref } from '@/buzz/corner-navigation';
-import { canBeginReply, replyPreviewTarget, type MessageReplyDisplayTarget } from '@/buzz/message-reply';
+import { canBeginReply, replyPreviewTarget,  } from '@/buzz/message-reply';
 import { archiveActionPresentation, liveCardPresentation, messageFailureGroups, messageRosterPresentation, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
 import type { RoomMessagePresentation, RoomMessageRenderContext } from '@/buzz/room-message-cell';
 import { GitHubEventCard, DaemonFactCard, GrantRequestCard, SquireApprovalCard, ConnectorOfferCard, AppSignInCard, ChoiceCard, WalletCards, agentCommandTranscriptMessage, OrdinaryLedgerMessage, TargetBranchProposalCard, WritePermissionCard, SwipeToReply } from './RoomMessageVariants';
 import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/transport/monolith-operation';
 import { LedgerRoomUpdate } from '@/components/buzz/Ledger';
-import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { rosterAgent, durableFactLine, knownAgentPubkeysFor } from './chat-surface-values';
 import { TranscriptPills, TranscriptSystemBody, type PillIdentityResolver } from '@/components/buzz/TranscriptPills';
 import { TranscriptCard } from '@/components/buzz/TranscriptCard';
@@ -30,75 +27,43 @@ import { transcriptCardAuthor, type TranscriptCardAuthor } from '@/buzz/transcri
 import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
 import type { TranscriptSender } from '@/ui/screens/transcript/TranscriptLine';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatRoster } from './useChatRoster';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatHeader } from './useChatHeader';
+import type { useChatComposerCommands } from './useChatComposerCommands';
+import type { useChatNavigation } from './useChatNavigation';
+import type { useChatCardActions } from './useChatCardActions';
+import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
+import type { useChatMessageActions } from './useChatMessageActions';
+import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
+import type { useChatDesktopScroll } from './useChatDesktopScroll';
+import type { useChatTranscriptProjection } from './useChatTranscriptProjection';
+import type { useChatComposerSend } from './useChatComposerSend';
+import type { useChatTurnPresentation } from './useChatTurnPresentation';
+import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { useChatRoomSession } from './useChatRoomSession';
 
-type Props = {
-  viewerIsAgent: boolean;
-  canManageWorkspace: boolean;
-  permissionActionId: string | null;
-  grantActionId: string | null;
-  choiceActionId: string | null;
-  connectorOfferActionId: string | null;
-  appSignInActionId: string | null;
-  targetBranchActionId: string | null;
-  roomRepository: RoomRepository | null;
-  participantsHydrated: boolean;
-  personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>;
-  agentProfileModelByPubkey: Map<string, string>;
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
-  roomParticipants: RoomRosterParticipant[];
-  decodedId: string;
-  cacheViewerPubkey: string;
-  roomName: string;
-  rowActions: { handleWritePermission: (message: ChatDisplayMessage, decision: "allow" | "deny") => Promise<void>; beginForward: (message: ChatDisplayMessage) => Promise<void>; handleForwardToNewCorner: (message: ChatDisplayMessage) => void; handleConfirmTargetBranch: (message: ChatDisplayMessage) => Promise<void>; handleOpenChannelReference: (target: ChannelReferenceTarget, text?: string) => Promise<void>; handleOpenMention: (participantId: string) => Promise<void>; };
-  openCorner: (subchannelId: string | undefined) => void;
-  handleGrantDecision: (grantId: string, decision: "always" | "once" | "deny") => Promise<void>;
-  desktopExperience: boolean;
-  handleChoiceAnswer: (choiceId: string, optionId: string) => Promise<void>;
-  setAppSignInActionId: React.Dispatch<React.SetStateAction<string | null>>;
-  activeCommunityId: string | null;
-  handleAcceptConnectorOffer: (offerId: string, connectorType: string) => Promise<void>;
-  setConnectorOfferActionId: React.Dispatch<React.SetStateAction<string | null>>;
-  continueConnectorOffer: (offerId: string, connectorType: string, pairedConnectorId: string, reconnect: boolean) => Promise<void>;
-  openWorkbench: () => void;
-  isCorner: boolean;
-  handleOpenGitHubEvent: (url: string) => void;
-  targetBranchNotice: { proposalId: string; text: string; } | null;
-  setTargetBranchActionId: React.Dispatch<React.SetStateAction<string | null>>;
-  handleOpenSystemIdentity: () => void;
-  openCurrentBrief: (() => void) | undefined;
-  replyTargetForMessage: (message: ChatDisplayMessage) => MessageReplyDisplayTarget;
-  isReadOnlyDirectMessage: boolean;
-  channelReferenceIndex: ChannelReferenceIndex;
-  handleOpenCode: (messageId: string) => void;
-  handleOpenMessageSource: (roomId: string, messageId: string) => void;
-  handleOpenProfile: (agentId: string, kind?: "human" | "agent") => void;
-  dismissComposerKeyboard: () => void;
-  beginReply: (message: ChatDisplayMessage) => void;
-  handleCopyLedgerMessage: (text: string) => void;
-  openMessageActions: (message: ChatDisplayMessage) => void;
-  handleReactToMessage: (message: ChatDisplayMessage, emoji: MessageReactionEmoji) => Promise<void>;
-  handleReportMessage: (message: ChatDisplayMessage) => Promise<void>;
-  isDirectMessage: boolean;
-  isArchived: boolean;
-  handleCornerProposalDecision: (message: ChatDisplayMessage, decision: "open" | "cancel") => void;
-  dismissOutboxMessage: (eventId: string) => void;
-  isDesktop: boolean;
-  bylineOpeners: Set<string>;
-  hintMessageIds: ReadonlySet<string>;
-  failedOutboxIds: ReadonlySet<string>;
-  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle;
-  answerByMessageId: Map<string, { decision: "open" | "cancel" | null; handle: string; }>;
-  cornerProposalAction: { messageId: string; decision: "open" | "cancel"; } | null;
-  speakerRoleByPubkey: Map<string, string>;
-  visibleMessageById: Map<string, ChatDisplayMessage>;
-  channelReferenceKey: string;
-  visibleMessages: ChatDisplayMessage[];
-  continuedAttributionIds: Set<string>;
-  immediatelyPrecedingVisibleMessageById: Map<string, ChatDisplayMessage>;
-  firstNewMessageId: string | null;
-  arrivalFlashMessageId: string | null;
-  sourceLandingFlashMessageId: string | null;
-};
+type Props = Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerIsAgent' | 'canManageWorkspace' | 'roomRepository' | 'channelReferenceIndex' | 'handleOpenProfile' | 'hintMessageIds' | 'channelReferenceKey'> &
+  Pick<ReturnType<typeof useChatActionState>, 'permissionActionId' | 'grantActionId' | 'choiceActionId' | 'connectorOfferActionId' | 'appSignInActionId' | 'targetBranchActionId' | 'setAppSignInActionId' | 'setConnectorOfferActionId' | 'targetBranchNotice' | 'setTargetBranchActionId' | 'isDirectMessage'> &
+  Pick<ReturnType<typeof useChatRoster>, 'participantsHydrated' | 'personProfileByPubkey' | 'agentProfileModelByPubkey' | 'agentByPubkey' | 'roomParticipants' | 'speakerRoleByPubkey'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId' | 'desktopExperience' | 'isDesktop'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'cacheViewerPubkey' | 'activeCommunityId' | 'isCorner' | 'isArchived'> &
+  Pick<ReturnType<typeof useChatHeader>, 'roomName'> &
+  Pick<ReturnType<typeof useChatComposerCommands>, 'rowActions' | 'handleOpenGitHubEvent' | 'handleOpenSystemIdentity' | 'handleCopyLedgerMessage'> &
+  Pick<ReturnType<typeof useChatNavigation>, 'openCorner'> &
+  Pick<ReturnType<typeof useChatCardActions>, 'handleGrantDecision' | 'handleChoiceAnswer' | 'handleAcceptConnectorOffer' | 'continueConnectorOffer' | 'openWorkbench'> &
+  Pick<ReturnType<typeof useChatTranscriptHistory>, 'openCurrentBrief' | 'firstNewMessageId'> &
+  Pick<ReturnType<typeof useChatMessageActions>, 'replyTargetForMessage' | 'beginReply' | 'openMessageActions' | 'handleReactToMessage' | 'handleReportMessage' | 'dismissOutboxMessage'> &
+  Pick<ReturnType<typeof useChatComposerSuggestions>, 'isReadOnlyDirectMessage'> &
+  Pick<ReturnType<typeof useChatDesktopScroll>, 'handleOpenCode' | 'handleOpenMessageSource' | 'arrivalFlashMessageId' | 'sourceLandingFlashMessageId'> &
+  Pick<ReturnType<typeof useChatTranscriptProjection>, 'dismissComposerKeyboard' | 'visibleMessages' | 'continuedAttributionIds'> &
+  Pick<ReturnType<typeof useChatComposerSend>, 'handleCornerProposalDecision'> &
+  Pick<ReturnType<typeof useChatTurnPresentation>, 'bylineOpeners' | 'answerByMessageId' | 'visibleMessageById' | 'immediatelyPrecedingVisibleMessageById'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'failedOutboxIds' | 'cornerProposalAction'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'outbox'>;
 
 export function useChatTranscriptRenderer({
   viewerIsAgent, canManageWorkspace, permissionActionId, grantActionId, choiceActionId, connectorOfferActionId, appSignInActionId, targetBranchActionId, roomRepository, participantsHydrated, personProfileByPubkey, agentProfileModelByPubkey, agentByPubkey, roomParticipants, decodedId, cacheViewerPubkey, roomName, rowActions, openCorner, handleGrantDecision, desktopExperience, handleChoiceAnswer, setAppSignInActionId, activeCommunityId, handleAcceptConnectorOffer, setConnectorOfferActionId, continueConnectorOffer, openWorkbench, isCorner, handleOpenGitHubEvent, targetBranchNotice, setTargetBranchActionId, handleOpenSystemIdentity, openCurrentBrief, replyTargetForMessage, isReadOnlyDirectMessage, channelReferenceIndex, handleOpenCode, handleOpenMessageSource, handleOpenProfile, dismissComposerKeyboard, beginReply, handleCopyLedgerMessage, openMessageActions, handleReactToMessage, handleReportMessage, isDirectMessage, isArchived, handleCornerProposalDecision, dismissOutboxMessage, isDesktop, bylineOpeners, hintMessageIds, failedOutboxIds, outbox, answerByMessageId, cornerProposalAction, speakerRoleByPubkey, visibleMessageById, channelReferenceKey, visibleMessages, continuedAttributionIds, immediatelyPrecedingVisibleMessageById, firstNewMessageId, arrivalFlashMessageId, sourceLandingFlashMessageId,

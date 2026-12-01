@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { type ChatDisplayMessage, memberAgent } from '@/buzz/room-view-presentation';
+import { memberAgent } from '@/buzz/room-view-presentation';
 import { buildSpeechLexicon } from '@/buzz/speech-lexicon';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display';
@@ -8,18 +8,14 @@ import { roomComposerTagHandles } from '@/buzz/composer-tags';
 import { sameElementRefs, sameMessageRefMap, sameSelectedMembers, shallowEqualRecord, useStable } from '@/buzz/use-stable';
 import { mergeAgentPresenceBatch } from '@/buzz/agent-presence';
 import { memberPresencesFromRoomView } from '@/buzz/room-live-state';
-import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { RoomMemberOption } from './chat-surface-values';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
 
-type Props = {
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
-  conversationIdentities: Map<string, import("@beeline/api-contract/phone").RoomViewIdentity>;
-  durableMessages: ChatDisplayMessage[];
-  resolvedChannelName: string | null;
-  userPubkey: string;
-  workspaceRoster: { members: import("@beeline/api-contract/phone").RoomViewMember[]; agents: import("@beeline/api-contract/phone").WorkspaceAgentView[]; workspace: import("@beeline/api-contract/phone").ChatListWorkspace & { readonly about?: string; readonly createdAt: number; }; managerSettings?: { readonly allowFixSweep?: boolean; readonly visibility: "public" | "invite-only"; readonly rooms?: readonly import("@beeline/api-contract/phone").WorkspaceManagedRoomView[]; readonly roomsTruncated?: boolean; }; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; viewer: import("@beeline/api-contract/phone").RoomViewer; watchFilters: readonly import("@beeline/api-contract/phone").SurfaceWatchFilter[]; } | null;
-  heartbeatPresences: Record<string, import("@/buzz/agent-presence").RoomAgentPresence>;
-};
+type Props = Pick<ReturnType<typeof useChatRoomSession>, 'roomSurface' | 'userPubkey' | 'heartbeatPresences'> &
+  Pick<ReturnType<typeof useChatTranscriptHistory>, 'conversationIdentities' | 'durableMessages'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'resolvedChannelName' | 'workspaceRoster'>;
 
 export function useChatRoster({
   roomSurface, conversationIdentities, durableMessages, resolvedChannelName, userPubkey, workspaceRoster, heartbeatPresences,

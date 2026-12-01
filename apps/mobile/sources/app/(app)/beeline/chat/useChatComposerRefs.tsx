@@ -1,5 +1,5 @@
 import type { ComposerInputRevision } from '@/components/buzz/ConversationComposer';
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import type { TextInput } from 'react-native';
 import { createRoomMessageProjector } from '@/buzz/room-view-presentation';
 

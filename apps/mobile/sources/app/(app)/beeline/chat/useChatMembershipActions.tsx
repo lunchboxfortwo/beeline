@@ -1,39 +1,26 @@
-import { readChatList, type ChatListKey } from '@/buzz/chat-list-store';
+import { readChatList,  } from '@/buzz/chat-list-store';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import React, { useCallback } from 'react';
 import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
 import { Modal } from '@/modal';
 import { leaveRoomWithConfirmation } from '@/buzz/room-leave';
-import { BuzzRigTransport } from '@/sync/transport';
 import { roomTitle } from '@beeline/api-contract/phone';
 import { CORNER_LABEL, CORNER_TITLE, ROOM_LABEL, ROOM_TITLE } from '@/buzz/vocabulary';
 import { ROOM_SLUG_HINT, validRoomSlug } from '@/buzz/room-name';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatHeader } from './useChatHeader';
 
-type Props = {
-  transport: BuzzRigTransport | null;
-  activeCommunityId: string | null;
-  canManageWorkspace: boolean;
-  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>;
-  decodedId: string;
-  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>;
-  setRoomActionsVisible: (visible: boolean) => void | undefined;
-  roomLifecycleBusy: boolean;
-  setRoomLifecycleBusy: React.Dispatch<React.SetStateAction<boolean>>;
-  displayRoomName: string;
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
-  readRoom: () => void;
-  renameBusy: boolean;
-  setRenameEditing: React.Dispatch<React.SetStateAction<boolean>>;
-  setRenameError: React.Dispatch<React.SetStateAction<string | null>>;
-  renameDraft: string;
-  isCorner: boolean;
-  canRenameTitle: boolean;
-  setRenameBusy: React.Dispatch<React.SetStateAction<boolean>>;
-  renameTextDraft: import("@/buzz/text-draft-store").TextDraft<string>;
-  applyRoomName: (name: string, expected?: string) => void;
-  chatListKey: ChatListKey | null;
-};
+type Props = Pick<ReturnType<typeof useChatRoomSession>, 'transport' | 'roomSurface' | 'readRoom' | 'applyRoomName'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'activeCommunityId' | 'isCorner' | 'chatListKey'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'canManageWorkspace' | 'canRenameTitle'> &
+  Pick<ReturnType<typeof useChatActionState>, 'setMembershipError' | 'setParticipantPickerVisible' | 'setRoomActionsVisible' | 'roomLifecycleBusy' | 'setRoomLifecycleBusy' | 'renameBusy' | 'setRenameEditing' | 'setRenameError' | 'renameDraft' | 'setRenameBusy' | 'renameTextDraft'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatHeader>, 'displayRoomName'>;
 
 export function useChatMembershipActions({
   transport, activeCommunityId, canManageWorkspace, setMembershipError, decodedId, setParticipantPickerVisible, setRoomActionsVisible, roomLifecycleBusy, setRoomLifecycleBusy, displayRoomName, roomSurface, readRoom, renameBusy, setRenameEditing, setRenameError, renameDraft, isCorner, canRenameTitle, setRenameBusy, renameTextDraft, applyRoomName, chatListKey,

@@ -1,28 +1,26 @@
 import { useSendConfirmationState } from './send-confirmation';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
-import { type PendingComposerAck } from '@/buzz/room-indicators';
 import { focusComposerSelection } from '@/buzz/composer-selection';
 import { useTextDraft } from '@/buzz/use-text-draft';
 import React, { useEffect, useLayoutEffect, useState, useRef, useCallback } from 'react';
-import { Platform, type TextInput, type View } from 'react-native';
+import { Platform, type View } from 'react-native';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { activeMentionAtCursor } from '@/buzz/room-participants';
 import { type OwnerGrantNeeded } from '@/components/buzz/OwnerGrantNeededCard';
 import { type RoomActionsSheetHandle } from '@/components/buzz/RoomRepositoryChoice';
 import { subscribeCornerComposerDraft, takeCornerComposerDraft } from '@/buzz/message-corner-forward';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatComposerRefs } from './useChatComposerRefs';
+import type { useChatComposerDraft } from './useChatComposerDraft';
 
-type Props = {
-  decodedId: string;
-  userPubkey: string;
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
-  inputTextRef: React.RefObject<string>;
-  inputText: string;
-  setDesktopDeliveryState: React.Dispatch<React.SetStateAction<"failed" | "sending" | "delivered" | null>>;
+type Props = Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'userPubkey' | 'roomSurface'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'composerRef'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'inputText' | 'setDesktopDeliveryState' | 'setInputSelection' | 'setDismissedMentionKey'> &
+  {
   setInputText: (update: string | ((previous: string) => string)) => void;
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
-  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>;
-  composerRef: React.RefObject<TextInput | null>;
 };
 
 export function useChatActionState({

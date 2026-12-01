@@ -4,8 +4,7 @@ import {
   parsePendingCornerAttemptId,
   setPendingCornerAttemptDraft,
 } from '@/buzz/pending-corner-attempt';
-import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { BuzzRigTransport } from '@/sync/transport';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { desktopDraftKey } from '@/buzz/desktop-workbench-state';
 import { createChatAttachmentUploader, type PickedChatAttachment } from '@/buzz/chat-attachment';
@@ -13,14 +12,11 @@ import { type MessageReplyTarget } from '@/buzz/message-reply';
 import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import { type ForwardTarget } from '@/buzz/message-forward';
 import { COMPOSER_MIN_HEIGHT } from './chat-surface-values';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatRoomSession } from './useChatRoomSession';
 
-type Props = {
-  decodedId: string;
-  userPubkey: string;
-  desktopExperience: boolean;
-  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle;
-  transport: BuzzRigTransport | null;
-};
+type Props = Pick<ReturnType<typeof useChatRoute>, 'decodedId' | 'desktopExperience'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'userPubkey' | 'outbox' | 'transport'>;
 
 export function useChatComposerDraft({
   decodedId, userPubkey, desktopExperience, outbox, transport,
