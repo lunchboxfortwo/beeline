@@ -349,25 +349,40 @@ export async function provisionPiUserExtensions(
     await assertRealContainedDirectory(target, root);
     for (const name of await readCopiedPiExtensions(manifest))
       await rm(resolve(target, name), { recursive: true, force: true });
-    const copied: string[] = [];
     const sourceStats = await lstat(source).catch(() => undefined);
-    if (sourceStats?.isDirectory() && !sourceStats.isSymbolicLink()) {
-      const roomLocal = new Set(await readdir(target));
-      const reserved = beelinePiExtensionNames();
-      for (const entry of await readdir(source, { withFileTypes: true })) {
-        const name = entry.name;
-        if (name.startsWith('.') || reserved.has(name) || roomLocal.has(name))
-          continue;
-        const from = resolve(source, name);
-        if (entry.isFile()) {
-          await writeIsolatedHarnessFile(resolve(target, name), await readFile(from, 'utf8'));
-        } else if (entry.isDirectory()) {
-          await copySafeSkillTree(from, resolve(target, name), from);
-        } else continue;
-        copied.push(name);
+    const entries =
+      sourceStats?.isDirectory() && !sourceStats.isSymbolicLink()
+        ? await readdir(source, { withFileTypes: true })
+        : [];
+    const roomLocal = new Set(await readdir(target));
+    const reserved = beelinePiExtensionNames();
+    const candidates = entries.filter(
+      (entry) =>
+        (entry.isFile() || entry.isDirectory()) &&
+        !entry.name.startsWith('.') &&
+        !reserved.has(entry.name) &&
+        !roomLocal.has(entry.name),
+    );
+    // Claim every name before copying, so a copy that fails or is cut short
+    // is still pruned and retried on the next start instead of looking room-local.
+    await writeIsolatedHarnessFile(
+      manifest,
+      `${JSON.stringify(candidates.map((entry) => entry.name))}\n`,
+    );
+    const failures: unknown[] = [];
+    for (const entry of candidates) {
+      const from = resolve(source, entry.name);
+      const to = resolve(target, entry.name);
+      try {
+        if (entry.isFile()) await writeIsolatedHarnessFile(to, await readFile(from, 'utf8'));
+        else await copySafeSkillTree(from, to, from);
+      } catch (error) {
+        await rm(to, { recursive: true, force: true });
+        failures.push(error);
+        console.warn(`[body] pi user extension ${entry.name} was not copied:`, error);
       }
     }
-    await writeIsolatedHarnessFile(manifest, `${JSON.stringify(copied)}\n`);
+    if (failures.length && failClosed) throw failures[0];
   } catch (error) {
     if (failClosed) throw error;
     console.warn('[body] pi user extension provisioning failed:', error);

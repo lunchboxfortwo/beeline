@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { prepareRoomAgentCredentials } from './agent-home.js';
@@ -93,4 +93,33 @@ it('keeps an extension already in the room when the user has no global extension
   const { discoverAndLoadExtensions } = await import('@earendil-works/pi-coding-agent');
   const loaded = await discoverAndLoadExtensions([], root, env.PI_CODING_AGENT_DIR!);
   expect(loaded.extensions.flatMap((extension) => [...extension.tools.keys()]).sort()).toEqual(['look', 'room']);
+});
+
+it('retries a user extension whose copy failed once its source is fixed', async () => {
+  const root = await mkdtemp(`${testTmpDir()}/beeline-pi-retry-extensions-`);
+  roots.push(root);
+  const operatorHome = join(root, 'operator');
+  const userExtensions = join(operatorHome, '.pi', 'agent', 'extensions');
+  await mkdir(join(userExtensions, 'broken-tool'), { recursive: true });
+  await writeFile(join(userExtensions, 'broken-tool', 'index.js'), lookExtension.replace("'look'", "'fixed'"));
+  // The safe copy refuses links, so this folder fails partway through.
+  await symlink(join(root, 'elsewhere'), join(userExtensions, 'broken-tool', 'zz-link'));
+  await writeFile(join(userExtensions, 'user-look.js'), lookExtension);
+  const provision = () =>
+    prepareRoomAgentCredentials({ root: join(root, 'home'), operatorHome, agentKind: 'pi', failClosed: true });
+  const roomExtensions = join(root, 'home', 'pi', 'extensions');
+
+  const env = await provision();
+  expect((await readdir(roomExtensions)).sort()).toEqual(['user-look.js']);
+
+  await rm(join(userExtensions, 'broken-tool', 'zz-link'));
+  await provision();
+  const { discoverAndLoadExtensions } = await import('@earendil-works/pi-coding-agent');
+  const loaded = await discoverAndLoadExtensions([], root, env.PI_CODING_AGENT_DIR!);
+  expect(loaded.extensions.flatMap((extension) => [...extension.tools.keys()]).sort()).toEqual(['fixed', 'look']);
+
+  // Both copies are owned, so deleting the sources removes them from the room.
+  await rm(userExtensions, { recursive: true });
+  await provision();
+  expect(await readdir(roomExtensions)).toEqual([]);
 });
