@@ -35,6 +35,7 @@ import { workspaceAssetRoot } from './workspace-assets.js';
 import { prepareWorkspace } from './workspace-checkout.js';
 
 const SESSION_IDLE_MS = resolveSessionIdleMs();
+const EMPTY_ANSWER_REASON = 'Agent harness ended without a public answer';
 
 function isCancelledTurn(error: unknown): boolean {
   return error instanceof DaemonApiError && error.status === 409 && error.code === 'command turn cancelled';
@@ -521,9 +522,11 @@ export class AgentRunner {
       const pendingBatch = batch.filter((next) =>
         this.latest.some((listed) => listed.id === next.id),
       );
-      const providerError = pendingBatch[0]?.reason === 'human_tag' && answer.providerError
-        ? redactToolDetail(answer.providerError)
-        : undefined;
+      const providerError = answer.providerError && redactToolDetail(answer.providerError).slice(0, 2_000);
+      const failureReason = providerError || (!answer.text && answer.stopReason !== 'cancelled'
+        ? EMPTY_ANSWER_REASON : undefined);
+      const taggedProviderError = pendingBatch.some(next => next.reason === 'human_tag') ? providerError : undefined;
+      const replyText = providerError ? taggedProviderError ?? '' : answer.text;
       const silentCompletion = !providerError && !answer.text && answer.stopReason === 'end_turn' &&
         pendingBatch.some((next) => next.reason === 'schedule');
       if (pendingBatch.length || this.completed.has(item.id))
@@ -535,9 +538,10 @@ export class AgentRunner {
           resetId: place.resetId,
           ...(!pendingBatch.length ? { finishesAnsweredItem: true } : {}),
           queuedRequestIds: pendingBatch.slice(1).map((next) => next.id),
-          text: providerError ?? answer.text,
+          text: replyText,
           harnessEnded: true,
-          ...(providerError ? { providerError: true } : {}),
+          ...(taggedProviderError ? { providerError: true } : {}),
+          ...(failureReason ? { failureReason } : {}),
           ...(silentCompletion ? { silentCompletion: true } : {}),
           ...steps,
         });
@@ -748,12 +752,13 @@ export class AgentRunner {
           requestId: answer.itemId,
           text: answer.text,
           presentation: 'message',
-          ...(answer.harnessEnded ? { harnessEnded: true } : {}),
-          ...(answer.silentCompletion ? { silentCompletion: true } : {}),
-          ...(answer.providerError ? { providerError: true } : {}),
-          ...(answer.invocation ? { invocation: answer.invocation } : {}),
-          ...(answer.queuedRequestIds?.length ? { queuedRequestIds: answer.queuedRequestIds } : {}),
-          ...(answer.steps ? { steps: answer.steps } : {}),
+          harnessEnded: answer.harnessEnded,
+          silentCompletion: answer.silentCompletion,
+          providerError: answer.providerError,
+          failureReason: answer.failureReason,
+          invocation: answer.invocation,
+          queuedRequestIds: answer.queuedRequestIds,
+          steps: answer.steps,
         });
         if (this.isCurrentAnswer(answer)) {
           const completed = typeof receipt.completed === 'boolean' ? receipt.completed : receipt.answered !== false;
@@ -763,37 +768,32 @@ export class AgentRunner {
             this.stored.delete(answer.itemId);
             this.durable.delete(answer);
             this.removeAnswer(answer);
-          } else if (
-            !answer.text &&
-            this.latest.some(
-              (item) =>
-                [answer.itemId, ...(answer.queuedRequestIds ?? [])].includes(item.id) &&
-                !isBackgroundCommand(item.reason),
-            )
-          ) {
+          } else if (!answer.text) {
             const pending = this.latest.filter((item) =>
               [answer.itemId, ...(answer.queuedRequestIds ?? [])].includes(item.id),
             );
-            const hosted =
-              answer.harnessEnded &&
-              (this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_ID ||
-                this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN);
-            if (hosted)
-              for (const item of pending.filter((next) => next.reason !== 'schedule'))
-                await api.execute('startAgentTurn', {
-                  roomId: item.roomId,
-                  requestId: item.turnRequestId,
-                  resetId: answer.resetId ?? null,
-                  available: false,
-                  failureReason: answer.failureReason ?? 'Agent harness ended without a public answer',
-                });
-            // Pending schedules and personal requests can run on the next delivery.
-            await this.answers.remove(answer);
-            if (this.isCurrentAnswer(answer)) {
-              this.stored.delete(answer.itemId);
-              this.durable.delete(answer);
-              for (const item of pending)
-                if (!hosted || item.reason === 'schedule') this.answered.delete(item.id);
+            if (pending.some((item) => !isBackgroundCommand(item.reason))) {
+              const hosted =
+                answer.harnessEnded &&
+                (this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_ID ||
+                  this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN);
+              if (hosted)
+                for (const item of pending.filter((next) => next.reason !== 'schedule'))
+                  await api.execute('startAgentTurn', {
+                    roomId: item.roomId,
+                    requestId: item.turnRequestId,
+                    resetId: answer.resetId ?? null,
+                    available: false,
+                    failureReason: answer.failureReason ?? EMPTY_ANSWER_REASON,
+                  });
+              // Pending schedules and personal requests can run on the next delivery.
+              await this.answers.remove(answer);
+              if (this.isCurrentAnswer(answer)) {
+                this.stored.delete(answer.itemId);
+                this.durable.delete(answer);
+                for (const item of pending)
+                  if (!hosted || item.reason === 'schedule') this.answered.delete(item.id);
+              }
             }
           }
         }

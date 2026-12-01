@@ -353,7 +353,7 @@ export async function acpClientSessionPrompt(
     const piTurn = isPiAcpHarness(ctx.agentLabel) && (stopReason === 'end_turn' || stopReason === 'error')
       ? await readPiTurnRecord({ agentEnv: ctx.agentEnv, sessionId, startedAt })
       : undefined;
-    const providerError = piTurn?.kind === 'error' ? piTurn.text : undefined;
+    const providerError = piTurn?.kind === 'error' ? piTurn.text ?? piTurn.reason : undefined;
 
     completed = result?.stopReason !== 'cancelled';
     const tokenUsage = harnessTurnTokens(result, updates);

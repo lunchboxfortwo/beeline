@@ -1,19 +1,16 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { afterEach, expect, it, vi } from 'vitest';
-import { readAgentCommands } from '../../server/src/agent-command.js';
-import { DaemonService } from '../../server/src/daemon-service.js';
-import { LiveHub } from '../../server/src/live.js';
-import { PhoneService } from '../../server/src/phone-service.js';
-import { migratedDatabase } from '../../server/src/test-support.js';
-import { AcpClient } from './acp.js';
+import WebSocket from 'ws';
+import type { TokenAuth } from '../../server/src/auth.js';
+import { PgliteListenClient } from '../../server/src/test-support-postgres-live.test-support.js';
+import { insertCornerFacts, migratedDatabase } from '../../server/src/test-support.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
-import { AgentRunner } from './agent-runner.js';
-import type { DaemonApiClient } from './daemon-api-client.js';
 import { installPiSystemPrompt } from './pi-session-instructions.js';
 import { itemPrompt, memberThreads } from './place-prompt.js';
 import { assembleSessionPrompt } from './prompt-assembly.js';
@@ -103,88 +100,201 @@ it('a Pi person tag omits unrelated thread work and gets its session rules once'
   expect(count(system, 'You are Grunt in Beeline')).toBe(1);
 });
 
-it('posts one quoted reply and ends the turn as failed when every Pi attempt returns 429', async () => {
+// BEELINE_TEST_BUILT=1 runs the same fixture against the compiled helper and server.
+it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helper disconnect'])('settles a failed Pi invocation with %s', async (scenario) => {
+  const built = process.env.BEELINE_TEST_BUILT === '1';
+  const [
+    { readAgentCommands }, { ConnectionPresence }, { DaemonService }, { LiveHub }, { PhoneService },
+    { PostgresLiveListener }, { createBeelineServer }, { AcpClient }, { AgentRunner }, { DaemonApiClient },
+  ] = [
+    await (built ? import('../../server/dist/agent-command.js') : import('../../server/src/agent-command.js')),
+    await (built ? import('../../server/dist/connection-presence.js') : import('../../server/src/connection-presence.js')),
+    await (built ? import('../../server/dist/daemon-service.js') : import('../../server/src/daemon-service.js')),
+    await (built ? import('../../server/dist/live.js') : import('../../server/src/live.js')),
+    await (built ? import('../../server/dist/phone-service.js') : import('../../server/src/phone-service.js')),
+    await (built ? import('../../server/dist/postgres-live.js') : import('../../server/src/postgres-live.js')),
+    await (built ? import('../../server/dist/server.js') : import('../../server/src/server.js')),
+    await (built ? import('../dist/acp.js') : import('./acp.js')),
+    await (built ? import('../dist/agent-runner.js') : import('./agent-runner.js')),
+    await (built ? import('../dist/daemon-api-client.js') : import('./daemon-api-client.js')),
+  ] as [
+    typeof import('../../server/src/agent-command.js'), typeof import('../../server/src/connection-presence.js'),
+    typeof import('../../server/src/daemon-service.js'), typeof import('../../server/src/live.js'),
+    typeof import('../../server/src/phone-service.js'), typeof import('../../server/src/postgres-live.js'),
+    typeof import('../../server/src/server.js'), typeof import('./acp.js'), typeof import('./agent-runner.js'),
+    typeof import('./daemon-api-client.js'),
+  ];
   const root = mkdtempSync(join(tmpdir(), 'beeline-pi-quota-turn-'));
   roots.push(root);
   const db = await migratedDatabase();
-  const workspaceId = randomUUID(), roomId = randomUUID(), human = 'a'.repeat(64);
+  const workspaceId = randomUUID(), parentId = randomUUID(), human = 'a'.repeat(64);
+  const commander = 'c'.repeat(64), commanded = scenario !== 'person tag';
+  const roomId = commanded ? randomUUID() : parentId;
   const secretKeyHex = '01'.repeat(32);
   const { publicKey: agentId, name } = identityFromKey(secretKeyHex, 'Grunt');
   const message = 'No tool-capable adapter is available for a request with function tools; finish setup or retry after quota resets Routes skipped: all tool-capable routes exhausted.';
+  const failure = scenario === 'empty output' ? 'Agent harness ended without a public answer'
+    : scenario === 'harness exit' ? 'ACP agent exited (signal SIGKILL)' : message;
   const errorMessage = `429: ${JSON.stringify({ type: 'server_error', code: 'quota', message })}`;
   const sessionId = randomUUID();
-  const start = vi.spyOn(AcpClient.prototype, 'startProcess').mockImplementation(async function (this: AcpClient) {
+  const interrupted = Promise.withResolvers<void>();
+  let prompts = 0;
+  const start = vi.spyOn(AcpClient.prototype, 'startProcess').mockImplementation(async function () {
     this.alive = true;
   });
-  const request = vi.spyOn(AcpClient.prototype, 'request').mockImplementation(async function (this: AcpClient, method, params) {
+  const request = vi.spyOn(AcpClient.prototype, 'request').mockImplementation(async function (method, params) {
     if (method === 'session/new') return { sessionId };
     if (method !== 'session/prompt') throw new Error(`Unexpected ACP method ${method}`);
+    if (++prompts === 1 && scenario === 'helper disconnect') {
+      await interrupted.promise;
+      throw new Error('Harness ended with the disconnected helper');
+    }
+    if (scenario === 'empty output') return { stopReason: 'end_turn' };
+    if (scenario === 'harness exit') throw new Error(failure);
     const directory = join(this.agentEnv.PI_CODING_AGENT_DIR!, 'sessions', 'fixture');
     await mkdir(directory, { recursive: true });
     const recorded = [
       { role: 'user', content: (params as { prompt: unknown }).prompt },
-      ...[1, 2, 3].map(() => ({ role: 'assistant', content: [], stopReason: 'error', errorMessage })),
+      ...Array.from({ length: 4 }, () => ({ role: 'assistant', content: [], stopReason: 'error', errorMessage })),
     ];
     await writeFile(join(directory, `fixture_${sessionId}.jsonl`), recorded.map((entry) =>
       JSON.stringify({ type: 'message', message: { ...entry, timestamp: Date.now() } })).join('\n') + '\n');
     return { stopReason: 'end_turn' };
   });
-  const abort = new AbortController();
-  let running: ReturnType<AgentRunner['run']> | undefined;
+  let abort = new AbortController();
+  let server: ReturnType<typeof createBeelineServer> | undefined;
+  let connectionPresence: InstanceType<typeof ConnectionPresence> | undefined;
+  let fanout: InstanceType<typeof PostgresLiveListener> | undefined;
+  let api: InstanceType<typeof DaemonApiClient> | undefined;
+  let commanderApi: InstanceType<typeof DaemonApiClient> | undefined;
+  let running: ReturnType<InstanceType<typeof AgentRunner>['run']> | undefined;
   try {
     await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Person','person'),($2,'agent','Grunt','grunt')`, [human, agentId]);
     await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [agentId, human]);
     await db.query("INSERT INTO workspaces(id,name) VALUES($1,'Workspace')", [workspaceId]);
-    await db.query("INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Room')", [roomId, workspaceId]);
+    await db.query("INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Room')", [parentId, workspaceId]);
     await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
       VALUES($1,NULL,$3,'owner'),($1,$2,$3,'owner'),($1,NULL,$4,'member'),($1,$2,$4,'member')`,
-    [workspaceId, roomId, human, agentId]);
+    [workspaceId, parentId, human, agentId]);
     const live = new LiveHub();
     const phone = new PhoneService(db, live);
     const daemon = new DaemonService(db, live);
-    const tag = await phone.execute('sendRoomMessage', { roomId, text: '@grunt Please answer' }, human);
+    let tag: { messageId: string } | undefined;
+    if (commanded) {
+      await db.query("INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Commander','commander')", [commander]);
+      await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [commander, human]);
+      await db.query("INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$3,'member'),($1,$2,$3,'member')",
+        [workspaceId, parentId, commander]);
+      await db.query("INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Thread')", [roomId, workspaceId, parentId]);
+      await insertCornerFacts(db, { cornerId: roomId, ownerAgentId: agentId });
+      const root = await phone.execute('sendRoomMessage', { roomId, text: '@commander Please delegate' }, human);
+      const source = (await readAgentCommands(db, commander, roomId)).commands.find(item => item.sourceMessageId === root.messageId)!;
+      for (const task of ['First task', 'Second task']) {
+        await daemon.execute('message', { roomId, type: 'normal', address: `${agentId}@${roomId}`,
+          requestId: source.turnRequestId, text: task }, commander);
+      }
+    } else {
+      tag = await phone.execute('sendRoomMessage', { roomId, text: '@grunt Please answer' }, human);
+    }
     const { commands } = await readAgentCommands(db, agentId, roomId);
-    expect(commands).toMatchObject([{ sourceMessageId: tag.messageId, reason: 'human_tag' }]);
+    expect(commands.map(item => item.reason)).toEqual(commanded ? ['message', 'message'] : ['human_tag']);
     const command = commands[0]!;
-    let pushQueue!: (commands: AgentCommand[], completed: string[], stopped: string[], resets: []) => void;
-    const execute = vi.fn(async (operation: string, input: object) => {
-      if (operation === 'getDaemonBootstrap') return { workspaceIds: [workspaceId] };
-      if (operation === 'startAgentTurn' || operation === 'postRoomMessage' || operation === 'postAgentTurnReceipt')
-        return daemon.execute(operation, input as never, agentId);
-      if (operation.startsWith('get') || operation.startsWith('list')) throw new Error('Optional resource unavailable in fixture');
-      return {};
+    const token = `bdt_${'a'.repeat(43)}`;
+    const commanderToken = `bdt_${'c'.repeat(43)}`;
+    connectionPresence = new ConnectionPresence(db, live);
+    server = createBeelineServer({
+      database: db, phone, daemon, live, connectionPresence, mediaMaximumBytes: 1,
+      auth: { authenticateDaemon: async (candidate: string) =>
+        ({ [token]: agentId, [commanderToken]: commander })[candidate] ?? null } as TokenAuth,
     });
-    const api = {
-      execute,
-      baseUrl: 'http://127.0.0.1',
-      connection: () => ({ baseUrl: 'http://127.0.0.1', daemonToken: 'test', agentId, helperVersion: 'test' }),
-      setQueueListener: (listener: typeof pushQueue) => { pushQueue = listener; },
-      subscribeQueue: () => pushQueue(commands, [], [], []),
-      setConfigChangedListener() {}, setRoomsChangedListener() {}, setCornerCompleteListener() {},
-      onLiveOpen: () => () => {},
-    } as unknown as DaemonApiClient;
-    const runner = new AgentRunner({
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    let commanderQueue: readonly AgentCommand[] | undefined;
+    if (commanded) {
+      fanout = new PostgresLiveListener(db, live, () => new PgliteListenClient(db));
+      void fanout.run();
+      await vi.waitFor(() => expect(fanout!.projectionHealth().connected).toBe(true));
+      commanderApi = new DaemonApiClient(origin, commanderToken, commander);
+      commanderApi.setQueueListener(queue => { commanderQueue = queue; });
+      commanderApi.subscribeQueue();
+      await vi.waitFor(() => expect(commanderQueue).toBeDefined());
+    }
+    const runtime = {
       agent: { publicKey: agentId, secretKeyHex, name }, communityId: workspaceId, rooms: [], supervisorRoot: root,
-    } as AgentRuntimeRecord, join(root, 'runtime.json'), {
-      workspaceRoot: root, operatorHome: root, agentKind: 'pi', agentBinary: 'pi-acp', mcpBinary: 'fixture', agentEnv: {},
-    }, { daemonApi: api });
-    running = runner.run({ signal: abort.signal });
+    } as AgentRuntimeRecord;
+    let workerSocket: WebSocket | undefined;
+    const startWorker = () => {
+      const client = api = new DaemonApiClient(origin, token, agentId, fetch,
+        (url, protocols, options) => workerSocket = new WebSocket(url, protocols, options));
+      const execute = vi.spyOn(client, 'execute');
+      const runner = new AgentRunner(runtime, join(root, 'runtime.json'), {
+        workspaceRoot: root, operatorHome: root, agentKind: 'pi', agentBinary: 'pi-acp', mcpBinary: 'fixture', agentEnv: {},
+      }, { daemonApi: client });
+      running = runner.run({ signal: abort.signal });
+      return execute;
+    };
+    let execute = startWorker();
+    if (scenario === 'helper disconnect') {
+      const disconnectedWorker = execute;
+      await vi.waitFor(() => expect(prompts).toBe(1), { timeout: 5_000 });
+      const readTurn = async () => (await db.query<{ status: string; invocation_id: string }>(
+        'SELECT status,invocation_id FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows[0];
+      const originalTurn = await readTurn();
+      expect(originalTurn).toMatchObject({ status: 'working', invocation_id: expect.any(String) });
+      expect(execute).not.toHaveBeenCalledWith('postRoomMessage', expect.anything());
+      workerSocket!.terminate();
+      api!.closeLive();
+      abort.abort();
+      await running;
+      interrupted.resolve();
+      await vi.waitFor(async () => expect(await readTurn()).toMatchObject({ ...originalTurn, status: 'cancelled' }), { timeout: 5_000 });
+      expect(disconnectedWorker).not.toHaveBeenCalledWith('postRoomMessage', expect.anything());
+      expect((await readAgentCommands(db, agentId, roomId)).commands.map(item => item.id)).toEqual(commands.map(item => item.id));
+      expect(commanderQueue?.filter(item => item.reason === 'reply')).toEqual([]);
+      abort = new AbortController();
+      execute = startWorker();
+      await vi.waitFor(async () => {
+        const restartedTurn = await readTurn();
+        expect(restartedTurn).toMatchObject({ invocation_id: expect.any(String) });
+        expect(restartedTurn?.invocation_id).not.toBe(originalTurn!.invocation_id);
+      }, { timeout: 5_000 });
+    }
     await vi.waitFor(() => expect(execute).toHaveBeenCalledWith('postRoomMessage', expect.objectContaining({
       requestId: command.id, text: expect.any(String), harnessEnded: true,
     })), { timeout: 5_000 });
     const posts = execute.mock.results.filter((_, index) => execute.mock.calls[index]![0] === 'postRoomMessage');
     expect(posts).toHaveLength(1);
     await posts[0]!.value;
-    expect(request.mock.calls.filter(([method]) => method === 'session/prompt')).toHaveLength(1);
+    expect(prompts).toBe(scenario === 'helper disconnect' ? 2 : 1);
     await db.backgroundWork.drain();
-    expect((await db.query('SELECT text,reply_to_message_id FROM messages WHERE room_id=$1 AND author_id=$2', [roomId, agentId])).rows)
-      .toEqual([{ text: message, reply_to_message_id: tag.messageId }]);
+    if (commanded) {
+      const closing = execute.mock.calls.find(call => call[0] === 'postRoomMessage')![1];
+      expect(await api!.execute('postRoomMessage', closing as never)).toMatchObject({ completed: true });
+      const notices = (await phone.readRoom(roomId, human))!.messages.filter(row => row.text.includes(failure));
+      expect(notices.map(row => row.text)).toEqual([`@grunt failed · ${failure}`]);
+      await vi.waitFor(() => expect(commanderQueue?.filter(item => item.reason === 'reply')).toMatchObject([
+        { parentCommandId: command.id, source: { body: expect.stringContaining(failure) } },
+      ]));
+      expect((await db.query('SELECT report_outcome FROM agent_commands WHERE id=ANY($1::text[])',
+        [commands.map(item => item.id)])).rows).toEqual(commands.map(() => ({ report_outcome: 'failed' })));
+      expect((await db.query('SELECT failure_reason FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows)
+        .toEqual([{ failure_reason: failure }]);
+    } else {
+      expect((await db.query('SELECT text,reply_to_message_id FROM messages WHERE room_id=$1 AND author_id=$2', [roomId, agentId])).rows)
+        .toEqual([{ text: message, reply_to_message_id: tag!.messageId }]);
+    }
     expect((await readAgentCommands(db, agentId, roomId)).commands).toEqual([]);
     expect((await db.query('SELECT status FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows)
       .toEqual([{ status: 'failed' }]);
   } finally {
     abort.abort();
     await running;
+    interrupted.resolve();
+    api?.closeLive();
+    commanderApi?.closeLive();
+    if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+    await connectionPresence?.stop();
+    await fanout?.stop();
     await db.close();
     start.mockRestore();
     request.mockRestore();

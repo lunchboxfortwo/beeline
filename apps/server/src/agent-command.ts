@@ -8,14 +8,14 @@ import { sendMessage } from './agent-messaging.js';
 import { deliveredMessageRoute, recordedMessageRoute, replyableWake } from './message-route.js';
 import { ensureSystemIdentity } from './system-line.js';
 import type { AgentCommand,AgentCommandAction,RoomInboxResult,MessageRoute,MessageAsk } from '@beeline/api-contract/daemon';
-import { boundReplyExcerpt,isInformationalReply,isBackgroundCommand,wall } from '@beeline/api-contract/daemon';
+import { boundReplyExcerpt,isInformationalReply,isBackgroundCommand,replyNeeded,wall } from '@beeline/api-contract/daemon';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { createHash,randomBytes } from 'node:crypto';
 import { lockTaggedRestartTarget,parseTaggedAgentLifecycleCommand,routeTaggedLifecycleCommand } from './agent-command-create-agent-command.js';
 import { queuedWorkflowWakeDetail,squireDecisionDetail,type WorkflowWakeCard } from './agent-input-context.js';
 import { repairAgentPost } from './agent-post-text.js';
 import { subscriptionPromptBody } from './agent-subscriptions.js';
-import { endAgentTurn, PERSON_STOP_REASON } from './agent-turn-end.js';
+import { endAgentTurn, failAgentTurn, PERSON_STOP_REASON } from './agent-turn-end.js';
 import { finishPublishedAnswer,holdFinalAfterReply } from './answer-activity.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { cornerLifecycleSql } from './corner-github-cache.js';
@@ -805,7 +805,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
   /** Publish this text even after a same-place reply (a review verdict, for example). */
   keepFinal?: boolean;
   silentCompletion?: boolean;
-  providerError?: boolean;
+  providerError?: boolean; failureReason?: string;
   invocation?: import('@beeline/api-contract/daemon').AgentInvocation;
   invocationId?: string;
   outputFiles?: Attachment[];
@@ -829,8 +829,8 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
     for (const item of items) {
       const saved = await answerQueuedMessage(db,agentId,{
         ...input,queuedRequestIds:undefined,batchCommandIds:ids,requestId:item.id,
-        sharedReplyId, peerReplyFlags,
-        outputFiles:files, messageId:outputId,
+        sharedReplyId: input.providerError && item.reason !== 'human_tag' ? undefined : sharedReplyId,
+        peerReplyFlags, outputFiles:files, messageId:outputId,
       });
       result ??= saved;
       if (!saved.completed) unanswered = true;
@@ -868,7 +868,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
     const payload = item?.private_payload;
     const providerError = input.providerError === true && input.harnessEnded === true && Boolean(input.invocationId);
     // A tool may have delivered a reply before the helper received the queue update.
-    const text = providerError && item?.public_reply_id ? '' : input.text;
+    const text = providerError && (item?.public_reply_id || input.failureReason && item?.reason !== 'human_tag') ? '' : input.text;
     const messageText = repairAgentPost(item?.reason === 'voice_order' ? cleanVoiceReply(text,item.name) : text).text.trim();
     if (item?.state === 'cancelled') refuseStoppedMessage(false);
     if (item) {
@@ -901,6 +901,11 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
           const silentSchedule = item.reason === 'schedule' && input.harnessEnded === true &&
             input.silentCompletion === true && Boolean(input.invocationId);
           if (!silentSchedule && !item.public_reply_id && !payload?.automatic && !isBackgroundCommand(item.reason) && !isInformationalReply(item.reason,payload?.messageAsk)) {
+            const reason = typeof input.failureReason === 'string' ? pgText(input.failureReason).trim().slice(0, 2_000) : '';
+            if (input.harnessEnded && input.invocationId && reason && !item.room_archived && replyNeeded(item.reason, payload?.messageAsk)) {
+              await failAgentTurn(db, item, agentId, reason, input.messageId);
+              return { ...receipt, completed: true };
+            }
             if (input.harnessEnded) await db.query('SELECT * FROM beeline_interrupt_agent_turn($1,$2,$3,NULL,NULL)',[agentId,item.room_id,item.turn_request_id]);
             return {...receipt, answered:false};
           }

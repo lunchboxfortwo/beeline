@@ -11,7 +11,7 @@ import { OwnedModelAttempts, OwnedModelUnknownPayload, type OwnedModelAttemptRec
 import { OwnedModelCredentials, type AuthenticatedOwnedModel } from './owned-model-credential.js';
 import { OwnedModelRefusal } from './owned-model-errors.js';
 import { CommandRefusalError } from './command-refusal.js';
-import { failHostedAgentTurn } from './agent-turn-end.js';
+import { failAgentTurn } from './agent-turn-end.js';
 import type { CommandRow } from './agent-command.js';
 import { captureServerError } from './sentry.js';
 import { AllowanceRefusal as OwnedModelAllowanceRefusal, DEFAULT_OUTPUT_RESERVATION, reserveAllowance, reserveAllowanceInTransaction, settleAllowance } from './free-agent-accounting.js';
@@ -279,7 +279,7 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
     try {
       await options.database.transaction(async db => {
         const command = (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [binding.commandId])).rows[0];
-        if (command) await failHostedAgentTurn(db, command, binding.agentId, reason);
+        if (command) await failAgentTurn(db, command, binding.agentId, reason);
       });
     } catch (error) { captureServerError(error, { operation: 'free-agent-model-failure' }); }
   };

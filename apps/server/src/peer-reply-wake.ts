@@ -74,8 +74,9 @@ export async function peerReplyBatchFlags(
  * Plan one informational `reply` wake (and optional pill metadata) for the
  * sending agent when a chat or thread turn triggered by another agent's
  * request (`message(type:"normal")`, incoming `blocked`, repo-less
- * `open_thread`, or a `reply` carrying an `ask`) finishes with normal turn
- * output (or a hosted failure) and did not already reply back to that sender.
+ * `open_thread`, or a `reply` carrying an `ask`) finishes and did not already
+ * reply back to that sender. Failures can also wake senders of legacy orders
+ * and repository thread assignments.
  */
 export async function planPeerReplyWake(
   db: SqlDatabase,
@@ -86,8 +87,9 @@ export async function planPeerReplyWake(
   const isCornerObjective = item.reason === 'corner_objective';
   const isMessageRequest = (item.reason === 'message' || isCornerObjective) && payload?.kind === 'message';
   const isAskedReply = item.reason === 'reply' && payload?.kind === 'reply' && Boolean(payload.messageAsk);
+  const failedOrder = output.kind === 'failed' && item.reason === 'order' && payload?.kind === 'order';
   if (
-    (!isMessageRequest && !isAskedReply) ||
+    (!isMessageRequest && !isAskedReply && !failedOrder) ||
     payload?.automatic ||
     payload?.selfWake ||
     item.review_context ||
@@ -179,7 +181,8 @@ export async function planPeerReplyWake(
            )
        )
      LIMIT 1`,
-    [item.room_id, sender.place, sender.agent, batchIds, item.id, invocationId, isCornerObjective, lowerHandles],
+    [item.room_id, sender.place, sender.agent, batchIds, item.id, invocationId,
+      isCornerObjective && output.kind === 'answer', lowerHandles],
   )).rows[0];
   if (!eligible) return undefined;
   const tagsHuman = channelTag || Boolean(eligible.human_tagged);
@@ -241,7 +244,7 @@ export async function planPeerReplyWake(
 
 /**
  * Build one informational `reply` wake for the sending agent when a turn
- * finishes with normal output or a hosted failure.
+ * finishes with normal output or a failure.
  */
 export async function peerReplyWakeInput(
   db: SqlDatabase,

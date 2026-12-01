@@ -341,8 +341,8 @@ describe('owed chat tags', () => {
   it('visible terminal failure closes both owed reads, including a late mention row; a newer pending retry remains owed',async()=>{
     const source=await tag(helper),pending=await tag(helper);
     const command=(await db.query('SELECT * FROM agent_commands WHERE source_message_id=$1 AND agent_id=$2 ORDER BY created_at DESC LIMIT 1',[source,helper])).rows[0];
-    const {failHostedAgentTurn}=await import('./agent-turn-end.js');
-    await db.transaction(async tx=>{await failHostedAgentTurn(tx,command,helper,'Provider failed');});
+    const {failAgentTurn}=await import('./agent-turn-end.js');
+    await db.transaction(async tx=>{await failAgentTurn(tx,command,helper,'Provider failed');});
     const owed=async()=> (await daemon.execute('getOwedMentions',{},helper)).owedMentions.map(m=>m.messageId);
     expect(await owed()).not.toContain(source);expect(await owed()).toContain(pending);
     expect(JSON.stringify(await (mcp as any).toolResult(principal(helper),'list_mentions',{}))).not.toContain(source);

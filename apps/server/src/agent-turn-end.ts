@@ -6,8 +6,8 @@ import { systemText } from './message-origin.js';
 import { systemLine } from './system-line.js';
 
 /** Every terminal write to a queue item goes through this database function:
- * a posted answer completes the item, including a provider refusal on a failed
- * turn, or Stop cancels it. A terminal replay changes nothing.
+ * a posted answer or visible failure completes the item, and Stop cancels it.
+ * A terminal replay changes nothing.
  * Nothing else ends an item; a dropped helper leaves it pending.
  */
 export const AGENT_TURN_END_SCHEMA = `
@@ -179,9 +179,10 @@ export async function stoppedAnsweredCommandIds(db: SqlDatabase, agentId: string
     [agentId])).rows.map(row => row.id);
 }
 
-/** A hosted turn that fails ends with its visible System line and reason. */
-export async function failHostedAgentTurn(db: SqlDatabase,
-  command: Pick<CommandRow, 'id' | 'room_id' | 'return_room_id' | 'turn_request_id'>, agentId: string, reason: string): Promise<boolean> {
+/** End the request and publish the failure reason in its return place. */
+export async function failAgentTurn(db: SqlDatabase,
+  command: Pick<CommandRow, 'id' | 'room_id' | 'return_room_id' | 'turn_request_id'>, agentId: string, reason: string,
+  invocationOutputId?: string): Promise<boolean> {
   if (!await endAgentTurn(db, command, 'failed', reason)) return false;
   await db.query('SELECT beeline_record_agent_answer($1,true,$2)', [command.id, reason]);
   const agent = (await db.query<{ name: string }>('SELECT name FROM identities WHERE id=$1', [agentId])).rows[0]!;
@@ -199,20 +200,21 @@ export async function failHostedAgentTurn(db: SqlDatabase,
         )
     ) AS failure_reply_to_message_id
     FROM agent_commands command WHERE command.id=$1`, [command.id])).rows[0];
+  const roomId = command.return_room_id ?? command.room_id;
   await systemLine(db, {
-    id: createHash('sha256').update(`failed:${command.id}`).digest('hex'),
-    roomId: command.return_room_id ?? command.room_id,
+    id: createHash('sha256').update(invocationOutputId ? `failed:${invocationOutputId}:${roomId}` : `failed:${command.id}`).digest('hex'),
+    roomId,
     subject: { kind: 'agent', id: agentId, name: agent.name },
     verb: systemMessage('agent-turn.failed'),
     consequence: systemMessage('agent-turn.failure-reason', reason),
     requestId: command.turn_request_id, commandId: command.id, durableFact: 'failure',
     replyToMessageId: completed?.failure_reply_to_message_id ?? undefined,
   });
-  if (completed && (completed.reason === 'message' || completed.reason === 'corner_objective')) {
+  if (completed) {
     const { wakePeerMessageSender } = await import('./agent-command.js');
     await wakePeerMessageSender(db, completed, {
       kind: 'failed',
-      outputId: `failed:${command.id}`,
+      outputId: `failed:${invocationOutputId ?? command.id}`,
       text: systemText(`${agent.name} failed to answer: ${reason}`),
     });
   }
