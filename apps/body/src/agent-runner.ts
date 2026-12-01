@@ -772,27 +772,28 @@ export class AgentRunner {
             const pending = this.latest.filter((item) =>
               [answer.itemId, ...(answer.queuedRequestIds ?? [])].includes(item.id),
             );
-            if (pending.every((item) => isBackgroundCommand(item.reason))) return;
-            const hosted =
-              answer.harnessEnded &&
-              (this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_ID ||
-                this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN);
-            if (hosted)
-              for (const item of pending.filter((next) => next.reason !== 'schedule'))
-                await api.execute('startAgentTurn', {
-                  roomId: item.roomId,
-                  requestId: item.turnRequestId,
-                  resetId: answer.resetId ?? null,
-                  available: false,
-                  failureReason: answer.failureReason ?? EMPTY_ANSWER_REASON,
-                });
-            // Pending schedules and personal requests can run on the next delivery.
-            await this.answers.remove(answer);
-            if (this.isCurrentAnswer(answer)) {
-              this.stored.delete(answer.itemId);
-              this.durable.delete(answer);
-              for (const item of pending)
-                if (!hosted || item.reason === 'schedule') this.answered.delete(item.id);
+            if (pending.some((item) => !isBackgroundCommand(item.reason))) {
+              const hosted =
+                answer.harnessEnded &&
+                (this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_ID ||
+                  this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN);
+              if (hosted)
+                for (const item of pending.filter((next) => next.reason !== 'schedule'))
+                  await api.execute('startAgentTurn', {
+                    roomId: item.roomId,
+                    requestId: item.turnRequestId,
+                    resetId: answer.resetId ?? null,
+                    available: false,
+                    failureReason: answer.failureReason ?? EMPTY_ANSWER_REASON,
+                  });
+              // Pending schedules and personal requests can run on the next delivery.
+              await this.answers.remove(answer);
+              if (this.isCurrentAnswer(answer)) {
+                this.stored.delete(answer.itemId);
+                this.durable.delete(answer);
+                for (const item of pending)
+                  if (!hosted || item.reason === 'schedule') this.answered.delete(item.id);
+              }
             }
           }
         }
