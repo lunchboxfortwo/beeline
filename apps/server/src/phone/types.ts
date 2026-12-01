@@ -213,6 +213,9 @@ export interface RoomCoverageSnapshot {
   seq: string;
   visible_count: number;
   tail_id: string | null;
+  msg_seq_sum: string;
+  turn_count: number;
+  turn_seq_sum: string;
 }
 
 export interface RoomReadRow {

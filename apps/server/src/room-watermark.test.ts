@@ -28,30 +28,23 @@ describe('room coverage watermark crypto', () => {
   const env = { LIVE_WATERMARK_SECRET: 'test-watermark-secret-v1' };
 
   it('seals and opens a viewer-and-room-scoped watermark and rejects tampering or cross-scope reuse', () => {
-    const token = sealRoomWatermark(
-      { v: 1, seq: 42, visibleCount: 7, tailId: hexId(7) },
-      ROOM_PUBLIC,
-      VIEWER_A,
-      env,
-    );
-    expect(token.length).toBeGreaterThan(20);
-    expect(token.length).toBeLessThanOrEqual(512);
-    // Identical snapshots seal deterministically; any state or scope change yields a distinct token.
-    expect(
-      sealRoomWatermark({ v: 1, seq: 42, visibleCount: 7, tailId: hexId(7) }, ROOM_PUBLIC, VIEWER_A, env),
-    ).toBe(token);
-    expect(
-      sealRoomWatermark({ v: 1, seq: 43, visibleCount: 7, tailId: hexId(7) }, ROOM_PUBLIC, VIEWER_A, env),
-    ).not.toBe(token);
-    expect(
-      sealRoomWatermark({ v: 1, seq: 42, visibleCount: 7, tailId: hexId(7) }, ROOM_PUBLIC, VIEWER_B, env),
-    ).not.toBe(token);
-    expect(openRoomWatermark(token, ROOM_PUBLIC, VIEWER_A, env)).toEqual({
-      v: 1,
+    const samplePayload = {
+      v: 1 as const,
       seq: 42,
       visibleCount: 7,
       tailId: hexId(7),
-    });
+      msgSeqSum: '105',
+      turnCount: 2,
+      turnSeqSum: '33',
+    };
+    const token = sealRoomWatermark(samplePayload, ROOM_PUBLIC, VIEWER_A, env);
+    expect(token.length).toBeGreaterThan(20);
+    expect(token.length).toBeLessThanOrEqual(512);
+    // Identical snapshots seal deterministically; any state or scope change yields a distinct token.
+    expect(sealRoomWatermark(samplePayload, ROOM_PUBLIC, VIEWER_A, env)).toBe(token);
+    expect(sealRoomWatermark({ ...samplePayload, seq: 43 }, ROOM_PUBLIC, VIEWER_A, env)).not.toBe(token);
+    expect(sealRoomWatermark(samplePayload, ROOM_PUBLIC, VIEWER_B, env)).not.toBe(token);
+    expect(openRoomWatermark(token, ROOM_PUBLIC, VIEWER_A, env)).toEqual(samplePayload);
 
     // Wrong room, wrong viewer, wrong secret, or tampered bytes fail authentication.
     expect(openRoomWatermark(token, ROOM_PRIVATE, VIEWER_A, env)).toBeNull();
@@ -206,6 +199,68 @@ describe('coverageWatermark replay and per-viewer message-delta chatLinks', () =
     expect(frames[subscribedIdx]!.coverageWatermark).not.toBe(wRead);
   });
 
+  it('replays ordinary message edits (including tail edits) and turn updates without watermark-gap', async () => {
+    const firstId = hexId(30);
+    const tailId = hexId(31);
+    await database.query(
+      `INSERT INTO messages(id,room_id,author_id,text)
+       VALUES($1,$3,$4,'First text'),($2,$3,$4,'Tail text')`,
+      [firstId, tailId, ROOM_PUBLIC, VIEWER_A],
+    );
+    await database.query(
+      `INSERT INTO agent_turns(room_id,request_id,agent_id,status)
+       VALUES($1,'req-edit-1',$2,'working')`,
+      [ROOM_PUBLIC, AGENT],
+    );
+
+    const view = await phone.readRoom(ROOM_PUBLIC, VIEWER_A);
+    const wRead = view!.coverageWatermark!;
+
+    // Edit an earlier message, edit the tail message, and settle the existing turn.
+    await database.query(`UPDATE messages SET text='First edited' WHERE id=$1`, [firstId]);
+    await database.query(`UPDATE messages SET text='Tail edited' WHERE id=$1`, [tailId]);
+    await database.query(
+      `UPDATE agent_turns SET status='complete' WHERE room_id=$1 AND request_id='req-edit-1'`,
+      [ROOM_PUBLIC],
+    );
+
+    const { socket, frames } = await openSocket('token-a');
+    socket.send(
+      JSON.stringify({
+        type: 'subscribe',
+        roomIds: [ROOM_PUBLIC],
+        roomStateProjections: true,
+        sinceWatermarks: { [ROOM_PUBLIC]: wRead },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(frames.some((frame) => frame.type === 'subscribed' && frame.roomId === ROOM_PUBLIC)).toBe(true);
+    });
+
+    const subscribedIdx = frames.findIndex(
+      (frame) => frame.type === 'subscribed' && frame.roomId === ROOM_PUBLIC,
+    );
+    const beforeSubscribed = frames.slice(0, subscribedIdx);
+    expect(beforeSubscribed.some((f) => f.type === 'invalidate')).toBe(false);
+    expect(beforeSubscribed.map((f) => f.type)).toEqual([
+      'message-delta',
+      'message-delta',
+      'turn-delta',
+    ]);
+    expect((beforeSubscribed[0]!.message as { id: string; text: string })).toMatchObject({
+      id: firstId,
+      text: 'First edited',
+    });
+    expect((beforeSubscribed[1]!.message as { id: string; text: string })).toMatchObject({
+      id: tailId,
+      text: 'Tail edited',
+    });
+    expect((beforeSubscribed[2]!.turn as { requestId: string; status: string })).toMatchObject({
+      requestId: 'req-edit-1',
+      status: 'complete',
+    });
+  });
+
   it('emits watermark-gap on tampered token, MVCC mismatch, and > 50 changed rows', async () => {
     const firstId = hexId(10);
     await database.query(
@@ -234,20 +289,31 @@ describe('coverageWatermark replay and per-viewer message-delta chatLinks', () =
     ]);
 
     // 2. MVCC out-of-order commit simulation: token says visibleCount=1 at seq S,
-    //    but a late-committing row appears with coverage_seq <= S (here S=999999 sealed manually).
+    //    but a late-committing message row appears with coverage_seq <= S.
     const secondId = hexId(11);
     await database.query(
       `INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'Late MVCC row')`,
       [secondId, ROOM_PUBLIC, VIEWER_B],
     );
     const latestSeqRow = (
-      await database.query<{ seq: string }>(`SELECT MAX(coverage_seq)::text seq FROM messages WHERE room_id=$1`, [
-        ROOM_PUBLIC,
-      ])
+      await database.query<{ seq: string; first_seq: string }>(
+        `SELECT MAX(coverage_seq)::text seq,
+                MIN(coverage_seq)::text first_seq
+         FROM messages WHERE room_id=$1`,
+        [ROOM_PUBLIC],
+      )
     ).rows[0]!;
     // Seal a watermark at the current seq claiming only 1 visible message existed (missing the late-committed row).
     const mvccToken = sealRoomWatermark(
-      { v: 1, seq: Number(latestSeqRow.seq), visibleCount: 1, tailId: firstId },
+      {
+        v: 1,
+        seq: Number(latestSeqRow.seq),
+        visibleCount: 1,
+        tailId: firstId,
+        msgSeqSum: latestSeqRow.first_seq,
+        turnCount: 0,
+        turnSeqSum: '0',
+      },
       ROOM_PUBLIC,
       VIEWER_A,
     );
@@ -264,6 +330,69 @@ describe('coverageWatermark replay and per-viewer message-delta chatLinks', () =
       expect(mvccConn.frames.some((f) => f.type === 'subscribed')).toBe(true);
     });
     expect(mvccConn.frames.slice(0, 2)).toMatchObject([
+      { type: 'invalidate', roomId: ROOM_PUBLIC, reason: 'watermark-gap' },
+      { type: 'subscribed', roomId: ROOM_PUBLIC, coverageWatermark: expect.any(String) },
+    ]);
+
+    // 2b. Late MVCC turn commit with coverage_seq <= S (messages count and tail unchanged!):
+    //     Read current room state, then insert a turn with coverage_seq <= readSeq (simulating
+    //     a transaction that drew a lower sequence before readRoom and committed before subscribe).
+    const beforeLateTurnView = await phone.readRoom(ROOM_PUBLIC, VIEWER_A);
+    const beforeLateTurnToken = openRoomWatermark(
+      beforeLateTurnView!.coverageWatermark!,
+      ROOM_PUBLIC,
+      VIEWER_A,
+    )!;
+    const lateTurnSeq = Math.max(1, beforeLateTurnToken.seq - 1);
+    await database.query(
+      `INSERT INTO agent_turns(room_id,request_id,agent_id,status,coverage_seq)
+       VALUES($1,'req-late-mvcc',$2,'working',$3)`,
+      [ROOM_PUBLIC, AGENT, lateTurnSeq],
+    );
+    const lateTurnConn = await openSocket('token-a');
+    lateTurnConn.socket.send(
+      JSON.stringify({
+        type: 'subscribe',
+        roomIds: [ROOM_PUBLIC],
+        roomStateProjections: true,
+        sinceWatermarks: { [ROOM_PUBLIC]: beforeLateTurnView!.coverageWatermark! },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(lateTurnConn.frames.some((f) => f.type === 'subscribed')).toBe(true);
+    });
+    expect(lateTurnConn.frames.slice(0, 2)).toMatchObject([
+      { type: 'invalidate', roomId: ROOM_PUBLIC, reason: 'watermark-gap' },
+      { type: 'subscribed', roomId: ROOM_PUBLIC, coverageWatermark: expect.any(String) },
+    ]);
+
+    // 2c. Late MVCC turn UPDATE with coverage_seq <= S (same turnCount, changed turn coverage_seq):
+    const afterLateInsertView = await phone.readRoom(ROOM_PUBLIC, VIEWER_A);
+    const afterLateInsertToken = openRoomWatermark(
+      afterLateInsertView!.coverageWatermark!,
+      ROOM_PUBLIC,
+      VIEWER_A,
+    )!;
+    // Simulate a late-committing UPDATE whose coverage_seq remained <= token.seq while advancing past its prior value.
+    await database.query(`ALTER TABLE agent_turns DISABLE TRIGGER agent_turns_bump_coverage_seq`);
+    await database.query(
+      `UPDATE agent_turns SET status='complete', coverage_seq=$2 WHERE room_id=$1 AND request_id='req-late-mvcc'`,
+      [ROOM_PUBLIC, afterLateInsertToken.seq],
+    );
+    await database.query(`ALTER TABLE agent_turns ENABLE TRIGGER agent_turns_bump_coverage_seq`);
+    const lateTurnUpdateConn = await openSocket('token-a');
+    lateTurnUpdateConn.socket.send(
+      JSON.stringify({
+        type: 'subscribe',
+        roomIds: [ROOM_PUBLIC],
+        roomStateProjections: true,
+        sinceWatermarks: { [ROOM_PUBLIC]: afterLateInsertView!.coverageWatermark! },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(lateTurnUpdateConn.frames.some((f) => f.type === 'subscribed')).toBe(true);
+    });
+    expect(lateTurnUpdateConn.frames.slice(0, 2)).toMatchObject([
       { type: 'invalidate', roomId: ROOM_PUBLIC, reason: 'watermark-gap' },
       { type: 'subscribed', roomId: ROOM_PUBLIC, coverageWatermark: expect.any(String) },
     ]);

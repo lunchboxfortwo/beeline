@@ -554,6 +554,9 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
           seq: string;
           visible_count: number;
           tail_id: string | null;
+          msg_seq_sum: string;
+          turn_count: number;
+          turn_seq_sum: string;
         }>(
           `WITH authorized AS (
              SELECT room.id FROM rooms room
@@ -563,22 +566,36 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
                AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
                AND workspace_member.removed_at IS NULL
              WHERE room.id=$1
+           ), msg_cov AS (
+             SELECT count(*)::integer AS visible_count,
+                    COALESCE(SUM(m.coverage_seq), 0)::text AS msg_seq_sum
+             FROM messages m
+             WHERE EXISTS(SELECT 1 FROM authorized)
+               AND m.room_id=$1
+               AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
+               AND ${visibleMessageSql('m')}
+           ), turn_cov AS (
+             SELECT count(*)::integer AS turn_count,
+                    COALESCE(SUM(t.coverage_seq), 0)::text AS turn_seq_sum
+             FROM agent_turns t
+             WHERE EXISTS(SELECT 1 FROM authorized)
+               AND t.room_id=$1
            )
            SELECT
              GREATEST(
                COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=$1), 0),
                COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=$1), 0)
              )::text AS seq,
-             (SELECT count(*)::integer FROM messages m
-              WHERE m.room_id=$1
-                AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-                AND ${visibleMessageSql('m')}) AS visible_count,
+             msg_cov.visible_count,
+             msg_cov.msg_seq_sum,
              (SELECT m.id FROM messages m
               WHERE m.room_id=$1
                 AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
                 AND ${visibleMessageSql('m')}
-              ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS tail_id
-           FROM authorized`,
+              ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS tail_id,
+             turn_cov.turn_count,
+             turn_cov.turn_seq_sum
+           FROM authorized, msg_cov, turn_cov`,
           [roomId, viewerId],
         )
       ).rows[0];
@@ -589,6 +606,9 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
           seq: Number(row.seq),
           visibleCount: row.visible_count,
           tailId: row.tail_id,
+          msgSeqSum: row.msg_seq_sum,
+          turnCount: row.turn_count,
+          turnSeqSum: row.turn_seq_sum,
         },
         roomId,
         viewerId,
@@ -601,8 +621,16 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
         seq: string;
         visible_count: number;
         tail_id: string | null;
+        msg_seq_sum: string;
+        turn_count: number;
+        turn_seq_sum: string;
         pre_visible_count: number;
         pre_tail_id: string | null;
+        pre_msg_seq_sum: string;
+        moved_pre_messages: number;
+        pre_turn_count: number;
+        pre_turn_seq_sum: string;
+        moved_pre_turns: number;
         changed: Array<{
           kind: 'message' | 'turn';
           coverage_seq: string;
@@ -624,6 +652,40 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
              COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=$1), 0),
              COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=$1), 0)
            ) AS seq
+         ), msg_cov AS (
+           SELECT
+             count(*)::integer AS visible_count,
+             COALESCE(SUM(m.coverage_seq), 0)::text AS msg_seq_sum,
+             count(*) FILTER (
+               WHERE COALESCE(m.initial_coverage_seq, m.coverage_seq) <= $3::bigint
+             )::integer AS pre_visible_count,
+             COALESCE(SUM(m.coverage_seq) FILTER (WHERE m.coverage_seq <= $3::bigint), 0)::text AS pre_msg_seq_sum,
+             count(*) FILTER (
+               WHERE m.initial_coverage_seq IS NOT NULL
+                 AND m.initial_coverage_seq <= $3::bigint
+                 AND m.coverage_seq > $3::bigint
+             )::integer AS moved_pre_messages
+           FROM messages m
+           WHERE EXISTS(SELECT 1 FROM authorized)
+             AND m.room_id=$1
+             AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
+             AND ${visibleMessageSql('m')}
+         ), turn_cov AS (
+           SELECT
+             count(*)::integer AS turn_count,
+             COALESCE(SUM(t.coverage_seq), 0)::text AS turn_seq_sum,
+             count(*) FILTER (
+               WHERE COALESCE(t.initial_coverage_seq, t.coverage_seq) <= $3::bigint
+             )::integer AS pre_turn_count,
+             COALESCE(SUM(t.coverage_seq) FILTER (WHERE t.coverage_seq <= $3::bigint), 0)::text AS pre_turn_seq_sum,
+             count(*) FILTER (
+               WHERE t.initial_coverage_seq IS NOT NULL
+                 AND t.initial_coverage_seq <= $3::bigint
+                 AND t.coverage_seq > $3::bigint
+             )::integer AS moved_pre_turns
+           FROM agent_turns t
+           WHERE EXISTS(SELECT 1 FROM authorized)
+             AND t.room_id=$1
          ), changed AS (
            SELECT kind, coverage_seq, message_id, agent_id, request_id
            FROM (
@@ -648,26 +710,27 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
          )
          SELECT
            cs.seq::text AS seq,
-           (SELECT count(*)::integer FROM messages m
-            WHERE m.room_id=$1
-              AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-              AND ${visibleMessageSql('m')}) AS visible_count,
+           msg_cov.visible_count,
+           msg_cov.msg_seq_sum,
            (SELECT m.id FROM messages m
             WHERE m.room_id=$1
               AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
               AND ${visibleMessageSql('m')}
             ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS tail_id,
-           (SELECT count(*)::integer FROM messages m
-            WHERE m.room_id=$1
-              AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-              AND ${visibleMessageSql('m')}
-              AND m.coverage_seq <= $3::bigint) AS pre_visible_count,
+           turn_cov.turn_count,
+           turn_cov.turn_seq_sum,
+           msg_cov.pre_visible_count,
            (SELECT m.id FROM messages m
             WHERE m.room_id=$1
               AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
               AND ${visibleMessageSql('m')}
-              AND m.coverage_seq <= $3::bigint
+              AND COALESCE(m.initial_coverage_seq, m.coverage_seq) <= $3::bigint
             ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS pre_tail_id,
+           msg_cov.pre_msg_seq_sum,
+           msg_cov.moved_pre_messages,
+           turn_cov.pre_turn_count,
+           turn_cov.pre_turn_seq_sum,
+           turn_cov.moved_pre_turns,
            COALESCE((SELECT jsonb_agg(jsonb_build_object(
              'kind', c.kind,
              'coverage_seq', c.coverage_seq::text,
@@ -675,7 +738,7 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
              'agent_id', c.agent_id,
              'request_id', c.request_id
            ) ORDER BY c.coverage_seq ASC) FROM changed c), '[]'::jsonb) AS changed
-         FROM authorized, current_seq cs`,
+         FROM authorized, current_seq cs, msg_cov, turn_cov`,
         [roomId, viewerId, String(token.seq)],
       )
     ).rows[0];
@@ -687,14 +750,24 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
         seq: currentSeq,
         visibleCount: row.visible_count,
         tailId: row.tail_id,
+        msgSeqSum: row.msg_seq_sum,
+        turnCount: row.turn_count,
+        turnSeqSum: row.turn_seq_sum,
       },
       roomId,
       viewerId,
     );
-    if (
-      token.seq > currentSeq ||
+    const messagePreMismatch =
       row.pre_visible_count !== token.visibleCount ||
       row.pre_tail_id !== token.tailId ||
+      (row.moved_pre_messages === 0 && row.pre_msg_seq_sum !== token.msgSeqSum);
+    const turnPreMismatch =
+      row.pre_turn_count !== token.turnCount ||
+      (row.moved_pre_turns === 0 && row.pre_turn_seq_sum !== token.turnSeqSum);
+    if (
+      token.seq > currentSeq ||
+      messagePreMismatch ||
+      turnPreMismatch ||
       row.changed.length > WATERMARK_REPLAY_LIMIT
     ) {
       return { coverageWatermark, gap: true, deltas: [] };

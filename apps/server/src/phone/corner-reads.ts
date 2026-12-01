@@ -298,18 +298,30 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            EXISTS(SELECT 1 FROM starter_onboarding_runs onboarding
              WHERE onboarding.room_id=authorized_room.id AND onboarding.user_id=$2
                AND onboarding.status<>'complete') starter_onboarding_pending,
-           jsonb_build_object(
-             'seq', GREATEST(
-               COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=authorized_room.id), 0),
-               COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=authorized_room.id), 0)
-             )::text,
-             'visible_count', (SELECT count(*)::integer FROM messages m
-               WHERE m.room_id=authorized_room.id
-                 AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-                 AND ${visibleMessageSql('m')}),
-             'tail_id', (SELECT t.id FROM transcript_rows t
-               ORDER BY t.created_at DESC,t.id DESC LIMIT 1)
-           ) coverage,
+           (SELECT jsonb_build_object(
+              'seq', GREATEST(
+                COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=authorized_room.id), 0),
+                COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=authorized_room.id), 0)
+              )::text,
+              'visible_count', msg_cov.visible_count,
+              'msg_seq_sum', msg_cov.msg_seq_sum,
+              'tail_id', (SELECT t.id FROM transcript_rows t
+                ORDER BY t.created_at DESC,t.id DESC LIMIT 1),
+              'turn_count', turn_cov.turn_count,
+              'turn_seq_sum', turn_cov.turn_seq_sum
+            )
+            FROM (
+              SELECT count(*)::integer visible_count, COALESCE(SUM(m.coverage_seq), 0)::text msg_seq_sum
+              FROM messages m
+              WHERE m.room_id=authorized_room.id
+                AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
+                AND ${visibleMessageSql('m')}
+            ) msg_cov,
+            (
+              SELECT count(*)::integer turn_count, COALESCE(SUM(t.coverage_seq), 0)::text turn_seq_sum
+              FROM agent_turns t
+              WHERE t.room_id=authorized_room.id
+            ) turn_cov) coverage,
            (to_jsonb(authorized_room) - 'github_installation_id')
              || jsonb_build_object(
                'github_installation_id',authorized_room.github_installation_id::text

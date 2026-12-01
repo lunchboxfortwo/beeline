@@ -1,9 +1,12 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { AddressInfo } from 'node:net';
+import { AddressInfo, createServer as createNetServer } from 'node:net';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readThumbhash } from '@beeline/api-contract/phone';
 import {
+  buildPreviewBoundaryCommand,
+  detectNetworkDeniedBoundary,
   ObjectPreviewScheduler,
   ObjectPreviewWorker,
   rgbaToThumbHash,
@@ -308,4 +311,201 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
       expect(meta.format).toBe('webp');
     }
   }, 20_000);
+
+  it('preserves an existing uploaded artifact when a generated preview matches its digest and uses preview/ keys for new previews', async () => {
+    const webpBytes = await sharp({
+      create: { width: 320, height: 200, channels: 3, background: { r: 60, g: 140, b: 190 } },
+    })
+      .webp({ quality: 80 })
+      .toBuffer();
+
+    // Create a long-lived artifact with identical WebP bytes under the same owner.
+    const longTtlObjects = new ObjectService(database, storage.asStorage(), origin, 25 * 1024 * 1024, 1, 720);
+    const uploadedArtifact = await longTtlObjects.uploadArtifact(
+      AGENT,
+      webpBytes,
+      'image/webp',
+      'Keep My Artifact Title',
+    );
+    const before = (
+      await database.query<{ kind: string; title: string; mime: string; expires_at: Date }>(
+        `SELECT kind,title,mime,expires_at FROM objects WHERE id=$1`,
+        [uploadedArtifact.objectId],
+      )
+    ).rows[0]!;
+
+    // Storing a media-retention preview with identical bytes must NOT overwrite kind/title/mime or shorten expiry.
+    const stored = await longTtlObjects.storePreviewObject(
+      AGENT,
+      webpBytes,
+      'image/webp',
+      'some-other.preview.webp',
+      'media',
+    );
+    expect(stored?.objectId).toBe(uploadedArtifact.objectId);
+    const after = (
+      await database.query<{ kind: string; title: string; mime: string; expires_at: Date }>(
+        `SELECT kind,title,mime,expires_at FROM objects WHERE id=$1`,
+        [uploadedArtifact.objectId],
+      )
+    ).rows[0]!;
+    expect(after.kind).toBe('artifact');
+    expect(after.title).toBe('Keep My Artifact Title');
+    expect(after.mime).toBe('image/webp');
+    expect(after.expires_at.getTime()).toBeGreaterThanOrEqual(before.expires_at.getTime());
+
+    // A fresh preview with unique bytes gets its own preview/ storage key.
+    const uniqueWebp = await sharp({
+      create: { width: 120, height: 80, channels: 3, background: { r: 190, g: 90, b: 40 } },
+    })
+      .webp({ quality: 80 })
+      .toBuffer();
+    const freshPreview = await longTtlObjects.storePreviewObject(
+      AGENT,
+      uniqueWebp,
+      'image/webp',
+      'fresh.preview.webp',
+      'media',
+    );
+    expect(freshPreview?.objectId).toBeTruthy();
+    const freshRow = (
+      await database.query<{ key: string }>(`SELECT key FROM objects WHERE id=$1`, [
+        freshPreview!.objectId,
+      ])
+    ).rows[0]!;
+    expect(freshRow.key.startsWith(`preview/${AGENT}/`)).toBe(true);
+  });
+
+  it('bounds queued preview jobs and fetches object bytes only after a worker slot is available', async () => {
+    const getObjectSpy = vi.fn(async (key: string) => storage.getObject(key));
+    const spyStorage = {
+      ...storage.asStorage(),
+      getObject: getObjectSpy,
+    } as unknown as ReturnType<MemoryObjectStorage['asStorage']>;
+
+    let releaseFirst!: () => void;
+    const firstBlocked = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let startedCount = 0;
+    const fakeWorker = {
+      generate: vi.fn(async () => {
+        startedCount += 1;
+        if (startedCount === 1) await firstBlocked;
+        return { width: 100, height: 100, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=' };
+      }),
+      close: vi.fn(async () => undefined),
+    } as unknown as ObjectPreviewWorker;
+
+    // 1 active slot + 2 queued slots = at most 3 total jobs accepted from a burst of 6.
+    const boundedScheduler = new ObjectPreviewScheduler(
+      database,
+      spyStorage,
+      objects,
+      live,
+      fakeWorker,
+      { concurrency: 1, maxQueueSize: 2 },
+    );
+
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const png = await sharp({
+        create: { width: 64 + i, height: 64, channels: 3, background: { r: 10 + i * 20, g: 80, b: 140 } },
+      })
+        .png()
+        .toBuffer();
+      const sha = createHash('sha256').update(png).digest('hex');
+      const created = await objects.createUpload(AGENT, {
+        kind: 'media',
+        mimeType: 'image/png',
+        size: png.byteLength,
+        sha256: sha,
+        title: `burst-${i}.png`,
+      });
+      await storage.asStorage().putObject(`media/${AGENT}/${sha}`, png, 'image/png');
+      await database.query(`UPDATE objects SET state='ready' WHERE id=$1`, [created.objectId]);
+      ids.push(created.objectId);
+    }
+
+    for (let i = 0; i < ids.length; i += 1) {
+      boundedScheduler.schedule({
+        objectId: ids[i]!,
+        ownerId: AGENT,
+        mimeType: 'image/png',
+        title: `burst-${i}.png`,
+        kind: 'media',
+      });
+    }
+
+    // Wait until the single admitted worker slot has fetched bytes for job 0.
+    await vi.waitFor(() => {
+      expect(getObjectSpy).toHaveBeenCalledTimes(1);
+    });
+    // Queued jobs MUST NOT have fetched bytes yet.
+    expect(getObjectSpy).toHaveBeenCalledTimes(1);
+
+    releaseFirst();
+    await boundedScheduler.drain();
+
+    // Only the 1 active + 2 bounded queued jobs ever ran; 3 burst overflow jobs were dropped.
+    expect(getObjectSpy).toHaveBeenCalledTimes(3);
+    expect(fakeWorker.generate).toHaveBeenCalledTimes(3);
+  });
+
+  it('executes preview decoding behind an OS network-denied boundary with empty env and fails closed when unavailable', async () => {
+    const boundary = detectNetworkDeniedBoundary(true);
+    expect(boundary).not.toBeNull();
+
+    let serverConnections = 0;
+    const localServer = createNetServer((socket) => {
+      serverConnections += 1;
+      socket.destroy();
+    });
+    const localPort = await new Promise<number>((resolve) =>
+      localServer.listen(0, '127.0.0.1', () => resolve((localServer.address() as AddressInfo).port)),
+    );
+    try {
+      const probeScript = `
+        import net from 'node:net';
+        const attempt = (host, port) => new Promise((resolve) => {
+          const s = net.connect(port, host);
+          s.once('connect', () => { s.destroy(); resolve('CONNECTED'); });
+          s.once('error', (err) => resolve(err.code || 'ERROR'));
+        });
+        const localErr = await attempt('127.0.0.1', ${localPort});
+        const remoteErr = await attempt('1.1.1.1', 80);
+        process.stdout.write(JSON.stringify({
+          envKeys: Object.keys(process.env),
+          localErr,
+          remoteErr,
+        }));
+      `;
+      const { command, args } = buildPreviewBoundaryCommand(boundary!, probeScript);
+      const probe = spawnSync(command, args, { env: {}, encoding: 'utf8', timeout: 5_000 });
+      expect(probe.status).toBe(0);
+      const result = JSON.parse(probe.stdout) as {
+        envKeys: string[];
+        localErr: string;
+        remoteErr: string;
+      };
+      expect(result.envKeys).toEqual([]);
+      expect(result.localErr).not.toBe('CONNECTED');
+      expect(result.remoteErr).not.toBe('CONNECTED');
+      expect(serverConnections).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => localServer.close(() => resolve()));
+    }
+
+    // Fail-closed: worker with no verified OS network boundary declines decoding.
+    const failClosedWorker = new ObjectPreviewWorker({ boundary: null });
+    const tinyPng = await sharp({
+      create: { width: 16, height: 16, channels: 3, background: { r: 10, g: 20, b: 30 } },
+    })
+      .png()
+      .toBuffer();
+    expect(
+      await failClosedWorker.generate({ bytes: tinyPng, mimeType: 'image/png', title: 'tiny.png' }),
+    ).toBeNull();
+    await failClosedWorker.close();
+  });
 });

@@ -5,11 +5,15 @@ export interface RoomWatermarkPayload {
   readonly seq: number;
   readonly visibleCount: number;
   readonly tailId: string | null;
+  readonly msgSeqSum: string;
+  readonly turnCount: number;
+  readonly turnSeqSum: string;
 }
 
 const IV_BYTES = 12;
 const AUTH_TAG_BYTES = 16;
 const MAX_WATERMARK_LENGTH = 512;
+const DECIMAL_DIGITS = /^\d+$/;
 
 let fallbackSecret: string | undefined;
 
@@ -41,6 +45,9 @@ export function sealRoomWatermark(
       seq: payload.seq,
       visibleCount: payload.visibleCount,
       tailId: payload.tailId,
+      msgSeqSum: payload.msgSeqSum,
+      turnCount: payload.turnCount,
+      turnSeqSum: payload.turnSeqSum,
     }),
     'utf8',
   );
@@ -97,7 +104,14 @@ export function openRoomWatermark(
       typeof item.visibleCount !== 'number' ||
       !Number.isSafeInteger(item.visibleCount) ||
       item.visibleCount < 0 ||
-      (item.tailId !== null && typeof item.tailId !== 'string')
+      (item.tailId !== null && typeof item.tailId !== 'string') ||
+      typeof item.msgSeqSum !== 'string' ||
+      !DECIMAL_DIGITS.test(item.msgSeqSum) ||
+      typeof item.turnCount !== 'number' ||
+      !Number.isSafeInteger(item.turnCount) ||
+      item.turnCount < 0 ||
+      typeof item.turnSeqSum !== 'string' ||
+      !DECIMAL_DIGITS.test(item.turnSeqSum)
     ) {
       return null;
     }
@@ -106,6 +120,9 @@ export function openRoomWatermark(
       seq: item.seq,
       visibleCount: item.visibleCount,
       tailId: item.tailId,
+      msgSeqSum: item.msgSeqSum,
+      turnCount: item.turnCount,
+      turnSeqSum: item.turnSeqSum,
     };
   } catch {
     return null;

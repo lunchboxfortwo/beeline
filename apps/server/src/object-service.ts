@@ -113,7 +113,8 @@ export class ObjectService {
 
   /**
    * Persist a generated preview image in `objects` under the original uploader's
-   * ownership without recursively scheduling another preview job.
+   * ownership without mutating any existing uploaded object's metadata or
+   * shortening its retention window, and without recursively scheduling previews.
    */
   async storePreviewObject(
     ownerId: string,
@@ -121,18 +122,63 @@ export class ObjectService {
     mimeType: 'image/webp',
     title: string,
     sourceKind: 'media' | 'artifact',
-  ): Promise<{ objectId: string }> {
+  ): Promise<{ objectId: string } | null> {
     const retentionHours = this.#retentionHours(sourceKind);
-    const result = await this.#putReadyObject(
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const storage = this.#requireStorage();
+    const existing = await this.database.query<{
+      id: string;
+      key: string;
+      mime: string;
+      state: string;
+    }>(`SELECT id,key,mime,state FROM objects WHERE owner_id=$1 AND sha256=$2`, [
       ownerId,
-      bytes,
-      mimeType,
-      title.slice(0, 200),
-      'media',
-      this.database,
-      retentionHours,
+      digest,
+    ]);
+    if (existing.rows[0]) {
+      const row = existing.rows[0];
+      if (row.state !== 'ready') return null;
+      const expired = await this.database.query<{ id: string }>(
+        `DELETE FROM object_expirations WHERE id=$1 RETURNING id`,
+        [row.id],
+      );
+      if (expired.rows.length > 0) {
+        await storage.putObject(row.key, bytes, row.mime);
+      }
+      await this.database.query(
+        `UPDATE objects
+         SET expires_at=GREATEST(expires_at, now()+($2 || ' hours')::interval)
+         WHERE id=$1`,
+        [row.id, String(retentionHours)],
+      );
+      return { objectId: row.id };
+    }
+    const key = `preview/${ownerId}/${digest}`;
+    await storage.putObject(key, bytes, mimeType);
+    const id = randomUUID();
+    const stored = await this.database.query<{
+      id: string;
+      key: string;
+      mime: string;
+      state: string;
+    }>(
+      `INSERT INTO objects(id,owner_id,kind,key,mime,title,size,sha256,state,expires_at)
+       VALUES ($1,$2,'media',$3,$4,$5,$6,$7,'ready',now()+($8 || ' hours')::interval)
+       ON CONFLICT(owner_id,sha256) DO UPDATE SET
+         expires_at=GREATEST(objects.expires_at, EXCLUDED.expires_at)
+       RETURNING id,key,mime,state`,
+      [id, ownerId, key, mimeType, title.slice(0, 200), bytes.length, digest, String(retentionHours)],
     );
-    return { objectId: result.objectId };
+    const row = stored.rows[0];
+    if (!row || row.state !== 'ready') return null;
+    const expired = await this.database.query<{ id: string }>(
+      `DELETE FROM object_expirations WHERE id=$1 RETURNING id`,
+      [row.id],
+    );
+    if (expired.rows.length > 0 && row.key !== key) {
+      await storage.putObject(row.key, bytes, row.mime);
+    }
+    return { objectId: row.id };
   }
 
   #retentionHours(kind: 'media' | 'artifact'): number {
@@ -187,7 +233,6 @@ export class ObjectService {
       mimeType: result.mimeType,
       title: result.title,
       kind: 'artifact',
-      bytes: new Uint8Array(bytes),
     }, database.inTransaction === true);
     return result;
   }
@@ -214,7 +259,6 @@ export class ObjectService {
       mimeType: result.mimeType,
       title: result.title,
       kind: 'media',
-      bytes: new Uint8Array(bytes),
     }, false);
     return result;
   }
@@ -226,7 +270,6 @@ export class ObjectService {
       mimeType: string;
       title: string;
       kind: 'media' | 'artifact';
-      bytes?: Uint8Array;
     },
     inTransaction: boolean,
   ): void {

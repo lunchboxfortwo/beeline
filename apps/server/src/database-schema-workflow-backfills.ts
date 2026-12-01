@@ -558,15 +558,20 @@ CREATE INDEX IF NOT EXISTS agent_turns_room_created ON agent_turns(room_id,creat
 CREATE SEQUENCE IF NOT EXISTS room_coverage_seq;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS coverage_seq bigint NOT NULL DEFAULT 0;
 ALTER TABLE messages ALTER COLUMN coverage_seq SET DEFAULT nextval('room_coverage_seq');
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS initial_coverage_seq bigint;
 ALTER TABLE agent_turns ADD COLUMN IF NOT EXISTS coverage_seq bigint NOT NULL DEFAULT 0;
 ALTER TABLE agent_turns ALTER COLUMN coverage_seq SET DEFAULT nextval('room_coverage_seq');
+ALTER TABLE agent_turns ADD COLUMN IF NOT EXISTS initial_coverage_seq bigint;
 CREATE OR REPLACE FUNCTION room_bump_coverage_seq() RETURNS trigger
-LANGUAGE plpgsql AS $room_coverage$
+LANGUAGE plpgsql AS $$
 BEGIN
+  IF NEW.initial_coverage_seq IS NULL THEN
+    NEW.initial_coverage_seq := OLD.coverage_seq;
+  END IF;
   NEW.coverage_seq := nextval('room_coverage_seq');
   RETURN NEW;
 END
-$room_coverage$;
+$$;
 DROP TRIGGER IF EXISTS messages_bump_coverage_seq ON messages;
 CREATE TRIGGER messages_bump_coverage_seq BEFORE UPDATE ON messages
   FOR EACH ROW EXECUTE FUNCTION room_bump_coverage_seq();
