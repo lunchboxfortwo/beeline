@@ -184,8 +184,8 @@ function useArtifactDownload(announce: (message: string) => void) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
-    void downloadArtifact(file).then((outcome) => {
-      if (outcome === 'saved' && mounted.current) announce(`Saved ${downloadFileName(file)}`);
+    void downloadArtifact(file).then(({ outcome, savedName }) => {
+      if (outcome === 'saved' && mounted.current) announce(`Saved ${savedName ?? downloadFileName(file)}`);
     }).finally(() => {
       running.current = false;
       if (mounted.current) setBusy(false);

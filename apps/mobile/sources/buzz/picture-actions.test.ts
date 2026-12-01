@@ -9,9 +9,16 @@ const mocks = vi.hoisted(() => {
   class File {
     uri: string;
     constructor(...parts: unknown[]) { this.uri = join(parts); }
-    async bytes() { return files.get(this.uri) ?? new Uint8Array(); }
+    async bytes() {
+      if (failures.read) throw new Error('read failed');
+      return files.get(this.uri) ?? new Uint8Array();
+    }
     copy(target: File) { files.set(target.uri, files.get(this.uri)!); }
-    write(bytes: Uint8Array) { files.set(this.uri, bytes); }
+    write(bytes: Uint8Array) {
+      if (failures.write) throw new Error('disk full');
+      files.set(this.uri, bytes);
+    }
+    delete() { files.delete(this.uri); }
   }
   class Directory {
     uri: string;
@@ -24,14 +31,20 @@ const mocks = vi.hoisted(() => {
     createFile(name: string, mimeType: string) {
       if (revoked.has(this.uri)) throw new Error('permission denied');
       created.push({ name, mimeType });
-      return new File(this, name);
+      // A document provider renames on a clash, as Android does.
+      let unique = name;
+      for (let n = 1; files.has(`${this.uri}/${unique}`); n += 1) unique = name.replace(/(\.[^.]+)?$/, ` (${n})$1`);
+      const file = new File(this, unique);
+      files.set(file.uri, new Uint8Array());
+      return file;
     }
     static pickDirectoryAsync = vi.fn(async (_initial?: string) => new Directory('content://tree/Download'));
   }
   const created: { name: string; mimeType: string }[] = [];
   const revoked = new Set<string>();
+  const failures = { read: false, write: false };
   return {
-    files, deleted, prefs, created, revoked, File, Directory,
+    files, deleted, prefs, created, revoked, failures, File, Directory,
     platformOS: { value: 'android' as string },
     artifactLocalUri: vi.fn(),
     shareAsync: vi.fn(async (_uri: string, _options?: unknown) => {}),
@@ -85,6 +98,8 @@ beforeEach(() => {
   mocks.deleted.length = 0;
   mocks.created.length = 0;
   mocks.revoked.clear();
+  mocks.failures.read = false;
+  mocks.failures.write = false;
   mocks.platformOS.value = 'android';
   mocks.files.set(CACHE_FILE, BYTES);
   mocks.artifactLocalUri.mockReset().mockResolvedValue(CACHE_FILE);
@@ -103,7 +118,7 @@ describe('downloadArtifact on a phone', () => {
     mocks.platformOS.value = os;
     // Android without a folder picker falls back to the share sheet too.
     mocks.Directory.pickDirectoryAsync.mockRejectedValue(new Error('No activity found'));
-    await expect(downloadArtifact(attachment({ name, mimeType }))).resolves.toBe('shared');
+    await expect(downloadArtifact(attachment({ name, mimeType }))).resolves.toEqual({ outcome: 'shared' });
     const shared = mocks.shareAsync.mock.calls[0]![0];
     expect(shared).not.toMatch(/\.bin$/);
     expect(shared.endsWith(`/${name}`)).toBe(true);
@@ -115,11 +130,11 @@ describe('downloadArtifact on a phone', () => {
   });
 
   it('saves into the folder the person picks under the real name, then saves there without asking', async () => {
-    await expect(downloadArtifact(attachment())).resolves.toBe('saved');
+    await expect(downloadArtifact(attachment())).resolves.toEqual({ outcome: 'saved', savedName: 'report.html' });
     expect(mocks.created).toEqual([{ name: 'report.html', mimeType: 'text/html' }]);
     expect(mocks.files.get('content://tree/Download/report.html')).toEqual(BYTES);
     expect(mocks.shareAsync).not.toHaveBeenCalled();
-    await expect(downloadArtifact(attachment({ name: 'build', mimeType: 'application/zip' }))).resolves.toBe('saved');
+    await expect(downloadArtifact(attachment({ name: 'build', mimeType: 'application/zip' }))).resolves.toEqual({ outcome: 'saved', savedName: 'build.zip' });
     expect(mocks.Directory.pickDirectoryAsync).toHaveBeenCalledTimes(1);
     expect(mocks.files.has('content://tree/Download/build.zip')).toBe(true);
   });
@@ -127,7 +142,7 @@ describe('downloadArtifact on a phone', () => {
   it('asks for a folder again when the remembered one stops working', async () => {
     mocks.prefs.set('download.folder', 'content://tree/Gone');
     mocks.revoked.add('content://tree/Gone');
-    await expect(downloadArtifact(attachment())).resolves.toBe('saved');
+    await expect(downloadArtifact(attachment())).resolves.toEqual({ outcome: 'saved', savedName: 'report.html' });
     expect(mocks.Directory.pickDirectoryAsync).toHaveBeenCalledWith('content://tree/Gone');
     expect(mocks.files.get('content://tree/Download/report.html')).toEqual(BYTES);
     expect(mocks.prefs.get('download.folder')).toBe('content://tree/Download');
@@ -135,14 +150,32 @@ describe('downloadArtifact on a phone', () => {
 
   it('does nothing more when the person cancels the folder picker', async () => {
     mocks.Directory.pickDirectoryAsync.mockRejectedValue(Object.assign(new Error('The file picker was cancelled by the user'), { code: 'ERR_PICKER_CANCELLED' }));
-    await expect(downloadArtifact(attachment())).resolves.toBe('cancelled');
+    await expect(downloadArtifact(attachment())).resolves.toEqual({ outcome: 'cancelled' });
     expect(mocks.shareAsync).not.toHaveBeenCalled();
     expect(mocks.alert).not.toHaveBeenCalled();
   });
 
+  it('names the file Android actually wrote when the name was taken', async () => {
+    await downloadArtifact(attachment());
+    await expect(downloadArtifact(attachment())).resolves.toEqual({ outcome: 'saved', savedName: 'report (1).html' });
+    expect(mocks.files.get('content://tree/Download/report (1).html')).toEqual(BYTES);
+  });
+
+  it.each([
+    ['the cached bytes cannot be read', 'read'],
+    ['the write fails', 'write'],
+  ] as const)('leaves no file behind when %s', async (_case, failure) => {
+    mocks.failures[failure] = true;
+    await expect(downloadArtifact(attachment())).resolves.toEqual({ outcome: 'failed' });
+    expect([...mocks.files.keys()].filter((key) => key.startsWith('content://'))).toEqual([]);
+    expect(mocks.alert).toHaveBeenCalledTimes(1);
+    mocks.failures[failure] = false;
+    await expect(downloadArtifact(attachment())).resolves.toEqual({ outcome: 'saved', savedName: 'report.html' });
+  });
+
   it('reports a failed fetch once', async () => {
     mocks.artifactLocalUri.mockRejectedValue(new Error('offline'));
-    await expect(downloadArtifact(attachment())).resolves.toBe('failed');
+    await expect(downloadArtifact(attachment())).resolves.toEqual({ outcome: 'failed' });
     expect(mocks.alert).toHaveBeenCalledTimes(1);
   });
 });

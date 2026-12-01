@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   openArtifactInBrowserOrExplain: vi.fn(),
   artifactPdfLocalUri: vi.fn(),
   copyPicture: vi.fn(async () => true),
-  downloadArtifact: vi.fn(async (..._args: unknown[]) => 'shared'),
+  downloadArtifact: vi.fn(async (..._args: unknown[]) => ({ outcome: 'shared' })),
   showPictureActions: vi.fn(),
   copyText: vi.fn(async () => true),
   onClose: vi.fn(),
@@ -256,7 +256,7 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
   });
 
   it('shows a spinner while saving, ignores a second tap, and announces the save once', async () => {
-    let finish!: (outcome: string) => void;
+    let finish!: (result: { outcome: string; savedName?: string }) => void;
     mocks.downloadArtifact.mockClear();
     mocks.downloadArtifact.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const file = attachment({ mimeType: 'application/zip', name: 'build', size: 1000 });
@@ -268,10 +268,10 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     expect(renderer.root.findByProps({ testID: 'artifact-viewer-download-progress' })).toBeDefined();
     await act(async () => { download().props.onPress(); });
     expect(mocks.downloadArtifact).toHaveBeenCalledTimes(1);
-    await act(async () => { finish('saved'); await Promise.resolve(); });
+    await act(async () => { finish({ outcome: 'saved', savedName: 'build (1).zip' }); await Promise.resolve(); });
     expect(download().props.busy).toBe(false);
     const toast = renderer.root.findByProps({ testID: 'artifact-viewer-copied' });
-    expect(toast.findAllByType('Text' as any).map((t: any) => t.props.children)).toContain('Saved build.zip');
+    expect(toast.findAllByType('Text' as any).map((t: any) => t.props.children)).toContain('Saved build (1).zip');
   });
 
   it('confirms a copied picture with a toast that dismisses itself', async () => {
