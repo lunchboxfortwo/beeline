@@ -302,13 +302,97 @@
     },
     {
       "id": "settings.helper-env",
+      "kind": "helper-env",
       "module": "Helper",
-      "invariant": "Helper settings and feature flags (environment variables) only shrink; a new one must replace an old one.",
-      "pattern": "process\\.env\\.[A-Z][A-Z0-9_]*",
-      "distinct": true,
+      "invariant": "Helper settings and feature flags (environment variables, including env.BEELINE_* and destructured env reads) only shrink; a new one must replace an old one.",
       "scope": ["apps/body/src"],
       "owners": [],
-      "total": 55,
+      "total": 83,
+      "allowedKeys": [
+        "BEELINE_AGENT_DM",
+        "BEELINE_ATTACH_ROOT",
+        "BEELINE_ATTACH_SCRATCH_ROOT",
+        "BEELINE_AUTH_URL",
+        "BEELINE_BODY_AGENT_DELEGATION_MAX_HOPS",
+        "BEELINE_BODY_SANDBOX_MASK",
+        "BEELINE_BODY_SESSION_IDLE_MS",
+        "BEELINE_BOOT_LAUNCHER_PARENT_PID",
+        "BEELINE_BOOT_LAUNCHER_PID",
+        "BEELINE_CODEGRAPH_BIN",
+        "BEELINE_CORNER_REPOSITORY",
+        "BEELINE_CORNER_SCRATCH_ROOT",
+        "BEELINE_DAEMON_CORNER_ID",
+        "BEELINE_DAEMON_ROOM_ID",
+        "BEELINE_EXECUTING_RELEASE",
+        "BEELINE_FORCE_REPAIR",
+        "BEELINE_FREE_AGENT_BOOTSTRAP",
+        "BEELINE_FREE_AGENT_ID",
+        "BEELINE_FREE_AGENT_MODEL_TOKEN",
+        "BEELINE_GRANT_RUNNER_FILE",
+        "BEELINE_GRANT_RUNNER_TOKEN",
+        "BEELINE_GRANT_RUNNER_URL",
+        "BEELINE_HARNESS_PATH_AUGMENT",
+        "BEELINE_HELPER_VERSION",
+        "BEELINE_INSTALL_DIR",
+        "BEELINE_INSTALL_LIB_DIR",
+        "BEELINE_INTERNAL_NATIVE_WORKER",
+        "BEELINE_INTERNAL_RECOVERY",
+        "BEELINE_INTERNAL_UPDATE_WORKER",
+        "BEELINE_LAB",
+        "BEELINE_LAUNCHD_USER",
+        "BEELINE_LAUNCHER_PATH",
+        "BEELINE_LIB_DIR",
+        "BEELINE_MANAGED_BY_LAUNCHD",
+        "BEELINE_MANAGED_BY_SYSTEMD",
+        "BEELINE_MCP_SURFACE",
+        "BEELINE_MODEL_ROOM_ID",
+        "BEELINE_MONOLITH_BASE_URL",
+        "BEELINE_NATIVE_CONVERGENCE",
+        "BEELINE_NATIVE_IO_PROVEN",
+        "BEELINE_NATIVE_PROOF",
+        "BEELINE_OPERATOR_AGENT",
+        "BEELINE_OWNER_LINK",
+        "BEELINE_PLACE_RESET_ID",
+        "BEELINE_READONLY_AGENT_SKILLS_ROOT",
+        "BEELINE_READONLY_EXTRA_ROOTS",
+        "BEELINE_READONLY_MCP_BIN",
+        "BEELINE_READONLY_MCP_SCRIPT",
+        "BEELINE_READONLY_ROOT",
+        "BEELINE_RECOVERY_ENTRY",
+        "BEELINE_REGISTRY_MCP_BROKER_SOCKET",
+        "BEELINE_REGISTRY_MCP_CONNECTOR",
+        "BEELINE_RELEASE_CHANNEL",
+        "BEELINE_RELEASE_SHA",
+        "BEELINE_REPORT_UTC_INSTANTS",
+        "BEELINE_RESOURCE_AUTH_FILE",
+        "BEELINE_RESOURCE_GATE",
+        "BEELINE_RESOURCE_LAUNCH",
+        "BEELINE_RESOURCE_TARGET",
+        "BEELINE_SENTRY_DSN",
+        "BEELINE_SERVER_URL",
+        "BEELINE_SESSION_AGENT",
+        "BEELINE_SESSION_BRIDGE_STAGING",
+        "BEELINE_SESSION_BUNDLE",
+        "BEELINE_SESSION_DEBUG",
+        "BEELINE_SQUIRE_RELAY_TOKEN",
+        "BEELINE_SQUIRE_RELAY_URL",
+        "BEELINE_SYSTEMD_USER",
+        "BEELINE_UPDATE_GROUP_OWNER",
+        "BEELINE_UPDATE_MANIFEST_URL",
+        "BEELINE_UPDATE_RELEASE_CHANNEL",
+        "CURSOR_HOME",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "HOME",
+        "NODE_ENV",
+        "PATH",
+        "SENTRY_ENVIRONMENT",
+        "TMPDIR",
+        "TRUSTY_SQUIRE_PROFILE_DIR",
+        "USER",
+        "VITEST",
+        "XDG_RUNTIME_DIR",
+        "XDG_STATE_HOME"
+      ],
       "fix": "Do not add a setting or flag. Derive the value, reuse an existing setting, or delete the old one it replaces in the same PR."
     },
     {
@@ -537,6 +621,47 @@
         "packages/net/src/generated-wire-shapes.ts"
       ],
       "fix": "Split the file by domain without changing behavior."
+    },
+    {
+      "id": "code.package-budgets",
+      "kind": "package-budgets",
+      "module": "Code complexity",
+      "invariant": "Non-test source file counts and comment-free TypeScript AST token counts per package cannot grow past their declared ceilings.",
+      "packages": {
+        "apps/mobile": {
+          "maxFiles": 796,
+          "maxTokens": 788195
+        },
+        "apps/server": {
+          "maxFiles": 509,
+          "maxTokens": 699211
+        },
+        "apps/auth": {
+          "maxFiles": 29,
+          "maxTokens": 62936
+        },
+        "apps/body": {
+          "maxFiles": 235,
+          "maxTokens": 388065
+        },
+        "packages/api-contract": {
+          "maxFiles": 98,
+          "maxTokens": 115267
+        },
+        "packages/buzz-client": {
+          "maxFiles": 39,
+          "maxTokens": 31996
+        },
+        "packages/net": {
+          "maxFiles": 10,
+          "maxTokens": 90212
+        },
+        "packages/scripts": {
+          "maxFiles": 249,
+          "maxTokens": 305992
+        }
+      },
+      "fix": "Simplify or delete code within the package instead of splitting files mechanically or adding bloat."
     },
     {
       "id": "timers.shutdown-sites",
