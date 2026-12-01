@@ -8,7 +8,7 @@ import { isAgentTurnActive } from '@/buzz/agent-presence';
 import { sameElementRefs, useStable } from '@/buzz/use-stable';
 import { roomMemberManagementState } from '@/buzz/room-member-management';
 import { CHANNEL_MENTION_OPTION, SYSTEM_MENTION_OPTION } from './chat-surface-values';
-import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { InputSelection } from './composer-input';
 import type { useChatRoster } from './useChatRoster';
 import type { useChatActionState } from './useChatActionState';
 import type { useChatDesktopLayout } from './useChatDesktopLayout';
@@ -17,19 +17,108 @@ import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatRoomPresentation } from './useChatRoomPresentation';
 import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
 
-type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'inputSelection' | 'inputText' | 'dismissedMentionKey'> &
-  Pick<ReturnType<typeof useChatRoster>, 'describedRoomParticipants' | 'participantsHydrated'> &
-  Pick<ReturnType<typeof useChatActionState>, 'composerFocused' | 'isDirectMessage' | 'participantPickerVisible'> &
-  Pick<ReturnType<typeof useChatDesktopLayout>, 'parentChannelId'> &
+type Props = Pick<ReturnType<typeof useChatRoster>, 'participantsHydrated'> &
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'participantPickerVisible'> &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
-  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'roomSurface'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomSurface'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'workspaceChats' | 'roomRepository'> &
   Pick<ReturnType<typeof useChatTranscriptHistory>, 'unprojectedMessages' | 'combinedMessages'>;
 
+/** Room facts the composer and the transcript share: active turns, pending requests, DM state. */
 export function useChatComposerSuggestions({
-  inputSelection, inputText, describedRoomParticipants, composerFocused, dismissedMentionKey, isDirectMessage, parentChannelId, decodedId, roomClient, workspaceChats, roomSurface, unprojectedMessages, participantsHydrated, participantPickerVisible, combinedMessages, roomRepository,
+  isDirectMessage, decodedId, workspaceChats, roomSurface, unprojectedMessages, participantsHydrated, participantPickerVisible, combinedMessages, roomRepository,
 }: Props) {
 
+  // The latest signed lifecycle receipt is server-indexed. Draft/thought
+  // overlays carry content only and can neither start nor extend a turn.
+  const agentTurnMarkers = useMemo(
+    () => roomSurface?.latestAgentTurns ?? [],
+    [roomSurface?.latestAgentTurns],
+  );
+
+  // Every agent answering right now, not just the first: two agents asked in
+  // one message run two concurrent turns and each owns its own live lane.
+  const rawActiveAgentTurns = useMemo(
+    () => agentTurnMarkers.filter(isAgentTurnActive),
+    [agentTurnMarkers],
+  );
+
+  // A filter rebuilds its array on every presence tick even when it selected
+  // the same receipts, and this feeds the transcript projection.
+  const activeAgentTurns = useStable(rawActiveAgentTurns, sameElementRefs);
+
+  // The composer's thinking line and its settled summary are ONE line, so they
+  // read the first of them; the transcript and the gold ring take them all.
+  const activeAgentTurn = activeAgentTurns[0];
+
+  const messages = unprojectedMessages;
+
+  const directMessageListItem = useMemo(
+    () => workspaceChats.find((item) => item.room.id === decodedId && item.directMessage) ?? null,
+    [decodedId, workspaceChats],
+  );
+
+  const memberManagement = roomMemberManagementState({
+    isDirectMessage,
+    participantsHydrated,
+    pickerRequested: participantPickerVisible,
+  });
+
+  // An @system notification DM (release or Workspace lifecycle): the server
+  // never lets anyone but @system post into it (viewer.permissions.send is
+  // false there and only there for a direct message, since a DM can never be
+  // archived).
+  const isReadOnlyDirectMessage = isDirectMessage && roomSurface?.viewer.permissions.send === false;
+
+  const starPrompt = useStarPrompt(decodedId, Boolean(roomSurface) && !isReadOnlyDirectMessage);
+
+  const pendingCornerRequest = useMemo(() => {
+    for (let index = combinedMessages.length - 1; index >= 0; index -= 1) {
+      const message = combinedMessages[index];
+      if (
+        message.writePermission?.status === 'pending' &&
+        message.writePermission.repository &&
+        message.writePermission.purpose !== 'squire-spending'
+      ) {
+        return message;
+      }
+    }
+    return undefined;
+  }, [combinedMessages]);
+
+  const pendingTargetBranchProposal = useMemo(() => {
+    for (let index = combinedMessages.length - 1; index >= 0; index -= 1) {
+      const message = combinedMessages[index];
+      if (
+        message.targetBranchProposal &&
+        roomRepository?.targetBranch !== message.targetBranchProposal.to
+      ) {
+        return message;
+      }
+    }
+    return undefined;
+  }, [combinedMessages, roomRepository?.targetBranch]);
+
+  return {
+    directMessageListItem, isReadOnlyDirectMessage, messages, activeAgentTurns, pendingCornerRequest, pendingTargetBranchProposal, agentTurnMarkers, activeAgentTurn, starPrompt, memberManagement,
+  };
+}
+
+type MenuProps = {
+  inputText: string;
+  inputSelection: InputSelection;
+  dismissedMentionKey: string | null;
+} & Pick<ReturnType<typeof useChatRoster>, 'describedRoomParticipants'> &
+  Pick<ReturnType<typeof useChatActionState>, 'composerFocused' | 'isDirectMessage'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'parentChannelId'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'workspaceChats'>;
+
+/** The `@` and `#` menus at the caret. Runs inside the composer, which owns the text. */
+export function useComposerMenus({
+  inputText, inputSelection, dismissedMentionKey, describedRoomParticipants, composerFocused, isDirectMessage, parentChannelId, decodedId, roomClient, workspaceChats,
+}: MenuProps) {
   const activeMention = useMemo(
     () =>
       inputSelection.start === inputSelection.end
@@ -142,78 +231,8 @@ export function useChatComposerSuggestions({
       ? channelSuggestions.matches.length
       : 0;
 
-  // The latest signed lifecycle receipt is server-indexed. Draft/thought
-  // overlays carry content only and can neither start nor extend a turn.
-  const agentTurnMarkers = useMemo(
-    () => roomSurface?.latestAgentTurns ?? [],
-    [roomSurface?.latestAgentTurns],
-  );
-
-  // Every agent answering right now, not just the first: two agents asked in
-  // one message run two concurrent turns and each owns its own live lane.
-  const rawActiveAgentTurns = useMemo(
-    () => agentTurnMarkers.filter(isAgentTurnActive),
-    [agentTurnMarkers],
-  );
-
-  // A filter rebuilds its array on every presence tick even when it selected
-  // the same receipts, and this feeds the transcript projection.
-  const activeAgentTurns = useStable(rawActiveAgentTurns, sameElementRefs);
-
-  // The composer's thinking line and its settled summary are ONE line, so they
-  // read the first of them; the transcript and the gold ring take them all.
-  const activeAgentTurn = activeAgentTurns[0];
-
-  const messages = unprojectedMessages;
-
-  const directMessageListItem = useMemo(
-    () => workspaceChats.find((item) => item.room.id === decodedId && item.directMessage) ?? null,
-    [decodedId, workspaceChats],
-  );
-
-  const memberManagement = roomMemberManagementState({
-    isDirectMessage,
-    participantsHydrated,
-    pickerRequested: participantPickerVisible,
-  });
-
-  // An @system notification DM (release or Workspace lifecycle): the server
-  // never lets anyone but @system post into it (viewer.permissions.send is
-  // false there and only there for a direct message, since a DM can never be
-  // archived).
-  const isReadOnlyDirectMessage = isDirectMessage && roomSurface?.viewer.permissions.send === false;
-
-  const starPrompt = useStarPrompt(decodedId, Boolean(roomSurface) && !isReadOnlyDirectMessage);
-
-  const pendingCornerRequest = useMemo(() => {
-    for (let index = combinedMessages.length - 1; index >= 0; index -= 1) {
-      const message = combinedMessages[index];
-      if (
-        message.writePermission?.status === 'pending' &&
-        message.writePermission.repository &&
-        message.writePermission.purpose !== 'squire-spending'
-      ) {
-        return message;
-      }
-    }
-    return undefined;
-  }, [combinedMessages]);
-
-  const pendingTargetBranchProposal = useMemo(() => {
-    for (let index = combinedMessages.length - 1; index >= 0; index -= 1) {
-      const message = combinedMessages[index];
-      if (
-        message.targetBranchProposal &&
-        roomRepository?.targetBranch !== message.targetBranchProposal.to
-      ) {
-        return message;
-      }
-    }
-    return undefined;
-  }, [combinedMessages, roomRepository?.targetBranch]);
-
   return {
-    directMessageListItem, isReadOnlyDirectMessage, messages, activeAgentTurns, pendingCornerRequest, pendingTargetBranchProposal, agentTurnMarkers, activeAgentTurn, starPrompt, activeMention, activeChannel, mentionMenuVisible, mentionSuggestions, channelMenuVisible, channelSuggestions, suggestionCount, mentionMenuKey, channelMenuKey, memberManagement,
+    activeChannel, mentionMenuVisible, mentionSuggestions, channelMenuVisible, channelSuggestions, suggestionCount, mentionMenuKey, channelMenuKey,
   };
 }
 

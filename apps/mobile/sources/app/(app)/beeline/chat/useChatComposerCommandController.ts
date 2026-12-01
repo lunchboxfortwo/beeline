@@ -25,7 +25,8 @@ import type { useChatActionState } from './useChatActionState';
 import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
 
 type Props = Pick<ReturnType<typeof useChatRoster>, 'roomParticipants'> &
-  Pick<ReturnType<typeof useChatComposerDraft>, 'inputText' | 'replaceInputText' | 'setComposerHeight' | 'dismissedSlashText' | 'setHighlightedSlashVerbIndex'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'replaceInputText' | 'setComposerHeight' | 'setHighlightedSlashVerbIndex'> &
+  { inputText: string; dismissedSlashText: string | null } &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerPubkey' | 'viewerIsAgent' | 'canManageWorkspace'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'transport' | 'setSessionTransport' | 'roomSurface'> &

@@ -3,7 +3,6 @@ import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useAnimatedStyle } from 'react-native-reanimated';
 import { YStack } from 'tamagui';
-import { useScrollFollowOnLayoutChange } from '@/buzz/room-scroll-follow';
 import { composerBottomPadding } from '@/buzz/composer-keyboard';
 import { KeyboardChatBody, KeyboardChatFooter, T } from '@/ui/grammar';
 import { router, type Href } from 'expo-router';
@@ -24,7 +23,6 @@ import { useChatRoomPresentation } from './useChatRoomPresentation';
 import { useChatTranscriptHistory } from './useChatTranscriptHistory';
 import { useChatRoster } from './useChatRoster';
 import { useChatComposerSuggestions } from './useChatComposerSuggestions';
-import { useChatComposerCommandController } from './useChatComposerCommandController';
 import { useChatHeader } from './useChatHeader';
 import { useChatTranscriptProjection } from './useChatTranscriptProjection';
 import { useChatTranscriptWindow } from './useChatTranscriptWindow';
@@ -46,28 +44,12 @@ import { useChatThreadHeader } from './useChatThreadHeader';
 import { ThreadsDropdown, ThreadsDropdownScope } from '@/ui/screens/chat/ThreadsDropdown';
 import { openPlace } from '@/ui/shell/panel';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
-import { ChatSurfaceComposer } from './ChatSurfaceComposer';
+import { ChatComposerPane } from './ChatComposerPane';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
 import { ChatLinkProvider } from '@/components/buzz/ChatLinkProvider';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { openChatMessageLink } from '@/buzz/message-link';
-
-function WebComposerFollow({ composerHeight, turnVisible, scroll }: {
-  composerHeight: number;
-  turnVisible: boolean;
-  scroll: import('@/buzz/transcript-scroll-controller').TranscriptScrollController<import('@/buzz/room-view-presentation').ChatDisplayMessage>;
-}) {
-  const footprint = composerHeight + useKeyboardState(state => state.height);
-  const decision = useScrollFollowOnLayoutChange({
-    footprint, layoutKey: turnVisible ? 'turn' : 'no-turn',
-    isPinnedToTail: scroll.isPinnedToTail(), isUserDragging: scroll.isUserDragging(),
-  });
-  useLayoutEffect(() => {
-    if (decision === 'scroll') scroll.follow();
-  }, [decision, footprint, turnVisible, scroll]);
-  return null;
-}
 
 export function BuzzChatSurface({
   anchor,
@@ -89,7 +71,6 @@ export function BuzzChatSurface({
   const transcript = useChatTranscriptHistory({ ...route, ...scroll, ...refs, ...room, ...layout, ...presentation, bindingsRef });
   const roster = useChatRoster({ ...room, ...layout, ...transcript });
   const suggestions = useChatComposerSuggestions({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster });
-  const commandController = useChatComposerCommandController({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions });
   const header = useChatHeader({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions });
   const projection = useChatTranscriptProjection({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions, ...header });
   const reviewerNoticeEligible = presentation.canManageWorkspace && !layout.isCorner && Boolean(room.roomSurface?.room.reviewerAgentId);
@@ -149,7 +130,7 @@ export function BuzzChatSurface({
   const cornerActions = useChatCornerActions({ ...route, ...room, ...actions, ...layout, ...presentation, ...header });
   const repos = useChatRepositories({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...membership });
   const nav = useChatNavigation({ ...route, ...refs, ...room, ...draft, ...layout, ...presentation, ...header });
-  const commands = useChatComposerCommands({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...suggestions, ...messageActions, ...send, ...cards, ...membership, ...cornerActions, ...nav, commandController });
+  const commands = useChatComposerCommands({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...suggestions, ...messageActions, ...send, ...cards, ...membership, ...cornerActions, ...nav });
   const renderer = useChatTranscriptRenderer({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...suggestions, ...header, ...projection, ...desktopScroll, ...turn, ...messageActions, ...send, ...cards, ...nav, ...commands });
 
   const openChatInfo = useCallback(() => openPlace({ kind: 'chat-info', roomId: route.decodedId }, route.isDesktop), [route.decodedId, route.isDesktop]);
@@ -268,8 +249,6 @@ export function BuzzChatSurface({
   landing={lander.landing}
   leadBlock={threadHeader.titleBlock}
 />
-
-            {!native && <WebComposerFollow composerHeight={draft.composerHeight} turnVisible={Boolean(turn.composerAck)} scroll={scroll.scrollController} />}
             <KeyboardChatFooter
               native={native}
               keyboardOffset={keyboardOffset}
@@ -294,7 +273,23 @@ export function BuzzChatSurface({
                 {route.readOnlyFooterInset.marginBottom === undefined ? null : <YStack height={route.readOnlyFooterInset.marginBottom} />}
               </>
             ) : (
-              <ChatSurfaceComposer
+              <ChatComposerPane
+  composerInput={draft.composerInput}
+  composerDraft={draft.composerDraft}
+  webScroll={native ? undefined : scroll.scrollController}
+  describedRoomParticipants={roster.describedRoomParticipants}
+  roomParticipants={roster.roomParticipants}
+  parentChannelId={layout.parentChannelId}
+  roomClient={room.roomClient}
+  workspaceChats={presentation.workspaceChats}
+  replaceInputText={draft.replaceInputText}
+  viewerPubkey={presentation.viewerPubkey}
+  viewerIsAgent={presentation.viewerIsAgent}
+  setSessionTransport={room.setSessionTransport}
+  activeCommunityId={layout.activeCommunityId}
+  targetBranchActionId={actions.targetBranchActionId}
+  pendingCornerRequest={suggestions.pendingCornerRequest}
+  pendingTargetBranchProposal={suggestions.pendingTargetBranchProposal}
   desktopExperience={route.desktopExperience}
   setTurnChromeTopInset={draft.setTurnChromeTopInset}
   composerAck={turn.composerAck}
@@ -307,21 +302,13 @@ export function BuzzChatSurface({
   isReadOnlyDirectMessage={suggestions.isReadOnlyDirectMessage}
   readOnlyFooterInset={route.readOnlyFooterInset}
   composerBottomInset={composerBottomInset}
-  commandController={commandController}
   agentByPubkey={roster.agentByPubkey}
-  highlightedSlashVerbIndex={draft.highlightedSlashVerbIndex}
   dismissSlashMenu={commands.dismissSlashMenu}
   runSlashVerb={commands.runSlashVerb}
-  mentionMenuVisible={suggestions.mentionMenuVisible}
-  highlightedMentionIndex={draft.highlightedMentionIndex}
   keyboardOpen={keyboardOpen}
-  mentionSuggestions={suggestions.mentionSuggestions}
   selectMention={attachments.selectMention}
   personProfileByPubkey={roster.personProfileByPubkey}
-  channelMenuVisible={suggestions.channelMenuVisible}
-  channelSuggestions={suggestions.channelSuggestions}
   selectChannel={attachments.selectChannel}
-  activeChannel={suggestions.activeChannel}
   cornerOpenRepoPrompt={actions.cornerOpenRepoPrompt}
   roomRepoAccessIssue={actions.roomRepoAccessIssue}
   handleReconnectRoomRepository={repos.handleReconnectRoomRepository}
@@ -356,10 +343,7 @@ export function BuzzChatSurface({
   replacePendingAttachments={draft.replacePendingAttachments}
   transport={room.transport}
   speechHints={roster.speechHints}
-  inputText={draft.inputText}
-  composerInputRevision={draft.composerInputRevision}
   composerInputRevisionRef={refs.composerInputRevisionRef}
-  composerHeight={draft.composerHeight}
   composerFocused={actions.composerFocused}
   chooseAttachment={attachments.chooseAttachment}
   handleDesktopDrop={nav.handleDesktopDrop}
@@ -368,14 +352,10 @@ export function BuzzChatSurface({
   setInputText={draft.setInputText}
   setComposerHeight={draft.setComposerHeight}
   setComposerFocused={actions.setComposerFocused}
-  selectHighlightedPaletteItem={commands.selectHighlightedPaletteItem}
   setHighlightedSlashVerbIndex={draft.setHighlightedSlashVerbIndex}
-  suggestionCount={suggestions.suggestionCount}
   handleSend={send.handleSend}
   setHighlightedMentionIndex={draft.setHighlightedMentionIndex}
   setDismissedMentionKey={draft.setDismissedMentionKey}
-  mentionMenuKey={suggestions.mentionMenuKey}
-  channelMenuKey={suggestions.channelMenuKey}
   setInputSelection={draft.setInputSelection}
 />
             )}

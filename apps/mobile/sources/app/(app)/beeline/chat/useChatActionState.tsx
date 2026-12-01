@@ -2,7 +2,7 @@ import { useSendConfirmationState } from './send-confirmation';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
 import { focusComposerSelection } from '@/buzz/composer-selection';
 import { useTextDraft } from '@/buzz/use-text-draft';
-import React, { useEffect, useLayoutEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { Platform, type View } from 'react-native';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
@@ -18,10 +18,10 @@ import type { useChatComposerDraft } from './useChatComposerDraft';
 type Props = Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'userPubkey' | 'roomSurface'> &
   Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'composerRef'> &
-  Pick<ReturnType<typeof useChatComposerDraft>, 'inputText' | 'setDesktopDeliveryState' | 'replaceInputText' | 'setDismissedMentionKey'>;
+  Pick<ReturnType<typeof useChatComposerDraft>, 'setDesktopDeliveryState' | 'replaceInputText' | 'setDismissedMentionKey'>;
 
 export function useChatActionState({
-  decodedId, userPubkey, roomSurface, inputTextRef, inputText, setDesktopDeliveryState, replaceInputText, setDismissedMentionKey, composerRef,
+  decodedId, userPubkey, roomSurface, inputTextRef, setDesktopDeliveryState, replaceInputText, setDismissedMentionKey, composerRef,
 }: Props) {
 
   // Typed "the App does not cover this repository yet" state: rendered as a
@@ -123,10 +123,6 @@ export function useChatActionState({
 
   const { pendingAck, setPendingAck, receivedSteer, setReceivedSteer } = useSendConfirmationState();
 
-
-  useLayoutEffect(() => {
-    inputTextRef.current = inputText;
-  }, [inputText]);
 
   useEffect(() => {
     setDesktopDeliveryState(null);

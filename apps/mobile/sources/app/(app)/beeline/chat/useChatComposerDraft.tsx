@@ -1,17 +1,17 @@
-import { useTextDraft } from '@/buzz/use-text-draft';
+import { useTextDraftHandle } from '@/buzz/use-text-draft';
 import {
   getPendingCornerAttempt,
   parsePendingCornerAttemptId,
   setPendingCornerAttemptDraft,
 } from '@/buzz/pending-corner-attempt';
 import { useEffect, useState, useRef, useCallback, type SetStateAction } from 'react';
+import { createComposerInput, type InputSelection } from './composer-input';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { desktopDraftKey } from '@/buzz/desktop-workbench-state';
 import { createChatAttachmentUploader, type PickedChatAttachment } from '@/buzz/chat-attachment';
 import { type MessageReplyTarget } from '@/buzz/message-reply';
 import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import { type ForwardTarget } from '@/buzz/message-forward';
-import { COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 import type { useChatRoute } from './useChatRoute';
 import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatComposerRefs } from './useChatComposerRefs';
@@ -19,8 +19,6 @@ import type { useChatComposerRefs } from './useChatComposerRefs';
 type Props = Pick<ReturnType<typeof useChatRoute>, 'decodedId' | 'desktopExperience'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'userPubkey' | 'outbox' | 'transport'> &
   Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef'>;
-
-type InputSelection = { start: number; end: number };
 
 export function useChatComposerDraft({
   decodedId, userPubkey, desktopExperience, outbox, transport, inputTextRef,
@@ -38,7 +36,9 @@ export function useChatComposerDraft({
             : '')
         : '';
 
-  const [inputText, rawSetInputText, composerDraft] = useTextDraft(
+  // The text and the per-keystroke composer state are held outside React
+  // state here: only the composer subscribes to them (`useComposerInput`).
+  const [rawSetInputText, composerDraft] = useTextDraftHandle(
     `composer:${decodedId}`,
     carriedPendingDraft,
     userPubkey || null,
@@ -65,13 +65,17 @@ export function useChatComposerDraft({
 
   activeComposerDraftRef.current = composerDraft;
 
-  // Keep the pending attempt's draft mirror current during createCorner flight so
-  // both authoritative binding and terminal rollback retain every typed character.
+  // Keep the send ref on the stored draft (also when it hydrates), and the
+  // pending attempt's mirror current during createCorner flight so both
+  // authoritative binding and terminal rollback retain every typed character.
   useEffect(() => {
-    if (pendingAttemptId) {
-      setPendingCornerAttemptDraft(pendingAttemptId, inputText);
-    }
-  }, [pendingAttemptId, inputText]);
+    const sync = () => {
+      inputTextRef.current = composerDraft.value;
+      if (pendingAttemptId) setPendingCornerAttemptDraft(pendingAttemptId, composerDraft.value);
+    };
+    sync();
+    return composerDraft.subscribe(sync);
+  }, [composerDraft, inputTextRef, pendingAttemptId]);
 
   // Persist a draft carried across pending -> authoritative cornerId binding.
   useEffect(() => {
@@ -81,7 +85,11 @@ export function useChatComposerDraft({
     }
   }, [pendingAttemptId, carriedPendingDraft, composerDraft]);
 
-  const [composerInputRevision, setComposerInputRevision] = useState(0);
+  const [composerInput] = useState(createComposerInput);
+  const {
+    setInputSelection, setComposerHeight, setComposerInputRevision, setHighlightedMentionIndex,
+    setDismissedMentionKey, setHighlightedSlashVerbIndex, setDismissedSlashText,
+  } = composerInput;
 
   const [desktopDeliveryState, setDesktopDeliveryState] = useState<
     'sending' | 'delivered' | 'failed' | null
@@ -91,9 +99,6 @@ export function useChatComposerDraft({
 
   const [turnChromeTopInset, setTurnChromeTopInset] = useState(0);
 
-  const [composerHeight, setComposerHeight] = useState(COMPOSER_MIN_HEIGHT);
-
-  const [inputSelection, setInputSelection] = useState<InputSelection>({ start: 0, end: 0 });
 
   // Replace the whole draft: the ref first (so a same-tick send reads it),
   // then the state, then the caret (default: end of the new text).
@@ -103,16 +108,8 @@ export function useChatComposerDraft({
       setInputText(text);
       setInputSelection(selection);
     },
-    [inputTextRef, setInputText],
+    [inputTextRef, setInputText, setInputSelection],
   );
-
-  const [highlightedMentionIndex, setHighlightedMentionIndex] = useState(0);
-
-  const [dismissedMentionKey, setDismissedMentionKey] = useState<string | null>(null);
-
-  const [highlightedSlashVerbIndex, setHighlightedSlashVerbIndex] = useState(0);
-
-  const [dismissedSlashText, setDismissedSlashText] = useState<string | null>(null);
 
   const [sending, setSending] = useState(false);
 
@@ -213,6 +210,6 @@ export function useChatComposerDraft({
 
   const [roomRepoNotice, setRoomRepoNotice] = useState<string | null>(null);
   return {
-    inputText, setDesktopDeliveryState, setInputText, replaceInputText, insertedStarterRef, setInputSelection, setDismissedMentionKey, inputSelection, dismissedMentionKey, optimisticDeletes, optimisticReactions, dismissedSlashText, setHighlightedSlashVerbIndex, composerHeight, setReplyTarget, reactingRef, optimisticReactionsRef, setOptimisticReactions, showReportToast, setOptimisticDeletes, setMessageActionsTarget, setForwardTarget, setForwardRooms, setForwardError, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, composerDraft, replyTarget, pendingAttachmentsRef, setSending, attachmentUploader, activeComposerDraftRef, setComposerInputRevision, setComposerHeight, replacePendingAttachments, setCornerProposalAction, pendingAttachments, setAttachmentPickerVisible, setHighlightedMentionIndex, setRoomRepoListLoading, setRoomRepoError, setShowRoomRepoPicker, setRoomRepoNotice, roomRepoBusy, setRoomRepoBusy, roomRepoListLoading, roomRepoError, roomRepoNotice, showRoomRepoPicker, sending, setDismissedSlashText, highlightedSlashVerbIndex, failedOutboxIds, cornerProposalAction, turnChromeTopInset, setTurnChromeTopInset, highlightedMentionIndex, desktopDeliveryState, composerInputRevision, reportToast, attachmentPickerVisible, messageActionsTarget, forwardError, forwardRooms,
+    composerInput, setDesktopDeliveryState, setInputText, replaceInputText, insertedStarterRef, setInputSelection, setDismissedMentionKey, optimisticDeletes, optimisticReactions, setHighlightedSlashVerbIndex, setReplyTarget, reactingRef, optimisticReactionsRef, setOptimisticReactions, showReportToast, setOptimisticDeletes, setMessageActionsTarget, setForwardTarget, setForwardRooms, setForwardError, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, composerDraft, replyTarget, pendingAttachmentsRef, setSending, attachmentUploader, activeComposerDraftRef, setComposerInputRevision, setComposerHeight, replacePendingAttachments, setCornerProposalAction, pendingAttachments, setAttachmentPickerVisible, setHighlightedMentionIndex, setRoomRepoListLoading, setRoomRepoError, setShowRoomRepoPicker, setRoomRepoNotice, roomRepoBusy, setRoomRepoBusy, roomRepoListLoading, roomRepoError, roomRepoNotice, showRoomRepoPicker, sending, setDismissedSlashText, failedOutboxIds, cornerProposalAction, turnChromeTopInset, setTurnChromeTopInset, desktopDeliveryState, reportToast, attachmentPickerVisible, messageActionsTarget, forwardError, forwardRooms,
   };
 }

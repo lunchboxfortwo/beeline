@@ -7,22 +7,27 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { Modal } from '@/modal';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
-import { channelSuggestionText, replaceActiveChannel, type ChannelSuggestion } from '@/buzz/channel-suggestions';
+import { activeChannelAtCursor, channelSuggestionText, replaceActiveChannel, type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { activeMentionAtCursor, recordMentionPick, replaceActiveMention } from '@/buzz/room-participants';
 import { MAX_MESSAGE_ATTACHMENTS, pastedImageAttachment, pickedPhotoAttachments } from '@/buzz/chat-attachment';
 import { RoomMemberOption } from './chat-surface-values';
 import type { useChatComposerDraft } from './useChatComposerDraft';
-import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
 import type { useChatComposerRefs } from './useChatComposerRefs';
 
-type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'pendingAttachments' | 'replacePendingAttachments' | 'setAttachmentPickerVisible' | 'replaceInputText' | 'setDismissedMentionKey' | 'setHighlightedMentionIndex'> &
-  Pick<ReturnType<typeof useChatComposerSuggestions>, 'activeMention' | 'activeChannel'> &
+type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'pendingAttachments' | 'replacePendingAttachments' | 'setAttachmentPickerVisible' | 'replaceInputText' | 'setDismissedMentionKey' | 'setHighlightedMentionIndex' | 'composerInput'> &
   Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'selectedAgentMentionsRef' | 'selectedMentionsRef' | 'composerRef'>;
 
 export function useChatComposerAttachments({
-  pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, activeMention, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, replaceInputText, setDismissedMentionKey, setHighlightedMentionIndex, composerRef, activeChannel,
+  pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, replaceInputText, setDismissedMentionKey, setHighlightedMentionIndex, composerRef, composerInput,
 }: Props) {
 
+
+  // The token at the caret when a menu row is picked; the composer owns the
+  // live text, so read it now rather than from this render.
+  const caretToken = <Token,>(at: (text: string, cursor: number) => Token | null) => {
+    const { selection } = composerInput.get();
+    return selection.start === selection.end ? at(inputTextRef.current, selection.start) : null;
+  };
 
   const pickPhoto = useCallback(async () => {
     const remaining = MAX_MESSAGE_ATTACHMENTS - pendingAttachments.length;
@@ -102,6 +107,7 @@ export function useChatComposerAttachments({
 
   const selectMention = useCallback(
     (participant: RoomMemberOption) => {
+      const activeMention = caretToken(activeMentionAtCursor);
       if (!activeMention) return;
       const inserted = replaceActiveMention(
         inputTextRef.current,
@@ -136,12 +142,13 @@ export function useChatComposerAttachments({
       });
       void Haptics.selectionAsync();
     },
-    [activeMention],
+    [],
   );
 
 
   const selectChannel = useCallback(
     (suggestion: ChannelSuggestion) => {
+      const activeChannel = caretToken(activeChannelAtCursor);
       if (!activeChannel) return;
       const inserted = replaceActiveChannel(inputTextRef.current, activeChannel, channelSuggestionText(suggestion));
       const nextSelection = { start: inserted.cursor, end: inserted.cursor };
@@ -156,7 +163,7 @@ export function useChatComposerAttachments({
       });
       void Haptics.selectionAsync();
     },
-    [activeChannel],
+    [],
   );
   return {
     selectMention, selectChannel, chooseAttachment, pickDocument, pickPhoto, pasteImage,

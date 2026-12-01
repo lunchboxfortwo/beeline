@@ -8,7 +8,6 @@ import { useNewThread } from '@/ui/screens/chats/use-new-thread';
 import { copyEntireTurn } from '@/buzz/message-copy';
 import { storeTempText } from '@/sync/persistence';
 import { useScopedCallbacks } from '@/buzz/use-stable';
-import type { ChatComposerCommandController } from './useChatComposerCommandController';
 import { COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 import type { useChatComposerRefs } from './useChatComposerRefs';
 import type { useChatComposerDraft } from './useChatComposerDraft';
@@ -22,11 +21,10 @@ import type { useChatCardActions } from './useChatCardActions';
 import type { useChatCornerActions } from './useChatCornerActions';
 import type { useChatNavigation } from './useChatNavigation';
 import type { useChatMembershipActions } from './useChatMembershipActions';
-import type { useChatComposerSend } from './useChatComposerSend';
 import type { useChatMessageActions } from './useChatMessageActions';
 
 type Props = Pick<ReturnType<typeof useChatComposerRefs>, 'focusComposer'> &
-  Pick<ReturnType<typeof useChatComposerDraft>, 'replaceInputText' | 'setComposerHeight' | 'setDismissedSlashText' | 'setHighlightedSlashVerbIndex' | 'inputText' | 'highlightedSlashVerbIndex'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'replaceInputText' | 'setComposerHeight' | 'setDismissedSlashText' | 'setHighlightedSlashVerbIndex'> &
   Pick<ReturnType<typeof useChatDesktopLayout>, 'activeCommunityId' | 'openWorkspaceRoster' | 'cacheViewerPubkey'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'transport'> &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
@@ -37,17 +35,11 @@ type Props = Pick<ReturnType<typeof useChatComposerRefs>, 'focusComposer'> &
   Pick<ReturnType<typeof useChatCornerActions>, 'startRenameFromTitle' | 'handleForwardToNewCorner'> &
   Pick<ReturnType<typeof useChatNavigation>, 'handleCloseCorner'> &
   Pick<ReturnType<typeof useChatMembershipActions>, 'handleConnectAgent'> &
-  Pick<ReturnType<typeof useChatComposerSend>, 'handleSend'> &
-  Pick<ReturnType<typeof useChatMessageActions>, 'beginForward'> &
-  {
-  commandController: ChatComposerCommandController;
-};
+  Pick<ReturnType<typeof useChatMessageActions>, 'beginForward'>;
 
 export function useChatComposerCommands({
-  replaceInputText, setComposerHeight, setDismissedSlashText, setHighlightedSlashVerbIndex, focusComposer, inputText, commandController, activeCommunityId, transport, decodedId, setCreatePollVisible, canManageWorkspace, pendingCornerRequest, handleWritePermission, startRenameFromTitle, handleCloseCorner, pendingTargetBranchProposal, handleConfirmTargetBranch, handleConnectAgent, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible, highlightedSlashVerbIndex, handleSend, beginForward, handleForwardToNewCorner, handleOpenChannelReference, handleOpenMention, cacheViewerPubkey,
+  replaceInputText, setComposerHeight, setDismissedSlashText, setHighlightedSlashVerbIndex, focusComposer, activeCommunityId, transport, decodedId, setCreatePollVisible, canManageWorkspace, pendingCornerRequest, handleWritePermission, startRenameFromTitle, handleCloseCorner, pendingTargetBranchProposal, handleConfirmTargetBranch, handleConnectAgent, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible, beginForward, handleForwardToNewCorner, handleOpenChannelReference, handleOpenMention, cacheViewerPubkey,
 }: Props) {
-
-  const { mentionAgentCommands, slashVerbs, selectAgentCommand } = commandController;
 
   const clearSlashComposer = useCallback(() => {
     replaceInputText('', { start: 0, end: 0 });
@@ -139,37 +131,6 @@ export function useChatComposerCommands({
   );
 
 
-  /** Select whatever the highlight points at across commands-then-verbs. */
-  const selectHighlightedPaletteItem = useCallback(() => {
-    const commandIndex = highlightedSlashVerbIndex - mentionAgentCommands.length;
-    if (commandIndex < 0) {
-      const command = mentionAgentCommands[highlightedSlashVerbIndex];
-      if (command) {
-        selectAgentCommand(command.name);
-        return;
-      }
-    } else {
-      const verb = slashVerbs[commandIndex];
-      if (verb) {
-        runSlashVerb(verb.id);
-        return;
-      }
-    }
-    // No match at all: Enter/the send button passes the text through as an
-    // ordinary message instead of dying as a dead end. The daemon visibly
-    // marks such text on the other side.
-    handleSend();
-  }, [
-    handleSend,
-    highlightedSlashVerbIndex,
-    selectAgentCommand,
-    inputText,
-    mentionAgentCommands,
-    runSlashVerb,
-    slashVerbs,
-  ]);
-
-
   const handleOpenGitHubEvent = useCallback((url: string) => {
     void openExternalUrl(url).catch(() => undefined);
   }, []);
@@ -200,6 +161,6 @@ export function useChatComposerCommands({
     handleOpenMention
   }, `${decodedId}\0${cacheViewerPubkey}`);
   return {
-    rowActions, handleOpenGitHubEvent, handleOpenSystemIdentity, handleCopyLedgerMessage, dismissSlashMenu, runSlashVerb, selectHighlightedPaletteItem, handleSelectLedgerMessage,
+    rowActions, handleOpenGitHubEvent, handleOpenSystemIdentity, handleCopyLedgerMessage, dismissSlashMenu, runSlashVerb, handleSelectLedgerMessage,
   };
 }

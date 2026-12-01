@@ -28,14 +28,14 @@ vi.mock('./chat-surface-values',()=>({
   CHANNEL_MENTION_OPTION:{pubkey:'@channel',name:'Everyone',handle:'channel',kind:'agent'},
   SYSTEM_MENTION_OPTION:{pubkey:'@system',name:'System',handle:'system',kind:'agent'},
 }));
-import {useChatComposerSuggestions} from './useChatComposerSuggestions';
+import {useComposerMenus} from './useChatComposerSuggestions';
 import {useChatComposerCommandController} from './useChatComposerCommandController';
 import {useChatRoster} from './useChatRoster';
 
 const claude:RoomRosterParticipant={pubkey:'b'.repeat(64),name:'Claude',handle:'claude',kind:'agent'};
 const observedAt=1000,now=observedAt*1000+2*AGENT_PRESENCE_DORMANT_MS;
 let tree:ReturnType<typeof create>;
-let current:ReturnType<typeof useChatComposerSuggestions>;
+let current:ReturnType<typeof useComposerMenus>;
 let commands:ReturnType<typeof useChatComposerCommandController>;
 const no=()=>undefined;
 function Composer({text='@claude',members=[claude],presences={},roomClient=null}:{text?:string;members?:RoomRosterParticipant[];presences?:Record<string,RoomAgentPresence>;roomClient?:object|null}){
@@ -65,7 +65,7 @@ function Composer({text='@claude',members=[claude],presences={},roomClient=null}
     combinedMessages: [],
     roomRepository: null,
   };
-  current=useChatComposerSuggestions(args as unknown as Parameters<typeof useChatComposerSuggestions>[0]);
+  current=useComposerMenus(args as unknown as Parameters<typeof useComposerMenus>[0]);
   commands=useChatComposerCommandController({
     roomParticipants:participants,inputText:text,decodedId:'room',viewerPubkey:'viewer',roomClient:null,
     activeCommunityId:'workspace',transport:null,setSessionTransport:no,
