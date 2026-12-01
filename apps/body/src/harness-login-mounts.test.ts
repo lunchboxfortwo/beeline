@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
@@ -13,10 +13,12 @@ const run = promisify(execFile);
 const roots: string[] = [];
 const tmpLinks: string[] = [];
 afterEach(async () => {
-  await Promise.all(tmpLinks.splice(0).map(path => rm(path, { force: true })));
+  await Promise.all(tmpLinks.splice(0).map(async path => {
+    if ((await lstat(path).catch(() => undefined))?.isSymbolicLink()) await rm(path, { force: true });
+  }));
   await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
-const nativeLoginCases: Array<{ kind: AgentKind; source: string; privateFile: string; harness?: string }> = [
+const nativeLoginCases: Array<{ kind: AgentKind; source: string; privateFile: string; harness?: string; privateCopy?: true }> = [
   { kind: 'cursor', source: '.config/cursor/auth.json', privateFile: 'user/.config/cursor/auth.json' },
   { kind: 'cursor', source: '.cursor/agent-cli-state.json', privateFile: 'cursor/agent-cli-state.json' },
   {
@@ -24,6 +26,7 @@ const nativeLoginCases: Array<{ kind: AgentKind; source: string; privateFile: st
     source: '.gemini/antigravity-cli/antigravity-oauth-token',
     privateFile: 'user/.gemini/antigravity-cli/antigravity-oauth-token',
     harness: '/usr/local/bin/agy',
+    privateCopy: true,
   },
 ];
 const proxied: Array<{ kind: AgentKind; source: string; privateFile: string }> = [
@@ -46,7 +49,7 @@ async function sandboxed(mode: 'readonly' | 'edit', root: string, env: Record<st
 }
 
 for (const mode of ['readonly', 'edit'] as const) {
-  it.each(nativeLoginCases)('$kind native login store $source supports refresh in ' + mode + ' mode', async ({ kind, source, privateFile, harness }) => {
+  it.each(nativeLoginCases)('$kind native login store $source supports refresh in ' + mode + ' mode', async ({ kind, source, privateFile, harness, privateCopy }) => {
     const root = await mkdtemp(`${testTmpDir()}/beeline-login-mounts-`); roots.push(root);
     const operatorHome = join(root, 'operator');
     const shared = join(operatorHome, source);
@@ -63,10 +66,15 @@ for (const mode of ['readonly', 'edit'] as const) {
       const target = fs.realpathSync(${JSON.stringify(credential)});
       fs.writeFileSync(target + '.next', JSON.stringify({ refreshed: true }));
       fs.renameSync(target + '.next', target);
+      if (${Boolean(privateCopy)}) {
+        assert.equal(target, ${JSON.stringify(credential)});
+        assert.throws(() => fs.writeFileSync(${JSON.stringify(shared)}, 'escape'), { code: 'EROFS' });
+      }
       // The harness's own bookkeeping beside the link stays writable too.
       fs.writeFileSync(${JSON.stringify(join(dirname(credential), 'state.next'))}, 'state');
       assert.throws(() => fs.writeFileSync(${JSON.stringify(join(operatorHome, 'unrelated.json'))}, 'escape'), { code: 'EROFS' });`, { harness, masked: true });
-    expect(JSON.parse(await readFile(shared, 'utf8'))).toEqual({ refreshed: true });
+    expect(JSON.parse(await readFile(credential, 'utf8'))).toEqual({ refreshed: true });
+    expect(JSON.parse(await readFile(shared, 'utf8'))).toEqual(privateCopy ? {} : { refreshed: true });
     expect(await readFile(join(operatorHome, 'unrelated.json'), 'utf8')).toBe('unrelated');
   });
 
@@ -108,7 +116,7 @@ for (const mode of ['readonly', 'edit'] as const) {
     } else await mkdir(cache, { recursive: true });
     await writeFile(join(cache, 'antigravity-oauth-token'), 'operator-agy-token');
     const privateRoot = join(root, 'private');
-    // A home that served Antigravity before keeps a stale link until repaired.
+    // A home that served Antigravity before keeps a private login until reprovisioned.
     await prepareRoomAgentCredentials({ root: privateRoot, operatorHome, agentKind: 'antigravity' }).then(env => tmpLinks.push(env.TMPDIR!));
     const privateLogin = join(privateRoot, 'user/.gemini/antigravity-cli/antigravity-oauth-token');
     expect(await readFile(privateLogin, 'utf8')).toBe('operator-agy-token');
