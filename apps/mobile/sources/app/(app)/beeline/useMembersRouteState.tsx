@@ -1,19 +1,16 @@
 import { useSurfaceFocus } from '@/buzz/use-surface-focus';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
-import { useIsDesktop } from '@/utils/responsive';
 import { useLatencyRouteFrame } from '@/buzz/latency-route-hook';
 import { useTextDraft } from '@/buzz/use-text-draft';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { useTheme } from 'tamagui';
 import { useLocalSearchParams, useNavigation } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { isAgentDetailView, isAllowedAgentModelConfigCategory, isWorkspaceView, type AgentDetailView, type Identity, type WorkspaceView } from '@beeline/buzz-client';
+import { isAgentDetailView, isAllowedAgentModelConfigCategory, isWorkspaceView, type AgentDetailView, type Identity } from '@beeline/buzz-client';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { useSurfaceSnapshot } from '@/buzz/use-shared-surface';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
-import { useWorkspaceRecords, workspaceRecordScope } from '@/buzz/workspace-records';
+import { workspaceRecordScope } from '@/buzz/workspace-records';
 import { effortConfigAxis } from '@/buzz/agent-model-picker';
 import { MembersAction, first, newerConfigVersion, ownerByline, ModelAxisKind } from './members';
 
@@ -27,14 +24,12 @@ export function useMembersRouteState([
   identity: Identity | null,
   relayUrl: string | null,
   recordScope: string | null,
-  setRosterQuery: React.Dispatch<React.SetStateAction<string>>,
   workspaceId: string | undefined,
   focused: boolean,
   setIdentity: React.Dispatch<React.SetStateAction<Identity | null>>,
   setRelayUrl: React.Dispatch<React.SetStateAction<string | null>>,
   focusedRef: React.RefObject<boolean>,
   setWorkspaceError: React.Dispatch<React.SetStateAction<string | null>>,
-  readWorkspaceRef: React.RefObject<(() => Promise<void>) | null>,
   agentRequestGenerationRef: React.RefObject<number>,
   retryGeneration: number,
   setSelectedAgent: (value: AgentDetailView | null) => void,
@@ -46,15 +41,7 @@ export function useMembersRouteState([
   setLocalAgentId: React.Dispatch<React.SetStateAction<string | null>>,
   setError: React.Dispatch<React.SetStateAction<string | null>>,
   profileRetryGeneration: number,
-  surface: WorkspaceView | null,
   setWorking: React.Dispatch<React.SetStateAction<MembersAction | null>>,
-  setPickerOpen: React.Dispatch<React.SetStateAction<boolean>>,
-  setPairCommand: React.Dispatch<React.SetStateAction<string | null>>,
-  requestedActionHandledRef: React.RefObject<boolean>,
-  requestedAction: string | undefined,
-  memberQuery: string,
-  setRosterLoading: React.Dispatch<React.SetStateAction<boolean>>,
-  rosterLoading: boolean,
   selectedAgent: AgentDetailView | null,
   ownsSelectedAgent: boolean,
   editingAgentSoul: boolean,
@@ -78,39 +65,27 @@ export function useMembersRouteState([
   setProfileRetryGeneration: React.Dispatch<React.SetStateAction<number>>,
   setAgentHandleDraft: (update: string | ((previous: string) => string)) => void,
   setAgentSoulDraft: (update: string | ((previous: string) => string)) => void,
-  params: { communityId?: string | string[]; roomId?: string | string[]; action?: string | string[]; },
+  params: { communityId?: string | string[]; roomId?: string | string[]; },
   openModelAxis: ModelAxisKind | null,
   modelSearchQuery: string,
   setModelSearchQuery: (update: string | ((previous: string) => string)) => void,
   modelAppliesNote: ModelAxisKind | null,
   modelAxisError: ModelAxisKind | null,
   selectedAgentOwnerByline: string | undefined,
-  theme: ReturnType<typeof useTheme>,
   accessError: string | null,
   yoloError: string | null,
-  insets: import("react-native-safe-area-context/lib/typescript/src/SafeArea.types").EdgeInsets,
-  rosterQuery: string,
-  desktop: boolean,
-  setMemberQuery: (update: string | ((previous: string) => string)) => void,
-  pickerOpen: boolean,
-  pairCommand: string | null,
 ] {
 
   const focused = useSurfaceFocus();
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
   useLatencyRouteFrame('/beeline/members');
-  const desktop = useIsDesktop();
-  const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     communityId?: string | string[];
     roomId?: string | string[];
-    action?: string | string[];
   }>();
   const navigation = useNavigation();
   const workspaceId = workspaceIdOverride ?? first(params.communityId);
-  const requestedAction = first(params.action);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [relayUrl, setRelayUrl] = useState<string | null>(null);
   const [localAgentId, setLocalAgentId] = useState<string | null>(null);
@@ -185,16 +160,8 @@ export function useMembersRouteState([
   const [accessError, setAccessError] = useState<string | null>(null);
   const [retryGeneration, setRetryGeneration] = useState(0);
   const [profileRetryGeneration, setProfileRetryGeneration] = useState(0);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pairCommand, setPairCommand] = useState<string | null>(null);
-  const [memberQuery, setMemberQuery] = useTextDraft(`member-search:${workspaceId}`, '');
-  // Search selection is local; its ordered pages and rows live in the records.
-  const [rosterQuery, setRosterQuery] = useState('');
-  const [rosterLoading, setRosterLoading] = useState(false);
-  const readWorkspaceRef = useRef<(() => Promise<void>) | null>(null);
   const agentRequestGenerationRef = useRef(0);
   const allowProfileNavigationRef = useRef(false);
-  const requestedActionHandledRef = useRef(false);
   const waitingForEffortCatalogRef = useRef(false);
   const latestConfigVersionRef = useRef<string | undefined>(undefined);
   const pendingConfigWriteRef = useRef(false);
@@ -206,7 +173,6 @@ export function useMembersRouteState([
     identity && relayUrl && workspaceId
       ? workspaceRecordScope(relayUrl, identity.publicKey, workspaceId)
       : null;
-  useWorkspaceRecords(recordScope);
   const selectedAgentOwnerByline = selectedAgent?.owner
     ? ownerByline(selectedAgent.owner)
     : undefined;
@@ -300,19 +266,17 @@ export function useMembersRouteState([
       stop?.();
     };
   }, [focused, identity, relayUrl, agentId]);
-return [
-    identity, relayUrl, recordScope, setRosterQuery, workspaceId, focused, setIdentity, setRelayUrl,
-    focusedRef, setWorkspaceError, readWorkspaceRef, agentRequestGenerationRef, retryGeneration,
+  return [
+    identity, relayUrl, recordScope, workspaceId, focused, setIdentity, setRelayUrl,
+    focusedRef, setWorkspaceError, agentRequestGenerationRef, retryGeneration,
     setSelectedAgent, setEditingAgentSoul, setOpenModelAxis, setModelAppliesNote, setYoloError,
-    setAccessError, setLocalAgentId, setError, profileRetryGeneration, surface, setWorking,
-    setPickerOpen, setPairCommand, requestedActionHandledRef, requestedAction, memberQuery,
-    setRosterLoading, rosterLoading, selectedAgent, ownsSelectedAgent, editingAgentSoul,
+    setAccessError, setLocalAgentId, setError, profileRetryGeneration, setWorking,
+    selectedAgent, ownsSelectedAgent, editingAgentSoul,
     allowProfileNavigationRef, handleDraft, soulDraft, agentHandleDraft, agentSoulDraft, navigation,
     pendingConfigWriteRef, applyAgentReceipt, finishConfigWrite, modelAppliesTimerRef,
     setModelAxisError, waitingForEffortCatalogRef, canRemoveSelectedAgent, error, workspaceError,
     working, setRetryGeneration, setProfileRetryGeneration, setAgentHandleDraft, setAgentSoulDraft,
     params, openModelAxis, modelSearchQuery, setModelSearchQuery, modelAppliesNote, modelAxisError,
-    selectedAgentOwnerByline, theme, accessError, yoloError, insets, rosterQuery, desktop,
-    setMemberQuery, pickerOpen, pairCommand,
+    selectedAgentOwnerByline, accessError, yoloError,
   ];
 }

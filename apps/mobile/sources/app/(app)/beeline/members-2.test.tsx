@@ -1,11 +1,14 @@
-import { WORKSPACE, VIEWER, OWNER, AGENT, state, liveListeners, roomView, modal, navigation, client, phoneOperation, chevronDirections, baseWorkspace, baseAgent, create, render, press, openAgentProfile, openAgentManagement, fixtureScope1, fixtureScope2 } from "../../../test/fixtures/members.test-support";
+import { WORKSPACE, VIEWER, OWNER, AGENT, state, liveListeners, roomView, modal, navigation, client, phoneOperation, chevronDirections, baseWorkspace, baseAgent, create, render, press, openAgentProfile, openAgentManagement, fixtureScope1, fixtureScope2, routeParams } from "../../../test/fixtures/members.test-support";
 import * as React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { textDraftKey } from '@/buzz/text-draft-store';
 import { StyleSheet } from 'react-native';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import MembersScreen from './members';
-import { router } from 'expo-router';
+import AgentProfileRoute from './agent-profile';
+import { Redirect, router } from 'expo-router';
 
 describe('Members workspace management', () => {
 const scope1 = fixtureScope1();
@@ -25,6 +28,28 @@ const scope1 = fixtureScope1();
     await openAgentProfile(renderer);
     expect(renderer.root.findByProps({ testID: 'agent-profile-soul' }).props.children).toBe(
       state.agent.seededSoul,
+    );
+  });
+
+  it('forwards a legacy add-agent link to People without running roster or pairing work in the profile', async () => {
+    routeParams.action = 'add-agent';
+    await AsyncStorage.setItem(textDraftKey('test-viewer', `member-search:${WORKSPACE}`), JSON.stringify('clara'));
+    const renderer = await render();
+    expect(renderer.root.findByType(Redirect).props.href).toEqual({
+      pathname: '/beeline/people',
+      params: { communityId: WORKSPACE, action: 'add-agent' },
+    });
+
+    await act(async () => { renderer.update(<AgentProfileRoute />); });
+    expect(renderer.root.findByProps({ testID: 'agent-profile' })).toBeDefined();
+    expect.soft(client.createAgentPairingCode).not.toHaveBeenCalled();
+    expect.soft(roomView.workspaceMembers).not.toHaveBeenCalled();
+
+    await press(renderer, 'agent-profile-message');
+    expect(client.resolveDirectMessage).toHaveBeenCalledWith(WORKSPACE, AGENT);
+    expect(router.navigate).toHaveBeenCalledWith(
+      { pathname: '/beeline/chat/[channelId]', params: { channelId: 'dm-room' } },
+      { dangerouslySingular: true },
     );
   });
 

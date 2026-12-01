@@ -4,11 +4,11 @@ import { RoomViewClient } from '@/sync/transport/room-view-client';
 import { USAGE_REFRESH_CLIENT_TIMEOUT_MS } from './usage-cell';
 import { useMembersRouteState } from '@/app/(app)/beeline/useMembersRouteState';
 import { useMembersReads } from '@/app/(app)/beeline/useMembersReads';
-import { useMembersMembership } from '@/app/(app)/beeline/useMembersMembership';
 import { useMembersSoul } from '@/app/(app)/beeline/useMembersSoul';
 import { useMembersConfiguration } from '@/app/(app)/beeline/useMembersConfiguration';
 import { useMembersPresentation } from '@/app/(app)/beeline/useMembersPresentation';
 import { agentSoulCopy, first } from '@/app/(app)/beeline/members';
+import { useAgentProfileMessage } from '@/app/(app)/beeline/useMembersMembership';
 import type { AgentVoiceApi } from './AgentVoice';
 
 /**
@@ -18,33 +18,27 @@ import type { AgentVoiceApi } from './AgentVoice';
  */
 export function useAgentProfile(agentId: string, workspaceId: string | undefined, close: () => void, roomId?: string) {
     const [
-        identity, relayUrl, recordScope, setRosterQuery, resolvedWorkspaceId, focused, setIdentity, setRelayUrl,
-        focusedRef, setWorkspaceError, readWorkspaceRef, agentRequestGenerationRef, retryGeneration,
+        identity, relayUrl, recordScope, resolvedWorkspaceId, focused, setIdentity, setRelayUrl,
+        focusedRef, setWorkspaceError, agentRequestGenerationRef, retryGeneration,
         setSelectedAgent, setEditingAgentSoul, setOpenModelAxis, setModelAppliesNote, setYoloError,
-        setAccessError, setLocalAgentId, setError, profileRetryGeneration, surface, setWorking,
-        setPickerOpen, setPairCommand, requestedActionHandledRef, requestedAction, memberQuery,
-        setRosterLoading, rosterLoading, selectedAgent, ownsSelectedAgent, editingAgentSoul,
+        setAccessError, setLocalAgentId, setError, profileRetryGeneration, setWorking,
+        selectedAgent, ownsSelectedAgent, editingAgentSoul,
         allowProfileNavigationRef, handleDraft, soulDraft, agentHandleDraft, agentSoulDraft, navigation,
         pendingConfigWriteRef, applyAgentReceipt, finishConfigWrite, modelAppliesTimerRef,
         setModelAxisError, waitingForEffortCatalogRef, canRemoveSelectedAgent, error, workspaceError,
         working, , , setAgentHandleDraft, setAgentSoulDraft,
         params, openModelAxis, modelSearchQuery, setModelSearchQuery, modelAppliesNote, modelAxisError,
-        selectedAgentOwnerByline, , accessError, yoloError,
+        selectedAgentOwnerByline, accessError, yoloError,
     ] = useMembersRouteState([workspaceId, agentId]);
     const [handleError, setHandleError] = useState<string | null>(null);
-    const [writeClient, readMemberPage, applyMemberPage, closeAgentSettings] = useMembersReads([
-        identity, relayUrl, recordScope, setRosterQuery, resolvedWorkspaceId, focused, agentId,
-        setIdentity, setRelayUrl, focusedRef, setWorkspaceError, readWorkspaceRef,
+    const [writeClient, closeAgentSettings] = useMembersReads([
+        identity, relayUrl, resolvedWorkspaceId, focused, agentId,
+        setIdentity, setRelayUrl, focusedRef, setWorkspaceError,
         agentRequestGenerationRef, retryGeneration, setSelectedAgent, setEditingAgentSoul,
         setOpenModelAxis, setModelAppliesNote, setYoloError, setAccessError, setLocalAgentId, setError,
         profileRetryGeneration,
     ]);
-    const [messagePerson] = useMembersMembership([
-        surface, resolvedWorkspaceId, relayUrl, setWorking, setError, writeClient, setPickerOpen,
-        setSelectedAgent, setPairCommand, focused, requestedActionHandledRef, requestedAction, identity,
-        memberQuery, setRosterQuery, setRosterLoading, readMemberPage, applyMemberPage, rosterLoading,
-        recordScope,
-    ]);
+    const messagePerson = useAgentProfileMessage(identity, resolvedWorkspaceId, setError);
     const [closeAgentProfile, messageSelectedAgent, , beginAgentSoulEdit, saveAgentSoul] = useMembersSoul([
         identity, resolvedWorkspaceId, selectedAgent, ownsSelectedAgent, editingAgentSoul,
         allowProfileNavigationRef, handleDraft, soulDraft, setEditingAgentSoul, agentHandleDraft,
@@ -59,7 +53,7 @@ export function useAgentProfile(agentId: string, workspaceId: string | undefined
         closeAgentSettings, agentId, close,
     ]);
     const [modelAxes, displayedError, busy] = useMembersPresentation([
-        selectedAgent, error, workspaceError, working, surface, resolvedWorkspaceId,
+        selectedAgent, error, workspaceError, working,
     ]);
     const voiceRoomId = roomId ?? first(params.roomId);
     const voiceApi: AgentVoiceApi | undefined = identity && relayUrl && resolvedWorkspaceId ? {

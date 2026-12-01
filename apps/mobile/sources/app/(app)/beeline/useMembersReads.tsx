@@ -7,16 +7,12 @@ import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-sto
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { BuzzRigTransport } from '@/sync/transport';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
-import { recordWorkspacePage } from '@/buzz/workspace-records';
 import { watchWorkspace } from '@/buzz/workspace-watch';
-import { currentSurfaceStamp } from '@/buzz/surface-clock';
 import { ModelAxisKind } from './members';
 
 type Props = [
   identity: Identity | null,
   relayUrl: string | null,
-  recordScope: string | null,
-  setRosterQuery: React.Dispatch<React.SetStateAction<string>>,
   workspaceId: string | undefined,
   focused: boolean,
   profileAgentId: string | undefined,
@@ -24,7 +20,6 @@ type Props = [
   setRelayUrl: React.Dispatch<React.SetStateAction<string | null>>,
   focusedRef: React.RefObject<boolean>,
   setWorkspaceError: React.Dispatch<React.SetStateAction<string | null>>,
-  readWorkspaceRef: React.RefObject<(() => Promise<void>) | null>,
   agentRequestGenerationRef: React.RefObject<number>,
   retryGeneration: number,
   setSelectedAgent: (value: AgentDetailView | null) => void,
@@ -38,15 +33,13 @@ type Props = [
   profileRetryGeneration: number,
 ];
 export function useMembersReads([
-  identity, relayUrl, recordScope, setRosterQuery, workspaceId, focused, profileAgentId,
-  setIdentity, setRelayUrl, focusedRef, setWorkspaceError, readWorkspaceRef,
+  identity, relayUrl, workspaceId, focused, profileAgentId,
+  setIdentity, setRelayUrl, focusedRef, setWorkspaceError,
   agentRequestGenerationRef, retryGeneration, setSelectedAgent, setEditingAgentSoul,
   setOpenModelAxis, setModelAppliesNote, setYoloError, setAccessError, setLocalAgentId, setError,
   profileRetryGeneration,
 ]: Props): [
   writeClient: () => Promise<import("@beeline/buzz-client").BuzzClient & { refreshAgentModelCatalog(workspaceId: string, agentId: string): Promise<unknown>; }>,
-  readMemberPage: (input: { q?: string; kind?: "human" | "agent"; offset?: number; }) => Promise<{ query: string; stamp: number; viewer?: import("@beeline/api-contract/phone").RoomViewer; members: readonly import("@beeline/api-contract/phone").RoomViewMember[]; agents: readonly import("@beeline/api-contract/phone").WorkspaceAgentView[]; grants?: readonly import("@beeline/api-contract/phone").WorkspaceMemberGrantView[]; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; }>,
-  applyMemberPage: (page: Awaited<ReturnType<(input: { q?: string; kind?: "human" | "agent"; offset?: number; }) => Promise<{ query: string; stamp: number; viewer?: import("@beeline/api-contract/phone").RoomViewer; members: readonly import("@beeline/api-contract/phone").RoomViewMember[]; agents: readonly import("@beeline/api-contract/phone").WorkspaceAgentView[]; grants?: readonly import("@beeline/api-contract/phone").WorkspaceMemberGrantView[]; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; }>>>, kind: "human" | "agent" | undefined, append: boolean) => void,
   closeAgentSettings: () => void,
 ] {
 
@@ -57,36 +50,6 @@ export function useMembersReads([
     return client as typeof client & {
       refreshAgentModelCatalog(workspaceId: string, agentId: string): Promise<unknown>;
     };
-  };
-
-  const applyMemberPage = (
-    page: Awaited<ReturnType<typeof readMemberPage>>,
-    kind: 'human' | 'agent' | undefined,
-    append: boolean,
-  ) => {
-    if (recordScope)
-      recordWorkspacePage(recordScope, page, {
-        query: page.query,
-        kind,
-        append,
-        stamp: page.stamp,
-      });
-    setRosterQuery(page.query);
-  };
-
-  const readMemberPage = async (input: {
-    q?: string;
-    kind?: 'human' | 'agent';
-    offset?: number;
-  }) => {
-    if (!identity || !relayUrl || !workspaceId) throw new Error('Workspace identity is unavailable');
-    // A removal or receipt recorded while this page is in flight is newer than it.
-    const stamp = currentSurfaceStamp();
-    const page = await new RoomViewClient({ baseUrl: relayUrl, identity }).workspaceMembers(
-      workspaceId,
-      input,
-    );
-    return { ...page, query: input.q ?? '', stamp };
   };
 
   useEffect(() => {
@@ -134,9 +97,7 @@ export function useMembersReads([
       );
       setRelayUrl(nextRelayUrl);
 
-      // Every Members instance (the list under an agent profile included)
-      // paints the one shared entry; rows and totals read the shared records,
-      // which hear every write of this entry.
+      // Keep the Workspace entry current for the profile's removal permissions.
       const http = new RoomViewClient({ baseUrl: nextRelayUrl, identity: nextIdentity });
       readWorkspace = async () => {
         if (cancelled) return;
@@ -155,7 +116,6 @@ export function useMembersReads([
           if (!cancelled) setWorkspaceError(appReadErrorCopy(reason));
         }
       };
-      readWorkspaceRef.current = readWorkspace;
       const watch = watchWorkspace(
         nextIdentity,
         nextRelayUrl,
@@ -174,8 +134,6 @@ export function useMembersReads([
       cancelled = true;
       agentRequestGenerationRef.current += 1;
       stopWatch?.();
-      readWorkspaceRef.current = null;
-      setRosterQuery('');
     };
   }, [focused, retryGeneration, workspaceId, profileAgentId]);
 
@@ -225,7 +183,5 @@ export function useMembersReads([
       agentRequestGenerationRef.current += 1;
     };
   }, [focused, profileAgentId, identity, relayUrl, workspaceId, profileRetryGeneration]);
-return [
-    writeClient, readMemberPage, applyMemberPage, closeAgentSettings,
-  ];
+  return [writeClient, closeAgentSettings];
 }

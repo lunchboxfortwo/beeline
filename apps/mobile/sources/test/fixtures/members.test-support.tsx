@@ -94,7 +94,7 @@ export { navigation };
 const platform = vi.hoisted(() => ({ OS: 'ios' }));
 export { platform };
 
-const routeParams = vi.hoisted(() => ({
+const routeParams = vi.hoisted((): { communityId: string; agentId: string; action?: string } => ({
   communityId: '11111111-1111-4111-8111-111111111111',
   agentId: 'd'.repeat(64),
 }));
@@ -627,6 +627,7 @@ beforeEach(() => {
   profileLane.mode='legacy';profileLane.view=null;profileLane.listeners.clear();
   profileLane.acquire.mockImplementation(()=>({current:()=>profileLane.view,release:()=>{},subscribe:(wake:()=>void)=>{profileLane.listeners.add(wake);return()=>profileLane.listeners.delete(wake);}}));
   platform.OS = 'ios';
+  delete routeParams.action;
   navigation.beforeRemove = null;
   state.workspace = baseWorkspace();
   state.agent = baseAgent();
