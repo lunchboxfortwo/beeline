@@ -65,7 +65,7 @@ export async function peerReplyBatchFlags(
   const hasNonAgent = routes.some((route) => !route.from.agent || !agentSenders.has(route.from.agent));
   const allFromSameAgent = !hasNonAgent && senderIds.length === 1 && returnRooms.size === 1;
   return {
-    suppressCrossRoom: hasNonAgent && returnRooms.size > 1,
+    suppressCrossRoom: returnRooms.size > 1,
     allowPill: allFromSameAgent,
   };
 }
