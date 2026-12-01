@@ -86,8 +86,10 @@ export function startDesktopNotifications(): () => void {
     // Each parent's corner summary as last read, so a change re-reads only that parent.
     const cornerKeys = new Map<string, string>();
     let watchKey = '';
+    let initialReadDone = false;
     let refreshing = false;
     let pendingRefresh = false;
+    let reconnectReadPending = false;
     let following = false;
     let pendingFollow = false;
     // A Room's corner count lives in the corner store, so its changes follow too.
@@ -203,14 +205,17 @@ export function startDesktopNotifications(): () => void {
     }
 
     /** Read the Workspace list, hold each Workspace's Room list, and read each once more. */
-    async function refresh() {
+    async function refresh(coalesceReconnect = false) {
       if (refreshing) {
+        if (coalesceReconnect && reconnectReadPending) return;
         pendingRefresh = true;
         return;
       }
       refreshing = true;
+      reconnectReadPending = coalesceReconnect;
       try {
         const workspaces = await reader.workspaces();
+        reconnectReadPending = false;
         if (disposed || current !== generation) return;
         const ids = new Set(workspaces.workspaces.map((workspace) => workspace.id));
         for (const [id, list] of lists) {
@@ -239,6 +244,7 @@ export function startDesktopNotifications(): () => void {
         report(error);
       } finally {
         refreshing = false;
+        reconnectReadPending = false;
         if (pendingRefresh && !disposed && current === generation) {
           pendingRefresh = false;
           void refresh();
@@ -314,8 +320,11 @@ export function startDesktopNotifications(): () => void {
 
     const workspaceStop = await live.register([], (event) => {
       if (!invalidatesWorkspaceList(event)) return;
-      if (event.monolithLive.type === 'invalidate' && event.monolithLive.reason === 'reconnect') return;
-      void refresh();
+      const isReconnect = event.monolithLive.type === 'invalidate' && event.monolithLive.reason === 'reconnect';
+      // Drop pre-open reconnect invalidations because subscribeConnected covers them,
+      // while keeping on-socket recovery (such as server missed-updates frames).
+      if (isReconnect && (!initialReadDone || !live.commandState().ready)) return;
+      void refresh(isReconnect);
     });
     if (disposed || current !== generation) {
       workspaceStop();
@@ -327,10 +336,9 @@ export function startDesktopNotifications(): () => void {
     // one exception is a genuine reconnect, where the socket itself may have
     // missed events while it was down — a single covering re-read then, not
     // a recurring timer, is what reconciles it.
-    let initialReadDone = false;
     stopConnected = live.subscribeConnected(() => {
       if (!initialReadDone || disposed || current !== generation) return;
-      void refresh().catch(report);
+      void refresh(true);
     });
     await refresh();
     initialReadDone = true;
