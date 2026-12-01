@@ -23,7 +23,7 @@ export type PeerReplyWakeOutput =
  * Build one informational `reply` wake for the sending agent when a thread turn
  * triggered by another agent's `message(type:"normal")` or repo-less
  * `open_thread` (`corner_objective`) finishes with normal turn output (or a
- * hosted failure) and did not already send a reply, blocker, or message back
+ * failure) and did not already send a reply, blocker, or message back
  * to that sender.
  */
 export async function peerReplyWakeInput(
@@ -33,9 +33,9 @@ export async function peerReplyWakeInput(
 ): Promise<(AgentCommandInput & { audienceId: string; allowArchivedOrigin: true }) | undefined> {
   const payload = item.private_payload;
   const isCornerObjective = item.reason === 'corner_objective';
+  const failedOrder = output.kind === 'failed' && item.reason === 'order' && payload?.kind === 'order';
   if (
-    (item.reason !== 'message' && !isCornerObjective) ||
-    payload?.kind !== 'message' ||
+    (!failedOrder && ((item.reason !== 'message' && !isCornerObjective) || payload?.kind !== 'message')) ||
     payload.reportStatus ||
     payload.automatic ||
     payload.selfWake ||
@@ -60,7 +60,7 @@ export async function peerReplyWakeInput(
   const eligible = (await db.query<{ ok: boolean }>(
     `SELECT true ok
      FROM rooms origin
-     JOIN rooms parent ON parent.id=origin.parent_id
+     LEFT JOIN rooms parent ON parent.id=origin.parent_id
      JOIN rooms destination ON destination.id=$2 AND destination.archived_at IS NULL
      JOIN identities sender ON sender.id=$3 AND sender.kind='agent'
      JOIN memberships member
@@ -75,6 +75,7 @@ export async function peerReplyWakeInput(
        LIMIT 1
      ) latest_brief ON true
      WHERE origin.id=$1
+       AND (origin.parent_id IS NOT NULL OR $8::boolean)
        AND (
          NOT $7::boolean
          OR latest_brief.repository_work='false'
@@ -101,7 +102,8 @@ export async function peerReplyWakeInput(
            )
        )
      LIMIT 1`,
-    [item.room_id, sender.place, sender.agent, batchIds, item.id, invocationId, isCornerObjective],
+    [item.room_id, sender.place, sender.agent, batchIds, item.id, invocationId,
+      isCornerObjective && output.kind === 'answer', output.kind === 'failed'],
   )).rows[0];
   if (!eligible) return undefined;
   if (output.kind === 'failed') await ensureSystemIdentity(db);

@@ -14,7 +14,7 @@ export interface StoredAnswer {
   /** Empty text alone does not acknowledge an unanswered queue item. */
   readonly text: string;
   readonly failureReason?: string;
-  /** The harness ended; unanswered requests remain owed. */
+  /** The harness ended and this receipt closes the recorded invocation. */
   readonly harnessEnded?: boolean;
   /** A successful empty return can acknowledge a scheduled wake on replay. */
   readonly silentCompletion?: boolean;

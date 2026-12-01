@@ -502,8 +502,10 @@ export type ReactToRoomMessageInput = RoomInput & {
 
 export type PostRoomMessageInput = TurnOutputAuthority &
   RoomInput & {
-    /** Helper closing receipt; unanswered requests remain owed. */
+    /** Helper closing receipt. */
     readonly harnessEnded?: boolean;
+    /** An ended invocation's diagnostic when it could not answer its request. */
+    readonly failureReason?: string;
     /** The harness completed without output, so a scheduled wake may close quietly. */
     readonly silentCompletion?: boolean;
     /** The helper is answering a person-tagged turn with the provider's terminal error text. */

@@ -34,7 +34,7 @@ import { Input,id,seconds } from './values.js';
     const accepted = await ctx.database.transaction(async db => {
       if (input.invocation && !await currentAgentInvocation(db, agentId, input.roomId, input.invocation)) return false;
       await db.query(`SELECT beeline_record_agent_answer(id,$4,$5) FROM agent_commands
-        WHERE room_id=$1 AND turn_request_id=$2 AND agent_id=$3`,
+        WHERE room_id=$1 AND turn_request_id=$2 AND agent_id=$3 AND report_outcome IS DISTINCT FROM 'failed'`,
         [input.roomId,input.requestId,agentId,input.outcome === 'failed' || input.outcome === 'stopped',input.reason ?? null]);
       await db.query(`UPDATE agent_turns SET tool_calls=COALESCE($4,tool_calls),
         input_tokens=COALESCE($5,input_tokens),output_tokens=COALESCE($6,output_tokens)

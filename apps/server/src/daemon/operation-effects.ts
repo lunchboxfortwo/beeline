@@ -3,7 +3,7 @@ import { assertAgentPlaceReset } from '../agent-place-reset.js';
 import { normalizeAgentApprovalIntent } from '../tray-approval-ask.js';
 import { isBeelineGuideName } from '@beeline/api-contract/beeline-guides';
 import { workflowOutputBindingCtes } from '../workflow-step-output.js';
-import { endAgentTurn, failHostedAgentTurn } from '../agent-turn-end.js';
+import { endAgentTurn, failAgentTurn } from '../agent-turn-end.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { clearOwedMention, mentionReplyKey } from '../owed-mentions.js';
 import { postRepositoryOnboarding } from '../repository-onboarding.js';
@@ -147,7 +147,7 @@ export async function startAgentTurnOperation<Name extends keyof DaemonOperation
               await db.query(`INSERT INTO agent_turns(room_id,request_id,agent_id,status)
                 VALUES($1,$2,$3,'working') ON CONFLICT(room_id,request_id,agent_id) DO NOTHING`,
                 [request.roomId, request.requestId, authenticatedAgentId]);
-              await failHostedAgentTurn(db, current, authenticatedAgentId, reason);
+              await failAgentTurn(db, current, authenticatedAgentId, reason);
             });
           }
           ctx.live.publish({ type: 'invalidate', roomId: request.roomId, reason: 'message', agentId: authenticatedAgentId });

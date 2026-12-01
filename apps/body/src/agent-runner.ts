@@ -35,6 +35,7 @@ import { workspaceAssetRoot } from './workspace-assets.js';
 import { prepareWorkspace } from './workspace-checkout.js';
 
 const SESSION_IDLE_MS = resolveSessionIdleMs();
+const EMPTY_ANSWER_REASON = 'Agent harness ended without a public answer';
 
 function isCancelledTurn(error: unknown): boolean {
   return error instanceof DaemonApiError && error.status === 409 && error.code === 'command turn cancelled';
@@ -521,9 +522,11 @@ export class AgentRunner {
       const pendingBatch = batch.filter((next) =>
         this.latest.some((listed) => listed.id === next.id),
       );
-      const providerError = pendingBatch[0]?.reason === 'human_tag' && answer.providerError
-        ? redactToolDetail(answer.providerError)
-        : undefined;
+      const providerError = answer.providerError && redactToolDetail(answer.providerError).slice(0, 2_000);
+      const failureReason = providerError || (!answer.text && answer.stopReason !== 'cancelled'
+        ? EMPTY_ANSWER_REASON : undefined);
+      const taggedProviderError = pendingBatch.some(next => next.reason === 'human_tag') ? providerError : undefined;
+      const replyText = providerError ? taggedProviderError ?? '' : answer.text;
       const silentCompletion = !providerError && !answer.text && answer.stopReason === 'end_turn' &&
         pendingBatch.some((next) => next.reason === 'schedule');
       if (pendingBatch.length || this.completed.has(item.id))
@@ -535,9 +538,10 @@ export class AgentRunner {
           resetId: place.resetId,
           ...(!pendingBatch.length ? { finishesAnsweredItem: true } : {}),
           queuedRequestIds: pendingBatch.slice(1).map((next) => next.id),
-          text: providerError ?? answer.text,
+          text: replyText,
           harnessEnded: true,
-          ...(providerError ? { providerError: true } : {}),
+          ...(taggedProviderError ? { providerError: true } : {}),
+          ...(failureReason ? { failureReason } : {}),
           ...(silentCompletion ? { silentCompletion: true } : {}),
           ...steps,
         });
@@ -751,6 +755,7 @@ export class AgentRunner {
           ...(answer.harnessEnded ? { harnessEnded: true } : {}),
           ...(answer.silentCompletion ? { silentCompletion: true } : {}),
           ...(answer.providerError ? { providerError: true } : {}),
+          ...(answer.failureReason ? { failureReason: answer.failureReason } : {}),
           ...(answer.invocation ? { invocation: answer.invocation } : {}),
           ...(answer.queuedRequestIds?.length ? { queuedRequestIds: answer.queuedRequestIds } : {}),
           ...(answer.steps ? { steps: answer.steps } : {}),
@@ -785,7 +790,7 @@ export class AgentRunner {
                   requestId: item.turnRequestId,
                   resetId: answer.resetId ?? null,
                   available: false,
-                  failureReason: answer.failureReason ?? 'Agent harness ended without a public answer',
+                  failureReason: answer.failureReason ?? EMPTY_ANSWER_REASON,
                 });
             // Pending schedules and personal requests can run on the next delivery.
             await this.answers.remove(answer);
