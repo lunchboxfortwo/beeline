@@ -1,6 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { AddressInfo, createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readThumbhash } from '@beeline/api-contract/phone';
@@ -471,61 +474,96 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
   });
 
   it('executes preview decoding behind an OS network-denied boundary with empty env and fails closed when unavailable', async () => {
-    const boundary = detectNetworkDeniedBoundary(true);
-    expect(boundary).not.toBeNull();
+    const previousV8Coverage = process.env.NODE_V8_COVERAGE;
+    const coverageDir = mkdtempSync(join(tmpdir(), 'preview-v8-coverage-'));
+    process.env.NODE_V8_COVERAGE = coverageDir;
 
-    let serverConnections = 0;
-    const localServer = createNetServer((socket) => {
-      serverConnections += 1;
-      socket.destroy();
-    });
-    const localPort = await new Promise<number>((resolve) =>
-      localServer.listen(0, '127.0.0.1', () => resolve((localServer.address() as AddressInfo).port)),
-    );
-    try {
-      const probeScript = `
-        import net from 'node:net';
-        const attempt = (host, port) => new Promise((resolve) => {
-          const s = net.connect(port, host);
-          s.once('connect', () => { s.destroy(); resolve('CONNECTED'); });
-          s.once('error', (err) => resolve(err.code || 'ERROR'));
-        });
-        const localErr = await attempt('127.0.0.1', ${localPort});
-        const remoteErr = await attempt('1.1.1.1', 80);
-        process.stdout.write(JSON.stringify({
-          envKeys: Object.keys(process.env),
-          localErr,
-          remoteErr,
-        }));
-      `;
-      const { command, args } = buildPreviewBoundaryCommand(boundary!, probeScript);
-      const probe = spawnSync(command, args, { env: {}, encoding: 'utf8', timeout: 5_000 });
-      expect(probe.status).toBe(0);
-      const result = JSON.parse(probe.stdout) as {
-        envKeys: string[];
-        localErr: string;
-        remoteErr: string;
-      };
-      expect(result.envKeys).toEqual([]);
-      expect(result.localErr).not.toBe('CONNECTED');
-      expect(result.remoteErr).not.toBe('CONNECTED');
-      expect(serverConnections).toBe(0);
-    } finally {
-      await new Promise<void>((resolve) => localServer.close(() => resolve()));
-    }
-
-    // Fail-closed: worker with no verified OS network boundary declines decoding.
-    const failClosedWorker = new ObjectPreviewWorker({ boundary: null });
     const tinyPng = await sharp({
       create: { width: 16, height: 16, channels: 3, background: { r: 10, g: 20, b: 30 } },
     })
       .png()
       .toBuffer();
+
+    try {
+      const boundary = detectNetworkDeniedBoundary(true);
+      expect(boundary).not.toBeNull();
+
+      let serverConnections = 0;
+      const localServer = createNetServer((socket) => {
+        serverConnections += 1;
+        socket.destroy();
+      });
+      const localPort = await new Promise<number>((resolve) =>
+        localServer.listen(0, '127.0.0.1', () => resolve((localServer.address() as AddressInfo).port)),
+      );
+      const coverageWorker = new ObjectPreviewWorker({ boundary: boundary! });
+      try {
+        const probeScript = `
+          import net from 'node:net';
+          const attempt = (host, port) => new Promise((resolve) => {
+            const s = net.connect(port, host);
+            s.once('connect', () => { s.destroy(); resolve('CONNECTED'); });
+            s.once('error', (err) => resolve(err.code || 'ERROR'));
+          });
+          const localErr = await attempt('127.0.0.1', ${localPort});
+          const remoteErr = await attempt('1.1.1.1', 80);
+          process.stdout.write(JSON.stringify({
+            envKeys: Object.keys(process.env),
+            localErr,
+            remoteErr,
+          }));
+        `;
+        const { command, args } = buildPreviewBoundaryCommand(boundary!, probeScript);
+        const probe = spawnSync(command, args, { env: {}, encoding: 'utf8', timeout: 5_000 });
+        expect(probe.status).toBe(0);
+        const result = JSON.parse(probe.stdout) as {
+          envKeys: string[];
+          localErr: string;
+          remoteErr: string;
+        };
+        expect(result.envKeys).toEqual([]);
+        expect(result.localErr).not.toBe('CONNECTED');
+        expect(result.remoteErr).not.toBe('CONNECTED');
+        expect(serverConnections).toBe(0);
+
+        // Raster and document decoding still succeed cleanly when NODE_V8_COVERAGE is active in the parent.
+        const raster = await coverageWorker.generate({
+          bytes: tinyPng,
+          mimeType: 'image/png',
+          title: 'tiny.png',
+        });
+        expect(raster).toMatchObject({ width: 16, height: 16 });
+        expect(readThumbhash(raster?.thumbhash)).toBe(raster?.thumbhash);
+
+        const doc = await coverageWorker.generate({
+          bytes: Buffer.from('# Isolated Preview\n\nDecoded with empty env.'),
+          mimeType: 'text/markdown',
+          title: 'notes.md',
+        });
+        expect(doc).toMatchObject({ width: 640, height: 400 });
+        expect(readThumbhash(doc?.thumbhash)).toBe(doc?.thumbhash);
+        expect(doc?.preview?.mimeType).toBe('image/webp');
+        expect(readdirSync(coverageDir)).toEqual([]);
+      } finally {
+        await coverageWorker.close();
+        await new Promise<void>((resolve) => localServer.close(() => resolve()));
+      }
+    } finally {
+      if (previousV8Coverage === undefined) {
+        delete process.env.NODE_V8_COVERAGE;
+      } else {
+        process.env.NODE_V8_COVERAGE = previousV8Coverage;
+      }
+      rmSync(coverageDir, { recursive: true, force: true });
+    }
+
+    // Fail-closed: worker with no verified OS network boundary declines decoding.
+    const failClosedWorker = new ObjectPreviewWorker({ boundary: null });
     expect(
       await failClosedWorker.generate({ bytes: tinyPng, mimeType: 'image/png', title: 'tiny.png' }),
     ).toBeNull();
     await failClosedWorker.close();
-  });
+  }, 15_000);
 
   it('recovers pending uploads on startup and retries transient refill query failures with backoff', async () => {
     // Pause the fixture scheduler so our pre-restart upload stays pending in `objects`.
