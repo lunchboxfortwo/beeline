@@ -32,19 +32,28 @@ const mocks = vi.hoisted(() => {
       if (revoked.has(this.uri)) throw new Error('permission denied');
       created.push({ name, mimeType });
       // A document provider renames on a clash, as Android does.
+      const taken = this.info().files;
       let unique = name;
-      for (let n = 1; files.has(`${this.uri}/${unique}`); n += 1) unique = name.replace(/(\.[^.]+)?$/, ` (${n})$1`);
-      const file = new File(this, unique);
+      for (let n = 1; taken.includes(unique); n += 1) unique = name.replace(/(\.[^.]+)?$/, ` (${n})$1`);
+      // Some providers use opaque document ids, not names, in the URI.
+      const file = provider.opaqueIds ? new File(this, 'document', String(provider.nextId++)) : new File(this, unique);
+      displayNames.set(file.uri, unique);
       files.set(file.uri, new Uint8Array());
       return file;
+    }
+    info() {
+      const names = [...files.keys()].filter((key) => key.startsWith(`${this.uri}/`)).map((key) => displayNames.get(key) ?? key.split('/').pop()!);
+      return { exists: true, files: names };
     }
     static pickDirectoryAsync = vi.fn(async (_initial?: string) => new Directory('content://tree/Download'));
   }
   const created: { name: string; mimeType: string }[] = [];
   const revoked = new Set<string>();
   const failures = { read: false, write: false };
+  const displayNames = new Map<string, string>();
+  const provider = { opaqueIds: false, nextId: 40 };
   return {
-    files, deleted, prefs, created, revoked, failures, File, Directory,
+    files, deleted, prefs, created, revoked, failures, displayNames, provider, File, Directory,
     platformOS: { value: 'android' as string },
     artifactLocalUri: vi.fn(),
     shareAsync: vi.fn(async (_uri: string, _options?: unknown) => {}),
@@ -100,6 +109,9 @@ beforeEach(() => {
   mocks.revoked.clear();
   mocks.failures.read = false;
   mocks.failures.write = false;
+  mocks.displayNames.clear();
+  mocks.provider.opaqueIds = false;
+  mocks.provider.nextId = 40;
   mocks.platformOS.value = 'android';
   mocks.files.set(CACHE_FILE, BYTES);
   mocks.artifactLocalUri.mockReset().mockResolvedValue(CACHE_FILE);
@@ -159,6 +171,19 @@ describe('downloadArtifact on a phone', () => {
     await downloadArtifact(attachment());
     await expect(downloadArtifact(attachment())).resolves.toEqual({ outcome: 'saved', savedName: 'report (1).html' });
     expect(mocks.files.get('content://tree/Download/report (1).html')).toEqual(BYTES);
+  });
+
+  it.each([
+    ['report', 'text/plain', 'report.txt', 'report (1).txt'],
+    ['report', 'application/x-unknown', 'report', 'report (1)'],
+  ])('reads the saved name from the provider when its document ids are opaque (%s, %s)', async (name, mimeType, first, second) => {
+    mocks.provider.opaqueIds = true;
+    await expect(downloadArtifact(attachment({ name, mimeType }))).resolves.toEqual({ outcome: 'saved', savedName: first });
+    await expect(downloadArtifact(attachment({ name, mimeType }))).resolves.toEqual({ outcome: 'saved', savedName: second });
+    expect([...mocks.files.keys()].filter((key) => key.startsWith('content://'))).toEqual([
+      'content://tree/Download/document/40',
+      'content://tree/Download/document/41',
+    ]);
   });
 
   it.each([

@@ -71,21 +71,26 @@ function isPickerCancel(error: unknown): boolean {
   return code === 'ERR_PICKER_CANCELLED' || (typeof message === 'string' && /cancel/i.test(message));
 }
 
-/**
- * The name Android gave a saved document. A provider renames on a clash
- * (`build (1).zip`), and its document id ends in the display name. An id that
- * does not look like the asked-for name keeps the asked-for name.
- */
-export function savedDocumentName(uri: string, asked: string): string {
+/** The display names in a folder, from the provider's own metadata; undefined when it cannot be listed. */
+function folderNames(folder: import('expo-file-system').Directory): readonly string[] | undefined {
   try {
-    const id = decodeURIComponent(uri.split('/').pop() ?? '');
-    const name = id.split(/[/:]/).pop() ?? '';
-    const dot = asked.lastIndexOf('.');
-    const extension = dot > 0 ? asked.slice(dot) : '';
-    return name && (!extension || name.endsWith(extension)) ? name : asked;
+    return folder.info().files;
   } catch {
-    return asked;
+    return undefined;
   }
+}
+
+/**
+ * The name the provider gave the new file. A provider renames on a clash
+ * (`build (1).zip`) and its document ids need not be names, so the folder's
+ * display names before and after the save tell. When that cannot be told,
+ * the asked-for name stands.
+ */
+export function savedFileName(before: readonly string[] | undefined, after: readonly string[] | undefined, asked: string): string {
+  if (!before || !after) return asked;
+  const added = after.filter((name) => !before.includes(name));
+  if (added.includes(asked)) return asked;
+  return added.length === 1 ? added[0]! : asked;
 }
 
 /**
@@ -93,6 +98,7 @@ export function savedDocumentName(uri: string, asked: string): string {
  * finish is removed, so a failed save never leaves an empty or partial file.
  */
 function writeNewFile(folder: import('expo-file-system').Directory, name: string, mimeType: string, bytes: Uint8Array): string {
+  const before = folderNames(folder);
   const target = folder.createFile(name, mimeType);
   try {
     target.write(bytes);
@@ -100,7 +106,7 @@ function writeNewFile(folder: import('expo-file-system').Directory, name: string
     try { target.delete(); } catch { /* nothing to remove */ }
     throw error;
   }
-  return savedDocumentName(target.uri, name);
+  return savedFileName(before, folderNames(folder), name);
 }
 
 /**
