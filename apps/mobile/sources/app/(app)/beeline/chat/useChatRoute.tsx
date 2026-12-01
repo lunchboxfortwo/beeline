@@ -13,24 +13,7 @@ export type NotificationAnchor = {
   notificationTarget?: string;
 };
 
-export function useChatRoute({ notificationMessageId, notificationResponseId, notificationTarget }: NotificationAnchor): [
-  sendPreview: RoomSendPreview,
-  decodedId: string,
-  navigation: Omit<import("@react-navigation/core").NavigationProp<ReactNavigation.RootParamList>, "getState"> & { getState(): import("@react-navigation/routers").NavigationState | undefined; },
-  desktopExperience: boolean,
-  routeParentChannelId: string | undefined,
-  allowOlderHistoryRef: React.RefObject<boolean>,
-  routeChannelTitle: string | undefined,
-  routeCommunityId: string | undefined,
-  messageAnchorId: string,
-  notificationResponseId: string | undefined,
-  notificationMessageId: string | undefined,
-  notificationTarget: string | undefined,
-  insets: import("react-native-safe-area-context/lib/typescript/src/SafeArea.types").EdgeInsets,
-  cornerReturnTarget: "room-list" | undefined,
-  isDesktop: boolean,
-  readOnlyFooterInset: { marginBottom: number; paddingBottom?: undefined; } | { paddingBottom: number; marginBottom?: undefined; },
-] {
+export function useChatRoute({ notificationMessageId, notificationResponseId, notificationTarget }: NotificationAnchor) {
 
   const isDesktop = useIsDesktop();
 
@@ -94,7 +77,7 @@ export function useChatRoute({ notificationMessageId, notificationResponseId, no
   const routeChannelTitle = title?.trim() || undefined;
 
   const cornerReturnTarget =
-    returnTo === 'room-list' ? returnTo : undefined;
+    returnTo === 'room-list' ? 'room-list' as const : undefined;
 
   const insets = useSafeAreaInsets();
 
@@ -104,10 +87,7 @@ export function useChatRoute({ notificationMessageId, notificationResponseId, no
       : { paddingBottom: Math.max(insets.bottom, 8) }, [insets.bottom]);
 
   const navigation = useNavigation();
-  return [
-    sendPreview, decodedId, navigation, desktopExperience,
-    routeParentChannelId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, messageAnchorId, notificationResponseId,
-    notificationMessageId, notificationTarget, insets, cornerReturnTarget, isDesktop,
-    readOnlyFooterInset,
-  ];
+  return {
+    sendPreview, decodedId, navigation, desktopExperience, routeParentChannelId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, messageAnchorId, notificationResponseId, notificationMessageId, notificationTarget, insets, cornerReturnTarget, isDesktop, readOnlyFooterInset,
+  };
 }

@@ -34,37 +34,11 @@ it.each([0, 1])(
       const workspace = roster
         ? { agents: Array.from({ length: agentCount }, () => ({})), workspace: { name: 'Team' } }
         : null;
-      const [variant, , , , , focus, prompts, intro] = useChatHeader([
-        undefined,
-        surface as any,
-        'general',
-        false,
-        'room',
-        'room-id',
-        false,
-        'viewer',
-        null,
-        new Map(),
-        null,
-        new Map(),
-        0,
-        workspace as any,
-        false,
-        ref,
-        draft,
-        mentions,
-        mentions,
-        () => {},
-        () => {},
-        'workspace',
-        false,
-        connect,
-        true,
-        () => {},
-        () => {},
-        () => {},
-        () => {},
-      ], React.useRef<string | null>(null));
+      const {
+    emptyLedgerVariant: variant, focusComposer: focus, starterPrompts: prompts, starterIntro: intro,
+  } = useChatHeader({
+    parentChannelId: undefined, roomSurface: surface as any, resolvedChannelName: 'general', isCorner: false, channelKind: 'room', decodedId: 'room-id', isDirectMessage: false, userPubkey: 'viewer', directMessage: null, personProfileByPubkey: new Map(), directMessageListItem: null, agentByPubkey: new Map(), presenceNow: 0, workspaceRoster: workspace as any, isReadOnlyDirectMessage: false, composerRef: ref, inputTextRef: draft, selectedAgentMentionsRef: mentions, selectedMentionsRef: mentions, setInputText: () => {}, setInputSelection: () => {}, activeCommunityId: 'workspace', viewerIsAgent: false, setAgentConnectVisible: connect, canManageWorkspace: true, setMembershipError: () => {}, setParticipantPickerKind: () => {}, openWorkspaceRoster: () => {}, setParticipantPickerVisible: () => {},
+  }, React.useRef<string | null>(null));
       return (
         <EmptyLedgerState
           variant={variant}
@@ -119,17 +93,12 @@ it.each([
   const setText = vi.fn();
   const setSelection = vi.fn();
   function Header() {
-    const [, , , , , , prompts] = useChatHeader([
-      undefined,
-      { members: [{ identity: { kind: 'agent', handle: 'ruby', pubkey: 'agent-1' } }],
-        viewer: { permissions: { send: true } } } as any,
-      'general', false, 'room', 'room-id', false, 'viewer', null, new Map(), null,
-      new Map(), 0,
-      { agents: [{}], workspace: { name: 'Team' } } as any,
-      false, { current: null }, draft, { current: new Map() }, { current: new Map() },
-      setText, setSelection, 'workspace', false, vi.fn(), true,
-      vi.fn(), vi.fn(), vi.fn(), vi.fn(),
-    ], insertedStarterRef);
+    const {
+    starterPrompts: prompts,
+  } = useChatHeader({
+    parentChannelId: undefined, roomSurface: { members: [{ identity: { kind: 'agent', handle: 'ruby', pubkey: 'agent-1' } }],
+        viewer: { permissions: { send: true } } } as any, resolvedChannelName: 'general', isCorner: false, channelKind: 'room', decodedId: 'room-id', isDirectMessage: false, userPubkey: 'viewer', directMessage: null, personProfileByPubkey: new Map(), directMessageListItem: null, agentByPubkey: new Map(), presenceNow: 0, workspaceRoster: { agents: [{}], workspace: { name: 'Team' } } as any, isReadOnlyDirectMessage: false, composerRef: { current: null }, inputTextRef: draft, selectedAgentMentionsRef: { current: new Map() }, selectedMentionsRef: { current: new Map() }, setInputText: setText, setInputSelection: setSelection, activeCommunityId: 'workspace', viewerIsAgent: false, setAgentConnectVisible: vi.fn(), canManageWorkspace: true, setMembershipError: vi.fn(), setParticipantPickerKind: vi.fn(), openWorkspaceRoster: vi.fn(), setParticipantPickerVisible: vi.fn(),
+  }, insertedStarterRef);
     return <EmptyLedgerState variant="room" starterPrompts={prompts} onPress={() => {}} />;
   }
   let tree: ReturnType<typeof create>;

@@ -68,11 +68,24 @@ for (const source of ['chat', 'Chats list', 'Tasks', 'notification', 'cold start
     const drain = { setActive: vi.fn() };
     let handleBack!: () => void;
     function Harness() {
-      const result = useChatNavigation([
-        drain, { getState: () => state }, 'room', source === 'legacy return hint' ? 'room-list' : undefined,
-        null, 'thread', vi.fn(), false, vi.fn(), vi.fn(), vi.fn(), null, false, [], vi.fn(),
-      ] as unknown as Parameters<typeof useChatNavigation>[0]);
-      handleBack = result[2];
+      const result = useChatNavigation({
+        liveDraftStore: drain,
+        navigation: { getState: () => state },
+        parentChannelId: 'room',
+        cornerReturnTarget: source === 'legacy return hint' ? 'room-list' : undefined,
+        transport: null,
+        decodedId: 'thread',
+        readRoom: vi.fn(),
+        desktopExperience: false,
+        openDesktopCorner: vi.fn(),
+        commitDesktopWorkPane: vi.fn(),
+        focusComposer: vi.fn(),
+        inspectorRoomId: null,
+        sending: false,
+        pendingAttachments: [],
+        replacePendingAttachments: vi.fn(),
+      } as unknown as Parameters<typeof useChatNavigation>[0]);
+      handleBack = result.handleBack;
       return null;
     }
     let tree: any;

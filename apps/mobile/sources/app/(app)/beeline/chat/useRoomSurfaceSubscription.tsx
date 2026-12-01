@@ -40,59 +40,49 @@ import { mergeAgentPresenceBatch, type RoomAgentPresence } from '@/buzz/agent-pr
 import { takePrefetchedPushRoom } from '@/push/push-room-prefetch';
 import { LIVE_CACHE_WRITE_DELAY_MS, ROOM_READ_UNCHANGED_REASONS, ReceivedLiveTrace, logLiveTrace, queueNewestFrameMark, logLivePaintAck, eventTag, eventMarkers, reopenIfDismissed, RoomSurfaceSessionBindings } from './useRoomSurfaceSession';
 
-type Props = [
-  liveDraftDrainStore: LiveDraftDrainStore,
-  channelId: string,
-  sessionActivated: boolean,
-  isCornerRef: import("react/index").RefObject<boolean>,
-  setFirstUnreadMessageId: import("react/index").Dispatch<import("react/index").SetStateAction<string | null>>,
-  isFocusedRef: import("react/index").RefObject<boolean>,
-  sessionStartedRef: import("react/index").RefObject<boolean>,
-  openingCache: { view: RoomView; scope: string; relayUrl: string; viewerPubkey: string; } | null,
-  agentPresencesRef: import("react/index").RefObject<Record<string, RoomAgentPresence>>,
-  reconnectGraceRef: import("react/index").RefObject<Record<string, number>>,
-  setAgentPresences: import("react/index").Dispatch<import("react/index").SetStateAction<Record<string, RoomAgentPresence>>>,
-  setPresenceReconnectGrace: import("react/index").Dispatch<import("react/index").SetStateAction<Record<string, number>>>,
-  setPresenceResolved: import("react/index").Dispatch<import("react/index").SetStateAction<boolean>>,
-  liveOverlaysRef: import("react/index").RefObject<readonly LiveOverlay[]>,
-  setLiveOverlays: import("react/index").Dispatch<import("react/index").SetStateAction<readonly LiveOverlay[]>>,
-  reconciledViewRef: import("react/index").RefObject<RoomView | null>,
-  setFailedIds: import("react/index").Dispatch<import("react/index").SetStateAction<ReadonlySet<string>>>,
-  setOutboxStates: import("react/index").Dispatch<import("react/index").SetStateAction<ReadonlyMap<string, MessageSendState>>>,
-  setHydrationFailed: import("react/index").Dispatch<import("react/index").SetStateAction<boolean>>,
-  setHydrationError: import("react/index").Dispatch<import("react/index").SetStateAction<string | null>>,
-  bindingsRef: MutableRefObject<RoomSurfaceSessionBindings>,
-  applyAgentPresence: (presence: RoomAgentPresence | undefined) => void,
-  readCursorRef: import("react/index").RefObject<ReadCursorAdvancer | null>,
-  messageRecordScopeRef: import("react/index").RefObject<string | null>,
-  setRoomSurface: import("react/index").Dispatch<import("react/index").SetStateAction<RoomView | null>>,
-  setPresenceNow: import("react/index").Dispatch<import("react/index").SetStateAction<number>>,
-  outboxRef: import("react/index").RefObject<ReturnType<typeof createRoomOutbox> | null>,
-  scheduleCacheWriteRef: import("react/index").RefObject<(() => void) | undefined>,
-  notificationResponseId: string | undefined,
-  readCursorViewerRef: import("react/index").RefObject<string>,
-  pendingPaintTracesRef: import("react/index").RefObject<readonly ReceivedLiveTrace[]>,
-  setUserPubkey: import("react/index").Dispatch<import("react/index").SetStateAction<string>>,
-  setIdentityRecordScope: import("react/index").Dispatch<import("react/index").SetStateAction<string | null>>,
-  setTransport: import("react/index").Dispatch<import("react/index").SetStateAction<BuzzRigTransport | null>>,
-  setRoomClient: import("react/index").Dispatch<import("react/index").SetStateAction<RoomViewClient | null>>,
-  roomReadStampRef: import("react/index").RefObject<number>,
-  readRoomRef: import("react/index").RefObject<((newVisit?: boolean) => Promise<void>) | null>,
-  hydrationAttempt: number,
-];
-export function useRoomSurfaceSubscription([
-  liveDraftDrainStore,
-  channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef,
-  sessionStartedRef, openingCache, agentPresencesRef, reconnectGraceRef, setAgentPresences,
-  setPresenceReconnectGrace, setPresenceResolved, liveOverlaysRef, setLiveOverlays,
-  reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError,
-  bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface,
-  setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef,
-  pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient,
-  roomReadStampRef, readRoomRef, hydrationAttempt,
-]: Props): [
-
-] {
+type Props = {
+  liveDraftDrainStore: LiveDraftDrainStore;
+  channelId: string;
+  sessionActivated: boolean;
+  isCornerRef: import("react/index").RefObject<boolean>;
+  setFirstUnreadMessageId: import("react/index").Dispatch<import("react/index").SetStateAction<string | null>>;
+  isFocusedRef: import("react/index").RefObject<boolean>;
+  sessionStartedRef: import("react/index").RefObject<boolean>;
+  openingCache: { view: RoomView; scope: string; relayUrl: string; viewerPubkey: string; } | null;
+  agentPresencesRef: import("react/index").RefObject<Record<string, RoomAgentPresence>>;
+  reconnectGraceRef: import("react/index").RefObject<Record<string, number>>;
+  setAgentPresences: import("react/index").Dispatch<import("react/index").SetStateAction<Record<string, RoomAgentPresence>>>;
+  setPresenceReconnectGrace: import("react/index").Dispatch<import("react/index").SetStateAction<Record<string, number>>>;
+  setPresenceResolved: import("react/index").Dispatch<import("react/index").SetStateAction<boolean>>;
+  liveOverlaysRef: import("react/index").RefObject<readonly LiveOverlay[]>;
+  setLiveOverlays: import("react/index").Dispatch<import("react/index").SetStateAction<readonly LiveOverlay[]>>;
+  reconciledViewRef: import("react/index").RefObject<RoomView | null>;
+  setFailedIds: import("react/index").Dispatch<import("react/index").SetStateAction<ReadonlySet<string>>>;
+  setOutboxStates: import("react/index").Dispatch<import("react/index").SetStateAction<ReadonlyMap<string, MessageSendState>>>;
+  setHydrationFailed: import("react/index").Dispatch<import("react/index").SetStateAction<boolean>>;
+  setHydrationError: import("react/index").Dispatch<import("react/index").SetStateAction<string | null>>;
+  bindingsRef: MutableRefObject<RoomSurfaceSessionBindings>;
+  applyAgentPresence: (presence: RoomAgentPresence | undefined) => void;
+  readCursorRef: import("react/index").RefObject<ReadCursorAdvancer | null>;
+  messageRecordScopeRef: import("react/index").RefObject<string | null>;
+  setRoomSurface: import("react/index").Dispatch<import("react/index").SetStateAction<RoomView | null>>;
+  setPresenceNow: import("react/index").Dispatch<import("react/index").SetStateAction<number>>;
+  outboxRef: import("react/index").RefObject<ReturnType<typeof createRoomOutbox> | null>;
+  scheduleCacheWriteRef: import("react/index").RefObject<(() => void) | undefined>;
+  notificationResponseId: string | undefined;
+  readCursorViewerRef: import("react/index").RefObject<string>;
+  pendingPaintTracesRef: import("react/index").RefObject<readonly ReceivedLiveTrace[]>;
+  setUserPubkey: import("react/index").Dispatch<import("react/index").SetStateAction<string>>;
+  setIdentityRecordScope: import("react/index").Dispatch<import("react/index").SetStateAction<string | null>>;
+  setTransport: import("react/index").Dispatch<import("react/index").SetStateAction<BuzzRigTransport | null>>;
+  setRoomClient: import("react/index").Dispatch<import("react/index").SetStateAction<RoomViewClient | null>>;
+  roomReadStampRef: import("react/index").RefObject<number>;
+  readRoomRef: import("react/index").RefObject<((newVisit?: boolean) => Promise<void>) | null>;
+  hydrationAttempt: number;
+};
+export function useRoomSurfaceSubscription({
+  liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, reconnectGraceRef, setAgentPresences, setPresenceReconnectGrace, setPresenceResolved, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
+}: Props) {
   const visitEpochRef = useRef(0);
 
   useEffect(() => {
@@ -871,7 +861,4 @@ export function useRoomSurfaceSubscription([
       liveOverlaysRef.current = [];
     };
   }, [applyAgentPresence, bindingsRef, channelId, hydrationAttempt, notificationResponseId, sessionActivated]);
-return [
-
-  ];
 }

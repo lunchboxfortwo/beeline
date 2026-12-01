@@ -12,34 +12,25 @@ import { activeMentionAtCursor, recordMentionPick, replaceActiveMention } from '
 import { MAX_MESSAGE_ATTACHMENTS, pastedImageAttachment, pickedPhotoAttachments, type PickedChatAttachment } from '@/buzz/chat-attachment';
 import { RoomMemberOption } from './chat-surface-values';
 
-type Props = [
-  pendingAttachments: PickedChatAttachment[],
-  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void,
-  setAttachmentPickerVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  activeMention: import("@/buzz/room-participants").ActiveMention | null,
-  inputTextRef: React.RefObject<string>,
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>,
-  selectedMentionsRef: React.RefObject<Map<string, string>>,
-  setInputText: (update: string | ((previous: string) => string)) => void,
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
-  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>,
-  setHighlightedMentionIndex: React.Dispatch<React.SetStateAction<number>>,
-  composerRef: React.RefObject<TextInput | null>,
-  activeChannel: import("@/buzz/channel-suggestions").ActiveChannel | null,
-];
+type Props = {
+  pendingAttachments: PickedChatAttachment[];
+  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void;
+  setAttachmentPickerVisible: React.Dispatch<React.SetStateAction<boolean>>;
+  activeMention: import("@/buzz/room-participants").ActiveMention | null;
+  inputTextRef: React.RefObject<string>;
+  selectedAgentMentionsRef: React.RefObject<Map<string, string>>;
+  selectedMentionsRef: React.RefObject<Map<string, string>>;
+  setInputText: (update: string | ((previous: string) => string)) => void;
+  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
+  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>;
+  setHighlightedMentionIndex: React.Dispatch<React.SetStateAction<number>>;
+  composerRef: React.RefObject<TextInput | null>;
+  activeChannel: import("@/buzz/channel-suggestions").ActiveChannel | null;
+};
 
-export function useChatComposerAttachments([
-  pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, activeMention,
-  inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection,
-  setDismissedMentionKey, setHighlightedMentionIndex, composerRef, activeChannel,
-]: Props): [
-  selectMention: (participant: RoomMemberOption) => void,
-  selectChannel: (suggestion: ChannelSuggestion) => void,
-  chooseAttachment: () => void,
-  pickDocument: () => Promise<void>,
-  pickPhoto: () => Promise<void>,
-  pasteImage: () => Promise<void>,
-] {
+export function useChatComposerAttachments({
+  pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, activeMention, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection, setDismissedMentionKey, setHighlightedMentionIndex, composerRef, activeChannel,
+}: Props) {
 
 
   const pickPhoto = useCallback(async () => {
@@ -180,7 +171,7 @@ export function useChatComposerAttachments([
     },
     [activeChannel],
   );
-  return [
+  return {
     selectMention, selectChannel, chooseAttachment, pickDocument, pickPhoto, pasteImage,
-  ];
+  };
 }

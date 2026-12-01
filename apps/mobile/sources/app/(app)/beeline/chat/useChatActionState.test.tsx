@@ -32,10 +32,16 @@ it('guards corner creation without redrawing the departing conversation', async 
   let renders = 0;
   function Fixture() {
     renders++;
-    const state = useChatActionState(['room', 'viewer', null, { current: '' }, '', vi.fn(), vi.fn(), vi.fn(), vi.fn(), { current: null }]);
-    const props = [false, {}, 'Room', vi.fn(), vi.fn(), false, vi.fn(), state[37], false, false,
-      { createHumanCorner }, state[38], undefined, 'room', false, vi.fn(), vi.fn(), null, 'Room'];
-    [, , open] = useChatCornerActions(props as unknown as Parameters<typeof useChatCornerActions>[0]);
+    const state = useChatActionState({
+    decodedId: 'room', userPubkey: 'viewer', roomSurface: null, inputTextRef: { current: '' }, inputText: '', setDesktopDeliveryState: vi.fn(), setInputText: vi.fn(), setInputSelection: vi.fn(), setDismissedMentionKey: vi.fn(), composerRef: { current: null },
+  });
+    const props = {
+      canRenameTitle: false, renameTextDraft: {}, storedRoomName: 'Room', setRenameError: vi.fn(), setRenameEditing: vi.fn(),
+      isCorner: false, setRoomActionsVisible: vi.fn(), openingRandomCorner: state.openingRandomCorner, isArchived: false, viewerIsAgent: false,
+      transport: { createHumanCorner }, setOpeningRandomCorner: state.setOpeningRandomCorner, parentChannelId: undefined, decodedId: 'room',
+      desktopExperience: false, openDesktopCorner: vi.fn(), setForwardCornerPrompt: vi.fn(), forwardCornerPrompt: null, displayRoomName: 'Room',
+    };
+    ({ handleOpenRandomCorner: open } = useChatCornerActions(props as unknown as Parameters<typeof useChatCornerActions>[0]));
     return null;
   }
   let renderer!: ReturnType<typeof create>;
@@ -69,9 +75,11 @@ it('warms the parent only when its corner actions are opened', () => {
   vi.mocked(prefetchRoomOpen).mockClear();
   let show!: React.Dispatch<React.SetStateAction<boolean>>;
   function Fixture() {
-    const surface = { room: { parentId: 'parent' } } as unknown as Parameters<typeof useChatActionState>[0][2];
-    const state = useChatActionState(['corner', 'viewer', surface, { current: '' }, '', vi.fn(), vi.fn(), vi.fn(), vi.fn(), { current: null }]);
-    show = state[49];
+    const surface = { room: { parentId: 'parent' } } as unknown as Parameters<typeof useChatActionState>[0]['roomSurface'];
+    const state = useChatActionState({
+    decodedId: 'corner', userPubkey: 'viewer', roomSurface: surface, inputTextRef: { current: '' }, inputText: '', setDesktopDeliveryState: vi.fn(), setInputText: vi.fn(), setInputSelection: vi.fn(), setDismissedMentionKey: vi.fn(), composerRef: { current: null },
+  });
+    show = state.setCornerActionsVisible;
     return null;
   }
   let renderer!: ReturnType<typeof create>;

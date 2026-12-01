@@ -12,63 +12,41 @@ import { messageBoundaryIds } from '@/buzz/room-new-message-boundary';
 import { pinnedTailReadReport } from '@/buzz/read-cursor-advance';
 import { PHONE_FIRST_RENDER_ROWS, TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
-type Props = [
-  desktopScrollNodeRef: React.RefObject<HTMLElement | null>,
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
-  messageAnchorId: string,
-  decodedId: string,
-  desktopTranscript: boolean,
-  transcriptJump: import("@/buzz/room-message-store").RoomJump | null,
-  transcriptPositions: { getSnapshot: () => import("@/buzz/use-transcript-scrubber").TranscriptScrubberSnapshot; subscribe(listener: () => void): () => void; reveal: () => void; observeScroll(event: { contentOffset: { y: number; }; contentSize: { height: number; }; layoutMeasurement: { height: number; }; }): void; observeContentSize(contentHeight: number): void; observeVisibleRows(rows: readonly ChatDisplayMessage[]): void; reset(): void; dispose(): void; },
-  observeVisibleMessages: (visible: readonly ChatDisplayMessage[]) => void,
-  advanceReadCursor: (chronological: readonly ChatDisplayMessage[], visible: readonly ChatDisplayMessage[]) => void,
-  chronologicalMessagesRef: React.RefObject<ChatDisplayMessage[]>,
-  anchoredSegmentActive: boolean,
-  isFocused: () => boolean,
-  newMessageHasObservedVisibility: boolean,
-  newestTranscriptMessageId: string | null,
-  visibleMessages: ChatDisplayMessage[],
-  transcriptMessagesRef: React.RefObject<ChatDisplayMessage[]>,
-  transcriptMessages: ChatDisplayMessage[],
-  combinedMessages: ChatDisplayMessage[],
-  revealTranscriptThrough: (count: number) => void,
-  desktopContentObserverRef: React.RefObject<ResizeObserver | null>,
-  desktopContentNodeRef: React.RefObject<HTMLElement | null>,
-  observeTailPinned: (pinned: boolean) => void,
-  loadNewerTranscriptMessages: () => void,
-  loadOlderTranscriptMessages: () => void,
-];
+type Props = {
+  desktopScrollNodeRef: React.RefObject<HTMLElement | null>;
+  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>;
+  messageAnchorId: string;
+  decodedId: string;
+  desktopTranscript: boolean;
+  transcriptJump: import("@/buzz/room-message-store").RoomJump | null;
+  transcriptPositions: { getSnapshot: () => import("@/buzz/use-transcript-scrubber").TranscriptScrubberSnapshot; subscribe(listener: () => void): () => void; reveal: () => void; observeScroll(event: { contentOffset: { y: number; }; contentSize: { height: number; }; layoutMeasurement: { height: number; }; }): void; observeContentSize(contentHeight: number): void; observeVisibleRows(rows: readonly ChatDisplayMessage[]): void; reset(): void; dispose(): void; };
+  observeVisibleMessages: (visible: readonly ChatDisplayMessage[]) => void;
+  advanceReadCursor: (chronological: readonly ChatDisplayMessage[], visible: readonly ChatDisplayMessage[]) => void;
+  chronologicalMessagesRef: React.RefObject<ChatDisplayMessage[]>;
+  anchoredSegmentActive: boolean;
+  isFocused: () => boolean;
+  newMessageHasObservedVisibility: boolean;
+  newestTranscriptMessageId: string | null;
+  visibleMessages: ChatDisplayMessage[];
+  transcriptMessagesRef: React.RefObject<ChatDisplayMessage[]>;
+  transcriptMessages: ChatDisplayMessage[];
+  combinedMessages: ChatDisplayMessage[];
+  revealTranscriptThrough: (count: number) => void;
+  desktopContentObserverRef: React.RefObject<ResizeObserver | null>;
+  desktopContentNodeRef: React.RefObject<HTMLElement | null>;
+  observeTailPinned: (pinned: boolean) => void;
+  loadNewerTranscriptMessages: () => void;
+  loadOlderTranscriptMessages: () => void;
+};
 
 // Call after useChatTranscriptLanding so its requests own the opening layout.
 export function useChatDesktopScrollLayout(commitDesktopScroll: () => void) {
   useLayoutEffect(commitDesktopScroll);
 }
 
-export function useChatDesktopScroll([
-  desktopScrollNodeRef, scrollController, messageAnchorId, decodedId, desktopTranscript,
-  transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor,
-  chronologicalMessagesRef, anchoredSegmentActive, isFocused, newMessageHasObservedVisibility,
-  newestTranscriptMessageId, visibleMessages, transcriptMessagesRef, transcriptMessages,
-  combinedMessages, revealTranscriptThrough, desktopContentObserverRef, desktopContentNodeRef,
-  observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
-]: Props): [
-  desktopRowNodesRef: React.RefObject<Map<string, HTMLElement>>,
-  messageJumpCanScrollTo: (messageId: string, index: number) => boolean,
-  raiseSourceLandingFlash: (messageId: string) => void,
-  messageAnchorIdRef: React.RefObject<string>,
-  raiseArrivalFlash: (messageId: string) => void,
-  restoreDesktopReadingAnchor: () => void,
-  handleOpenCode: (messageId: string) => void,
-  handleOpenMessageSource: (roomId: string, messageId: string) => void,
-  arrivalFlashMessageId: string | null,
-  sourceLandingFlashMessageId: string | null,
-  setDesktopScrollNode: (node: HTMLElement | null) => void,
-  handleDesktopScroll: (event: { currentTarget: HTMLElement; }) => void,
-  setDesktopContentNode: (node: HTMLElement | null) => void,
-  getDesktopRowRefCallback: (id: string) => (node: HTMLElement | null) => void,
-  observeVisibleTranscriptMessages: ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[]; }) => void,
-  commitDesktopScroll: () => void,
-] {
+export function useChatDesktopScroll({
+  desktopScrollNodeRef, scrollController, messageAnchorId, decodedId, desktopTranscript, transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor, chronologicalMessagesRef, anchoredSegmentActive, isFocused, newMessageHasObservedVisibility, newestTranscriptMessageId, visibleMessages, transcriptMessagesRef, transcriptMessages, combinedMessages, revealTranscriptThrough, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
+}: Props) {
 
   // Row DOM nodes by message id, for id-based jumps (notification anchor,
   // unread boundary, artifact origin) and viewability — no index math, no
@@ -406,11 +384,7 @@ export function useChatDesktopScroll([
       scrollController,
     ],
   );
-  return [
-    desktopRowNodesRef, messageJumpCanScrollTo, raiseSourceLandingFlash, messageAnchorIdRef,
-    raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource,
-    arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll,
-    setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages,
-    commitDesktopScroll,
-  ];
+  return {
+    desktopRowNodesRef, messageJumpCanScrollTo, raiseSourceLandingFlash, messageAnchorIdRef, raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource, arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll, setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages, commitDesktopScroll,
+  };
 }

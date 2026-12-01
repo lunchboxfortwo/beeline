@@ -22,77 +22,33 @@ import { subscribeDesktopWorkCorner } from '@/buzz/desktop-work-pane';
 import { INITIAL_CORNER_MESSAGE_WINDOW, INITIAL_MESSAGE_WINDOW } from './chat-surface-values';
 import { openPlace } from '@/ui/shell/panel';
 
-type Props = [
-  chatListKey: { relayUrl: string; viewerPubkey: string; workspaceId: string; } | null,
-  decodedId: string,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  userPubkey: string,
-  isFocused: () => boolean,
-  isDirectMessage: boolean,
-  isArchived: boolean,
-  isCorner: boolean,
-  activeCommunityId: string | null,
-  surfaceParentId: string | undefined,
-  roomRepoAccessIssue: { fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null,
-  setCornerOpenRepoPrompt: React.Dispatch<React.SetStateAction<boolean>>,
-  parentChannelId: string | undefined,
-  resolvedChannelName: string | null,
-  routeChannelTitle: string | undefined,
-  commitDesktopWorkPane: (event: DesktopWorkPaneEvent) => import("@/buzz/desktop-workbench-state").DesktopWorkPaneTransition,
-  desktopExperience: boolean,
-  desktopWorkRoomId: string,
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  cacheViewerPubkey: string,
-  transport: BuzzRigTransport | null,
-];
+type Props = {
+  chatListKey: { relayUrl: string; viewerPubkey: string; workspaceId: string; } | null;
+  decodedId: string;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  userPubkey: string;
+  isFocused: () => boolean;
+  isDirectMessage: boolean;
+  isArchived: boolean;
+  isCorner: boolean;
+  activeCommunityId: string | null;
+  surfaceParentId: string | undefined;
+  roomRepoAccessIssue: { fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null;
+  setCornerOpenRepoPrompt: React.Dispatch<React.SetStateAction<boolean>>;
+  parentChannelId: string | undefined;
+  resolvedChannelName: string | null;
+  routeChannelTitle: string | undefined;
+  commitDesktopWorkPane: (event: DesktopWorkPaneEvent) => import("@/buzz/desktop-workbench-state").DesktopWorkPaneTransition;
+  desktopExperience: boolean;
+  desktopWorkRoomId: string;
+  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
+  cacheViewerPubkey: string;
+  transport: BuzzRigTransport | null;
+};
 
-export function useChatRoomPresentation([
-  chatListKey, decodedId, roomSurface, userPubkey, isFocused, isDirectMessage, isArchived, isCorner,
-  activeCommunityId, surfaceParentId, roomRepoAccessIssue, setCornerOpenRepoPrompt, parentChannelId,
-  resolvedChannelName, routeChannelTitle, commitDesktopWorkPane, desktopExperience,
-  desktopWorkRoomId, roomClient, cacheViewerPubkey, transport,
-]: Props): [
-  revealTranscriptThrough: (count: number) => void,
-  transcriptHistoryStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  transcriptJump: import("@/buzz/room-message-store").RoomJump | null,
-  endTranscriptJump: () => void,
-  serverTailRows: import("@beeline/api-contract/phone").RoomViewMessage[],
-  serverHistoryRows: readonly import("@beeline/api-contract/phone").RoomViewMessage[],
-  transcriptWindowId: number,
-  historyAttached: boolean,
-  resetTranscriptHistory: () => void,
-  visibleMessageCount: number,
-  cornerTask: string | undefined,
-  loadOlderHistory: (residentRowCount: number) => void,
-  retryOlderHistory: (residentRowCount: number) => void,
-  jumpToTranscriptMessage: (messageId: string) => void,
-  transcriptNewerStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  retryNewerTranscriptMessages: () => void,
-  workspaceChats: readonly ChatListItem[],
-  viewerPubkey: string | undefined,
-  roomRepository: RoomRepository | null,
-  viewerIsAgent: boolean,
-  canManageWorkspace: boolean,
-  fillTranscript: (residentRowCount: number) => void,
-  transcriptFillStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  transcriptPositions: { getSnapshot: () => import("@/buzz/use-transcript-scrubber").TranscriptScrubberSnapshot; subscribe(listener: () => void): () => void; reveal: () => void; observeScroll(event: { contentOffset: { y: number; }; contentSize: { height: number; }; layoutMeasurement: { height: number; }; }): void; observeContentSize(contentHeight: number): void; observeVisibleRows(rows: readonly ChatDisplayMessage[]): void; reset(): void; dispose(): void; },
-  loadNewerTranscriptMessages: () => void,
-  loadLatestTranscriptMessages: () => void,
-  voice: import("@/buzz/use-voice-call").VoiceCallState,
-  workspaceChatList: import("@beeline/api-contract/phone").ChatListView | null,
-  captureUntaggedSend: (hasMentions: boolean) => (messageId: string) => void,
-  roomRepositoryResolved: boolean,
-  canRenameTitle: boolean,
-  openDesktopCorner: (roomId: string, cornerId: string) => void,
-  handleOpenChannelReference: (target: ChannelReferenceTarget, text?: string) => Promise<void>,
-  handleOpenMention: (participantId: string) => Promise<void>,
-  channelReferenceIndex: ChannelReferenceIndex,
-  handleOpenProfile: (agentId: string, kind?: "human" | "agent") => void,
-  hintMessageIds: ReadonlySet<string>,
-  channelReferenceKey: string,
-  communities: { avatar?: string | undefined; communityId: string; name: string; }[],
-  compactVisibleCount: (target: number) => void,
-] {
+export function useChatRoomPresentation({
+  chatListKey, decodedId, roomSurface, userPubkey, isFocused, isDirectMessage, isArchived, isCorner, activeCommunityId, surfaceParentId, roomRepoAccessIssue, setCornerOpenRepoPrompt, parentChannelId, resolvedChannelName, routeChannelTitle, commitDesktopWorkPane, desktopExperience, desktopWorkRoomId, roomClient, cacheViewerPubkey, transport,
+}: Props) {
 
   const workspaceChatList = useChatList(chatListKey, { transcriptRoomId: decodedId });
 
@@ -439,15 +395,7 @@ export function useChatRoomPresentation([
     enabled: Boolean(cacheViewerPubkey),
     initialVisibleCount: isCorner ? INITIAL_CORNER_MESSAGE_WINDOW : INITIAL_MESSAGE_WINDOW,
   });
-  return [
-    revealTranscriptThrough, transcriptHistoryStatus, transcriptJump, endTranscriptJump,
-    serverTailRows, serverHistoryRows, transcriptWindowId, historyAttached, resetTranscriptHistory,
-    visibleMessageCount, cornerTask, loadOlderHistory, retryOlderHistory, jumpToTranscriptMessage,
-    transcriptNewerStatus, retryNewerTranscriptMessages, workspaceChats, viewerPubkey,
-    roomRepository, viewerIsAgent, canManageWorkspace, fillTranscript, transcriptFillStatus,
-    transcriptPositions, loadNewerTranscriptMessages, loadLatestTranscriptMessages, voice,
-    workspaceChatList, captureUntaggedSend, roomRepositoryResolved, canRenameTitle,
-    openDesktopCorner, handleOpenChannelReference, handleOpenMention, channelReferenceIndex,
-    handleOpenProfile, hintMessageIds, channelReferenceKey, communities, compactVisibleCount,
-  ];
+  return {
+    revealTranscriptThrough, transcriptHistoryStatus, transcriptJump, endTranscriptJump, serverTailRows, serverHistoryRows, transcriptWindowId, historyAttached, resetTranscriptHistory, visibleMessageCount, cornerTask, loadOlderHistory, retryOlderHistory, jumpToTranscriptMessage, transcriptNewerStatus, retryNewerTranscriptMessages, workspaceChats, viewerPubkey, roomRepository, viewerIsAgent, canManageWorkspace, fillTranscript, transcriptFillStatus, transcriptPositions, loadNewerTranscriptMessages, loadLatestTranscriptMessages, voice, workspaceChatList, captureUntaggedSend, roomRepositoryResolved, canRenameTitle, openDesktopCorner, handleOpenChannelReference, handleOpenMention, channelReferenceIndex, handleOpenProfile, hintMessageIds, channelReferenceKey, communities, compactVisibleCount,
+  };
 }

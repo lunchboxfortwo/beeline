@@ -12,48 +12,26 @@ import { useRoomRoster } from '@/buzz/use-room-roster';
 const NO_REPO_CANDIDATES: RepoCandidate[] = [];
 const NO_INSTALLATIONS: GitHubInstallationAccess[] = [];
 
-type Props = [
-  desktopExperience: boolean,
-  decodedId: string,
-  userPubkey: string,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  routeParentChannelId: string | undefined,
-  isDirectMessage: boolean,
-  desktopWorkPaneContent: import("@/buzz/desktop-workbench-state").DesktopWorkPaneContent | null,
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  firstUnreadMessageId: string | null,
-  allowOlderHistoryRef: React.RefObject<boolean>,
-  routeChannelTitle: string | undefined,
-  routeCommunityId: string | undefined,
-  participantPickerVisible: boolean,
-  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>,
-];
+type Props = {
+  desktopExperience: boolean;
+  decodedId: string;
+  userPubkey: string;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  routeParentChannelId: string | undefined;
+  isDirectMessage: boolean;
+  desktopWorkPaneContent: import("@/buzz/desktop-workbench-state").DesktopWorkPaneContent | null;
+  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
+  firstUnreadMessageId: string | null;
+  allowOlderHistoryRef: React.RefObject<boolean>;
+  routeChannelTitle: string | undefined;
+  routeCommunityId: string | undefined;
+  participantPickerVisible: boolean;
+  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>;
+};
 
-export function useChatDesktopLayout([
-  desktopExperience, decodedId,
-  userPubkey, roomSurface, routeParentChannelId, isDirectMessage, desktopWorkPaneContent,
-  roomClient, firstUnreadMessageId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId,
-  participantPickerVisible, setMembershipError,
-]: Props): [
-  chatListKey: { relayUrl: string; viewerPubkey: string; workspaceId: string; } | null,
-  isArchived: boolean,
-  isCorner: boolean,
-  activeCommunityId: string | null,
-  surfaceParentId: string | undefined,
-  parentChannelId: string | undefined,
-  resolvedChannelName: string | null,
-  desktopWorkRoomId: string,
-  cacheViewerPubkey: string,
-  workspaceRoster: { members: import("@beeline/api-contract/phone").RoomViewMember[]; agents: import("@beeline/api-contract/phone").WorkspaceAgentView[]; workspace: import("@beeline/api-contract/phone").ChatListWorkspace & { readonly about?: string; readonly createdAt: number; }; managerSettings?: { readonly allowFixSweep?: boolean; readonly visibility: "public" | "invite-only"; readonly rooms?: readonly import("@beeline/api-contract/phone").WorkspaceManagedRoomView[]; readonly roomsTruncated?: boolean; }; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; viewer: import("@beeline/api-contract/phone").RoomViewer; watchFilters: readonly import("@beeline/api-contract/phone").SurfaceWatchFilter[]; } | null,
-  channelKind: ChannelKind,
-  openWorkspaceRoster: () => void,
-  roomRepoCandidates: RepoCandidate[],
-  githubScope: { relay: string; viewer: string; } | null,
-  chatListRelayUrl: string | null,
-  githubInstallations: GitHubInstallationAccess[],
-  inspectorRoomId: string | null,
-  displayedDesktopWorkPaneContent: import("@/buzz/desktop-workbench-state").DesktopWorkPaneContent | null,
-] {
+export function useChatDesktopLayout({
+  desktopExperience, decodedId, userPubkey, roomSurface, routeParentChannelId, isDirectMessage, desktopWorkPaneContent, roomClient, firstUnreadMessageId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, participantPickerVisible, setMembershipError,
+}: Props) {
 
 
   const cacheViewerPubkey = userPubkey;
@@ -142,10 +120,7 @@ export function useChatDesktopLayout([
   const roomRepoCandidates = githubAccess?.candidates ?? NO_REPO_CANDIDATES;
 
   const githubInstallations = githubAccess?.installations ?? NO_INSTALLATIONS;
-  return [
-    chatListKey, isArchived, isCorner, activeCommunityId, surfaceParentId, parentChannelId,
-    resolvedChannelName, desktopWorkRoomId, cacheViewerPubkey,
-    workspaceRoster, channelKind, openWorkspaceRoster, roomRepoCandidates, githubScope,
-    chatListRelayUrl, githubInstallations, inspectorRoomId, displayedDesktopWorkPaneContent,
-  ];
+  return {
+    chatListKey, isArchived, isCorner, activeCommunityId, surfaceParentId, parentChannelId, resolvedChannelName, desktopWorkRoomId, cacheViewerPubkey, workspaceRoster, channelKind, openWorkspaceRoster, roomRepoCandidates, githubScope, chatListRelayUrl, githubInstallations, inspectorRoomId, displayedDesktopWorkPaneContent,
+  };
 }

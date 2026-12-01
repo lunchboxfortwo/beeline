@@ -32,7 +32,7 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
   const transport = { ensureClient: async () => ({}), composeMessage: compose, composeReplyMessage: compose };
   const outbox = { enqueue: vi.fn(async (_event: unknown, _row: unknown) => undefined), send: vi.fn(() => receipt), get: () => true };
   let inputRef!: React.RefObject<string>;
-  let send!: ReturnType<typeof useChatComposerSend>[0];
+  let send!: ReturnType<typeof useChatComposerSend>['handleSend'];
   const draft = { value: 'Hello agent', set: (value: string) => { draft.value = value; },
     captureMessage: () => () => { draft.value = ''; return true; } };
   const no = () => undefined;
@@ -48,17 +48,70 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     const inFlight = useRef(false);
     const input = useRef(draft.value);
     inputRef = input;
-    const args = [draft, input, replyTarget, { current: withAttachment ? [picked] : [] }, inFlight, false,
-      [], { current: new Map() }, () => no, { current: new Map() }, [], true,
-      { current: () => outbox }, true, confirmation.setReceivedSteer, confirmation.setPendingAck,
-      (next: boolean) => { sendingWrites(next); setSending(next); }, true, setDelivery, null, 'viewer', { remove: no }, { request: no }, no,
-      (rows: ChatDisplayMessage[]) => setMessages(current => [...current.filter(message => !rows.some(row => row.id === message.id)), ...rows]), true, null,
-      false, null, no, null, [], transport, null, no,
-      (id: string) => setMessages(current => current.filter(message => message.id !== id)), uploader, 'room',
-      (from: string, to: string) => setMessages(current => current.map(message => message.id === from ? { ...message, id: to } : message)),
-      { current: draft }, { current: 0 }, { current: null }, no, no, no, no, no, no, no, null,
-      no, () => false, undefined, 'viewer', undefined, {}, 0, {}, new Map(), no, no];
-    [send] = useChatComposerSend(args as unknown as Parameters<typeof useChatComposerSend>[0]);
+    const args = {
+      composerDraft: draft,
+      inputTextRef: input,
+      replyTarget: replyTarget,
+      pendingAttachmentsRef: { current: withAttachment ? [picked] : [] },
+      sendInFlightRef: inFlight,
+      isArchived: false,
+      roomParticipants: [],
+      selectedMentionsRef: { current: new Map() },
+      captureUntaggedSend: () => no,
+      selectedAgentMentionsRef: { current: new Map() },
+      roomAgents: [],
+      isCorner: true,
+      outbox: { current: () => outbox },
+      desktopTranscript: true,
+      setReceivedSteer: confirmation.setReceivedSteer,
+      setPendingAck: confirmation.setPendingAck,
+      setSending: (next: boolean) => { sendingWrites(next); setSending(next); },
+      desktopExperience: true,
+      setDesktopDeliveryState: setDelivery,
+      roomSurface: null,
+      userPubkey: 'viewer',
+      sendPreview: { remove: no },
+      scrollController: { request: no },
+      landAtOwnSend: no,
+      addMessages: (rows: ChatDisplayMessage[]) => setMessages(current => [...current.filter(message => !rows.some(row => row.id === message.id)), ...rows]),
+      isDirectMessage: true,
+      roomRepository: null,
+      roomRepositoryResolved: false,
+      roomRepoAccessIssue: null,
+      setCornerOpenRepoPrompt: no,
+      activeCommunityId: null,
+      roomRepoCandidates: [],
+      transport: transport,
+      githubScope: null,
+      setSessionTransport: no,
+      removeOptimistic: (id: string) => setMessages(current => current.filter(message => message.id !== id)),
+      attachmentUploader: uploader,
+      decodedId: 'room',
+      reconcileOptimistic: (from: string, to: string) => setMessages(current => current.map(message => message.id === from ? { ...message, id: to } : message)),
+      activeComposerDraftRef: { current: draft },
+      composerInputRevisionRef: { current: 0 },
+      composerRef: { current: null },
+      setComposerInputRevision: no,
+      setComposerHeight: no,
+      setInputSelection: no,
+      replacePendingAttachments: no,
+      setReplyTarget: no,
+      applyRoomMessageResult: no,
+      applyPendingAgentCommands: no,
+      activeAgentTurn: null,
+      acknowledgeReadMark: no,
+      isFocused: () => false,
+      parentChannelId: undefined,
+      cacheViewerPubkey: 'viewer',
+      cornerAgentPubkey: undefined,
+      agentPresences: {},
+      presenceNow: 0,
+      presenceReconnectGrace: {},
+      agentByPubkey: new Map(),
+      replyTargetForMessage: no,
+      setCornerProposalAction: no,
+    };
+    ({ handleSend: send } = useChatComposerSend(args as unknown as Parameters<typeof useChatComposerSend>[0]));
     const ack = selectComposerAckPresentation({ isCorner: true, now: Date.now(),
       ...(confirmation.pendingAck ? { pendingAckSentAt: confirmation.pendingAck.sentAt,
         externalHandles: confirmation.pendingAck.externalHandles } : {}) });

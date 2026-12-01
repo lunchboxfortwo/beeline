@@ -10,42 +10,34 @@ import { roomTitle } from '@beeline/api-contract/phone';
 import { CORNER_LABEL, CORNER_TITLE, ROOM_LABEL, ROOM_TITLE } from '@/buzz/vocabulary';
 import { ROOM_SLUG_HINT, validRoomSlug } from '@/buzz/room-name';
 
-type Props = [
-  transport: BuzzRigTransport | null,
-  activeCommunityId: string | null,
-  canManageWorkspace: boolean,
-  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>,
-  decodedId: string,
-  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  setRoomActionsVisible: (visible: boolean) => void | undefined,
-  roomLifecycleBusy: boolean,
-  setRoomLifecycleBusy: React.Dispatch<React.SetStateAction<boolean>>,
-  displayRoomName: string,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  readRoom: () => void,
-  renameBusy: boolean,
-  setRenameEditing: React.Dispatch<React.SetStateAction<boolean>>,
-  setRenameError: React.Dispatch<React.SetStateAction<string | null>>,
-  renameDraft: string,
-  isCorner: boolean,
-  canRenameTitle: boolean,
-  setRenameBusy: React.Dispatch<React.SetStateAction<boolean>>,
-  renameTextDraft: import("@/buzz/text-draft-store").TextDraft<string>,
-  applyRoomName: (name: string, expected?: string) => void,
-  chatListKey: ChatListKey | null,
-];
+type Props = {
+  transport: BuzzRigTransport | null;
+  activeCommunityId: string | null;
+  canManageWorkspace: boolean;
+  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>;
+  decodedId: string;
+  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>;
+  setRoomActionsVisible: (visible: boolean) => void | undefined;
+  roomLifecycleBusy: boolean;
+  setRoomLifecycleBusy: React.Dispatch<React.SetStateAction<boolean>>;
+  displayRoomName: string;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  readRoom: () => void;
+  renameBusy: boolean;
+  setRenameEditing: React.Dispatch<React.SetStateAction<boolean>>;
+  setRenameError: React.Dispatch<React.SetStateAction<string | null>>;
+  renameDraft: string;
+  isCorner: boolean;
+  canRenameTitle: boolean;
+  setRenameBusy: React.Dispatch<React.SetStateAction<boolean>>;
+  renameTextDraft: import("@/buzz/text-draft-store").TextDraft<string>;
+  applyRoomName: (name: string, expected?: string) => void;
+  chatListKey: ChatListKey | null;
+};
 
-export function useChatMembershipActions([
-  transport, activeCommunityId, canManageWorkspace, setMembershipError, decodedId, setParticipantPickerVisible,
-  setRoomActionsVisible, roomLifecycleBusy, setRoomLifecycleBusy, displayRoomName,
-  roomSurface, readRoom, renameBusy, setRenameEditing, setRenameError, renameDraft, isCorner,
-  canRenameTitle, setRenameBusy, renameTextDraft, applyRoomName, chatListKey,
-]: Props): [
-  closeRoomActions: () => void,
-  handleConnectAgent: () => void,
-  handleRenameRoom: () => Promise<void>,
-  handleRoomLifecycle: (action: "delete" | "leave" | "close") => Promise<void>,
-] {
+export function useChatMembershipActions({
+  transport, activeCommunityId, canManageWorkspace, setMembershipError, decodedId, setParticipantPickerVisible, setRoomActionsVisible, roomLifecycleBusy, setRoomLifecycleBusy, displayRoomName, roomSurface, readRoom, renameBusy, setRenameEditing, setRenameError, renameDraft, isCorner, canRenameTitle, setRenameBusy, renameTextDraft, applyRoomName, chatListKey,
+}: Props) {
 
 
   // A NEW agent: the pairing command lives on the Members page. An agent
@@ -174,7 +166,7 @@ export function useChatMembershipActions([
       setRenameBusy(false);
     }
   }, [applyRoomName, canRenameTitle, decodedId, isCorner, renameBusy, renameDraft, renameTextDraft, roomSurface?.room.name, transport]);
-  return [
-    closeRoomActions, handleConnectAgent, handleRenameRoom,
-    handleRoomLifecycle, ];
+  return {
+    closeRoomActions, handleConnectAgent, handleRenameRoom, handleRoomLifecycle,
+  };
 }

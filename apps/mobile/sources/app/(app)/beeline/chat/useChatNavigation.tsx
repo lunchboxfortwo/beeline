@@ -9,38 +9,27 @@ import { type DesktopWorkPaneEvent } from '@/buzz/desktop-workbench-state';
 import { MAX_MESSAGE_ATTACHMENTS, type PickedChatAttachment } from '@/buzz/chat-attachment';
 import { chatBackAction, cornerOpenAction, cornerHref, roomHref, type ChatStackRoute } from '@/buzz/corner-navigation';
 
-type Props = [
-  liveDraftStore: import("@/buzz/live-draft-drain").LiveDraftDrainStore,
-  navigation: Omit<import("@react-navigation/core").NavigationProp<ReactNavigation.RootParamList>, "getState"> & { getState(): import("@react-navigation/routers").NavigationState | undefined; },
-  parentChannelId: string | undefined,
-  cornerReturnTarget: "room-list" | undefined,
-  transport: BuzzRigTransport | null,
-  decodedId: string,
-  readRoom: () => void,
-  desktopExperience: boolean,
-  openDesktopCorner: (roomId: string, cornerId: string) => void,
-  commitDesktopWorkPane: (event: DesktopWorkPaneEvent) => import("@/buzz/desktop-workbench-state").DesktopWorkPaneTransition,
-  focusComposer: () => void,
-  inspectorRoomId: string | null,
-  sending: boolean,
-  pendingAttachments: PickedChatAttachment[],
-  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void,
-];
+type Props = {
+  liveDraftStore: import("@/buzz/live-draft-drain").LiveDraftDrainStore;
+  navigation: Omit<import("@react-navigation/core").NavigationProp<ReactNavigation.RootParamList>, "getState"> & { getState(): import("@react-navigation/routers").NavigationState | undefined; };
+  parentChannelId: string | undefined;
+  cornerReturnTarget: "room-list" | undefined;
+  transport: BuzzRigTransport | null;
+  decodedId: string;
+  readRoom: () => void;
+  desktopExperience: boolean;
+  openDesktopCorner: (roomId: string, cornerId: string) => void;
+  commitDesktopWorkPane: (event: DesktopWorkPaneEvent) => import("@/buzz/desktop-workbench-state").DesktopWorkPaneTransition;
+  focusComposer: () => void;
+  inspectorRoomId: string | null;
+  sending: boolean;
+  pendingAttachments: PickedChatAttachment[];
+  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void;
+};
 
-export function useChatNavigation([
-  liveDraftStore, navigation, parentChannelId, cornerReturnTarget, transport, decodedId, readRoom,
-  desktopExperience, openDesktopCorner, commitDesktopWorkPane, focusComposer,
-  inspectorRoomId, sending, pendingAttachments,
-  replacePendingAttachments,
-]: Props): [
-  handleCloseCorner: () => Promise<void>,
-  openCorner: (subchannelId: string | undefined) => void,
-  handleBack: () => void,
-  handleCommunitySelect: (communityId: string | null) => void,
-  handleDesktopDrop: (event: React.DragEvent<HTMLElement>) => void,
-  handleDesktopPaste: (event: ClipboardEvent) => void,
-  closeDesktopWorkPane: () => void,
-] {
+export function useChatNavigation({
+  liveDraftStore, navigation, parentChannelId, cornerReturnTarget, transport, decodedId, readRoom, desktopExperience, openDesktopCorner, commitDesktopWorkPane, focusComposer, inspectorRoomId, sending, pendingAttachments, replacePendingAttachments,
+}: Props) {
 
 
   /** Leave a thread for its parent chat, or a Room for its opening surface. */
@@ -187,8 +176,7 @@ export function useChatNavigation([
     },
     [desktopExperience, pendingAttachments.length, replacePendingAttachments, sending],
   );
-  return [
-    handleCloseCorner, openCorner, handleBack, handleCommunitySelect, handleDesktopDrop,
-    handleDesktopPaste, closeDesktopWorkPane,
-  ];
+  return {
+    handleCloseCorner, openCorner, handleBack, handleCommunitySelect, handleDesktopDrop, handleDesktopPaste, closeDesktopWorkPane,
+  };
 }

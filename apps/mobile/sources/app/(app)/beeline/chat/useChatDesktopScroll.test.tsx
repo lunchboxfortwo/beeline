@@ -86,21 +86,44 @@ function desktop() {
     const observerRef = useRef<ResizeObserver>(null);
     const messagesRef = useRef(messages);
     messagesRef.current = messages;
-    const scrollBindings = useChatDesktopScroll([
-      viewportRef, controller, messageAnchor, 'desktop-test', true, null, positions, noop,
-      noop, messagesRef, false, () => true, false, messages.at(-1)?.id ?? null,
-      messages, messagesRef, messages, messages, noop, observerRef, contentRef, noop, noop, noop,
-    ]);
-    const [
-      , canScroll, , , , restoreAnchor, , , , , setViewport, onScroll, setContent, rowRef, ,
-      commitDesktopScroll,
-    ] = scrollBindings;
-    useChatTranscriptLanding([
-      controller, noop, true, restoreAnchor, messages, null, false, firstUnread, messageAnchor,
-      'desktop-test', noop, liveDrafts, { call: null }, messages, undefined, undefined, undefined,
-      { current: null }, { current: new Map() }, canScroll, null, '', null, noop, false, 'idle',
-      viewportRef, noop,
-    ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+    const scrollBindings = useChatDesktopScroll({
+    desktopScrollNodeRef: viewportRef, scrollController: controller, messageAnchorId: messageAnchor, decodedId: 'desktop-test', desktopTranscript: true, transcriptJump: null, transcriptPositions: positions, observeVisibleMessages: noop, advanceReadCursor: noop, chronologicalMessagesRef: messagesRef, anchoredSegmentActive: false, isFocused: () => true, newMessageHasObservedVisibility: false, newestTranscriptMessageId: messages.at(-1)?.id ?? null, visibleMessages: messages, transcriptMessagesRef: messagesRef, transcriptMessages: messages, combinedMessages: messages, revealTranscriptThrough: noop, desktopContentObserverRef: observerRef, desktopContentNodeRef: contentRef, observeTailPinned: noop, loadNewerTranscriptMessages: noop, loadOlderTranscriptMessages: noop,
+  });
+    const {
+      messageJumpCanScrollTo: canScroll, restoreDesktopReadingAnchor: restoreAnchor,
+      setDesktopScrollNode: setViewport, handleDesktopScroll: onScroll, setDesktopContentNode: setContent,
+      getDesktopRowRefCallback: rowRef, commitDesktopScroll,
+    } = scrollBindings;
+    useChatTranscriptLanding({
+      scrollController: controller,
+      observeTailPinned: noop,
+      desktopTranscript: true,
+      restoreDesktopReadingAnchor: restoreAnchor,
+      transcriptMessages: messages,
+      transcriptJump: null,
+      isCorner: false,
+      firstUnreadMessageId: firstUnread,
+      messageAnchorId: messageAnchor,
+      decodedId: 'desktop-test',
+      loadLatestTranscriptMessages: noop,
+      liveDraftStore: liveDrafts,
+      voice: { call: null },
+      foldedMessages: messages,
+      notificationResponseId: undefined,
+      notificationMessageId: undefined,
+      notificationTarget: undefined,
+      handledNotificationAnchorRef: { current: null },
+      transcriptHostIdsRef: { current: new Map() },
+      messageJumpCanScrollTo: canScroll,
+      roomClient: null,
+      cacheViewerPubkey: '',
+      roomSurface: null,
+      jumpToTranscriptMessage: noop,
+      anchoredSegmentActive: false,
+      transcriptNewerStatus: 'idle',
+      desktopScrollNodeRef: viewportRef,
+      loadNewerTranscriptMessages: noop,
+    } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
     useChatDesktopScrollLayout(commitDesktopScroll);
     useLayoutEffect(() => {
       layoutOffsets.push(viewport.scrollTop);

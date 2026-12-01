@@ -11,49 +11,35 @@ import { sameStringSet, useStable } from '@/buzz/use-stable';
 import { EmptyLedgerState, cornerNeedsStarter, type EmptyLedgerVariant } from '@/components/buzz/EmptyLedgerState';
 import { knownAgentPubkeysFor } from './chat-surface-values';
 
-type Props = [
-  isCorner: boolean,
-  parentChannelId: string | undefined,
-  decodedId: string,
-  isArchived: boolean,
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  messages: ChatDisplayMessage[],
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  activeAgentTurns: import("@beeline/api-contract/phone").RoomViewAgentTurn[],
-  participantsHydrated: boolean,
-  optimisticDeletes: Record<string, true>,
-  optimisticReactions: Record<string, readonly import("@beeline/api-contract/phone").MessageReactionView[] | undefined>,
-  desktopExperience: boolean,
-  viewerIsAgent: boolean,
-  emptyLedgerVariant: EmptyLedgerVariant,
-  isDirectMessage: boolean,
-  displayRoomName: string,
-  roomName: string,
-  firstRoomAgent: import("@beeline/api-contract/phone").RoomViewIdentity | undefined,
-  startCornerMessage: () => void,
-  focusComposer: () => void,
-  starterPrompts: { lead: string; detail: string; testID: string; onPress: () => void; }[] | null | undefined,
-  starterIntro: string | undefined,
-];
+type Props = {
+  isCorner: boolean;
+  parentChannelId: string | undefined;
+  decodedId: string;
+  isArchived: boolean;
+  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
+  messages: ChatDisplayMessage[];
+  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  activeAgentTurns: import("@beeline/api-contract/phone").RoomViewAgentTurn[];
+  participantsHydrated: boolean;
+  optimisticDeletes: Record<string, true>;
+  optimisticReactions: Record<string, readonly import("@beeline/api-contract/phone").MessageReactionView[] | undefined>;
+  desktopExperience: boolean;
+  viewerIsAgent: boolean;
+  emptyLedgerVariant: EmptyLedgerVariant;
+  isDirectMessage: boolean;
+  displayRoomName: string;
+  roomName: string;
+  firstRoomAgent: import("@beeline/api-contract/phone").RoomViewIdentity | undefined;
+  startCornerMessage: () => void;
+  focusComposer: () => void;
+  starterPrompts: { lead: string; detail: string; testID: string; onPress: () => void; }[] | null | undefined;
+  starterIntro: string | undefined;
+};
 
-export function useChatTranscriptProjection([
-  isCorner, parentChannelId, decodedId, isArchived, roomClient, messages, agentByPubkey,
-  roomSurface, activeAgentTurns, participantsHydrated, optimisticDeletes, optimisticReactions,
-  desktopExperience, viewerIsAgent, emptyLedgerVariant, isDirectMessage, displayRoomName, roomName,
-  firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro,
-]: Props): [
-  desktopTranscript: boolean,
-  transcriptMessagesRef: React.RefObject<ChatDisplayMessage[]>,
-  transcriptMessages: ChatDisplayMessage[],
-  visibleMessages: ChatDisplayMessage[],
-  cornerAgentPubkey: string | undefined,
-  dismissComposerKeyboard: () => void,
-  continuedAttributionIds: Set<string>,
-  cornerOwnerDisplay: import("@/buzz/agent-display").AgentDisplayIdentity | null | undefined,
-  cornerHeaderSource: import("@/buzz/corner-display-state").CornerDisplayItem | undefined,
-  emptyLedger: import("react/jsx-runtime").JSX.Element | null,
-] {
+export function useChatTranscriptProjection({
+  isCorner, parentChannelId, decodedId, isArchived, roomClient, messages, agentByPubkey, roomSurface, activeAgentTurns, participantsHydrated, optimisticDeletes, optimisticReactions, desktopExperience, viewerIsAgent, emptyLedgerVariant, isDirectMessage, displayRoomName, roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro,
+}: Props) {
 
   // The transcript is the composer's "outside": a tap on it puts the keyboard
   // away, the same as a drag (keyboardDismissMode on the list below). Kept
@@ -160,9 +146,7 @@ export function useChatTranscriptProjection([
   const transcriptMessagesRef = useRef(transcriptMessages);
 
   transcriptMessagesRef.current = transcriptMessages;
-  return [
-    desktopTranscript, transcriptMessagesRef, transcriptMessages, visibleMessages,
-    cornerAgentPubkey, dismissComposerKeyboard, continuedAttributionIds,
-    cornerOwnerDisplay, cornerHeaderSource, emptyLedger,
-  ];
+  return {
+    desktopTranscript, transcriptMessagesRef, transcriptMessages, visibleMessages, cornerAgentPubkey, dismissComposerKeyboard, continuedAttributionIds, cornerOwnerDisplay, cornerHeaderSource, emptyLedger,
+  };
 }

@@ -598,16 +598,9 @@ export function useRoomSurfaceSession({
   // Focus starts a session once. A covered native-stack route retains its
   // transcript and transport; focus alone never tears them down or rebuilds them.
   const sessionActivated = isFocused || sessionStartedRef.current;
-  useRoomSurfaceSubscription([
-    liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef,
-    sessionStartedRef, openingCache, agentPresencesRef, reconnectGraceRef, setAgentPresences,
-    setPresenceReconnectGrace, setPresenceResolved, liveOverlaysRef, setLiveOverlays,
-    reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError,
-    bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface,
-    setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef,
-    pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient,
-    roomReadStampRef, readRoomRef, hydrationAttempt,
-  ]);
+  useRoomSurfaceSubscription({
+    liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, reconnectGraceRef, setAgentPresences, setPresenceReconnectGrace, setPresenceResolved, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
+  });
 
 
   const outbox = useMemo<RoomSurfaceOutboxHandle>(

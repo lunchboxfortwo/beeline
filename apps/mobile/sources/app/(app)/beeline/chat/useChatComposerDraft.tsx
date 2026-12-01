@@ -14,81 +14,17 @@ import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import { type ForwardTarget } from '@/buzz/message-forward';
 import { COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 
-type Props = [
-  decodedId: string,
-  userPubkey: string,
-  desktopExperience: boolean,
-  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle,
-  transport: BuzzRigTransport | null,
-];
+type Props = {
+  decodedId: string;
+  userPubkey: string;
+  desktopExperience: boolean;
+  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle;
+  transport: BuzzRigTransport | null;
+};
 
-export function useChatComposerDraft([
+export function useChatComposerDraft({
   decodedId, userPubkey, desktopExperience, outbox, transport,
-]: Props): [
-  inputText: string,
-  setDesktopDeliveryState: React.Dispatch<React.SetStateAction<"failed" | "sending" | "delivered" | null>>,
-  setInputText: (update: string | ((previous: string) => string)) => void,
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
-  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>,
-  inputSelection: { start: number; end: number; },
-  dismissedMentionKey: string | null,
-  optimisticDeletes: Record<string, true>,
-  optimisticReactions: Record<string, readonly import("@beeline/api-contract/phone").MessageReactionView[] | undefined>,
-  dismissedSlashText: string | null,
-  setHighlightedSlashVerbIndex: React.Dispatch<React.SetStateAction<number>>,
-  composerHeight: number,
-  setReplyTarget: React.Dispatch<React.SetStateAction<MessageReplyTarget | null>>,
-  reactingRef: React.RefObject<Set<string>>,
-  optimisticReactionsRef: React.RefObject<Record<string, readonly import("@beeline/api-contract/phone").MessageReactionView[] | undefined>>,
-  setOptimisticReactions: React.Dispatch<React.SetStateAction<Record<string, readonly import("@beeline/api-contract/phone").MessageReactionView[] | undefined>>>,
-  showReportToast: (message: string) => void,
-  setOptimisticDeletes: React.Dispatch<React.SetStateAction<Record<string, true>>>,
-  setMessageActionsTarget: React.Dispatch<React.SetStateAction<ChatDisplayMessage | null>>,
-  setForwardTarget: React.Dispatch<React.SetStateAction<ChatDisplayMessage | null>>,
-  setForwardRooms: React.Dispatch<React.SetStateAction<readonly ForwardTarget[] | null>>,
-  setForwardError: React.Dispatch<React.SetStateAction<string | null>>,
-  forwardTarget: ChatDisplayMessage | null,
-  forwardBusyRoomId: string | null,
-  setForwardBusyRoomId: React.Dispatch<React.SetStateAction<string | null>>,
-  composerDraft: import("@/buzz/text-draft-store").TextDraft<string>,
-  replyTarget: MessageReplyTarget | null,
-  pendingAttachmentsRef: React.RefObject<PickedChatAttachment[]>,
-  setSending: React.Dispatch<React.SetStateAction<boolean>>,
-  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; hold(attachments: readonly PickedChatAttachment[]): (keep: boolean) => void; uploadAll(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/buzz-client").AttachmentReference[]>; },
-  activeComposerDraftRef: React.RefObject<import("@/buzz/text-draft-store").TextDraft<string>>,
-  setComposerInputRevision: React.Dispatch<React.SetStateAction<number>>,
-  setComposerHeight: React.Dispatch<React.SetStateAction<number>>,
-  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void,
-  setCornerProposalAction: React.Dispatch<React.SetStateAction<{ messageId: string; decision: "open" | "cancel"; } | null>>,
-  pendingAttachments: PickedChatAttachment[],
-  setAttachmentPickerVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  setHighlightedMentionIndex: React.Dispatch<React.SetStateAction<number>>,
-  setRoomRepoListLoading: React.Dispatch<React.SetStateAction<boolean>>,
-  setRoomRepoError: React.Dispatch<React.SetStateAction<string | null>>,
-  setShowRoomRepoPicker: React.Dispatch<React.SetStateAction<boolean>>,
-  setRoomRepoNotice: React.Dispatch<React.SetStateAction<string | null>>,
-  roomRepoBusy: boolean,
-  setRoomRepoBusy: React.Dispatch<React.SetStateAction<boolean>>,
-  roomRepoListLoading: boolean,
-  roomRepoError: string | null,
-  roomRepoNotice: string | null,
-  showRoomRepoPicker: boolean,
-  sending: boolean,
-  setDismissedSlashText: React.Dispatch<React.SetStateAction<string | null>>,
-  highlightedSlashVerbIndex: number,
-  failedOutboxIds: ReadonlySet<string>,
-  cornerProposalAction: { messageId: string; decision: "open" | "cancel"; } | null,
-  turnChromeTopInset: number,
-  setTurnChromeTopInset: React.Dispatch<React.SetStateAction<number>>,
-  highlightedMentionIndex: number,
-  desktopDeliveryState: "failed" | "sending" | "delivered" | null,
-  composerInputRevision: number,
-  reportToast: React.ReactNode,
-  attachmentPickerVisible: boolean,
-  messageActionsTarget: ChatDisplayMessage | null,
-  forwardError: string | null,
-  forwardRooms: readonly ForwardTarget[] | null,
-] {
+}: Props) {
 
   const pendingAttemptId = parsePendingCornerAttemptId(decodedId);
   const lastPendingAttemptIdRef = useRef<string | undefined>(pendingAttemptId);
@@ -260,21 +196,7 @@ export function useChatComposerDraft([
   const [roomRepoError, setRoomRepoError] = useState<string | null>(null);
 
   const [roomRepoNotice, setRoomRepoNotice] = useState<string | null>(null);
-  return [
-    inputText, setDesktopDeliveryState, setInputText, setInputSelection, setDismissedMentionKey,
-    inputSelection,
-    dismissedMentionKey, optimisticDeletes,
-    optimisticReactions, dismissedSlashText, setHighlightedSlashVerbIndex, composerHeight,
-    setReplyTarget, reactingRef, optimisticReactionsRef, setOptimisticReactions, showReportToast,
-    setOptimisticDeletes, setMessageActionsTarget, setForwardTarget, setForwardRooms,
-    setForwardError, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, composerDraft,
-    replyTarget, pendingAttachmentsRef, setSending, attachmentUploader, activeComposerDraftRef,
-    setComposerInputRevision, setComposerHeight, replacePendingAttachments, setCornerProposalAction,
-    pendingAttachments, setAttachmentPickerVisible, setHighlightedMentionIndex, setRoomRepoListLoading, setRoomRepoError, setShowRoomRepoPicker,
-    setRoomRepoNotice, roomRepoBusy, setRoomRepoBusy, roomRepoListLoading, roomRepoError,
-    roomRepoNotice, showRoomRepoPicker, sending, setDismissedSlashText, highlightedSlashVerbIndex,
-    failedOutboxIds, cornerProposalAction, turnChromeTopInset, setTurnChromeTopInset,
-    highlightedMentionIndex, desktopDeliveryState, composerInputRevision, reportToast,
-    attachmentPickerVisible, messageActionsTarget, forwardError, forwardRooms,
-  ];
+  return {
+    inputText, setDesktopDeliveryState, setInputText, setInputSelection, setDismissedMentionKey, inputSelection, dismissedMentionKey, optimisticDeletes, optimisticReactions, dismissedSlashText, setHighlightedSlashVerbIndex, composerHeight, setReplyTarget, reactingRef, optimisticReactionsRef, setOptimisticReactions, showReportToast, setOptimisticDeletes, setMessageActionsTarget, setForwardTarget, setForwardRooms, setForwardError, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, composerDraft, replyTarget, pendingAttachmentsRef, setSending, attachmentUploader, activeComposerDraftRef, setComposerInputRevision, setComposerHeight, replacePendingAttachments, setCornerProposalAction, pendingAttachments, setAttachmentPickerVisible, setHighlightedMentionIndex, setRoomRepoListLoading, setRoomRepoError, setShowRoomRepoPicker, setRoomRepoNotice, roomRepoBusy, setRoomRepoBusy, roomRepoListLoading, roomRepoError, roomRepoNotice, showRoomRepoPicker, sending, setDismissedSlashText, highlightedSlashVerbIndex, failedOutboxIds, cornerProposalAction, turnChromeTopInset, setTurnChromeTopInset, highlightedMentionIndex, desktopDeliveryState, composerInputRevision, reportToast, attachmentPickerVisible, messageActionsTarget, forwardError, forwardRooms,
+  };
 }

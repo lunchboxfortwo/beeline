@@ -31,95 +31,78 @@ import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
 import type { TranscriptSender } from '@/ui/screens/transcript/TranscriptLine';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
 
-type Props = [
-  viewerIsAgent: boolean,
-  canManageWorkspace: boolean,
-  permissionActionId: string | null,
-  grantActionId: string | null,
-  choiceActionId: string | null,
-  connectorOfferActionId: string | null,
-  appSignInActionId: string | null,
-  targetBranchActionId: string | null,
-  roomRepository: RoomRepository | null,
-  participantsHydrated: boolean,
-  personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>,
-  agentProfileModelByPubkey: Map<string, string>,
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  roomParticipants: RoomRosterParticipant[],
-  decodedId: string,
-  cacheViewerPubkey: string,
-  roomName: string,
-  rowActions: { handleWritePermission: (message: ChatDisplayMessage, decision: "allow" | "deny") => Promise<void>; beginForward: (message: ChatDisplayMessage) => Promise<void>; handleForwardToNewCorner: (message: ChatDisplayMessage) => void; handleConfirmTargetBranch: (message: ChatDisplayMessage) => Promise<void>; handleOpenChannelReference: (target: ChannelReferenceTarget, text?: string) => Promise<void>; handleOpenMention: (participantId: string) => Promise<void>; },
-  openCorner: (subchannelId: string | undefined) => void,
-  handleGrantDecision: (grantId: string, decision: "always" | "once" | "deny") => Promise<void>,
-  desktopExperience: boolean,
-  handleChoiceAnswer: (choiceId: string, optionId: string) => Promise<void>,
-  setAppSignInActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  activeCommunityId: string | null,
-  handleAcceptConnectorOffer: (offerId: string, connectorType: string) => Promise<void>,
-  setConnectorOfferActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  continueConnectorOffer: (offerId: string, connectorType: string, pairedConnectorId: string, reconnect: boolean) => Promise<void>,
-  openWorkbench: () => void,
-  isCorner: boolean,
-  handleOpenGitHubEvent: (url: string) => void,
-  targetBranchNotice: { proposalId: string; text: string; } | null,
-  setTargetBranchActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  handleOpenSystemIdentity: () => void,
-  openCurrentBrief: (() => void) | undefined,
-  replyTargetForMessage: (message: ChatDisplayMessage) => MessageReplyDisplayTarget,
-  isReadOnlyDirectMessage: boolean,
-  channelReferenceIndex: ChannelReferenceIndex,
-  handleOpenCode: (messageId: string) => void,
-  handleOpenMessageSource: (roomId: string, messageId: string) => void,
-  handleOpenProfile: (agentId: string, kind?: "human" | "agent") => void,
-  dismissComposerKeyboard: () => void,
-  beginReply: (message: ChatDisplayMessage) => void,
-  handleCopyLedgerMessage: (text: string) => void,
-  openMessageActions: (message: ChatDisplayMessage) => void,
-  handleReactToMessage: (message: ChatDisplayMessage, emoji: MessageReactionEmoji) => Promise<void>,
-  handleReportMessage: (message: ChatDisplayMessage) => Promise<void>,
-  isDirectMessage: boolean,
-  isArchived: boolean,
-  handleCornerProposalDecision: (message: ChatDisplayMessage, decision: "open" | "cancel") => void,
-  dismissOutboxMessage: (eventId: string) => void,
-  isDesktop: boolean,
-  bylineOpeners: Set<string>,
-  hintMessageIds: ReadonlySet<string>,
-  failedOutboxIds: ReadonlySet<string>,
-  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle,
-  answerByMessageId: Map<string, { decision: "open" | "cancel" | null; handle: string; }>,
-  cornerProposalAction: { messageId: string; decision: "open" | "cancel"; } | null,
-  speakerRoleByPubkey: Map<string, string>,
-  visibleMessageById: Map<string, ChatDisplayMessage>,
-  channelReferenceKey: string,
-  visibleMessages: ChatDisplayMessage[],
-  continuedAttributionIds: Set<string>,
-  immediatelyPrecedingVisibleMessageById: Map<string, ChatDisplayMessage>,
-  firstNewMessageId: string | null,
-  arrivalFlashMessageId: string | null,
-  sourceLandingFlashMessageId: string | null,
-];
+type Props = {
+  viewerIsAgent: boolean;
+  canManageWorkspace: boolean;
+  permissionActionId: string | null;
+  grantActionId: string | null;
+  choiceActionId: string | null;
+  connectorOfferActionId: string | null;
+  appSignInActionId: string | null;
+  targetBranchActionId: string | null;
+  roomRepository: RoomRepository | null;
+  participantsHydrated: boolean;
+  personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>;
+  agentProfileModelByPubkey: Map<string, string>;
+  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
+  roomParticipants: RoomRosterParticipant[];
+  decodedId: string;
+  cacheViewerPubkey: string;
+  roomName: string;
+  rowActions: { handleWritePermission: (message: ChatDisplayMessage, decision: "allow" | "deny") => Promise<void>; beginForward: (message: ChatDisplayMessage) => Promise<void>; handleForwardToNewCorner: (message: ChatDisplayMessage) => void; handleConfirmTargetBranch: (message: ChatDisplayMessage) => Promise<void>; handleOpenChannelReference: (target: ChannelReferenceTarget, text?: string) => Promise<void>; handleOpenMention: (participantId: string) => Promise<void>; };
+  openCorner: (subchannelId: string | undefined) => void;
+  handleGrantDecision: (grantId: string, decision: "always" | "once" | "deny") => Promise<void>;
+  desktopExperience: boolean;
+  handleChoiceAnswer: (choiceId: string, optionId: string) => Promise<void>;
+  setAppSignInActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  activeCommunityId: string | null;
+  handleAcceptConnectorOffer: (offerId: string, connectorType: string) => Promise<void>;
+  setConnectorOfferActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  continueConnectorOffer: (offerId: string, connectorType: string, pairedConnectorId: string, reconnect: boolean) => Promise<void>;
+  openWorkbench: () => void;
+  isCorner: boolean;
+  handleOpenGitHubEvent: (url: string) => void;
+  targetBranchNotice: { proposalId: string; text: string; } | null;
+  setTargetBranchActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  handleOpenSystemIdentity: () => void;
+  openCurrentBrief: (() => void) | undefined;
+  replyTargetForMessage: (message: ChatDisplayMessage) => MessageReplyDisplayTarget;
+  isReadOnlyDirectMessage: boolean;
+  channelReferenceIndex: ChannelReferenceIndex;
+  handleOpenCode: (messageId: string) => void;
+  handleOpenMessageSource: (roomId: string, messageId: string) => void;
+  handleOpenProfile: (agentId: string, kind?: "human" | "agent") => void;
+  dismissComposerKeyboard: () => void;
+  beginReply: (message: ChatDisplayMessage) => void;
+  handleCopyLedgerMessage: (text: string) => void;
+  openMessageActions: (message: ChatDisplayMessage) => void;
+  handleReactToMessage: (message: ChatDisplayMessage, emoji: MessageReactionEmoji) => Promise<void>;
+  handleReportMessage: (message: ChatDisplayMessage) => Promise<void>;
+  isDirectMessage: boolean;
+  isArchived: boolean;
+  handleCornerProposalDecision: (message: ChatDisplayMessage, decision: "open" | "cancel") => void;
+  dismissOutboxMessage: (eventId: string) => void;
+  isDesktop: boolean;
+  bylineOpeners: Set<string>;
+  hintMessageIds: ReadonlySet<string>;
+  failedOutboxIds: ReadonlySet<string>;
+  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle;
+  answerByMessageId: Map<string, { decision: "open" | "cancel" | null; handle: string; }>;
+  cornerProposalAction: { messageId: string; decision: "open" | "cancel"; } | null;
+  speakerRoleByPubkey: Map<string, string>;
+  visibleMessageById: Map<string, ChatDisplayMessage>;
+  channelReferenceKey: string;
+  visibleMessages: ChatDisplayMessage[];
+  continuedAttributionIds: Set<string>;
+  immediatelyPrecedingVisibleMessageById: Map<string, ChatDisplayMessage>;
+  firstNewMessageId: string | null;
+  arrivalFlashMessageId: string | null;
+  sourceLandingFlashMessageId: string | null;
+};
 
-export function useChatTranscriptRenderer([
-  viewerIsAgent, canManageWorkspace, permissionActionId, grantActionId, choiceActionId,
-  connectorOfferActionId, appSignInActionId, targetBranchActionId, roomRepository,
-  participantsHydrated, personProfileByPubkey, agentProfileModelByPubkey, agentByPubkey,
-  roomParticipants, decodedId, cacheViewerPubkey, roomName, rowActions, openCorner,
-  handleGrantDecision, desktopExperience, handleChoiceAnswer,
-  setAppSignInActionId, activeCommunityId, handleAcceptConnectorOffer, setConnectorOfferActionId,
-  continueConnectorOffer, openWorkbench, isCorner, handleOpenGitHubEvent, targetBranchNotice,
-  setTargetBranchActionId, handleOpenSystemIdentity, openCurrentBrief, replyTargetForMessage,
-  isReadOnlyDirectMessage, channelReferenceIndex, handleOpenCode, handleOpenMessageSource,
-  handleOpenProfile, dismissComposerKeyboard, beginReply, handleCopyLedgerMessage,
-  openMessageActions, handleReactToMessage, handleReportMessage,
-  isDirectMessage, isArchived, handleCornerProposalDecision, dismissOutboxMessage, isDesktop,
-  bylineOpeners, hintMessageIds, failedOutboxIds, outbox, answerByMessageId,
-  cornerProposalAction, speakerRoleByPubkey, visibleMessageById, channelReferenceKey,
-  visibleMessages, continuedAttributionIds, immediatelyPrecedingVisibleMessageById,
-  firstNewMessageId, arrivalFlashMessageId, sourceLandingFlashMessageId,
-]: Props): [
-  renderItem: ({ item }: { item: ChatDisplayMessage; }) => import("react/jsx-runtime").JSX.Element,
-] {
+export function useChatTranscriptRenderer({
+  viewerIsAgent, canManageWorkspace, permissionActionId, grantActionId, choiceActionId, connectorOfferActionId, appSignInActionId, targetBranchActionId, roomRepository, participantsHydrated, personProfileByPubkey, agentProfileModelByPubkey, agentByPubkey, roomParticipants, decodedId, cacheViewerPubkey, roomName, rowActions, openCorner, handleGrantDecision, desktopExperience, handleChoiceAnswer, setAppSignInActionId, activeCommunityId, handleAcceptConnectorOffer, setConnectorOfferActionId, continueConnectorOffer, openWorkbench, isCorner, handleOpenGitHubEvent, targetBranchNotice, setTargetBranchActionId, handleOpenSystemIdentity, openCurrentBrief, replyTargetForMessage, isReadOnlyDirectMessage, channelReferenceIndex, handleOpenCode, handleOpenMessageSource, handleOpenProfile, dismissComposerKeyboard, beginReply, handleCopyLedgerMessage, openMessageActions, handleReactToMessage, handleReportMessage, isDirectMessage, isArchived, handleCornerProposalDecision, dismissOutboxMessage, isDesktop, bylineOpeners, hintMessageIds, failedOutboxIds, outbox, answerByMessageId, cornerProposalAction, speakerRoleByPubkey, visibleMessageById, channelReferenceKey, visibleMessages, continuedAttributionIds, immediatelyPrecedingVisibleMessageById, firstNewMessageId, arrivalFlashMessageId, sourceLandingFlashMessageId,
+}: Props) {
 
   const knownAgentPubkeys = useMemo(() => knownAgentPubkeysFor(agentByPubkey), [agentByPubkey]);
   // A pill face: the Beeline account, or the roster's agent or person by id.
@@ -767,7 +750,7 @@ export function useChatTranscriptRenderer([
     arrivalFlashMessageId,
     sourceLandingFlashMessageId,
   });
-  return [
+  return {
     renderItem,
-  ];
+  };
 }

@@ -12,52 +12,29 @@ import { roomMemberManagementState } from '@/buzz/room-member-management';
 import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { CHANNEL_MENTION_OPTION, SYSTEM_MENTION_OPTION } from './chat-surface-values';
 
-type Props = [
-  inputSelection: { start: number; end: number; },
-  inputText: string,
-  describedRoomParticipants: RoomRosterParticipant[],
-  composerFocused: boolean,
-  dismissedMentionKey: string | null,
-  isDirectMessage: boolean,
-  parentChannelId: string | undefined,
-  decodedId: string,
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  workspaceChats: readonly ChatListItem[],
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  presenceReconnectGrace: Record<string, number>,
-  unprojectedMessages: ChatDisplayMessage[],
-  participantsHydrated: boolean,
-  participantPickerVisible: boolean,
-  combinedMessages: ChatDisplayMessage[],
-  roomRepository: RoomRepository | null,
-];
+type Props = {
+  inputSelection: { start: number; end: number; };
+  inputText: string;
+  describedRoomParticipants: RoomRosterParticipant[];
+  composerFocused: boolean;
+  dismissedMentionKey: string | null;
+  isDirectMessage: boolean;
+  parentChannelId: string | undefined;
+  decodedId: string;
+  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
+  workspaceChats: readonly ChatListItem[];
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  presenceReconnectGrace: Record<string, number>;
+  unprojectedMessages: ChatDisplayMessage[];
+  participantsHydrated: boolean;
+  participantPickerVisible: boolean;
+  combinedMessages: ChatDisplayMessage[];
+  roomRepository: RoomRepository | null;
+};
 
-export function useChatComposerSuggestions([
-  inputSelection, inputText,
-  describedRoomParticipants, composerFocused, dismissedMentionKey, isDirectMessage, parentChannelId,
-  decodedId, roomClient, workspaceChats, roomSurface, presenceReconnectGrace, unprojectedMessages,
-  participantsHydrated, participantPickerVisible, combinedMessages, roomRepository,
-]: Props): [
-  directMessageListItem: ChatListItem | null,
-  isReadOnlyDirectMessage: boolean,
-  messages: ChatDisplayMessage[],
-  activeAgentTurns: import("@beeline/api-contract/phone").RoomViewAgentTurn[],
-  pendingCornerRequest: ChatDisplayMessage | undefined,
-  pendingTargetBranchProposal: ChatDisplayMessage | undefined,
-  agentTurnMarkers: readonly import("@beeline/api-contract/phone").RoomViewAgentTurn[],
-  activeAgentTurn: import("@beeline/api-contract/phone").RoomViewAgentTurn,
-  starPrompt: ReturnType<typeof useStarPrompt>,
-  activeMention: import("@/buzz/room-participants").ActiveMention | null,
-  activeChannel: import("@/buzz/channel-suggestions").ActiveChannel | null,
-  mentionMenuVisible: boolean,
-  mentionSuggestions: { matches: RoomRosterParticipant[]; overflow: number; },
-  channelMenuVisible: boolean,
-  channelSuggestions: { matches: ChannelSuggestion[]; overflow: number; },
-  suggestionCount: number,
-  mentionMenuKey: string | null,
-  channelMenuKey: string | null,
-  memberManagement: { canOpenRoster: boolean; pickerVisible: boolean; },
-] {
+export function useChatComposerSuggestions({
+  inputSelection, inputText, describedRoomParticipants, composerFocused, dismissedMentionKey, isDirectMessage, parentChannelId, decodedId, roomClient, workspaceChats, roomSurface, presenceReconnectGrace, unprojectedMessages, participantsHydrated, participantPickerVisible, combinedMessages, roomRepository,
+}: Props) {
 
   const activeMention = useMemo(
     () =>
@@ -241,13 +218,9 @@ export function useChatComposerSuggestions([
     return undefined;
   }, [combinedMessages, roomRepository?.targetBranch]);
 
-  return [
-    directMessageListItem, isReadOnlyDirectMessage, messages, activeAgentTurns,
-    pendingCornerRequest, pendingTargetBranchProposal, agentTurnMarkers, activeAgentTurn, starPrompt,
-    activeMention, activeChannel,
-    mentionMenuVisible, mentionSuggestions, channelMenuVisible, channelSuggestions, suggestionCount,
-    mentionMenuKey, channelMenuKey, memberManagement,
-  ];
+  return {
+    directMessageListItem, isReadOnlyDirectMessage, messages, activeAgentTurns, pendingCornerRequest, pendingTargetBranchProposal, agentTurnMarkers, activeAgentTurn, starPrompt, activeMention, activeChannel, mentionMenuVisible, mentionSuggestions, channelMenuVisible, channelSuggestions, suggestionCount, mentionMenuKey, channelMenuKey, memberManagement,
+  };
 }
 
 /** A held corner record as `#` suggestions: its Room and its open corners. */

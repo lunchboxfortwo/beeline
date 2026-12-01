@@ -12,87 +12,22 @@ import { type OwnerGrantNeeded } from '@/components/buzz/OwnerGrantNeededCard';
 import { type RoomActionsSheetHandle } from '@/components/buzz/RoomRepositoryChoice';
 import { subscribeCornerComposerDraft, takeCornerComposerDraft } from '@/buzz/message-corner-forward';
 
-type Props = [
-  decodedId: string,
-  userPubkey: string,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  inputTextRef: React.RefObject<string>,
-  inputText: string,
-  setDesktopDeliveryState: React.Dispatch<React.SetStateAction<"failed" | "sending" | "delivered" | null>>,
-  setInputText: (update: string | ((previous: string) => string)) => void,
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
-  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>,
-  composerRef: React.RefObject<TextInput | null>,
-];
+type Props = {
+  decodedId: string;
+  userPubkey: string;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  inputTextRef: React.RefObject<string>;
+  inputText: string;
+  setDesktopDeliveryState: React.Dispatch<React.SetStateAction<"failed" | "sending" | "delivered" | null>>;
+  setInputText: (update: string | ((previous: string) => string)) => void;
+  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
+  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>;
+  composerRef: React.RefObject<TextInput | null>;
+};
 
-export function useChatActionState([
-  decodedId, userPubkey, roomSurface, inputTextRef, inputText, setDesktopDeliveryState,
-  setInputText, setInputSelection, setDismissedMentionKey, composerRef,
-]: Props): [
-  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>,
-  isDirectMessage: boolean,
-  participantPickerVisible: boolean,
-  roomRepoAccessIssue: { fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null,
-  setCornerOpenRepoPrompt: React.Dispatch<React.SetStateAction<boolean>>,
-  participantPickerKind: "agent" | "person" | null,
-  composerFocused: boolean,
-  directMessage: import("@beeline/api-contract/phone").RoomDirectMessageView | null,
-  setAgentConnectVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  setParticipantPickerKind: React.Dispatch<React.SetStateAction<"agent" | "person" | null>>,
-  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  targetBranchActionId: string | null,
-  pendingAck: PendingComposerAck | null,
-  setPendingAck: React.Dispatch<React.SetStateAction<PendingComposerAck | null>>,
-  receivedSteer: { agentPubkey: string; turnRequestId: string; receivedAt: number; } | null,
-  setReceivedSteer: React.Dispatch<React.SetStateAction<{ agentPubkey: string; turnRequestId: string; receivedAt: number; } | null>>,
-  setPermissionActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  grantActionId: string | null,
-  setGrantActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  choiceActionId: string | null,
-  setChoiceActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  createPollBusy: boolean,
-  setCreatePollBusy: React.Dispatch<React.SetStateAction<boolean>>,
-  setCreatePollVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  connectorOfferActionId: string | null,
-  setConnectorOfferActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  setTargetBranchNotice: React.Dispatch<React.SetStateAction<{ proposalId: string; text: string; } | null>>,
-  setTargetBranchActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  setRoomActionsVisible: (visible: boolean) => void | undefined,
-  roomLifecycleBusy: boolean,
-  setRoomLifecycleBusy: React.Dispatch<React.SetStateAction<boolean>>,
-  renameBusy: boolean,
-  setRenameEditing: React.Dispatch<React.SetStateAction<boolean>>,
-  setRenameError: React.Dispatch<React.SetStateAction<string | null>>,
-  renameDraft: string,
-  setRenameBusy: React.Dispatch<React.SetStateAction<boolean>>,
-  renameTextDraft: import("@/buzz/text-draft-store").TextDraft<string>,
-  openingRandomCorner: React.RefObject<boolean>,
-  setOpeningRandomCorner: React.Dispatch<React.SetStateAction<boolean>>,
-  setForwardCornerPrompt: React.Dispatch<React.SetStateAction<ChatDisplayMessage | null>>,
-  forwardCornerPrompt: ChatDisplayMessage | null,
-  uncoveredOwnersRef: React.RefObject<Set<string>>,
-  setOwnerGrant: React.Dispatch<React.SetStateAction<OwnerGrantNeeded | null>>,
-  setRoomRepoAccessIssue: React.Dispatch<React.SetStateAction<{ fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null>>,
-  permissionActionId: string | null,
-  appSignInActionId: string | null,
-  setAppSignInActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  targetBranchNotice: { proposalId: string; text: string; } | null,
-  conversationFrameRef: React.RefObject<View | null>,
-  setCornerActionsVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  setDmActionsVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  cornerOpenRepoPrompt: boolean,
-  ownerGrant: OwnerGrantNeeded | null,
-  setComposerFocused: React.Dispatch<React.SetStateAction<boolean>>,
-  membershipError: string | null,
-  roomActionsRef: React.RefObject<RoomActionsSheetHandle | null>,
-  renameEditing: boolean,
-  setRenameDraft: (update: string | ((previous: string) => string)) => void,
-  renameError: string | null,
-  dmActionsVisible: boolean,
-  cornerActionsVisible: boolean,
-  agentConnectVisible: boolean,
-  createPollVisible: boolean,
-] {
+export function useChatActionState({
+  decodedId, userPubkey, roomSurface, inputTextRef, inputText, setDesktopDeliveryState, setInputText, setInputSelection, setDismissedMentionKey, composerRef,
+}: Props) {
 
   // Typed "the App does not cover this repository yet" state: rendered as a
   // share-with-owner CTA, never an error wall. `uncoveredOwners` feeds the
@@ -241,19 +176,7 @@ export function useChatActionState([
       focusComposerSelection(composerRef.current, fullSelection, Platform.OS);
     });
   }, [composerMounted, decodedId]);
-  return [
-    setMembershipError, isDirectMessage, participantPickerVisible, roomRepoAccessIssue, setCornerOpenRepoPrompt, participantPickerKind, composerFocused,
-    directMessage, setAgentConnectVisible, setParticipantPickerKind, setParticipantPickerVisible, targetBranchActionId,
-    pendingAck, setPendingAck, receivedSteer, setReceivedSteer, setPermissionActionId,
-    grantActionId, setGrantActionId, choiceActionId, setChoiceActionId, createPollBusy,
-    setCreatePollBusy, setCreatePollVisible, connectorOfferActionId, setConnectorOfferActionId,
-    setTargetBranchNotice, setTargetBranchActionId, setRoomActionsVisible, roomLifecycleBusy,
-    setRoomLifecycleBusy, renameBusy, setRenameEditing, setRenameError, renameDraft, setRenameBusy,
-    renameTextDraft, openingRandomCorner, setOpeningRandomCorner, setForwardCornerPrompt,
-    forwardCornerPrompt, uncoveredOwnersRef, setOwnerGrant, setRoomRepoAccessIssue,
-    permissionActionId, appSignInActionId, setAppSignInActionId, targetBranchNotice,
-    conversationFrameRef, setCornerActionsVisible, setDmActionsVisible, cornerOpenRepoPrompt,
-    ownerGrant, setComposerFocused, membershipError, roomActionsRef, renameEditing, setRenameDraft, renameError, dmActionsVisible,
-    cornerActionsVisible, agentConnectVisible, createPollVisible,
-  ];
+  return {
+    setMembershipError, isDirectMessage, participantPickerVisible, roomRepoAccessIssue, setCornerOpenRepoPrompt, participantPickerKind, composerFocused, directMessage, setAgentConnectVisible, setParticipantPickerKind, setParticipantPickerVisible, targetBranchActionId, pendingAck, setPendingAck, receivedSteer, setReceivedSteer, setPermissionActionId, grantActionId, setGrantActionId, choiceActionId, setChoiceActionId, createPollBusy, setCreatePollBusy, setCreatePollVisible, connectorOfferActionId, setConnectorOfferActionId, setTargetBranchNotice, setTargetBranchActionId, setRoomActionsVisible, roomLifecycleBusy, setRoomLifecycleBusy, renameBusy, setRenameEditing, setRenameError, renameDraft, setRenameBusy, renameTextDraft, openingRandomCorner, setOpeningRandomCorner, setForwardCornerPrompt, forwardCornerPrompt, uncoveredOwnersRef, setOwnerGrant, setRoomRepoAccessIssue, permissionActionId, appSignInActionId, setAppSignInActionId, targetBranchNotice, conversationFrameRef, setCornerActionsVisible, setDmActionsVisible, cornerOpenRepoPrompt, ownerGrant, setComposerFocused, membershipError, roomActionsRef, renameEditing, setRenameDraft, renameError, dmActionsVisible, cornerActionsVisible, agentConnectVisible, createPollVisible,
+  };
 }

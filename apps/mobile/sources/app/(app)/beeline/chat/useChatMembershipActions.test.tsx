@@ -19,6 +19,17 @@ vi.mock('@/buzz/chat-list-store', () => ({ readChatList: actions.readChatList })
 vi.mock('@/modal', () => ({ Modal: { confirm: vi.fn(async () => true) } }));
 import { useChatMembershipActions } from './useChatMembershipActions';
 
+const MEMBERSHIP_PARAMS = [
+  'transport', 'activeCommunityId', 'canManageWorkspace', 'setMembershipError', 'decodedId',
+  'setParticipantPickerVisible', 'setRoomActionsVisible', 'roomLifecycleBusy', 'setRoomLifecycleBusy',
+  'displayRoomName', 'roomSurface', 'readRoom', 'renameBusy', 'setRenameEditing', 'setRenameError',
+  'renameDraft', 'isCorner', 'canRenameTitle', 'setRenameBusy', 'renameTextDraft', 'applyRoomName',
+  'chatListKey',
+] as const;
+function hookArgs(names: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(names.map((name) => [name, vi.fn()]));
+}
+
 it.each(['close', 'leave', 'delete'] as const)(
   'reconciles the list before navigating after %s',
   async (action) => {
@@ -36,26 +47,26 @@ it.each(['close', 'leave', 'delete'] as const)(
       viewerPubkey: 'viewer',
       workspaceId: 'workspace',
     };
-    let lifecycle!: ReturnType<typeof useChatMembershipActions>[3];
+    let lifecycle!: ReturnType<typeof useChatMembershipActions>['handleRoomLifecycle'];
     function Fixture() {
-      const args: unknown[] = Array.from({ length: 22 }, () => vi.fn());
-      Object.assign(args, {
-        0: actions,
-        1: 'workspace',
-        2: true,
-        4: 'room',
-        7: false,
-        9: 'Room',
-        10: null,
-        12: false,
-        15: '',
-        16: false,
-        17: true,
-        21: key,
-      });
-      [, , , lifecycle] = useChatMembershipActions(
-        args as Parameters<typeof useChatMembershipActions>[0],
-      );
+      const args = {
+        ...hookArgs(MEMBERSHIP_PARAMS),
+        transport: actions,
+        activeCommunityId: 'workspace',
+        canManageWorkspace: true,
+        decodedId: 'room',
+        roomLifecycleBusy: false,
+        displayRoomName: 'Room',
+        roomSurface: null,
+        renameBusy: false,
+        renameDraft: '',
+        isCorner: false,
+        canRenameTitle: true,
+        chatListKey: key,
+      };
+      ({ handleRoomLifecycle: lifecycle } = useChatMembershipActions(
+        args as unknown as Parameters<typeof useChatMembershipActions>[0],
+      ));
       return null;
     }
     let tree: any;

@@ -22,12 +22,38 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
   const noop = () => {};
   const landings: unknown[] = [];
   function Transcript({ ready }: { ready: boolean }) {
-    const [, , , landing] = useChatTranscriptLanding([
-      controller, noop, false, noop, [], null, roomId === 'corner', null, messageId, roomId,
-      noop, liveDrafts, { call: null }, [], undefined, messageId, undefined, handled,
-      { current: new Map() }, () => false, {}, 'viewer', ready ? { room: { id: roomId } } : null,
-      jump, false, 'idle', { current: null }, noop,
-    ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+    const {
+    landing,
+  } = useChatTranscriptLanding({
+    scrollController: controller,
+    observeTailPinned: noop,
+    desktopTranscript: false,
+    restoreDesktopReadingAnchor: noop,
+    transcriptMessages: [],
+    transcriptJump: null,
+    isCorner: roomId === 'corner',
+    firstUnreadMessageId: null,
+    messageAnchorId: messageId,
+    decodedId: roomId,
+    loadLatestTranscriptMessages: noop,
+    liveDraftStore: liveDrafts,
+    voice: { call: null },
+    foldedMessages: [],
+    notificationResponseId: undefined,
+    notificationMessageId: messageId,
+    notificationTarget: undefined,
+    handledNotificationAnchorRef: handled,
+    transcriptHostIdsRef: { current: new Map() },
+    messageJumpCanScrollTo: () => false,
+    roomClient: {},
+    cacheViewerPubkey: 'viewer',
+    roomSurface: ready ? { room: { id: roomId } } : null,
+    jumpToTranscriptMessage: jump,
+    anchoredSegmentActive: false,
+    transcriptNewerStatus: 'idle',
+    desktopScrollNodeRef: { current: null },
+    loadNewerTranscriptMessages: noop,
+  } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
     landings.push(landing);
     return null;
   }
@@ -57,12 +83,36 @@ it.each([false, true])('lands each new opening boundary once (corner %s)', async
   const controller = { request, isPinnedToTail: () => false, isUserDragging: () => false };
   const noop = () => {};
   function Transcript({ boundary }: { boundary: string }) {
-    useChatTranscriptLanding([
-      controller, noop, false, noop, [], null, isCorner, boundary, '', roomId,
-      noop, { subscribeCommit: () => noop }, {}, [], undefined, undefined, undefined,
-      { current: null }, { current: new Map() }, noop, null, '', null, noop, false, 'idle',
-      { current: null }, noop,
-    ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+    useChatTranscriptLanding({
+      scrollController: controller,
+      observeTailPinned: noop,
+      desktopTranscript: false,
+      restoreDesktopReadingAnchor: noop,
+      transcriptMessages: [],
+      transcriptJump: null,
+      isCorner: isCorner,
+      firstUnreadMessageId: boundary,
+      messageAnchorId: '',
+      decodedId: roomId,
+      loadLatestTranscriptMessages: noop,
+      liveDraftStore: { subscribeCommit: () => noop },
+      voice: {},
+      foldedMessages: [],
+      notificationResponseId: undefined,
+      notificationMessageId: undefined,
+      notificationTarget: undefined,
+      handledNotificationAnchorRef: { current: null },
+      transcriptHostIdsRef: { current: new Map() },
+      messageJumpCanScrollTo: noop,
+      roomClient: null,
+      cacheViewerPubkey: '',
+      roomSurface: null,
+      jumpToTranscriptMessage: noop,
+      anchoredSegmentActive: false,
+      transcriptNewerStatus: 'idle',
+      desktopScrollNodeRef: { current: null },
+      loadNewerTranscriptMessages: noop,
+    } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
     return null;
   }
   let renderer!: ReactTestRenderer;

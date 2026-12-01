@@ -9,50 +9,40 @@ import { hostRowIndex } from '@/buzz/room-message-store';
 import type { TranscriptLanding } from '@/buzz/transcript-landing';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
-type Props = [
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
-  observeTailPinned: (pinned: boolean) => void,
-  desktopTranscript: boolean,
-  restoreDesktopReadingAnchor: () => void,
-  transcriptMessages: ChatDisplayMessage[],
-  transcriptJump: import("@/buzz/room-message-store").RoomJump | null,
-  isCorner: boolean,
-  firstUnreadMessageId: string | null,
-  messageAnchorId: string,
-  decodedId: string,
-  loadLatestTranscriptMessages: () => void,
-  liveDraftStore: import("@/buzz/live-draft-drain").LiveDraftDrainStore,
-  voice: import("@/buzz/use-voice-call").VoiceCallState,
-  foldedMessages: ChatDisplayMessage[],
-  notificationResponseId: string | undefined,
-  notificationMessageId: string | undefined,
-  notificationTarget: string | undefined,
-  handledNotificationAnchorRef: React.RefObject<string | null>,
-  transcriptHostIdsRef: React.RefObject<ReadonlyMap<string, string>>,
-  messageJumpCanScrollTo: (messageId: string, index: number) => boolean,
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  cacheViewerPubkey: string,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  jumpToTranscriptMessage: (messageId: string) => void,
-  anchoredSegmentActive: boolean,
-  transcriptNewerStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  desktopScrollNodeRef: React.RefObject<HTMLElement | null>,
-  loadNewerTranscriptMessages: () => void,
-];
+type Props = {
+  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>;
+  observeTailPinned: (pinned: boolean) => void;
+  desktopTranscript: boolean;
+  restoreDesktopReadingAnchor: () => void;
+  transcriptMessages: ChatDisplayMessage[];
+  transcriptJump: import("@/buzz/room-message-store").RoomJump | null;
+  isCorner: boolean;
+  firstUnreadMessageId: string | null;
+  messageAnchorId: string;
+  decodedId: string;
+  loadLatestTranscriptMessages: () => void;
+  liveDraftStore: import("@/buzz/live-draft-drain").LiveDraftDrainStore;
+  voice: import("@/buzz/use-voice-call").VoiceCallState;
+  foldedMessages: ChatDisplayMessage[];
+  notificationResponseId: string | undefined;
+  notificationMessageId: string | undefined;
+  notificationTarget: string | undefined;
+  handledNotificationAnchorRef: React.RefObject<string | null>;
+  transcriptHostIdsRef: React.RefObject<ReadonlyMap<string, string>>;
+  messageJumpCanScrollTo: (messageId: string, index: number) => boolean;
+  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
+  cacheViewerPubkey: string;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  jumpToTranscriptMessage: (messageId: string) => void;
+  anchoredSegmentActive: boolean;
+  transcriptNewerStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus;
+  desktopScrollNodeRef: React.RefObject<HTMLElement | null>;
+  loadNewerTranscriptMessages: () => void;
+};
 
-export function useChatTranscriptLanding([
-  scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor,
-  transcriptMessages, transcriptJump, isCorner, firstUnreadMessageId, messageAnchorId, decodedId,
-  loadLatestTranscriptMessages, liveDraftStore, voice, foldedMessages, notificationResponseId,
-  notificationMessageId, notificationTarget, handledNotificationAnchorRef, transcriptHostIdsRef,
-  messageJumpCanScrollTo, roomClient, cacheViewerPubkey, roomSurface, jumpToTranscriptMessage,
-  anchoredSegmentActive, transcriptNewerStatus, desktopScrollNodeRef, loadNewerTranscriptMessages,
-]: Props): [
-  landAtOwnSend: (messageId: string) => void,
-  observePhoneTailOffset: (tailDistance: number) => void,
-  landAtNewestMessage: () => void,
-  landing: TranscriptLanding | null,
-] {
+export function useChatTranscriptLanding({
+  scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor, transcriptMessages, transcriptJump, isCorner, firstUnreadMessageId, messageAnchorId, decodedId, loadLatestTranscriptMessages, liveDraftStore, voice, foldedMessages, notificationResponseId, notificationMessageId, notificationTarget, handledNotificationAnchorRef, transcriptHostIdsRef, messageJumpCanScrollTo, roomClient, cacheViewerPubkey, roomSurface, jumpToTranscriptMessage, anchoredSegmentActive, transcriptNewerStatus, desktopScrollNodeRef, loadNewerTranscriptMessages,
+}: Props) {
 
   // Pinned? `tailDistance` is `max(0, contentHeight - viewportHeight - scrollY)`
   // on the chronological phone list. iOS drops `onScroll` ticks inside the
@@ -252,7 +242,7 @@ export function useChatTranscriptLanding([
     transcriptMessages,
     loadNewerTranscriptMessages,
   ]);
-  return [
+  return {
     landAtOwnSend, observePhoneTailOffset, landAtNewestMessage, landing,
-  ];
+  };
 }

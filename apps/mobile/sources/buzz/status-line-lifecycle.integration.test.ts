@@ -166,35 +166,35 @@ it('settles both chat-specific status lines through receipts, reordered live rea
     function Harness() {
       const view = useSyncExternalStore(subscribe, snapshot);
       const markers = view.latestAgentTurns;
-      const args = [
-        [],
-        null,
-        markers,
-        no,
-        null,
-        markers.find(isAgentTurnActive),
-        no,
-        false,
-        view,
-        H,
-        new Map(view.members.map((member) => [member.identity.pubkey, member.identity])),
-        new Map(),
-        R,
-        no,
-        false,
-        no,
-        {},
-        no,
-        0,
-        [],
-      ];
+      const args = {
+        visibleMessages: [],
+        pendingAck: null,
+        agentTurnMarkers: markers,
+        setPendingAck: no,
+        receivedSteer: null,
+        activeAgentTurn: markers.find(isAgentTurnActive),
+        setReceivedSteer: no,
+        isCorner: false,
+        roomSurface: view,
+        viewerPubkey: H,
+        conversationIdentities: new Map(view.members.map((member) => [member.identity.pubkey, member.identity])),
+        agentByPubkey: new Map(),
+        decodedId: R,
+        readRoom: no,
+        desktopExperience: false,
+        setDesktopDeliveryState: no,
+        agentPresences: {},
+        setPresenceNow: no,
+        presenceNow: 0,
+        residentMessages: [],
+      };
       const result = useChatTurnPresentation(
         args as unknown as Parameters<typeof useChatTurnPresentation>[0],
       );
       return React.createElement(
         'status',
         null,
-        (result[4] as { label?: string } | null)?.label ?? '',
+        (result.composerAck as { label?: string } | null)?.label ?? '',
       );
     }
     act(() => {

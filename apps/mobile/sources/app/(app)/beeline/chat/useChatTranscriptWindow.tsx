@@ -8,60 +8,38 @@ import { useNewMessageControl } from '@/buzz/use-new-message-control';
 import { useDesktopUnderfillHistory, usePhoneUnderfillHistory } from '@/buzz/phone-underfill-history';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
-type Props = [
-  anchoredSegmentActive: boolean,
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
-  fillTranscript: (residentRowCount: number) => void,
-  foldedMessages: ChatDisplayMessage[],
-  desktopTranscript: boolean,
-  transcriptMessages: ChatDisplayMessage[],
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  cacheViewerPubkey: string,
-  transcriptFillStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  visibleMessageCount: number,
-  visibleMessages: ChatDisplayMessage[],
-  viewerIsAgent: boolean,
-  userPubkey: string,
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  isDirectMessage: boolean,
-  decodedId: string,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>,
-  selectedMentionsRef: React.RefObject<Map<string, string>>,
-  inputTextRef: React.RefObject<string>,
-  setInputText: (update: string | ((previous: string) => string)) => void,
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
-  arrivalMessages: ChatDisplayMessage[],
-  unreadLine: { dividerMessageId: string | null; retire: () => void; },
-  transcriptArrivalObservation: import("@/buzz/transcript-motion").TranscriptArrivalObservation,
-  isCorner: boolean,
-];
+type Props = {
+  anchoredSegmentActive: boolean;
+  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>;
+  fillTranscript: (residentRowCount: number) => void;
+  foldedMessages: ChatDisplayMessage[];
+  desktopTranscript: boolean;
+  transcriptMessages: ChatDisplayMessage[];
+  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null;
+  cacheViewerPubkey: string;
+  transcriptFillStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus;
+  visibleMessageCount: number;
+  visibleMessages: ChatDisplayMessage[];
+  viewerIsAgent: boolean;
+  userPubkey: string;
+  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
+  isDirectMessage: boolean;
+  decodedId: string;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  selectedAgentMentionsRef: React.RefObject<Map<string, string>>;
+  selectedMentionsRef: React.RefObject<Map<string, string>>;
+  inputTextRef: React.RefObject<string>;
+  setInputText: (update: string | ((previous: string) => string)) => void;
+  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
+  arrivalMessages: ChatDisplayMessage[];
+  unreadLine: { dividerMessageId: string | null; retire: () => void; };
+  transcriptArrivalObservation: import("@/buzz/transcript-motion").TranscriptArrivalObservation;
+  isCorner: boolean;
+};
 
-export function useChatTranscriptWindow([
-  anchoredSegmentActive, scrollController, fillTranscript, foldedMessages, desktopTranscript,
-  transcriptMessages, roomClient, cacheViewerPubkey, transcriptFillStatus, visibleMessageCount,
-  visibleMessages, viewerIsAgent, userPubkey, agentByPubkey, isDirectMessage, decodedId,
-  roomSurface, selectedAgentMentionsRef, selectedMentionsRef, inputTextRef, setInputText,
-  setInputSelection, arrivalMessages, unreadLine, transcriptArrivalObservation, isCorner,
-]: Props): [
-  desktopScrollNodeRef: React.RefObject<HTMLElement | null>,
-  phoneContentHeightRef: React.RefObject<number>,
-  phoneScrollOffsetRef: React.RefObject<number>,
-  phoneListHeightRef: React.RefObject<number>,
-  observeVisibleMessages: (visible: readonly ChatDisplayMessage[]) => void,
-  chronologicalMessagesRef: React.RefObject<ChatDisplayMessage[]>,
-  newMessageHasObservedVisibility: boolean,
-  newestTranscriptMessageId: string | null,
-  desktopContentObserverRef: React.RefObject<ResizeObserver | null>,
-  desktopContentNodeRef: React.RefObject<HTMLElement | null>,
-  observeTailPinned: (pinned: boolean) => void,
-  applyComposerPrefill: (plan: ComposerPrefillPlan, agent?: { handle: string; pubkey: string; }) => void,
-  composerPrefillRef: React.RefObject<ComposerPrefill | null>,
-  phoneUnderfill: { observeListHeight: (height: number) => void; observeContentHeight: (height: number) => void; },
-  detachedFillMeasuredRef: React.RefObject<boolean>,
-  newMessageBadgeCount: number,
-  newestJumpDiscShown: boolean,
-] {
+export function useChatTranscriptWindow({
+  anchoredSegmentActive, scrollController, fillTranscript, foldedMessages, desktopTranscript, transcriptMessages, roomClient, cacheViewerPubkey, transcriptFillStatus, visibleMessageCount, visibleMessages, viewerIsAgent, userPubkey, agentByPubkey, isDirectMessage, decodedId, roomSurface, selectedAgentMentionsRef, selectedMentionsRef, inputTextRef, setInputText, setInputSelection, arrivalMessages, unreadLine, transcriptArrivalObservation, isCorner,
+}: Props) {
 
   // A detached window fills with newer rows only once a pending landing has
   // landed, so the rows it measured stay where they are. It fills one page
@@ -248,12 +226,7 @@ export function useChatTranscriptWindow([
     threshold: TAIL_PIN_THRESHOLD,
     fill: fillShortTranscript,
   });
-  return [
-    desktopScrollNodeRef, phoneContentHeightRef, phoneScrollOffsetRef,
-    phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef,
-    newMessageHasObservedVisibility, newestTranscriptMessageId, desktopContentObserverRef,
-    desktopContentNodeRef, observeTailPinned, applyComposerPrefill, composerPrefillRef,
-    phoneUnderfill, detachedFillMeasuredRef, newMessageBadgeCount,
-    newestJumpDiscShown,
-  ];
+  return {
+    desktopScrollNodeRef, phoneContentHeightRef, phoneScrollOffsetRef, phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef, newMessageHasObservedVisibility, newestTranscriptMessageId, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, applyComposerPrefill, composerPrefillRef, phoneUnderfill, detachedFillMeasuredRef, newMessageBadgeCount, newestJumpDiscShown,
+  };
 }

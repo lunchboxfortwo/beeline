@@ -9,48 +9,35 @@ import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/tran
 import { connectorOfferCeremonyRoute } from '@/buzz/connector-offer-ceremony';
 import { type PollDraft } from '@/components/buzz/CreatePollSheet';
 
-type Props = [
-  transport: BuzzRigTransport | null,
-  viewerIsAgent: boolean,
-  cacheViewerPubkey: string,
-  setPermissionActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  decodedId: string,
-  grantActionId: string | null,
-  setGrantActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  choiceActionId: string | null,
-  setChoiceActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  focusComposer: () => void,
-  readRoom: () => void,
-  createPollBusy: boolean,
-  setCreatePollBusy: React.Dispatch<React.SetStateAction<boolean>>,
-  setCreatePollVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  activeCommunityId: string | null,
-  connectorOfferActionId: string | null,
-  setConnectorOfferActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  targetBranchActionId: string | null,
-  canManageWorkspace: boolean,
-  setTargetBranchNotice: React.Dispatch<React.SetStateAction<{ proposalId: string; text: string; } | null>>,
-  setTargetBranchActionId: React.Dispatch<React.SetStateAction<string | null>>,
-  applyRoomRepositoryResult: (result: import("@beeline/api-contract/phone").RoomRepositoryResult) => void,
-];
+type Props = {
+  transport: BuzzRigTransport | null;
+  viewerIsAgent: boolean;
+  cacheViewerPubkey: string;
+  setPermissionActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  decodedId: string;
+  grantActionId: string | null;
+  setGrantActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  choiceActionId: string | null;
+  setChoiceActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  focusComposer: () => void;
+  readRoom: () => void;
+  createPollBusy: boolean;
+  setCreatePollBusy: React.Dispatch<React.SetStateAction<boolean>>;
+  setCreatePollVisible: React.Dispatch<React.SetStateAction<boolean>>;
+  activeCommunityId: string | null;
+  connectorOfferActionId: string | null;
+  setConnectorOfferActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  targetBranchActionId: string | null;
+  canManageWorkspace: boolean;
+  setTargetBranchNotice: React.Dispatch<React.SetStateAction<{ proposalId: string; text: string; } | null>>;
+  setTargetBranchActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  applyRoomRepositoryResult: (result: import("@beeline/api-contract/phone").RoomRepositoryResult) => void;
+};
 
-export function useChatCardActions([
-  transport, viewerIsAgent, cacheViewerPubkey, setPermissionActionId, decodedId, grantActionId,
-  setGrantActionId, choiceActionId, setChoiceActionId, roomSurface, focusComposer, readRoom,
-  createPollBusy, setCreatePollBusy, setCreatePollVisible, activeCommunityId,
-  connectorOfferActionId, setConnectorOfferActionId, targetBranchActionId, canManageWorkspace,
-  setTargetBranchNotice, setTargetBranchActionId, applyRoomRepositoryResult,
-]: Props): [
-  handleWritePermission: (message: ChatDisplayMessage, decision: "allow" | "deny") => Promise<void>,
-  handleConfirmTargetBranch: (message: ChatDisplayMessage) => Promise<void>,
-  handleGrantDecision: (grantId: string, decision: "always" | "once" | "deny") => Promise<void>,
-  handleChoiceAnswer: (choiceId: string, optionId: string) => Promise<void>,
-  handleAcceptConnectorOffer: (offerId: string, connectorType: string) => Promise<void>,
-  continueConnectorOffer: (offerId: string, connectorType: string, pairedConnectorId: string, reconnect: boolean) => Promise<void>,
-  openWorkbench: () => void,
-  handleCreatePoll: (draft: PollDraft) => Promise<boolean>,
-] {
+export function useChatCardActions({
+  transport, viewerIsAgent, cacheViewerPubkey, setPermissionActionId, decodedId, grantActionId, setGrantActionId, choiceActionId, setChoiceActionId, roomSurface, focusComposer, readRoom, createPollBusy, setCreatePollBusy, setCreatePollVisible, activeCommunityId, connectorOfferActionId, setConnectorOfferActionId, targetBranchActionId, canManageWorkspace, setTargetBranchNotice, setTargetBranchActionId, applyRoomRepositoryResult,
+}: Props) {
 
 
   const handleWritePermission = useCallback(
@@ -271,9 +258,7 @@ export function useChatCardActions([
     },
     [applyRoomRepositoryResult, canManageWorkspace, decodedId, targetBranchActionId, transport, viewerIsAgent],
   );
-  return [
-    handleWritePermission, handleConfirmTargetBranch, handleGrantDecision, handleChoiceAnswer,
-    handleAcceptConnectorOffer, continueConnectorOffer, openWorkbench,
-    handleCreatePoll,
-  ];
+  return {
+    handleWritePermission, handleConfirmTargetBranch, handleGrantDecision, handleChoiceAnswer, handleAcceptConnectorOffer, continueConnectorOffer, openWorkbench, handleCreatePoll,
+  };
 }

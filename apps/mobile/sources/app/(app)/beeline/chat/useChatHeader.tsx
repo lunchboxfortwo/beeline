@@ -16,67 +16,41 @@ import { isConnectorLogoUrl } from '@beeline/api-contract/phone';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
 import type { DirectMessagePeerMark } from './ChatSurfaceHeader';
 
-type Props = [
-  parentChannelId: string | undefined,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  resolvedChannelName: string | null,
-  isCorner: boolean,
-  channelKind: ChannelKind,
-  decodedId: string,
-  isDirectMessage: boolean,
-  userPubkey: string,
-  directMessage: import("@beeline/api-contract/phone").RoomDirectMessageView | null,
-  personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>,
-  directMessageListItem: ChatListItem | null,
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  presenceNow: number,
-  workspaceRoster: { members: import("@beeline/api-contract/phone").RoomViewMember[]; agents: import("@beeline/api-contract/phone").WorkspaceAgentView[]; workspace: import("@beeline/api-contract/phone").ChatListWorkspace & { readonly about?: string; readonly createdAt: number; }; managerSettings?: { readonly allowFixSweep?: boolean; readonly visibility: "public" | "invite-only"; readonly rooms?: readonly import("@beeline/api-contract/phone").WorkspaceManagedRoomView[]; readonly roomsTruncated?: boolean; }; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; viewer: import("@beeline/api-contract/phone").RoomViewer; watchFilters: readonly import("@beeline/api-contract/phone").SurfaceWatchFilter[]; } | null,
-  isReadOnlyDirectMessage: boolean,
-  composerRef: React.RefObject<TextInput | null>,
-  inputTextRef: React.RefObject<string>,
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>,
-  selectedMentionsRef: React.RefObject<Map<string, string>>,
-  setInputText: (update: string | ((previous: string) => string)) => void,
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
-  activeCommunityId: string | null,
-  viewerIsAgent: boolean,
-  setAgentConnectVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  canManageWorkspace: boolean,
-  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>,
-  setParticipantPickerKind: React.Dispatch<React.SetStateAction<"agent" | "person" | null>>,
-  openWorkspaceRoster: () => void,
-  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>,
-];
+type Props = {
+  parentChannelId: string | undefined;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  resolvedChannelName: string | null;
+  isCorner: boolean;
+  channelKind: ChannelKind;
+  decodedId: string;
+  isDirectMessage: boolean;
+  userPubkey: string;
+  directMessage: import("@beeline/api-contract/phone").RoomDirectMessageView | null;
+  personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>;
+  directMessageListItem: ChatListItem | null;
+  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
+  presenceNow: number;
+  workspaceRoster: { members: import("@beeline/api-contract/phone").RoomViewMember[]; agents: import("@beeline/api-contract/phone").WorkspaceAgentView[]; workspace: import("@beeline/api-contract/phone").ChatListWorkspace & { readonly about?: string; readonly createdAt: number; }; managerSettings?: { readonly allowFixSweep?: boolean; readonly visibility: "public" | "invite-only"; readonly rooms?: readonly import("@beeline/api-contract/phone").WorkspaceManagedRoomView[]; readonly roomsTruncated?: boolean; }; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; viewer: import("@beeline/api-contract/phone").RoomViewer; watchFilters: readonly import("@beeline/api-contract/phone").SurfaceWatchFilter[]; } | null;
+  isReadOnlyDirectMessage: boolean;
+  composerRef: React.RefObject<TextInput | null>;
+  inputTextRef: React.RefObject<string>;
+  selectedAgentMentionsRef: React.RefObject<Map<string, string>>;
+  selectedMentionsRef: React.RefObject<Map<string, string>>;
+  setInputText: (update: string | ((previous: string) => string)) => void;
+  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
+  activeCommunityId: string | null;
+  viewerIsAgent: boolean;
+  setAgentConnectVisible: React.Dispatch<React.SetStateAction<boolean>>;
+  canManageWorkspace: boolean;
+  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>;
+  setParticipantPickerKind: React.Dispatch<React.SetStateAction<"agent" | "person" | null>>;
+  openWorkspaceRoster: () => void;
+  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>;
+};
 
-export function useChatHeader([
-  parentChannelId, roomSurface, resolvedChannelName, isCorner, channelKind, decodedId,
-  isDirectMessage, userPubkey, directMessage, personProfileByPubkey, directMessageListItem,
-  agentByPubkey, presenceNow, workspaceRoster, isReadOnlyDirectMessage, composerRef, inputTextRef,
-  selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection, activeCommunityId,
-  viewerIsAgent, setAgentConnectVisible, canManageWorkspace, setMembershipError,
-  setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible,
-]: Props, insertedStarterRef: React.RefObject<string | null>): [
-  emptyLedgerVariant: EmptyLedgerVariant,
-  displayRoomName: string,
-  roomName: string,
-  firstRoomAgent: import("@beeline/api-contract/phone").RoomViewIdentity | undefined,
-  startCornerMessage: () => void,
-  focusComposer: () => void,
-  starterPrompts: { lead: string; detail: string; testID: string; onPress: () => void; }[] | null | undefined,
-  starterIntro: string | undefined,
-  storedRoomName: string,
-  headerTitleKind: 'room' | 'dm' | 'corner',
-  displayHeaderTitle: string | null,
-  dmPeerPubkey: string | undefined,
-  dmPeerIdentity: import("@beeline/api-contract/phone").RoomViewIdentity | undefined,
-  dmPeerAgentDisplay: import("@/buzz/agent-display").AgentDisplayIdentity | undefined,
-  dmPeerProfile: { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; } | undefined,
-  dmHeaderPresence: string,
-  headerTitle: string | null,
-  closeAgentConnect: () => void,
-  connectAgent: () => Promise<void>,
-  dmPeerMark: DirectMessagePeerMark | undefined,
-] {
+export function useChatHeader({
+  parentChannelId, roomSurface, resolvedChannelName, isCorner, channelKind, decodedId, isDirectMessage, userPubkey, directMessage, personProfileByPubkey, directMessageListItem, agentByPubkey, presenceNow, workspaceRoster, isReadOnlyDirectMessage, composerRef, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection, activeCommunityId, viewerIsAgent, setAgentConnectVisible, canManageWorkspace, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible,
+}: Props, insertedStarterRef: React.RefObject<string | null>) {
 
   // `null` means "show a skeleton": the channel kind or its name is still
   // resolving and no honest word exists yet. A corner never renders the Room
@@ -314,10 +288,7 @@ export function useChatHeader([
       },
     }));
   }, [activeCommunityId, connectAgent, fillComposer, insertedStarterRef, starterPromptDefs,openWorkspaceRoster]);
-  return [
-    emptyLedgerVariant, displayRoomName, roomName, firstRoomAgent, startCornerMessage,
-    focusComposer, starterPrompts, starterIntro, storedRoomName, headerTitleKind,
-    displayHeaderTitle, dmPeerPubkey, dmPeerIdentity, dmPeerAgentDisplay, dmPeerProfile,
-    dmHeaderPresence, headerTitle, closeAgentConnect, connectAgent, dmPeerMark,
-  ];
+  return {
+    emptyLedgerVariant, displayRoomName, roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro, storedRoomName, headerTitleKind, displayHeaderTitle, dmPeerPubkey, dmPeerIdentity, dmPeerAgentDisplay, dmPeerProfile, dmHeaderPresence, headerTitle, closeAgentConnect, connectAgent, dmPeerMark,
+  };
 }

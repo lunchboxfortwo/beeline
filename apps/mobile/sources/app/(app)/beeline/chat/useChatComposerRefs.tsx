@@ -3,21 +3,7 @@ import React, { useRef } from 'react';
 import type { TextInput } from 'react-native';
 import { createRoomMessageProjector } from '@/buzz/room-view-presentation';
 
-type Props = [
-
-];
-
-export function useChatComposerRefs([
-
-]: Props): [
-  inputTextRef: React.RefObject<string>,
-  composerRef: React.RefObject<TextInput | null>,
-  roomMessageProjector: import("@/buzz/room-view-presentation").RoomMessageProjector,
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>,
-  selectedMentionsRef: React.RefObject<Map<string, string>>,
-  sendInFlightRef: React.RefObject<boolean>,
-  composerInputRevisionRef: ComposerInputRevision,
-] {
+export function useChatComposerRefs() {
 
   const composerRef = useRef<TextInput>(null);
 
@@ -47,8 +33,7 @@ export function useChatComposerRefs([
   const roomMessageProjector =
     roomMessageProjectorRef.current ??
     (roomMessageProjectorRef.current = createRoomMessageProjector());
-  return [
-    inputTextRef, composerRef, roomMessageProjector, selectedAgentMentionsRef, selectedMentionsRef,
-    sendInFlightRef, composerInputRevisionRef,
-  ];
+  return {
+    inputTextRef, composerRef, roomMessageProjector, selectedAgentMentionsRef, selectedMentionsRef, sendInFlightRef, composerInputRevisionRef,
+  };
 }

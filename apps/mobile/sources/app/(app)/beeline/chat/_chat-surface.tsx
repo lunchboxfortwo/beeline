@@ -90,146 +90,63 @@ export function BuzzChatSurface({
   session: UseRoomSurfaceSessionResult;
   bindingsRef: MutableRefObject<RoomSurfaceSessionBindings>;
 }) {
-  const [
-    sendPreview, decodedId, navigation, desktopExperience,
-    routeParentChannelId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, messageAnchorId, notificationResponseId,
-    notificationMessageId, notificationTarget, insets, cornerReturnTarget, isDesktop,
-    readOnlyFooterInset,
-  ] = useChatRoute(anchor);
-  const [
+  const {
+    sendPreview, decodedId, navigation, desktopExperience, routeParentChannelId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, messageAnchorId, notificationResponseId, notificationMessageId, notificationTarget, insets, cornerReturnTarget, isDesktop, readOnlyFooterInset,
+  } = useChatRoute(anchor);
+  const {
     transcriptWindowIdRef, scrollController, handledNotificationAnchorRef, flatListRef, phoneRowKey,
-  ] = useChatScrollState([
-    sendPreview, () => desktopScrollNodeRef, () => desktopRowNodesRef, () => desktopTranscript,
-    () => transcriptMessagesRef, () => transcriptHostIdsRef, () => messageJumpCanScrollTo,
-    () => foldedMessages, () => revealTranscriptThrough, () => transcriptHistoryStatus,
-    () => loadOlderTranscriptMessages, () => transcriptJump, () => endTranscriptJump,
-    () => phoneContentHeightRef, () => phoneScrollOffsetRef, () => phoneListHeightRef,
-    () => raiseSourceLandingFlash, () => messageAnchorIdRef, () => raiseArrivalFlash,
-  ]);
-  const [
-    inputTextRef, composerRef, roomMessageProjector, selectedAgentMentionsRef, selectedMentionsRef,
-    sendInFlightRef, composerInputRevisionRef,
-  ] = useChatComposerRefs([
-
-  ]);
-  const [
-    userPubkey, outbox, transport, roomSurface, roomClient, firstUnreadMessageId, isFocused,
-    messageRecordScope, liveOverlays, heartbeatPresences, presenceNow, presenceReconnectGrace,
-    setSessionTransport, advanceReadCursor, liveDraftStore, readRoom, setPresenceNow,
-    applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
-    applyRoomRepositoryResult, applyRoomName, clearRoomRepository, transcriptHydrationFailed,
-    transcriptHydrationError, retryHydration, applyRoomReviewer, pushMuteWorking, togglePushMute,
-    pushMuted,
-  ] = useChatRoomSession([
-    decodedId, () => setMembershipError, navigation, session,
-  ]);
-  const [
-    inputText, setDesktopDeliveryState, updateInputText, setInputSelection, setDismissedMentionKey,
-    inputSelection,
-    dismissedMentionKey, optimisticDeletes,
-    optimisticReactions, dismissedSlashText, setHighlightedSlashVerbIndex, composerHeight,
-    setReplyTarget, reactingRef, optimisticReactionsRef, setOptimisticReactions, showReportToast,
-    setOptimisticDeletes, setMessageActionsTarget, setForwardTarget, setForwardRooms,
-    setForwardError, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, composerDraft,
-    replyTarget, pendingAttachmentsRef, setSending, attachmentUploader, activeComposerDraftRef,
-    setComposerInputRevision, setComposerHeight, replacePendingAttachments, setCornerProposalAction,
-    pendingAttachments, setAttachmentPickerVisible, setHighlightedMentionIndex, setRoomRepoListLoading, setRoomRepoError, setShowRoomRepoPicker,
-    setRoomRepoNotice, roomRepoBusy, setRoomRepoBusy, roomRepoListLoading, roomRepoError,
-    roomRepoNotice, showRoomRepoPicker, sending, setDismissedSlashText, highlightedSlashVerbIndex,
-    failedOutboxIds, cornerProposalAction, turnChromeTopInset, setTurnChromeTopInset,
-    highlightedMentionIndex, desktopDeliveryState, composerInputRevision, reportToast,
-    attachmentPickerVisible, messageActionsTarget, forwardError, forwardRooms,
-  ] = useChatComposerDraft([
+  } = useChatScrollState({
+    sendPreview, readDesktopScrollNodeRef: () => desktopScrollNodeRef, readDesktopRowNodesRef: () => desktopRowNodesRef, readDesktopTranscript: () => desktopTranscript, readTranscriptMessagesRef: () => transcriptMessagesRef, readTranscriptHostIdsRef: () => transcriptHostIdsRef, readMessageJumpCanScrollTo: () => messageJumpCanScrollTo, readFoldedMessages: () => foldedMessages, readRevealTranscriptThrough: () => revealTranscriptThrough, readTranscriptHistoryStatus: () => transcriptHistoryStatus, readLoadOlderTranscriptMessages: () => loadOlderTranscriptMessages, readTranscriptJump: () => transcriptJump, readEndTranscriptJump: () => endTranscriptJump, readPhoneContentHeightRef: () => phoneContentHeightRef, readPhoneScrollOffsetRef: () => phoneScrollOffsetRef, readPhoneListHeightRef: () => phoneListHeightRef, readRaiseSourceLandingFlash: () => raiseSourceLandingFlash, readMessageAnchorIdRef: () => messageAnchorIdRef, readRaiseArrivalFlash: () => raiseArrivalFlash,
+  });
+  const {
+    inputTextRef, composerRef, roomMessageProjector, selectedAgentMentionsRef, selectedMentionsRef, sendInFlightRef, composerInputRevisionRef,
+  } = useChatComposerRefs();
+  const {
+    userPubkey, outbox, transport, roomSurface, roomClient, firstUnreadMessageId, isFocused, messageRecordScope, liveOverlays, heartbeatPresences, presenceNow, presenceReconnectGrace, setSessionTransport, advanceReadCursor, liveDraftStore, readRoom, setPresenceNow, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark, applyRoomRepositoryResult, applyRoomName, clearRoomRepository, transcriptHydrationFailed, transcriptHydrationError, retryHydration, applyRoomReviewer, pushMuteWorking, togglePushMute, pushMuted,
+  } = useChatRoomSession({
+    decodedId, readSetMembershipError: () => setMembershipError, navigation, session,
+  });
+  const {
+    inputText, setDesktopDeliveryState, setInputText: updateInputText, setInputSelection, setDismissedMentionKey, inputSelection, dismissedMentionKey, optimisticDeletes, optimisticReactions, dismissedSlashText, setHighlightedSlashVerbIndex, composerHeight, setReplyTarget, reactingRef, optimisticReactionsRef, setOptimisticReactions, showReportToast, setOptimisticDeletes, setMessageActionsTarget, setForwardTarget, setForwardRooms, setForwardError, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, composerDraft, replyTarget, pendingAttachmentsRef, setSending, attachmentUploader, activeComposerDraftRef, setComposerInputRevision, setComposerHeight, replacePendingAttachments, setCornerProposalAction, pendingAttachments, setAttachmentPickerVisible, setHighlightedMentionIndex, setRoomRepoListLoading, setRoomRepoError, setShowRoomRepoPicker, setRoomRepoNotice, roomRepoBusy, setRoomRepoBusy, roomRepoListLoading, roomRepoError, roomRepoNotice, showRoomRepoPicker, sending, setDismissedSlashText, highlightedSlashVerbIndex, failedOutboxIds, cornerProposalAction, turnChromeTopInset, setTurnChromeTopInset, highlightedMentionIndex, desktopDeliveryState, composerInputRevision, reportToast, attachmentPickerVisible, messageActionsTarget, forwardError, forwardRooms,
+  } = useChatComposerDraft({
     decodedId, userPubkey, desktopExperience, outbox, transport,
-  ]);
+  });
   const insertedStarterRef = useRef<string | null>(null);
   const setInputText = useCallback((update: string | ((previous: string) => string)) => {
     insertedStarterRef.current = null;
     updateInputText(update);
   }, [updateInputText]);
-  const [
-    setMembershipError, isDirectMessage, participantPickerVisible, roomRepoAccessIssue, setCornerOpenRepoPrompt, participantPickerKind, composerFocused,
-    directMessage, setAgentConnectVisible, setParticipantPickerKind, setParticipantPickerVisible, targetBranchActionId,
-    pendingAck, setPendingAck, receivedSteer, setReceivedSteer, setPermissionActionId,
-    grantActionId, setGrantActionId, choiceActionId, setChoiceActionId, createPollBusy,
-    setCreatePollBusy, setCreatePollVisible, connectorOfferActionId, setConnectorOfferActionId,
-    setTargetBranchNotice, setTargetBranchActionId, setRoomActionsVisible, roomLifecycleBusy,
-    setRoomLifecycleBusy, renameBusy, setRenameEditing, setRenameError, renameDraft, setRenameBusy,
-    renameTextDraft, openingRandomCorner, setOpeningRandomCorner, setForwardCornerPrompt,
-    forwardCornerPrompt, uncoveredOwnersRef, setOwnerGrant, setRoomRepoAccessIssue,
-    permissionActionId, appSignInActionId, setAppSignInActionId, targetBranchNotice,
-    conversationFrameRef, setCornerActionsVisible, setDmActionsVisible, cornerOpenRepoPrompt,
-    ownerGrant, setComposerFocused, membershipError, roomActionsRef, renameEditing, setRenameDraft, renameError, dmActionsVisible,
-    cornerActionsVisible, agentConnectVisible, createPollVisible,
-  ] = useChatActionState([
-    decodedId, userPubkey, roomSurface, inputTextRef, inputText, setDesktopDeliveryState,
-    setInputText, setInputSelection, setDismissedMentionKey, composerRef,
-  ]);
+  const {
+    setMembershipError, isDirectMessage, participantPickerVisible, roomRepoAccessIssue, setCornerOpenRepoPrompt, participantPickerKind, composerFocused, directMessage, setAgentConnectVisible, setParticipantPickerKind, setParticipantPickerVisible, targetBranchActionId, pendingAck, setPendingAck, receivedSteer, setReceivedSteer, setPermissionActionId, grantActionId, setGrantActionId, choiceActionId, setChoiceActionId, createPollBusy, setCreatePollBusy, setCreatePollVisible, connectorOfferActionId, setConnectorOfferActionId, setTargetBranchNotice, setTargetBranchActionId, setRoomActionsVisible, roomLifecycleBusy, setRoomLifecycleBusy, renameBusy, setRenameEditing, setRenameError, renameDraft, setRenameBusy, renameTextDraft, openingRandomCorner, setOpeningRandomCorner, setForwardCornerPrompt, forwardCornerPrompt, uncoveredOwnersRef, setOwnerGrant, setRoomRepoAccessIssue, permissionActionId, appSignInActionId, setAppSignInActionId, targetBranchNotice, conversationFrameRef, setCornerActionsVisible, setDmActionsVisible, cornerOpenRepoPrompt, ownerGrant, setComposerFocused, membershipError, roomActionsRef, renameEditing, setRenameDraft, renameError, dmActionsVisible, cornerActionsVisible, agentConnectVisible, createPollVisible,
+  } = useChatActionState({
+    decodedId, userPubkey, roomSurface, inputTextRef, inputText, setDesktopDeliveryState, setInputText, setInputSelection, setDismissedMentionKey, composerRef,
+  });
   const { content: desktopWorkPaneContent, select: commitDesktopWorkPane } = useDesktopLayout();
-  const [
-    chatListKey, isArchived, isCorner, activeCommunityId, surfaceParentId, parentChannelId,
-    resolvedChannelName, desktopWorkRoomId, cacheViewerPubkey,
-    workspaceRoster, channelKind, openWorkspaceRoster, roomRepoCandidates, githubScope,
-    chatListRelayUrl, githubInstallations, inspectorRoomId, displayedDesktopWorkPaneContent,
-  ] = useChatDesktopLayout([
-    desktopExperience, decodedId,
-    userPubkey, roomSurface, routeParentChannelId, isDirectMessage, isFocused() ? desktopWorkPaneContent : null,
-    roomClient, firstUnreadMessageId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId,
-    participantPickerVisible, setMembershipError,
-  ]);
-  const [
-    revealTranscriptThrough, transcriptHistoryStatus, transcriptJump, endTranscriptJump,
-    serverTailRows, serverHistoryRows, transcriptWindowId, historyAttached, resetTranscriptHistory,
-    visibleMessageCount, cornerTask, loadOlderHistory, retryOlderHistory, jumpToTranscriptMessage,
-    transcriptNewerStatus, retryNewerTranscriptMessages, workspaceChats, viewerPubkey,
-    roomRepository, viewerIsAgent, canManageWorkspace, fillTranscript, transcriptFillStatus,
-    transcriptPositions, loadNewerTranscriptMessages, loadLatestTranscriptMessages, voice,
-    workspaceChatList, captureUntaggedSend, roomRepositoryResolved, canRenameTitle,
-    openDesktopCorner, handleOpenChannelReference, handleOpenMention, channelReferenceIndex,
-    handleOpenProfile, hintMessageIds, channelReferenceKey, communities, compactVisibleCount,
-  ] = useChatRoomPresentation([
-    chatListKey, decodedId, roomSurface, userPubkey, isFocused, isDirectMessage, isArchived,
-    isCorner, activeCommunityId, surfaceParentId, roomRepoAccessIssue, setCornerOpenRepoPrompt,
-    parentChannelId, resolvedChannelName, routeChannelTitle, commitDesktopWorkPane,
-    desktopExperience, desktopWorkRoomId, roomClient, cacheViewerPubkey, transport,
-  ]);
-  const [
-    transcriptHostIdsRef, foldedMessages, loadOlderTranscriptMessages, anchoredSegmentActive,
-    conversationIdentities, durableMessages, unprojectedMessages, combinedMessages, arrivalMessages,
-    unreadLine, transcriptArrivalObservation, addMessages, removeOptimistic, reconcileOptimistic,
-    openCurrentBrief, firstNewMessageId,
-    cornerObjectiveText, openRoomWorkflowRun, roomWorkflowRun, roomOtherLiveRuns,
-    transcriptHistoryLine, transcriptForwardLine, loadOlderTranscriptIfReaderAsked,
-  ] = useChatTranscriptHistory([
-    messageRecordScope, decodedId, serverTailRows, serverHistoryRows, cacheViewerPubkey,
-    roomMessageProjector, roomSurface, liveOverlays, transcriptWindowIdRef, transcriptWindowId,
-    historyAttached, bindingsRef, resetTranscriptHistory, outbox, userPubkey, isCorner,
-    firstUnreadMessageId, visibleMessageCount, cornerTask, resolvedChannelName, loadOlderHistory,
-    allowOlderHistoryRef, retryOlderHistory, transcriptJump, scrollController,
-    jumpToTranscriptMessage, transcriptNewerStatus, retryNewerTranscriptMessages,
-    transcriptHistoryStatus, compactVisibleCount,
-  ]);
-  const [
-    roomParticipants, agentPresences, describedRoomParticipants, participantsHydrated,
-    personProfileByPubkey, agentByPubkey, roomAgents, agentProfileModelByPubkey, speakerRoleByPubkey, composerTagHandles,
-    speechHints, roomParticipantTotal,
-    ] = useChatRoster([
-    roomSurface, conversationIdentities, durableMessages, resolvedChannelName, userPubkey,
-    workspaceRoster, heartbeatPresences,
-  ]);
-  const [
-    directMessageListItem, isReadOnlyDirectMessage, messages, activeAgentTurns,
-    pendingCornerRequest, pendingTargetBranchProposal, agentTurnMarkers, activeAgentTurn, starPrompt,
-    activeMention, activeChannel,
-    mentionMenuVisible, mentionSuggestions, channelMenuVisible, channelSuggestions, suggestionCount,
-    mentionMenuKey, channelMenuKey, memberManagement,
-  ] = useChatComposerSuggestions([
-    inputSelection, inputText,
-    describedRoomParticipants, composerFocused, dismissedMentionKey, isDirectMessage,
-    parentChannelId, decodedId, roomClient, workspaceChats, roomSurface, presenceReconnectGrace,
-    unprojectedMessages, participantsHydrated, participantPickerVisible,
-    combinedMessages, roomRepository,
-  ]);
+  const {
+    chatListKey, isArchived, isCorner, activeCommunityId, surfaceParentId, parentChannelId, resolvedChannelName, desktopWorkRoomId, cacheViewerPubkey, workspaceRoster, channelKind, openWorkspaceRoster, roomRepoCandidates, githubScope, chatListRelayUrl, githubInstallations, inspectorRoomId, displayedDesktopWorkPaneContent,
+  } = useChatDesktopLayout({
+    desktopExperience, decodedId, userPubkey, roomSurface, routeParentChannelId, isDirectMessage, desktopWorkPaneContent: isFocused() ? desktopWorkPaneContent : null, roomClient, firstUnreadMessageId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, participantPickerVisible, setMembershipError,
+  });
+  const {
+    revealTranscriptThrough, transcriptHistoryStatus, transcriptJump, endTranscriptJump, serverTailRows, serverHistoryRows, transcriptWindowId, historyAttached, resetTranscriptHistory, visibleMessageCount, cornerTask, loadOlderHistory, retryOlderHistory, jumpToTranscriptMessage, transcriptNewerStatus, retryNewerTranscriptMessages, workspaceChats, viewerPubkey, roomRepository, viewerIsAgent, canManageWorkspace, fillTranscript, transcriptFillStatus, transcriptPositions, loadNewerTranscriptMessages, loadLatestTranscriptMessages, voice, workspaceChatList, captureUntaggedSend, roomRepositoryResolved, canRenameTitle, openDesktopCorner, handleOpenChannelReference, handleOpenMention, channelReferenceIndex, handleOpenProfile, hintMessageIds, channelReferenceKey, communities, compactVisibleCount,
+  } = useChatRoomPresentation({
+    chatListKey, decodedId, roomSurface, userPubkey, isFocused, isDirectMessage, isArchived, isCorner, activeCommunityId, surfaceParentId, roomRepoAccessIssue, setCornerOpenRepoPrompt, parentChannelId, resolvedChannelName, routeChannelTitle, commitDesktopWorkPane, desktopExperience, desktopWorkRoomId, roomClient, cacheViewerPubkey, transport,
+  });
+  const {
+    transcriptHostIdsRef, foldedMessages, loadOlderTranscriptMessages, anchoredSegmentActive, conversationIdentities, durableMessages, unprojectedMessages, combinedMessages, arrivalMessages, unreadLine, transcriptArrivalObservation, addMessages, removeOptimistic, reconcileOptimistic, openCurrentBrief, firstNewMessageId, cornerObjectiveText, openRoomWorkflowRun, roomWorkflowRun, roomOtherLiveRuns, transcriptHistoryLine, transcriptForwardLine, loadOlderTranscriptIfReaderAsked,
+  } = useChatTranscriptHistory({
+    messageRecordScope, decodedId, serverTailRows, serverHistoryRows, cacheViewerPubkey, roomMessageProjector, roomSurface, liveOverlays, transcriptWindowIdRef, transcriptWindowId, historyAttached, bindingsRef, resetTranscriptHistory, outbox, userPubkey, isCorner, firstUnreadMessageId, visibleMessageCount, cornerTask, resolvedChannelName, loadOlderHistory, allowOlderHistoryRef, retryOlderHistory, transcriptJump, scrollController, jumpToTranscriptMessage, transcriptNewerStatus, retryNewerTranscriptMessages, transcriptHistoryStatus, compactVisibleCount,
+  });
+  const {
+    roomParticipants, agentPresences, describedRoomParticipants, participantsHydrated, personProfileByPubkey, agentByPubkey, roomAgents, agentProfileModelByPubkey, speakerRoleByPubkey, composerTagHandles, speechHints, roomParticipantTotal,
+  } = useChatRoster({
+    roomSurface, conversationIdentities, durableMessages, resolvedChannelName, userPubkey, workspaceRoster, heartbeatPresences,
+  });
+  const {
+    directMessageListItem, isReadOnlyDirectMessage, messages, activeAgentTurns, pendingCornerRequest, pendingTargetBranchProposal, agentTurnMarkers, activeAgentTurn, starPrompt, activeMention, activeChannel, mentionMenuVisible, mentionSuggestions, channelMenuVisible, channelSuggestions, suggestionCount, mentionMenuKey, channelMenuKey, memberManagement,
+  } = useChatComposerSuggestions({
+    inputSelection, inputText, describedRoomParticipants, composerFocused, dismissedMentionKey, isDirectMessage, parentChannelId, decodedId, roomClient, workspaceChats, roomSurface, presenceReconnectGrace, unprojectedMessages, participantsHydrated, participantPickerVisible, combinedMessages, roomRepository,
+  });
   const commandController = useChatComposerCommandController({
     roomParticipants, inputText, decodedId, viewerPubkey, roomClient, activeCommunityId,
     transport, setSessionTransport, inputTextRef, setInputText, setInputSelection, setComposerHeight,
@@ -237,29 +154,16 @@ export function BuzzChatSurface({
     pendingTargetBranchProposal, targetBranchActionId, composerFocused, dismissedSlashText,
     setHighlightedSlashVerbIndex,
   });
-  const [
-    emptyLedgerVariant, displayRoomName, roomName, firstRoomAgent, startCornerMessage,
-    focusComposer, starterPrompts, starterIntro, storedRoomName, headerTitleKind,
-    displayHeaderTitle, dmPeerPubkey, dmPeerIdentity, dmPeerAgentDisplay, dmPeerProfile,
-    dmHeaderPresence, headerTitle, closeAgentConnect, connectAgent, dmPeerMark,
-  ] = useChatHeader([
-    parentChannelId, roomSurface, resolvedChannelName, isCorner, channelKind, decodedId,
-    isDirectMessage, userPubkey, directMessage, personProfileByPubkey, directMessageListItem,
-    agentByPubkey, presenceNow, workspaceRoster, isReadOnlyDirectMessage, composerRef, inputTextRef,
-    selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection,
-    activeCommunityId, viewerIsAgent, setAgentConnectVisible, canManageWorkspace,
-    setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible,
-  ], insertedStarterRef);
-  const [
-    desktopTranscript, transcriptMessagesRef, transcriptMessages, visibleMessages,
-    cornerAgentPubkey, dismissComposerKeyboard, continuedAttributionIds,
-    cornerOwnerDisplay, cornerHeaderSource, projectedEmptyLedger,
-  ] = useChatTranscriptProjection([
-    isCorner, parentChannelId, decodedId, isArchived, roomClient, messages, agentByPubkey,
-    roomSurface, activeAgentTurns, participantsHydrated, optimisticDeletes, optimisticReactions,
-    desktopExperience, viewerIsAgent, emptyLedgerVariant, isDirectMessage, displayRoomName,
-    roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro,
-  ]);
+  const {
+    emptyLedgerVariant, displayRoomName, roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro, storedRoomName, headerTitleKind, displayHeaderTitle, dmPeerPubkey, dmPeerIdentity, dmPeerAgentDisplay, dmPeerProfile, dmHeaderPresence, headerTitle, closeAgentConnect, connectAgent, dmPeerMark,
+  } = useChatHeader({
+    parentChannelId, roomSurface, resolvedChannelName, isCorner, channelKind, decodedId, isDirectMessage, userPubkey, directMessage, personProfileByPubkey, directMessageListItem, agentByPubkey, presenceNow, workspaceRoster, isReadOnlyDirectMessage, composerRef, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection, activeCommunityId, viewerIsAgent, setAgentConnectVisible, canManageWorkspace, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible,
+  }, insertedStarterRef);
+  const {
+    desktopTranscript, transcriptMessagesRef, transcriptMessages, visibleMessages, cornerAgentPubkey, dismissComposerKeyboard, continuedAttributionIds, cornerOwnerDisplay, cornerHeaderSource, emptyLedger: projectedEmptyLedger,
+  } = useChatTranscriptProjection({
+    isCorner, parentChannelId, decodedId, isArchived, roomClient, messages, agentByPubkey, roomSurface, activeAgentTurns, participantsHydrated, optimisticDeletes, optimisticReactions, desktopExperience, viewerIsAgent, emptyLedgerVariant, isDirectMessage, displayRoomName, roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro,
+  });
   const reviewerNoticeEligible = canManageWorkspace && !isCorner && Boolean(roomSurface?.room.reviewerAgentId);
   const showReviewerNotice = reviewerNoticeEligible && roomRepository?.allowAutoMerge === true;
   // An empty ledger is centered in the remaining space. Reserve the warning's
@@ -287,54 +191,27 @@ export function BuzzChatSurface({
     objective: cornerObjectiveText, isArchived, isDesktop, positions: transcriptPositions,
     conversationIdentities, agentByPubkey,
   });
-  const [
-    desktopScrollNodeRef, phoneContentHeightRef, phoneScrollOffsetRef,
-    phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef,
-    newMessageHasObservedVisibility, newestTranscriptMessageId, desktopContentObserverRef,
-    desktopContentNodeRef, observeTailPinned, applyComposerPrefill, composerPrefillRef,
-    phoneUnderfill, detachedFillMeasuredRef, newMessageBadgeCount,
-    newestJumpDiscShown,
-  ] = useChatTranscriptWindow([
-    anchoredSegmentActive, scrollController, fillTranscript, foldedMessages, desktopTranscript,
-    transcriptMessages, roomClient, cacheViewerPubkey, transcriptFillStatus, visibleMessageCount,
-    visibleMessages, viewerIsAgent, userPubkey, agentByPubkey, isDirectMessage, decodedId,
-    roomSurface, selectedAgentMentionsRef, selectedMentionsRef, inputTextRef, setInputText,
-    setInputSelection, arrivalMessages, unreadLine, transcriptArrivalObservation, isCorner,
-  ]);
-  const [
-    desktopRowNodesRef, messageJumpCanScrollTo, raiseSourceLandingFlash, messageAnchorIdRef,
-    raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource,
-    arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll,
-    setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages,
-    commitDesktopScroll,
-  ] = useChatDesktopScroll([
-    desktopScrollNodeRef, scrollController, messageAnchorId, decodedId, desktopTranscript,
-    transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor,
-    chronologicalMessagesRef, anchoredSegmentActive, isFocused, newMessageHasObservedVisibility,
-    newestTranscriptMessageId, visibleMessages, transcriptMessagesRef, transcriptMessages,
-    combinedMessages, revealTranscriptThrough, desktopContentObserverRef, desktopContentNodeRef,
-    observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
-  ]);
-  const [
+  const {
+    desktopScrollNodeRef, phoneContentHeightRef, phoneScrollOffsetRef, phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef, newMessageHasObservedVisibility, newestTranscriptMessageId, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, applyComposerPrefill, composerPrefillRef, phoneUnderfill, detachedFillMeasuredRef, newMessageBadgeCount, newestJumpDiscShown,
+  } = useChatTranscriptWindow({
+    anchoredSegmentActive, scrollController, fillTranscript, foldedMessages, desktopTranscript, transcriptMessages, roomClient, cacheViewerPubkey, transcriptFillStatus, visibleMessageCount, visibleMessages, viewerIsAgent, userPubkey, agentByPubkey, isDirectMessage, decodedId, roomSurface, selectedAgentMentionsRef, selectedMentionsRef, inputTextRef, setInputText, setInputSelection, arrivalMessages, unreadLine, transcriptArrivalObservation, isCorner,
+  });
+  const {
+    desktopRowNodesRef, messageJumpCanScrollTo, raiseSourceLandingFlash, messageAnchorIdRef, raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource, arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll, setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages, commitDesktopScroll,
+  } = useChatDesktopScroll({
+    desktopScrollNodeRef, scrollController, messageAnchorId, decodedId, desktopTranscript, transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor, chronologicalMessagesRef, anchoredSegmentActive, isFocused, newMessageHasObservedVisibility, newestTranscriptMessageId, visibleMessages, transcriptMessagesRef, transcriptMessages, combinedMessages, revealTranscriptThrough, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
+  });
+  const {
     landAtOwnSend, observePhoneTailOffset, landAtNewestMessage, landing,
-  ] = useChatTranscriptLanding([
-    scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor,
-    transcriptMessages, transcriptJump, isCorner, firstUnreadMessageId, messageAnchorId, decodedId,
-    loadLatestTranscriptMessages, liveDraftStore, voice, foldedMessages, notificationResponseId,
-    notificationMessageId, notificationTarget, handledNotificationAnchorRef, transcriptHostIdsRef,
-    messageJumpCanScrollTo, roomClient, cacheViewerPubkey, roomSurface, jumpToTranscriptMessage,
-    anchoredSegmentActive, transcriptNewerStatus, desktopScrollNodeRef, loadNewerTranscriptMessages,
-  ]);
+  } = useChatTranscriptLanding({
+    scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor, transcriptMessages, transcriptJump, isCorner, firstUnreadMessageId, messageAnchorId, decodedId, loadLatestTranscriptMessages, liveDraftStore, voice, foldedMessages, notificationResponseId, notificationMessageId, notificationTarget, handledNotificationAnchorRef, transcriptHostIdsRef, messageJumpCanScrollTo, roomClient, cacheViewerPubkey, roomSurface, jumpToTranscriptMessage, anchoredSegmentActive, transcriptNewerStatus, desktopScrollNodeRef, loadNewerTranscriptMessages,
+  });
   useChatDesktopScrollLayout(commitDesktopScroll);
-  const [
-    bylineOpeners, answerByMessageId, visibleMessageById, immediatelyPrecedingVisibleMessageById,
-    composerAck, settledTurn, stoppingThisTurn, handleStopTurn,
-  ] = useChatTurnPresentation([
-    visibleMessages, pendingAck, agentTurnMarkers, setPendingAck, receivedSteer, activeAgentTurn,
-    setReceivedSteer, isCorner, roomSurface, viewerPubkey, conversationIdentities, agentByPubkey,
-    decodedId, readRoom, desktopExperience,
-    setDesktopDeliveryState, agentPresences, setPresenceNow, presenceNow, combinedMessages,
-  ]);
+  const {
+    bylineOpeners, answerByMessageId, visibleMessageById, immediatelyPrecedingVisibleMessageById, composerAck, settledTurn, stoppingThisTurn, handleStopTurn,
+  } = useChatTurnPresentation({
+    visibleMessages, pendingAck, agentTurnMarkers, setPendingAck, receivedSteer, activeAgentTurn, setReceivedSteer, isCorner, roomSurface, viewerPubkey, conversationIdentities, agentByPubkey, decodedId, readRoom, desktopExperience, setDesktopDeliveryState, agentPresences, setPresenceNow, presenceNow, residentMessages: combinedMessages,
+  });
   // The composer's foot follows the keyboard on the UI thread: the same inset
   // as the turn presentation's padding, drawn as the height under the row.
   // Keep the measured footer stable during IME movement. The scroll view
@@ -412,129 +289,56 @@ export function BuzzChatSurface({
       : closedPadding }),
     [closedPadding, insets.bottom, native],
   );
-  const [
-    replyTargetForMessage, beginForward, beginReply, openMessageActions, handleReactToMessage,
-    handleReportMessage, dismissOutboxMessage,
-    canDeleteMessage, handleDeleteMessage, forwardToRoom,
-  ] = useChatMessageActions([
-    agentByPubkey, personProfileByPubkey, chronologicalMessagesRef, decodedId, setReplyTarget,
-    applyComposerPrefill, inputTextRef, composerPrefillRef, setDismissedMentionKey,
-    scrollController, composerRef, reactingRef, optimisticReactionsRef, setOptimisticReactions,
-    applyRoomMessageResult, starPrompt, messageRecordScope, showReportToast, canManageWorkspace,
-    setOptimisticDeletes, setMessageActionsTarget, workspaceChatList, roomClient, activeCommunityId,
-    setForwardTarget, setForwardRooms, setForwardError, chatListKey, forwardTarget,
-    forwardBusyRoomId, setForwardBusyRoomId, transport, displayRoomName, outbox,
-  ]);
-  const [
+  const {
+    replyTargetForMessage, beginForward, beginReply, openMessageActions, handleReactToMessage, handleReportMessage, dismissOutboxMessage, canDeleteMessage, handleDeleteMessage, forwardToRoom,
+  } = useChatMessageActions({
+    agentByPubkey, personProfileByPubkey, chronologicalMessagesRef, decodedId, setReplyTarget, applyComposerPrefill, inputTextRef, composerPrefillRef, setDismissedMentionKey, scrollController, composerRef, reactingRef, optimisticReactionsRef, setOptimisticReactions, applyRoomMessageResult, starPrompt, messageRecordScope, showReportToast, canManageWorkspace, setOptimisticDeletes, setMessageActionsTarget, workspaceChatList, roomClient, activeCommunityId, setForwardTarget, setForwardRooms, setForwardError, chatListKey, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, transport, displayRoomName, outbox,
+  });
+  const {
     handleSend, handleCornerProposalDecision,
-  ] = useChatComposerSend([
-    composerDraft, inputTextRef, replyTarget, pendingAttachmentsRef, sendInFlightRef, isArchived,
-    roomParticipants, selectedMentionsRef, captureUntaggedSend, selectedAgentMentionsRef,
-    roomAgents, isCorner, outbox, desktopTranscript, setReceivedSteer, setPendingAck, setSending,
-    desktopExperience, setDesktopDeliveryState, roomSurface, userPubkey, sendPreview,
-    scrollController, landAtOwnSend, addMessages, isDirectMessage, roomRepository,
-    roomRepositoryResolved, roomRepoAccessIssue, setCornerOpenRepoPrompt, activeCommunityId,
-    roomRepoCandidates, transport, githubScope, setSessionTransport, removeOptimistic,
-    attachmentUploader, decodedId, reconcileOptimistic, activeComposerDraftRef,
-    composerInputRevisionRef, composerRef, setComposerInputRevision, setComposerHeight,
-    setInputSelection, replacePendingAttachments, setReplyTarget, applyRoomMessageResult,
-    applyPendingAgentCommands, activeAgentTurn, acknowledgeReadMark, isFocused, parentChannelId,
-    cacheViewerPubkey, cornerAgentPubkey, agentPresences, presenceNow, presenceReconnectGrace,
-    agentByPubkey, replyTargetForMessage, setCornerProposalAction,
-  ]);
-  const [
+  } = useChatComposerSend({
+    composerDraft, inputTextRef, replyTarget, pendingAttachmentsRef, sendInFlightRef, isArchived, roomParticipants, selectedMentionsRef, captureUntaggedSend, selectedAgentMentionsRef, roomAgents, isCorner, outbox, desktopTranscript, setReceivedSteer, setPendingAck, setSending, desktopExperience, setDesktopDeliveryState, roomSurface, userPubkey, sendPreview, scrollController, landAtOwnSend, addMessages, isDirectMessage, roomRepository, roomRepositoryResolved, roomRepoAccessIssue, setCornerOpenRepoPrompt, activeCommunityId, roomRepoCandidates, transport, githubScope, setSessionTransport, removeOptimistic, attachmentUploader, decodedId, reconcileOptimistic, activeComposerDraftRef, composerInputRevisionRef, composerRef, setComposerInputRevision, setComposerHeight, setInputSelection, replacePendingAttachments, setReplyTarget, applyRoomMessageResult, applyPendingAgentCommands, activeAgentTurn, acknowledgeReadMark, isFocused, parentChannelId, cacheViewerPubkey, cornerAgentPubkey, agentPresences, presenceNow, presenceReconnectGrace, agentByPubkey, replyTargetForMessage, setCornerProposalAction,
+  });
+  const {
     selectMention, selectChannel, chooseAttachment, pickDocument, pickPhoto, pasteImage,
-  ] = useChatComposerAttachments([
-    pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, activeMention,
-    inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection,
-    setDismissedMentionKey, setHighlightedMentionIndex, composerRef, activeChannel,
-  ]);
-  const [
-    handleWritePermission, handleConfirmTargetBranch, handleGrantDecision, handleChoiceAnswer,
-    handleAcceptConnectorOffer, continueConnectorOffer, openWorkbench,
-    handleCreatePoll,
-  ] = useChatCardActions([
-    transport, viewerIsAgent, cacheViewerPubkey, setPermissionActionId, decodedId, grantActionId,
-    setGrantActionId, choiceActionId, setChoiceActionId, roomSurface, focusComposer, readRoom,
-    createPollBusy, setCreatePollBusy, setCreatePollVisible, activeCommunityId,
-    connectorOfferActionId, setConnectorOfferActionId, targetBranchActionId, canManageWorkspace,
-    setTargetBranchNotice, setTargetBranchActionId, applyRoomRepositoryResult,
-  ]);
-  const [
-    closeRoomActions, handleConnectAgent, handleRenameRoom,
-    handleRoomLifecycle, ] = useChatMembershipActions([
-    transport, activeCommunityId, canManageWorkspace, setMembershipError, decodedId, setParticipantPickerVisible,
-    setRoomActionsVisible, roomLifecycleBusy,
-    setRoomLifecycleBusy, displayRoomName, roomSurface, readRoom, renameBusy, setRenameEditing,
-    setRenameError, renameDraft, isCorner, canRenameTitle, setRenameBusy, renameTextDraft,
-    applyRoomName, chatListKey,
-  ]);
-  const [
-    startRenameFromTitle, handleForwardToNewCorner, handleOpenRandomCorner,
-    confirmForwardToNewCorner,
-  ] = useChatCornerActions([
-    canRenameTitle, renameTextDraft, storedRoomName, setRenameError, setRenameEditing, isCorner,
-    setRoomActionsVisible, openingRandomCorner, isArchived, viewerIsAgent, transport,
-    setOpeningRandomCorner, parentChannelId, decodedId, desktopExperience, openDesktopCorner,
-    setForwardCornerPrompt, forwardCornerPrompt, displayRoomName,
-  ]);
-  const [
-    handleReconnectRoomRepository, handleAddGitHubAccount, handleAskOwnerGrant,
-    handleCreateGitHubRepository, handleManageGitHubInstallation, handleSelectRoomRepoCandidate,
-    roomRepoOptions,
-  ] = useChatRepositories([
-    transport, activeCommunityId, githubScope, setRoomRepoListLoading, setRoomRepoError,
-    chatListRelayUrl, userPubkey, setShowRoomRepoPicker, decodedId, setRoomRepoNotice, roomRepoBusy,
-    setRoomRepoBusy, uncoveredOwnersRef, setOwnerGrant, applyRoomRepositoryResult,
-    setCornerOpenRepoPrompt, parentChannelId, roomRepository, clearRoomRepository,
-    canManageWorkspace, roomSurface, roomRepoCandidates, githubInstallations, roomRepoListLoading,
-    roomRepoError, roomRepoNotice, showRoomRepoPicker, closeRoomActions, roomRepoAccessIssue,
-    setRoomRepoAccessIssue,
-  ]);
-  const [
-    handleCloseCorner, openCorner, handleBack, handleCommunitySelect, handleDesktopDrop,
-    handleDesktopPaste, closeDesktopWorkPane,
-  ] = useChatNavigation([
-    liveDraftStore, navigation, parentChannelId, cornerReturnTarget, transport, decodedId, readRoom,
-    desktopExperience, openDesktopCorner, commitDesktopWorkPane, focusComposer,
-    inspectorRoomId, sending, pendingAttachments,
-    replacePendingAttachments,
-  ]);
-  const [
-    rowActions, handleOpenGitHubEvent, handleOpenSystemIdentity, handleCopyLedgerMessage,
-    dismissSlashMenu, runSlashVerb, selectHighlightedPaletteItem,
-    handleSelectLedgerMessage,
-  ] = useChatComposerCommands([
-    inputTextRef, setInputText, setInputSelection, setComposerHeight, setDismissedSlashText,
-    setHighlightedSlashVerbIndex, composerRef, inputText, commandController, activeCommunityId,
-    transport, decodedId, setCreatePollVisible, canManageWorkspace,
-    pendingCornerRequest, handleWritePermission, startRenameFromTitle, handleCloseCorner,
-    pendingTargetBranchProposal, handleConfirmTargetBranch, handleConnectAgent, setMembershipError,
-    setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible,
-    highlightedSlashVerbIndex, handleSend, beginForward,
-    handleForwardToNewCorner, handleOpenChannelReference, handleOpenMention, cacheViewerPubkey,
-  ]);
-  const [
+  } = useChatComposerAttachments({
+    pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, activeMention, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection, setDismissedMentionKey, setHighlightedMentionIndex, composerRef, activeChannel,
+  });
+  const {
+    handleWritePermission, handleConfirmTargetBranch, handleGrantDecision, handleChoiceAnswer, handleAcceptConnectorOffer, continueConnectorOffer, openWorkbench, handleCreatePoll,
+  } = useChatCardActions({
+    transport, viewerIsAgent, cacheViewerPubkey, setPermissionActionId, decodedId, grantActionId, setGrantActionId, choiceActionId, setChoiceActionId, roomSurface, focusComposer, readRoom, createPollBusy, setCreatePollBusy, setCreatePollVisible, activeCommunityId, connectorOfferActionId, setConnectorOfferActionId, targetBranchActionId, canManageWorkspace, setTargetBranchNotice, setTargetBranchActionId, applyRoomRepositoryResult,
+  });
+  const {
+    closeRoomActions, handleConnectAgent, handleRenameRoom, handleRoomLifecycle,
+  } = useChatMembershipActions({
+    transport, activeCommunityId, canManageWorkspace, setMembershipError, decodedId, setParticipantPickerVisible, setRoomActionsVisible, roomLifecycleBusy, setRoomLifecycleBusy, displayRoomName, roomSurface, readRoom, renameBusy, setRenameEditing, setRenameError, renameDraft, isCorner, canRenameTitle, setRenameBusy, renameTextDraft, applyRoomName, chatListKey,
+  });
+  const {
+    startRenameFromTitle, handleForwardToNewCorner, handleOpenRandomCorner, confirmForwardToNewCorner,
+  } = useChatCornerActions({
+    canRenameTitle, renameTextDraft, storedRoomName, setRenameError, setRenameEditing, isCorner, setRoomActionsVisible, openingRandomCorner, isArchived, viewerIsAgent, transport, setOpeningRandomCorner, parentChannelId, decodedId, desktopExperience, openDesktopCorner, setForwardCornerPrompt, forwardCornerPrompt, displayRoomName,
+  });
+  const {
+    handleReconnectRoomRepository, handleAddGitHubAccount, handleAskOwnerGrant, handleCreateGitHubRepository, handleManageGitHubInstallation, handleSelectRoomRepoCandidate, roomRepoOptions,
+  } = useChatRepositories({
+    transport, activeCommunityId, githubScope, setRoomRepoListLoading, setRoomRepoError, chatListRelayUrl, userPubkey, setShowRoomRepoPicker, decodedId, setRoomRepoNotice, roomRepoBusy, setRoomRepoBusy, uncoveredOwnersRef, setOwnerGrant, applyRoomRepositoryResult, setCornerOpenRepoPrompt, parentChannelId, roomRepository, clearRoomRepository, canManageWorkspace, roomSurface, roomRepoCandidates, githubInstallations, roomRepoListLoading, roomRepoError, roomRepoNotice, showRoomRepoPicker, closeRoomActions, roomRepoAccessIssue, setRoomRepoAccessIssue,
+  });
+  const {
+    handleCloseCorner, openCorner, handleBack, handleCommunitySelect, handleDesktopDrop, handleDesktopPaste, closeDesktopWorkPane,
+  } = useChatNavigation({
+    liveDraftStore, navigation, parentChannelId, cornerReturnTarget, transport, decodedId, readRoom, desktopExperience, openDesktopCorner, commitDesktopWorkPane, focusComposer, inspectorRoomId, sending, pendingAttachments, replacePendingAttachments,
+  });
+  const {
+    rowActions, handleOpenGitHubEvent, handleOpenSystemIdentity, handleCopyLedgerMessage, dismissSlashMenu, runSlashVerb, selectHighlightedPaletteItem, handleSelectLedgerMessage,
+  } = useChatComposerCommands({
+    inputTextRef, setInputText, setInputSelection, setComposerHeight, setDismissedSlashText, setHighlightedSlashVerbIndex, composerRef, inputText, commandController, activeCommunityId, transport, decodedId, setCreatePollVisible, canManageWorkspace, pendingCornerRequest, handleWritePermission, startRenameFromTitle, handleCloseCorner, pendingTargetBranchProposal, handleConfirmTargetBranch, handleConnectAgent, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible, highlightedSlashVerbIndex, handleSend, beginForward, handleForwardToNewCorner, handleOpenChannelReference, handleOpenMention, cacheViewerPubkey,
+  });
+  const {
     renderItem,
-  ] = useChatTranscriptRenderer([
-    viewerIsAgent, canManageWorkspace, permissionActionId, grantActionId, choiceActionId,
-    connectorOfferActionId, appSignInActionId, targetBranchActionId, roomRepository,
-    participantsHydrated, personProfileByPubkey, agentProfileModelByPubkey, agentByPubkey,
-    roomParticipants, decodedId, cacheViewerPubkey, roomName, rowActions, openCorner,
-    handleGrantDecision, desktopExperience, handleChoiceAnswer,
-    setAppSignInActionId, activeCommunityId, handleAcceptConnectorOffer, setConnectorOfferActionId,
-    continueConnectorOffer, openWorkbench, isCorner, handleOpenGitHubEvent, targetBranchNotice,
-    setTargetBranchActionId, handleOpenSystemIdentity, openCurrentBrief, replyTargetForMessage,
-    isReadOnlyDirectMessage, channelReferenceIndex, handleOpenCode, handleOpenMessageSource,
-    handleOpenProfile, dismissComposerKeyboard, beginReply, handleCopyLedgerMessage,
-    openMessageActions, handleReactToMessage, handleReportMessage,
-    isDirectMessage, isArchived, handleCornerProposalDecision, dismissOutboxMessage, isDesktop,
-    bylineOpeners, hintMessageIds, failedOutboxIds, outbox, answerByMessageId,
-    cornerProposalAction, speakerRoleByPubkey, visibleMessageById, channelReferenceKey,
-    visibleMessages, continuedAttributionIds, immediatelyPrecedingVisibleMessageById,
-    firstNewMessageId, arrivalFlashMessageId,
-    sourceLandingFlashMessageId,
-  ]);
+  } = useChatTranscriptRenderer({
+    viewerIsAgent, canManageWorkspace, permissionActionId, grantActionId, choiceActionId, connectorOfferActionId, appSignInActionId, targetBranchActionId, roomRepository, participantsHydrated, personProfileByPubkey, agentProfileModelByPubkey, agentByPubkey, roomParticipants, decodedId, cacheViewerPubkey, roomName, rowActions, openCorner, handleGrantDecision, desktopExperience, handleChoiceAnswer, setAppSignInActionId, activeCommunityId, handleAcceptConnectorOffer, setConnectorOfferActionId, continueConnectorOffer, openWorkbench, isCorner, handleOpenGitHubEvent, targetBranchNotice, setTargetBranchActionId, handleOpenSystemIdentity, openCurrentBrief, replyTargetForMessage, isReadOnlyDirectMessage, channelReferenceIndex, handleOpenCode, handleOpenMessageSource, handleOpenProfile, dismissComposerKeyboard, beginReply, handleCopyLedgerMessage, openMessageActions, handleReactToMessage, handleReportMessage, isDirectMessage, isArchived, handleCornerProposalDecision, dismissOutboxMessage, isDesktop, bylineOpeners, hintMessageIds, failedOutboxIds, outbox, answerByMessageId, cornerProposalAction, speakerRoleByPubkey, visibleMessageById, channelReferenceKey, visibleMessages, continuedAttributionIds, immediatelyPrecedingVisibleMessageById, firstNewMessageId, arrivalFlashMessageId, sourceLandingFlashMessageId,
+  });
 
   const openChatInfo = useCallback(() => openPlace({ kind: 'chat-info', roomId: decodedId }, isDesktop), [decodedId, isDesktop]);
   const openMembers = useCallback(() => openPlace({ kind: 'members', roomId: decodedId }, isDesktop), [decodedId, isDesktop]);

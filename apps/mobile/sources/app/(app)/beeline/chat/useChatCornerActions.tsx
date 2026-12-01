@@ -14,39 +14,31 @@ import { cornerOpenTappedAgain } from '@/buzz/corner-open-status';
 import { forwardMessageToNewCorner, stageCornerComposerDraft } from '@/buzz/message-corner-forward';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
 
-type Props = [
-  canRenameTitle: boolean,
-  renameTextDraft: import("@/buzz/text-draft-store").TextDraft<string>,
-  storedRoomName: string,
-  setRenameError: React.Dispatch<React.SetStateAction<string | null>>,
-  setRenameEditing: React.Dispatch<React.SetStateAction<boolean>>,
-  isCorner: boolean,
-  setRoomActionsVisible: (visible: boolean) => void | undefined,
-  openingRandomCorner: React.RefObject<boolean>,
-  isArchived: boolean,
-  viewerIsAgent: boolean,
-  transport: BuzzRigTransport | null,
-  setOpeningRandomCorner: React.Dispatch<React.SetStateAction<boolean>>,
-  parentChannelId: string | undefined,
-  decodedId: string,
-  desktopExperience: boolean,
-  openDesktopCorner: (roomId: string, cornerId: string) => void,
-  setForwardCornerPrompt: React.Dispatch<React.SetStateAction<ChatDisplayMessage | null>>,
-  forwardCornerPrompt: ChatDisplayMessage | null,
-  displayRoomName: string,
-];
+type Props = {
+  canRenameTitle: boolean;
+  renameTextDraft: import("@/buzz/text-draft-store").TextDraft<string>;
+  storedRoomName: string;
+  setRenameError: React.Dispatch<React.SetStateAction<string | null>>;
+  setRenameEditing: React.Dispatch<React.SetStateAction<boolean>>;
+  isCorner: boolean;
+  setRoomActionsVisible: (visible: boolean) => void | undefined;
+  openingRandomCorner: React.RefObject<boolean>;
+  isArchived: boolean;
+  viewerIsAgent: boolean;
+  transport: BuzzRigTransport | null;
+  setOpeningRandomCorner: React.Dispatch<React.SetStateAction<boolean>>;
+  parentChannelId: string | undefined;
+  decodedId: string;
+  desktopExperience: boolean;
+  openDesktopCorner: (roomId: string, cornerId: string) => void;
+  setForwardCornerPrompt: React.Dispatch<React.SetStateAction<ChatDisplayMessage | null>>;
+  forwardCornerPrompt: ChatDisplayMessage | null;
+  displayRoomName: string;
+};
 
-export function useChatCornerActions([
-  canRenameTitle, renameTextDraft, storedRoomName, setRenameError, setRenameEditing, isCorner,
-  setRoomActionsVisible, openingRandomCorner, isArchived, viewerIsAgent, transport,
-  setOpeningRandomCorner, parentChannelId, decodedId, desktopExperience, openDesktopCorner,
-  setForwardCornerPrompt, forwardCornerPrompt, displayRoomName,
-]: Props): [
-  startRenameFromTitle: () => void,
-  handleForwardToNewCorner: (message: ChatDisplayMessage) => void,
-  handleOpenRandomCorner: (attempt?: CornerOpenAttempt) => Promise<void>,
-  confirmForwardToNewCorner: (retry?: { target: ChatDisplayMessage; attempt: CornerOpenAttempt; }) => Promise<void>,
-] {
+export function useChatCornerActions({
+  canRenameTitle, renameTextDraft, storedRoomName, setRenameError, setRenameEditing, isCorner, setRoomActionsVisible, openingRandomCorner, isArchived, viewerIsAgent, transport, setOpeningRandomCorner, parentChannelId, decodedId, desktopExperience, openDesktopCorner, setForwardCornerPrompt, forwardCornerPrompt, displayRoomName,
+}: Props) {
 
 
   const startRenameFromTitle = useCallback(() => {
@@ -190,8 +182,7 @@ export function useChatCornerActions([
     transport,
     viewerIsAgent,
   ]);
-  return [
-    startRenameFromTitle, handleForwardToNewCorner, handleOpenRandomCorner,
-    confirmForwardToNewCorner,
-  ];
+  return {
+    startRenameFromTitle, handleForwardToNewCorner, handleOpenRandomCorner, confirmForwardToNewCorner,
+  };
 }

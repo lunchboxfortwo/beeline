@@ -27,88 +27,73 @@ import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { type ComposerInputRevision, type DictatedSend } from '@/components/buzz/ConversationComposer';
 import { MessageShortcut, NO_SELECTED_MENTIONS, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 
-type Props = [
-  composerDraft: import("@/buzz/text-draft-store").TextDraft<string>,
-  inputTextRef: React.RefObject<string>,
-  replyTarget: MessageReplyTarget | null,
-  pendingAttachmentsRef: React.RefObject<PickedChatAttachment[]>,
-  sendInFlightRef: React.RefObject<boolean>,
-  isArchived: boolean,
-  roomParticipants: RoomRosterParticipant[],
-  selectedMentionsRef: React.RefObject<Map<string, string>>,
-  captureUntaggedSend: (hasMentions: boolean) => (messageId: string) => void,
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>,
-  roomAgents: RoomRosterParticipant[],
-  isCorner: boolean,
-  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle,
-  desktopTranscript: boolean,
-  setReceivedSteer: React.Dispatch<React.SetStateAction<{ agentPubkey: string; turnRequestId: string; receivedAt: number; } | null>>,
-  setPendingAck: React.Dispatch<React.SetStateAction<PendingComposerAck | null>>,
-  setSending: React.Dispatch<React.SetStateAction<boolean>>,
-  desktopExperience: boolean,
-  setDesktopDeliveryState: React.Dispatch<React.SetStateAction<"failed" | "sending" | "delivered" | null>>,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  userPubkey: string,
-  sendPreview: RoomSendPreview,
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
-  landAtOwnSend: (messageId: string) => void,
-  addMessages: (incoming: readonly ChatDisplayMessage[]) => void,
-  isDirectMessage: boolean,
-  roomRepository: RoomRepository | null,
-  roomRepositoryResolved: boolean,
-  roomRepoAccessIssue: { fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null,
-  setCornerOpenRepoPrompt: React.Dispatch<React.SetStateAction<boolean>>,
-  activeCommunityId: string | null,
-  roomRepoCandidates: RepoCandidate[],
-  transport: BuzzRigTransport | null,
-  githubScope: { relay: string; viewer: string; } | null,
-  setSessionTransport: (transport: BuzzRigTransport) => void,
-  removeOptimistic: (optimisticId: string) => void,
-  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; hold(attachments: readonly PickedChatAttachment[]): (keep: boolean) => void; uploadAll(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/buzz-client").AttachmentReference[]>; },
-  decodedId: string,
-  reconcileOptimistic: (optimisticId: string, eventId: string) => void,
-  activeComposerDraftRef: React.RefObject<import("@/buzz/text-draft-store").TextDraft<string>>,
-  composerInputRevisionRef: ComposerInputRevision,
-  composerRef: React.RefObject<TextInput | null>,
-  setComposerInputRevision: React.Dispatch<React.SetStateAction<number>>,
-  setComposerHeight: React.Dispatch<React.SetStateAction<number>>,
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
-  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void,
-  setReplyTarget: React.Dispatch<React.SetStateAction<MessageReplyTarget | null>>,
-  applyRoomMessageResult: (message: import("@beeline/api-contract/phone").RoomViewMessage) => void,
-  applyPendingAgentCommands: (commands: NonNullable<import("@beeline/api-contract/phone").RoomView["pendingAgentCommands"]>) => void,
-  activeAgentTurn: import("@beeline/api-contract/phone").RoomViewAgentTurn,
-  acknowledgeReadMark: (messageId: string) => void,
-  isFocused: () => boolean,
-  parentChannelId: string | undefined,
-  cacheViewerPubkey: string,
-  cornerAgentPubkey: string | undefined,
-  agentPresences: Record<string, import("@/buzz/agent-presence").RoomAgentPresence>,
-  presenceNow: number,
-  presenceReconnectGrace: Record<string, number>,
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  replyTargetForMessage: (message: ChatDisplayMessage) => MessageReplyDisplayTarget,
-  setCornerProposalAction: React.Dispatch<React.SetStateAction<{ messageId: string; decision: "open" | "cancel"; } | null>>,
-];
+type Props = {
+  composerDraft: import("@/buzz/text-draft-store").TextDraft<string>;
+  inputTextRef: React.RefObject<string>;
+  replyTarget: MessageReplyTarget | null;
+  pendingAttachmentsRef: React.RefObject<PickedChatAttachment[]>;
+  sendInFlightRef: React.RefObject<boolean>;
+  isArchived: boolean;
+  roomParticipants: RoomRosterParticipant[];
+  selectedMentionsRef: React.RefObject<Map<string, string>>;
+  captureUntaggedSend: (hasMentions: boolean) => (messageId: string) => void;
+  selectedAgentMentionsRef: React.RefObject<Map<string, string>>;
+  roomAgents: RoomRosterParticipant[];
+  isCorner: boolean;
+  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle;
+  desktopTranscript: boolean;
+  setReceivedSteer: React.Dispatch<React.SetStateAction<{ agentPubkey: string; turnRequestId: string; receivedAt: number; } | null>>;
+  setPendingAck: React.Dispatch<React.SetStateAction<PendingComposerAck | null>>;
+  setSending: React.Dispatch<React.SetStateAction<boolean>>;
+  desktopExperience: boolean;
+  setDesktopDeliveryState: React.Dispatch<React.SetStateAction<"failed" | "sending" | "delivered" | null>>;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  userPubkey: string;
+  sendPreview: RoomSendPreview;
+  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>;
+  landAtOwnSend: (messageId: string) => void;
+  addMessages: (incoming: readonly ChatDisplayMessage[]) => void;
+  isDirectMessage: boolean;
+  roomRepository: RoomRepository | null;
+  roomRepositoryResolved: boolean;
+  roomRepoAccessIssue: { fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null;
+  setCornerOpenRepoPrompt: React.Dispatch<React.SetStateAction<boolean>>;
+  activeCommunityId: string | null;
+  roomRepoCandidates: RepoCandidate[];
+  transport: BuzzRigTransport | null;
+  githubScope: { relay: string; viewer: string; } | null;
+  setSessionTransport: (transport: BuzzRigTransport) => void;
+  removeOptimistic: (optimisticId: string) => void;
+  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; hold(attachments: readonly PickedChatAttachment[]): (keep: boolean) => void; uploadAll(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/buzz-client").AttachmentReference[]>; };
+  decodedId: string;
+  reconcileOptimistic: (optimisticId: string, eventId: string) => void;
+  activeComposerDraftRef: React.RefObject<import("@/buzz/text-draft-store").TextDraft<string>>;
+  composerInputRevisionRef: ComposerInputRevision;
+  composerRef: React.RefObject<TextInput | null>;
+  setComposerInputRevision: React.Dispatch<React.SetStateAction<number>>;
+  setComposerHeight: React.Dispatch<React.SetStateAction<number>>;
+  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
+  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void;
+  setReplyTarget: React.Dispatch<React.SetStateAction<MessageReplyTarget | null>>;
+  applyRoomMessageResult: (message: import("@beeline/api-contract/phone").RoomViewMessage) => void;
+  applyPendingAgentCommands: (commands: NonNullable<import("@beeline/api-contract/phone").RoomView["pendingAgentCommands"]>) => void;
+  activeAgentTurn: import("@beeline/api-contract/phone").RoomViewAgentTurn;
+  acknowledgeReadMark: (messageId: string) => void;
+  isFocused: () => boolean;
+  parentChannelId: string | undefined;
+  cacheViewerPubkey: string;
+  cornerAgentPubkey: string | undefined;
+  agentPresences: Record<string, import("@/buzz/agent-presence").RoomAgentPresence>;
+  presenceNow: number;
+  presenceReconnectGrace: Record<string, number>;
+  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
+  replyTargetForMessage: (message: ChatDisplayMessage) => MessageReplyDisplayTarget;
+  setCornerProposalAction: React.Dispatch<React.SetStateAction<{ messageId: string; decision: "open" | "cancel"; } | null>>;
+};
 
-export function useChatComposerSend([
-  composerDraft, inputTextRef, replyTarget, pendingAttachmentsRef, sendInFlightRef, isArchived,
-  roomParticipants, selectedMentionsRef, captureUntaggedSend, selectedAgentMentionsRef, roomAgents,
-  isCorner, outbox, desktopTranscript, setReceivedSteer, setPendingAck, setSending,
-  desktopExperience, setDesktopDeliveryState, roomSurface, userPubkey, sendPreview,
-  scrollController, landAtOwnSend, addMessages, isDirectMessage, roomRepository,
-  roomRepositoryResolved, roomRepoAccessIssue, setCornerOpenRepoPrompt, activeCommunityId,
-  roomRepoCandidates, transport, githubScope, setSessionTransport, removeOptimistic,
-  attachmentUploader, decodedId, reconcileOptimistic, activeComposerDraftRef,
-  composerInputRevisionRef, composerRef, setComposerInputRevision, setComposerHeight,
-  setInputSelection, replacePendingAttachments, setReplyTarget, applyRoomMessageResult,
-  applyPendingAgentCommands, activeAgentTurn, acknowledgeReadMark, isFocused, parentChannelId,
-  cacheViewerPubkey, cornerAgentPubkey, agentPresences, presenceNow, presenceReconnectGrace,
-  agentByPubkey, replyTargetForMessage, setCornerProposalAction,
-]: Props): [
-  handleSend: (shortcut?: MessageShortcut, dictated?: DictatedSend) => Promise<boolean | undefined>,
-  handleCornerProposalDecision: (message: ChatDisplayMessage, decision: "open" | "cancel") => void,
-] {
+export function useChatComposerSend({
+  composerDraft, inputTextRef, replyTarget, pendingAttachmentsRef, sendInFlightRef, isArchived, roomParticipants, selectedMentionsRef, captureUntaggedSend, selectedAgentMentionsRef, roomAgents, isCorner, outbox, desktopTranscript, setReceivedSteer, setPendingAck, setSending, desktopExperience, setDesktopDeliveryState, roomSurface, userPubkey, sendPreview, scrollController, landAtOwnSend, addMessages, isDirectMessage, roomRepository, roomRepositoryResolved, roomRepoAccessIssue, setCornerOpenRepoPrompt, activeCommunityId, roomRepoCandidates, transport, githubScope, setSessionTransport, removeOptimistic, attachmentUploader, decodedId, reconcileOptimistic, activeComposerDraftRef, composerInputRevisionRef, composerRef, setComposerInputRevision, setComposerHeight, setInputSelection, replacePendingAttachments, setReplyTarget, applyRoomMessageResult, applyPendingAgentCommands, activeAgentTurn, acknowledgeReadMark, isFocused, parentChannelId, cacheViewerPubkey, cornerAgentPubkey, agentPresences, presenceNow, presenceReconnectGrace, agentByPubkey, replyTargetForMessage, setCornerProposalAction,
+}: Props) {
 
   const confirmation = createSendConfirmation({
     setPendingAck, setReceivedSteer, setSending, desktopExperience, setDesktopDeliveryState,
@@ -528,7 +513,7 @@ export function useChatComposerSend([
     },
     [replyTargetForMessage],
   );
-  return [
+  return {
     handleSend, handleCornerProposalDecision,
-  ];
+  };
 }

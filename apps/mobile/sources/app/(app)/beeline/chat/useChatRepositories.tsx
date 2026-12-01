@@ -14,55 +14,42 @@ import { GITHUB_REPOSITORY_SELECTION_INSTRUCTION, githubRepositoryLinkagePlan, t
 import { ownerGrantShareMessage, type OwnerGrantNeeded } from '@/components/buzz/OwnerGrantNeededCard';
 import { type RoomRepositoryOptions } from '@/components/buzz/RoomRepositoryChoice';
 
-type Props = [
-  transport: BuzzRigTransport | null,
-  activeCommunityId: string | null,
-  githubScope: { relay: string; viewer: string; } | null,
-  setRoomRepoListLoading: React.Dispatch<React.SetStateAction<boolean>>,
-  setRoomRepoError: React.Dispatch<React.SetStateAction<string | null>>,
-  chatListRelayUrl: string | null,
-  userPubkey: string,
-  setShowRoomRepoPicker: React.Dispatch<React.SetStateAction<boolean>>,
-  decodedId: string,
-  setRoomRepoNotice: React.Dispatch<React.SetStateAction<string | null>>,
-  roomRepoBusy: boolean,
-  setRoomRepoBusy: React.Dispatch<React.SetStateAction<boolean>>,
-  uncoveredOwnersRef: React.RefObject<Set<string>>,
-  setOwnerGrant: React.Dispatch<React.SetStateAction<OwnerGrantNeeded | null>>,
-  applyRoomRepositoryResult: (result: import("@beeline/api-contract/phone").RoomRepositoryResult) => void,
-  setCornerOpenRepoPrompt: React.Dispatch<React.SetStateAction<boolean>>,
-  parentChannelId: string | undefined,
-  roomRepository: RoomRepository | null,
-  clearRoomRepository: () => void,
-  canManageWorkspace: boolean,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  roomRepoCandidates: RepoCandidate[],
-  githubInstallations: GitHubInstallationAccess[],
-  roomRepoListLoading: boolean,
-  roomRepoError: string | null,
-  roomRepoNotice: string | null,
-  showRoomRepoPicker: boolean,
-  closeRoomActions: () => void,
-  roomRepoAccessIssue: { fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null,
-  setRoomRepoAccessIssue: React.Dispatch<React.SetStateAction<{ fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null>>,
-];
+type Props = {
+  transport: BuzzRigTransport | null;
+  activeCommunityId: string | null;
+  githubScope: { relay: string; viewer: string; } | null;
+  setRoomRepoListLoading: React.Dispatch<React.SetStateAction<boolean>>;
+  setRoomRepoError: React.Dispatch<React.SetStateAction<string | null>>;
+  chatListRelayUrl: string | null;
+  userPubkey: string;
+  setShowRoomRepoPicker: React.Dispatch<React.SetStateAction<boolean>>;
+  decodedId: string;
+  setRoomRepoNotice: React.Dispatch<React.SetStateAction<string | null>>;
+  roomRepoBusy: boolean;
+  setRoomRepoBusy: React.Dispatch<React.SetStateAction<boolean>>;
+  uncoveredOwnersRef: React.RefObject<Set<string>>;
+  setOwnerGrant: React.Dispatch<React.SetStateAction<OwnerGrantNeeded | null>>;
+  applyRoomRepositoryResult: (result: import("@beeline/api-contract/phone").RoomRepositoryResult) => void;
+  setCornerOpenRepoPrompt: React.Dispatch<React.SetStateAction<boolean>>;
+  parentChannelId: string | undefined;
+  roomRepository: RoomRepository | null;
+  clearRoomRepository: () => void;
+  canManageWorkspace: boolean;
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  roomRepoCandidates: RepoCandidate[];
+  githubInstallations: GitHubInstallationAccess[];
+  roomRepoListLoading: boolean;
+  roomRepoError: string | null;
+  roomRepoNotice: string | null;
+  showRoomRepoPicker: boolean;
+  closeRoomActions: () => void;
+  roomRepoAccessIssue: { fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null;
+  setRoomRepoAccessIssue: React.Dispatch<React.SetStateAction<{ fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null>>;
+};
 
-export function useChatRepositories([
-  transport, activeCommunityId, githubScope, setRoomRepoListLoading, setRoomRepoError,
-  chatListRelayUrl, userPubkey, setShowRoomRepoPicker, decodedId, setRoomRepoNotice, roomRepoBusy,
-  setRoomRepoBusy, uncoveredOwnersRef, setOwnerGrant, applyRoomRepositoryResult,
-  setCornerOpenRepoPrompt, parentChannelId, roomRepository, clearRoomRepository, canManageWorkspace,
-  roomSurface, roomRepoCandidates, githubInstallations, roomRepoListLoading, roomRepoError,
-  roomRepoNotice, showRoomRepoPicker, closeRoomActions, roomRepoAccessIssue, setRoomRepoAccessIssue,
-]: Props): [
-  handleReconnectRoomRepository: () => Promise<void>,
-  handleAddGitHubAccount: () => Promise<void>,
-  handleAskOwnerGrant: (fullName: string) => Promise<void>,
-  handleCreateGitHubRepository: (installationId: number, name: string) => Promise<void>,
-  handleManageGitHubInstallation: (installation: Pick<GitHubInstallationAccess, "installationId">) => Promise<void>,
-  handleSelectRoomRepoCandidate: (candidate: RepoCandidate) => void,
-  roomRepoOptions: RoomRepositoryOptions,
-] {
+export function useChatRepositories({
+  transport, activeCommunityId, githubScope, setRoomRepoListLoading, setRoomRepoError, chatListRelayUrl, userPubkey, setShowRoomRepoPicker, decodedId, setRoomRepoNotice, roomRepoBusy, setRoomRepoBusy, uncoveredOwnersRef, setOwnerGrant, applyRoomRepositoryResult, setCornerOpenRepoPrompt, parentChannelId, roomRepository, clearRoomRepository, canManageWorkspace, roomSurface, roomRepoCandidates, githubInstallations, roomRepoListLoading, roomRepoError, roomRepoNotice, showRoomRepoPicker, closeRoomActions, roomRepoAccessIssue, setRoomRepoAccessIssue,
+}: Props) {
 
 
   const loadRoomRepoPicker = useCallback(
@@ -321,9 +308,7 @@ export function useChatRepositories([
     if (plan.kind === 'manage') void handleManageGitHubInstallation(plan.installation);
     else void handleAddGitHubAccount();
   }, [handleAddGitHubAccount, handleManageGitHubInstallation, roomRepoAccessIssue, transport]);
-  return [
-    handleReconnectRoomRepository, handleAddGitHubAccount, handleAskOwnerGrant,
-    handleCreateGitHubRepository, handleManageGitHubInstallation, handleSelectRoomRepoCandidate,
-    roomRepoOptions,
-  ];
+  return {
+    handleReconnectRoomRepository, handleAddGitHubAccount, handleAskOwnerGrant, handleCreateGitHubRepository, handleManageGitHubInstallation, handleSelectRoomRepoCandidate, roomRepoOptions,
+  };
 }

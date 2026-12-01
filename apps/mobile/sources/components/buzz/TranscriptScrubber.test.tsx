@@ -299,12 +299,38 @@ describe('TranscriptScrubber on the Room transcript', () => {
       const contentHeightRef = { current: native.height };
       const listHeightRef = { current: RAIL };
       function Room() {
-        const [, observePhoneTailOffset] = useChatTranscriptLanding([
-          controller, noop, false, noop, rows, null, true, null, '', 'room',
-          noop, drafts, { call: null }, rows, undefined, undefined, undefined,
-          { current: null }, { current: new Map() }, () => true, null, '', null,
-          noop, false, 'idle', { current: null }, noop,
-        ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+        const {
+    observePhoneTailOffset,
+  } = useChatTranscriptLanding({
+    scrollController: controller,
+    observeTailPinned: noop,
+    desktopTranscript: false,
+    restoreDesktopReadingAnchor: noop,
+    transcriptMessages: rows,
+    transcriptJump: null,
+    isCorner: true,
+    firstUnreadMessageId: null,
+    messageAnchorId: '',
+    decodedId: 'room',
+    loadLatestTranscriptMessages: noop,
+    liveDraftStore: drafts,
+    voice: { call: null },
+    foldedMessages: rows,
+    notificationResponseId: undefined,
+    notificationMessageId: undefined,
+    notificationTarget: undefined,
+    handledNotificationAnchorRef: { current: null },
+    transcriptHostIdsRef: { current: new Map() },
+    messageJumpCanScrollTo: () => true,
+    roomClient: null,
+    cacheViewerPubkey: '',
+    roomSurface: null,
+    jumpToTranscriptMessage: noop,
+    anchoredSegmentActive: false,
+    transcriptNewerStatus: 'idle',
+    desktopScrollNodeRef: { current: null },
+    loadNewerTranscriptMessages: noop,
+  } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
         const props = {
           desktopTranscript: false, transcriptMessages: rows, scrollController: controller,
           starPrompt: { prompt: null }, transcriptPositions: positions,

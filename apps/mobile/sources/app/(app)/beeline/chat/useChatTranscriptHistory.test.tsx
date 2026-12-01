@@ -56,12 +56,39 @@ afterEach(() => {
 async function renderHistory(history: string, newer: string, jump?: string) {
   const retry = vi.fn();
   function Transcript() {
-    const args = [null, 'room', fixture.rows, fixture.rows, 'viewer', { project: () => fixture.rows, reset: fixture.noop },
-      null, fixture.rows, { current: 0 }, 0, true, { current: {} }, fixture.noop, { current: () => null }, 'viewer', false,
-      null, 50, undefined, 'design', fixture.noop, { current: true }, retry,
-      jump ? { messageId: 'older', status: jump } : null, {}, retry, newer, retry, history] as unknown as Parameters<typeof useChatTranscriptHistory>[0];
+    const args = {
+      messageRecordScope: null,
+      decodedId: 'room',
+      serverTailRows: fixture.rows,
+      serverHistoryRows: fixture.rows,
+      cacheViewerPubkey: 'viewer',
+      roomMessageProjector: { project: () => fixture.rows, reset: fixture.noop },
+      roomSurface: null,
+      liveOverlays: fixture.rows,
+      transcriptWindowIdRef: { current: 0 },
+      transcriptWindowId: 0,
+      historyAttached: true,
+      bindingsRef: { current: {} },
+      resetTranscriptHistory: fixture.noop,
+      outbox: { current: () => null },
+      userPubkey: 'viewer',
+      isCorner: false,
+      firstUnreadMessageId: null,
+      visibleMessageCount: 50,
+      cornerTask: undefined,
+      resolvedChannelName: 'design',
+      loadOlderHistory: fixture.noop,
+      allowOlderHistoryRef: { current: true },
+      retryOlderHistory: retry,
+      transcriptJump: jump ? { messageId: 'older', status: jump } : null,
+      scrollController: {},
+      jumpToTranscriptMessage: retry,
+      transcriptNewerStatus: newer,
+      retryNewerTranscriptMessages: retry,
+      transcriptHistoryStatus: history,
+    } as unknown as Parameters<typeof useChatTranscriptHistory>[0];
     const result = useChatTranscriptHistory(args);
-    return <>{result[20]}{result[21]}</>;
+    return <>{result.transcriptHistoryLine}{result.transcriptForwardLine}</>;
   }
   let tree: any;
   await act(async () => { tree = create(<Transcript />); });
@@ -97,14 +124,40 @@ it('grows visible window monotonically on live arrivals without popping index 0,
 
   function LiveTranscript({ roomId = 'room-live', visibleCount = 30, data }: { roomId?: string; visibleCount?: number; data: ChatDisplayMessage[] }) {
     fixture.rows = data;
-    const args = [
-      null, roomId, data, [], 'viewer', { project: () => data, reset: fixture.noop },
-      null, [], { current: 0 }, 0, true, { current: {} }, fixture.noop, { current: () => null }, 'viewer', false,
-      null, visibleCount, undefined, 'design', fixture.noop, { current: true }, fixture.noop,
-      null, scrollController, fixture.noop, 'complete', fixture.noop, 'idle', compactVisibleCount,
-    ] as unknown as Parameters<typeof useChatTranscriptHistory>[0];
+    const args = {
+      messageRecordScope: null,
+      decodedId: roomId,
+      serverTailRows: data,
+      serverHistoryRows: [],
+      cacheViewerPubkey: 'viewer',
+      roomMessageProjector: { project: () => data, reset: fixture.noop },
+      roomSurface: null,
+      liveOverlays: [],
+      transcriptWindowIdRef: { current: 0 },
+      transcriptWindowId: 0,
+      historyAttached: true,
+      bindingsRef: { current: {} },
+      resetTranscriptHistory: fixture.noop,
+      outbox: { current: () => null },
+      userPubkey: 'viewer',
+      isCorner: false,
+      firstUnreadMessageId: null,
+      visibleMessageCount: visibleCount,
+      cornerTask: undefined,
+      resolvedChannelName: 'design',
+      loadOlderHistory: fixture.noop,
+      allowOlderHistoryRef: { current: true },
+      retryOlderHistory: fixture.noop,
+      transcriptJump: null,
+      scrollController: scrollController,
+      jumpToTranscriptMessage: fixture.noop,
+      transcriptNewerStatus: 'complete',
+      retryNewerTranscriptMessages: fixture.noop,
+      transcriptHistoryStatus: 'idle',
+      compactVisibleCount: compactVisibleCount,
+    } as unknown as Parameters<typeof useChatTranscriptHistory>[0];
     const result = useChatTranscriptHistory(args);
-    latestSlice = result[6];
+    latestSlice = result.unprojectedMessages;
     return null;
   }
 
@@ -177,14 +230,40 @@ it('defers high-water compaction while non-drag momentum is active at the tail a
 
   function LiveTranscript({ data }: { data: ChatDisplayMessage[] }) {
     fixture.rows = data;
-    const args = [
-      null, 'room-momentum', data, [], 'viewer', { project: () => data, reset: fixture.noop },
-      null, [], { current: 0 }, 0, true, { current: {} }, fixture.noop, { current: () => null }, 'viewer', false,
-      null, 30, undefined, 'design', fixture.noop, { current: true }, fixture.noop,
-      null, scrollController, fixture.noop, 'complete', fixture.noop, 'idle', compactVisibleCount,
-    ] as unknown as Parameters<typeof useChatTranscriptHistory>[0];
+    const args = {
+      messageRecordScope: null,
+      decodedId: 'room-momentum',
+      serverTailRows: data,
+      serverHistoryRows: [],
+      cacheViewerPubkey: 'viewer',
+      roomMessageProjector: { project: () => data, reset: fixture.noop },
+      roomSurface: null,
+      liveOverlays: [],
+      transcriptWindowIdRef: { current: 0 },
+      transcriptWindowId: 0,
+      historyAttached: true,
+      bindingsRef: { current: {} },
+      resetTranscriptHistory: fixture.noop,
+      outbox: { current: () => null },
+      userPubkey: 'viewer',
+      isCorner: false,
+      firstUnreadMessageId: null,
+      visibleMessageCount: 30,
+      cornerTask: undefined,
+      resolvedChannelName: 'design',
+      loadOlderHistory: fixture.noop,
+      allowOlderHistoryRef: { current: true },
+      retryOlderHistory: fixture.noop,
+      transcriptJump: null,
+      scrollController: scrollController,
+      jumpToTranscriptMessage: fixture.noop,
+      transcriptNewerStatus: 'complete',
+      retryNewerTranscriptMessages: fixture.noop,
+      transcriptHistoryStatus: 'idle',
+      compactVisibleCount: compactVisibleCount,
+    } as unknown as Parameters<typeof useChatTranscriptHistory>[0];
     const result = useChatTranscriptHistory(args);
-    latestSlice = result[6];
+    latestSlice = result.unprojectedMessages;
     return null;
   }
 

@@ -17,60 +17,44 @@ import { type DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { ChatComposerCommandController } from './useChatComposerCommandController';
 import { MessageShortcut, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 
-type Props = [
-  inputTextRef: React.RefObject<string>,
-  setInputText: (update: string | ((previous: string) => string)) => void,
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
-  setComposerHeight: React.Dispatch<React.SetStateAction<number>>,
-  setDismissedSlashText: React.Dispatch<React.SetStateAction<string | null>>,
-  setHighlightedSlashVerbIndex: React.Dispatch<React.SetStateAction<number>>,
-  composerRef: React.RefObject<TextInput | null>,
-  inputText: string,
-  commandController: ChatComposerCommandController,
-  activeCommunityId: string | null,
-  transport: BuzzRigTransport | null,
-  decodedId: string,
-  setCreatePollVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  canManageWorkspace: boolean,
-  pendingCornerRequest: ChatDisplayMessage | undefined,
-  handleWritePermission: (message: ChatDisplayMessage, decision: "allow" | "deny") => Promise<void>,
-  startRenameFromTitle: () => void,
-  handleCloseCorner: () => Promise<void>,
-  pendingTargetBranchProposal: ChatDisplayMessage | undefined,
-  handleConfirmTargetBranch: (message: ChatDisplayMessage) => Promise<void>,
-  handleConnectAgent: () => void,
-  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>,
-  setParticipantPickerKind: React.Dispatch<React.SetStateAction<"agent" | "person" | null>>,
-  openWorkspaceRoster: () => void,
-  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  highlightedSlashVerbIndex: number,
-  handleSend: (shortcut?: MessageShortcut, dictated?: DictatedSend) => Promise<boolean | undefined>,
-  beginForward: (message: ChatDisplayMessage) => Promise<void>,
-  handleForwardToNewCorner: (message: ChatDisplayMessage) => void,
-  handleOpenChannelReference: (target: ChannelReferenceTarget, text?: string) => Promise<void>,
-  handleOpenMention: (participantId: string) => Promise<void>,
-  cacheViewerPubkey: string,
-];
+type Props = {
+  inputTextRef: React.RefObject<string>;
+  setInputText: (update: string | ((previous: string) => string)) => void;
+  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
+  setComposerHeight: React.Dispatch<React.SetStateAction<number>>;
+  setDismissedSlashText: React.Dispatch<React.SetStateAction<string | null>>;
+  setHighlightedSlashVerbIndex: React.Dispatch<React.SetStateAction<number>>;
+  composerRef: React.RefObject<TextInput | null>;
+  inputText: string;
+  commandController: ChatComposerCommandController;
+  activeCommunityId: string | null;
+  transport: BuzzRigTransport | null;
+  decodedId: string;
+  setCreatePollVisible: React.Dispatch<React.SetStateAction<boolean>>;
+  canManageWorkspace: boolean;
+  pendingCornerRequest: ChatDisplayMessage | undefined;
+  handleWritePermission: (message: ChatDisplayMessage, decision: "allow" | "deny") => Promise<void>;
+  startRenameFromTitle: () => void;
+  handleCloseCorner: () => Promise<void>;
+  pendingTargetBranchProposal: ChatDisplayMessage | undefined;
+  handleConfirmTargetBranch: (message: ChatDisplayMessage) => Promise<void>;
+  handleConnectAgent: () => void;
+  setMembershipError: React.Dispatch<React.SetStateAction<string | null>>;
+  setParticipantPickerKind: React.Dispatch<React.SetStateAction<"agent" | "person" | null>>;
+  openWorkspaceRoster: () => void;
+  setParticipantPickerVisible: React.Dispatch<React.SetStateAction<boolean>>;
+  highlightedSlashVerbIndex: number;
+  handleSend: (shortcut?: MessageShortcut, dictated?: DictatedSend) => Promise<boolean | undefined>;
+  beginForward: (message: ChatDisplayMessage) => Promise<void>;
+  handleForwardToNewCorner: (message: ChatDisplayMessage) => void;
+  handleOpenChannelReference: (target: ChannelReferenceTarget, text?: string) => Promise<void>;
+  handleOpenMention: (participantId: string) => Promise<void>;
+  cacheViewerPubkey: string;
+};
 
-export function useChatComposerCommands([
-  inputTextRef, setInputText, setInputSelection, setComposerHeight, setDismissedSlashText,
-  setHighlightedSlashVerbIndex, composerRef, inputText, commandController, activeCommunityId,
-  transport, decodedId, setCreatePollVisible, canManageWorkspace,
-  pendingCornerRequest, handleWritePermission, startRenameFromTitle, handleCloseCorner,
-  pendingTargetBranchProposal, handleConfirmTargetBranch, handleConnectAgent, setMembershipError,
-  setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible,
-  highlightedSlashVerbIndex, handleSend, beginForward,
-  handleForwardToNewCorner, handleOpenChannelReference, handleOpenMention, cacheViewerPubkey,
-]: Props): [
-  rowActions: { handleWritePermission: (message: ChatDisplayMessage, decision: "allow" | "deny") => Promise<void>; beginForward: (message: ChatDisplayMessage) => Promise<void>; handleForwardToNewCorner: (message: ChatDisplayMessage) => void; handleConfirmTargetBranch: (message: ChatDisplayMessage) => Promise<void>; handleOpenChannelReference: (target: ChannelReferenceTarget, text?: string) => Promise<void>; handleOpenMention: (participantId: string) => Promise<void>; },
-  handleOpenGitHubEvent: (url: string) => void,
-  handleOpenSystemIdentity: () => void,
-  handleCopyLedgerMessage: (text: string) => void,
-  dismissSlashMenu: () => void,
-  runSlashVerb: (verb: BuiltInSlashVerbId) => void,
-  selectHighlightedPaletteItem: () => void,
-  handleSelectLedgerMessage: (text: string) => void,
-] {
+export function useChatComposerCommands({
+  inputTextRef, setInputText, setInputSelection, setComposerHeight, setDismissedSlashText, setHighlightedSlashVerbIndex, composerRef, inputText, commandController, activeCommunityId, transport, decodedId, setCreatePollVisible, canManageWorkspace, pendingCornerRequest, handleWritePermission, startRenameFromTitle, handleCloseCorner, pendingTargetBranchProposal, handleConfirmTargetBranch, handleConnectAgent, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible, highlightedSlashVerbIndex, handleSend, beginForward, handleForwardToNewCorner, handleOpenChannelReference, handleOpenMention, cacheViewerPubkey,
+}: Props) {
 
   const { mentionAgentCommands, slashVerbs, selectAgentCommand } = commandController;
 
@@ -226,9 +210,7 @@ export function useChatComposerCommands([
     handleOpenChannelReference,
     handleOpenMention
   }, `${decodedId}\0${cacheViewerPubkey}`);
-  return [
-    rowActions, handleOpenGitHubEvent, handleOpenSystemIdentity, handleCopyLedgerMessage,
-    dismissSlashMenu, runSlashVerb, selectHighlightedPaletteItem,
-    handleSelectLedgerMessage,
-  ];
+  return {
+    rowActions, handleOpenGitHubEvent, handleOpenSystemIdentity, handleCopyLedgerMessage, dismissSlashMenu, runSlashVerb, selectHighlightedPaletteItem, handleSelectLedgerMessage,
+  };
 }

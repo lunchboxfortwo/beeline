@@ -11,47 +11,16 @@ import { parsePendingCornerAttemptId } from '@/buzz/pending-corner-attempt';
 import { markRoomOpen, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 
-type Props = [
-  decodedId: string,
-  readSetMembershipError: () => React.Dispatch<React.SetStateAction<string | null>>,
-  navigation: Omit<import("@react-navigation/core").NavigationProp<ReactNavigation.RootParamList>, "getState"> & { getState(): import("@react-navigation/routers").NavigationState | undefined; },
-  session: UseRoomSurfaceSessionResult,
-];
+type Props = {
+  decodedId: string;
+  readSetMembershipError: () => React.Dispatch<React.SetStateAction<string | null>>;
+  navigation: Omit<import("@react-navigation/core").NavigationProp<ReactNavigation.RootParamList>, "getState"> & { getState(): import("@react-navigation/routers").NavigationState | undefined; };
+  session: UseRoomSurfaceSessionResult;
+};
 
-export function useChatRoomSession([
+export function useChatRoomSession({
   decodedId, readSetMembershipError, navigation, session,
-]: Props): [
-  userPubkey: string,
-  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle,
-  transport: BuzzRigTransport | null,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  firstUnreadMessageId: string | null,
-  isFocused: () => boolean,
-  messageRecordScope: string | null,
-  liveOverlays: readonly import("@beeline/buzz-client").LiveOverlay[],
-  heartbeatPresences: Record<string, import("@/buzz/agent-presence").RoomAgentPresence>,
-  presenceNow: number,
-  presenceReconnectGrace: Record<string, number>,
-  setSessionTransport: (transport: BuzzRigTransport) => void,
-  advanceReadCursor: (chronological: readonly ChatDisplayMessage[], visible: readonly ChatDisplayMessage[]) => void,
-  liveDraftStore: import("@/buzz/live-draft-drain").LiveDraftDrainStore,
-  readRoom: () => void,
-  setPresenceNow: (now: number) => void,
-  applyRoomMessageResult: (message: import("@beeline/api-contract/phone").RoomViewMessage) => void,
-  applyPendingAgentCommands: (commands: NonNullable<import("@beeline/api-contract/phone").RoomView["pendingAgentCommands"]>) => void,
-  acknowledgeReadMark: (messageId: string) => void,
-  applyRoomRepositoryResult: (result: import("@beeline/api-contract/phone").RoomRepositoryResult) => void,
-  applyRoomName: (name: string, expected?: string) => void,
-  clearRoomRepository: () => void,
-  transcriptHydrationFailed: boolean,
-  transcriptHydrationError: string | null,
-  retryHydration: () => void,
-  applyRoomReviewer: (reviewerAgentId: string | undefined) => void,
-  pushMuteWorking: boolean,
-  togglePushMute: () => Promise<void>,
-  pushMuted: boolean,
-] {
+}: Props) {
 
 
   // Publish the open conversation to the foreground notification policy. The
@@ -150,13 +119,7 @@ export function useChatRoomSession([
   useEffect(() => {
     if (hasRoomSurface) setPushMuted(viewerPushMuted);
   }, [hasRoomSurface, viewerPushMuted]);
-  return [
-    userPubkey, outbox, transport, roomSurface, roomClient, firstUnreadMessageId, isFocused,
-    messageRecordScope, liveOverlays, heartbeatPresences, presenceNow, presenceReconnectGrace,
-    setSessionTransport, advanceReadCursor, liveDraftStore, readRoom, setPresenceNow,
-    applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
-    applyRoomRepositoryResult, applyRoomName, clearRoomRepository, transcriptHydrationFailed,
-    transcriptHydrationError, retryHydration, applyRoomReviewer, pushMuteWorking, togglePushMute,
-    pushMuted,
-  ];
+  return {
+    userPubkey, outbox, transport, roomSurface, roomClient, firstUnreadMessageId, isFocused, messageRecordScope, liveOverlays, heartbeatPresences, presenceNow, presenceReconnectGrace, setSessionTransport, advanceReadCursor, liveDraftStore, readRoom, setPresenceNow, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark, applyRoomRepositoryResult, applyRoomName, clearRoomRepository, transcriptHydrationFailed, transcriptHydrationError, retryHydration, applyRoomReviewer, pushMuteWorking, togglePushMute, pushMuted,
+  };
 }

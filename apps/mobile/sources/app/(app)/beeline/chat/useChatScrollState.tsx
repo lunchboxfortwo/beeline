@@ -6,42 +6,31 @@ import { landingFlashesArrival } from '@/buzz/room-arrival-flash';
 import { hostRowIndex } from '@/buzz/room-message-store';
 import { boundaryRowIndex } from '@/buzz/room-new-message-boundary';
 
-type Props = [
-  sendPreview: RoomSendPreview,
-  readDesktopScrollNodeRef: () => React.RefObject<HTMLElement | null>,
-  readDesktopRowNodesRef: () => React.RefObject<Map<string, HTMLElement>>,
-  readDesktopTranscript: () => boolean,
-  readTranscriptMessagesRef: () => React.RefObject<ChatDisplayMessage[]>,
-  readTranscriptHostIdsRef: () => React.RefObject<ReadonlyMap<string, string>>,
-  readMessageJumpCanScrollTo: () => (messageId: string, index: number) => boolean,
-  readFoldedMessages: () => ChatDisplayMessage[],
-  readRevealTranscriptThrough: () => (count: number) => void,
-  readTranscriptHistoryStatus: () => import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  readLoadOlderTranscriptMessages: () => () => void,
-  readTranscriptJump: () => import("@/buzz/room-message-store").RoomJump | null,
-  readEndTranscriptJump: () => () => void,
-  readPhoneContentHeightRef: () => React.RefObject<number>,
-  readPhoneScrollOffsetRef: () => React.RefObject<number>,
-  readPhoneListHeightRef: () => React.RefObject<number>,
-  readRaiseSourceLandingFlash: () => (messageId: string) => void,
-  readMessageAnchorIdRef: () => React.RefObject<string>,
-  readRaiseArrivalFlash: () => (messageId: string) => void,
-];
+type Props = {
+  sendPreview: RoomSendPreview;
+  readDesktopScrollNodeRef: () => React.RefObject<HTMLElement | null>;
+  readDesktopRowNodesRef: () => React.RefObject<Map<string, HTMLElement>>;
+  readDesktopTranscript: () => boolean;
+  readTranscriptMessagesRef: () => React.RefObject<ChatDisplayMessage[]>;
+  readTranscriptHostIdsRef: () => React.RefObject<ReadonlyMap<string, string>>;
+  readMessageJumpCanScrollTo: () => (messageId: string, index: number) => boolean;
+  readFoldedMessages: () => ChatDisplayMessage[];
+  readRevealTranscriptThrough: () => (count: number) => void;
+  readTranscriptHistoryStatus: () => import("@/buzz/room-message-store").TranscriptHistoryStatus;
+  readLoadOlderTranscriptMessages: () => () => void;
+  readTranscriptJump: () => import("@/buzz/room-message-store").RoomJump | null;
+  readEndTranscriptJump: () => () => void;
+  readPhoneContentHeightRef: () => React.RefObject<number>;
+  readPhoneScrollOffsetRef: () => React.RefObject<number>;
+  readPhoneListHeightRef: () => React.RefObject<number>;
+  readRaiseSourceLandingFlash: () => (messageId: string) => void;
+  readMessageAnchorIdRef: () => React.RefObject<string>;
+  readRaiseArrivalFlash: () => (messageId: string) => void;
+};
 
-export function useChatScrollState([
-  sendPreview, readDesktopScrollNodeRef, readDesktopRowNodesRef, readDesktopTranscript,
-  readTranscriptMessagesRef, readTranscriptHostIdsRef, readMessageJumpCanScrollTo,
-  readFoldedMessages, readRevealTranscriptThrough, readTranscriptHistoryStatus,
-  readLoadOlderTranscriptMessages, readTranscriptJump, readEndTranscriptJump,
-  readPhoneContentHeightRef, readPhoneScrollOffsetRef, readPhoneListHeightRef,
-  readRaiseSourceLandingFlash, readMessageAnchorIdRef, readRaiseArrivalFlash,
-]: Props): [
-  transcriptWindowIdRef: React.RefObject<number>,
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
-  handledNotificationAnchorRef: React.RefObject<string | null>,
-  flatListRef: React.RefObject<RoomSendListRef | null>,
-  phoneRowKey: (rowId: string) => string,
-] {
+export function useChatScrollState({
+  sendPreview, readDesktopScrollNodeRef, readDesktopRowNodesRef, readDesktopTranscript, readTranscriptMessagesRef, readTranscriptHostIdsRef, readMessageJumpCanScrollTo, readFoldedMessages, readRevealTranscriptThrough, readTranscriptHistoryStatus, readLoadOlderTranscriptMessages, readTranscriptJump, readEndTranscriptJump, readPhoneContentHeightRef, readPhoneScrollOffsetRef, readPhoneListHeightRef, readRaiseSourceLandingFlash, readMessageAnchorIdRef, readRaiseArrivalFlash,
+}: Props) {
   const flatListRef = useRef<RoomSendListRef>(null);
   // Each window's rows get their own keys (`transcriptWindowId`) so a detached
   // jump window starts with fresh measurements.
@@ -141,11 +130,7 @@ export function useChatScrollState([
     },
   });
   const handledNotificationAnchorRef = useRef<string | null>(null);
-  return [
-    transcriptWindowIdRef,
-    scrollController,
-    handledNotificationAnchorRef,
-    flatListRef,
-    phoneRowKey,
-  ];
+  return {
+    transcriptWindowIdRef, scrollController, handledNotificationAnchorRef, flatListRef, phoneRowKey,
+  };
 }

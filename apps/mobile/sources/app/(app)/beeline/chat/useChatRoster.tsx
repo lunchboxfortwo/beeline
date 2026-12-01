@@ -11,33 +11,19 @@ import { memberPresencesFromRoomView } from '@/buzz/room-live-state';
 import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { RoomMemberOption } from './chat-surface-values';
 
-type Props = [
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  conversationIdentities: Map<string, import("@beeline/api-contract/phone").RoomViewIdentity>,
-  durableMessages: ChatDisplayMessage[],
-  resolvedChannelName: string | null,
-  userPubkey: string,
-  workspaceRoster: { members: import("@beeline/api-contract/phone").RoomViewMember[]; agents: import("@beeline/api-contract/phone").WorkspaceAgentView[]; workspace: import("@beeline/api-contract/phone").ChatListWorkspace & { readonly about?: string; readonly createdAt: number; }; managerSettings?: { readonly allowFixSweep?: boolean; readonly visibility: "public" | "invite-only"; readonly rooms?: readonly import("@beeline/api-contract/phone").WorkspaceManagedRoomView[]; readonly roomsTruncated?: boolean; }; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; viewer: import("@beeline/api-contract/phone").RoomViewer; watchFilters: readonly import("@beeline/api-contract/phone").SurfaceWatchFilter[]; } | null,
-  heartbeatPresences: Record<string, import("@/buzz/agent-presence").RoomAgentPresence>,
-];
+type Props = {
+  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  conversationIdentities: Map<string, import("@beeline/api-contract/phone").RoomViewIdentity>;
+  durableMessages: ChatDisplayMessage[];
+  resolvedChannelName: string | null;
+  userPubkey: string;
+  workspaceRoster: { members: import("@beeline/api-contract/phone").RoomViewMember[]; agents: import("@beeline/api-contract/phone").WorkspaceAgentView[]; workspace: import("@beeline/api-contract/phone").ChatListWorkspace & { readonly about?: string; readonly createdAt: number; }; managerSettings?: { readonly allowFixSweep?: boolean; readonly visibility: "public" | "invite-only"; readonly rooms?: readonly import("@beeline/api-contract/phone").WorkspaceManagedRoomView[]; readonly roomsTruncated?: boolean; }; peopleTotal?: number; agentTotal?: number; membersTruncated: boolean; agentsTruncated: boolean; viewer: import("@beeline/api-contract/phone").RoomViewer; watchFilters: readonly import("@beeline/api-contract/phone").SurfaceWatchFilter[]; } | null;
+  heartbeatPresences: Record<string, import("@/buzz/agent-presence").RoomAgentPresence>;
+};
 
-export function useChatRoster([
-  roomSurface, conversationIdentities, durableMessages, resolvedChannelName, userPubkey,
-  workspaceRoster, heartbeatPresences,
-]: Props): [
-  roomParticipants: RoomRosterParticipant[],
-  agentPresences: Record<string, import("@/buzz/agent-presence").RoomAgentPresence>,
-  describedRoomParticipants: RoomRosterParticipant[],
-  participantsHydrated: boolean,
-  personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>,
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  roomAgents: RoomRosterParticipant[],
-  agentProfileModelByPubkey: Map<string, string>,
-  speakerRoleByPubkey: Map<string, string>,
-  composerTagHandles: Set<string>,
-  speechHints: () => string[],
-  roomParticipantTotal: number,
-] {
+export function useChatRoster({
+  roomSurface, conversationIdentities, durableMessages, resolvedChannelName, userPubkey, workspaceRoster, heartbeatPresences,
+}: Props) {
 
   const rawAvailableAgents = useMemo(
     () =>
@@ -319,9 +305,7 @@ export function useChatRoster([
     }
     return roles;
   }, [roomMembers]);
-  return [
-    roomParticipants, agentPresences, describedRoomParticipants, participantsHydrated,
-    personProfileByPubkey, agentByPubkey, roomAgents, agentProfileModelByPubkey, speakerRoleByPubkey, composerTagHandles,
-    speechHints, roomParticipantTotal,
-    ];
+  return {
+    roomParticipants, agentPresences, describedRoomParticipants, participantsHydrated, personProfileByPubkey, agentByPubkey, roomAgents, agentProfileModelByPubkey, speakerRoleByPubkey, composerTagHandles, speechHints, roomParticipantTotal,
+  };
 }
