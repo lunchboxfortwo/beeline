@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SHARED_CREDENTIALS } from './agent-command.js';
-import { repairRoomAgentCredentialLinks } from './agent-home.js';
+import { prepareRoomAgentCredentials } from './agent-home.js';
 import { AgentSignIn, answerAgentSignInFrame } from './agent-sign-in.js';
 
 const LINK = 'https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=fixture';
@@ -72,9 +72,12 @@ it.each([true, false])('relays an Antigravity code and reports its result (accep
     expect(onResult).not.toHaveBeenCalled();
     expect(onSignedIn).toHaveBeenCalledTimes(accepted ? 1 : 0);
     if (accepted) {
-      await repairRoomAgentCredentialLinks({ root: roomHome, operatorHome, agentKind: 'antigravity' });
+      await expect(readFile(join(operatorHome, token.source), 'utf8')).resolves.toBe('fixture token');
+      await prepareRoomAgentCredentials({
+        root: roomHome, operatorHome, agentKind: 'antigravity', skillReleaseId: 'fixture',
+      });
       const path = join(roomHome, token.dir, token.target);
-      expect((await lstat(path)).isSymbolicLink()).toBe(true);
+      expect((await lstat(path)).isFile()).toBe(true);
       await expect(readFile(path, 'utf8')).resolves.toBe('fixture token');
     }
   } finally {
