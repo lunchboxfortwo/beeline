@@ -348,30 +348,11 @@ const PROXIED_LOGIN_FILES = [
   'grok/auth.json',
 ] as const;
 
-async function seedPrivateLogin(root: string, target: string, source?: string): Promise<void> {
-  const contents = source === undefined ? undefined : await readFile(source, 'utf8').catch(error => {
-    if (!isMissingPathError(error)) throw error;
-  });
-  const parent = dirname(target);
-  // Validate .gemini before accessing its child, since the previous session owned both.
-  for (const directory of [dirname(parent), parent]) {
-    if (contents !== undefined) await mkdir(directory, { recursive: true, mode: 0o700 });
-    try {
-      await assertRealContainedDirectory(directory, root);
-    } catch (error) {
-      if (isMissingPathError(error)) return;
-      throw error;
-    }
-  }
-  if (contents === undefined) await rm(target, { force: true });
-  else await writeIsolatedHarnessFile(target, contents);
-}
-
 /**
  * Restore native Cursor links and refresh private login copies. Antigravity
  * is seeded at process startup so optional setup cannot overwrite a refresh.
  */
-async function prepareRoomAgentLoginFiles(input: {
+async function repairRoomAgentCredentialLinks(input: {
   root: string;
   operatorHome?: string;
   agentKind?: AgentKind;
@@ -383,8 +364,25 @@ async function prepareRoomAgentLoginFiles(input: {
     const source = resolve(operatorHome, credential.source);
     const target = resolve(root, credential.dir, credential.target);
     if (credential.copyOnStartup) {
-      if (credential.kind !== input.agentKind) await seedPrivateLogin(root, target);
-      else if (input.seedLoginCopies) await seedPrivateLogin(root, target, source);
+      const ownsLogin = credential.kind === input.agentKind;
+      if (!ownsLogin || input.seedLoginCopies) {
+        const contents = ownsLogin ? await readFile(source, 'utf8').catch(error => {
+          if (!isMissingPathError(error)) throw error;
+        }) : undefined;
+        const parent = dirname(target);
+        // Validate .gemini before accessing its child, since the previous session owned both.
+        if (contents !== undefined) {
+          for (const directory of [dirname(parent), parent]) {
+            await mkdir(directory, { recursive: true, mode: 0o700 });
+            await assertRealContainedDirectory(directory, root);
+          }
+          await writeIsolatedHarnessFile(target, contents);
+        } else if (existsSync(parent)) {
+          await assertRealContainedDirectory(dirname(parent), root);
+          await assertRealContainedDirectory(parent, root);
+          await rm(target, { force: true });
+        }
+      }
     } else if (
       existsSync(source) &&
       resolve(dirname(target), await readlink(target).catch(() => '')) !== source
@@ -539,7 +537,7 @@ async function provisionConfiguredRoomAgentCredentials(
     );
   await writeIsolatedHarnessFile(resolve(root, 'claude', '.claude.json'), '{"mcpServers":{}}');
   await writeIsolatedHarnessFile(resolve(root, 'pi', 'mcp.json'), '{"mcpServers":{}}');
-  await prepareRoomAgentLoginFiles({ root, operatorHome, agentKind: input.agentKind, seedLoginCopies });
+  await repairRoomAgentCredentialLinks({ root, operatorHome, agentKind: input.agentKind, seedLoginCopies });
   await mkdir(resolve(root, 'goose/config'), { recursive: true, mode: 0o700 });
   for (const name of GOOSE_SHARED_CONFIG_FILES) {
     const source = resolve(operatorHome, '.config/goose', name);
