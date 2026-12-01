@@ -602,20 +602,24 @@ const isUsageRead = (v: unknown): boolean =>
   isNumber(own(v, 'at')) &&
   isOptional(own(v, 'reason'), isString) &&
   isOptional(own(v, 'retryAfter'), isNumber);
-const isAgentUsage = (v: unknown): boolean =>
-  isRecord(v) &&
-  isNumber(own(v, 'updatedAt')) &&
-  Array.isArray(own(v, 'windows')) &&
-  (own(v, 'windows') as unknown[]).every(isUsageWindow) &&
-  isOptional(own(v, 'context'), isUsageContext) &&
-  isOptional(own(v, 'free'), isUsageFree) &&
-  isOptional(own(v, 'spend'), isUsageSpend) &&
-  isOptional(own(v, 'plan'), isString) &&
-  isOptional(own(v, 'credits'), isUsageCredits) &&
-  isOptional(own(v, 'read'), isUsageRead) &&
-  isOptional(own(v, 'account'), isUsageAccount) &&
-  isOptional(own(v, 'sharedWith'), (a) => Array.isArray(a) && a.every(isString)) &&
-  isOptional(own(v, 'machine'), isString);
+const isAgentUsage = (v: unknown): boolean => {
+  if (!isRecord(v)) return false;
+  const windows = own(v, 'windows');
+  return (
+    isNumber(own(v, 'updatedAt')) &&
+    Array.isArray(windows) &&
+    Array.prototype.every.call(windows, isUsageWindow) &&
+    isOptional(own(v, 'context'), isUsageContext) &&
+    isOptional(own(v, 'free'), isUsageFree) &&
+    isOptional(own(v, 'spend'), isUsageSpend) &&
+    isOptional(own(v, 'plan'), isString) &&
+    isOptional(own(v, 'credits'), isUsageCredits) &&
+    isOptional(own(v, 'read'), isUsageRead) &&
+    isOptional(own(v, 'account'), isUsageAccount) &&
+    isOptional(own(v, 'sharedWith'), (a) => Array.isArray(a) && Array.prototype.every.call(a, isString)) &&
+    isOptional(own(v, 'machine'), isString)
+  );
+};
 const isUsageWriteSource = (v: unknown): boolean =>
   isRecord(v) &&
   own(v, 'v') === 1 &&

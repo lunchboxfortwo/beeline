@@ -180,6 +180,48 @@ describe('helperUsageCodecs', () => {
     ).toThrow('byte limit');
   });
 
+  it('uses intrinsic Array.prototype.every for windows and sharedWith so shadowed every properties are never invoked', () => {
+    let everyCalled = false;
+    const windows = [{ rateLimitType: 'five_hour', status: 'allowed' as const, updatedAt: 1 }];
+    Object.defineProperty(windows, 'every', {
+      enumerable: true,
+      get() {
+        everyCalled = true;
+        return () => false;
+      },
+    });
+    const sharedWith = ['Ruby'];
+    Object.defineProperty(sharedWith, 'every', {
+      enumerable: true,
+      get() {
+        everyCalled = true;
+        return () => false;
+      },
+    });
+    const valid = { agentId: 'agent-1', usage: { updatedAt: 1, windows, sharedWith } };
+    expect(helperUsageCodecs('postAgentUsage').params.parse(valid)).toBe(valid);
+    expect(everyCalled).toBe(false);
+
+    // A shadowed every returning true must not bypass element validation either.
+    const badWindows: unknown[] = [{ rateLimitType: 'five_hour', status: 'bogus', updatedAt: 1 }];
+    Object.defineProperty(badWindows, 'every', { value: () => true });
+    expect(() =>
+      helperUsageCodecs('postAgentUsage').params.parse({
+        agentId: 'agent-1',
+        usage: { updatedAt: 1, windows: badWindows },
+      }),
+    ).toThrow('contract mismatch');
+
+    const badShared: unknown[] = [123];
+    Object.defineProperty(badShared, 'every', { value: () => true });
+    expect(() =>
+      helperUsageCodecs('postAgentUsage').params.parse({
+        agentId: 'agent-1',
+        usage: { updatedAt: 1, windows: [], sharedWith: badShared },
+      }),
+    ).toThrow('contract mismatch');
+  });
+
   it('rejects invalid nested field types across all three operations', () => {
     expect(() =>
       helperUsageCodecs('postAgentUsage').params.parse({
