@@ -56,7 +56,7 @@ export const HOST_MCP_OPERATIONS: Readonly<Record<string, HostMcpOperationPolicy
     'setCornerHold', 'stopAgentTurn', 'updateWorkItem',
   ]),
   ...group(p('all', 'bound-place', true), [
-    'postAgentAttachment', 'closeAgentAsk', 'reportFeedback',
+    'postAgentAttachment', 'closeAgentAsk', 'reportFeedback', 'requestAgentGrant',
     'getWalletToolState', 'getWalletToolBalance', 'getWalletToolChains',
     'getWalletToolHistory', 'getWalletToolQuote', 'retrieveLinkSpendRequest',
     'readAgentWorkbench', 'authorizeResourceCall', 'authorizeSquireCall',
@@ -80,7 +80,7 @@ export const HOST_MCP_OPERATIONS: Readonly<Record<string, HostMcpOperationPolicy
     'dispatchRoomWorkflow', 'notifyFeedbackFixed', 'startWorkflow',
     'cancelWorkflowRun', 'handoff', 'assignWorkflowRole',
     'walletPay', 'walletSwap', 'walletContractCall', 'walletSignTypedData',
-    'createLinkSpendRequest', 'requestAgentGrant', 'offerConnector', 'connect',
+    'createLinkSpendRequest', 'offerConnector', 'connect',
     'executeAppTool', 'createAgentSchedule', 'updateAgentSchedule',
     'deleteAgentSchedule', 'setEventSubscriptions', 'createAgentSubscription',
     'deleteAgentSubscription', 'setAgentWakePaused', 'openRoomPoll',

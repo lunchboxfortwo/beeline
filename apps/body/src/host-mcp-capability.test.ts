@@ -482,6 +482,44 @@ describe('capability-bound host MCP endpoint', () => {
           placeId: 'corner-a',
           invocationId: 'inv-review',
           action: 'operation',
+          operation: 'requestAgentGrant',
+          input: { roomId: 'other-room', kind: 'host', target: '127.0.0.1:5037', reason: 'Verify on emulator' },
+        },
+        undefined,
+        reviewerEnv,
+      ),
+    ).rejects.toThrow('operation requestAgentGrant is bound to place corner-a');
+
+    await expect(
+      sessionToolRequest(
+        '/session',
+        {
+          placeId: 'corner-a',
+          invocationId: 'inv-review',
+          action: 'operation',
+          operation: 'requestAgentGrant',
+          input: { kind: 'host', target: '127.0.0.1:5037', reason: 'Verify on emulator' },
+        },
+        undefined,
+        reviewerEnv,
+      ),
+    ).resolves.toMatchObject({
+      ok: true,
+      payload: {
+        roomId: 'corner-a',
+        requestId: 'req-review',
+        kind: 'host',
+        target: '127.0.0.1:5037',
+      },
+    });
+
+    await expect(
+      sessionToolRequest(
+        '/session',
+        {
+          placeId: 'corner-a',
+          invocationId: 'inv-review',
+          action: 'operation',
           operation: 'approveCornerMerge',
           input: { cornerId: 'corner-a', headSha: 'a'.repeat(40), text: 'PASS' },
         },
