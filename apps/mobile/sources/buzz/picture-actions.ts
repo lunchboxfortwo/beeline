@@ -75,31 +75,41 @@ function isPickerCancel(error: unknown): boolean {
 }
 
 /**
- * Android: write the bytes into a folder the person picks through the system
- * file picker, under the file's real name. The picker opens at the folder
- * used last time. Returns undefined when the picker is unavailable, so the
- * caller can fall back to the share sheet.
+ * Android: write the bytes under the file's real name into the folder the
+ * person chose. Android will not hand out Download itself, so the first save
+ * asks for a folder (for example a new Download/Beeline); later saves go
+ * straight there. If that folder stops working the picker asks again.
+ * Returns undefined when no picker exists, so the caller can fall back to
+ * the share sheet.
  */
-async function saveToPickedFolder(source: import('expo-file-system').File, name: string, mimeType: string): Promise<'saved' | 'cancelled' | undefined> {
+async function saveToChosenFolder(source: import('expo-file-system').File, name: string, mimeType: string): Promise<'saved' | 'cancelled' | undefined> {
   const { Directory } = await import('expo-file-system');
-  if (typeof Directory?.pickDirectoryAsync !== 'function') return undefined;
   const prefs = downloadFolderPrefs();
+  const remembered = prefs.getString(DOWNLOAD_FOLDER_KEY);
+  if (remembered) {
+    try {
+      new Directory(remembered).createFile(name, mimeType).write(await source.bytes());
+      return 'saved';
+    } catch {
+      prefs.delete(DOWNLOAD_FOLDER_KEY);
+    }
+  }
+  if (typeof Directory?.pickDirectoryAsync !== 'function') return undefined;
   let folder: import('expo-file-system').Directory;
   try {
-    folder = await Directory.pickDirectoryAsync(prefs.getString(DOWNLOAD_FOLDER_KEY));
+    folder = await Directory.pickDirectoryAsync(remembered);
   } catch (error) {
     if (isPickerCancel(error)) return 'cancelled';
     return undefined;
   }
+  folder.createFile(name, mimeType).write(await source.bytes());
   prefs.set(DOWNLOAD_FOLDER_KEY, folder.uri);
-  const target = folder.createFile(name, mimeType);
-  target.write(await source.bytes());
   return 'saved';
 }
 
 /**
  * Download from a viewer header. A desktop browser saves the file under its
- * own name. Android saves into a folder the person picks; iOS, and Android
+ * own name. Android saves into the folder the person chose; iOS, and Android
  * when no picker is available, get the system share and save sheet. Phones
  * always hand out a copy named after the file, never the byte cache's own
  * `<key>.<fmt>` file.
@@ -129,7 +139,7 @@ export async function downloadArtifact(attachment: AttachmentReference, options:
     const mimeType = attachment.mimeType || 'application/octet-stream';
     const source = new File(cached);
     if (Platform.OS === 'android') {
-      const saved = await saveToPickedFolder(source, name, mimeType);
+      const saved = await saveToChosenFolder(source, name, mimeType);
       if (saved) return saved;
     }
     if (!(await Sharing.isAvailableAsync())) {

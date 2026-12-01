@@ -22,14 +22,16 @@ const mocks = vi.hoisted(() => {
       for (const key of [...files.keys()]) if (key.startsWith(`${this.uri}/`)) files.delete(key);
     }
     createFile(name: string, mimeType: string) {
+      if (revoked.has(this.uri)) throw new Error('permission denied');
       created.push({ name, mimeType });
       return new File(this, name);
     }
     static pickDirectoryAsync = vi.fn(async (_initial?: string) => new Directory('content://tree/Download'));
   }
   const created: { name: string; mimeType: string }[] = [];
+  const revoked = new Set<string>();
   return {
-    files, deleted, prefs, created, File, Directory,
+    files, deleted, prefs, created, revoked, File, Directory,
     platformOS: { value: 'android' as string },
     artifactLocalUri: vi.fn(),
     shareAsync: vi.fn(async (_uri: string, _options?: unknown) => {}),
@@ -42,6 +44,7 @@ vi.mock('react-native-mmkv', () => ({
   MMKV: class {
     getString(key: string) { return mocks.prefs.get(key); }
     set(key: string, value: string) { mocks.prefs.set(key, value); }
+    delete(key: string) { mocks.prefs.delete(key); }
   },
 }));
 vi.mock('expo-clipboard', () => ({}));
@@ -81,6 +84,7 @@ beforeEach(() => {
   mocks.prefs.clear();
   mocks.deleted.length = 0;
   mocks.created.length = 0;
+  mocks.revoked.clear();
   mocks.platformOS.value = 'android';
   mocks.files.set(CACHE_FILE, BYTES);
   mocks.artifactLocalUri.mockReset().mockResolvedValue(CACHE_FILE);
@@ -110,15 +114,25 @@ describe('downloadArtifact on a phone', () => {
     expect(mocks.files.has(shared)).toBe(false);
   });
 
-  it('saves into the folder the person picks under the real name, and reopens there next time', async () => {
+  it('saves into the folder the person picks under the real name, then saves there without asking', async () => {
     const onProgress = vi.fn();
     await expect(downloadArtifact(attachment(), { onProgress })).resolves.toBe('saved');
     expect(mocks.artifactLocalUri).toHaveBeenCalledWith(expect.anything(), { onProgress });
     expect(mocks.created).toEqual([{ name: 'report.html', mimeType: 'text/html' }]);
     expect(mocks.files.get('content://tree/Download/report.html')).toEqual(BYTES);
     expect(mocks.shareAsync).not.toHaveBeenCalled();
-    await downloadArtifact(attachment());
-    expect(mocks.Directory.pickDirectoryAsync).toHaveBeenLastCalledWith('content://tree/Download');
+    await expect(downloadArtifact(attachment({ name: 'build', mimeType: 'application/zip' }))).resolves.toBe('saved');
+    expect(mocks.Directory.pickDirectoryAsync).toHaveBeenCalledTimes(1);
+    expect(mocks.files.has('content://tree/Download/build.zip')).toBe(true);
+  });
+
+  it('asks for a folder again when the remembered one stops working', async () => {
+    mocks.prefs.set('download.folder', 'content://tree/Gone');
+    mocks.revoked.add('content://tree/Gone');
+    await expect(downloadArtifact(attachment())).resolves.toBe('saved');
+    expect(mocks.Directory.pickDirectoryAsync).toHaveBeenCalledWith('content://tree/Gone');
+    expect(mocks.files.get('content://tree/Download/report.html')).toEqual(BYTES);
+    expect(mocks.prefs.get('download.folder')).toBe('content://tree/Download');
   });
 
   it('does nothing more when the person cancels the folder picker', async () => {
