@@ -752,6 +752,15 @@ it('holds a tail landing below a tall newest row until the app scrolls elsewhere
   expect(onScroll.mock.lastCall?.[1]).toEqual({ layoutLag: true });
   act(() => list().props.onScroll(scrollEvent(1016)));
 
+  // The server read adds newer rows. The commit's scroll can stop at the old
+  // end before native has the new height; the native size report lands it.
+  flashMock.layouts.set(2, { x: 0, y: 1600, width: 390, height: 300, isHeightMeasured: true });
+  flashMock.childHeight = 1900;
+  flashMock.scrollToOffset.mockClear();
+  act(() => list().props.onContentSizeChange(390, 1916));
+  expect(lastOffset()).toBe(1316);
+  act(() => list().props.onScroll(scrollEvent(1316, 1916)));
+
   // An app scroll elsewhere (the scrubber) ends the landing.
   act(() => ref.current!.scrollToOffset({ offset: 100 }));
   flashMock.scrollToOffset.mockClear();

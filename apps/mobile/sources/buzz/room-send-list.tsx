@@ -692,9 +692,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       if (height > 0 && Math.abs(height - prevHeight) > 0.5 && callbacksRef.current.pinTailOnLayout?.()) {
         mvcpShiftPendingRef.current = true;
       }
+      // A scroll made in the layout commit can run before the native content
+      // has its new height and stop short at the old end. Native reports the
+      // new height here, so the landing is put back once more.
+      holdLanding();
       callbacksRef.current.onContentSizeChange?.(width, height);
     },
-    [],
+    [holdLanding],
   );
 
   const handleScroll = useCallback(
