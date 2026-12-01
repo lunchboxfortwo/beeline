@@ -28,6 +28,8 @@ it('a provisioned Pi home loads the user extensions together with the Beeline br
   const userExtensions = join(operatorHome, '.pi', 'agent', 'extensions');
   await mkdir(userExtensions, { recursive: true });
   await writeFile(join(userExtensions, 'user-look.js'), lookExtension);
+  // Only Beeline's real file names are reserved, not the whole prefix.
+  await writeFile(join(userExtensions, 'beeline-notes.js'), lookExtension.replace("'look'", "'notes'"));
   // A user file with the bridge's name must not replace Beeline's bridge.
   await writeFile(join(userExtensions, PI_MCP_BRIDGE_FILENAME), '// user copy\n');
 
@@ -52,11 +54,12 @@ it('a provisioned Pi home loads the user extensions together with the Beeline br
   const loaded = await discoverAndLoadExtensions([], root, piHome);
   expect(loaded.errors).toEqual([]);
   const names = loaded.extensions.map((extension) => extension.path.split('/').at(-1)).sort();
-  expect(names).toEqual([PI_MCP_BRIDGE_FILENAME, 'user-look.js']);
+  expect(names).toEqual([PI_MCP_BRIDGE_FILENAME, 'beeline-notes.js', 'user-look.js']);
   expect(loaded.extensions.flatMap((extension) => [...extension.tools.keys()])).toContain('look');
 
   // A user extension removed later stops loading on the next activation.
   await rm(join(userExtensions, 'user-look.js'));
+  await rm(join(userExtensions, 'beeline-notes.js'));
   await prepareRoomAgentCredentials({
     root: join(root, 'home'),
     operatorHome,
@@ -67,4 +70,27 @@ it('a provisioned Pi home loads the user extensions together with the Beeline br
   expect(reloaded.extensions.map((extension) => extension.path.split('/').at(-1))).toEqual([
     PI_MCP_BRIDGE_FILENAME,
   ]);
+});
+
+it('keeps an extension already in the room when the user has no global extensions folder', async () => {
+  const root = await mkdtemp(`${testTmpDir()}/beeline-pi-room-extensions-`);
+  roots.push(root);
+  const operatorHome = join(root, 'operator');
+  await mkdir(operatorHome, { recursive: true });
+  const roomExtensions = join(root, 'home', 'pi', 'extensions');
+  await mkdir(roomExtensions, { recursive: true });
+  await writeFile(join(roomExtensions, 'room-look.js'), lookExtension);
+  await mkdir(join(roomExtensions, 'room-tool'));
+  await writeFile(join(roomExtensions, 'room-tool', 'index.js'), lookExtension.replace("'look'", "'room'"));
+
+  const env = await prepareRoomAgentCredentials({
+    root: join(root, 'home'),
+    operatorHome,
+    agentKind: 'pi',
+    failClosed: true,
+  });
+  expect(await readFile(join(roomExtensions, 'room-look.js'), 'utf8')).toBe(lookExtension);
+  const { discoverAndLoadExtensions } = await import('@earendil-works/pi-coding-agent');
+  const loaded = await discoverAndLoadExtensions([], root, env.PI_CODING_AGENT_DIR!);
+  expect(loaded.extensions.flatMap((extension) => [...extension.tools.keys()]).sort()).toEqual(['look', 'room']);
 });

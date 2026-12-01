@@ -49,7 +49,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
@@ -78,6 +78,7 @@ import {
 } from './agent-home.js';
 import { BEELINE_ONBOARDING_SKILL_NAME, beelineManagedSkills } from './beeline-skill.js';
 import { piCliProxyProviders } from './cliproxy.js';
+import { PI_MCP_BRIDGE_FILENAME } from './pi-mcp-bridge.js';
 import { CODEGRAPH_MCP_SERVER_NAME } from './codegraph.js';
 import { DRAW_AVATAR_SKILL_NAME, drawAvatarSkillMarkdown } from './draw-avatar-skill.js';
 import {
@@ -308,12 +309,32 @@ export async function provisionAgentSkillsAndMcp(
   }
 }
 
+/** Extension files Beeline writes itself; a user entry with one of these names is skipped. */
+// A function, not a module-level set: pi-mcp-bridge imports this module back.
+const beelinePiExtensionNames = () =>
+  new Set([PI_MCP_BRIDGE_FILENAME, 'beeline-owned-model.js', 'beeline-turn-budget.js']);
+/** Names this provisioner copied last time, kept outside the extensions folder. */
+const PI_USER_EXTENSION_MANIFEST = 'beeline-user-extensions.json';
+
+function plainEntryName(name: unknown): name is string {
+  return typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && basename(name) === name;
+}
+
+async function readCopiedPiExtensions(path: string): Promise<string[]> {
+  try {
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as unknown;
+    return Array.isArray(parsed) ? parsed.filter(plainEntryName) : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Copy the user's own Pi extensions (~/.pi/agent/extensions) into the isolated
- * Pi home so their tools load in Beeline chats. Names starting with `beeline-`
- * belong to Beeline (its MCP bridge and model provider), so a user entry with
- * such a name is skipped and Beeline's file wins. Copies from an earlier
- * activation are removed first, so a deleted user extension stops loading.
+ * Pi home so their tools load in Beeline chats. Beeline's own extension files
+ * win on a name clash, and so does any extension already in the room that this
+ * provisioner did not copy. Copies from an earlier activation are removed
+ * first, so a deleted user extension stops loading.
  */
 export async function provisionPiUserExtensions(
   root: string,
@@ -322,24 +343,31 @@ export async function provisionPiUserExtensions(
 ): Promise<void> {
   const source = resolve(operatorHome, '.pi', 'agent', 'extensions');
   const target = resolve(root, 'pi', 'extensions');
+  const manifest = resolve(root, 'pi', PI_USER_EXTENSION_MANIFEST);
   try {
     await mkdir(target, { recursive: true, mode: 0o700 });
     await assertRealContainedDirectory(target, root);
-    for (const entry of await readdir(target)) {
-      if (!entry.startsWith('beeline-') && !entry.startsWith('.'))
-        await rm(resolve(target, entry), { recursive: true, force: true });
-    }
+    for (const name of await readCopiedPiExtensions(manifest))
+      await rm(resolve(target, name), { recursive: true, force: true });
+    const copied: string[] = [];
     const sourceStats = await lstat(source).catch(() => undefined);
-    if (!sourceStats?.isDirectory() || sourceStats.isSymbolicLink()) return;
-    for (const entry of await readdir(source, { withFileTypes: true })) {
-      if (entry.name.startsWith('beeline-') || entry.name.startsWith('.')) continue;
-      const from = resolve(source, entry.name);
-      if (entry.isFile()) {
-        await writeIsolatedHarnessFile(resolve(target, entry.name), await readFile(from, 'utf8'));
-      } else if (entry.isDirectory()) {
-        await copySafeSkillTree(from, resolve(target, entry.name), from);
+    if (sourceStats?.isDirectory() && !sourceStats.isSymbolicLink()) {
+      const roomLocal = new Set(await readdir(target));
+      const reserved = beelinePiExtensionNames();
+      for (const entry of await readdir(source, { withFileTypes: true })) {
+        const name = entry.name;
+        if (name.startsWith('.') || reserved.has(name) || roomLocal.has(name))
+          continue;
+        const from = resolve(source, name);
+        if (entry.isFile()) {
+          await writeIsolatedHarnessFile(resolve(target, name), await readFile(from, 'utf8'));
+        } else if (entry.isDirectory()) {
+          await copySafeSkillTree(from, resolve(target, name), from);
+        } else continue;
+        copied.push(name);
       }
     }
+    await writeIsolatedHarnessFile(manifest, `${JSON.stringify(copied)}\n`);
   } catch (error) {
     if (failClosed) throw error;
     console.warn('[body] pi user extension provisioning failed:', error);
