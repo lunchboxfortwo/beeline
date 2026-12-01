@@ -14,11 +14,11 @@ import { AppState, NativeEventEmitter, NativeModules, Platform } from 'react-nat
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { identityScope } from '@/buzz/identity-records';
 import {
-  activeLiveViewerScope,
+  activeWatermarkScope,
   clearRoomCoverageWatermark,
   readRoomCoverageWatermark,
   recordRoomCoverageWatermark,
-} from '@/buzz/room-live-state';
+} from '@/buzz/room-coverage-watermark';
 import type { NostrEvent } from '@beeline/nostr';
 import type { LiveWireEvent, MonolithSurfaceEvent } from './monolith-rig-transport';
 import { publishPhoneLiveEvent } from './phone-live-events';
@@ -954,7 +954,7 @@ function currentViewerScope(): string | null {
   if (viewer && viewer.relayUrl === getBuzzRuntimeConfig().monolithUrl) {
     return identityScope(viewer.relayUrl, viewer.viewerPubkey);
   }
-  return activeLiveViewerScope();
+  return activeWatermarkScope();
 }
 export function sharedLiveConnection(): LiveConnection {
   shared ??= new LiveConnection({

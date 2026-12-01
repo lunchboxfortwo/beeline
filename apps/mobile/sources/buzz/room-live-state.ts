@@ -12,6 +12,15 @@ import { mergeAgentPresence, mergeAgentPresenceBatch, type RoomAgentPresence } f
 import { sharedChatLinkStore } from './chat-link-store';
 import { identityScope } from './identity-records';
 import {
+  clearRoomCoverageWatermark,
+  clearRoomWatermarkPurge,
+  markRoomWatermarkPurged,
+  readRoomCoverageWatermark,
+  recordRoomCoverageWatermark,
+  setActiveWatermarkScopeReader,
+} from './room-coverage-watermark';
+export { clearRoomCoverageWatermark, readRoomCoverageWatermark, recordRoomCoverageWatermark };
+import {
   offerRoomTurns,
   selectRoomViewRecords,
   writeDeckPreview,
@@ -42,47 +51,16 @@ type RoomDeltaJournalEntry = {
 };
 
 const MAX_JOURNAL_ROOMS = 64;
-const MAX_WATERMARK_LENGTH = 512;
 const deltaJournal = new Map<string, RoomDeltaJournalEntry>();
 const retryableEvicted = new Map<string, RoomDeltaJournalEntry>();
 const roomLifecycleEpoch = new Map<string, number>();
 const purgedKeys = new Set<string>();
 const inFlightCompactions = new Map<string, Promise<void>>();
 const livePresencesByScope = new Map<string, Record<string, RoomAgentPresence>>();
-const coverageWatermarks = new Map<string, string>();
 const journalKey = (scope: string, roomId: string) => `${scope}\u0000${roomId}`;
 
-export function readRoomCoverageWatermark(scope: string | null, roomId: string): string | undefined {
-  if (!scope || !roomId) return undefined;
-  return coverageWatermarks.get(journalKey(scope, roomId));
-}
-
-export function recordRoomCoverageWatermark(
-  scope: string | null,
-  roomId: string,
-  watermark: string | undefined,
-): void {
-  if (!scope || !roomId || typeof watermark !== 'string' || !watermark || watermark.length > MAX_WATERMARK_LENGTH) {
-    return;
-  }
-  const key = journalKey(scope, roomId);
-  if (purgedKeys.has(key)) return;
-  coverageWatermarks.set(key, watermark);
-}
-
-export function clearRoomCoverageWatermark(scope: string | null, roomId: string): void {
-  if (!scope || !roomId) return;
-  coverageWatermarks.delete(journalKey(scope, roomId));
-}
-
 let activeFlushCache: Cache | null = null;
-let activeViewerReader: (() => Viewer | null) | null = null;
 let flushScheduled = false;
-
-export function activeLiveViewerScope(): string | null {
-  const current = activeViewerReader?.();
-  return current ? identityScope(current.relayUrl, current.viewerPubkey) : null;
-}
 
 function retireEntry(entry: RoomDeltaJournalEntry | undefined): void {
   if (!entry) return;
@@ -103,7 +81,6 @@ subscribeClientReset(() => {
   purgedKeys.clear();
   inFlightCompactions.clear();
   livePresencesByScope.clear();
-  coverageWatermarks.clear();
   flushScheduled = false;
 });
 
@@ -326,6 +303,7 @@ export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, 
   if (!scope || readStamp <= 0) return;
   const key = journalKey(scope, roomId);
   purgedKeys.delete(key);
+  clearRoomWatermarkPurge(scope, roomId);
   retireEntry(retryableEvicted.get(key));
   retryableEvicted.delete(key);
   const entry = deltaJournal.get(key);
@@ -355,7 +333,7 @@ export function purgeRoomDeltaJournal(scope: string | null, roomId: string): voi
   if (!scope) return;
   const key = journalKey(scope, roomId);
   purgedKeys.add(key);
-  coverageWatermarks.delete(key);
+  markRoomWatermarkPurged(scope, roomId);
   advanceRoomLifecycleEpoch(key);
   retireEntry(deltaJournal.get(key));
   retireEntry(retryableEvicted.get(key));
@@ -554,7 +532,10 @@ export function observeRoomLiveState(
   options?: { readonly onBackground?: (flush: () => void) => () => void },
 ): () => void {
   activeFlushCache = cache;
-  activeViewerReader = viewer;
+  const stopScopeReader = setActiveWatermarkScopeReader(() => {
+    const current = viewer();
+    return current ? identityScope(current.relayUrl, current.viewerPubkey) : null;
+  });
   const stopBackground = options?.onBackground?.(() => flushRoomDeltaJournal(cache));
   const stopEvents = subscribePhoneLiveEvents((event) => {
     const current = viewer();
@@ -656,7 +637,7 @@ export function observeRoomLiveState(
     scheduleDeltaJournalFlush(cache);
   });
   return () => {
-    if (activeViewerReader === viewer) activeViewerReader = null;
+    stopScopeReader();
     stopEvents();
     stopBackground?.();
   };
