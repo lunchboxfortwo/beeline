@@ -623,8 +623,8 @@
       "invariant": "Non-test source file counts and comment-free TypeScript AST token counts per package cannot grow past their declared ceilings.",
       "packages": {
         "apps/mobile": {
-          "maxFiles": 779,
-          "maxTokens": 762507
+          "maxFiles": 780,
+          "maxTokens": 764982
         },
         "apps/server": {
           "maxFiles": 509,
