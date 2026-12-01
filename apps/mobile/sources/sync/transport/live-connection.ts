@@ -853,7 +853,7 @@ export class LiveConnection {
   notePushedMessage(roomId: string): void {
     if (this.roomReferences.has(roomId)) this.refreshRoom(roomId);
   }
-  refreshRoom(roomId?: string, excludeRoomId?: string): void {
+  refreshRoom(roomId?: string, excludeRoomId?: string, missedUpdates = false): void {
     for (const registration of this.registrations) {
       if (registration.closed || (roomId && !registration.roomIds.has(roomId))) continue;
       const targetRoomId = roomId ?? [...registration.roomIds].find((id) => id !== excludeRoomId);
@@ -864,6 +864,7 @@ export class LiveConnection {
           roomId: targetRoomId ?? '',
           reason: roomId ? 'resync' : 'reconnect',
         },
+        ...(missedUpdates ? { missedUpdates: true } : {}),
       });
     }
   }
@@ -875,7 +876,7 @@ export class LiveConnection {
       case 'sync-ok':
         return;
       case 'missed-updates':
-        this.refreshRoom();
+        this.refreshRoom(undefined, undefined, true);
         return;
       case 'sidebar-preview':
         if (!readSidebarPreview(live)) {

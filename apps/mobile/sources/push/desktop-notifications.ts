@@ -320,9 +320,12 @@ export function startDesktopNotifications(): () => void {
 
     const workspaceStop = await live.register([], (event) => {
       if (!invalidatesWorkspaceList(event)) return;
-      const isReconnect = event.monolithLive.type === 'invalidate' && event.monolithLive.reason === 'reconnect';
-      // Drop pre-open reconnect invalidations because subscribeConnected covers them,
-      // while keeping on-socket recovery (such as server missed-updates frames).
+      const isReconnect =
+        !event.missedUpdates &&
+        event.monolithLive.type === 'invalidate' &&
+        event.monolithLive.reason === 'reconnect';
+      // Drop pre-open reconnect invalidations because subscribeConnected covers them;
+      // server missed-updates always queue a covering read, even during initial/reconnect reads.
       if (isReconnect && (!initialReadDone || !live.commandState().ready)) return;
       void refresh(isReconnect);
     });

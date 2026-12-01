@@ -178,12 +178,20 @@ it('focuses the desktop window and runs the delivery-specific callback on a web 
   } finally { vi.unstubAllGlobals(); }
 });
 
-it('refreshes workspaces on missed-updates over an open socket and coalesces reconnect refreshes', async () => {
+it('queues missed-updates during initial follow and reconnect reads while coalescing actual reconnects', async () => {
+  fixture.summaries.set('parent-a', { cornerCount: 1, revision: 1 });
   let resolveInitialRead!: (value: { workspaces: { id: string }[] }) => void;
   fixture.workspaces.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         resolveInitialRead = resolve;
+      }),
+  );
+  let resolveInitialCorners!: (value: { corners: never[] }) => void;
+  fixture.corners.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveInitialCorners = resolve;
       }),
   );
   const stop = startDesktopNotifications();
@@ -193,28 +201,41 @@ it('refreshes workspaces on missed-updates over an open socket and coalesces rec
     const socket1 = FakeSocket.instances[0]!;
     // Opening the initial socket while the opening read is in flight must not double-refresh.
     socket1.open();
+    // Stale first workspace snapshot returns, leaving initial follow() pending on corners().
     resolveInitialRead({ workspaces: [{ id: 'workspace' }] });
-    await vi.waitFor(() =>
-      expect(fixture.acquireChatList).toHaveBeenCalledWith(
-        expect.objectContaining({ workspaceId: 'workspace' }),
-      ),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fixture.workspaces).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(fixture.corners).toHaveBeenCalledTimes(1));
 
-    // Server missed-updates on an already-connected socket does not fire subscribeConnected.
+    // A server missed-updates frame arriving while initial follow() is still pending
+    // (before initialReadDone flips true) must queue a covering workspace read.
     fixture.workspaces.mockResolvedValueOnce({
-      workspaces: [{ id: 'workspace' }, { id: 'workspace-2' }],
+      workspaces: [{ id: 'workspace' }, { id: 'workspace-during-follow' }],
     });
     socket1.emit({ type: 'missed-updates', roomIds: [], streams: [], workspace: true });
+    resolveInitialCorners({ corners: [] });
     await vi.waitFor(() => expect(fixture.workspaces).toHaveBeenCalledTimes(2));
     await vi.waitFor(() =>
       expect(fixture.acquireChatList).toHaveBeenCalledWith(
-        expect.objectContaining({ workspaceId: 'workspace-2' }),
+        expect.objectContaining({ workspaceId: 'workspace-during-follow' }),
       ),
     );
 
-    // An actual disconnect drops the pre-open reconnect invalidation and runs one refresh on open.
+    // Server missed-updates on an idle already-connected socket does not fire subscribeConnected.
+    fixture.workspaces.mockResolvedValueOnce({
+      workspaces: [
+        { id: 'workspace' },
+        { id: 'workspace-during-follow' },
+        { id: 'workspace-after-idle' },
+      ],
+    });
+    socket1.emit({ type: 'missed-updates', roomIds: [], streams: [], workspace: true });
+    await vi.waitFor(() => expect(fixture.workspaces).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() =>
+      expect(fixture.acquireChatList).toHaveBeenCalledWith(
+        expect.objectContaining({ workspaceId: 'workspace-after-idle' }),
+      ),
+    );
+
+    // Actual disconnect drops the pre-open reconnect invalidation and runs one refresh on open.
     let resolveReconnectRead!: (value: { workspaces: { id: string }[] }) => void;
     fixture.workspaces.mockImplementationOnce(
       () =>
@@ -225,17 +246,61 @@ it('refreshes workspaces on missed-updates over an open socket and coalesces rec
     socket1.drop();
     await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fixture.workspaces).toHaveBeenCalledTimes(2);
+    expect(fixture.workspaces).toHaveBeenCalledTimes(3);
 
     const socket2 = FakeSocket.instances[1]!;
     socket2.open();
-    await vi.waitFor(() => expect(fixture.workspaces).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(fixture.workspaces).toHaveBeenCalledTimes(4));
 
-    // A follow-up reconnect invalidation while that reconnect read is in flight coalesces.
+    // A synthetic reconnect invalidation while that reconnect read is in flight coalesces.
     fixture.live.refreshRoom();
-    resolveReconnectRead({ workspaces: [{ id: 'workspace' }, { id: 'workspace-2' }] });
+    resolveReconnectRead({
+      workspaces: [
+        { id: 'workspace' },
+        { id: 'workspace-during-follow' },
+        { id: 'workspace-after-idle' },
+      ],
+    });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fixture.workspaces).toHaveBeenCalledTimes(3);
+    expect(fixture.workspaces).toHaveBeenCalledTimes(4);
+
+    // By contrast, a real server missed-updates frame arriving during a paused reconnect read
+    // whose snapshot may be stale must NOT coalesce and must queue a covering read.
+    let resolveStaleReconnectRead!: (value: { workspaces: { id: string }[] }) => void;
+    fixture.workspaces.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStaleReconnectRead = resolve;
+        }),
+    );
+    socket2.drop();
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(3));
+    const socket3 = FakeSocket.instances[2]!;
+    socket3.open();
+    await vi.waitFor(() => expect(fixture.workspaces).toHaveBeenCalledTimes(5));
+
+    fixture.workspaces.mockResolvedValueOnce({
+      workspaces: [
+        { id: 'workspace' },
+        { id: 'workspace-during-follow' },
+        { id: 'workspace-after-idle' },
+        { id: 'workspace-during-reconnect' },
+      ],
+    });
+    socket3.emit({ type: 'missed-updates', roomIds: [], streams: [], workspace: true });
+    resolveStaleReconnectRead({
+      workspaces: [
+        { id: 'workspace' },
+        { id: 'workspace-during-follow' },
+        { id: 'workspace-after-idle' },
+      ],
+    });
+    await vi.waitFor(() => expect(fixture.workspaces).toHaveBeenCalledTimes(6));
+    await vi.waitFor(() =>
+      expect(fixture.acquireChatList).toHaveBeenCalledWith(
+        expect.objectContaining({ workspaceId: 'workspace-during-reconnect' }),
+      ),
+    );
   } finally {
     stop();
   }

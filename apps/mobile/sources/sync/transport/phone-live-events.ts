@@ -104,6 +104,8 @@ export type MonolithSurfaceEvent = {
   readonly acknowledgePaint?: () => void;
   /** True only when the matching subscribe sent a watermark token and admitted without a gap. */
   readonly watermarkReplayed?: boolean;
+  /** True only when emitted from a server `missed-updates` frame on an open socket. */
+  readonly missedUpdates?: true;
 };
 
 type PhoneLiveEvent = LiveWireEvent | { type: 'operation-completed'; operation: keyof PhoneOperationMap } | { type: 'socket-dropped' } | { type: 'room-released'; roomId: string };

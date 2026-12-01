@@ -624,7 +624,7 @@
       "packages": {
         "apps/mobile": {
           "maxFiles": 780,
-          "maxTokens": 765026
+          "maxTokens": 765060
         },
         "apps/server": {
           "maxFiles": 509,
