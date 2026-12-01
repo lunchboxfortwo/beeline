@@ -17,6 +17,11 @@ import {
   type GrantRunnerEndpoint,
   type HostMcpRole,
 } from './grant-runner.js';
+import {
+  authorizeHostBrowserShare,
+  authorizeHostMcpOperation,
+  HostMcpAuthError,
+} from './host-mcp-authority.js';
 import { mergeHarnessTurnMetrics } from './harness-turn-tokens.js';
 import type { StorageRoomState } from './helper-storage.js';
 import { openRouterRoutingCacheDir } from './openrouter-routing.js';
@@ -133,22 +138,30 @@ export class AgentRunner {
         const place = this.places.get(placeId);
         if (!place) throw new Error('This place has no live session');
         const { session } = place;
-        if (capability && session.currentInvocation && session.currentInvocation.id !== capability.invocationId)
-          throw new Error('capability invocation expired');
+        if (!capability) throw new HostMcpAuthError('capability required', 401);
+        if (session.currentInvocation && session.currentInvocation.id !== capability.invocationId)
+          throw new HostMcpAuthError('capability invocation expired', 401);
+        const resolveCommand = (requestId?: string) =>
+          typeof session.command === 'function'
+            ? session.command(requestId)
+            : place.running && (!requestId || place.running.turnRequestId === requestId)
+              ? place.running
+              : undefined;
         if (input.action === 'operation') {
           const { operation } = input;
           if (typeof operation !== 'string' || !operation) throw new Error('operation is required');
-          const activeInvocation = capability
-            ? { id: capability.invocationId, requestId: capability.requestId }
-            : session.currentInvocation;
-          const authority = operation === 'message' ? { resetId: place.resetId ?? null }
-            : (operation === 'postRoomMessage' || operation === 'approveCornerMerge') && activeInvocation
-              ? { invocation: activeInvocation } : {};
+          const { payload, commandId } = authorizeHostMcpOperation(
+            operation,
+            input.input,
+            capability,
+            { resetId: place.resetId, resolveCommand },
+            typeof input.commandId === 'string' ? input.commandId : undefined,
+          );
           try {
             return await options.daemonApi.execute(
               operation as keyof import('@beeline/api-contract/daemon').DaemonOperationMap,
-              { ...(input.input as Record<string, unknown>), ...authority } as never,
-              typeof input.commandId === 'string' ? input.commandId : undefined,
+              payload as never,
+              commandId,
             );
           } catch (error) {
             if (error instanceof DaemonApiError)
@@ -159,6 +172,9 @@ export class AgentRunner {
         if (input.action === 'uploadArtifact') {
           if (typeof input.bytesBase64 !== 'string' || typeof input.mime !== 'string' || typeof input.title !== 'string')
             throw new Error('artifact upload requires bytesBase64, mime, and title');
+          const active = resolveCommand();
+          if (typeof input.commandId === 'string' && active && active.id !== input.commandId)
+            throw new HostMcpAuthError('capability command mismatch', 403);
           const connection = options.daemonApi.connection();
           const bytes = Buffer.from(input.bytesBase64, 'base64');
           const response = await ask(
@@ -183,13 +199,14 @@ export class AgentRunner {
           return await response.json();
         }
         if (input.action === 'startBrowserShare') {
+          const { roomId } = authorizeHostBrowserShare(input as Record<string, unknown>, capability);
           const socketPath = this.baseConfig.browserShareHostSocket;
           if (!socketPath) throw new Error('agent tool is missing host context: BEELINE_BROWSER_SHARE_HOST_SOCKET');
           const connection = options.daemonApi.connection();
           await startHostedBrowserShare(socketPath, {
             page: input.page as ChromiumPage,
             shareId: String(input.shareId ?? ''),
-            roomId: String(input.roomId ?? placeId),
+            roomId,
             serverBaseUrl: connection.baseUrl,
             daemonToken: connection.daemonToken,
           });
@@ -480,10 +497,12 @@ export class AgentRunner {
         const cap = this.grantRunnerServer.mintCapability({
           agentId: this.agent.publicKey,
           placeId,
+          ...(item.parentRoomId ? { parentRoomId: item.parentRoomId } : {}),
           role,
           invocationId: invocation.id,
           requestId: item.turnRequestId,
           ...(place.resetId ? { resetId: place.resetId } : {}),
+          ...(item.operatorAgent === true ? { operatorAgent: true } : {}),
         });
         await writePrivateFileAtomically(
           place.capabilityFile,

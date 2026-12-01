@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { GrantCommandRunner } from './grant-runner.js';
+import { HostMcpAuthError } from './host-mcp-authority.js';
 import { listen, type Listening } from './wait.js';
 
 export type HostMcpRole = 'room' | 'corner' | 'reviewer';
@@ -10,10 +11,12 @@ export interface HostMcpCapability {
   readonly token: string;
   readonly agentId: string;
   readonly placeId: string;
+  readonly parentRoomId?: string;
   readonly role: HostMcpRole;
   readonly invocationId: string;
   readonly requestId: string;
   readonly resetId?: string;
+  readonly operatorAgent?: boolean;
 }
 
 export interface GrantRunnerEndpoint {
@@ -91,6 +94,18 @@ export class GrantRunnerServer {
     if (invocationId && current && current.invocationId !== invocationId) return;
     this.capabilities.delete(token);
     this.activePlaceToken.delete(placeId);
+  }
+
+  /** Verifies that a capability token has not been revoked or replaced. */
+  private isLiveCapability(bearer: string | undefined, expected: HostMcpCapability): boolean {
+    if (!bearer) return false;
+    const live = this.capabilities.get(bearer);
+    return (
+      live !== undefined &&
+      live.invocationId === expected.invocationId &&
+      live.placeId === expected.placeId &&
+      this.activePlaceToken.get(expected.placeId) === bearer
+    );
   }
 
   async start(): Promise<GrantRunnerEndpoint> {
@@ -189,6 +204,12 @@ export class GrantRunnerServer {
           return;
         }
       }
+      // Revalidate capability immediately before dispatch across all routes so
+      // a revocation or turn replacement during body streaming cannot execute.
+      if (capability && !this.isLiveCapability(bearer, capability)) {
+        finish(401, { error: 'capability expired or revoked' });
+        return;
+      }
       const placeId = capability ? capability.placeId : requestedPlaceId;
       if (typeof placeId === 'string' && this.currentSession &&
           !this.currentSession(placeId, request.headers['x-beeline-place-reset']))
@@ -200,10 +221,15 @@ export class GrantRunnerServer {
       } else if (request.url === '/workspace') {
         if (!this.workspace || typeof placeId !== 'string')
           throw new Error('workspace is unavailable here');
+        const suppliedParent = typeof body.parentRoomId === 'string' && body.parentRoomId ? body.parentRoomId : undefined;
+        if (capability && suppliedParent && suppliedParent !== capability.parentRoomId) {
+          finish(403, { error: 'capability parent room mismatch' });
+          return;
+        }
         finish(200, {
           text: await this.workspace(
             placeId,
-            typeof body.parentRoomId === 'string' ? body.parentRoomId : undefined,
+            capability ? capability.parentRoomId : suppliedParent,
           ),
         });
       } else {
@@ -216,11 +242,15 @@ export class GrantRunnerServer {
         );
       }
     } catch (error) {
-      if (request.url === '/workspace')
+      if (error instanceof HostMcpAuthError) {
+        finish(error.status, { error: error.message });
+      } else if (request.url === '/workspace') {
         finish(200, {
           text: `The checkout could not be made: ${error instanceof Error ? error.message : String(error)}`,
         });
-      else finish(400, { error: error instanceof Error ? error.message : String(error) });
+      } else {
+        finish(400, { error: error instanceof Error ? error.message : String(error) });
+      }
     }
   }
 }
