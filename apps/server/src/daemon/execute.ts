@@ -319,15 +319,10 @@ export async function daemonExecute<Name extends keyof DaemonOperationMap>(ctx: 
     const messageId = typeof value.transportRequestId === 'string'
       ? createHash('sha256').update(`message:${agentId}:${value.transportRequestId}`).digest('hex') : undefined;
     return ctx.database.transaction(async db => {
-      if (request.resetId !== undefined) {
-        // Blocked reports lock corner_facts then the Room. Take those locks before
-        // the place reset lock, in the same lifecycle-first order as queueMessage.
-        if (request.type === 'blocked') {
-          await db.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE', [request.roomId]);
-          await db.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [request.roomId]);
-        }
+      // Acquire the agent-place advisory lock before any row locks (corner_facts,
+      // rooms, agent_invocations, agent_commands) to match every other caller.
+      if (request.resetId !== undefined)
         await assertAgentPlaceReset(db, agentId, request.roomId, request.resetId);
-      }
       const reply = request.type === 'reply';
       const parent = await currentInvocationCommand(db,agentId,request.roomId,
         reply ? { quote: request.quoteMsgId } : undefined)

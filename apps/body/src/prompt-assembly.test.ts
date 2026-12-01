@@ -1,4 +1,10 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beelineManagedSkills as managedSkillsForSilence } from '@beeline/api-contract/beeline-guides';
+import { vi } from 'vitest';
+import { roomAgentHomeEnv } from './agent-home.js';
+import { postArtifact } from './read-only-mcp-download-attachment.js';
 import { describe, expect, it, PROMPT_SURFACES, SESSION_SECTIONS, SESSION_BUDGET_BYTES, TURN_SECTIONS, assembleSessionPrompt, assembleTurnPrompt, sessionSections, CORNER_REVIEWER_SESSION_INSTRUCTION, CORNER_CHECKS_NUDGE, cornerMergeInstruction, cornerReviewerInstruction, cornerHasRepositoryWork, CORNER_REVIEWER_AUTHOR_MERGE, renderReplyContext, beelineConnectSkillMarkdown, beelineManagedSkills, beelineReviewSkillMarkdown, soul, repositoryBrief, SESSION_VARIANTS, memory, TURN_VARIANTS, codexOf, sentences, repeatedTopics, fixtureScope4, fixtureScope5, fixtureScope6, fixtureScope9, fixtureScope10 } from './test-support-prompt-assembly.test-support.js';
 import * as promptRules from "./prompt-assembly.js";
 
@@ -381,6 +387,23 @@ describe('prompt assembly guards', () => {
   });
 
 
+  it('uses prepared branch names when repository details are pending at startup', () => {
+    const sections = sessionSections({
+      surface: 'code-corner',
+      agentName: 'Bee',
+      agentCommand: 'codex-acp',
+      brief: repositoryBrief,
+      repositoryPending: true,
+    });
+    for (const { section, text } of sections) {
+      expect(text, section.id).not.toContain('undefined');
+    }
+    expect(sections.find(({ section }) => section.id === 'corner')?.text).toContain(
+      'commit and push only the feature branch returned by read(facet:session,name:prepare). Never force-push or write to its target branch.',
+    );
+  });
+
+
   it.each(['code-corner-reviewed', 'code-corner-rest'])(
     'RUBY-17: %s preserves the tested merge history when synchronizing a published branch',
     (name) => {
@@ -622,14 +645,38 @@ describe('prompt assembly guards', () => {
   });
 
 
-  it('tells a code thread, and only a code thread, where to save the files it creates', () => {
+  it('guides code threads to a path post_artifact accepts (Reproduction artifact-tmpdir-refused)', async () => {
     const sentence =
-      'Save files you create in your checkout, or in your scratch folder ($TMPDIR) when they should not be committed.';
+      'Save repository files in your checkout. Save deliverables for post_artifact in your session home ($HOME). Use $TMPDIR for temporary scratch files.';
     const thread = assembleSessionPrompt(SESSION_VARIANTS['code-corner-reviewed']!).systemPrompt;
     expect(thread).toContain(`targeting main.\n${sentence}`);
     for (const [name, variant] of Object.entries(SESSION_VARIANTS))
       if (!name.startsWith('code-corner'))
         expect(assembleSessionPrompt(variant).systemPrompt, name).not.toContain(sentence);
+
+    const root = await mkdtemp(join(tmpdir(), 'corner-artifact-'));
+    try {
+      const homeRoot = join(root, 'agent-home');
+      const checkout = join(root, 'checkout');
+      const { HOME } = roomAgentHomeEnv(homeRoot);
+      await mkdir(HOME!, { recursive: true });
+      await mkdir(checkout);
+      const path = join(HOME!, 'deliverable.txt');
+      const contents = 'File for delivery';
+      await writeFile(path, contents);
+
+      const url = '/v1/media/11111111-1111-4111-8111-111111111111';
+      const upload = vi.fn(async () => ({ url }));
+      const queue = vi.fn();
+      const receipt = JSON.parse(await postArtifact({ path }, {
+        roomId: 'thread', roots: [checkout, homeRoot], upload, queue,
+      }));
+      expect(receipt).toMatchObject({ objectId: '11111111-1111-4111-8111-111111111111', queued: true });
+      expect(upload).toHaveBeenCalledWith(Buffer.from(contents), 'text/plain', 'deliverable.txt');
+      expect(queue).toHaveBeenCalledWith({ url, name: 'deliverable.txt', mimeType: 'text/plain', size: contents.length });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
 

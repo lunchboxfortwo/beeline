@@ -11,7 +11,7 @@ import type { AgentCommand,AgentCommandAction,RoomInboxResult,MessageRoute,Messa
 import { boundReplyExcerpt,isInformationalReply,isBackgroundCommand,wall } from '@beeline/api-contract/daemon';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { createHash,randomBytes } from 'node:crypto';
-import { parseTaggedAgentLifecycleCommand,routeTaggedLifecycleCommand } from './agent-command-create-agent-command.js';
+import { lockTaggedRestartTarget,parseTaggedAgentLifecycleCommand,routeTaggedLifecycleCommand } from './agent-command-create-agent-command.js';
 import { queuedWorkflowWakeDetail,squireDecisionDetail,type WorkflowWakeCard } from './agent-input-context.js';
 import { repairAgentPost } from './agent-post-text.js';
 import { subscriptionPromptBody } from './agent-subscriptions.js';
@@ -427,6 +427,10 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
   return db.transaction(async db => {
     const post = 'kind' in input && input.kind === 'post', order = 'kind' in input && input.kind === 'order', delivery = 'kind' in input && input.kind === 'delivery';
     const command = !post && !order && !delivery ? input as DeliveryInput : undefined;
+    // Acquire the agent-place advisory lock before corner_facts/rooms row locks on @agent restart.
+    const lockedRestartAgentId = post && input.presentation !== 'card'
+      ? await lockTaggedRestartTarget(db, input.roomId, input.authorId, input.text)
+      : undefined;
     // Take the corner lifecycle lock before rooms FOR SHARE to match lifecycle-first lock order.
     if (post && (input.presentation ?? 'message') === 'message' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.roomId))
       await db.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE', [input.roomId]);
@@ -517,7 +521,7 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
       return { messageId: saved.stored ? saved.id : undefined, createdAt: saved.stored ? saved.createdAt : undefined,
         queued: false, published: saved.stored, receipt: saved.receipt, woken:saved.woken, notWoken:saved.notWoken };
     }
-    if (post) return postMessage(db, input, chat, (input.presentation ?? 'message') === 'message');
+    if (post) return postMessage(db, input, chat, (input.presentation ?? 'message') === 'message', lockedRestartAgentId);
     if (order) {
       if (candidates.length !== 1) return { id:parent?.id ?? hash(`order-feedback:${chat.id}:${input.authorId}`), createdAt:Math.floor(Date.now()/1000),
         feedback:`name which agent this order is for: ${audience.filter(member=>member.kind==='agent').map(member=>`@${member.handle ?? member.id}`).sort().join(', ')}` };
@@ -527,7 +531,7 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
     return insertAgentCommand(db, command!, chat);
   });
 }
-async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clearBacklog = false): Promise<QueuedPostReceipt> {
+async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clearBacklog = false, lockedRestartAgentId?: string): Promise<QueuedPostReceipt> {
   assertMemberTranscript(input.authorId, input.presentation);
   const author = chat.members.find(member => member.id === input.authorId);
   input = author?.kind === 'agent' ? { ...input, text: modelText(repairAgentPost(input.text).text) } : input;
@@ -603,7 +607,7 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clear
       } : { text: input.text, author_id: input.authorId, room_id: chat.id, system_event: undefined } });
       if (item && item.action !== 'restart') commands.push(item);
       return item;
-    });
+    }, lockedRestartAgentId);
   const targets = (input.presentation === 'card' || stops.length || lifecycle ? [] : input.agentIds ? chat.members.filter(member => input.agentIds!.includes(member.id)) : [...new Map([
     // Only a person's tag wakes an agent; an agent reaches another agent through message().
     ...(human ? explicit : []),
