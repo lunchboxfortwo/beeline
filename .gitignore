@@ -100,7 +100,7 @@ packages/usebeeline/README.md
 /.verification/
 /artifacts/
 /audit-evidence/
-/evidence/
+**/evidence/
 /proof/
 /data/
 /spec.md
