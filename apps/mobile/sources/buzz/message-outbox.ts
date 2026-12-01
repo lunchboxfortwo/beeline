@@ -84,8 +84,9 @@ export class MessageOutbox {
       loadSync?(): MessageOutboxLoadSyncResult;
       save(records: readonly MessageOutboxRecord[]): Promise<void>;
       putRecordSync?(record: MessageOutboxRecord): void;
-      deleteRecordSync?(id: string): void;
-      commitMigratedSync?(confirmedIds: readonly string[]): void;
+      deleteRecordSync?(id: string): boolean | void;
+      commitMigratedIdSync?(id: string): boolean;
+      trackUnmarkedV1IdSync?(id: string): void;
       send(event: NostrEvent): Promise<AgentMessageWriteResult>;
       sendWithCause?(event: NostrEvent, cause: 'send' | 'reconnect'): Promise<AgentMessageWriteResult>;
       rejection(error: unknown): string | undefined;
@@ -162,15 +163,15 @@ export class MessageOutbox {
           }
         }
       }
-      if (this.deps.commitMigratedSync) {
+      if (this.deps.commitMigratedIdSync || this.deps.trackUnmarkedV1IdSync) {
         const previouslyMigrated = new Set(loaded.previouslyMigratedV1Ids ?? []);
-        const confirmedV1Ids: string[] = [];
         for (const id of loaded.v1PresentIds ?? []) {
-          if (previouslyMigrated.has(id) || persistedIds.has(id)) {
-            confirmedV1Ids.push(id);
-          }
+          if (previouslyMigrated.has(id)) continue;
+          if (persistedIds.has(id) && this.deps.commitMigratedIdSync?.(id)) continue;
+          // Either the v2 write failed or the marker write hit quota; track so
+          // retirement performs durable acknowledgement bookkeeping before drop.
+          this.deps.trackUnmarkedV1IdSync?.(id);
         }
-        this.deps.commitMigratedSync(confirmedV1Ids);
       }
       this.restoring = Promise.resolve();
       return this.records;

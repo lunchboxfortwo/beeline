@@ -275,13 +275,15 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
       const scope = storage.outboxV2Scope(ORIGIN, PUBKEY);
       const smallV2FullKey = `${webNamespace}${storage.outboxV2RecordKey(scope, smallId)}`;
       const largeV2FullKey = `${webNamespace}${storage.outboxV2RecordKey(scope, largeId)}`;
-      const migratedFullKey = `${webNamespace}outbox.v2-migrated:${scope}`;
+      const smallMigratedFullKey = `${webNamespace}outbox.v2-migrated:${scope}:${smallId}`;
+      const largeMigratedFullKey = `${webNamespace}outbox.v2-migrated:${scope}:${largeId}`;
 
       storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
       // Small record persisted and was marked migrated; large record hit quota and stayed unmarked.
       expect(webMap.has(smallV2FullKey)).toBe(true);
       expect(webMap.has(largeV2FullKey)).toBe(false);
-      expect(JSON.parse(webMap.get(migratedFullKey) ?? '[]')).toEqual([smallId]);
+      expect(webMap.get(smallMigratedFullKey)).toBe('1');
+      expect(webMap.has(largeMigratedFullKey)).toBe(false);
 
       // Free space and perform a fresh restore: the large unsent message MUST recover into v2.
       maxWriteBytes = Number.POSITIVE_INFINITY;
@@ -289,9 +291,185 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
       const recovered = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
       expect(recovered.get(largeId)).toBeDefined();
       expect(webMap.has(largeV2FullKey)).toBe(true);
-      expect(new Set(JSON.parse(webMap.get(migratedFullKey) ?? '[]'))).toEqual(
-        new Set([smallId, largeId]),
-      );
+      expect(webMap.get(smallMigratedFullKey)).toBe('1');
+      expect(webMap.get(largeMigratedFullKey)).toBe('1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('commits acknowledgement bookkeeping on accepted delivery when v2 filled remaining quota (quota -> delivery -> fresh restore)', async () => {
+    const id = '7'.repeat(64);
+    const encodedOrigin = encodeURIComponent(ORIGIN);
+    const webNamespace = 'beeline.outbox.';
+    const v1FullKey = `${webNamespace}outbox.${encodedOrigin}.${PUBKEY}.app`;
+    const record = {
+      event: makeEvent(id),
+      row: makeRow(id),
+      status: 'pending' as const,
+      attempts: 0,
+      queuedAt: 50,
+    };
+    const v1Payload = JSON.stringify([record]);
+    const v2Payload = JSON.stringify(record);
+    const v2FullKey = `${webNamespace}outbox.v2:${encodedOrigin}.${PUBKEY}:${id}`;
+    const migratedFullKey = `${webNamespace}outbox.v2-migrated:${encodedOrigin}.${PUBKEY}:${id}`;
+
+    const webMap = new Map<string, string>([[v1FullKey, v1Payload]]);
+    const totalBytes = () => {
+      let sum = 0;
+      for (const [k, v] of webMap) sum += k.length + v.length;
+      return sum;
+    };
+    // Exact tight quota window: v1 + v2 fit, leaving too few bytes for the marker while v2 is present.
+    const quotaBytes =
+      v1FullKey.length + v1Payload.length + v2FullKey.length + v2Payload.length + 10;
+
+    const fakeLocalStorage = {
+      get length() {
+        return webMap.size;
+      },
+      key(index: number) {
+        return [...webMap.keys()][index] ?? null;
+      },
+      getItem(key: string) {
+        return webMap.get(key) ?? null;
+      },
+      setItem(key: string, value: string) {
+        const prev = webMap.get(key);
+        const delta =
+          key.length + value.length - (prev !== undefined ? key.length + prev.length : 0);
+        if (totalBytes() + delta > quotaBytes) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        webMap.set(key, value);
+      },
+      removeItem(key: string) {
+        webMap.delete(key);
+      },
+      clear() {
+        webMap.clear();
+      },
+    } as Storage;
+
+    vi.stubGlobal('window', { document: {} });
+    vi.stubGlobal('localStorage', fakeLocalStorage);
+    try {
+      let sendCount = 0;
+      const storage = await import('./message-outbox-storage');
+      storage.configureMessageOutboxDelivery({
+        send: async (event) => {
+          sendCount += 1;
+          return { messageId: event.id };
+        },
+        rejection: () => undefined,
+      });
+
+      const owner = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+      // v2 persisted and filled remaining quota, so the marker could not be saved yet.
+      expect(webMap.has(v2FullKey)).toBe(true);
+      expect(webMap.has(migratedFullKey)).toBe(false);
+
+      // Accepted auto-delivery frees v2 and durably records the acknowledgement marker.
+      await owner.connectionChanged(true);
+      expect(sendCount).toBe(1);
+      expect(webMap.has(v2FullKey)).toBe(false);
+      expect(webMap.get(migratedFullKey)).toBe('1');
+      expect(webMap.has(v1FullKey)).toBe(true);
+
+      // Fresh restore MUST NOT re-queue or resend the already-accepted v1 message.
+      storage.resetMessageOutboxes();
+      const restarted = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+      expect(restarted.get(id)).toBeUndefined();
+      expect(restarted.list()).toHaveLength(0);
+      await restarted.connectionChanged(true);
+      expect(sendCount).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('commits acknowledgement bookkeeping on accepted delivery even when the v2 write itself failed on restore', async () => {
+    const id = '8'.repeat(64);
+    const encodedOrigin = encodeURIComponent(ORIGIN);
+    const webNamespace = 'beeline.outbox.';
+    const v1FullKey = `${webNamespace}outbox.${encodedOrigin}.${PUBKEY}.app`;
+    const record = {
+      event: makeEvent(id),
+      row: makeRow(id),
+      status: 'pending' as const,
+      attempts: 0,
+      queuedAt: 50,
+    };
+    const v1Payload = JSON.stringify([record]);
+    const v2FullKey = `${webNamespace}outbox.v2:${encodedOrigin}.${PUBKEY}:${id}`;
+    const migratedFullKey = `${webNamespace}outbox.v2-migrated:${encodedOrigin}.${PUBKEY}:${id}`;
+
+    const webMap = new Map<string, string>([[v1FullKey, v1Payload]]);
+    const totalBytes = () => {
+      let sum = 0;
+      for (const [k, v] of webMap) sum += k.length + v.length;
+      return sum;
+    };
+    // Quota too tight for the full v2 record, but large enough for the 1-byte acknowledgement marker.
+    const quotaBytes = v1FullKey.length + v1Payload.length + migratedFullKey.length + 16;
+
+    const fakeLocalStorage = {
+      get length() {
+        return webMap.size;
+      },
+      key(index: number) {
+        return [...webMap.keys()][index] ?? null;
+      },
+      getItem(key: string) {
+        return webMap.get(key) ?? null;
+      },
+      setItem(key: string, value: string) {
+        const prev = webMap.get(key);
+        const delta =
+          key.length + value.length - (prev !== undefined ? key.length + prev.length : 0);
+        if (totalBytes() + delta > quotaBytes) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        webMap.set(key, value);
+      },
+      removeItem(key: string) {
+        webMap.delete(key);
+      },
+      clear() {
+        webMap.clear();
+      },
+    } as Storage;
+
+    vi.stubGlobal('window', { document: {} });
+    vi.stubGlobal('localStorage', fakeLocalStorage);
+    try {
+      let sendCount = 0;
+      const storage = await import('./message-outbox-storage');
+      storage.configureMessageOutboxDelivery({
+        send: async (event) => {
+          sendCount += 1;
+          return { messageId: event.id };
+        },
+        rejection: () => undefined,
+      });
+
+      const owner = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+      // v2 write failed under quota and id stayed unmarked before delivery.
+      expect(webMap.has(v2FullKey)).toBe(false);
+      expect(webMap.has(migratedFullKey)).toBe(false);
+
+      // Accepted delivery records the durable acknowledgement marker so v1 never replays.
+      await owner.connectionChanged(true);
+      expect(sendCount).toBe(1);
+      expect(webMap.get(migratedFullKey)).toBe('1');
+
+      storage.resetMessageOutboxes();
+      const restarted = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+      expect(restarted.get(id)).toBeUndefined();
+      expect(restarted.list()).toHaveLength(0);
+      await restarted.connectionChanged(true);
+      expect(sendCount).toBe(1);
     } finally {
       vi.unstubAllGlobals();
     }
