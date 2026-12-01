@@ -48,7 +48,6 @@ for (const path of [
   'packages/buzz-client/src/index.ts',
   'packages/design-tokens/src/index.ts',
   'packages/nostr/src/index.ts',
-  'packages/net/src/route-codecs.ts',
   'apps/mobile/index.ts',
   'apps/mobile/metro.config.js',
   'apps/mobile/babel.config.js',

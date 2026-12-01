@@ -43,7 +43,6 @@ export const REVIEW_BUILD_PACKAGES = [
   '@beeline/nostr',
   '@beeline/api-contract',
   '@beeline/buzz-client',
-  '@beeline/net',
   '@beeline/auth',
   '@beeline/body',
 ];

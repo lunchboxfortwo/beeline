@@ -13,16 +13,16 @@ import { droppedChecks, quickChecks } from './release-local-policy.mjs';
 
 const runnerRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const checksWorkflow = '.github/workflows/checks.yml';
-const readers = new Set(['codecs', 'server-suite-shard', 'server-claim-latency', 'production-corpus-replay', 'app-link-associations', 'auth-image', 'frame-budget', 'state-upgrade']);
+const readers = new Set(['server-suite-shard', 'server-claim-latency', 'production-corpus-replay', 'app-link-associations', 'auth-image', 'frame-budget', 'state-upgrade']);
 export const checkWorkspace = id => readers.has(id) ? 'shared build with private write layer' : 'private copy of build';
 
 export function checkPlan(engine, { fullChecks = false } = {}) {
   const original = engine.read(checksWorkflow), workflow = fullChecks ? original : quickChecks(original);
   return {
-    execution: fullChecks ? 'full nightly Checks in existing isolated CI jails; maximum four slots' : 'three independent quick-check jobs in existing isolated CI jails; maximum four slots',
+    execution: fullChecks ? 'full nightly Checks in existing isolated CI jails; maximum four slots' : 'two independent quick-check jobs in existing isolated CI jails; maximum four slots',
     budget: fullChecks ? 'four slots: at most 48 GiB; 3 CPUs / 12 GiB each; Vitest at most 2 workers' : 'existing parent slices: 3 CPUs / 12 GiB each; Vitest at most 2 workers',
     preparation: 'install and build once on shard 1, before the queue',
-    retained: fullChecks ? Object.keys(original.jobs) : ['build', 'typecheck', 'dead-code', 'design grammar', 'codecs'],
+    retained: fullChecks ? Object.keys(original.jobs) : ['build', 'typecheck', 'dead-code', 'design grammar'],
     dropped: fullChecks ? [] : droppedChecks(original),
     jobs: Object.entries(workflow.jobs).flatMap(([id, job]) => matrixRows(job.strategy?.matrix).map(matrix => ({
       id, matrix, needs: [job.needs ?? []].flat(), if: job.if ?? 'success()', workspace: checkWorkspace(id),

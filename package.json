@@ -69,8 +69,6 @@
     "prove:tool-output": "npx turbo run build --filter=@beeline/body... --filter=@beeline/server... --concurrency=2 && node packages/scripts/prove-tool-output.mjs",
     "lint:repositories": "node packages/scripts/check-repository-targets.mjs && node --test packages/scripts/check-repository-targets.test.mjs",
     "lint:router": "node packages/scripts/check-router-boundaries.mjs",
-    "codecs:generate": "node packages/scripts/generate-network-codecs.mjs",
-    "codecs:check": "node packages/scripts/generate-network-codecs.mjs --check",
     "test:router-boundaries": "node --test packages/scripts/router-boundaries.test.mjs"
   },
   "devDependencies": {

@@ -24,10 +24,9 @@ const run = promisify(execFile);
 
 test('quick local checks retain original static gates and explicitly remove suites without changing PR checks', () => {
   const original = read('checks.yml'), snapshot = structuredClone(original), quick = quickChecks(original);
-  assert.deepEqual(Object.keys(quick.jobs), ['typecheck', 'dead-code', 'codecs']);
+  assert.deepEqual(Object.keys(quick.jobs), ['typecheck', 'dead-code']);
   assert.deepEqual(quick.jobs.typecheck, original.jobs.typecheck);
   assert.deepEqual(quick.jobs['dead-code'], original.jobs['dead-code']);
-  assert.equal(quick.jobs.codecs.steps.at(-1).run, 'node packages/scripts/generate-network-codecs.mjs --check');
   assert.deepEqual(droppedChecks(original), Object.keys(original.jobs).filter(id => !['typecheck', 'dead-code'].includes(id)));
   assert.deepEqual(original, snapshot);
   const plan = releasePlan(read('unified-release.yml'), original);
@@ -180,7 +179,7 @@ test('the real release DAG overlaps three local legs with Mac work, carries outp
     assert.equal(peak, 4);
     assert.ok(overlap);
     assert.ok(helperBeforeDelivery);
-    assert.ok(started.has('typecheck') && started.has('dead-code') && started.has('codecs'));
+    assert.ok(started.has('typecheck') && started.has('dead-code'));
     assert.equal(started.has('server-suite-shard'), false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
