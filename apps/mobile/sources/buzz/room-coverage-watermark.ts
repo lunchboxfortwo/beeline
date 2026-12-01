@@ -58,29 +58,41 @@ export function clearRoomWatermarkPurge(scope: string | null, roomId: string): v
   purgedKeys.delete(keyOf(scope, roomId));
 }
 
+type SubscribeReplayState = 'awaiting-replay' | 'awaiting-plain' | 'ambiguous';
+
 export class SubscribeReplayTracker {
-  private readonly pending = new Map<string, boolean[]>();
+  private readonly states = new Map<string, SubscribeReplayState>();
 
   recordSent(roomId: string, sentWatermark: boolean): void {
     if (!roomId) return;
-    const queue = this.pending.get(roomId);
-    if (queue) queue.push(sentWatermark);
-    else this.pending.set(roomId, [sentWatermark]);
+    if (this.states.has(roomId)) {
+      // An earlier subscribe on this socket has not been admitted (skipped or still in flight),
+      // so admissions for this room can no longer be matched unambiguously on this socket.
+      this.states.set(roomId, 'ambiguous');
+      return;
+    }
+    this.states.set(roomId, sentWatermark ? 'awaiting-replay' : 'awaiting-plain');
   }
 
   markGap(roomId: string): void {
-    const queue = this.pending.get(roomId);
-    if (queue?.length) queue[0] = false;
+    if (!roomId) return;
+    if (this.states.has(roomId)) this.states.set(roomId, 'ambiguous');
   }
 
   consumeSubscribed(roomId: string, coverageWatermark: string | undefined): boolean {
-    const queue = this.pending.get(roomId);
-    const sentWatermark = queue?.shift() === true;
-    if (queue && queue.length === 0) this.pending.delete(roomId);
-    return Boolean(sentWatermark && coverageWatermark);
+    const state = this.states.get(roomId);
+    if (state === 'awaiting-replay') {
+      this.states.delete(roomId);
+      return Boolean(coverageWatermark);
+    }
+    if (state === 'awaiting-plain') {
+      this.states.delete(roomId);
+      return false;
+    }
+    return false;
   }
 
   clear(): void {
-    this.pending.clear();
+    this.states.clear();
   }
 }

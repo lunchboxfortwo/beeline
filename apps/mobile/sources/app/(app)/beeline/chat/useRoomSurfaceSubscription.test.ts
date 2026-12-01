@@ -354,6 +354,48 @@ it('retains the covering read when reconnecting without sinceWatermarks even aft
     });
     expect(controls.roomReads).toBe(2);
     expect(readRoomCoverageWatermark(scope, 'room-a')).toBe('wm-replayed-3');
+
+    // If a reconnect's token-bearing subscribe is silently skipped and a later tokenless subscribe
+    // on the same socket gets admitted with a fresh watermark, the room still takes a covering read.
+    await act(async () => {
+      third.drop();
+      await Promise.resolve();
+    });
+    const fourth = FakeSocket.instances[3]!;
+    await act(async () => {
+      fourth.open();
+    });
+    const skippedSubscribe = fourth.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === 'subscribe');
+    expect(skippedSubscribe).toHaveLength(1);
+    expect(skippedSubscribe[0].sinceWatermarks).toEqual({ 'room-a': 'wm-replayed-3' });
+
+    clearRoomCoverageWatermark(scope, 'room-a');
+    const missedAfterSkip = 'Arrived after skipped token subscribe and tokenless admission';
+    controls.roomResponse = {
+      ...roomView('room-a'),
+      coverageWatermark: 'wm-after-skip-read',
+      messages: [{
+        id: 'missed-after-skip',
+        text: missedAfterSkip,
+        createdAt: 50,
+        presentation: 'message',
+        author: { pubkey: 'ruby', kind: 'agent', name: 'Ruby' },
+      }],
+    };
+    const stopExtra = await connection.register([{ '#h': ['room-a'] }], () => undefined);
+    try {
+      const fourthSubscribes = fourth.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === 'subscribe');
+      expect(fourthSubscribes).toHaveLength(2);
+      expect(fourthSubscribes[1].sinceWatermarks).toBeUndefined();
+      await act(async () => {
+        fourth.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-fresh-after-skip' });
+      });
+      await flushEffects();
+      expect(controls.roomReads).toBe(3);
+      expect(current.roomSurface?.messages.at(-1)?.text).toBe(missedAfterSkip);
+    } finally {
+      stopExtra();
+    }
   } finally {
     stopTransport?.();
     connection.dispose();

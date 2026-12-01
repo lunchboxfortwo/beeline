@@ -806,3 +806,57 @@ it('attaches sinceWatermarks on subscribe and reconnect, marks watermarkReplayed
   expect(postResetSubscribe.sinceWatermarks).toBeUndefined();
   stop();
 });
+
+it('does not report watermarkReplayed when a token-bearing subscribe is silently skipped before a tokenless admission', async () => {
+  let storedWatermark: string | undefined = 'wm-prior';
+  const connection = new LiveConnection({
+    authorization: async () => 'fixture-access',
+    liveUrl: () => 'ws://fixture.invalid/v1/phone/live',
+    subscribeIdentityChange: () => () => {},
+    coverageWatermark: (roomId) => (roomId === 'room-a' ? storedWatermark : undefined),
+    onCoverageWatermark: (roomId, watermark) => {
+      if (roomId === 'room-a') storedWatermark = watermark;
+    },
+    onWatermarkGap: (roomId) => {
+      if (roomId === 'room-a') storedWatermark = undefined;
+    },
+  });
+  connections.push(connection);
+  const admissions: Array<{ watermark?: string; replayed?: boolean }> = [];
+  const stopFirst = await connection.register([{ '#h': ['room-a'] }], (event) => {
+    if ('monolithLive' in event && event.monolithLive.type === 'subscribed') {
+      admissions.push({
+        watermark: event.monolithLive.coverageWatermark,
+        replayed: event.watermarkReplayed,
+      });
+    }
+  });
+  const socket = await open();
+  const firstSubscribe = socket.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === 'subscribe');
+  expect(firstSubscribe).toHaveLength(1);
+  expect(firstSubscribe[0].sinceWatermarks).toEqual({ 'room-a': 'wm-prior' });
+
+  // Server silently skips the token-bearing subscribe (no subscribed frame emitted).
+  // Later on the same socket, the token is gone and another subscribe sends no sinceWatermarks.
+  storedWatermark = undefined;
+  const stopSecond = await connection.register([{ '#h': ['room-a'] }], () => undefined);
+  const subscribes = socket.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === 'subscribe');
+  expect(subscribes).toHaveLength(2);
+  expect(subscribes[1].sinceWatermarks).toBeUndefined();
+
+  // The server admits the tokenless subscribe with a fresh watermark; replay must NOT be claimed.
+  socket.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-fresh' });
+  expect(storedWatermark).toBe('wm-fresh');
+  expect(admissions).toEqual([{ watermark: 'wm-fresh', replayed: undefined }]);
+
+  // After a clean socket reconnect, single-flight replay proof works again.
+  socket.drop();
+  const nextSocket = await open();
+  const reconnectSubscribe = nextSocket.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(reconnectSubscribe.sinceWatermarks).toEqual({ 'room-a': 'wm-fresh' });
+  nextSocket.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-replayed' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-replayed', replayed: true });
+
+  stopSecond();
+  stopFirst();
+});
