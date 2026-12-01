@@ -30,127 +30,71 @@ const p = (
   extra: Partial<Pick<HostMcpOperationPolicy, 'operatorOnly' | 'cornerBound' | 'stampInvocation' | 'stampResetId'>> = {},
 ): HostMcpOperationPolicy => ({ roles, scope, usesCommand, ...extra });
 
+function group(
+  policy: HostMcpOperationPolicy,
+  names: readonly string[],
+): Record<string, HostMcpOperationPolicy> {
+  return Object.fromEntries(names.map((name) => [name, policy]));
+}
+
 /**
  * Exhaustive allowlist of daemon operations reachable from a sandboxed agent's
  * host capability endpoint. Daemon-control operations (startAgentTurn,
  * getDaemonBootstrap, issueCornerGitHubToken, etc.) are intentionally absent.
  */
 export const HOST_MCP_OPERATIONS: Readonly<Record<string, HostMcpOperationPolicy>> = Object.freeze({
-  // Conversational & turn delivery
   message: p('all', 'bound-place', false, { stampResetId: true }),
   postRoomMessage: p('all', 'bound-place', true, { stampInvocation: true }),
-  postAgentAttachment: p('all', 'bound-place', true),
-  closeAgentAsk: p('all', 'bound-place', true),
-
-  // Review approval — strictly reviewer role, strictly bound to its own thread
   approveCornerMerge: p('reviewer', 'bound-place', true, { cornerBound: 'always', stampInvocation: true }),
-
-  // Thread lifecycle & commander actions — never allowed on read-only review turns
   becomeImplementer: p('non-reviewer', 'commander-target', true, { cornerBound: 'corner-role' }),
-  createCorner: p('non-reviewer', 'commander-target', true),
-  reviseCornerBrief: p('non-reviewer', 'commander-target', true),
-  renameCorner: p('non-reviewer', 'commander-target', true),
-  archiveCorner: p('non-reviewer', 'commander-target', true),
-  setCornerHold: p('non-reviewer', 'commander-target', true),
-  stopAgentTurn: p('non-reviewer', 'commander-target', true),
-  updateWorkItem: p('non-reviewer', 'commander-target', true),
-  dispatchRoomWorkflow: p('non-reviewer', 'bound-place', true),
-
-  // Operator-only System DM tools
-  sendOperatorSystemDm: p('non-reviewer', 'bound-place', true, { operatorOnly: true }),
-  readOperatorSystemDm: p('non-reviewer', 'bound-place', true, { operatorOnly: true }),
-
-  // Feedback
-  reportFeedback: p('all', 'bound-place', true),
-  notifyFeedbackFixed: p('non-reviewer', 'bound-place', true),
-
-  // Workspace procedures, skills, workflows & institutional memory
-  loadWorkspaceSkill: p('all', 'workspace-place', true),
-  saveSkill: p('non-reviewer', 'workspace-place', true),
-  deleteSkill: p('non-reviewer', 'workspace-place', true),
-  saveWorkflow: p('non-reviewer', 'workspace-place', true),
-  archiveWorkflow: p('non-reviewer', 'workspace-place', true),
-  startWorkflow: p('non-reviewer', 'bound-place', true),
-  getWorkflowRun: p('all', 'bound-place', false),
-  cancelWorkflowRun: p('non-reviewer', 'bound-place', true),
-  handoff: p('non-reviewer', 'bound-place', true),
-  assignWorkflowRole: p('non-reviewer', 'bound-place', true),
-  searchInstitutionalHistory: p('all', 'bound-place', false),
-  searchInstitutionalMemory: p('all', 'workspace-place', true),
-  saveInstitutionalMemory: p('non-reviewer', 'workspace-place', true),
-  updateInstitutionalMemory: p('non-reviewer', 'workspace-place', true),
-  deleteInstitutionalMemory: p('non-reviewer', 'workspace-place', true),
-  reportInstitutionalMemoryUsed: p('all', 'workspace-place', true),
-
-  // Wallet (reads allowed across roles; spends/signing blocked on review turns)
-  getWalletToolState: p('all', 'bound-place', true),
-  getWalletToolBalance: p('all', 'bound-place', true),
-  getWalletToolChains: p('all', 'bound-place', true),
-  getWalletToolHistory: p('all', 'bound-place', true),
-  getWalletToolQuote: p('all', 'bound-place', true),
-  retrieveLinkSpendRequest: p('all', 'bound-place', true),
-  walletPay: p('non-reviewer', 'bound-place', true),
-  walletSwap: p('non-reviewer', 'bound-place', true),
-  walletContractCall: p('non-reviewer', 'bound-place', true),
-  walletSignTypedData: p('non-reviewer', 'bound-place', true),
-  createLinkSpendRequest: p('non-reviewer', 'bound-place', true),
-
-  // Grants, connectors, apps, Squire & resource facade authorization
-  requestAgentGrant: p('non-reviewer', 'bound-place', true),
-  listAgentGrantRequests: p('all', 'bound-place', false),
-  readAgentWorkbench: p('all', 'bound-place', true),
-  offerConnector: p('non-reviewer', 'bound-place', true),
-  connect: p('non-reviewer', 'bound-place', true),
-  findConnectors: p('all', 'workspace-place', true),
-  listAppTools: p('all', 'bound-place', false),
-  executeAppTool: p('non-reviewer', 'bound-place', true),
-  authorizeResourceCall: p('all', 'bound-place', true),
-  authorizeSquireCall: p('all', 'bound-place', true),
-  postSquireApproval: p('all', 'bound-place', true),
-  postSquireLoginWall: p('all', 'bound-place', true),
-
-  // Schedules, subscriptions & room interactions
-  createAgentSchedule: p('non-reviewer', 'bound-place', true),
-  updateAgentSchedule: p('non-reviewer', 'bound-place', true),
-  deleteAgentSchedule: p('non-reviewer', 'bound-place', true),
-  listAgentSchedules: p('all', 'bound-place', false),
-  setEventSubscriptions: p('non-reviewer', 'bound-place', true),
-  listEventSubscriptions: p('all', 'bound-place', false),
-  createAgentSubscription: p('non-reviewer', 'bound-place', true),
-  deleteAgentSubscription: p('non-reviewer', 'bound-place', true),
-  listAgentSubscriptions: p('all', 'bound-place', false),
-  listServiceSubscriptionEvents: p('all', 'bound-place', false),
-  setAgentWakePaused: p('non-reviewer', 'bound-place', true),
-  openRoomPoll: p('non-reviewer', 'bound-place', true),
-  askRoomChoice: p('non-reviewer', 'bound-place', true),
-  reactToRoomMessage: p('non-reviewer', 'bound-place', true),
-  postRoomEvent: p('non-reviewer', 'bound-place', true),
-
-  // Avatar, vault, browser share & onboarding cards
-  getAgentAvatar: p('all', 'bound-place', false),
-  postAgentAvatar: p('non-reviewer', 'bound-place', true),
-  postVaultSaveCard: p('non-reviewer', 'bound-place', true),
-  postComputerSession: p('non-reviewer', 'bound-place', true),
-  endComputerSession: p('non-reviewer', 'bound-place', true),
-  postStarterGame: p('non-reviewer', 'bound-place', true),
-  postStarterWelcome: p('non-reviewer', 'bound-place', true),
-  postRoomInvite: p('non-reviewer', 'bound-place', true),
-  postRepositoryOnboarding: p('non-reviewer', 'bound-place', true),
-
-  // Self usage & read-only cross-place inspection
   getAgentUsage: p('all', 'agent-self', false),
-  listRooms: p('all', 'bound-place', false),
-  listReachableCorners: p('all', 'cross-place-read', false),
-  listRoomMembers: p('all', 'cross-place-read', false),
-  listWorkItems: p('all', 'cross-place-read', false),
-  getRoomMessage: p('all', 'cross-place-read', false),
-  getRoomConversation: p('all', 'cross-place-read', false),
-  getCornerRestoreState: p('all', 'cross-place-read', false),
-  getPrChecksStatus: p('all', 'cross-place-read', false),
-  readCornerPullRequest: p('all', 'cross-place-read', false),
-  listCornerBriefRevisions: p('all', 'cross-place-read', false),
-  getRoomAuthority: p('all', 'cross-place-read', false),
-  getRoomRepositoryState: p('all', 'cross-place-read', false),
+  ...group(p('non-reviewer', 'bound-place', true, { operatorOnly: true }), [
+    'sendOperatorSystemDm', 'readOperatorSystemDm',
+  ]),
+  ...group(p('non-reviewer', 'commander-target', true), [
+    'createCorner', 'reviseCornerBrief', 'renameCorner', 'archiveCorner',
+    'setCornerHold', 'stopAgentTurn', 'updateWorkItem',
+  ]),
+  ...group(p('all', 'bound-place', true), [
+    'postAgentAttachment', 'closeAgentAsk', 'reportFeedback',
+    'getWalletToolState', 'getWalletToolBalance', 'getWalletToolChains',
+    'getWalletToolHistory', 'getWalletToolQuote', 'retrieveLinkSpendRequest',
+    'readAgentWorkbench', 'authorizeResourceCall', 'authorizeSquireCall',
+    'postSquireApproval', 'postSquireLoginWall',
+  ]),
+  ...group(p('all', 'bound-place', false), [
+    'getWorkflowRun', 'searchInstitutionalHistory', 'listAgentGrantRequests',
+    'listAppTools', 'listAgentSchedules', 'listEventSubscriptions',
+    'listAgentSubscriptions', 'listServiceSubscriptionEvents',
+    'getAgentAvatar', 'listRooms',
+  ]),
+  ...group(p('all', 'workspace-place', true), [
+    'loadWorkspaceSkill', 'searchInstitutionalMemory',
+    'reportInstitutionalMemoryUsed', 'findConnectors',
+  ]),
+  ...group(p('non-reviewer', 'workspace-place', true), [
+    'saveSkill', 'deleteSkill', 'saveWorkflow', 'archiveWorkflow',
+    'saveInstitutionalMemory', 'updateInstitutionalMemory', 'deleteInstitutionalMemory',
+  ]),
+  ...group(p('non-reviewer', 'bound-place', true), [
+    'dispatchRoomWorkflow', 'notifyFeedbackFixed', 'startWorkflow',
+    'cancelWorkflowRun', 'handoff', 'assignWorkflowRole',
+    'walletPay', 'walletSwap', 'walletContractCall', 'walletSignTypedData',
+    'createLinkSpendRequest', 'requestAgentGrant', 'offerConnector', 'connect',
+    'executeAppTool', 'createAgentSchedule', 'updateAgentSchedule',
+    'deleteAgentSchedule', 'setEventSubscriptions', 'createAgentSubscription',
+    'deleteAgentSubscription', 'setAgentWakePaused', 'openRoomPoll',
+    'askRoomChoice', 'reactToRoomMessage', 'postRoomEvent',
+    'postAgentAvatar', 'postVaultSaveCard', 'postComputerSession',
+    'endComputerSession', 'postStarterGame', 'postStarterWelcome',
+    'postRoomInvite', 'postRepositoryOnboarding',
+  ]),
+  ...group(p('all', 'cross-place-read', false), [
+    'listReachableCorners', 'listRoomMembers', 'listWorkItems',
+    'getRoomMessage', 'getRoomConversation', 'getCornerRestoreState',
+    'getPrChecksStatus', 'readCornerPullRequest', 'listCornerBriefRevisions',
+    'getRoomAuthority', 'getRoomRepositoryState',
+  ]),
 });
 
 export interface ActiveTurnAuthority {
