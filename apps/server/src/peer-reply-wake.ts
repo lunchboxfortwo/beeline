@@ -53,15 +53,19 @@ export async function peerReplyBatchFlags(
   const returnRooms = new Set(
     items.map((item, index) => routes[index]!.from.place || item.return_room_id || item.room_id),
   );
-  const senders = new Set(routes.map((route) => route.from.agent).filter(Boolean));
-  const singleSender = senders.size === 1 ? [...senders][0]! : undefined;
-  const allFromSameAgent =
-    Boolean(singleSender) &&
-    returnRooms.size === 1 &&
-    items.every((_item, index) => routes[index]!.from.agent === singleSender) &&
-    (await db.query("SELECT 1 FROM identities WHERE id=$1 AND kind='agent'", [singleSender!])).rowCount > 0;
+  const senderIds = [...new Set(routes.map((route) => route.from.agent).filter((id): id is string => Boolean(id)))];
+  const agentSenders = senderIds.length
+    ? new Set(
+        (await db.query<{ id: string }>(
+          "SELECT id FROM identities WHERE id=ANY($1::text[]) AND kind='agent'",
+          [senderIds],
+        )).rows.map((row) => row.id),
+      )
+    : new Set<string>();
+  const hasNonAgent = routes.some((route) => !route.from.agent || !agentSenders.has(route.from.agent));
+  const allFromSameAgent = !hasNonAgent && senderIds.length === 1 && returnRooms.size === 1;
   return {
-    suppressCrossRoom: returnRooms.size > 1,
+    suppressCrossRoom: hasNonAgent && returnRooms.size > 1,
     allowPill: allFromSameAgent,
   };
 }

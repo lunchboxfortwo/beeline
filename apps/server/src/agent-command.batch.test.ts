@@ -2,7 +2,7 @@ import { expect,it } from 'vitest';
 import { sendMessage } from './agent-messaging.js';
 import { A,B,C,CHAT,THREAD,OTHER,db,daemon } from './messaging.test-support.js';
 
-it.each([CHAT,THREAD])('one combined result in %s publishes one session post and wakes only thread commanders once',async place=>{
+it.each([CHAT,THREAD])('one combined result in %s publishes one session post and wakes the sender once',async place=>{
   const requests=[];
   for(let i=0;i<2;i++)requests.push(await sendMessage(db,{
     route:{from:{agent:A,place:CHAT},to:{agent:B,place}},text:'Please run the checks',
@@ -18,7 +18,7 @@ it.each([CHAT,THREAD])('one combined result in %s publishes one session post and
     FROM messages WHERE author_id=$1 AND text=$2`,[B,input.text])).rows).toEqual([
     {id:result.id,room_id:place,presentation:'message',card_type:null,kind:null,attachments:[file]},
   ]);
-  const expectedReplyWakes=place===THREAD?[{room_id:CHAT,agent_id:A}]:[];
+  const expectedReplyWakes=[{room_id:CHAT,agent_id:A}];
   expect((await db.query(`SELECT room_id,agent_id FROM agent_commands
     WHERE reason='reply'`)).rows).toEqual(expectedReplyWakes);
   expect((await db.query(`SELECT state,result_message_id,answer_attachments FROM agent_commands
