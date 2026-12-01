@@ -174,6 +174,7 @@ async function callServer(server, request, signal) {
       run.then(({ code, signal: exitSignal }) => settle.reject(exited(code, exitSignal)),
         () => settle.reject(new Error(server.name + ' failed to start: ' + (startError?.message ?? 'spawn failed'))));
       let buffer = '';
+      let initialized = false;
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk) => {
         buffer += chunk;
@@ -184,9 +185,16 @@ async function callServer(server, request, signal) {
           if (line) {
             let message;
             try { message = JSON.parse(line); } catch { message = undefined; }
-            // Only the answer to OUR id: the initialize reply and any
-            // notification the server writes share this stream.
-            if (message && message.id === request.id) {
+            if (!initialized && message?.id === 0) {
+              if (message.error || !message.result) {
+                settle.reject(new Error(server.name + ' initialization failed: ' +
+                  boundedText(message.error?.message || 'no initialize result')));
+                return;
+              }
+              initialized = true;
+              child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\\n');
+              child.stdin.write(JSON.stringify(request) + '\\n');
+            } else if (initialized && message?.id === request.id) {
               if (message.error) settle.reject(new Error(boundedText(message.error.message || 'MCP error')));
               else settle.resolve(message.result ?? {});
               return;
@@ -207,7 +215,6 @@ async function callServer(server, request, signal) {
           },
         }) + '\\n',
       );
-      child.stdin.write(JSON.stringify(request) + '\\n');
     });
   } catch (error) {
     if (signal?.aborted) throw new Error(server.name + ' call cancelled');
