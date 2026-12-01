@@ -90,7 +90,7 @@ describe('withdrawSupersededGrantAsks', () => {
     )).rows).toEqual(grantedBefore);
   });
 
-  it('restores revoked owner approvals once while preserving existing approvals, Once grants and the ledger', async () => {
+  it('preserves revoked and approved grants, Once grants and the ledger across restarts', async () => {
     const approved = '40000000-0000-4000-8000-000000000001';
     const once = '40000000-0000-4000-8000-000000000002';
     const revoked = '40000000-0000-4000-8000-000000000003';
@@ -107,10 +107,9 @@ describe('withdrawSupersededGrantAsks', () => {
     ) VALUES($1,$2,$3,$4,$5,'mcp','connection-install:trustysquire',$5,
       'approved','missing-requester-provenance','not-active')`,
     [revoked, AGENT, WORKSPACE, ROOM, OWNER]);
-    // The shared test snapshot already ran the recovery against an empty ledger.
+    // Even a missing historical marker must not replay an old approval.
     await database.query(`DELETE FROM workflow_backfills WHERE name='owner-approved-grant-restore-v1'`);
-    const grantsBefore = (await database.query(`SELECT * FROM agent_grants ORDER BY id`)).rows
-      .map(grant => grant.id === revoked ? { ...grant, status: 'approved' } : grant);
+    const grantsBefore = (await database.query(`SELECT * FROM agent_grants ORDER BY id`)).rows;
     const ledgerBefore = (await database.query(`SELECT * FROM agent_grant_policy_revocations`)).rows;
 
     for (let boot = 0; boot < 2; boot++) {

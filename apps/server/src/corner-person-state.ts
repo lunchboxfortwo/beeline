@@ -1,6 +1,4 @@
 import { ROOM_EVENT_SUBSCRIPTIONS_SCHEMA } from './agent-subscriptions.js';
-import { ROOM_EVENT_REPLACEMENT_KINDS } from '@beeline/api-contract/phone';
-import type { SqlDatabase } from './database.js';
 
 /** Sparse preferences only. Access always comes from the current parent membership. */
 export const CORNER_PERSON_STATE_SCHEMA = `
@@ -57,43 +55,3 @@ LEFT JOIN corner_person_state state ON state.corner_id=corner.id AND state.ident
 WHERE corner.parent_id IS NOT NULL AND corner.archived_at IS NULL;
 
 `;
-
-/** Preserve sparse preferences before the release removes legacy corner roster rows. */
-export async function migrateCornerPersonState(database: SqlDatabase): Promise<number> {
-  let total = 0;
-  let after = '0';
-  while (true) {
-    const batch = await database.transaction(async (db) => {
-      const batch = await db.query<{ id: string }>(
-        `SELECT member.id FROM memberships member JOIN rooms corner ON corner.id=member.room_id
-         WHERE corner.parent_id IS NOT NULL AND member.id>$1::bigint
-         ORDER BY member.id LIMIT 250 FOR UPDATE OF member`, [after],
-      );
-      if (!batch.rowCount) return undefined;
-      const ids = batch.rows.map((row) => row.id);
-      const copied = await db.query(
-        `WITH legacy AS (
-           SELECT member.*,
-             (SELECT COALESCE(jsonb_agg(kind),'[]'::jsonb)
-              FROM jsonb_array_elements_text(member.event_subscriptions) kind WHERE kind=ANY($2::text[])) subscriptions,
-             (SELECT COALESCE(jsonb_agg(kind),'[]'::jsonb)
-              FROM jsonb_array_elements_text(COALESCE(parent.event_subscriptions,'[]'::jsonb)) kind
-              WHERE kind=ANY($2::text[])) inherited_subscriptions
-           FROM memberships member JOIN rooms corner ON corner.id=member.room_id
-           LEFT JOIN memberships parent ON parent.room_id=corner.parent_id AND parent.identity_id=member.identity_id
-           WHERE member.id=ANY($1::bigint[])
-         ) INSERT INTO corner_person_state(corner_id,identity_id,event_subscriptions,created_at,push_muted)
-         SELECT room_id,identity_id,CASE WHEN subscriptions<>inherited_subscriptions THEN subscriptions END,
-           joined_at,push_muted FROM legacy
-         WHERE subscriptions<>inherited_subscriptions OR push_muted
-         ON CONFLICT(corner_id,identity_id) DO NOTHING RETURNING corner_id`,
-        [ids, ROOM_EVENT_REPLACEMENT_KINDS],
-      );
-      return { after: String(ids[ids.length - 1]), copied: copied.rowCount };
-    });
-    if (!batch) break;
-    after = batch.after;
-    total += batch.copied;
-  }
-  return total;
-}

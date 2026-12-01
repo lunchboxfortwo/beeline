@@ -7,6 +7,8 @@ import { CORNER_ATTENTION_SCHEMA } from './corner-attention.js';
 import { CHAT_SEQ_INDEX } from './chat-seq.js';
 import { createIndexConcurrently } from './database-backfill-squire-approval-expiry.js';
 
+import { PREREGISTERED_MCP_CLIENTS } from './rooms-mcp-preregistered.js';
+
 const postgresUrl = process.env.BEELINE_MIGRATION_LOCK_TEST_POSTGRES_URL;
 if (postgresUrl && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(postgresUrl).hostname))
   throw new Error('migration lock proofs require an isolated loopback PostgreSQL');
@@ -97,96 +99,6 @@ describe('release-owned migration steps', () => {
       await admin.end();
     }
   });
-
-  it.skipIf(!postgresUrl)('restores only unexpired owner approvals revoked by the provenance upgrade, once', async () => {
-    const schema = `grant_restore_${randomUUID().replaceAll('-', '')}`;
-    const admin = new Pool({ connectionString: postgresUrl, max: 1 });
-    const database = new PostgresDatabase('', 1, { pool: new Pool({
-      connectionString: postgresUrl, max: 1, options: `-c search_path=${schema},public`,
-    }) });
-    const owner = 'a'.repeat(64), other = 'b'.repeat(64), agent = 'c'.repeat(64);
-    const workspace = randomUUID(), room = randomUUID();
-    try {
-      await admin.query(`CREATE SCHEMA ${schema}`);
-      await migrate(database, { deferData: true });
-      await database.query(`INSERT INTO identities(id,kind,name)
-        VALUES($1,'human','Owner'),($2,'human','Other'),($3,'agent','BBC')`, [owner, other, agent]);
-      await database.query(`INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)`, [agent, owner]);
-      await database.query(`INSERT INTO workspaces(id,name) VALUES($1,'Recovery')`, [workspace]);
-      await database.query(`INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Recovery')`, [room, workspace]);
-
-      type GrantCase = {
-        name: string; restore?: boolean; status?: string; decider?: string | null;
-        decidedAt?: string | null; expiresAt?: string | null; reason?: string;
-        previousStatus?: string | null; ledger?: boolean;
-      };
-      const cases: GrantCase[] = [
-        { name: 'Squire owner approval without requester provenance', restore: true },
-        { name: 'decision at the revocation timestamp', decidedAt: '2026-01-02Z', restore: true },
-        { name: 'unexpired approval', expiresAt: '2999-01-01Z', restore: true },
-        { name: 'expired approval', expiresAt: '2000-01-01Z' },
-        { name: 'newer owner revocation', decidedAt: '2026-01-03Z' },
-        { name: 'missing decision timestamp', decidedAt: null },
-        { name: 'non-owner decision', decider: other },
-        { name: 'no decider', decider: null },
-        { name: 'third-party automatic resource', reason: 'third-party-auto-resource' },
-        { name: 'retired budget', reason: 'budget-retired' },
-        { name: 'non-owner resource decision', reason: 'non-owner-resource-decision' },
-        { name: 'Once grant', previousStatus: 'once' },
-        { name: 'pending grant', previousStatus: 'pending' },
-        { name: 'unknown previous status', previousStatus: null },
-        ...['approved', 'once', 'pending', 'denied'].map(status => ({ name: status, status })),
-        { name: 'no policy revocation', ledger: false },
-      ];
-      const restored = new Set<string>();
-      const insert = async (fixture: GrantCase) => {
-        const id = randomUUID();
-        // Wallet pending asks survive the separate superseded-ask withdrawal.
-        const target = fixture.status === 'pending' ? 'wallet' : 'squire';
-        await database.query(`INSERT INTO agent_grants(id,agent_id,workspace_id,room_id,kind,target,
-          reason,requested_by,status,decided_by,decided_at,expires_at)
-          VALUES($1,$2,$3,$4,'mcp',$11,$5,$6,$7,$8,$9,$10)`,
-        [id, agent, workspace, room, fixture.name, other, fixture.status ?? 'revoked',
-          fixture.decider === undefined ? owner : fixture.decider,
-          fixture.decidedAt === undefined ? '2026-01-01Z' : fixture.decidedAt,
-          fixture.expiresAt ?? null, target]);
-        if (fixture.ledger !== false) {
-          await database.query(`INSERT INTO agent_grant_policy_revocations(grant_id,agent_id,workspace_id,
-            room_id,owner_id,kind,target,requested_by,previous_status,reason,revoked_at)
-            VALUES($1,$2,$3,$4,$5,'mcp',$9,$6,$7,$8,'2026-01-02Z')`,
-          [id, agent, workspace, room, owner, other,
-            fixture.previousStatus === undefined ? 'approved' : fixture.previousStatus,
-            fixture.reason ?? 'missing-requester-provenance', target]);
-        }
-        if (fixture.restore) restored.add(id);
-        return id;
-      };
-      for (const fixture of cases) await insert(fixture);
-      const grants = async () => (await database.query(`SELECT * FROM agent_grants ORDER BY id`)).rows;
-      const ledger = async () => (await database.query(`SELECT * FROM agent_grant_policy_revocations ORDER BY grant_id`)).rows;
-      const before = await grants(), ledgerBefore = await ledger();
-
-      await migrateData(database);
-
-      expect(await grants()).toEqual(before.map(grant =>
-        restored.has(grant.id) ? { ...grant, status: 'approved' } : grant));
-      expect(await ledger()).toEqual(ledgerBefore);
-      // A later explicit owner revocation must survive subsequent releases.
-      await database.query(`UPDATE agent_grants SET status='revoked',decided_at=now() WHERE id=$1`,
-        [[...restored][0]]);
-      // Even a newly eligible ledger row cannot turn this one-time repair into policy.
-      await insert({ name: 'appeared after recovery' });
-      const after = await grants(), ledgerAfter = await ledger();
-      await migrate(database);
-      await migrateData(database);
-      expect(await grants()).toEqual(after);
-      expect(await ledger()).toEqual(ledgerAfter);
-    } finally {
-      await database.close();
-      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-      await admin.end();
-    }
-  }, 60_000);
 
   it.each(['40P01', '55P03', '57014', '42601'])('returns %s once and stays idle until another release command', async code => {
     vi.useFakeTimers();
@@ -586,3 +498,47 @@ describe('already-current column defaults', () => {
     await expect(alreadyNoOp({ query: q(null) }, sql)).resolves.toBe(false);
   });
 });
+
+it.skipIf(!postgresUrl)('installs the fresh catalog and repairs archived skills on the next startup', async () => {
+  const target = new URL(postgresUrl!);
+  const name = 'migration_' + randomUUID().replaceAll('-', '');
+  const admin = new Pool({ connectionString: postgresUrl });
+  target.pathname = '/' + name;
+  const db = new PostgresDatabase(target.href, 2);
+  const workspace = randomUUID(), room = randomUUID(), skill = randomUUID();
+  try {
+    await admin.query('CREATE DATABASE ' + name);
+    for (const fresh of [true, false]) {
+      await migrate(db);
+      const constraints = await db.query<{ conname: string; convalidated: boolean }>(
+        `SELECT conname, convalidated FROM pg_constraint
+         WHERE connamespace='public'::regnamespace AND contype IN ('c','f')`);
+      expect(constraints.rows.filter(row => !row.convalidated)).toEqual([]);
+      expect(constraints.rows.map(row => row.conname)).toEqual(expect.arrayContaining([
+        'workspace_skills_state_check', 'institutional_memory_items_state_check',
+      ]));
+      for (const relation of ['helper_read_windows', 'corner_merge_holds', 'beeline_agent_connect_grants',
+        'corner_merge_holds_active_setter', 'corner_merge_holds_agent']) {
+        expect((await db.query('SELECT to_regclass($1)::text AS name', [relation])).rows).toEqual([{ name: relation }]);
+      }
+      expect((await db.query(`SELECT 1 FROM pg_trigger WHERE tgrelid='memberships'::regclass
+        AND tgname='guard_corner_membership' AND tgenabled='O'`)).rowCount).toBe(1);
+      for (const client of PREREGISTERED_MCP_CLIENTS) {
+        expect((await db.query('SELECT redirects FROM rooms_mcp_clients WHERE id=$1 AND preregistered',
+          [client.id])).rows).toEqual([{ redirects: client.redirects }]);
+      }
+      expect((await db.query("SELECT name FROM workflow_backfills WHERE name IN ('one-system-thread-v1', 'owner-approved-grant-restore-v1', 'webhook-retention-v1')")).rows).toEqual([]);
+      if (fresh) {
+        await db.query("INSERT INTO workspaces(id,name) VALUES($1,'Upgrade')", [workspace]);
+        await db.query("INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Source')", [room, workspace]);
+        await db.query(`INSERT INTO workspace_skills
+          (id,workspace_id,source_room_id,slug,description,state,current_version,revision,repository,target_commit)
+          VALUES($1,$2,$3,'upgrade','Upgrade','archived',1,1,'repo','commit')`, [skill, workspace, room]);
+      }
+    }
+    expect((await db.query('SELECT state FROM workspace_skills WHERE id=$1', [skill])).rows).toEqual([{ state: 'stale' }]);
+  } finally {
+    await db.close();
+    try { await admin.query('DROP DATABASE IF EXISTS ' + name); } finally { await admin.end(); }
+  }
+}, 120_000);

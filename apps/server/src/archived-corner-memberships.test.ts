@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import WebSocket from 'ws';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { migrate } from './database.js';
 import { closeCornerState } from './corner-close.js';
 import { DaemonService } from './daemon-service.js';
 import { LiveHub } from './live.js';
@@ -144,41 +143,6 @@ it('active threads open, post and delete through parent access without creating 
   await db.transaction((tx) => closeCornerState(tx, corner));
   expect((await db.query(`SELECT 1 FROM room_access WHERE room_id=$1`, [corner])).rowCount).toBe(0);
   expect(await resolveCurrentMemberMentions(db, corner, '@agent hello', person)).toEqual([]);
-});
-
-it('release migration removes ALL active and archived corner memberships for every user and is idempotent', async () => {
-  // Model a database written before the archival guard existed.
-  await db.query(`DROP TRIGGER IF EXISTS guard_corner_membership ON memberships`);
-  const archived = randomUUID();
-  await db.query(
-    `INSERT INTO rooms(id,workspace_id,parent_id,name,archived_at) VALUES($1,$2,$3,'Archived',now())`,
-    [archived, workspace, room],
-  );
-  await db.query(
-    `INSERT INTO memberships(workspace_id,room_id,identity_id,role)
-    SELECT $1,surface,identity,'member' FROM unnest(ARRAY[$2,$3]::uuid[]) surface CROSS JOIN unnest(ARRAY[$4,$5]::text[]) identity`,
-    [workspace, corner, archived, person, agent],
-  );
-  await migrate(db);
-  expect(
-    (
-      await db.query(
-        `SELECT 1 FROM memberships member JOIN rooms corner ON corner.id=member.room_id WHERE corner.parent_id IS NOT NULL`,
-      )
-    ).rowCount,
-  ).toBe(0);
-  await migrate(db);
-  expect(
-    (
-      await db.query(
-        `SELECT 1 FROM memberships member JOIN rooms corner ON corner.id=member.room_id WHERE corner.parent_id IS NOT NULL`,
-      )
-    ).rowCount,
-  ).toBe(0);
-  expect(
-    (await db.query(`SELECT 1 FROM memberships WHERE room_id=$1 AND removed_at IS NULL`, [room]))
-      .rowCount,
-  ).toBe(2);
 });
 
 it('archived history stays readable through the parent, without granting subscriptions or access to outsiders', async () => {

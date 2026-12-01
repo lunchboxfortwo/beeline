@@ -690,7 +690,7 @@
   ],
   "storage": {
     "scope": ["apps/server/src", "apps/auth/src"],
-    "bootstrapTotal": 1645,
+    "bootstrapTotal": 1644,
     "unusedTotal": 168,
     "tables": {
       "agent_avatars": {
@@ -1328,7 +1328,10 @@
         "columns": {
           "corner_id": "existing before the registry; weekly audit reviews",
           "identity_id": "existing before the registry; weekly audit reviews",
-          "event_subscriptions": "existing before the registry; weekly audit reviews",
+          "event_subscriptions": {
+            "reason": "Retained for rollback to servers that read corner subscriptions from this JSON column.",
+            "drop": "Corner membership contract release after the legacy subscription readers drain."
+          },
           "identity_profile": "existing before the registry; weekly audit reviews",
           "push_muted": "existing before the registry; weekly audit reviews",
           "generation": "existing before the registry; weekly audit reviews",

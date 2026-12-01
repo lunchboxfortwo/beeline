@@ -1,7 +1,6 @@
 import { webhookProviders, type ProviderService, connectedSlackApp, slackEventAvailable, slackDeliveries } from './providers/index.js';
 import { routeSystemCommand } from './agent-command.js';
 import { verifiedScheduleCommand } from './scheduled-command-authority.js';
-import { retireMembershipSubscriptionLists } from './membership-join.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { validateScheduleTitle } from './schedule-title.js';
@@ -623,57 +622,6 @@ export async function subscriptionRooms(db: SqlDatabase, roomIds: readonly strin
       AND member.removed_at IS NULL
     JOIN identities agent ON agent.id=subscription.agent_id AND agent.kind='agent'
     WHERE subscription.paused_at IS NULL AND subscription.room_id=ANY($1::uuid[]) AND subscription.event=$2`, [roomIds, event])).rows.map(row => row.room_id);
-}
-
-/** Upgrade-only import. Old JSON is retired after copying; it never dispatches.
- * Prompted rows win the shared event key so migration cannot create a second action. */
-export async function migrateMembershipSubscriptions(db: SqlDatabase): Promise<void> {
-  await db.transaction(async tx => {
-    await tx.query(`INSERT INTO agent_subscriptions(id,workspace_id,room_id,agent_id,source,event,prompt,created_at,inherit_to_corners)
-      SELECT gen_random_uuid(),member.workspace_id,member.room_id,member.identity_id,'room',kind,NULL,member.joined_at,true
-      FROM memberships member JOIN rooms room ON room.id=member.room_id AND room.parent_id IS NULL AND room.archived_at IS NULL
-      CROSS JOIN LATERAL jsonb_array_elements_text(member.event_subscriptions) kind
-      WHERE kind=ANY($1::text[])
-      ON CONFLICT(room_id,agent_id,source,event,COALESCE(repository,''),COALESCE(service_app_id::text,''),COALESCE(service_channel_id,''))
-      DO UPDATE SET inherit_to_corners=true`, [ROOM_EVENT_REPLACEMENT_KINDS]);
-    await tx.query(`INSERT INTO agent_subscriptions(id,workspace_id,room_id,agent_id,source,event,prompt,created_at,inherit_to_corners)
-      SELECT gen_random_uuid(),room.workspace_id,state.corner_id,state.identity_id,'room',kind,NULL,state.created_at,true
-      FROM corner_person_state state JOIN rooms room ON room.id=state.corner_id AND room.archived_at IS NULL
-      CROSS JOIN LATERAL jsonb_array_elements_text(state.event_subscriptions) kind
-      WHERE kind=ANY($1::text[])
-      ON CONFLICT(room_id,agent_id,source,event,COALESCE(repository,''),COALESCE(service_app_id::text,''),COALESCE(service_channel_id,''))
-      DO UPDATE SET inherit_to_corners=true`, [ROOM_EVENT_REPLACEMENT_KINDS]);
-    await tx.query(`UPDATE corner_person_state SET subscriptions_overridden=true,event_subscriptions=NULL
-      WHERE event_subscriptions IS NOT NULL`);
-    // The membership writer owns even the retirement write to its old column.
-    await retireMembershipSubscriptionLists(tx);
-    await recoverRecentLeaveFacts(tx);
-  });
-}
-
-/** Upgrade-only repair for the old free-agent sweep's ten-minute window.
- * Current producers declare left and dispatch immediately through systemLine. */
-async function recoverRecentLeaveFacts(db: SqlDatabase): Promise<void> {
-  const leaves=(await db.query<{id:string;room_id:string;agent_id:string}>(`
-    SELECT line.id,subscription.room_id,subscription.agent_id
-    FROM room_event_subscriptions subscription
-    JOIN room_access member ON member.room_id=subscription.room_id AND member.identity_id=subscription.agent_id AND member.removed_at IS NULL
-    JOIN free_agents agent ON agent.agent_id=subscription.agent_id AND agent.removed_at IS NULL
-    CROSS JOIN LATERAL (
-      SELECT message.id,message.card FROM messages message WHERE message.room_id=subscription.room_id
-        AND floor(extract(epoch FROM (message.created_at AT TIME ZONE 'UTC'))*1000)::bigint
-          >=floor(extract(epoch FROM now()-interval '10 minutes')*1000)::bigint
-        AND message.card_type IN ('member-left','member-removed') AND message.system_event->>'kind' IS NULL
-        AND message.deleted_at IS NULL
-    ) line
-    WHERE subscription.event='left' AND subscription.inherit_to_corners
-      AND line.card->>'identityId' IS DISTINCT FROM subscription.agent_id
-      AND NOT EXISTS(SELECT 1 FROM agent_commands command WHERE command.agent_id=subscription.agent_id AND command.source_message_id=line.id)
-  `)).rows;
-  for(const leave of leaves){
-    await systemLine(db, { operation: 'update', rows: [{ id: leave.id, eventKind: 'left' }] });
-    await routeSystemCommand(db,{roomId:leave.room_id,sourceMessageId:leave.id,kind:'left',targets:[leave.agent_id]});
-  }
 }
 
 /** Restore the configured reviewer description without replacing independent user actions. */

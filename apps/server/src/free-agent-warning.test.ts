@@ -2,9 +2,8 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { ModuleKind, transpileModule } from 'typescript';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrateData } from './database.js';
 import { PgliteDatabase, migratedDatabase } from './test-support.js';
-import { FREE_AGENT_CONNECT_GUIDE, freeAgentConfigFromEnv, freeAgentInstructions } from './free-agents.js';
+import { freeAgentConfigFromEnv, freeAgentInstructions } from './free-agents.js';
 import { recordAgentConnectedAfterNudge } from './free-agent-warning.js';
 import { PhoneService } from './phone-service.js';
 import { AGENT_INVITATION_PATHS, AGENT_INVITATION_PROMPT } from '@beeline/api-contract/agent-invitation-guide';
@@ -58,15 +57,6 @@ describe('historical free agent nudge conversions', () => {
     expect(Object.keys(events.rows[0]!.detail).sort()).toEqual(['source', 'warningId']);
   });
 
-  it('updates existing free-agent instructions once while preserving their soul', async () => {
-    await db.query(`INSERT INTO agents(agent_id,owner_id,soul) VALUES($1,$2,$3::jsonb)`, [AGENT, OWNER, JSON.stringify({ name: 'Fern', instructions: 'Original soul', avatarSeed: 'seed' })]);
-    await db.query(`DELETE FROM workflow_backfills WHERE name='free-agent-connect-guide-v1'`);
-    await migrateData(db);
-    await migrateData(db);
-    const soul = (await db.query<{ soul: { instructions: string; avatarSeed: string } }>(`SELECT soul FROM agents WHERE agent_id=$1`, [AGENT])).rows[0]!.soul;
-    expect(soul.instructions).toBe(`Original soul\n\n${FREE_AGENT_CONNECT_GUIDE}`);
-    expect(soul.avatarSeed).toBe('seed');
-  });
 });
 
 it('keeps the real Add agent command on demand without computer-only or daily-nudge prompt restrictions', async () => {

@@ -1,19 +1,17 @@
-import { HELPER_READ_SCHEMA } from './migrations/helper-read-windows.js';
+import { AGENT_TURN_END_SCHEMA, RETIRED_STOP_CONTROLS } from './agent-turn-end.js';
+import { HELPER_READ_SCHEMA } from './schema/helper-read-windows.js';
 import { DELETED_ROOM_STORAGE_SCHEMA } from './deleted-room-storage.js';
 import { SCHEDULE_SCHEDULER_ID, SCHEDULE_SCHEDULER_NAME, SCHEDULE_SCHEDULER_HANDLE } from '@beeline/api-contract/scheduled-prompts';
 import { IMPLEMENTER_BLOCKS_SCHEMA } from './implementer-blocks.js';
 import { needsYouMarksSchema } from './needs-you-marks.js';
 import { backfillThreadImplementers } from './corner-lifecycle.js';
-import { cleanupConnectHandles } from './migrations/connect-handle-cleanup.js';
-import { repairOrphanedTurns } from './migrations/orphaned-turns.js';
-import { backfillProviderPhotos } from './migrations/provider-photos.js';
 import { WORK_BOARD_SCHEMA } from './work-board-schema.js';
 import { DIAGNOSTIC_COMMAND_SCHEMA } from './diagnostics-schema.js';
 import { SQUIRE_MACHINE_SCHEMA } from './squire-machine.js';
 import { backfillSquireMachines } from './squire-machine.js';
 import { IDENTITY_HANDLE_SCHEMA } from './identity-handles.js';
 import { WORKSPACE_HANDLE_SCHEMA } from './workspace-handles.js';
-import { CHAT_SEQ_INDEX, CHAT_SEQ_SCHEMA, backfillChatSeq } from './chat-seq.js';
+import { CHAT_SEQ_INDEX, CHAT_SEQ_SCHEMA } from './chat-seq.js';
 import { OWNED_MODEL_ATTEMPT_SCHEMA } from './owned-model-attempt.js';
 import { RETIRED_OWNED_MODEL_CREDENTIAL_SCHEMA } from './owned-model-credential.js';
 import { SENTRY_WAKE_SOURCE_SCHEMA } from './sentry-wake-source.js';
@@ -28,62 +26,50 @@ import { X_SIGNUP_DELIVERY_SCHEMA } from './x-ads.js';
 import { SERVER_LEASE_DEADLINE_SCHEMA } from './server-lease-deadlines.js';
 import { commandCompletionSchema } from './command-completion.js';
 import { ROUTER_COMMAND_SCHEMA } from './router-command-ledger.js';
-import { AGENT_TURN_END_SCHEMA,RETIRED_STOP_CONTROLS } from './agent-turn-end.js';
 import { migratePendingAgentPlaceResets } from './agent-place-reset.js';
-import { AGENT_CORNER_HOLDS_SCHEMA } from './migrations/agent-corner-holds.js';
+import { AGENT_CORNER_HOLDS_SCHEMA } from './schema/agent-corner-holds.js';
 import { MOBILE_MINIMUM_SCHEMA } from './mobile-minimum.js';
 import { STARTER_ONBOARDING_SCHEMA } from './starter-onboarding-run.js';
 import { NEXT_DAY_CHECKIN_SCHEMA } from './next-day-checkin.js';
 import { ROOMS_MCP_SCHEMA } from './rooms-mcp-schema.js';
-import { backfillMcpMemberAvatars, backfillMcpMembers } from './rooms-mcp-members.js';
+import { backfillMcpMembers } from './rooms-mcp-members.js';
 import { seedPreregisteredMcpClients } from './rooms-mcp-preregistered.js';
 import { backfillCornerHoldMessages, releaseArchivedCornerHolds } from './corner-holds.js';
 import { OPERATOR_SYSTEM_DM_SCHEMA } from './operator-system-dm.js';
 import { OPERATOR_FINANCES_SCHEMA } from './operator-finances.js';
-import { backfillPushOutbox, PUSH_OUTBOX_SCHEMA } from './push-outbox.js';
-import { LEGACY_STORAGE_SCHEMA } from './migrations/legacy-storage.js';
-import { CORNER_PERSON_STATE_SCHEMA, migrateCornerPersonState } from './corner-person-state.js';
-import { CORNER_MEMBERSHIPS_SCHEMA, removeCornerMemberships } from './migrations/corner-memberships.js';
-import { retireDatedCardWorkflows } from './migrations/dated-card-workflows.js';
-import { deleteArchivedCornerWakeSources } from './migrations/archived-corner-wakes.js';
-import { retireBotDirectMessages } from './migrations/one-system-thread.js';
-import { FREE_AGENTS_SCHEMA, FREE_AGENT_CONNECT_GUIDE } from './free-agents.js';
-import { backfillComputerObservations, backfillSystemEventKinds } from './migrations/system-lines.js';
+import { PUSH_OUTBOX_SCHEMA } from './push-outbox.js';
+import { LEGACY_STORAGE_SCHEMA } from './schema/legacy-storage.js';
+import { CORNER_PERSON_STATE_SCHEMA } from './corner-person-state.js';
+import { CORNER_MEMBERSHIPS_SCHEMA } from './schema/corner-memberships.js';
+import { FREE_AGENTS_SCHEMA } from './free-agents.js';
+import { backfillSystemEventKinds } from './system-lines.js';
 import { SUBSCRIPTION_WEBHOOKS_SCHEMA } from './subscription-webhooks.js';
-import { AGENT_SUBSCRIPTIONS_SCHEMA, migrateMembershipSubscriptions } from './agent-subscriptions.js';
+import { AGENT_SUBSCRIPTIONS_SCHEMA } from './agent-subscriptions.js';
 import { PROVIDER_WEBHOOKS_SCHEMA } from './provider-webhooks.js';
 import { SENTRY_WAKE_SCHEMA } from './sentry-wake.js';
-import { seedSentryDigestAuthority } from './migrations/sentry-digest-authority.js';
-import { repointBeelineWorkRepositories } from './migrations/beeline-work-repository-move.js';
-import { CORNER_MERGE_HOLDS_SCHEMA } from './migrations/corner-merge-holds.js';
-import { hyphenateCornerNames } from './migrations/corner-names.js';
-import { normalizeLegacyWorkflowRuns, reportAbandonedWorkflowEndings, saveUnsavedWorkflowRunStatus, workflowBackfillOnce } from './migrations/workflow-cleanup.js';
+import { seedSentryDigestAuthority } from './sentry-digest-authority.js';
+import { CORNER_MERGE_HOLDS_SCHEMA } from './schema/corner-merge-holds.js';
+import { saveUnsavedWorkflowRunStatus, workflowBackfillOnce } from './workflow-cleanup.js';
 import { workflowRunIsLiveSql, workflowRunStatusUnsavedSql } from './workflow-run-saved-status.js';
 import { AGENT_COMMAND_SCHEMA } from './agent-command.js';
 import { GITHUB_STAR_PROMPT_SCHEMA } from './github-star-prompt.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { backfillCornerLifecycleRuns, deleteStoredCornerWorkflows } from './corner-lifecycle.js';
-import { backfillFeedbackTriageWorkflow, backfillFeedbackSignalWalk, backfillWorkspaceWalkHistory, backfillFeedbackMessageGuidance } from './feedback-triage-workflow.js';
-import { backfillWorkflowSkillDescriptions, closeStaleWorkflowGateChoices } from './workflow-runs.js';
 import { withdrawSupersededGrantAsks } from './grant-policy-upgrade.js';
-import { restoreOwnerApprovedGrants } from './migrations/owner-approved-grants.js';
-import { clearDepartedReviewers } from './migrations/departed-reviewers.js';
-import { retireStuckConnectorCommands } from './migrations/stuck-connector-commands.js';
 import { backfillRegistryApps } from './app-connections.js';
 import { postgresLiveSchema } from './postgres-live.js';
 import { COMPUTER_EXPIRY_SCHEMA } from './computer-expiry-schema.js';
 import { CHOICE_EXPIRY_SCHEMA } from './choice-expiry-schema.js';
 import { askingMessageSql, cardExpiresAtSql, EXPIRING_CARD_TYPES } from './needs-you.js';
-import { cancelArchivedCornerAssignments } from './corner-close.js';
 import { cornerOwedSchemaSql } from './corner-owed.js';
 import { cornerWaitingFunctionSql } from './corner-waiting.js';
 import { CORNER_ATTENTION_SCHEMA } from './corner-attention.js';
 import { MESSAGE_ASKS_INDEX_SCHEMA } from './message-asks.js';
-import { backfillCornerFollows, cornerFollowsSchemaSql } from './corner-follow.js';
+import { cornerFollowsSchemaSql } from './corner-follow.js';
 import { alreadyNoOp, alreadySatisfied, triggerAlreadyCurrent, runMigrationStep, splitMigrationStatements } from './migration-steps.js';
 import { SqlDatabase, SCHEMA, MESSAGE_CURSOR_MS_SQL } from './database.js';
 import { MEMBERSHIP_ROLE_SCHEMA, retireOrphanRoomMemberships } from './membership-join.js';
-import { createIndexConcurrently, backfillMessageSearchDocuments, backfillSquireApprovalExpiry, compactWebhookDeliveries, compactPushClaims, backfillCornerOwed, backfillPerItemEventSubscriptions, backfillInstitutionalMemoryRollout, retireStandingPreferences, backfillConnectorMachineId } from './database-backfill-squire-approval-expiry.js';
+import { createIndexConcurrently, backfillMessageSearchDocuments, backfillSquireApprovalExpiry, compactPushClaims, backfillCornerOwed, backfillPerItemEventSubscriptions, backfillInstitutionalMemoryRollout, backfillConnectorMachineId } from './database-backfill-squire-approval-expiry.js';
 
 
 
@@ -654,91 +640,23 @@ export async function migrateData(database: SqlDatabase): Promise<void> {
     });
     return result;
   };
-  await dataStep('orphaned helper turns', () => workflowBackfillOnce(
-    database, 'orphaned-helper-turns-2026-11-14-v1', repairOrphanedTurns));
-  await dataStep('connect handle cleanup', () => workflowBackfillOnce(
-    database, 'connect-handle-cleanup-v1', cleanupConnectHandles));
-  await dataStep('chat message numbers', () => workflowBackfillOnce(
-    database, 'chat-seq-v1', async db => { await backfillChatSeq(db); }));
-  await dataStep('provider photos', () => workflowBackfillOnce(
-    database, 'provider-photos-v1', async db => { await backfillProviderPhotos(db); }));
-  await dataStep('departed reviewers', () => workflowBackfillOnce(
-    database, 'departed-reviewers-v1', clearDepartedReviewers));
   await dataStep('standing Sentry digest authority', () => workflowBackfillOnce(
     database, 'sentry-digest-authority-v1', seedSentryDigestAuthority));
-  await dataStep('Beeline-Work repository move', () => workflowBackfillOnce(
-    database, 'beeline-work-repository-move-v1', repointBeelineWorkRepositories));
   await dataStep('archived corner holds', () => releaseArchivedCornerHolds(database));
   await dataStep('corner hold messages', () => backfillCornerHoldMessages(database));
-  await dataStep('push outbox cutover', () => workflowBackfillOnce(
-    database, 'push-outbox-v1', backfillPushOutbox));
-  await dataStep('free agent connection guide', () =>
-    workflowBackfillOnce(database, 'free-agent-connect-guide-v1', async db => {
-      await db.query(`UPDATE agents agent SET soul=jsonb_set(agent.soul,'{instructions}',
-        to_jsonb((agent.soul->>'instructions') || E'\\n\\n' || $1::text)),updated_at=now()
-        FROM free_agents free WHERE agent.agent_id=free.agent_id
-        AND jsonb_typeof(agent.soul->'instructions')='string'
-        AND strpos(agent.soul->>'instructions',$1)=0`, [FREE_AGENT_CONNECT_GUIDE]);
-    }));
-  await dataStep('durable phone sessions', () =>
-    workflowBackfillOnce(database, 'durable-phone-sessions-v1', async db => {
-      await db.query("UPDATE phone_sessions SET expires_at='9999-12-31T23:59:59Z'");
-    }));
-  await dataStep('one system thread', () =>
-    workflowBackfillOnce(database, 'one-system-thread-v1', retireBotDirectMessages));
-  await dataStep('browser observations', () =>
-    workflowBackfillOnce(database, 'computer-observations-v1', backfillComputerObservations));
   const searchDocuments = await backfillMessageSearchDocuments(database, 200, true);
   await dataStep('Squire approval expiry backfill', () => backfillSquireApprovalExpiry(database));
-  await dataStep('webhook payload and retention', () =>
-    workflowBackfillOnce(database, 'webhook-retention-v1', compactWebhookDeliveries));
-  await dataStep('archived corner assignments', () =>
-    workflowBackfillOnce(database, 'archived-corner-assignments-v1', cancelArchivedCornerAssignments));
-  await dataStep('archived corner wakes', () =>
-    workflowBackfillOnce(database, 'archived-corner-wakes-v1', deleteArchivedCornerWakeSources));
-  await dataStep('stuck connector commands', () =>
-    workflowBackfillOnce(database, 'stuck-connector-commands-v1', retireStuckConnectorCommands));
   await dataStep('terminal push claims', () =>
     workflowBackfillOnce(database, 'terminal-push-claims-v1', compactPushClaims));
   if (searchDocuments)
     console.log(`backfillMessageSearchDocuments: filled ${searchDocuments} message row(s)`);
   await dataStep('corner owed backfill', () => backfillCornerOwed(database));
-  await dataStep('continuous corner names', () =>
-    workflowBackfillOnce(database, 'corner-names-continuous-v1', hyphenateCornerNames));
-  await dataStep('corner follows backfill', () =>
-    workflowBackfillOnce(database, 'corner-follows-v1', backfillCornerFollows));
-  await dataStep('corner person state migration', () => migrateCornerPersonState(database));
-  await dataStep('single subscription store', () => migrateMembershipSubscriptions(database));
-  await dataStep('remove corner memberships', () => removeCornerMemberships(database));
   await dataStep('rooms MCP preregistered clients', () => seedPreregisteredMcpClients(database));
   const mcpMembers = await dataStep('rooms MCP members', () => backfillMcpMembers(database));
   if (mcpMembers) console.log(`backfillMcpMembers: created ${mcpMembers} member(s)`);
-  // ChatGPT moves from Dots to the OpenAI mark; Cursor and apps without a logo get the bot face.
-  await dataStep('rooms MCP app logo pictures', () =>
-    workflowBackfillOnce(database, 'rooms-mcp-app-default-pictures-v3', backfillMcpMemberAvatars));
   await dataStep('stored corner workflows', () => deleteStoredCornerWorkflows(database));
   await dataStep('corner lifecycle runs', () => backfillCornerLifecycleRuns(database));
-  await dataStep('feedback triage workflow', () =>
-    workflowBackfillOnce(database, 'feedback-triage-prompt-cases-v1', backfillFeedbackTriageWorkflow));
-  await dataStep('feedback triage latest counts', () =>
-    workflowBackfillOnce(database, 'feedback-triage-latest-count-v1', backfillFeedbackTriageWorkflow));
-  await dataStep('feedback signal walk', () =>
-    workflowBackfillOnce(database, 'feedback-signal-walk-v1', backfillFeedbackSignalWalk));
-  await dataStep('feedback agent messages', () =>
-    workflowBackfillOnce(database, 'feedback-agent-messages-v1', backfillFeedbackMessageGuidance));
-  await dataStep('workspace walk history', () =>
-    workflowBackfillOnce(database, 'workspace-walk-history-v1', backfillWorkspaceWalkHistory));
-  await dataStep('workflow skill summary/does', () =>
-    workflowBackfillOnce(database, 'workflow-descriptions-v1', backfillWorkflowSkillDescriptions));
-  await dataStep('repair workflow step descriptions', () =>
-    workflowBackfillOnce(database, 'workflow-descriptions-v2', backfillWorkflowSkillDescriptions));
-  await dataStep('stale workflow gate choices', () =>
-    workflowBackfillOnce(database, 'stale-workflow-gates-v1', closeStaleWorkflowGateChoices));
-  await dataStep('workflow run storage', () =>
-    workflowBackfillOnce(database, 'workflow-storage-v1', normalizeLegacyWorkflowRuns));
   await dataStep('workflow run status', () => saveUnsavedWorkflowRunStatus(database));
-  await dataStep('abandoned workflow endings', () =>
-    workflowBackfillOnce(database, 'abandoned-workflow-endings-v1', reportAbandonedWorkflowEndings));
 
   await dataStep('system event kinds', () => backfillSystemEventKinds(database));
   const strippedSubscriptions = await dataStep('per-item event subscriptions', () =>
@@ -756,7 +674,6 @@ export async function migrateData(database: SqlDatabase): Promise<void> {
   // owned step retires it (welcome-retirement.ts, run from index.ts).
   await dataStep('institutional rollout', () => backfillInstitutionalMemoryRollout(database));
   await dataStep('institutional memory lifecycle', async () => {
-    await retireStandingPreferences(database);
     await database.query(`WITH RECURSIVE explicit_chain AS (
         SELECT id FROM institutional_memory_items WHERE created_by_command_id IS NOT NULL
         UNION
@@ -810,12 +727,8 @@ export async function migrateData(database: SqlDatabase): Promise<void> {
       SET status='dead',error='curator model jobs removed',updated_at=now()
       WHERE trigger_kind='curator' AND status IN ('pending','retry','claimed')`);
   });
-  await dataStep('dated card workflows', () => workflowBackfillOnce(
-    database, 'dated-card-workflows-2026-11-18', retireDatedCardWorkflows));
   await dataStep('connector machine IDs', () => backfillConnectorMachineId(database));
   await dataStep('registry apps', () => backfillRegistryApps(database));
-  await dataStep('restore owner-approved grants', () => workflowBackfillOnce(
-    database, 'owner-approved-grant-restore-v1', restoreOwnerApprovedGrants));
   const withdrawn = await dataStep('superseded grant asks', () =>
     withdrawSupersededGrantAsks(database));
   if (withdrawn) console.log(`withdrawSupersededGrantAsks: withdrew ${withdrawn} pending ask(s)`);

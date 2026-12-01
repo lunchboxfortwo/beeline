@@ -1,4 +1,4 @@
-import { migrateMembershipSubscriptions } from '.././agent-subscriptions.js';
+import { setRoomEventSubscriptions } from '.././agent-subscriptions.js';
 import { describe, expect, it } from 'vitest';
 import { REVIEW_IDENTITY_ID } from '.././review-access.js';
 import { monolithFixture, AGENT, REVIEW_SECRET, ROOM } from '../test-fixtures/test-support-monolith.js';
@@ -37,7 +37,7 @@ const fixture = monolithFixture();
        WHERE room_id=$1 AND identity_id=$2`,
       [ROOM, AGENT],
     );
-    await migrateMembershipSubscriptions(fixture.database);
+    await setRoomEventSubscriptions(fixture.database, ROOM, AGENT, ['joined']);
     const created = await fixture.daemonOperation('createCorner', {
       roomId: ROOM,
       requestId: 'corner-subscription-inherit-request',

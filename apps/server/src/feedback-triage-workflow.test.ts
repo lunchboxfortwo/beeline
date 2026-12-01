@@ -6,8 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWorkflowContract, validateSavedWorkflow } from '@beeline/api-contract/daemon';
 import type { CommandRow } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
-import { migrateData } from './database.js';
-import { workflowBackfillOnce } from './migrations/workflow-cleanup.js';
+import { workflowBackfillOnce } from './workflow-cleanup.js';
 import {
   FEEDBACK_TRIAGE_CONTRACT,
   FEEDBACK_TRIAGE_PULL_SQL,
@@ -433,91 +432,6 @@ describe('feedback-triage workflow', () => {
     expect(page.rows.find(row => row.id === 'sr18-middle')!.activity).toMatchObject({detail:'preserved',rowKind:'message'});
     expect((await visits()).rows.every(row => row.completed_at !== null && row.receipt !== null)).toBe(true);
     console.log('Demonstrated SR18: array and object messages accepted; turn extrema and incorrect coverage rejected; all cursors committed together');
-  });
-
-  it('does no seed or description writes on the second migration startup', async () => {
-    // Model an upgrade: fixtures predate the newly introduced markers.
-    await database.query(`DELETE FROM workflow_backfills`);
-    await migrateData(database);
-    expect(await skills()).toHaveLength(4);
-    const before = (await database.query(`SELECT * FROM workspace_skill_versions ORDER BY skill_id,version`)).rows;
-    await database.query(`
-      CREATE FUNCTION forbid_backfill_write() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN RAISE EXCEPTION 'repeated workflow backfill write'; END $$;
-      CREATE TRIGGER forbid_skill_backfill BEFORE INSERT OR UPDATE ON workspace_skill_versions
-        FOR EACH ROW EXECUTE FUNCTION forbid_backfill_write();
-      CREATE TRIGGER forbid_schedule_backfill BEFORE UPDATE ON agent_schedules
-        FOR EACH ROW EXECUTE FUNCTION forbid_backfill_write();
-    `);
-    await migrateData(database);
-    expect((await database.query(`SELECT * FROM workspace_skill_versions ORDER BY skill_id,version`)).rows).toEqual(before);
-    console.log('Demonstrated cleanup-boot: second migration startup made no feedback seed or workflow description writes');
-  });
-
-  it('refreshes deployed tool guidance and legacy schedule prompts despite the old completion marker', async () => {
-    await backfillFeedbackTriageWorkflow(database);
-    await database.query(`DELETE FROM workflow_backfills WHERE name='feedback-triage-prompt-cases-v1'`);
-    // Production already holds the earlier markers; the new marker still refreshes the procedure.
-    await database.query(`INSERT INTO workflow_backfills(name) VALUES('feedback-triage-v7'),('feedback-triage-adapter-check-v1') ON CONFLICT DO NOTHING`);
-    await database.query(`UPDATE agent_schedules SET message=$2 WHERE id=$1`, [UNRELATED_SCHEDULE,
-      'Start the feedback-triage workflow with start_workflow, binding triager to yourself, and follow the feedback-triage-steps procedure (load_workspace_skill) at each step.',
-    ]);
-    const before = await schedules();
-    await database.query(
-      `UPDATE workspace_skill_versions SET markdown='old procedure',content_hash=$2
-       WHERE skill_id=(SELECT id FROM workspace_skills WHERE workspace_id=$1 AND slug='feedback-triage-steps')`,
-      [WORKSPACE, 'f'.repeat(64)],
-    );
-    await migrateData(database);
-    const procedure = (await database.query<{ markdown: string }>(
-      `SELECT version.markdown FROM workspace_skills skill
-       JOIN workspace_skill_versions version ON version.skill_id=skill.id AND version.version=skill.current_version
-       WHERE skill.workspace_id=$1 AND skill.slug='feedback-triage-steps'`, [WORKSPACE],
-    )).rows[0]!;
-    expect(procedure.markdown).toBe(FEEDBACK_TRIAGE_STEPS);
-    expect((await skills()).find((skill) => skill.slug === 'feedback-triage-steps')!.current_version).toBe(2);
-    expect(procedure.markdown).toContain('occurrence_count');
-    expect(procedure.markdown).not.toContain('notice period');
-    expect(procedure.markdown).not.toContain('workspace-browse-sweep');
-    expect(procedure.markdown).toContain('app_tool(app:beeline:workflow)');
-    expect(procedure.markdown).toContain('report_feedback(action:fixed)');
-    expect(procedure.markdown).not.toMatch(/start_workflow|notify_feedback_fixed|load_workspace_skill/);
-    const after = await schedules();
-    expect(after.find((row) => row.id === UNRELATED_SCHEDULE)!.message).toBe(FEEDBACK_TRIAGE_SCHEDULE_PROMPT);
-    for (const row of after) {
-      const was = before.find((schedule) => schedule.id === row.id);
-      if (!was) continue;
-      expect(row.cadence).toEqual({ ...DAILY, expression:'0 7 * * *', timeZone: 'America/New_York' });
-      expect(row.next_run_at.getTime()).toBeGreaterThan(Date.now());
-    }
-    const versions = (await database.query<{ version: number; markdown: string }>(
-      `SELECT version.version,version.markdown FROM workspace_skills skill
-       JOIN workspace_skill_versions version ON version.skill_id=skill.id
-       WHERE skill.workspace_id=$1 AND skill.slug='feedback-triage-steps' ORDER BY version.version`, [WORKSPACE],
-    )).rows;
-    expect(versions.map((version) => version.markdown)).toEqual(['old procedure', FEEDBACK_TRIAGE_STEPS]);
-  });
-
-  it('refreshes seeded triage steps for latest-version counts when older markers are already recorded', async () => {
-    await backfillFeedbackTriageWorkflow(database);
-    await database.query(
-      `UPDATE workspace_skill_versions SET markdown='count every occurrence', content_hash=$2
-       WHERE skill_id=(SELECT id FROM workspace_skills WHERE workspace_id=$1 AND slug='feedback-triage-steps')`,
-      [WORKSPACE, '1'.repeat(64)],
-    );
-    await database.query(
-      `INSERT INTO workflow_backfills(name) VALUES('feedback-triage-prompt-cases-v1') ON CONFLICT DO NOTHING`,
-    );
-    await database.query(`DELETE FROM workflow_backfills WHERE name='feedback-triage-latest-count-v1'`);
-    await migrateData(database);
-    const procedure = (await database.query<{ markdown: string }>(
-      `SELECT version.markdown FROM workspace_skills skill
-       JOIN workspace_skill_versions version ON version.skill_id=skill.id AND version.version=skill.current_version
-       WHERE skill.workspace_id=$1 AND skill.slug='feedback-triage-steps'`,
-      [WORKSPACE],
-    )).rows[0]!;
-    expect(procedure.markdown).toBe(FEEDBACK_TRIAGE_STEPS);
-    expect(procedure.markdown).toContain('latest-version evidence');
   });
 
   it('leaves an interrupted backfill unmarked and allows an idempotent retry', async () => {

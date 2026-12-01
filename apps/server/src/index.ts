@@ -1,6 +1,6 @@
 import { closeInactiveCorners, nextCornerCloseDelay } from './corner-auto-close.js';
 import { foldThreadWorkStates, unifyWorkItemsAndThreads } from './work-board.js';
-import { workflowBackfillOnce } from './migrations/workflow-cleanup.js';
+import { workflowBackfillOnce } from './workflow-cleanup.js';
 import { DatabaseLockDiagnostics } from './database-lock-diagnostics.js';
 import { githubProviderKey } from './providers/index.js';
 import { installShutdown } from './shutdown.js';

@@ -35,7 +35,7 @@ import {setRoomEventSubscriptions,listAgentSubscriptions,deleteRoomSubscription}
 import {revokeDaemonCredentials} from './daemon-credential-lifetime.js';
 import {flushSentryWakes} from './sentry-wake.js';
 import {SENTRY_TRIAGE_ROOM} from './sentry-wake-source.js';
-import {normalizeLegacyWorkflowRuns,saveUnsavedWorkflowRunStatus} from './migrations/workflow-cleanup.js';
+import {normalizeLegacyWorkflowRuns,saveUnsavedWorkflowRunStatus} from './workflow-cleanup.js';
 import {createFreeAgentInWorkspace,freeAgentConfigFromEnv,FreeAgentService} from './free-agents.js';
 import { DEFAULT_FREE_AGENT_LIMITS } from './free-agent-limits.js';
 

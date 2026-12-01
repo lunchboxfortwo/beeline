@@ -135,24 +135,6 @@ CREATE TRIGGER turn_push_outbox AFTER UPDATE OF status ON agent_turns
 
 `;
 
-/** Idempotent migration-only catch-up; serving workers never scan history. */
-export async function backfillPushOutbox(database: SqlDatabase): Promise<void> {
-  const messages = await database.query<{ id: string }>(`
-    SELECT id FROM messages WHERE created_at>=now()-interval '1 hour'
-      AND presentation IS DISTINCT FROM 'activity' ORDER BY created_at,id
-  `);
-  for (let offset = 0; offset < messages.rows.length; offset += 100) {
-    await database.query(`SELECT enqueue_message_push(message) FROM messages message
-      WHERE id=ANY($1::text[])`, [messages.rows.slice(offset, offset + 100).map(row => row.id)]);
-  }
-  await database.query(`INSERT INTO push_outbox(message_id,device_token,expires_at)
-    SELECT notification.id,device.device_token,notification.created_at+interval '1 hour'
-    FROM workspace_join_notifications notification
-    JOIN workspace_join_notification_devices device ON device.notification_id=notification.id
-    WHERE notification.created_at>=now()-interval '1 hour' ON CONFLICT DO NOTHING`);
-}
-
-
 /* Count unread messages across the recipient's accessible conversations, using the Room cursor rule. */
 export function pushUnreadCountSql(viewer: string): string {
   return `(

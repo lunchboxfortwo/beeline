@@ -1,6 +1,6 @@
 import { startQueuedCommand, startQueuedTurn } from './test-fixtures/queued-turn.test-support.js';
 import { HelperDaemonService } from './test-fixtures/helper-daemon.js';
-import { normalizeLegacyWorkflowRuns, saveUnsavedWorkflowRunStatus } from './migrations/workflow-cleanup.js';
+import { normalizeLegacyWorkflowRuns, saveUnsavedWorkflowRunStatus } from './workflow-cleanup.js';
 import { workflowRunIsLiveSql, workflowRunStatusUnsavedSql } from './workflow-run-saved-status.js';
 import { listRoomWorkflowRuns, readWorkflowRun } from './workflow-run-views.js';
 import { activeWorkflowRunIds } from './workflow-admin.js';
