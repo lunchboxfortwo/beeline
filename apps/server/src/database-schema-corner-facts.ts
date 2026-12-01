@@ -255,6 +255,7 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS height integer CHECK (height IS NUL
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS thumbhash text;
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS preview_object_id uuid REFERENCES objects(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS objects_preview_object_idx ON objects(preview_object_id) WHERE preview_object_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS objects_preview_pending_idx ON objects(created_at ASC, id ASC) WHERE state='ready' AND thumbhash IS NULL;
 
 -- One row per swept object id, so the media read answers 410 Gone instead of 404.
 CREATE TABLE IF NOT EXISTS object_expirations (

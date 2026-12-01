@@ -559,15 +559,18 @@ CREATE SEQUENCE IF NOT EXISTS room_coverage_seq;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS coverage_seq bigint NOT NULL DEFAULT 0;
 ALTER TABLE messages ALTER COLUMN coverage_seq SET DEFAULT nextval('room_coverage_seq');
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS initial_coverage_seq bigint;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS prev_coverage_seq bigint;
 ALTER TABLE agent_turns ADD COLUMN IF NOT EXISTS coverage_seq bigint NOT NULL DEFAULT 0;
 ALTER TABLE agent_turns ALTER COLUMN coverage_seq SET DEFAULT nextval('room_coverage_seq');
 ALTER TABLE agent_turns ADD COLUMN IF NOT EXISTS initial_coverage_seq bigint;
+ALTER TABLE agent_turns ADD COLUMN IF NOT EXISTS prev_coverage_seq bigint;
 CREATE OR REPLACE FUNCTION room_bump_coverage_seq() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.initial_coverage_seq IS NULL THEN
     NEW.initial_coverage_seq := OLD.coverage_seq;
   END IF;
+  NEW.prev_coverage_seq := OLD.coverage_seq;
   NEW.coverage_seq := nextval('room_coverage_seq');
   RETURN NEW;
 END

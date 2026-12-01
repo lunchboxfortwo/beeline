@@ -626,11 +626,11 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
         turn_seq_sum: string;
         pre_visible_count: number;
         pre_tail_id: string | null;
-        pre_msg_seq_sum: string;
-        moved_pre_messages: number;
+        reconstructed_msg_seq_sum: string;
+        multi_edited_pre_messages: number;
         pre_turn_count: number;
-        pre_turn_seq_sum: string;
-        moved_pre_turns: number;
+        reconstructed_turn_seq_sum: string;
+        multi_edited_pre_turns: number;
         changed: Array<{
           kind: 'message' | 'turn';
           coverage_seq: string;
@@ -659,12 +659,22 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
              count(*) FILTER (
                WHERE COALESCE(m.initial_coverage_seq, m.coverage_seq) <= $3::bigint
              )::integer AS pre_visible_count,
-             COALESCE(SUM(m.coverage_seq) FILTER (WHERE m.coverage_seq <= $3::bigint), 0)::text AS pre_msg_seq_sum,
+             COALESCE(SUM(
+               CASE
+                 WHEN m.coverage_seq <= $3::bigint THEN m.coverage_seq
+                 WHEN m.initial_coverage_seq IS NOT NULL
+                   AND m.initial_coverage_seq <= $3::bigint
+                   AND m.prev_coverage_seq IS NOT NULL
+                   AND m.prev_coverage_seq <= $3::bigint THEN m.prev_coverage_seq
+                 ELSE 0
+               END
+             ), 0)::text AS reconstructed_msg_seq_sum,
              count(*) FILTER (
                WHERE m.initial_coverage_seq IS NOT NULL
                  AND m.initial_coverage_seq <= $3::bigint
                  AND m.coverage_seq > $3::bigint
-             )::integer AS moved_pre_messages
+                 AND (m.prev_coverage_seq IS NULL OR m.prev_coverage_seq > $3::bigint)
+             )::integer AS multi_edited_pre_messages
            FROM messages m
            WHERE EXISTS(SELECT 1 FROM authorized)
              AND m.room_id=$1
@@ -677,12 +687,22 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
              count(*) FILTER (
                WHERE COALESCE(t.initial_coverage_seq, t.coverage_seq) <= $3::bigint
              )::integer AS pre_turn_count,
-             COALESCE(SUM(t.coverage_seq) FILTER (WHERE t.coverage_seq <= $3::bigint), 0)::text AS pre_turn_seq_sum,
+             COALESCE(SUM(
+               CASE
+                 WHEN t.coverage_seq <= $3::bigint THEN t.coverage_seq
+                 WHEN t.initial_coverage_seq IS NOT NULL
+                   AND t.initial_coverage_seq <= $3::bigint
+                   AND t.prev_coverage_seq IS NOT NULL
+                   AND t.prev_coverage_seq <= $3::bigint THEN t.prev_coverage_seq
+                 ELSE 0
+               END
+             ), 0)::text AS reconstructed_turn_seq_sum,
              count(*) FILTER (
                WHERE t.initial_coverage_seq IS NOT NULL
                  AND t.initial_coverage_seq <= $3::bigint
                  AND t.coverage_seq > $3::bigint
-             )::integer AS moved_pre_turns
+                 AND (t.prev_coverage_seq IS NULL OR t.prev_coverage_seq > $3::bigint)
+             )::integer AS multi_edited_pre_turns
            FROM agent_turns t
            WHERE EXISTS(SELECT 1 FROM authorized)
              AND t.room_id=$1
@@ -726,11 +746,11 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
               AND ${visibleMessageSql('m')}
               AND COALESCE(m.initial_coverage_seq, m.coverage_seq) <= $3::bigint
             ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS pre_tail_id,
-           msg_cov.pre_msg_seq_sum,
-           msg_cov.moved_pre_messages,
+           msg_cov.reconstructed_msg_seq_sum,
+           msg_cov.multi_edited_pre_messages,
            turn_cov.pre_turn_count,
-           turn_cov.pre_turn_seq_sum,
-           turn_cov.moved_pre_turns,
+           turn_cov.reconstructed_turn_seq_sum,
+           turn_cov.multi_edited_pre_turns,
            COALESCE((SELECT jsonb_agg(jsonb_build_object(
              'kind', c.kind,
              'coverage_seq', c.coverage_seq::text,
@@ -760,10 +780,12 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
     const messagePreMismatch =
       row.pre_visible_count !== token.visibleCount ||
       row.pre_tail_id !== token.tailId ||
-      (row.moved_pre_messages === 0 && row.pre_msg_seq_sum !== token.msgSeqSum);
+      row.multi_edited_pre_messages > 0 ||
+      row.reconstructed_msg_seq_sum !== token.msgSeqSum;
     const turnPreMismatch =
       row.pre_turn_count !== token.turnCount ||
-      (row.moved_pre_turns === 0 && row.pre_turn_seq_sum !== token.turnSeqSum);
+      row.multi_edited_pre_turns > 0 ||
+      row.reconstructed_turn_seq_sum !== token.turnSeqSum;
     if (
       token.seq > currentSeq ||
       messagePreMismatch ||

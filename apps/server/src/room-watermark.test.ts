@@ -397,6 +397,55 @@ describe('coverageWatermark replay and per-viewer message-delta chatLinks', () =
       { type: 'subscribed', roomId: ROOM_PUBLIC, coverageWatermark: expect.any(String) },
     ]);
 
+    // 2d. Simultaneous late MVCC turn update BELOW token.seq AND another existing turn
+    //     advancing normally ABOVE token.seq: gap detection must stay active and emit watermark-gap.
+    await database.query(
+      `INSERT INTO agent_turns(room_id,request_id,agent_id,status)
+       VALUES($1,'req-late-concurrent',$2,'working'),($1,'req-normal-advance',$2,'working')`,
+      [ROOM_PUBLIC, AGENT],
+    );
+    // Insert a message so token.seq is strictly above req-late-concurrent's coverage_seq.
+    await database.query(
+      `INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'After two turns')`,
+      [hexId(12), ROOM_PUBLIC, VIEWER_A],
+    );
+    const beforeBothView = await phone.readRoom(ROOM_PUBLIC, VIEWER_A);
+    const beforeBothToken = openRoomWatermark(
+      beforeBothView!.coverageWatermark!,
+      ROOM_PUBLIC,
+      VIEWER_A,
+    )!;
+    // Late MVCC update on req-late-concurrent stays <= token.seq (advancing its coverage_seq to token.seq).
+    await database.query(`ALTER TABLE agent_turns DISABLE TRIGGER agent_turns_bump_coverage_seq`);
+    await database.query(
+      `UPDATE agent_turns SET status='complete', coverage_seq=$2
+       WHERE room_id=$1 AND request_id='req-late-concurrent'`,
+      [ROOM_PUBLIC, beforeBothToken.seq],
+    );
+    await database.query(`ALTER TABLE agent_turns ENABLE TRIGGER agent_turns_bump_coverage_seq`);
+    // Meanwhile, req-normal-advance advances normally ABOVE token.seq (putting it in changed + moved_pre_turns).
+    await database.query(
+      `UPDATE agent_turns SET status='complete'
+       WHERE room_id=$1 AND request_id='req-normal-advance'`,
+      [ROOM_PUBLIC],
+    );
+    const bothTurnsConn = await openSocket('token-a');
+    bothTurnsConn.socket.send(
+      JSON.stringify({
+        type: 'subscribe',
+        roomIds: [ROOM_PUBLIC],
+        roomStateProjections: true,
+        sinceWatermarks: { [ROOM_PUBLIC]: beforeBothView!.coverageWatermark! },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(bothTurnsConn.frames.some((f) => f.type === 'subscribed')).toBe(true);
+    });
+    expect(bothTurnsConn.frames.slice(0, 2)).toMatchObject([
+      { type: 'invalidate', roomId: ROOM_PUBLIC, reason: 'watermark-gap' },
+      { type: 'subscribed', roomId: ROOM_PUBLIC, coverageWatermark: expect.any(String) },
+    ]);
+
     // 3. Overflow (> 50 changes) -> watermark-gap before subscribed.
     for (let i = 1; i <= 51; i += 1) {
       await database.query(

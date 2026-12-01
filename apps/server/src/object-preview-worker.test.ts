@@ -376,7 +376,7 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     expect(freshRow.key.startsWith(`preview/${AGENT}/`)).toBe(true);
   });
 
-  it('bounds queued preview jobs and fetches object bytes only after a worker slot is available', async () => {
+  it('bounds queued preview memory, fetches bytes only on slot admission, and recovers deferred jobs from durable state', async () => {
     const getObjectSpy = vi.fn(async (key: string) => storage.getObject(key));
     const spyStorage = {
       ...storage.asStorage(),
@@ -388,8 +388,11 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
       releaseFirst = resolve;
     });
     let startedCount = 0;
+    let maxObservedQueue = 0;
+    let boundedScheduler!: ObjectPreviewScheduler;
     const fakeWorker = {
       generate: vi.fn(async () => {
+        maxObservedQueue = Math.max(maxObservedQueue, boundedScheduler.queuedCount);
         startedCount += 1;
         if (startedCount === 1) await firstBlocked;
         return { width: 100, height: 100, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=' };
@@ -397,8 +400,8 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
       close: vi.fn(async () => undefined),
     } as unknown as ObjectPreviewWorker;
 
-    // 1 active slot + 2 queued slots = at most 3 total jobs accepted from a burst of 6.
-    const boundedScheduler = new ObjectPreviewScheduler(
+    // 1 active slot + 2 bounded in-memory queue slots; burst of 6 uploads overflows the queue.
+    boundedScheduler = new ObjectPreviewScheduler(
       database,
       spyStorage,
       objects,
@@ -435,21 +438,36 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
         title: `burst-${i}.png`,
         kind: 'media',
       });
+      maxObservedQueue = Math.max(maxObservedQueue, boundedScheduler.queuedCount);
     }
+
+    // In-memory queue stays strictly within maxQueueSize (2) even under a burst of 6.
+    expect(boundedScheduler.queuedCount).toBe(2);
 
     // Wait until the single admitted worker slot has fetched bytes for job 0.
     await vi.waitFor(() => {
       expect(getObjectSpy).toHaveBeenCalledTimes(1);
     });
-    // Queued jobs MUST NOT have fetched bytes yet.
+    // Queued and deferred jobs MUST NOT have fetched bytes yet.
     expect(getObjectSpy).toHaveBeenCalledTimes(1);
 
     releaseFirst();
     await boundedScheduler.drain();
 
-    // Only the 1 active + 2 bounded queued jobs ever ran; 3 burst overflow jobs were dropped.
-    expect(getObjectSpy).toHaveBeenCalledTimes(3);
-    expect(fakeWorker.generate).toHaveBeenCalledTimes(3);
+    // Queue never exceeded its in-memory bound, yet all 6 uploads (including the 3
+    // deferred while the queue was full) were recovered from `objects` and previewed.
+    expect(maxObservedQueue).toBeLessThanOrEqual(2);
+    expect(boundedScheduler.queuedCount).toBe(0);
+    expect(getObjectSpy).toHaveBeenCalledTimes(6);
+    expect(fakeWorker.generate).toHaveBeenCalledTimes(6);
+    const stamped = await database.query<{ id: string; thumbhash: string | null }>(
+      `SELECT id::text AS id, thumbhash FROM objects WHERE id = ANY($1::uuid[])`,
+      [ids],
+    );
+    expect(stamped.rows).toHaveLength(6);
+    for (const row of stamped.rows) {
+      expect(row.thumbhash).toBe('IQgGFYIHd3h4d3d4eHeHeHg=');
+    }
   });
 
   it('executes preview decoding behind an OS network-denied boundary with empty env and fails closed when unavailable', async () => {

@@ -4,6 +4,7 @@ import type { LiveHub } from './live.js';
 import type { ObjectStorage } from './object-storage.js';
 import { finishLiveClose } from './shutdown.js';
 import {
+  DOCUMENT_PREVIEW_MIME_TYPES,
   isPreviewableMimeType,
   PREVIEW_DEFAULT_TIMEOUT_MS,
   PREVIEW_MAX_CONCURRENCY,
@@ -20,6 +21,8 @@ export { isPreviewableMimeType, rgbaToThumbHash, sanitizeSvgForPreview };
 
 const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
 const BOUNDARY_PROBE_TIMEOUT_MS = 2_000;
+const MAX_FAILED_OBJECT_IDS = 512;
+const PREVIEWABLE_MIME_LIST = [...RASTER_PREVIEW_MIME_TYPES, ...DOCUMENT_PREVIEW_MIME_TYPES];
 
 export interface PreviewExecutionBoundary {
   readonly kind: 'unshare' | 'bwrap' | 'sandbox-exec';
@@ -389,6 +392,9 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
   readonly #queuedIds = new Set<string>();
   readonly #activeIds = new Set<string>();
   readonly #activeTasks = new Set<Promise<void>>();
+  readonly #failedIds = new Set<string>();
+  #hasDeferred = false;
+  #refillTask: Promise<void> | null = null;
   #closed = false;
 
   constructor(
@@ -408,15 +414,32 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     this.#ownsWorker = !worker;
   }
 
+  /** Current number of jobs waiting in the bounded in-memory queue. */
+  get queuedCount(): number {
+    return this.#queue.length;
+  }
+
   schedule(job: ObjectPreviewJob): void {
     if (this.#closed || !isPreviewableMimeType(job.mimeType)) return;
     if (this.#activeIds.has(job.objectId) || this.#queuedIds.has(job.objectId)) return;
+    this.#failedIds.delete(job.objectId);
     if (this.#activeIds.size >= this.#maxConcurrency && this.#queue.length >= this.#maxQueueSize) {
+      // Keep the in-memory queue strictly bounded; durable `objects` rows with
+      // `thumbhash IS NULL` will be recovered as worker capacity frees up.
+      this.#hasDeferred = true;
       return;
     }
     this.#queuedIds.add(job.objectId);
     this.#queue.push(job);
     this.#pump();
+  }
+
+  #rememberFailed(objectId: string): void {
+    if (this.#failedIds.size >= MAX_FAILED_OBJECT_IDS) {
+      const oldest = this.#failedIds.values().next().value;
+      if (oldest) this.#failedIds.delete(oldest);
+    }
+    this.#failedIds.add(objectId);
   }
 
   #pump(): void {
@@ -430,6 +453,78 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         this.#pump();
       });
       this.#activeTasks.add(task);
+    }
+    if (
+      !this.#closed &&
+      this.#hasDeferred &&
+      !this.#refillTask &&
+      (this.#activeIds.size < this.#maxConcurrency || this.#queue.length < this.#maxQueueSize)
+    ) {
+      this.#refillTask = this.#refillFromDurable().finally(() => {
+        this.#refillTask = null;
+        if (!this.#closed && (this.#queue.length > 0 || this.#hasDeferred)) {
+          this.#pump();
+        }
+      });
+    }
+  }
+
+  async #refillFromDurable(): Promise<void> {
+    if (this.#closed) return;
+    const freeSlots = Math.max(
+      this.#maxConcurrency - this.#activeIds.size,
+      this.#maxQueueSize - this.#queue.length,
+    );
+    if (freeSlots <= 0) return;
+    const excludedIds = [...this.#activeIds, ...this.#queuedIds, ...this.#failedIds];
+    try {
+      const rows = (
+        await this.database.query<{
+          id: string;
+          owner_id: string;
+          mime: string;
+          title: string | null;
+          kind: 'media' | 'artifact';
+        }>(
+          `SELECT id::text AS id, owner_id, mime, title, kind
+           FROM objects
+           WHERE state='ready'
+             AND thumbhash IS NULL
+             AND expires_at > now()
+             AND key NOT LIKE 'preview/%'
+             AND split_part(lower(trim(mime)), ';', 1) = ANY($1::text[])
+             AND id::text <> ALL($2::text[])
+           ORDER BY created_at ASC, id ASC
+           LIMIT $3`,
+          [PREVIEWABLE_MIME_LIST, excludedIds, freeSlots + 1],
+        )
+      ).rows;
+      if (this.#closed) return;
+      const moreWaiting = rows.length > freeSlots;
+      this.#hasDeferred = moreWaiting;
+      for (const row of rows.slice(0, freeSlots)) {
+        if (this.#activeIds.has(row.id) || this.#queuedIds.has(row.id)) continue;
+        if (this.#activeIds.size >= this.#maxConcurrency && this.#queue.length >= this.#maxQueueSize) {
+          this.#hasDeferred = true;
+          break;
+        }
+        this.#queuedIds.add(row.id);
+        this.#queue.push({
+          objectId: row.id,
+          ownerId: row.owner_id,
+          mimeType: row.mime,
+          title: row.title ?? 'upload',
+          kind: row.kind,
+        });
+      }
+    } catch (error) {
+      this.#hasDeferred = false;
+      if (!this.#closed) {
+        console.warn(
+          '[object-preview] deferred preview recovery query failed',
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     }
   }
 
@@ -457,14 +552,20 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
       }
 
       const bytes = this.storage ? await this.storage.getObject(existing.key) : undefined;
-      if (!bytes?.byteLength || this.#closed) return;
+      if (!bytes?.byteLength || this.#closed) {
+        if (!this.#closed) this.#rememberFailed(job.objectId);
+        return;
+      }
 
       const generated = await this.#worker.generate({
         bytes,
         mimeType: job.mimeType,
         title: job.title,
       });
-      if (!generated || this.#closed) return;
+      if (!generated || this.#closed) {
+        if (!this.#closed) this.#rememberFailed(job.objectId);
+        return;
+      }
 
       let previewObjectId: string | null = null;
       if (generated.preview) {
@@ -517,6 +618,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
       }
     } catch (error) {
       if (!this.#closed) {
+        this.#rememberFailed(job.objectId);
         console.warn(
           '[object-preview] background preview generation failed',
           error instanceof Error ? error.message : String(error),
@@ -526,14 +628,20 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
   }
 
   async drain(): Promise<void> {
-    while (this.#activeTasks.size > 0 || (!this.#closed && this.#queue.length > 0)) {
-      if (this.#activeTasks.size === 0) this.#pump();
-      await Promise.all([...this.#activeTasks]);
+    while (
+      this.#activeTasks.size > 0 ||
+      this.#refillTask !== null ||
+      (!this.#closed && (this.#queue.length > 0 || this.#hasDeferred))
+    ) {
+      if (this.#activeTasks.size === 0 && !this.#refillTask) this.#pump();
+      if (this.#refillTask) await this.#refillTask;
+      if (this.#activeTasks.size > 0) await Promise.all([...this.#activeTasks]);
     }
   }
 
   async close(): Promise<void> {
     this.#closed = true;
+    this.#hasDeferred = false;
     this.#queue.length = 0;
     this.#queuedIds.clear();
     if (this.#ownsWorker) {
