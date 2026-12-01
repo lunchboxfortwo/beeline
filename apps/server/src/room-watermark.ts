@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 
 export interface RoomWatermarkPayload {
   readonly v: 1;
@@ -26,7 +26,7 @@ function aad(roomId: string, viewerId: string): Buffer {
   return Buffer.from(`${roomId}:${viewerId}`, 'utf8');
 }
 
-/** Seal a viewer-and-room-scoped coverage watermark with AES-256-GCM. */
+/** Seal a viewer-and-room-scoped coverage watermark with AES-256-GCM (deterministic SIV). */
 export function sealRoomWatermark(
   payload: RoomWatermarkPayload,
   roomId: string,
@@ -34,9 +34,7 @@ export function sealRoomWatermark(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const key = watermarkKey(env);
-  const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  cipher.setAAD(aad(roomId, viewerId));
+  const associatedData = aad(roomId, viewerId);
   const plaintext = Buffer.from(
     JSON.stringify({
       v: 1,
@@ -46,6 +44,17 @@ export function sealRoomWatermark(
     }),
     'utf8',
   );
+  // Derive a synthetic IV from key + AAD + plaintext so identical snapshots
+  // seal to the same opaque token while distinct states get unique 96-bit IVs.
+  const iv = createHmac('sha256', key)
+    .update('beeline-room-watermark-siv-v1:')
+    .update(associatedData)
+    .update('\0')
+    .update(plaintext)
+    .digest()
+    .subarray(0, IV_BYTES);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(associatedData);
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const tag = cipher.getAuthTag();
   return Buffer.concat([iv, tag, ciphertext]).toString('base64url');

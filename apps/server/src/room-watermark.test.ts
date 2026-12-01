@@ -36,6 +36,16 @@ describe('room coverage watermark crypto', () => {
     );
     expect(token.length).toBeGreaterThan(20);
     expect(token.length).toBeLessThanOrEqual(512);
+    // Identical snapshots seal deterministically; any state or scope change yields a distinct token.
+    expect(
+      sealRoomWatermark({ v: 1, seq: 42, visibleCount: 7, tailId: hexId(7) }, ROOM_PUBLIC, VIEWER_A, env),
+    ).toBe(token);
+    expect(
+      sealRoomWatermark({ v: 1, seq: 43, visibleCount: 7, tailId: hexId(7) }, ROOM_PUBLIC, VIEWER_A, env),
+    ).not.toBe(token);
+    expect(
+      sealRoomWatermark({ v: 1, seq: 42, visibleCount: 7, tailId: hexId(7) }, ROOM_PUBLIC, VIEWER_B, env),
+    ).not.toBe(token);
     expect(openRoomWatermark(token, ROOM_PUBLIC, VIEWER_A, env)).toEqual({
       v: 1,
       seq: 42,
