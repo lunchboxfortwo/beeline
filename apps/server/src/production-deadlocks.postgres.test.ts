@@ -888,6 +888,42 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
       await first.query('DELETE FROM room_push_views WHERE room_id=$1', [blockedVsOverlay.threadId]);
       await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [blockedVsOverlay.threadId]);
     }
+
+    // 5. Target-change proofs: handle/membership changes after lockTaggedRestartTarget
+    //    never acquire a new place lock after row locks (no prelock -> target, or target swap).
+    const otherAgent = 'c'.repeat(64);
+    await first.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Other','otherbee') ON CONFLICT(id) DO UPDATE SET handle='otherbee'`, [otherAgent]);
+    await first.query(`INSERT INTO agents(agent_id,owner_id,machine_id) VALUES($1,$2,'machine') ON CONFLICT DO NOTHING`, [otherAgent, owner]);
+    await first.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$2,'member'),($1,$3,$2,'member') ON CONFLICT DO NOTHING`, [workspace, otherAgent, room]);
+    const targetChange = await seedThreadTurn();
+    try {
+      await first.query(`UPDATE identities SET handle='absentbee' WHERE id=$1`, [agent]);
+      const noPrelockSql: string[] = [];
+      const pausedNoPrelock = pauseAfterSql(first, 'beeline_workspace_handle(agent.agent_id', async () => {
+        await second.query(`UPDATE identities SET handle='lockbee' WHERE id=$1`, [agent]);
+      });
+      await expect(new PhoneService(recordSql(pausedNoPrelock, noPrelockSql), 'http://test').execute(
+        'sendRoomMessage', { roomId: targetChange.threadId, text: '@lockbee restart' }, owner,
+      )).rejects.toMatchObject({ status: 409, message: expect.stringContaining('agent restart target changed') });
+      expect(noPrelockSql.filter((sql) => sql === AGENT_PLACE_LOCK_SQL)).toHaveLength(0);
+
+      const swapSql: string[] = [];
+      const pausedSwap = pauseAfterSql(first, AGENT_PLACE_LOCK_SQL, async () => {
+        await second.query(`UPDATE identities SET handle='formerbee' WHERE id=$1`, [agent]);
+        await second.query(`UPDATE workspace_handles SET handle='lockbee' WHERE workspace_id=$1 AND identity_id=$2`, [workspace, otherAgent]);
+      });
+      await expect(new PhoneService(recordSql(pausedSwap, swapSql), 'http://test').execute(
+        'sendRoomMessage', { roomId: targetChange.threadId, text: '@lockbee restart' }, owner,
+      )).rejects.toMatchObject({ status: 409, message: expect.stringContaining('agent restart target changed') });
+      expect(swapSql.filter((sql) => sql === AGENT_PLACE_LOCK_SQL)).toHaveLength(1);
+      expect(swapSql.findIndex(isRowLockOrWrite)).toBeGreaterThan(swapSql.indexOf(AGENT_PLACE_LOCK_SQL));
+    } finally {
+      await first.query(`UPDATE identities SET handle='lockbee' WHERE id=$1`, [agent]);
+      await first.query(`DELETE FROM memberships WHERE identity_id=$1`, [otherAgent]);
+      await first.query(`DELETE FROM agents WHERE agent_id=$1`, [otherAgent]);
+      await first.query(`DELETE FROM identities WHERE id=$1`, [otherAgent]);
+      await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [targetChange.threadId]);
+    }
   });
 
   it('place-reset-deadlock: deadlockObservation captures redacted 200-char blocking SQL and fingerprint on real 40P01', async () => {

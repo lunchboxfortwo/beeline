@@ -38,7 +38,9 @@ export function diagnosticSql(sql: string): string {
       }
       result += '?';
     } else {
-      const dollar = rest.match(/^\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$/)?.[0];
+      // Match PostgreSQL's scan.l dolqdelim: ASCII letters/underscore or any
+      // non-ASCII UTF-8 character may start/continue a dollar-quote tag.
+      const dollar = rest.match(/^\$(?:[A-Za-z_\u0080-\u{10FFFF}][A-Za-z0-9_\u0080-\u{10FFFF}]*)?\$/u)?.[0];
       if (dollar) {
         const end = sql.indexOf(dollar, i + dollar.length);
         i = end < 0 ? sql.length : end + dollar.length;

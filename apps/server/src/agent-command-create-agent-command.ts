@@ -1,4 +1,5 @@
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
+import { CommandRefusalError } from './command-refusal.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { AGENT_SIGN_IN_SERVICE_LABELS, agentSignInUsesKey, isAgentSignInHarness } from '@beeline/api-contract/daemon';
 import { createHash } from 'node:crypto';
@@ -194,8 +195,11 @@ export async function routeTaggedLifecycleCommand(
     return true;
   }
 
+  // Never acquire a new place lock after queueMessage has taken row locks.
+  // If membership or handles changed after lockTaggedRestartTarget, roll back
+  // cleanly rather than inverting row locks against agent-place.
   if (prelockedRestartAgentId !== target.agent_id)
-    await lockAgentPlace(db, target.agent_id, source.room_id);
+    throw new CommandRefusalError('agent restart target changed; resend the command', 409);
   const reset = await append({
     roomId: source.room_id,
     agentId: target.agent_id,

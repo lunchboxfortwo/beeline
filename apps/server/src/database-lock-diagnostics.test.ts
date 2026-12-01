@@ -6,6 +6,8 @@ import { queryFingerprint } from './query-profile.js';
 it.each([
   ["SELECT 'body', E'escaped\\\'secret', 123, $2 -- secret\nFROM messages", 'SELECT ?, E?, ?, ? FROM messages'],
   ['SELECT $$body$$, $tag$secret$tag$, "private identifier" /* secret /* nested */ tail */ FROM messages', 'SELECT ?, ?, ? FROM messages'],
+  ['SELECT $é$private secret$é$, $タグ_1$another secret$タグ_1$, $🚀$emoji secret$🚀$ FROM messages', 'SELECT ?, ?, ? FROM messages'],
+  ['SELECT $é$truncated non-ascii secret', 'SELECT ?'],
   ["SELECT 'truncated secret", 'SELECT ?'],
   ['SELECT $tag$truncated secret', 'SELECT ?'],
   ['SELECT 1 /* truncated secret', 'SELECT ?'],
@@ -89,8 +91,8 @@ it.each([undefined, 42])('reports unavailable observation without leaking or rep
 
 it('records redacted, 200-char-bounded blocking query text and fingerprint in deadlockObservation', async () => {
   const padding = Array.from({ length: 30 }, (_, index) => `col_${index}`).join(', ');
-  const firstSql = `SELECT ${padding} FROM agent_commands WHERE id='private-secret-one' AND text='another-secret-alpha' FOR UPDATE`;
-  const secondSql = `SELECT ${padding} FROM agent_commands WHERE id='private-secret-two' AND text='another-secret-beta' FOR UPDATE`;
+  const firstSql = `SELECT ${padding} FROM agent_commands WHERE id=$é$private-secret-one$é$ AND text='another-secret-alpha' FOR UPDATE`;
+  const secondSql = `SELECT ${padding} FROM agent_commands WHERE id=$タグ$private-secret-two$タグ$ AND text='another-secret-beta' FOR UPDATE`;
   expect(diagnosticSql(firstSql).length).toBeGreaterThan(200);
   const query = vi.fn()
     .mockResolvedValueOnce({
@@ -162,5 +164,22 @@ it('records redacted, 200-char-bounded blocking query text and fingerprint in de
     for (const secret of ['private-secret-one', 'private-secret-two', 'another-secret-alpha', 'another-secret-beta']) {
       expect(serialized).not.toContain(secret);
     }
+
+    // Short non-ASCII dollar-quoted body within the 200-char blocker prefix is also redacted.
+    vi.advanceTimersByTime(150);
+    query.mockResolvedValueOnce({
+      rows: [{
+        waiting_pid: 42, blocking_pid: 46,
+        blocking_query: "SELECT $é$inline-non-ascii-secret$é$ FROM messages WHERE body=$タグ_1$second-secret$タグ_1$",
+        blocking_query_id: '5197668243256495977', blocking_state: 'active', transaction_age_ms: 120,
+      }],
+    });
+    const dollarObservation = await run();
+    expect(dollarObservation!.blockers[0]).toMatchObject({
+      query: 'SELECT ? FROM messages WHERE body=?',
+      queryFingerprint: queryFingerprint('SELECT ? FROM messages WHERE body=?'),
+    });
+    expect(JSON.stringify(dollarObservation)).not.toContain('inline-non-ascii-secret');
+    expect(JSON.stringify(dollarObservation)).not.toContain('second-secret');
   } finally { vi.useRealTimers(); }
 });
