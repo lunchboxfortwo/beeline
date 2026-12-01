@@ -183,7 +183,7 @@ SELECT 'github','local-chat-jitter-sender',id,'https://github.com','beeline','ch
 FROM identities WHERE handle='web-rig-peer';
 
 INSERT INTO messages(id,room_id,author_id,text,created_at)
-SELECT md5('chat-jitter-history-' || r.id || n), r.id, r.created_by,
+SELECT encode(sha256(convert_to('chat-jitter-history-' || r.id || n, 'UTF8')), 'hex'), r.id, r.created_by,
   'Jitter history row ' || n || E'\n\n' ||
     repeat(E'This fixture paragraph gives the reader a stable row to anchor.\n\n', 5),
   now() - interval '10 minutes' + n * interval '1 second'
