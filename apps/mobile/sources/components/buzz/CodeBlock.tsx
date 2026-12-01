@@ -122,11 +122,7 @@ export function CodeBlock({
           </T>
           {copy}
         </XStack>
-      ) : (
-        <YStack position="absolute" top="1" right="2" zIndex={1} pointerEvents="box-none">
-          {copy}
-        </YStack>
-      )}
+      ) : null}
       {long && routed ? (
         <YStack
           accessibilityLabel={`Open ${sheetTitle}, ${hidden}`}
@@ -147,7 +143,14 @@ export function CodeBlock({
           </XStack>
         </YStack>
       ) : (
-        body
+        <XStack alignItems="flex-start" minWidth={0} testID="code-short-row">
+          <YStack flex={1} minWidth={0} testID="code-short-body">
+            {body}
+          </YStack>
+          <YStack flexShrink={0} testID="code-short-copy">
+            {copy}
+          </YStack>
+        </XStack>
       )}
     </YStack>
   );
