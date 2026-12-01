@@ -18,10 +18,9 @@ import {
   type ViewToken,
 } from 'react-native';
 import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
-import type { SharedValue } from 'react-native-reanimated';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { YStack } from 'tamagui';
-import { AndroidChatScrollView, IOSChatScrollView, hasAndroidChatChrome } from '@/ui/grammar-chat-keyboard';
+import { AndroidChatScrollView } from '@/ui/grammar-chat-keyboard';
 import { ContainedList } from '@/ui/grammar';
 import { normalizeContentContainerStyle } from './room-send-list-layout';
 import { isScrollKey, type TranscriptLanding } from './transcript-landing';
@@ -162,7 +161,6 @@ type Props = Omit<
   /** Transcript rows in chronological order (`[oldest, ..., newest]`). */
   data: ChatDisplayMessage[];
   preview: RoomSendPreview;
-  extraContentPadding?: SharedValue<number>;
   keyboardOffset?: number;
   keyboardPinThreshold?: number;
   onVisibleHeightChange?: (height: number) => void;
@@ -214,8 +212,9 @@ function renderSlot(
  * `@shopify/flash-list` v2.
  *
  * Rows, offsets, row layouts, and slots operate in chronological coordinates
- * end-to-end (`0` = oldest/top, `maxOffset` = newest/bottom). Native keyboard
- * and composer chrome deltas are owned by `KeyboardChatScrollView`, while a
+ * end-to-end (`0` = oldest/top, `maxOffset` = newest/bottom). The composer sits
+ * below the list, so native keyboard lift alone is owned by
+ * `KeyboardChatScrollView`, while a
  * single synchronous `onCommitLayoutEffect` handles tail pinning and list-level
  * collapse anchor preservation.
  */
@@ -223,7 +222,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   {
     data,
     preview,
-    extraContentPadding,
     onVisibleHeightChange,
     keyboardOffset,
     keyboardPinThreshold,
@@ -280,6 +278,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   // clamp the scroll offset and pull everything above the collapse down. It
   // trims smoothly as the reader scrolls away from the tail, strictly from
   // below the viewport.
+  // Native lists ride the keyboard; rows behind it are outside the reader's viewport.
+  const nativeKeyboard = Platform.OS !== 'web';
   const [tailSlack, setTailSlack] = useState(0);
   const tailSlackRef = useRef(0);
   tailSlackRef.current = tailSlack;
@@ -358,6 +358,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const nativeScrollYRef = useRef(0);
   const mvcpShiftPendingRef = useRef(false);
   const userGesturingRef = useRef(false);
+  const committedViewportHeightRef = useRef(0);
   const committedContentHeightRef = useRef(0);
   const committedChildHeightRef = useRef(0);
   const committedRowSignatureRef = useRef(rowSignature);
@@ -724,7 +725,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         );
       }
       callbacksRef.current.onScroll?.(mapped, { layoutLag: layoutLag || skipSlackTrim });
-      if (extraContentPadding) {
+      if (nativeKeyboard) {
         if (keyboardPinThreshold !== undefined && !heldLanding) {
           setReadingHistory(!layoutLag && !skipSlackTrim && rawTailDistance > keyboardPinThreshold);
         }
@@ -732,7 +733,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       }
     },
     [
-      extraContentPadding,
+      nativeKeyboard,
       getBaseContentHeight,
       holdLanding,
       keyboardPinThreshold,
@@ -862,9 +863,12 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     const contentHeight = getContentHeight();
     const changed = Math.abs(committedContentHeightRef.current - contentHeight) > 0.5;
     committedContentHeightRef.current = contentHeight;
+    // The composer shares the column, so a taller composer is a shorter list.
+    const resized = Math.abs(committedViewportHeightRef.current - viewportHeightRef.current) > 0.5;
+    committedViewportHeightRef.current = viewportHeightRef.current;
     if (
       !absorbedShrink &&
-      (!extraContentPadding || changed) &&
+      (!nativeKeyboard || changed || resized) &&
       callbacksRef.current.pinTailOnLayout?.()
     ) {
       if (changed) mvcpShiftPendingRef.current = true;
@@ -874,7 +878,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     if (!absorbedShrink) holdLanding();
     if (rows.length > 0 && childHeight > 0) setOpeningHintDone(true);
   }, [
-    extraContentPadding,
+    nativeKeyboard,
     getBaseContentHeight,
     getContentHeight,
     getViewportHeight,
@@ -888,14 +892,14 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       viewableItems: ViewToken<ChatDisplayMessage>[];
       changed: ViewToken<ChatDisplayMessage>[];
     }) => {
-      if (extraContentPadding) {
+      if (nativeKeyboard) {
         candidates.current = info.viewableItems;
         publishVisible();
       } else {
         callbacksRef.current.onViewableItemsChanged?.(info);
       }
     },
-    [extraContentPadding, publishVisible],
+    [nativeKeyboard, publishVisible],
   );
 
   const getItemType = useCallback(
@@ -939,7 +943,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     );
   }, [ListFooterComponent, handleFooterLayout, tailSlack]);
 
-  const nativeChrome = Platform.OS === 'android' && hasAndroidChatChrome && !!extraContentPadding;
   // First-render hint only, resolved from the landing id against the rows of
   // this render.
   let initialScrollIndex: number | undefined;
@@ -953,21 +956,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       list={FlashList<ChatDisplayMessage>}
       container={container}
       {...props}
-      {...(Platform.OS !== 'web' && {
+      {...(nativeKeyboard && {
         renderScrollComponent: KeyboardChatScrollView,
-        ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView, chromePadding: extraContentPadding }),
-        ...(Platform.OS === 'ios' && extraContentPadding && {
-          ScrollViewComponent: IOSChatScrollView, chromePadding: extraContentPadding, keyboardOffset, readingHistory,
-        }),
+        ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView }),
         keyboardLiftBehavior: readingHistory ? 'never' : 'whenAtEnd',
         inverted: false,
         offset: keyboardOffset,
-        extraContentPadding,
-        ...(nativeChrome ? {
-          freeze: true,
-          chromePinThreshold: keyboardPinThreshold,
-          onNativeChromeInset: onContentInsetChange,
-        } : { onContentInsetChange }),
+        onContentInsetChange,
       })}
       ref={flashListRef}
       data={chronologicalData}

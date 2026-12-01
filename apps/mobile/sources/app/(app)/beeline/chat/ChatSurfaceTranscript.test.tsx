@@ -123,10 +123,8 @@ it('keeps phone transcript non-inverted through draft replacement and arrivals, 
     scrollController, starPrompt: { prompt: null },
     renderItem: ({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>,
   } as unknown as Props;
-  const chromeHeight = { value: 62 } as NonNullable<Props['chromeHeight']>;
-  act(() => { renderer = create(<ChatSurfaceTranscript {...props} chromeHeight={chromeHeight} />); });
-  expect(renderer.root.findByType('RoomSendList').props.extraContentPadding).toBe(chromeHeight);
-  expect(renderer.root.findByType('KeyboardChatControls').props.chromeHeight).toBe(chromeHeight);
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+  expect(renderer.root.findAllByType('KeyboardChatControls')).toHaveLength(1);
   for (const messages of [props.transcriptMessages, [...history, row('committed')], [...history, row('committed'), row('next-draft')]]) {
     act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={messages} />));
     const list = renderer.root.findByType('RoomSendList');

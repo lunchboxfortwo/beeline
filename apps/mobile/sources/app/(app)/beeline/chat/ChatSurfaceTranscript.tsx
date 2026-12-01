@@ -10,12 +10,10 @@ import { phoneTranscriptTailPadding } from '@/buzz/room-scroll-follow';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
 import { TranscriptScrubber } from '@/components/buzz/TranscriptScrubber';
-import type { SharedValue } from 'react-native-reanimated';
 import { KeyboardChatControls, DesktopScroll, ListPad } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
-  chromeHeight?: SharedValue<number>;
   keyboardOffset?: number;
   desktopTranscript: boolean;
   setDesktopScrollNode: (node: HTMLElement | null) => void;
@@ -61,7 +59,6 @@ type Props = {
 };
 
 export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
-  chromeHeight,
   keyboardOffset,
   desktopTranscript,
   setDesktopScrollNode,
@@ -197,7 +194,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
               ) : (
                 <ListPad
                   list={RoomSendList}
-                  extraContentPadding={chromeHeight}
                   keyboardOffset={keyboardOffset}
                   keyboardPinThreshold={TAIL_PIN_THRESHOLD}
                   x="4"
@@ -349,6 +345,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   }
                 />
               )}
-              {chromeHeight ? <KeyboardChatControls chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>{controls}</KeyboardChatControls> : controls}
+              {native ? <KeyboardChatControls keyboardOffset={keyboardOffset}>{controls}</KeyboardChatControls> : controls}
             </YStack>);
 });

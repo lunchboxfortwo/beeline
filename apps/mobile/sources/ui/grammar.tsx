@@ -707,7 +707,6 @@ export function ListPad<P extends object>({ list: List, x = '0', y = '0', top, e
     return <List {...(rest as unknown as P)} {...pad} />;
 }
 /** The native transcript scroll host shares the available height with its parent. */
-export const CHAT_SCROLL_HOST_LAYOUT = { style: { flexGrow: 1, flexShrink: 1 } } as const;
 
 const LIST_GROW = { flexGrow: 1 } as const;
 
