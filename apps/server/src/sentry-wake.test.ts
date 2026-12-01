@@ -8,7 +8,7 @@ import { createBeelineServer, type ServerOptions } from './server.js';
 import { LiveHub } from './live.js';
 import { flushSentryWakes, sentryWakeAgentFromEnv } from './sentry-wake.js';
 import { createAgentCommand, type CommandRow } from './agent-command.js';
-import { seedSentryDigestAuthority } from './migrations/sentry-digest-authority.js';
+import { seedSentryDigestAuthority } from './sentry-digest-authority.js';
 import { DaemonService } from './daemon-service.js';
 import { startQueuedTurn } from './test-fixtures/queued-turn.test-support.js';
 import { stubMemoryEmbeddings } from './test-fixtures/memory-embeddings.test-support.js';

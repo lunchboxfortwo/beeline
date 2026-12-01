@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { queryFingerprint, QueryProfiler } from './query-profile.js';
 import { DatabaseBackgroundWork } from './database-background-work.js';
 import { migrate, migrateData } from './database-migrate.js';
-import { backfillSquireApprovalExpiry, keywordsFromBody, retireStandingPreferences, MESSAGE_SEARCH_BACKFILL_BATCH, backfillMessageSearchDocuments, backfillConnectorMachineId, compactWebhookDeliveries, compactPushClaims, backfillInstitutionalMemoryRollout, backfillPerItemEventSubscriptions, backfillCornerOwed, measureDatabase, measureDatabaseBreakdown } from './database-backfill-squire-approval-expiry.js';
+import { backfillSquireApprovalExpiry, keywordsFromBody, MESSAGE_SEARCH_BACKFILL_BATCH, backfillMessageSearchDocuments, backfillConnectorMachineId, compactPushClaims, backfillInstitutionalMemoryRollout, backfillPerItemEventSubscriptions, backfillCornerOwed, measureDatabase, measureDatabaseBreakdown } from './database-backfill-squire-approval-expiry.js';
 
 
 
@@ -663,11 +663,9 @@ export { migrate } from './database-migrate.js';
 export { migrateData } from './database-migrate.js';
 export { backfillSquireApprovalExpiry } from './database-backfill-squire-approval-expiry.js';
 export { keywordsFromBody } from './database-backfill-squire-approval-expiry.js';
-export { retireStandingPreferences } from './database-backfill-squire-approval-expiry.js';
 export { MESSAGE_SEARCH_BACKFILL_BATCH } from './database-backfill-squire-approval-expiry.js';
 export { backfillMessageSearchDocuments } from './database-backfill-squire-approval-expiry.js';
 export { backfillConnectorMachineId } from './database-backfill-squire-approval-expiry.js';
-export { compactWebhookDeliveries } from './database-backfill-squire-approval-expiry.js';
 export { compactPushClaims } from './database-backfill-squire-approval-expiry.js';
 export { backfillInstitutionalMemoryRollout } from './database-backfill-squire-approval-expiry.js';
 export { backfillPerItemEventSubscriptions } from './database-backfill-squire-approval-expiry.js';
@@ -675,4 +673,4 @@ export { backfillCornerOwed } from './database-backfill-squire-approval-expiry.j
 export { measureDatabase } from './database-backfill-squire-approval-expiry.js';
 export { measureDatabaseBreakdown } from './database-backfill-squire-approval-expiry.js';
 
-export { backfillSystemEventKinds } from './migrations/system-lines.js';
+export { backfillSystemEventKinds } from './system-lines.js';

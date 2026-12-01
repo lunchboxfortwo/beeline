@@ -1,4 +1,4 @@
-import { createServer, createHmac, randomUUID, AddressInfo, mkdtemp, rm, join, describe, expect, it, WebSocket, WebSocketServer, shareChromiumPage, waitForComputerHandback, SYSTEM_IDENTITY_ID, systemLine, createAgentCommand, startQueuedTurn, readAgentCommands, DaemonService, backfillComputerObservations, createBeelineServer, readRoomViewMessage, assembleTurnPrompt, computerViewToken, createComputerSession, endComputerSession, getComputerSession, trustedComputerShareUpstream, HUMAN, OTHER, AGENT, WORKSPACE, ROOM, testSquire, opened, next, nextType, until, fixtureScope1, type TokenAuth, type DaemonApiClient } from './test-support-computer-session.test-support.js';
+import { createServer, createHmac, randomUUID, AddressInfo, mkdtemp, rm, join, describe, expect, it, WebSocket, WebSocketServer, shareChromiumPage, waitForComputerHandback, SYSTEM_IDENTITY_ID, systemLine, createAgentCommand, startQueuedTurn, readAgentCommands, DaemonService, createBeelineServer, readRoomViewMessage, assembleTurnPrompt, computerViewToken, createComputerSession, endComputerSession, getComputerSession, trustedComputerShareUpstream, HUMAN, OTHER, AGENT, WORKSPACE, ROOM, testSquire, opened, next, nextType, until, fixtureScope1, type TokenAuth, type DaemonApiClient } from './test-support-computer-session.test-support.js';
 
 describe('computer session handoff', () => {
 const scope1 = fixtureScope1();
@@ -114,42 +114,6 @@ const scope1 = fixtureScope1();
     expect((await scope1.phone.readRoom(ROOM, HUMAN))?.messages.some(message =>
       message.systemEvent?.kind === 'computer-session-activity')).toBe(false);
     await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, share.id))!);
-  });
-
-
-  it('normalizes historical browser observations without spending their queued answers', async () => {
-    const share = await createComputerSession(scope1.database, scope1.live, {
-      roomId: ROOM, agentId: AGENT, sessionId: 'old-view', upstreamUrl: 'body:',
-    });
-    const meaningfulShare = await createComputerSession(scope1.database, scope1.live, {
-      roomId: ROOM, agentId: AGENT, sessionId: 'old-input', upstreamUrl: 'body:',
-    });
-    const observation = (activity: string) => systemLine(scope1.database, {
-      roomId: ROOM, authorId: SYSTEM_IDENTITY_ID, subject: { kind: 'system', name: 'A person' },
-      verb: activity === 'input' ? 'used' : 'opened', object: 'the shared browser',
-      kind: 'computer-session-activity', payload: { sessionId: activity === 'input' ? meaningfulShare.id : share.id, activity }, wakes: [AGENT],
-    });
-    const passive = await observation('viewer-opened');
-    // Legacy pre-coalescing commands had the normal subscribed-event reason.
-    await scope1.database.query(`UPDATE agent_commands SET reason='subscribed_event' WHERE source_message_id=$1`, [passive.id]);
-    const meaningful = await observation('input');
-    const humanId = randomUUID();
-    await scope1.database.query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'Please check this screen')`, [humanId, ROOM, HUMAN]);
-    const human = await createAgentCommand(scope1.database, { roomId: ROOM, agentId: AGENT, sourceMessageId: humanId, reason: 'human_tag' });
-    await backfillComputerObservations(scope1.database);
-    expect((await scope1.database.query<{ state: string }>(`SELECT state FROM agent_commands WHERE id=$1`, [human!.id])).rows[0]?.state).toBe('pending');
-    await scope1.database.query(`UPDATE agent_commands SET state='complete' WHERE id=$1`, [human!.id]);
-    const commands = await scope1.database.query<{source_message_id: string;state: string}>(
-      `SELECT source_message_id,state FROM agent_commands WHERE source_message_id=ANY($1::text[])`, [[passive.id,meaningful.id]]);
-    expect(commands.rows).toEqual(expect.arrayContaining([
-      {source_message_id: passive.id,state:'pending'}, {source_message_id: meaningful.id,state:'pending'},
-    ]));
-    const rows = await scope1.database.query<{text: string;presentation: string}>(
-      `SELECT text,presentation FROM messages WHERE id=ANY($1::text[])`, [[passive.id,meaningful.id]]);
-    expect(rows.rows.every(row => row.presentation === 'activity' && !row.text.includes('A person'))).toBe(true);
-    await backfillComputerObservations(scope1.database);
-    await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, share.id))!);
-    await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, meaningfulShare.id))!);
   });
 
 

@@ -7,7 +7,7 @@ import { migratedDatabase } from './test-support.js';
 import {
   createAgentSubscription, deleteAgentSubscription, fireRepositorySubscriptions, fireServiceSubscriptions,
   deleteRoomSubscription, listAgentSubscriptions, listRoomSubscriptions, subscriptionPromptBody,
-  listServiceSubscriptionEvents, migrateMembershipSubscriptions,
+  listServiceSubscriptionEvents,
 } from './agent-subscriptions.js';
 import { ingestComposioDelivery } from './composio-delivery.js';
 import type { ComposioApps } from './composio-apps.js';
@@ -82,23 +82,6 @@ describe('agent subscriptions', () => {
       await systemLine(db, {roomId:ROOM,subject:{kind:'system',id:SYSTEM_IDENTITY_ID,name:'Beeline'},verb:'recorded',kind:'joined'});
       expect((await db.query(`SELECT 1 FROM agent_commands WHERE agent_id=$1`, [AGENT])).rowCount).toBe(before);
     } finally { await db.close(); }
-  });
-
-  it('imports old membership and corner preferences once while prompted actions retain the shared key', async () => {
-    const db = await fixture(), corner=randomUUID();
-    try {
-      await db.query(`INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Corner')`, [corner,WORKSPACE,ROOM]);
-      await db.query(`UPDATE memberships SET event_subscriptions='["joined","schedule-ran"]' WHERE room_id=$1 AND identity_id=$2`,[ROOM,AGENT]);
-      await db.query(`INSERT INTO corner_person_state(corner_id,identity_id,event_subscriptions) VALUES($1,$2,'[]')`,[corner,AGENT]);
-      const prompted=await createAgentSubscription(db,AGENT,{roomId:ROOM,source:'room',event:'joined',title:'Welcome members',when:'On someone joining',prompt:'Keep this action.'});
-      await migrateMembershipSubscriptions(db);
-      await migrateMembershipSubscriptions(db);
-      const subscriptions=(await listAgentSubscriptions(db,ROOM,AGENT)).subscriptions;
-      expect(subscriptions).toHaveLength(2);
-      expect(subscriptions.find(row=>row.id===prompted.id)?.prompt).toBe('Keep this action.');
-      expect((await listAgentSubscriptions(db,corner,AGENT)).subscriptions).toEqual([]);
-      expect((await db.query(`SELECT event_subscriptions FROM memberships WHERE room_id=$1 AND identity_id=$2`,[ROOM,AGENT])).rows[0]!.event_subscriptions).toEqual([]);
-    } finally {await db.close();}
   });
 
   it('inherits parent prompt-free subscriptions and preserves an explicit empty corner preference when stopped', async () => {

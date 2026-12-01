@@ -622,22 +622,6 @@ const scope10 = fixtureScope10();
   });
 
 
-  it('release migration removes existing archived corner wakes and preserves live wakes', async () => {
-    const cornerId = await open();
-    const liveCornerId = await open();
-    await scope10.seedWakeSources(cornerId);
-    await scope10.seedWakeSources(liveCornerId);
-    await scope10.seedWakeSources(R);
-    await rootFixture.db.query(`UPDATE rooms SET archived_at=now() WHERE id=$1`, [cornerId]);
-    await rootFixture.db.query(`DELETE FROM workflow_backfills WHERE name='archived-corner-wakes-v1'`);
-    await migrate(rootFixture.db);
-    await migrate(rootFixture.db);
-    await scope10.expectWakeSources(cornerId, 0);
-    await scope10.expectWakeSources(liveCornerId, 1);
-    await scope10.expectWakeSources(R, 1);
-  });
-
-
   it('a human close request abandons a live saved workflow run inside the corner', async () => {
     const cornerId = await open();
     const starter = { room_id: cornerId, agent_id: A } as CommandRow;

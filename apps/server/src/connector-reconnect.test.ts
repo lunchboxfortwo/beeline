@@ -17,7 +17,6 @@ import {
 import { randomBytes } from 'node:crypto';
 import { CONNECTOR_RECONNECT_RETIRED } from './rooms-mcp-delivery.js';
 import { deliverMcpEvents } from './rooms-mcp-events.js';
-import { retireStuckConnectorCommands } from './migrations/stuck-connector-commands.js';
 
 /** The owner's no-timer rule: a connector's reconnect retires what was queued before it went offline. */
 describe('CONNECTOR-RECONNECT: event-driven retirement on the agent-command queue', () => {
@@ -263,7 +262,7 @@ describe('CONNECTOR-RECONNECT: event-driven retirement on the agent-command queu
   );
 
   it.each(['webhook', 'events'])(
-    'preserves a %s dispatch while reconnect and historical retirement run before HTTP returns',
+    'preserves a %s dispatch when a reconnect occurs before HTTP returns',
     async (mechanism) => {
       const fixture = mechanism === 'events' ? await scope.eventFixture() : await connector();
       const { client, member } = fixture;
@@ -304,7 +303,6 @@ describe('CONNECTOR-RECONNECT: event-driven retirement on the agent-command queu
               await offline(client);
               await online(client);
             }
-            await retireStuckConnectorCommands(scope.db);
             expect((await commandFor(member, source))[0]).toMatchObject({
               state: 'pending',
               cancellation_reason: null,
@@ -443,13 +441,9 @@ describe('CONNECTOR-RECONNECT: event-driven retirement on the agent-command queu
     expect((await pendingMcpWakes(scope.db, member)).map((wake) => wake.id)).toEqual([order.id]);
   });
 
-  it.each([
-    ['reconnect', 'search'],
-    ['historical', 'search'],
-    ['reconnect', 'message'],
-  ])(
-    'preserves an explicitly bound command during %s retirement after %s',
-    async (retirement, tool) => {
+  it.each(['search', 'message'])(
+    'preserves an explicitly bound command on reconnect after %s',
+    async (tool) => {
       const { client, member, handle } = await connector();
       const claimedSource = await tag(handle, 'use a tool for this command');
       const untouchedSource = await tag(handle, 'unclaimed work');
@@ -468,16 +462,8 @@ describe('CONNECTOR-RECONNECT: event-driven retirement on the agent-command queu
       expect(result.isError).not.toBe(true);
       expect((await commandFor(member, claimedSource))[0]?.state).toBe('pending');
 
-      if (retirement === 'historical') {
-        await scope.db.query(
-          "UPDATE agent_commands SET created_at='2026-11-14T13:48:23Z' WHERE agent_id=$1",
-          [member],
-        );
-        await retireStuckConnectorCommands(scope.db);
-      } else {
-        await offline(client);
-        await online(client);
-      }
+      await offline(client);
+      await online(client);
 
       expect((await commandFor(member, claimedSource))[0]).toMatchObject({
         state: 'pending',
@@ -591,59 +577,4 @@ describe('CONNECTOR-RECONNECT: event-driven retirement on the agent-command queu
     },
   );
 
-  it('retires the old stuck connector commands once, silently, and leaves other agents alone', async () => {
-    const { member, handle } = await connector();
-    const stale = await tag(handle, 'stuck since 14 Nov');
-    const claimedSource = await tag(handle, 'stuck but claimed');
-    const recent = await tag(handle, 'queued after the cutoff');
-    const [claimed] = await commandFor(member, claimedSource);
-    await answer(member, claimed!.turn_request_id);
-    const helper = (await createAgentCommand(scope.db, {
-      roomId: ROOM,
-      agentId: AGENT,
-      sourceMessageId: null,
-      reason: 'order',
-      privatePayload: {
-        kind: 'order',
-        authorId: USER,
-        fromRoomId: ROOM,
-        text: 'non-connector work',
-      },
-    }))!;
-    await scope.db.query(
-      "UPDATE agent_commands SET created_at='2026-11-14T13:48:23Z' WHERE id=ANY($1::text[])",
-      [
-        [...(await commandFor(member, stale)), claimed!]
-          .map((command) => command.id)
-          .concat(helper.id),
-      ],
-    );
-    await scope.db.query(
-      "UPDATE rooms_mcp_mentions SET created_at='2026-11-14T13:48:23Z' WHERE member_id=$1 AND message_id=ANY($2::text[])",
-      [member, [stale, claimedSource]],
-    );
-    const messages = await roomMessages(),
-      commands = await commandCount();
-
-    const first = await retireStuckConnectorCommands(scope.db);
-    expect(first.commands).toBeGreaterThanOrEqual(1);
-    expect(first.tags).toBeGreaterThanOrEqual(1);
-    expect((await commandFor(member, stale))[0]).toMatchObject({
-      state: 'cancelled',
-      cancellation_reason: CONNECTOR_RECONNECT_RETIRED,
-    });
-    expect(await owed(member, stale)).toBe(0);
-    expect((await commandFor(member, claimedSource))[0]?.state).toBe('pending');
-    expect((await commandFor(member, recent))[0]?.state).toBe('pending');
-    expect(await owed(member, recent)).toBe(1);
-    expect(
-      (await scope.db.query('SELECT state FROM agent_commands WHERE id=$1', [helper.id])).rows[0]!
-        .state,
-    ).toBe('pending');
-    expect(await roomMessages()).toBe(messages);
-    expect(await commandCount()).toBe(commands);
-
-    // Safe to run twice: the fixed cutoff finds nothing new.
-    expect(await retireStuckConnectorCommands(scope.db)).toEqual({ commands: 0, tags: 0 });
-  });
 });
