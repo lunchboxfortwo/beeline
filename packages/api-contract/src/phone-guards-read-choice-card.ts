@@ -96,6 +96,7 @@ function readAgentCommand(value: unknown): NonNullable<RoomViewMessage['agentCom
     },
     ...field('status', oneOf(item.status, ['done', 'blocked', 'needs-decision', 'failed'])),
     text: item.text,
+    ...field('placeName', typeof item.placeName === 'string' && item.placeName.trim() ? item.placeName : undefined),
   };
 }
 

@@ -49,9 +49,10 @@ export function visibleChatMessageSql(alias: string): string {
       AND ${visibleMessageSql(alias)}`;
 }
 
-/** The stored report metadata identifies a block addressed to an agent. */
+/** The stored metadata identifies a quiet agent-to-agent block or reply pill record. */
 export function agentBlockSql(alias: string): string {
-  return `(${alias}.card->>'reportStatus' IS NOT DISTINCT FROM 'blocked'
+  return `((${alias}.card->>'reportStatus' IS NOT DISTINCT FROM 'blocked'
+        OR (${alias}.card_type IS NULL AND ${alias}.card->>'kind' IS NOT DISTINCT FROM 'reply'))
       AND ${alias}.card->'recipient'->>'kind' IS NOT DISTINCT FROM 'agent')`;
 }
 

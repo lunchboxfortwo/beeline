@@ -54,11 +54,13 @@ function pillItem(message: ChatDisplayMessage, resolve: PillIdentityResolver, ha
     : firstMention ? resolve(firstMention, '', 'agent') : undefined;
   // The pill already identifies the recipient.
   const text = recipient ? message.agentCommand!.text : message.text;
+  const placeName = message.agentCommand?.placeName;
   return {
     id: message.id,
     system: false,
     from: resolve(author, authorName, 'agent'),
     to,
+    ...(placeName ? { placeName } : {}),
     time,
     body: (
       // An opened pill's messages read one step quieter than the transcript's own.
