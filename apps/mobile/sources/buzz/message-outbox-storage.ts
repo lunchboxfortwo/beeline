@@ -10,14 +10,37 @@ import {
 import type { NostrEvent } from '@beeline/nostr';
 import type { AgentMessageWriteResult } from '@beeline/api-contract/phone';
 
+const OUTBOX_WEB_NAMESPACE = 'beeline.outbox.';
 const web = webRuntimeStorage();
 const mutations = web
-  ? webStringStorage(web.storage, 'beeline.outbox.')
+  ? webStringStorage(web.storage, OUTBOX_WEB_NAMESPACE)
   : new MMKV({ id: 'buzz-surface-outbox' });
 
 const OUTBOX_V1_PREFIX = 'outbox.';
 const OUTBOX_V2_PREFIX = 'outbox.v2:';
 const OUTBOX_V2_MIGRATED_PREFIX = 'outbox.v2-migrated:';
+
+/**
+ * Persist one outbox key durably and surface quota/denial failures instead of
+ * swallowing them through best-effort browser cache storage.
+ */
+function writeDurableKey(key: string, value: string): void {
+  if (web) {
+    if (!web.storage) {
+      throw new Error('Message outbox storage is unavailable');
+    }
+    const fullKey = `${OUTBOX_WEB_NAMESPACE}${key}`;
+    web.storage.setItem(fullKey, value);
+    if (web.storage.getItem(fullKey) !== value) {
+      throw new Error('Message outbox write was not persisted');
+    }
+    return;
+  }
+  mutations.set(key, value);
+  if (mutations.getString(key) !== value) {
+    throw new Error('Message outbox write was not persisted');
+  }
+}
 
 function relayScope(relayOrigin: string): string {
   try {
@@ -71,6 +94,7 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
   const allKeys = mutations.getAllKeys();
 
   const v2Records = new Map<string, MessageOutboxRecord>();
+  const storedV2Ids: string[] = [];
   const invalidIds: string[] = [];
   for (const key of allKeys) {
     if (!key.startsWith(v2Prefix)) continue;
@@ -80,6 +104,7 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
       if (parsed && typeof parsed === 'object' && parsed.event?.id) {
         v2Records.set(parsed.event.id, parsed);
         if (parsed.event.id !== suffixId) invalidIds.push(suffixId);
+        else storedV2Ids.push(parsed.event.id);
       } else {
         invalidIds.push(suffixId);
       }
@@ -89,7 +114,8 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
   }
 
   // Import v1 array keys non-destructively so an older tab or OTA rollback keeps its
-  // format intact and never deletes our isolated `outbox.v2:` entries.
+  // format intact and never deletes our isolated `outbox.v2:` entries. Migration
+  // markers are committed only after each valid v2 record persists durably.
   const migratedIds = readMigratedV1Ids(migratedKey);
   const currentV1Ids = new Set<string>();
   const pendingWrites: MessageOutboxRecord[] = [];
@@ -113,23 +139,14 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
     }
   }
 
-  // Track which v1 message ids have already been imported so delivered messages
-  // never resurrect on restart while v1 keys stay untouched.
-  const nextMigrated = new Set<string>();
-  for (const id of currentV1Ids) nextMigrated.add(id);
-  const migratedChanged =
-    nextMigrated.size !== migratedIds.size ||
-    [...nextMigrated].some((id) => !migratedIds.has(id));
-  if (migratedChanged) {
-    if (nextMigrated.size > 0) mutations.set(migratedKey, JSON.stringify([...nextMigrated]));
-    else mutations.delete(migratedKey);
-  }
-
   return {
     records: [...v2Records.values()],
     migrated: pendingWrites.length > 0,
     invalidIds,
     pendingWrites,
+    v1PresentIds: [...currentV1Ids],
+    previouslyMigratedV1Ids: [...migratedIds],
+    storedV2Ids,
   };
 }
 
@@ -140,11 +157,25 @@ export function getMessageOutbox(
   const scope = outboxV2Scope(relayOrigin, identity.publicKey);
   let owner = appOutboxes.get(scope);
   if (owner) return owner;
+  const migratedKey = outboxV2MigratedKey(scope);
   const putRecordSync = (record: MessageOutboxRecord) => {
-    mutations.set(outboxV2RecordKey(scope, record.event.id), JSON.stringify(record));
+    writeDurableKey(outboxV2RecordKey(scope, record.event.id), JSON.stringify(record));
   };
   const deleteRecordSync = (id: string) => {
     mutations.delete(outboxV2RecordKey(scope, id));
+  };
+  const commitMigratedSync = (confirmedIds: readonly string[]) => {
+    const previous = readMigratedV1Ids(migratedKey);
+    const next = new Set(confirmedIds);
+    const changed =
+      next.size !== previous.size || [...next].some((id) => !previous.has(id));
+    if (!changed) return;
+    try {
+      if (next.size > 0) writeDurableKey(migratedKey, JSON.stringify([...next]));
+      else mutations.delete(migratedKey);
+    } catch {
+      /* Already-persisted v2 records remain durable; marker retries next restore. */
+    }
   };
   owner = new MessageOutbox({
     load: async () => readStoredOutboxSync(relayOrigin, identity.publicKey).records,
@@ -154,6 +185,7 @@ export function getMessageOutbox(
     },
     putRecordSync,
     deleteRecordSync,
+    commitMigratedSync,
     send: (event) => delivery.send(event),
     sendWithCause: (event, cause) => delivery.send(event, cause),
     rejection: (error) => delivery.rejection(error),

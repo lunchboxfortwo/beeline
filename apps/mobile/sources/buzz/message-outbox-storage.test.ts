@@ -211,4 +211,131 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
     expect(restarted.get(laterLegacyId)).toBeDefined();
     expect(store.has(storage.outboxV2RecordKey(scope, laterLegacyId))).toBe(true);
   });
+
+  it('keeps an unpersisted v1 record unmarked on Web quota failure and recovers it on a fresh restore', async () => {
+    const smallId = 'e'.repeat(64);
+    const largeId = 'f'.repeat(64);
+    const encodedOrigin = encodeURIComponent(ORIGIN);
+    const webNamespace = 'beeline.outbox.';
+    const v1FullKey = `${webNamespace}outbox.${encodedOrigin}.${PUBKEY}.app`;
+
+    const webMap = new Map<string, string>();
+    const largeBody = 'x'.repeat(2_048);
+    const smallRecord = {
+      event: makeEvent(smallId),
+      row: makeRow(smallId),
+      status: 'pending' as const,
+      attempts: 0,
+      queuedAt: 50,
+    };
+    const largeRecord = {
+      event: { ...makeEvent(largeId), content: largeBody },
+      row: { ...makeRow(largeId), text: largeBody },
+      status: 'pending' as const,
+      attempts: 0,
+      queuedAt: 60,
+    };
+    webMap.set(v1FullKey, JSON.stringify([smallRecord, largeRecord]));
+
+    // Allow small keys (including the migration marker) while rejecting large record writes.
+    let maxWriteBytes = 1_000;
+    const fakeLocalStorage = {
+      get length() {
+        return webMap.size;
+      },
+      key(index: number) {
+        return [...webMap.keys()][index] ?? null;
+      },
+      getItem(key: string) {
+        return webMap.get(key) ?? null;
+      },
+      setItem(key: string, value: string) {
+        if (value.length > maxWriteBytes) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        webMap.set(key, value);
+      },
+      removeItem(key: string) {
+        webMap.delete(key);
+      },
+      clear() {
+        webMap.clear();
+      },
+    } as Storage;
+
+    vi.stubGlobal('window', { document: {} });
+    vi.stubGlobal('localStorage', fakeLocalStorage);
+    try {
+      const storage = await import('./message-outbox-storage');
+      storage.configureMessageOutboxDelivery({
+        send: async (event) => ({ messageId: event.id }),
+        rejection: () => undefined,
+      });
+
+      const scope = storage.outboxV2Scope(ORIGIN, PUBKEY);
+      const smallV2FullKey = `${webNamespace}${storage.outboxV2RecordKey(scope, smallId)}`;
+      const largeV2FullKey = `${webNamespace}${storage.outboxV2RecordKey(scope, largeId)}`;
+      const migratedFullKey = `${webNamespace}outbox.v2-migrated:${scope}`;
+
+      storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+      // Small record persisted and was marked migrated; large record hit quota and stayed unmarked.
+      expect(webMap.has(smallV2FullKey)).toBe(true);
+      expect(webMap.has(largeV2FullKey)).toBe(false);
+      expect(JSON.parse(webMap.get(migratedFullKey) ?? '[]')).toEqual([smallId]);
+
+      // Free space and perform a fresh restore: the large unsent message MUST recover into v2.
+      maxWriteBytes = Number.POSITIVE_INFINITY;
+      storage.resetMessageOutboxes();
+      const recovered = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+      expect(recovered.get(largeId)).toBeDefined();
+      expect(webMap.has(largeV2FullKey)).toBe(true);
+      expect(new Set(JSON.parse(webMap.get(migratedFullKey) ?? '[]'))).toEqual(
+        new Set([smallId, largeId]),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('surfaces Web storage write failure on enqueue without retaining a volatile record', async () => {
+    const webMap = new Map<string, string>();
+    const fakeLocalStorage = {
+      get length() {
+        return webMap.size;
+      },
+      key(index: number) {
+        return [...webMap.keys()][index] ?? null;
+      },
+      getItem(key: string) {
+        return webMap.get(key) ?? null;
+      },
+      setItem() {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      },
+      removeItem(key: string) {
+        webMap.delete(key);
+      },
+      clear() {
+        webMap.clear();
+      },
+    } as Storage;
+
+    vi.stubGlobal('window', { document: {} });
+    vi.stubGlobal('localStorage', fakeLocalStorage);
+    try {
+      const storage = await import('./message-outbox-storage');
+      storage.configureMessageOutboxDelivery({
+        send: async (event) => ({ messageId: event.id }),
+        rejection: () => undefined,
+      });
+
+      const owner = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+      const id = '9'.repeat(64);
+      await expect(owner.enqueue(makeEvent(id), makeRow(id))).rejects.toThrow(/Quota exceeded/i);
+      expect(owner.get(id)).toBeUndefined();
+      expect(owner.list()).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

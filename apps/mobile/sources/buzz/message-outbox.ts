@@ -61,6 +61,9 @@ export type MessageOutboxLoadSyncResult = {
   readonly migrated?: boolean;
   readonly invalidIds?: readonly string[];
   readonly pendingWrites?: readonly MessageOutboxRecord[];
+  readonly v1PresentIds?: readonly string[];
+  readonly previouslyMigratedV1Ids?: readonly string[];
+  readonly storedV2Ids?: readonly string[];
 };
 
 /** The app owns delivery; Room handles only select records for presentation. */
@@ -82,6 +85,7 @@ export class MessageOutbox {
       save(records: readonly MessageOutboxRecord[]): Promise<void>;
       putRecordSync?(record: MessageOutboxRecord): void;
       deleteRecordSync?(id: string): void;
+      commitMigratedSync?(confirmedIds: readonly string[]): void;
       send(event: NostrEvent): Promise<AgentMessageWriteResult>;
       sendWithCause?(event: NostrEvent, cause: 'send' | 'reconnect'): Promise<AgentMessageWriteResult>;
       rejection(error: unknown): string | undefined;
@@ -131,8 +135,9 @@ export class MessageOutbox {
     if (this.hasPerRecordSync()) {
       const keptIds = new Set(normalized.map((record) => record.event.id));
       for (const id of loaded.invalidIds ?? []) this.deps.deleteRecordSync!(id);
+      const storedV2Ids = new Set(loaded.storedV2Ids ?? []);
       for (const raw of loaded.records) {
-        if (raw?.event?.id && !keptIds.has(raw.event.id)) {
+        if (raw?.event?.id && !keptIds.has(raw.event.id) && (!loaded.storedV2Ids || storedV2Ids.has(raw.event.id))) {
           this.deps.deleteRecordSync!(raw.event.id);
         }
       }
@@ -140,6 +145,7 @@ export class MessageOutbox {
         loaded.records.filter((r) => r?.event?.id).map((record) => [record.event.id, record]),
       );
       const pendingWriteIds = new Set((loaded.pendingWrites ?? []).map((record) => record.event.id));
+      const persistedIds = new Set<string>(storedV2Ids);
       for (const record of normalized) {
         const raw = rawById.get(record.event.id);
         if (
@@ -148,8 +154,23 @@ export class MessageOutbox {
           raw.status !== record.status ||
           raw.queuedAt !== record.queuedAt
         ) {
-          this.deps.putRecordSync!(record);
+          try {
+            this.deps.putRecordSync!(record);
+            persistedIds.add(record.event.id);
+          } catch {
+            // Do not mark unpersisted v1 records migrated; a later restore will retry.
+          }
         }
+      }
+      if (this.deps.commitMigratedSync) {
+        const previouslyMigrated = new Set(loaded.previouslyMigratedV1Ids ?? []);
+        const confirmedV1Ids: string[] = [];
+        for (const id of loaded.v1PresentIds ?? []) {
+          if (previouslyMigrated.has(id) || persistedIds.has(id)) {
+            confirmedV1Ids.push(id);
+          }
+        }
+        this.deps.commitMigratedSync(confirmedV1Ids);
       }
       this.restoring = Promise.resolve();
       return this.records;
@@ -268,7 +289,13 @@ export class MessageOutbox {
         }
         return record;
       });
-      for (const record of updated) this.deps.putRecordSync!(record);
+      for (const record of updated) {
+        try {
+          this.deps.putRecordSync!(record);
+        } catch {
+          /* Best-effort failure-seen flag update when storage is full. */
+        }
+      }
       this.publish();
       return;
     }
@@ -289,7 +316,11 @@ export class MessageOutbox {
         failure: reason ? 'refused' : 'connection',
         reason,
       };
-      this.deps.putRecordSync!(next);
+      try {
+        this.deps.putRecordSync!(next);
+      } catch {
+        /* Keep failure visible in memory even if storage quota is full. */
+      }
       this.records = this.records.map((record) => (record.event.id === id ? next : record));
       this.publish();
       return;
