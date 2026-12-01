@@ -126,11 +126,14 @@ cache.subscribePurge(keys => {
   for (const listener of listeners) listener(ids);
 });
 
-mediaCacheConnection.subscribeMediaCacheBoundary(() => {
+/** Drop every held file byte; the next view reads through access again. */
+export function purgeArtifactBytes(): void {
   epoch++;
   void cache.purge().catch(() => {});
   details.clear();
-});
+}
+
+mediaCacheConnection.subscribeMediaCacheBoundary(purgeArtifactBytes);
 
 /** Called by the existing authenticated artifact byte leaf. No feature can
  * choose a URL, transport or arbitrary operation through this owner.

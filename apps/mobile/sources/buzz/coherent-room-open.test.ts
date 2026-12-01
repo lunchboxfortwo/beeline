@@ -13,20 +13,19 @@ import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
 import { identityScope } from './identity-records';
 import {
   offerRoomView,
-  purgeRoomMessageRecords,
+  purgeRoom,
   roomMessageRecord,
   roomSurfaceRecords,
   roomTailNeedsCoverage,
   roomTurns,
   selectRoomViewRecords,
-} from './room-message-records';
+} from './room-store';
 import {
   flushRoomDeltaJournal,
   foldRoomDeltaJournal,
   noteAuthoritativeRoomRead,
   observeRoomLiveState,
   projectRoomDeltaJournal,
-  purgeRoomDeltaJournal,
   seedOpeningPresences,
 } from './room-live-state';
 import { createChatLinkStore } from './chat-link-store';
@@ -270,8 +269,7 @@ describe('coherent room open (R1)', () => {
     // Purge clears normalized rows, turns, and journal immediately.
     offerRoomView(scope, cachedView, nextSurfaceStamp(), { authoritative: true });
     expect(roomMessageRecord(scope, ROOM, makeMessage(1).id)).toBeDefined();
-    purgeRoomMessageRecords(scope, ROOM);
-    purgeRoomDeltaJournal(scope, ROOM);
+    purgeRoom({ relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${ROOM}` });
     expect(roomMessageRecord(scope, ROOM, makeMessage(1).id)).toBeUndefined();
     expect(roomTurns(scope, ROOM)).toEqual([]);
   });
@@ -485,7 +483,7 @@ describe('coherent room open (R1)', () => {
     const compaction = flushRoomDeltaJournal(fencedRegistry);
     await vi.waitFor(() => expect(releaseRead).toBeTypeOf('function'));
     await fencedRegistry.remove(revokedAddr);
-    purgeRoomDeltaJournal(scope, revokedId);
+    purgeRoom(revokedAddr);
     releaseRead!(capturedBase);
     await compaction;
 
@@ -651,8 +649,7 @@ describe('coherent room open (R1)', () => {
 
     // While the old compaction write is still open: revoke the room, then authoritatively reopen it.
     await registry.remove(targetAddr);
-    purgeRoomMessageRecords(scope, targetId);
-    purgeRoomDeltaJournal(scope, targetId);
+    purgeRoom(targetAddr);
 
     const freshMessage = makeMessage(50, 9);
     const freshView = makeRoomView([freshMessage], targetId);

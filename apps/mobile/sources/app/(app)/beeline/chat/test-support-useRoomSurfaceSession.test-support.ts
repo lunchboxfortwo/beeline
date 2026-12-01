@@ -38,7 +38,7 @@ import { useRoomMessageStore } from '@/buzz/room-message-store';
 import {
   roomMessageRecord,
   useRoomMessageRecords,
-} from '@/buzz/room-message-records';
+} from '@/buzz/room-store';
 
 import type { RoomHistoryView, RoomViewMessage } from '@beeline/buzz-client';
 
@@ -285,7 +285,7 @@ vi.mock('@/buzz/community-storage', () => ({
 
 
 vi.mock('@/buzz/surface-storage', async () => {
-  const { offerRoomView, selectRoomViewRecords, roomSurfaceRecords } = await import('@/buzz/room-message-records');
+  const { offerRoomView, selectRoomViewRecords, roomSurfaceRecords } = await import('@/buzz/room-store');
   const { reconcileRoomView } = await import('@/buzz/room-view-presentation');
   const { nextSurfaceStamp } = await import('@/buzz/surface-clock');
   let selected: RoomView | null = null;
@@ -326,7 +326,9 @@ vi.mock('@/buzz/surface-storage', async () => {
       };
     }),
     persist: vi.fn(async () => undefined),
-    remove: vi.fn(async () => undefined),
+    remove: vi.fn(async (path: string) => roomSurfaceRecords.purge({
+      relayOrigin: 'https://relay.test', viewerPubkey: controls.viewerPubkey ?? 'viewer', endpoint: path,
+    })),
   },
   surfaceAddress: vi.fn((_relay: string, _viewer: string, path: string) => path),
   createRoomOutbox: vi.fn(() => ({

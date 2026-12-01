@@ -15,9 +15,9 @@ import {
   roomSurfaceRecords,
   roomTailNeedsCoverage,
   roomTurns,
-} from '@/buzz/room-message-records';
+} from '@/buzz/room-store';
 import { getRoomCornerSummary, seedRoomCornerSummary } from '@/buzz/room-corner-store';
-import { readRoomCoverageWatermark, recordRoomCoverageWatermark } from '@/buzz/room-live-state';
+import { readRoomCoverageWatermark, recordRoomCoverageWatermark } from '@/buzz/room-store';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import type { UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
@@ -111,7 +111,7 @@ describe('coherent room open session integration', () => {
     }
   });
 
-  it('purges room-message-records and corner summary immediately on terminal 403 and retires watchGeneration', async () => {
+  it('purges the room store, chat links and corner summary immediately on terminal 403 and retires watchGeneration', async () => {
     const scope = identityScope(RELAY, VIEWER);
     const cachedMessage = msg(1);
     const workingTurn = {

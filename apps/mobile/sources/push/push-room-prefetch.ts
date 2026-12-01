@@ -9,12 +9,9 @@ import { markRoomOpen } from '@/buzz/room-open-trace';
 import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import { reconcileRoomView } from '@/buzz/room-view-presentation';
 import { identityScope } from '@/buzz/identity-records';
-import { roomTailNeedsCoverage, selectRoomViewRecords } from '@/buzz/room-message-records';
-import {
-  noteAuthoritativeRoomRead,
-  projectRoomDeltaJournal,
-  recordRoomCoverageWatermark,
-} from '@/buzz/room-live-state';
+import { roomTailNeedsCoverage, selectRoomViewRecords } from '@/buzz/room-store';
+import { noteAuthoritativeRoomRead, projectRoomDeltaJournal } from '@/buzz/room-live-state';
+import { recordRoomCoverageWatermark } from '@/buzz/room-store';
 import { hydrateRoomVisitFromDisk, prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 

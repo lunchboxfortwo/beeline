@@ -336,7 +336,7 @@ vi.mock('@/buzz/community-storage', () => ({
 }));
 
 vi.mock('@/buzz/surface-storage', async () => {
-  const { roomSurfaceRecords } = await import('@/buzz/room-message-records');
+  const { roomSurfaceRecords } = await import('@/buzz/room-store');
   const { nextSurfaceStamp } = await import('@/buzz/surface-clock');
   const selected = new Map<string, { value: unknown; projection: unknown }>();
   const parsed = (address: string) => {

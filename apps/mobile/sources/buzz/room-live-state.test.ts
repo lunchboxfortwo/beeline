@@ -4,7 +4,7 @@ import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
 import { observeRoomLiveState } from './room-live-state';
 import { SurfaceRegistry } from './surface-registry';
 import { applyChatListDelta } from './chat-list-delta';
-import { roomSurfaceRecords } from './room-message-records';
+import { roomSurfaceRecords } from './room-store';
 import { resetClientState } from '@/sync/client-reset';
 import type { ChatListView } from '@beeline/buzz-client';
 
@@ -69,7 +69,7 @@ it('notifies mounted Room observers from the same committed reply while a coveri
 
 it('takes a missed reply and completed turn from readChats into the same records before any Room read', async () => {
   const { isChatListView } = await import('@beeline/buzz-client');
-  const { roomMessageRecord, selectRoomViewRecords } = await import('./room-message-records');
+  const { roomMessageRecord, selectRoomViewRecords } = await import('./room-store');
   const { identityScope } = await import('./identity-records');
   const { currentSurfaceStamp } = await import('./surface-clock');
   const disk = new Map<string, string>();
@@ -100,7 +100,7 @@ it('takes a missed reply and completed turn from readChats into the same records
 });
 
 it('keeps only the bounded tail and newest message without a mounted transcript', async () => {
-  const { roomMessageRecord, selectRoomViewRecords } = await import('./room-message-records');
+  const { roomMessageRecord, selectRoomViewRecords } = await import('./room-store');
   const { identityScope } = await import('./identity-records');
   const cache = new SurfaceRegistry(new SurfaceResponseCache({ get: async () => null, set: async () => {}, remove: async () => {} }),
     undefined, undefined, undefined, roomSurfaceRecords);
@@ -130,7 +130,7 @@ it('notifies a Room reader once when its callback touches the cache LRU', async 
 });
 
 it('keeps an actual sidebar preview in the same store and upgrades its missing details on the ordinary Room read', async () => {
-  const { selectRoomViewRecords } = await import('./room-message-records');
+  const { selectRoomViewRecords } = await import('./room-store');
   const { identityScope } = await import('./identity-records');
   const { currentSurfaceStamp } = await import('./surface-clock');
   const cache = new SurfaceRegistry(new SurfaceResponseCache({ get: async () => null, set: async () => {}, remove: async () => {} }),
@@ -192,7 +192,7 @@ it('repaints and orders the deck from shared records while retaining arrival unr
 
 it('does not revive Working when an older concurrent list response finishes last', async () => {
   const { isChatListView } = await import('@beeline/buzz-client');
-  const { selectRoomViewRecords } = await import('./room-message-records');
+  const { selectRoomViewRecords } = await import('./room-store');
   const { identityScope } = await import('./identity-records');
   const cache = new SurfaceRegistry(new SurfaceResponseCache({ get: async () => null, set: async () => {}, remove: async () => {} }),
     undefined, undefined, undefined, roomSurfaceRecords);
@@ -210,7 +210,7 @@ it('does not revive Working when an older concurrent list response finishes last
 });
 
 it('paints every returned row when another live message arrives during the Room read', async () => {
-  const { offerRoomView, selectRoomViewRecords, writeRoomMessage } = await import('./room-message-records');
+  const { offerRoomView, selectRoomViewRecords, writeRoomMessage } = await import('./room-store');
   const { identityScope } = await import('./identity-records');
   const { nextSurfaceStamp } = await import('./surface-clock');
   const scope = identityScope(viewer.relayUrl, VIEWER);

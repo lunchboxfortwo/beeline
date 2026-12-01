@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'vitest';
 import type { ChatListView, RoomView, RoomViewMessage, SurfaceCacheAddress } from '@beeline/buzz-client';
 import { resetClientState } from '@/sync/client-reset';
 import { identityScope } from './identity-records';
-import { offerRoomView, roomMessageRecord, roomSurfaceRecords, writeRoomMessage } from './room-message-records';
+import { offerRoomView, roomMessageRecord, roomSurfaceRecords, writeRoomMessage } from './room-store';
 
 // Reproduction R1 on web: the Room read gives the reply its preview, then the
 // chat list's latest-message copy of the same reply arrives without one.

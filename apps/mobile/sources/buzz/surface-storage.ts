@@ -23,7 +23,7 @@ import { getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store
 import { MAX_WARM_INACTIVE_ROOMS, observeIdleRoomPrewarm } from './room-idle-prewarm';
 import { parseStoredSurface, SurfaceRegistry } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
-import { roomSurfaceRecords } from './room-message-records';
+import { roomSurfaceRecords } from './room-store';
 import { webRuntimeStorage } from '@/utils/web-storage';
 
 const web = webRuntimeStorage();

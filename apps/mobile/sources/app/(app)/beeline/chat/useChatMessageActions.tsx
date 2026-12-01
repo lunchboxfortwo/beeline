@@ -11,7 +11,7 @@ import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display';
 import { beginReplyTarget, type MessageReplyDisplayTarget,  } from '@/buzz/message-reply';
 import { planReplyPrefill,  } from '@/buzz/composer-prefill';
-import { roomMessageRecord } from '@/buzz/room-message-records';
+import { roomMessageRecord } from '@/buzz/room-store';
 import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/transport/monolith-operation';
 import { promptAndReportMessageIssue, reportIssueToastCopy } from '@/buzz/report-message-issue';
 import { forwardMessageToRoom, forwardTargets, resolveForwardTargetRoom, type ForwardTarget } from '@/buzz/message-forward';

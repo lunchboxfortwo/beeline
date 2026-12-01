@@ -17,7 +17,7 @@ import { createBeelineServer } from '../../../server/src/server';
 import { databaseConnectionBudget } from '../../../server/src/database-budget';
 import type { TokenAuth } from '../../../server/src/auth';
 import { SurfaceRegistry } from './surface-registry';
-import { roomSurfaceRecords, offerRoomTurns } from './room-message-records';
+import { roomSurfaceRecords, offerRoomTurns } from './room-store';
 import { identityScope } from './identity-records';
 import { currentSurfaceStamp } from './surface-clock';
 import { observeRoomLiveState } from './room-live-state';

@@ -14,18 +14,14 @@ import { isPhoneSocketTransportError } from '@/sync/transport/phone-socket-error
 import { loadBuzzIdentity, loadBuzzViewerPubkey, peekBuzzViewerContext, getEffectiveRelayUrl } from '@/auth/buzz-identity-storage';
 import { markRoomOpen, markRoomOpenWeight } from '@/buzz/room-open-trace';
 import { displayRoomMessages, reconcileRoomView,  } from '@/buzz/room-view-presentation';
-import { offerRoomView, purgeRoomMessageRecords, selectRoomViewRecords } from '@/buzz/room-message-records';
 import {
   clearRoomCoverageWatermark,
-  memberPresencesFromRoomView,
-  noteAuthoritativeRoomRead,
-  projectRoomDeltaJournal,
-  purgeRoomDeltaJournal,
+  offerRoomView,
   readRoomCoverageWatermark,
   recordRoomCoverageWatermark,
-} from '@/buzz/room-live-state';
-import { purgeRoomCornerSummary } from '@/buzz/room-corner-store';
-import { removeStoredRoomCornerSummary } from '@/buzz/room-corner-storage';
+  selectRoomViewRecords,
+} from '@/buzz/room-store';
+import { memberPresencesFromRoomView, noteAuthoritativeRoomRead, projectRoomDeltaJournal } from '@/buzz/room-live-state';
 import { prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { saveActiveCommunityId, saveLastViewedChannel } from '@/buzz/community-storage';
 import { ReadCursorAdvancer } from '@/buzz/read-cursor-advance';
@@ -805,14 +801,6 @@ export function useRoomSurfaceSubscription({
               liveOverlaysRef.current = [];
               setLiveOverlays([]);
               void mobileSurfaceCache.remove(address);
-              purgeRoomMessageRecords(messageRecordScopeRef.current, channelId);
-              purgeRoomDeltaJournal(messageRecordScopeRef.current, channelId);
-              clearRoomCoverageWatermark(messageRecordScopeRef.current, channelId);
-              sharedChatLinkStore().clearRoom(channelId);
-              purgeRoomCornerSummary(channelId);
-              if (typeof removeStoredRoomCornerSummary === 'function') {
-                removeStoredRoomCornerSummary(relayUrl, identity.publicKey, channelId);
-              }
               if (finishRestoredRoom(channelId, false)) {
                 router.replace('/');
                 return;

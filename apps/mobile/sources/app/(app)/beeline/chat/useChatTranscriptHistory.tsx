@@ -6,7 +6,7 @@ import { cornerObjectiveItems } from '@/buzz/corner-context';
 import { useRoomSendFrame } from '@/buzz/room-send-frame';
 import { liveDraftMessages } from '@/buzz/live-turn-stream';
 import { createTranscriptRowFolder, foldTranscriptRows } from '@/buzz/room-message-store';
-import { useRoomMessageRecords } from '@/buzz/room-message-records';
+import { useRoomMessageRecords } from '@/buzz/room-store';
 import { type RoomSurfaceSessionBindings } from './useRoomSurfaceSession';
 import {
   advanceMonotonicTranscriptWindow,

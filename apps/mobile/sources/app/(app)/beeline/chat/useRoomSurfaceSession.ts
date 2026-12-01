@@ -29,7 +29,7 @@ import {
   reconcileRoomMessageDelta,
   type ChatDisplayMessage,
 } from '@/buzz/room-view-presentation';
-import { selectRoomViewRecords, useRoomTurnRecords, writeRoomMessage } from '@/buzz/room-message-records';
+import { selectRoomViewRecords, useRoomTurnRecords, writeRoomMessage } from '@/buzz/room-store';
 import { ReadCursorAdvancer, readBoundaries } from '@/buzz/read-cursor-advance';
 import {
   createLiveDraftDrainStore,

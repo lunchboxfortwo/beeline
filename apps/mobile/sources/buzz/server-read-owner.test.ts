@@ -15,7 +15,7 @@ vi.mock('@/sync/transport/room-view-client', () => ({
     chats = io.chats;
   },
 }));
-vi.mock('./room-message-records', () => ({ indexedPreviewId: () => undefined }));
+vi.mock('./room-store', () => ({ indexedPreviewId: () => undefined }));
 vi.mock('./room-live-state', () => ({ observeRoomLiveState: () => {} }));
 vi.mock('./room-corner-store', () => ({
   applyChatListCorners: () => {},

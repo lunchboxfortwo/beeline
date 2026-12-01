@@ -11,7 +11,7 @@ import {
 
 const fixture = vi.hoisted(() => ({ rows: [] as ChatDisplayMessage[], noop: () => {} }));
 vi.mock('expo-router', () => ({ router: { push: fixture.noop } }));
-vi.mock('@/buzz/room-message-records', () => ({ useRoomMessageRecords: () => [fixture.rows, []] }));
+vi.mock('@/buzz/room-store', () => ({ useRoomMessageRecords: () => [fixture.rows, []] }));
 vi.mock('@/buzz/room-send-frame', () => ({ useRoomSendFrame: () => ({
   frame: { optimistic: [] }, append: fixture.noop, reconcile: fixture.noop,
   remove: fixture.noop, clear: fixture.noop,
