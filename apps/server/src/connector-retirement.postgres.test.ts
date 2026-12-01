@@ -5,7 +5,6 @@ import { migrate, PostgresDatabase } from './database.js';
 import { createAgentCommand, createMcpAgentCommand } from './agent-command.js';
 import { beginAgentInvocation } from './agent-invocation.js';
 import { markConnectorsOffline, noteConnectorPresence } from './rooms-mcp-delivery.js';
-import { retireStuckConnectorCommands } from './migrations/stuck-connector-commands.js';
 
 const url = process.env.BEELINE_COMMAND_TEST_POSTGRES_URL;
 if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
@@ -110,12 +109,7 @@ describe.skipIf(!url)('connector retirement serializes with command claims', () 
     return command;
   };
 
-  it.each([
-    ['reconnect', 'invocation'],
-    ['historical', 'invocation'],
-    ['reconnect', 'child'],
-    ['historical', 'child'],
-  ])('%s retirement observes a %s claim committed while waiting', async (mode, kind) => {
+  it.each(['invocation', 'child'])('reconnect observes a %s claim committed while waiting', async (kind) => {
     const command = await queued(),
       claimed = barrier(),
       commit = barrier();
@@ -129,10 +123,7 @@ describe.skipIf(!url)('connector retirement serializes with command claims', () 
     let retirement: Promise<unknown> | undefined;
     try {
       await claimed.promise;
-      retirement =
-        mode === 'reconnect'
-          ? noteConnectorPresence(first, member)
-          : retireStuckConnectorCommands(first);
+      retirement = noteConnectorPresence(first, member);
       await waiting(firstPid, secondPid);
     } finally {
       commit.release();

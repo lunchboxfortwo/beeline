@@ -6,7 +6,7 @@ import { Pool } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { migrate, PostgresDatabase, postgresPoolConfig, type SqlDatabase } from './database.js';
 import { PushDeliveryLoop } from './background.js';
-import { backfillPushOutbox, pushUnreadCount } from './push-outbox.js';
+import { pushUnreadCount } from './push-outbox.js';
 import { messageSearchDocumentSql } from './message-search-document-sql.js';
 import { PgliteDatabase } from './test-support.js';
 import { updateWorkItem } from './work-board.js';

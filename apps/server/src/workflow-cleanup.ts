@@ -1,7 +1,7 @@
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { workflowRunStatus, type WorkflowReadContract } from '@beeline/api-contract/phone';
-import { workflowRunStatusUnsavedSql } from '../workflow-run-saved-status.js';
-import type { SqlDatabase } from '../database.js';
+import { workflowRunStatusUnsavedSql } from './workflow-run-saved-status.js';
+import type { SqlDatabase } from './database.js';
 
 /** Run idempotent backfills once, preserving their own transaction boundaries. */
 export async function workflowBackfillOnce(
@@ -79,23 +79,4 @@ export async function saveUnsavedWorkflowRunStatus(database: SqlDatabase): Promi
     [JSON.stringify(changes)]);
   if(saved.rowCount) console.log(`saveUnsavedWorkflowRunStatus: saved ${saved.rowCount} run status(es)`);
   return saved.rowCount;
-}
-
-/** Name saved workflows whose current version still ends as abandoned; their next save must pick done or failed. */
-export async function reportAbandonedWorkflowEndings(database: SqlDatabase): Promise<string[]> {
-  const rows = (await database.query<{ workspace_id: string; slug: string; markdown: string }>(
-    `SELECT skill.workspace_id,skill.slug,version.markdown FROM workspace_skills skill
-     JOIN workspace_skill_versions version ON version.skill_id=skill.id AND version.version=skill.current_version
-     WHERE skill.kind='workflow' AND skill.state<>'archived'`,
-  )).rows;
-  const found: string[] = [];
-  for (const row of rows) {
-    let handoffs: Record<string, { kind?: string; status?: string }> = {};
-    try { handoffs = JSON.parse(row.markdown)?.handoffs ?? {}; } catch { continue; }
-    if (Object.values(handoffs).some((state) => state?.kind === 'terminal' && state.status === 'abandoned'))
-      found.push(`${row.workspace_id}/${row.slug}`);
-  }
-  if (found.length)
-    console.warn(`reportAbandonedWorkflowEndings: ${found.length} saved workflow(s) declare an abandoned ending and must change it on their next save: ${found.join(', ')}`);
-  return found;
 }

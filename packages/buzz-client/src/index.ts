@@ -16,7 +16,6 @@ export type {
 } from './types.js';
 export { createIdentity, loadIdentityFromNsec, identityNpub, identityNsec } from './identity.js';
 export { KIND_AGENT_DRAFT } from './kinds.js';
-export {type ParsedPermissionRequest, type PermissionGrantEnvelopeV1, type PermissionScope, buildPermissionDecision, buildPermissionExecution, defaultPermissionGrantEnvelope, parsePermissionDecision, parsePermissionExecution, parsePermissionRequest, parsePermissionRevocation, foldPermissionLedger, permissionActionId, verifyPermissionAction, type PermissionConcreteAction, type PermissionFreshReader} from './permission-request.js';
 export { buildAgentAccessConfig, type AgentAccessPolicyV1 } from './agent-access-config.js';
 export {
   AGENT_PRESENCE_STALE_MS,
@@ -41,7 +40,6 @@ export type { GitHubInstallationAccess } from './github-auth.js';
 export { fetchIdentityPredecessors } from './identity-succession.js';
 
 export type { ChannelOpsContext, ChannelRole } from './channel.js';
-export {type UnmigratableRoom} from './unmigratable-rooms.js';
 export { isAllowedAgentModelConfigCategory } from './agent-model-config.js';
 export {type RoomRepositoryAuthorResolution} from './room-repository.js';
 export {
@@ -99,7 +97,6 @@ export {
 export type { BuzzClient } from './client.js';
 
 export * from './identity.js';
-export * from './permission-request.js';
 export * from './agent-access-config.js';
 
 export { RelayPublishError } from './relay-error.js';

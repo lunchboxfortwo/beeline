@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { join, relative } from 'node:path';
 import { reviewExactHead, reuseReviewDependencies } from './review-exact-head.mjs';
 
-test('RUBY-15: exact-head bootstrap accepts workspace source entries and builds net before consumers', () => {
+test('RUBY-15: exact-head bootstrap accepts workspace source entries and builds shared packages before consumers', () => {
   const base = new URL('../../.beeline-proof/', import.meta.url);
   mkdirSync(base, { recursive: true });
   const directory = mkdtempSync(join(base.pathname, 'review-bootstrap-'));
@@ -26,8 +26,8 @@ test('RUBY-15: exact-head bootstrap accepts workspace source entries and builds 
     });
     assert.equal(result.ok, true, JSON.stringify(result.failed));
     const build = commands.find(step => step.args[0] === 'run' && step.args[1] === 'build');
-    assert(build.args.indexOf('@beeline/net') < build.args.indexOf('@beeline/body'));
-    assert(build.args.includes('@beeline/net'));
+    assert(build.args.indexOf('@beeline/api-contract') < build.args.indexOf('@beeline/body'));
+    assert(build.args.includes('@beeline/api-contract'));
     const sourceRoot = join(directory, 'source'), targetRoot = join(directory, 'target');
     const sourceMobile = join(sourceRoot, 'apps/mobile'), targetMobile = join(targetRoot, 'apps/mobile');
     const sourcePackage = join(sourceRoot, 'packages/api-contract'), targetPackage = join(targetRoot, 'packages/api-contract');

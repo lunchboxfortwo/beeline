@@ -29,7 +29,6 @@ export const COMPONENT_PATH_RULES = [
   { prefix: 'packages/buzz-client/', components: ['helper', 'mobile-ota', 'desktop'] },
   { prefix: 'packages/design-tokens/', components: ['server', 'mobile-ota', 'desktop', 'website'] },
   { prefix: 'packages/nostr/', components: ['helper', 'mobile-ota', 'desktop'] },
-  { prefix: 'packages/net/', components: ['desktop'] },
   { prefix: 'apps/mobile/sources/', components: ['mobile-ota', 'desktop', 'website'] },
   { prefix: 'apps/mobile/assets/', components: ['mobile-ota', 'desktop', 'website'] },
   { prefix: 'apps/mobile/public/', components: ['desktop'] },

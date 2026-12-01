@@ -3,10 +3,11 @@ import { readMemberDeliveries } from '../rooms-mcp-delivery.js';
 import { phoneIdentity as identity } from '../phone-identity.js';
 import { projectCornerBrief } from '../corner-brief.js';
 import { ROOM_VIEW_MEMBER_LIMIT } from '@beeline/api-contract/phone';
-import type { RoomView } from '@beeline/api-contract/phone';
+import type { RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
 import { collapsePermissionCards } from '../permission-cards.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { PhoneContext } from './context.js';
+import type { MessageRow } from './types.js';
 import { phoneRoomRows, phoneCornerRoomEnrichment } from './corner-reads.js';
 import { phoneProjectAgentTurns, phoneProjectPendingAgentCommands, phoneProjectRoomMessages, phoneAttachmentFacts } from './message-enrichment.js';
 import { phoneProjectMembers } from './roster.js';
@@ -17,6 +18,28 @@ import { unix, roomFilters, SLOW_ROOM_READ_MS, messageId } from './values.js';
 import { sealRoomWatermark } from '../room-watermark.js';
 
 
+
+/** Extract minimal attachment URLs from raw rows for corner enrichment without projecting the transcript twice. */
+function attachmentInputsFromRows(
+  rows: readonly MessageRow[],
+  publicOrigin: string,
+): RoomViewMessage[] {
+  const inputs: RoomViewMessage[] = [];
+  for (const row of rows) {
+    if (row.deleted_at || !Array.isArray(row.attachments) || !row.attachments.length) continue;
+    const attachments: Array<NonNullable<RoomViewMessage['attachments']>[number]> = [];
+    for (const raw of row.attachments) {
+      const candidate = raw as { url?: unknown } | null;
+      if (!candidate || typeof candidate.url !== 'string') continue;
+      attachments.push({
+        ...(candidate as NonNullable<RoomViewMessage['attachments']>[number]),
+        url: candidate.url.startsWith('/') ? `${publicOrigin}${candidate.url}` : candidate.url,
+      });
+    }
+    if (attachments.length) inputs.push({ attachments } as unknown as RoomViewMessage);
+  }
+  return inputs;
+}
 
   export async function phoneReadRoom(ctx: PhoneContext, roomId: string, viewerId: string): Promise<RoomView | null> {
     const readStartedAt = performance.now();
@@ -49,21 +72,36 @@ import { sealRoomWatermark } from '../room-watermark.js';
       : undefined;
     const latestAgentTurns = phoneProjectAgentTurns(ctx, rows.turns);
     const pendingAgentCommands = phoneProjectPendingAgentCommands(ctx, rows.pending_commands);
-    const initialMessageResult = phoneProjectRoomMessages(ctx,
-      rows.transcript,
-      rows.activity,
-      corner?.tools ?? [],
-      latestAgentTurns,
-      Boolean(corner),
-      viewerId,
-    );
-    // The work item read is independent of the enrichment; overlap the two.
-    const [enrichment, workThread] = corner
+    const mcpMemberIds = rows.members
+      .filter((member) => member.mcp_client)
+      .map((member) => member.id);
+    // Overlap corner enrichment, work item read, and MCP member delivery lookup.
+    const [enrichment, workThread, delivery] = corner
       ? await Promise.all([
-          measured('enrichment', phoneCornerRoomEnrichment(ctx, room, rows, initialMessageResult, viewerId)),
+          measured(
+            'enrichment',
+            phoneCornerRoomEnrichment(
+              ctx,
+              room,
+              rows,
+              {
+                messages: attachmentInputsFromRows(
+                  [...rows.transcript, ...rows.activity],
+                  ctx.publicOrigin,
+                ),
+                toolRows: attachmentInputsFromRows(corner.tools ?? [], ctx.publicOrigin),
+              },
+              viewerId,
+            ),
+          ),
           readWorkThread(ctx.database, roomId, viewerId, ctx.publicOrigin),
+          measured('delivery', readMemberDeliveries(ctx.database, mcpMemberIds)),
         ])
-      : [undefined, undefined];
+      : [
+          undefined,
+          undefined,
+          await measured('delivery', readMemberDeliveries(ctx.database, mcpMemberIds)),
+        ];
     if (enrichment) {
       const presenceByMember = new Map(enrichment.presence.map((item) => [item.id, item]));
       for (const member of rows.members) {
@@ -85,21 +123,19 @@ import { sealRoomWatermark } from '../room-watermark.js';
         message.feedback_reported = reported.has(message.id);
       }
     }
-    const delivery=await readMemberDeliveries(ctx.database,rows.members.filter(member=>member.mcp_client).map(member=>member.id));
-    const allMembers = phoneProjectMembers(ctx, rows.members, roomId).map(member=>{
-      const state=delivery.get(member.identity.pubkey);
-      return state?{...member,delivery:state}:member;
+    const allMembers = phoneProjectMembers(ctx, rows.members, roomId).map((member) => {
+      const state = delivery.get(member.identity.pubkey);
+      return state ? { ...member, delivery: state } : member;
     });
-    const messageResult = enrichment
-      ? phoneProjectRoomMessages(ctx,
-          rows.transcript,
-          rows.activity,
-          corner?.tools ?? [],
-          latestAgentTurns,
-          Boolean(corner),
-          viewerId,
-        )
-      : initialMessageResult;
+    const messageResult = phoneProjectRoomMessages(
+      ctx,
+      rows.transcript,
+      rows.activity,
+      corner?.tools ?? [],
+      latestAgentTurns,
+      Boolean(corner),
+      viewerId,
+    );
     const allowAutoMerge = enrichment?.allow_auto_merge ?? rows.allow_auto_merge;
     const members = allMembers.slice(0, ROOM_VIEW_MEMBER_LIMIT);
     const briefAuthorHandle = corner?.brief?.author_handle;

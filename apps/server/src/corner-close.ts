@@ -6,15 +6,6 @@ import type { CornerClosedBy } from './corner-lifecycle-values.js';
 export { lockCornerArchivalAuthority, archiveCornerState, cancelCornerAgentCommands } from './corner-lifecycle.js';
 export { markOwnedCornersAbandoned } from './corner-lifecycle.js';
 
-/** Release migration: old archived corners cannot have an active assignment. */
-export async function cancelArchivedCornerAssignments(database: SqlDatabase): Promise<void> {
-  await database.query(
-    `SELECT (terminal.ended).* FROM (SELECT beeline_finish_agent_command(command.id,'cancelled',NULL,NULL) ended FROM agent_commands command ,rooms corner WHERE corner.id=command.room_id
-       AND corner.parent_id IS NOT NULL AND corner.archived_at IS NOT NULL
-       AND command.state='pending') terminal`,
-  );
-}
-
 /** GitHub failure must never prevent a person or agent from closing a corner. */
 export async function closeCornerPullRequestBestEffort(
   database: SqlDatabase,

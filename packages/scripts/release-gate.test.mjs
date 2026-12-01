@@ -29,7 +29,7 @@ for (const outcome of ['success', 'failure', 'wrong-sha', 'skipped']) test(`real
     assert.deepEqual(context.inputs, { suite: 'all', release_sha: sha });
     const id = context.github.job;
     jobs.push(id);
-    return { result: outcome === 'failure' && id === 'codecs' ? 'failure' : 'success', outputs: {} };
+    return { result: outcome === 'failure' && id === 'dead-code' ? 'failure' : 'success', outputs: {} };
   });
   const markBuild = id => {
     started.add(id);
@@ -88,7 +88,7 @@ for (const outcome of ['success', 'failure', 'wrong-sha', 'skipped']) test(`real
   assert.equal(results.desktop_installers.result, authorized ? 'success' : 'skipped');
   for (const id of delivery) assert.equal(started.has(id), authorized, id);
   if (outcome === 'success' || outcome === 'failure') {
-    assert.deepEqual(jobs.sort(), ['codecs', 'dead-code', 'typecheck']);
+    assert.deepEqual(jobs.sort(), ['dead-code', 'typecheck']);
     const { profile, sourceSha, result, resultsPath } = engine.variables.releaseChecks;
     assert.deepEqual([profile, sourceSha, result], ['quick', sha, outcome]);
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(resultsPath, 'utf8'))).sort(), jobs);

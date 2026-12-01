@@ -1,6 +1,6 @@
-import type { SqlDatabase } from '../database.js';
-import { savedScheduleCommand, verifiedScheduleCommand } from '../scheduled-command-authority.js';
-import { SENTRY_TRIAGE_ROOM } from '../sentry-wake-source.js';
+import type { SqlDatabase } from './database.js';
+import { savedScheduleCommand, verifiedScheduleCommand } from './scheduled-command-authority.js';
+import { SENTRY_TRIAGE_ROOM } from './sentry-wake-source.js';
 
 /** The owner approved retaining this recorded Sentry request as the standing
  * digest definition. Never infer authority from the recipient's current owner. */

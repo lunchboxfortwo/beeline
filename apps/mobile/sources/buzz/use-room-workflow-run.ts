@@ -6,6 +6,7 @@ import type { WorkflowRunSummaryView } from '@beeline/api-contract/phone';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { subscribeRoomCornerFacts } from '@/buzz/room-corner-store';
+import { parsePendingCornerAttemptId } from '@/buzz/pending-corner-attempt';
 
 const reportedFailures = new Set<string>();
 
@@ -60,18 +61,19 @@ function observeWorkflowRuns(roomId: string) {
 /** The one read of a Room's workflow runs, shared by every screen that shows them. */
 function useRoomWorkflowList(roomId: string | undefined) {
   const focused = useSurfaceFocus();
+  const activeRoomId = roomId && !parsePendingCornerAttemptId(roomId) ? roomId : undefined;
   const observed = useObservedResource<readonly WorkflowRunSummaryView[]>(
-    (focused) && roomId ? `room-workflows:${roomId}` : undefined,
+    focused && activeRoomId ? `room-workflows:${activeRoomId}` : undefined,
     {
       load: async () =>
-        (await monolithPhoneOperation('listRoomWorkflowRuns', { roomId: roomId! })).workflows,
+        (await monolithPhoneOperation('listRoomWorkflowRuns', { roomId: activeRoomId! })).workflows,
       onError: (cause) => {
-        if (!reportedFailures.has(roomId!)) {
-          reportedFailures.add(roomId!);
-          console.warn('Workflow status load failed', { roomId, cause });
+        if (activeRoomId && !reportedFailures.has(activeRoomId)) {
+          reportedFailures.add(activeRoomId);
+          console.warn('Workflow status load failed', { roomId: activeRoomId, cause });
         }
       },
-      subscribe: roomId ? observeWorkflowRuns(roomId) : undefined,
+      subscribe: activeRoomId ? observeWorkflowRuns(activeRoomId) : undefined,
     },
   );
   return (observed);

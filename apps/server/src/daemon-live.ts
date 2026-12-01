@@ -1,6 +1,5 @@
 import { commandLogField, helperReadRetryAfter } from './helper-requests.js';
 import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
-import { helperUsageCodecs } from '@beeline/net/helper-codecs';
 import { randomUUID } from 'node:crypto';
 import type { TokenAuth } from './auth.js';
 import type { ConnectionPresence } from './connection-presence.js';
@@ -491,3 +490,236 @@ export class DaemonAgentSession {
 
 
 export { MACHINE_SOCKET_PROTOCOL } from './machine-connection.js';
+
+type HelperUsageCodec<T> = Readonly<{ parse(value: unknown): T }>;
+const MAX_HELPER_USAGE_INPUT_BYTES = 64 * 1024;
+const USAGE_WINDOW_STATUSES = new Set(['allowed', 'allowed_warning', 'rejected']);
+const USAGE_READ_STATUSES = new Set(['fresh', 'stale', 'signed_out', 'rate_limited', 'failed']);
+
+/** Descriptor-only JSON preflight: rejects getters, non-enumerables, symbols, cycles, non-finite numbers, exotic prototypes, and oversized inputs. */
+function assertPlainJson(value: unknown, maxBytes: number): void {
+  let bytes = 0;
+  let nodes = 0;
+  const ancestors = new Set<object>();
+  function add(text: string): void {
+    if (text.length > maxBytes - bytes) throw new Error('network codec: byte limit');
+    for (const ch of text) {
+      const code = ch.codePointAt(0)!;
+      bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+    }
+    if (bytes > maxBytes) throw new Error('network codec: byte limit');
+  }
+  function visit(item: unknown, depth: number): void {
+    if ((Number.isFinite(maxBytes) && ++nodes > 32768) || depth > 64) {
+      throw new Error('network codec: complexity limit');
+    }
+    if (item === undefined) return;
+    if (item === null || typeof item === 'boolean' || (typeof item === 'number' && Number.isFinite(item))) {
+      add(JSON.stringify(item));
+      return;
+    }
+    if (typeof item === 'string') {
+      if (item.length > maxBytes) throw new Error('network codec: byte limit');
+      add(JSON.stringify(item));
+      return;
+    }
+    if (typeof item !== 'object') throw new Error('network codec: non-JSON value');
+    if (ancestors.has(item)) throw new Error('network codec: cyclic value');
+    const proto = Object.getPrototypeOf(item);
+    if (!Array.isArray(item) && proto !== Object.prototype && proto !== null) {
+      throw new Error('network codec: non-JSON object');
+    }
+    if (Object.getOwnPropertySymbols(item).length) throw new Error('network codec: symbol property');
+    ancestors.add(item);
+    add('[]');
+    if (Array.isArray(item)) {
+      for (let i = 0; i < item.length; i++) {
+        const descriptor = Object.getOwnPropertyDescriptor(item, String(i));
+        if (!descriptor || !('value' in descriptor) || descriptor.value === undefined) {
+          throw new Error('network codec: invalid array');
+        }
+        if (i) add(',');
+        visit(descriptor.value, depth + 1);
+      }
+    } else {
+      let first = true;
+      for (const key of Object.getOwnPropertyNames(item)) {
+        const descriptor = Object.getOwnPropertyDescriptor(item, key)!;
+        if (!('value' in descriptor) || !descriptor.enumerable) {
+          throw new Error('network codec: accessor or non-enumerable field');
+        }
+        if (descriptor.value === undefined) continue;
+        if (!first) add(',');
+        add(JSON.stringify(key));
+        add(':');
+        visit(descriptor.value, depth + 1);
+        first = false;
+      }
+    }
+    ancestors.delete(item);
+  }
+  visit(value, 0);
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+const own = (obj: Record<string, unknown>, key: string): unknown => (Object.hasOwn(obj, key) ? obj[key] : undefined);
+const isString = (v: unknown): v is string => typeof v === 'string';
+const isNumber = (v: unknown): v is number => typeof v === 'number';
+const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
+const isOptional = (v: unknown, check: (x: unknown) => boolean): boolean => v === undefined || check(v);
+
+const isUsageSource = (v: unknown): boolean =>
+  isRecord(v) && isString(own(v, 'connectionId')) && isNumber(own(v, 'epoch'));
+const isUsageAccount = (v: unknown): boolean =>
+  isRecord(v) && isString(own(v, 'provider')) && isString(own(v, 'key'));
+const isUsageWindow = (v: unknown): boolean =>
+  isRecord(v) &&
+  isString(own(v, 'rateLimitType')) &&
+  USAGE_WINDOW_STATUSES.has(own(v, 'status') as string) &&
+  isOptional(own(v, 'utilization'), isNumber) &&
+  isOptional(own(v, 'resetsAt'), isNumber) &&
+  isNumber(own(v, 'updatedAt')) &&
+  isOptional(own(v, 'label'), isString);
+const isUsageContext = (v: unknown): boolean =>
+  isRecord(v) && isNumber(own(v, 'used')) && isNumber(own(v, 'size'));
+const isUsageFree = (v: unknown): boolean =>
+  isRecord(v) &&
+  isNumber(own(v, 'used')) &&
+  isNumber(own(v, 'limit')) &&
+  isNumber(own(v, 'resetsAt')) &&
+  isOptional(own(v, 'paused'), isBoolean);
+const isUsageSpend = (v: unknown): boolean =>
+  isRecord(v) &&
+  isOptional(own(v, 'today'), isNumber) &&
+  isOptional(own(v, 'week'), isNumber) &&
+  isOptional(own(v, 'limit'), isNumber) &&
+  isOptional(own(v, 'remaining'), isNumber) &&
+  isOptional(own(v, 'rejected'), isBoolean);
+const isUsageCredits = (v: unknown): boolean => isRecord(v) && isNumber(own(v, 'remaining'));
+const isUsageRead = (v: unknown): boolean =>
+  isRecord(v) &&
+  USAGE_READ_STATUSES.has(own(v, 'status') as string) &&
+  isNumber(own(v, 'at')) &&
+  isOptional(own(v, 'reason'), isString) &&
+  isOptional(own(v, 'retryAfter'), isNumber);
+const isAgentUsage = (v: unknown): boolean => {
+  if (!isRecord(v)) return false;
+  const windows = own(v, 'windows');
+  return (
+    isNumber(own(v, 'updatedAt')) &&
+    Array.isArray(windows) &&
+    Array.prototype.every.call(windows, isUsageWindow) &&
+    isOptional(own(v, 'context'), isUsageContext) &&
+    isOptional(own(v, 'free'), isUsageFree) &&
+    isOptional(own(v, 'spend'), isUsageSpend) &&
+    isOptional(own(v, 'plan'), isString) &&
+    isOptional(own(v, 'credits'), isUsageCredits) &&
+    isOptional(own(v, 'read'), isUsageRead) &&
+    isOptional(own(v, 'account'), isUsageAccount) &&
+    isOptional(own(v, 'sharedWith'), (a) => Array.isArray(a) && Array.prototype.every.call(a, isString)) &&
+    isOptional(own(v, 'machine'), isString)
+  );
+};
+const isUsageWriteSource = (v: unknown): boolean =>
+  isRecord(v) &&
+  own(v, 'v') === 1 &&
+  isString(own(v, 'ownerId')) &&
+  isUsageSource(own(v, 'source')) &&
+  isNumber(own(v, 'revision'));
+const isWriteResult = (v: unknown): v is Record<string, unknown> =>
+  isRecord(v) &&
+  isString(own(v, 'id')) &&
+  isNumber(own(v, 'createdAt')) &&
+  isOptional(own(v, 'failureReportDelivered'), isBoolean) &&
+  isOptional(own(v, 'receipt'), isString);
+const isPublishUsageResult = (v: unknown): boolean =>
+  isWriteResult(v) &&
+  isString(own(v, 'accountId')) &&
+  isString(own(v, 'ownerId')) &&
+  isString(own(v, 'revision')) &&
+  isOptional(own(v, 'superseded'), (x) => x === true);
+
+function usageCodec<T>(check: (value: unknown) => boolean, maxBytes: number): HelperUsageCodec<T> {
+  return Object.freeze({
+    parse(value: unknown): T {
+      assertPlainJson(value, maxBytes);
+      if (!check(value)) throw new Error('network codec: contract mismatch');
+      return value as T;
+    },
+  });
+}
+
+function closedUsageParams<T extends object>(
+  check: (value: unknown) => boolean,
+  fields: Readonly<Record<keyof T, true>>,
+): HelperUsageCodec<T> {
+  const inner = usageCodec<T>(check, MAX_HELPER_USAGE_INPUT_BYTES);
+  return Object.freeze({
+    parse(value: unknown): T {
+      const parsed = inner.parse(value);
+      if (Object.keys(parsed).some((key) => !Object.hasOwn(fields, key))) {
+        throw new Error('Helper usage unknown input field');
+      }
+      return parsed;
+    },
+  });
+}
+
+const publishUsageFields = { agentId: true, usage: true, revision: true, ownerId: true, source: true } as const satisfies Record<
+  keyof DaemonOperationMap['publishAgentUsageAccount']['input'],
+  true
+>;
+const attachUsageFields = { agentId: true, account: true, revision: true, source: true } as const satisfies Record<
+  keyof DaemonOperationMap['attachAgentUsageAccount']['input'],
+  true
+>;
+const postUsageFields = { agentId: true, usage: true, usageSource: true } as const satisfies Record<
+  keyof DaemonOperationMap['postAgentUsage']['input'],
+  true
+>;
+
+const HELPER_USAGE_CODECS = Object.freeze({
+  publishAgentUsageAccount: Object.freeze({
+    params: closedUsageParams<DaemonOperationMap['publishAgentUsageAccount']['input']>(
+      (v) =>
+        isRecord(v) &&
+        isString(own(v, 'agentId')) &&
+        isAgentUsage(own(v, 'usage')) &&
+        isString(own(v, 'revision')) &&
+        isString(own(v, 'ownerId')) &&
+        isUsageSource(own(v, 'source')),
+      publishUsageFields,
+    ),
+    result: usageCodec<DaemonOperationMap['publishAgentUsageAccount']['output']>(isPublishUsageResult, Infinity),
+  }),
+  attachAgentUsageAccount: Object.freeze({
+    params: closedUsageParams<DaemonOperationMap['attachAgentUsageAccount']['input']>(
+      (v) =>
+        isRecord(v) &&
+        isString(own(v, 'agentId')) &&
+        isUsageAccount(own(v, 'account')) &&
+        isString(own(v, 'revision')) &&
+        isUsageSource(own(v, 'source')),
+      attachUsageFields,
+    ),
+    result: usageCodec<DaemonOperationMap['attachAgentUsageAccount']['output']>(isWriteResult, Infinity),
+  }),
+  postAgentUsage: Object.freeze({
+    params: closedUsageParams<DaemonOperationMap['postAgentUsage']['input']>(
+      (v) =>
+        isRecord(v) &&
+        isString(own(v, 'agentId')) &&
+        isAgentUsage(own(v, 'usage')) &&
+        isOptional(own(v, 'usageSource'), isUsageWriteSource),
+      postUsageFields,
+    ),
+    result: usageCodec<DaemonOperationMap['postAgentUsage']['output']>(isWriteResult, Infinity),
+  }),
+});
+
+export type HelperUsageCodecOperation = keyof typeof HELPER_USAGE_CODECS;
+
+export function helperUsageCodecs<K extends HelperUsageCodecOperation>(operation: K): (typeof HELPER_USAGE_CODECS)[K] {
+  if (!Object.hasOwn(HELPER_USAGE_CODECS, operation)) throw new Error('Helper usage route unavailable');
+  return HELPER_USAGE_CODECS[operation];
+}

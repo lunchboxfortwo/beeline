@@ -7,6 +7,7 @@ import {
   useCornerOpenStatus,
   type CornerOpenStatus,
 } from '@/buzz/corner-open-status';
+import { useHasVisiblePendingCornerAttempt } from '@/buzz/pending-corner-attempt';
 import { CORNER_LABEL } from '@/buzz/vocabulary';
 
 /** Whole seconds a pending create has waited, ticking once a second. */
@@ -31,9 +32,10 @@ export function cornerOpenWaitLine(status: CornerOpenStatus, seconds: number): s
 /** Pending corner creation is visible here; request failures use the app banner. */
 export function CornerOpenToast() {
   const status = useCornerOpenStatus();
+  const insidePendingShell = useHasVisiblePendingCornerAttempt();
   const seconds = useCornerOpenSeconds(status);
   const insets = useSafeAreaInsets();
-  if (status.status !== 'pending') return null;
+  if (status.status !== 'pending' || insidePendingShell) return null;
   return (
     <YStack pointerEvents="box-none" position="absolute" left={STEP['4']} right={STEP['4']} bottom={insets.bottom + STEP['4']}>
       <InlineRow

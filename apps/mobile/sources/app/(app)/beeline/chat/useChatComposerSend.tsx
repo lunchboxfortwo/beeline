@@ -6,14 +6,17 @@ import React, { useRef, useCallback } from 'react';
 import { Buffer } from 'buffer';
 import { type TextInput, Platform } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';
+import { loadBuzzIdentity, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { readGitHubAccess } from '@/buzz/github-access-surface';
 import { Modal } from '@/modal';
 import { BuzzRigTransport } from '@/sync/transport';
 import { publishViewerConversation, removeViewerConversation } from '@/buzz/viewer-conversation';
+import {
+  parsePendingCornerAttemptId,
+  waitForPendingCornerAttempt,
+} from '@/buzz/pending-corner-attempt';
 import { type RoomRepository } from '@beeline/buzz-client';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { yieldToNextPaint } from '@/buzz/host-scheduler';
 import { RoomSendPreview } from '@/buzz/room-send-list';
 import { mentionedAgentPubkey, resolveComposerMentions, selectedMentionAgentPubkey } from '@/buzz/room-participants';
 import { fallbackMemberName } from '@/buzz/member-display';
@@ -255,17 +258,15 @@ export function useChatComposerSend([
           }
           clearComposer();
           if (listPreview) {
-            // Only the list's new cell renders now. Window resets, status and
-            // the Room-wide projections wait until native layout and a frame.
-            const painted = sendPreview.show(provisional);
+            // Paint the provisional row and scroll immediately without holding
+            // outbox persistence or network dispatch behind a paint frame.
+            void sendPreview.show(provisional);
             scrollController.request({ kind: 'newest' });
-            await painted;
             updateSendStatus();
             landAtOwnSend(provisionalId);
           } else {
             addMessages([provisional]);
             landAtOwnSend(provisionalId);
-            await yieldToNextPaint();
           }
         }
         // Repository guidance is optional; the agent must still receive the request.
@@ -327,6 +328,11 @@ export function useChatComposerSend([
           ...selectedAttachments,
         ];
         if (dictationCancelled()) return;
+        const pendingAttemptId = parsePendingCornerAttemptId(decodedId);
+        const targetRoomId = pendingAttemptId
+          ? await waitForPendingCornerAttempt(pendingAttemptId)
+          : decodedId;
+        if (dictationCancelled()) return;
         // Sign before append. The authoritative event id is the optimistic row
         // identity and the durable outbox key from its first frame onward.
         preparedEvent = preparedReply?.reference
@@ -338,7 +344,7 @@ export function useChatComposerSend([
               mentionedPubkeys,
             )
           : await sendTransport.composeMessage(
-              { sessionId: decodedId, text, attachments },
+              { sessionId: targetRoomId, text, attachments },
               mentionedAgent || mentionedPubkeys.length
                 ? {
                     ...(mentionedAgent ? { mentionAgent: mentionedAgent } : {}),
@@ -369,6 +375,15 @@ export function useChatComposerSend([
           ...(attachments.length ? { attachments } : {}),
         } satisfies ChatDisplayMessage;
         activeOutbox ??= outbox.current();
+        if (!activeOutbox && pendingAttemptId) {
+          const viewerCtx = peekBuzzViewerContext();
+          const pubkey = viewerCtx?.viewerPubkey || userPubkey;
+          const relayUrl = viewerCtx?.relayUrl;
+          if (relayUrl && pubkey) {
+            const { createRoomOutbox } = await import('@/buzz/surface-storage');
+            activeOutbox = createRoomOutbox(relayUrl, { publicKey: pubkey }, targetRoomId);
+          }
+        }
         if (!activeOutbox) throw new Error('Message outbox is unavailable');
         if (dictationCancelled()) return;
         if (dictated) {

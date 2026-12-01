@@ -1,15 +1,9 @@
 // Squire's owner-commanded recovery policy. Hosted/PR workflows stay intact.
 import { WINDOWS_DESKTOP } from './release-local-desktop.mjs';
-export const localChecks = ['typecheck', 'dead-code', 'codecs'];
+export const localChecks = ['typecheck', 'dead-code'];
 
 export function quickChecks(workflow) {
-  const jobs = Object.fromEntries(['typecheck', 'dead-code'].map(id => [id, structuredClone(workflow.jobs[id])]));
-  jobs.codecs = {
-    name: 'NETWORK CODECS', 'timeout-minutes': 5,
-    steps: [{ uses: 'actions/checkout@v4', with: { ref: '${{ inputs.release_sha }}' } },
-      { uses: './.github/actions/ci-workspace' },
-      { name: 'Verify committed network codecs', run: 'node packages/scripts/generate-network-codecs.mjs --check' }],
-  };
+  const jobs = Object.fromEntries(localChecks.map(id => [id, structuredClone(workflow.jobs[id])]));
   return { ...structuredClone(workflow), jobs };
 }
 

@@ -1,4 +1,4 @@
-import { INSTITUTIONAL_HISTORY_MAX_AGE_DAYS, INSTITUTIONAL_MEMORY_KEYWORD_PATTERN, INSTITUTIONAL_MEMORY_KEYWORDS_MAX, INSTITUTIONAL_MEMORY_STOPWORDS, INSTITUTIONAL_RETIRED_STANDING_KEY } from '@beeline/api-contract/daemon';
+import { INSTITUTIONAL_HISTORY_MAX_AGE_DAYS, INSTITUTIONAL_MEMORY_KEYWORD_PATTERN, INSTITUTIONAL_MEMORY_KEYWORDS_MAX, INSTITUTIONAL_MEMORY_STOPWORDS } from '@beeline/api-contract/daemon';
 import { PER_ITEM_EVENT_KINDS, uniqueAgentHandle } from '@beeline/api-contract/phone';
 import { perItemMembershipSubscriptionCleanupSql } from './membership-join.js';
 import { TERMINAL_PUSH_CLAIMS_SQL } from './push-claim-cleanup.js';
@@ -40,65 +40,6 @@ export function keywordsFromBody(body: string): string[] {
       INSTITUTIONAL_MEMORY_KEYWORD_PATTERN.test(word) && !INSTITUTIONAL_MEMORY_STOPWORDS.has(word),
   );
   return keywords.length ? keywords.slice(0, INSTITUTIONAL_MEMORY_KEYWORDS_MAX) : ['preference'];
-}
-
-
-/**
- * The standing preference used to go into every prompt for its person. It is
- * gone, so each old row becomes an ordinary explicit profile fact under an
- * ordinary key, keeping its version chain, and loads only when a request
- * matches its keywords or meaning. The embed cycle fills its embedding.
- * Idempotent: an older server image in a rolling deploy may still write a
- * `standing` row, and the next boot converts it.
- */
-export async function retireStandingPreferences(database: SqlDatabase): Promise<number> {
-  // Every `standing` row of one person shares one destination key, so a
-  // version chain stays under a single key even when that person already has
-  // a `standing-preference` item. The embedding covered the old key, so it is
-  // cleared and the embed cycle computes a fresh one.
-  const renamed = await database.query(
-    `WITH destination AS (
-       SELECT old.workspace_id,old.kind,old.subject_identity_id,old.audience_kind,
-         'standing-preference' || CASE WHEN EXISTS (
-           SELECT 1 FROM institutional_memory_items taken
-           WHERE taken.workspace_id=old.workspace_id AND taken.kind=old.kind
-             AND taken.subject_identity_id IS NOT DISTINCT FROM old.subject_identity_id
-             AND taken.audience_kind=old.audience_kind
-             AND taken.canonical_key='standing-preference')
-         THEN '-' || left(min(old.id::text),8)
-         ELSE '' END AS canonical_key
-       FROM institutional_memory_items old
-       WHERE old.canonical_key=$1
-       GROUP BY old.workspace_id,old.kind,old.subject_identity_id,old.audience_kind
-     )
-     UPDATE institutional_memory_items item
-     SET canonical_key=destination.canonical_key,
-         explicit_save=true,
-         embedding=NULL,
-         embedding_model=NULL,
-         embedded_at=NULL
-     FROM destination
-     WHERE item.canonical_key=$1
-       AND item.workspace_id=destination.workspace_id AND item.kind=destination.kind
-       AND item.subject_identity_id IS NOT DISTINCT FROM destination.subject_identity_id
-       AND item.audience_kind=destination.audience_kind`,
-    [INSTITUTIONAL_RETIRED_STANDING_KEY],
-  );
-  const empty = await database.query<{ id: string; body: string }>(
-    `SELECT id,body FROM institutional_memory_items
-     WHERE canonical_key LIKE 'standing-preference%' AND keywords='{}'
-       AND state='active' AND deleted_at IS NULL`,
-  );
-  for (const row of empty.rows) {
-    await database.query(`UPDATE institutional_memory_items SET keywords=$2 WHERE id=$1`, [
-      row.id,
-      keywordsFromBody(row.body),
-    ]);
-  }
-  if (renamed.rowCount) {
-    console.log(`retireStandingPreferences: converted ${renamed.rowCount} standing row(s)`);
-  }
-  return renamed.rowCount ?? 0;
 }
 
 
@@ -214,18 +155,6 @@ export async function boundedMigrationUpdate(
     changed += count;
     if (count < batchSize) return changed;
   }
-}
-
-
-/** Expire old deliveries without one long row lock. */
-export async function compactWebhookDeliveries(database: SqlDatabase): Promise<void> {
-  const expired = await boundedMigrationUpdate(database, 'expired webhook deliveries',
-    `DELETE FROM github_webhook_deliveries delivery
-     WHERE delivery.delivery_id IN (
-       SELECT delivery_id FROM github_webhook_deliveries
-       WHERE received_at<now()-interval '30 days'
-       ORDER BY received_at,delivery_id LIMIT $1 FOR UPDATE SKIP LOCKED)`, [], 1000);
-  if (expired) console.log(`compactWebhookDeliveries: expired ${expired}`);
 }
 
 

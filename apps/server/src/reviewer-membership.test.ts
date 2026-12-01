@@ -2,7 +2,7 @@ import {
   describe, expect, it, rootFixture, H, A, B, W, R, SHA, open, greenHead, commands,
 } from './test-support-corner-lifecycle.test-support.js';
 import { removeRoomMembership, removeWorkspaceMemberships, removeIdentityMemberships } from './membership-join.js';
-import { migrateData, type SqlDatabase } from './database.js';
+import { type SqlDatabase } from './database.js';
 import { randomUUID } from 'node:crypto';
 
 const removals = [
@@ -83,34 +83,4 @@ describe.each(removals)('%s clears departed reviewers atomically', (_name, remov
     expect((await rootFixture.db.query(`SELECT 1 FROM memberships
       WHERE room_id=$1 AND identity_id=$2 AND removed_at IS NULL`, [R, B])).rowCount).toBe(1);
   });
-});
-
-it('backfills stale reviewers once, preserving active assignments and never substituting a same-handle agent', async () => {
-  const corner = await configureReviewer();
-  const activeCorner = await open('owner/widgets');
-  await rootFixture.db.query('UPDATE corner_facts SET reviewer_agent_id=$2 WHERE corner_id=$1', [activeCorner, A]);
-  // Milo: an old BBC identity left; the same handle now belongs to another current member.
-  await rootFixture.db.query('UPDATE identities SET handle=$2 WHERE id=$1', [A, 'goosy']);
-  await rootFixture.db.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [R, B]);
-  const active = await anotherRoom();
-  const missing = await anotherRoom(W, B, true);
-  await rootFixture.db.query('DELETE FROM memberships WHERE room_id=$1', [missing.room]);
-  await rootFixture.db.query("DELETE FROM workflow_backfills WHERE name='departed-reviewers-v1'");
-  await migrateData(rootFixture.db);
-  expect(await reviewers(corner)).toEqual({ room_reviewer: null, corner_reviewer: null });
-  expect(await reviewers(activeCorner)).toEqual({ room_reviewer: null, corner_reviewer: A });
-  expect((await rootFixture.db.query('SELECT reviewer_agent_id FROM rooms WHERE id=$1', [active.room])).rows[0])
-    .toEqual({ reviewer_agent_id: B });
-  expect((await rootFixture.db.query('SELECT reviewer_agent_id FROM corner_facts WHERE corner_id=$1', [active.corner])).rows[0])
-    .toEqual({ reviewer_agent_id: B });
-  expect((await rootFixture.db.query('SELECT reviewer_agent_id FROM rooms WHERE id=$1', [missing.room])).rows[0])
-    .toEqual({ reviewer_agent_id: null });
-  expect((await rootFixture.db.query('SELECT reviewer_agent_id FROM corner_facts WHERE corner_id=$1', [missing.corner])).rows[0])
-    .toEqual({ reviewer_agent_id: null });
-  expect((await rootFixture.db.query("SELECT 1 FROM workflow_backfills WHERE name='departed-reviewers-v1'")).rowCount).toBe(1);
-  // A later release must not rerun this historical data repair.
-  await rootFixture.db.query('UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1', [R, B]);
-  await migrateData(rootFixture.db);
-  expect((await rootFixture.db.query('SELECT reviewer_agent_id FROM rooms WHERE id=$1', [R])).rows[0])
-    .toEqual({ reviewer_agent_id: B });
 });

@@ -1,8 +1,5 @@
 /** Buzz / NIP kind constants used by the channel transport. */
 
-/** Stream / channel message (human chat + activity markers). */
-export const KIND_STREAM_MESSAGE = 9;
-
 /** NIP-29: create group/channel. */
 export const KIND_CREATE_GROUP = 9007;
 
@@ -32,12 +29,6 @@ export const TAG_AGENT_THOUGHT = 'agent-thought';
 
 /** Marker for an admin-authored, mutable Room→repository binding (room owns the repo). */
 export const TAG_ROOM_REPOSITORY = 'buzz-room-repository';
-
-/** P1 factory permission ledger command and receipt families. */
-export const TAG_PERMISSION_REQUEST = 'buzz-permission-request';
-export const TAG_PERMISSION_DECISION = 'buzz-permission-decision';
-export const TAG_PERMISSION_REVOCATION = 'buzz-permission-revocation';
-export const TAG_PERMISSION_EXECUTION = 'buzz-permission-execution';
 
 export const TAG_AGENT_ACCESS_CONFIG = 'buzz-agent-access-config';
 
