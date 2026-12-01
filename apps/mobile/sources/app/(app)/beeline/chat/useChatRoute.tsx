@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { RoomSendPreview } from '@/buzz/room-send-list';
+import { parsePendingCornerAttemptId, usePendingCornerAttempt } from '@/buzz/pending-corner-attempt';
 import { useIsDesktop } from '@/utils/responsive';
 import { isDesktopShell } from '@/utils/isDesktopShell';
 
@@ -39,21 +40,29 @@ export function useChatRoute({ notificationMessageId, notificationResponseId, no
   // still run and still win.
   const {
     channelId,
+    attemptId: rawAttemptId,
     communityId,
     parent,
     title,
     returnTo,
   } = useLocalSearchParams<{
     channelId: string;
+    attemptId?: string;
     communityId?: string;
     parent?: string;
     title?: string;
     returnTo?: string;
   }>();
 
-  const decodedId = channelId ? decodeURIComponent(channelId) : '';
+  const rawDecodedId = channelId ? decodeURIComponent(channelId) : '';
+  const pendingAttemptId = rawAttemptId?.trim() || parsePendingCornerAttemptId(rawDecodedId);
+  const pendingAttempt = usePendingCornerAttempt(pendingAttemptId);
+  const decodedId =
+    pendingAttempt?.status === 'bound' && pendingAttempt.authoritativeCornerId
+      ? pendingAttempt.authoritativeCornerId
+      : rawDecodedId;
 
-  const sendPreview = useMemo(() => new RoomSendPreview(), [decodedId]);
+  const sendPreview = useMemo(() => new RoomSendPreview(), [pendingAttemptId ?? decodedId]);
 
   useEffect(() => {
     sendPreview.activate();

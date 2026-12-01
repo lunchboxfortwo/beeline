@@ -10,7 +10,7 @@ import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { activeMentionAtCursor } from '@/buzz/room-participants';
 import { type OwnerGrantNeeded } from '@/components/buzz/OwnerGrantNeededCard';
 import { type RoomActionsSheetHandle } from '@/components/buzz/RoomRepositoryChoice';
-import { takeCornerComposerDraft } from '@/buzz/message-corner-forward';
+import { subscribeCornerComposerDraft, takeCornerComposerDraft } from '@/buzz/message-corner-forward';
 
 type Props = [
   decodedId: string,
@@ -206,19 +206,26 @@ export function useChatActionState([
   const stagedComposerFocusRef = useRef<{ start: number; end: number } | null>(null);
 
   useEffect(() => {
-    // A corner opened by a swipe-right forward arrives with that forward ready
-    // in its composer and the cursor after it.
-    const staged = takeCornerComposerDraft(decodedId);
-    if (staged === undefined) return;
-    const selection = { start: staged.length, end: staged.length };
-    inputTextRef.current = staged;
-    setInputText(staged);
-    setInputSelection(selection);
-    // The forward ends with the author's @handle; the cursor after it should
-    // not reopen the mention menu.
-    const mention = activeMentionAtCursor(staged, staged.length);
-    setDismissedMentionKey(mention ? `${staged}:${mention.start}:${mention.end}` : null);
-    stagedComposerFocusRef.current = selection;
+    const consumeStagedDraft = () => {
+      // A corner opened by a swipe-right forward or a parent chat recovering
+      // a draft from a rolled-back pending thread receives the staged text.
+      const staged = takeCornerComposerDraft(decodedId);
+      if (staged === undefined) return;
+      const existing = inputTextRef.current;
+      const merged = existing && existing !== staged ? `${existing}\n${staged}` : staged;
+      const selection = { start: merged.length, end: merged.length };
+      inputTextRef.current = merged;
+      setInputText(merged);
+      setInputSelection(selection);
+      // The forward ends with the author's @handle; the cursor after it should
+      // not reopen the mention menu.
+      const mention = activeMentionAtCursor(merged, merged.length);
+      setDismissedMentionKey(mention ? `${merged}:${mention.start}:${mention.end}` : null);
+      stagedComposerFocusRef.current = selection;
+    };
+    consumeStagedDraft();
+    if (!decodedId || typeof subscribeCornerComposerDraft !== 'function') return;
+    return subscribeCornerComposerDraft(decodedId, consumeStagedDraft);
   }, [decodedId]);
 
 

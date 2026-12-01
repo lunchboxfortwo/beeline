@@ -6,12 +6,12 @@ import { BuzzRigTransport } from '@/sync/transport';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { CORNER_LABEL } from '@/buzz/vocabulary';
 import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display';
-import { cornerHref } from '@/buzz/corner-navigation';
+import { cornerHref, pendingCornerHref, roomHref } from '@/buzz/corner-navigation';
 import { formatForwardedMessage } from '@/buzz/message-forward';
 import { newCornerOpenAttempt, openRandomNamedCorner, type CornerOpenAttempt } from '@/buzz/open-random-corner';
 import { alertCornerOpenFailure } from '@/buzz/room-list-new-corner';
 import { cornerOpenTappedAgain } from '@/buzz/corner-open-status';
-import { forwardMessageToNewCorner } from '@/buzz/message-corner-forward';
+import { forwardMessageToNewCorner, stageCornerComposerDraft } from '@/buzz/message-corner-forward';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
 
 type Props = [
@@ -71,22 +71,31 @@ export function useChatCornerActions([
     }
     setOpeningRandomCorner(true);
     const current = attempt ?? newCornerOpenAttempt();
+    const targetRoomId = parentChannelId ?? decodedId;
     try {
       await openRandomNamedCorner({
         attempt: current,
         createCorner: (roomId, title, cornerId) =>
           transport.createHumanCorner(roomId, title, undefined, true, cornerId),
         // Inside a corner the new corner is a sibling under the parent Room.
-        roomId: parentChannelId ?? decodedId,
-        openCorner: (cornerId, title) => {
+        roomId: targetRoomId,
+        openPendingCorner: (attemptId, title) => {
+          router.push(pendingCornerHref(attemptId, targetRoomId, title));
+        },
+        bindCorner: (_attemptId, cornerId) => {
           prefetchRoomOpen(cornerId);
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          if (desktopExperience) openDesktopCorner(parentChannelId ?? decodedId, cornerId);
-          else router.push(cornerHref(cornerId, parentChannelId ?? decodedId, title));
+        },
+        restoreDraft: (draft) => {
+          if (draft) stageCornerComposerDraft(targetRoomId, draft);
+        },
+        rollbackCorner: () => {
+          if (router.canGoBack()) router.back();
+          else router.replace(roomHref(targetRoomId));
         },
       });
     } catch (err) {
-      alertCornerOpenFailure(err, parentChannelId ?? decodedId, () => void handleOpenRandomCorner(current));
+      alertCornerOpenFailure(err, targetRoomId, () => void handleOpenRandomCorner(current));
     } finally {
       setOpeningRandomCorner(false);
     }
