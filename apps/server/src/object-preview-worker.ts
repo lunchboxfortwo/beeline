@@ -121,9 +121,23 @@ export function buildPreviewBoundaryCommand(
   };
 }
 
+type ObjectPreviewOutcome =
+  | { readonly status: 'ok'; readonly result: ObjectPreviewResult }
+  | { readonly status: 'invalid-input'; readonly error: string }
+  | {
+      readonly status: 'retryable';
+      readonly reason:
+        | 'timeout'
+        | 'spawn-error'
+        | 'queue-full'
+        | 'boundary-unavailable'
+        | 'closed'
+        | 'worker-exit';
+    };
+
 interface QueuedTask {
   readonly input: ObjectPreviewInput;
-  readonly resolve: (value: ObjectPreviewResult | null) => void;
+  readonly resolve: (value: ObjectPreviewOutcome) => void;
 }
 
 export interface ObjectPreviewWorkerOptions {
@@ -155,7 +169,7 @@ export class ObjectPreviewWorker {
       PREVIEW_MAX_CONCURRENCY,
       Math.max(1, options.concurrency ?? PREVIEW_MAX_CONCURRENCY),
     );
-    this.#timeoutMs = Math.max(100, options.timeoutMs ?? PREVIEW_DEFAULT_TIMEOUT_MS);
+    this.#timeoutMs = Math.max(1, options.timeoutMs ?? PREVIEW_DEFAULT_TIMEOUT_MS);
     this.#maxQueueSize = Math.max(0, options.maxQueueSize ?? PREVIEW_WORKER_MAX_QUEUE);
     this.#maxQueuedBytes = Math.max(0, options.maxQueuedBytes ?? PREVIEW_WORKER_MAX_QUEUED_BYTES);
     if ('boundary' in options) {
@@ -175,24 +189,32 @@ export class ObjectPreviewWorker {
     return detected;
   }
 
-  /** Whether a verified OS network-denied execution boundary is available. */
-  hasBoundary(): boolean {
-    return this.#resolveBoundary() !== null;
+  async generate(input: ObjectPreviewInput): Promise<ObjectPreviewResult | null> {
+    const outcome = await this.generateOutcome(input);
+    return outcome.status === 'ok' ? outcome.result : null;
   }
 
-  generate(input: ObjectPreviewInput): Promise<ObjectPreviewResult | null> {
-    if (this.#closed || !isPreviewableMimeType(input.mimeType) || !input.bytes.byteLength) {
-      return Promise.resolve(null);
+  /**
+   * Decode a preview and distinguish terminal invalid-input errors from
+   * retryable operational failures (timeout, spawn error, queue pressure,
+   * unavailable boundary, or unexpected worker exit).
+   */
+  generateOutcome(input: ObjectPreviewInput): Promise<ObjectPreviewOutcome> {
+    if (this.#closed) {
+      return Promise.resolve({ status: 'retryable', reason: 'closed' });
+    }
+    if (!isPreviewableMimeType(input.mimeType) || !input.bytes.byteLength) {
+      return Promise.resolve({ status: 'invalid-input', error: 'unsupported or empty preview input' });
     }
     if (!this.#resolveBoundary()) {
-      return Promise.resolve(null);
+      return Promise.resolve({ status: 'retryable', reason: 'boundary-unavailable' });
     }
     if (
       this.#running >= this.#maxConcurrency &&
       (this.#queue.length >= this.#maxQueueSize ||
         this.#queuedBytes + input.bytes.byteLength > this.#maxQueuedBytes)
     ) {
-      return Promise.resolve(null);
+      return Promise.resolve({ status: 'retryable', reason: 'queue-full' });
     }
     return new Promise((resolve) => {
       this.#queue.push({ input, resolve });
@@ -215,12 +237,12 @@ export class ObjectPreviewWorker {
 
   async #runTask(task: QueuedTask): Promise<void> {
     if (this.#closed) {
-      task.resolve(null);
+      task.resolve({ status: 'retryable', reason: 'closed' });
       return;
     }
     const boundary = this.#resolveBoundary();
     if (!boundary) {
-      task.resolve(null);
+      task.resolve({ status: 'retryable', reason: 'boundary-unavailable' });
       return;
     }
     const { command, args } = buildPreviewBoundaryCommand(boundary, PREVIEW_WORKER_SCRIPT, [
@@ -233,7 +255,7 @@ export class ObjectPreviewWorker {
         stdio: ['pipe', 'pipe', 'ignore'],
       });
     } catch {
-      task.resolve(null);
+      task.resolve({ status: 'retryable', reason: 'spawn-error' });
       return;
     }
     this.#activeChildren.add(child);
@@ -243,7 +265,7 @@ export class ObjectPreviewWorker {
     const done = new Promise<void>((resolve) => {
       resolveDone = resolve;
     });
-    const finish = (value: ObjectPreviewResult | null) => {
+    const finish = (value: ObjectPreviewOutcome) => {
       if (settled) return;
       settled = true;
       this.#activeChildren.delete(child);
@@ -258,31 +280,36 @@ export class ObjectPreviewWorker {
       task.resolve(value);
     };
 
-    const deadline = finishLiveClose(done, () => finish(null), this.#timeoutMs, true);
+    const deadline = finishLiveClose(
+      done,
+      () => finish({ status: 'retryable', reason: 'timeout' }),
+      this.#timeoutMs,
+      true,
+    );
     const stdoutChunks: Buffer[] = [];
     let stdoutBytes = 0;
 
     child.stdout?.on('data', (chunk: Buffer) => {
       stdoutBytes += chunk.byteLength;
       if (stdoutBytes > MAX_STDOUT_BYTES) {
-        finish(null);
+        finish({ status: 'retryable', reason: 'worker-exit' });
         return;
       }
       stdoutChunks.push(chunk);
     });
-    child.once('error', () => finish(null));
+    child.once('error', () => finish({ status: 'retryable', reason: 'spawn-error' }));
     child.stdin?.once('error', () => undefined);
     child.once('close', (code) => {
       if (settled) return;
-      if (code !== 0 || stdoutBytes < 4) {
-        finish(null);
+      if (stdoutBytes < 4) {
+        finish({ status: 'retryable', reason: 'worker-exit' });
         return;
       }
       try {
         const raw = Buffer.concat(stdoutChunks);
         const headerLen = raw.readUInt32BE(0);
         if (4 + headerLen > raw.byteLength) {
-          finish(null);
+          finish({ status: 'retryable', reason: 'worker-exit' });
           return;
         }
         const header = JSON.parse(raw.subarray(4, 4 + headerLen).toString('utf8')) as {
@@ -291,32 +318,44 @@ export class ObjectPreviewWorker {
           height?: number;
           thumbhash?: string;
           previewMimeType?: 'image/webp';
+          error?: string;
         };
+        if (header.ok === false) {
+          finish({
+            status: 'invalid-input',
+            error: typeof header.error === 'string' ? header.error : 'preview decode failed',
+          });
+          return;
+        }
         if (
-          !header.ok ||
+          code !== 0 ||
+          header.ok !== true ||
           typeof header.width !== 'number' ||
           typeof header.height !== 'number' ||
           typeof header.thumbhash !== 'string'
         ) {
-          finish(null);
+          finish({ status: 'retryable', reason: 'worker-exit' });
           return;
         }
         const previewSlice = raw.subarray(4 + headerLen);
         finish({
-          width: header.width,
-          height: header.height,
-          thumbhash: header.thumbhash,
-          ...(header.previewMimeType === 'image/webp' && previewSlice.byteLength > 0
-            ? {
-                preview: {
-                  bytes: new Uint8Array(previewSlice),
-                  mimeType: 'image/webp' as const,
-                },
-              }
-            : {}),
+          status: 'ok',
+          result: {
+            width: header.width,
+            height: header.height,
+            thumbhash: header.thumbhash,
+            ...(header.previewMimeType === 'image/webp' && previewSlice.byteLength > 0
+              ? {
+                  preview: {
+                    bytes: new Uint8Array(previewSlice),
+                    mimeType: 'image/webp' as const,
+                  },
+                }
+              : {}),
+          },
         });
       } catch {
-        finish(null);
+        finish({ status: 'retryable', reason: 'worker-exit' });
       }
     });
 
@@ -331,7 +370,7 @@ export class ObjectPreviewWorker {
       child.stdin?.write(headerBuf);
       child.stdin?.end(task.input.bytes);
     } catch {
-      finish(null);
+      finish({ status: 'retryable', reason: 'worker-exit' });
     }
     await deadline;
   }
@@ -339,7 +378,7 @@ export class ObjectPreviewWorker {
   async close(): Promise<void> {
     this.#closed = true;
     while (this.#queue.length > 0) {
-      this.#queue.shift()!.resolve(null);
+      this.#queue.shift()!.resolve({ status: 'retryable', reason: 'closed' });
     }
     this.#queuedBytes = 0;
     const children = [...this.#activeChildren];
@@ -627,20 +666,37 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         return;
       }
 
-      const workerHasBoundary =
-        typeof this.#worker.hasBoundary === 'function' ? this.#worker.hasBoundary() : true;
-      const generated = await this.#worker.generate({
-        bytes,
-        mimeType: job.mimeType,
-        title: job.title,
-      });
+      const outcome: ObjectPreviewOutcome =
+        typeof this.#worker.generateOutcome === 'function'
+          ? await this.#worker.generateOutcome({
+              bytes,
+              mimeType: job.mimeType,
+              title: job.title,
+            })
+          : await this.#worker
+              .generate({
+                bytes,
+                mimeType: job.mimeType,
+                title: job.title,
+              })
+              .then((result) =>
+                result
+                  ? { status: 'ok' as const, result }
+                  : { status: 'invalid-input' as const, error: 'preview decode failed' },
+              );
       if (this.#closed) return;
-      if (!generated) {
-        if (workerHasBoundary) {
-          await this.#markTerminalFailure(job.objectId);
+      if (outcome.status === 'invalid-input') {
+        await this.#markTerminalFailure(job.objectId);
+        return;
+      }
+      if (outcome.status === 'retryable') {
+        if (outcome.reason !== 'boundary-unavailable' && outcome.reason !== 'closed') {
+          this.#hasDeferred = true;
+          this.#armRetryBackoff();
         }
         return;
       }
+      const generated = outcome.result;
 
       let previewObjectId: string | null = null;
       if (generated.preview) {

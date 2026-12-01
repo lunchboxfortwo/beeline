@@ -661,7 +661,6 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
 
     // After a restart, a new scheduler must NEVER re-attempt the durably failed corrupt object.
     const spyWorker = {
-      hasBoundary: () => true,
       generate: vi.fn(async () => ({ width: 32, height: 32, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=' })),
       close: vi.fn(async () => undefined),
     } as unknown as ObjectPreviewWorker;
@@ -677,6 +676,102 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
       expect(spyWorker.generate).not.toHaveBeenCalled();
     } finally {
       await secondScheduler.close();
+    }
+  }, 15_000);
+
+  it('distinguishes invalid input from retryable worker failures and retries a valid upload after an initial timeout', async () => {
+    await scheduler.close();
+
+    const validPng = await sharp({
+      create: { width: 900, height: 600, channels: 3, background: { r: 210, g: 110, b: 40 } },
+    })
+      .png()
+      .toBuffer();
+
+    // Direct outcome classification checks:
+    // 1. Corrupt bytes -> invalid-input.
+    const inspectWorker = new ObjectPreviewWorker();
+    const corruptOutcome = await inspectWorker.generateOutcome({
+      bytes: Buffer.from('corrupt-png-bytes'),
+      mimeType: 'image/png',
+      title: 'corrupt.png',
+    });
+    expect(corruptOutcome.status).toBe('invalid-input');
+
+    // 2. Spawn failure -> retryable (spawn-error).
+    const badSpawnWorker = new ObjectPreviewWorker({
+      boundary: {
+        kind: 'unshare',
+        command: '/nonexistent-preview-sandbox-binary',
+        prefixArgs: [],
+      },
+    });
+    const spawnOutcome = await badSpawnWorker.generateOutcome({
+      bytes: validPng,
+      mimeType: 'image/png',
+      title: 'valid.png',
+    });
+    expect(spawnOutcome).toEqual({ status: 'retryable', reason: 'spawn-error' });
+    await badSpawnWorker.close();
+
+    // 3. End-to-end scheduler retry: time out a real worker attempt on attempt 1,
+    //    assert preview_failed_at is NOT set, then succeed on the backoff retry.
+    const shortTimeoutWorker = new ObjectPreviewWorker({ timeoutMs: 1 });
+    let attempts = 0;
+    let firstAttemptOutcome: Awaited<ReturnType<ObjectPreviewWorker['generateOutcome']>> | undefined;
+    const flakyTimeoutWorker = {
+      generateOutcome: vi.fn(async (input: Parameters<ObjectPreviewWorker['generateOutcome']>[0]) => {
+        attempts += 1;
+        if (attempts === 1) {
+          firstAttemptOutcome = await shortTimeoutWorker.generateOutcome(input);
+          return firstAttemptOutcome;
+        }
+        return inspectWorker.generateOutcome(input);
+      }),
+      generate: vi.fn(async (input: Parameters<ObjectPreviewWorker['generate']>[0]) =>
+        inspectWorker.generate(input),
+      ),
+      close: vi.fn(async () => undefined),
+    } as unknown as ObjectPreviewWorker;
+
+    const retryScheduler = new ObjectPreviewScheduler(
+      database,
+      storage.asStorage(),
+      objects,
+      live,
+      flakyTimeoutWorker,
+      { recoverOnStart: false, retryBaseMs: 25, retryMaxMs: 100 },
+    );
+    objects.setPreviewScheduler(retryScheduler);
+    try {
+      const uploaded = await objects.uploadSharedFile(VIEWER, validPng, 'image/png', 'timeout-then-ok.png');
+      await retryScheduler.drain();
+
+      expect(attempts).toBe(2);
+      expect(firstAttemptOutcome).toEqual({ status: 'retryable', reason: 'timeout' });
+
+      const row = (
+        await database.query<{
+          width: number | null;
+          height: number | null;
+          thumbhash: string | null;
+          preview_object_id: string | null;
+          preview_failed_at: Date | null;
+        }>(
+          `SELECT width,height,thumbhash,preview_object_id::text preview_object_id,preview_failed_at
+           FROM objects WHERE id=$1`,
+          [uploaded.objectId],
+        )
+      ).rows[0]!;
+      expect(row.width).toBe(900);
+      expect(row.height).toBe(600);
+      expect(readThumbhash(row.thumbhash)).toBe(row.thumbhash);
+      expect(row.preview_object_id).toBeTruthy();
+      expect(row.preview_failed_at).toBeNull();
+    } finally {
+      await retryScheduler.close();
+      await shortTimeoutWorker.close();
+      await inspectWorker.close();
     }
   }, 15_000);
 });
