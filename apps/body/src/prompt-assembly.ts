@@ -469,7 +469,12 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
     surfaces: ['code-corner'],
     render: ({ brief, reviewer, reviewerHandle, worktree, githubCli, cornerPrepareScript }) => {
       const repositoryWork = cornerHasRepositoryWork(brief);
-      const push = `Only when the brief calls for repository changes: commit and push only ${worktree?.featureBranch}; never force-push or write to ${worktree?.targetBranch}. Before pushing, run \`git ls-remote --exit-code origin ${worktree?.featureBranch}\`. Exit code 0: fetch origin ${worktree?.featureBranch}; if origin/${worktree?.featureBranch} is an ancestor of HEAD, keep HEAD; else merge origin/${worktree?.featureBranch}; resolve conflicts and rerun affected tests. Exit code 2: absent branch; push. Other exit: stop.`;
+      const push = worktree
+        ? `Only when the brief calls for repository changes: commit and push only ${worktree.featureBranch}; never force-push or write to ${worktree.targetBranch}. Before pushing, run \`git ls-remote --exit-code origin ${worktree.featureBranch}\`. Exit code 0: fetch origin ${worktree.featureBranch}; if origin/${worktree.featureBranch} is an ancestor of HEAD, keep HEAD; else merge origin/${worktree.featureBranch}; resolve conflicts and rerun affected tests. Exit code 2: absent branch; push. Other exit: stop.`
+        : `Only when the brief calls for repository changes: commit and push only the feature branch returned by read(facet:session,name:prepare). Never force-push or write to its target branch.
+Before pushing, run \`git ls-remote --exit-code origin\` with the returned feature branch as the final argument.
+On exit code 0, fetch that branch from origin. If its remote-tracking ref is an ancestor of HEAD, keep HEAD. Otherwise merge that ref, resolve conflicts and rerun affected tests.
+Exit code 2: absent branch; push. Other exit: stop.`;
       return paragraphs(
         `Implementer rules: the rules below${reviewer ? ', up to the reviewer rules,' : ''} apply whenever you write code.`,
         CORNER_CLAIM_RULE,

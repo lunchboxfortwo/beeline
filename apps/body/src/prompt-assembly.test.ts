@@ -387,6 +387,23 @@ describe('prompt assembly guards', () => {
   });
 
 
+  it('uses prepared branch names when repository details are pending at startup', () => {
+    const sections = sessionSections({
+      surface: 'code-corner',
+      agentName: 'Bee',
+      agentCommand: 'codex-acp',
+      brief: repositoryBrief,
+      repositoryPending: true,
+    });
+    for (const { section, text } of sections) {
+      expect(text, section.id).not.toContain('undefined');
+    }
+    expect(sections.find(({ section }) => section.id === 'corner')?.text).toContain(
+      'commit and push only the feature branch returned by read(facet:session,name:prepare). Never force-push or write to its target branch.',
+    );
+  });
+
+
   it.each(['code-corner-reviewed', 'code-corner-rest'])(
     'RUBY-17: %s preserves the tested merge history when synchronizing a published branch',
     (name) => {
