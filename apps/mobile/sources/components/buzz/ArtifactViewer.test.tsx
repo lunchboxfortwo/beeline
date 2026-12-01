@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   openArtifactInBrowserOrExplain: vi.fn(),
   artifactPdfLocalUri: vi.fn(),
   copyPicture: vi.fn(async () => true),
-  downloadArtifact: vi.fn(),
+  downloadArtifact: vi.fn(async (..._args: unknown[]) => ({ outcome: 'shared' })),
   showPictureActions: vi.fn(),
   copyText: vi.fn(async () => true),
   onClose: vi.fn(),
@@ -90,6 +90,12 @@ vi.mock('react-native-reanimated', () => ({
   },
   FadeInDown: {},
   FadeOutDown: {},
+  Easing: { linear: (t: number) => t },
+  useReducedMotion: () => true,
+  useSharedValue: (value: unknown) => ({ value }),
+  useAnimatedStyle: () => ({}),
+  withRepeat: (value: unknown) => value,
+  withTiming: (value: unknown) => value,
 }));
 vi.mock('@/components/buzz/MonoMarkdown', () => ({
   MonoMarkdown: (props: Record<string, unknown>) =>
@@ -247,6 +253,25 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     expect(toast.findAllByType('Text' as any).map((t: any) => t.props.children)).toContain(
       'Code copied to clipboard',
     );
+  });
+
+  it('shows a spinner while saving, ignores a second tap, and announces the save once', async () => {
+    let finish!: (result: { outcome: string; savedName?: string }) => void;
+    mocks.downloadArtifact.mockClear();
+    mocks.downloadArtifact.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const file = attachment({ mimeType: 'application/zip', name: 'build', size: 1000 });
+    const renderer = render(<ArtifactViewerScreen attachment={file} onClose={mocks.onClose} />);
+    await flush();
+    const download = () => renderer.root.findAllByType(ViewerAction).find((action: any) => action.props.label === 'Download')!;
+    await act(async () => { download().props.onPress(); });
+    expect(download().props.busy).toBe(true);
+    expect(renderer.root.findByProps({ testID: 'artifact-viewer-download-progress' })).toBeDefined();
+    await act(async () => { download().props.onPress(); });
+    expect(mocks.downloadArtifact).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ outcome: 'saved', savedName: 'build (1).zip' }); await Promise.resolve(); });
+    expect(download().props.busy).toBe(false);
+    const toast = renderer.root.findByProps({ testID: 'artifact-viewer-copied' });
+    expect(toast.findAllByType('Text' as any).map((t: any) => t.props.children)).toContain('Saved build (1).zip');
   });
 
   it('confirms a copied picture with a toast that dismisses itself', async () => {
