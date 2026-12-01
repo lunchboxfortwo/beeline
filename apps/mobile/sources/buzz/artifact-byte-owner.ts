@@ -8,14 +8,57 @@ import { mediaIdFromUrl } from './artifact';
 import { createArtifactByteStore } from './artifact-byte-store';
 import { ImmutableByteCache, type ImmutableByteAddress } from './immutable-byte-cache';
 import * as mediaCacheConnection from './media-cache-connection';
-import {
-  ArtifactPreviewUnavailable,
-  bindPreparedMediaSession,
-  resolveArtifactObjectTarget,
-  type ArtifactObjectTarget,
-} from './prepared-media-store';
 
-export { ArtifactPreviewUnavailable, resolveArtifactObjectTarget, type ArtifactObjectTarget };
+export type ArtifactObjectTarget = Readonly<{
+  objectId: string;
+  targetId: string;
+  useThumbnail: boolean;
+  raster: boolean;
+  mimeType: string;
+  version: string;
+  size?: number;
+  maxBytes: number;
+}>;
+
+export class ArtifactPreviewUnavailable extends Error {
+  constructor() {
+    super('A bounded preview is unavailable.');
+    this.name = 'ArtifactPreviewUnavailable';
+  }
+}
+
+/**
+ * Derive the immutable media target directly from AttachmentReference.
+ * No server media permission RPC is performed; if the viewer can see the
+ * attachment in a room or thread, local RAM/disk cache reuse and `/v1/media/<id>`
+ * download are authorized directly from the attachment metadata.
+ */
+export function resolveArtifactObjectTarget(
+  attachment: AttachmentReference,
+  options: Readonly<{ preview?: boolean; thumbnail?: boolean }> = {},
+): ArtifactObjectTarget {
+  const objectId = mediaIdFromUrl(attachment.url);
+  if (!objectId) throw new Error('attachment is not a monolith media URL');
+  const raster = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(attachment.mimeType);
+  const rawThumbnailId = attachment.thumbnailUrl ? mediaIdFromUrl(attachment.thumbnailUrl) : null;
+  const thumbnailId = rawThumbnailId && rawThumbnailId !== objectId ? rawThumbnailId : null;
+  if (options.thumbnail && !thumbnailId) throw new ArtifactPreviewUnavailable();
+  if (
+    options.preview &&
+    !raster &&
+    !thumbnailId &&
+    (!Number.isSafeInteger(attachment.size) || attachment.size > 16 * 1024)
+  ) {
+    throw new ArtifactPreviewUnavailable();
+  }
+  const useThumbnail = Boolean(options.thumbnail || (options.preview && thumbnailId));
+  const targetId = useThumbnail ? thumbnailId! : objectId;
+  const mimeType = useThumbnail ? (raster ? attachment.mimeType : 'image/png') : attachment.mimeType;
+  const version = (!useThumbnail ? attachment.sha256 : undefined) ?? targetId;
+  const size = !useThumbnail && Number.isSafeInteger(attachment.size) ? attachment.size : undefined;
+  const maxBytes = options.preview && !raster && !useThumbnail ? 16 * 1024 : 25 * 1024 * 1024;
+  return { objectId, targetId, useThumbnail, raster, mimeType, version, size, maxBytes };
+}
 
 export type ArtifactByteOptions = Readonly<{
   signal?: AbortSignal;
@@ -30,12 +73,7 @@ const details = new Map<string, Details>();
 const listeners = new Set<(ids: ReadonlySet<string> | null) => void>();
 const watchedIds = new Map<string, number>();
 let epoch = 0;
-let lastResolvedPrincipal: { sessionEpoch: number; principal: string } | null = null;
-let onDiskEvict: (keys: readonly string[] | null) => void = () => {};
-const store = createArtifactByteStore(
-  key => details.get(key) ?? { format: 'bin' },
-  keys => onDiskEvict(keys),
-);
+const store = createArtifactByteStore(key => details.get(key) ?? { format: 'bin' });
 const cache: ImmutableByteCache = new ImmutableByteCache(store, async (address, bytes, signal): Promise<boolean> => {
   const size = details.get(cache.key(address))?.size;
   return (size === undefined || bytes.byteLength === size) &&
@@ -83,46 +121,13 @@ function currentSessionEpoch(): number {
   return epoch;
 }
 
-/** Synchronous O(1) session context reader for warm media lookups. Never triggers I/O. */
-export function peekArtifactSessionContext(): { origin: string; principal: string; sessionEpoch: number } | null {
-  const sessionEpoch = currentSessionEpoch();
-  let origin: string;
-  try {
-    origin = new URL(getBuzzRuntimeConfig().monolithUrl).origin;
-  } catch {
-    return null;
-  }
-  let principal: string | null = null;
-  let peekViewer: typeof buzzIdentityStorage.peekBuzzViewerContext | undefined;
-  try {
-    peekViewer = buzzIdentityStorage.peekBuzzViewerContext;
-  } catch {
-    // Partial test mocks of buzz-identity-storage may mock only loadBuzzIdentity.
-  }
-  if (typeof peekViewer === 'function') {
-    principal = peekViewer()?.viewerPubkey ?? null;
-  } else if (lastResolvedPrincipal && lastResolvedPrincipal.sessionEpoch === sessionEpoch) {
-    principal = lastResolvedPrincipal.principal;
-  }
-  if (!principal) return null;
-  return { origin, principal, sessionEpoch };
-}
-
-const preparedMediaBinding = bindPreparedMediaSession({
-  peekContext: peekArtifactSessionContext,
-});
-onDiskEvict = keys => preparedMediaBinding.onDiskEvict(keys);
-
 cache.subscribePurge(keys => {
   const ids = keys && new Set(keys.flatMap(key => { const held = details.get(key); return held ? [held.objectId, held.parentId] : []; }));
-  preparedMediaBinding.onPurge(ids);
   for (const listener of listeners) listener(ids);
 });
 
 mediaCacheConnection.subscribeMediaCacheBoundary(() => {
   epoch++;
-  lastResolvedPrincipal = null;
-  preparedMediaBinding.onSessionBoundary();
   void cache.purge().catch(() => {});
   details.clear();
 });
@@ -155,7 +160,6 @@ export async function readArtifactObject(
   if (!identity || reset !== clientResetGeneration() || localEpoch !== epoch || options.signal?.aborted) {
     throw new Error('The file belongs to another session.');
   }
-  lastResolvedPrincipal = { sessionEpoch, principal: identity.publicKey };
   const address: ImmutableByteAddress = {
     origin,
     principal: identity.publicKey,

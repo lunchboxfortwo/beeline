@@ -12,6 +12,13 @@ import { PhoneSocketError, PhoneSocketDisconnectedError } from './phone-socket-e
 import { useSyncExternalStore } from 'react';
 import { AppState, NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
+import { identityScope } from '@/buzz/identity-records';
+import {
+  activeLiveViewerScope,
+  clearRoomCoverageWatermark,
+  readRoomCoverageWatermark,
+  recordRoomCoverageWatermark,
+} from '@/buzz/room-live-state';
 import type { NostrEvent } from '@beeline/nostr';
 import type { LiveWireEvent, MonolithSurfaceEvent } from './monolith-rig-transport';
 import { publishPhoneLiveEvent } from './phone-live-events';
@@ -37,6 +44,7 @@ type RequestOptions = {
 };
 type PendingRequest = {
   operation: string;
+  roomId?: string;
   frame: string;
   socket?: WebSocket;
   generation?: number;
@@ -61,6 +69,9 @@ type Dependencies = {
   liveUrl(): string;
   subscribeIdentityChange(listener: () => void): () => void;
   subscribeNetworkOnline?(listener: () => void): () => void;
+  coverageWatermark?(roomId: string): string | undefined;
+  onCoverageWatermark?(roomId: string, watermark: string): void;
+  onWatermarkGap?(roomId: string): void;
 };
 let connectionFailed = false;
 let failureSession = 0;
@@ -135,6 +146,7 @@ export class LiveConnection {
   private launch = takeLaunch();
   private readonly registrations = new Set<Registration>();
   private readonly roomReferences = new Map<string, number>();
+  private readonly roomWatermarks = new Map<string, string>();
   private readonly viewing = new Map<string, number>();
   private readonly connected = new Set<() => void>();
   private readonly disconnected = new Set<() => void>();
@@ -190,6 +202,7 @@ export class LiveConnection {
       resetConnectionFailure();
       this.viewEpoch++;
       this.viewing.clear();
+      this.roomWatermarks.clear();
       this.dropConnection();
       this.refreshRoom();
     });
@@ -435,6 +448,10 @@ export class LiveConnection {
       };
       const request: PendingRequest = {
         operation,
+        roomId:
+          args && typeof args === 'object' && 'roomId' in args && typeof (args as { roomId?: unknown }).roomId === 'string'
+            ? (args as { roomId: string }).roomId
+            : undefined,
         frame: JSON.stringify({
           t: 'req',
           id,
@@ -597,10 +614,24 @@ export class LiveConnection {
   }
 
   private settle(pending: PendingRequest, reply: Record<string, unknown>, token: string): void {
-    if (reply.ok === true) pending.resolve(reply.result);
-    else {
+    if (reply.ok === true) {
+      if (pending.operation === 'readRoom' && pending.roomId && reply.result && typeof reply.result === 'object') {
+        const watermark = (reply.result as { coverageWatermark?: unknown }).coverageWatermark;
+        if (typeof watermark === 'string' && watermark && watermark.length <= 512) {
+          this.recordWatermark(pending.roomId, watermark);
+        }
+      }
+      pending.resolve(reply.result);
+    } else {
       const error = reply.error as { code: string; message: string; retryable: boolean };
       if (error.code === 'unauthorized') this.deps.invalidateAuthorization?.(token);
+      if (
+        pending.operation === 'readRoom' &&
+        pending.roomId &&
+        (error.code === 'unauthorized' || error.code === 'forbidden' || error.code === 'not_found')
+      ) {
+        this.clearWatermark(pending.roomId);
+      }
       pending.reject(new PhoneSocketError(error.code, error.message, error.retryable));
     }
   }
@@ -774,16 +805,39 @@ export class LiveConnection {
   private sendViewing(roomId: string, viewing: boolean): void {
     if (isOpen(this.socket)) this.socket.send(JSON.stringify({ type: 'viewing', roomId, viewing }));
   }
+  private watermarkFor(roomId: string): string | undefined {
+    return this.deps.coverageWatermark ? this.deps.coverageWatermark(roomId) : this.roomWatermarks.get(roomId);
+  }
+  private recordWatermark(roomId: string, watermark: string): void {
+    if (!roomId || !watermark || watermark.length > 512) return;
+    if (this.deps.onCoverageWatermark) this.deps.onCoverageWatermark(roomId, watermark);
+    else this.roomWatermarks.set(roomId, watermark);
+  }
+  private clearWatermark(roomId: string): void {
+    if (!roomId) return;
+    if (this.deps.onWatermarkGap) this.deps.onWatermarkGap(roomId);
+    this.roomWatermarks.delete(roomId);
+  }
   private sendSubscribe(roomIds: readonly string[]): void {
-    if (isOpen(this.socket) && roomIds.length)
-      this.socket.send(
-        JSON.stringify({
-          type: 'subscribe',
-          roomIds,
-          sidebarPreviews: false,
-          roomStateProjections: true,
-        }),
-      );
+    if (!isOpen(this.socket) || !roomIds.length) return;
+    const sinceWatermarks: Record<string, string> = {};
+    let hasWatermarks = false;
+    for (const roomId of roomIds) {
+      const watermark = this.watermarkFor(roomId);
+      if (watermark) {
+        sinceWatermarks[roomId] = watermark;
+        hasWatermarks = true;
+      }
+    }
+    this.socket.send(
+      JSON.stringify({
+        type: 'subscribe',
+        roomIds,
+        sidebarPreviews: false,
+        roomStateProjections: true,
+        ...(hasWatermarks ? { sinceWatermarks } : {}),
+      }),
+    );
   }
   private publishConnected(): void {
     this.socketEpoch++;
@@ -831,6 +885,12 @@ export class LiveConnection {
           return;
         }
         break;
+      case 'subscribed':
+        if (live.coverageWatermark) this.recordWatermark(live.roomId, live.coverageWatermark);
+        break;
+      case 'invalidate':
+        if (live.reason === 'watermark-gap' && live.roomId) this.clearWatermark(live.roomId);
+        break;
       case 'trace-painted': {
         const owner = this.paintOwners.get(live.id);
         this.paintOwners.delete(live.id);
@@ -876,6 +936,7 @@ export class LiveConnection {
     this.stopNetwork();
     this.registrations.clear();
     this.roomReferences.clear();
+    this.roomWatermarks.clear();
     this.viewing.clear();
     // Waiting telemetry must not hold the diagnostics queue on a closed connection.
     clearTimeout(this.idleCheck);
@@ -887,6 +948,14 @@ export class LiveConnection {
 }
 let shared: LiveConnection | undefined;
 let telemetryOrigin: NonNullable<Dependencies['telemetry']>['origin'] | undefined;
+let peekViewer: (() => { relayUrl: string; viewerPubkey: string } | null) | undefined;
+function currentViewerScope(): string | null {
+  const viewer = peekViewer?.();
+  if (viewer && viewer.relayUrl === getBuzzRuntimeConfig().monolithUrl) {
+    return identityScope(viewer.relayUrl, viewer.viewerPubkey);
+  }
+  return activeLiveViewerScope();
+}
 export function sharedLiveConnection(): LiveConnection {
   shared ??= new LiveConnection({
     authorization: () => monolithSession.authorization(),
@@ -894,6 +963,9 @@ export function sharedLiveConnection(): LiveConnection {
     liveUrl: () => `${getBuzzRuntimeConfig().monolithUrl.replace(/^http/, 'ws')}/v1/phone/live`,
     subscribeIdentityChange: subscribeClientReset,
     subscribeNetworkOnline,
+    coverageWatermark: (roomId) => readRoomCoverageWatermark(currentViewerScope(), roomId),
+    onCoverageWatermark: (roomId, watermark) => recordRoomCoverageWatermark(currentViewerScope(), roomId, watermark),
+    onWatermarkGap: (roomId) => clearRoomCoverageWatermark(currentViewerScope(), roomId),
     telemetry: {
       origin: () => telemetryOrigin?.(),
       record: step => { void import('@/track/diagnostics').then(t=>t.diagnostic(step)).catch(()=>undefined); },
@@ -901,6 +973,9 @@ export function sharedLiveConnection(): LiveConnection {
     },
   });
   const connection = shared;
+  void import('@/auth/buzz-identity-storage').then((storage) => {
+    peekViewer = storage.peekBuzzViewerContext;
+  }).catch(() => undefined);
   void import('@/track/diagnostics').then(async t=>{
     telemetryOrigin=t.diagnosticOrigin;
     t.attachDiagnosticSocket({ready:()=>connection.commandState().ready,send:batch=>connection.whenIdle().then(()=>connection.request('reportDiagnostics',batch,{reconnectOwnedByOutbox:true}))});

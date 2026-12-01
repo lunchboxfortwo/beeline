@@ -26,7 +26,7 @@ export async function phoneArtifactHost(principal: string, origin: string) {
   try {
     const result = await build({
       stdin: { contents: `export {host} from 'phone-proof-host';
-        export {artifactImageSource,artifactLocalUri} from './apps/mobile/sources/buzz/artifact-link';;`, resolveDir: root },
+        export {artifactMediaUrl,artifactLocalUri} from './apps/mobile/sources/buzz/artifact-link';`, resolveDir: root },
       outfile, bundle: true, platform: 'node', format: 'esm', packages: 'external', metafile: true,
       plugins: [{ name: 'artifact-native-host', setup(context) {
         context.onResolve({ filter: /.*/ }, args => {

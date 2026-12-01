@@ -740,3 +740,50 @@ it('a rejected notification operation releases ownership so the next press gets 
   expect(previous.requests()).toHaveLength(1);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('attaches sinceWatermarks on subscribe and reconnect, and clears watermarks on watermark-gap and identity reset', async () => {
+  const { connection, changeIdentity } = setup();
+  const stop = await connection.register([{ '#h': ['room-a'] }], () => undefined);
+  const first = await open();
+  const initialSubscribe = first.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(initialSubscribe).toEqual({
+    type: 'subscribe',
+    roomIds: ['room-a'],
+    sidebarPreviews: false,
+    roomStateProjections: true,
+  });
+
+  // Server acknowledges subscription with a coverageWatermark.
+  first.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-sub-1' });
+
+  // Reconnect attaches sinceWatermarks automatically.
+  first.drop();
+  const second = await open();
+  const reconnectSubscribe = second.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(reconnectSubscribe).toEqual({
+    type: 'subscribe',
+    roomIds: ['room-a'],
+    sidebarPreviews: false,
+    roomStateProjections: true,
+    sinceWatermarks: { 'room-a': 'wm-sub-1' },
+  });
+
+  // readRoom response updates watermark, and watermark-gap clears it.
+  const readPromise = connection.request('readRoom', { roomId: 'room-a' });
+  second.reply({ coverageWatermark: 'wm-read-2' });
+  await readPromise;
+  second.emit({ type: 'invalidate', roomId: 'room-a', reason: 'watermark-gap' });
+  second.drop();
+  const third = await open();
+  const postGapSubscribe = third.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(postGapSubscribe.sinceWatermarks).toBeUndefined();
+
+  // Identity reset clears watermarks too.
+  third.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-before-reset' });
+  changeIdentity();
+  connection.reconnectNow();
+  const fourth = await open();
+  const postResetSubscribe = fourth.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
+  expect(postResetSubscribe.sinceWatermarks).toBeUndefined();
+  stop();
+});

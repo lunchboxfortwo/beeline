@@ -55,7 +55,7 @@ describe('useRoomSurfaceSession', () => {
       'Newest received row',
     );
     expect(reset).not.toHaveBeenCalled();
-    expect(loadBuzzViewerPubkey).not.toHaveBeenCalled();
+    expect(loadBuzzViewerPubkey).toHaveBeenCalledTimes(1);
     await act(async () => {
       queued.splice(0).forEach((frame) => frame(0));
     });
@@ -102,7 +102,7 @@ describe('useRoomSurfaceSession', () => {
     expect(renderer.root.findAllByType('message-row').at(-1)?.props.children).toBe(
       'Arrived during opening',
     );
-    expect(loadBuzzViewerPubkey).not.toHaveBeenCalled();
+    expect(loadBuzzViewerPubkey).toHaveBeenCalledTimes(1);
     expect(controls.roomReads).toBe(0);
     await act(async () => renderer.unmount());
     expect(controls.cacheListeners.size).toBe(0);
@@ -171,10 +171,9 @@ describe('useRoomSurfaceSession', () => {
 
 
   it.each([1, 5])(
-    'paints %i received messages on the first frame before any network read',
+    'paints %i received messages on Frame 1 while starting watch and read in parallel without frame stalls',
     async (count) => {
       controls.hotViewer = true;
-      const { queued } = stubFrameScheduler();
       controls.cached = {
         ...roomView('room-a'),
         messages: Array.from({ length: count }, (_, n) => ({
@@ -185,6 +184,7 @@ describe('useRoomSurfaceSession', () => {
           presentation: 'message' as const,
         })),
       };
+      let firstRender: UseRoomSurfaceSessionResult | undefined;
       let current!: UseRoomSurfaceSessionResult;
       let renderer!: ReactTestRenderer;
       await act(async () => {
@@ -192,26 +192,21 @@ describe('useRoomSurfaceSession', () => {
           React.createElement(Harness, {
             channelId: 'room-a',
             capture: (result: UseRoomSurfaceSessionResult) => {
+              firstRender ??= result;
               current = result;
             },
           }),
         );
       });
+      expect(firstRender?.roomSurface?.messages.at(-1)?.id).toBe(`received-${count - 1}`);
       expect(renderer.root.findAllByType('message-row').at(-1)?.props.children).toBe(
         `received ${count - 1}`,
       );
-      expect(controls.roomReads).toBe(0);
       await flushMicrotasks();
-      await act(async () => {
-        queued.splice(0).forEach((frame) => frame(0));
-      });
       expect(current.roomSurface?.messages.at(-1)?.id).toBe(`received-${count - 1}`);
-      expect(renderer.root.findAllByType('message-row').at(-1)?.props.children).toBe(
-        `received ${count - 1}`,
-      );
-      expect(controls.transportCount).toBe(0);
-      expect(controls.roomReads).toBe(0);
-      expect(controls.subscriptions).toHaveLength(0);
+      expect(controls.transportCount).toBe(1);
+      expect(controls.roomReads).toBe(1);
+      expect(controls.subscriptions).toHaveLength(1);
       await act(async () => renderer.unmount());
     },
   );

@@ -74,13 +74,11 @@ vi.mock('expo-file-system/legacy', () => ({
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import {
   artifactBase64,
-  artifactImageSource,
   artifactLocalUri,
   artifactMediaUrl,
+  fetchArtifactBytes,
   runnableArtifactUrl,
-  releaseArtifactImageSource,
 } from './artifact-link';
-import { peekPreparedArtifactImage } from './prepared-media-store';
 
 const ID = '9f0f6a50-1111-4222-8333-444455556666';
 const drain = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -133,40 +131,30 @@ describe('the artifact media url is rebuilt against the monolith origin', () => 
   });
 });
 
-describe('the authenticated image source', () => {
-  it('gives native the shared local bytes and registers a warm handle with zero readMediaMetadata calls', async () => {
+describe('artifact local URI and byte fetches', () => {
+  it('gives native the shared local bytes with zero readMediaMetadata calls', async () => {
     mocks.fetch.mockResolvedValue(bytesResponse(new Uint8Array([1, 2, 3])));
     const file = attachment(`https://evil.example/v1/media/${ID}`);
-    const source = await artifactImageSource(file);
-    expect(source).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
-    expect(peekPreparedArtifactImage(file)).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
+    const uri = await artifactLocalUri(file);
+    expect(uri).toBe('file:///cache/immutable-photo.jpg');
     expect(mocks.fetch).toHaveBeenCalledWith(`${mocks.monolithUrl}/v1/media/${ID}`, { signal: expect.any(AbortSignal) }, { timeoutMs: 20_000 });
     expect(mocks.authorization).not.toHaveBeenCalled();
     expect(monolithPhoneOperation).not.toHaveBeenCalled();
   });
 
-  it('invalidates a warm native handle on disk LRU eviction and cleanly repersists on reopen', async () => {
+  it('re-persists cleanly when a local disk file is evicted while RAM cache stays warm', async () => {
     mocks.fetch.mockResolvedValue(bytesResponse(new Uint8Array([1, 2, 3])));
     const file = attachment(`/v1/media/${ID}`);
-    const first = await artifactImageSource(file);
-    expect(first).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
-    expect(peekPreparedArtifactImage(file)).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
+    expect(await artifactLocalUri(file)).toBe('file:///cache/immutable-photo.jpg');
     expect(mocks.diskSet).toHaveBeenCalledTimes(1);
 
-    // Simulate NativeArtifactByteStore.set deleting this file as an LRU victim.
     const evictedKey = [...mocks.disk.keys()][0]!;
     mocks.disk.delete(evictedKey);
     mocks.onDiskDelete?.([evictedKey]);
 
-    // The stale native URI must be evicted immediately so reopen does not paint a deleted file.
-    expect(peekPreparedArtifactImage(file)).toBeNull();
-
-    // Reopening re-persists the file to disk and restores a fresh warm native handle.
-    const reopened = await artifactImageSource(file);
-    expect(reopened).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
+    expect(await artifactLocalUri(file)).toBe('file:///cache/immutable-photo.jpg');
     expect(mocks.disk.has(evictedKey)).toBe(true);
     expect(mocks.diskSet).toHaveBeenCalledTimes(2);
-    expect(peekPreparedArtifactImage(file)).toEqual({ uri: 'file:///cache/immutable-photo.jpg' });
   });
 
   it('fences fallback disk re-persist against logout while awaiting a missing localUri with no AbortSignal', async () => {
@@ -204,61 +192,10 @@ describe('the authenticated image source', () => {
   });
 
   it('never hands the token to a host the stored url named', async () => {
-    await expect(artifactImageSource(attachment('https://evil.example/anything'))).rejects.toThrow(
+    await expect(fetchArtifactBytes(attachment('https://evil.example/anything'))).rejects.toThrow(
       /not a monolith media URL/,
     );
     expect(mocks.authorization).not.toHaveBeenCalled();
-  });
-
-  it('on web pools a ref-counted object URL across unmount/remount and revokes on client reset', async () => {
-    mocks.platformOS.value = 'web';
-    const created: Blob[] = [];
-    const createObjectURL = vi.fn((blob: Blob) => {
-      created.push(blob);
-      return `blob:https://app.usebeeline.app/artifact-${created.length}`;
-    });
-    const revokeObjectURL = vi.fn();
-    vi.spyOn(URL, 'createObjectURL').mockImplementation(createObjectURL);
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revokeObjectURL);
-    mocks.fetch.mockResolvedValue(bytesResponse(new Uint8Array([137, 80, 78, 71])));
-
-    const file = attachment(`/v1/media/${ID}`);
-    const first = await artifactImageSource(file);
-    await drain();
-    expect(first).toEqual({ uri: 'blob:https://app.usebeeline.app/artifact-1' });
-    expect(first.headers).toBeUndefined();
-    expect(created[0]!.type).toBe('image/jpeg');
-    expect(mocks.fetch).toHaveBeenCalledWith(
-      `${mocks.monolithUrl}/v1/media/${ID}`,
-      { signal: expect.any(AbortSignal) },
-      { timeoutMs: 20_000 },
-    );
-
-    // Unmounting releases the ref without revoking the warm pooled blob URL.
-    releaseArtifactImageSource(first);
-    expect(revokeObjectURL).not.toHaveBeenCalled();
-    expect(peekPreparedArtifactImage(file)).toEqual({ uri: 'blob:https://app.usebeeline.app/artifact-1' });
-
-    // Remounting reuses the exact same pooled blob URL without minting a second one.
-    const second = await artifactImageSource(file);
-    expect(second).toEqual(first);
-    expect(createObjectURL).toHaveBeenCalledTimes(1);
-
-    // Client reset revokes all pooled blob URLs immediately and clears warm handles.
-    resetClientState();
-    await drain();
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:https://app.usebeeline.app/artifact-1');
-    expect(peekPreparedArtifactImage(file)).toBeNull();
-  });
-
-  it('revokes an unpooled blob URL directly and leaves a native uri alone', () => {
-    const revokeObjectURL = vi.fn();
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revokeObjectURL);
-    releaseArtifactImageSource({ uri: 'blob:https://app.usebeeline.app/unpooled-1' });
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:https://app.usebeeline.app/unpooled-1');
-    releaseArtifactImageSource({ uri: `${mocks.monolithUrl}/v1/media/${ID}` });
-    releaseArtifactImageSource(null);
-    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
   });
 });
 

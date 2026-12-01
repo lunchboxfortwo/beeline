@@ -17,6 +17,8 @@ import {
   roomTurns,
 } from '@/buzz/room-message-records';
 import { getRoomCornerSummary, seedRoomCornerSummary } from '@/buzz/room-corner-store';
+import { readRoomCoverageWatermark, recordRoomCoverageWatermark } from '@/buzz/room-live-state';
+import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import type { UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 
@@ -127,9 +129,15 @@ describe('coherent room open session integration', () => {
     };
     offerRoomView(scope, controls.cached, nextSurfaceStamp(), { authoritative: true });
     seedRoomCornerSummary(ROOM, { cornerCount: 2, openCorners: [] });
+    recordRoomCoverageWatermark(scope, ROOM, 'wm-before-403');
+    sharedChatLinkStore().seed(ROOM, {
+      'thread:secret': { kind: 'thread', key: 'thread:secret', name: 'Secret', roomId: 'corner-secret', parentRoomId: ROOM },
+    }, nextSurfaceStamp());
     expect(roomMessageRecord(scope, ROOM, cachedMessage.id)).toBeDefined();
     expect(roomTurns(scope, ROOM)).toHaveLength(1);
     expect(getRoomCornerSummary(ROOM)?.cornerCount).toBe(2);
+    expect(readRoomCoverageWatermark(scope, ROOM)).toBe('wm-before-403');
+    expect(sharedChatLinkStore().read(ROOM, 'thread:secret')).toBeTruthy();
 
     let current!: UseRoomSurfaceSessionResult;
     let renderer!: ReactTestRenderer;
@@ -150,6 +158,8 @@ describe('coherent room open session integration', () => {
     expect(roomMessageRecord(scope, ROOM, cachedMessage.id)).toBeUndefined();
     expect(roomTurns(scope, ROOM)).toEqual([]);
     expect(getRoomCornerSummary(ROOM)).toBeUndefined();
+    expect(readRoomCoverageWatermark(scope, ROOM)).toBeUndefined();
+    expect(sharedChatLinkStore().read(ROOM, 'thread:secret')).toBeUndefined();
     expect(current.heartbeatPresences).toEqual({});
 
     // A late socket event after terminal 403 is ignored because watchGeneration retired.

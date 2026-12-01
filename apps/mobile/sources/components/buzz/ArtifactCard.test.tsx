@@ -13,6 +13,7 @@ vi.mock('react-native', () => ({
   Platform: { get OS() { return host.os; } },
   View: 'View', Text: 'Text', Image: 'Image', Pressable: 'Pressable',
 }));
+vi.mock('expo-image', () => ({ Image: 'ExpoImage' }));
 vi.mock('expo-crypto', async () => {
   const { sha256 } = await import('@noble/hashes/sha2.js');
   return { CryptoDigestAlgorithm: { SHA256: 'SHA256' }, digest: async (_algorithm: string, bytes: Uint8Array) => sha256(bytes).buffer };
@@ -21,11 +22,16 @@ vi.mock('./IndexRow', () => ({ IndexRow: 'IndexRow', ContentTarget: 'ContentTarg
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('./ArtifactMedia', async (importOriginal) => ({
-  ArtifactRaster: (await importOriginal<typeof import('./ArtifactMedia')>()).ArtifactRaster,
-  ArtifactImage: 'ArtifactImage',
-  ArtifactText: 'ArtifactText',
-}));
+vi.mock('./ArtifactMedia', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./ArtifactMedia')>();
+  return {
+    ArtifactRaster: actual.ArtifactRaster,
+    resolveDirectArtifactMedia: actual.resolveDirectArtifactMedia,
+    useDirectImageErrorRecovery: actual.useDirectImageErrorRecovery,
+    ArtifactImage: 'ArtifactImage',
+    ArtifactText: 'ArtifactText',
+  };
+});
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewerScreen: 'ArtifactViewerScreen' }));
 vi.mock('./ChevronGlyph', () => ({ CHEVRON_ROW_SIZE: 16, ChevronGlyph: 'ChevronGlyph' }));
 vi.mock('./MonoMarkdown', () => ({ MonoMarkdown: 'MonoMarkdown' }));
@@ -143,14 +149,25 @@ describe('agent-posted artifact card previews', () => {
     expect(host.fetch).toHaveBeenCalledTimes(1);
     expect(host.operation).not.toHaveBeenCalled();
   });
-  it('keeps an available thumbnail without downloading the original document or calling readMediaMetadata', async () => {
+  it('renders an available thumbnail directly via canonical /v1/media/<id> URL with zero JS byte fetch on web and native', async () => {
     install(html, 'text/html', true);
-    const tree = await render({ attachment: { ...attachment, thumbnailUrl: '/v1/media/22222222-2222-4222-8222-222222222222' } });
+    const thumbUrl = '/v1/media/22222222-2222-4222-8222-222222222222';
+    const tree = await render({ attachment: { ...attachment, thumbnailUrl: thumbUrl, thumbhash: 'IQgSLYZ4iHePh4iHh4iHh4eIeAiI+A==' } });
     expect(tree.root.findByProps({ testID: 'artifact-preview-snapshot' })).toBeDefined();
-    expect(tree.root.findByType('img').props.src).toMatch(/^blob:/);
-    expect(host.fetch).toHaveBeenCalledTimes(1);
-    expect(host.fetch.mock.calls[0][0]).toContain('22222222-2222-4222-8222-222222222222');
+    const imgs = tree.root.findAllByType('img');
+    expect(imgs.some((node: any) => node.props.src === 'https://media.test/v1/media/22222222-2222-4222-8222-222222222222')).toBe(true);
+    expect(imgs.some((node: any) => String(node.props.src).startsWith('data:image/png;base64,'))).toBe(true);
+    expect(host.fetch).not.toHaveBeenCalled();
     expect(host.operation).not.toHaveBeenCalled();
+
+    host.os = 'ios';
+    const nativeTree = await render({ attachment: { ...attachment, thumbnailUrl: thumbUrl, thumbhash: 'IQgSLYZ4iHePh4iHh4iHh4eIeAiI+A==' } });
+    expect(nativeTree.root.findByType('ExpoImage').props).toMatchObject({
+      source: { uri: 'https://media.test/v1/media/22222222-2222-4222-8222-222222222222' },
+      cachePolicy: 'memory-disk',
+      placeholder: { thumbhash: 'IQgSLYZ4iHePh4iHh4iHh4eIeAiI+A==' },
+    });
+    expect(host.fetch).not.toHaveBeenCalled();
   });
   it('does not start a hidden card preview', async () => {
     await render({ visible: false });
@@ -210,22 +227,14 @@ describe('agent-posted artifact card previews', () => {
     expect(mdTree.root.findAllByProps({ testID: 'artifact-preview-loading' })).toHaveLength(0);
     expect(host.fetch).toHaveBeenCalledTimes(2);
   });
-  it('allows openingRasterWarm to mount raster cards on Frame 1 without waking hidden document cards', async () => {
+  it('keeps hidden cards on the placeholder frame without waking previews', async () => {
     const image = { ...attachment, name: 'warm.png', mimeType: 'image/png', size: 100 };
     let rasterTree!: ReactTestRenderer;
     await act(async () => {
-      rasterTree = create(<ArtifactCard attachment={image} visible={false} openingRasterWarm />);
+      rasterTree = create(<ArtifactCard attachment={image} visible={false} />);
     });
     renderers.push(rasterTree);
-    expect(rasterTree.root.findByType('ArtifactImage')).toBeDefined();
-
-    // Non-raster cards ignore openingRasterWarm when hidden.
-    let docTree!: ReactTestRenderer;
-    await act(async () => {
-      docTree = create(<ArtifactCard attachment={attachment} visible={false} openingRasterWarm />);
-    });
-    renderers.push(docTree);
-    expect(docTree.root.findByProps({ testID: 'artifact-preview-loading' })).toBeDefined();
+    expect(rasterTree.root.findByProps({ testID: 'artifact-preview-loading' })).toBeDefined();
     expect(host.fetch).not.toHaveBeenCalled();
   });
   it('keeps a file with no device preview a content-sized row', async () => {

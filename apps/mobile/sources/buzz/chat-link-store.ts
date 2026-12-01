@@ -22,6 +22,8 @@ export type ChatLinkStore = {
   request(roomId: string, token: { readonly text: string; readonly key: string }): void;
   /** Ask again about tokens whose last read failed, e.g. after reconnect. */
   retryFailed(): void;
+  /** Forget every answer for one room (e.g. terminal 401/403/404). */
+  clearRoom(roomId: string): void;
   /** Forget every answer and drop answers still in flight (account change). */
   reset(): void;
   subscribe(listener: () => void): () => void;
@@ -37,11 +39,13 @@ export function createChatLinkStore(
   // Tokens whose read failed. They stay unknown (plain text), not no-match,
   // so a reconnect or a later request asks again.
   const failed = new Map<string, { roomId: string; key: string; text: string }>();
+  const roomResetStamps = new Map<string, number>();
   const listeners = new Set<() => void>();
   let flushScheduled = false;
   let generation = 0;
   let resetStamp = 0;
   const id = (roomId: string, key: string) => `${roomId}\0${key}`;
+  const floorStampFor = (roomId: string) => Math.max(resetStamp, roomResetStamps.get(roomId) ?? 0);
   const notify = () => { for (const listener of [...listeners]) listener(); };
 
   const enqueue = (roomId: string, key: string, text: string) => {
@@ -69,8 +73,8 @@ export function createChatLinkStore(
         const readStamp = nextSurfaceStamp();
         resolve(roomId, slice.map(([, text]) => text)).then(
           (view) => {
-            // An answer read for the previous account is dropped.
-            if (started !== generation) return;
+            // An answer read for the previous account or before a room clear is dropped.
+            if (started !== generation || readStamp < floorStampFor(roomId)) return;
             const byKey = new Map(view.links.map((link) => [link.key, link]));
             let changed = false;
             for (const [key] of slice) {
@@ -83,7 +87,7 @@ export function createChatLinkStore(
             if (changed) notify();
           },
           () => {
-            if (started !== generation) return;
+            if (started !== generation || readStamp < floorStampFor(roomId)) return;
             for (const [key, text] of slice) {
               const entryId = id(roomId, key);
               asked.delete(entryId);
@@ -102,7 +106,7 @@ export function createChatLinkStore(
       // Drop pre-reset in-flight server answers (positive stamps predating resetStamp),
       // while still allowing disk-restored caches (stamp 0) to seed unknown links without
       // overwriting any newer session answers or revocations.
-      if (readStamp > 0 && readStamp < resetStamp) return;
+      if (readStamp > 0 && readStamp < floorStampFor(roomId)) return;
       let changed = false;
       for (const [key, entry] of Object.entries(links)) {
         if (entry === undefined) continue;
@@ -120,9 +124,29 @@ export function createChatLinkStore(
     retryFailed() {
       for (const { roomId, key, text } of [...failed.values()]) enqueue(roomId, key, text);
     },
+    clearRoom(roomId) {
+      const prefix = `${roomId}\0`;
+      roomResetStamps.set(roomId, nextSurfaceStamp());
+      queued.delete(roomId);
+      let changed = false;
+      for (const entryId of [...entries.keys()]) {
+        if (entryId.startsWith(prefix)) {
+          entries.delete(entryId);
+          changed = true;
+        }
+      }
+      for (const entryId of [...asked]) {
+        if (entryId.startsWith(prefix)) asked.delete(entryId);
+      }
+      for (const [entryId, item] of [...failed]) {
+        if (item.roomId === roomId) failed.delete(entryId);
+      }
+      if (changed) notify();
+    },
     reset() {
       generation += 1;
       resetStamp = nextSurfaceStamp();
+      roomResetStamps.clear();
       entries.clear();
       asked.clear();
       queued.clear();

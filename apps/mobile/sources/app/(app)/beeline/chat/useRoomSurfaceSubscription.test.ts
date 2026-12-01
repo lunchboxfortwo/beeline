@@ -5,6 +5,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it } from 'vitest';
 import { MonolithRequestTimeoutError } from '@/auth/monolith-session';
 import { PhoneSocketDisconnectedError } from '@/sync/transport/phone-socket-error';
+import { identityScope } from '@/buzz/identity-records';
+import { readRoomCoverageWatermark } from '@/buzz/room-live-state';
+import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import type { UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 
 it.each([
@@ -118,4 +121,87 @@ it('reads once on open and once per reconnect, including recovery after a failed
   expect(controls.transportCount).toBe(1);
   expect(controls.explicitReconnects).toBe(0);
   await act(async () => renderer.unmount());
+});
+
+it('handles watermark-gap with one coalesced covering read, skips reconnect reread on clean watermark replay, and seeds message-delta chatLinks before paint', async () => {
+  const scope = identityScope('https://relay.test', 'viewer');
+  const linkStore = sharedChatLinkStore();
+  linkStore.reset();
+  controls.roomResponse = { ...roomView('room-a'), coverageWatermark: 'wm-open-1' };
+  let current!: UseRoomSurfaceSessionResult;
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(React.createElement(Harness, {
+      channelId: 'room-a', capture: (value: UseRoomSurfaceSessionResult) => { current = value; },
+    }));
+  });
+  await flushEffects();
+  expect(controls.roomReads).toBe(1);
+  expect(readRoomCoverageWatermark(scope, 'room-a')).toBe('wm-open-1');
+
+  // Initial subscribed updates stored watermark without extra read.
+  await act(async () => {
+    controls.subscriptions[0]!.emit({
+      monolithLive: { type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-sub-1' },
+    });
+  });
+  expect(readRoomCoverageWatermark(scope, 'room-a')).toBe('wm-sub-1');
+  expect(controls.roomReads).toBe(1);
+
+  // Live message-delta seeds chatLinks synchronously before paint.
+  const linkKey = 'thread:notes';
+  await act(async () => {
+    controls.subscriptions[0]!.emit({
+      monolithLive: {
+        type: 'message-delta',
+        roomId: 'room-a',
+        message: {
+          id: 'live-msg-link',
+          text: 'See #notes',
+          createdAt: 30,
+          presentation: 'message',
+          author: { pubkey: 'ruby', kind: 'agent', name: 'Ruby' },
+        },
+        chatLinks: {
+          [linkKey]: { kind: 'thread', key: linkKey, name: 'Notes', roomId: 'thread-1', parentRoomId: 'room-a' },
+        },
+      },
+    });
+  });
+  expect(linkStore.read('room-a', linkKey)).toMatchObject({ kind: 'thread', name: 'Notes', roomId: 'thread-1' });
+
+  // Clean watermark replay on reconnect skips redundant full readRoom.
+  controls.connectionGeneration++;
+  await act(async () => {
+    controls.subscriptions[0]!.emit({
+      monolithLive: { type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-sub-2' },
+    });
+  });
+  expect(readRoomCoverageWatermark(scope, 'room-a')).toBe('wm-sub-2');
+  expect(controls.roomReads).toBe(1);
+
+  // watermark-gap clears stored watermark and triggers ONE coalesced covering read even when followed by subscribed.
+  controls.roomResponse = null;
+  controls.connectionGeneration++;
+  await act(async () => {
+    controls.subscriptions[0]!.emit({
+      monolithLive: { type: 'invalidate', roomId: 'room-a', reason: 'watermark-gap' },
+    });
+    controls.subscriptions[0]!.emit({
+      monolithLive: { type: 'invalidate', roomId: 'room-a', reason: 'watermark-gap' },
+    });
+    controls.subscriptions[0]!.emit({
+      monolithLive: { type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-after-gap' },
+    });
+  });
+  expect(controls.roomReads).toBe(2);
+  expect(readRoomCoverageWatermark(scope, 'room-a')).toBe('wm-after-gap');
+  await act(async () => {
+    controls.responses[0]!.apply({ ...roomView('room-a'), coverageWatermark: 'wm-recovered' });
+  });
+  expect(readRoomCoverageWatermark(scope, 'room-a')).toBe('wm-recovered');
+  expect(current.roomSurface?.room.id).toBe('room-a');
+
+  await act(async () => renderer.unmount());
+  linkStore.reset();
 });
