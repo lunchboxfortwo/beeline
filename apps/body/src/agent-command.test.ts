@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, resolve } from 'node:path';
 
@@ -10,6 +10,7 @@ import {
   resolveAgentCommand,
   runAdapterInstall,
 } from './agent-command.js';
+import { prepareRoomAgentCredentials, prepareRoomAgentHome } from './agent-home.js';
 import { runtimeAgentCommand, type AgentRuntimeRecord } from './runtime.js';
 
 const cleanup: string[] = [];
@@ -217,6 +218,55 @@ describe('agent command selection', () => {
         agent: { kind: 'antigravity', command: program.path, args: ['acp'] },
       },
     ]);
+  });
+
+  it('keeps a failed Antigravity refresh from signing out new sessions', async () => {
+    const operatorHome = await hermeticHome();
+    const root = await hermeticHome();
+    const cacheDir = '.gemini/antigravity-cli';
+    const loginFile = `${cacheDir}/antigravity-oauth-token`;
+    const operatorLogin = resolve(operatorHome, loginFile);
+    const signedIn = JSON.stringify({ token: { refresh_token: 'fixture-login' } });
+    await mkdir(resolve(operatorHome, cacheDir), { recursive: true });
+    await writeFile(operatorLogin, signedIn);
+    const oldHome = resolve(root, 'chat-0');
+    await mkdir(resolve(oldHome, 'user', cacheDir), { recursive: true });
+    await symlink(operatorLogin, resolve(oldHome, 'user', loginFile));
+    const start = async (session: string) => {
+      const { HOME, TMPDIR } = await prepareRoomAgentCredentials({
+        root: resolve(root, session), operatorHome, agentKind: 'antigravity', skillReleaseId: 'fixture',
+      });
+      if (TMPDIR !== resolve(root, session, 'tmp')) cleanup.push(TMPDIR!);
+      return resolve(HOME!, loginFile);
+    };
+
+    const sessions = await Promise.all(Array.from({ length: 16 }, (_, index) => start(`chat-${index}`)));
+    // Stand in for concurrent file-backed refreshes and the null cache seen in agy.
+    await Promise.all(sessions.map((path, index) => writeFile(path, JSON.stringify({
+      token: { refresh_token: 'fixture-login', access_token: `refreshed-${index}` },
+    }))));
+    await writeFile(sessions[0]!, '{"token":null}');
+
+    const newSession = await start('new-chat');
+    expect(await readFile(newSession, 'utf8')).toBe(signedIn);
+    expect(await readFile(operatorLogin, 'utf8')).toBe(signedIn);
+    const migrated = await lstat(sessions[0]!);
+    expect(migrated.isFile()).toBe(true);
+    expect(migrated.mode & 0o777).toBe(0o600);
+    for (const [index, path] of sessions.entries()) {
+      if (index === 0) continue;
+      expect(JSON.parse(await readFile(path, 'utf8')).token.access_token).toBe(`refreshed-${index}`);
+    }
+
+    const signedInAgain = JSON.stringify({ token: { refresh_token: 'fixture-new-login' } });
+    await writeFile(operatorLogin, signedInAgain);
+    await prepareRoomAgentHome({ root: oldHome, operatorHome, agentKind: 'antigravity', skillReleaseId: 'fixture' });
+    expect(await readFile(sessions[0]!, 'utf8')).toBe('{"token":null}');
+    expect(await readFile(await start('after-sign-in'), 'utf8')).toBe(signedInAgain);
+    expect(await readFile(await start('chat-0'), 'utf8')).toBe(signedInAgain);
+
+    await rm(operatorLogin);
+    await expect(readFile(await start('chat-0'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('tells a person without agy how to install the Antigravity CLI', async () => {
