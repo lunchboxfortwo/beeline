@@ -1,7 +1,7 @@
 import { artifactByteMetadata, artifactByteMime } from '../artifact-byte-metadata.js';
 import type { SqlDatabase } from '../database.js';
 import type { ObjectStorage } from '../object-storage.js';
-import { workflowBackfillOnce } from './workflow-cleanup.js';
+import { workflowBackfillOnce } from '../workflow-cleanup.js';
 
 interface Repair { id: string; key: string; mime: string; title: string }
 

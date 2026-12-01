@@ -1,4 +1,9 @@
 import { useTextDraft } from '@/buzz/use-text-draft';
+import {
+  getPendingCornerAttempt,
+  parsePendingCornerAttemptId,
+  setPendingCornerAttemptDraft,
+} from '@/buzz/pending-corner-attempt';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { BuzzRigTransport } from '@/sync/transport';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -85,16 +90,55 @@ export function useChatComposerDraft([
   forwardRooms: readonly ForwardTarget[] | null,
 ] {
 
-  const [inputText, setInputText, composerDraft] = useTextDraft(
+  const pendingAttemptId = parsePendingCornerAttemptId(decodedId);
+  const lastPendingAttemptIdRef = useRef<string | undefined>(pendingAttemptId);
+  if (pendingAttemptId) lastPendingAttemptIdRef.current = pendingAttemptId;
+  const carriedPendingDraft =
+    pendingAttemptId
+      ? (getPendingCornerAttempt(pendingAttemptId)?.draft ?? '')
+      : lastPendingAttemptIdRef.current
+        ? (getPendingCornerAttempt(lastPendingAttemptIdRef.current)?.authoritativeCornerId === decodedId
+            ? (getPendingCornerAttempt(lastPendingAttemptIdRef.current)?.draft ?? '')
+            : '')
+        : '';
+
+  const [inputText, rawSetInputText, composerDraft] = useTextDraft(
     `composer:${decodedId}`,
-    '',
+    carriedPendingDraft,
     userPubkey || null,
-    desktopExperience ? desktopDraftKey(decodedId) : undefined,
+    desktopExperience && !pendingAttemptId ? desktopDraftKey(decodedId) : undefined,
+  );
+
+  const setInputText = useCallback(
+    (update: string | ((previous: string) => string)) => {
+      rawSetInputText((previous) => {
+        const next = typeof update === 'function' ? update(previous) : update;
+        if (pendingAttemptId) setPendingCornerAttemptDraft(pendingAttemptId, next);
+        return next;
+      });
+    },
+    [pendingAttemptId, rawSetInputText],
   );
 
   const activeComposerDraftRef = useRef(composerDraft);
 
   activeComposerDraftRef.current = composerDraft;
+
+  // Keep the pending attempt's draft mirror current during createCorner flight so
+  // both authoritative binding and terminal rollback retain every typed character.
+  useEffect(() => {
+    if (pendingAttemptId) {
+      setPendingCornerAttemptDraft(pendingAttemptId, inputText);
+    }
+  }, [pendingAttemptId, inputText]);
+
+  // Persist a draft carried across pending -> authoritative cornerId binding.
+  useEffect(() => {
+    if (!pendingAttemptId && carriedPendingDraft && !composerDraft.hasEdits) {
+      composerDraft.set(carriedPendingDraft);
+      lastPendingAttemptIdRef.current = undefined;
+    }
+  }, [pendingAttemptId, carriedPendingDraft, composerDraft]);
 
   const [composerInputRevision, setComposerInputRevision] = useState(0);
 

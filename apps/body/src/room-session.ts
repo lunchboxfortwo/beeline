@@ -73,7 +73,6 @@ export function beelineAgentMcpServer(
           ]
         : []),
       { name: 'BEELINE_DAEMON_BASE_URL', value: connection.baseUrl },
-      { name: 'BEELINE_DAEMON_TOKEN', value: connection.daemonToken },
       { name: 'BEELINE_HELPER_VERSION', value: connection.helperVersion },
       { name: 'BEELINE_DAEMON_AGENT_ID', value: connection.agentId },
       ...(config.browserShareHostSocket

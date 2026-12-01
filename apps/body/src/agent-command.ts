@@ -234,7 +234,7 @@ export const AGENT_BEHAVIORS: Readonly<Record<AgentKind, AgentBehavior>> = {
     },
   },
   antigravity: {
-    label: 'Antigravity', nativeLoginDirs: ['.gemini/antigravity-cli'],
+    label: 'Antigravity',
     importedMcp: {
       format: 'json', source: '.gemini/antigravity-cli/mcp_config.json',
       homeEnv: 'HOME', file: '.gemini/antigravity-cli/mcp_config.json',
@@ -298,36 +298,35 @@ export function sessionAgentBehavior(
 }
 
 /**
- * Native Cursor login files linked into an isolated harness state directory,
- * keyed by the state directory the harness was pointed at. `source` is
- * relative to the operator's real `$HOME`; `target` to the isolated dir.
- * Every other harness login lives only in the machine's CLIProxyAPI.
+ * Native login files sourced from the operator's home. `source` is relative
+ * to that home and `target` to the isolated harness state directory.
  */
 export const SHARED_CREDENTIALS: Array<{
   dir: 'cursor' | 'user';
   source: string;
   target: string;
-  /** Only this harness's sessions get the link; every other session has it masked. */
+  /** Only this harness's sessions get the login; other sessions have it masked. */
   kind?: AgentKind;
+  copyOnStartup?: true;
 }> =
   [
     // cursor-agent keeps chat/MCP state under CURSOR_HOME but reads its login
     // from ~/.config/cursor/auth.json, so the isolated HOME needs it linked.
     { dir: 'cursor', source: '.cursor/agent-cli-state.json', target: 'agent-cli-state.json' },
     { dir: 'user', source: '.config/cursor/auth.json', target: '.config/cursor/auth.json' },
-    // agy acp reads its cached sign-in from ~/.gemini/antigravity-cli; the
-    // isolated HOME links that one file, never a copy of it.
+    // agy acp saves refreshed tokens here. Each session writes its own copy.
     {
       dir: 'user',
       kind: 'antigravity',
       source: '.gemini/antigravity-cli/antigravity-oauth-token',
       target: '.gemini/antigravity-cli/antigravity-oauth-token',
+      copyOnStartup: true,
     },
   ];
 
 /**
  * Operator login directories a session of `kind` must not see: those of every
- * harness-scoped shared login that belongs to another harness. Absolute paths.
+ * harness-scoped native login that belongs to another harness. Absolute paths.
  */
 export function foreignLoginMaskPaths(kind: AgentKind | undefined, operatorHome: string): string[] {
   return [

@@ -1,5 +1,5 @@
 import { ownedCommandModule } from './wait.js';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, resolve } from 'node:path';
 import { anchorLayout, BUNDLE_ENTRYPOINT, releaseIdFromPath } from './self-update.js';
 
@@ -632,12 +632,27 @@ if (!refusal) {
   const value = authenticated ? await token() : '';
   if (value !== undefined) {
     const result = await execute(argv, value);
-    if (config.launcher === 'git' && result.status === 0 && isPushCommand(argv))
-      await publishTrackingRef(value);
+    if (config.launcher === 'git' && isPushCommand(argv)) {
+      if (result.status === 0) await publishTrackingRef(value);
+      else
+        await runCommand(
+          config.gitCommand,
+          gitContext.concat([
+            'fetch',
+            '--no-tags',
+            'origin',
+            '+refs/heads/' + config.featureBranch + ':refs/remotes/origin/' + config.featureBranch,
+          ]),
+          value,
+          true,
+        ).catch(() => undefined);
+    }
     process.exitCode ??= result.status ?? 1;
   }
 }
 `;
+  const existing = await readFile(path, 'utf8').catch(() => undefined);
+  if (existing === source) return;
   await writeFile(path, source, { mode: 0o700 });
   await chmod(path, 0o700);
 }

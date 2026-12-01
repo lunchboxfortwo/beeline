@@ -23,8 +23,15 @@ import { squireSessionSignedIn } from "./squire-sign-in.js";
 
 
 
+const runOp = async (op: string, payload: JsonObject): Promise<string> =>
+  JSON.stringify(await daemonExecute(op, payload));
+const runRoomOp = (op: string, extra: JsonObject = {}): Promise<string> =>
+  runOp(op, { agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'), roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'), ...extra });
+const runPlaceOp = (op: string, extra: JsonObject = {}): Promise<string> =>
+  runOp(op, { agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'), roomId: agentScheduleRoomId(), ...extra });
+
 export async function executeAgentOperation(name:string,args:JsonObject,toolCallId:string):Promise<string> {
-  if (name === 'message') return JSON.stringify(await daemonExecute(name,args));
+  if (name === 'message') return runOp(name, args);
   return executeResourceOperation(name,args,toolCallId);
 }
 
@@ -98,11 +105,7 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
     case 'load_workspace_skill': {
       // Workspace procedures retain precedence over shipped skills with the same slug.
       try {
-        return JSON.stringify(await daemonExecute('loadWorkspaceSkill', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          slug: args.slug,
-        }));
+        return await runRoomOp('loadWorkspaceSkill', { slug: args.slug });
       } catch (error) {
         // Only a missing procedure falls back; authorization and service failures stay visible.
         if (!(error instanceof Error) || !error.message.startsWith('daemon operation loadWorkspaceSkill failed (404:'))
@@ -114,248 +117,127 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
       }
     }
     case 'save_skill':
-      return JSON.stringify(
-        await daemonExecute('saveSkill', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          slug: args.slug,
-          description: args.description,
-          markdown: args.markdown,
-        }),
-      );
+      return runRoomOp('saveSkill', { slug: args.slug, description: args.description, markdown: args.markdown });
     case 'delete_skill':
-      return JSON.stringify(
-        await daemonExecute('deleteSkill', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          slug: args.slug,
-          version: args.version,
-          sourceMessageIds: memorySources(args),
-        }),
-      );
+      return runRoomOp('deleteSkill', { slug: args.slug, version: args.version, sourceMessageIds: memorySources(args) });
     case 'save_workflow':
-      return JSON.stringify(
-        await daemonExecute('saveWorkflow', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          contract: args.contract,
-        }),
-      );
+      return runRoomOp('saveWorkflow', { contract: args.contract });
     case 'start_workflow':
-      return JSON.stringify(
-        await daemonExecute('startWorkflow', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          name: args.name,
-          roleBindings: args.roleBindings,
-        }),
-      );
+      return runPlaceOp('startWorkflow', { name: args.name, roleBindings: args.roleBindings });
     case 'get_workflow_run':
-      return JSON.stringify(await daemonExecute('getWorkflowRun', {
-        agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-        roomId: agentScheduleRoomId(),
-        runId: args.runId,
-      }));
+      return runPlaceOp('getWorkflowRun', { runId: args.runId });
     case 'cancel_workflow_run':
-      return JSON.stringify(await daemonExecute('cancelWorkflowRun', {
-        agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-        roomId: agentScheduleRoomId(),
-        runId: args.runId,
-        reason: args.reason,
-      }));
+      return runPlaceOp('cancelWorkflowRun', { runId: args.runId, reason: args.reason });
     case 'handoff':
-      return JSON.stringify(
-        await daemonExecute('handoff', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          runId: args.runId,
-          outcome: args.outcome,
-          contents: args.contents,
-          ...(args.receipt !== undefined ? { receipt: args.receipt } : {}),
-          ...(args.attempt !== undefined ? { attempt: args.attempt } : {}),
-        }),
-      );
+      return runPlaceOp('handoff', {
+        runId: args.runId,
+        outcome: args.outcome,
+        contents: args.contents,
+        ...(args.receipt !== undefined ? { receipt: args.receipt } : {}),
+        ...(args.attempt !== undefined ? { attempt: args.attempt } : {}),
+      });
     case 'archive_workflow':
-      return JSON.stringify(
-        await daemonExecute('archiveWorkflow', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          name: args.name,
-        }),
-      );
+      return runRoomOp('archiveWorkflow', { name: args.name });
     case 'assign_workflow_role':
-      return JSON.stringify(
-        await daemonExecute('assignWorkflowRole', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          runId: args.runId,
-          role: args.role,
-          targetAgentId: args.agentId,
-        }),
-      );
+      return runPlaceOp('assignWorkflowRole', { runId: args.runId, role: args.role, targetAgentId: args.agentId });
     case 'search_history':
-      return JSON.stringify(
-        await daemonExecute('searchInstitutionalHistory', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          query: args.query,
-          ...(typeof args.limit === 'number' ? { limit: Math.floor(args.limit) } : {}),
-        }),
-      );
+      return runPlaceOp('searchInstitutionalHistory', {
+        query: args.query,
+        ...(typeof args.limit === 'number' ? { limit: Math.floor(args.limit) } : {}),
+      });
     case 'search_memory':
-      return JSON.stringify(
-        await daemonExecute('searchInstitutionalMemory', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          query: args.query,
-          ...(typeof args.limit === 'number' ? { limit: Math.floor(args.limit) } : {}),
-        }),
-      );
+      return runRoomOp('searchInstitutionalMemory', {
+        query: args.query,
+        ...(typeof args.limit === 'number' ? { limit: Math.floor(args.limit) } : {}),
+      });
     case 'report_feedback':
-      if(args.action==='fixed') return JSON.stringify(await daemonExecute('notifyFeedbackFixed',{
-        ...await activeCommandContext(),itemIds:args.item_ids,title:args.title,prUrl:args.pr_url,
-        ...(typeof args.notify==='boolean'?{notify:args.notify}:{}),
-      }));
+      if (args.action === 'fixed') return runOp('notifyFeedbackFixed', {
+        ...await activeCommandContext(), itemIds: args.item_ids, title: args.title, prUrl: args.pr_url,
+        ...(typeof args.notify === 'boolean' ? { notify: args.notify } : {}),
+      });
       return reportFeedback(args);
     case 'save_memory':
-      return JSON.stringify(
-        await daemonExecute('saveInstitutionalMemory', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          memoryKind: args.subject_is_requester ? 'human_profile_fact' : 'workspace_fact',
-          canonicalKey: args.canonical_key,
-          body: args.body,
-          keywords: Array.isArray(args.keywords) ? args.keywords : [],
-          sourceMessageIds: memorySources(args),
-          personAsked: args.person_asked,
-          confidence: args.confidence,
-        }),
-      );
+      return runRoomOp('saveInstitutionalMemory', {
+        memoryKind: args.subject_is_requester ? 'human_profile_fact' : 'workspace_fact',
+        canonicalKey: args.canonical_key,
+        body: args.body,
+        keywords: Array.isArray(args.keywords) ? args.keywords : [],
+        sourceMessageIds: memorySources(args),
+        personAsked: args.person_asked,
+        confidence: args.confidence,
+      });
     case 'update_memory':
-      return JSON.stringify(
-        await daemonExecute('updateInstitutionalMemory', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          itemId: args.item_id,
-          version: args.version,
-          body: args.body,
-          ...(Array.isArray(args.keywords) ? { keywords: args.keywords } : {}),
-          sourceMessageIds: memorySources(args),
-          personAsked: args.person_asked,
-        }),
-      );
+      return runRoomOp('updateInstitutionalMemory', {
+        itemId: args.item_id,
+        version: args.version,
+        body: args.body,
+        ...(Array.isArray(args.keywords) ? { keywords: args.keywords } : {}),
+        sourceMessageIds: memorySources(args),
+        personAsked: args.person_asked,
+      });
     case 'delete_memory':
-      return JSON.stringify(
-        await daemonExecute('deleteInstitutionalMemory', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          itemId: args.item_id,
-          version: args.version,
-          reason: args.reason,
-          sourceMessageIds: memorySources(args),
-          personAsked: args.person_asked,
-        }),
-      );
+      return runRoomOp('deleteInstitutionalMemory', {
+        itemId: args.item_id,
+        version: args.version,
+        reason: args.reason,
+        sourceMessageIds: memorySources(args),
+        personAsked: args.person_asked,
+      });
     case 'report_memory_used':
-      return JSON.stringify(
-        await daemonExecute('reportInstitutionalMemoryUsed', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: requiredEnv('BEELINE_DAEMON_ROOM_ID'),
-          itemIds: Array.isArray(args.item_ids) ? args.item_ids : [],
-          snapshotItems: Array.isArray(args.snapshot_items) ? args.snapshot_items : [],
-        }),
-      );
+      return runRoomOp('reportInstitutionalMemoryUsed', {
+        itemIds: Array.isArray(args.item_ids) ? args.item_ids : [],
+        snapshotItems: Array.isArray(args.snapshot_items) ? args.snapshot_items : [],
+      });
     case 'wallet_address':
-      return JSON.stringify(
-        await daemonExecute('getWalletToolState', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-        }),
-      );
+      return runPlaceOp('getWalletToolState');
     case 'wallet_balance':
-      return JSON.stringify(
-        await daemonExecute('getWalletToolBalance', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-        }),
-      );
+      return runPlaceOp('getWalletToolBalance');
     case 'wallet_chains':
-      return JSON.stringify(
-        await daemonExecute('getWalletToolChains', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-        }),
-      );
+      return runPlaceOp('getWalletToolChains');
     case 'wallet_history':
-      return JSON.stringify(
-        await daemonExecute('getWalletToolHistory', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          ...(typeof args.limit === 'number' ? { limit: Math.floor(args.limit) } : {}),
-        }),
-      );
+      return runPlaceOp('getWalletToolHistory', typeof args.limit === 'number' ? { limit: Math.floor(args.limit) } : {});
     case 'wallet_quote':
-      return JSON.stringify(
-        await daemonExecute('getWalletToolQuote', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          ...(typeof args.chain === 'string' ? { chain: args.chain } : {}),
-          asset: String(args.asset ?? 'usdc'),
-          amount: String(args.amount ?? ''),
-        }),
-      );
+      return runPlaceOp('getWalletToolQuote', {
+        ...(typeof args.chain === 'string' ? { chain: args.chain } : {}),
+        asset: String(args.asset ?? 'usdc'),
+        amount: String(args.amount ?? ''),
+      });
     case 'wallet_pay':
-      return JSON.stringify(
-        await daemonExecute('walletPay', {
-          completionV1: true,
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          ...(typeof args.chain === 'string' ? { chain: args.chain } : {}),
-          asset: String(args.asset ?? 'usdc'),
-          amount: String(args.amount ?? ''),
-          to: String(args.to ?? ''),
-        }),
-      );
+      return runPlaceOp('walletPay', {
+        completionV1: true,
+        ...(typeof args.chain === 'string' ? { chain: args.chain } : {}),
+        asset: String(args.asset ?? 'usdc'),
+        amount: String(args.amount ?? ''),
+        to: String(args.to ?? ''),
+      });
     case 'wallet_swap':
-      return JSON.stringify(
-        await daemonExecute('walletSwap', {
-          completionV1: true,
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          ...(typeof args.chain === 'string' ? { chain: args.chain } : {}),
-          fromAsset: String(args.fromAsset ?? 'usdc'),
-          toAsset: String(args.toAsset ?? 'eth'),
-          amount: String(args.amount ?? ''),
-        }),
-      );
+      return runPlaceOp('walletSwap', {
+        completionV1: true,
+        ...(typeof args.chain === 'string' ? { chain: args.chain } : {}),
+        fromAsset: String(args.fromAsset ?? 'usdc'),
+        toAsset: String(args.toAsset ?? 'eth'),
+        amount: String(args.amount ?? ''),
+      });
     case 'wallet_contract_call': {
       const approve = args.approve as JsonObject | undefined;
-      return JSON.stringify(
-        await daemonExecute('walletContractCall', {
-          completionV1: true,
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          chain: String(args.chain ?? ''),
-          contract: String(args.contract ?? ''),
-          data: String(args.data ?? ''),
-          ...(typeof args.value === 'string' ? { value: args.value } : {}),
-          ...(approve && typeof approve === 'object'
-            ? { approve: { asset: String(approve.asset ?? ''), amount: String(approve.amount ?? '') } }
-            : {}),
-        }),
-      );
+      return runPlaceOp('walletContractCall', {
+        completionV1: true,
+        chain: String(args.chain ?? ''),
+        contract: String(args.contract ?? ''),
+        data: String(args.data ?? ''),
+        ...(typeof args.value === 'string' ? { value: args.value } : {}),
+        ...(approve && typeof approve === 'object'
+          ? { approve: { asset: String(approve.asset ?? ''), amount: String(approve.amount ?? '') } }
+          : {}),
+      });
     }
     case 'wallet_sign_typed_data':
-      return JSON.stringify(
-        await daemonExecute('walletSignTypedData', {
-          agentId: requiredEnv('BEELINE_DAEMON_AGENT_ID'),
-          roomId: agentScheduleRoomId(),
-          domain: args.domain,
-          types: args.types,
-          primaryType: args.primaryType,
-          message: args.message,
-        }),
-      );
+      return runPlaceOp('walletSignTypedData', {
+        domain: args.domain,
+        types: args.types,
+        primaryType: args.primaryType,
+        message: args.message,
+      });
     case 'set_thread_hold':
       return JSON.stringify(
         await daemonExecute('setCornerHold', {

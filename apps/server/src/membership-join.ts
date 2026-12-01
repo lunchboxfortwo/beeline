@@ -354,17 +354,6 @@ export function createInvitedWorkspaceMembership<Row extends QueryResultRow = Qu
   );
 }
 
-export function deleteCornerMembershipBatch<Row extends QueryResultRow = QueryResultRow>(
-  database: Pick<SqlDatabase, 'query'>, values: [] = [],
-) {
-  return database.query<Row>(
-    `DELETE FROM memberships member WHERE member.id IN (
-         SELECT legacy.id FROM memberships legacy JOIN rooms corner ON corner.id=legacy.room_id
-         WHERE corner.parent_id IS NOT NULL ORDER BY legacy.id LIMIT 250
-       ) RETURNING member.id`, values,
-  );
-}
-
 export function ensureInvitedWorkspaceMembership<Row extends QueryResultRow = QueryResultRow>(
   database: Pick<SqlDatabase, 'query'>, values: [workspaceId: string, identityId: string, invitedBy: string],
 ) {
@@ -525,11 +514,6 @@ export function ensureReviewProofMembership<Row extends QueryResultRow = QueryRe
      SELECT workspace_id,id,$2,'member' FROM rooms WHERE id=$1
      ON CONFLICT (room_id,identity_id) WHERE room_id IS NOT NULL DO NOTHING`, values,
   );
-}
-
-/** Upgrade-only: old membership JSON cannot remain an actionable subscription store. */
-export async function retireMembershipSubscriptionLists(database: SqlDatabase): Promise<void> {
-  await database.query(`UPDATE memberships SET event_subscriptions='[]'::jsonb WHERE event_subscriptions<>'[]'::jsonb`);
 }
 
 /** End joins recreated by preceding images without deleting their history. */

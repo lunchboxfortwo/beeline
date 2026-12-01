@@ -38,7 +38,7 @@ import {
   resolveFetchedImageMime,
   resolveWriteScratchPath,
 } from './read-only-mcp-open-corner.js';
-import { GrantRunDeps } from './read-only-mcp-open-poll.js';
+import { callAgentTool, GrantRunDeps, validateAdvertisedToolInput } from './read-only-mcp-open-poll.js';
 import {
   gitDiff,
   gitLog,
@@ -48,11 +48,11 @@ import {
   readAgentFile,
   searchText,
 } from './read-only-mcp-read-tools.js';
-import { handleLine } from './read-only-mcp-tool-call-id.js';
 import { READ_ONLY_TOOL_NAMES } from './read-only-policy.js';
 import { assertScratchWriteBudget } from './scratch-lifecycle.js';
 import { sessionCommandContext, sessionToolRequest, transportCause, type SessionCommandContext } from './session-tool-connection.js';
 import { squireReachCause } from './squire-status.js';
+import { boundToolResult } from './tool-output-budget.js';
 import { ask } from './wait.js';
 
 export type JsonObject = Record<string, unknown>;
@@ -305,8 +305,13 @@ export async function callTool(name: string, args: JsonObject): Promise<string> 
   }
 }
 
-export function requiredEnv(name: string): string {
+function optionalEnv(name: string): string | undefined {
   const value = process.env[name]?.trim();
+  return value || undefined;
+}
+
+export function requiredEnv(name: string): string {
+  const value = optionalEnv(name);
   if (!value) throw new Error(`agent tool is missing host context: ${name}`);
   return value;
 }
@@ -395,10 +400,15 @@ export async function daemonExecute(name: string, input: JsonObject): Promise<Js
     ...(name === 'message' ? { roomId: placeId } : usesCommand ? authority : {}),
     ...(name === 'reportFeedback' && promptSectionIds ? { promptSectionIds } : {}),
   };
+  const useSessionEndpoint = Boolean(
+    bridged &&
+      (!optionalEnv('BEELINE_DAEMON_TOKEN') ||
+        ['message', 'postRoomMessage', 'approveCornerMerge'].includes(name)),
+  );
   try {
-    if (bridged && ['postRoomMessage', 'message', 'reply', 'approveCornerMerge'].includes(name)) {
+    if (useSessionEndpoint) {
       return (await sessionToolRequest('session', {
-        placeId: payload.roomId ?? process.env.BEELINE_DAEMON_ROOM_ID,
+        placeId: placeId ?? process.env.BEELINE_DAEMON_ROOM_ID,
         action: 'operation',
         operation: name,
         ...(commandId ? { commandId } : {}),
@@ -732,6 +742,24 @@ export async function daemonUploadArtifact(
   title: string,
 ): Promise<DaemonArtifactUploadResult> {
   const commandId = (await currentToolCommand())?.itemId;
+  const bridged = process.env.BEELINE_GRANT_RUNNER_FILE || process.env.BEELINE_GRANT_RUNNER_URL;
+  if (bridged && !optionalEnv('BEELINE_DAEMON_TOKEN')) {
+    const body = (await sessionToolRequest('session', {
+      placeId: process.env.BEELINE_DAEMON_CORNER_ID || requiredEnv('BEELINE_DAEMON_ROOM_ID'),
+      action: 'uploadArtifact',
+      bytesBase64: bytes.toString('base64'),
+      mime,
+      title,
+      ...(commandId ? { commandId } : {}),
+    })) as JsonObject;
+    return {
+      url: typeof body.url === 'string' ? body.url : '',
+      objectId: typeof body.objectId === 'string' ? body.objectId : undefined,
+      mimeType: typeof body.mimeType === 'string' ? body.mimeType : mime,
+      size: typeof body.size === 'number' ? body.size : bytes.length,
+      title: typeof body.title === 'string' ? body.title : title,
+    };
+  }
   const response = await ask(
     {
       url: new URL('/v1/daemon/artifacts', `${requiredEnv('BEELINE_DAEMON_BASE_URL')}/`),
@@ -796,6 +824,62 @@ export const lines = createInterface({ input: process.stdin, crlfDelay: Infinity
       `read-only-mcp TOOLS [${[...declaredNames].join(', ')}] has drifted from ` +
         `read-only-policy.ts READ_ONLY_TOOL_NAMES [${READ_ONLY_TOOL_NAMES.join(', ')}]`,
     );
+  }
+}
+
+function toolCallId(params: JsonObject, requestId: JsonRpcRequest['id']): string {
+  const metadata = asObject(params._meta);
+  const candidate = metadata.beelineToolCallId ?? metadata.progressToken ?? requestId;
+  return typeof candidate === 'string' || typeof candidate === 'number' ? String(candidate) : '';
+}
+
+const send = (message: JsonObject): void => { process.stdout.write(`${JSON.stringify(message)}\n`); };
+const success = (id: JsonRpcRequest['id'], result: unknown): void => send({ jsonrpc: '2.0', id: id ?? null, result });
+const failure = (id: JsonRpcRequest['id'], code: number, message: string): void =>
+  send({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+
+async function handleLine(line: string): Promise<void> {
+  let request: JsonRpcRequest;
+  try {
+    request = JSON.parse(line) as JsonRpcRequest;
+  } catch {
+    failure(null, -32700, 'invalid JSON');
+    return;
+  }
+  if (request.id === undefined) return;
+  try {
+    if (request.method === 'initialize') {
+      const params = asObject(request.params);
+      success(request.id, {
+        protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : '2024-11-05',
+        capabilities: { tools: {} },
+        serverInfo: { name: agentSurface ? 'beeline-agent' : 'beeline-readonly-mcp', version: '1.0.0' },
+      });
+      return;
+    }
+    if (request.method === 'ping') { success(request.id, {}); return; }
+    if (request.method === 'tools/list') { success(request.id, { tools: TOOLS }); return; }
+    if (request.method === 'tools/call') {
+      const params = asObject(request.params);
+      if (typeof params.name !== 'string') throw new Error('tool name must be a string');
+      // A tool that refuses answers with an MCP tool RESULT carrying isError,
+      // not a JSON-RPC protocol error (C90).
+      const result = await withToolResult(async () => {
+        const definition = TOOLS.find(tool => tool.name === params.name);
+        if (!definition) throw new Error(`unknown or unavailable tool: ${params.name}`);
+        if (params.arguments !== undefined && (!params.arguments || typeof params.arguments !== 'object' || Array.isArray(params.arguments)))
+          throw new Error('tool arguments must be an object');
+        validateAdvertisedToolInput(definition, asObject(params.arguments));
+        return agentSurface
+          ? callAgentTool(params.name as string, asObject(params.arguments), toolCallId(params, request.id))
+          : callTool(params.name as string, asObject(params.arguments));
+      });
+      success(request.id, await boundToolResult(result));
+      return;
+    }
+    failure(request.id, -32601, `method not found: ${request.method ?? ''}`);
+  } catch (error) {
+    failure(request.id, -32602, error instanceof Error ? error.message : String(error));
   }
 }
 

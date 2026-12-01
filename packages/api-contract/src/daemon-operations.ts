@@ -161,6 +161,10 @@ export type AgentCommand = {
   readonly returnRoomName?: string;
   /** Set when `roomId` is a corner: that corner's parent Room. */
   readonly parentRoomId?: string;
+  /** Latest server-observed remote head SHA for this thread at queue read time. */
+  readonly observedHeadSha?: string;
+  /** True for review, merge, or PR-gate wakes that must run an authoritative git fetch. */
+  readonly requiresAuthoritativeFetch?: boolean;
   readonly agentId: string;
   readonly sourceMessageId: string;
   /** Immutable message origin, independent of the place where this item runs. */

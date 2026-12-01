@@ -218,37 +218,42 @@ async function callServer(server, request, signal) {
   }
 }
 
-// This generated harness child uses the live helper bridge to find its command.
+// This generated harness child uses the live helper capability endpoint to find its command.
 async function authorizeSquire(signal) {
   const env = SERVERS.find((server) => server.name === 'beeline-agent')?.env;
-  if (!env?.BEELINE_DAEMON_BASE_URL || !env.BEELINE_DAEMON_TOKEN)
-    throw new Error('Squire authorization is unavailable.');
+  if (!env) throw new Error('Squire authorization is unavailable.');
   const endpoint = env.BEELINE_GRANT_RUNNER_FILE
     ? JSON.parse(await readFile(env.BEELINE_GRANT_RUNNER_FILE, 'utf8'))
     : { url: env.BEELINE_GRANT_RUNNER_URL, token: env.BEELINE_GRANT_RUNNER_TOKEN };
   if (!endpoint.url || !endpoint.token) throw new Error('Squire authorization is unavailable.');
-  const live = await ask({ url: new URL('/session', endpoint.url) }, {
-    method: 'POST',
-    headers: { authorization: 'Bearer ' + endpoint.token, 'content-type': 'application/json',
-      ...(env.BEELINE_PLACE_RESET_ID ? { 'x-beeline-place-reset': env.BEELINE_PLACE_RESET_ID } : {}) },
-    body: JSON.stringify({ action: 'command', placeId: env.BEELINE_DAEMON_CORNER_ID || env.BEELINE_DAEMON_ROOM_ID }),
-    signal,
-  });
-  const frame = (await live.text()).trim().split('\\n').map(line => JSON.parse(line)).at(-1);
-  const context = frame?.status === 200 ? frame.value : undefined;
+  const placeId = env.BEELINE_DAEMON_CORNER_ID || env.BEELINE_DAEMON_ROOM_ID;
+  const headers = {
+    authorization: 'Bearer ' + endpoint.token,
+    'content-type': 'application/json',
+    ...(env.BEELINE_PLACE_RESET_ID ? { 'x-beeline-place-reset': env.BEELINE_PLACE_RESET_ID } : {}),
+  };
+  const invocation = endpoint.invocationId ? { invocationId: endpoint.invocationId } : {};
+  const sessionCall = async (payload) => {
+    const response = await ask({ url: new URL('/session', endpoint.url) }, {
+      method: 'POST', headers, body: JSON.stringify({ placeId, ...invocation, ...payload }), signal,
+    });
+    const text = (await response.text()).trim();
+    const last = text ? JSON.parse(text.split('\\n').at(-1)) : undefined;
+    if (last && typeof last === 'object' && 'status' in last && 'value' in last) return last;
+    return { status: response.status, value: last };
+  };
+  const commandFrame = await sessionCall({ action: 'command' });
+  const context = commandFrame?.status === 200 ? commandFrame.value : undefined;
   if (!context) throw new Error('Squire requires an active server command.');
   // Pi reads this extension's process output: the wait stays silent.
-  const response = await ask({ url: new URL('/v1/daemon/operations/authorizeSquireCall', env.BEELINE_DAEMON_BASE_URL) }, {
-    method: 'POST',
-    headers: { authorization: 'Bearer ' + env.BEELINE_DAEMON_TOKEN, 'content-type': 'application/json',
-      ...(typeof context.itemId === 'string' && context.itemId ? { 'x-beeline-command-id': context.itemId } : {}),
-      'x-beeline-helper-version': env.BEELINE_HELPER_VERSION || 'v0.0.0' },
-    body: JSON.stringify({ roomId: context.roomId, requestId: context.requestId }),
-    signal,
+  const authFrame = await sessionCall({
+    action: 'operation',
+    operation: 'authorizeSquireCall',
+    ...(typeof context.itemId === 'string' && context.itemId ? { commandId: context.itemId } : {}),
+    input: { roomId: context.roomId, requestId: context.requestId },
   });
-  if (!response.ok) throw new Error('Squire authorization is unavailable.');
-  const result = await response.json();
-  if (result?.allowed !== true) throw new Error('Squire requires approval from its owner for this requester.');
+  if (authFrame?.status !== 200) throw new Error('Squire authorization is unavailable.');
+  if (authFrame.value?.allowed !== true) throw new Error('Squire requires approval from its owner for this requester.');
 }
 
 function catalog(tools, params) {

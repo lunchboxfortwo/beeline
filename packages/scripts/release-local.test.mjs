@@ -463,7 +463,7 @@ test('concurrent job logs and temporary files stay private and retain secret mas
 test('the dry Checks plan keeps the quick release gate and lists omitted PR suites', async () => {
   const messages = [], engine = new LocalActions({ root: repository, directory: tmpdir(), secrets: {}, processes: new Processes({}, message => messages.push(message)) });
   const plan = checkPlan(engine);
-  assert.deepEqual(plan.jobs.map(job => job.id), ['typecheck', 'dead-code', 'codecs']);
+  assert.deepEqual(plan.jobs.map(job => job.id), ['typecheck', 'dead-code']);
   for (const dropped of ['body-suite', 'server-suite-shard', 'mobile-suite', 'production-corpus-replay', 'server-claim-latency']) assert.ok(plan.dropped.includes(dropped));
   assert.equal(checkWorkspace('server-suite-shard'), 'shared build with private write layer');
   for (const writer of ['typecheck', 'dead-code', 'mobile-suite', 'mobile-export-reachability', 'native-fingerprint']) assert.equal(checkWorkspace(writer), 'private copy of build');
@@ -474,7 +474,7 @@ test('the dry Checks plan keeps the quick release gate and lists omitted PR suit
   assert.deepEqual(full.dropped, []);
   assert.ok(full.jobs.some(job => job.id === 'mobile-suite'));
   assert.match(full.budget, /48 GiB/);
-  assert.match(plan.execution, /three independent quick-check jobs/);
+  assert.match(plan.execution, /two independent quick-check jobs/);
 });
 test('shard transport inherits existing slices and jails without changing their budgets or services', async () => {
   const directory = temporary(), calls = [];

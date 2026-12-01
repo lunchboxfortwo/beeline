@@ -935,3 +935,27 @@ it.each([false, true])('does not retry or fail a silent corner_closed wake even 
   expect(harness.deliver).toHaveBeenCalledTimes(1);
   expect(f.execute).not.toHaveBeenCalledWith('startAgentTurn', expect.objectContaining({ available: false }));
 });
+
+it('sends zero prompt tokens and runs zero tools when a turn is stopped before startAgentTurn ack', async () => {
+  const f = await fixture();
+  const item = f.item('stopped-before-lease');
+  let rejectLease!: (error: Error) => void;
+  const leasePromise = new Promise<Record<string, unknown>>((_resolve, reject) => {
+    rejectLease = reject;
+  });
+  f.execute.mockImplementation(async (name) => {
+    if (name === 'startAgentTurn') return leasePromise;
+    return { id: 'ok', createdAt: 1 };
+  });
+  f.changed([item]);
+  await vi.waitFor(() => expect(f.execute).toHaveBeenCalledWith('startAgentTurn', expect.objectContaining({
+    roomId: item.roomId,
+    requestId: item.turnRequestId,
+  })));
+  expect(harness.deliver).not.toHaveBeenCalled();
+  // Server rejects lease because turn was cancelled/stopped before ack.
+  rejectLease(new DaemonApiError('cancelled', 409, false, 'command turn cancelled'));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(harness.deliver).not.toHaveBeenCalled();
+  expect(f.execute).not.toHaveBeenCalledWith('postRoomMessage', expect.anything());
+});

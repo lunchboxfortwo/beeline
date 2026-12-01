@@ -18,7 +18,7 @@ test('extract failing file paths and test titles from completed Vitest and TAP l
   assert.deepEqual(failingTests('FAIL packages/test-helpers/seams/server-db.test.ts > hands off', 'SERVER CLAIM LATENCY').files, ['packages/test-helpers/seams/server-db.test.ts']);
   assert.deepEqual(failingTests('FAIL sources/x.test.tsx > render', 'MOBILE SUITE').files, ['apps/mobile/sources/x.test.tsx']);
   assert.deepEqual(failingTests("not ok 1 - guards selection\n  location: '/repo/packages/scripts/selection.test.mjs:12:3'", 'ACTIONLINT').files, ['packages/scripts/selection.test.mjs']);
-  assert.deepEqual(failingTests('FAIL src/codec.test.ts > decode', 'SHARED PACKAGE TESTS', ['packages/net/src/codec.test.ts']).files, ['packages/net/src/codec.test.ts']);
+  assert.deepEqual(failingTests('FAIL src/codec.test.ts > decode', 'SHARED PACKAGE TESTS', ['packages/api-contract/src/codec.test.ts']).files, ['packages/api-contract/src/codec.test.ts']);
   assert.deepEqual(coveredFiles(coverage(), testFile), [testFile, 'apps/server/src/identity.ts', 'fixtures.json']);
 });
 

@@ -5,10 +5,9 @@ import path from 'node:path';
 import ts from 'typescript';
 import { scanSource, NETWORK_LIBRARIES } from './phone-network-channels.mjs';
 
-export const INVENTORY = 'packages/net/migration-sites.json';
+export const INVENTORY = 'packages/scripts/network-migration-sites.json';
 const ROOTS = ['apps/server/src', 'apps/body/src', 'apps/auth/src', 'apps/mobile/sources', 'apps/mobile/modules',
   'apps/mobile/index.ts', 'apps/mobile/src-tauri/src', 'packages'];
-const PUBLIC_ENTRIES = ['packages/net/src/index.ts', 'packages/net/src/helper-codecs.ts', 'packages/net/src/helper-activation-codecs.ts', 'packages/net/src/helper-turn-codecs.ts'];
 const SKIP = new Set(['node_modules', 'dist', 'build', '.git', 'target', 'Pods', '__tests__', 'fixtures']);
 // Tooling and test helpers sit under packages/ but, like scripts/ and tests/ before the move, are not product network paths.
 const SKIP_PATHS = new Set(['packages/scripts', 'packages/test-helpers']);
@@ -247,7 +246,6 @@ export function inspectSurfaceReadAuthority(file, text) {
 
 export function inspectSource(file, text) {
   const errors = [];
-  const inCore = file.startsWith('packages/net/src/');
   let hits = scanSource(file, text, LIBRARIES).filter(hit => !hit.kind.startsWith('origin:'));
   // The physical machine connection is now the one primary WebSocket owner.
   // Its constructor/send/close sinks are pinned by machine-connection-boundaries.
@@ -264,29 +262,8 @@ export function inspectSource(file, text) {
     inspectHelperOperations(file, source, errors);
     for (const entry of imports(file, text)) {
       if (entry.dynamic && !entry.specifier) hits.push({ kind: 'computed-import', line: 1 });
-      const target = entry.specifier?.startsWith('.')
-        ? path.posix.normalize(path.posix.join(path.posix.dirname(file), entry.specifier))
-        : entry.specifier;
-      if (inCore) {
-        if (entry.dynamic || !target?.startsWith('packages/net/src/'))
-          errors.push(`${file}: shared router core cannot load ${entry.specifier ?? 'computed module'}`);
-        // A public barrel must never export private runtime factories, even indirectly.
-        if (PUBLIC_ENTRIES.includes(file) && target?.includes('/private/'))
-          errors.push(`${file}: public API exposes private owner machinery`);
-      } else if (target === '@beeline/net/helper-turn-codecs' && ['apps/body/src/helper-turn-channel.ts', 'apps/server/src/daemon-live.ts'].includes(file)) {
-        // Closed claim/receipt/ack controls belong only to the existing machine adapters.
-      } else if (target === '@beeline/net/helper-activation-codecs' && ['apps/body/src/helper-activation-channel.ts', 'apps/server/src/daemon-live.ts'].includes(file)) {
-        // Closed activation codec belongs only to the owned machine socket adapters.
-      } else if (target === '@beeline/net/helper-codecs' && ['apps/body/src/helper-usage-channel.ts', 'apps/server/src/daemon-live.ts'].includes(file)) {
-        // Closed usage codecs belong only to the existing machine socket adapters.
-      } else if (target?.startsWith('@beeline/net/') || target?.startsWith('packages/net/')) {
-        // Add exact production owners only with their M2/M3
-        // proofs rather than authorizing a directory of feature callers.
-        errors.push(`${file}: private router import ${entry.specifier}`);
-      }
     }
   }
-  if (inCore && hits.length) errors.push(`${file}: router core must be transport-free (${hits.map(x => x.kind).join(', ')})`);
   return { hits, errors };
 }
 
@@ -314,10 +291,8 @@ export function scanRouterTree(root) {
   const sites = new Map();
   const errors = [];
   const files = sourceFiles(root);
-  const graph = new Map();
   for (const file of files) {
     const text = readFileSync(path.join(root, file), 'utf8');
-    if (file.startsWith('packages/net/src/')) graph.set(file, imports(file, text));
     const result = inspectSource(file, text);
     errors.push(...result.errors);
     for (const hit of result.hits) {
@@ -328,34 +303,6 @@ export function scanRouterTree(root) {
       sites.set(id, entry);
     }
   }
-  // A production import cannot hide transport in a skipped test-named file.
-  for (const [file, edges] of graph) {
-    for (const entry of edges) {
-      if (!entry.specifier?.startsWith('.')) continue;
-      const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), entry.specifier)).replace(/\.js$/, '.ts');
-      if (!graph.has(target) && target.startsWith('packages/net/src/')) {
-        let text;
-        try { text = readFileSync(path.join(root, target), 'utf8'); }
-        catch { errors.push(`${file}: unresolved core import ${entry.specifier}`); continue; }
-        graph.set(target, imports(target, text));
-        errors.push(...inspectSource(target, text).errors);
-      }
-    }
-  }
-  // Follow runtime imports/reexports from the public barrel, not just direct
-  // exports: a harmless-looking proxy must not expose minting machinery.
-  const seen = new Set();
-  function publicReach(file) {
-    if (seen.has(file)) return;
-    seen.add(file);
-    if (file.includes('/private/')) errors.push(`${file}: private owner reachable from public API`);
-    for (const entry of graph.get(file) ?? []) {
-      if (!entry.specifier?.startsWith('.')) continue;
-      const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), entry.specifier));
-      publicReach(target.replace(/\.js$/, '.ts'));
-    }
-  }
-  for (const entry of PUBLIC_ENTRIES) publicReach(entry);
   return { sites, errors };
 }
 

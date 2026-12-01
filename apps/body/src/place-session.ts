@@ -583,18 +583,14 @@ export class PlaceSession {
     );
     const hostRoutes = Object.keys(hostDeclarations).filter((name) => !squireRoutes.includes(name));
     if (hostRoutes.length) {
-      void writePrivateFileAtomically(
-        this.resourceAuthPath,
-        JSON.stringify({ ...api.connection(), placeId, resetId: this.options.resetId }),
-      ).catch(error => console.warn('[body] resource authorization file could not be written:', error));
-      servers.push(
-        ...grantedHostRouteWires(
-          hostRoutes,
-          operatorHome,
-          hostDeclarations,
-          this.resourceAuthPath,
-        ),
-      );
+      const resourceAuth = {
+        placeId,
+        ...(this.options.resetId ? { resetId: this.options.resetId } : {}),
+        ...(this.options.grantRunnerFile ? { grantRunnerFile: this.options.grantRunnerFile } : {}),
+      };
+      void writePrivateFileAtomically(this.resourceAuthPath, JSON.stringify(resourceAuth))
+        .catch(error => console.warn('[body] resource authorization file could not be written:', error));
+      servers.push(...grantedHostRouteWires(hostRoutes, operatorHome, hostDeclarations, this.resourceAuthPath));
     }
     const sessionServers = sessionNewMcpServers<McpServerWire>(harnessLabel, servers, []);
     if (agentEnv.BEELINE_FREE_AGENT_MODEL_TOKEN) {
@@ -794,13 +790,14 @@ export class PlaceSession {
   }
 
   /** A branch that could not be refreshed adds one note to the next prompt. */
-  private async refreshFeatureBranch(): Promise<void> {
+  private async refreshFeatureBranch(items: readonly AgentCommand[]): Promise<void> {
+    const observedHeadSha = [...items].reverse().find((next) => next.observedHeadSha)?.observedHeadSha;
     const note = await syncFeatureBranch({
-      api: this.options.api,
-      folder: this.folder(),
-      placeId: this.options.placeId,
+      api: this.options.api, folder: this.folder(), placeId: this.options.placeId,
       ...(this.options.parentRoomId ? { parentRoomId: this.options.parentRoomId } : {}),
       resources: this.resources,
+      ...(observedHeadSha ? { observedHeadSha } : {}),
+      ...(items.some((next) => next.requiresAuthoritativeFetch === true) ? { requiresAuthoritativeFetch: true } : {}),
     });
     if (note) this.notes.push(note);
   }
@@ -818,7 +815,8 @@ export class PlaceSession {
     const client = this.client!;
     const sessionId = this.sessionId!;
     const signal = this.retirement;
-    await Promise.all([this.refreshFeatureBranch(), this.readChangedBrief(batch.length ? batch : [item])]);
+    const items = batch.length ? batch : [item];
+    await Promise.all([this.refreshFeatureBranch(items), this.readChangedBrief(items)]);
     // A stopped machine proxy starts again at the endpoint this session holds; the turn never waits for it.
     void machineCliProxy();
     // A received picture rides inline as before, within MAX_INLINE_IMAGE_BYTES each.

@@ -925,4 +925,9 @@ function roomSandboxCommand(
   });
 }
 
-export { GrantRunnerServer, type GrantRunnerEndpoint } from './grant-runner-server.js';
+export {
+  GrantRunnerServer,
+  type GrantRunnerEndpoint,
+  type HostMcpCapability,
+  type HostMcpRole,
+} from './grant-runner-server.js';

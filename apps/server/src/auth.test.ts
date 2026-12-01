@@ -1,6 +1,6 @@
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { migrate, migrateData } from './database.js';
+import { migrate } from './database.js';
 import { PgliteDatabase, migratedDatabase } from './test-support.js';
 import { TokenAuth, tokenHash, verifierFromEnvironment, type PhoneTokens } from './auth.js';
 import { compactSigninAttempts, recordSigninAttempt } from './signin-attempts.js';
@@ -259,20 +259,6 @@ describe('opaque token ceremony', () => {
     ]);
     expect(await auth.refresh(initial.refreshToken)).toBeNull();
     expect((await auth.refresh(latest.refreshToken))?.refreshToken).toBe(latest.refreshToken);
-  });
-
-  it('upgrades the old expiry values before the sweep and keeps the change idempotent', async () => {
-    const { auth, initial } = await phoneAuth(() => new Date('2026-10-11T14:00:00Z'));
-    await db.query('DELETE FROM workflow_backfills WHERE name=$1', ['durable-phone-sessions-v1']);
-    await db.query('UPDATE phone_sessions SET expires_at=$1', [new Date('2026-11-10T14:00:00Z')]);
-    await migrateData(db);
-    await migrateData(db);
-    await db.query('DELETE FROM phone_sessions WHERE expires_at < $1', [new Date('2027-11-10T14:00:00Z'),
-    ]);
-    expect((await auth.refresh(initial.refreshToken))?.refreshToken).toBe(initial.refreshToken);
-    expect((await db.query('SELECT expires_at FROM phone_sessions')).rows).toEqual([
-      { expires_at: new Date('9999-12-31T23:59:59Z') },
-    ]);
   });
 
   it('allows simultaneous renewals without rotating, clobbering or growing the refresh family', async () => {

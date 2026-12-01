@@ -178,6 +178,12 @@ it('rejects a tracked 1001-line file through the architecture check', async () =
     assert.equal(check().status, 0);
     write(file, '// planted\n'.repeat(1000) + '// last line without newline');
     assert.match(check().stderr, /1001 lines exceeds 1000/);
+    // Shrinking generated exclusions is allowed; adding new exclusions is rejected.
+    const { fileLineRelaxations } = await import('./architecture-file-lines.mjs');
+    const shrunk = { ...rule, generated: rule.generated.slice(0, -1) };
+    const widened = { ...rule, generated: [...rule.generated, 'apps/server/src/extra.ts'] };
+    assert.deepEqual(fileLineRelaxations(root, { rules: [rule] }, { rules: [shrunk] }), []);
+    assert.deepEqual(fileLineRelaxations(root, { rules: [rule] }, { rules: [widened] }), ['file line rule generated changed']);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

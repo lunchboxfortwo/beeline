@@ -13,7 +13,8 @@
  * state roots, without inheriting `$HOME/.agents`, plugins, configuration, or
  * personal memory. Provider logins live only in the machine's CLIProxyAPI
  * (`cliproxy.ts`); a session receives its local endpoint and inference key
- * (`cliproxy.ts`). Cursor keeps its native login link. Pi and
+ * (`cliproxy.ts`). Cursor keeps its native login link. Antigravity starts
+ * with a private copy of the operator's sign-in. Pi and
  * OpenCode receive private copies of their static API-key entries only.
  * Pi's credential-bearing custom
  * provider catalog is copied as a private ordinary file into only its config
@@ -48,7 +49,7 @@
  * otherwise-implicit reads from the operator's `~/.pi` and `~/.agents` trees.
  */
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, symlink } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, relative, resolve } from 'node:path';
 import {
@@ -321,7 +322,7 @@ export interface RoomAgentHomeInput {
 /**
  * Writable operator login destinations for an isolated session: only
  * Cursor's native login directories, since a rename fails on a single-file
- * mountpoint. Every other harness login lives in the machine's CLIProxyAPI.
+ * mountpoint.
  */
 export function harnessLoginWritablePaths(
   kind: AgentKind | undefined,
@@ -348,23 +349,40 @@ const PROXIED_LOGIN_FILES = [
 ] as const;
 
 /**
- * Restore the native Cursor login links, refresh the private API-key
- * copies and remove any proxied login a session home still holds. A file a
- * harness left in place of a link is replaced; the operator's login stays the one source.
+ * Restore native Cursor links and refresh private login copies. Antigravity
+ * is seeded at process startup so optional setup cannot overwrite a refresh.
  */
-export async function repairRoomAgentCredentialLinks(input: {
+async function repairRoomAgentCredentialLinks(input: {
   root: string;
   operatorHome?: string;
   agentKind?: AgentKind;
+  seedLoginCopies: boolean;
 }): Promise<void> {
   const root = resolve(input.root);
   const operatorHome = input.operatorHome ?? homedir();
   for (const credential of SHARED_CREDENTIALS) {
     const source = resolve(operatorHome, credential.source);
     const target = resolve(root, credential.dir, credential.target);
-    if (credential.kind && credential.kind !== input.agentKind) {
-      // Another harness's login: a home that changed harness drops the old link.
-      await rm(target, { force: true });
+    if (credential.copyOnStartup) {
+      const ownsLogin = credential.kind === input.agentKind;
+      if (!ownsLogin || input.seedLoginCopies) {
+        const contents = ownsLogin ? await readFile(source, 'utf8').catch(error => {
+          if (!isMissingPathError(error)) throw error;
+        }) : undefined;
+        const parent = dirname(target);
+        // Validate .gemini before accessing its child, since the previous session owned both.
+        if (contents !== undefined) {
+          for (const directory of [dirname(parent), parent]) {
+            await mkdir(directory, { recursive: true, mode: 0o700 });
+            await assertRealContainedDirectory(directory, root);
+          }
+          await writeIsolatedHarnessFile(target, contents);
+        } else if (existsSync(parent)) {
+          await assertRealContainedDirectory(dirname(parent), root);
+          await assertRealContainedDirectory(parent, root);
+          await rm(target, { force: true });
+        }
+      }
     } else if (
       existsSync(source) &&
       resolve(dirname(target), await readlink(target).catch(() => '')) !== source
@@ -413,15 +431,16 @@ async function retireNativeLogins(root: string): Promise<void> {
 
 /**
  * Create the room-instance's harness state directories and prepare its proxy
- * routes, native Cursor links and private API-key copies. Skill lifecycle:
+ * routes, native login files and private API-key copies. Skill lifecycle:
  * `docs/agent-body.md`. Return the harness environment overlay. An unsafe or
  * unavailable private home never falls back to another credential or ambient
  * harness state.
  */
 export async function prepareRoomAgentCredentials(
   input: RoomAgentHomeInput,
+  { seedLoginCopies = true } = {},
 ): Promise<Record<string, string>> {
-  const env = await provisionRoomAgentCredentials(input);
+  const env = await provisionRoomAgentCredentials(input, seedLoginCopies);
   const root = dirname(env.HOME!);
   await provisionAgentSkills(
     root,
@@ -435,11 +454,12 @@ export async function prepareRoomAgentCredentials(
 
 async function provisionRoomAgentCredentials(
   input: RoomAgentHomeInput,
+  seedLoginCopies: boolean,
 ): Promise<Record<string, string>> {
   let env: Record<string, string>;
   let fallbackRoot: string | undefined;
   try {
-    env = await provisionConfiguredRoomAgentCredentials(input);
+    env = await provisionConfiguredRoomAgentCredentials(input, seedLoginCopies);
   } catch (error) {
     // A broken configured folder never admits ambient credentials or prevents
     // delivery. A fresh private home starts empty and the session hears why.
@@ -471,6 +491,7 @@ async function provisionRoomAgentCredentials(
 
 async function provisionConfiguredRoomAgentCredentials(
   input: RoomAgentHomeInput,
+  seedLoginCopies: boolean,
 ): Promise<Record<string, string>> {
   const root = resolve(input.root);
   const operatorHome = input.operatorHome ?? homedir();
@@ -516,7 +537,7 @@ async function provisionConfiguredRoomAgentCredentials(
     );
   await writeIsolatedHarnessFile(resolve(root, 'claude', '.claude.json'), '{"mcpServers":{}}');
   await writeIsolatedHarnessFile(resolve(root, 'pi', 'mcp.json'), '{"mcpServers":{}}');
-  await repairRoomAgentCredentialLinks({ root, operatorHome, agentKind: input.agentKind });
+  await repairRoomAgentCredentialLinks({ root, operatorHome, agentKind: input.agentKind, seedLoginCopies });
   await mkdir(resolve(root, 'goose/config'), { recursive: true, mode: 0o700 });
   for (const name of GOOSE_SHARED_CONFIG_FILES) {
     const source = resolve(operatorHome, '.config/goose', name);
@@ -560,7 +581,7 @@ async function provisionConfiguredRoomAgentCredentials(
 export async function prepareRoomAgentHome(
   input: RoomAgentHomeInput,
 ): Promise<Record<string, string>> {
-  const env = await prepareRoomAgentCredentials(input);
+  const env = await prepareRoomAgentCredentials(input, { seedLoginCopies: false });
   if (!env.HOME) return env;
   const root = dirname(env.HOME);
   await retireNativeLogins(root);

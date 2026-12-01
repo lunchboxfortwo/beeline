@@ -25,16 +25,20 @@ export function alertCornerOpenFailure(error: unknown, roomId: string, retry: ()
 }
 
 /**
- * Long-press of a Room-list row's corner glyph: the same action as long-pressing
- * the Room's own corners door — a randomly named human corner, created through
- * `createHumanCorner`, then opened. `createCorner` is null while the list has
- * no transport yet; the press then explains itself instead of doing nothing.
- * `retry` re-enters the caller with the failed attempt.
+ * Long-press / New thread action on a Room: mints a randomly named thread
+ * attempt, transitions immediately into an interactive pending thread shell when
+ * `openPendingCorner` is supplied, and binds the authoritative `cornerId` once
+ * `createCorner` resolves (or rolls back with draft preserved on terminal failure).
  */
 export async function openRoomListCorner(input: {
   roomId: string;
   createCorner: ((roomId: string, title: string, cornerId: string) => Promise<string>) | null;
-  openCorner: (cornerId: string, title: string) => void;
+  openCorner?: (cornerId: string, title: string) => void;
+  openPendingCorner?: (attemptId: string, title: string) => void;
+  bindCorner?: (attemptId: string, cornerId: string, title: string) => void;
+  rollbackCorner?: (attemptId: string, draft: string) => void;
+  restoreDraft?: (draft: string, attemptId: string) => void;
+  isPendingCornerVisible?: (attemptId: string) => boolean;
   attempt?: CornerOpenAttempt;
   retry: (attempt: CornerOpenAttempt) => void;
 }): Promise<void> {
@@ -53,10 +57,22 @@ export async function openRoomListCorner(input: {
       createCorner,
       roomId: input.roomId,
       attempt,
-      openCorner: (cornerId, title) => {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        input.openCorner(cornerId, title);
-      },
+      openPendingCorner: input.openPendingCorner,
+      bindCorner: input.openPendingCorner
+        ? (attemptId, cornerId, title) => {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            input.bindCorner?.(attemptId, cornerId, title);
+          }
+        : undefined,
+      rollbackCorner: input.rollbackCorner,
+      restoreDraft: input.restoreDraft,
+      isPendingCornerVisible: input.isPendingCornerVisible,
+      openCorner: input.openCorner
+        ? (cornerId, title) => {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            input.openCorner!(cornerId, title);
+          }
+        : undefined,
     });
   } catch (err) {
     alertCornerOpenFailure(err, input.roomId, () => input.retry(attempt));

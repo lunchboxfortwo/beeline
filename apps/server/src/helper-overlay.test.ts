@@ -2,7 +2,7 @@ import { COMMITTED_JOURNAL_SCHEMA } from './committed-journal-schema.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PgliteDatabase } from './test-support.js';
 import { appendHelperOverlay, type HelperOverlayFrame } from '@beeline/api-contract/helper-overlay';
-import { HELPER_OVERLAY_SCHEMA, HelperOverlayViewer, applyHelperOverlay, fenceHelperOverlayEnqueue, helperOverlayDemand, type HelperOverlayLiveEvent } from './helper-overlay.js';
+import { HELPER_OVERLAY_SCHEMA, HelperOverlayCoalescer, HelperOverlayViewer, applyHelperOverlay, fenceHelperOverlayEnqueue, helperOverlayDemand, type HelperOverlayLiveEvent } from './helper-overlay.js';
 const room='11111111-1111-4111-8111-111111111111',workspace='22222222-2222-4222-8222-222222222222';
 const identity={agentId:'agent',roomId:room,commandId:'command',turnId:'turn',turnGeneration:'command',runGeneration:0,kind:'draft' as const};
 const frame=(input:Partial<HelperOverlayFrame>={}):HelperOverlayFrame=>({...identity,v:1,type:'baseline',revision:1,offset:0,text:'🌍',viewingRevision:1,...input});
@@ -100,6 +100,51 @@ describe('helper overlay source ownership and final enqueue',()=>{
     const enqueue = vi.fn();
     await fenceHelperOverlayEnqueue(db, fresh.event!, enqueue, 'reader');
     expect(enqueue).toHaveBeenCalledOnce();
+  });
+
+  it('coalesces rapid draft chunks into a single live_outputs write while revoked viewers receive zero coalesced frames', async () => {
+    const { viewingRevision } = await helperOverlayDemand(db, room);
+    const published: HelperOverlayLiveEvent[] = [];
+    let transactions = 0;
+    const countedDb: typeof db = Object.create(db);
+    countedDb.transaction = (async <T>(fn: (tx: typeof db) => Promise<T>) => {
+      transactions += 1;
+      return db.transaction(fn);
+    }) as typeof db.transaction;
+    const coalescer = new HelperOverlayCoalescer(countedDb, 'agent', () => owner, (event) => published.push(event));
+
+    // Burst of baseline + 3 contiguous appends in the same turn coalesces into 1 Postgres transaction.
+    const results = await Promise.all([
+      coalescer.submit(frame({ viewingRevision, turnGeneration: 'fresh', runGeneration: 2, revision: 1, type: 'baseline', offset: 0, text: 'Hello' })),
+      coalescer.submit(frame({ viewingRevision, turnGeneration: 'fresh', runGeneration: 2, revision: 2, type: 'append', offset: 5, text: ', ' })),
+      coalescer.submit(frame({ viewingRevision, turnGeneration: 'fresh', runGeneration: 2, revision: 3, type: 'append', offset: 7, text: 'world' })),
+      coalescer.submit(frame({ viewingRevision, turnGeneration: 'fresh', runGeneration: 2, revision: 4, type: 'append', offset: 12, text: '!' })),
+    ]);
+
+    expect(results.map((r) => r.ack)).toEqual([
+      { accepted: true, revision: 1 },
+      { accepted: true, revision: 2 },
+      { accepted: true, revision: 3 },
+      { accepted: true, revision: 4 },
+    ]);
+    expect(transactions).toBe(1);
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatchObject({ type: 'draft', text: 'Hello, world!' });
+    expect((await db.query<{ body: { text: string } }>('SELECT body FROM live_outputs')).rows[0]?.body.text).toBe('Hello, world!');
+
+    // Synchronous reader fence still delivers 0 coalesced frames to a revoked or non-member viewer.
+    const memberEnqueue = vi.fn();
+    const nonMemberEnqueue = vi.fn();
+    await fenceHelperOverlayEnqueue(db, published[0]!, memberEnqueue, 'reader');
+    await fenceHelperOverlayEnqueue(db, published[0]!, nonMemberEnqueue, 'stranger');
+    expect(memberEnqueue).toHaveBeenCalledOnce();
+    expect(nonMemberEnqueue).not.toHaveBeenCalled();
+
+    await db.query(`UPDATE memberships SET removed_at=now() WHERE identity_id='reader'`);
+    const revokedEnqueue = vi.fn();
+    await fenceHelperOverlayEnqueue(db, published[0]!, revokedEnqueue, 'reader');
+    expect(revokedEnqueue).not.toHaveBeenCalled();
+    await db.query(`UPDATE memberships SET removed_at=NULL WHERE identity_id='reader'`);
   });
 });
 

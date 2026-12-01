@@ -1,6 +1,7 @@
 /** Threads always return to their parent chat; Rooms retain their opening history. */
 
 import type { Href, Router } from 'expo-router';
+import { pendingCornerRouteId } from './pending-corner-attempt';
 
 export type ChatStackRoute = {
   name?: string;
@@ -91,6 +92,26 @@ export function cornerHref(
     params: {
       channelId,
       parent: parentChannelId,
+      ...(title ? { title } : {}),
+    },
+  } as unknown as Href;
+}
+
+/**
+ * Open an interactive pending thread shell keyed by `attemptId` while
+ * `createCorner` completes in flight.
+ */
+export function pendingCornerHref(
+  attemptId: string,
+  parentChannelId: string,
+  title?: string,
+): Href {
+  return {
+    pathname: '/beeline/chat/[channelId]',
+    params: {
+      channelId: pendingCornerRouteId(attemptId),
+      parent: parentChannelId,
+      attemptId,
       ...(title ? { title } : {}),
     },
   } as unknown as Href;

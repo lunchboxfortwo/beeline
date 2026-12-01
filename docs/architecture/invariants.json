@@ -416,7 +416,6 @@
         "packages/api-contract",
         "packages/buzz-client",
         "packages/design-tokens",
-        "packages/net",
         "packages/nostr",
         "packages/usebeeline"
       ],
@@ -463,7 +462,6 @@
         "packages/api-contract",
         "packages/buzz-client",
         "packages/design-tokens",
-        "packages/net",
         "packages/nostr",
         "packages/usebeeline"
       ],
@@ -616,9 +614,7 @@
         "apps/server/src/email-art/animals.ts",
         "apps/server/src/email-art/logo.ts",
         "apps/server/src/email-art/palette.ts",
-        "apps/server/src/face-palette.generated.ts",
-        "packages/net/src/generated-helper-shapes.ts",
-        "packages/net/src/generated-wire-shapes.ts"
+        "apps/server/src/face-palette.generated.ts"
       ],
       "fix": "Split the file by domain without changing behavior."
     },
@@ -651,10 +647,6 @@
         "packages/buzz-client": {
           "maxFiles": 39,
           "maxTokens": 31996
-        },
-        "packages/net": {
-          "maxFiles": 10,
-          "maxTokens": 90212
         },
         "packages/scripts": {
           "maxFiles": 249,
@@ -690,7 +682,7 @@
   ],
   "storage": {
     "scope": ["apps/server/src", "apps/auth/src"],
-    "bootstrapTotal": 1645,
+    "bootstrapTotal": 1644,
     "unusedTotal": 168,
     "tables": {
       "agent_avatars": {
@@ -1328,7 +1320,10 @@
         "columns": {
           "corner_id": "existing before the registry; weekly audit reviews",
           "identity_id": "existing before the registry; weekly audit reviews",
-          "event_subscriptions": "existing before the registry; weekly audit reviews",
+          "event_subscriptions": {
+            "reason": "Retained for rollback to servers that read corner subscriptions from this JSON column.",
+            "drop": "Corner membership contract release after the legacy subscription readers drain."
+          },
           "identity_profile": "existing before the registry; weekly audit reviews",
           "push_muted": "existing before the registry; weekly audit reviews",
           "generation": "existing before the registry; weekly audit reviews",

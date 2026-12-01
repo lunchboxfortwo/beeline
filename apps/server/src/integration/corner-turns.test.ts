@@ -1,6 +1,6 @@
 import { startQueuedTurn } from '../test-fixtures/queued-turn.test-support.js';
 import { phoneFetch } from '../../../../packages/test-helpers/helpers/phone-operation.js';
-import { migrateMembershipSubscriptions } from '.././agent-subscriptions.js';
+import { setRoomEventSubscriptions } from '.././agent-subscriptions.js';
 import { createAgentCommand } from '.././agent-command.js';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
@@ -659,7 +659,7 @@ const fixture = monolithFixture();
        WHERE room_id=$1 AND identity_id=$2`,
       [ROOM, AGENT],
     );
-    await migrateMembershipSubscriptions(fixture.database);
+    await setRoomEventSubscriptions(fixture.database, ROOM, AGENT, ['joined']);
     const created = await fixture.operation('createHumanCorner', {
       roomId: ROOM,
       title: 'Subscription-inherit-check',

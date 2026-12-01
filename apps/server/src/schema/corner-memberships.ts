@@ -1,7 +1,3 @@
-import { deleteCornerMembershipBatch } from '../membership-join.js';
-import { CornerAccessDatabase } from '../corner-access-database.js';
-import type { SqlDatabase } from '../database.js';
-
 /** Corners have assignments and sparse preferences, never a stored roster. */
 export const CORNER_MEMBERSHIPS_SCHEMA = `
 CREATE OR REPLACE FUNCTION guard_corner_membership() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -15,14 +11,3 @@ DROP TRIGGER IF EXISTS guard_corner_membership ON memberships;
 CREATE TRIGGER guard_corner_membership BEFORE INSERT OR UPDATE OF room_id ON memberships
   FOR EACH ROW EXECUTE FUNCTION guard_corner_membership();
 `;
-
-/** Run after migrateCornerPersonState: retain preferences, messages, history and assignments. */
-export async function removeCornerMemberships(database: SqlDatabase): Promise<number> {
-  const physical = CornerAccessDatabase.physical(database);
-  let total = 0;
-  while (true) {
-    const removed = await deleteCornerMembershipBatch(physical);
-    total += removed.rowCount;
-    if (!removed.rowCount) return total;
-  }
-}
