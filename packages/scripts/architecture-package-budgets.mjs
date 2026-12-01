@@ -8,14 +8,35 @@ const SKIP_FILE = /\.(?:test|spec|test-support|typecheck)\.[^.]+$|\.d\.ts$/;
 const SKIP_SEGMENT =
   /(?:^|\/)(?:node_modules|dist|build|__tests__|test-fixtures|fixtures|evidence|\.expo|ios|android|src-tauri)\//;
 
-/** Count comment-free TypeScript/JavaScript tokens using the TS scanner. */
+function scriptKindFor(file) {
+  if (/\.tsx$/i.test(file)) return ts.ScriptKind.TSX;
+  if (/\.jsx$/i.test(file)) return ts.ScriptKind.JSX;
+  if (/\.[cm]?js$/i.test(file)) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
+
+/** Count comment-free TypeScript/JavaScript parser-context tokens using the TS AST. */
 export function countCodeTokens(file, source) {
-  const variant = /\.[jt]sx$/i.test(file)
-    ? ts.LanguageVariant.JSX
-    : ts.LanguageVariant.Standard;
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, variant, source);
+  const sourceFile = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    scriptKindFor(file),
+  );
   let count = 0;
-  while (scanner.scan() !== ts.SyntaxKind.EndOfFileToken) count++;
+  function visit(node) {
+    if (node.kind === ts.SyntaxKind.EndOfFileToken || ts.isJSDoc(node)) return;
+    if (ts.isJsxExpression(node) && !node.expression) return;
+    if (node.kind === ts.SyntaxKind.JsxText && node.containsOnlyTriviaWhiteSpaces) return;
+    const children = node.getChildren(sourceFile);
+    if (children.length === 0) {
+      if (node.kind !== ts.SyntaxKind.SyntaxList) count++;
+      return;
+    }
+    for (const child of children) visit(child);
+  }
+  visit(sourceFile);
   return count;
 }
 

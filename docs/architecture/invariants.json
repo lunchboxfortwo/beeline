@@ -630,35 +630,35 @@
       "packages": {
         "apps/mobile": {
           "maxFiles": 794,
-          "maxTokens": 458035
+          "maxTokens": 786686
         },
         "apps/server": {
           "maxFiles": 509,
-          "maxTokens": 460515
+          "maxTokens": 699211
         },
         "apps/auth": {
           "maxFiles": 29,
-          "maxTokens": 27062
+          "maxTokens": 62936
         },
         "apps/body": {
           "maxFiles": 235,
-          "maxTokens": 174142
+          "maxTokens": 388065
         },
         "packages/api-contract": {
           "maxFiles": 98,
-          "maxTokens": 96902
+          "maxTokens": 115267
         },
         "packages/buzz-client": {
           "maxFiles": 39,
-          "maxTokens": 22794
+          "maxTokens": 31996
         },
         "packages/net": {
           "maxFiles": 10,
-          "maxTokens": 89912
+          "maxTokens": 90212
         },
         "packages/scripts": {
           "maxFiles": 206,
-          "maxTokens": 113481
+          "maxTokens": 265302
         }
       },
       "fix": "Simplify or delete code within the package instead of splitting files mechanically or adding bloat."

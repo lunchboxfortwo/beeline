@@ -309,9 +309,24 @@ it('enforces comment-free TS AST token and file-count budgets per package throug
     const baseSource = 'export const answer = 42;\n';
     const baseTokens = countCodeTokens('apps/body/src/a.ts', baseSource);
     assert.equal(
-      countCodeTokens('apps/body/src/a.ts', `// long comment\n/* block\ncomment */\n${baseSource}`),
+      countCodeTokens('apps/body/src/a.ts', `// long comment\n/* block\ncomment */\n/** jsdoc */\n${baseSource}`),
       baseTokens,
-      'comments must not add AST tokens',
+      'comments and JSDoc must not add AST tokens',
+    );
+    assert.equal(
+      countCodeTokens('apps/body/src/regex.ts', 'const p = /[/*]/; const after = 1;'),
+      10,
+      'regex character classes containing /* must not swallow trailing code',
+    );
+    assert.equal(
+      countCodeTokens('apps/mobile/sources/view.tsx', 'const view = <p>keep // this</p>; const after = 1;'),
+      17,
+      'JSX text containing // must not swallow trailing code',
+    );
+    assert.equal(
+      countCodeTokens('apps/mobile/sources/comment.tsx', 'const view = <p>{/* ignored */}hi</p>;'),
+      countCodeTokens('apps/mobile/sources/comment.tsx', 'const view = <p>hi</p>;'),
+      'JSX comment expressions must not add AST tokens',
     );
     execFileSync('git', ['init', '-q', root]);
     write('docs/architecture/invariants.json', JSON.stringify({
