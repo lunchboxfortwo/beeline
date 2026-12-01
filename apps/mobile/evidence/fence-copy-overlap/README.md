@@ -23,8 +23,8 @@ absolute copy box is not anchored to the fence on web and floats beside the auth
 
 ## Android build
 
-`proof.tsx` mounts the production `MonoMarkdown` with the R1 message, indented to the chat-body
-column. It is built as its own release app, `app.usebeeline.fenceproof`, so the installed Beeline
+`proof.tsx` mounts the production `MonoMarkdown` with the reported fence, in the theme and
+indent set by the deep link. It is built as its own release app, `app.usebeeline.fenceproof`, so the installed Beeline
 app is untouched; the proof app was uninstalled after the run. Steps:
 1. Copy the checkout with writable `node_modules`, since Gradle writes into them. Point the
    `@beeline/*` workspace links at the copy.
