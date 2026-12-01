@@ -2,7 +2,7 @@
  * `@agent /login` on the agent's own machine: one dispatcher, four kinds.
  *
  * - paste-code: `claude-sign-in.ts` handles Claude's PKCE exchange, and
- *   `antigravity-sign-in.ts` drives Antigravity's native Google login.
+ *   the CLI runner drives Antigravity's native Google login.
  * - device-code (Codex, Grok) and approve-wait (Cursor): this helper runs a
  *   headless login, reads the link (and code) it prints, and reports the
  *   result when that process ends. Codex and Grok run the machine
@@ -35,8 +35,8 @@ import {
   type ReportAgentSignInInput,
 } from '@beeline/api-contract/daemon';
 import { readJsonObject, writePrivateFileAtomically } from './atomic-private-file.js';
-import { AntigravitySignIn } from './antigravity-sign-in.js';
 import { ClaudeSignIn } from './claude-sign-in.js';
+import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { parseEnvFile } from './config.js';
 import { invalidateQuotaReads } from './harness-quota.js';
 import { cliProxyLogin, machineCliProxy, type CliProxy, type ProxiedProvider } from './cliproxy.js';
@@ -49,7 +49,6 @@ export type CliSignIn = {
   readonly command: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
-  readonly kind: 'device-code' | 'approve-wait';
   /** Read the accumulated output; undefined until everything the card needs is printed. */
   readonly parse: (output: string, now: number) => AgentSignInLink | undefined;
   readonly proxyFlag?: string;
@@ -87,12 +86,11 @@ const PROXY_SIGN_INS: Readonly<Record<ProxiedProvider, 'codex' | 'grok' | undefi
   xai: 'grok',
 };
 
-export const CLI_SIGN_INS: Readonly<Record<'codex' | 'grok' | 'cursor', CliSignIn>> = {
+export const CLI_SIGN_INS: Readonly<Record<'codex' | 'grok' | 'cursor' | 'antigravity', CliSignIn>> = {
   codex: {
     command: 'codex',
     args: [],
     env: {},
-    kind: 'device-code',
     parse: parseProxyDeviceLogin,
     proxyFlag: '-codex-device-login',
   },
@@ -100,7 +98,6 @@ export const CLI_SIGN_INS: Readonly<Record<'codex' | 'grok' | 'cursor', CliSignI
     command: 'grok',
     args: [],
     env: {},
-    kind: 'device-code',
     parse: parseProxyDeviceLogin,
     proxyFlag: '-xai-login',
   },
@@ -108,8 +105,16 @@ export const CLI_SIGN_INS: Readonly<Record<'codex' | 'grok' | 'cursor', CliSignI
     command: 'cursor-agent',
     args: ['login'],
     env: { NO_OPEN_BROWSER: '1' },
-    kind: 'approve-wait',
-    parse: (output) => parseCursorLogin(output),
+    parse: parseCursorLogin,
+  },
+  antigravity: {
+    command: 'agy',
+    args: ['acp', '--login'],
+    env: {},
+    parse: (output) => {
+      const url = /(https:\/\/accounts\.google\.com\/o\/oauth2\/auth\?\S+)\s[\s\S]*?paste the authorization code/i.exec(output)?.[1];
+      if (url && !new URL(url).searchParams.has('code')) return { kind: 'paste-code', authorizeUrl: url };
+    },
   },
 };
 
@@ -199,14 +204,15 @@ export type AgentSignInOptions = {
   readonly now?: () => number;
 };
 
+const SIGN_IN_FAILED = systemMessage('agent-sign-in.sign-in-failed-on-the-agent-machine');
+
 type Pending =
-  | { readonly kind: 'cli'; readonly child: ChildProcess }
+  | { readonly kind: 'cli'; readonly child: ChildProcess; completion?: Promise<boolean> }
   | { readonly kind: 'key'; readonly provider: AgentSignInKeyProvider; readonly expiresAt: number };
 
 /** One agent runtime's sign-in attempts. Secrets never leave this process. */
 export class AgentSignIn {
   readonly #claude: ClaudeSignIn;
-  readonly #antigravity: AntigravitySignIn | undefined;
   readonly #pending = new Map<string, Pending>();
   readonly #spawn: typeof spawn;
   readonly #fetch: typeof fetch;
@@ -220,23 +226,11 @@ export class AgentSignIn {
       fetch: this.#fetch,
       now: this.#now,
     });
-    if (options.harness === 'antigravity') {
-      this.#antigravity = new AntigravitySignIn({
-        command: options.antigravityCommand ?? (() => 'agy'),
-        operatorHome: options.operatorHome,
-        env: options.agentEnv,
-        spawn: this.#spawn,
-        onResult: (attemptId, result) => {
-          if (result.ok) this.#signedIn();
-          options.onResult(attemptId, result);
-        },
-      });
-    }
   }
 
   async start(attemptId: string): Promise<AgentSignInLink> {
-    if (this.#antigravity) return this.#antigravity.start(attemptId);
     const { harness } = this.options;
+    if (harness === 'antigravity') return this.#startCli(attemptId, harness);
     const env = {
       ...(this.options.llmEnvFile ? parseEnvFile(this.options.llmEnvFile) : {}),
       ...this.options.agentEnv,
@@ -252,12 +246,15 @@ export class AgentSignIn {
 
   /** A pasted code (Claude, Antigravity) or key (Pi, Goose, OpenCode). */
   async submit(attemptId: string, value: string): Promise<void> {
-    if (this.#antigravity) {
-      await this.#antigravity.submit(attemptId, value);
-      this.#signedIn();
+    const pending = this.#pending.get(attemptId);
+    if (this.options.harness === 'antigravity') {
+      const code = value.trim();
+      const input = pending?.kind === 'cli' && pending.child.stdin;
+      if (!input || !input.writable || !code || /[\r\n]/.test(code)) throw new Error(SIGN_IN_FAILED);
+      input.end(`${code}\n`);
+      if (!(await pending.completion)) throw new Error(SIGN_IN_FAILED);
       return;
     }
-    const pending = this.#pending.get(attemptId);
     if (!pending) {
       await (
         await this.#proxy()
@@ -276,7 +273,6 @@ export class AgentSignIn {
 
   /** Stop every CLI login this runtime started (runtime shutdown). */
   stop(): void {
-    this.#antigravity?.stop();
     for (const [attemptId, pending] of this.#pending) {
       this.#pending.delete(attemptId);
       if (pending.kind === 'cli') {
@@ -301,21 +297,22 @@ export class AgentSignIn {
     provider: keyof typeof CLI_SIGN_INS,
   ): Promise<AgentSignInLink> {
     const login = CLI_SIGN_INS[provider];
+    const pasteCode = provider === 'antigravity';
     // One headless login at a time: a new `login` replaces an unfinished one.
     for (const [id, pending] of this.#pending) {
       if (pending.kind !== 'cli') continue;
-      this.#pending.delete(id);
+      if (!pending.completion) this.#pending.delete(id);
       pending.child.kill('SIGTERM');
     }
-    // Cursor's own login lands in the operator's home, never an isolated one.
+    // Native logins land in the operator's home, which the Room homes link to.
     const { CURSOR_HOME: _isolated, ...ambient } = process.env;
     const launch = login.proxyFlag
       ? (await this.#proxy()).login(login.proxyFlag)
       : {
-          command: login.command,
+          command: (pasteCode && this.options.antigravityCommand?.()) || login.command,
           args: [...login.args],
           env: {
-            ...ambient,
+            ...(pasteCode ? this.options.agentEnv : ambient),
             HOME: this.options.operatorHome,
             PATH: this.options.agentEnv.PATH || process.env.PATH || '',
             ...login.env,
@@ -335,6 +332,7 @@ export class AgentSignIn {
       link.reject(new Error(message));
     };
     const read = (chunk: Buffer) => {
+      if (pasteCode && answered) return;
       output = `${output}${chunk.toString('utf8')}`.slice(-16_000);
       if (answered) return;
       const parsed = login.parse(output.replace(ANSI, '').replace(/\r/g, ''), this.#now());
@@ -350,11 +348,14 @@ export class AgentSignIn {
         env: launch.env,
         cwd: this.options.operatorHome,
         captureOutput: false,
+        ...(pasteCode ? { stdin: 'pipe' } : {}),
         onSpawn: (spawned) => {
           child = spawned;
           this.#pending.set(attemptId, { kind: 'cli', child: spawned });
+          if (pasteCode) spawned.stdin?.on('error', () => {});
           spawned.once('error', (error) => {
             this.#pending.delete(attemptId);
+            if (pasteCode) return fail(SIGN_IN_FAILED);
             const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
             fail(
               missing
@@ -368,16 +369,17 @@ export class AgentSignIn {
       },
       { spawn: this.#spawn },
     );
-    run.then(
+    const completion = run.then(
       ({ code, signal }) => {
         const owned = this.#pending.get(attemptId);
         if (owned?.kind === 'cli' && owned.child === child) this.#pending.delete(attemptId);
-        else return; // replaced, expired, or stopped: its outcome is already decided
-        const failure = `\`${login.command} login\` stopped: ${lastLine(output) || (signal ?? `exit ${code}`)}`;
+        else return false;
+        const failure = pasteCode ? SIGN_IN_FAILED
+          : `\`${login.command} login\` stopped: ${lastLine(output) || (signal ?? `exit ${code}`)}`;
         if (!answered) {
           answered = true;
           link.reject(new Error(failure));
-          return;
+          return false;
         }
         // The proxy's login exits 0 either way; only its success line means saved.
         const ok =
@@ -385,13 +387,18 @@ export class AgentSignIn {
           (!login.proxyFlag ||
             /^(?:Codex device|xAI) authentication successful!$/.test(lastLine(output)));
         if (ok) this.#signedIn();
-        this.options.onResult(attemptId, ok ? { ok: true } : { ok: false, error: failure });
+        if (!pasteCode || !child?.stdin?.writableEnded)
+          this.options.onResult(attemptId, ok ? { ok: true } : { ok: false, error: failure });
+        return ok;
       },
       () => {
         // Without a child the spawn itself threw, as for a command that is not installed.
         if (!child) fail(`\`${login.command}\` is not installed on the agent's machine.`);
+        return false;
       },
     );
+    const pending = this.#pending.get(attemptId);
+    if (pasteCode && pending?.kind === 'cli') pending.completion = completion;
     return linked;
   }
 
