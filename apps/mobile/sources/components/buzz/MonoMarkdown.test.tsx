@@ -48,9 +48,14 @@ it.each([false, true])('exposes Copy on a short TypeScript fence (forwarded=%s)'
     try {
         expect(tree.root.findByType(CodeBlock).props).toMatchObject({ code, language: 'ts', blockIndex: 0, roomId: 'thread', messageId: 'forward' });
         const fence = tree.root.findByType(CodeBlock);
-        const frame = fence.find((node: any) => node.type === 'YStack' && node.props.pointerEvents === 'box-none');
-        expect(frame.props.position).toBe('absolute');
-        expect(frame.props.height).toBeUndefined();
+        // Copy sits beside the body in its own column, never drawn over the first line.
+        const row = fence.find((node: any) => node.type === 'XStack' && node.props.testID === 'code-short-row');
+        const bodyColumn = row.find((node: any) => node.type === 'YStack' && node.props.testID === 'code-short-body');
+        expect(bodyColumn.props).toMatchObject({ flex: 1, minWidth: 0 });
+        const frame = row.find((node: any) => node.type === 'YStack' && node.props.testID === 'code-short-copy');
+        expect(frame.props.position).toBeUndefined();
+        expect(frame.props.flexShrink).toBe(0);
+        expect(fence.findAll((node: any) => node.props?.position === 'absolute')).toHaveLength(0);
         const action = frame.find((node: any) =>
             node.type === 'YStack' && node.props.accessibilityLabel === 'Copy all code');
         expect(action.props).toMatchObject({ accessible: true, accessibilityRole: 'button' });
