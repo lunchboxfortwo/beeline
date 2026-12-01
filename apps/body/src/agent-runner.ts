@@ -752,13 +752,13 @@ export class AgentRunner {
           requestId: answer.itemId,
           text: answer.text,
           presentation: 'message',
-          ...(answer.harnessEnded ? { harnessEnded: true } : {}),
-          ...(answer.silentCompletion ? { silentCompletion: true } : {}),
-          ...(answer.providerError ? { providerError: true } : {}),
-          ...(answer.failureReason ? { failureReason: answer.failureReason } : {}),
-          ...(answer.invocation ? { invocation: answer.invocation } : {}),
-          ...(answer.queuedRequestIds?.length ? { queuedRequestIds: answer.queuedRequestIds } : {}),
-          ...(answer.steps ? { steps: answer.steps } : {}),
+          harnessEnded: answer.harnessEnded,
+          silentCompletion: answer.silentCompletion,
+          providerError: answer.providerError,
+          failureReason: answer.failureReason,
+          invocation: answer.invocation,
+          queuedRequestIds: answer.queuedRequestIds,
+          steps: answer.steps,
         });
         if (this.isCurrentAnswer(answer)) {
           const completed = typeof receipt.completed === 'boolean' ? receipt.completed : receipt.answered !== false;
@@ -768,17 +768,11 @@ export class AgentRunner {
             this.stored.delete(answer.itemId);
             this.durable.delete(answer);
             this.removeAnswer(answer);
-          } else if (
-            !answer.text &&
-            this.latest.some(
-              (item) =>
-                [answer.itemId, ...(answer.queuedRequestIds ?? [])].includes(item.id) &&
-                !isBackgroundCommand(item.reason),
-            )
-          ) {
+          } else if (!answer.text) {
             const pending = this.latest.filter((item) =>
               [answer.itemId, ...(answer.queuedRequestIds ?? [])].includes(item.id),
             );
+            if (pending.every((item) => isBackgroundCommand(item.reason))) return;
             const hosted =
               answer.harnessEnded &&
               (this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_ID ||

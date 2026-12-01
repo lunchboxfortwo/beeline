@@ -447,7 +447,7 @@ it('persists an empty harness cancellation without a failure notice payload', as
   expect(stored).toMatchObject({itemId:item.id,text:'',harnessEnded:true});
   expect(stored).not.toHaveProperty('failureReason');
   const closing=f.execute.mock.calls.find(call=>call[0]==='postRoomMessage')![1];
-  expect(closing).not.toHaveProperty('failureReason');
+  expect(closing.failureReason).toBeUndefined();
 });
 
 it('names a sign-in or spent allowance on the failed receipt and nothing else', async () => {
@@ -558,7 +558,7 @@ it.each([
   f.changed([item]);
   await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledWith('postRoomMessage',expect.objectContaining({text:'',requestId:item.turnRequestId})));
   await vi.waitFor(async()=>expect(await new AnswerStore(join(f.root,'answers')).all()).toEqual([]));
-  expect(f.execute.mock.calls.find(call=>call[0]==='postRoomMessage')?.[1]).not.toHaveProperty('silentCompletion');
+  expect(f.execute.mock.calls.find(call=>call[0]==='postRoomMessage')?.[1].silentCompletion).toBeUndefined();
   expect(f.execute).not.toHaveBeenCalledWith('startAgentTurn',expect.objectContaining({available:false}));
   f.execute.mockResolvedValue({id:'posted',createdAt:1});
   f.changed([item]);
