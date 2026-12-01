@@ -91,14 +91,14 @@ try {
   // The stable IDs make re-seeding idempotent; timestamps keep the visible page
   // above the 10k history rows without touching production data.
   await database.query(`INSERT INTO messages(id,room_id,author_id,text,presentation,activity,created_at)
-    SELECT md5('beeline-latency-rig-old-' || n),$1,$2,'Activity ' || n,
+    SELECT encode(sha256(convert_to('beeline-latency-rig-old-' || n, 'UTF8')), 'hex'),$1,$2,'Activity ' || n,
       'activity','[]'::jsonb,
       now() - interval '90 days' + n * interval '1 second'
     FROM generate_series(1,10000) AS n
     ON CONFLICT(id) DO UPDATE SET author_id=EXCLUDED.author_id,
       presentation='activity',activity='[]'::jsonb`, [busy.roomId, agentId]);
   await database.query(`INSERT INTO messages(id,room_id,author_id,text,created_at)
-    SELECT md5('beeline-latency-rig-window-' || n),$1,$2,'Window message ' || n,
+    SELECT encode(sha256(convert_to('beeline-latency-rig-window-' || n, 'UTF8')), 'hex'),$1,$2,'Window message ' || n,
       now() - interval '1 hour' + n * interval '1 second'
     FROM generate_series(1,30) AS n ON CONFLICT(id) DO NOTHING`, [busy.roomId, reviewId]);
   await database.query(`INSERT INTO messages(id,room_id,author_id,text,created_at)
