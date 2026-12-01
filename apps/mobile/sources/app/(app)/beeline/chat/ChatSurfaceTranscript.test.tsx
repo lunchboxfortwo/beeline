@@ -121,11 +121,15 @@ it('keeps phone transcript non-inverted through draft replacement and arrivals, 
   expect(observeLayout).toHaveBeenCalledTimes(1);
   landing = false; holding = true;
   expect(list().props.pinTailOnLayout()).toBe(false);
+  // A held landing is put back after layout passes, so it is observed too.
   list().props.onLayoutCommitted();
-  expect(observeLayout).toHaveBeenCalledTimes(1);
+  expect(observeLayout).toHaveBeenCalledTimes(2);
+  holding = false;
+  list().props.onLayoutCommitted();
+  expect(observeLayout).toHaveBeenCalledTimes(2);
 });
 
-it('targets the first unread row directly via initialScrollTargetIndex and suppresses initial tail pin on open', () => {
+it('lands an unread open on the boundary row id and suppresses the tail pin on open', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
   const messages = [row('read-1'), row('read-2'), row('unread-1'), row('unread-2')];
@@ -138,17 +142,17 @@ it('targets the first unread row directly via initialScrollTargetIndex and suppr
     schedule: (work) => frames.push(work),
   });
   const noop = () => {};
-  const firstRenderPending: boolean[] = [];
+  const landings: unknown[] = [];
 
   function UnreadOpen() {
-    const [, observePhoneTailOffset, , openingLandingPending, initialScrollTargetIndex] =
+    const [, observePhoneTailOffset, , landing] =
       useChatTranscriptLanding([
         controller, noop, false, noop, messages, null, false, 'unread-1', '', 'room-unread',
         noop, { subscribeCommit: () => noop }, { call: null }, messages, undefined, undefined,
         undefined, { current: null }, { current: new Map() }, () => true, null, 'reader',
         { room: { id: 'room-unread' } }, noop, false, 'complete', { current: null }, noop,
       ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
-    firstRenderPending.push(openingLandingPending);
+    landings.push(landing);
     return (
       <ChatSurfaceTranscript
         {...({
@@ -160,8 +164,7 @@ it('targets the first unread row directly via initialScrollTargetIndex and suppr
           phoneScrollOffsetRef: { current: 0 },
           phoneListHeightRef: { current: 600 },
           observePhoneTailOffset,
-          openingLandingPending,
-          initialScrollTargetIndex,
+          landing,
           renderItem: ({ item }: { item: ChatDisplayMessage }) => <>{item.text}</>,
         } as unknown as Props)}
       />
@@ -170,8 +173,8 @@ it('targets the first unread row directly via initialScrollTargetIndex and suppr
 
   act(() => { renderer = create(<UnreadOpen />); });
   const list = renderer.root.findByType('RoomSendList');
-  expect(firstRenderPending[0]).toBe(true);
-  expect(list.props.initialScrollTargetIndex).toBe(2);
+  expect(landings[0]).toEqual({ kind: 'message', id: 'unread-1' });
+  expect(list.props.landing).toEqual({ kind: 'message', id: 'unread-1' });
   expect(list.props.pinTailOnLayout()).toBe(false);
   expect(controller.active()).toEqual({ kind: 'firstUnread', messageId: 'unread-1' });
 });

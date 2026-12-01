@@ -1,7 +1,6 @@
 import React, {
   forwardRef,
   useCallback,
-  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -24,8 +23,8 @@ import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flas
 import { YStack } from 'tamagui';
 import { AndroidChatScrollView, IOSChatScrollView, hasAndroidChatChrome } from '@/ui/grammar-chat-keyboard';
 import { ContainedList } from '@/ui/grammar';
-import { OpeningScrollGuard } from './opening-scroll-guard';
 import { normalizeContentContainerStyle } from './room-send-list-layout';
+import { isScrollKey, type TranscriptLanding } from './transcript-landing';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import { hasCardBody, isPillMessage } from './transcript-pills';
 
@@ -172,10 +171,11 @@ type Props = Omit<
   headAligned?: boolean;
   /** Returns true when synchronous layout commits should keep the viewport pinned to the newest tail. */
   pinTailOnLayout?: () => boolean;
-  /** True on the render before an opening unread or message-anchor landing registers. */
-  openingLandingPending?: boolean;
-  /** Chronological index to land on frame 1 (e.g. first unread row or message anchor). */
-  initialScrollTargetIndex?: number | null;
+  /**
+   * The opening landing. It is held through layout passes and stray scrolls
+   * until the reader scrolls or the app scrolls the list somewhere else.
+   */
+  landing?: TranscriptLanding | null;
   /** Notifies the scroll controller after FlashList commits a layout pass. */
   onLayoutCommitted?: () => void;
   /** Forwarded from ListPad; applied as chronological top/bottom/horizontal padding. */
@@ -192,6 +192,7 @@ type Props = Omit<
   /** Web wheel/touch handlers forwarded onto the underlying ScrollView. */
   onWheel?: (event: unknown) => void;
   onTouchMove?: (event: unknown) => void;
+  onKeyDown?: (event: unknown) => void;
 };
 
 const separators = { highlight() {}, unhighlight() {}, updateProps() {} };
@@ -200,11 +201,6 @@ const MVCP_CONFIG = {
   disabled: false,
   startRenderingFromBottom: false,
 } as const;
-
-// Push FlashList's initial index scroll past the bottom of even a multi-screen
-// newest message so the ScrollView clamps cleanly to the visual tail instead of
-// stopping at the top edge of a tall last item.
-const INITIAL_TAIL_SCROLL_PARAMS = { viewOffset: 100_000 } as const;
 
 function renderSlot(
   slot: React.ComponentType<any> | React.ReactElement | null | undefined,
@@ -235,8 +231,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     renderItem,
     headAligned = false,
     pinTailOnLayout,
-    openingLandingPending = false,
-    initialScrollTargetIndex,
+    landing = null,
     onLayoutCommitted,
     ListHeaderComponent,
     ListFooterComponent,
@@ -254,6 +249,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onStartReachedThreshold,
     onWheel,
     onTouchMove,
+    onKeyDown,
     ...props
   },
   ref,
@@ -294,22 +290,21 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const pendingCollapseRestoreYRef = useRef<number | null>(null);
   const collapseRestoreGuardRef = useRef<{ restoreY: number; clampedY: number; expiresAt: number } | null>(null);
 
-  const [initialScrollCancelled, setInitialScrollCancelled] = useState(false);
-  const [openingScrollGuard] = useState(() => new OpeningScrollGuard());
+  // FlashList gets the landing row's index only as a first-render hint, so its
+  // first pass draws the rows around it. The hint is dropped once the list has
+  // laid out or the reader scrolls; the landing itself is held below by id.
+  const [openingHintDone, setOpeningHintDone] = useState(false);
+  // The opening landing ends for good when the reader scrolls or the app
+  // scrolls the list somewhere else.
+  const landingEndedRef = useRef(false);
+  const landingRef = useRef(landing);
+  landingRef.current = landing;
   const scrollFlashToOffset = useCallback(
     (params: Parameters<FlashListRef<ChatDisplayMessage>['scrollToOffset']>[0]) => {
-      openingScrollGuard.runAppScroll(() => {
-        flashListRef.current?.scrollToOffset(params);
-      });
+      flashListRef.current?.scrollToOffset(params);
     },
-    [openingScrollGuard],
+    [],
   );
-  useEffect(() => () => openingScrollGuard.dispose(), [openingScrollGuard]);
-  useEffect(() => {
-    if (initialScrollCancelled) {
-      openingScrollGuard.drainAfterPropCleared();
-    }
-  }, [initialScrollCancelled, openingScrollGuard]);
 
   const rowSignature = `${chronologicalData.length}:${chronologicalData[0]?.id ?? ''}:${chronologicalData.at(-1)?.id ?? ''}`;
   const prevRowSignatureRef = useRef(rowSignature);
@@ -354,15 +349,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     [contentContainerStyle, headAligned],
   );
 
-  // Capture the mount-time tail index once so opening a populated read room
-  // engages the newest viewport immediately on first layout.
-  const initialTailIndexRef = useRef<number | undefined>(
-    chronologicalData.length > 0 ? chronologicalData.length - 1 : undefined,
-  );
-  if (initialTailIndexRef.current === undefined && chronologicalData.length > 0) {
-    initialTailIndexRef.current = chronologicalData.length - 1;
-  }
-
   const bottomInset = useRef(0);
   const insetAtLastScroll = useRef(0);
   const [readingHistory, setReadingHistory] = useState(false);
@@ -397,6 +383,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onStartReached,
     onWheel,
     onTouchMove,
+    onKeyDown,
   });
   callbacksRef.current = {
     onVisibleHeightChange,
@@ -412,6 +399,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onStartReached,
     onWheel,
     onTouchMove,
+    onKeyDown,
   };
 
   const getViewportHeight = useCallback(() => {
@@ -525,10 +513,46 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     [],
   );
 
+  const endLanding = useCallback(() => {
+    if (landingEndedRef.current) return;
+    landingEndedRef.current = true;
+    setOpeningHintDone(true);
+  }, []);
+
+  /**
+   * Put the viewport back on the opening landing: the newest end, or the top of
+   * the landing row, found by id in the current rows. Returns true when it
+   * scrolled.
+   */
+  const holdLanding = useCallback((): boolean => {
+    const target = landingRef.current;
+    if (!target || landingEndedRef.current) return false;
+    const list = flashListRef.current;
+    const index = target.kind === 'message' ? chronDataRef.current.findIndex((row) => row.id === target.id) : -1;
+    // The newest end, or where a message landing waits for its row to load.
+    if (index < 0) {
+      const before = nativeScrollYRef.current;
+      const maxOffset = Math.max(0, getContentHeight() - getViewportHeight());
+      if (Math.abs(maxOffset - before) <= 0.5) return false;
+      scrollToBottomSync(false);
+      return true;
+    }
+    const layout = list?.getLayout?.(index);
+    const viewportH = getViewportHeight();
+    const contentH = getContentHeight();
+    if (!list || !layout || viewportH <= 0 || contentH <= 0) return false;
+    const rowTop = (list.getFirstItemOffset?.() ?? 0) + layout.y;
+    const offset = Math.max(0, Math.min(rowTop, contentH - viewportH));
+    if (Math.abs(offset - nativeScrollYRef.current) <= 0.5) return false;
+    scrollFlashToOffset({ offset, animated: false, skipFirstItemOffset: true });
+    return true;
+  }, [getContentHeight, getViewportHeight, scrollFlashToOffset, scrollToBottomSync]);
+
   useImperativeHandle(
     ref,
     () => ({
       scrollToOffset({ offset, animated = false }) {
+        endLanding();
         const list = flashListRef.current;
         if (!list) return;
         const maxOffset = Math.max(0, getContentHeight() - getViewportHeight());
@@ -540,6 +564,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         // Use a single synchronous cancellable scrollToOffset from FlashList's
         // layout estimate instead of FlashList's uncancellable 5-step async
         // scrollToIndex loop, so any reader drag/wheel/touch immediately wins.
+        endLanding();
         const list = flashListRef.current;
         const rows = chronDataRef.current;
         if (!list || rows.length === 0) return;
@@ -564,6 +589,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         scrollFlashToOffset({ offset: target, animated, skipFirstItemOffset: true });
       },
       scrollToEnd(params) {
+        if (landingRef.current?.kind !== 'tail') endLanding();
         scrollToBottomSync(Boolean(params?.animated));
       },
       getRowLayout,
@@ -573,7 +599,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       getViewportHeight,
       getContentHeight,
     }),
-    [getContentHeight, getRowLayout, getViewportHeight, scrollFlashToOffset, scrollToBottomSync],
+    [endLanding, getContentHeight, getRowLayout, getViewportHeight, scrollFlashToOffset, scrollToBottomSync],
   );
 
   const normalizeScrollEvent = useCallback(
@@ -653,9 +679,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       if (height > 0 && Math.abs(height - prevHeight) > 0.5 && callbacksRef.current.pinTailOnLayout?.()) {
         mvcpShiftPendingRef.current = true;
       }
+      // A scroll made in the layout commit can run before the native content
+      // has its new height and stop short at the old end. Native reports the
+      // new height here, so the landing is put back once more.
+      holdLanding();
       callbacksRef.current.onContentSizeChange?.(width, height);
     },
-    [],
+    [holdLanding],
   );
 
   const handleScroll = useCallback(
@@ -681,6 +711,11 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
           collapseRestoreGuardRef.current = null;
         }
       }
+      // A scroll the reader did not make (a queued library scroll, a late
+      // measurement) cannot move an opening landing; a reader scroll has
+      // already ended it through its drag, wheel, touch or key event.
+      const heldLanding = !skipSlackTrim && !userGesturingRef.current && holdLanding();
+      if (heldLanding) skipSlackTrim = true;
       if (!skipSlackTrim) {
         trimTailSlack(
           scrollY,
@@ -690,7 +725,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       }
       callbacksRef.current.onScroll?.(mapped, { layoutLag: layoutLag || skipSlackTrim });
       if (extraContentPadding) {
-        if (keyboardPinThreshold !== undefined) {
+        if (keyboardPinThreshold !== undefined && !heldLanding) {
           setReadingHistory(!layoutLag && !skipSlackTrim && rawTailDistance > keyboardPinThreshold);
         }
         publishVisible();
@@ -699,6 +734,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     [
       extraContentPadding,
       getBaseContentHeight,
+      holdLanding,
       keyboardPinThreshold,
       normalizeScrollEvent,
       publishVisible,
@@ -707,19 +743,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     ],
   );
 
-  const cancelOpeningScroll = useCallback(() => {
-    if (openingScrollGuard.cancel(flashListRef.current?.getNativeScrollRef?.())) {
-      setInitialScrollCancelled(true);
-    }
-  }, [openingScrollGuard]);
-
   const handleScrollBeginDrag = useCallback((event: ListScrollEvent) => {
     userGesturingRef.current = true;
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
-    cancelOpeningScroll();
+    endLanding();
     callbacksRef.current.onScrollBeginDrag?.(event);
-  }, [cancelOpeningScroll]);
+  }, [endLanding]);
 
   const handleScrollEndDrag = useCallback(
     (event: ListScrollEvent) => {
@@ -745,16 +775,21 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const handleWheel = useCallback((event: unknown) => {
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
-    cancelOpeningScroll();
+    endLanding();
     callbacksRef.current.onWheel?.(event);
-  }, [cancelOpeningScroll]);
+  }, [endLanding]);
 
   const handleTouchMove = useCallback((event: unknown) => {
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
-    cancelOpeningScroll();
+    endLanding();
     callbacksRef.current.onTouchMove?.(event);
-  }, [cancelOpeningScroll]);
+  }, [endLanding]);
+
+  const handleKeyDown = useCallback((event: unknown) => {
+    if (isScrollKey(event)) endLanding();
+    callbacksRef.current.onKeyDown?.(event);
+  }, [endLanding]);
 
   const handleStartReached = useCallback(() => {
     callbacksRef.current.onStartReached?.();
@@ -765,10 +800,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     const rows = chronDataRef.current;
     const dims = list?.getChildContainerDimensions?.();
     const childHeight = dims?.height ?? 0;
-    openingScrollGuard.attach(list?.getNativeScrollRef?.());
-    if (rows.length > 0 && childHeight > 0) {
-      openingScrollGuard.markFirstLayoutCommitted();
-    }
     const prevChildHeight = committedChildHeightRef.current;
     const currentSignature = rowSignatureRef.current;
     const sameRows = currentSignature === committedRowSignatureRef.current && rows.length > 0;
@@ -839,12 +870,15 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       if (changed) mvcpShiftPendingRef.current = true;
       scrollToBottomSync(false);
     }
+    // Rows that load, measure or arrive cannot move an opening landing.
+    if (!absorbedShrink) holdLanding();
+    if (rows.length > 0 && childHeight > 0) setOpeningHintDone(true);
   }, [
     extraContentPadding,
     getBaseContentHeight,
     getContentHeight,
     getViewportHeight,
-    openingScrollGuard,
+    holdLanding,
     resolveKey,
     scrollToBottomSync,
   ]);
@@ -906,27 +940,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   }, [ListFooterComponent, handleFooterLayout, tailSlack]);
 
   const nativeChrome = Platform.OS === 'android' && hasAndroidChatChrome && !!extraContentPadding;
-  const hasInitialTarget =
-    initialScrollTargetIndex != null &&
-    initialScrollTargetIndex >= 0 &&
-    initialScrollTargetIndex < chronologicalData.length;
-  const initialScrollIndex = initialScrollCancelled
-    ? undefined
-    : hasInitialTarget
-      ? initialScrollTargetIndex
-      : openingLandingPending || (pinTailOnLayout && !pinTailOnLayout())
-        ? undefined
-        : initialTailIndexRef.current;
-  const initialScrollIndexParams =
-    !initialScrollCancelled && !hasInitialTarget && initialScrollIndex !== undefined
-      ? INITIAL_TAIL_SCROLL_PARAMS
-      : undefined;
-  if (initialScrollIndex !== undefined) openingScrollGuard.arm();
-  useLayoutEffect(() => {
-    if (initialScrollIndex !== undefined) {
-      openingScrollGuard.attach(flashListRef.current?.getNativeScrollRef?.());
-    }
-  }, [initialScrollIndex, openingScrollGuard]);
+  // First-render hint only, resolved from the landing id against the rows of
+  // this render.
+  let initialScrollIndex: number | undefined;
+  if (!openingHintDone && landing && chronologicalData.length > 0) {
+    const index = landing.kind === 'message' ? chronologicalData.findIndex((row) => row.id === landing.id) : -1;
+    initialScrollIndex = index >= 0 ? index : chronologicalData.length - 1;
+  }
 
   return (
     <ContainedList
@@ -955,7 +975,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       getItemType={getItemType}
       renderItem={flashRenderItem}
       initialScrollIndex={initialScrollIndex}
-      initialScrollIndexParams={initialScrollIndexParams}
       maintainVisibleContentPosition={MVCP_CONFIG}
       ListHeaderComponent={ListHeaderComponent}
       ListFooterComponent={visualTailFooter}
@@ -972,6 +991,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       onViewableItemsChanged={handleViewableItemsChanged}
       {...(Platform.OS === 'web' || onWheel ? { onWheel: handleWheel } : null)}
       {...(Platform.OS === 'web' || onTouchMove ? { onTouchMove: handleTouchMove } : null)}
+      {...(Platform.OS === 'web' || onKeyDown ? { onKeyDown: handleKeyDown } : null)}
     />
   );
 });

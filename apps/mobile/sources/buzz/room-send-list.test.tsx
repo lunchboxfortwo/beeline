@@ -605,170 +605,200 @@ it('head-aligns short threads while keeping a consistent head gutter across empt
   });
 });
 
-it('lands unread opens on initialScrollIndex frame 1, suppresses tail jumps while pending, and clamps read opens to tail', () => {
+it('hands FlashList the landing row index only as a first-render hint, resolved by id', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const preview = new RoomSendPreview();
   const rows = [message('one'), message('unread'), message('three')];
-
-  // Unread open: mounts directly at the unread row index with no tail viewOffset.
-  act(() => {
-    renderer = create(
-      <RoomSendList
-        preview={preview}
-        data={rows}
-        renderItem={() => null}
-        openingLandingPending
-        initialScrollTargetIndex={1}
-        pinTailOnLayout={() => false}
-      />,
-    );
-  });
   const list = () => renderer!.root.findByType('flash-list' as never);
+  const render = (landing: React.ComponentProps<typeof RoomSendList>['landing'], data = rows) =>
+    <RoomSendList preview={preview} data={data} renderItem={() => null} landing={landing} />;
+
+  act(() => { renderer = create(render({ kind: 'message', id: 'unread' })); });
   expect(list().props.initialScrollIndex).toBe(1);
   expect(list().props.initialScrollIndexParams).toBeUndefined();
-
-  // Pending landing without a resident target suppresses initial tail scroll.
-  act(() => {
-    renderer!.update(
-      <RoomSendList
-        preview={preview}
-        data={rows}
-        renderItem={() => null}
-        openingLandingPending
-        initialScrollTargetIndex={null}
-        pinTailOnLayout={() => true}
-      />,
-    );
-  });
-  expect(list().props.initialScrollIndex).toBeUndefined();
-  expect(list().props.initialScrollIndexParams).toBeUndefined();
-
-  // Read open: engages the newest tail index with tail-clamping viewOffset.
-  act(() => {
-    renderer!.update(
-      <RoomSendList
-        preview={preview}
-        data={rows}
-        renderItem={() => null}
-        pinTailOnLayout={() => true}
-      />,
-    );
-  });
+  // Rows put above the target before the first layout move the hint with it.
+  act(() => renderer!.update(render({ kind: 'message', id: 'unread' }, [message('zero'), ...rows])));
   expect(list().props.initialScrollIndex).toBe(2);
-  expect(list().props.initialScrollIndexParams).toEqual({ viewOffset: 100_000 });
+  act(() => renderer!.update(render({ kind: 'tail' })));
+  expect(list().props.initialScrollIndex).toBe(2);
+  expect(list().props.initialScrollIndexParams).toBeUndefined();
+  expect(list().props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(false);
+
+  // Once the list has laid out, FlashList gets no index to re-apply.
+  act(() => list().props.onCommitLayoutEffect());
+  expect(list().props.initialScrollIndex).toBeUndefined();
 });
 
-it.each(['drag', 'wheel', 'touch'] as const)(
-  'keeps frame-1 initialScrollIndex placement and cancels FlashList queued opening corrections on reader %s',
+function scrollEvent(y: number, content = 1632, viewport = 600) {
+  return {
+    nativeEvent: {
+      contentOffset: { y },
+      contentSize: { height: content },
+      layoutMeasurement: { height: viewport },
+    },
+  };
+}
+
+it.each(['drag', 'wheel', 'touch', 'key'] as const)(
+  'keeps an opening landing on its message id when rows are inserted above it, until the reader scrolls by %s',
   (inputKind) => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-    vi.useFakeTimers();
     platform.OS = inputKind === 'drag' ? 'android' : 'web';
     try {
       const preview = new RoomSendPreview();
       const ref = React.createRef<RoomSendListRef>();
-      const rows = [message('one'), message('unread'), message('three')];
+      const onScroll = vi.fn();
+      let rows = [message('one'), message('unread'), message('three')];
       flashMock.layouts.set(0, { x: 0, y: 0, width: 390, height: 800, isHeightMeasured: true });
       flashMock.layouts.set(1, { x: 0, y: 800, width: 390, height: 400, isHeightMeasured: true });
       flashMock.layouts.set(2, { x: 0, y: 1200, width: 390, height: 400, isHeightMeasured: true });
       flashMock.childHeight = 1600;
-
-      act(() => {
-        renderer = create(
-          <RoomSendList
-            ref={ref}
-            preview={preview}
-            data={rows}
-            renderItem={() => null}
-            openingLandingPending
-            initialScrollTargetIndex={1}
-            pinTailOnLayout={() => false}
-          />,
-        );
-      });
+      const render = () => (
+        <RoomSendList
+          ref={ref}
+          preview={preview}
+          data={rows}
+          renderItem={() => null}
+          landing={{ kind: 'message', id: 'unread' }}
+          onScroll={onScroll}
+        />
+      );
+      act(() => { renderer = create(render()); });
       const list = () => renderer!.root.findByType('flash-list' as never);
-
-      // Frame-1 placement is preserved on mount.
-      expect(list().props.initialScrollIndex).toBe(1);
-
-      // Simulate FlashList v2.3.0 useRecyclerViewController.applyInitialScrollIndex:
-      // sync scrollToOffset + delay-0 setTimeout + commit re-apply until its 100 ms completion timer.
-      let isInitialScrollComplete = false;
-      const applyInitialScrollIndex = () => {
-        const idx = list().props.initialScrollIndex;
-        if (idx == null || isInitialScrollComplete) return;
-        setTimeout(() => {
-          isInitialScrollComplete = true;
-        }, 100);
-        const offset = 800 + flashMock.firstItemOffset;
-        flashMock.nativeScrollHost.scrollTo({ x: 0, y: offset, animated: false });
-        setTimeout(() => {
-          flashMock.nativeScrollHost.scrollTo({ x: 0, y: offset, animated: false });
-        }, 0);
-      };
-
-      act(() => {
-        applyInitialScrollIndex();
-        list().props.onCommitLayoutEffect();
-      });
-      // First-frame placement ran once before any reader input.
-      expect(flashMock.nativeScrollTo).toHaveBeenCalledTimes(1);
-      expect(flashMock.nativeScrollTo).toHaveBeenLastCalledWith({ x: 0, y: 816, animated: false });
-
-      // Reader interacts BEFORE the queued delay-0 setTimeout or a subsequent commit fires.
-      flashMock.nativeScrollTo.mockClear();
-      act(() => {
-        if (inputKind === 'drag') {
-          list().props.onScrollBeginDrag({
-            nativeEvent: {
-              contentOffset: { y: 740 },
-              contentSize: { height: 1632 },
-              layoutMeasurement: { height: 600 },
-            },
-          });
-        } else if (inputKind === 'wheel') {
-          list().props.onWheel({ deltaY: -80 });
-        } else {
-          list().props.onTouchMove({});
+      // The row on screen is the one whose span holds the viewport top.
+      const rowAtTop = (offset: number) => {
+        for (const [index, layout] of flashMock.layouts) {
+          const top = flashMock.firstItemOffset + layout.y;
+          if (offset >= top && offset < top + layout.height) return rows[index]!.id;
         }
-      });
+        return undefined;
+      };
+      const lastOffset = () => flashMock.scrollToOffset.mock.lastCall?.[0].offset as number;
 
-      // Even BEFORE the delay-0 drain fires, Web MVCP applyOffsetCorrection
-      // (`{ y, animated: false }` without `x`) is never suppressed.
-      flashMock.nativeScrollHost.scrollTo({ y: 950, animated: false });
-      expect(flashMock.nativeScrollTo).toHaveBeenCalledTimes(1);
-      expect(flashMock.nativeScrollTo).toHaveBeenLastCalledWith({ y: 950, animated: false });
-      flashMock.nativeScrollTo.mockClear();
+      act(() => list().props.onCommitLayoutEffect());
+      expect(lastOffset()).toBe(816);
+      expect(rowAtTop(lastOffset())).toBe('unread');
+      act(() => list().props.onScroll(scrollEvent(816)));
 
-      // FlashList's already-queued delay-0 timer fires AND a subsequent commit runs inside 100 ms:
-      // neither may scroll the host ScrollView back to the opening index.
+      // The server read puts two rows (1000 px) above the landed row.
+      rows = [message('older-1'), message('older-2'), ...rows];
+      flashMock.layouts.set(0, { x: 0, y: 0, width: 390, height: 500, isHeightMeasured: true });
+      flashMock.layouts.set(1, { x: 0, y: 500, width: 390, height: 500, isHeightMeasured: true });
+      flashMock.layouts.set(2, { x: 0, y: 1000, width: 390, height: 800, isHeightMeasured: true });
+      flashMock.layouts.set(3, { x: 0, y: 1800, width: 390, height: 400, isHeightMeasured: true });
+      flashMock.layouts.set(4, { x: 0, y: 2200, width: 390, height: 400, isHeightMeasured: true });
+      flashMock.childHeight = 2600;
+      act(() => renderer!.update(render()));
+      act(() => list().props.onCommitLayoutEffect());
+      expect(lastOffset()).toBe(1816);
+      expect(rowAtTop(lastOffset())).toBe('unread');
+
+      // A scroll the reader did not make (FlashList's queued opening scroll,
+      // whatever its shape) is put back on the same message.
+      flashMock.scrollToOffset.mockClear();
+      act(() => list().props.onScroll(scrollEvent(816, 2632)));
+      expect(lastOffset()).toBe(1816);
+      expect(onScroll.mock.lastCall?.[1]).toEqual({ layoutLag: true });
+      act(() => list().props.onScroll(scrollEvent(1816, 2632)));
+
+      // The reader scrolls: nothing moves them after that.
       act(() => {
-        vi.advanceTimersByTime(0);
-        applyInitialScrollIndex();
+        if (inputKind === 'drag') list().props.onScrollBeginDrag(scrollEvent(1816, 2632));
+        else if (inputKind === 'wheel') list().props.onWheel({ deltaY: -80 });
+        else if (inputKind === 'touch') list().props.onTouchMove({});
+        else list().props.onKeyDown({ key: 'PageUp' });
       });
+      flashMock.scrollToOffset.mockClear();
+      flashMock.layouts.set(3, { x: 0, y: 1900, width: 390, height: 400, isHeightMeasured: true });
+      act(() => list().props.onScroll(scrollEvent(900, 2632)));
+      act(() => list().props.onCommitLayoutEffect());
+      expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
       expect(list().props.initialScrollIndex).toBeUndefined();
-      expect(flashMock.nativeScrollTo).not.toHaveBeenCalled();
 
-      // Once FlashList clears pauseOffsetCorrection at 100 ms, a prepend at 105 ms
-      // preserves the visible anchor (guard already detached at delay 0).
-      act(() => {
-        vi.advanceTimersByTime(105);
-      });
-      flashMock.nativeScrollHost.scrollTo({ y: 1240, animated: false });
-      expect(flashMock.nativeScrollTo).toHaveBeenCalledTimes(1);
-      expect(flashMock.nativeScrollTo).toHaveBeenLastCalledWith({ y: 1240, animated: false });
-
-      // Explicit app/user jump (e.g. jump-to-bottom or scrubber) still works immediately.
-      flashMock.nativeScrollTo.mockClear();
-      act(() => {
-        ref.current!.scrollToEnd();
-      });
-      expect(flashMock.nativeScrollTo).toHaveBeenCalledTimes(1);
+      // An explicit app scroll (jump to newest) still works.
+      act(() => ref.current!.scrollToEnd());
+      expect(flashMock.scrollToOffset).toHaveBeenCalledTimes(1);
     } finally {
       platform.OS = 'android';
     }
   },
 );
+
+it('keeps a message landing whose row is still loading, then lands on that id when it arrives', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preview = new RoomSendPreview();
+  // A link to m-5, outside the cached window m-20..m-21.
+  let rows = [message('m-20'), message('m-21')];
+  flashMock.layouts.set(0, { x: 0, y: 0, width: 390, height: 500, isHeightMeasured: true });
+  flashMock.layouts.set(1, { x: 0, y: 500, width: 390, height: 500, isHeightMeasured: true });
+  flashMock.childHeight = 1000;
+  const render = () => (
+    <RoomSendList preview={preview} data={rows} renderItem={() => null} landing={{ kind: 'message', id: 'm-5' }} />
+  );
+  act(() => { renderer = create(render()); });
+  const list = () => renderer!.root.findByType('flash-list' as never);
+  const lastOffset = () => flashMock.scrollToOffset.mock.lastCall?.[0].offset as number;
+  // While the anchor read loads, the list rests at the newest cached rows.
+  expect(list().props.initialScrollIndex).toBe(1);
+  act(() => list().props.onCommitLayoutEffect());
+  expect(lastOffset()).toBe(416);
+  act(() => list().props.onScroll(scrollEvent(416, 1016)));
+
+  // The anchor read opens a window around m-5: the landing finds it by id.
+  rows = [message('m-4'), message('m-5'), message('m-6')];
+  flashMock.layouts.set(0, { x: 0, y: 0, width: 390, height: 300, isHeightMeasured: true });
+  flashMock.layouts.set(1, { x: 0, y: 300, width: 390, height: 400, isHeightMeasured: true });
+  flashMock.layouts.set(2, { x: 0, y: 700, width: 390, height: 600, isHeightMeasured: true });
+  flashMock.childHeight = 1300;
+  act(() => renderer!.update(render()));
+  act(() => list().props.onCommitLayoutEffect());
+  expect(lastOffset()).toBe(316);
+});
+
+it('holds a tail landing below a tall newest row until the app scrolls elsewhere', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preview = new RoomSendPreview();
+  const ref = React.createRef<RoomSendListRef>();
+  const onScroll = vi.fn();
+  const rows = [message('one'), message('tall')];
+  flashMock.layouts.set(0, { x: 0, y: 0, width: 390, height: 400, isHeightMeasured: true });
+  flashMock.layouts.set(1, { x: 0, y: 400, width: 390, height: 1200, isHeightMeasured: true });
+  flashMock.childHeight = 1600;
+  act(() => {
+    renderer = create(
+      <RoomSendList ref={ref} preview={preview} data={rows} renderItem={() => null} landing={{ kind: 'tail' }} onScroll={onScroll} />,
+    );
+  });
+  const list = () => renderer!.root.findByType('flash-list' as never);
+  const lastOffset = () => flashMock.scrollToOffset.mock.lastCall?.[0].offset as number;
+  act(() => list().props.onCommitLayoutEffect());
+  expect(lastOffset()).toBe(1016);
+  act(() => list().props.onScroll(scrollEvent(1016)));
+
+  // FlashList re-applying its index lands on the top of the tall row, not the
+  // newest end. The landing puts it back without reporting a reader scroll.
+  flashMock.scrollToOffset.mockClear();
+  act(() => list().props.onScroll(scrollEvent(416)));
+  expect(lastOffset()).toBe(1016);
+  expect(onScroll.mock.lastCall?.[1]).toEqual({ layoutLag: true });
+  act(() => list().props.onScroll(scrollEvent(1016)));
+
+  // The server read adds newer rows. The commit's scroll can stop at the old
+  // end before native has the new height; the native size report lands it.
+  flashMock.layouts.set(2, { x: 0, y: 1600, width: 390, height: 300, isHeightMeasured: true });
+  flashMock.childHeight = 1900;
+  flashMock.scrollToOffset.mockClear();
+  act(() => list().props.onContentSizeChange(390, 1916));
+  expect(lastOffset()).toBe(1316);
+  act(() => list().props.onScroll(scrollEvent(1316, 1916)));
+
+  // An app scroll elsewhere (the scrubber) ends the landing.
+  act(() => ref.current!.scrollToOffset({ offset: 100 }));
+  flashMock.scrollToOffset.mockClear();
+  act(() => list().props.onScroll(scrollEvent(100)));
+  act(() => list().props.onCommitLayoutEffect());
+  expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
+});
 
 it('discards a departing preview cleanly on dispose and accepts the next visit after activate', async () => {
   const preview = new RoomSendPreview();

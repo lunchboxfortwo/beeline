@@ -20,24 +20,32 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
   const controller = { request, observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false };
   const liveDrafts = { subscribeCommit: () => () => {} };
   const noop = () => {};
+  const landings: unknown[] = [];
   function Transcript({ ready }: { ready: boolean }) {
-    useChatTranscriptLanding([
+    const [, , , landing] = useChatTranscriptLanding([
       controller, noop, false, noop, [], null, roomId === 'corner', null, messageId, roomId,
       noop, liveDrafts, { call: null }, [], undefined, messageId, undefined, handled,
       { current: new Map() }, () => false, {}, 'viewer', ready ? { room: { id: roomId } } : null,
       jump, false, 'idle', { current: null }, noop,
     ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+    landings.push(landing);
     return null;
   }
   let renderer!: ReactTestRenderer;
   try {
     await act(async () => { renderer = create(<Transcript ready={false} />); });
+    // The linked message is not in the window: the landing keeps its id
+    // through the anchor read rather than falling back to the newest end.
+    expect(landings.at(-1)).toEqual({ kind: 'message', id: messageId });
     expect(request).not.toHaveBeenCalled();
     await act(async () => renderer.update(<Transcript ready />));
     expect(request).toHaveBeenCalledExactlyOnceWith({ kind: 'message', messageId, align: 'top', jump: true });
     expect(jump).toHaveBeenCalledExactlyOnceWith(messageId);
     await act(async () => renderer.update(<Transcript ready />));
     expect(request).toHaveBeenCalledOnce();
+    expect(new Set(landings.map((landing) => JSON.stringify(landing)))).toEqual(
+      new Set([JSON.stringify({ kind: 'message', id: messageId })]),
+    );
   } finally { if (renderer) await act(async () => renderer.unmount()); }
 });
 
