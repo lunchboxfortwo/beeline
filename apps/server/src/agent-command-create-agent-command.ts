@@ -1,4 +1,5 @@
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
+import { CommandRefusalError } from './command-refusal.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { AGENT_SIGN_IN_SERVICE_LABELS, agentSignInUsesKey, isAgentSignInHarness } from '@beeline/api-contract/daemon';
 import { createHash } from 'node:crypto';
@@ -57,11 +58,46 @@ type LifecycleTarget = {
 };
 
 
+/** Acquire the agent-place advisory lock before queueMessage takes row locks. */
+export async function lockTaggedRestartTarget(
+  db: SqlDatabase,
+  roomId: string,
+  authorId: string,
+  text: string,
+): Promise<string | undefined> {
+  const match = text.trim().match(/^@([^\s]+)\s+\/?restart$/i);
+  if (!match || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roomId))
+    return undefined;
+  const targets = (
+    await db.query<{ agent_id: string }>(
+      `SELECT agent.agent_id
+       FROM rooms room
+       JOIN memberships sender ON sender.room_id=COALESCE(room.parent_id,room.id)
+         AND sender.identity_id=$2 AND sender.removed_at IS NULL
+       JOIN identities author ON author.id=sender.identity_id AND author.kind='human'
+       JOIN memberships member ON member.room_id=COALESCE(room.parent_id,room.id)
+         AND member.removed_at IS NULL
+       JOIN agents agent ON agent.agent_id=member.identity_id
+       WHERE room.id=$1
+         AND lower(beeline_workspace_handle(agent.agent_id,member.workspace_id))=lower($3)
+         AND NOT EXISTS(SELECT 1 FROM rooms_mcp_members WHERE member_id=agent.agent_id)
+       ORDER BY agent.agent_id`,
+      [roomId, authorId, match[1]],
+    )
+  ).rows;
+  if (targets.length !== 1) return undefined;
+  const agentId = targets[0]!.agent_id;
+  await lockAgentPlace(db, agentId, roomId);
+  return agentId;
+}
+
+
 export async function routeTaggedLifecycleCommand(
   db: SqlDatabase,
   source: { room_id: string; author_id: string; text: string; tagged_ids: string[] },
   sourceId: string,
   append: (input: AgentCommandInput, retry?: CommandRow) => Promise<CommandRow | undefined>,
+  prelockedRestartAgentId?: string,
 ): Promise<boolean> {
   db = new CornerAccessDatabase(db);
   if (
@@ -159,7 +195,11 @@ export async function routeTaggedLifecycleCommand(
     return true;
   }
 
-  await lockAgentPlace(db, target.agent_id, source.room_id);
+  // Never acquire a new place lock after queueMessage has taken row locks.
+  // If membership or handles changed after lockTaggedRestartTarget, roll back
+  // cleanly rather than inverting row locks against agent-place.
+  if (prelockedRestartAgentId !== target.agent_id)
+    throw new CommandRefusalError('agent restart target changed; resend the command', 409);
   const reset = await append({
     roomId: source.room_id,
     agentId: target.agent_id,

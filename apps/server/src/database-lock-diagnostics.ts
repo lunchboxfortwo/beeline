@@ -38,7 +38,9 @@ export function diagnosticSql(sql: string): string {
       }
       result += '?';
     } else {
-      const dollar = rest.match(/^\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$/)?.[0];
+      // Match PostgreSQL's scan.l dolqdelim: ASCII letters/underscore or any
+      // non-ASCII UTF-8 character may start/continue a dollar-quote tag.
+      const dollar = rest.match(/^\$(?:[A-Za-z_\u0080-\u{10FFFF}][A-Za-z0-9_\u0080-\u{10FFFF}]*)?\$/u)?.[0];
       if (dollar) {
         const end = sql.indexOf(dollar, i + dollar.length);
         i = end < 0 ? sql.length : end + dollar.length;
@@ -112,13 +114,20 @@ export class DatabaseLockDiagnostics {
   deadlockObservation(error: object) {
     const watch = this.#deadlocks.get(error);
     if (!watch) return;
-    // A deadlock can involve inline SQL and arbitrary PL/pgSQL error context.
-    // The caller log uses the safe backend observation without that text.
+    // Redact blocking pg_stat_activity text to a fingerprint and bounded prefix
+    // so deadlock logs identify the holding SQL without leaking literal values.
     return {
       waitingPid: watch.pid || undefined,
       observedAt: watch.observedAt,
       observation: watch.blockers.length ? 'captured' : watch.failed ? 'unavailable' : watch.sampled ? 'no-blocker-observed' : 'not-sampled',
-      blockers: watch.blockers.map(({ blocking_query, ...blocker }) => blocker),
+      blockers: watch.blockers.map(({ blocking_query, ...blocker }) => {
+        const redacted = blocking_query === null ? null : diagnosticSql(blocking_query);
+        return {
+          ...blocker,
+          query: redacted === null ? null : redacted.slice(0, 200),
+          queryFingerprint: redacted === null ? null : queryFingerprint(redacted),
+        };
+      }),
     };
   }
 
