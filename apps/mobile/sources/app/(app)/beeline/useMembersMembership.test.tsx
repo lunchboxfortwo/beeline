@@ -9,19 +9,13 @@ vi.mock('expo-router', () => ({ router: {} }));
 vi.mock('@/buzz/corner-navigation', () => ({ navigateToRoom: action.navigate }));
 vi.mock('@/push/push-room-prefetch', () => ({ prefetchRoomOpen: action.prefetch, prefetchDirectMessageOpen: action.known }));
 vi.mock('@/sync/transport', () => ({ BuzzRigTransport: class { resolveDirectMessage = action.resolve; } }));
-vi.mock('@/buzz/workspace-records', () => ({ workspacePage: () => null }));
-import { useMembersMembership } from './useMembersMembership';
+import { useAgentProfileMessage } from './useMembersMembership';
 
 it('reads the resolved agent DM before mounting the chat route', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  const noop = () => {};
   let message!: (id: string) => Promise<void>;
   function Profile() {
-    [message] = useMembersMembership([
-      null, 'work', 'https://local.test', noop, noop, noop, noop, noop, noop,
-      false, { current: false }, undefined, { publicKey: 'viewer' }, '', noop,
-      noop, noop, noop, false, null,
-    ] as unknown as Parameters<typeof useMembersMembership>[0]);
+    message = useAgentProfileMessage({ publicKey: 'viewer', secretKey: new Uint8Array(32) }, 'work', vi.fn());
     return null;
   }
   let tree!: ReturnType<typeof create>;

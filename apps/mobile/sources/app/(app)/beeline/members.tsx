@@ -8,10 +8,6 @@ import { AgentProfileScreen } from '@/ui/screens/profiles/AgentProfileScreen';
 // Shared by the agent profile's `useMembers*` hooks (ui/screens/profiles/useAgentProfile.ts).
 
 export type MembersAction =
-  | 'invite-person'
-  | 'pair-agent'
-  | 'person-role'
-  | 'remove-person'
   | 'save-agent-soul'
   | 'remove-agent'
   | 'model-config'
