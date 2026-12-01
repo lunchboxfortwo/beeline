@@ -17,6 +17,7 @@ import {
 import { COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 import type { useChatRoster } from './useChatRoster';
 import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { ComposerRoom } from './ChatComposerPane';
 import type { useChatRoute } from './useChatRoute';
 import type { useChatRoomPresentation } from './useChatRoomPresentation';
 import type { useChatRoomSession } from './useChatRoomSession';
@@ -26,10 +27,10 @@ import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
 
 type Props = Pick<ReturnType<typeof useChatRoster>, 'roomParticipants'> &
   Pick<ReturnType<typeof useChatComposerDraft>, 'replaceInputText' | 'setComposerHeight' | 'setHighlightedSlashVerbIndex'> &
-  { inputText: string; dismissedSlashText: string | null } &
+  { inputText: string; dismissedSlashText: string | null; composerRoom: ComposerRoom | null } &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerPubkey' | 'viewerIsAgent' | 'canManageWorkspace'> &
-  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'transport' | 'setSessionTransport' | 'roomSurface'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'transport' | 'setSessionTransport'> &
   Pick<ReturnType<typeof useChatDesktopLayout>, 'activeCommunityId' | 'isCorner'> &
   Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'targetBranchActionId' | 'composerFocused'> &
   Pick<ReturnType<typeof useChatComposerSuggestions>, 'pendingCornerRequest' | 'pendingTargetBranchProposal'>;
@@ -48,7 +49,7 @@ export function useChatComposerCommandController({
   isCorner,
   isDirectMessage,
   viewerIsAgent,
-  roomSurface,
+  composerRoom,
   canManageWorkspace,
   pendingCornerRequest,
   pendingTargetBranchProposal,
@@ -234,29 +235,29 @@ export function useChatComposerCommandController({
       availableSlashVerbs(
         {
           canBuild: Boolean(
-            !isCorner && !isDirectMessage && !viewerIsAgent && roomSurface?.viewer.permissions.send,
+            !isCorner && !isDirectMessage && !viewerIsAgent && composerRoom?.canSend,
           ),
           canCreatePoll: Boolean(
-            !isCorner && !isDirectMessage && !viewerIsAgent && roomSurface?.viewer.permissions.send,
+            !isCorner && !isDirectMessage && !viewerIsAgent && composerRoom?.canSend,
           ),
           canManageSchedules: Boolean(
             !isCorner &&
             !viewerIsAgent &&
-            (isDirectMessage ? Boolean(roomSurface?.viewer.permissions.send) : canManageWorkspace),
+            (isDirectMessage ? Boolean(composerRoom?.canSend) : canManageWorkspace),
           ),
           canRunWorkflows: Boolean(
             !isCorner &&
             !isDirectMessage &&
             !viewerIsAgent &&
             canManageWorkspace &&
-            roomSurface?.repositoryResolution === 'repository',
+            composerRoom?.repositoryResolution === 'repository',
           ),
           canOpenCorner: Boolean(!isCorner && !viewerIsAgent && pendingCornerRequest),
           canRename: Boolean(!isCorner && !isDirectMessage && !viewerIsAgent && canManageWorkspace),
           canCloseCorner:
             isCorner &&
             !viewerIsAgent &&
-            (roomSurface?.cornerLocked !== true || canManageWorkspace),
+            (composerRoom?.cornerLocked !== true || canManageWorkspace),
           canChangeTargetBranch: Boolean(
             !isCorner &&
             !viewerIsAgent &&
@@ -281,9 +282,9 @@ export function useChatComposerCommandController({
       pendingTargetBranchProposal,
       targetBranchActionId,
       viewerIsAgent,
-      roomSurface?.repositoryResolution,
-      roomSurface?.viewer.permissions.send,
-      roomSurface?.cornerLocked,
+      composerRoom?.repositoryResolution,
+      composerRoom?.canSend,
+      composerRoom?.cornerLocked,
     ],
   );
 

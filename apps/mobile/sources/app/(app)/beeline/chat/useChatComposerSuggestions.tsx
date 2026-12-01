@@ -8,7 +8,7 @@ import { isAgentTurnActive } from '@/buzz/agent-presence';
 import { sameElementRefs, useStable } from '@/buzz/use-stable';
 import { roomMemberManagementState } from '@/buzz/room-member-management';
 import { CHANNEL_MENTION_OPTION, SYSTEM_MENTION_OPTION } from './chat-surface-values';
-import type { InputSelection } from './composer-input';
+import type { ChannelRoom, InputSelection } from './ChatComposerPane';
 import type { useChatRoster } from './useChatRoster';
 import type { useChatActionState } from './useChatActionState';
 import type { useChatDesktopLayout } from './useChatDesktopLayout';
@@ -113,11 +113,11 @@ type MenuProps = {
   Pick<ReturnType<typeof useChatDesktopLayout>, 'parentChannelId'> &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'roomClient'> &
-  Pick<ReturnType<typeof useChatRoomPresentation>, 'workspaceChats'>;
+  { channelRooms: readonly ChannelRoom[] };
 
 /** The `@` and `#` menus at the caret. Runs inside the composer, which owns the text. */
 export function useComposerMenus({
-  inputText, inputSelection, dismissedMentionKey, describedRoomParticipants, composerFocused, isDirectMessage, parentChannelId, decodedId, roomClient, workspaceChats,
+  inputText, inputSelection, dismissedMentionKey, describedRoomParticipants, composerFocused, isDirectMessage, parentChannelId, decodedId, roomClient, channelRooms,
 }: MenuProps) {
   const activeMention = useMemo(
     () =>
@@ -204,19 +204,13 @@ export function useComposerMenus({
     const corners = channelCorners?.roomId === channelCornerRoomId ? channelCorners : null;
     return filterChannelSuggestions(
       channelSuggestionCandidates(
-        workspaceChats
-          .filter((item) => !item.directMessage)
-          .map((item) => ({
-            id: item.room.id,
-            name: item.room.name,
-            repositoryName: item.repositoryName,
-          })),
-        corners?.room ?? (channelCornerRoomId ? workspaceChats.find((item) => item.room.id === channelCornerRoomId)?.room ?? null : null),
+        channelRooms,
+        corners?.room ?? (channelCornerRoomId ? channelRooms.find((room) => room.id === channelCornerRoomId) ?? null : null),
         corners?.corners ?? [],
       ),
       activeChannel.query,
     );
-  }, [activeChannel, channelCorners, channelCornerRoomId, workspaceChats]);
+  }, [activeChannel, channelCorners, channelCornerRoomId, channelRooms]);
 
   const channelMenuVisible = Boolean(
     composerFocused &&

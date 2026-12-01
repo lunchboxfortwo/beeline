@@ -48,7 +48,7 @@ it('COMPOSER-SIZE-1: settles ref measurements, grows and shrinks, then sends the
     const inputTextRef = React.useRef(text);
     const props = {
       commandController: {}, desktopExperience: false, pendingAttachments: [], pendingAttachmentsRef: { current: [] }, composerTagHandles: new Set(), insertedStarterRef: { current: null },
-      voice: {}, roomSurface: { members: [] }, composerInputRevisionRef: { current: 0 },
+      voice: {}, composerRoom: { hasAgentMembers: false, canSend: true }, composerInputRevisionRef: { current: 0 },
       composerHeight: height, setComposerHeight: setHeight, inputText: text,
       inputTextRef, setInputText: setText,
       handleSend: async () => { sent.push(text); setText(''); setHeight(26); return true; },
@@ -82,7 +82,7 @@ it.each([false, true])('COMPOSER-KEYBOARD-1: desktop=%s, only the phone chrome l
     pendingAttachments: [{ uri: 'file:///29819.jpg', name: '29819.jpg', mimeType: 'image/jpeg', size: 1 }],
     pendingAttachmentsRef: { current: [{ uri: 'file:///29819.jpg', name: '29819.jpg', mimeType: 'image/jpeg', size: 1 }] },
     attachmentUploader: { state: () => undefined }, composerTagHandles: new Set(), insertedStarterRef: { current: null },
-    voice: {}, roomSurface: { members: [] }, composerInputRevisionRef: { current: 0 },
+    voice: {}, composerRoom: { hasAgentMembers: false, canSend: true }, composerInputRevisionRef: { current: 0 },
     composerHeight: 26, setComposerHeight: () => undefined, inputText: '@',
     inputTextRef: { current: '@' }, setInputText: () => undefined,
   } as unknown as Props;
@@ -120,7 +120,7 @@ it.each([
   const voice = { join: vi.fn() };
   const props = {
     ...location, commandController: {}, desktopExperience: false, pendingAttachments: [], pendingAttachmentsRef: { current: [] }, composerTagHandles: new Set(), insertedStarterRef: { current: null },
-    voice, roomSurface: { room: { name: 'crew' }, members: [{ identity: { kind: agent ? 'agent' : 'human' } }] },
+    voice, composerRoom: { name: 'crew', hasAgentMembers: agent, canSend: true },
     composerInputRevisionRef: { current: 0 }, composerHeight: 26, setComposerHeight: () => {},
     inputText: '', inputTextRef: { current: '' }, setInputText: () => {},
   } as unknown as Props;
@@ -144,7 +144,7 @@ it('blocks untouched chip text across Send, dictation, and Enter, but permits ma
   const props = {
     commandController: {}, desktopExperience: true, pendingAttachments: [], pendingAttachmentsRef: { current: [] },
     composerTagHandles: new Set(['ruby']), insertedStarterRef,
-    voice: {}, roomSurface: { members: [] }, composerInputRevisionRef: { current: 0 },
+    voice: {}, composerRoom: { hasAgentMembers: false, canSend: true }, composerInputRevisionRef: { current: 0 },
     composerHeight: 26, setComposerHeight: () => undefined, inputText: template,
     inputTextRef, setInputText: () => undefined, handleSend,
   } as unknown as Props;
@@ -188,7 +188,7 @@ it.each([false, true].flatMap((initiallyAttached) =>
     commandController: {}, desktopExperience: true, pendingAttachments, pendingAttachmentsRef,
     attachmentUploader: { state: () => undefined },
     composerTagHandles: new Set(['ruby']), insertedStarterRef: { current: template },
-    voice: {}, roomSurface: { members: [] }, composerInputRevisionRef: { current: 0 },
+    voice: {}, composerRoom: { hasAgentMembers: false, canSend: true }, composerInputRevisionRef: { current: 0 },
     composerHeight: 26, setComposerHeight: () => undefined, inputText: template,
     inputTextRef, setInputText: () => undefined, handleSend,
   } as unknown as Props;
@@ -240,7 +240,7 @@ it.each([
     composerTagHandles: new Set(),
     insertedStarterRef: { current: null },
     voice: {},
-    roomSurface: { room: { name }, members: [] },
+    composerRoom: { name, hasAgentMembers: false, canSend: true },
     composerInputRevisionRef: { current: 0 },
     composerHeight: 26,
     setComposerHeight: () => {},
@@ -257,7 +257,7 @@ it('reserves the same desktop row for delivery, working and settled status', () 
   const props = {
     commandController: {}, desktopExperience: true, pendingAttachments: [],
     pendingAttachmentsRef: { current: [] }, composerTagHandles: new Set(), insertedStarterRef: { current: null },
-    voice: {}, roomSurface: { members: [] }, composerInputRevisionRef: { current: 0 },
+    voice: {}, composerRoom: { hasAgentMembers: false, canSend: true }, composerInputRevisionRef: { current: 0 },
     composerHeight: 26, setComposerHeight: () => undefined, inputText: '', inputTextRef: { current: '' },
   } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceComposer {...props} />); });

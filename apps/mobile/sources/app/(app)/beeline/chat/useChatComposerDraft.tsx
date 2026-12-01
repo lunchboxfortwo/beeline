@@ -5,7 +5,7 @@ import {
   setPendingCornerAttemptDraft,
 } from '@/buzz/pending-corner-attempt';
 import { useEffect, useState, useRef, useCallback, type SetStateAction } from 'react';
-import { createComposerInput, type InputSelection } from './composer-input';
+import { createComposerInput, type InputSelection } from './ChatComposerPane';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { desktopDraftKey } from '@/buzz/desktop-workbench-state';
 import { createChatAttachmentUploader, type PickedChatAttachment } from '@/buzz/chat-attachment';

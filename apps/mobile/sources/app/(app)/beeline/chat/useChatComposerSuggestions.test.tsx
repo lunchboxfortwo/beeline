@@ -58,6 +58,7 @@ function Composer({text='@claude',members=[claude],presences={},roomClient=null}
     decodedId: 'room',
     roomClient: roomClient,
     workspaceChats: [{room:{id:'room',name:'design'},directMessage:false}],
+    channelRooms: [{id:'room',name:'design'}],
     roomSurface: room,
     unprojectedMessages: [],
     participantsHydrated: true,
@@ -70,7 +71,7 @@ function Composer({text='@claude',members=[claude],presences={},roomClient=null}
     roomParticipants:participants,inputText:text,decodedId:'room',viewerPubkey:'viewer',roomClient:null,
     activeCommunityId:'workspace',transport:null,setSessionTransport:no,
     replaceInputText:no,setComposerHeight:no,isCorner:false,isDirectMessage:false,
-    viewerIsAgent:false,roomSurface:room as never,canManageWorkspace:false,pendingCornerRequest:undefined,
+    viewerIsAgent:false,composerRoom:{canSend:true,hasAgentMembers:true},canManageWorkspace:false,pendingCornerRequest:undefined,
     pendingTargetBranchProposal:undefined,targetBranchActionId:null,composerFocused:true,
     dismissedSlashText:null,setHighlightedSlashVerbIndex:no,
   });

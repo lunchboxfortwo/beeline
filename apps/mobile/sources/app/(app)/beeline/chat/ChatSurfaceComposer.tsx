@@ -79,7 +79,7 @@ type Props = {
   handleSelectRoomRepoCandidate: (candidate: RepoCandidate) => void;
   desktopDeliveryState: "failed" | "sending" | "delivered" | null;
   isDirectMessage: boolean;
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null;
+  composerRoom: import("./ChatComposerPane").ComposerRoom | null;
   isCorner: boolean;
   voice: import("@/buzz/use-voice-call").VoiceCallState;
   composerRef: React.RefObject<TextInput | null>;
@@ -164,7 +164,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
   handleSelectRoomRepoCandidate,
   desktopDeliveryState,
   isDirectMessage,
-  roomSurface,
+  composerRoom,
   isCorner,
   voice,
   composerRef,
@@ -213,8 +213,8 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
     const contentHeight = Math.ceil(event.nativeEvent.contentSize.height);
     setComposerHeight(Math.min(COMPOSER_MAX_HEIGHT, Math.max(COMPOSER_MIN_HEIGHT, contentHeight)));
   }, [setComposerHeight]);
-  const roomName = roomSurface?.room?.name?.trim().replace(/^#+/, '').trim();
-  const hasAgentMembers = Boolean(roomSurface?.members.some(member => member.identity.kind === 'agent'));
+  const roomName = composerRoom?.name?.trim().replace(/^#+/, '').trim();
+  const hasAgentMembers = Boolean(composerRoom?.hasAgentMembers);
   let composerPlaceholder: string | undefined;
   if (isCorner) {
     composerPlaceholder = 'Reply in thread';

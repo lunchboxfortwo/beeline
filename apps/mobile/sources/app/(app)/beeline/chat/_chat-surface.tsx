@@ -44,7 +44,8 @@ import { useChatThreadHeader } from './useChatThreadHeader';
 import { ThreadsDropdown, ThreadsDropdownScope } from '@/ui/screens/chat/ThreadsDropdown';
 import { openPlace } from '@/ui/shell/panel';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
-import { ChatComposerPane } from './ChatComposerPane';
+import { ChatComposerPane, useChannelRooms, useComposerRoom } from './ChatComposerPane';
+import { useScopedCallbacks } from '@/buzz/use-stable';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
 import { ChatLinkProvider } from '@/components/buzz/ChatLinkProvider';
@@ -132,6 +133,18 @@ export function BuzzChatSurface({
   const nav = useChatNavigation({ ...route, ...refs, ...room, ...draft, ...layout, ...presentation, ...header });
   const commands = useChatComposerCommands({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...suggestions, ...messageActions, ...send, ...cards, ...membership, ...cornerActions, ...nav });
   const renderer = useChatTranscriptRenderer({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...suggestions, ...header, ...projection, ...desktopScroll, ...turn, ...messageActions, ...send, ...cards, ...nav, ...commands });
+
+  // The composer sees only what it reads: stable callbacks, the Room facts it
+  // uses and the Rooms its # menu offers, so a live message does not redraw it.
+  const composerRoom = useComposerRoom(room.roomSurface);
+  const channelRooms = useChannelRooms(presentation.workspaceChats);
+  const composerActions = useScopedCallbacks({
+    runSlashVerb: commands.runSlashVerb, handleSend: send.handleSend, speechHints: roster.speechHints,
+    handleReconnectRoomRepository: repos.handleReconnectRoomRepository, handleAddGitHubAccount: repos.handleAddGitHubAccount,
+    handleAskOwnerGrant: repos.handleAskOwnerGrant, handleCreateGitHubRepository: repos.handleCreateGitHubRepository,
+    handleManageGitHubInstallation: repos.handleManageGitHubInstallation,
+    handleSelectRoomRepoCandidate: repos.handleSelectRoomRepoCandidate,
+  }, route.decodedId);
 
   const openChatInfo = useCallback(() => openPlace({ kind: 'chat-info', roomId: route.decodedId }, route.isDesktop), [route.decodedId, route.isDesktop]);
   const openMembers = useCallback(() => openPlace({ kind: 'members', roomId: route.decodedId }, route.isDesktop), [route.decodedId, route.isDesktop]);
@@ -281,7 +294,7 @@ export function BuzzChatSurface({
   roomParticipants={roster.roomParticipants}
   parentChannelId={layout.parentChannelId}
   roomClient={room.roomClient}
-  workspaceChats={presentation.workspaceChats}
+  channelRooms={channelRooms}
   replaceInputText={draft.replaceInputText}
   viewerPubkey={presentation.viewerPubkey}
   viewerIsAgent={presentation.viewerIsAgent}
@@ -304,14 +317,14 @@ export function BuzzChatSurface({
   composerBottomInset={composerBottomInset}
   agentByPubkey={roster.agentByPubkey}
   dismissSlashMenu={commands.dismissSlashMenu}
-  runSlashVerb={commands.runSlashVerb}
+  runSlashVerb={composerActions.runSlashVerb}
   keyboardOpen={keyboardOpen}
   selectMention={attachments.selectMention}
   personProfileByPubkey={roster.personProfileByPubkey}
   selectChannel={attachments.selectChannel}
   cornerOpenRepoPrompt={actions.cornerOpenRepoPrompt}
   roomRepoAccessIssue={actions.roomRepoAccessIssue}
-  handleReconnectRoomRepository={repos.handleReconnectRoomRepository}
+  handleReconnectRoomRepository={composerActions.handleReconnectRoomRepository}
   setCornerOpenRepoPrompt={actions.setCornerOpenRepoPrompt}
   canManageWorkspace={presentation.canManageWorkspace}
   decodedId={route.decodedId}
@@ -321,14 +334,14 @@ export function BuzzChatSurface({
   roomRepoError={draft.roomRepoError}
   roomRepoNotice={draft.roomRepoNotice}
   ownerGrant={actions.ownerGrant}
-  handleAddGitHubAccount={repos.handleAddGitHubAccount}
-  handleAskOwnerGrant={repos.handleAskOwnerGrant}
-  handleCreateGitHubRepository={repos.handleCreateGitHubRepository}
-  handleManageGitHubInstallation={repos.handleManageGitHubInstallation}
-  handleSelectRoomRepoCandidate={repos.handleSelectRoomRepoCandidate}
+  handleAddGitHubAccount={composerActions.handleAddGitHubAccount}
+  handleAskOwnerGrant={composerActions.handleAskOwnerGrant}
+  handleCreateGitHubRepository={composerActions.handleCreateGitHubRepository}
+  handleManageGitHubInstallation={composerActions.handleManageGitHubInstallation}
+  handleSelectRoomRepoCandidate={composerActions.handleSelectRoomRepoCandidate}
   desktopDeliveryState={draft.desktopDeliveryState}
   isDirectMessage={actions.isDirectMessage}
-  roomSurface={room.roomSurface}
+  composerRoom={composerRoom}
   isCorner={layout.isCorner}
   voice={presentation.voice}
   composerRef={refs.composerRef}
@@ -342,7 +355,7 @@ export function BuzzChatSurface({
   sending={draft.sending}
   replacePendingAttachments={draft.replacePendingAttachments}
   transport={room.transport}
-  speechHints={roster.speechHints}
+  speechHints={composerActions.speechHints}
   composerInputRevisionRef={refs.composerInputRevisionRef}
   composerFocused={actions.composerFocused}
   chooseAttachment={attachments.chooseAttachment}
@@ -353,7 +366,7 @@ export function BuzzChatSurface({
   setComposerHeight={draft.setComposerHeight}
   setComposerFocused={actions.setComposerFocused}
   setHighlightedSlashVerbIndex={draft.setHighlightedSlashVerbIndex}
-  handleSend={send.handleSend}
+  handleSend={composerActions.handleSend}
   setHighlightedMentionIndex={draft.setHighlightedMentionIndex}
   setDismissedMentionKey={draft.setDismissedMentionKey}
   setInputSelection={draft.setInputSelection}
