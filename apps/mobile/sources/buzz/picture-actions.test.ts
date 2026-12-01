@@ -117,7 +117,7 @@ describe('downloadArtifact on a phone', () => {
   it('saves into the folder the person picks under the real name, then saves there without asking', async () => {
     const onProgress = vi.fn();
     await expect(downloadArtifact(attachment(), { onProgress })).resolves.toBe('saved');
-    expect(mocks.artifactLocalUri).toHaveBeenCalledWith(expect.anything(), { onProgress });
+    expect(mocks.artifactLocalUri).toHaveBeenCalledWith(expect.anything(), { onProgress, stream: true });
     expect(mocks.created).toEqual([{ name: 'report.html', mimeType: 'text/html' }]);
     expect(mocks.files.get('content://tree/Download/report.html')).toEqual(BYTES);
     expect(mocks.shareAsync).not.toHaveBeenCalled();

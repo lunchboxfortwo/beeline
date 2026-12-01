@@ -297,7 +297,7 @@ describe('a download that reports progress', () => {
       },
     });
     const onProgress = vi.fn();
-    await artifactLocalUri(attachment(`/v1/media/${ID}`), { onProgress });
+    await artifactLocalUri(attachment(`/v1/media/${ID}`), { onProgress, stream: true });
     expect(mocks.fetch.mock.calls[0]![2]).toMatchObject({ fetchImpl: mocks.expoFetch });
     expect(onProgress.mock.calls.map(([received]) => received)).toEqual([3, 5]);
   });

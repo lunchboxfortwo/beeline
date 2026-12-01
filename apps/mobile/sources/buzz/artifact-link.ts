@@ -151,8 +151,8 @@ export async function artifactBase64(attachment: AttachmentReference, options: A
 async function readObject(attachment: AttachmentReference, options: ArtifactByteOptions) {
   return readArtifactObject(attachment, async (objectId, signal, maxBytes) => {
     // React Native's global fetch has no response stream, so a caller that
-    // shows progress reads through Expo's streaming fetch instead.
-    const streaming = options.onProgress && Platform.OS !== 'web'
+    // shows progress asks for Expo's streaming fetch instead.
+    const streaming = options.stream && Platform.OS !== 'web'
       ? { fetchImpl: (await import('expo/fetch')).fetch as unknown as typeof fetch }
       : {};
     const response = await monolithSession.fetch(`${getBuzzRuntimeConfig().monolithUrl}/v1/media/${objectId}`, { signal }, { timeoutMs: 20_000, ...streaming });

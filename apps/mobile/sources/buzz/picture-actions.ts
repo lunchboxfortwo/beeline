@@ -133,7 +133,7 @@ export async function downloadArtifact(attachment: AttachmentReference, options:
       }
       return 'saved';
     }
-    const cached = await artifactLocalUri(attachment, options.onProgress ? { onProgress: options.onProgress } : {});
+    const cached = await artifactLocalUri(attachment, options.onProgress ? { onProgress: options.onProgress, stream: true } : {});
     const { Directory, File, Paths } = await import('expo-file-system');
     const name = downloadFileName(attachment);
     const mimeType = attachment.mimeType || 'application/octet-stream';
