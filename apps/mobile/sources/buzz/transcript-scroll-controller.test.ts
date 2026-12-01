@@ -221,3 +221,58 @@ it('respects an off-tail observation after layout and native momentum', () => {
   expect(controller.isPinnedToTail()).toBe(false);
   expect(list.toNewest).not.toHaveBeenCalled();
 });
+
+it('keeps a held phone landing on its message id when rows are inserted above it, until the reader drags', () => {
+  // Reproduction R3 (unit): the cache paints, the unread row lands, then the
+  // server read and older history put rows above it.
+  let rows = ['read', 'unread', 'live'].map((id) => ({ id }));
+  const layouts: Record<string, { y: number; height: number }> = {
+    read: { y: 0, height: 400 },
+    unread: { y: 400, height: 400 },
+    live: { y: 800, height: 1000 },
+  };
+  const offset = { current: 0 };
+  const { adapter, native } = phone(600, 1800, offset, layouts);
+  native.scrollToOffset.mockImplementation(({ offset: next }: { offset: number }) => {
+    offset.current = next;
+  });
+  const frames: Array<() => void> = [];
+  const controller = createTranscriptScrollController({
+    list: () => adapter,
+    rows: () => rows,
+    rowIndex: (target, candidates) => candidates.findIndex((row) => row.id === target.messageId),
+    schedule: (work) => frames.push(work),
+    holdsLanding: () => true,
+  });
+  const flush = () => frames.splice(0).forEach((work) => work());
+  controller.observeVisibleRows(rows);
+  controller.request({ kind: 'firstUnread', messageId: 'unread' });
+  flush();
+  expect(offset.current).toBe(400);
+  controller.observeScroll();
+  expect(controller.isHoldingLanding()).toBe(true);
+
+  // Two older rows (500 px) arrive above the landed row.
+  rows = [{ id: 'older-1' }, { id: 'older-2' }, ...rows];
+  layouts['older-1'] = { y: 0, height: 250 };
+  layouts['older-2'] = { y: 250, height: 250 };
+  layouts.read = { y: 500, height: 400 };
+  layouts.unread = { y: 900, height: 400 };
+  layouts.live = { y: 1300, height: 1000 };
+  controller.observeLayout();
+  expect(offset.current).toBe(900);
+
+  // A stray scroll that is not the reader is put back on the same message.
+  offset.current = 1700;
+  controller.observeScroll();
+  expect(offset.current).toBe(900);
+
+  // The reader takes the list: nothing moves them afterwards.
+  controller.dragStarted();
+  offset.current = 200;
+  layouts.unread = { y: 1000, height: 400 };
+  controller.observeLayout();
+  controller.observeScroll();
+  flush();
+  expect(offset.current).toBe(200);
+});

@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useCallback, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useCallback } from 'react';
 import { Platform } from 'react-native';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { roomOpenLandsOnTail, useScrollFollowOnArrival } from '@/buzz/room-scroll-follow';
@@ -6,6 +6,7 @@ import { requestMessageJump } from '@/buzz/transcript-scroll-controller';
 import { unreadLineSpent } from '@/buzz/unread-line-ticket';
 import { boundaryRowIndex } from '@/buzz/room-new-message-boundary';
 import { hostRowIndex } from '@/buzz/room-message-store';
+import type { TranscriptLanding } from '@/buzz/room-send-list';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = [
@@ -50,8 +51,7 @@ export function useChatTranscriptLanding([
   landAtOwnSend: (messageId: string) => void,
   observePhoneTailOffset: (tailDistance: number) => void,
   landAtNewestMessage: () => void,
-  openingLandingPending: boolean,
-  initialScrollTargetIndex: number | null,
+  landing: TranscriptLanding | null,
 ] {
 
   // Pinned? `tailDistance` is `max(0, contentHeight - viewportHeight - scrollY)`
@@ -90,32 +90,24 @@ export function useChatTranscriptLanding([
   );
   const residentBoundary = React.useMemo(() => Boolean(openingBoundary && (!desktopTranscript ||
     boundaryRowIndex(foldedMessages, openingBoundary) >= 0)), [openingBoundary, desktopTranscript, foldedMessages]);
-  const lastObservedAnchorRef = useRef<string | null>(null);
-  const lastRequestedBoundaryRef = useRef<string | null>(null);
   const anchorKey = messageAnchorId ? `${decodedId}:${messageAnchorId}` : null;
   const boundaryKey =
     residentBoundary && firstUnreadMessageId && !messageAnchorId
       ? `${decodedId}:${firstUnreadMessageId}`
       : null;
-  // True on the render before layout effects register an unread or message
-  // landing so RoomSendList suppresses its mount-time initial tail scroll.
-  const openingLandingPending = Boolean(
-    (anchorKey && lastObservedAnchorRef.current !== anchorKey) ||
-    (boundaryKey && lastRequestedBoundaryRef.current !== boundaryKey),
-  );
-  // First-frame mount index for RoomSendList: unread opens and resident message
-  // anchors paint directly at their target row on frame 1 via initialScrollIndex.
-  const initialScrollTargetIndex = React.useMemo<number | null>(() => {
-    if (desktopTranscript || transcriptMessages.length === 0) return null;
+  // Where the phone list lands on open, by row id: the row that shows a linked
+  // message, else the row that holds the "New" line, else the newest end. A
+  // target row not in the window yet lands on the newest end until it arrives.
+  const landing = React.useMemo<TranscriptLanding | null>(() => {
+    if (desktopTranscript) return null;
+    let index = -1;
     if (messageAnchorId) {
-      const index = hostRowIndex(transcriptMessages, transcriptHostIdsRef.current, messageAnchorId);
-      return index >= 0 ? index : null;
+      index = hostRowIndex(transcriptMessages, transcriptHostIdsRef.current, messageAnchorId);
+    } else if (residentBoundary && firstUnreadMessageId) {
+      index = boundaryRowIndex(transcriptMessages, firstUnreadMessageId);
     }
-    if (residentBoundary && firstUnreadMessageId) {
-      const index = boundaryRowIndex(transcriptMessages, firstUnreadMessageId);
-      return index >= 0 ? index : null;
-    }
-    return null;
+    const row = index >= 0 ? transcriptMessages[index] : undefined;
+    return row ? { kind: 'message', id: row.id } : { kind: 'tail' };
   }, [
     desktopTranscript,
     firstUnreadMessageId,
@@ -126,13 +118,11 @@ export function useChatTranscriptLanding([
   ]);
   useLayoutEffect(() => {
     if (!anchorKey) return;
-    lastObservedAnchorRef.current = anchorKey;
     scrollController.observeTailPinned(false);
   }, [anchorKey, scrollController]);
 
   useLayoutEffect(() => {
     if (!boundaryKey || !firstUnreadMessageId) return;
-    lastRequestedBoundaryRef.current = boundaryKey;
     scrollController.request({ kind: 'firstUnread', messageId: firstUnreadMessageId });
   }, [boundaryKey, firstUnreadMessageId, scrollController]);
 
@@ -264,7 +254,6 @@ export function useChatTranscriptLanding([
     loadNewerTranscriptMessages,
   ]);
   return [
-    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage, openingLandingPending,
-    initialScrollTargetIndex,
+    landAtOwnSend, observePhoneTailOffset, landAtNewestMessage, landing,
   ];
 }

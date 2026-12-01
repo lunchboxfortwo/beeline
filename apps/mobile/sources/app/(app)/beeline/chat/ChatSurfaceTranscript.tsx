@@ -3,7 +3,7 @@ import type { ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { type ComposerAckPresentation } from '@/buzz/room-indicators';
-import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
+import { RoomSendList, RoomSendPreview, isScrollKey, type RoomSendListRef, type TranscriptLanding } from '@/buzz/room-send-list';
 import { StarPromptCard } from '@/components/buzz/StarPromptCard';
 import { phoneTranscriptTailPadding } from '@/buzz/room-scroll-follow';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
@@ -53,10 +53,8 @@ type Props = {
   newMessageBadgeCount: number;
   newestJumpDiscShown: boolean;
   landAtNewestMessage: () => void;
-  /** True on the render before an opening unread or message landing registers. */
-  openingLandingPending?: boolean;
-  /** Chronological index for first-frame unread or message-anchor landing. */
-  initialScrollTargetIndex?: number | null;
+  /** Where the phone list lands on open, by row id (`useChatTranscriptLanding`). */
+  landing?: TranscriptLanding | null;
   /** The transcript's first (oldest) block: a thread's title block (header B). */
   leadBlock?: React.ReactNode;
 };
@@ -101,23 +99,23 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   newMessageBadgeCount,
   newestJumpDiscShown,
   landAtNewestMessage,
-  openingLandingPending = false,
-  initialScrollTargetIndex = null,
+  landing = null,
   leadBlock,
 }: Props) {
   const { native, dismissMode } = chatKeyboardPlatform();
   const pinTailOnLayout = React.useCallback(
     () =>
       !anchoredSegmentActive &&
-      !openingLandingPending &&
+      landing?.kind !== 'message' &&
       scrollController.isPinnedToTail() &&
       !scrollController.isUserDragging() &&
       !scrollController.isLanding() &&
       !scrollController.isHoldingLanding(),
-    [anchoredSegmentActive, openingLandingPending, scrollController],
+    [anchoredSegmentActive, landing?.kind, scrollController],
   );
+  // A held landing is put back after each layout pass, so it is observed too.
   const handleLayoutCommitted = React.useCallback(() => {
-    if (scrollController.isLanding()) scrollController.observeLayout();
+    if (scrollController.isLanding() || scrollController.isHoldingLanding()) scrollController.observeLayout();
   }, [scrollController]);
 
   const tailDistanceFromEvent = React.useCallback(
@@ -214,8 +212,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   headAligned={Boolean(leadBlock) || Boolean(anchoredSegmentActive)}
                   preview={sendPreview}
                   pinTailOnLayout={pinTailOnLayout}
-                  openingLandingPending={openingLandingPending}
-                  initialScrollTargetIndex={initialScrollTargetIndex}
+                  landing={landing}
                   onLayoutCommitted={handleLayoutCommitted}
                   testID="chat-messages"
                   ref={flatListRef}
@@ -295,6 +292,11 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                           allowOlderHistoryRef.current = true;
                           scrollController.userScrolled();
                         },
+                        onKeyDown: (event: unknown) => {
+                          if (!isScrollKey(event)) return;
+                          allowOlderHistoryRef.current = true;
+                          scrollController.userScrolled();
+                        },
                       }
                     : {})}
                   onVisibleHeightChange={(height: number) => {
@@ -302,7 +304,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                     phoneUnderfill.observeListHeight(height);
                   }}
                   onLayout={() => {
-                    if (scrollController.isLanding()) scrollController.observeLayout();
+                    if (scrollController.isLanding() || scrollController.isHoldingLanding()) scrollController.observeLayout();
                   }}
                   onContentSizeChange={(_width, height) => {
                     if (phoneContentHeightRef) phoneContentHeightRef.current = height;

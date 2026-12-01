@@ -28,7 +28,10 @@ import { scheduleAnimationFrame } from './host-scheduler';
  *
  * A landed row request the feature holds (`holdsLanding`) prevents tail-follow
  * and detached newer-page loading from pulling the reader away until the next
- * request, a drag, a cancel, or a reset.
+ * request, a drag, a cancel, or a reset. On a list that keeps held rows
+ * (`keepsHeldRow`), the held row is found again by its message id on every
+ * layout and scroll pass and put back in place, so rows that load, measure or
+ * arrive above it never move the reader.
  */
 export type TranscriptScrollDestination =
   | { kind: 'newest'; untilRowId?: string }
@@ -47,6 +50,8 @@ export type TranscriptScrollCancelReason = 'replaced' | 'drag' | 'cancelled';
 
 /** The calls a platform list answers. Only the adapters below implement it. */
 export type TranscriptScrollList = {
+  /** Re-place a held landing's row after layout or stray scrolls (the phone list). */
+  keepsHeldRow?: boolean;
   currentOffset?(): number | undefined;
   /** Whether `rowId` is measured and positioned at `align` (clamped at scroll bounds),
    * or null when the adapter cannot verify geometry. */
@@ -172,6 +177,8 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
   // A drag ended with momentum still to come.
   let momentumOwed = false;
   let held = false;
+  // The landed row request `held` keeps in place.
+  let heldDestination: TranscriptRowDestination | null = null;
   let readerMoved = false;
   let followPendingLayout = false;
   const stateListeners = new Set<() => void>();
@@ -189,6 +196,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
   const end = (reason: TranscriptScrollCancelReason) => {
     followPendingLayout = false;
     held = false;
+    heldDestination = null;
     const ended = active;
     if (!ended) {
       notifyState();
@@ -204,6 +212,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     active = null;
     const destination = current.destination as TranscriptRowDestination;
     held = options.holdsLanding?.(destination) ?? false;
+    heldDestination = held ? destination : null;
     notifyState();
     options.onLanded?.(destination, rowId);
   };
@@ -297,6 +306,21 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     else if (result === 'no-op') schedule(verify);
   };
 
+  /** Put a held row back where it landed, resolving its index from the current rows. */
+  const keepHeldRow = () => {
+    const destination = heldDestination;
+    if (!held || active || dragging || !destination) return;
+    const list = options.list();
+    if (!list?.keepsHeldRow) return;
+    const rows = options.rows();
+    const index = options.rowIndex(destination, rows);
+    if (index < 0) return;
+    const rowId = rows[index]!.id;
+    const align = destination.kind === 'message' ? destination.align : 'top';
+    if (list.isRowAligned?.(rowId, align) !== false) return;
+    if (!list.toRow(index, rowId, align)) list.toEstimatedRow(index, align);
+  };
+
   const request = (destination: TranscriptScrollDestination, following = false) => {
     if (destination.kind === 'message' || destination.kind === 'offset') readerMoved = true;
     end('replaced');
@@ -350,6 +374,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       followPendingLayout = false;
       active = null;
       held = false;
+      heldDestination = null;
       momentumOwed = false;
       readerMoved = false;
       visibleRows = [];
@@ -358,6 +383,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     },
     observeLayout() {
       if (active) attempt(active);
+      else keepHeldRow();
       if (followPendingLayout && followAllowed()) {
         followPendingLayout = false;
         options.list()?.toNewest();
@@ -366,7 +392,8 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       }
     },
     observeScroll() {
-      active?.verifyScroll?.();
+      if (active) active.verifyScroll?.();
+      else keepHeldRow();
     },
     observeVisibleRows(rows) {
       visibilitySeq += 1;
@@ -527,6 +554,7 @@ export function phoneTranscriptList(
   geometry?: PhoneListGeometry,
 ): TranscriptScrollList {
   return {
+    keepsHeldRow: true,
     currentOffset: () => getOffsetRef?.().current,
     isRowAligned(rowId, align) {
       if (!geometry) return null;
