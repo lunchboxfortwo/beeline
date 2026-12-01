@@ -551,6 +551,41 @@ CREATE INDEX IF NOT EXISTS agent_turn_traces_created ON agent_turn_traces(create
 CREATE INDEX IF NOT EXISTS agent_turns_agent_activity ON agent_turns(agent_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS agent_turns_room_created ON agent_turns(room_id,created_at DESC);
 
+-- Lock-free per-write coverage sequence shared by messages and agent_turns.
+-- Adding the column with a constant default avoids rewriting busy tables;
+-- setting the default and installing BEFORE INSERT OR UPDATE triggers advances
+-- coverage_seq without taking any row lock on rooms.
+CREATE SEQUENCE IF NOT EXISTS room_coverage_seq;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS coverage_seq bigint NOT NULL DEFAULT 0;
+ALTER TABLE messages ALTER COLUMN coverage_seq SET DEFAULT nextval('room_coverage_seq');
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS initial_coverage_seq bigint;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS prev_coverage_seq bigint;
+ALTER TABLE agent_turns ADD COLUMN IF NOT EXISTS coverage_seq bigint NOT NULL DEFAULT 0;
+ALTER TABLE agent_turns ALTER COLUMN coverage_seq SET DEFAULT nextval('room_coverage_seq');
+ALTER TABLE agent_turns ADD COLUMN IF NOT EXISTS initial_coverage_seq bigint;
+ALTER TABLE agent_turns ADD COLUMN IF NOT EXISTS prev_coverage_seq bigint;
+CREATE OR REPLACE FUNCTION room_bump_coverage_seq() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.initial_coverage_seq IS NULL THEN
+    NEW.initial_coverage_seq := OLD.coverage_seq;
+  END IF;
+  NEW.prev_coverage_seq := OLD.coverage_seq;
+  NEW.coverage_seq := nextval('room_coverage_seq');
+  RETURN NEW;
+END
+$$;
+DROP TRIGGER IF EXISTS messages_bump_coverage_seq ON messages;
+CREATE TRIGGER messages_bump_coverage_seq BEFORE UPDATE ON messages
+  FOR EACH ROW EXECUTE FUNCTION room_bump_coverage_seq();
+DROP TRIGGER IF EXISTS agent_turns_bump_coverage_seq ON agent_turns;
+CREATE TRIGGER agent_turns_bump_coverage_seq BEFORE UPDATE ON agent_turns
+  FOR EACH ROW EXECUTE FUNCTION room_bump_coverage_seq();
+CREATE INDEX IF NOT EXISTS messages_room_coverage_seq_idx ON messages(room_id, coverage_seq);
+CREATE INDEX IF NOT EXISTS messages_room_transcript_idx ON messages(room_id, created_at DESC, id DESC)
+  WHERE presentation <> 'activity' OR durable_fact IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_turns_room_coverage_seq_idx ON agent_turns(room_id, coverage_seq);
+
 -- Institutional memory: server-owned evidence and live items. A daemon id
 -- records who processed a job; it is never an ownership or visibility axis.
 CREATE TABLE IF NOT EXISTS institutional_memory_jobs (

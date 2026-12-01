@@ -18,6 +18,8 @@ export type RoomLiveDelta =
       readonly version?: number;
       /** Present on deletion: the deck's next visible preview, or null. */
       readonly deckPreview?: ChatListItem['latestMessage'] | null;
+      /** Viewer-scoped resolved chat links for link tokens in this message. */
+      readonly chatLinks?: import('./chat-links.js').RoomChatLinks;
     }
   | {
       readonly type: 'turn-delta';
@@ -78,6 +80,8 @@ export type RoomView = {
   readonly cornerOwed?: boolean;
   /** People control whether agents may archive this corner. */
   readonly cornerLocked?: boolean;
+  /** Opaque viewer-and-room-scoped coverage watermark for deterministic live subscribe replay. */
+  readonly coverageWatermark?: string;
   readonly watchFilters: readonly SurfaceWatchFilter[];
 };
 

@@ -16,7 +16,7 @@ import type { ObjectService } from './object-service.js';
 import { phoneSetStarterOnboarding, phoneSetFreeAgents, phoneWithCommandTransaction, phoneApplyTrayDecisionCommand, phoneStopScheduledWorkCommand } from './phone/command-context.js';
 import { phoneOptionalEnrichment } from './phone/optional-enrichment.js';
 import { phoneCanReadRoom, phoneCanReadRooms, phoneRequireGrantAuthority, phoneRequireGitHub, phoneRequireIdentity, phoneRequireWorkspaceAgent, phoneRequireWorkspaceAgentRemover, phoneRequireWorkspaceMember, phoneHasRoomAccess, phoneAssertRoomIsWritable, phoneRequireRoomWorkspaceManager, phoneRequireHumanRoomWorkspaceManager, phoneRequireTopLevelChatMember, phoneRequireTopLevelRoom, phoneRequireWorkspaceManager, phoneRequireWorkspaceOwner } from './phone/access.js';
-import { phoneProjectCommittedLiveDelta, phoneReadLiveDelta, phoneReadLiveDeltas, phoneReadLiveBookmark, phoneLiveWorkspaceChange, phoneLivePersonChange, phoneLiveNeedsYou, phoneLiveDraftSnapshot, phoneReadWelcomeCards, phoneCompleteWelcomeCards, phoneLiveChatCornerStatus, phoneLiveReadState, phoneLiveRoomCommands, phoneLiveWorkflowRuns, phoneLiveStarPrompt } from './phone/live-reads.js';
+import { phoneProjectCommittedLiveDelta, phoneReadLiveDelta, phoneReadLiveDeltas, phoneReadLiveBookmark, phoneLiveWorkspaceChange, phoneLivePersonChange, phoneLiveNeedsYou, phoneLiveDraftSnapshot, phoneReadWelcomeCards, phoneCompleteWelcomeCards, phoneLiveChatCornerStatus, phoneLiveReadState, phoneLiveRoomCommands, phoneLiveRoomCoverage, phoneLiveWorkflowRuns, phoneLiveStarPrompt } from './phone/live-reads.js';
 import type { AttachmentFacts } from './phone/types.js';
 import type { PhoneArguments } from './phone/context.js';
 import { phoneReadWorkspaces, phoneReadWorkspace, phoneReadWorkspaceMembers } from './phone/workspaces.js';
@@ -167,6 +167,7 @@ export class PhoneService {
   async executeOperation<Name extends keyof PhoneOperationMap>(...args: PhoneArguments<typeof phoneExecuteOperation<Name>>): ReturnType<typeof phoneExecuteOperation<Name>> { return phoneExecuteOperation<Name>(this, ...args); }
   async liveReadState(...args: PhoneArguments<typeof phoneLiveReadState>): ReturnType<typeof phoneLiveReadState> { return phoneLiveReadState(this, ...args); }
   async liveRoomCommands(...args: PhoneArguments<typeof phoneLiveRoomCommands>): ReturnType<typeof phoneLiveRoomCommands> { return phoneLiveRoomCommands(this, ...args); }
+  async liveRoomCoverage(...args: PhoneArguments<typeof phoneLiveRoomCoverage>): ReturnType<typeof phoneLiveRoomCoverage> { return phoneLiveRoomCoverage(this, ...args); }
   async markRead(...args: PhoneArguments<typeof phoneMarkRead>): ReturnType<typeof phoneMarkRead> { return phoneMarkRead(this, ...args); }
   async markUnread(...args: PhoneArguments<typeof phoneMarkUnread>): ReturnType<typeof phoneMarkUnread> { return phoneMarkUnread(this, ...args); }
   async uploadMedia(...args: PhoneArguments<typeof phoneUploadMedia>): ReturnType<typeof phoneUploadMedia> { return phoneUploadMedia(this, ...args); }

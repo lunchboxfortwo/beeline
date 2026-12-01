@@ -914,6 +914,9 @@
           "invocation_id": "Current harness attempt identifies which session final may end this turn; a request can have multiple attempts.",
           "connection_epoch": "Recorded helper connection epoch at start; replacements interrupt only earlier executions.",
           "version": "Database write sequence orders committed turn projections across live delivery and covering reads; arrival order cannot recover it.",
+          "coverage_seq": "Lock-free global write sequence shared with messages for deterministic room subscribe catch-up replay; row timestamps cannot detect concurrent edits.",
+          "initial_coverage_seq": "First coverage_seq recorded on update so room watermark verification distinguishes ordinary edits from late MVCC commits.",
+          "prev_coverage_seq": "Immediately preceding coverage_seq recorded on update so room watermark sequence-sum verification stays exact when another turn advances above the watermark.",
           "ended_at": "when a turn ended; set by the turn's own status change, so idle timing never reads a mutable corner span",
           "startup_outcome": {
             "reason": "Retained without runtime use until the previous server drains during this rolling release.",
@@ -1949,6 +1952,9 @@
           "deleted_by": "existing before the registry; weekly audit reviews",
           "created_at": "existing before the registry; weekly audit reviews",
           "version": "existing before the registry; weekly audit reviews",
+          "coverage_seq": "Lock-free global write sequence shared with agent_turns for deterministic room subscribe catch-up replay; row timestamps cannot detect concurrent edits.",
+          "initial_coverage_seq": "First coverage_seq recorded on update so room watermark verification distinguishes ordinary message edits from late MVCC commits.",
+          "prev_coverage_seq": "Immediately preceding coverage_seq recorded on update so room watermark sequence-sum verification stays exact when another message is edited above the watermark.",
           "search_document": "existing before the registry; weekly audit reviews",
           "search_stem_document": "existing before the registry; weekly audit reviews",
           "event_cause_id": "existing before the registry; weekly audit reviews",
@@ -2011,7 +2017,12 @@
           "sha256": "existing before the registry; weekly audit reviews",
           "state": "existing before the registry; weekly audit reviews",
           "created_at": "existing before the registry; weekly audit reviews",
-          "expires_at": "existing before the registry; weekly audit reviews"
+          "expires_at": "existing before the registry; weekly audit reviews",
+          "width": "Intrinsic pixel width extracted asynchronously from uploaded bytes so clients reserve exact layout geometry without fetching full media.",
+          "height": "Intrinsic pixel height extracted asynchronously from uploaded bytes so clients reserve exact layout geometry without fetching full media.",
+          "thumbhash": "Compact base64 ThumbHash placeholder derived asynchronously from uploaded bytes so clients paint blurred previews before image download.",
+          "preview_object_id": "Reference to a bounded preview object generated asynchronously for oversized rasters or documents so transcripts avoid full downloads.",
+          "preview_failed_at": "Timestamp recorded on terminal preview decode failure so corrupt uploads never re-enter durable preview recovery or starve newer uploads."
         }
       },
       "operator_finance_snapshots": {

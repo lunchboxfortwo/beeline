@@ -1,4 +1,7 @@
+import { findChatLinkTokens } from '@beeline/api-contract/chat-links';
 import { phoneMessageColumns } from '../message-columns.js';
+import { openRoomWatermark, sealRoomWatermark } from '../room-watermark.js';
+import { phoneRoomChatLinks, type ChatLinkRoom } from './chat-links.js';
 import { projectSystemTranscript } from '../system-transcript.js';
 import { assetUrl, phoneIdentity as identity, type PhoneIdentityRow as IdentityRow } from '../phone-identity.js';
 import { workingTurnFreshSql } from '../agent-turn-end.js';
@@ -29,6 +32,18 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
 
 
 
+  const MARKDOWN_MESSAGE_LINK = /\]\(#beeline\/[^\s/()<>]+\/[0-9a-f]{64}\)/;
+
+  function messageHasChatLinkTokens(message: Pick<RoomViewMessage, 'text' | 'activity'>): boolean {
+    const hasInText = (text: string) =>
+      findChatLinkTokens(text).length > 0 || MARKDOWN_MESSAGE_LINK.test(text);
+    if (hasInText(message.text)) return true;
+    for (const item of message.activity ?? []) {
+      if (item.kind === 'output' && item.text && hasInText(item.text)) return true;
+    }
+    return false;
+  }
+
   /** Project a row the daemon's committing transaction already returned. The
    * socket subscription performed the Room access check; cross-process hints
    * still use readLiveDelta, which rechecks current membership. Attachments
@@ -49,11 +64,24 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
       facts = phoneAttachmentFacts(ctx, [message]);
       ctx.committedAttachmentFacts.set(committed.row, facts);
     }
+    let chatLinks;
+    if (viewerId && !message.deleted && messageHasChatLinkTokens(message)) {
+      const linkRoom = (
+        await ctx.database.query<ChatLinkRoom>(
+          `SELECT COALESCE(parent_id,id)::text root_id,workspace_id::text workspace_id FROM rooms WHERE id=$1`,
+          [roomId],
+        )
+      ).rows[0];
+      if (linkRoom) {
+        chatLinks = await phoneRoomChatLinks(ctx, linkRoom, [message], viewerId);
+      }
+    }
     return {
       type: 'message-delta',
       roomId,
       message: decorateAttachments([message], await facts)[0]!,
       ...(typeof committed.row.version === 'number' ? { version: committed.row.version } : {}),
+      ...(chatLinks ? { chatLinks } : {}),
     };
   }
 
@@ -144,6 +172,8 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
       await database.query<MessageRow & {
         authorized_viewers: string[];
         deck_latest_row: MessageRow | null;
+        chat_link_root_id: string;
+        chat_link_workspace_id: string;
       }>(
         `WITH authorized AS (
            SELECT member.identity_id FROM rooms room
@@ -160,6 +190,8 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
            ${reactionIdentitiesSql('message')} reaction_identities,
            ${replyPreviewSql('message')} reply_preview,
            ${taggedIdentityIdsSql('message')} tagged_ids,
+           COALESCE(room.parent_id,room.id)::text chat_link_root_id,
+           room.workspace_id::text chat_link_workspace_id,
            ARRAY(SELECT identity_id FROM authorized) authorized_viewers,
            CASE WHEN latest.id IS NOT NULL THEN to_jsonb(latest) || jsonb_build_object(
              'author_kind',preview_author.kind,'author_name',preview_author.name,
@@ -201,6 +233,11 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
       projectedMessage(row, ctx.publicOrigin),
     ]))[0]!;
     const facts = await ctx.attachmentFacts([base]);
+    const hasChatLinks = !row.deleted_at && messageHasChatLinkTokens(base);
+    const linkRoom: ChatLinkRoom = {
+      root_id: row.chat_link_root_id,
+      workspace_id: row.chat_link_workspace_id,
+    };
     for (const viewer of row.authorized_viewers) {
       if (row.card_type === 'repository-onboarding' &&
         (readRepositoryOnboardingCard(row.card)?.requesterId !== viewer)) continue;
@@ -209,10 +246,14 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
         ? projectedMessage(reviveDates(row.deck_latest_row, ['created_at', 'deleted_at']), ctx.publicOrigin, viewer) : null;
       const message = { ...projectedMessage(row, ctx.publicOrigin, viewer),
         ...(base.daemonFact ? { daemonFact: base.daemonFact } : {}) };
+      const chatLinks = hasChatLinks
+        ? await phoneRoomChatLinks(ctx, linkRoom, [message], viewer)
+        : undefined;
       deltas.set(viewer, {
         type: 'message-delta', roomId,
         message: decorateAttachments([message], facts)[0]!,
         ...(typeof row.version === 'number' ? { version: row.version } : {}),
+        ...(chatLinks ? { chatLinks } : {}),
         ...(row.deleted_at ? { deckPreview: preview ? {
           ...preview,
           ...(row.deck_latest_row?.tagged_ids?.includes(viewer) ? { mentionsViewer: true as const } : {}),
@@ -480,6 +521,293 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
     return phoneProjectPendingAgentCommands(ctx, rows.rows);
   }
 
+
+  const WATERMARK_REPLAY_LIMIT = 50;
+
+  export interface RoomCoverageCatchup {
+    readonly coverageWatermark: string;
+    readonly gap: boolean;
+    readonly deltas: readonly RoomLiveDelta[];
+  }
+
+  /**
+   * Seal the Room's current viewer-scoped coverage watermark and, when a
+   * `sinceWatermark` is presented, replay committed message/turn changes in
+   * `(token.seq .. currentSeq]` if the token verifies, pre-seq visibility
+   * matches (no out-of-order MVCC commit), and at most 50 rows changed.
+   */
+  export async function phoneLiveRoomCoverage(
+    ctx: PhoneContext,
+    roomId: string,
+    viewerId: string,
+    sinceWatermark?: unknown,
+  ): Promise<RoomCoverageCatchup | null> {
+    const wantsReplay = sinceWatermark !== undefined;
+    const token =
+      wantsReplay && typeof sinceWatermark === 'string'
+        ? openRoomWatermark(sinceWatermark, roomId, viewerId)
+        : null;
+
+    if (!token) {
+      const row = (
+        await ctx.database.query<{
+          seq: string;
+          visible_count: number;
+          tail_id: string | null;
+          msg_seq_sum: string;
+          turn_count: number;
+          turn_seq_sum: string;
+        }>(
+          `WITH authorized AS (
+             SELECT room.id FROM rooms room
+             JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
+               AND room_member.identity_id=$2 AND room_member.removed_at IS NULL
+             JOIN memberships workspace_member ON workspace_member.workspace_id=room.workspace_id
+               AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
+               AND workspace_member.removed_at IS NULL
+             WHERE room.id=$1
+           ), msg_cov AS (
+             SELECT count(*)::integer AS visible_count,
+                    COALESCE(SUM(m.coverage_seq), 0)::text AS msg_seq_sum
+             FROM messages m
+             WHERE EXISTS(SELECT 1 FROM authorized)
+               AND m.room_id=$1
+               AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
+               AND ${visibleMessageSql('m')}
+           ), turn_cov AS (
+             SELECT count(*)::integer AS turn_count,
+                    COALESCE(SUM(t.coverage_seq), 0)::text AS turn_seq_sum
+             FROM agent_turns t
+             WHERE EXISTS(SELECT 1 FROM authorized)
+               AND t.room_id=$1
+           )
+           SELECT
+             GREATEST(
+               COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=$1), 0),
+               COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=$1), 0)
+             )::text AS seq,
+             msg_cov.visible_count,
+             msg_cov.msg_seq_sum,
+             (SELECT m.id FROM messages m
+              WHERE m.room_id=$1
+                AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
+                AND ${visibleMessageSql('m')}
+              ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS tail_id,
+             turn_cov.turn_count,
+             turn_cov.turn_seq_sum
+           FROM authorized, msg_cov, turn_cov`,
+          [roomId, viewerId],
+        )
+      ).rows[0];
+      if (!row) return null;
+      const coverageWatermark = sealRoomWatermark(
+        {
+          v: 1,
+          seq: Number(row.seq),
+          visibleCount: row.visible_count,
+          tailId: row.tail_id,
+          msgSeqSum: row.msg_seq_sum,
+          turnCount: row.turn_count,
+          turnSeqSum: row.turn_seq_sum,
+        },
+        roomId,
+        viewerId,
+      );
+      return { coverageWatermark, gap: wantsReplay, deltas: [] };
+    }
+
+    const row = (
+      await ctx.database.query<{
+        seq: string;
+        visible_count: number;
+        tail_id: string | null;
+        msg_seq_sum: string;
+        turn_count: number;
+        turn_seq_sum: string;
+        pre_visible_count: number;
+        pre_tail_id: string | null;
+        reconstructed_msg_seq_sum: string;
+        multi_edited_pre_messages: number;
+        pre_turn_count: number;
+        reconstructed_turn_seq_sum: string;
+        multi_edited_pre_turns: number;
+        changed: Array<{
+          kind: 'message' | 'turn';
+          coverage_seq: string;
+          message_id: string | null;
+          agent_id: string | null;
+          request_id: string | null;
+        }>;
+      }>(
+        `WITH authorized AS (
+           SELECT room.id FROM rooms room
+           JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
+             AND room_member.identity_id=$2 AND room_member.removed_at IS NULL
+           JOIN memberships workspace_member ON workspace_member.workspace_id=room.workspace_id
+             AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
+             AND workspace_member.removed_at IS NULL
+           WHERE room.id=$1
+         ), current_seq AS (
+           SELECT GREATEST(
+             COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=$1), 0),
+             COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=$1), 0)
+           ) AS seq
+         ), msg_cov AS (
+           SELECT
+             count(*)::integer AS visible_count,
+             COALESCE(SUM(m.coverage_seq), 0)::text AS msg_seq_sum,
+             count(*) FILTER (
+               WHERE COALESCE(m.initial_coverage_seq, m.coverage_seq) <= $3::bigint
+             )::integer AS pre_visible_count,
+             COALESCE(SUM(
+               CASE
+                 WHEN m.coverage_seq <= $3::bigint THEN m.coverage_seq
+                 WHEN m.initial_coverage_seq IS NOT NULL
+                   AND m.initial_coverage_seq <= $3::bigint
+                   AND m.prev_coverage_seq IS NOT NULL
+                   AND m.prev_coverage_seq <= $3::bigint THEN m.prev_coverage_seq
+                 ELSE 0
+               END
+             ), 0)::text AS reconstructed_msg_seq_sum,
+             count(*) FILTER (
+               WHERE m.initial_coverage_seq IS NOT NULL
+                 AND m.initial_coverage_seq <= $3::bigint
+                 AND m.coverage_seq > $3::bigint
+                 AND (m.prev_coverage_seq IS NULL OR m.prev_coverage_seq > $3::bigint)
+             )::integer AS multi_edited_pre_messages
+           FROM messages m
+           WHERE EXISTS(SELECT 1 FROM authorized)
+             AND m.room_id=$1
+             AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
+             AND ${visibleMessageSql('m')}
+         ), turn_cov AS (
+           SELECT
+             count(*)::integer AS turn_count,
+             COALESCE(SUM(t.coverage_seq), 0)::text AS turn_seq_sum,
+             count(*) FILTER (
+               WHERE COALESCE(t.initial_coverage_seq, t.coverage_seq) <= $3::bigint
+             )::integer AS pre_turn_count,
+             COALESCE(SUM(
+               CASE
+                 WHEN t.coverage_seq <= $3::bigint THEN t.coverage_seq
+                 WHEN t.initial_coverage_seq IS NOT NULL
+                   AND t.initial_coverage_seq <= $3::bigint
+                   AND t.prev_coverage_seq IS NOT NULL
+                   AND t.prev_coverage_seq <= $3::bigint THEN t.prev_coverage_seq
+                 ELSE 0
+               END
+             ), 0)::text AS reconstructed_turn_seq_sum,
+             count(*) FILTER (
+               WHERE t.initial_coverage_seq IS NOT NULL
+                 AND t.initial_coverage_seq <= $3::bigint
+                 AND t.coverage_seq > $3::bigint
+                 AND (t.prev_coverage_seq IS NULL OR t.prev_coverage_seq > $3::bigint)
+             )::integer AS multi_edited_pre_turns
+           FROM agent_turns t
+           WHERE EXISTS(SELECT 1 FROM authorized)
+             AND t.room_id=$1
+         ), changed AS (
+           SELECT kind, coverage_seq, message_id, agent_id, request_id
+           FROM (
+             (SELECT 'message'::text AS kind, m.coverage_seq, m.id AS message_id,
+                     NULL::text AS agent_id, NULL::text AS request_id
+              FROM messages m, current_seq cs
+              WHERE EXISTS(SELECT 1 FROM authorized)
+                AND m.room_id=$1 AND m.coverage_seq > $3::bigint AND m.coverage_seq <= cs.seq
+              ORDER BY m.coverage_seq ASC
+              LIMIT ${WATERMARK_REPLAY_LIMIT + 1})
+             UNION ALL
+             (SELECT 'turn'::text AS kind, t.coverage_seq, NULL::text AS message_id,
+                     t.agent_id, t.request_id
+              FROM agent_turns t, current_seq cs
+              WHERE EXISTS(SELECT 1 FROM authorized)
+                AND t.room_id=$1 AND t.coverage_seq > $3::bigint AND t.coverage_seq <= cs.seq
+              ORDER BY t.coverage_seq ASC
+              LIMIT ${WATERMARK_REPLAY_LIMIT + 1})
+           ) combined
+           ORDER BY combined.coverage_seq ASC
+           LIMIT ${WATERMARK_REPLAY_LIMIT + 1}
+         )
+         SELECT
+           cs.seq::text AS seq,
+           msg_cov.visible_count,
+           msg_cov.msg_seq_sum,
+           (SELECT m.id FROM messages m
+            WHERE m.room_id=$1
+              AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
+              AND ${visibleMessageSql('m')}
+            ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS tail_id,
+           turn_cov.turn_count,
+           turn_cov.turn_seq_sum,
+           msg_cov.pre_visible_count,
+           (SELECT m.id FROM messages m
+            WHERE m.room_id=$1
+              AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
+              AND ${visibleMessageSql('m')}
+              AND COALESCE(m.initial_coverage_seq, m.coverage_seq) <= $3::bigint
+            ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS pre_tail_id,
+           msg_cov.reconstructed_msg_seq_sum,
+           msg_cov.multi_edited_pre_messages,
+           turn_cov.pre_turn_count,
+           turn_cov.reconstructed_turn_seq_sum,
+           turn_cov.multi_edited_pre_turns,
+           COALESCE((SELECT jsonb_agg(jsonb_build_object(
+             'kind', c.kind,
+             'coverage_seq', c.coverage_seq::text,
+             'message_id', c.message_id,
+             'agent_id', c.agent_id,
+             'request_id', c.request_id
+           ) ORDER BY c.coverage_seq ASC) FROM changed c), '[]'::jsonb) AS changed
+         FROM authorized, current_seq cs, msg_cov, turn_cov`,
+        [roomId, viewerId, String(token.seq)],
+      )
+    ).rows[0];
+    if (!row) return null;
+    const currentSeq = Number(row.seq);
+    const coverageWatermark = sealRoomWatermark(
+      {
+        v: 1,
+        seq: currentSeq,
+        visibleCount: row.visible_count,
+        tailId: row.tail_id,
+        msgSeqSum: row.msg_seq_sum,
+        turnCount: row.turn_count,
+        turnSeqSum: row.turn_seq_sum,
+      },
+      roomId,
+      viewerId,
+    );
+    const messagePreMismatch =
+      row.pre_visible_count !== token.visibleCount ||
+      row.pre_tail_id !== token.tailId ||
+      row.multi_edited_pre_messages > 0 ||
+      row.reconstructed_msg_seq_sum !== token.msgSeqSum;
+    const turnPreMismatch =
+      row.pre_turn_count !== token.turnCount ||
+      row.multi_edited_pre_turns > 0 ||
+      row.reconstructed_turn_seq_sum !== token.turnSeqSum;
+    if (
+      token.seq > currentSeq ||
+      messagePreMismatch ||
+      turnPreMismatch ||
+      row.changed.length > WATERMARK_REPLAY_LIMIT
+    ) {
+      return { coverageWatermark, gap: true, deltas: [] };
+    }
+    const deltas: RoomLiveDelta[] = [];
+    for (const entry of row.changed) {
+      const target =
+        entry.kind === 'message' && entry.message_id
+          ? ({ type: 'message' as const, messageId: entry.message_id })
+          : entry.kind === 'turn' && entry.agent_id && entry.request_id
+            ? ({ type: 'turn' as const, agentId: entry.agent_id, requestId: entry.request_id })
+            : null;
+      if (!target) continue;
+      const delta = await phoneReadLiveDelta(ctx, roomId, viewerId, target);
+      if (delta) deltas.push(delta);
+    }
+    return { coverageWatermark, gap: false, deltas };
+  }
 
   /** The workflow card's compact, authorized companion for a live delta. */
   export async function phoneLiveWorkflowRuns(ctx: PhoneContext, roomId: string, viewerId: string) {

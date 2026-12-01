@@ -2,7 +2,7 @@ import { captureServerError, withSentryUser } from "./sentry.js";
 import type { WebSocket } from "ws";
 import type { DaemonLiveDependencies } from "./daemon-live.js";
 import type { LiveEvent, LiveTrace } from "./live.js";
-import { type RoomLiveDelta, type MessageBookmarkView, offscreenMessageFits, projectSidebarPreview, readSidebarPreview } from "@beeline/api-contract/phone";
+import { type PhoneSubscribeFrame, type PhoneSubscribedFrame, type RoomLiveDelta, type MessageBookmarkView, offscreenMessageFits, projectSidebarPreview, readSidebarPreview } from "@beeline/api-contract/phone";
 import { PhoneViewing } from "./phone-viewing.js";
 import type { IncomingMessage } from "node:http";
 import { phoneLiveOutput } from "./phone-live-output.js";
@@ -363,22 +363,29 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
             return;
           }
           if (item.type === 'subscribe') {
-            const requestedRoomIds = Array.isArray(item.roomIds)
+            const subscribeFrame = item as Partial<PhoneSubscribeFrame>;
+            const requestedRoomIds = Array.isArray(subscribeFrame.roomIds)
               ? [
                   ...new Set(
-                    (item.roomIds as unknown[]).filter(
+                    (subscribeFrame.roomIds as unknown[]).filter(
                       (id): id is string => typeof id === 'string' && id.length > 0,
                     ),
                   ),
                 ]
-              : typeof item.roomId === 'string'
-                ? [item.roomId]
+              : typeof subscribeFrame.roomId === 'string'
+                ? [subscribeFrame.roomId]
                 : [];
             if (requestedRoomIds.length === 0) return;
             const readableRooms = await ctx.options.phone.canReadRooms(
               requestedRoomIds,
               principal.identityId,
             );
+            const sinceWatermarks =
+              subscribeFrame.sinceWatermarks &&
+              typeof subscribeFrame.sinceWatermarks === 'object' &&
+              !Array.isArray(subscribeFrame.sinceWatermarks)
+                ? (subscribeFrame.sinceWatermarks as Record<string, unknown>)
+                : undefined;
             for (const roomId of requestedRoomIds) {
               if (!readableRooms.has(roomId)) continue;
               const newSubscription = !releases.has(roomId);
@@ -574,7 +581,74 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
                     .finally(() => endRowRead(rowKey));
               };
               releases.set(roomId, ctx.options.live.subscribe(roomId, forwardEvent));
-              sendLive(JSON.stringify({ type: 'subscribed', roomId }));
+              const replayRequested =
+                item.roomStateProjections === true &&
+                sinceWatermarks !== undefined &&
+                Object.prototype.hasOwnProperty.call(sinceWatermarks, roomId) &&
+                sinceWatermarks[roomId] !== undefined;
+              let coverageWatermark: string | undefined;
+              if (typeof ctx.options.phone.liveRoomCoverage === 'function') {
+                try {
+                  const catchup = await ctx.options.phone.liveRoomCoverage(
+                    roomId,
+                    principal.identityId,
+                    replayRequested ? sinceWatermarks[roomId] : undefined,
+                  );
+                  if (!catchup) {
+                    releases.get(roomId)?.();
+                    releases.delete(roomId);
+                    continue;
+                  }
+                  if (client.readyState !== client.OPEN) return;
+                  coverageWatermark = catchup.coverageWatermark;
+                  if (catchup.gap) {
+                    sendLive(JSON.stringify({ type: 'invalidate', roomId, reason: 'watermark-gap' }));
+                  } else {
+                    for (const delta of catchup.deltas) {
+                      const rowKey = delta.type === 'message-delta'
+                        ? `${roomId}:message:${delta.message.id}`
+                        : `${roomId}:turn:${delta.turn.agentPubkey}`;
+                      const order =
+                        delta.type === 'message-delta' && delta.version !== undefined
+                          ? { version: delta.version }
+                          : delta.type === 'turn-delta' && delta.turn.version !== undefined
+                            ? { version: delta.turn.version }
+                            : undefined;
+                      if (!admitRow(rowKey, order,
+                        createHash('sha256').update(JSON.stringify(delta)).digest('hex')))
+                        continue;
+                      const sidebarOnly = previewRooms.has(roomId) && !viewedRooms.has(roomId);
+                      let wireDelta: object = delta;
+                      if (sidebarOnly && delta.type === 'message-delta' &&
+                          !offscreenMessageFits(delta)) {
+                        const preview = delta.message.voiceCall ? null
+                          : projectSidebarPreview(delta, principal.identityId);
+                        wireDelta = preview && readSidebarPreview(preview)
+                          ? preview
+                          : { type: 'invalidate', roomId, reason: 'watermark-gap' };
+                      }
+                      sendLive(JSON.stringify(wireDelta));
+                    }
+                  }
+                } catch (error) {
+                  console.error(
+                    '[live] coverage watermark catch-up failed',
+                    error instanceof Error ? error.message : String(error),
+                  );
+                  if (replayRequested && client.readyState === client.OPEN) {
+                    sendLive(JSON.stringify({ type: 'invalidate', roomId, reason: 'watermark-gap' }));
+                  }
+                }
+              } else if (replayRequested && client.readyState === client.OPEN) {
+                sendLive(JSON.stringify({ type: 'invalidate', roomId, reason: 'watermark-gap' }));
+              }
+              if (client.readyState !== client.OPEN) return;
+              const subscribedFrame: PhoneSubscribedFrame = {
+                type: 'subscribed',
+                roomId,
+                ...(coverageWatermark ? { coverageWatermark } : {}),
+              };
+              sendLive(JSON.stringify(subscribedFrame));
               // Focus already holds pushes, even before a Room subscription.
               // Request a fresh baseline in case the helper has sent one already.
               if (helperOverlayEnabled() && newSubscription && viewedRooms.has(roomId)) {

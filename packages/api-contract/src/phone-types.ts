@@ -23,6 +23,7 @@ export interface AttachmentReference {
   size: number;
   sha256?: string;
   thumbnailUrl?: string;
+  thumbhash?: string;
   width?: number;
   height?: number;
   /** Object-storage artifact facts, stamped by the server projection

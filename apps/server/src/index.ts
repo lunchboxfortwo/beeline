@@ -55,6 +55,7 @@ import { createApnsPushSender } from './apns-push.js';
 import { createBeelineServer, DEFAULT_MEDIA_MAXIMUM_BYTES } from './server.js';
 import { objectStorageFromEnv } from './object-storage.js';
 import { ObjectService } from './object-service.js';
+import { ObjectPreviewScheduler } from './object-preview-worker.js';
 import { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
 import type { GitHubWebhookClaim } from './github-webhook-claim.js';
 import { GitHubOperations } from './github-operations.js';
@@ -299,6 +300,13 @@ async function main() {
     publicOrigin,
     mediaExpiryMediaMaximumBytes,
   );
+  const objectPreview = new ObjectPreviewScheduler(
+    jobsDatabase,
+    objectStorage,
+    objectService,
+    live,
+  );
+  objectService.setPreviewScheduler(objectPreview);
   const composio = process.env.BEELINE_COMPOSIO_API_KEY
     ? new ComposioApps(process.env.BEELINE_COMPOSIO_API_KEY)
     : undefined;
@@ -582,6 +590,7 @@ async function main() {
     scheduleClock.stop();
     stopFreeAgentWake?.();
     await voice?.close();
+    await objectPreview.close();
     await connectionPresence.stop();
     await liveListener.stop();
     await stopOperationOutcomes();

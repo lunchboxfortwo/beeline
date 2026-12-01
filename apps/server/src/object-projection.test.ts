@@ -77,9 +77,11 @@ describe('artifact attachment projection', () => {
       for (const view of [await phone.readRoom(ROOM, VIEWER), await phone.readHistory(ROOM, VIEWER)]) {
         const message = view?.messages.find((row) => row.text === 'here');
         expect(message?.attachments).toMatchObject([
-          { kind: 'artifact', title: 'Mock Page', author: 'hoots', mimeType: 'text/html', size: artifact.size },
-          { kind: 'artifact', title: 'desktop-drift-fixture.png', author: 'lunchboxfortwo', mimeType: 'image/png', size: shared.size },
+          { kind: 'artifact', title: 'Mock Page', author: 'hoots', mimeType: 'text/html', size: artifact.size, sha256: artifact.sha256 },
+          { name: 'desktop-drift-fixture.png', author: 'lunchboxfortwo', mimeType: 'image/png', size: shared.size, sha256: shared.sha256 },
         ]);
+        expect(message?.attachments?.[1]).not.toHaveProperty('kind');
+        expect(message?.attachments?.[1]).not.toHaveProperty('title');
       }
     } finally {
       await database.close();

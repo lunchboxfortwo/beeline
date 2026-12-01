@@ -156,9 +156,9 @@ export function withAttachmentExpiry<Message extends RoomViewMessage>(
 
 
 /**
- * Stamp artifact-card facts onto attachments whose media id names a ready
- * object row alongside the mime and size the attachment already carries.
- * Artifact titles come from the object. Media shares keep their message names.
+ * Stamp ready object metadata (sha256, dimensions, thumbhash, preview thumbnailUrl,
+ * mimeType, size, author) onto attachments for both media and artifact rows, while
+ * keeping `kind: 'artifact'` and object `title` strictly for `kind === 'artifact'`.
  */
 export function withArtifactFacts<Message extends RoomViewMessage>(
   messages: readonly Message[],
@@ -170,9 +170,14 @@ export function withArtifactFacts<Message extends RoomViewMessage>(
     const attachments = message.attachments.map((attachment) => {
       const id = mediaIdFromUrl(attachment.url);
       const artifact = id ? artifacts.get(id) : undefined;
-      return artifact
-        ? { ...attachment, ...artifact, title: artifact.title ?? attachment.title ?? attachment.name }
-        : attachment;
+      if (!artifact) return attachment;
+      return {
+        ...attachment,
+        ...artifact,
+        ...(artifact.kind === 'artifact'
+          ? { title: artifact.title ?? attachment.title ?? attachment.name }
+          : {}),
+      };
     });
     return attachments.some((attachment, index) => attachment !== message.attachments![index])
       ? { ...message, attachments }
