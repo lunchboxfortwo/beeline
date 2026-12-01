@@ -6,7 +6,7 @@ import { requestMessageJump } from '@/buzz/transcript-scroll-controller';
 import { unreadLineSpent } from '@/buzz/unread-line-ticket';
 import { boundaryRowIndex } from '@/buzz/room-new-message-boundary';
 import { hostRowIndex } from '@/buzz/room-message-store';
-import type { TranscriptLanding } from '@/buzz/room-send-list';
+import type { TranscriptLanding } from '@/buzz/transcript-landing';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = [

@@ -24,6 +24,7 @@ import { YStack } from 'tamagui';
 import { AndroidChatScrollView, IOSChatScrollView, hasAndroidChatChrome } from '@/ui/grammar-chat-keyboard';
 import { ContainedList } from '@/ui/grammar';
 import { normalizeContentContainerStyle } from './room-send-list-layout';
+import { isScrollKey, type TranscriptLanding } from './transcript-landing';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import { hasCardBody, isPillMessage } from './transcript-pills';
 
@@ -115,13 +116,6 @@ export class RoomSendPreview {
 
 export type RoomSendListRowLayout = { y: number; height: number };
 
-/**
- * Where a chat open lands: the newest end, or the row with this id (the unread
- * boundary row or a linked message). It is never an index; the row is found
- * in the current rows on every pass.
- */
-export type TranscriptLanding = { kind: 'tail' } | { kind: 'message'; id: string };
-
 export type RoomSendListScrollMeta = {
   /** True when the reported tail gap comes from content growth, viewport shrink,
    * or IME/MVCP settlement while pinned rather than a reader upward scroll. */
@@ -207,14 +201,6 @@ const MVCP_CONFIG = {
   disabled: false,
   startRenderingFromBottom: false,
 } as const;
-
-const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
-
-/** Whether a web key event scrolls the focused list (the reader scrolling by keyboard). */
-export function isScrollKey(event: unknown): boolean {
-  const key = (event as { key?: unknown } | null)?.key;
-  return typeof key === 'string' && SCROLL_KEYS.has(key);
-}
 
 function renderSlot(
   slot: React.ComponentType<any> | React.ReactElement | null | undefined,
@@ -756,15 +742,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     ],
   );
 
-  const cancelOpeningScroll = endLanding;
-
   const handleScrollBeginDrag = useCallback((event: ListScrollEvent) => {
     userGesturingRef.current = true;
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
-    cancelOpeningScroll();
+    endLanding();
     callbacksRef.current.onScrollBeginDrag?.(event);
-  }, [cancelOpeningScroll]);
+  }, [endLanding]);
 
   const handleScrollEndDrag = useCallback(
     (event: ListScrollEvent) => {
@@ -790,21 +774,21 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const handleWheel = useCallback((event: unknown) => {
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
-    cancelOpeningScroll();
+    endLanding();
     callbacksRef.current.onWheel?.(event);
-  }, [cancelOpeningScroll]);
+  }, [endLanding]);
 
   const handleTouchMove = useCallback((event: unknown) => {
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
-    cancelOpeningScroll();
+    endLanding();
     callbacksRef.current.onTouchMove?.(event);
-  }, [cancelOpeningScroll]);
+  }, [endLanding]);
 
   const handleKeyDown = useCallback((event: unknown) => {
-    if (isScrollKey(event)) cancelOpeningScroll();
+    if (isScrollKey(event)) endLanding();
     callbacksRef.current.onKeyDown?.(event);
-  }, [cancelOpeningScroll]);
+  }, [endLanding]);
 
   const handleStartReached = useCallback(() => {
     callbacksRef.current.onStartReached?.();
