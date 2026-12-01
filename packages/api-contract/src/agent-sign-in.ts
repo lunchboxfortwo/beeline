@@ -26,13 +26,13 @@ export const AGENT_SIGN_IN_HARNESSES = [
   'opencode',
   'pi',
   'goose',
+  'antigravity',
 ] as const;
 export type AgentSignInHarness = (typeof AGENT_SIGN_IN_HARNESSES)[number];
 
 /**
  * Harnesses `beeline connect` offers and the connect routes accept, in the
- * CLI's auto-detect order. Wider than `AGENT_SIGN_IN_HARNESSES`: Antigravity
- * connects with its own local sign-in and has no Room `/login` flow.
+ * CLI's auto-detect order.
  */
 export const AGENT_CONNECT_HARNESSES = [
   'codex',
@@ -57,7 +57,7 @@ export type AgentSignInKeyProvider = (typeof AGENT_SIGN_IN_KEY_PROVIDERS)[number
 
 /**
  * The four ways a harness signs in:
- * - `paste-code`: open a link, paste the code it shows back (Claude Code);
+ * - `paste-code`: open a link, paste the code it shows back (Claude Code, Antigravity);
  * - `device-code`: open a link, type the card's code there (Codex, Grok);
  * - `approve-wait`: open a link and approve; nothing comes back (Cursor);
  * - `api-key`: paste a provider key (Pi, Goose, OpenCode).
@@ -137,10 +137,15 @@ export type AgentSignInCardView = {
   readonly errorMessage?: string;
 };
 
-/** The owner pastes a code or key into the sign-in card `messageId`. */
-export type CompleteAgentSignInInput = {
+/** The owner starts an on-demand sign-in from the Room card. */
+export type StartAgentSignInInput = {
   readonly roomId: string;
   readonly messageId: string;
+};
+export type StartAgentSignInResult = { readonly authorizeUrl: string };
+
+/** The owner pastes a code or key into the sign-in card `messageId`. */
+export type CompleteAgentSignInInput = StartAgentSignInInput & {
   readonly code: string;
 };
 export type CompleteAgentSignInResult = { readonly signedIn: true };
@@ -154,6 +159,7 @@ export const AGENT_SIGN_IN_SERVICE_LABELS: Record<AgentSignInHarness, string> = 
   opencode: systemMessage("agent-sign-in.its-provider"),
   pi: systemMessage("agent-sign-in.its-provider"),
   goose: systemMessage("agent-sign-in.its-provider"),
+  antigravity: systemMessage("agent-sign-in.antigravity"),
 };
 
 export const AGENT_SIGN_IN_PROVIDER_LABELS: Record<AgentSignInKeyProvider, string> = {
@@ -167,7 +173,7 @@ export const AGENT_SIGN_IN_PROVIDER_LABELS: Record<AgentSignInKeyProvider, strin
 /** Wire card kinds, also consumed by phone clients that cannot load helper code. */
 export const AGENT_SIGN_IN_KINDS: Readonly<Record<AgentSignInHarness, AgentSignInKind>> = {
   claude: 'paste-code', codex: 'device-code', grok: 'device-code', cursor: 'approve-wait',
-  opencode: 'api-key', pi: 'api-key', goose: 'api-key',
+  opencode: 'api-key', pi: 'api-key', goose: 'api-key', antigravity: 'paste-code',
 };
 
 /** Harnesses that sign in with a provider API key rather than a login page. */

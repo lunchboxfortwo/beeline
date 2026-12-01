@@ -34,12 +34,14 @@ const failed = (requestId: string, reasonKind: 'not-signed-in' | 'allowance-spen
 const rows = async () => (await database.query<{ id: string; text: string; presentation: string; card_type: string | null; status: string | null; author_id: string }>(
   `SELECT id,text,presentation,card_type,card->>'status' status,author_id FROM messages WHERE room_id=$1 ORDER BY created_at,id`, [ROOM])).rows;
 
-it('shows one sign-in card, never a card plus a line, and reuses it in place', async () => {
+it.each(['claude', 'antigravity'])('shows one %s sign-in card and reuses it in place', async (harness) => {
+  await database.query('UPDATE agents SET harness=$2 WHERE agent_id=$1', [AGENT, harness]);
   await failed('turn-1', 'not-signed-in', 'Authentication required: the agent needs to sign in again');
-  // The helper is offline here, so starting the sign-in settles the same card.
-  await vi.waitFor(async () => expect((await rows())[0]?.status).toBe('failed'));
+  // Antigravity waits for the button; the other harness tries its offline helper.
+  const expectedStatus = harness === 'antigravity' ? 'pending' : 'failed';
+  await vi.waitFor(async () => expect((await rows())[0]?.status).toBe(expectedStatus));
   await failed('turn-2', 'not-signed-in', 'Authentication required: the agent needs to sign in again');
-  await vi.waitFor(async () => expect((await rows())[0]?.status).toBe('failed'));
+  await vi.waitFor(async () => expect((await rows())[0]?.status).toBe(expectedStatus));
   const shown = await rows();
   expect(shown).toHaveLength(1);
   expect(shown[0]).toMatchObject({ text: '@clara needs to sign in', presentation: 'card', card_type: 'agent-sign-in' });

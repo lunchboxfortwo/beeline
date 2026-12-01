@@ -9,7 +9,7 @@ import type { AgentGrantDecision, AgentGrantStatus } from './agent-grants.js';
 import type { ChoiceStatus, ChoiceOptionInput } from './room-choices.js';
 import type { AgentAccessPolicy } from './agent-access.js';
 import type { PushLevel } from './push-level.js';
-import type { CompleteAgentSignInInput, CompleteAgentSignInResult } from './agent-sign-in.js';
+import type { CompleteAgentSignInInput, CompleteAgentSignInResult, StartAgentSignInInput, StartAgentSignInResult } from './agent-sign-in.js';
 import type { UsageRefreshOutcome } from './agent-usage.js';
 import type {
   WorkflowReadContract,
@@ -213,6 +213,7 @@ export type PhoneOperationMap = PhoneRouteOperationMap & {
   refreshAgentModelCatalog: { input: WorkspaceAgentInput; output: void };
   /** Owner-only: relay the code pasted into an `@agent /login` card to the agent's machine. */
   completeAgentSignIn: { input: CompleteAgentSignInInput; output: CompleteAgentSignInResult };
+  startAgentSignIn: { input: StartAgentSignInInput; output: StartAgentSignInResult };
   updateAgentYolo: { input: UpdateAgentYoloInput; output: AgentDetailView };
   updateAgentWake: { input: WorkspaceAgentInput & { readonly url: string; readonly key?: string }; output: AgentDetailView };
   updateAgentAccessPolicy: { input: UpdateAgentAccessPolicyInput; output: AgentDetailView };

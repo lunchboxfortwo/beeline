@@ -4,7 +4,7 @@ import { sharedSquireMcpClient } from './squire-mcp-client.js';
 import { executableOnPath, requireInstalledAgentProgram } from './agent-command.js';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { loadBodyConfig } from './config.js';
+import { bodyAgentCommand, loadBodyConfig } from './config.js';
 import { formatAgentCommand } from './agent-command.js';
 import { LEGACY_ACCESS_POLICY } from './access-policy.js';
 import { syncAgentModelCatalog } from './model-catalog-sync.js';
@@ -327,6 +327,7 @@ export async function runAgentRuntime(
             harness: signInHarness,
             operatorHome: config.operatorHome ?? homedir(),
             agentEnv: config.agentEnv,
+            antigravityCommand: () => bodyAgentCommand(config),
             ...(runtime.llmEnvFile ? { llmEnvFile: runtime.llmEnvFile } : {}),
             model: async () => (await daemonApi.execute('getAgentConfiguration', { agentId })).model ?? config.modelSelection?.model,
             onResult: (attemptId, result) =>

@@ -20,6 +20,8 @@ import {
   type AgentSignInLink,
   type CompleteAgentSignInResult,
   type ReportAgentSignInInput,
+  type StartAgentSignInInput,
+  type StartAgentSignInResult,
 } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
 import type { LiveEvent, LiveHub } from './live.js';
@@ -160,6 +162,7 @@ export async function completeAgentSignIn(
 type StoredCard = {
   agentId: string;
   ownerId: string;
+  harness: string;
   status: string;
   kind?: string;
   sourceMessageId?: string;
@@ -168,23 +171,26 @@ type StoredCard = {
 
 async function settleCard(
   database: Pick<SqlDatabase, 'query'>,
-  where: { readonly messageId: string; readonly agentId?: string; readonly attemptId?: string },
+  where: { readonly messageId: string; readonly agentId?: string; readonly attemptId?: string; readonly status?: string },
   patch: Record<string, string | number>,
   clearError: boolean,
-): Promise<void> {
-  await database.query(
+): Promise<boolean> {
+  const updated = await database.query(
     `UPDATE messages SET card=(CASE WHEN $3 THEN card-'errorMessage' ELSE card END)||$2::jsonb
      WHERE id=$1 AND card_type='${CARD_TYPE}' AND card->>'status'<>'signed-in'
        AND ($4::text IS NULL OR card->>'agentId'=$4)
-       AND ($5::text IS NULL OR card->>'attemptId'=$5)`,
+       AND ($5::text IS NULL OR card->>'attemptId'=$5)
+       AND ($6::text IS NULL OR card->>'status'=$6)`,
     [
       where.messageId,
       JSON.stringify(patch),
       clearError,
       where.agentId ?? null,
       where.attemptId ?? null,
+      where.status ?? null,
     ],
   );
+  return Boolean(updated.rowCount);
 }
 
 function failureText(error: unknown): string {
@@ -248,7 +254,8 @@ export async function beginAgentSignInCards(
 ): Promise<void> {
   const cards = await database.query<{ id: string; card: StoredCard }>(
     `SELECT id,card FROM messages WHERE room_id=$1 AND card_type='${CARD_TYPE}'
-       AND card->>'sourceMessageId'=$2 AND card->>'status'='starting'`,
+       AND card->>'sourceMessageId'=$2 AND card->>'status'='starting'
+       AND card->>'harness' IS DISTINCT FROM 'antigravity'`,
     [roomId, sourceMessageId],
   );
   for (const { id, card } of cards.rows) {
@@ -270,19 +277,11 @@ export async function beginAgentSignInCards(
   }
 }
 
-/**
- * The owner pastes a code (paste-back sign-in) or a key (API-key sign-in)
- * into a sign-in card. Only the agent's current owner, still in the Room, may
- * complete it; the value is relayed and never stored. A rejected value leaves
- * the card open for another paste. Device-code and approve-and-wait cards
- * settle on their own from the machine's report.
- */
-export async function completeAgentSignInCard(
+async function readOwnedCard(
   database: Pick<SqlDatabase, 'query'>,
-  live: LiveHub,
-  input: { readonly roomId: unknown; readonly messageId: unknown; readonly code: unknown },
+  input: StartAgentSignInInput,
   viewerId: string,
-): Promise<CompleteAgentSignInResult> {
+): Promise<StoredCard> {
   if (typeof input.roomId !== 'string' || typeof input.messageId !== 'string')
     throw new Error('sign-in card is invalid');
   const row = (
@@ -298,14 +297,62 @@ export async function completeAgentSignInCard(
   ).rows[0];
   if (!row || !row.member) throw new Error('sign-in card not found');
   if (row.owner_id !== viewerId) throw new Error("Only the agent's owner can change this");
-  const { card } = row;
+  return row.card;
+}
+
+/** The Antigravity card starts its native login when its owner opens it. */
+export async function startAgentSignInCard(
+  database: Pick<SqlDatabase, 'query'>,
+  live: LiveHub,
+  input: StartAgentSignInInput,
+  viewerId: string,
+): Promise<StartAgentSignInResult> {
+  const card = await readOwnedCard(database, input, viewerId);
+  if (card.harness !== 'antigravity') throw new Error('sign-in card is invalid');
+  const attemptId = randomUUID();
+  const claimed = await database.query(
+    `UPDATE messages SET card=(card-'authorizeUrl'-'errorMessage')||$2::jsonb
+     WHERE id=$1 AND card_type='${CARD_TYPE}'
+       AND (card->>'status'='failed' OR (card->>'status'='pending' AND card->>'authorizeUrl' IS NULL))`,
+    [input.messageId, JSON.stringify({ attemptId, status: 'starting' })],
+  );
+  if (!claimed.rowCount) throw new Error(AGENT_SIGN_IN_NO_ANSWER_MESSAGE);
+  const where = { messageId: input.messageId, attemptId, status: 'starting' };
+  try {
+    const link = await startAgentSignIn(database, live, card.agentId, { attemptId, cardId: input.messageId });
+    if (link.kind !== 'paste-code' ||
+        !(await settleCard(database, where, { status: 'pending', ...link }, true)))
+      throw new Error(systemMessage('agent-sign-in.sign-in-failed-on-the-agent-machine'));
+    return { authorizeUrl: link.authorizeUrl };
+  } catch (error) {
+    await settleCard(database, where, { status: 'failed', errorMessage: failureText(error) }, false);
+    throw error;
+  }
+}
+
+/**
+ * The owner pastes a code or key into the card. The value is relayed and
+ * never stored. Device-code and approve-and-wait cards settle on their own.
+ */
+export async function completeAgentSignInCard(
+  database: Pick<SqlDatabase, 'query'>,
+  live: LiveHub,
+  input: StartAgentSignInInput & { readonly code: unknown },
+  viewerId: string,
+): Promise<CompleteAgentSignInResult> {
+  const card = await readOwnedCard(database, input, viewerId);
   if (card.status === 'signed-in') return { signedIn: true };
   if (card.kind !== 'paste-code' && card.kind !== 'api-key')
     throw new Error('this sign-in finishes on the provider’s page, not here');
   if (!card.attemptId || (card.status !== 'pending' && card.status !== 'failed'))
     throw new Error('this sign-in is not waiting for a code');
   const where = { messageId: input.messageId, attemptId: card.attemptId };
-  await settleCard(database, where, { status: 'signing-in' }, true);
+  if (card.harness === 'antigravity') {
+    if (!(await settleCard(database, { ...where, status: 'pending' }, { status: 'signing-in' }, true)))
+      throw new Error('this sign-in is not waiting for a code');
+  } else {
+    await settleCard(database, where, { status: 'signing-in' }, true);
+  }
   try {
     const result = await completeAgentSignIn(
       database,
