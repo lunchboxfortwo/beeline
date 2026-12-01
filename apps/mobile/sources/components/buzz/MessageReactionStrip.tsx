@@ -1,6 +1,6 @@
 import React from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
-import { MESSAGE_REACTION_EMOJIS, type MessageReactionEmoji } from '@beeline/buzz-client';
+import { MESSAGE_REACTION_EMOJIS, type MessageReactionEmoji } from '@beeline/api-contract/phone';
 import { EmojiGlyph, HEIGHT } from '@/ui/grammar';
 
 /** The strip's cap. It scrolls, so the vocabulary may grow — it never grows

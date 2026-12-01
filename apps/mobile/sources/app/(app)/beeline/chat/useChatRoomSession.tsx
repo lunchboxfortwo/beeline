@@ -6,7 +6,8 @@ import { useFocusEffect } from '@react-navigation/native';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { pushOpenBuzzChannelId, releaseOpenBuzzChannelId } from '@/buzz/open-room-tracker';
 import { parsePendingCornerAttemptId } from '@/buzz/pending-corner-attempt';
-import { markRoomOpen, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
+import { markRoomOpen } from '@/buzz/room-open-trace';
+import type { UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import type { useChatRoute } from './useChatRoute';
 
@@ -93,7 +94,6 @@ export function useChatRoomSession({
     liveDraftStore,
     userPubkey,
     heartbeatPresences,
-    presenceReconnectGrace,
     presenceNow,
     setPresenceNow,
     hydrationFailed: transcriptHydrationFailed,
@@ -118,6 +118,6 @@ export function useChatRoomSession({
     if (hasRoomSurface) setPushMuted(viewerPushMuted);
   }, [hasRoomSurface, viewerPushMuted]);
   return {
-    userPubkey, outbox, transport, roomSurface, roomClient, firstUnreadMessageId, isFocused, messageRecordScope, liveOverlays, heartbeatPresences, presenceNow, presenceReconnectGrace, setSessionTransport, advanceReadCursor, liveDraftStore, readRoom, setPresenceNow, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark, applyRoomRepositoryResult, applyRoomName, clearRoomRepository, transcriptHydrationFailed, transcriptHydrationError, retryHydration, applyRoomReviewer, pushMuteWorking, togglePushMute, pushMuted,
+    userPubkey, outbox, transport, roomSurface, roomClient, firstUnreadMessageId, isFocused, messageRecordScope, liveOverlays, heartbeatPresences, presenceNow, setSessionTransport, advanceReadCursor, liveDraftStore, readRoom, setPresenceNow, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark, applyRoomRepositoryResult, applyRoomName, clearRoomRepository, transcriptHydrationFailed, transcriptHydrationError, retryHydration, applyRoomReviewer, pushMuteWorking, togglePushMute, pushMuted,
   };
 }

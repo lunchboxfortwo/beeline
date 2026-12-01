@@ -17,7 +17,7 @@ import { ROOMS_LABEL, WORKSPACE_LABEL } from '@/buzz/vocabulary';
 import { isWorkspaceManagerRole } from '@/buzz/workspace-role';
 import { DesktopWorkspaceRail } from '@/components/buzz/DesktopWorkspaceRail';
 import { messageSearchHref, useMessageSearch } from '@/buzz/use-message-search';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
 import { useIsDesktop } from '@/utils/responsive';
 import { Copy, SafeTop } from '@/ui/grammar';
@@ -30,10 +30,7 @@ import { filterChats } from '@/ui/screens/chats/chat-tree-model';
 import { MessageMatches } from '@/ui/screens/chats/MessageMatches';
 import { useJoinChat } from '@/ui/screens/chats/use-join-chat';
 import { useNewThread } from '@/ui/screens/chats/use-new-thread';
-import {
-  type WorkspaceListView,
-  isWorkspaceListView,
-} from '@beeline/buzz-client';
+import { isWorkspaceListView, type WorkspaceListView } from '@beeline/api-contract/phone';
 import { useGlobalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
 import * as React from 'react';
 import { Platform } from 'react-native';
@@ -120,7 +117,7 @@ export const SidebarView = React.memo(function SidebarView() {
       setWorkspaceId(selected);
       if (routeWorkspaceId && selected === routeWorkspaceId && selected !== stored)
         void saveActiveCommunityId(identity.publicKey, selected);
-      void new BuzzRigTransport(identity).surfaceSubscribe([], (event) => {
+      void new MonolithRigTransport(identity).surfaceSubscribe([], (event) => {
         if (!cancelled && invalidatesWorkspaceList(event)) setRefreshNonce((nonce) => nonce + 1);
       }).then((stop) => {
         if (cancelled) stop();
@@ -266,7 +263,7 @@ export const SidebarView = React.memo(function SidebarView() {
   }, [router]);
   const openNewThread = useNewThread(async () => {
     const identity = await loadBuzzIdentity();
-    return identity ? new BuzzRigTransport(identity) : null;
+    return identity ? new MonolithRigTransport(identity) : null;
   });
   const newThread = React.useCallback((roomId: string) => void openNewThread(roomId), [openNewThread]);
   const refreshList = React.useCallback(() => { if (chatListKey) refreshChatList(chatListKey); }, [chatListKey]);

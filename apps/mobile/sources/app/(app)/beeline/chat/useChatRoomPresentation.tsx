@@ -6,7 +6,8 @@ import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { router, type Href } from 'expo-router';
 import { Modal } from '@/modal';
-import { type RoomRepository, type ChatListItem } from '@beeline/buzz-client';
+import type { RoomRepository } from '@/buzz/room-repo-picker';
+import type { ChatListItem } from '@beeline/api-contract/phone';
 import { roomViewTranscriptMessages, workspaceRailItem } from '@/buzz/room-view-presentation';
 import { buildChannelReferenceIndex, isUnavailableChannelReferenceError, resolveCornerFromList, type ChannelReferenceIndex, type ChannelReferenceTarget } from '@/buzz/channel-reference';
 import { subscribeDesktopArtifact } from '@/buzz/desktop-artifact-pane';
@@ -93,23 +94,18 @@ export function useChatRoomPresentation({
     if (isCorner || !roomSurface?.repository || !activeCommunityId) return null;
     const repository = roomSurface.repository;
     return {
-      channelId: decodedId,
-      communityId: activeCommunityId,
       binding: {
         key: repository.key,
         name: repository.name,
         remote: repository.remote,
-        localOnly: false,
         ...(repository.githubInstallationId
           ? { githubInstallationId: repository.githubInstallationId }
           : {}),
       },
       targetBranch: repository.targetBranch,
-      githubEventsEnabled: repository.githubEventsEnabled,
       allowAutoMerge: repository.allowAutoMerge,
-      source: 'config',
     };
-  }, [activeCommunityId, decodedId, isCorner, roomSurface?.repository]);
+  }, [activeCommunityId, isCorner, roomSurface?.repository]);
 
   const roomRepositoryState = roomSurface?.repositoryResolution;
 

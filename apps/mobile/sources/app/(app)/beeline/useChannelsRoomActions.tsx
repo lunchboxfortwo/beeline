@@ -4,7 +4,7 @@ import { useRoomListGestures } from '@/buzz/use-room-list-gestures';
 import { leaveRoomWithConfirmation } from '@/buzz/room-leave';
 import { ROOM_LABEL } from '@/buzz/vocabulary';
 import { Modal } from '@/modal';
-import { type ChatListItem } from '@beeline/buzz-client';
+import type { ChatListItem } from '@beeline/api-contract/phone';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Swipeable } from 'react-native-gesture-handler';

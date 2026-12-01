@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_PRESENCE_DORMANT_MS, AGENT_PRESENCE_STALE_MS } from '@beeline/buzz-client';
 import {
-  agentPresenceTier,
+  AGENT_PRESENCE_DORMANT_MS,
+  AGENT_PRESENCE_STALE_MS,
   isAgentTurnActive,
   mergeAgentPresence,
   mergeAgentPresenceBatch,
@@ -13,18 +13,14 @@ const agent = 'b'.repeat(64);
 const presence: RoomAgentPresence = { agentPubkey: agent, status: 'online', observedAt: 0 };
 
 describe('mobile live presence overlay', () => {
-  it('schedules and applies authenticated-evidence expiry', () => {
+  it('schedules authenticated-evidence expiry', () => {
     expect(nextAgentPresenceTransitionAt({ [agent]: presence }, 0)).toBe(AGENT_PRESENCE_STALE_MS);
-    expect(agentPresenceTier(presence, AGENT_PRESENCE_STALE_MS - 1)).toBe('online');
-    expect(agentPresenceTier(presence, AGENT_PRESENCE_STALE_MS)).toBe('offline');
-    expect(agentPresenceTier(presence, AGENT_PRESENCE_DORMANT_MS)).toBe('dormant');
+    expect(nextAgentPresenceTransitionAt({ [agent]: presence }, AGENT_PRESENCE_STALE_MS)).toBe(AGENT_PRESENCE_DORMANT_MS);
   });
 
   it('never schedules an expiry for presence a live connection holds', () => {
     const held: RoomAgentPresence = { ...presence, held: true };
     expect(nextAgentPresenceTransitionAt({ [agent]: held }, 0)).toBe(AGENT_PRESENCE_DORMANT_MS);
-    expect(agentPresenceTier(held, AGENT_PRESENCE_STALE_MS * 10)).toBe('online');
-    expect(agentPresenceTier({ ...held, status: 'offline' }, 1)).toBe('offline');
   });
 
   it('keeps working turns until a committed terminal projection arrives', () => {
@@ -37,7 +33,7 @@ describe('mobile live presence overlay', () => {
     expect(isAgentTurnActive({ ...turn, status: 'complete' })).toBe(false);
     expect(isAgentTurnActive({ ...turn, status: 'failed' })).toBe(false);
     expect(isAgentTurnActive({ ...turn, status: 'cancelled' })).toBe(false);
-    const current = { ...presence, observedAt: 100, generationId: 'new' };
+    const current = { ...presence, observedAt: 100 };
     expect(mergeAgentPresence({ [agent]: current }, { ...presence, observedAt: 10 })[agent]).toBe(current);
   });
 

@@ -4,7 +4,7 @@ import * as React from 'react';
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { router } from 'expo-router';
-import { RoomViewHttpError } from '@beeline/buzz-client';
+import { RoomViewHttpError } from '@/sync/transport/room-view-client';
 import { setRestoredPage } from '@/navigation/restored-page';
 
 it.each(['deleted', 'removed', 'closed'])('silently replaces a %s restored thread with the ordinary start', async reason => {

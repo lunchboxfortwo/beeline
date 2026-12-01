@@ -29,7 +29,7 @@ vi.mock('react-native-mmkv', () => ({ MMKV: class {
 
 it('R2 app startup flushes the persisted owner over the one phone operation path on every reconnect', async () => {
   const { startMessageOutbox } = await import('./message-outbox-runtime');
-  const { createRoomOutbox, getMessageOutbox, resetMessageOutboxes } = await import('./surface-storage');
+  const { createRoomOutbox, getMessageOutbox, resetMessageOutboxes } = await import('./message-outbox-storage');
   const identity = { publicKey: 'c'.repeat(64) };
   const owner = getMessageOutbox('https://server.example', identity);
   const room = createRoomOutbox('https://server.example', identity, 'room-a');

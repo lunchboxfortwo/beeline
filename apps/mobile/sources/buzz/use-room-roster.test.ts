@@ -2,13 +2,13 @@ import React from 'react';
 // @ts-expect-error Renderer declarations are absent in this workspace.
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isWorkspaceView, type WorkspaceView } from '@beeline/buzz-client';
+import { isWorkspaceView, type WorkspaceView } from '@beeline/api-contract/phone';
 const fixture = vi.hoisted(() => ({ origin: 'https://synthetic.invalid', storage: new Map<string, string>(), read: vi.fn(), error: vi.fn() }));
 vi.mock('react-native', () => ({ AppState: { currentState: 'active' } }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ getEffectiveRelayUrl: async () => fixture.origin }));
 vi.mock('./surface-storage', async () => {
   const { SurfaceRegistry } = await import('./surface-registry');
-  const { SurfaceResponseCache } = await import('@beeline/buzz-client');
+  const { SurfaceResponseCache } = await import('@/buzz/surface-registry');
   return { mobileSurfaceCache: new SurfaceRegistry(new SurfaceResponseCache({ get: async (key) => fixture.storage.get(key) ?? null,
       set: async (key, value) => {fixture.storage.set(key, value);}, remove: async (key) => {fixture.storage.delete(key);} })),
     surfaceAddress: (relayOrigin: string, viewerPubkey: string, endpoint: string, params: Record<string, string>) => ({ relayOrigin, viewerPubkey, endpoint, params }) };

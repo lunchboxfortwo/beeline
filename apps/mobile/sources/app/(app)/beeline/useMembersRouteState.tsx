@@ -5,7 +5,8 @@ import { useTextDraft } from '@/buzz/use-text-draft';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useLocalSearchParams, useNavigation } from 'expo-router';
-import { isAgentDetailView, isAllowedAgentModelConfigCategory, isWorkspaceView, type AgentDetailView, type Identity } from '@beeline/buzz-client';
+import { isAgentDetailView, isAllowedAgentModelConfigCategory, isWorkspaceView, type AgentDetailView } from '@beeline/api-contract/phone';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { useSurfaceSnapshot } from '@/buzz/use-shared-surface';
@@ -218,7 +219,7 @@ export function useMembersRouteState([
     let stop: (() => void) | undefined;
     void sharedLiveConnection()
       .register([], (event) => {
-        if (cancelled || AppState.currentState === 'background' || AppState.currentState === 'inactive' || !('monolithLive' in event)) return;
+        if (cancelled || AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
         const live = event.monolithLive;
         if (!(
           (live.type === 'resource-change' &&

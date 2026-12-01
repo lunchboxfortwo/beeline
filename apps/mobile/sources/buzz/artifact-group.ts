@@ -1,4 +1,4 @@
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 
 import { artifactFormat, formatAttachmentSize } from '@/buzz/artifact';
 

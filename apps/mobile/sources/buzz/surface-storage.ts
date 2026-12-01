@@ -1,11 +1,6 @@
 import { MMKV } from 'react-native-mmkv';
 import { webStringStorage } from '@/sync/browser-string-storage';
-import {
-  isRoomView,
-  isWorkspaceView,
-  SurfaceResponseCache,
-  type SurfaceCacheAddress,
-} from '@beeline/buzz-client';
+import { isRoomView, isWorkspaceView } from '@beeline/api-contract/phone';
 import { selectIdentities } from './identity-records';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
 import {
@@ -13,7 +8,6 @@ import {
   peekRoomOutbox,
   restoreMessageOutboxSync,
 } from './message-outbox-storage';
-export { configureMessageOutboxDelivery, getMessageOutbox, createRoomOutbox, resetMessageOutboxes } from './message-outbox-storage';
 import {
   clearStoredRoomCornerSummaries,
   configureRoomVisitStorage,
@@ -21,7 +15,7 @@ import {
 } from './room-corner-storage';
 import { getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store';
 import { MAX_WARM_INACTIVE_ROOMS, observeIdleRoomPrewarm } from './room-idle-prewarm';
-import { parseStoredSurface, SurfaceRegistry } from './surface-registry';
+import { parseStoredSurface, SurfaceRegistry, SurfaceResponseCache, type SurfaceCacheAddress } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
 import { roomSurfaceRecords } from './room-store';
 import { webRuntimeStorage } from '@/utils/web-storage';

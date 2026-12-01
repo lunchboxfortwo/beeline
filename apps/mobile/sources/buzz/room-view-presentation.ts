@@ -1,14 +1,5 @@
 import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
-import type {
-  Agent,
-  AttachmentReference,
-  ChatListWorkspace,
-  RoomView,
-  RoomViewAgentTurn,
-  RoomViewIdentity,
-  RoomViewMember,
-  RoomViewMessage,
-} from '@beeline/buzz-client';
+import type { AttachmentReference, ChatListWorkspace, RoomView, RoomViewAgentTurn, RoomViewIdentity, RoomViewMember, RoomViewMessage } from '@beeline/api-contract/phone';
 import {
   ROOM_VIEW_MESSAGE_LIMIT,
   ROOM_VIEW_TOOL_ROW_LIMIT,

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Input, ListItem, XStack, YStack } from 'tamagui';
-import { normalizeManagedHandle } from '@beeline/buzz-client';
+import { normalizeManagedHandle } from '@/auth/oidc-bind';
 import type { ManagedIdentityResult } from '@beeline/api-contract/phone';
 import { Btn, T } from '@/ui/grammar';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
@@ -9,7 +9,7 @@ import { pickAndUploadAvatar } from '@/buzz/avatar-upload';
 import { publishManagedIdentity, readManagedIdentity } from '@/buzz/managed-identity-surface';
 import { clearPersonNameOnboardingPending, savePreferredPersonName } from '@/buzz/person-name';
 import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { OnboardingFrame, Primary, Problem } from './OnboardingFrame';
 import { Rise } from './Rise';
@@ -55,7 +55,7 @@ export function YouStep({ onDone, back }: { onDone: () => void; back?: () => voi
         try {
             const identity = await loadBuzzIdentity();
             if (!identity) return;
-            const url = await pickAndUploadAvatar(await new BuzzRigTransport(identity).ensureClient());
+            const url = await pickAndUploadAvatar(new MonolithRigTransport(identity));
             if (url) setAvatar(url);
         } catch (error) {
             setProblem({ message: appErrorCopy(error) });

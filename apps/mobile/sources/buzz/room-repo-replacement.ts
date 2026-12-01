@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import type { RoomRepository } from '@beeline/buzz-client';
+import type { RoomRepository } from '@/buzz/room-repo-picker';
 import { useRoomCornerSummary } from './room-corner-store';
 import { Modal } from '@/modal';
 import type { RepoCandidate } from './room-repo-picker';

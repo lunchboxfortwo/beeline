@@ -1,4 +1,27 @@
-import { isRetiredAgentNotice } from '@beeline/buzz-client';
+const RETIRED_AGENT_NOTICES: readonly string[] = [
+  'I lost my connection to the relay — reconnecting.',
+  "I can't reach my model — my host's credentials need a refresh.",
+  "My coding backend won't start — the host may need attention.",
+  "I can't get to this room's repo — check the repo link or my access.",
+  "I've hit a usage limit for now.",
+  'Still working on this — my coding backend is taking longer than usual to respond.',
+];
+
+const RETIRED = new Set(RETIRED_AGENT_NOTICES);
+const ATTACHMENT_ENOENT_NOTICE = /^Attachment unavailable:[\s\S]*ENOENT[\s\S]*realpath '\/proc\//;
+const MODEL_UNAVAILABLE_TITLE = /^Model(?: validation)? unavailable · /;
+const MODEL_UNAVAILABLE_RECOVERY: readonly string[] = [
+  'Open this agent’s settings, choose a value from the live model catalog, then restart the agent.',
+  'Restore access to the selected harness and its live catalog, then restart the agent.',
+];
+
+/** Whole-message only: a real response may legitimately quote a notice. */
+export function isRetiredAgentNotice(text: string): boolean {
+  const trimmed = text.trim();
+  if (RETIRED.has(trimmed) || ATTACHMENT_ENOENT_NOTICE.test(trimmed)) return true;
+  if (!MODEL_UNAVAILABLE_TITLE.test(trimmed)) return false;
+  return MODEL_UNAVAILABLE_RECOVERY.some((line) => trimmed.endsWith(line));
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);

@@ -1,4 +1,4 @@
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 
 /** Extensions for the types a person is likely to download without one in the name. */
 const EXTENSION_BY_MIME: Readonly<Record<string, string>> = {

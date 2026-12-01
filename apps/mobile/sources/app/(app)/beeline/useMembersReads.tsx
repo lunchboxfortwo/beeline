@@ -1,11 +1,11 @@
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import React, { useEffect } from 'react';
 import { router } from 'expo-router';
-import { isAgentDetailView, isWorkspaceView, type AgentDetailView, type Identity } from '@beeline/buzz-client';
+import { isAgentDetailView, isWorkspaceView, type AgentDetailView } from '@beeline/api-contract/phone';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
-import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
+import { getEffectiveRelayUrl, loadBuzzIdentity, type Identity } from '@/auth/buzz-identity-storage';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { watchWorkspace } from '@/buzz/workspace-watch';
 import { ModelAxisKind } from './members';
@@ -39,17 +39,12 @@ export function useMembersReads([
   setOpenModelAxis, setModelAppliesNote, setYoloError, setAccessError, setLocalAgentId, setError,
   profileRetryGeneration,
 ]: Props): [
-  writeClient: () => Promise<import("@beeline/buzz-client").BuzzClient & { refreshAgentModelCatalog(workspaceId: string, agentId: string): Promise<unknown>; }>,
+  writeClient: () => Promise<MonolithRigTransport>,
   closeAgentSettings: () => void,
 ] {
-
-
   const writeClient = async () => {
     if (!identity || !relayUrl) throw new Error('Workspace identity is unavailable');
-    const client = await new BuzzRigTransport(identity).ensureClient();
-    return client as typeof client & {
-      refreshAgentModelCatalog(workspaceId: string, agentId: string): Promise<unknown>;
-    };
+    return new MonolithRigTransport(identity);
   };
 
   useEffect(() => {

@@ -1,5 +1,7 @@
 /** Ephemeral helper overlays are independent of durable reads and commands.
  * No client cache inventory or read-pass metadata enters this protocol. */
+import type { RoomViewAgentTurn, RoomViewMessage } from './phone-types.js';
+
 export const HELPER_OVERLAY_MAX_BYTES = 256 * 1024;
 export const HELPER_OVERLAY_MAX_FRAME_BYTES = 256 * 1024;
 export const ACTIVE_TOOL_LABELS = {
@@ -119,4 +121,87 @@ export function appendHelperOverlay(previous:string,offset:number,suffix:string)
     else if(unit>=0xdc00&&unit<=0xdfff)return;
   }
   return text;
+}
+
+export type LiveOverlay =
+  | {
+      readonly kind: 'draft';
+      readonly key: string;
+      readonly stableId: string;
+      readonly agentPubkey: string;
+      readonly requestId: string;
+      readonly text?: string;
+      readonly hasDraftText?: boolean;
+      readonly activeTool?: ActiveToolStep;
+      readonly closed: boolean;
+      readonly createdAt: number;
+    }
+  | {
+      readonly kind: 'thought';
+      readonly key: string;
+      readonly agentPubkey: string;
+      readonly sessionId: string;
+      readonly text?: string;
+      readonly closed: boolean;
+      readonly createdAt: number;
+    }
+  | {
+      readonly kind: 'presence';
+      readonly key: string;
+      readonly agentPubkey: string;
+      readonly status: 'online' | 'offline';
+      readonly createdAt: number;
+      readonly held?: boolean;
+    };
+
+/** Route-local ephemeral replacement; durable DTO fields are never patched. */
+export function applyLiveOverlay(
+  current: readonly LiveOverlay[],
+  update: LiveOverlay,
+): readonly LiveOverlay[] {
+  if (update.kind === 'draft') {
+    const at = current.findIndex(
+      (item) => item.kind === 'draft' && item.agentPubkey === update.agentPubkey,
+    );
+    const previous = at < 0 ? undefined : (current[at] as Extract<LiveOverlay, { kind: 'draft' }>);
+    const anchored =
+      previous && previous.requestId === update.requestId
+        ? { ...update, createdAt: previous.createdAt }
+        : update;
+    const replace = (next: LiveOverlay): readonly LiveOverlay[] =>
+      at < 0 ? [...current, next] : current.map((item, index) => (index === at ? next : item));
+    if (!update.closed) return replace(anchored);
+    const text = update.text ?? previous?.text;
+    if (!text) return at < 0 ? current : current.filter((_, index) => index !== at);
+    return replace(
+      previous ? { ...previous, text, closed: true } : { ...anchored, text, closed: true },
+    );
+  }
+  const withoutKey = current.filter((item) => item.key !== update.key);
+  if (update.kind === 'thought' && update.closed) return withoutKey;
+  return [...withoutKey, update];
+}
+
+/** The overlays a transcript may still paint — a draft never outlives its turn (C108). */
+export function visibleLiveOverlays(
+  overlays: readonly LiveOverlay[],
+  durable: readonly RoomViewMessage[],
+  turns: readonly RoomViewAgentTurn[] = [],
+): readonly LiveOverlay[] {
+  const completed = new Set(
+    durable.flatMap((message) =>
+      message.presentation === 'message' && message.requestId
+        ? [`${message.author.pubkey}:${message.requestId}`] : [],
+    ),
+  );
+  const settled = new Set(
+    turns.flatMap((turn) =>
+      turn.status === 'complete' ? [`${turn.agentPubkey}:${turn.requestId}`] : [],
+    ),
+  );
+  return overlays.filter((overlay) => {
+    if (overlay.kind !== 'draft') return true;
+    const turn = `${overlay.agentPubkey}:${overlay.requestId}`;
+    return !completed.has(turn) && !settled.has(turn);
+  });
 }

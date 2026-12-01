@@ -5,13 +5,25 @@ import * as Linking from 'expo-linking';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import { nip98AuthHeader, type NostrEvent } from '@beeline/nostr';
 import {
+  assertOidcBindChallenge,
+  assertOidcBindEvent,
+  authEndpoint,
+  isValidHexPubkey,
+  OIDC_TOKEN_RE as STATE_RE,
   OidcBindError,
+  parseManagedIdentity,
   parseOidcBindCallback as parseCallback,
   startGitHubBind,
+  type ManagedIdentity,
   type OidcBindChallenge,
+  type OidcBindResult,
   type OidcBindStart,
-} from '@beeline/buzz-client';
+  type OidcRecoveryResult,
+} from './oidc-bind';
+import type { Identity } from './buzz-identity-storage';
+import { GITHUB_REPOSITORY_SELECTION_INSTRUCTION } from '@/buzz/room-repo-picker';
 import { getBuzzRuntimeConfig, type BuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { isDesktopShell } from '@/utils/isDesktopShell';
 import { waitForAuthCallbackResult } from './onboarding-state';
@@ -29,7 +41,6 @@ const PENDING_SIGN_IN_RECOVERY_KEY = 'buzzy.github-sign-in-recovery.v1';
 const PENDING_SIGN_IN_SESSION_KEY = 'buzzy.github-sign-in-session.v2';
 const PENDING_INSTALLATION_RETURN_KEY = 'buzzy.github-installation-return.v1';
 const PENDING_INSTALLATION_COMPLETED_KEY = 'buzzy.github-installation-completed.v1';
-const STATE_RE = /^[A-Za-z0-9_-]{43}$/;
 const GITHUB_RECOVERY_WAIT_MS = 120_000;
 
 const leftGitHubSignIns = new WeakSet<Error>();
@@ -142,7 +153,7 @@ export function githubRepositoryRefreshFeedback(phase: GitHubRepositoryRefreshPh
 } {
   if (phase === 'awaiting_return') {
     return {
-      notice: 'Choose the repositories Beeline may access, then return.',
+      notice: GITHUB_REPOSITORY_SELECTION_INSTRUCTION,
       error: null,
     };
   }
@@ -214,18 +225,17 @@ function createRepositoryReturnMonitor(
   return { refresh, returned, remove: () => subscription.remove() };
 }
 
-export function githubSignInRedirectUri(): string {
+function githubSignInRedirectUri(): string {
   return desktopAuthRedirectUri('github-callback', Linking.createURL('beeline/github-callback'));
 }
 
 /** Keep the browser authorize origin on the same stack that will consume its one-use ticket. */
-export function startGitHubSignInWebFlow(
+function startGitHubSignInWebFlow(
   state: string,
   runtime: BuzzRuntimeConfig = getBuzzRuntimeConfig(),
   recoveryToken?: string,
 ): OidcBindStart {
-  const authBaseUrl = runtime.monolithUrl;
-  const start = startGitHubBind(authBaseUrl, {
+  const start = startGitHubBind(runtime.monolithUrl, {
     redirectUri: githubSignInRedirectUri(),
     state,
   });
@@ -262,7 +272,7 @@ function validInstallationReturnPath(value: unknown): value is string {
   );
 }
 
-export async function persistGitHubSignInState(
+async function persistGitHubSignInState(
   state: string,
   purpose: 'signin' | 'reconnect' = 'signin',
   recoveryToken?: string,
@@ -307,10 +317,6 @@ export async function clearPendingGitHubSignInState(expectedState?: string): Pro
   });
 }
 
-function authBaseUrl(runtime: BuzzRuntimeConfig): string {
-  return runtime.monolithUrl;
-}
-
 function recoverySignal(callbackUrl: string, expectedState: string): boolean {
   const url = new URL(callbackUrl);
   if (!isCallbackFor(callbackUrl, githubSignInRedirectUri())) return false;
@@ -339,7 +345,7 @@ function fetchGitHubRecoveryChallenge(
   recoveryToken: string, state: string, runtime: BuzzRuntimeConfig, fetchImpl: typeof fetch,
   waitMs = 0, signal?: AbortSignal,
 ): Promise<OidcBindChallenge | null> {
-  const key = JSON.stringify([authBaseUrl(runtime), state, recoveryToken]);
+  const key = JSON.stringify([runtime.monolithUrl, state, recoveryToken]);
   if (recoveryFlight?.key === key) return recoveryFlight.promise;
   const promise = inspectGitHubRecoveryChallenge(recoveryToken, state, runtime, fetchImpl, waitMs, signal);
   const flight = { key, promise }; recoveryFlight = flight;
@@ -362,7 +368,7 @@ async function inspectGitHubRecoveryChallenge(
   if (signal?.aborted) abort();
   let response: Response;
   try {
-    response = await fetchImpl(`${authBaseUrl(runtime)}/auth/github/completion`, {
+    response = await fetchImpl(`${runtime.monolithUrl}/auth/github/completion`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ recoveryToken, ...(waitMs ? { waitMs } : {}) }),
@@ -412,7 +418,7 @@ async function cancelGitHubRecovery(
   try {
     let response: Response;
     try {
-      response = await fetchImpl(`${authBaseUrl(runtime)}/auth/github/completion/cancel`, {
+      response = await fetchImpl(`${runtime.monolithUrl}/auth/github/completion/cancel`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ recoveryToken }),
@@ -646,7 +652,7 @@ export async function resumeInitialGitHubSignIn(
   return resumeGitHubSignInCallback(callbackUrl, nowSeconds);
 }
 
-export async function resumeGitHubSignInCallback(
+async function resumeGitHubSignInCallback(
   callbackUrl: string,
   nowSeconds = Math.floor(Date.now() / 1_000),
 ): Promise<OidcBindChallenge> {
@@ -669,7 +675,7 @@ export async function resumeGitHubSignInCallback(
   return challenge;
 }
 
-export async function persistGitHubInstallationReturnPath(returnPath: string): Promise<void> {
+async function persistGitHubInstallationReturnPath(returnPath: string): Promise<void> {
   if (!validInstallationReturnPath(returnPath)) {
     throw new OidcBindError('invalid_installation', 'Invalid GitHub installation return path');
   }
@@ -797,4 +803,146 @@ function parseOidcBindCallback(...args: Parameters<typeof parseCallback>) {
   observeAuth({ name: 'callback_received' });
   try { const result=parseCallback(...args); observeAuth({ name: 'callback_validated', outcome: 'success' }); return result; }
   catch (error) { observeAuth({ name: 'auth_failed', phase: 'callback_validated', code: 'invalid_callback', outcome: 'failed' }); throw error; }
+}
+
+type AuthHttpRequest = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+async function requestAuthJson(
+  baseUrl: string,
+  path: string,
+  options: {
+    method?: 'GET' | 'POST';
+    identity?: Pick<Identity, 'secretKey' | 'publicKey'>;
+    body?: unknown;
+  } = {},
+  httpRequest: AuthHttpRequest = accountAuthFetch,
+): Promise<{ body: Record<string, unknown>; status: number }> {
+  const url = authEndpoint(baseUrl, path);
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = {};
+  if (options.identity) {
+    headers.authorization = nip98AuthHeader(
+      options.identity.secretKey,
+      options.identity.publicKey,
+      url.toString(),
+      method,
+    );
+  }
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+
+  let response: Response;
+  try {
+    response = await httpRequest(url.toString(), {
+      ...(method === 'GET' ? {} : { method }),
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+    });
+  } catch (error) {
+    throw new OidcBindError(
+      'offline',
+      error instanceof Error ? error.message : 'auth service unavailable',
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new OidcBindError('invalid_response', 'auth service returned an invalid response', response.status);
+  }
+  const body = parsed as Record<string, unknown>;
+  if (!response.ok) {
+    const code = typeof body.error === 'string' ? body.error : 'auth_service_error';
+    const message = typeof body.message === 'string' ? body.message : `auth service returned HTTP ${response.status}`;
+    throw new OidcBindError(code, message, response.status);
+  }
+  return { body, status: response.status };
+}
+
+async function submitOidcBind<Flag extends 'idempotent' | 'replaced'>(
+  baseUrl: string,
+  path: '/auth/oidc/bind' | '/auth/oidc/recover',
+  flag: Flag,
+  challenge: OidcBindChallenge,
+  event: NostrEvent,
+  httpRequest: AuthHttpRequest,
+): Promise<{ linked: true; pubkey: string; identity?: ManagedIdentity } & Record<Flag, boolean>> {
+  assertOidcBindChallenge(challenge);
+  assertOidcBindEvent(challenge, event);
+  const { body, status } = await requestAuthJson(
+    baseUrl,
+    path,
+    {
+      method: 'POST',
+      body: {
+        ticket: challenge.ticket,
+        event,
+        ...(flag === 'replaced' ? { confirm_replace: true } : {}),
+      },
+    },
+    httpRequest,
+  );
+  const managed = body.identity !== undefined ? parseManagedIdentity(body.identity) : undefined;
+  if (
+    body.linked !== true ||
+    typeof body[flag] !== 'boolean' ||
+    !isValidHexPubkey(body.pubkey) ||
+    body.pubkey !== event.pubkey ||
+    (body.identity !== undefined && !managed)
+  ) {
+    throw new OidcBindError(
+      'invalid_response',
+      `auth service returned an invalid ${flag === 'replaced' ? 'recovery' : 'bind'} result`,
+      status,
+    );
+  }
+  return {
+    linked: true,
+    [flag]: body[flag],
+    pubkey: body.pubkey,
+    ...(managed ? { identity: managed } : {}),
+  } as { linked: true; pubkey: string; identity?: ManagedIdentity } & Record<Flag, boolean>;
+}
+
+export function finishOidcBind(
+  baseUrl: string,
+  challenge: OidcBindChallenge,
+  event: NostrEvent,
+  httpRequest: AuthHttpRequest = accountAuthFetch,
+): Promise<OidcBindResult> {
+  return submitOidcBind(baseUrl, '/auth/oidc/bind', 'idempotent', challenge, event, httpRequest);
+}
+
+export function recoverOidcBind(
+  baseUrl: string,
+  challenge: OidcBindChallenge,
+  event: NostrEvent,
+  httpRequest: AuthHttpRequest = accountAuthFetch,
+): Promise<OidcRecoveryResult> {
+  return submitOidcBind(baseUrl, '/auth/oidc/recover', 'replaced', challenge, event, httpRequest);
+}
+
+export async function lookupManagedIdentity(
+  baseUrl: string,
+  identity: Pick<Identity, 'secretKey' | 'publicKey'>,
+  httpRequest: AuthHttpRequest = accountAuthFetch,
+): Promise<ManagedIdentity | null> {
+  if (!isValidHexPubkey(identity.publicKey)) {
+    throw new OidcBindError('invalid_identity', 'invalid public key');
+  }
+  const { body, status } = await requestAuthJson(
+    baseUrl,
+    `/auth/identity/${identity.publicKey}`,
+    { identity },
+    httpRequest,
+  );
+  if (body.identity === null) return null;
+  const managed = parseManagedIdentity(body.identity);
+  if (!managed) {
+    throw new OidcBindError('invalid_response', 'auth service returned an invalid managed identity', status);
+  }
+  return managed;
 }

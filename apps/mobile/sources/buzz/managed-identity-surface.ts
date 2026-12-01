@@ -1,7 +1,7 @@
 import { deviceTimeZone } from '@beeline/api-contract/report-time';
 import { receiveReaderZone } from './report-time';
 import type { ManagedIdentityResult, PhoneOperationMap, PushLevel } from '@beeline/api-contract/phone';
-import { isWorkspaceListView, type RoomViewIdentity } from '@beeline/buzz-client';
+import { isWorkspaceListView, type RoomViewIdentity } from '@beeline/api-contract/phone';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { clientResetGeneration } from '@/sync/client-reset';

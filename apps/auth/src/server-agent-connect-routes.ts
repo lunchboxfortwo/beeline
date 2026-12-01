@@ -2,9 +2,9 @@ import { randomBytes } from 'node:crypto';
 import {
   AGENT_CONNECT_HARNESSES,
   createAgentPairingCode,
+  isReasonableAgentName,
   normalizeAgentPairingCode,
 } from '@beeline/api-contract/phone';
-import { isReasonableAgentName } from '@beeline/buzz-client';
 import { generateKeypair } from '@beeline/nostr';
 import { GITHUB_IDENTITY_AUDIENCE } from './github.js';
 import type { AuthRouteContext } from './server-context.js';

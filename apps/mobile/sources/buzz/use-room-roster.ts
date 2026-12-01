@@ -1,6 +1,7 @@
 import {yieldToNextPaint} from './host-scheduler';
 import {useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
-import {isWorkspaceView,type WorkspaceView,type SurfaceCacheAddress} from '@beeline/buzz-client';
+import { isWorkspaceView, type WorkspaceView } from '@beeline/api-contract/phone';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import {getEffectiveRelayUrl,peekBuzzViewerContext} from '@/auth/buzz-identity-storage';
 import {mobileSurfaceCache,surfaceAddress} from './surface-storage';
 import {useWorkspaceRecords,workspaceRecordScope,workspaceRows} from './workspace-records';

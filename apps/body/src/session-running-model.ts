@@ -6,6 +6,7 @@ import {
   filterAllowedModelConfigOptions,
   parseAdvertisedConfigOptions,
 } from './model-config.js';
+import { AGENT_MODEL_EFFORT_CATEGORIES } from '@beeline/api-contract/phone';
 import type { AgentModelConfigOption } from './model-types.js';
 
 export type RunningModelReport = { model?: string; selected?: string; reason?: string };
@@ -126,7 +127,7 @@ export function reconcileStartupModel(input: {
   const reconcilingModel = Boolean(selection.model && selection.model !== runningModel && available);
   const configurationNote = `persona and reviewer skills use ${input.cached ? 'cached configuration' : 'the agent default'}.`;
   const effortAxis = catalog.find((option) =>
-    ['thought_level', 'effort', 'reasoning_effort'].includes(option.category),
+    AGENT_MODEL_EFFORT_CATEGORIES.includes(option.category),
   );
   const fastAxis = catalog.find((option) => option.id === 'fast-mode');
   // Effort and Fast Mode apply on their own when the model already runs.

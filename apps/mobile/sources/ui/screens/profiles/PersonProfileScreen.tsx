@@ -5,7 +5,7 @@ import { router, useNavigation } from 'expo-router';
 import { ListItem, XStack, YStack } from 'tamagui';
 import { MessagesSquare, Pencil } from 'lucide-react-native';
 import { type RoomViewMember, type WorkspaceMemberListView } from '@beeline/api-contract/phone';
-import { isWorkspaceMemberListView } from '@beeline/buzz-client';
+import { isWorkspaceMemberListView } from '@beeline/api-contract/phone';
 import { useSurfaceFocus } from '@/buzz/use-surface-focus';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import { useLatencyRouteFrame } from '@/buzz/latency-route-hook';

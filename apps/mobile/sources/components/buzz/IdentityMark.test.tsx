@@ -161,14 +161,10 @@ describe('Workspace plate corners', () => {
 
 describe('canonical agent artwork across transcript consumers', () => {
   const canonical = '/v1/agent-avatars/11111111-1111-4111-8111-111111111111';
-  const stale = '/v1/agent-avatars/22222222-2222-4222-8222-222222222222';
 
-  it.each([undefined, '', stale])('uses persisted profile artwork with soul artwork %s', async (avatar) => {
+  it('uses persisted profile artwork across PillRow and TranscriptLine', async () => {
     const display = resolveAgentDisplayIdentity('claude', {
       pubkey: 'claude', displayName: 'Claude', avatar: canonical, face: 'whale',
-      soulProfile: { name: 'Claude', soul: 'Helpful', avatarSeed: 'old-seed', avatar,
-        authoredBy: 'owner', updatedAt: 1, communityId: 'workspace', agentPubkey: 'claude',
-        raw: { id: 'soul', pubkey: 'owner', created_at: 1, kind: 0, tags: [], content: '', sig: '' } },
     });
     expect(display.avatarUrl).toBe(canonical);
     expect(display.avatarSeed).toBe('claude');
@@ -184,12 +180,9 @@ describe('canonical agent artwork across transcript consumers', () => {
     await act(async () => tree.unmount());
   });
 
-  it('does not resurrect soul artwork when the canonical profile has no artwork', async () => {
+  it('renders the face figure when the canonical profile has no artwork', async () => {
     const display = resolveAgentDisplayIdentity('claude', {
       pubkey: 'claude', displayName: 'Claude',
-      soulProfile: { name: 'Claude', soul: 'Helpful', avatarSeed: 'old-seed', avatar: stale,
-        authoredBy: 'owner', updatedAt: 1, communityId: 'workspace', agentPubkey: 'claude',
-        raw: { id: 'soul', pubkey: 'owner', created_at: 1, kind: 0, tags: [], content: '', sig: '' } },
     });
     expect(display.avatarUrl).toBeUndefined();
     const mark = { kind: 'agent' as const, seed: 'claude', name: display.name,

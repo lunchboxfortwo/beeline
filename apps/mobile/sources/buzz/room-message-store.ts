@@ -2,13 +2,8 @@ import { nextSurfaceStamp } from './surface-clock';
 import { sharedChatLinkStore } from './chat-link-store';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import equal from 'fast-deep-equal';
-import {
-  addRoomPage,
-  RoomViewHttpError,
-  type RoomHistoryView,
-  type RoomViewMessage,
-} from '@beeline/buzz-client';
-
+import type { RoomHistoryView, RoomViewMessage } from '@beeline/api-contract/phone';
+import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import { anchorCornerMarkers } from '@/buzz/corner-markers';
 import { foldPrLifecycleRuns } from '@/buzz/pr-lifecycle';
 import { foldPillRuns, isHiddenSystemLine } from '@/buzz/transcript-pills';
@@ -26,6 +21,17 @@ import {
   type TranscriptScrubberStore,
 } from '@/buzz/use-transcript-scrubber';
 import { rendersTranscriptRow } from '@/buzz/transcript-presentation';
+
+function mergeSortedRows(
+  current: readonly RoomViewMessage[],
+  incoming: readonly RoomViewMessage[],
+): readonly RoomViewMessage[] {
+  const merged = new Map<string, RoomViewMessage>();
+  for (const message of [...current, ...incoming]) merged.set(message.id, message);
+  return [...merged.values()].sort(
+    (left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id),
+  );
+}
 
 /**
  * The one module that loads a Room's message history. Components read one
@@ -45,7 +51,7 @@ export type TranscriptHistoryStatus = 'idle' | 'loading' | 'error' | 'complete';
  * `ready`: the target is in the window. `missing`: the server has no row the
  * viewer may read under that id. `error`: the read failed; `jumpTo` again.
  */
-export type RoomJumpStatus = 'loading' | 'ready' | 'missing' | 'error';
+type RoomJumpStatus = 'loading' | 'ready' | 'missing' | 'error';
 export type RoomJump = { readonly messageId: string; readonly status: RoomJumpStatus };
 
 /**
@@ -69,7 +75,7 @@ function useCurrentState<T>(initial: T) {
 /** Where the list shows a Room's window, as the scrubber reads it. */
 export type RoomMessagePositions = TranscriptScrubberStore;
 
-export type RoomHistoryClient = {
+type RoomHistoryClient = {
   history(roomId: string, before?: RoomHistoryCursor): Promise<RoomHistoryView>;
   historyAfter?(roomId: string, messageId: string): Promise<RoomHistoryView>;
   historyAround?(roomId: string, messageId: string): Promise<RoomHistoryView>;
@@ -105,8 +111,8 @@ export function useRoomMessageStore({
   enabled: boolean;
   initialVisibleCount: number;
 }) {
-  const [olderPages, setOlderPages] = useState<readonly (readonly RoomViewMessage[])[]>([]);
-  const olderPagesRef = useRef(olderPages);
+  const [olderRows, setOlderRows] = useState<readonly RoomViewMessage[]>([]);
+  const olderRowsRef = useRef(olderRows);
   const [detached, detachedRef, setDetached] = useCurrentState<DetachedWindow | null>(null);
   // Advances when a jump or a return to the latest rows replaces the rows on
   // screen, rather than paging more rows onto them.
@@ -146,13 +152,11 @@ export function useRoomMessageStore({
   const setOlder = useCallback(
     (
       next:
-        | readonly (readonly RoomViewMessage[])[]
-        | ((
-            current: readonly (readonly RoomViewMessage[])[],
-          ) => readonly (readonly RoomViewMessage[])[]),
+        | readonly RoomViewMessage[]
+        | ((current: readonly RoomViewMessage[]) => readonly RoomViewMessage[]),
     ) => {
-      olderPagesRef.current = typeof next === 'function' ? next(olderPagesRef.current) : next;
-      setOlderPages(olderPagesRef.current);
+      olderRowsRef.current = typeof next === 'function' ? next(olderRowsRef.current) : next;
+      setOlderRows(olderRowsRef.current);
     },
     [],
   );
@@ -182,7 +186,7 @@ export function useRoomMessageStore({
       statusRef.current = 'idle';
       setOlder([]);
     } else if (displaced.length) {
-      setOlder((current) => addRoomPage({ pages: current }, displaced).pages);
+      setOlder((current) => mergeSortedRows(current, displaced));
       visibleCountRef.current += displaced.length;
       setVisibleMessageCount(visibleCountRef.current);
     }
@@ -209,7 +213,7 @@ export function useRoomMessageStore({
       const tail = tailRef.current ?? [];
       const tailIds = new Set(tail.map((row) => row.id));
       const rows = older.filter((row) => !tailIds.has(row.id));
-      setOlder(rows.length ? [rows] : []);
+      setOlder(rows);
       setDetached(null);
       setNewerStatus('idle');
       setWindowOlderStatus('idle');
@@ -265,8 +269,7 @@ export function useRoomMessageStore({
     setNewerStatus('idle');
     setWindowOlderStatus('idle');
     const tail = tailRef.current;
-    const oldest =
-      (addRoomPage({ pages: olderPagesRef.current }, []).pages[0] ?? [])[0] ?? tail?.[0];
+    const oldest = olderRowsRef.current[0] ?? tail?.[0];
     cursorRef.current = { roomId: previousRoomIdRef.current, before: cursorOf(oldest) };
     completedTailIdRef.current = null;
     requestVersionRef.current += 1;
@@ -300,7 +303,7 @@ export function useRoomMessageStore({
           return;
         }
       } else {
-        const older = addRoomPage({ pages: olderPagesRef.current }, []).pages[0] ?? [];
+        const older = olderRowsRef.current;
         const tailIds = new Set(tail.map((row) => row.id));
         const resident = [...older.filter((row) => !tailIds.has(row.id)), ...tail];
         const index = resident.findIndex((row) => row.id === messageId);
@@ -470,7 +473,7 @@ export function useRoomMessageStore({
           const fresh = page.messages.filter((message) => !tailIds.has(message.id));
           fillStalledRef.current = fresh.length === 0;
           if (fresh.length > 0) {
-            setOlder((current) => addRoomPage({ pages: current }, fresh).pages);
+            setOlder((current) => mergeSortedRows(current, fresh));
             visibleCountRef.current += fresh.length;
             setVisibleMessageCount(visibleCountRef.current);
           }
@@ -662,8 +665,8 @@ export function useRoomMessageStore({
   }, [setJump]);
 
   const rows = useMemo(
-    () => (detached ? detached.rows : (addRoomPage({ pages: olderPages }, []).pages[0] ?? [])),
-    [detached, olderPages],
+    () => (detached ? detached.rows : olderRows),
+    [detached, olderRows],
   );
 
   const sameRoom = previousRoomIdRef.current === roomId;

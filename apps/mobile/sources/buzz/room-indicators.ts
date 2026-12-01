@@ -1,7 +1,6 @@
-import { resolveAgentDisplayIdentity } from './agent-display';
+import { resolveAgentDisplayIdentity, type DisplayableAgent } from './agent-display';
 import { pickTurnVerb, type TurnVerb } from './turn-clock';
-import type { CornerState } from '@beeline/api-contract/phone';
-import type { Agent, RoomViewAgentTurn, RoomViewIdentity } from '@beeline/buzz-client';
+import type { CornerState, RoomViewAgentTurn, RoomViewIdentity } from '@beeline/api-contract/phone';
 
 /**
  * The two things a Room reports above its composer are *different facts about
@@ -83,8 +82,6 @@ export type ComposerAckInput = TurnProgressInput & {
   now: number;
 };
 
-type AgentDisplaySource = Pick<Agent, 'pubkey' | 'displayName' | 'avatar' | 'soulProfile'> & { face?: string };
-
 export type ComposerAckPresentationInput = ComposerAckInput & {
   /**
    * The server view's newest known identity for each conversation speaker.
@@ -92,8 +89,8 @@ export type ComposerAckPresentationInput = ComposerAckInput & {
    * line changes with the same authenticated identity update as its message.
    */
   conversationIdentities?: ReadonlyMap<string, RoomViewIdentity>;
-  /** Membership-derived detail supplies soul artwork/profile when available. */
-  agentsByPubkey?: ReadonlyMap<string, AgentDisplaySource>;
+  /** Membership-derived detail supplies profile presentation when available. */
+  agentsByPubkey?: ReadonlyMap<string, DisplayableAgent>;
   /** A human steer the server routed while this exact turn was working. */
   receivedSteer?: { agentPubkey: string; turnRequestId: string };
   activeTurns?: readonly RoomViewAgentTurn[];
@@ -134,7 +131,7 @@ export function viewerMayStopTurn(viewerPubkey: string | undefined, viewerCanSen
 
 function agentFromConversationIdentity(
   identity: RoomViewIdentity | undefined,
-): AgentDisplaySource | undefined {
+): DisplayableAgent | undefined {
   if (identity?.kind !== 'agent') return undefined;
   return {
     pubkey: identity.pubkey,

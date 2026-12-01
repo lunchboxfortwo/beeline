@@ -3,7 +3,6 @@ import { memberAgent } from '@/buzz/room-view-presentation';
 import { buildSpeechLexicon } from '@/buzz/speech-lexicon';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display';
-import { normalizedRoomRole } from '@/buzz/room-management';
 import { roomComposerTagHandles } from '@/buzz/composer-tags';
 import { sameElementRefs, sameMessageRefMap, sameSelectedMembers, shallowEqualRecord, useStable } from '@/buzz/use-stable';
 import { mergeAgentPresenceBatch } from '@/buzz/agent-presence';
@@ -16,6 +15,11 @@ import type { useChatDesktopLayout } from './useChatDesktopLayout';
 type Props = Pick<ReturnType<typeof useChatRoomSession>, 'roomSurface' | 'userPubkey' | 'heartbeatPresences'> &
   Pick<ReturnType<typeof useChatTranscriptHistory>, 'conversationIdentities' | 'durableMessages'> &
   Pick<ReturnType<typeof useChatDesktopLayout>, 'resolvedChannelName' | 'workspaceRoster'>;
+
+function normalizedRoomRole(member: { role?: string } | undefined): 'owner' | 'admin' | 'member' | null {
+  if (!member) return null;
+  return member.role === 'owner' || member.role === 'admin' ? member.role : 'member';
+}
 
 export function useChatRoster({
   roomSurface, conversationIdentities, durableMessages, resolvedChannelName, userPubkey, workspaceRoster, heartbeatPresences,

@@ -2,9 +2,9 @@ import { appErrorCopy } from '@/buzz/app-error-copy';
 import React, { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { router } from 'expo-router';
-import { type AgentDetailView, type Identity } from '@beeline/buzz-client';
-import { agentHandleRefusal, normalizeAgentHandleInput } from '@beeline/api-contract/phone';
-import { BuzzRigTransport } from '@/sync/transport';
+import { agentHandleRefusal, normalizeAgentHandleInput, type AgentDetailView } from '@beeline/api-contract/phone';
+import type { Identity } from '@/auth/buzz-identity-storage';
+import { MonolithRigTransport } from '@/sync/transport';
 import { Modal } from '@/modal/ModalManager';
 import { MembersAction, agentSoulCopy } from './members';
 
@@ -27,7 +27,7 @@ type Props = [
   setError: React.Dispatch<React.SetStateAction<string | null>>,
   setWorking: React.Dispatch<React.SetStateAction<MembersAction | null>>,
   pendingConfigWriteRef: React.RefObject<boolean>,
-  writeClient: () => Promise<import("@beeline/buzz-client").BuzzClient & { refreshAgentModelCatalog(workspaceId: string, agentId: string): Promise<unknown>; }>,
+  writeClient: () => Promise<MonolithRigTransport>,
   applyAgentReceipt: (value: AgentDetailView) => void,
   finishConfigWrite: (agentId: string) => void,
   setHandleError: React.Dispatch<React.SetStateAction<string | null>>,
@@ -55,7 +55,7 @@ export function useMembersSoul([
     if (!soul.trim()) throw new Error('The soul is empty; set a soul before generating an avatar.');
     if (editingAgentSoul && agentEditDirty && !(await saveAgentSoul()))
       throw new Error('Could not save the soul for avatar generation.');
-    const client = new BuzzRigTransport(identity);
+    const client = new MonolithRigTransport(identity);
     const agent = selectedAgent.agent.identity;
     const room = await client.resolveDirectMessage(workspaceId, agent.pubkey);
     const message = await client.composeMessage(

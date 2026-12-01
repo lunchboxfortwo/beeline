@@ -8,7 +8,7 @@ const action = vi.hoisted(() => ({
 vi.mock('expo-router', () => ({ router: {} }));
 vi.mock('@/buzz/corner-navigation', () => ({ navigateToRoom: action.navigate }));
 vi.mock('@/push/push-room-prefetch', () => ({ prefetchRoomOpen: action.prefetch, prefetchDirectMessageOpen: action.known }));
-vi.mock('@/sync/transport', () => ({ BuzzRigTransport: class { resolveDirectMessage = action.resolve; } }));
+vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class { resolveDirectMessage = action.resolve; } }));
 import { useAgentProfileMessage } from './useMembersMembership';
 
 it('reads the resolved agent DM before mounting the chat route', async () => {

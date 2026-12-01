@@ -14,7 +14,7 @@ export function useRoomLiveDrafts(roomId: string | undefined): ReadonlyMap<strin
     let stop: (() => void) | undefined;
     void connection
       .register([{ '#h': [roomId] }], (event) => {
-        if (!active || !('monolithLive' in event)) return;
+        if (!active) return;
         const live = event.monolithLive;
         if (!('roomId' in live) || live.roomId !== roomId) return;
         if (live.type === 'subscribed') setDrafts(new Map());

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { isRoomView, type RoomView, type Identity } from '@beeline/buzz-client';
+import { isRoomView, type RoomView } from '@beeline/api-contract/phone';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
@@ -70,7 +71,7 @@ export function useRoomView(roomId: string | undefined) {
             .catch(() => { if (!cancelled) void refresh(); });
         let stop: (() => void) | undefined;
         void sharedLiveConnection().register([{ '#h': [roomId] }], (event) => {
-            if (cancelled || !('monolithLive' in event)) return;
+            if (cancelled) return;
             const live = event.monolithLive;
             if (live.type !== 'invalidate') return;
             if ((live.roomId === roomId && ROOM_CHANGES.has(live.reason)) || (live.roomId === '' && live.reason === 'reconnect'))

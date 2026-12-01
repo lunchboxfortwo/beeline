@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { FillView } from '@/ui/grammar';
 import { Copy as CopyIcon, Download, ExternalLink } from 'lucide-react-native';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 
 import { artifactFormat, createInitialLoadGuard, wrapArtifactMarkup } from '@/buzz/artifact';
 import { authorKindLine } from '@/buzz/artifact-group';

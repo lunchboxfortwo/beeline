@@ -153,9 +153,6 @@
         "scripts/coverage-map-setup.mjs",
       ],
     },
-    "packages/buzz-client": {
-      "entry": ["src/index.ts"],
-    },
     "packages/design-tokens": {
       "entry": ["src/index.ts"],
     },

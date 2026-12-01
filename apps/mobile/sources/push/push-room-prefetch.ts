@@ -1,4 +1,4 @@
-import { isRoomView, isChatListView } from '@beeline/buzz-client';
+import { isRoomView, isChatListView } from '@beeline/api-contract/phone';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import type { RoomView } from '@beeline/api-contract/phone';
 import { loadBuzzViewerPubkey, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';

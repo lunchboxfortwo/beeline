@@ -1,254 +1,47 @@
-import type { PhoneOperationMap } from '@beeline/api-contract/phone';
-import { preparedMessageOperation } from '@/buzz/prepared-message-operation';
-import { getRandomBytes } from 'expo-crypto';
-import type { NostrEvent } from '@beeline/nostr';
 import type {
+  AgentMessageWriteResult,
   AttachmentReference,
-  BuzzClient,
-  Identity,
   KnownMessageReference,
-  RoomRepositoryInput,
-  RoomViewAgentTurn,
-  RoomViewIdentity,
-  RoomViewMessage,
-  WritePermissionDecision,
-} from '@beeline/buzz-client';
-import type { SidebarPreview, PushLevel } from '@beeline/api-contract/phone';
-import type { AgentMessageWriteResult, ChatListCorner, ChatListItem, CornerListItem, MessageBookmarkView, NeedsYouItemView, RoomChatLinks, RoomRepositoryResult, RoomView, StarPrompt, WorkflowRunSummaryView } from '@beeline/api-contract/phone';
-import type { MessageSubmitInput } from './rig-transport';
+  PhoneOperationMap,
+  RoomRepositoryResult,
+  RoomViewActivity,
+} from '@beeline/api-contract/phone';
+import type { NostrEvent } from '@beeline/nostr';
+import { getRandomBytes } from 'expo-crypto';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import { monolithSession, MONOLITH_REQUEST_TIMEOUT_MS } from '@/auth/monolith-session';
-import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
-import type { RepoCandidate } from '@/buzz/room-repo-picker';
-import { monolithPhoneOperation } from './monolith-operation';
-import { sharedLiveConnection } from './live-connection';
+import type { AgentModelConfigInput } from '@/buzz/agent-model-picker';
 import { publishOpenedRoom } from '@/buzz/opened-room-cache';
+import { preparedMessageOperation } from '@/buzz/prepared-message-operation';
+import type { RepoCandidate, RoomRepositoryInput } from '@/buzz/room-repo-picker';
+import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { currentSurfaceStamp } from '@/buzz/surface-clock';
+import { sharedLiveConnection } from './live-connection';
+import { monolithPhoneOperation } from './monolith-operation';
+import type { MonolithSurfaceEvent } from './phone-live-events';
 
-export type LiveWireTrace = {
-  id: string;
-  databaseAt: number;
-  emittedAt: number;
-  startedAt?: number;
-  paintAck?: 'database-clock';
+type WritePermissionDecision = 'allow' | 'deny';
+
+export type AgentActivityItem = Omit<RoomViewActivity, 'operation'> & {
+  id?: string;
+  toolKind?: string;
 };
 
-export type LiveWireEvent = (
-  | SidebarPreview
-  | { type: 'resource-change'; roomId: ''; resource: 'install' | 'workbench' | 'agent'; resourceId?: string; version?: string }
-  | {
-      type: 'invalidate';
-      roomId: string;
-      reason: string;
-      messageId?: string;
-      agentId?: string;
-      requestId?: string;
-      trace?: LiveWireTrace;
-      deliveryId?: string;
-      /** A fallback for an earlier invalidation's delta that could not be read. */
-      reconcilesDelivery?: string;
-    }
-  | { type: 'subscribed'; roomId: string; coverageWatermark?: string }
-  | { type: 'sync-ok' }
-  | { type: 'bookmark-delta'; roomId: ''; workspaceId: string; messageId: string;
-      bookmark: MessageBookmarkView | null }
-  | { type: 'workspace-changed'; roomId: ''; workspace: { id: string; name: string; avatar?: string } }
-  | { type: 'person-changed'; roomId: ''; person: RoomViewIdentity; pushLevel?: PushLevel }
-  | { type: 'read-state'; roomId: string; readCursor: NonNullable<RoomView['viewer']['readCursor']> }
-  | { type: 'room-commands'; roomId: string; commands: NonNullable<RoomView['pendingAgentCommands']> }
-  | { type: 'needs-you-delta'; roomId: ''; workspaceId: string;
-      sourceRoomId: string; count: number; items: readonly NeedsYouItemView[] }
-  | { type: 'corner-status'; roomId: string; cornerCount: number;
-      waitingCornerCount: number; mineCornerCount?: number; openCorners: readonly ChatListCorner[];
-      agentState: 'needs-you' | 'working' | null;
-      attentionReason?: ChatListItem['attentionReason'];
-      corners?: readonly CornerListItem[]; nextOpen?: string }
-  | {
-      type: 'message-delta';
-      roomId: string;
-      message: RoomViewMessage;
-      /** The row's write counter; a lower one is older than a copy already held. */
-      version?: number;
-      deckPreview?: ChatListItem['latestMessage'] | null;
-      chatLinks?: RoomChatLinks;
-      workflowRuns?: readonly WorkflowRunSummaryView[];
-      starPrompt?: StarPrompt | null;
-      trace?: LiveWireTrace;
-      reconcilesDelivery?: string;
-    }
-  | {
-      type: 'turn-delta';
-      roomId: string;
-      turn: RoomViewAgentTurn;
-      agentState?: 'needs-you' | 'working' | null;
-      attentionReason?: ChatListItem['attentionReason'];
-      trace?: LiveWireTrace;
-      reconcilesDelivery?: string;
-    }
-  | {
-      type: 'trace-painted';
-      id: string;
-      databaseAt: number;
-      startedAt?: number;
-      serverReceivedAt?: number;
-      databaseClockAt?: number;
-      upperBoundMs: number;
-    }
-  | { type: 'draft' | 'thought'; roomId: string; agentId: string; turnId: string; text: string; revision?: number; latestChunk?: string; overlayV1?: { activeTool?: unknown } }
-  | { type: 'retract'; roomId: string; agentId: string; turnId: string; kind: 'draft' | 'thought' }
-  | {
-      type: 'presence';
-      roomId: string;
-      agentId: string;
-      status: 'online' | 'offline';
-      observedAt: number;
-      /** A live helper connection holds this presence; it does not age out. */
-      held?: boolean;
-    }
-) & { workspaceId?: string };
-
-export type MonolithSurfaceEvent = {
-  readonly monolithLive: LiveWireEvent;
-  readonly acknowledgePaint?: () => void;
-  /** True only when the matching subscribe sent a watermark token and admitted without a gap. */
-  readonly watermarkReplayed?: boolean;
+type MessageSubmitInput = {
+  sessionId: string;
+  text: string;
+  attachments?: AttachmentReference[];
 };
+
+export type MediaUploader = Pick<MonolithRigTransport, 'uploadMedia'>;
 
 function eventId(): string {
   return [...getRandomBytes(32)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-class MonolithClientAdapter {
-  constructor(private readonly transport: MonolithRigTransport) {}
-  surfaceSubscribe(
-    filters: readonly { readonly '#h'?: readonly string[]; readonly '#d'?: readonly string[] }[],
-    listener: (event: NostrEvent | MonolithSurfaceEvent) => void,
-  ) {
-    return this.transport.surfaceSubscribe(filters, listener);
-  }
-  uploadMedia(bytes: Uint8Array, mimeType: string) {
-    return this.transport.uploadMedia(bytes, mimeType);
-  }
-  async createCommunity(name: string, options?: { communityId?: string }) {
-    return (
-      (await this.transport.operation('createWorkspace', {
-        name,
-        ...(options?.communityId ? { workspaceId: options.communityId } : {}),
-      })) as { id: string }
-    ).id;
-  }
-  waitUntilMember() {
-    return Promise.resolve(true);
-  }
-  async createChannel(
-    name: string,
-    options: {
-      communityId: string;
-      visibility?: 'public' | 'invite-only';
-      onPublished?: () => void;
-    },
-  ) {
-    return this.transport.createRoom(name, options);
-  }
-  renameChannel(roomId: string, name: string) {
-    return this.transport.operation('updateRoom', { roomId, name });
-  }
-  setChannelVisibility(roomId: string, visibility: 'public' | 'invite-only') {
-    return this.transport.operation('updateRoom', { roomId, visibility });
-  }
-  renameCommunity(workspaceId: string, name: string) {
-    return this.transport.operation('updateWorkspace', { workspaceId, name });
-  }
-  setCommunityAvatar(workspaceId: string, avatar: string) {
-    return this.transport.operation('updateWorkspace', { workspaceId, avatar });
-  }
-  setCommunityVisibility(workspaceId: string, visibility: 'public' | 'invite-only') {
-    return this.transport.operation('updateWorkspace', { workspaceId, visibility });
-  }
-  createInvite(workspaceId: string) {
-    return this.transport.operation('createInvite', { workspaceId });
-  }
-  createAgentPairingCode(workspaceId: string) {
-    return this.transport.operation('createAgentPairingCode', { workspaceId });
-  }
-  addMember(workspaceId: string, memberId: string, role: string) {
-    return this.transport.operation('addWorkspaceMember', { workspaceId, memberId, role });
-  }
-  waitUntilMemberRole() {
-    return Promise.resolve(true);
-  }
-  setAgentSoul(
-    workspaceId: string,
-    agentId: string,
-    soul: { handle?: string; soul: string; avatarSeed: string; avatar?: string },
-  ) {
-    return this.transport.operation('updateAgentSoul', {
-      workspaceId,
-      agentId,
-      ...(soul.handle !== undefined ? { handle: soul.handle } : {}),
-      instructions: soul.soul,
-      avatarSeed: soul.avatarSeed,
-      ...(soul.avatar ? { avatar: soul.avatar } : {}),
-    });
-  }
-  setAgentModelConfig(workspaceId: string, agentId: string, selection: Record<string, unknown>) {
-    return this.transport.operation('updateAgentModelSelection', {
-      workspaceId,
-      agentId,
-      ...selection,
-    });
-  }
-  refreshAgentModelCatalog(workspaceId: string, agentId: string) {
-    return this.transport.operation('refreshAgentModelCatalog', { workspaceId, agentId });
-  }
-  removeAgent(workspaceId: string, agentId: string) {
-    return this.transport.operation('removeAgent', { workspaceId, agentId });
-  }
-  /** A manager removes a person from the Workspace and every live Room in it. */
-  removeMember(workspaceId: string, memberId: string) {
-    return this.transport.operation('removeWorkspaceMember', { workspaceId, memberId });
-  }
-  async getGlobalPersonProfile() {
-    const profile = (await this.transport.operation('getManagedIdentity', {})) as {
-      personId: string;
-      name: string;
-      handle?: string;
-      avatar?: string;
-    };
-    return {
-      pubkey: profile.personId,
-      name: profile.name,
-      ...(profile.handle ? { handle: profile.handle } : {}),
-      ...(profile.avatar ? { avatar: profile.avatar } : {}),
-      updatedAt: 0,
-      raw: null,
-    };
-  }
-  getPersonProfile() {
-    return this.getGlobalPersonProfile();
-  }
-  setGlobalPersonProfile(profile: { name?: string; handle?: string; avatar?: string }) {
-    return this.transport.operation('updatePersonProfile', profile);
-  }
-  listCommunities() {
-    return Promise.resolve([]);
-  }
-  getCommunity() {
-    return Promise.resolve(null);
-  }
-  communityMembers() {
-    return Promise.resolve([]);
-  }
-  disconnect() {}
-}
-
 export class MonolithRigTransport {
   private readonly baseUrl = getBuzzRuntimeConfig().monolithUrl;
-  private readonly adapter = new MonolithClientAdapter(this);
   constructor(private readonly identity: Identity) {}
-
-  ensureClient(): Promise<BuzzClient> {
-    return Promise.resolve(this.adapter as unknown as BuzzClient);
-  }
 
   async createRoom(
     name: string,
@@ -262,28 +55,78 @@ export class MonolithRigTransport {
     const repositoryId = options.repository
       ? Number(/^github:(\d+)$/.exec(options.repository.key)?.[1])
       : undefined;
-    if (options.repository && !Number.isSafeInteger(repositoryId))
+    if (options.repository && !Number.isSafeInteger(repositoryId)) {
       throw new Error('Installed repository has an invalid key');
-    const result = (await this.operation('createRoom', {
+    }
+    const result = await this.operation('createRoom', {
       workspaceId: options.communityId,
       name,
       ...(options.visibility ? { visibility: options.visibility } : {}),
       ...(repositoryId !== undefined ? { repositoryId } : {}),
-    })) as { id: string };
+    });
     options.onPublished?.();
     return result.id;
   }
 
-  async operation(
-    name: keyof PhoneOperationMap,
-    input: unknown,
+  renameChannel(roomId: string, name: string) {
+    return this.operation('updateRoom', { roomId, name });
+  }
+  renameCommunity(workspaceId: string, name: string) {
+    return this.operation('updateWorkspace', { workspaceId, name });
+  }
+  setCommunityAvatar(workspaceId: string, avatar: string) {
+    return this.operation('updateWorkspace', { workspaceId, avatar });
+  }
+  setCommunityVisibility(workspaceId: string, visibility: 'public' | 'invite-only') {
+    return this.operation('updateWorkspace', { workspaceId, visibility });
+  }
+  setAgentSoul(
+    workspaceId: string,
+    agentId: string,
+    soul: { handle?: string; soul: string; avatarSeed: string; avatar?: string },
+  ) {
+    return this.operation('updateAgentSoul', {
+      workspaceId,
+      agentId,
+      ...(soul.handle !== undefined ? { handle: soul.handle } : {}),
+      instructions: soul.soul,
+      avatarSeed: soul.avatarSeed,
+      ...(soul.avatar ? { avatar: soul.avatar } : {}),
+    });
+  }
+  setAgentModelConfig(workspaceId: string, agentId: string, selection: AgentModelConfigInput) {
+    return this.operation('updateAgentModelSelection', {
+      workspaceId,
+      agentId,
+      ...selection,
+    });
+  }
+  refreshAgentModelCatalog(workspaceId: string, agentId: string) {
+    return this.operation('refreshAgentModelCatalog', { workspaceId, agentId });
+  }
+  removeAgent(workspaceId: string, agentId: string) {
+    return this.operation('removeAgent', { workspaceId, agentId });
+  }
+  async getGlobalPersonProfile(_pubkey?: string) {
+    const profile = await this.operation('getManagedIdentity', {});
+    return {
+      pubkey: profile.personId,
+      name: profile.name,
+      ...(profile.handle ? { handle: profile.handle } : {}),
+      ...(profile.avatar ? { avatar: profile.avatar } : {}),
+      updatedAt: 0,
+    };
+  }
+  setGlobalPersonProfile(profile: { name?: string; handle?: string; avatar?: string }) {
+    return this.operation('updatePersonProfile', profile);
+  }
+
+  operation<Name extends keyof PhoneOperationMap>(
+    name: Name,
+    input: PhoneOperationMap[Name]['input'],
     options?: { timeoutMs?: number; reconnectOwnedByOutbox?: true },
-  ): Promise<unknown> {
-    return monolithPhoneOperation(
-      name,
-      input as never,
-      options,
-    );
+  ): Promise<PhoneOperationMap[Name]['output']> {
+    return monolithPhoneOperation(name, input, options);
   }
 
   composeMessage(
@@ -337,13 +180,24 @@ export class MonolithRigTransport {
     );
   }
 
-  async publishPreparedMessage(event: NostrEvent, options?: { reconnectOwnedByOutbox?: true }): Promise<AgentMessageWriteResult> {
+  publishPreparedMessage(
+    event: NostrEvent,
+    options?: { reconnectOwnedByOutbox?: true },
+  ): Promise<AgentMessageWriteResult> {
     const { operation, input } = preparedMessageOperation(event);
-    // Legacy no-envelope clients preserve prepared message replay semantics.
-    return (await this.operation(operation, input, { timeoutMs: MONOLITH_REQUEST_TIMEOUT_MS, ...options })) as AgentMessageWriteResult;
+    return this.operation(operation, input as never, {
+      timeoutMs: MONOLITH_REQUEST_TIMEOUT_MS,
+      ...options,
+    });
   }
 
-  async uploadMedia(bytes: Uint8Array, mimeType: string): Promise<any> {
+  async uploadMedia(bytes: Uint8Array, mimeType: string): Promise<{
+    url: string;
+    type?: string;
+    size: number;
+    sha256?: string;
+    thumb?: string;
+  }> {
     const response = await monolithSession.fetch(`${this.baseUrl}/v1/phone/media`, {
       method: 'POST',
       headers: { 'content-type': mimeType },
@@ -362,18 +216,9 @@ export class MonolithRigTransport {
 
   surfaceSubscribe(
     filters: readonly { readonly '#h'?: readonly string[]; readonly '#d'?: readonly string[] }[],
-    listener: (event: NostrEvent | MonolithSurfaceEvent) => void,
+    listener: (event: MonolithSurfaceEvent) => void,
   ): Promise<() => void> {
     return sharedLiveConnection().register(filters, listener);
-  }
-
-  liveDiagnostics(): { state: number | null; connecting: boolean } {
-    return sharedLiveConnection().diagnostics();
-  }
-
-  /** Fires on the live socket's first connect and every reconnect. */
-  subscribeConnected(listener: () => void): () => void {
-    return sharedLiveConnection().subscribeConnected(listener);
   }
 
   respondToWritePermission(
@@ -391,24 +236,7 @@ export class MonolithRigTransport {
       agentId,
       decision,
       repository,
-    }).then((value) => (value as { messageId: string }).messageId);
-  }
-  inviteAgentToChannel(roomId: string, memberId: string) {
-    return this.operation('addRoomMember', { roomId, memberId }).then(
-      (value) => (value as { joined: boolean }).joined,
-    );
-  }
-  inviteWorkspaceMemberToChannel(roomId: string, memberId: string) {
-    return this.inviteAgentToChannel(roomId, memberId);
-  }
-  inviteRoomMembers(roomId: string, memberIds: readonly string[]) {
-    return this.operation('addRoomMember', { roomId, memberIds }) as Promise<{
-      joined: boolean;
-      joinedIds?: readonly string[];
-    }>;
-  }
-  removeRoomMember(roomId: string, memberId: string) {
-    return this.operation('removeRoomMember', { roomId, memberId }).then(() => undefined);
+    }).then((value) => value.messageId);
   }
   leaveRoom(roomId: string, confirmDelete = false) {
     return this.operation('leaveRoom', {
@@ -425,19 +253,14 @@ export class MonolithRigTransport {
   deleteRoom(roomId: string) {
     return this.operation('deleteRoom', { roomId }).then(() => undefined);
   }
-  leaveWorkspace(workspaceId: string) {
-    return this.operation('leaveWorkspace', { workspaceId }).then(() => undefined);
-  }
-  /** Erases the signed-in account server-side; the caller then clears local
-   *  identity state and lands on onboarding. */
   deleteAccount() {
     return this.operation('deleteAccount', {}).then(() => undefined);
   }
   resolveDirectMessage(workspaceId: string, participantId: string) {
-    return this.operation('resolveDirectMessage', { workspaceId, participantId }).then((value) => {
-      const result = value as { id: string; created: boolean };
-      return { channelId: result.id, created: result.created };
-    });
+    return this.operation('resolveDirectMessage', { workspaceId, participantId }).then((result) => ({
+      channelId: result.id,
+      created: result.created,
+    }));
   }
   setCornerLocked(roomId: string, locked: boolean) {
     return this.operation('setCornerLocked', { roomId, locked }).then(() => undefined);
@@ -452,8 +275,6 @@ export class MonolithRigTransport {
     titleGenerated?: boolean,
     cornerId?: string,
   ) {
-    // Bounded so a dead link reports a failure instead of hanging; the server
-    // returns the same corner when a retry repeats `cornerId`.
     const stamp = currentSurfaceStamp();
     return this.operation(
       'createHumanCorner',
@@ -466,10 +287,7 @@ export class MonolithRigTransport {
         includeRoomView: true,
       },
       { timeoutMs: MONOLITH_REQUEST_TIMEOUT_MS },
-    ).then((value) => {
-      const result = value as { id: string; roomView?: unknown };
-      // The new thread's first read came back with the write; its screen
-      // paints it at mount and refreshes after that first frame.
+    ).then((result) => {
       if (result.roomView) publishOpenedRoom(result.roomView, stamp);
       return result.id;
     });
@@ -482,66 +300,44 @@ export class MonolithRigTransport {
       remote: input.remote,
       targetBranch: input.targetBranch ?? 'main',
       githubInstallationId: input.githubInstallationId,
-    }) as Promise<RoomRepositoryResult>;
+    });
   }
   roomTargetBranchSet(roomId: string, targetBranch: string): Promise<RoomRepositoryResult> {
     return this.operation('setRoomTargetBranch', {
       roomId,
       targetBranch,
-    }) as Promise<RoomRepositoryResult>;
+    });
   }
-  /** Sever the Room→repository binding; the Room becomes chat-only. Idempotent. */
   roomRepositoryRemove(roomId: string): Promise<void> {
     return this.operation('removeRoomRepository', { roomId }).then(() => undefined);
   }
   async workspaceGitHubAccess(options: { refresh?: boolean } = {}) {
-    const value = (await this.operation('listGitHubRepositories', { ...options, includeAccount: true })) as {
-      installed: boolean;
-      installations: {
-        installationId: number;
-        accountId: string;
-        accountLogin: string;
-        accountType: 'User' | 'Organization';
-        accountAvatarUrl?: string;
-        faviconUrl?: string;
-        repositorySelection: 'all' | 'selected';
-        status: 'active' | 'revoked' | 'suspended';
-        repositoryCount: number;
-        manageUrl: string;
-      }[];
-      repositories: {
-        id: number;
-        fullName: string;
-        installationId?: number;
-        defaultBranch: string;
-        private: boolean;
-      }[];
-      githubReconnectNeeded?: boolean;
-    };
+    const value = await this.operation('listGitHubRepositories', { ...options, includeAccount: true });
+    const installations = [...(value.installations ?? [])];
     return {
       installed: value.installed,
-      installations: value.installations,
+      installations,
       githubReconnectNeeded: value.githubReconnectNeeded === true,
-      candidates: value.repositories.map((repo) => ({
-        key: `github:${repo.id}`,
-        name: repo.fullName,
-        remote: `git://github.com/${repo.fullName}`,
-        githubInstallationId: repo.installationId,
-        defaultBranch: repo.defaultBranch,
-        avatarUrl: value.installations.find(owner => owner.installationId === repo.installationId)?.accountAvatarUrl,
-        faviconUrl: value.installations.find(owner => owner.installationId === repo.installationId)?.faviconUrl,
-        private: repo.private,
-      })),
+      candidates: value.repositories.map((repo) => {
+        const owner = installations.find((item) => item.installationId === repo.installationId);
+        return {
+          key: `github:${repo.id}`,
+          name: repo.fullName,
+          remote: `git://github.com/${repo.fullName}`,
+          githubInstallationId: repo.installationId,
+          defaultBranch: repo.defaultBranch,
+          avatarUrl: owner?.accountAvatarUrl,
+          faviconUrl: owner?.faviconUrl,
+          private: repo.private,
+        };
+      }),
     };
-  }
-  async workspaceRoomRepositoryCandidates(): Promise<RepoCandidate[]> {
-    return (await this.workspaceGitHubAccess()).candidates;
   }
   githubInstallationStart(redirectUri: string, installationId?: number) {
     return this.operation('beginGitHubInstallation', {
       redirectUri,
       ...(installationId ? { installationId } : {}),
-    }).then((value) => (value as { url: string }).url);
+    }).then((value) => value.url);
   }
   async githubRepositoryCreate(input: {
     installationId: number;
@@ -549,13 +345,7 @@ export class MonolithRigTransport {
     description?: string;
     private?: boolean;
   }): Promise<RepoCandidate> {
-    const repo = (await this.operation('createGitHubRepository', input)) as {
-      id: number;
-      fullName: string;
-      installationId: number;
-      defaultBranch: string;
-      private: boolean;
-    };
+    const repo = await this.operation('createGitHubRepository', input);
     return {
       key: `github:${repo.id}`,
       name: repo.fullName,
@@ -565,17 +355,7 @@ export class MonolithRigTransport {
       private: repo.private,
     };
   }
-  githubRepositoryAccess(fullName: string): Promise<any> {
+  githubRepositoryAccess(fullName: string) {
     return this.operation('getGitHubRepositoryAccess', { fullName });
   }
-  isChannelArchived() {
-    return Promise.resolve(false);
-  }
-  getParentChannelId() {
-    return Promise.resolve(null);
-  }
-  getPubkey() {
-    return this.identity.publicKey;
-  }
-  disconnect() {}
 }

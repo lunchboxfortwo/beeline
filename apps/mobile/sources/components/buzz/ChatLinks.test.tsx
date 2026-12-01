@@ -24,7 +24,7 @@ vi.mock('@/sync/transport/room-view-client', () => ({ RoomViewClient: class { re
 vi.mock('@/sync/transport/live-connection', () => ({ sharedLiveConnection: () => ({ subscribeConnected: vi.fn() }) }));
 import { openExternalUrl } from '@/utils/open-external-url';
 import { useRoomMessageStore } from '@/buzz/room-message-store';
-import type { RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { createChatLinkStore, sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { ChatLinkProvider } from './ChatLinkProvider';
 import { MonoMarkdown } from './MonoMarkdown';

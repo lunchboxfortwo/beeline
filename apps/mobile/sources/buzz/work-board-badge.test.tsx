@@ -56,7 +56,7 @@ import { useWorkBoard, loadWorkBoard } from './work-board-store';
 import { PhoneTabBar } from '@/ui/shell/PhoneTabScreen';
 import { WorkBoard } from '@/ui/screens/tags/WorkBoard';
 import { mobileSurfaceCache, surfaceAddress } from './surface-storage';
-import { surfaceCacheKey } from '@beeline/buzz-client';
+import { surfaceCacheKey } from '@/buzz/surface-registry';
 
 const person = { pubkey: 'agent', kind: 'agent' as const, name: 'Ruby' };
 const item: WorkItemView = {

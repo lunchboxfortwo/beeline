@@ -91,24 +91,6 @@ vi.mock('react-native-svg', async () => {
     G: host('G'),
   };
 });
-vi.mock('@beeline/buzz-client', () => ({
-  adoptGitHubHandle: vi.fn(),
-  buildOidcBindEvent: vi.fn(),
-  finishOidcBind: vi.fn(),
-  fallbackPersonName: (pubkey: string) => `Person ${pubkey.slice(0, 4)}`,
-  isWorkspaceListView: () => true,
-  isWorkspaceView: (value: any) => Array.isArray(value?.members),
-  lookupRecovery: identityApi.lookupRecovery,
-  lookupManagedIdentity: identityApi.lookupManagedIdentity,
-  normalizeNip05Identifier: (value: string) => value.trim().toLowerCase(),
-  normalizePersonHandle: (value: string) => value.trim().toLowerCase() || null,
-  normalizePersonName: (value: string) => value.trim() || null,
-  personHandle: (name: string) => name.toLowerCase(),
-  RoomViewClient: class {
-    workspaces = vi.fn(async () => ({ workspaces: [] }));
-  },
-  startGitHubBind: vi.fn(),
-}));
 vi.mock('@/auth/buzz-identity-storage', () => ({
   getEffectiveRelayUrl: vi.fn(async () => 'https://relay.test'),
   loadBuzzIdentity: vi.fn(async () => ({
@@ -127,7 +109,10 @@ vi.mock('@/buzz/community-storage', () => ({
 vi.mock('@/buzz/avatar-upload', () => ({ pickAndUploadAvatar: vi.fn() }));
 vi.mock('@/buzz/person-name', () => ({
   ensurePersonNameForWorkspace: vi.fn(async () => ({ name: 'Captain' })),
+  fallbackPersonName: (pubkey: string) => `Person ${pubkey.slice(0, 4)}`,
   loadPreferredPersonName: vi.fn(async () => 'Captain'),
+  normalizePersonName: (value: string) => value.trim() || null,
+  personHandle: (name: string) => name.toLowerCase(),
   savePreferredPersonName: vi.fn(async () => undefined),
 }));
 vi.mock('@/buzz/runtime-config', () => ({
@@ -177,8 +162,10 @@ vi.mock('@/buzz/work-board-store', () => ({ useWorkBoardNeedsYouCount: () => 0 }
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
 vi.mock('@/components/buzz/ServiceMark', () => ({ ServiceMark: (props: any) => React.createElement('ServiceMark', props) }));
 vi.mock('@/sync/transport', () => ({
-  BuzzRigTransport: class {
-    ensureClient = vi.fn(async () => client);
+  MonolithRigTransport: class {
+    constructor() {
+      return client as any;
+    }
   },
 }));
 vi.mock('@/push/buzz-push-registration', () => pushModule);
@@ -336,7 +323,7 @@ function operations(state: { avatar?: string }) {
 
 it('renders a saved Workspace role during refresh and applies the fresh role when it arrives', async () => {
   const { surfaceAddress } = await import('@/buzz/surface-storage');
-  const { isWorkspaceListView } = await import('@beeline/buzz-client');
+  const { isWorkspaceListView } = await import('@beeline/api-contract/phone');
   const entry = { id: 'workspace-1', name: 'Workspace', role: 'owner' as const, visibility: 'invite-only' as const,
     updatedAt: 1, roomCount: 0, attention: false };
   await mobileSurfaceCache.write(surfaceAddress('https://relay.test', 'a'.repeat(64), '/workspaces'),
@@ -388,7 +375,7 @@ describe('Settings → You → Profile picture', () => {
     operations({ avatar: PHOTO });
     const { surfaceAddress } = await import('@/buzz/surface-storage');
     const { isManagedIdentity } = await import('@/buzz/managed-identity-surface');
-    const { isWorkspaceListView } = await import('@beeline/buzz-client');
+    const { isWorkspaceListView } = await import('@beeline/api-contract/phone');
     await mobileSurfaceCache.write(surfaceAddress('https://relay.test', 'a'.repeat(64), '/identity/managed'), managed(), isManagedIdentity);
     await mobileSurfaceCache.write(surfaceAddress('https://relay.test', 'a'.repeat(64), '/workspaces'), {
       viewer: { pubkey: 'a'.repeat(64), kind: 'human', name: 'Dan', avatar: PHOTO }, workspaces: [], truncated: false, watchFilters: [],

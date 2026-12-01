@@ -6,7 +6,7 @@ import { HullActionSheetRow } from './HullActionSheet';
 import { HULL_SHEET_ROW_HEIGHT } from '@/buzz/hull-sheet-layout';
 import React, { useEffect, useRef } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
-import type { GitHubInstallationAccess } from '@beeline/buzz-client';
+import type { GitHubInstallationAccess } from '@/buzz/github-access-surface';
 import { githubFullNameFromInput, type RepoCandidate } from '@/buzz/room-repo-picker';
 import { Copy, T } from '@/ui/grammar';
 

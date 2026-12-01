@@ -36,7 +36,7 @@ vi.mock('expo-router', () => ({
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
-vi.mock('@beeline/buzz-client', () => ({ isWorkspaceListView: () => true }));
+vi.mock('@beeline/api-contract/phone', async (orig) => ({ ...(await orig<typeof import('@beeline/api-contract/phone')>()), isWorkspaceListView: () => true }));
 vi.mock('@/sync/transport/room-view-client', () => ({
   RoomViewClient: class {
     workspaces = controls.workspaces;

@@ -1,4 +1,11 @@
-import { useRoomSurfaceSubscription } from './useRoomSurfaceSubscription';
+import {
+  LIVE_TRACE_STORAGE_KEY,
+  logLiveTrace,
+  queueNewestFrameMark,
+  useRoomSurfaceSubscription,
+  type ReceivedLiveTrace,
+  type RoomSurfaceSessionBindings,
+} from './useRoomSurfaceSubscription';
 import type { MessageSendState } from '@/buzz/message-outbox';
 
 import { appErrorCopy } from '@/buzz/app-error-copy';
@@ -9,20 +16,11 @@ import {
   dismissNativePresentedNotificationsForChannel,
   dismissNativePresentedNotificationsForChannels,
 } from '@/push/presented-notifications';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { RoomRepositoryResult } from '@beeline/api-contract/phone';
-import {
-  isRoomView,
-  type LiveOverlay,
-  type RoomView,
-  type RoomViewMessage,
-} from '@beeline/buzz-client';
+import { isRoomView, type RoomRepositoryResult, type RoomView, type RoomViewMessage } from '@beeline/api-contract/phone';
+import type { LiveOverlay } from '@beeline/api-contract/helper-overlay';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
 
-import {
-  peekBuzzViewerContext,
-} from '@/auth/buzz-identity-storage';
-import { markRoomOpen } from '@/buzz/room-open-trace';
+import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { issueUnreadLine, spendUnreadLine, unreadLineSpent } from '@/buzz/unread-line-ticket';
 import {
   reconcileRoomView,
@@ -35,149 +33,20 @@ import {
   createLiveDraftDrainStore,
   type LiveDraftDrainStore,
 } from '@/buzz/live-draft-drain';
-import { createRoomOutbox, mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
+import { createRoomOutbox } from '@/buzz/message-outbox-storage';
+import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { peekPreparedRoomOutbox } from '@/buzz/room-corner-storage';
 import { projectRoomDeltaJournal, seedOpeningPresences } from '@/buzz/room-live-state';
 import { IdentitySelection, identityScope, useIdentityRecords } from '@/buzz/identity-records';
-import { liveChatList } from '@/buzz/chat-list-store';
-import { BuzzRigTransport } from '@/sync/transport';
-import type { LiveWireTrace } from '@/sync/transport/monolith-rig-transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import {
   mergeAgentPresence,
   type RoomAgentPresence,
 } from '@/buzz/agent-presence';
-import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 
-/** A socket that never answers must not hold the open's one Room read. */
-export const LIVE_CACHE_WRITE_DELAY_MS = 1_000;
-
-/**
- * Invalidations that change nothing this Room read shows, so they read
- * nothing: a child corner's list status; a stored draft, thought or presence
- * row (each arrives as its own live frame); an agent's command queue and
- * schedules; and the viewer's own read mark, which the open visit captured.
- */
-export const ROOM_READ_UNCHANGED_REASONS: ReadonlySet<string> = new Set([
-  'corner-status',
-  'read-mark',
-  'postgres:live_outputs',
-  'postgres:agent_schedules',
-  'postgres:room_read_marks',
-  'postgres:registry_mcp_oauth_attempts',
-]);
-
-export type ReceivedLiveTrace = LiveWireTrace & {
-  reason: string;
-  receivedAt: number;
-  acknowledgePaint?: () => void;
-};
-let remainingLiveTraceLogs = 32;
-let liveTraceRows: unknown[] = [];
-let liveTraceWrite = Promise.resolve();
-export const LIVE_TRACE_STORAGE_KEY = '@beeline/live-event-trace-v1';
-
-export function logLiveTrace(phase: string, traces: readonly ReceivedLiveTrace[], at = Date.now()): void {
-  if (traces.length === 0 || remainingLiveTraceLogs <= 0) return;
-  remainingLiveTraceLogs -= 1;
-  const row = {
-    phase,
-    at,
-    events: traces.map(({ id, reason, databaseAt, emittedAt, startedAt, receivedAt }) => ({
-      id,
-      reason,
-      databaseAt,
-      emittedAt,
-      ...(typeof startedAt === 'number' ? { startedAt } : {}),
-      receivedAt,
-    })),
-  };
-  if (__DEV__) console.info(`[live-trace] ${JSON.stringify(row)}`);
-  liveTraceRows = [...liveTraceRows.slice(-127), row];
-  // One diagnostic write after the resulting paint, not one synchronous
-  // storage handoff at every socket/read phase. The trace must not perturb the
-  // render interval it exists to measure.
-  if (phase !== 'paint' && phase !== 'room-read-error') return;
-  const snapshot = JSON.stringify(liveTraceRows);
-  liveTraceWrite = liveTraceWrite
-    .then(() => AsyncStorage.setItem(LIVE_TRACE_STORAGE_KEY, snapshot))
-    .catch(() => undefined);
-}
-
-export { markRoomOpen };
-
-export function queueNewestFrameMark(detail?: string, roomId?: string): void {
-  if (
-    !scheduleAnimationFrame(() => {
-      scheduleAnimationFrame(() => markRoomOpen('newest-frame', detail, roomId));
-    })
-  ) {
-    markRoomOpen('newest-js', detail);
-  }
-}
-
-export function logLivePaintAck(event: {
-  id: string;
-  databaseAt: number;
-  startedAt?: number;
-  serverReceivedAt?: number;
-  databaseClockAt?: number;
-  upperBoundMs: number;
-}): void {
-  if (remainingLiveTraceLogs <= 0) return;
-  remainingLiveTraceLogs -= 1;
-  const row = {
-    phase: 'server-paint-ack',
-    at: Date.now(),
-    event,
-  };
-  if (__DEV__) console.info(`[live-trace] ${JSON.stringify(row)}`);
-  liveTraceRows = [...liveTraceRows.slice(-127), row];
-  const snapshot = JSON.stringify(liveTraceRows);
-  liveTraceWrite = liveTraceWrite
-    .then(() => AsyncStorage.setItem(LIVE_TRACE_STORAGE_KEY, snapshot))
-    .catch(() => undefined);
-}
-
-export function eventTag(event: { tags: string[][] }, name: string): string | undefined {
-  return event.tags.find((tag) => tag[0] === name)?.[1];
-}
-
-export function eventMarkers(event: { tags: string[][] }): string[] {
-  return event.tags.flatMap((tag) => (tag[0] === 't' && tag[1] ? [tag[1]] : []));
-}
-
-
-/** A read carries a message newer than anything the painted Room held. */
+export { LIVE_TRACE_STORAGE_KEY, type RoomSurfaceSessionBindings };
 
 type RoomOutbox = ReturnType<typeof createRoomOutbox>;
-
-/**
- * Clear the reader's dismissal of this Room, unless the live Room list shows
- * it open. A stored copy can predate a dismissal, so without a live list the
- * server decides.
- */
-export async function reopenIfDismissed(
-  transport: BuzzRigTransport,
-  view: RoomView,
-  relayUrl: string,
-  viewerPubkey: string,
-): Promise<void> {
-  const workspaceId = view.room.workspaceId;
-  if (workspaceId) {
-    const list = liveChatList({ relayUrl, viewerPubkey, workspaceId });
-    const row = list?.chats.find((item) => item.room.id === view.room.id);
-    if (row && !row.closed) return;
-  }
-  await transport.reopenChat(view.room.id);
-}
-
-export interface RoomSurfaceSessionBindings {
-  resetTranscript(): void;
-  restoreOutboxMessages(messages: readonly ChatDisplayMessage[]): void;
-  dismissOptimisticMessage(eventId: string): void;
-  /** Refresh render-time lease evaluation whenever a RoomView is applied. */
-  observeRoomSurface(): void;
-}
 
 export interface RoomSurfaceOutboxHandle {
   current(): RoomOutbox | null;
@@ -187,7 +56,7 @@ export interface RoomSurfaceOutboxHandle {
   dismiss(eventId: string): void;
 }
 
-export interface UseRoomSurfaceSessionOptions {
+interface UseRoomSurfaceSessionOptions {
   channelId: string;
   notificationResponseId?: string;
   isFocused?: boolean;
@@ -195,8 +64,8 @@ export interface UseRoomSurfaceSessionOptions {
 }
 
 export interface UseRoomSurfaceSessionResult {
-  transport: BuzzRigTransport | null;
-  adoptTransport(transport: BuzzRigTransport): void;
+  transport: MonolithRigTransport | null;
+  adoptTransport(transport: MonolithRigTransport): void;
   roomClient: RoomViewClient | null;
   roomSurface: RoomView | null;
   messageRecordScope: string | null;
@@ -210,7 +79,6 @@ export interface UseRoomSurfaceSessionResult {
   applyRoomReviewer(reviewerAgentId: string | undefined): void;
   /** Exact server-owned unread boundary captured before this visit advances the read mark. */
   firstUnreadMessageId: string | null;
-  /** Server counts captured with the opening boundary, before viewport reads advance it. */
   /**
    * Report what the transcript's viewport can currently see. The boundary it
    * publishes is debounced, so this is safe to call on every viewability pass.
@@ -230,8 +98,6 @@ export interface UseRoomSurfaceSessionResult {
   liveDraftStore: LiveDraftDrainStore;
   userPubkey: string;
   heartbeatPresences: Record<string, RoomAgentPresence>;
-  presenceResolved: boolean;
-  presenceReconnectGrace: Record<string, number>;
   presenceNow: number;
   setPresenceNow(now: number): void;
   hydrationFailed: boolean;
@@ -271,7 +137,7 @@ export function useRoomSurfaceSession({
   useEffect(() => {
     if (openingCache) queueNewestFrameMark(openingCache.view.messages.at(-1)?.id, channelId);
   }, [openingCache]);
-  const [transport, setTransport] = useState<BuzzRigTransport | null>(null);
+  const [transport, setTransport] = useState<MonolithRigTransport | null>(null);
   const [roomClient, setRoomClient] = useState<RoomViewClient | null>(null);
   const [roomSurface, setRoomSurface] = useState<RoomView | null>(openingCache?.view ?? null);
   const scheduleCacheWriteRef = useRef<(() => void) | undefined>(undefined);
@@ -292,7 +158,7 @@ export function useRoomSurfaceSession({
   const turnRecords = useRoomTurnRecords(identityRecordScope, channelId);
   const selectedRoomSurface = useMemo(
     () => {
-      if ((!roomSurface)) return null;
+      if (!roomSurface) return null;
 
       const view = identityRecordScope
         ? new IdentitySelection(identityRecordScope, Math.max(0, roomReadStampRef.current)).roomView(roomSurface)
@@ -377,8 +243,6 @@ export function useRoomSurfaceSession({
   const [heartbeatPresences, setAgentPresences] = useState<Record<string, RoomAgentPresence>>(() =>
     seedOpeningPresences(openingCache?.scope ?? openingScope, openingCache?.view ?? null),
   );
-  const [presenceResolved, setPresenceResolved] = useState(false);
-  const [presenceReconnectGrace, setPresenceReconnectGrace] = useState<Record<string, number>>({});
   const [presenceNow, setPresenceNow] = useState(Date.now());
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const [hydrationFailed, setHydrationFailed] = useState(false);
@@ -409,10 +273,8 @@ export function useRoomSurfaceSession({
   const reconciledViewRef = useRef<RoomView | null>(openingCache?.view ?? null);
   const sessionStartedRef = useRef(false);
   const agentPresencesRef = useRef(heartbeatPresences);
-  const reconnectGraceRef = useRef(presenceReconnectGrace);
   const pendingPaintTracesRef = useRef<readonly ReceivedLiveTrace[]>([]);
   agentPresencesRef.current = heartbeatPresences;
-  reconnectGraceRef.current = presenceReconnectGrace;
   liveOverlaysRef.current = liveOverlays;
 
   useEffect(() => {
@@ -546,13 +408,6 @@ export function useRoomSurfaceSession({
       agentPresencesRef.current = next;
       return next;
     });
-    setPresenceReconnectGrace((current) => {
-      if (current[presence.agentPubkey] === undefined) return current;
-      const next = { ...current };
-      delete next[presence.agentPubkey];
-      reconnectGraceRef.current = next;
-      return next;
-    });
     setPresenceNow(Date.now());
   }, []);
 
@@ -583,7 +438,7 @@ export function useRoomSurfaceSession({
   // transcript and transport; focus alone never tears them down or rebuilds them.
   const sessionActivated = isFocused || sessionStartedRef.current;
   useRoomSurfaceSubscription({
-    liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, reconnectGraceRef, setAgentPresences, setPresenceReconnectGrace, setPresenceResolved, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
+    liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
   });
 
 
@@ -600,7 +455,7 @@ export function useRoomSurfaceSession({
 
   const retryHydration = useCallback(() => {
     setHydrationAttempt((attempt) => attempt + 1);
-  }, [channelId]);
+  }, []);
 
   return {
     transport,
@@ -614,16 +469,14 @@ export function useRoomSurfaceSession({
     applyPendingAgentCommands,
     applyRoomName,
     applyRoomReviewer,
-    firstUnreadMessageId: (firstUnreadMessageId),
+    firstUnreadMessageId,
     advanceReadCursor,
     markUnreadFrom,
     acknowledgeReadMark,
-    liveOverlays: (liveOverlays),
+    liveOverlays,
     liveDraftStore: liveDraftDrainStore,
     userPubkey,
-    heartbeatPresences: (heartbeatPresences),
-    presenceResolved: (presenceResolved),
-    presenceReconnectGrace: (presenceReconnectGrace),
+    heartbeatPresences,
     presenceNow,
     setPresenceNow,
     hydrationFailed,

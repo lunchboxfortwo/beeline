@@ -4,7 +4,7 @@ import * as React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { router } from 'expo-router';
 import { expect, it } from 'vitest';
-import type { RoomView } from '@beeline/buzz-client';
+import type { RoomView } from '@beeline/api-contract/phone';
 import type { UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 
 it.each(['archived', 'done'])('keeps a tapped message in its %s corner after the fresh Room read', async (state) => {

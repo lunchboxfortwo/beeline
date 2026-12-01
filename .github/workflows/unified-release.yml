@@ -479,7 +479,6 @@ jobs:
           if [ "$SHIPPED" = true ]; then
             npm run build -w @beeline/nostr
             npm run build -w @beeline/api-contract
-            npm run build -w @beeline/buzz-client
             npm run build -w @beeline/body
           fi
           npm run build -w usebeeline
@@ -664,7 +663,6 @@ jobs:
           set -euo pipefail
           npm run build -w @beeline/nostr
           npm run build -w @beeline/api-contract
-          npm run build -w @beeline/buzz-client
       - name: Pack and smoke the exact helper CLI package
         id: helper_package
         timeout-minutes: 5
@@ -945,7 +943,7 @@ jobs:
         run: |
           set -euo pipefail
           bash packages/scripts/npm-ci-timed.sh
-          npm run build -w @beeline/nostr && npm run build -w @beeline/api-contract && npm run build -w @beeline/buzz-client && npm run build -w @beeline/design-tokens
+          npm run build -w @beeline/nostr && npm run build -w @beeline/api-contract && npm run build -w @beeline/design-tokens
       - uses: ./.github/actions/eas-cli
       - run: mkdir -p "$RUNNER_TEMP/website-staging"
       - uses: ./.github/actions/pages-leg

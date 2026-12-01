@@ -2,7 +2,7 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { isWorkspaceListView } from '@beeline/buzz-client';
+import { isWorkspaceListView } from '@beeline/api-contract/phone';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { loadActiveCommunityId, saveActiveCommunityId } from '@/buzz/community-storage';
 
@@ -62,7 +62,7 @@ vi.mock('@/sync/transport/live-connection', () => ({
 }));
 vi.mock('@/buzz/surface-storage', async () => {
   const { SurfaceRegistry } = await import('@/buzz/surface-registry');
-  const { SurfaceResponseCache } = await import('@beeline/buzz-client');
+  const { SurfaceResponseCache } = await import('@/buzz/surface-registry');
   return {
     surfaceAddress: (relayOrigin: string, viewerPubkey: string, endpoint: string) => ({
       relayOrigin,

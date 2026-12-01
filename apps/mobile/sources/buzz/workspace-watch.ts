@@ -1,9 +1,32 @@
 import { AppState } from 'react-native';
-import { isWorkspaceView, type Identity, type WorkspaceView } from '@beeline/buzz-client';
-import { BuzzRigTransport } from '@/sync/transport';
+import { isWorkspaceView, type WorkspaceView } from '@beeline/api-contract/phone';
+import type { Identity } from '@/auth/buzz-identity-storage';
+import { MonolithRigTransport } from '@/sync/transport';
+import type { MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 import { mobileSurfaceCache, surfaceAddress } from './surface-storage';
 import { workspaceRecordScope } from './workspace-records';
-import { workspaceWatchChanges } from './workspace-watch-change';
+
+const TRANSIENT_REASONS = new Set([
+  'message', 'turn', 'activity', 'read-mark', 'corner-status',
+  'postgres:live_outputs', 'postgres:agent_turns', 'postgres:agent_activity',
+  'postgres:agent_commands', 'postgres:room_read_marks', 'postgres:messages',
+  'postgres:needs_you_marks', 'postgres:agent_usage', 'postgres:agent_usage_snapshots',
+]);
+
+function workspaceWatchChanges(event: MonolithSurfaceEvent, scope: {
+  workspaceId: string; principal: string; memberIds?: ReadonlySet<string>;
+}): boolean {
+  const live = event.monolithLive;
+  if (live.workspaceId && live.workspaceId !== scope.workspaceId) return false;
+  switch (live.type) {
+    case 'invalidate': return !TRANSIENT_REASONS.has(live.reason);
+    case 'resource-change': return live.resource === 'agent' &&
+      (!live.resourceId || !scope.memberIds || scope.memberIds.has(live.resourceId));
+    case 'person-changed': return live.person.pubkey === scope.principal || !scope.memberIds || scope.memberIds.has(live.person.pubkey);
+    case 'workspace-changed': return live.workspace.id === scope.workspaceId;
+    default: return false;
+  }
+}
 
 type Listener = { signal: () => void; error?: (reason: unknown) => void };
 
@@ -64,7 +87,7 @@ export function watchWorkspace(
 
 function openWatch(key: string, identity: Identity, relayUrl: string, workspaceId: string): Watch {
   const address = surfaceAddress(relayUrl, identity.publicKey, '/workspace/:id', { workspaceId });
-  const relay = new BuzzRigTransport(identity).ensureClient();
+  const transport = new MonolithRigTransport(identity);
   const watch: Watch = {
     listeners: new Set(),
     rooms: new Map(),
@@ -74,15 +97,14 @@ function openWatch(key: string, identity: Identity, relayUrl: string, workspaceI
     stopEntry: () => undefined,
     closed: false,
   };
-  watch.change = relay.then(async (client) => {
-    const release = await client.surfaceSubscribe([], (event) => {
-      if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
-      if (!event || !('monolithLive' in event)) return;
-      const current = mobileSurfaceCache.peek(address, isWorkspaceView);
-      const memberIds = current && new Set([...current.members, ...current.agents].map(member => member.identity.pubkey));
-      if (!workspaceWatchChanges(event, { workspaceId, principal: identity.publicKey, memberIds: memberIds ?? undefined })) return;
-      for (const listener of watch.listeners) listener.signal();
-    });
+  const onEvent = (event: Parameters<typeof workspaceWatchChanges>[0]) => {
+    if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
+    const current = mobileSurfaceCache.peek(address, isWorkspaceView);
+    const memberIds = current && new Set([...current.members, ...current.agents].map(member => member.identity.pubkey));
+    if (!workspaceWatchChanges(event, { workspaceId, principal: identity.publicKey, memberIds: memberIds ?? undefined })) return;
+    for (const listener of watch.listeners) listener.signal();
+  };
+  watch.change = transport.surfaceSubscribe([], onEvent).then((release) => {
     if (watch.closed) release();
     else watch.globalRelease = release;
   });
@@ -93,7 +115,7 @@ function openWatch(key: string, identity: Identity, relayUrl: string, workspaceI
     const roomIds = [...new Set([...managed, ...[...watch.rooms.values()].flat()])].sort();
     const effective: WorkspaceView['watchFilters'] = [
       ...(view?.watchFilters ?? []),
-      ...(roomIds.length ? [{ kinds: [0, 9, 9000, 9001], '#h': roomIds }] : []),
+      ...(roomIds.length ? [{ '#h': roomIds }] : []),
     ];
     const filtersKey = JSON.stringify(effective);
     watch.change = watch.change.catch(() => undefined).then(async () => {
@@ -101,13 +123,7 @@ function openWatch(key: string, identity: Identity, relayUrl: string, workspaceI
       // No Room to hear: a filter without Rooms would register for every
       // identity-wide event instead.
       const next = effective.length
-        ? await (await relay).surfaceSubscribe(effective, (event) => {
-          if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
-          const current = mobileSurfaceCache.peek(address, isWorkspaceView);
-          const memberIds = current && new Set([...current.members, ...current.agents].map(member => member.identity.pubkey));
-          if (!workspaceWatchChanges(event, { workspaceId, principal: identity.publicKey, memberIds: memberIds ?? undefined })) return;
-          for (const listener of watch.listeners) listener.signal();
-        })
+        ? await transport.surfaceSubscribe(effective, onEvent)
         : undefined;
       if (watch.closed) {
         next?.();

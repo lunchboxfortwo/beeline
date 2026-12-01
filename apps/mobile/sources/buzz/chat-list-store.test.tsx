@@ -2,7 +2,7 @@ import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
-import type { ChatListView } from '@beeline/buzz-client';
+import type { ChatListView } from '@beeline/api-contract/phone';
 const store = vi.hoisted(() => ({ value: null as ChatListView | null, changed: () => {} }));
 vi.mock('./server-read-owner', () => ({
   liveChatList: () => store.value,

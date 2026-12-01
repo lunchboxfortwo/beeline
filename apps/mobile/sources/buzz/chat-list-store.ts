@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import equal from 'fast-deep-equal';
-import type { ChatListView } from '@beeline/buzz-client';
+import type { ChatListView } from '@beeline/api-contract/phone';
 
 import { acquireChatList, liveChatList } from './server-read-owner';
 import type { ChatListKey } from './server-read-owner';

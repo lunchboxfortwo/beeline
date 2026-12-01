@@ -11,7 +11,8 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { SurfaceResponseCache, isWorkspaceListView, type ChatListView } from '@beeline/buzz-client';
+import { SurfaceResponseCache } from '@/buzz/surface-registry';
+import { isWorkspaceListView, type ChatListView } from '@beeline/api-contract/phone';
 import { SurfaceRegistry } from '@/buzz/surface-registry';
 import BuzzChannels from './channels';
 import { router } from 'expo-router';

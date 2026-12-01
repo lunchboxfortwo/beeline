@@ -1,4 +1,5 @@
-import { visibleLiveOverlays, type LiveOverlay, type RoomViewAgentTurn, type RoomViewMessage } from '@beeline/buzz-client';
+import { visibleLiveOverlays, type LiveOverlay } from '@beeline/api-contract/helper-overlay';
+import type { RoomViewAgentTurn, RoomViewMessage } from '@beeline/api-contract/phone';
 import { joinedTurnRowId, liveDraftRowId } from './draft-settle';
 import { liveDraftDrainKey } from './live-draft-drain';
 import type { ChatDisplayMessage } from './room-view-presentation';

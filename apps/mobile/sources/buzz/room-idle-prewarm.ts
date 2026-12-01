@@ -1,10 +1,5 @@
-import {
-  isRoomView,
-  isWorkspaceView,
-  type ChatListView,
-  type RoomView,
-  type SurfaceCacheAddress,
-} from '@beeline/buzz-client';
+import { isRoomView, isWorkspaceView, type ChatListView, type RoomView } from '@beeline/api-contract/phone';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import type { SurfaceRegistry } from './surface-registry';
 

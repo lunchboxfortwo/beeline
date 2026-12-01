@@ -9,7 +9,7 @@ vi.mock('react-native', () => ({ TextInput: 'input', Platform: { OS: 'ios' } }))
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn() }));
 vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
-vi.mock('@/sync/transport', () => ({ BuzzRigTransport: class {} }));
+vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/buzz/viewer-conversation', () => ({
   publishViewerConversation: vi.fn(),
@@ -35,7 +35,6 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       remove: vi.fn(),
     };
     const transport = {
-      ensureClient: async () => ({}),
       composeMessage: vi.fn(async () => {
         events.push('compose');
         return { id: 'signed-fast-1', created_at: 100 };
@@ -132,7 +131,6 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       cornerAgentPubkey: undefined,
       agentPresences: {},
       presenceNow: 0,
-      presenceReconnectGrace: {},
       agentByPubkey: new Map(),
       replyTargetForMessage: no,
       setCornerProposalAction: no,

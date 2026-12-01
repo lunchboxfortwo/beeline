@@ -3,10 +3,7 @@ import {
   isConnectorIdentity,
   roomTitle,
 } from '@beeline/api-contract/phone';
-import {
-  type ChatListItem,
-  type RoomViewIdentity,
-} from '@beeline/buzz-client';
+import type { ChatListItem, RoomViewIdentity } from '@beeline/api-contract/phone';
 
 export const NO_ACTIVITY_PREVIEW = 'No messages yet';
 

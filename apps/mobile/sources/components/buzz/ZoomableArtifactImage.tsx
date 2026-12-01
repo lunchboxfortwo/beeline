@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PanResponder, Platform } from 'react-native';
 import { YStack } from 'tamagui';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 
 import { ArtifactImage } from '@/components/buzz/ArtifactMedia';
 import { showPictureActions } from '@/buzz/picture-actions';

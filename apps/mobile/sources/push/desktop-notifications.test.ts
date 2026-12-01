@@ -20,15 +20,17 @@ vi.mock('@/buzz/open-room-tracker', () => ({ getOpenBuzzChannelId: () => null })
 vi.mock('./buzz-push-registration', () => ({ getBuzzPushEnabled: async () => true }));
 vi.mock('./push-level-storage', () => ({ loadStoredPushLevel: async () => 'all' }));
 vi.mock('@/buzz/managed-identity-surface', () => ({ readManagedIdentity: async () => null }));
-vi.mock('@/sync/transport', () => ({
-  BuzzRigTransport: class {
-    async ensureClient() {
-      return { surfaceSubscribe: async () => () => {} };
-    }
+vi.mock('@/sync/transport/live-connection', () => ({
+  sharedLiveConnection: () => ({
+    async register() {
+      return () => {};
+    },
     subscribeConnected() {
       return () => {};
-    }
-  },
+    },
+  }),
+}));
+vi.mock('@/sync/transport', () => ({
   RoomViewClient: class {
     async workspaces() {
       return { workspaces: [{ id: 'workspace' }] };

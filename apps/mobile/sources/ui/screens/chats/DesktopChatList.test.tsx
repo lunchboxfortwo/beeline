@@ -19,7 +19,7 @@ vi.mock('@/utils/use-fine-pointer', () => ({ useFinePointer: () => pointer.fine 
 
 import { Hash } from 'lucide-react-native';
 import type { ChatListCorner } from '@beeline/api-contract/phone';
-import type { ChatListItem } from '@beeline/buzz-client';
+import type { ChatListItem } from '@beeline/api-contract/phone';
 import { HEIGHT } from '@/ui/grammar';
 import { DesktopChatList } from './DesktopChatList';
 

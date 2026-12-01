@@ -58,9 +58,3 @@ packages/api-contract/*
 !packages/api-contract/tsconfig.json
 !packages/api-contract/src
 !packages/api-contract/src/**
-!packages/buzz-client
-packages/buzz-client/*
-!packages/buzz-client/package.json
-!packages/buzz-client/tsconfig.json
-!packages/buzz-client/src
-!packages/buzz-client/src/**

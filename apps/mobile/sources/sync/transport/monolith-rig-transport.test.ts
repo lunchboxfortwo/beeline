@@ -1,6 +1,6 @@
 import { subscribePhoneLiveEvents } from './phone-live-events';
 
-import { type RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { verifyEvent, type NostrEvent } from '@beeline/nostr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -76,9 +76,10 @@ import { MonolithRigTransport } from './monolith-rig-transport';
 import { sharedLiveConnection, resetSharedLiveConnection } from './live-connection';
 import { PhoneSocketError } from './phone-socket-error';
 import { MonolithRequestTimeoutError } from '@/auth/monolith-session';
-import { BuzzRigTransport } from './buzz-rig-transport';
+import { MonolithRigTransport } from './monolith-rig-transport';
 import { MonolithPhoneOperationError, monolithPhoneOperation } from './monolith-operation';
-import { clearMobileSurfaceStorage, configureMessageOutboxDelivery, getMessageOutbox, createRoomOutbox } from '@/buzz/surface-storage';
+import { clearMobileSurfaceStorage } from '@/buzz/surface-storage';
+import { configureMessageOutboxDelivery, getMessageOutbox, createRoomOutbox } from '@/buzz/message-outbox-storage';
 import { resetClientState } from '@/sync/client-reset';
 
 const ROOM = 'bb91a1c7-7cad-4fde-aafc-94fccb651ac8';
@@ -353,7 +354,7 @@ describe('monolith Room send path', () => {
   });
 
   it('dispatches the composer reply path through the monolith-only transport', async () => {
-    const transport = new BuzzRigTransport(identity);
+    const transport = new MonolithRigTransport(identity);
     const event = await driveHandleSendPath(transport, () =>
       transport.composeReplyMessage(
         '@Terra What is your soul?',
@@ -455,7 +456,7 @@ describe('monolith Room send path', () => {
         { status: 200 },
       ),
     );
-    const client = await new MonolithRigTransport(identity).ensureClient();
+    const client = new MonolithRigTransport(identity);
     await expect(client.getGlobalPersonProfile()).resolves.toMatchObject({
       pubkey: identity.publicKey,
       name: 'Monolith Person',
@@ -590,9 +591,9 @@ describe('monolith Room send path', () => {
     );
   });
 
-  it('translates the legacy BuzzClient soul field and accepts monolith no-content writes', async () => {
+  it('translates the soul field and accepts monolith no-content writes', async () => {
     controls.fetch.mockResolvedValue(new Response(null, { status: 204 }));
-    const client = await new MonolithRigTransport(identity).ensureClient();
+    const client = new MonolithRigTransport(identity);
 
     await expect(
       client.setAgentSoul('workspace-id', 'agent-id', {

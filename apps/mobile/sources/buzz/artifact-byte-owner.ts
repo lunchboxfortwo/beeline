@@ -1,4 +1,4 @@
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { artifactByteDigest } from './artifact-byte-digest';
 import { ArtifactByteError } from './artifact-byte-error';
 import * as buzzIdentityStorage from '@/auth/buzz-identity-storage';

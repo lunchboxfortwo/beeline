@@ -1,6 +1,6 @@
 import { messageJumpHref } from './corner-navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RoomViewHttpError } from '@beeline/buzz-client';
+import { RoomViewHttpError } from '@/sync/transport/room-view-client';
 import {
   MESSAGE_SEARCH_MIN_CHARS,
   messageSearchTerms,

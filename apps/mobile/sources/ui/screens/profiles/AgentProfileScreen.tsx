@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Card, Input, Separator, Switch, TextArea, XStack, YStack } from 'tamagui';
 import { MessagesSquare, Pencil, Check } from 'lucide-react-native';
-import { type AgentDetailView } from '@beeline/buzz-client';
+import type { AgentDetailView } from '@beeline/api-contract/phone';
 import { AGENT_HANDLE_MAX_LENGTH, MCP_STARTER_ROUTINE, roomTitle, modelChoiceLabel, modelPickerChoiceLabel, type AgentModelConfigOption } from '@beeline/api-contract/phone';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { displayModel } from '@/buzz/model-display';

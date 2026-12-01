@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { LiveOverlay } from '@beeline/buzz-client';
+import type { LiveOverlay } from '@beeline/api-contract/helper-overlay';
 import { applyLiveOverlayStructure, createLiveDraftDrainStore } from './live-draft-drain';
 import { liveDraftMessages } from './live-turn-stream';
 

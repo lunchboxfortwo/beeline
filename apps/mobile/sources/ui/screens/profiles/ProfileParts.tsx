@@ -1,7 +1,7 @@
 import React from 'react';
 import { router } from 'expo-router';
 import { XStack, YStack } from 'tamagui';
-import type { AgentDetailView } from '@beeline/buzz-client';
+import type { AgentDetailView } from '@beeline/api-contract/phone';
 import { roomTitle } from '@beeline/api-contract/phone';
 import { navigateToRoom } from '@/buzz/corner-navigation';
 import { Copy, Row, Section, T } from '@/ui/grammar';

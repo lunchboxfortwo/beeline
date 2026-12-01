@@ -4,7 +4,7 @@ import { useArtifactRowVisible } from '@/buzz/artifact-viewport';
 import { LedgerUntaggedHint } from '@/components/buzz/Ledger';
 import { TurnSettledLine } from '@/components/buzz/TurnProgressLine';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { XStack, YStack } from 'tamagui';
 import { ContentTarget } from '@/components/buzz/IndexRow';
 import { agentActivityReplyExcerpt, canBeginReply } from '@/buzz/message-reply';
@@ -98,7 +98,6 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
           pubkey: indexedAuthor.pubkey,
           displayName: indexedAuthor.name,
           ...(indexedAuthor.avatar ? { avatar: indexedAuthor.avatar } : {}),
-          ...(agent?.soulProfile ? { soulProfile: agent.soulProfile } : {}),
           // This row's own server identity names the face first; the roster
           // entry fills it in for a row the index has not identified.
           ...(speakerFace ? { face: speakerFace } : {}),

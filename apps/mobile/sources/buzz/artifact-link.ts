@@ -7,7 +7,7 @@ import { monolithSession } from '@/auth/monolith-session';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { mediaIdFromUrl } from '@/buzz/artifact';
 import { openExternalUrl } from '@/utils/open-external-url';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 export { subscribeArtifactBytesPurge };
 export { ArtifactPreviewUnavailable } from './artifact-byte-owner';
 export type { ArtifactByteOptions };

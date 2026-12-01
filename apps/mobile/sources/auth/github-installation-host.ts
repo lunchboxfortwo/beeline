@@ -2,7 +2,7 @@ import { appErrorCopy } from '@/buzz/app-error-copy';
 import { useCallback, useEffect } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
-import type { GitHubInstallationAccess } from '@beeline/buzz-client';
+import type { GitHubInstallationAccess } from '@/buzz/github-access-surface';
 import { authSessionOptions } from '@/auth/auth-session';
 import {
   githubRepositoryRefreshFeedback,

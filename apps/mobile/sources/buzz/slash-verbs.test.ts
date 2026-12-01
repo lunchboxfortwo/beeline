@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BEELINE_SLASH_COMMANDS } from '@beeline/buzz-client';
 import {
+  BEELINE_SLASH_COMMANDS,
   availableSlashVerbs,
   slashVerbQuery,
   agentMentionSlashQuery,

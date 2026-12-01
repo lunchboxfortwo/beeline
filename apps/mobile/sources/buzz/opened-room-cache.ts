@@ -1,4 +1,4 @@
-import { isRoomView } from '@beeline/buzz-client';
+import { isRoomView } from '@beeline/api-contract/phone';
 import type { RoomView } from '@beeline/api-contract/phone';
 import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';

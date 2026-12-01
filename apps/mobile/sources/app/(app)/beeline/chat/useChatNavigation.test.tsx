@@ -26,7 +26,7 @@ vi.mock('react-native', () => ({
   } },
 }));
 vi.mock('@/buzz/chat-attachment', () => ({ MAX_MESSAGE_ATTACHMENTS: 10 }));
-vi.mock('@/sync/transport', () => ({ BuzzRigTransport: class {} }));
+vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 import { useChatNavigation } from './useChatNavigation';
 

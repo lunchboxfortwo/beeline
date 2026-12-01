@@ -1,14 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  isChatListView,
-  isRoomView,
-  isWorkspaceView,
-  surfaceCacheKey,
-  type ChatListView,
-  type RoomView,
-  type RoomViewMessage,
-  type WorkspaceView,
-} from '@beeline/buzz-client';
+import { isChatListView, isRoomView, isWorkspaceView, type ChatListView, type RoomView, type RoomViewMessage, type WorkspaceView } from '@beeline/api-contract/phone';
+import { surfaceCacheKey } from '@/buzz/surface-registry';
 
 const storage = vi.hoisted(() => ({
   stores: new Map<string, Map<string, string>>(),

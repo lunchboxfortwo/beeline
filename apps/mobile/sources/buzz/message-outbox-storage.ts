@@ -1,7 +1,7 @@
 import { MMKV } from 'react-native-mmkv';
 import { webStringStorage } from '@/sync/browser-string-storage';
 import { webRuntimeStorage } from '@/utils/web-storage';
-import type { Identity } from '@beeline/buzz-client';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import {
   MessageOutbox,
   type MessageOutboxLoadSyncResult,
@@ -149,7 +149,6 @@ function readStoredOutboxSync(
 
   return {
     records: [...v2Records.values()],
-    migrated: pendingWrites.length > 0,
     invalidIds,
     pendingWrites,
     storedV2Ids,
@@ -222,17 +221,12 @@ export function getMessageOutbox(
   };
 
   owner = new MessageOutbox({
-    load: async () => readStoredOutboxSync(relayOrigin, identity.publicKey, v1BackedIds).records,
     loadSync: () => readStoredOutboxSync(relayOrigin, identity.publicKey, v1BackedIds),
-    save: async (records) => {
-      for (const record of records) putRecordSync(record);
-    },
     putRecordSync,
     deleteRecordSync,
     trackUnpersistedV1IdSync,
     canAutoDeliverSync,
-    send: (event) => delivery.send(event),
-    sendWithCause: (event, cause) => delivery.send(event, cause),
+    send: (event, cause) => delivery.send(event, cause),
     rejection: (error) => delivery.rejection(error),
   });
   appOutboxes.set(scope, owner);

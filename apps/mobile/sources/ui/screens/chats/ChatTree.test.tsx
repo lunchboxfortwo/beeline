@@ -26,7 +26,7 @@ vi.mock('@/buzz/room-corner-store', () => ({ useRoomCornerSummary: () => null })
 vi.mock('@/components/buzz/Button', () => ({ Button: (props: any) => React.createElement('Button', props) }));
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
 
-import type { ChatListItem } from '@beeline/buzz-client';
+import type { ChatListItem } from '@beeline/api-contract/phone';
 import { ChatRow, ChatRowDivider, JoinableChats, NEW_THREAD_HOLD_MS } from './ChatTree';
 import { WorkStateMark } from '@/ui/screens/tags/WorkMarks';
 import { opticalCenterOffset, TextSizeContext, ThreadGlyph, type TextSize } from '@/ui/grammar';

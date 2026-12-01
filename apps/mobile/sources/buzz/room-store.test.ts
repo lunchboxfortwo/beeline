@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ChatListView, RoomView, RoomViewMessage, SurfaceCacheAddress } from '@beeline/buzz-client';
+import type { ChatListView, RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { resetClientState } from '@/sync/client-reset';
 import { identityScope } from './identity-records';
 import { offerRoomView, purgeRoom, readmitRoom, roomMessageRecord, roomSurfaceRecords, stampRoomMessageRows, useRoomMessageRecords, writeRoomMessage } from './room-store';

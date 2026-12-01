@@ -3,7 +3,7 @@ import {router,usePathname} from 'expo-router';
 import {useWindowDimensions} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {YStack} from 'tamagui';
-import {isWorkspaceListView} from '@beeline/buzz-client';
+import { isWorkspaceListView } from '@beeline/api-contract/phone';
 import {getEffectiveRelayUrl,loadBuzzIdentity} from '@/auth/buzz-identity-storage';
 import {saveActiveCommunityId} from '@/buzz/community-storage';
 import {useActiveCommunityId} from '@/buzz/use-active-community';

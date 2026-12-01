@@ -4,14 +4,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-import { OidcBindError, parseOidcBindCallback } from '@beeline/buzz-client';
+import { OIDC_TOKEN_RE as TOKEN, OidcBindError, parseOidcBindCallback } from '@/auth/oidc-bind';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { accountAuthFetch } from './github-auth-session';
 import { desktopAuthRedirectUri } from './desktop-auth-redirect';
 import { googleAccountPicker } from './google-account-picker';
 
 const STORAGE_KEY = 'beeline.google-sign-in.v1';
-const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 type PendingGoogle = { state: string; recoveryToken: string; startedAt: number; linkIdentity?: string };
 let pendingMutation: Promise<void> = Promise.resolve();
 

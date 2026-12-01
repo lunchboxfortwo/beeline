@@ -10,7 +10,7 @@ vi.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
 vi.mock('@react-navigation/native', async () => ({ useFocusEffect: (await import('expo-router')).useFocusEffect }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn() }));
 vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
-vi.mock('@/sync/transport', () => ({ BuzzRigTransport: class {} }));
+vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/buzz/viewer-conversation', () => ({ publishViewerConversation: vi.fn(), removeViewerConversation: vi.fn() }));
 vi.mock('@/buzz/host-scheduler', () => ({ yieldToNextPaint: async () => undefined }));
@@ -29,7 +29,7 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
   const attachment = { url: '/v1/media/11111111-1111-4111-8111-111111111111', name: picked.name, mimeType: picked.mimeType, size: picked.size };
   const uploader = { state: () => ready ? 'uploaded' : 'uploading', hold: () => () => undefined, uploadAll: vi.fn(() => ready ? Promise.resolve([attachment]) : uploaded) };
   const compose = vi.fn(async () => event);
-  const transport = { ensureClient: async () => ({}), composeMessage: compose, composeReplyMessage: compose };
+  const transport = { composeMessage: compose, composeReplyMessage: compose };
   const outbox = { enqueue: vi.fn(async (_event: unknown, _row: unknown) => undefined), send: vi.fn(() => receipt), get: () => true };
   let inputRef!: React.RefObject<string>;
   let send!: ReturnType<typeof useChatComposerSend>['handleSend'];
@@ -106,7 +106,6 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
       cornerAgentPubkey: undefined,
       agentPresences: {},
       presenceNow: 0,
-      presenceReconnectGrace: {},
       agentByPubkey: new Map(),
       replyTargetForMessage: no,
       setCornerProposalAction: no,

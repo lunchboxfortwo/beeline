@@ -6,7 +6,7 @@ import { stageCornerComposerDraft } from '@/buzz/message-corner-forward';
 import type { CornerOpenAttempt } from '@/buzz/open-random-corner';
 import { openRoomListCorner } from '@/buzz/room-list-new-corner';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
-import type { BuzzRigTransport } from '@/sync/transport';
+import type { MonolithRigTransport } from '@/sync/transport';
 
 function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
   return Boolean(value) && typeof (value as Promise<T>).then === 'function';
@@ -19,7 +19,7 @@ function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
  * with route ownership guarding and draft preservation on terminal failure.
  */
 export function useNewThread(
-  transport: () => BuzzRigTransport | null | undefined | Promise<BuzzRigTransport | null | undefined>,
+  transport: () => MonolithRigTransport | null | undefined | Promise<MonolithRigTransport | null | undefined>,
 ) {
   const resolve = useRef(transport);
   resolve.current = transport;

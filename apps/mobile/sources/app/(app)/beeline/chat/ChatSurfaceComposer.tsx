@@ -3,8 +3,8 @@ import { ErrorBanner } from '@/components/buzz/ErrorBanner';
 import React from 'react';
 import { Platform, type TextInput } from 'react-native';
 import { XStack, YStack } from 'tamagui';
-import { BuzzRigTransport } from '@/sync/transport';
-import { type GitHubInstallationAccess } from '@beeline/buzz-client';
+import { MonolithRigTransport } from '@/sync/transport';
+import type { GitHubInstallationAccess } from '@/buzz/github-access-surface';
 import { type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { CORNER_LABEL, ROOM_LABEL } from '@/buzz/vocabulary';
 import { type ComposerAckPresentation } from '@/buzz/room-indicators';
@@ -89,10 +89,10 @@ type Props = {
   insertedStarterRef: React.RefObject<string | null>;
   pendingAttachments: PickedChatAttachment[];
   pendingAttachmentsRef: React.RefObject<PickedChatAttachment[]>;
-  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; hold(attachments: readonly PickedChatAttachment[]): (keep: boolean) => void; uploadAll(client: import("@beeline/buzz-client").BuzzClient, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/buzz-client").AttachmentReference[]>; };
+  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@/sync/transport").MediaUploader, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; hold(attachments: readonly PickedChatAttachment[]): (keep: boolean) => void; uploadAll(client: import("@/sync/transport").MediaUploader, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/api-contract/phone").AttachmentReference[]>; };
   sending: boolean;
   replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void;
-  transport: BuzzRigTransport | null;
+  transport: MonolithRigTransport | null;
   speechHints: () => string[];
   inputText: string;
   composerInputRevision: number;
@@ -499,10 +499,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                       onRetryAttachment={(index) => {
                         const attachment = pendingAttachments[index];
                         if (!transport || !attachment) return;
-                        void transport
-                          .ensureClient()
-                          .then((client) => attachmentUploader.start(client, [attachment]))
-                          .catch(() => undefined);
+                        attachmentUploader.start(transport, [attachment]);
                       }}
                       speechHints={speechHints}
                       value={inputText}

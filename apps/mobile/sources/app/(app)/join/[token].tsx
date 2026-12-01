@@ -5,7 +5,7 @@ import { ListItem, YStack } from 'tamagui';
 import { Sparkles } from 'lucide-react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useURL } from 'expo-linking';
-import type { Identity } from '@beeline/buzz-client';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import type { InviteView } from '@beeline/api-contract/phone';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { parseCommunityInviteToken, resolveCommunityInviteRelayUrl } from '@/buzz/community-invite';

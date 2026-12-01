@@ -2,7 +2,7 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { RoomView, RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import { createRoomMessageProjector, reconcileRoomView } from './room-view-presentation';
 import { useRoomMessageRecords } from './room-store';

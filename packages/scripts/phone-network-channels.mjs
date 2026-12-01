@@ -430,7 +430,7 @@ export function allowlistAtRef(root, ref) {
 const keyOf = (entry) => `${entry.file}::${entry.kind}`;
 
 /** Every way the tree and the list disagree, as printable messages. */
-export function judgeChannels(sites, allowlist, baseAllowlist) {
+export function judgeChannels(sites, allowlist, baseAllowlist, root) {
   const errors = [];
   const allowed = new Map();
   for (const entry of allowlist.entries ?? []) {
@@ -463,10 +463,12 @@ export function judgeChannels(sites, allowlist, baseAllowlist) {
     // Covering a shared package the phone bundles inventories its existing
     // sites; that is wider coverage, not a new channel. Coverage never shrinks.
     const coveredBefore = baseAllowlist.packageRoots ?? [];
-    const newlyCovered = (allowlist.packageRoots ?? []).filter((root) => !coveredBefore.includes(root));
-    for (const root of coveredBefore)
-      if (!(allowlist.packageRoots ?? []).includes(root))
-        errors.push(`${ALLOWLIST_PATH}: packageRoots no longer covers ${root}. Phone coverage may only grow.`);
+    const newlyCovered = (allowlist.packageRoots ?? []).filter((pkgRoot) => !coveredBefore.includes(pkgRoot));
+    for (const covered of coveredBefore) {
+      if ((allowlist.packageRoots ?? []).includes(covered)) continue;
+      if (root && !existsSync(path.join(root, covered))) continue;
+      errors.push(`${ALLOWLIST_PATH}: packageRoots no longer covers ${covered}. Phone coverage may only grow.`);
+    }
     for (const [key, entry] of allowed) {
       const was = before.get(key);
       if (!was && newlyCovered.some((root) => entry.file.startsWith(`${root}/`))) continue;

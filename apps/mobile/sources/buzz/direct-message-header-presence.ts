@@ -1,4 +1,4 @@
-import type { ChatListItem } from '@beeline/buzz-client';
+import type { ChatListItem } from '@beeline/api-contract/phone';
 
 import { displayModel } from '@/buzz/model-display';
 import { directMessagePresence } from '@/buzz/room-list-row';

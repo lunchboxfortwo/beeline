@@ -7,7 +7,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { loadBuzzIdentity, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { readGitHubAccess } from '@/buzz/github-access-surface';
 import { Modal } from '@/modal';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import { publishViewerConversation, removeViewerConversation } from '@/buzz/viewer-conversation';
 import {
   parsePendingCornerAttemptId,
@@ -40,7 +40,7 @@ type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'composerDraft' | 're
   Pick<ReturnType<typeof useChatDesktopLayout>, 'isArchived' | 'isCorner' | 'activeCommunityId' | 'roomRepoCandidates' | 'githubScope' | 'parentChannelId' | 'cacheViewerPubkey'> &
   Pick<ReturnType<typeof useChatRoster>, 'roomParticipants' | 'roomAgents' | 'agentPresences' | 'agentByPubkey'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'captureUntaggedSend' | 'roomRepository' | 'roomRepositoryResolved'> &
-  Pick<ReturnType<typeof useChatRoomSession>, 'outbox' | 'roomSurface' | 'userPubkey' | 'transport' | 'setSessionTransport' | 'applyRoomMessageResult' | 'applyPendingAgentCommands' | 'acknowledgeReadMark' | 'isFocused' | 'presenceNow' | 'presenceReconnectGrace'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'outbox' | 'roomSurface' | 'userPubkey' | 'transport' | 'setSessionTransport' | 'applyRoomMessageResult' | 'applyPendingAgentCommands' | 'acknowledgeReadMark' | 'isFocused' | 'presenceNow'> &
   Pick<ReturnType<typeof useChatTranscriptProjection>, 'desktopTranscript' | 'cornerAgentPubkey'> &
   Pick<ReturnType<typeof useChatActionState>, 'setReceivedSteer' | 'setPendingAck' | 'isDirectMessage' | 'roomRepoAccessIssue' | 'setCornerOpenRepoPrompt'> &
   Pick<ReturnType<typeof useChatRoute>, 'desktopExperience' | 'sendPreview' | 'decodedId'> &
@@ -51,7 +51,7 @@ type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'composerDraft' | 're
   Pick<ReturnType<typeof useChatMessageActions>, 'replyTargetForMessage'>;
 
 export function useChatComposerSend({
-  composerDraft, inputTextRef, replyTarget, pendingAttachmentsRef, sendInFlightRef, isArchived, roomParticipants, selectedMentionsRef, captureUntaggedSend, selectedAgentMentionsRef, roomAgents, isCorner, outbox, desktopTranscript, setReceivedSteer, setPendingAck, setSending, desktopExperience, setDesktopDeliveryState, roomSurface, userPubkey, sendPreview, scrollController, landAtOwnSend, addMessages, isDirectMessage, roomRepository, roomRepositoryResolved, roomRepoAccessIssue, setCornerOpenRepoPrompt, activeCommunityId, roomRepoCandidates, transport, githubScope, setSessionTransport, removeOptimistic, attachmentUploader, decodedId, reconcileOptimistic, activeComposerDraftRef, composerInputRevisionRef, composerRef, setComposerInputRevision, setComposerHeight, setInputSelection, replacePendingAttachments, setReplyTarget, applyRoomMessageResult, applyPendingAgentCommands, activeAgentTurn, acknowledgeReadMark, isFocused, parentChannelId, cacheViewerPubkey, cornerAgentPubkey, agentPresences, presenceNow, presenceReconnectGrace, agentByPubkey, replyTargetForMessage, setCornerProposalAction,
+  composerDraft, inputTextRef, replyTarget, pendingAttachmentsRef, sendInFlightRef, isArchived, roomParticipants, selectedMentionsRef, captureUntaggedSend, selectedAgentMentionsRef, roomAgents, isCorner, outbox, desktopTranscript, setReceivedSteer, setPendingAck, setSending, desktopExperience, setDesktopDeliveryState, roomSurface, userPubkey, sendPreview, scrollController, landAtOwnSend, addMessages, isDirectMessage, roomRepository, roomRepositoryResolved, roomRepoAccessIssue, setCornerOpenRepoPrompt, activeCommunityId, roomRepoCandidates, transport, githubScope, setSessionTransport, removeOptimistic, attachmentUploader, decodedId, reconcileOptimistic, activeComposerDraftRef, composerInputRevisionRef, composerRef, setComposerInputRevision, setComposerHeight, setInputSelection, replacePendingAttachments, setReplyTarget, applyRoomMessageResult, applyPendingAgentCommands, activeAgentTurn, acknowledgeReadMark, isFocused, parentChannelId, cacheViewerPubkey, cornerAgentPubkey, agentPresences, presenceNow, agentByPubkey, replyTargetForMessage, setCornerProposalAction,
 }: Props) {
 
   const confirmation = createSendConfirmation({
@@ -176,7 +176,7 @@ export function useChatComposerSend({
       // frame on a cold Android device.
       // Each viewport inserts its provisional row before preparation.
       const provisionalId = filesReady ? null : `pending:${Date.now()}:${Math.random()}`;
-      let preparedEvent: Awaited<ReturnType<BuzzRigTransport['composeMessage']>> | undefined;
+      let preparedEvent: Awaited<ReturnType<MonolithRigTransport['composeMessage']>> | undefined;
       try {
         if (provisionalId) {
           const provisional = {
@@ -234,7 +234,7 @@ export function useChatComposerSend({
         if (!sendTransport) {
           const identity = await loadBuzzIdentity();
           if (!identity) throw new Error('Beeline identity is unavailable');
-          sendTransport = new BuzzRigTransport(identity);
+          sendTransport = new MonolithRigTransport(identity);
         }
         if (!transport) setSessionTransport(sendTransport);
         // ■ on a dictated message drops it at any step before it enters the Room.
@@ -264,7 +264,7 @@ export function useChatComposerSend({
             })()
           : undefined;
         const selectedAttachments = activePendingAttachments.length
-            ? await attachmentUploader.uploadAll(await sendTransport.ensureClient(), activePendingAttachments)
+            ? await attachmentUploader.uploadAll(sendTransport, activePendingAttachments)
             : [];
         const attachments = [
           ...(viewer?.artifact ? [viewer.artifact] : []),
@@ -324,7 +324,7 @@ export function useChatComposerSend({
           const pubkey = viewerCtx?.viewerPubkey || userPubkey;
           const relayUrl = viewerCtx?.relayUrl;
           if (relayUrl && pubkey) {
-            const { createRoomOutbox } = await import('@/buzz/surface-storage');
+            const { createRoomOutbox } = await import('@/buzz/message-outbox-storage');
             activeOutbox = createRoomOutbox(relayUrl, { publicKey: pubkey }, targetRoomId);
           }
         }
@@ -421,7 +421,6 @@ export function useChatComposerSend({
       cornerAgentPubkey,
       agentPresences,
       presenceNow,
-      presenceReconnectGrace,
       agentByPubkey,
       applyPendingAgentCommands,
       roomRepositoryResolved,

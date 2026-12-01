@@ -5,7 +5,7 @@ const PREVIEW_MAX_CHARS = 120;
 /**
  * Lines that are machine plumbing and must never reach a person-facing
  * preview. These mirror the shapes `summarizeGitFailure`
- * (`packages/buzz-client/src/git-failure.ts`) recognizes at publish time; this
+ * (`git-failure`) recognizes at publish time; this
  * is the reader-side floor for anything that predates that fix, arrives from a
  * tool it does not cover, or was pasted into a Room by a person.
  */

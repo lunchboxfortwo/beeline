@@ -45,7 +45,8 @@ import {
   mobileSurfaceCache,
   surfaceAddress,
 } from './surface-storage';
-import { isRoomView, surfaceCacheKey } from '@beeline/buzz-client';
+import { isRoomView } from '@beeline/api-contract/phone';
+import { surfaceCacheKey } from '@/buzz/surface-registry';
 
 const LEGACY_STORE = 'buzz-local-cache';
 const LEGACY_KEY = 'buzz-local-cache-v3';

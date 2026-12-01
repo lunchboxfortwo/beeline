@@ -11,7 +11,7 @@ export function useRepositoryOnboarding(): boolean | null {
   const resource = useObservedResource('repository-onboarding', {
     load: readRepositoryOnboardingEligibility,
     subscribe: async (_invalidate, refresh) => sharedLiveConnection().register([], event => {
-      if ('monolithLive' in event && event.monolithLive.type === 'invalidate' &&
+      if (event.monolithLive.type === 'invalidate' &&
           event.monolithLive.reason === 'reconnect') refresh();
     }),
   });

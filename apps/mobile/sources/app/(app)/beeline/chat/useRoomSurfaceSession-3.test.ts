@@ -3,10 +3,11 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { visibleLiveOverlays } from '@beeline/buzz-client';
+import { visibleLiveOverlays } from '@beeline/api-contract/helper-overlay';
 import { mobileSurfaceCache } from '@/buzz/surface-storage';
-import { RoomViewHttpError } from '@beeline/buzz-client';
-import { type NostrEvent, type RoomView } from '@beeline/buzz-client';
+import { RoomViewHttpError } from '@/sync/transport/room-view-client';
+import type { NostrEvent } from '@beeline/nostr';
+import type { RoomView } from '@beeline/api-contract/phone';
 import { type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 
 describe('useRoomSurfaceSession', () => {
@@ -418,84 +419,6 @@ describe('useRoomSurfaceSession', () => {
     expect(controls.subscriptions).toHaveLength(1);
     expect(firstStop).not.toHaveBeenCalled();
     expect(current.roomSurface?.watchFilters).toEqual([{ '#d': ['agent-a'] }]);
-    await act(async () => renderer.unmount());
-  });
-
-
-  it('requests one reconciliation for a legacy live message', async () => {
-    controls.cached = roomView('room-a');
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        React.createElement(Harness, {
-          channelId: 'room-a',
-          capture: () => undefined,
-        }),
-      );
-    });
-    await flushEffects();
-
-    const event: NostrEvent = {
-      id: 'f'.repeat(64),
-      pubkey: 'a'.repeat(64),
-      created_at: 10,
-      kind: 9,
-      tags: [
-        ['h', 'room-a'],
-        ['t', 'agent-message'],
-      ],
-      content: 'Delivered after the index catches up',
-      sig: '0'.repeat(128),
-    };
-    await act(async () => controls.subscriptions[0]!.emit(event));
-
-    await act(async () => renderer.unmount());
-  });
-
-
-  it('requests one reconciliation per legacy turn or lifecycle event', async () => {
-    controls.cached = roomView('room-a');
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        React.createElement(Harness, {
-          channelId: 'room-a',
-          capture: () => undefined,
-        }),
-      );
-    });
-    await flushEffects();
-
-    const turn = {
-      id: '1'.repeat(64),
-      pubkey: 'a'.repeat(64),
-      created_at: 10,
-      kind: 9,
-      tags: [
-        ['h', 'room-a'],
-        ['t', 'body-control'],
-        ['t', 'agent-turn'],
-        ['request', '2'.repeat(64)],
-        ['status', 'working'],
-      ],
-      content: '',
-      sig: '0'.repeat(128),
-    } satisfies NostrEvent;
-    await act(async () => controls.subscriptions[0]!.emit(turn));
-
-    const landed = {
-      ...turn,
-      id: '3'.repeat(64),
-      tags: [
-        ['h', 'room-a'],
-        ['t', 'daemon-fact'],
-        ['t', 'corner-branch-ended'],
-        ['subchannel', 'corner-a'],
-        ['outcome', 'landed'],
-      ],
-      content: 'Landed “Smoke lifecycle PR” into main.',
-    } satisfies NostrEvent;
-    await act(async () => controls.subscriptions[0]!.emit(landed));
     await act(async () => renderer.unmount());
   });
 

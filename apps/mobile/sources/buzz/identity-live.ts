@@ -1,4 +1,4 @@
-import type { RoomViewIdentity } from '@beeline/buzz-client';
+import type { RoomViewIdentity } from '@beeline/api-contract/phone';
 import type { PushLevel } from '@beeline/api-contract/phone';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { saveStoredPushLevel } from '@/push/push-level-storage';
@@ -60,7 +60,6 @@ export function startIdentityLive(): () => void {
   let cancelled = false;
   let stop: (() => void) | undefined;
   void sharedLiveConnection().register([], (event) => {
-    if (!('monolithLive' in event)) return;
     const live = event.monolithLive;
     if (live.type === 'workspace-changed')
       void applyWorkspaceChanged(live.workspace).catch(() => undefined);

@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
-import type { BuzzClient } from '@beeline/buzz-client';
+import type { MediaUploader } from '@/sync/transport';
 import { canonicalizeAvatarPng } from '@/buzz/avatar-png';
 import { readFileBytes } from '@/utils/readFileBytes';
 
@@ -8,7 +8,7 @@ const AVATAR_EDGE = 256;
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 /** Pick and crop an avatar. The workspace setter promotes the upload into
  * durable server-owned avatar storage before acknowledging the change. */
-export async function pickAndUploadAvatar(client: BuzzClient): Promise<string | null> {
+export async function pickAndUploadAvatar(client: MediaUploader): Promise<string | null> {
   // The system photo picker grants access to the selected image without a
   // broad library permission on iOS and Android.
   const result = await ImagePicker.launchImageLibraryAsync({

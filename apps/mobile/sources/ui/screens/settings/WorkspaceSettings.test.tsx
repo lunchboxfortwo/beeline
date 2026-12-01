@@ -37,36 +37,8 @@ const client = vi.hoisted(() => ({
   setCommunityVisibility: vi.fn(),
 }));
 
-vi.mock('@beeline/buzz-client', () => ({
-  RoomViewClient: class {
-    workspace = roomViews.workspace;
-    chats = (_authority: unknown, workspaceId: string) => roomViews.chats(workspaceId);
-    room = roomViews.room;
-  },
-  SurfaceRefreshScheduler: class<T> {
-    constructor(
-      private readonly options: {
-        fetch: () => Promise<T>;
-        apply: (value: T) => void;
-        onError?: (error: unknown) => void;
-      },
-    ) {}
-    async startAfter(listenReady: Promise<unknown>) {
-      await listenReady;
-      await this.refresh();
-    }
-    force() {
-      void this.refresh();
-    }
-    dispose() {}
-    private async refresh() {
-      try {
-        this.options.apply(await this.options.fetch());
-      } catch (error) {
-        this.options.onError?.(error);
-      }
-    }
-  },
+vi.mock('@beeline/api-contract/phone', async (orig) => ({
+  ...(await orig<typeof import('@beeline/api-contract/phone')>()),
   isChatListView: () => true,
   isWorkspaceView: () => true,
 }));
@@ -137,8 +109,10 @@ vi.mock('@/sync/transport/room-view-client', () => ({
   },
 }));
 vi.mock('@/sync/transport', () => ({
-  BuzzRigTransport: class {
-    ensureClient = vi.fn(async () => client);
+  MonolithRigTransport: class {
+    constructor() {
+      return client as any;
+    }
   },
 }));
 vi.mock('@/components/buzz/MonoHull', async () => {

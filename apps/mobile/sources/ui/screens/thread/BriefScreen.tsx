@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
-import { isRoomView, type SurfaceCacheAddress } from '@beeline/buzz-client';
-import type { Identity } from '@beeline/buzz-client';
+import { isRoomView } from '@beeline/api-contract/phone';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import type { RoomView } from '@beeline/api-contract/phone';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';

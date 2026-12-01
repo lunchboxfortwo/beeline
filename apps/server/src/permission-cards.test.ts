@@ -1,4 +1,4 @@
-import type { RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { describe, expect, it } from 'vitest';
 import { collapsePermissionCards } from './permission-cards.js';
 

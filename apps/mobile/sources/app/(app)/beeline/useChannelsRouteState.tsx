@@ -2,9 +2,9 @@ import { type ChatListHandle } from '@/buzz/chat-list-store';
 import { mobileSurfaceCache, surfaceAddress, restoreStoredSurface } from '@/buzz/surface-storage';
 import { useGitHubAccess } from '@/buzz/github-access-surface';
 import { useSurfaceSnapshot } from '@/buzz/use-shared-surface';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import { useIsDesktop } from '@/utils/responsive';
-import { isChatListView, isWorkspaceListView, type ChatListView } from '@beeline/buzz-client';
+import { isChatListView, isWorkspaceListView, type ChatListView } from '@beeline/api-contract/phone';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -26,7 +26,7 @@ export function useChannelsRouteState(session: DeckSession) {
   const deckWorkspaceId = requestedWorkspaceId ?? session.workspaceId;
   const requestedNewRoom = firstParam(params.newRoom);
   const { identity, relayUrl } = session;
-  const transport = useMemo(() => new BuzzRigTransport(identity), [identity]);
+  const transport = useMemo(() => new MonolithRigTransport(identity), [identity]);
   const workspaceListAddress = useMemo(
     () => surfaceAddress(relayUrl, identity.publicKey, '/workspaces'),
     [identity.publicKey, relayUrl],

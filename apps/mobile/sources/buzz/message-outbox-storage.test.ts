@@ -526,4 +526,81 @@ describe('message-outbox-storage outbox.v2 per-message isolation', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('replays a queued outbox.v2 kind:9 reply persisted by the previous release with original id, parent, mentions, attachments, and room', async () => {
+    const roomId = 'room-upgrade';
+    const replyId = 'f'.repeat(64);
+    const parentId = 'e'.repeat(64);
+    const agentPubkey = 'd'.repeat(64);
+    const attachment = {
+      url: 'https://server.usebeeline.app/v1/media/att-1',
+      name: 'note.png',
+      mimeType: 'image/png',
+      size: 512,
+    };
+    const previousReleaseEvent = {
+      id: replyId,
+      pubkey: PUBKEY,
+      created_at: 1_700_000_000,
+      kind: 9,
+      tags: [
+        ['h', roomId],
+        ['monolith-attachments', JSON.stringify([attachment])],
+        ['monolith-mentions', JSON.stringify([agentPubkey])],
+        ['monolith-parent', parentId],
+      ],
+      content: 'Follow-up after app upgrade',
+      sig: '',
+    };
+    const previousReleaseRow = {
+      ...makeRow(replyId),
+      text: 'Follow-up after app upgrade',
+      replyToId: parentId,
+      attachments: [attachment],
+    };
+
+    const { preparedMessageOperation } = await import('./prepared-message-operation');
+    const storage = await import('./message-outbox-storage');
+    const store = fixture.stores.get('buzz-surface-outbox') ?? new Map<string, string>();
+    fixture.stores.set('buzz-surface-outbox', store);
+    const key = storage.outboxV2RecordKey(storage.outboxV2Scope(ORIGIN, PUBKEY), replyId);
+    store.set(
+      key,
+      JSON.stringify({
+        event: previousReleaseEvent,
+        row: previousReleaseRow,
+        status: 'pending',
+        attempts: 1,
+        queuedAt: 1_700_000_000_000,
+      }),
+    );
+
+    const dispatched: Array<{ operation: string; input: Record<string, unknown> }> = [];
+    storage.configureMessageOutboxDelivery({
+      send: async (event) => {
+        dispatched.push(preparedMessageOperation(event));
+        return { messageId: event.id };
+      },
+      rejection: () => undefined,
+    });
+
+    const owner = storage.restoreMessageOutboxSync(ORIGIN, PUBKEY);
+    expect(owner.list(roomId)).toHaveLength(1);
+    await owner.connectionChanged(true);
+
+    expect(dispatched).toEqual([
+      {
+        operation: 'sendRoomReply',
+        input: {
+          roomId,
+          messageId: replyId,
+          parentMessageId: parentId,
+          text: 'Follow-up after app upgrade',
+          mentions: [agentPubkey],
+          attachments: [attachment],
+        },
+      },
+    ]);
+    expect(owner.list(roomId)).toHaveLength(0);
+  });
 });
