@@ -135,11 +135,13 @@ export function BuzzChatSurface({
     : closedPadding - composerBottomPadding(os, route.insets.bottom, 1);
   const keyboardOpen = useKeyboardState(state => state.height > 0);
   const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
+  // A worklet copies what it captures: read the inset into a number first.
+  const insetsBottom = route.insets.bottom;
   const composerBottomInset = useAnimatedStyle(
     () => ({ height: !native
-      ? composerBottomPadding('web', route.insets.bottom, keyboardProgress.value)
+      ? composerBottomPadding('web', insetsBottom, keyboardProgress.value)
       : closedPadding }),
-    [closedPadding, route.insets.bottom, native],
+    [closedPadding, insetsBottom, native],
   );
   const messageActions = useChatMessageActions({ ...route, ...scroll, ...refs, ...room, ...draft, ...layout, ...presentation, ...roster, ...suggestions, ...header, ...viewport });
   const send = useChatComposerSend({ ...route, ...scroll, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...suggestions, ...projection, ...lander, ...messageActions });
