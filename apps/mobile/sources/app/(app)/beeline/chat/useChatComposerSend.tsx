@@ -16,8 +16,8 @@ import {
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { mentionedAgentPubkey, resolveComposerMentions, selectedMentionAgentPubkey } from '@/buzz/room-participants';
 import { fallbackMemberName } from '@/buzz/member-display';
-import { looksLikeCornerOpenIntent,  } from '@/buzz/room-repo-picker';
-import { prepareMessageReply,  } from '@/buzz/message-reply';
+import { looksLikeCornerOpenIntent } from '@/buzz/room-repo-picker';
+import { prepareMessageReply } from '@/buzz/message-reply';
 import { type DictatedSend } from '@/components/buzz/ConversationComposer';
 import { MessageShortcut, NO_SELECTED_MENTIONS, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 import type { useChatComposerDraft } from './useChatComposerDraft';

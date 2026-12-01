@@ -1,4 +1,4 @@
-import { readChatList,  } from '@/buzz/chat-list-store';
+import { readChatList } from '@/buzz/chat-list-store';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import React, { useCallback } from 'react';
 import * as Haptics from 'expo-haptics';

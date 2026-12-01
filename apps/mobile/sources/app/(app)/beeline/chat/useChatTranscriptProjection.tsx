@@ -7,7 +7,7 @@ import { projectActiveTurnStream } from '@/buzz/live-turn-stream';
 import { resolvePendingAgentDisplay } from '@/buzz/agent-display';
 import { resolveCornerViewAgentPubkey } from '@/buzz/corner-session';
 import { sameStringSet, useStable } from '@/buzz/use-stable';
-import { EmptyLedgerState, cornerNeedsStarter,  } from '@/components/buzz/EmptyLedgerState';
+import { EmptyLedgerState, cornerNeedsStarter } from '@/components/buzz/EmptyLedgerState';
 import { knownAgentPubkeysFor } from './chat-surface-values';
 import type { useChatDesktopLayout } from './useChatDesktopLayout';
 import type { useChatRoute } from './useChatRoute';

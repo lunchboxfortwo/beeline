@@ -1,4 +1,4 @@
-import React, { useContext,  } from 'react';
+import React, { useContext } from 'react';
 import { YStack } from 'tamagui';
 import { formatChoiceClock, workflowGateOptionLabel } from '@beeline/api-contract/phone';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -508,7 +508,8 @@ export const WalletCards = React.memo(function WalletCards({
 });
 
 
-export { agentCommandTranscriptMessage } from '@/buzz/agent-command-transcript';
+export { agentCommandTranscriptMessage,
+} from '@/buzz/agent-command-transcript';
 
 
 export interface TargetBranchProposalCardProps {

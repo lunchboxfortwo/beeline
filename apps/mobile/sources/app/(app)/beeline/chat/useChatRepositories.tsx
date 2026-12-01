@@ -10,7 +10,7 @@ import { type GitHubInstallationAccess } from '@beeline/buzz-client';
 import { CORNER_LABEL, ROOM_LABEL } from '@/buzz/vocabulary';
 import { useRoomRepoReplacementGuard } from '@/buzz/room-repo-replacement';
 import { GITHUB_REPOSITORY_SELECTION_INSTRUCTION, githubRepositoryLinkagePlan, type RepoCandidate } from '@/buzz/room-repo-picker';
-import { ownerGrantShareMessage,  } from '@/components/buzz/OwnerGrantNeededCard';
+import { ownerGrantShareMessage } from '@/components/buzz/OwnerGrantNeededCard';
 import { type RoomRepositoryOptions } from '@/components/buzz/RoomRepositoryChoice';
 import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatDesktopLayout } from './useChatDesktopLayout';

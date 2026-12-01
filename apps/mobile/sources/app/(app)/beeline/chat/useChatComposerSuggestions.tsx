@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
-import { activeChannelAtCursor, channelSuggestionCandidates, filterChannelSuggestions,  } from '@/buzz/channel-suggestions';
+import { activeChannelAtCursor, channelSuggestionCandidates, filterChannelSuggestions } from '@/buzz/channel-suggestions';
 import { useRoomCorners } from '@/buzz/use-room-corners';
 import { getRoomCorners, roomCornerListView, roomOpenCornerRows, type RoomCorners } from '@/buzz/room-corner-store';
 import { activeMentionAtCursor, filterMentionCandidates } from '@/buzz/room-participants';

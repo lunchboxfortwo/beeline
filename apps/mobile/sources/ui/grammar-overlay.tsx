@@ -1,4 +1,4 @@
-import React, { useEffect,  } from 'react';
+import React, { useEffect } from 'react';
 import { KeyboardGestureArea, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';

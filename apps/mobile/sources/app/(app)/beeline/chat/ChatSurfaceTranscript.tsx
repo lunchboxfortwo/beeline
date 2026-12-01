@@ -2,7 +2,6 @@ import React from 'react';
 import type { ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { type ComposerAckPresentation } from '@/buzz/room-indicators';
 import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
 import { isScrollKey, type TranscriptLanding } from '@/buzz/transcript-landing';
 import { StarPromptCard } from '@/components/buzz/StarPromptCard';
@@ -30,8 +29,6 @@ type Props = {
   flatListRef: React.RefObject<RoomSendListRef | null>;
   phoneRowKey: (rowId: string) => string;
   isArchived: boolean;
-  composerAck: ComposerAckPresentation | null;
-  settledTurn: { line: string; } | null;
   anchoredSegmentActive: boolean;
   phoneContentHeightRef: React.RefObject<number>;
   phoneScrollOffsetRef: React.RefObject<number>;
@@ -75,8 +72,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   flatListRef,
   phoneRowKey,
   isArchived,
-  composerAck,
-  settledTurn,
   anchoredSegmentActive,
   phoneContentHeightRef,
   phoneScrollOffsetRef,

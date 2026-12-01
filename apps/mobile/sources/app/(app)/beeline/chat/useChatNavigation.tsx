@@ -4,7 +4,7 @@ import { BackHandler, Platform } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
 import { Modal } from '@/modal';
-import { MAX_MESSAGE_ATTACHMENTS,  } from '@/buzz/chat-attachment';
+import { MAX_MESSAGE_ATTACHMENTS } from '@/buzz/chat-attachment';
 import { chatBackAction, cornerOpenAction, cornerHref, roomHref, type ChatStackRoute } from '@/buzz/corner-navigation';
 import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatRoute } from './useChatRoute';

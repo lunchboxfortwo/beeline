@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo,  } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { conversationIdentityByPubkey, displayRoomMessages, mergeDisplayPages, type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { cornerObjectiveItems } from '@/buzz/corner-context';
 import { useRoomSendFrame } from '@/buzz/room-send-frame';
@@ -121,7 +121,7 @@ export function useChatTranscriptHistory({
 
   // All four display partitions share the same chronological merge. A durable
   // outbox row may be older than the current server tail after an interrupted
-  // publish, so it must never claim the inverted list's newest slot.
+  // publish, so it must never claim the transcript's newest slot.
   const combinedMessages = useMemo(
     () =>
       anchoredSegmentActive

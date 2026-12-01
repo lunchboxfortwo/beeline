@@ -5,7 +5,7 @@ import { useAnimatedStyle } from 'react-native-reanimated';
 import { YStack } from 'tamagui';
 import { useScrollFollowOnLayoutChange } from '@/buzz/room-scroll-follow';
 import { composerBottomPadding } from '@/buzz/composer-keyboard';
-import { KeyboardChatBody, KeyboardChatFooter, T,  } from '@/ui/grammar';
+import { KeyboardChatBody, KeyboardChatFooter, T } from '@/ui/grammar';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import { type RoomSurfaceSessionBindings, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
@@ -52,8 +52,6 @@ import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
 import { ChatLinkProvider } from '@/components/buzz/ChatLinkProvider';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { openChatMessageLink } from '@/buzz/message-link';
-
-
 
 function WebComposerFollow({ composerHeight, turnVisible, scroll }: {
   composerHeight: number;
@@ -247,8 +245,6 @@ export function BuzzChatSurface({
   flatListRef={scroll.flatListRef}
   phoneRowKey={scroll.phoneRowKey}
   isArchived={layout.isArchived}
-  composerAck={turn.composerAck}
-  settledTurn={turn.settledTurn}
   anchoredSegmentActive={transcript.anchoredSegmentActive}
   phoneContentHeightRef={scroll.phoneContentHeightRef}
   phoneScrollOffsetRef={scroll.phoneScrollOffsetRef}

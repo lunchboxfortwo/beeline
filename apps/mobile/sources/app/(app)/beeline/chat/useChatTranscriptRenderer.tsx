@@ -13,7 +13,7 @@ import { AgentSignInCard } from '@/components/buzz/AgentSignInCard';
 import { ComputerSessionCard } from '@/components/buzz/ComputerSession';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { messageJumpHref } from '@/buzz/corner-navigation';
-import { canBeginReply, replyPreviewTarget,  } from '@/buzz/message-reply';
+import { canBeginReply, replyPreviewTarget } from '@/buzz/message-reply';
 import { archiveActionPresentation, liveCardPresentation, messageFailureGroups, messageRosterPresentation, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
 import type { RoomMessagePresentation, RoomMessageRenderContext } from '@/buzz/room-message-cell';
 import { GitHubEventCard, DaemonFactCard, GrantRequestCard, SquireApprovalCard, ConnectorOfferCard, AppSignInCard, ChoiceCard, WalletCards, agentCommandTranscriptMessage, OrdinaryLedgerMessage, TargetBranchProposalCard, WritePermissionCard, SwipeToReply } from './RoomMessageVariants';

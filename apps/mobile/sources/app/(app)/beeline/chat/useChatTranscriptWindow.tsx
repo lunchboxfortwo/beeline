@@ -155,7 +155,7 @@ export function useChatTranscriptWindow({
   }, [answerPrefill?.sourceMessageId, applyComposerPrefill]);
 
   // The row the jump control exists to reach. Read from the chronological
-  // order so the inverted phone list and the desktop list name the same row.
+  // order so the phone and desktop lists name the same row.
   const newestTranscriptMessageId = newestTranscriptRowId(visibleMessages);
 
   const newestArrivalMessageId = anchoredSegmentActive

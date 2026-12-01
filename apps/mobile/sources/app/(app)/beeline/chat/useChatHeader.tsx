@@ -7,7 +7,7 @@ import { ROOM_TITLE } from '@/buzz/vocabulary';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { directMessageHeaderIdentity } from '@/buzz/member-display';
 import { directMessageAgentHeaderMeta, directMessageHeaderPresence } from '@/buzz/direct-message-header-presence';
-import { channelHeaderTitle,  } from '@/buzz/corner-session';
+import { channelHeaderTitle } from '@/buzz/corner-session';
 import { type EmptyLedgerVariant } from '@/components/buzz/EmptyLedgerState';
 import { isConnectorLogoUrl } from '@beeline/api-contract/phone';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';

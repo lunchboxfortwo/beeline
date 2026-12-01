@@ -17,12 +17,12 @@ import {
   type RoomView,
   type RoomViewMessage,
 } from '@beeline/buzz-client';
-import { RoomViewClient, } from '@/sync/transport/room-view-client';
+import { RoomViewClient } from '@/sync/transport/room-view-client';
 
 import {
   peekBuzzViewerContext,
-  } from '@/auth/buzz-identity-storage';
-import { markRoomOpen,  } from '@/buzz/room-open-trace';
+} from '@/auth/buzz-identity-storage';
+import { markRoomOpen } from '@/buzz/room-open-trace';
 import { issueUnreadLine, spendUnreadLine, unreadLineSpent } from '@/buzz/unread-line-ticket';
 import {
   reconcileRoomView,
@@ -41,7 +41,7 @@ import { projectRoomDeltaJournal, seedOpeningPresences } from '@/buzz/room-live-
 import { IdentitySelection, identityScope, useIdentityRecords } from '@/buzz/identity-records';
 import { liveChatList } from '@/buzz/chat-list-store';
 import { BuzzRigTransport } from '@/sync/transport';
-import type { LiveWireTrace,  } from '@/sync/transport/monolith-rig-transport';
+import type { LiveWireTrace } from '@/sync/transport/monolith-rig-transport';
 import {
   mergeAgentPresence,
   type RoomAgentPresence,

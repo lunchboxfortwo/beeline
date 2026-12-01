@@ -9,7 +9,7 @@ import { Modal } from '@/modal';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { channelSuggestionText, replaceActiveChannel, type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { activeMentionAtCursor, recordMentionPick, replaceActiveMention } from '@/buzz/room-participants';
-import { MAX_MESSAGE_ATTACHMENTS, pastedImageAttachment, pickedPhotoAttachments,  } from '@/buzz/chat-attachment';
+import { MAX_MESSAGE_ATTACHMENTS, pastedImageAttachment, pickedPhotoAttachments } from '@/buzz/chat-attachment';
 import { RoomMemberOption } from './chat-surface-values';
 import type { useChatComposerDraft } from './useChatComposerDraft';
 import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
