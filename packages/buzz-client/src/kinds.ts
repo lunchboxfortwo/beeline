@@ -33,12 +33,6 @@ export const TAG_AGENT_THOUGHT = 'agent-thought';
 /** Marker for an admin-authored, mutable Room→repository binding (room owns the repo). */
 export const TAG_ROOM_REPOSITORY = 'buzz-room-repository';
 
-/** P1 factory permission ledger command and receipt families. */
-export const TAG_PERMISSION_REQUEST = 'buzz-permission-request';
-export const TAG_PERMISSION_DECISION = 'buzz-permission-decision';
-export const TAG_PERMISSION_REVOCATION = 'buzz-permission-revocation';
-export const TAG_PERMISSION_EXECUTION = 'buzz-permission-execution';
-
 export const TAG_AGENT_ACCESS_CONFIG = 'buzz-agent-access-config';
 
 /** App-convention parent-channel linkage tag on child (sub)channels. */

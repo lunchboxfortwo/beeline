@@ -1,5 +1,5 @@
 /** Room route: header, transcript, and composer are the open, not a last-message pixel. */
-import React, { memo, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ParamListBase } from '@react-navigation/native';
@@ -7,6 +7,11 @@ import { roomTransitionWork } from '@/buzz/room-transition-work';
 import { useLocalSearchParams } from 'expo-router';
 import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { markRoomOpen } from '@/buzz/room-open-trace';
+import {
+  claimVisiblePendingCornerAttempt,
+  parsePendingCornerAttemptId,
+  usePendingCornerAttempt,
+} from '@/buzz/pending-corner-attempt';
 import { hydrateRoomVisitFromDisk, prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { RoomPresentationContext } from '@/buzz/room-presentation-context';
 import { RoomOpenTraceOverlay } from '@/components/buzz/RoomOpenTraceOverlay';
@@ -27,17 +32,28 @@ const RoomSurface = memo(function RoomSurface(props: React.ComponentProps<typeof
   ));
 
 export default function BuzzChat() {
-  const { channelId, notificationResponseId, notificationMessageId, notificationTarget } =
-    useLocalSearchParams<NotificationAnchor & { channelId: string }>();
+  const { channelId, attemptId: rawAttemptId, notificationResponseId, notificationMessageId, notificationTarget } =
+    useLocalSearchParams<NotificationAnchor & { channelId: string; attemptId?: string }>();
   const anchor = useMemo(() => ({ notificationResponseId, notificationMessageId, notificationTarget }),
     [notificationResponseId, notificationMessageId, notificationTarget]);
   const decodedId = channelId ? decodeURIComponent(channelId) : '';
+  const pendingAttemptId = rawAttemptId?.trim() || parsePendingCornerAttemptId(decodedId);
+  const pendingAttempt = usePendingCornerAttempt(pendingAttemptId);
+  const boundCornerId =
+    pendingAttempt?.status === 'bound' ? pendingAttempt.authoritativeCornerId : null;
+  const sessionChannelId = pendingAttemptId
+    ? (boundCornerId ?? (parsePendingCornerAttemptId(decodedId) ? '' : decodedId))
+    : decodedId;
   // Expo can reuse this route when a deep link replaces only its parameters.
-  // The session refs, transcript window and composer must belong to one Room.
+  // The session refs, transcript window and composer must belong to one Room,
+  // while an optimistic New Thread attempt keeps one mounted RoomVisit across
+  // pending -> authoritative cornerId binding so composer focus/draft persist.
   return (
     <RoomVisit
-      key={decodedId}
-      channelId={decodedId}
+      key={pendingAttemptId ? `attempt:${pendingAttemptId}` : decodedId}
+      channelId={sessionChannelId}
+      routeChannelId={decodedId}
+      attemptId={pendingAttemptId}
       anchor={anchor}
     />
   );
@@ -45,13 +61,28 @@ export default function BuzzChat() {
 
 function RoomVisit({
   channelId: decodedId,
+  routeChannelId,
+  attemptId,
   anchor,
 }: {
   channelId: string;
+  routeChannelId: string;
+  attemptId?: string;
   anchor: NotificationAnchor;
 }) {
   const isFocused = useIsFocused();
   const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
+
+  useEffect(() => {
+    if (!attemptId || !isFocused) return;
+    return claimVisiblePendingCornerAttempt(attemptId);
+  }, [attemptId, isFocused]);
+
+  useEffect(() => {
+    if (!attemptId || !decodedId || routeChannelId === decodedId) return;
+    navigation.setParams({ channelId: decodedId });
+  }, [attemptId, decodedId, navigation, routeChannelId]);
+
   useLayoutEffect(() => {
     let finish: (() => void) | undefined;
     const start = navigation.addListener('transitionStart', () => {

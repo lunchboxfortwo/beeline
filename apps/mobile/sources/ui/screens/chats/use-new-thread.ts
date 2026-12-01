@@ -1,16 +1,22 @@
 import { useCallback, useRef } from 'react';
 import { router } from 'expo-router';
-import { cornerHref } from '@/buzz/corner-navigation';
+import { pendingCornerHref, roomHref } from '@/buzz/corner-navigation';
 import { cornerOpenTappedAgain } from '@/buzz/corner-open-status';
+import { stageCornerComposerDraft } from '@/buzz/message-corner-forward';
 import type { CornerOpenAttempt } from '@/buzz/open-random-corner';
 import { openRoomListCorner } from '@/buzz/room-list-new-corner';
+import { prefetchRoomOpen } from '@/push/push-room-prefetch';
 import type { BuzzRigTransport } from '@/sync/transport';
 
+function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
+  return Boolean(value) && typeof (value as Promise<T>).then === 'function';
+}
+
 /**
- * Long-press of a chat row's mark: a new randomly named thread in that chat
- * (`createHumanCorner`), then open it. One open at a time; a second press while
- * one is pending says so. `transport` resolves lazily for surfaces that do not
- * hold one yet.
+ * New thread action: transitions immediately into an interactive pending thread
+ * shell keyed by `attemptId` while `createHumanCorner` completes in flight,
+ * binds the authoritative `cornerId` in place on resolution, and rolls back
+ * with route ownership guarding and draft preservation on terminal failure.
  */
 export function useNewThread(
   transport: () => BuzzRigTransport | null | undefined | Promise<BuzzRigTransport | null | undefined>,
@@ -22,14 +28,26 @@ export function useNewThread(
     if (opening.current) return cornerOpenTappedAgain();
     opening.current = true;
     try {
-      const client = await resolve.current();
+      const maybeClient = resolve.current();
+      const client = isPromiseLike(maybeClient) ? await maybeClient : maybeClient;
       await openRoomListCorner({
         roomId,
         attempt,
         createCorner: client
           ? (id, title, cornerId) => client.createHumanCorner(id, title, undefined, true, cornerId)
           : null,
-        openCorner: (cornerId, title) => router.push(cornerHref(cornerId, roomId, title)),
+        openPendingCorner: (attemptId, title) =>
+          router.push(pendingCornerHref(attemptId, roomId, title)),
+        bindCorner: (_attemptId, cornerId) => {
+          prefetchRoomOpen(cornerId);
+        },
+        restoreDraft: (draft) => {
+          if (draft) stageCornerComposerDraft(roomId, draft);
+        },
+        rollbackCorner: () => {
+          if (router.canGoBack()) router.back();
+          else router.replace(roomHref(roomId));
+        },
         retry: (failed) => void open(roomId, failed),
       });
     } finally {

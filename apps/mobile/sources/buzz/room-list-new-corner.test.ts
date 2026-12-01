@@ -85,7 +85,7 @@ describe('openRoomListCorner', () => {
     if (status.status !== 'failed') throw new Error('unreachable');
     status.retry();
     const [, title, cornerId] = createCorner.mock.calls[0] as unknown as [string, string, string];
-    expect(retry).toHaveBeenCalledWith({ title, cornerId });
+    expect(retry).toHaveBeenCalledWith({ attemptId: expect.any(String), title, cornerId });
 
     // The retried attempt asks the server for that same corner.
     createCorner.mockResolvedValueOnce('corner-new');

@@ -6,12 +6,17 @@ import { prefetchRoomOpen } from '@/push/push-room-prefetch';
 import { router } from 'expo-router';
 vi.mock('react-native', () => ({ View: 'View', Platform: { OS: 'web' } }));
 vi.mock('expo-haptics', () => ({ notificationAsync: vi.fn(), selectionAsync: vi.fn(), NotificationFeedbackType: {} }));
-vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
+vi.mock('expo-router', () => ({ router: { push: vi.fn(), back: vi.fn(), canGoBack: () => true, replace: vi.fn() } }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/sync/transport', () => ({ BuzzRigTransport: class {} }));
 vi.mock('@/buzz/use-text-draft', () => ({ useTextDraft: () => ['', vi.fn(), {}] }));
 vi.mock('@/buzz/room-list-new-corner', () => ({ alertCornerOpenFailure: vi.fn() }));
-vi.mock('@/buzz/message-corner-forward', () => ({ takeCornerComposerDraft: () => undefined, forwardMessageToNewCorner: vi.fn() }));
+vi.mock('@/buzz/message-corner-forward', () => ({
+  takeCornerComposerDraft: () => undefined,
+  stageCornerComposerDraft: vi.fn(),
+  subscribeCornerComposerDraft: () => () => undefined,
+  forwardMessageToNewCorner: vi.fn(),
+}));
 vi.mock('@/push/push-room-prefetch', () => ({ prefetchRoomOpen: vi.fn() }));
 import { useChatActionState } from './useChatActionState';
 import { useChatCornerActions } from './useChatCornerActions';
@@ -41,12 +46,21 @@ it('guards corner creation without redrawing the departing conversation', async 
     act(() => { pending = open(); void open(); });
     expect(createHumanCorner).toHaveBeenCalledOnce();
     expect(renders).toBe(mounted);
+    // Pending thread shell pushes immediately on tap before createHumanCorner resolves.
+    expect(router.push).toHaveBeenCalledOnce();
+    expect(vi.mocked(router.push).mock.calls[0]?.[0]).toMatchObject({
+      pathname: '/beeline/chat/[channelId]',
+      params: {
+        channelId: expect.stringMatching(/^pending-corner:/),
+        parent: 'room',
+        attemptId: expect.any(String),
+      },
+    });
     expect(prefetchRoomOpen).not.toHaveBeenCalled();
     await act(async () => { accept('accepted-corner'); await pending; });
     expect(renders).toBe(mounted);
     expect(prefetchRoomOpen).toHaveBeenCalledExactlyOnceWith('accepted-corner');
-    expect(vi.mocked(prefetchRoomOpen).mock.invocationCallOrder[0])
-      .toBeLessThan(vi.mocked(router.push).mock.invocationCallOrder[0]!);
+    expect(router.push).toHaveBeenCalledOnce();
   } finally { act(() => renderer.unmount()); }
 });
 

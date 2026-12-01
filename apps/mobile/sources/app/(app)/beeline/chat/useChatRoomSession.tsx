@@ -7,6 +7,7 @@ import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { BuzzRigTransport } from '@/sync/transport';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { pushOpenBuzzChannelId, releaseOpenBuzzChannelId } from '@/buzz/open-room-tracker';
+import { parsePendingCornerAttemptId } from '@/buzz/pending-corner-attempt';
 import { markRoomOpen, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 
@@ -79,6 +80,7 @@ export function useChatRoomSession([
   const isFocused = useCallback(() => navigation.isFocused(), [navigation]);
   useFocusEffect(
     useCallback(() => {
+      if (!decodedId || parsePendingCornerAttemptId(decodedId)) return;
       pushOpenBuzzChannelId(decodedId || null);
       // The live socket tells the server this Room is on screen, once on
       // arrival and once on leaving; the server ends the view when the
