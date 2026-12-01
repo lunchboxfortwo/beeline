@@ -703,9 +703,15 @@ export class AgentRunner {
 
   /** One stay-warm countdown per idle session; new work cancels it. */
   private armIdle(placeId: string, place: Place, busy: boolean): void {
-    clearTimeout(place.idleTimer);
-    if (busy || this.archived.has(placeId) || !place.session.alive) return;
+    if (busy || this.archived.has(placeId) || !place.session.alive) {
+      clearTimeout(place.idleTimer);
+      place.idleTimer = undefined;
+      return;
+    }
+    // Queue snapshots also pump places whose work has not changed.
+    if (place.idleTimer) return;
     place.idleTimer = setTimeout(() => {
+      place.idleTimer = undefined;
       if (!place.running && !place.waiting.length) void place.session.stop();
     }, SESSION_IDLE_MS);
     place.idleTimer.unref?.();
