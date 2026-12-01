@@ -70,20 +70,17 @@ export function ViewerAction({ label, icon, onPress, testID, disabled, busy }: {
     onPress: () => void;
     testID?: string;
     disabled?: boolean;
-    /** Working: a percent when the total is known, else true for a spinner. Disables the action. */
-    busy?: number | boolean;
+    /** Working: shows a spinner in place of the glyph and disables the action. */
+    busy?: boolean;
 }) {
     const [named, setNamed] = React.useState(false);
     const hover = Platform.OS === 'web';
-    const working = busy !== undefined && busy !== false;
     return (
         <YStack position="relative">
-            <Btn kind="icon" label={working ? `${label}, ${typeof busy === 'number' ? `${busy}%` : 'working'}` : label}
-                onPress={onPress} testID={testID} disabled={disabled || working}
+            <Btn kind="icon" label={busy ? `${label}, working` : label}
+                onPress={onPress} testID={testID} disabled={disabled || busy}
                 {...(hover ? { onHoverIn: () => setNamed(true), onHoverOut: () => setNamed(false) } : null)}>
-                {typeof busy === 'number' ? (
-                    <T v="meta" color="ink" testID={testID ? `${testID}-progress` : undefined}>{`${busy}%`}</T>
-                ) : busy ? (
+                {busy ? (
                     <Spinner color="ink" accessibilityLabel={`${label} working`} testID={testID ? `${testID}-progress` : undefined} />
                 ) : (
                     <Glyph icon={icon} size={20} color="ink" />

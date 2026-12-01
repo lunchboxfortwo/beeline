@@ -171,26 +171,20 @@ export function ArtifactViewerScreen({
 }
 
 /**
- * One download at a time: the header action shows a percent while bytes
- * arrive (or a spinner when the size is unknown) and is disabled until the
- * save ends. A save is announced once; a failure speaks through its alert.
+ * One download at a time: the header action shows a spinner and is disabled
+ * until the save ends. A save is announced once; a failure speaks through
+ * its alert.
  */
 function useArtifactDownload(announce: (message: string) => void) {
-  const [busy, setBusy] = useState<number | boolean>(false);
+  const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
   const start = (file: AttachmentReference) => {
     if (running.current) return;
     running.current = true;
-    const total = file.size && file.size > 0 ? file.size : undefined;
-    setBusy(total ? 0 : true);
-    let shown = -1;
-    const onProgress = total ? (received: number) => {
-      const percent = Math.min(99, Math.floor((received / total) * 100));
-      if (percent !== shown && mounted.current) { shown = percent; setBusy(percent); }
-    } : undefined;
-    void downloadArtifact(file, onProgress ? { onProgress } : {}).then((outcome) => {
+    setBusy(true);
+    void downloadArtifact(file).then((outcome) => {
       if (outcome === 'saved' && mounted.current) announce(`Saved ${downloadFileName(file)}`);
     }).finally(() => {
       running.current = false;

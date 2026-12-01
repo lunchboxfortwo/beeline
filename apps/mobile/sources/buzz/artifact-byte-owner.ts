@@ -23,8 +23,6 @@ export type ArtifactByteOptions = Readonly<{
   thumbnail?: boolean;
   /** Called as the download receives bytes, so a caller can tell slow from stalled. */
   onProgress?: (receivedBytes: number) => void;
-  /** Native: read through Expo's streaming fetch so `onProgress` fires as bytes arrive. */
-  stream?: boolean;
 }>;
 
 type Details = { format: string; objectId: string; parentId: string; size?: number };

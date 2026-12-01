@@ -150,12 +150,7 @@ export async function artifactBase64(attachment: AttachmentReference, options: A
 
 async function readObject(attachment: AttachmentReference, options: ArtifactByteOptions) {
   return readArtifactObject(attachment, async (objectId, signal, maxBytes) => {
-    // React Native's global fetch has no response stream, so a caller that
-    // shows progress asks for Expo's streaming fetch instead.
-    const streaming = options.stream && Platform.OS !== 'web'
-      ? { fetchImpl: (await import('expo/fetch')).fetch as unknown as typeof fetch }
-      : {};
-    const response = await monolithSession.fetch(`${getBuzzRuntimeConfig().monolithUrl}/v1/media/${objectId}`, { signal }, { timeoutMs: 20_000, ...streaming });
+    const response = await monolithSession.fetch(`${getBuzzRuntimeConfig().monolithUrl}/v1/media/${objectId}`, { signal }, { timeoutMs: 20_000 });
     if (!response.ok) throw new Error(`artifact fetch failed: ${response.status}`);
     const length = response.headers?.get('content-length');
     if (length && Number(length) > maxBytes) throw new Error('The file exceeds its byte limit.');

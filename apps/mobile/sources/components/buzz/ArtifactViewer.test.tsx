@@ -211,7 +211,7 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
       renderer.root.findByProps({ testID: 'artifact-viewer-download' }).props.onPress();
     });
     expect(mocks.openArtifactInBrowserOrExplain).toHaveBeenCalledWith(file);
-    expect(mocks.downloadArtifact).toHaveBeenCalledWith(file, { onProgress: expect.any(Function) });
+    expect(mocks.downloadArtifact).toHaveBeenCalledWith(file);
     act(() => renderer.unmount());
     mocks.openArtifactInBrowserOrExplain.mockClear();
   });
@@ -255,7 +255,7 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     );
   });
 
-  it('shows download progress, ignores a second tap while saving, and announces the save once', async () => {
+  it('shows a spinner while saving, ignores a second tap, and announces the save once', async () => {
     let finish!: (outcome: string) => void;
     mocks.downloadArtifact.mockClear();
     mocks.downloadArtifact.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -264,29 +264,14 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     await flush();
     const download = () => renderer.root.findAllByType(ViewerAction).find((action: any) => action.props.label === 'Download')!;
     await act(async () => { download().props.onPress(); });
-    expect(download().props.busy).toBe(0);
-    const { onProgress } = mocks.downloadArtifact.mock.calls[0]![1] as { onProgress: (n: number) => void };
-    await act(async () => { onProgress(420); });
-    expect(download().props.busy).toBe(42);
-    expect(renderer.root.findByProps({ testID: 'artifact-viewer-download-progress' }).props.children).toBe('42%');
+    expect(download().props.busy).toBe(true);
+    expect(renderer.root.findByProps({ testID: 'artifact-viewer-download-progress' })).toBeDefined();
     await act(async () => { download().props.onPress(); });
     expect(mocks.downloadArtifact).toHaveBeenCalledTimes(1);
     await act(async () => { finish('saved'); await Promise.resolve(); });
     expect(download().props.busy).toBe(false);
     const toast = renderer.root.findByProps({ testID: 'artifact-viewer-copied' });
     expect(toast.findAllByType('Text' as any).map((t: any) => t.props.children)).toContain('Saved build.zip');
-  });
-
-  it('shows a spinner while downloading a file of unknown size', async () => {
-    mocks.downloadArtifact.mockClear();
-    mocks.downloadArtifact.mockImplementationOnce(() => new Promise(() => {}));
-    const file = attachment({ mimeType: 'text/html', name: 'page.html', size: undefined });
-    const renderer = render(<ArtifactViewerScreen attachment={file} onClose={mocks.onClose} />);
-    await flush();
-    await act(async () => { renderer.root.findByProps({ testID: 'artifact-viewer-download' }).props.onPress(); });
-    const download = renderer.root.findAllByType(ViewerAction).find((action: any) => action.props.label === 'Download')!;
-    expect(download.props.busy).toBe(true);
-    expect(mocks.downloadArtifact).toHaveBeenCalledWith(file, {});
   });
 
   it('confirms a copied picture with a toast that dismisses itself', async () => {
@@ -512,7 +497,7 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     });
 
     expect(mocks.copyPicture).toHaveBeenCalledWith(photo);
-    expect(mocks.downloadArtifact).toHaveBeenCalledWith(photo, expect.any(Object));
+    expect(mocks.downloadArtifact).toHaveBeenCalledWith(photo);
     expect(mocks.showPictureActions).toHaveBeenCalledWith(photo);
   });
 
@@ -570,7 +555,7 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
       renderer.root.findByProps({ testID: 'artifact-viewer-image-actions' }).props.onLongPress();
     });
     expect(mocks.copyPicture).toHaveBeenLastCalledWith(photos[1]);
-    expect(mocks.downloadArtifact).toHaveBeenLastCalledWith(photos[1], expect.any(Object));
+    expect(mocks.downloadArtifact).toHaveBeenLastCalledWith(photos[1]);
     expect(mocks.showPictureActions).toHaveBeenLastCalledWith(photos[1]);
   });
 

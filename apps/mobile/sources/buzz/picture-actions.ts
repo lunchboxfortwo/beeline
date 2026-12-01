@@ -56,11 +56,6 @@ export async function sharePicture(attachment: AttachmentReference): Promise<voi
 /** How a download ended, so the viewer can speak it once. */
 export type DownloadOutcome = 'saved' | 'shared' | 'cancelled' | 'unavailable' | 'failed';
 
-export type DownloadOptions = Readonly<{
-  /** Bytes received so far while the file is fetched. */
-  onProgress?: (receivedBytes: number) => void;
-}>;
-
 const DOWNLOAD_FOLDER_KEY = 'download.folder';
 let downloadPrefs: MMKV | undefined;
 function downloadFolderPrefs(): MMKV {
@@ -114,7 +109,7 @@ async function saveToChosenFolder(source: import('expo-file-system').File, name:
  * always hand out a copy named after the file, never the byte cache's own
  * `<key>.<fmt>` file.
  */
-export async function downloadArtifact(attachment: AttachmentReference, options: DownloadOptions = {}): Promise<DownloadOutcome> {
+export async function downloadArtifact(attachment: AttachmentReference): Promise<DownloadOutcome> {
   try {
     if (Platform.OS === 'web') {
       const blob = new Blob([await fetchArtifactBytes(attachment) as unknown as BlobPart], { type: attachment.mimeType });
@@ -133,7 +128,7 @@ export async function downloadArtifact(attachment: AttachmentReference, options:
       }
       return 'saved';
     }
-    const cached = await artifactLocalUri(attachment, options.onProgress ? { onProgress: options.onProgress, stream: true } : {});
+    const cached = await artifactLocalUri(attachment);
     const { Directory, File, Paths } = await import('expo-file-system');
     const name = downloadFileName(attachment);
     const mimeType = attachment.mimeType || 'application/octet-stream';
