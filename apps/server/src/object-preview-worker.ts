@@ -25,6 +25,9 @@ const BOUNDARY_PROBE_TIMEOUT_MS = 2_000;
 const DEFAULT_RETRY_BASE_MS = 1_000;
 const DEFAULT_RETRY_MAX_MS = 30_000;
 const PREVIEWABLE_MIME_LIST = [...RASTER_PREVIEW_MIME_TYPES, ...DOCUMENT_PREVIEW_MIME_TYPES];
+// Node's child_process injects NODE_V8_COVERAGE even when `env: {}` is passed;
+// clear the environment explicitly inside the boundary before launching Node.
+const CLEAR_ENV_PREFIX = ['/usr/bin/env', '-i'] as const;
 
 export interface PreviewExecutionBoundary {
   readonly kind: 'unshare' | 'bwrap' | 'sandbox-exec';
@@ -86,7 +89,7 @@ export function detectNetworkDeniedBoundary(
   for (const candidate of boundaryCandidates()) {
     const probe = spawnSync(
       candidate.command,
-      [...candidate.prefixArgs, process.execPath, '--version'],
+      [...candidate.prefixArgs, ...CLEAR_ENV_PREFIX, process.execPath, '--version'],
       {
         env: {},
         stdio: 'ignore',
@@ -112,6 +115,7 @@ export function buildPreviewBoundaryCommand(
     command: boundary.command,
     args: [
       ...boundary.prefixArgs,
+      ...CLEAR_ENV_PREFIX,
       process.execPath,
       '--input-type=module',
       '--eval',
