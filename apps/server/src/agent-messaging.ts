@@ -130,7 +130,7 @@ export async function sendMessage(db: SqlDatabase, input: {
         (await tx.query(`SELECT 1 FROM rooms corner JOIN corner_facts fact ON fact.corner_id=corner.id
           WHERE corner.id=$1 AND corner.archived_at IS NULL
             AND $2 IN (fact.implementer_agent_id,${cornerCommanderIdSql('corner')})`,[to.place,to.agent])).rowCount > 0;
-      const transcriptOnly = self && !selfWake || Boolean(!input.type && !reportStatus && input.replyTo && !input.ask &&
+      const transcriptOnly = self && !selfWake || Boolean(!reportStatus && input.replyTo && !input.ask &&
         isInformationalReply(input.parent?.reason, input.parent?.private_payload?.messageAsk));
       if (transcriptOnly && !(await tx.query(`SELECT 1 FROM room_access member
         JOIN rooms room ON room.id=member.room_id AND room.archived_at IS NULL

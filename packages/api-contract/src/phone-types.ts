@@ -363,6 +363,8 @@ export type RoomViewMessage = {
     readonly recipient: { readonly id: string; readonly name: string; readonly handle?: string; readonly kind?: 'agent' | 'human' };
     readonly status?: 'done' | 'blocked' | 'needs-decision' | 'failed';
     readonly text: string;
+    /** Destination chat or thread name when a reply wake routed to another Room. */
+    readonly placeName?: string;
   };
   /** The @System ledger line: every transaction, in and out. */
   readonly walletTx?: {

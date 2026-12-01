@@ -30,7 +30,7 @@ import { mcpCommandWakeSql } from './rooms-mcp-events.js';
 import { recordMcpMemberWebhook,queuedMentionKind,recordQueuedMention,noteOfflineConnectors } from './rooms-mcp-members.js';
 import { cleanVoiceReply } from './voice-reply.js';
 import { assertMemberTranscript,modelText,systemText,type AgentVoice,type Composed,type MemberText,type SystemAuthorId } from './message-origin.js';
-import { peerReplyWakeInput,type PeerReplyWakeOutput } from './peer-reply-wake.js';
+import { peerReplyBatchFlags,peerReplyWakeInput,planPeerReplyWake,type PeerReplyWakeOutput } from './peer-reply-wake.js';
 import { pgJsonText, pgText } from './postgres-text.js';
 type Attachment = NonNullable<PrivateCommandPayload['attachments']>[number];
 const json=(value:unknown)=>pgJsonText(JSON.stringify(value));
@@ -805,12 +805,12 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
   /** Publish this text even after a same-place reply (a review verdict, for example). */
   keepFinal?: boolean;
   silentCompletion?: boolean;
-  providerError?: boolean;
-  failureReason?: string;
+  providerError?: boolean; failureReason?: string;
   invocation?: import('@beeline/api-contract/daemon').AgentInvocation;
   invocationId?: string;
   outputFiles?: Attachment[];
   sharedReplyId?: string;
+  peerReplyFlags?: { suppressCrossRoom: boolean; allowPill: boolean };
 }): Promise<AnswerReceipt> {
   if (input.harnessEnded && input.invocation && !input.explicitReply) return finalizeAgentInvocation(database,agentId,input.roomId,input.invocation,
     db => answerQueuedMessage(db,agentId,{...input,invocation:undefined,invocationId:input.invocation!.id,messageId:hash(`local-final:${input.invocation!.requestId}:${input.invocation!.id}`)}));
@@ -822,6 +822,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
     const attachments = items.flatMap(item => item.answer_attachments ?? []);
     const files = [...new Map(attachments.map(file => [file.url,file])).values()];
     const outputId = input.messageId ?? hash(`local-final:${input.requestId ?? ids[0]}`);
+    const peerReplyFlags = await peerReplyBatchFlags(db, items);
     let sharedReplyId: string | undefined;
     let result: Awaited<ReturnType<typeof answerQueuedMessage>> | undefined;
     let unanswered = false;
@@ -829,7 +830,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
       const saved = await answerQueuedMessage(db,agentId,{
         ...input,queuedRequestIds:undefined,batchCommandIds:ids,requestId:item.id,
         sharedReplyId: input.providerError && item.reason !== 'human_tag' ? undefined : sharedReplyId,
-        outputFiles:files, messageId:outputId,
+        peerReplyFlags, outputFiles:files, messageId:outputId,
       });
       result ??= saved;
       if (!saved.completed) unanswered = true;
@@ -892,6 +893,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
             if (ended) await wakePeerMessageSender(db, item, {
               kind: 'answer', outputId: prior?.id ?? `closed:${item.id}`, text: prior?.text ?? 'Closed the thread.',
               attachments: prior?.attachments, batchCommandIds: input.batchCommandIds, invocationId: input.invocationId ?? input.invocation?.id,
+              suppressCrossRoom: input.peerReplyFlags?.suppressCrossRoom,
             });
             completedNow = true;
             return { ...receipt, ...(prior ? { id: prior.id, messageId: prior.id, published: true, stored: true, visible: true, delivered: true } : {}), completed: true };
@@ -932,10 +934,18 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
           }
         }
         const existing = input.sharedReplyId;
+        const failed = providerError && item.reason === 'human_tag' && Boolean(messageText);
+        const peerOut: PeerReplyWakeOutput = {
+          kind: 'answer', outputId, text: messageText, attachments: files,
+          batchCommandIds: input.batchCommandIds, invocationId: input.invocationId ?? input.invocation?.id,
+          suppressCrossRoom: input.peerReplyFlags?.suppressCrossRoom, allowPill: input.peerReplyFlags?.allowPill,
+        };
+        const peerPlan = !existing && !failed && item.state === 'pending' && !input.publicPost
+          ? await planPeerReplyWake(db, item, peerOut) : undefined;
         const saved = existing ? {id: existing, stored: true, visible: true} : await queueMessage(db,{
           kind:'post',roomId:item.room_id,authorId:agentId,text:modelText(messageText),agentIds:[],
           id:outputId,parent:item,requestId:item.turn_request_id,commandRoomId:item.room_id,attachments:files,
-          allowArchivedPost: item.room_archived && item.self_closed,
+          allowArchivedPost: item.room_archived && item.self_closed, card: peerPlan?.pillCard,
           // Native closing output quotes the recorded wake. An addressed post can choose its quote.
           replyTo:(input.publicPost ? input.replyToMessageId : undefined) ?? item.source_message_id ?? item.id,
         });
@@ -946,9 +956,11 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
         if (existing && item.state === 'complete')
           return {...receipt, id:existing, messageId:existing, published:true, stored:true, visible:true, delivered:true};
         if (input.sharedReplyId && files.length) await db.query("UPDATE agent_commands SET answer_attachments='[]' WHERE id=$1",[item.id]);
-        const failed = providerError && item.reason === 'human_tag' && Boolean(messageText);
         const ended = await endAgentTurn(db,item,failed ? 'failed' : 'complete',null,saved.id);
-        if (ended) await wakePeerMessageSender(db,item,{kind:'answer',outputId:saved.id,text:messageText,attachments:files,batchCommandIds:input.batchCommandIds,invocationId:input.invocationId ?? input.invocation?.id});
+        if (ended) {
+          if (peerPlan && saved.id === outputId) await queueMessage(db, peerPlan.wake);
+          else await wakePeerMessageSender(db,item,{...peerOut,outputId:saved.id});
+        }
         completedNow = true;
         return {...saved, commandId:item.id, messageId:saved.id, completed:true, published:true, delivered:true};
       }

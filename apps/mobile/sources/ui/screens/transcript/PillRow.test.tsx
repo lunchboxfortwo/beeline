@@ -58,6 +58,25 @@ describe('PillRow', () => {
         expect(entry.findByProps({ testID: 'a2a-body' }).props.children).toBe('@jimmy Keep it visible');
     });
 
+    it('announces and displays the destination room on a cross-room reply pill', () => {
+        const crossRoom: PillItem = {
+            id: 'cross', system: false,
+            from: { kind: 'agent', seed: 'grunt', name: 'Grunt' },
+            to: { kind: 'agent', seed: 'crayon', name: 'Crayon' },
+            placeName: 'apm',
+            time: '14:07',
+            body: React.createElement('Text', { testID: 'cross-body' }, 'Need the current brief.'),
+        };
+        let tree: any;
+        act(() => { tree = create(<PillRow items={[crossRoom]} />); });
+        const pill = () => tree.root.find((node: any) => node.type === 'Button' && node.props.testID === 'agent-pill');
+        expect(pill().props['aria-label']).toBe('Read message from Grunt → Crayon in #apm, 14:07');
+        act(() => pill().props.onPress());
+        const open = tree.root.findByProps({ testID: 'pill-open' });
+        expect(open.findByProps({ testID: 'pill-place-cross' }).props.children).toBe('Grunt → Crayon in #apm');
+        expect(open.findByProps({ testID: 'cross-body' }).props.children).toBe('Need the current brief.');
+    });
+
     const ruby = { kind: 'agent', seed: 'ruby', name: 'Ruby' } as const;
     const claude = { kind: 'agent', seed: 'claude', name: 'Claude' } as const;
     const jelly = { kind: 'agent', seed: 'jelly', name: 'Jellybean' } as const;

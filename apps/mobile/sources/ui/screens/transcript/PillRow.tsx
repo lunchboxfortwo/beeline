@@ -52,6 +52,8 @@ export type PillRunEntry = {
     id: string;
     from: PillFace;
     to?: PillFace;
+    /** Destination chat or thread name when a reply wake routed to another Room. */
+    placeName?: string;
     time: string;
     /** A stop: drawn face, stop glyph, face, with no text. */
     stop?: boolean;
@@ -62,15 +64,7 @@ export type PillRunEntry = {
     body?: React.ReactNode;
 };
 
-export type PillItem = {
-    id: string;
-    from: PillFace;
-    to?: PillFace;
-    time: string;
-    /** A stop of an agent's turn: face, stop glyph, face, with no text. */
-    stop?: boolean;
-    /** A lone event: its GitHub or Beeline ring and its state mark, with no text. */
-    event?: PillEvent;
+export type PillItem = PillRunEntry & {
     /** Consecutive pill messages (agent-to-agent messages, stops and GitHub events) folded into one pill: faces and a count. */
     run?: readonly PillRunEntry[];
     /** The message, read under the row once its pill is opened. */
@@ -122,9 +116,7 @@ function Face({ face }: { face: PillFace }) {
     const edge = edged(face, dark);
     // The edge sits inside the face's own box so every face keeps one size.
     const size = edge ? PILL_FACE_SIZE - 2 : PILL_FACE_SIZE;
-    const mark = face.kind === 'agent'
-        ? <IdentityMark kind="agent" seed={face.seed} face={face.face} avatarUrl={face.avatarUrl} name={face.name} size={size} />
-        : <IdentityMark kind="human" seed={face.seed} face={face.face} avatarUrl={face.avatarUrl} name={face.name} size={size} />;
+    const mark = <IdentityMark kind={face.kind} seed={face.seed} face={face.face} avatarUrl={face.avatarUrl} name={face.name} size={size} />;
     if (!edge) return mark;
     return (
         <YStack width={PILL_FACE_SIZE} height={PILL_FACE_SIZE} borderRadius="sm" borderWidth={1} borderColor="strongStroke"
@@ -134,8 +126,9 @@ function Face({ face }: { face: PillFace }) {
     );
 }
 
-function heading(item: Pick<PillItem, 'from' | 'to'>): string {
-    return item.to ? `${item.from.name} → ${item.to.name}` : item.from.name;
+function heading(item: Pick<PillItem, 'from' | 'to' | 'placeName'>): string {
+    if (!item.to) return item.from.name;
+    return `${item.from.name} → ${item.to.name}${item.placeName ? ` in #${item.placeName}` : ''}`;
 }
 
 const GITHUB_KEY = 'github';
@@ -231,15 +224,12 @@ function pillLabel(item: PillItem, expanded: boolean): string {
         const notices = item.run.filter((entry) => !entry.event && entry.from.kind === 'system').length;
         return `${verb} ${spokenParts}${between ? ` between ${between}` : ''}${notices ? `, ${notices} from Beeline` : ''}, ${item.time}`;
     }
-    if (item.run && item.system) {
-        const about = runFaces(item.run).filter((face) => face.kind !== 'system');
-        return `${verb} ${item.run.length} system messages${about.length ? ` about ${names(about)}` : ''}, ${item.time}`;
-    }
     if (item.run) {
-        const between = names(runFaces(item.run).filter((face) => face.kind !== 'system'));
+        const people = runFaces(item.run).filter((face) => face.kind !== 'system');
+        if (item.system) return `${verb} ${item.run.length} system messages${people.length ? ` about ${names(people)}` : ''}, ${item.time}`;
         // Only messages Beeline itself sent count as from Beeline; a person's stop is the person's.
         const notices = item.run.filter((entry) => entry.from.kind === 'system').length;
-        return `${verb} ${item.run.length} messages between ${between}${notices ? `, ${notices} from Beeline` : ''}, ${item.time}`;
+        return `${verb} ${item.run.length} messages between ${names(people)}${notices ? `, ${notices} from Beeline` : ''}, ${item.time}`;
     }
     if (item.stop) return `${item.from.name} stopped ${item.to?.name ?? ''}`;
     return `${verb} message from ${heading(item)}, ${item.time}`;
@@ -313,23 +303,12 @@ function EventGroup({ events, targetId, showHeading = true }: { targetId?: strin
     const hiddenTarget = events.length > EVENT_GROUP_SHOWN && events.slice(2).some(entry => entry.id === targetId);
     const matchedTargetId = hiddenTarget ? targetId : undefined;
     const [disclosure, setDisclosure] = useState<EventGroupDisclosure>(() => ({
-        groupKey,
-        all: hiddenTarget,
-        lastTargetId: matchedTargetId,
+        groupKey, all: hiddenTarget, lastTargetId: matchedTargetId,
     }));
-    let all: boolean;
-    if (disclosure.groupKey !== groupKey) {
-        all = hiddenTarget;
-    } else if (hiddenTarget && disclosure.lastTargetId !== matchedTargetId) {
-        all = true;
-    } else {
-        all = disclosure.all;
-    }
-    if (
-        disclosure.groupKey !== groupKey ||
-        disclosure.lastTargetId !== matchedTargetId ||
-        disclosure.all !== all
-    ) {
+    const all = disclosure.groupKey !== groupKey
+        ? hiddenTarget
+        : hiddenTarget && disclosure.lastTargetId !== matchedTargetId ? true : disclosure.all;
+    if (disclosure.groupKey !== groupKey || disclosure.lastTargetId !== matchedTargetId || disclosure.all !== all) {
         setDisclosure({ groupKey, all, lastTargetId: matchedTargetId });
     }
     const source = SOURCE_NAMES[first.event.source];
@@ -380,7 +359,7 @@ function MessageEntry({ entry }: { entry: PillRunEntry }) {
             aria-label={entry.stop ? `${entry.from.name} stopped ${entry.to?.name ?? ''}` : heading(entry)}>
             <XStack gap="1" alignItems="center">
                 <Pair from={entry.from} to={entry.to} stop={entry.stop} />
-                <Copy small quiet>{`· ${entry.time}`}</Copy>
+                <Copy small quiet>{entry.placeName ? `in #${entry.placeName} · ${entry.time}` : `· ${entry.time}`}</Copy>
             </XStack>
             {/* A stop opens to its system line, like every other system message. */}
             {entry.body}
@@ -434,23 +413,11 @@ export function PillRow({ items, testID, targetId }: { targetId?: string; items:
     const targetItem = resolveTargetItem(items, targetId);
     const matchedTargetId = targetItem ? targetId : undefined;
     const [disclosure, setDisclosure] = useState<PillDisclosureState>(() => ({
-        groupKey,
-        openId: targetItem,
-        lastTargetId: matchedTargetId,
+        groupKey, openId: targetItem, lastTargetId: matchedTargetId,
     }));
-    let openId: string | null;
-    if (disclosure.groupKey !== groupKey) {
-        openId = targetItem;
-    } else if (targetItem !== null && disclosure.lastTargetId !== matchedTargetId) {
-        openId = targetItem;
-    } else {
-        openId = disclosure.openId;
-    }
-    if (
-        disclosure.groupKey !== groupKey ||
-        disclosure.lastTargetId !== matchedTargetId ||
-        disclosure.openId !== openId
-    ) {
+    const openId = disclosure.groupKey !== groupKey || (targetItem !== null && disclosure.lastTargetId !== matchedTargetId)
+        ? targetItem : disclosure.openId;
+    if (disclosure.groupKey !== groupKey || disclosure.lastTargetId !== matchedTargetId || disclosure.openId !== openId) {
         setDisclosure({ groupKey, openId, lastTargetId: matchedTargetId });
     }
     const open = items.find((item) => item.id === openId);
@@ -493,7 +460,12 @@ export function PillRow({ items, testID, targetId }: { targetId?: string; items:
             </XStack>
             {open?.run ? <RunList run={open.run} targetId={targetId} /> : open ? (
                 <TranscriptLine testID="pill-open">
-                    {open.event ? <EventLine id={open.id} event={open.event} /> : open.body}
+                    {open.event ? <EventLine id={open.id} event={open.event} /> : open.placeName ? (
+                        <YStack gap="1" minWidth={0}>
+                            <Copy small quiet testID={`pill-place-${open.id}`}>{heading(open)}</Copy>
+                            {open.body}
+                        </YStack>
+                    ) : open.body}
                 </TranscriptLine>
             ) : null}
         </YStack>
