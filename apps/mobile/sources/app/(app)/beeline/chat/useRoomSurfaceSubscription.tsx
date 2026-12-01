@@ -140,9 +140,11 @@ export function useRoomSurfaceSubscription([
       const promise = readVisibleRoom();
       if (!promise) return;
       gapCoveredGeneration = sharedLiveConnection().diagnostics().generation;
-      pendingGapRead = promise.finally(() => {
-        if (pendingGapRead === promise) pendingGapRead = null;
-      });
+      const clearFlight = () => {
+        if (pendingGapRead === flight) pendingGapRead = null;
+      };
+      const flight = promise.then(clearFlight, clearFlight);
+      pendingGapRead = flight;
     };
     // Any frame on this watch since the last applied read. A read that finds a
     // newer message while the socket stayed silent proves the socket missed it.
@@ -383,17 +385,17 @@ export function useRoomSurfaceSubscription([
             if (live.type === 'subscribed') {
               markRoomOpen('subscribed', live.roomId);
               const scope = messageRecordScopeRef.current;
-              const hadPriorWatermark = Boolean(readRoomCoverageWatermark(scope, live.roomId));
               if (live.coverageWatermark) {
                 recordRoomCoverageWatermark(scope, live.roomId, live.coverageWatermark);
               }
               // First admission covers a cold open whose read already failed
               // on the socket. Later admissions cover missed push updates unless
-              // watermark replay covered the gap cleanly or watermark-gap already read.
+              // the matching subscribe actually sent a watermark token and replayed
+              // without a gap, or watermark-gap already triggered a covering read.
               const socketGeneration = sharedLiveConnection().diagnostics().generation;
               const replayedCleanly =
                 subscribedGeneration !== undefined &&
-                hadPriorWatermark &&
+                surfaceEvent.watermarkReplayed === true &&
                 Boolean(live.coverageWatermark) &&
                 gapCoveredGeneration !== socketGeneration;
               const needsCoveringRead = subscribedGeneration === undefined

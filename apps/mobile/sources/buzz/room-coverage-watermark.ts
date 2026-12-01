@@ -57,3 +57,30 @@ export function clearRoomWatermarkPurge(scope: string | null, roomId: string): v
   if (!scope || !roomId) return;
   purgedKeys.delete(keyOf(scope, roomId));
 }
+
+export class SubscribeReplayTracker {
+  private readonly pending = new Map<string, boolean[]>();
+
+  recordSent(roomId: string, sentWatermark: boolean): void {
+    if (!roomId) return;
+    const queue = this.pending.get(roomId);
+    if (queue) queue.push(sentWatermark);
+    else this.pending.set(roomId, [sentWatermark]);
+  }
+
+  markGap(roomId: string): void {
+    const queue = this.pending.get(roomId);
+    if (queue?.length) queue[0] = false;
+  }
+
+  consumeSubscribed(roomId: string, coverageWatermark: string | undefined): boolean {
+    const queue = this.pending.get(roomId);
+    const sentWatermark = queue?.shift() === true;
+    if (queue && queue.length === 0) this.pending.delete(roomId);
+    return Boolean(sentWatermark && coverageWatermark);
+  }
+
+  clear(): void {
+    this.pending.clear();
+  }
+}

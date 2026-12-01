@@ -741,9 +741,17 @@ it('a rejected notification operation releases ownership so the next press gets 
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('attaches sinceWatermarks on subscribe and reconnect, and clears watermarks on watermark-gap and identity reset', async () => {
+it('attaches sinceWatermarks on subscribe and reconnect, marks watermarkReplayed only when a token was sent without a gap, and clears watermarks on watermark-gap and identity reset', async () => {
   const { connection, changeIdentity } = setup();
-  const stop = await connection.register([{ '#h': ['room-a'] }], () => undefined);
+  const admissions: Array<{ watermark?: string; replayed?: boolean }> = [];
+  const stop = await connection.register([{ '#h': ['room-a'] }], (event) => {
+    if ('monolithLive' in event && event.monolithLive.type === 'subscribed') {
+      admissions.push({
+        watermark: event.monolithLive.coverageWatermark,
+        replayed: event.watermarkReplayed,
+      });
+    }
+  });
   const first = await open();
   const initialSubscribe = first.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
   expect(initialSubscribe).toEqual({
@@ -753,10 +761,11 @@ it('attaches sinceWatermarks on subscribe and reconnect, and clears watermarks o
     roomStateProjections: true,
   });
 
-  // Server acknowledges subscription with a coverageWatermark.
+  // Initial subscribe sent no token: fresh watermark is recorded, but not marked replayed.
   first.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-sub-1' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-sub-1', replayed: undefined });
 
-  // Reconnect attaches sinceWatermarks automatically.
+  // Reconnect attaches sinceWatermarks automatically and marks clean admission replayed.
   first.drop();
   const second = await open();
   const reconnectSubscribe = second.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
@@ -767,19 +776,29 @@ it('attaches sinceWatermarks on subscribe and reconnect, and clears watermarks o
     roomStateProjections: true,
     sinceWatermarks: { 'room-a': 'wm-sub-1' },
   });
+  second.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-sub-2' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-sub-2', replayed: true });
 
-  // readRoom response updates watermark, and watermark-gap clears it.
+  // readRoom response updates watermark; watermark-gap clears it and blocks replay proof on that admission.
   const readPromise = connection.request('readRoom', { roomId: 'room-a' });
   second.reply({ coverageWatermark: 'wm-read-2' });
   await readPromise;
-  second.emit({ type: 'invalidate', roomId: 'room-a', reason: 'watermark-gap' });
   second.drop();
+  const gapped = await open();
+  gapped.emit({ type: 'invalidate', roomId: 'room-a', reason: 'watermark-gap' });
+  gapped.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-post-gap' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-post-gap', replayed: undefined });
+
+  // A gap without a subsequent subscribed clears the token so the next reconnect omits sinceWatermarks.
+  gapped.emit({ type: 'invalidate', roomId: 'room-a', reason: 'watermark-gap' });
+  gapped.drop();
   const third = await open();
   const postGapSubscribe = third.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === 'subscribe');
   expect(postGapSubscribe.sinceWatermarks).toBeUndefined();
+  third.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-before-reset' });
+  expect(admissions.at(-1)).toEqual({ watermark: 'wm-before-reset', replayed: undefined });
 
   // Identity reset clears watermarks too.
-  third.emit({ type: 'subscribed', roomId: 'room-a', coverageWatermark: 'wm-before-reset' });
   changeIdentity();
   connection.reconnectNow();
   const fourth = await open();

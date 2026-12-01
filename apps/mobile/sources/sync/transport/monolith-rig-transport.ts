@@ -109,6 +109,8 @@ export type LiveWireEvent = (
 export type MonolithSurfaceEvent = {
   readonly monolithLive: LiveWireEvent;
   readonly acknowledgePaint?: () => void;
+  /** True only when the matching subscribe sent a watermark token and admitted without a gap. */
+  readonly watermarkReplayed?: boolean;
 };
 
 function eventId(): string {

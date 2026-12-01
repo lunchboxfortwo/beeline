@@ -14,6 +14,7 @@ import { AppState, NativeEventEmitter, NativeModules, Platform } from 'react-nat
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { identityScope } from '@/buzz/identity-records';
 import {
+  SubscribeReplayTracker,
   activeWatermarkScope,
   clearRoomCoverageWatermark,
   readRoomCoverageWatermark,
@@ -147,6 +148,7 @@ export class LiveConnection {
   private readonly registrations = new Set<Registration>();
   private readonly roomReferences = new Map<string, number>();
   private readonly roomWatermarks = new Map<string, string>();
+  private readonly subscribeReplays = new SubscribeReplayTracker();
   private readonly viewing = new Map<string, number>();
   private readonly connected = new Set<() => void>();
   private readonly disconnected = new Set<() => void>();
@@ -677,6 +679,7 @@ export class LiveConnection {
     for (const request of [...this.requests.values()])
       request.reject(new PhoneSocketDisconnectedError(), transportFailed);
     this.paintOwners.clear();
+    this.subscribeReplays.clear();
     publishPhoneLiveEvent({ type: 'socket-dropped' });
     for (const listener of this.disconnected) listener();
   }
@@ -821,23 +824,19 @@ export class LiveConnection {
   private sendSubscribe(roomIds: readonly string[]): void {
     if (!isOpen(this.socket) || !roomIds.length) return;
     const sinceWatermarks: Record<string, string> = {};
-    let hasWatermarks = false;
     for (const roomId of roomIds) {
       const watermark = this.watermarkFor(roomId);
-      if (watermark) {
-        sinceWatermarks[roomId] = watermark;
-        hasWatermarks = true;
-      }
+      if (watermark) sinceWatermarks[roomId] = watermark;
     }
-    this.socket.send(
-      JSON.stringify({
-        type: 'subscribe',
-        roomIds,
-        sidebarPreviews: false,
-        roomStateProjections: true,
-        ...(hasWatermarks ? { sinceWatermarks } : {}),
-      }),
-    );
+    const hasWatermarks = Object.keys(sinceWatermarks).length > 0;
+    this.socket.send(JSON.stringify({
+      type: 'subscribe',
+      roomIds,
+      sidebarPreviews: false,
+      roomStateProjections: true,
+      ...(hasWatermarks ? { sinceWatermarks } : {}),
+    }));
+    for (const roomId of roomIds) this.subscribeReplays.recordSent(roomId, Boolean(sinceWatermarks[roomId]));
   }
   private publishConnected(): void {
     this.socketEpoch++;
@@ -871,9 +870,9 @@ export class LiveConnection {
   }
 
   private dispatch(live: LiveWireEvent | { type: 'pong' } | MissedUpdates, socket: WebSocket): void {
+    let watermarkReplayed = false;
     switch (live.type) {
       case 'pong':
-        return;
       case 'sync-ok':
         return;
       case 'missed-updates':
@@ -886,10 +885,14 @@ export class LiveConnection {
         }
         break;
       case 'subscribed':
+        watermarkReplayed = this.subscribeReplays.consumeSubscribed(live.roomId, live.coverageWatermark);
         if (live.coverageWatermark) this.recordWatermark(live.roomId, live.coverageWatermark);
         break;
       case 'invalidate':
-        if (live.reason === 'watermark-gap' && live.roomId) this.clearWatermark(live.roomId);
+        if (live.reason === 'watermark-gap' && live.roomId) {
+          this.subscribeReplays.markGap(live.roomId);
+          this.clearWatermark(live.roomId);
+        }
         break;
       case 'trace-painted': {
         const owner = this.paintOwners.get(live.id);
@@ -909,6 +912,7 @@ export class LiveConnection {
       const trace = 'trace' in live ? live.trace : undefined;
       registration.listener({
         monolithLive: live,
+        ...(watermarkReplayed ? { watermarkReplayed: true } : {}),
         ...(typeof trace?.startedAt === 'number' || trace?.paintAck === 'database-clock'
           ? {
               acknowledgePaint: () => {
