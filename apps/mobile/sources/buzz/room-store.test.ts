@@ -1,8 +1,10 @@
+import * as React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ChatListView, RoomView, RoomViewMessage, SurfaceCacheAddress } from '@beeline/buzz-client';
 import { resetClientState } from '@/sync/client-reset';
 import { identityScope } from './identity-records';
-import { offerRoomView, purgeRoom, readmitRoom, roomMessageRecord, roomSurfaceRecords, writeRoomMessage } from './room-store';
+import { offerRoomView, purgeRoom, readmitRoom, roomMessageRecord, roomSurfaceRecords, useRoomMessageRecords, writeRoomMessage } from './room-store';
 import { nextSurfaceStamp } from './surface-clock';
 
 // A purge clears the shared chat-link store, which reconnects through the live socket.
@@ -101,4 +103,26 @@ it('a purged Room drops late writes until a read that started after the purge ad
   roomSurfaceRecords.store(listAddress, listView(reply), nextSurfaceStamp());
   writeRoomMessage(scope, ROOM, late);
   expect(roomMessageRecord(scope, ROOM, late.id)).toBeDefined();
+});
+
+it('a mounted history window stops showing and re-offering its rows once the Room is purged', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const roomAddress: SurfaceCacheAddress = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${ROOM}` };
+  const older = { ...reply, id: '4'.repeat(64), createdAt: 5 };
+  const history = [older];
+  let shown: readonly RoomViewMessage[] = [];
+  function Window() {
+    [shown] = useRoomMessageRecords(scope, ROOM, [history]);
+    return null;
+  }
+  let renderer!: ReactTestRenderer;
+  act(() => { renderer = create(React.createElement(Window)); });
+  expect(shown.map((row) => row.id)).toEqual([older.id]);
+  expect(roomMessageRecord(scope, ROOM, older.id)).toBeDefined();
+  act(() => purgeRoom(roomAddress));
+  // The same mounted history neither renders nor re-enters the purged store.
+  act(() => renderer.update(React.createElement(Window)));
+  expect(shown).toEqual([]);
+  expect(roomMessageRecord(scope, ROOM, older.id)).toBeUndefined();
+  act(() => renderer.unmount());
 });

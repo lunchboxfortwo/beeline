@@ -7,7 +7,7 @@ import { sharedChatLinkStore } from './chat-link-store';
 import { IdentitySelection, identityScope, useIdentityRecords } from './identity-records';
 import { purgeRoomCornerSummary } from './room-corner-store';
 import { removeStoredRoomCornerSummary, restorePreparedMessageOutboxSync } from './room-corner-storage';
-import { fenceRoom, isRoomPurged, readmitRoom, roomStoreKey } from './room-fence';
+import { fenceRoom, isRoomPurged, purgeCount, readmitRoom, roomStoreKey } from './room-fence';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 export {
   activeWatermarkScope, advanceRoomEpoch, clearRoomCoverageWatermark, isRoomPurged, readmitRoom,
@@ -666,20 +666,23 @@ export function useRoomMessageRecords<const Groups extends readonly (readonly Ro
   scope: string | null, roomId: string | undefined, groups: Groups,
 ): Groups {
   const [viewKey] = useState(() => `view:${++nextViewId}`);
-  const held = useRef({ generation: clientResetGeneration(), scope, roomId,
+  const key = scope && roomId ? keyOf(scope, roomId) : undefined;
+  useRevision(key);
+  // An account reset or a purge of this Room retires the rows a window
+  // already holds: they stay hidden until the window is given new rows.
+  const generation = `${clientResetGeneration()}:${key ? purgeCount(key) : 0}`;
+  const held = useRef({ generation, scope, roomId,
     groups: [...groups] as readonly (readonly RoomViewMessage[])[], blocked: false });
-  const generation = clientResetGeneration();
   if (generation !== held.current.generation)
     held.current = { generation, scope, roomId, groups: [...groups], blocked: true };
   else if (held.current.blocked && (scope !== held.current.scope || roomId !== held.current.roomId ||
     groups.length !== held.current.groups.length ||
     groups.some((rows, index) => rows !== held.current.groups[index])))
     held.current.blocked = false;
-  const visible = held.current.blocked ? groups.map(() => []) : groups;
+  const fenced = held.current.blocked || (key !== undefined && isRoomPurged(key));
+  const visible = fenced ? groups.map(() => []) : groups;
   const identityVersion = useIdentityRecords();
-  const key = scope && roomId ? keyOf(scope, roomId) : undefined;
   const room = key ? rooms.get(key) : undefined;
-  useRevision(key);
   // Rows enter the shared records after commit; until then a window shows its own rows.
   useLayoutEffect(() => { if (key && offer(key, viewKey, visible)) notify(rooms.get(key)!); });
   useLayoutEffect(() => {
