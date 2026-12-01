@@ -72,6 +72,7 @@ import {
   provisionAgentSkills,
   provisionAgentSkillsAndMcp,
   provisionPiCustomModelConfig,
+  provisionPiUserExtensions,
   readJsonObject,
 } from './agent-home-provision-agent-skills-and-mcp.js';
 import {
@@ -529,7 +530,7 @@ async function provisionConfiguredRoomAgentCredentials(
       );
     }
   }
-  if (agentBehavior(input.agentKind).hostedModelConfig === 'model-file')
+  if (agentBehavior(input.agentKind).hostedModelConfig === 'model-file') {
     await provisionPiCustomModelConfig(
       root,
       operatorHome,
@@ -538,6 +539,9 @@ async function provisionConfiguredRoomAgentCredentials(
       input.cliProxy,
       input.agentEnv,
     );
+    // Pi loads extensions when it starts, so they must be in place before ACP.
+    await provisionPiUserExtensions(root, operatorHome, false);
+  }
   const env = tmpLinkReady
     ? roomAgentHomeEnv(root)
     : { ...roomAgentHomeEnv(root), TMPDIR: resolve(root, 'tmp') };
