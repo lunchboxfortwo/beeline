@@ -15,7 +15,7 @@ const mutations = web
   ? webStringStorage(web.storage, 'beeline.outbox.')
   : new MMKV({ id: 'buzz-surface-outbox' });
 
-const LEGACY_OUTBOX_PREFIX = 'outbox.';
+const OUTBOX_V1_PREFIX = 'outbox.';
 const OUTBOX_V2_PREFIX = 'outbox.v2:';
 const OUTBOX_V2_MIGRATED_PREFIX = 'outbox.v2-migrated:';
 
@@ -49,7 +49,7 @@ export function configureMessageOutboxDelivery(next: typeof delivery): void {
   delivery = next;
 }
 
-function readMigratedLegacyIds(key: string): Set<string> {
+function readMigratedV1Ids(key: string): Set<string> {
   const raw = mutations.getString(key);
   if (!raw) return new Set();
   try {
@@ -66,7 +66,7 @@ function readMigratedLegacyIds(key: string): Set<string> {
 function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOutboxLoadSyncResult {
   const scope = outboxV2Scope(relayOrigin, publicKey);
   const v2Prefix = `${OUTBOX_V2_PREFIX}${scope}:`;
-  const legacyPrefix = `${LEGACY_OUTBOX_PREFIX}${relayScope(relayOrigin)}.${publicKey}.`;
+  const v1Prefix = `${OUTBOX_V1_PREFIX}${relayScope(relayOrigin)}.${publicKey}.`;
   const migratedKey = outboxV2MigratedKey(scope);
   const allKeys = mutations.getAllKeys();
 
@@ -88,13 +88,13 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
     }
   }
 
-  // Import legacy keys non-destructively so an older tab or OTA rollback keeps its
+  // Import v1 array keys non-destructively so an older tab or OTA rollback keeps its
   // format intact and never deletes our isolated `outbox.v2:` entries.
-  const migratedIds = readMigratedLegacyIds(migratedKey);
-  const currentLegacyIds = new Set<string>();
+  const migratedIds = readMigratedV1Ids(migratedKey);
+  const currentV1Ids = new Set<string>();
   const pendingWrites: MessageOutboxRecord[] = [];
-  const legacyKeys = allKeys.filter((candidate) => candidate.startsWith(legacyPrefix));
-  for (const storedKey of legacyKeys) {
+  const v1Keys = allKeys.filter((candidate) => candidate.startsWith(v1Prefix));
+  for (const storedKey of v1Keys) {
     try {
       const parsed: unknown = JSON.parse(mutations.getString(storedKey) ?? '[]');
       if (!Array.isArray(parsed)) continue;
@@ -102,21 +102,21 @@ function readStoredOutboxSync(relayOrigin: string, publicKey: string): MessageOu
         const record = candidate as MessageOutboxRecord | null;
         const id = record?.event?.id;
         if (!id) continue;
-        currentLegacyIds.add(id);
+        currentV1Ids.add(id);
         if (!v2Records.has(id) && !migratedIds.has(id)) {
           v2Records.set(id, record);
           pendingWrites.push(record);
         }
       }
     } catch {
-      /* Ignore malformed legacy data. */
+      /* Ignore malformed v1 outbox data. */
     }
   }
 
-  // Track which legacy message ids have already been imported so delivered messages
-  // never resurrect on restart while legacy keys stay untouched.
+  // Track which v1 message ids have already been imported so delivered messages
+  // never resurrect on restart while v1 keys stay untouched.
   const nextMigrated = new Set<string>();
-  for (const id of currentLegacyIds) nextMigrated.add(id);
+  for (const id of currentV1Ids) nextMigrated.add(id);
   const migratedChanged =
     nextMigrated.size !== migratedIds.size ||
     [...nextMigrated].some((id) => !migratedIds.has(id));
@@ -223,7 +223,7 @@ export function clearMessageOutboxStorage(): void {
   resetMessageOutboxes();
   for (const key of mutations.getAllKeys()) {
     if (
-      key.startsWith(LEGACY_OUTBOX_PREFIX) ||
+      key.startsWith(OUTBOX_V1_PREFIX) ||
       key.startsWith(OUTBOX_V2_PREFIX) ||
       key.startsWith(OUTBOX_V2_MIGRATED_PREFIX)
     ) {

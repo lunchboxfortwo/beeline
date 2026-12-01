@@ -1,8 +1,5 @@
 /** Buzz / NIP kind constants used by the channel transport. */
 
-/** Stream / channel message (human chat + activity markers). */
-export const KIND_STREAM_MESSAGE = 9;
-
 /** NIP-29: create group/channel. */
 export const KIND_CREATE_GROUP = 9007;
 

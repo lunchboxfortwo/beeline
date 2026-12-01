@@ -134,11 +134,7 @@ export function claimVisiblePendingCornerAttempt(attemptId: string): () => void 
   };
 }
 
-export function isPendingCornerAttemptVisible(attemptId: string): boolean {
-  return visibleAttemptId === attemptId;
-}
-
-export function hasVisiblePendingCornerAttempt(): boolean {
+function hasVisiblePendingCornerAttempt(): boolean {
   return visibleAttemptId !== null;
 }
 
