@@ -112,13 +112,20 @@ export class DatabaseLockDiagnostics {
   deadlockObservation(error: object) {
     const watch = this.#deadlocks.get(error);
     if (!watch) return;
-    // A deadlock can involve inline SQL and arbitrary PL/pgSQL error context.
-    // The caller log uses the safe backend observation without that text.
+    // Redact blocking pg_stat_activity text to a fingerprint and bounded prefix
+    // so deadlock logs identify the holding SQL without leaking literal values.
     return {
       waitingPid: watch.pid || undefined,
       observedAt: watch.observedAt,
       observation: watch.blockers.length ? 'captured' : watch.failed ? 'unavailable' : watch.sampled ? 'no-blocker-observed' : 'not-sampled',
-      blockers: watch.blockers.map(({ blocking_query, ...blocker }) => blocker),
+      blockers: watch.blockers.map(({ blocking_query, ...blocker }) => {
+        const redacted = blocking_query === null ? null : diagnosticSql(blocking_query);
+        return {
+          ...blocker,
+          query: redacted === null ? null : redacted.slice(0, 200),
+          queryFingerprint: redacted === null ? null : queryFingerprint(redacted),
+        };
+      }),
     };
   }
 

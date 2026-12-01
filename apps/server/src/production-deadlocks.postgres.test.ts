@@ -14,7 +14,9 @@ import { GitHubOperations } from './github-operations.js';
 import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
 import { LiveHub } from './live.js';
 import {concurrentWriters} from './test-fixtures/concurrent-writers.js';
-import {reconcileConfiguredCornerReviewers} from './agent-command.js';
+import { createAgentCommand, reconcileConfiguredCornerReviewers } from './agent-command.js';
+import { AGENT_PLACE_LOCK_SQL } from './database-advisory-locks.js';
+import { applyHelperOverlay } from './helper-overlay.js';
 import {postgresErrorContext} from './postgres-error.js';
 import {announceAgentLifecycle,claimAgentConnection,releaseAgentConnection} from './connection-presence.js';
 import { PhoneService } from './phone-service.js';
@@ -44,6 +46,23 @@ async function waiting(observer: PoolClient, pid: number, blocker: number) {
     await new Promise(resolve => setTimeout(resolve, 5));
   }
   throw new Error(`Backend ${pid} never waited for ${blocker}`);
+}
+
+function pauseAfterSql(db: PostgresDatabase, match: string, onPaused: () => Promise<void>): SqlDatabase {
+  let paused = false;
+  const wrap = (inner: SqlDatabase): SqlDatabase => ({
+    ...inner,
+    query: async (sql, values, preparedName) => {
+      const result = await inner.query(sql, values, preparedName);
+      if (!paused && sql.includes(match)) {
+        paused = true;
+        await onPaused();
+      }
+      return result;
+    },
+    transaction: (work) => inner.transaction((tx) => work(wrap(tx))),
+  });
+  return wrap(db);
 }
 
 // Full migrated triggers matter: mocks/PGlite serialize away these cycles.
@@ -499,27 +518,6 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
         return closeAgentAsk(db, agent, { messageId, reason: 'withdrawn' });
       };
 
-      const pauseAfterSql = (
-        db: PostgresDatabase,
-        match: string,
-        onPaused: () => Promise<void>,
-      ): SqlDatabase => {
-        let paused = false;
-        const wrap = (inner: SqlDatabase): SqlDatabase => ({
-          ...inner,
-          query: async (sql, values, preparedName) => {
-            const result = await inner.query(sql, values, preparedName);
-            if (!paused && sql.includes(match)) {
-              paused = true;
-              await onPaused();
-            }
-            return result;
-          },
-          transaction: (work) => inner.transaction((tx) => work(wrap(tx))),
-        });
-        return wrap(db);
-      };
-
       // Direction 1: answerChoice/skipChoice/closeAgentAsk locks the asking message first;
       // quote-reply queues behind it without deadlocking.
       const dir1 = await seedBlockerChoice();
@@ -640,27 +638,6 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
         return { threadId, messageId: sent.messageId!, choiceId };
       };
 
-      const pauseAfterSql = (
-        db: PostgresDatabase,
-        match: string,
-        onPaused: () => Promise<void>,
-      ): SqlDatabase => {
-        let paused = false;
-        const wrap = (inner: SqlDatabase): SqlDatabase => ({
-          ...inner,
-          query: async (sql, values, preparedName) => {
-            const result = await inner.query(sql, values, preparedName);
-            if (!paused && sql.includes(match)) {
-              paused = true;
-              await onPaused();
-            }
-            return result;
-          },
-          transaction: (work) => inner.transaction((tx) => work(wrap(tx))),
-        });
-        return wrap(db);
-      };
-
       const replaceBlocker = (db: SqlDatabase, threadId: string) =>
         new HelperDaemonService(db, new LiveHub()).execute(
           'message',
@@ -728,4 +705,251 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
       }
     },
   );
+
+  // place-reset-deadlock: every path that acquires lockAgentPlace must take it
+  // before corner_facts/rooms/agent_commands row locks so message(blocked),
+  // @agent restart, postRoomMessage, message(reply), and overlay frames never
+  // invert agent-place <-> corner_facts/rooms and fail with 40P01.
+  it('place-reset-deadlock: blocked message and tagged restart acquire lockAgentPlace before row locks and serialize without 40P01', async () => {
+    const pid = async (db: PostgresDatabase) =>
+      (await db.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]!.pid;
+    const [firstBackend, secondBackend] = [await pid(first), await pid(second)];
+
+    await first.query(`UPDATE identities SET handle='lockbee' WHERE id=$1`, [agent]);
+    const recordSql = (db: SqlDatabase, seen: string[]): SqlDatabase => ({
+      ...db,
+      query: (sql, values, preparedName) => {
+        seen.push(sql);
+        return db.query(sql, values, preparedName);
+      },
+      transaction: (work) => db.transaction((tx) => work(recordSql(tx, seen))),
+    });
+    const isRowLockOrWrite = (sql: string) =>
+      /\bFOR\s+(?:(?:NO\s+KEY|KEY)\s+)?(?:UPDATE|SHARE)\b/i.test(sql)
+      || /^\s*(?:INSERT|UPDATE|DELETE)\b/i.test(sql);
+
+    const seedThreadTurn = async () => {
+      const threadId = randomUUID();
+      const sourceId = randomUUID().replaceAll('-', '').repeat(2);
+      await first.query(
+        `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name) VALUES($1,$2,$3,$4,'Place lock proof')`,
+        [threadId, workspace, room, owner],
+      );
+      await first.query('INSERT INTO corner_facts(corner_id) VALUES($1)', [threadId]);
+      await first.query(
+        `INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@lockbee work on this')`,
+        [sourceId, threadId, owner],
+      );
+      const command = (await createAgentCommand(first, {
+        roomId: threadId, agentId: agent, sourceMessageId: sourceId, reason: 'human_tag',
+      }))!;
+      const invocationId = `inv-${randomUUID().slice(0, 8)}`;
+      const setup = new HelperDaemonService(first, new LiveHub());
+      await setup.execute('startAgentTurn', {
+        roomId: threadId, requestId: command.turn_request_id, invocationId, resetId: null,
+      }, agent);
+      return { threadId, sourceId, command, invocationId };
+    };
+
+    // 1. Direct lock-order assertions: advisory lock precedes every row lock/write.
+    const orderSeed = await seedThreadTurn();
+    try {
+      const blockedSql: string[] = [];
+      await new HelperDaemonService(recordSql(first, blockedSql), new LiveHub()).execute(
+        'message',
+        { roomId: orderSeed.threadId, type: 'blocked', text: 'Need a decision.', resetId: null },
+        agent,
+      );
+      const blockedAdvisoryIdx = blockedSql.indexOf(AGENT_PLACE_LOCK_SQL);
+      const blockedFirstRowLockIdx = blockedSql.findIndex(isRowLockOrWrite);
+      expect(blockedAdvisoryIdx).toBeGreaterThanOrEqual(0);
+      expect(blockedFirstRowLockIdx).toBeGreaterThan(blockedAdvisoryIdx);
+
+      const restartSql: string[] = [];
+      await new PhoneService(recordSql(first, restartSql), 'http://test').execute(
+        'sendRoomMessage',
+        { roomId: orderSeed.threadId, text: '@lockbee restart' },
+        owner,
+      );
+      const restartAdvisoryIdx = restartSql.indexOf(AGENT_PLACE_LOCK_SQL);
+      const restartFirstRowLockIdx = restartSql.findIndex(isRowLockOrWrite);
+      expect(restartAdvisoryIdx).toBeGreaterThanOrEqual(0);
+      expect(restartFirstRowLockIdx).toBeGreaterThan(restartAdvisoryIdx);
+    } finally {
+      await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [orderSeed.threadId]);
+    }
+
+    // 2. Concurrency proof (Reproduction PLACE-RESET-DEADLOCK):
+    //    message(blocked, resetId) vs postRoomMessage(finalizeAgentInvocation)
+    const blockedVsFinal = await seedThreadTurn();
+    try {
+      const contenders: Promise<unknown>[] = [];
+      const wrappedFirst = pauseAfterSql(first, 'FROM corner_facts WHERE corner_id=$1 FOR UPDATE', async () => {
+        const finalize = new HelperDaemonService(second, new LiveHub()).execute('postRoomMessage', {
+          roomId: blockedVsFinal.threadId,
+          requestId: blockedVsFinal.command.turn_request_id,
+          text: 'Done with work.',
+          harnessEnded: true,
+          invocation: { id: blockedVsFinal.invocationId, requestId: blockedVsFinal.command.turn_request_id },
+        }, agent);
+        contenders.push(finalize);
+        void finalize.catch(() => {});
+        await waiting(observer, secondBackend, firstBackend);
+      });
+      const [blockedOutcome] = await Promise.allSettled([
+        new HelperDaemonService(wrappedFirst, new LiveHub()).execute('message', {
+          roomId: blockedVsFinal.threadId, type: 'blocked', text: 'Blocked mid-turn.', resetId: null,
+        }, agent),
+      ]);
+      const [finalOutcome] = await Promise.allSettled(contenders);
+      expect(blockedOutcome!.status, blockedOutcome!.status === 'rejected' ? String(blockedOutcome!.reason) : '').toBe('fulfilled');
+      expect(finalOutcome!.status, finalOutcome!.status === 'rejected' ? String(finalOutcome!.reason) : '').toBe('fulfilled');
+    } finally {
+      await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [blockedVsFinal.threadId]);
+    }
+
+    // 3. Concurrency proof: @lockbee restart vs message(reply, resetId)
+    const restartVsReply = await seedThreadTurn();
+    try {
+      const contenders: Promise<unknown>[] = [];
+      const wrappedFirst = pauseAfterSql(first, 'FROM corner_facts WHERE corner_id=$1 FOR UPDATE', async () => {
+        const reply = new HelperDaemonService(second, new LiveHub()).execute('message', {
+          roomId: restartVsReply.threadId,
+          type: 'reply',
+          quoteMsgId: restartVsReply.sourceId,
+          text: 'Answering before restart.',
+          resetId: null,
+        }, agent);
+        contenders.push(reply);
+        void reply.catch(() => {});
+        await waiting(observer, secondBackend, firstBackend);
+      });
+      const [restartOutcome] = await Promise.allSettled([
+        new PhoneService(wrappedFirst, 'http://test').execute('sendRoomMessage', {
+          roomId: restartVsReply.threadId, text: '@lockbee restart',
+        }, owner),
+      ]);
+      const [replyOutcome] = await Promise.allSettled(contenders);
+      expect(restartOutcome!.status, restartOutcome!.status === 'rejected' ? String(restartOutcome!.reason) : '').toBe('fulfilled');
+      // After restart commits, the stale resetId reply is refused with 409, never 40P01.
+      expect(replyOutcome!.status).toBe('rejected');
+      const reason = (replyOutcome as PromiseRejectedResult).reason as { code?: string; message?: string };
+      expect(reason.code).not.toBe('40P01');
+      expect(reason.message).toContain('command turn cancelled');
+    } finally {
+      await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [restartVsReply.threadId]);
+    }
+
+    // 4. Concurrency proof: message(blocked, resetId) vs applyHelperOverlay
+    const blockedVsOverlay = await seedThreadTurn();
+    try {
+      const connectionId = 'overlay-place-lock-proof';
+      await first.query(
+        `INSERT INTO live_server_instances(instance_id,renewed_at) VALUES($1,clock_timestamp())
+         ON CONFLICT(instance_id) DO UPDATE SET renewed_at=EXCLUDED.renewed_at`,
+        [connectionId],
+      );
+      const epoch = await claimAgentConnection(first, new LiveHub(), agent, {}, { connectionId, instanceId: connectionId });
+      await first.query(
+        `INSERT INTO room_push_views(room_id,identity_id,session_id,instance_id,expires_at)
+         VALUES($1,$2,'phone-overlay-proof',$3,NULL) ON CONFLICT DO NOTHING`,
+        [blockedVsOverlay.threadId, owner, connectionId],
+      );
+      const contenders: Promise<unknown>[] = [];
+      const wrappedFirst = pauseAfterSql(first, 'FROM rooms WHERE id=$1 FOR UPDATE', async () => {
+        const overlay = applyHelperOverlay(second, agent, { connectionId, epoch }, {
+          v: 1,
+          agentId: agent,
+          roomId: blockedVsOverlay.threadId,
+          commandId: blockedVsOverlay.command.id,
+          turnId: blockedVsOverlay.command.turn_request_id,
+          turnGeneration: blockedVsOverlay.command.id,
+          runGeneration: 0,
+          kind: 'draft',
+          type: 'baseline',
+          revision: 1,
+          offset: 0,
+          text: 'Drafting while blocked',
+          viewingRevision: 1,
+        });
+        contenders.push(overlay);
+        void overlay.catch(() => {});
+        await waiting(observer, secondBackend, firstBackend);
+      });
+      const [blockedOutcome] = await Promise.allSettled([
+        new HelperDaemonService(wrappedFirst, new LiveHub()).execute('message', {
+          roomId: blockedVsOverlay.threadId, type: 'blocked', text: 'Blocked during draft.', resetId: null,
+        }, agent),
+      ]);
+      const [overlayOutcome] = await Promise.allSettled(contenders);
+      expect(blockedOutcome!.status, blockedOutcome!.status === 'rejected' ? String(blockedOutcome!.reason) : '').toBe('fulfilled');
+      expect(overlayOutcome!.status, overlayOutcome!.status === 'rejected' ? String(overlayOutcome!.reason) : '').toBe('fulfilled');
+    } finally {
+      await first.query('DELETE FROM room_push_views WHERE room_id=$1', [blockedVsOverlay.threadId]);
+      await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [blockedVsOverlay.threadId]);
+    }
+  });
+
+  it('place-reset-deadlock: deadlockObservation captures redacted 200-char blocking SQL and fingerprint on real 40P01', async () => {
+    const idA = randomUUID(), idB = randomUUID();
+    await first.query(
+      `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name)
+       VALUES($1,$3,$4,$5,'Deadlock diag A'),($2,$3,$4,$5,'Deadlock diag B')`,
+      [idA, idB, workspace, room, owner],
+    );
+    const diagnosticsPool = new PostgresDatabase('', 1, { pool: new Pool(config) });
+    const monitoredPool = new Pool({ ...config, max: 2 });
+    const monitored = new PostgresDatabase('', 1, {
+      pool: monitoredPool, lockDiagnostics: new DatabaseLockDiagnostics(diagnosticsPool),
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const waiterPid = (await monitored.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]!.pid;
+      const secret = 'real-deadlock-private-literal';
+      const longCols = Array.from({ length: 24 }, (_, idx) => `id AS c_${idx}`).join(', ');
+      const blockingSql = `SELECT ${longCols} FROM rooms WHERE id=$1 AND '${secret}' <> '' FOR UPDATE`;
+      await observer.query('BEGIN');
+      await observer.query("SET LOCAL deadlock_timeout='5s'");
+      await observer.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [idB]);
+      let waiterLocked!: () => void;
+      const waiterReady = new Promise<void>((resolve) => { waiterLocked = resolve; });
+      const victim = monitored.transaction(async (tx) => {
+        await tx.query("SET LOCAL deadlock_timeout='400ms'");
+        await tx.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [idA]);
+        waiterLocked();
+        await tx.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [idB]);
+      });
+      const victimFailed = expect(victim).rejects.toMatchObject({ code: '40P01' });
+      await waiterReady;
+      await waiting(observer, waiterPid, observerPid);
+      // Put a long query with an inline literal on the blocking backend, sample it, then close the cycle.
+      await observer.query('SELECT pg_sleep(0.12)');
+      const blockerRequest = observer.query(blockingSql, [idA]);
+      void blockerRequest.catch(() => {});
+      await monitored.query('SELECT 1');
+      await victimFailed;
+      await blockerRequest;
+      await observer.query('ROLLBACK');
+      const deadlockCall = warn.mock.calls.find(([label]) => label === '[database] deadlock');
+      expect(deadlockCall).toBeDefined();
+      const logged = JSON.parse(deadlockCall![1]);
+      expect(logged).toMatchObject({
+        code: '40P01',
+        observation: 'captured',
+        blockers: [expect.objectContaining({
+          blocking_pid: observerPid,
+          queryFingerprint: expect.stringMatching(/^[a-f0-9]{16}$/),
+          query: expect.stringMatching(/^SELECT id AS c_\?,/),
+        })],
+      });
+      expect(logged.blockers[0].query.length).toBe(200);
+      expect(JSON.stringify(logged)).not.toContain(secret);
+    } finally {
+      await observer.query('ROLLBACK').catch(() => {});
+      warn.mockRestore();
+      await monitored.close();
+      await diagnosticsPool.close();
+      await first.query('UPDATE rooms SET archived_at=now() WHERE id=ANY($1::uuid[])', [[idA, idB]]);
+    }
+  });
 });
