@@ -34,8 +34,9 @@ export function isAgentCommand(value: unknown): value is AgentCommand {
         (selection.effort !== undefined && typeof selection.effort !== 'string') ||
         (selection.fastMode !== undefined && typeof selection.fastMode !== 'boolean')) return false;
   }
-  for (const key of ['roomName', 'returnRoomName'])
+  for (const key of ['roomName', 'returnRoomName', 'observedHeadSha'])
     if (c[key] !== undefined && typeof c[key] !== 'string') return false;
+  if (c.requiresAuthoritativeFetch !== undefined && typeof c.requiresAuthoritativeFetch !== 'boolean') return false;
   if (c.from !== undefined) {
     const from=c.from as Record<string,unknown> | null;
     if (!from || typeof from.agent!=='string' || typeof from.place!=='string') return false;

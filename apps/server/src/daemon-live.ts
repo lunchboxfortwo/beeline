@@ -7,7 +7,7 @@ import type { ConnectionPresence } from './connection-presence.js';
 import { DAEMON_OPERATION_NAMES,type DaemonService } from './daemon-service.js';
 import type { SqlDatabase } from './database.js';
 import { isTransientDatabaseConnectionError } from './database.js';
-import { applyHelperOverlay,helperOverlayEnabled,subscribeHelperOverlayDemand } from './helper-overlay.js';
+import { HelperOverlayCoalescer,helperOverlayEnabled,subscribeHelperOverlayDemand } from './helper-overlay.js';
 import { helperUsageEnabled } from './helper-usage.js';
 import { stoppedAnsweredCommandIds } from './agent-turn-end.js';
 import type { HelperVersionGate } from './helper-version-gate.js';
@@ -106,6 +106,7 @@ export class DaemonAgentSession {
   readonly #projections = new Set<Promise<unknown>>();
 
   readonly #overlayReleases=new Map<string,()=>void>();
+  readonly #overlayCoalescer: HelperOverlayCoalescer;
   usageOwnerId:string|undefined;
   get usageAccountV1():boolean{return this.presence.usageAccountV1===true&&helperUsageEnabled()&&this.usageOwnerId!==undefined&&this.epoch!==undefined;}
   get overlayV1():boolean{return this.presence.overlayV1===true&&helperOverlayEnabled()&&this.epoch!==undefined;}
@@ -132,6 +133,17 @@ export class DaemonAgentSession {
     } = {},
   ) {
     const { live, database } = deps;
+    this.#overlayCoalescer = new HelperOverlayCoalescer(
+      database,
+      agentId,
+      () => (this.epoch === undefined ? undefined : { connectionId: this.connectionId, epoch: this.epoch }),
+      (event) => {
+        if (!this.#closed) {
+          const localEvent = { ...event, localOrigin: true as const };
+          live.publish(localEvent);
+        }
+      },
+    );
     this.#wakeReleases.push(deps.vaultSaveRelay?.attach(agentId, frame => {
       if (!transport.isOpen()) return false;
       transport.send(frame);
@@ -284,6 +296,10 @@ export class DaemonAgentSession {
       void this.#operation(raw);
       return;
     }
+    if (raw.type === 'overlay-update') {
+      void this.#overlayUpdate(raw);
+      return;
+    }
     this.#tail = this.#tail.then(async () => {
       if (this.#closed || !this.transport.isOpen()) return;
       if (!this.#closed && this.transport.isOpen()) await this.#process(raw);
@@ -302,6 +318,7 @@ export class DaemonAgentSession {
     this.#closed = true;
     this.#closedSignal.abort();
     for (const release of this.#wakeReleases.splice(0)) release();
+    this.#overlayCoalescer.clear();
     for(const release of this.#overlayReleases.values())release();this.#overlayReleases.clear();
     this.deps.registry.release(this);
     void this.#releaseConnection();
@@ -366,6 +383,13 @@ export class DaemonAgentSession {
     }
   }
 
+  async #overlayUpdate(item: Record<string, unknown>): Promise<void> {
+    if (!this.overlayV1 || typeof item.requestId !== 'string' || this.epoch === undefined) return;
+    const result = await this.#overlayCoalescer.submit(item.frame);
+    if (!this.#closed && this.transport.isOpen())
+      this.transport.send({ type: 'overlay-ack', requestId: item.requestId, ...result.ack });
+  }
+
   async #process(item: Record<string, unknown>): Promise<void> {
     void this.deps.connectionPresence?.renewLease().catch(error => console.warn('[presence] refresh failed', error));
     if (item.type === 'subscribe-queue') {
@@ -406,13 +430,6 @@ export class DaemonAgentSession {
       }catch{
         if(!this.#closed&&this.transport.isOpen())this.transport.send({type:'usage-result',requestId:item.requestId,error:'usage_operation_refused'});
       }
-      return;
-    }
-    if(item.type==='overlay-update'){
-      if(!this.overlayV1||typeof item.requestId!=='string'||this.epoch===undefined)return;
-      const result=await applyHelperOverlay(this.deps.database,this.agentId,{connectionId:this.connectionId,epoch:this.epoch},item.frame);
-      if(result.event){const event={...result.event,localOrigin:true as const};this.deps.live.publish(event);}
-      if(!this.#closed&&this.transport.isOpen())this.transport.send({type:'overlay-ack',requestId:item.requestId,...result.ack});
       return;
     }
   }

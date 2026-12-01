@@ -140,7 +140,7 @@ export function advertisedAgentTool(name: string): ToolDefinition {
     process.env.BEELINE_AGENT_DM === '1',
     Boolean(process.env.BEELINE_DAEMON_CORNER_ID),
     process.env.BEELINE_CORNER_REPOSITORY === '1',
-    Boolean(process.env.BEELINE_GRANT_RUNNER_URL),
+    Boolean(process.env.BEELINE_GRANT_RUNNER_URL || process.env.BEELINE_GRANT_RUNNER_FILE),
     true,
     process.env.BEELINE_NATIVE_IO_PROVEN === '1',
     false,
