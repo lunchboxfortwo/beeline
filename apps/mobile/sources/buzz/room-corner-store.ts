@@ -8,6 +8,7 @@ import type {
 } from '@beeline/api-contract/phone';
 import { subscribeClientReset } from '@/sync/client-reset';
 import { OrderedRecordStore, type RecordMark } from './ordered-record-store';
+import { persistActiveRoomCornerSummary } from './room-corner-storage';
 
 /** One Room corner record for frames, reads, the list, header and notifier.
  * Whole server summaries replace older summaries; partial pages never derive one.
@@ -79,13 +80,32 @@ function entry(roomId: string): Entry {
   return records.get(roomId) ?? EMPTY;
 }
 
-function write(roomId: string, next: Entry): void {
+function write(roomId: string, next: Entry, persistSummary = true): void {
   const before = records.get(roomId)?.summary;
   records.set(roomId, next);
   if (next.summary !== before) {
     summaryRevision += 1;
     for (const listener of [...summaryListeners]) listener();
+    if (persistSummary && next.summary) {
+      persistActiveRoomCornerSummary(roomId, next.summary);
+    }
   }
+}
+
+/** Seed a cached/persisted corner summary (at stamp -1) without overriding any live summary. */
+export function seedRoomCornerSummary(roomId: string, summary: RoomCornerSummary): void {
+  const current = entry(roomId);
+  if (current.summary !== undefined) return;
+  const next = withSummary(current, summary, -1);
+  if (next !== current) write(roomId, next, false);
+}
+
+/** Purge one revoked room's corner summary immediately. */
+export function purgeRoomCornerSummary(roomId: string): void {
+  const current = records.get(roomId);
+  if (!current) return;
+  const next: Entry = { ...EMPTY };
+  write(roomId, next, false);
 }
 
 /**

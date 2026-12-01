@@ -20,8 +20,22 @@ function relayScope(relayOrigin: string): string {
 
 const appOutboxes = new Map<string, MessageOutbox>();
 const roomHandles = new Map<string, ReturnType<typeof roomOutboxHandle>>();
+const migratedPrefixes = new Set<string>();
 let delivery: { send(event: NostrEvent, cause?: 'send' | 'reconnect'): Promise<AgentMessageWriteResult>; rejection(error: unknown): string | undefined };
 export function configureMessageOutboxDelivery(next: typeof delivery): void { delivery = next; }
+
+function readStoredOutboxSync(prefix: string, key: string): { records: MessageOutboxRecord[]; migrated: boolean } {
+  const records: MessageOutboxRecord[] = [];
+  // Read and migrate former per-Room keys once per authenticated identity.
+  const oldKeys = migratedPrefixes.has(prefix)
+    ? []
+    : mutations.getAllKeys().filter(candidate => candidate.startsWith(prefix) && candidate !== key);
+  migratedPrefixes.add(prefix);
+  for (const storedKey of [...oldKeys, key]) {
+    try { records.push(...JSON.parse(mutations.getString(storedKey) ?? '[]')); } catch { /* Ignore malformed local data. */ }
+  }
+  return { records, migrated: oldKeys.length > 0 };
+}
 
 export function getMessageOutbox(relayOrigin: string, identity: Pick<Identity, 'publicKey'>): MessageOutbox {
   const prefix = `${OUTBOX_PREFIX}${relayScope(relayOrigin)}.${identity.publicKey}.`;
@@ -29,15 +43,8 @@ export function getMessageOutbox(relayOrigin: string, identity: Pick<Identity, '
   let owner = appOutboxes.get(key);
   if (owner) return owner;
   owner = new MessageOutbox({
-    load: async () => {
-      const records: MessageOutboxRecord[] = [];
-      // Read the former Room keys once, save the app key before deleting them.
-      const oldKeys = mutations.getAllKeys().filter(candidate => candidate.startsWith(prefix) && candidate !== key);
-      for (const storedKey of [...oldKeys, key]) {
-        try { records.push(...JSON.parse(mutations.getString(storedKey) ?? '[]')); } catch { /* Ignore malformed local data. */ }
-      }
-      return records;
-    },
+    load: async () => readStoredOutboxSync(prefix, key).records,
+    loadSync: () => readStoredOutboxSync(prefix, key),
     save: async records => {
       if (records.length) mutations.set(key, JSON.stringify(records));
       else mutations.delete(key);
@@ -49,6 +56,21 @@ export function getMessageOutbox(relayOrigin: string, identity: Pick<Identity, '
   });
   appOutboxes.set(key, owner);
   return owner;
+}
+
+/** Restore and migrate the app-wide outbox synchronously once per authenticated identity (outside render). */
+export function restoreMessageOutboxSync(relayOrigin: string, viewerPubkey: string): MessageOutbox {
+  const owner = getMessageOutbox(relayOrigin, { publicKey: viewerPubkey });
+  owner.restoreSync();
+  return owner;
+}
+
+/** Pure read-only peek of a room outbox handle when the viewer's outbox is already restored. */
+export function peekRoomOutbox(relayOrigin: string, viewerPubkey: string, roomId: string) {
+  const prefix = `${OUTBOX_PREFIX}${relayScope(relayOrigin)}.${viewerPubkey}.`;
+  const owner = appOutboxes.get(`${prefix}app`);
+  if (!owner || !owner.isRestored()) return null;
+  return createRoomOutbox(relayOrigin, { publicKey: viewerPubkey }, roomId);
 }
 
 function roomOutboxHandle(owner: MessageOutbox, roomId: string) {
@@ -86,6 +108,7 @@ export function resetMessageOutboxes(): void {
   for (const owner of appOutboxes.values()) owner.dispose();
   appOutboxes.clear();
   roomHandles.clear();
+  migratedPrefixes.clear();
 }
 
 export function clearMessageOutboxStorage(): void {

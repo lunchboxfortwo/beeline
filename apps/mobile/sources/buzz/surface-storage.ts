@@ -1,14 +1,27 @@
 import { MMKV } from 'react-native-mmkv';
 import { webStringStorage } from '@/sync/browser-string-storage';
 import {
+  isRoomView,
+  isWorkspaceView,
   SurfaceResponseCache,
   type SurfaceCacheAddress,
 } from '@beeline/buzz-client';
 import { selectIdentities } from './identity-records';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
-import { clearMessageOutboxStorage } from './message-outbox-storage';
+import {
+  clearMessageOutboxStorage,
+  peekRoomOutbox,
+  restoreMessageOutboxSync,
+} from './message-outbox-storage';
 export { configureMessageOutboxDelivery, getMessageOutbox, createRoomOutbox, resetMessageOutboxes } from './message-outbox-storage';
-import { SurfaceRegistry } from './surface-registry';
+import {
+  clearStoredRoomCornerSummaries,
+  configureRoomVisitStorage,
+  readStoredRoomCornerSummary,
+} from './room-corner-storage';
+import { getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store';
+import { MAX_WARM_INACTIVE_ROOMS, observeIdleRoomPrewarm } from './room-idle-prewarm';
+import { parseStoredSurface, SurfaceRegistry } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
 import { roomSurfaceRecords } from './room-message-records';
 import { webRuntimeStorage } from '@/utils/web-storage';
@@ -17,6 +30,7 @@ const web = webRuntimeStorage();
 const RESPONSE_NAMESPACE = 'beeline.surface.';
 const responses = web ? webStringStorage(web.storage, RESPONSE_NAMESPACE) : new MMKV({ id: 'buzz-surface-responses' });
 const RESPONSE_PREFIX = 'surface.';
+configureRoomVisitStorage(responses, { peekRoomOutbox, restoreMessageOutboxSync });
 
 function storageKey(key: string): string {
   return `${RESPONSE_PREFIX}${encodeURIComponent(key)}`;
@@ -59,23 +73,35 @@ const durableSurfaceCache = new SurfaceResponseCache(
 export const mobileSurfaceCache = new SurfaceRegistry(
   durableSurfaceCache, stripRetiredAgentNotices, selectIdentities,
   (key, work) => /^\/room\/[^/]+$/.test(String((JSON.parse(key) as unknown[])[3]))
-    ? deferRoomWrite(key, work) : work(), roomSurfaceRecords);
+    ? deferRoomWrite(key, work) : work(),
+  roomSurfaceRecords,
+  MAX_WARM_INACTIVE_ROOMS,
+);
 
-function storedValue(encoded: string | null): unknown {
-  if (encoded === null) return undefined;
-  try {
-    return JSON.parse(encoded) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-/** MMKV already provides the response synchronously. Restore it on the tap
- * stack so the first Room render has its complete validated DTO. */
-export function restoreStoredSurface<T>(address: SurfaceCacheAddress, guard: (value: unknown) => value is T): T | null {
+/** MMKV already provides the response synchronously. Used by web cold-URL
+ * bootstrap and off-tap idle pre-warming; never called on the tap stack. */
+export function restoreStoredSurface<T>(
+  address: SurfaceCacheAddress,
+  guard: (value: unknown) => value is T,
+): T | null {
   return mobileSurfaceCache.restoreStored(address, guard,
-    (key) => storedValue(responses.getString(storageKey(key)) ?? null));
+    (key) => parseStoredSurface(responses.getString(storageKey(key)) ?? null));
 }
+
+observeIdleRoomPrewarm(
+  mobileSurfaceCache,
+  (address) => restoreStoredSurface(address, isRoomView),
+  {
+    restoreWorkspace: (address) => restoreStoredSurface(address, isWorkspaceView),
+    restoreOutbox: (relayOrigin, viewerPubkey) => restoreMessageOutboxSync(relayOrigin, viewerPubkey),
+    restoreCornerSummary: (relayOrigin, viewerPubkey, roomId) => {
+      if (getRoomCornerSummary(roomId) !== undefined) return;
+      const summary = readStoredRoomCornerSummary(relayOrigin, viewerPubkey, roomId);
+      if (summary) seedRoomCornerSummary(roomId, summary);
+    },
+    openCornersFor: (roomId) => getRoomCornerSummary(roomId)?.openCorners,
+  },
+);
 
 // Another tab's write or removal of one response reaches this tab's copy of
 // that response only. Clearing the whole storage drops every hot copy, so
@@ -90,7 +116,7 @@ if (web?.storage && typeof window.addEventListener === 'function') {
     }
     if (!event.key.startsWith(RESPONSE_NAMESPACE)) return;
     const key = decodedStorageKey(event.key.slice(RESPONSE_NAMESPACE.length));
-    if (key !== null) mobileSurfaceCache.adoptStored(key, storedValue(event.newValue));
+    if (key !== null) mobileSurfaceCache.adoptStored(key, parseStoredSurface(event.newValue));
   });
 }
 
@@ -105,6 +131,7 @@ export function surfaceAddress(
 
 export function clearMobileSurfaceStorage(): void {
   clearMessageOutboxStorage();
+  clearStoredRoomCornerSummaries();
   mobileSurfaceCache.clear();
   for (const key of responses.getAllKeys()) {
     if (key.startsWith(RESPONSE_PREFIX)) responses.delete(key);

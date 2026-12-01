@@ -7,17 +7,36 @@ type Select = (address: SurfaceCacheAddress, value: unknown, stamp: number) => u
 type Observer = (address: SurfaceCacheAddress, value: unknown, stamp: number) => void;
 const MAX_HOT_SURFACES = 128;
 const MAX_INACTIVE_ROOMS = 3;
+
+/** Parse a stored surface JSON string, skipping oversized payloads when a
+ * synchronous byte ceiling is provided so tap handlers never stall. */
+export function parseStoredSurface(encoded: string | null, maxSyncBytes?: number): unknown {
+  if (encoded === null) return undefined;
+  if (maxSyncBytes !== undefined && encoded.length > maxSyncBytes) return undefined;
+  try {
+    return JSON.parse(encoded) as unknown;
+  } catch {
+    return undefined;
+  }
+}
 type DeferWrite = (key: string, work: () => Promise<void>) => Promise<void>;
+type StoreOptions = {
+  readonly metadataOnly?: boolean;
+  readonly authoritative?: boolean;
+};
 type Records = {
-  store(address: SurfaceCacheAddress, value: unknown, stamp: number): unknown;
+  store(address: SurfaceCacheAddress, value: unknown, stamp: number, options?: StoreOptions): unknown;
   snapshot(address: SurfaceCacheAddress, value: unknown): unknown;
   subscribe(listener: (scope: string, roomId: string) => void): () => void;
   matches(address: SurfaceCacheAddress, scope: string, roomId: string): boolean;
+  purge?(address: SurfaceCacheAddress): void;
 };
 
 /** Validated projections shared by mounted routes and restored from durable storage on a miss. */
 export class SurfaceRegistry {
   private readonly values = new Map<string, unknown>();
+  private readonly addresses = new Map<string, SurfaceCacheAddress>();
+  private readonly removedKeys = new Set<string>();
   private readonly reads = new Map<string, Promise<unknown | null>>();
   private readonly fetches = new Map<string, Promise<unknown | null>>();
   private readonly listeners = new Map<string, Set<() => void>>();
@@ -34,16 +53,38 @@ export class SurfaceRegistry {
     private readonly select: Select = (_address, value) => value,
     private readonly deferWrite: DeferWrite = (_key, work) => work(),
     private readonly records?: Records,
+    private readonly maxInactiveRooms = MAX_INACTIVE_ROOMS,
   ) {
     records?.subscribe((scope, roomId) => {
       for (const key of [...this.values.keys()]) {
-        const parts = JSON.parse(key) as [string, string, string, string];
-        const address = { relayOrigin: parts[1], viewerPubkey: parts[2], endpoint: parts[3] };
-        if (!records.matches(address, scope, roomId)) continue;
+        const address = this.addresses.get(key);
+        if (!address || !records.matches(address, scope, roomId)) continue;
         this.selected.delete(key);
         this.notify(key);
       }
     });
+  }
+
+  stampOf(address: SurfaceCacheAddress): number | undefined {
+    return this.stamps.get(surfaceCacheKey(address));
+  }
+
+  isRemoved(address: SurfaceCacheAddress): boolean {
+    return this.removedKeys.has(surfaceCacheKey(address));
+  }
+
+  /** Read the durable copy directly without promoting it into RAM or evicting
+   * warm rooms. Fenced by epoch, revision, and explicit removals/revocations. */
+  async readDurable<T>(address: SurfaceCacheAddress, guard: Guard<T>): Promise<T | null> {
+    const key = surfaceCacheKey(address);
+    if (this.removedKeys.has(key)) return null;
+    const epoch = this.epoch;
+    const revision = this.revisions.get(key) ?? 0;
+    const value = await this.durable.read(address, guard);
+    if (this.epoch !== epoch || this.removedKeys.has(key) || (this.revisions.get(key) ?? 0) !== revision) {
+      return null;
+    }
+    return guard(value) ? value : null;
   }
 
   peek<T>(address: SurfaceCacheAddress, guard: Guard<T>): T | null {
@@ -66,7 +107,7 @@ export class SurfaceRegistry {
     const current = this.peek(address, guard);
     if (current) return current;
     const key = surfaceCacheKey(address);
-    if (this.revisions.has(key)) return null;
+    if (this.removedKeys.has(key) || this.revisions.has(key)) return null;
     try {
       const value = this.normalize(read(key));
       if (!guard(value)) return null;
@@ -111,17 +152,28 @@ export class SurfaceRegistry {
     for (const listener of this.listeners.get(key) ?? []) listener();
   }
 
-  private remember(key: string, address: SurfaceCacheAddress, value: unknown, stamp: number): void {
-    value = this.records?.store(address, value, stamp) ?? value;
+  private remember(
+    key: string,
+    address: SurfaceCacheAddress,
+    value: unknown,
+    stamp: number,
+    options?: StoreOptions,
+  ): void {
+    value = this.records?.store(address, value, stamp, options) ?? value;
     this.values.delete(key);
     this.values.set(key, value);
-    this.stamps.set(key, stamp);
+    this.addresses.set(key, address);
+    if (!options?.metadataOnly || !this.stamps.has(key)) this.stamps.set(key, stamp);
     this.selected.delete(key);
     for (const observer of this.observers.get(address.endpoint) ?? []) observer(address, value, stamp);
-    const inactiveRooms = [...this.values.keys()].filter((candidate) =>
-      !this.listeners.has(candidate) && /^\/room\/[^/]+$/.test(String((JSON.parse(candidate) as unknown[])[3])));
-    for (const oldest of inactiveRooms.slice(0, Math.max(0, inactiveRooms.length - MAX_INACTIVE_ROOMS))) {
+    const inactiveRooms = [...this.values.keys()].filter((candidate) => {
+      if (this.listeners.has(candidate)) return false;
+      const candidateEndpoint = this.addresses.get(candidate)?.endpoint ?? '';
+      return /^\/room\/[^/]+$/.test(candidateEndpoint);
+    });
+    for (const oldest of inactiveRooms.slice(0, Math.max(0, inactiveRooms.length - this.maxInactiveRooms))) {
       this.values.delete(oldest);
+      this.addresses.delete(oldest);
       this.stamps.delete(oldest);
       this.selected.delete(oldest);
       if (!this.reads.has(oldest) && !this.fetches.has(oldest)) this.revisions.delete(oldest);
@@ -130,6 +182,7 @@ export class SurfaceRegistry {
     for (const oldest of this.values.keys()) {
       if (this.listeners.has(oldest)) continue;
       this.values.delete(oldest);
+      this.addresses.delete(oldest);
       this.stamps.delete(oldest);
       this.selected.delete(oldest);
       if (!this.reads.has(oldest) && !this.fetches.has(oldest)) this.revisions.delete(oldest);
@@ -141,6 +194,7 @@ export class SurfaceRegistry {
     const cached = this.peek(address, guard);
     if (cached) return cached;
     const key = surfaceCacheKey(address);
+    if (this.removedKeys.has(key)) return null;
     const revision = this.revisions.get(key) ?? 0;
     const epoch = this.epoch;
     let pending = this.reads.get(key);
@@ -164,19 +218,20 @@ export class SurfaceRegistry {
     return this.peek(address, guard);
   }
 
-  write<T>(address: SurfaceCacheAddress, value: T, guard: Guard<T>, stamp?: number): Promise<void> {
+  write<T>(address: SurfaceCacheAddress, value: T, guard: Guard<T>, stamp?: number, options?: StoreOptions): Promise<void> {
     // Publication owns the response now. Only serialization waits for native
     // interactions; a suspended transition must never retain an older Room.
-    const normalized = this.publish(address, value, guard, stamp);
+    const normalized = this.publish(address, value, guard, stamp, options);
     return this.persist(address, normalized, guard);
   }
 
   persist<T>(address: SurfaceCacheAddress, value: T, guard: Guard<T>): Promise<void> {
     const epoch = this.epoch;
     const key = surfaceCacheKey(address);
+    if (this.removedKeys.has(key)) return Promise.resolve();
     const revision = this.revisions.get(key) ?? 0;
     return this.deferWrite(key, async () => {
-      if (epoch === this.epoch && revision === (this.revisions.get(key) ?? 0)) {
+      if (epoch === this.epoch && !this.removedKeys.has(key) && revision === (this.revisions.get(key) ?? 0)) {
         await this.durable.write(address, value, guard);
       }
     });
@@ -187,12 +242,19 @@ export class SurfaceRegistry {
    * every frame. `stamp` defaults to now; a server answer passes the stamp
    * its request started at, so a change stored meanwhile stays newer.
    */
-  publish<T>(address: SurfaceCacheAddress, value: T, guard: Guard<T>, stamp = nextSurfaceStamp()): T {
+  publish<T>(
+    address: SurfaceCacheAddress,
+    value: T,
+    guard: Guard<T>,
+    stamp = nextSurfaceStamp(),
+    options?: StoreOptions,
+  ): T {
     const normalized = this.normalize(value);
     if (!guard(normalized)) throw new Error('refusing to cache an invalid surface response');
     const key = surfaceCacheKey(address);
+    this.removedKeys.delete(key);
     this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
-    this.remember(key, address, normalized, stamp);
+    this.remember(key, address, normalized, stamp, options);
     this.notify(key);
     return normalized;
   }
@@ -278,10 +340,13 @@ export class SurfaceRegistry {
 
   async remove(address: SurfaceCacheAddress): Promise<void> {
     const key = surfaceCacheKey(address);
+    this.removedKeys.add(key);
     this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
     this.values.delete(key);
+    this.addresses.delete(key);
     this.stamps.delete(key);
     this.selected.delete(key);
+    this.records?.purge?.(address);
     this.notify(key);
     await this.durable.remove(address);
   }
@@ -295,12 +360,14 @@ export class SurfaceRegistry {
     this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
     if (value === undefined) {
       this.values.delete(key);
+      this.addresses.delete(key);
       this.stamps.delete(key);
       this.selected.delete(key);
     } else {
       const parts = JSON.parse(key) as [string, string, string, string, [string, string | number][]];
       const address = { relayOrigin: parts[1], viewerPubkey: parts[2], endpoint: parts[3],
         params: Object.fromEntries(parts[4]) };
+      this.removedKeys.delete(key);
       this.remember(key, address, this.normalize(value), nextSurfaceStamp());
     }
     this.notify(key);
@@ -311,6 +378,8 @@ export class SurfaceRegistry {
     this.epoch += 1;
     const keys = [...this.values.keys()];
     this.values.clear();
+    this.addresses.clear();
+    this.removedKeys.clear();
     this.revisions.clear();
     this.stamps.clear();
     this.selected.clear();

@@ -209,7 +209,31 @@ it('offers nothing to open when the chat has no active threads', () => {
   const trigger = byTestID(tree, 'threads-dropdown-trigger')[0];
   expect(trigger.props.disabled).toBe(true);
   expect(trigger.props['aria-expanded']).toBeUndefined();
+  expect(trigger.findByType('Copy').props.children).toBe('Threads · 0 active');
   expect(tree.root.findAll((node: any) => node.props?.icon && node.props.size === 14)).toHaveLength(0);
+  act(() => tree.unmount());
+});
+
+it('treats an unhydrated summary distinctly from confirmed 0 without flashing 0 active -> N active', () => {
+  fixture.summary = undefined;
+  fixture.corners = { openRows: [], record: {} };
+  const element = () => <ThreadsDropdown roomId="r" chatName="general" openThread={vi.fn()} onNewThread={vi.fn()} />;
+  let tree: any;
+  act(() => { tree = create(element()); });
+  const trigger = () => byTestID(tree, 'threads-dropdown-trigger')[0];
+  expect(trigger().findByType('Copy').props.children).toBe('Threads');
+  expect(trigger().props.label).toBe('Threads in general');
+  expect(trigger().props.disabled).toBe(true);
+  expect(trigger().props['aria-expanded']).toBeUndefined();
+  expect(tree.root.findAll((node: any) => node.props?.icon && node.props.size === 14)).toHaveLength(0);
+
+  // Hydrating to 3 active threads transitions cleanly from "Threads" -> "Threads · 3 active".
+  fixture.summary = { cornerCount: 3, openCorners: [{ id: 'a', name: 'one', state: 'waiting' }] };
+  act(() => { tree.update(element()); });
+  expect(trigger().findByType('Copy').props.children).toBe('Threads · 3 active');
+  expect(trigger().props.label).toBe('3 active threads in general');
+  expect(trigger().props.disabled).toBe(false);
+  expect(tree.root.findAll((node: any) => node.props?.icon && node.props.size === 14)).toHaveLength(1);
   act(() => tree.unmount());
 });
 it('W8 names a single active thread in the trigger', () => {

@@ -1,16 +1,47 @@
 import { SignedEventOutbox, type SignedOutboxRecord, type RoomViewMessage } from '@beeline/buzz-client';
-import type { NostrEvent } from '@beeline/nostr';
-import type { AgentMessageWriteResult } from '@beeline/api-contract/phone';
+import { verifyEvent, type NostrEvent } from '@beeline/nostr';
+import { isRoomViewMessage, type AgentMessageWriteResult } from '@beeline/api-contract/phone';
 import { isUnsignedMonolithMessage } from './unsigned-monolith-message';
 
 export type MessageOutboxRecord = SignedOutboxRecord & { queuedAt: number; reason?: string; failure?: 'connection' | 'refused'; seen?: boolean };
 export type MessageSendState = { kind: 'sending' | 'offline' | 'refused'; text: string; reason?: string };
 export const outboxRoomId = (record: Pick<MessageOutboxRecord, 'event'>) => record.event.tags.find(tag => tag[0] === 'h')?.[1];
 
+function isValidStoredEvent(event: NostrEvent): boolean {
+  return verifyEvent(event) || (event.sig === '' && isUnsignedMonolithMessage(event));
+}
+
+function normalizeStoredOutboxRecords(
+  stored: readonly MessageOutboxRecord[],
+  now: () => number,
+): MessageOutboxRecord[] {
+  const valid = stored.filter(
+    (record) =>
+      Boolean(record) &&
+      typeof record === 'object' &&
+      record.event &&
+      record.row &&
+      record.event.id === record.row.id &&
+      isValidStoredEvent(record.event) &&
+      isRoomViewMessage(record.row) &&
+      (record.status === 'pending' || record.status === 'failed') &&
+      Number.isSafeInteger(record.attempts) &&
+      record.attempts >= 0 &&
+      Boolean(outboxRoomId(record)),
+  );
+  return [...new Map(valid.map((record) => [record.event.id, {
+    ...record,
+    queuedAt: record.queuedAt ?? now(),
+    // Old failed records represented exhausted network retries, not refusals.
+    status: record.reason || record.failure ? 'failed' as const : 'pending' as const,
+  }])).values()];
+}
+
 /** The app owns delivery; Room handles only select records for presentation. */
 export class MessageOutbox {
   private records: MessageOutboxRecord[] = [];
   private restoring?: Promise<void>;
+  private restored = false;
   private writes: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
   private readonly flights = new Map<string, Promise<AgentMessageWriteResult | undefined>>();
@@ -19,6 +50,7 @@ export class MessageOutbox {
   private epoch = 0;
   constructor(private readonly deps: {
     load(): Promise<readonly MessageOutboxRecord[]>;
+    loadSync?(): { readonly records: readonly MessageOutboxRecord[]; readonly migrated?: boolean };
     save(records: readonly MessageOutboxRecord[]): Promise<void>;
     send(event: NostrEvent): Promise<AgentMessageWriteResult>;
     sendWithCause?(event: NostrEvent, cause: 'send' | 'reconnect'): Promise<AgentMessageWriteResult>;
@@ -26,6 +58,7 @@ export class MessageOutbox {
     now?: () => number;
   }) {}
   private now() { return this.deps.now?.() ?? Date.now(); }
+  isRestored(): boolean { return this.restored; }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = () => this.records;
   private publish() { for (const listener of this.listeners) listener(); }
@@ -35,16 +68,27 @@ export class MessageOutbox {
     this.publish();
     return write;
   }
+  /** Restore synchronously from synchronous MMKV/web storage once per identity (outside render). */
+  restoreSync(): readonly MessageOutboxRecord[] {
+    if (this.restored || !this.deps.loadSync) return this.records;
+    const loaded = this.deps.loadSync();
+    const normalized = normalizeStoredOutboxRecords(loaded.records, () => this.now());
+    this.records = normalized;
+    this.restored = true;
+    const changed = loaded.migrated || normalized.length !== loaded.records.length;
+    this.restoring = changed ? this.save() : Promise.resolve();
+    return this.records;
+  }
   restore(): Promise<void> {
+    if (this.restored) return this.restoring ?? Promise.resolve();
+    if (this.deps.loadSync) {
+      this.restoreSync();
+      return this.restoring ?? Promise.resolve();
+    }
     return this.restoring ??= (async () => {
       const stored = await this.deps.load();
-      const validator = new SignedEventOutbox({ load: async () => stored, save: async () => undefined }, { acceptUnsignedEvent: isUnsignedMonolithMessage });
-      await validator.restore();
-      this.records = [...new Map(validator.list().filter(record => outboxRoomId(record)).map(record => [record.event.id, {
-        ...record, queuedAt: (record as MessageOutboxRecord).queuedAt ?? this.now(),
-        // Old failed records represented exhausted network retries, not refusals.
-        status: (record as MessageOutboxRecord).reason || (record as MessageOutboxRecord).failure ? 'failed' as const : 'pending' as const,
-      }])).values()];
+      this.records = normalizeStoredOutboxRecords(stored, () => this.now());
+      this.restored = true;
       await this.save();
     })();
   }

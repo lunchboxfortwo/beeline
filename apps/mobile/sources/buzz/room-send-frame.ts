@@ -52,8 +52,11 @@ function appendOptimisticMessages(
 export function useRoomSendFrame(
   transcript: ChatDisplayMessage[],
   committedIds: ReadonlySet<string>,
+  initialOptimistic: readonly ChatDisplayMessage[] = [],
 ) {
-  const [optimisticMessages, setOptimisticMessages] = useState<ChatDisplayMessage[]>([]);
+  const [optimisticMessages, setOptimisticMessages] = useState<ChatDisplayMessage[]>(() =>
+    initialOptimistic.length ? appendOptimisticMessages([], initialOptimistic) : [],
+  );
   // A committed row is the server's from here on. Drop its optimistic copy,
   // or it returns once the committed row leaves the newest rows.
   useEffect(() => {

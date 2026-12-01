@@ -19,10 +19,19 @@ import {
   keepUnavailableChatFacts,
 } from './chat-list-delta';
 import { applyChatListCorners, cornerStoreClock, getRoomCornerSummary } from './room-corner-store';
+import { registerCornerSummaryViewer } from './room-corner-storage';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 import { observeRoomLiveState } from './room-live-state';
 
-observeRoomLiveState(mobileSurfaceCache, () => peekBuzzViewerContext());
+registerCornerSummaryViewer(() => peekBuzzViewerContext());
+observeRoomLiveState(mobileSurfaceCache, () => peekBuzzViewerContext(), {
+  onBackground: (flush) => {
+    const subscription = AppState.addEventListener?.('change', (state) => {
+      if (state === 'background' || state === 'inactive') flush();
+    });
+    return () => subscription?.remove();
+  },
+});
 
 export type ChatListKey = {
   readonly relayUrl: string;
