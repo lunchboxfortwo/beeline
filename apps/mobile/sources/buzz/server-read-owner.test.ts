@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ChatListView } from '@beeline/buzz-client';
+import type { ChatListView } from '@beeline/api-contract/phone';
 const io = vi.hoisted(() => ({ chats: vi.fn(), value: null as ChatListView | null }));
 vi.mock('react-native', () => ({ AppState: { currentState: 'active' } }));
 vi.mock('@/auth/buzz-identity-storage', () => ({

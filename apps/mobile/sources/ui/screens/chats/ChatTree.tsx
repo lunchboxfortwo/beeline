@@ -9,7 +9,7 @@ import { ChevronDown, ChevronUp, CornerDownRight, Pin } from 'lucide-react-nativ
 import equal from 'fast-deep-equal';
 import { threadWorkMark, threadWorkState, voiceDuration } from '@beeline/api-contract/phone';
 import type { ChatListCorner } from '@beeline/api-contract/phone';
-import type { ChatListItem, ChatListView } from '@beeline/buzz-client';
+import type { ChatListItem, ChatListView } from '@beeline/api-contract/phone';
 import { useRoomOutboxFailure } from '@/buzz/message-outbox-observer';
 import { compactRelativeTime } from '@/buzz/relative-time';
 import { useRoomCornerSummary } from '@/buzz/room-corner-store';

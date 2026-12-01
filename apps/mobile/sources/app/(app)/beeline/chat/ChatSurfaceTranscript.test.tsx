@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import type { RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { useRoomMessageStore } from '@/buzz/room-message-store';
 import { createTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
 import { useChatTranscriptLanding } from './useChatTranscriptLanding';

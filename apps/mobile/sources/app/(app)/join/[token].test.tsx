@@ -87,7 +87,6 @@ vi.mock('@/sync/transport/room-view-client', () => ({
 vi.mock('@/sync/transport/monolith-operation', () => ({
   monolithPhoneOperation: controls.redeemInvite,
 }));
-vi.mock('@beeline/buzz-client', () => ({ createBuzzClient: controls.createBuzzClient }));
 
 import CommunityInviteJoin from './[token]';
 

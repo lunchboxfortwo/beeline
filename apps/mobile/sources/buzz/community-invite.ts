@@ -1,7 +1,5 @@
 import { isCommunityInviteToken } from '@beeline/api-contract/phone';
-
-// Keep custom invite parsing aligned with the installed schemes in app.config.js.
-const MOBILE_APP_SCHEMES = ['beeline'] as const;
+import { MOBILE_APP_SCHEMES } from '@/auth/oidc-bind';
 
 function firstValue(value: string | string[] | undefined): string {
   return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');

@@ -1,5 +1,5 @@
 import { identityHandle, type AttachmentReference } from '@beeline/api-contract/phone';
-import type { ChatListItem, RoomViewIdentity, WorkspaceView } from '@beeline/buzz-client';
+import type { ChatListItem, RoomViewIdentity, WorkspaceView } from '@beeline/api-contract/phone';
 import { roomRowName } from '@/buzz/room-list-row';
 
 const FORWARD_CAPTION = /\n\n(FORWARDED FROM #[^\n]+)$/;

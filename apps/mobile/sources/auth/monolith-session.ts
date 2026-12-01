@@ -2,7 +2,7 @@ import { authPhase, observeAuth } from './auth-diagnostics';
 import { readWebXAttribution, loadXPixel, trackXSignup } from '@beeline/api-contract/x-attribution';
 import type { SigninFunnelEvent } from '@beeline/api-contract/signin-funnel';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
-import { OidcBindError } from '@beeline/buzz-client';
+import { OidcBindError } from '@/auth/oidc-bind';
 import { monolithSecureStorage, type MonolithSecureStorage } from '@/auth/monolith-secure-storage';
 import { isDesktopShell } from '@/utils/isDesktopShell';
 import { webRuntimeStorage } from '@/utils/web-storage';

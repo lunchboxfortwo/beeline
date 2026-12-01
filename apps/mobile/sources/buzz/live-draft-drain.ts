@@ -1,4 +1,4 @@
-import { applyLiveOverlay, type LiveOverlay } from '@beeline/buzz-client';
+import { applyLiveOverlay, type LiveOverlay } from '@beeline/api-contract/helper-overlay';
 import { provisionalDraftKey } from './draft-settle';
 
 /** Latest whole snapshots paint on the host frame owned by the visible visit. */

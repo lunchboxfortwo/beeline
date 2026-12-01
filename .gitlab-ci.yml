@@ -23,7 +23,6 @@ publish-usebeeline:
       # Match the helper CLI build in unified-release.yml without building native archives.
       npm run build -w @beeline/nostr
       npm run build -w @beeline/api-contract
-      npm run build -w @beeline/buzz-client
       npm run build -w @beeline/body
       npm run build -w usebeeline
       npm version "$version" --allow-same-version --no-git-tag-version --workspace usebeeline

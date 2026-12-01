@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OidcBindError } from '@beeline/buzz-client';
+import { OidcBindError } from '@/auth/oidc-bind';
 import { noticeForAuthError } from './onboarding-state';
 
 describe.each([['google', 'Google'], ['github', 'GitHub']] as const)('%s sign-in notices', (provider, name) => {

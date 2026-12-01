@@ -19,11 +19,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  RoomViewHttpError,
-  type ChatListView,
-  type ChatListItem,
-} from '@beeline/buzz-client';
+import { RoomViewHttpError } from '@/sync/transport/room-view-client';
+import type { ChatListView, ChatListItem } from '@beeline/api-contract/phone';
 import BuzzChannels from './channels';
 import { router } from 'expo-router';
 import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';

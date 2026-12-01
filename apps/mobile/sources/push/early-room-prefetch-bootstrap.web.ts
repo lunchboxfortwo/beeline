@@ -2,7 +2,7 @@ import { getEffectiveRelayUrl, loadBuzzViewerPubkey } from '@/auth/buzz-identity
 import { loadActiveCommunityId } from '@/buzz/community-storage';
 import { readChatList } from '@/buzz/chat-list-store';
 import { restoreStoredSurface, surfaceAddress } from '@/buzz/surface-storage';
-import { isChatListView } from '@beeline/buzz-client';
+import { isChatListView } from '@beeline/api-contract/phone';
 import { prefetchPushRoom } from './push-room-prefetch';
 
 // Start the landing route's scoped read while Expo Router mounts. The deck

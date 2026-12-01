@@ -17,7 +17,7 @@ vi.mock('lucide-react-native', async () => (await import('./onboarding.test-supp
 vi.mock('./Rise', async () => (await import('./onboarding.test-support')).riseMock());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
-vi.mock('@beeline/buzz-client', () => ({
+vi.mock('@/auth/oidc-bind', () => ({
   normalizeManagedHandle: (value: string) => (/^[a-z0-9-]{3,30}$/.test(value.trim()) ? value.trim() : null),
 }));
 vi.mock('@/components/buzz/IdentityMark', async () => {
@@ -34,7 +34,7 @@ vi.mock('@/buzz/person-name', () => ({
   savePreferredPersonName: controls.savePreferred,
 }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn(async () => ({ publicKey: 'person-1' })) }));
-vi.mock('@/sync/transport', () => ({ BuzzRigTransport: class { ensureClient = vi.fn(async () => ({})); } }));
+vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: controls.operation }));
 
 import { YouStep } from './YouStep';

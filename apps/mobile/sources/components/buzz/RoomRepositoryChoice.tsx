@@ -2,7 +2,7 @@ import { HullDialogActions } from '@/components/buzz/HullDialog';
 import React, { useEffect, useState } from 'react';
 import { Platform, Keyboard, type View } from 'react-native';
 import { YStack } from 'tamagui';
-import type { GitHubInstallationAccess } from '@beeline/buzz-client';
+import type { GitHubInstallationAccess } from '@/buzz/github-access-surface';
 import type { RepoCandidate } from '@/buzz/room-repo-picker';
 import { HullActionSheetRow, HullActionSheetModal } from './HullActionSheet';
 import { RepoList } from './RepoList';

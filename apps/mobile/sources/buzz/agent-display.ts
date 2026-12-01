@@ -1,14 +1,29 @@
-import { agentHandle, fallbackAgentName, resolveAgentName, type Agent } from '@beeline/buzz-client';
+import { agentHandleFromName, isReasonableAgentName } from '@beeline/api-contract/phone';
 
-export { fallbackAgentName };
+const SYSTEM_AGENT_NAMES = new Set(['agent', 'beeline-agent', 'buzzy-agent']);
+
+function defaultAgentName(_pubkey: string): string {
+  return 'Agent';
+}
+export { defaultAgentName as fallbackAgentName };
+
+export function resolveAgentName(value: string | undefined, pubkey: string): string {
+  const authored = value?.trim();
+  if (
+    authored &&
+    !SYSTEM_AGENT_NAMES.has(authored.toLowerCase()) &&
+    isReasonableAgentName(authored)
+  ) {
+    return authored.replace(/\s+/g, ' ');
+  }
+  return defaultAgentName(pubkey);
+}
 
 export type AgentDisplayIdentity = {
   name: string;
   handle: string;
-  personality: string;
   avatarSeed: string;
   avatarUrl?: string;
-  hasSoul: boolean;
   /**
    * The creature the SERVER assigned this agent (`identities.face_id`, via
    * `RoomViewIdentity.face`). Absent → the tile falls back to
@@ -28,35 +43,29 @@ export type AgentDisplayIdentity = {
 
 /** What a surface must know about an agent to present it. Its `face` is the
  *  server's assignment, carried on the Room/Workspace view identity. */
-export type DisplayableAgent = Pick<Agent, 'pubkey' | 'displayName' | 'avatar' | 'soulProfile'> & {
+export type DisplayableAgent = {
+  pubkey: string;
+  displayName: string;
+  avatar?: string;
   face?: string;
   handle?: string;
 };
 
 /**
- * Resolve presentation from the server-projected identity. A soul shapes
- * personality without supplying a competing avatar, name or @handle.
+ * Resolve presentation from the server-projected identity.
  */
 export function resolveAgentDisplayIdentity(
   pubkey: string,
   agent?: DisplayableAgent | null,
 ): AgentDisplayIdentity {
-  const overlay = agent?.soulProfile;
   const name = resolveAgentName(agent?.displayName, pubkey);
-  const overlayPersonality = overlay?.soul.trim();
-  // Profile uploads and generated portraits share identities.avatar on the server.
-  // A soul's legacy artwork must never override or suppress that persisted choice.
   const avatarUrl = agent?.avatar?.trim();
   const face = agent?.face?.trim();
   return {
     name,
-    // Keep the established call shape while a local mobile install may still
-    // expose the previous two-argument declaration bundle.
-    handle: agent?.handle?.trim() || agentHandle(name, pubkey),
-    personality: overlayPersonality || 'Steady, practical, and ready to help.',
+    handle: agent?.handle?.trim() || agentHandleFromName(name),
     avatarSeed: pubkey || 'unknown-agent',
     ...(avatarUrl ? { avatarUrl } : {}),
-    hasSoul: Boolean(overlay),
     ...(face ? { face } : {}),
   };
 }

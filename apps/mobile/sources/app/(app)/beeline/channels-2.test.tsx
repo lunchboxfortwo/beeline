@@ -11,7 +11,7 @@ import { resetClientState } from '@/sync/client-reset';
 import { mobileSurfaceCache } from '@/buzz/surface-storage';
 import { ChatListHeader } from '@/ui/screens/chats/ChatListHeader';
 import { getRoomCornerSummary } from '@/buzz/room-corner-store';
-import { type ChatListView, type WorkspaceListView } from '@beeline/buzz-client';
+import type { ChatListView, WorkspaceListView } from '@beeline/api-contract/phone';
 
 describe('Room deck live path', () => {
 

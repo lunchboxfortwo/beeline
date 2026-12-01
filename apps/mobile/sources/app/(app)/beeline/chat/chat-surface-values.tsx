@@ -111,7 +111,6 @@ export function rosterAgent(
     ...(avatar ? { avatar } : {}),
     ...(face ? { face } : {}),
     ...(handle ? { handle } : {}),
-    ...(fromMap?.soulProfile ? { soulProfile: fromMap.soulProfile } : {}),
   };
 }
 

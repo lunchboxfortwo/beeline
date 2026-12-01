@@ -1,4 +1,4 @@
-import { OidcBindError } from '@beeline/buzz-client';
+import { OidcBindError } from '@/auth/oidc-bind';
 
 export type OnboardingStatus =
   | 'idle'

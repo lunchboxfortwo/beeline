@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { SurfaceResponseCache, isRoomView, type RoomView } from '@beeline/buzz-client';
+import { SurfaceResponseCache } from '@/buzz/surface-registry';
+import { isRoomView, type RoomView } from '@beeline/api-contract/phone';
 import { SurfaceRegistry } from './surface-registry';
 
 it('publishes a completed Room read before native interactions release disk persistence', async () => {

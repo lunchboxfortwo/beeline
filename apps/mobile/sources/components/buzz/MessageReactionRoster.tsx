@@ -1,7 +1,7 @@
 import { MemberRosterRow } from './MemberRosterRow';
 import React, { useRef, useState } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
-import type { MessageReactionView, RoomViewIdentity } from '@beeline/buzz-client';
+import type { MessageReactionView, RoomViewIdentity } from '@beeline/api-contract/phone';
 import { EmojiGlyph, T } from '@/ui/grammar';
 import { HullActionSheetCancel, HullActionSheetModal } from './HullActionSheet';
 import { HullFloatingSurface } from './HullDialog';

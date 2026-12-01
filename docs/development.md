@@ -33,7 +33,6 @@ beeline/
 │   └── server/        The monolith: Workspaces, Rooms, membership, grants
 └── packages/
     ├── api-contract/  Shared vocabulary — faces, grants, system events
-    ├── buzz-client/   Signed client for the indexed surfaces
     ├── nostr/         Schnorr-signed events and npub/nsec identity
     └── usebeeline/    This package
 ```

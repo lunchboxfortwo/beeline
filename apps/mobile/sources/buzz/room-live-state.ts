@@ -1,10 +1,5 @@
-import {
-  isRoomView,
-  type RoomView,
-  type RoomViewAgentTurn,
-  type RoomViewMessage,
-  type SurfaceCacheAddress,
-} from '@beeline/buzz-client';
+import { isRoomView, type RoomView, type RoomViewAgentTurn, type RoomViewMessage } from '@beeline/api-contract/phone';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_MESSAGE_LIMIT } from '@beeline/api-contract/phone';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { subscribePhoneLiveEvents } from '@/sync/transport/phone-live-events';

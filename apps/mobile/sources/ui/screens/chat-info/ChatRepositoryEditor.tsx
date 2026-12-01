@@ -56,7 +56,6 @@ export function ChatRepositoryEditor({ roomId, current, canEditRepository, disab
             if (!cancelled && !refreshed && revision === initialRevision) setRepositories(result.repositories);
         }).catch(() => undefined);
         const subscription = sharedLiveConnection().register([], event => {
-            if (!('monolithLive' in event)) return;
             const live = event.monolithLive;
             if (live.type !== 'resource-change' || live.resource !== 'workbench') return;
             const currentRevision = ++revision;

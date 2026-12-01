@@ -2,7 +2,7 @@ import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { WorkspaceView } from '@beeline/buzz-client';
+import type { WorkspaceView } from '@beeline/api-contract/phone';
 const viewer = vi.hoisted(() => ({ relayUrl: 'https://local.invalid' }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ peekBuzzViewerContext: () => viewer, getEffectiveRelayUrl: async () => viewer.relayUrl }));
 vi.mock('@/buzz/github-access-surface', () => ({ useGitHubAccess: () => null }));
@@ -10,7 +10,7 @@ const storage = vi.hoisted(() => new Map<string, string>());
 vi.mock('react-native', () => ({ AppState: { currentState: 'active' } }));
 vi.mock('@/buzz/surface-storage', async () => {
   const { SurfaceRegistry } = await import('@/buzz/surface-registry');
-  const { SurfaceResponseCache } = await import('@beeline/buzz-client');
+  const { SurfaceResponseCache } = await import('@/buzz/surface-registry');
   return {
     mobileSurfaceCache: new SurfaceRegistry(new SurfaceResponseCache({
       get: async key => storage.get(key) ?? null,

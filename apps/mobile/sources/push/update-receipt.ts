@@ -1,6 +1,6 @@
 import { installationIdentity } from '@beeline/api-contract/installation-identity';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { Identity } from '@beeline/buzz-client';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import * as Crypto from 'expo-crypto';
 import * as Updates from 'expo-updates';
 import { Platform } from 'react-native';

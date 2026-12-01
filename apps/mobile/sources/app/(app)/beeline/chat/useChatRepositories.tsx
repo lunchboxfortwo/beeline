@@ -6,7 +6,7 @@ import { readGitHubAccess, updateGitHubAccess, writeGitHubAccess } from '@/buzz/
 import { githubInstallationRedirectUri } from '@/auth/github-auth-session';
 import { useGitHubInstallationSession } from '@/auth/github-installation-host';
 import { Modal } from '@/modal';
-import { type GitHubInstallationAccess } from '@beeline/buzz-client';
+import type { GitHubInstallationAccess } from '@/buzz/github-access-surface';
 import { CORNER_LABEL, ROOM_LABEL } from '@/buzz/vocabulary';
 import { useRoomRepoReplacementGuard } from '@/buzz/room-repo-replacement';
 import { GITHUB_REPOSITORY_SELECTION_INSTRUCTION, githubRepositoryLinkagePlan, type RepoCandidate } from '@/buzz/room-repo-picker';
@@ -46,7 +46,7 @@ export function useChatRepositories({
         );
       } catch (error) {
         if (refresh) throw error;
-        const candidates = await transport.workspaceRoomRepositoryCandidates();
+        const { candidates } = await transport.workspaceGitHubAccess();
         await writeGitHubAccess(githubScope, { installed: false, candidates,
           installations: [], githubReconnectNeeded: false });
       } finally {

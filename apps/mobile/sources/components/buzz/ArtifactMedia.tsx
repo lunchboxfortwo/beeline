@@ -11,7 +11,7 @@ import { Platform } from 'react-native';
 import { ScrollView, YStack } from 'tamagui';
 import { Image as ImageGlyph } from 'lucide-react-native';
 import { FillView, Glyph, T } from '@/ui/grammar';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 
 import { artifactTextPreview, mediaIdFromUrl } from '@/buzz/artifact';
 import { fetchArtifactText, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';

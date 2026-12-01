@@ -2,7 +2,7 @@ import { appErrorCopy, appReadErrorCopy } from '@/buzz/app-error-copy';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
-import type { SurfaceCacheAddress } from '@beeline/buzz-client';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
@@ -94,7 +94,7 @@ export function useFreshWorkbenchSurface<T>(
     let cancelled = false;
     let stop: (() => void) | undefined;
     void sharedLiveConnection().register([], (event) => {
-      if (cancelled || !('monolithLive' in event)) return;
+      if (cancelled) return;
       const live = event.monolithLive;
       if ((live.type === 'resource-change' &&
           ['workbench', 'install', 'agent'].includes(live.resource)) ||

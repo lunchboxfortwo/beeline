@@ -61,3 +61,21 @@ export function modelPickerChoiceLabel(axis: ModelChoiceAxis, choice: ModelChoic
   const model = aliasModelName(axis, choice);
   return model ? `Default · ${model}` : 'Default';
 }
+
+export const AGENT_MODEL_EFFORT_CATEGORIES: readonly string[] = [
+  'thought_level',
+  'effort',
+  'reasoning_effort',
+];
+
+export function isFastModeConfigAxis(category: string, id?: string): boolean {
+  return category === 'model_config' && id === 'fast-mode';
+}
+
+export function isAllowedAgentModelConfigCategory(category: string, id?: string): boolean {
+  return (
+    category === 'model' ||
+    AGENT_MODEL_EFFORT_CATEGORIES.includes(category) ||
+    isFastModeConfigAxis(category, id)
+  );
+}

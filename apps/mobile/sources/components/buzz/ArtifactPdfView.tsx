@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { ExternalLink } from 'lucide-react-native';
 import { Btn, Copy, DocumentFrame, FillView, Glyph, T } from '@/ui/grammar';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 
 import { createInitialLoadGuard } from '@/buzz/artifact';
 import {

@@ -1,10 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import type {
-  AgentDetailView,
-  SurfaceCacheAddress,
-  WorkspaceMemberListView,
-  WorkspaceView,
-} from '@beeline/buzz-client';
+import type { AgentDetailView, WorkspaceMemberListView, WorkspaceView } from '@beeline/api-contract/phone';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { subscribeClientReset } from '@/sync/client-reset';
 import { IdentitySelection, identityScope, useIdentityRecords } from './identity-records';
 import { mobileSurfaceCache } from './surface-storage';

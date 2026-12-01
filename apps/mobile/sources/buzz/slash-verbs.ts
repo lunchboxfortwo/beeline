@@ -1,17 +1,20 @@
 import type { AgentDetailView } from '@beeline/api-contract/phone';
 import { fastModeConfigAxis } from './agent-model-picker';
 
-export type BuiltInSlashVerbId =
-  | 'build'
-  | 'poll'
-  | 'schedule'
-  | 'workflow'
-  | 'open-corner'
-  | 'rename'
-  | 'close-corner'
-  | 'change-target-branch'
-  | 'add-agent'
-  | 'invite';
+export const BEELINE_SLASH_COMMANDS = [
+  'build',
+  'poll',
+  'schedule',
+  'workflow',
+  'open-corner',
+  'rename',
+  'change-target-branch',
+  'add-agent',
+  'invite',
+  'close-corner',
+] as const;
+
+export type BuiltInSlashVerbId = (typeof BEELINE_SLASH_COMMANDS)[number];
 
 export type BuiltInSlashVerb = {
   id: BuiltInSlashVerbId;
@@ -175,7 +178,7 @@ function fastModePaletteCommand(state: FastModeCommandState): AgentPaletteComman
  * `null` when the composer is not in that shape (the plain whole-text slash
  * query above still governs the built-in-verbs path).
  */
-export type AgentMentionSlash = {
+type AgentMentionSlash = {
   /** The mention token immediately before the slash (without `@`). */
   mention: string;
   /** The slash token typed so far, without the leading `/` ('' when just '/'). */

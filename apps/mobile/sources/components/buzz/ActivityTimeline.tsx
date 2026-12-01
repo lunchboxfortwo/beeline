@@ -6,7 +6,7 @@ import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
 import { T, TypedView } from '@/ui/grammar';
-import type { AgentActivityItem } from '@/sync/transport/rig-transport';
+import type { AgentActivityItem } from '@/sync/transport';
 import { buildTurnActivity } from '@/buzz/activity-timeline';
 import type { ToolIdentityLookup } from '@/buzz/tool-identity-lookup';
 import {

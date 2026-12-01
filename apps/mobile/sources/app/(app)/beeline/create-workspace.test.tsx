@@ -23,7 +23,7 @@ vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
-vi.mock('@beeline/buzz-client', () => ({ isWorkspaceListView: () => true }));
+vi.mock('@beeline/api-contract/phone', async (orig) => ({ ...(await orig<typeof import('@beeline/api-contract/phone')>()), isWorkspaceListView: () => true }));
 vi.mock('@/auth/buzz-identity-storage', () => ({
   getEffectiveRelayUrl: vi.fn(async () => 'https://server.example'),
   loadBuzzIdentity: vi.fn(async () => ({ publicKey: 'person-1' })),

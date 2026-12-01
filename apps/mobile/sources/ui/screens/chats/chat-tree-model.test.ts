@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatListItem } from '@beeline/buzz-client';
+import type { ChatListItem } from '@beeline/api-contract/phone';
 import { threadWorkMark, type ChatListCorner } from '@beeline/api-contract/phone';
 import { threadListLabel } from '@/ui/screens/thread/thread-status';
 import {

@@ -1,4 +1,4 @@
-import type { ChatListItem, RoomViewMessage } from '@beeline/buzz-client';
+import type { ChatListItem, RoomViewMessage } from '@beeline/api-contract/phone';
 import type { PushLevel } from '@beeline/api-contract/phone';
 
 /** Apply the same message tiers to native desktop notifications. */

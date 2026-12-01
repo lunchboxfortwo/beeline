@@ -8,7 +8,7 @@ vi.mock('react-native', () => ({ View: 'View', Platform: { OS: 'web' } }));
 vi.mock('expo-haptics', () => ({ notificationAsync: vi.fn(), selectionAsync: vi.fn(), NotificationFeedbackType: {} }));
 vi.mock('expo-router', () => ({ router: { push: vi.fn(), back: vi.fn(), canGoBack: () => true, replace: vi.fn() } }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
-vi.mock('@/sync/transport', () => ({ BuzzRigTransport: class {} }));
+vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/buzz/use-text-draft', () => ({ useTextDraft: () => ['', vi.fn(), {}] }));
 vi.mock('@/buzz/room-list-new-corner', () => ({ alertCornerOpenFailure: vi.fn() }));
 vi.mock('@/buzz/message-corner-forward', () => ({

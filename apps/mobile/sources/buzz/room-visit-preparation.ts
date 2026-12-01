@@ -1,4 +1,4 @@
-import { isChatListView, isRoomView, isWorkspaceView, type RoomView } from '@beeline/buzz-client';
+import { isChatListView, isRoomView, isWorkspaceView, type RoomView } from '@beeline/api-contract/phone';
 import { clientResetGeneration } from '@/sync/client-reset';
 import { sharedChatLinkStore } from './chat-link-store';
 import { identityScope } from './identity-records';

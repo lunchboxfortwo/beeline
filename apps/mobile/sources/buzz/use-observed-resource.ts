@@ -3,7 +3,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { getWorkbenchSource } from '@/buzz/workbench-source';
 import { subscribeClientReset } from '@/sync/client-reset';
-import type { RoomViewAgentTurn, RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomViewAgentTurn, RoomViewMessage } from '@beeline/api-contract/phone';
 import type { ConnectorInstallState } from './workbench';
 
 type Snapshot<T> = { data: T | undefined; loading: boolean; error: string | null; installMissing?: boolean; successVersion: number };
@@ -133,7 +133,6 @@ export function observeRoomResource(
 ) {
   return (invalidate: () => void, refresh: () => void) => {
     return sharedLiveConnection().register([{ '#h': [roomId] }], (event) => {
-      if (!('monolithLive' in event)) return;
       const live = event.monolithLive;
       if (!('roomId' in live) || live.roomId !== roomId) return;
       if (live.type === 'message-delta') {
@@ -159,8 +158,7 @@ export function useInstallObserver(workspaceId: string, connectorId: string | un
       },
       subscribe: async (invalidate, refresh) =>
         sharedLiveConnection().register([], (event) => {
-          if (!('monolithLive' in event)) return;
-          const live = event.monolithLive;
+              const live = event.monolithLive;
           if (live.type === 'resource-change' && live.resource === 'install' &&
               live.resourceId === connectorId) void invalidate();
           else if (live.type === 'invalidate' && live.roomId === '' &&

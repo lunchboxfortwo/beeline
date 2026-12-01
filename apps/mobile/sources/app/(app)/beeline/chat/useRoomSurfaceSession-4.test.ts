@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { useRoomMessageStore } from '@/buzz/room-message-store';
 import BuzzChat from './[channelId]';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { type RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 
 
@@ -96,7 +96,7 @@ it('shows a list-delivered reply after background cache eviction without waiting
   const reply = { type: 'message-delta' as const, roomId: 'room-a', message };
   const finish = { type: 'turn-delta' as const, roomId: 'room-a', turn: { ...working, status: 'complete' as const }, agentState: null };
   let list = { workspace: {}, viewer: view.viewer.identity, chats: [{ room: view.room, agentState: 'working' }],
-    watchFilters: [], truncated: false } as unknown as import('@beeline/buzz-client').ChatListView;
+    watchFilters: [], truncated: false } as unknown as import('@beeline/api-contract/phone').ChatListView;
   await act(async () => {
     publishPhoneLiveEvent(reply);
     // The deck received this same server-projected message while hidden.

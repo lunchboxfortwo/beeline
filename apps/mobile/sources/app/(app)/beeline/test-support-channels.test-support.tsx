@@ -5,14 +5,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  RoomViewHttpError,
-  type ChatListItem,
-  type ChatListView,
-  type WorkspaceListView,
-} from '@beeline/buzz-client';
+import { RoomViewHttpError } from '@/sync/transport/room-view-client';
+import type { ChatListItem, ChatListView, WorkspaceListView } from '@beeline/api-contract/phone';
 
-import type { MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
+import type { MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 
 import BuzzChannels from './channels';
 
@@ -425,17 +421,13 @@ vi.mock('@/sync/transport/monolith-operation', () => ({
 }));
 
 vi.mock('@/sync/transport', () => ({
-  BuzzRigTransport: class {
-    async ensureClient() {
-      return {
-        surfaceSubscribe: async (
-          filters: readonly { readonly '#h'?: readonly string[] }[],
-          listener: (event: MonolithSurfaceEvent) => void,
-        ) => {
-          deck.subscriptions.push({ filters, emit: listener });
-          return () => undefined;
-        },
-      };
+  MonolithRigTransport: class {
+    async surfaceSubscribe(
+      filters: readonly { readonly '#h'?: readonly string[] }[],
+      listener: (event: MonolithSurfaceEvent) => void,
+    ) {
+      deck.subscriptions.push({ filters, emit: listener });
+      return () => undefined;
     }
     reconnectLive() {
       deck.reconnects += 1;
@@ -493,13 +485,13 @@ vi.mock('@/sync/transport/live-connection', async () => {
   };
 });
 
-vi.mock('@/sync/transport/room-view-client', async () => ({
-  isRoomViewTimeoutError: (
-    await vi.importActual<typeof import('@/sync/transport/room-view-client')>(
-      '@/sync/transport/room-view-client',
-    )
-  ).isRoomViewTimeoutError,
-  RoomViewClient: class {
+vi.mock('@/sync/transport/room-view-client', async () => {
+  const actual = await vi.importActual<typeof import('@/sync/transport/room-view-client')>(
+    '@/sync/transport/room-view-client',
+  );
+  return {
+    RoomViewHttpError: actual.RoomViewHttpError,
+    RoomViewClient: class {
     async workspaces(): Promise<WorkspaceListView> {
       deck.workspaceReads += 1;
       if (deck.useRealWorkspaceRead) {
@@ -527,7 +519,8 @@ vi.mock('@/sync/transport/room-view-client', async () => ({
       return deck.chatsResponse as ChatListView;
     }
   },
-}));
+  };
+});
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

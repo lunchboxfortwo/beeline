@@ -83,7 +83,7 @@ for _ in {1..180}; do
 done
 curl -fsS "http://127.0.0.1:$LATENCY_RIG_PORT/healthz" >/dev/null
 # Build all mobile SDK entry points before Metro on a fresh checkout.
-npx turbo run build --filter=@beeline/buzz-client... --filter=@beeline/nostr... --filter=@beeline/api-contract... >"$output/sdk-build.log" 2>&1
+npx turbo run build --filter=@beeline/nostr... --filter=@beeline/api-contract... >"$output/sdk-build.log" 2>&1
 mkdir -p "$GRADLE_USER_HOME/init.d"
 cat > "$GRADLE_USER_HOME/gradle.properties" <<'PROPERTIES'
 org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g

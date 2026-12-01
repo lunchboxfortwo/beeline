@@ -3,7 +3,7 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
+import type { MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 
 // These fixtures exercise the negotiated legacy compatibility path. The actual
 // router owner/negotiation path has independent integration coverage.
@@ -229,7 +229,7 @@ vi.mock('@/sync/transport/room-view-client', () => ({
   },
 }));
 vi.mock('@/sync/transport', () => ({
-  BuzzRigTransport: class {
+  MonolithRigTransport: class {
     createHumanCorner = createHumanCorner;
     async surfaceSubscribe(_filters: unknown, listener: (event: MonolithSurfaceEvent) => void) {
       workspaceLive.listeners.add(listener);

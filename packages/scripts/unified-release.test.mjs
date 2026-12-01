@@ -45,7 +45,6 @@ for (const path of [
   'apps/mobile/sources/components/buzz/room-list-row.ts',
   'apps/mobile/assets/icon.png',
   'packages/api-contract/src/index.ts',
-  'packages/buzz-client/src/index.ts',
   'packages/design-tokens/src/index.ts',
   'packages/nostr/src/index.ts',
   'apps/mobile/index.ts',
@@ -328,7 +327,7 @@ test('website and desktop release workflows build @beeline/design-tokens with th
     ['desktop build', desktopSteps],
     ['mac-desktop build', macDesktopSteps],
   ]) {
-    const sharedBuild = steps.find(step => typeof step.run === 'string' && step.run.includes('@beeline/buzz-client'));
+    const sharedBuild = steps.find(step => typeof step.run === 'string' && step.run.includes('@beeline/api-contract'));
     assert.ok(sharedBuild, `${label} has a shared-package build step`);
     assert.match(sharedBuild.run, /npm run build -w @beeline\/design-tokens\b/, `${label} builds @beeline/design-tokens`);
   }

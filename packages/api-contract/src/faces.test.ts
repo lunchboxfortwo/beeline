@@ -6,6 +6,7 @@ import {
   agentHandleFromName,
   assignSeededAgentIdentity,
   defaultFaceForSeed,
+  isReasonableAgentName,
   seededAgentName,
   seededFaceOrder,
   uniqueAgentHandle,
@@ -32,10 +33,14 @@ describe('the seeded animal vocabulary', () => {
   it('names every animal with a name the server would accept', () => {
     for (const face of FACE_IDS) {
       for (const name of FACE_NAMES[face]) {
-        expect(name).toMatch(REASONABLE_NAME);
-        expect(name.length).toBeLessThanOrEqual(32);
+        expect(isReasonableAgentName(name)).toBe(true);
       }
     }
+    expect(isReasonableAgentName('Quiet Keeper')).toBe(true);
+    expect(isReasonableAgentName('ox-prime 2')).toBe(true);
+    expect(isReasonableAgentName('')).toBe(false);
+    expect(isReasonableAgentName('1234')).toBe(false);
+    expect(isReasonableAgentName('a'.repeat(33))).toBe(false);
   });
 
   it('orders the twelve stably per key, and not alphabetically', () => {

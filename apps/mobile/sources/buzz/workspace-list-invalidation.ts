@@ -1,9 +1,7 @@
-import type { NostrEvent } from '@beeline/nostr';
-import type { MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
+import type { MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 
 /** Only changes that can alter the server-owned Workspace list. */
-export function invalidatesWorkspaceList(event: NostrEvent | MonolithSurfaceEvent): boolean {
-  if (!('monolithLive' in event)) return [9000, 9001, 9007].includes(event.kind);
+export function invalidatesWorkspaceList(event: MonolithSurfaceEvent): boolean {
   const live = event.monolithLive;
   return live.type === 'workspace-changed' ||
     (live.type === 'invalidate' && live.roomId === '' &&

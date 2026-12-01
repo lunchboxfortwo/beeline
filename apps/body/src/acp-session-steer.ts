@@ -214,9 +214,9 @@ export function acpClientHandleMessage(ctx: AcpClient, msg: Record<string, unkno
       )
         ctx.promptDeliveries.get(params.sessionId)?.invalidate();
       // Harness-advertised slash commands/skills: captured here so the daemon
-      // can republish them as the agent's durable command list (see
-      // `agent-commands.ts` in buzz-client). Arrival is adapter-driven — all
-      // shipped adapters push it at session start and on mid-session change.
+      // can republish them as the agent's durable command list. Arrival is
+      // adapter-driven — all shipped adapters push it at session start and on
+      // mid-session change.
       if (params.update.sessionUpdate === 'usage_update') {
         const usage = parseAcpUsage(params.update, ctx.sessionUsage.get(params.sessionId));
         if (usage) {

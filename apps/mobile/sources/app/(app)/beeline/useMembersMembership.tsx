@@ -1,10 +1,10 @@
 import { useRef } from 'react';
 import { router } from 'expo-router';
-import type { Identity } from '@beeline/buzz-client';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import { navigateToRoom } from '@/buzz/corner-navigation';
 import { prefetchDirectMessageOpen, prefetchRoomOpen } from '@/push/push-room-prefetch';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 
 export function useAgentProfileMessage(
   identity: Identity | null,
@@ -19,7 +19,7 @@ export function useAgentProfileMessage(
     prefetchDirectMessageOpen(workspaceId, pubkey);
     setError(null);
     try {
-      const room = await new BuzzRigTransport(identity).resolveDirectMessage(workspaceId, pubkey);
+      const room = await new MonolithRigTransport(identity).resolveDirectMessage(workspaceId, pubkey);
       prefetchRoomOpen(room.channelId);
       navigateToRoom(router, room.channelId);
     } catch (reason) {

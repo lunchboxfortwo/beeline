@@ -3,7 +3,8 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { RoomViewHttpError, type ChatListView, type RoomView, type RoomViewMessage } from '@beeline/buzz-client';
+import { RoomViewHttpError } from '@/sync/transport/room-view-client';
+import type { ChatListView, RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
 import * as runtimeConfig from '@/buzz/runtime-config';
 import * as roomViewClient from '@/sync/transport/room-view-client';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';

@@ -6,16 +6,24 @@
  * Web build (browser and Tauri): localStorage. Native: expo-secure-store.
  */
 
-import {
-  loadIdentityFromNsec,
-  identityNpub,
-  type Identity,
-} from '@beeline/buzz-client';
+import { decodeNsec, getPublicKey } from '@beeline/nostr';
 import * as SecureStore from 'expo-secure-store';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { monolithSession } from '@/auth/monolith-session';
 import { webStringStorage, type BrowserStringStorage } from '@/sync/browser-string-storage';
 import { webRuntimeStorage } from '@/utils/web-storage';
+
+export interface Identity {
+  secretKey: Uint8Array;
+  publicKey: string;
+  name?: string;
+}
+
+function loadIdentityFromNsec(nsec: string, name?: string): Identity {
+  const secretKey = decodeNsec(nsec);
+  const publicKey = getPublicKey(secretKey);
+  return name ? { secretKey, publicKey, name } : { secretKey, publicKey };
+}
 
 // SecureStore on Android requires keys matching [A-Za-z0-9._-]+
 const BUZZ_NSEC_KEY = 'buzzy.identity.nsec';
@@ -50,10 +58,6 @@ async function secretRemoveAt(key: string): Promise<void> {
     return;
   }
   await SecureStore.deleteItemAsync(key, NSEC_STORAGE_OPTIONS);
-}
-
-async function secretRemove(): Promise<void> {
-  await secretRemoveAt(BUZZ_NSEC_KEY);
 }
 
 /** A warm cache may render synchronously only for the current in-memory account. */
@@ -92,12 +96,10 @@ export async function clearPendingGitHubIdentity(): Promise<void> {
 
 /** Forget the stored identity (logout). */
 export async function clearBuzzIdentity(): Promise<void> {
-  await Promise.all([secretRemove(), secretRemoveAt(PENDING_GITHUB_NSEC_KEY)]);
+  await Promise.all([secretRemoveAt(BUZZ_NSEC_KEY), secretRemoveAt(PENDING_GITHUB_NSEC_KEY)]);
 }
 
 /** The server origin every Room and Workspace surface reads from. */
 export async function getEffectiveRelayUrl(): Promise<string> {
   return getBuzzRuntimeConfig().monolithUrl;
 }
-
-export { identityNpub };

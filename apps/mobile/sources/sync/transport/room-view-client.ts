@@ -1,29 +1,25 @@
-import { RoomViewHttpError, type RoomViewClientOptions } from '@beeline/buzz-client';
 import {
   readAgentVoiceCatalog,
   readAgentVoicePreview,
   readAgentDetailView,
-  readAgentPairingClaimView,
   readChatListView,
   readCornerListView,
   readInviteView,
   readMessageSearchView,
   readMessageLinkView,
   readChatLinksView,
-  readRoomHistoryOutline,
   readRoomHistoryView,
   readRoomView,
   readWorkspaceListView,
   readWorkspaceMemberListView,
   readWorkspaceView,
+  type PhoneOperationMap,
   type SurfaceReader,
   type AgentDetailView,
-  type AgentPairingClaimView,
   type ChatListView,
   type CornerListView,
   type InviteView,
   type MessageSearchView,
-  type RoomHistoryOutline,
   type RoomHistoryView,
   type RoomView,
   type RoomViewMessage,
@@ -32,112 +28,19 @@ import {
   type WorkspaceMemberListView,
   type WorkspaceView,
 } from '@beeline/api-contract/phone';
-import { MonolithRequestTimeoutError, MONOLITH_REQUEST_TIMEOUT_MS } from '@/auth/monolith-session';
+import type { Identity } from '@/auth/buzz-identity-storage';
+import { MONOLITH_REQUEST_TIMEOUT_MS } from '@/auth/monolith-session';
 import { markRoomOpen } from '@/buzz/room-open-trace';
 import { sharedLiveConnection } from './live-connection';
-import { PhoneSocketError } from './phone-socket-error';
-import type { PhoneOperationMap } from '@beeline/api-contract/phone';
+import { PhoneSocketError, RoomViewHttpError } from './phone-socket-error';
+export { RoomViewHttpError };
 import { stampRoomMessageRows } from '@/buzz/room-store';
 import { currentSurfaceStamp } from '@/buzz/surface-clock';
 
-export { RoomViewHttpError };
-
-/** A bounded deadline fired before the server answered the phone's read. */
-export function isRoomViewTimeoutError(error: unknown): boolean {
-  if (error instanceof MonolithRequestTimeoutError) return true;
-  if (error instanceof RoomViewHttpError) {
-    return error.code === 'timeout' || error.code === 'surface_request_timed_out';
-  }
-  return false;
-}
-
-type Guard<T> = SurfaceReader<T>;
-
-class MonolithRoomViewClient {
-  resolveMessageLink(messageId: string) {
-    return this.get('resolveMessageLink', { messageId }, readMessageLinkView);
-  }
-  resolveChatLinks(roomId: string, tokens: readonly string[]) {
-    return this.get('resolveChatLinks', { roomId, tokens: [...tokens] }, readChatLinksView);
-  }
-  workspaces(): Promise<WorkspaceListView> { return this.get('readWorkspaces', {}, readWorkspaceListView); }
-  workspace(workspaceId: string): Promise<WorkspaceView> {
-    return this.get('readWorkspace', { workspaceId }, readWorkspaceView);
-  }
-  workspaceMembers(workspaceId: string, query: WorkspaceMemberListQuery = {}): Promise<WorkspaceMemberListView> {
-    return this.get('readWorkspaceMembers', { workspaceId, ...query }, readWorkspaceMemberListView);
-  }
-  agent(workspaceId: string, agentId: string, workCursor?: string): Promise<AgentDetailView> {
-    return this.get('readAgent', { workspaceId, agentId, workCursor }, readAgentDetailView);
-  }
-  agentVoices(workspaceId: string, agentId: string, roomId?: string) {
-    return this.get('readAgentVoices', { workspaceId, agentId, roomId }, readAgentVoiceCatalog);
-  }
-  setAgentVoice(workspaceId: string, agentId: string, voiceId: string) {
-    return this.checked('saveAgentVoice', { workspaceId, agentId, voiceId }, readAgentVoiceCatalog);
-  }
-  previewAgentVoice(workspaceId: string, agentId: string, voiceId: string) {
-    return this.checked('previewAgentVoice', { workspaceId, agentId, voiceId }, readAgentVoicePreview);
-  }
-  chats(workspaceId: string): Promise<ChatListView> {
-    return this.get('readChats', { workspaceId }, readChatListView);
-  }
-  room(roomId: string): Promise<RoomView> { return this.get('readRoom', { roomId }, readRoomView); }
-  corners(roomId: string, options: { readonly archived?: boolean; readonly before?: string; readonly openBefore?: string } = {}): Promise<CornerListView> {
-    return this.get('readCorners', { roomId, ...options }, readCornerListView);
-  }
-  history(roomId: string, before?: { createdAt: number; id: string }): Promise<RoomHistoryView> {
-    return this.get('readHistory', { roomId, before }, readRoomHistoryView);
-  }
-  historyAfter(roomId: string, messageId: string): Promise<RoomHistoryView> {
-    return this.get('readHistoryAfter', { roomId, messageId }, readRoomHistoryView);
-  }
-  historyAround(roomId: string, messageId: string): Promise<RoomHistoryView> {
-    return this.get('readHistoryAround', { roomId, messageId }, readRoomHistoryView);
-  }
-  outline(roomId: string, timeZone: string): Promise<RoomHistoryOutline> {
-    return this.get('readHistoryOutline', { roomId, timeZone }, readRoomHistoryOutline);
-  }
-  searchMessages(workspaceId: string, query: string, before?: string, signal?: AbortSignal): Promise<MessageSearchView> {
-    return this.get('searchMessages', { workspaceId, query, before }, readMessageSearchView, signal);
-  }
-  invite(token: string): Promise<InviteView> { return this.checked('resolveInvite', { token }, readInviteView); }
-  claimAgentPairing(code: string): Promise<AgentPairingClaimView> {
-    return this.checked('claimAgentPairing', { code }, readAgentPairingClaimView);
-  }
-  abandonAgentPairing(): Promise<never> {
-    return Promise.reject(new Error('Pairing abandon is not available on the phone API'));
-  }
-  markRead(roomId: string, messageId: string): Promise<void> { return this.request('markRead', { roomId, messageId }).then(() => undefined); }
-  markUnread(roomId: string, messageId: string): Promise<void> { return this.request('markUnread', { roomId, messageId }).then(() => undefined); }
-
-  private get<Name extends keyof PhoneOperationMap, T>(name: Name, input: PhoneOperationMap[Name]['input'], guard: Guard<T>, signal?: AbortSignal): Promise<T> {
-    return this.checked(name, input, guard, signal);
-  }
-  private async checked<Name extends keyof PhoneOperationMap, T>(name: Name, input: PhoneOperationMap[Name]['input'], guard: Guard<T>, signal?: AbortSignal): Promise<T> {
-    const value = await this.request(name, input, signal);
-    if (name === 'readRoom') markRoomOpen('wire-body');
-    const projected = guard(value);
-    if (projected === null) throw new RoomViewHttpError(502, 'invalid_surface_response');
-    return projected;
-  }
-  private async request<Name extends keyof PhoneOperationMap>(name: Name, input: PhoneOperationMap[Name]['input'], signal?: AbortSignal): Promise<PhoneOperationMap[Name]['output']> {
-    try {
-      const result = await sharedLiveConnection().request(name, input, { signal, timeoutMs: MONOLITH_REQUEST_TIMEOUT_MS,
- });
-      if (name === 'readRoom') markRoomOpen('wire-headers');
-      return result;
-    } catch (error) {
-      if (error instanceof PhoneSocketError) throw new RoomViewHttpError(error.status, error.code);
-      throw error;
-    }
-  }
-}
-
-/** A push can begin this read before the Room identity/relay setup completes. */
-export function readPushedMonolithRoom(roomId: string): Promise<RoomView> {
-  return new MonolithRoomViewClient().room(roomId);
-}
+type RoomViewClientOptions = {
+  readonly baseUrl: string;
+  readonly identity: Pick<Identity, 'secretKey' | 'publicKey'>;
+};
 
 /** A Room or history response keeps its read-start clock for live identity and viewer state. */
 function stamped<T>(read: Promise<T>, stamp = currentSurfaceStamp()): Promise<T> {
@@ -151,70 +54,57 @@ function stamped<T>(read: Promise<T>, stamp = currentSurfaceStamp()): Promise<T>
   });
 }
 
-/** Stable read seam over the monolith reader. */
 export class RoomViewClient {
-  private readonly implementation = new MonolithRoomViewClient();
-  // Callers still describe their relay and identity; the monolith reader authenticates itself.
-  constructor(_options: RoomViewClientOptions) {}
+  constructor(_options?: RoomViewClientOptions) {}
+
   resolveMessageLink(messageId: string) {
-    return this.implementation.resolveMessageLink(messageId);
+    return this.checked('resolveMessageLink', { messageId }, readMessageLinkView);
   }
   resolveChatLinks(roomId: string, tokens: readonly string[]) {
-    return this.implementation.resolveChatLinks(roomId, tokens);
+    return this.checked('resolveChatLinks', { roomId, tokens: [...tokens] }, readChatLinksView);
   }
-  workspaces() {
-    return this.implementation.workspaces();
+  workspaces(): Promise<WorkspaceListView> {
+    return this.checked('readWorkspaces', {}, readWorkspaceListView);
   }
-  workspace(id: string) {
-    return this.implementation.workspace(id);
+  workspace(workspaceId: string): Promise<WorkspaceView> {
+    return this.checked('readWorkspace', { workspaceId }, readWorkspaceView);
   }
-  workspaceMembers(id: string, query?: WorkspaceMemberListQuery) {
-    return this.implementation.workspaceMembers(id, query);
+  workspaceMembers(workspaceId: string, query: WorkspaceMemberListQuery = {}): Promise<WorkspaceMemberListView> {
+    return this.checked('readWorkspaceMembers', { workspaceId, ...query }, readWorkspaceMemberListView);
   }
-  agent(workspaceId: string, agentId: string, workCursor?: string) {
-    return this.implementation.agent(workspaceId, agentId, workCursor);
+  agent(workspaceId: string, agentId: string, workCursor?: string): Promise<AgentDetailView> {
+    return this.checked('readAgent', { workspaceId, agentId, workCursor }, readAgentDetailView);
   }
   agentVoices(workspaceId: string, agentId: string, roomId?: string) {
-    return this.implementation.agentVoices(workspaceId, agentId, roomId);
+    return this.checked('readAgentVoices', { workspaceId, agentId, roomId }, readAgentVoiceCatalog);
   }
   setAgentVoice(workspaceId: string, agentId: string, voiceId: string) {
-    return this.implementation.setAgentVoice(workspaceId, agentId, voiceId);
+    return this.checked('saveAgentVoice', { workspaceId, agentId, voiceId }, readAgentVoiceCatalog);
   }
-  previewAgentVoice(
-    workspaceId: string,
-    agentId: string,
-    voiceId: string,
-  ) {
-    return this.implementation.previewAgentVoice(workspaceId, agentId, voiceId);
+  previewAgentVoice(workspaceId: string, agentId: string, voiceId: string) {
+    return this.checked('previewAgentVoice', { workspaceId, agentId, voiceId }, readAgentVoicePreview);
   }
-  chats(id: string) {
-    return this.implementation.chats(id);
+  chats(workspaceId: string): Promise<ChatListView> {
+    return this.checked('readChats', { workspaceId }, readChatListView);
   }
-  room(id: string) {
-    return stamped(this.implementation.room(id));
+  room(roomId: string): Promise<RoomView> {
+    return stamped(this.checked('readRoom', { roomId }, readRoomView));
   }
   /** `before` is an archived page's `nextArchived` cursor. */
   corners(
-    id: string,
-    options?: {
-      readonly archived?: boolean;
-      readonly before?: string;
-      readonly openBefore?: string;
-    },
-  ) {
-    return this.implementation.corners(id, options);
+    roomId: string,
+    options: { readonly archived?: boolean; readonly before?: string; readonly openBefore?: string } = {},
+  ): Promise<CornerListView> {
+    return this.checked('readCorners', { roomId, ...options }, readCornerListView);
   }
-  history(id: string, before?: { createdAt: number; id: string }) {
-    return stamped(this.implementation.history(id, before));
+  history(roomId: string, before?: { createdAt: number; id: string }): Promise<RoomHistoryView> {
+    return stamped(this.checked('readHistory', { roomId, before }, readRoomHistoryView));
   }
-  historyAfter(id: string, messageId: string): Promise<RoomHistoryView> {
-    return stamped(this.implementation.historyAfter(id, messageId));
+  historyAfter(roomId: string, messageId: string): Promise<RoomHistoryView> {
+    return stamped(this.checked('readHistoryAfter', { roomId, messageId }, readRoomHistoryView));
   }
-  historyAround(id: string, messageId: string): Promise<RoomHistoryView> {
-    return stamped(this.implementation.historyAround(id, messageId));
-  }
-  outline(id: string, timeZone: string): Promise<RoomHistoryOutline | null> {
-    return this.implementation.outline(id, timeZone);
+  historyAround(roomId: string, messageId: string): Promise<RoomHistoryView> {
+    return stamped(this.checked('readHistoryAround', { roomId, messageId }, readRoomHistoryView));
   }
   searchMessages(
     workspaceId: string,
@@ -222,21 +112,51 @@ export class RoomViewClient {
     before?: string,
     signal?: AbortSignal,
   ): Promise<MessageSearchView | null> {
-    return this.implementation.searchMessages(workspaceId, query, before, signal);
+    return this.checked('searchMessages', { workspaceId, query, before }, readMessageSearchView, signal);
   }
-  invite(token: string) {
-    return this.implementation.invite(token);
-  }
-  claimAgentPairing(code: string) {
-    return this.implementation.claimAgentPairing(code);
-  }
-  abandonAgentPairing(_code: string) {
-    return this.implementation.abandonAgentPairing();
+  invite(token: string): Promise<InviteView> {
+    return this.checked('resolveInvite', { token }, readInviteView);
   }
   markRead(roomId: string, messageId: string): Promise<void> {
-    return this.implementation.markRead(roomId, messageId);
+    return this.request('markRead', { roomId, messageId }).then(() => undefined);
   }
   markUnread(roomId: string, messageId: string): Promise<void> {
-    return this.implementation.markUnread(roomId, messageId);
+    return this.request('markUnread', { roomId, messageId }).then(() => undefined);
   }
+
+  private async checked<Name extends keyof PhoneOperationMap, T>(
+    name: Name,
+    input: PhoneOperationMap[Name]['input'],
+    guard: SurfaceReader<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const value = await this.request(name, input, signal);
+    if (name === 'readRoom') markRoomOpen('wire-body');
+    const projected = guard(value);
+    if (projected === null) throw new RoomViewHttpError(502, 'invalid_surface_response');
+    return projected;
+  }
+
+  private async request<Name extends keyof PhoneOperationMap>(
+    name: Name,
+    input: PhoneOperationMap[Name]['input'],
+    signal?: AbortSignal,
+  ): Promise<PhoneOperationMap[Name]['output']> {
+    try {
+      const result = await sharedLiveConnection().request(name, input, {
+        signal,
+        timeoutMs: MONOLITH_REQUEST_TIMEOUT_MS,
+      });
+      if (name === 'readRoom') markRoomOpen('wire-headers');
+      return result;
+    } catch (error) {
+      if (error instanceof PhoneSocketError) throw new RoomViewHttpError(error.status, error.code);
+      throw error;
+    }
+  }
+}
+
+/** A push can begin this read before the Room identity/relay setup completes. */
+export function readPushedMonolithRoom(roomId: string): Promise<RoomView> {
+  return new RoomViewClient().room(roomId);
 }

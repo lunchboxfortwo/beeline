@@ -28,3 +28,13 @@ export function isPhoneSocketTransportError(error: unknown): boolean {
   return typeof error === 'object' && error !== null &&
     'socketRequest' in error && error.socketRequest === true;
 }
+
+export class RoomViewHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(`Room view request failed (${status} ${code})`);
+    this.name = 'RoomViewHttpError';
+  }
+}

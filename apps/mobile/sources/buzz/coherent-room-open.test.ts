@@ -1,13 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  SurfaceResponseCache,
-  isChatListView,
-  isRoomView,
-  type ChatListView,
-  type RoomView,
-  type RoomViewAgentTurn,
-  type RoomViewMessage,
-} from '@beeline/buzz-client';
+import { SurfaceResponseCache } from '@/buzz/surface-registry';
+import { isChatListView, isRoomView, type ChatListView, type RoomView, type RoomViewAgentTurn, type RoomViewMessage } from '@beeline/api-contract/phone';
 import { clientResetGeneration, resetClientState } from '@/sync/client-reset';
 import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
 import { identityScope } from './identity-records';

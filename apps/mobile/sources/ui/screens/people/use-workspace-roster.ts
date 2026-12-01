@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { isWorkspaceView, type Identity, type WorkspaceView } from '@beeline/buzz-client';
+import { isWorkspaceView, type WorkspaceView } from '@beeline/api-contract/phone';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { appErrorCopy, appReadErrorCopy } from '@/buzz/app-error-copy';
 import { currentSurfaceStamp } from '@/buzz/surface-clock';

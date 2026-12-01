@@ -1,5 +1,6 @@
 import { Redirect, router, useLocalSearchParams, type Href } from 'expo-router';
-import type { AgentDetailView, AgentModelConfigInput, AgentModelConfigOption, WorkspaceView } from '@beeline/buzz-client';
+import type { AgentDetailView, AgentModelConfigOption, WorkspaceView } from '@beeline/api-contract/phone';
+import type { AgentModelConfigInput } from '@/buzz/agent-model-picker';
 import { defaultAgentPersona } from '@/buzz/agent-persona';
 import { effortConfigAxis } from '@/buzz/agent-model-picker';
 import { MembersScreen } from '@/ui/screens/members/MembersScreen';

@@ -18,7 +18,7 @@ const config = getSentryExpoConfig(__dirname, {
 // Local release legs share Squire with other capped workers.
 if (process.env.BEELINE_LOCAL_RELEASE === 'true') config.maxWorkers = 2;
 
-// @beeline/buzz-client and @beeline/nostr are file: symlinks to ../../packages/*.
+// @beeline/api-contract and @beeline/nostr are file: symlinks to ../../packages/*.
 // Metro must (a) follow symlinks, (b) watch the real package dirs, and
 // (c) resolve their transitive deps from root node_modules.
 config.resolver.unstable_enableSymlinks = true;

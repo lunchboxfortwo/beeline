@@ -140,8 +140,7 @@ export function useChatMembershipActions({
     const previousName = roomSurface?.room.name;
     applyRoomName(name);
     try {
-      const client = await transport.ensureClient();
-      await client.renameChannel(decodedId, name);
+      await transport.renameChannel(decodedId, name);
       clearSubmitted();
       setRenameEditing(false);
       setRoomActionsVisible(false);

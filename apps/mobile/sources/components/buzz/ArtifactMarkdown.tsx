@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { fetchArtifactText, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';

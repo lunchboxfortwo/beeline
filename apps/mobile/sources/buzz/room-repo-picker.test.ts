@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  dedupeRepoCandidates,
   explainMissingRepo,
   filterRepoCandidates,
   githubRepositoryLinkagePlan,
@@ -11,7 +10,6 @@ import {
   matchesRepoQuery,
   repoOwnerFromCandidate,
   repoShortName,
-  roomRepoChipLabel,
 } from './room-repo-picker';
 
 const installation = {
@@ -191,24 +189,6 @@ describe('groupRepoCandidatesByOwner', () => {
   });
 });
 
-describe('dedupeRepoCandidates', () => {
-  it('dedupes by key, keeping the first-seen name, sorted by name', () => {
-    const result = dedupeRepoCandidates([
-      { key: 'k2', name: 'zeta', remote: 'git://example.com/zeta' },
-      { key: 'k1', name: 'alpha', remote: 'git://example.com/alpha' },
-      { key: 'k1', name: 'alpha-dupe', remote: 'git://example.com/alpha' },
-    ]);
-    expect(result).toEqual([
-      { key: 'k1', name: 'alpha', remote: 'git://example.com/alpha' },
-      { key: 'k2', name: 'zeta', remote: 'git://example.com/zeta' },
-    ]);
-  });
-
-  it('drops entries with no key', () => {
-    expect(dedupeRepoCandidates([{ key: '', name: 'nope' }])).toEqual([]);
-  });
-});
-
 describe('matchesRepoQuery / filterRepoCandidates', () => {
   const candidates = [
     { key: 'k1', name: 'acme/widget', remote: 'git@github.com:acme/widget.git' },
@@ -263,22 +243,6 @@ describe('githubFullNameFromInput', () => {
   it('rejects non-GitHub and prose inputs', () => {
     expect(githubFullNameFromInput('https://example.com/acme/widget')).toBeNull();
     expect(githubFullNameFromInput('please use acme/widget')).toBeNull();
-  });
-});
-
-describe('roomRepoChipLabel', () => {
-  it('returns the binding name for a bound Room', () => {
-    expect(roomRepoChipLabel({ binding: { key: 'k', name: 'widget', localOnly: false } })).toBe(
-      'widget',
-    );
-  });
-
-  it('returns null for a chat-only Room', () => {
-    expect(roomRepoChipLabel(null)).toBeNull();
-  });
-
-  it('returns null for a blank name', () => {
-    expect(roomRepoChipLabel({ binding: { key: 'k', name: '  ', localOnly: false } })).toBeNull();
   });
 });
 

@@ -3,13 +3,9 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { Platform } from 'react-native';
 import * as Updates from 'expo-updates';
 import { router } from 'expo-router';
-import {
-  fallbackPersonName,
-  personHandle,
-  isWorkspaceListView,
-  isWorkspaceView,
-  type Identity,
-} from '@beeline/buzz-client';
+import { fallbackPersonName, personHandle } from '@/buzz/person-name';
+import { isWorkspaceListView, isWorkspaceView } from '@beeline/api-contract/phone';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import type { PushLevel } from '@beeline/api-contract/phone';
 import { checkNativeUpdate, reloadNativeUpdate } from '@/hooks/useUpdates';
 import { appErrorCopy } from '@/buzz/app-error-copy';
@@ -31,7 +27,7 @@ import {
 } from '@/buzz/managed-identity-surface';
 import { useSurfaceSnapshot } from '@/buzz/use-shared-surface';
 import { pickAndUploadAvatar } from '@/buzz/avatar-upload';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import {
   getBuzzPushEnabled,
@@ -283,9 +279,7 @@ export function useYouSettings({
     try {
       let avatar = '';
       if (!remove) {
-        const picked = await pickAndUploadAvatar(
-          await new BuzzRigTransport(identity).ensureClient(),
-        );
+        const picked = await pickAndUploadAvatar(new MonolithRigTransport(identity));
         if (!picked) return;
         avatar = picked;
       }
@@ -338,7 +332,7 @@ export function useYouSettings({
     try {
       const current = identity ?? (await loadBuzzIdentity());
       if (!current) throw new Error('identity unavailable');
-      await new BuzzRigTransport(current).deleteAccount();
+      await new MonolithRigTransport(current).deleteAccount();
       await Promise.all([
         monolithSession.clear(),
         clearBuzzIdentity(),

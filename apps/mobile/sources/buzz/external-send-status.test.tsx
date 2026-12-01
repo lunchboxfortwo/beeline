@@ -6,7 +6,7 @@ import { beelineThemes } from '@beeline/design-tokens';
 import { selectComposerAckPresentation, type PendingComposerAck } from './room-indicators';
 import { useComposerAckExpiry } from './use-composer-ack-expiry';
 import { isAgentTurnActive } from './agent-presence';
-import type { RoomViewAgentTurn } from '@beeline/buzz-client';
+import type { RoomViewAgentTurn } from '@beeline/api-contract/phone';
 
 vi.mock('react-native', () => ({ Text: 'Text', View: 'View' }));
 vi.mock('tamagui', () => ({ XStack: 'XStack', YStack: 'YStack' }));

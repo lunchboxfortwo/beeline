@@ -2,11 +2,11 @@ import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { BuzzRigTransport } from '@/sync/transport';
+import type { MonolithRigTransport } from '@/sync/transport';
 const reset = vi.hoisted(() => ({ generation: 0 }));
 
 vi.mock('./surface-storage', async () => {
-  const { SurfaceResponseCache } = await import('@beeline/buzz-client');
+  const { SurfaceResponseCache } = await import('@/buzz/surface-registry');
   const { SurfaceRegistry } = await import('./surface-registry');
   return {
     mobileSurfaceCache: new SurfaceRegistry(new SurfaceResponseCache({ get: async () => null, set: async () => {}, remove: async () => {} })),
@@ -58,7 +58,7 @@ it('shows the latest stored catalog while GitHub is pending, then updates the op
   await writeGitHubAccess(scope, access('older-local-copy'));
   const fresh = deferred<GitHubAccessView>();
   const request = vi.fn(({ refresh }: { refresh?: boolean }) => refresh ? fresh.promise : Promise.resolve(access('milo')));
-  const transport = { workspaceGitHubAccess: request } as unknown as BuzzRigTransport;
+  const transport = { workspaceGitHubAccess: request } as unknown as MonolithRigTransport;
   let opening!: Promise<GitHubAccessView>;
   await act(async () => { renderer = create(<Picker />); opening = readGitHubAccess(transport, scope, true); });
   try {
@@ -75,7 +75,7 @@ it('shows the latest stored catalog while GitHub is pending, then updates the op
 });
 it('leaves the latest cached list visible when the refresh fails', async () => {
   const fresh = deferred<GitHubAccessView>();
-  const transport = { workspaceGitHubAccess: ({ refresh }: { refresh?: boolean }) => refresh ? fresh.promise : Promise.resolve(access('milo')) } as BuzzRigTransport;
+  const transport = { workspaceGitHubAccess: ({ refresh }: { refresh?: boolean }) => refresh ? fresh.promise : Promise.resolve(access('milo')) } as MonolithRigTransport;
   let opening!: Promise<GitHubAccessView>;
   await act(async () => { renderer = create(<Picker />); opening = readGitHubAccess(transport, scope, true); });
   await act(async () => { const result = expect(opening).resolves.toEqual(access('milo')); fresh.reject(new Error('GitHub unavailable')); await result; });
@@ -83,7 +83,7 @@ it('leaves the latest cached list visible when the refresh fails', async () => {
 });
 it('shows a fast fresh response immediately and never replaces it with a late cached response', async () => {
   const cached = deferred<GitHubAccessView>();
-  const transport = { workspaceGitHubAccess: ({ refresh }: { refresh?: boolean }) => refresh ? Promise.resolve(access('grunt')) : cached.promise } as BuzzRigTransport;
+  const transport = { workspaceGitHubAccess: ({ refresh }: { refresh?: boolean }) => refresh ? Promise.resolve(access('grunt')) : cached.promise } as MonolithRigTransport;
   await act(async () => { renderer = create(<Picker />); await readGitHubAccess(transport, scope, true); });
   expect(renderer!.root.findByType('Row').props.label).toBe('bananaman614305/grunt');
   await act(async () => { cached.resolve(access('milo')); });
@@ -92,7 +92,7 @@ it('shows a fast fresh response immediately and never replaces it with a late ca
 it('does not restore an old account response after a client reset between the two reads', async () => {
   const cached = deferred<GitHubAccessView>();
   const fresh = deferred<GitHubAccessView>();
-  const transport = { workspaceGitHubAccess: ({ refresh }: { refresh?: boolean }) => refresh ? fresh.promise : cached.promise } as BuzzRigTransport;
+  const transport = { workspaceGitHubAccess: ({ refresh }: { refresh?: boolean }) => refresh ? fresh.promise : cached.promise } as MonolithRigTransport;
   const opening = readGitHubAccess(transport, scope, true);
   reset.generation++;
   mobileSurfaceCache.clear();

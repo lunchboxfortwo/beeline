@@ -1,4 +1,4 @@
-import type { KnownMessageReference } from '@beeline/buzz-client';
+import type { KnownMessageReference } from '@beeline/api-contract/phone';
 import { textTagsAgent } from './composer-prefill';
 import type { ChatDisplayMessage } from './room-view-presentation';
 
@@ -33,7 +33,7 @@ export type MessageReplyTarget = MessageReplyDisplayTarget & {
   reference?: KnownMessageReference;
 };
 
-export type PreparedMessageReply = {
+type PreparedMessageReply = {
   text: string;
   reference?: KnownMessageReference;
   /** A reply to an agent is an address even before the roster has hydrated. */
@@ -77,7 +77,7 @@ export function agentActivityReplyExcerpt(message: ChatDisplayMessage): string {
 }
 
 /** Activity borrows a real parent without pretending that the activity row is one. */
-export function activityReplyParent(
+function activityReplyParent(
   activity: ChatDisplayMessage,
   messages: readonly ChatDisplayMessage[],
 ): ChatDisplayMessage | undefined {
@@ -119,15 +119,13 @@ export function beginReplyTarget(
 ): MessageReplyTarget | null {
   if (!canBeginReply(message, roomId)) return null;
   if (message.isAgentActivity) return activityMessageReplyTarget(message, messages, display);
-  const target: MessageReplyTarget = {
+  return {
     ...display,
     ...(message.reference ? { reference: message.reference } : {}),
   };
-  if (message.agentCommand || message.choice || message.presentation === 'card') return target;
-  return target.reference?.channelId === roomId ? target : null;
 }
 
-export function activityMessageReplyTarget(
+function activityMessageReplyTarget(
   activity: ChatDisplayMessage,
   messages: readonly ChatDisplayMessage[],
   display: MessageReplyDisplayTarget,

@@ -1,4 +1,4 @@
-import type { RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { agentMessageJsonMarkdown } from '@/buzz/agent-message-json';
 import { parseMarkdown } from '@/components/markdown/parseMarkdown';
 import { fenceInscription } from '@/buzz/code-fence';

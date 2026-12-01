@@ -16,7 +16,6 @@ export const MAC_HELPER_INPUTS = [
   'apps/body/',
   'packages/nostr/',
   'packages/api-contract/',
-  'packages/buzz-client/',
   'package.json',
   'package-lock.json',
   'packages/scripts/tsconfig.base.json',

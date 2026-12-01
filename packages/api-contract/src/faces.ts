@@ -87,9 +87,8 @@ function fnv1a(seed: string): number {
 /**
  * The face an identity wears before anyone chooses one. Speakeasy's
  * `defaultAnimalForUser` verbatim — FNV-1a over the seed, uniform into the
- * twelve — and byte-identical to the phone's own copy in
- * `apps/mobile/sources/buzz/faces/index.ts`, so one key draws one creature on
- * every device and on the server.
+ * twelve — shared directly by phone and server so one key draws one creature
+ * everywhere.
  */
 export function defaultFaceForSeed(seed: string): FaceId {
   return FACE_IDS[fnv1a(seed) % FACE_IDS.length]!;
@@ -176,6 +175,17 @@ export interface SeededAgentIdentity {
   readonly face: FaceId;
   readonly name: string;
   readonly soul: string;
+}
+
+export const AGENT_NAME_MAX_LENGTH = 32;
+
+export function isReasonableAgentName(value: string): boolean {
+  const normalized = value.trim().replace(/\s+/g, ' ');
+  return (
+    normalized.length > 0 &&
+    normalized.length <= AGENT_NAME_MAX_LENGTH &&
+    /^\p{L}[\p{L}\p{M}\p{N}'’ -]*$/u.test(normalized)
+  );
 }
 
 export const AGENT_HANDLE_MAX_LENGTH = 30;

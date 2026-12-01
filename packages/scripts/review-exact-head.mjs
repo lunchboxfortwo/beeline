@@ -42,7 +42,6 @@ const USAGE = `Usage:
 export const REVIEW_BUILD_PACKAGES = [
   '@beeline/nostr',
   '@beeline/api-contract',
-  '@beeline/buzz-client',
   '@beeline/auth',
   '@beeline/body',
 ];

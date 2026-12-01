@@ -16,7 +16,7 @@ import {
   type IdentityKind,
   type IdentityPalette,
 } from '@/buzz/identity-mark';
-import { resolveFace } from '@/buzz/faces';
+import { resolveFace } from '@beeline/api-contract/phone';
 import { agentFaceLayers, personMarkInks } from '@/buzz/faces/face-tile';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
 import beelineMark from '@/buzz/beeline-mark.json';

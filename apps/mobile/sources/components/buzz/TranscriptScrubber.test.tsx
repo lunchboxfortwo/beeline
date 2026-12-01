@@ -34,7 +34,7 @@ vi.mock('@/buzz/room-send-list', () => ({ RoomSendList: 'RoomSendList' }));
 vi.mock('@/components/buzz/StarPromptCard', () => ({ StarPromptCard: () => null }));
 vi.mock('@/components/buzz/RoomUnreadControls', () => ({ RoomUnreadControls: () => null }));
 
-import type { RoomHistoryView, RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomHistoryView, RoomViewMessage } from '@beeline/api-contract/phone';
 import { useRoomMessageStore } from '@/buzz/room-message-store';
 import {
   createTranscriptScrollController,

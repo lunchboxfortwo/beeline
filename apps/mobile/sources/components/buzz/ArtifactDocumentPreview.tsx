@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { YStack } from 'tamagui';
 import { FillView, T } from '@/ui/grammar';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import { ARTIFACT_MAX_PREVIEW_HEIGHT, createInitialLoadGuard, wrapArtifactMarkup } from '@/buzz/artifact';
 import { artifactPdfLocalUri, fetchArtifactText, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';

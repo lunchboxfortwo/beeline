@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { runnableArtifactUrl } from '@/buzz/artifact-link';
 import { mediaIdFromUrl } from '@/buzz/artifact';
 import { subscribeMediaCacheBoundary } from '@/buzz/media-cache-connection';

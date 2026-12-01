@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  isCornerListView,
-  type CornerListItem,
-  type Identity,
-} from '@beeline/buzz-client';
+import { isCornerListView, type CornerListItem } from '@beeline/api-contract/phone';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
@@ -142,7 +139,7 @@ export function useRoomCorners(
     const filters = [{ '#h': [roomId] }] as const;
     const live = sharedLiveConnection();
     const holding = live.register(filters, (event) => {
-      if ('monolithLive' in event && event.monolithLive.type === 'invalidate' &&
+      if (event.monolithLive.type === 'invalidate' &&
           event.monolithLive.reason === 'reconnect') void read(true);
     });
     void (async () => {

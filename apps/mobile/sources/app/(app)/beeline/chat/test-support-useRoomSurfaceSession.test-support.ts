@@ -13,11 +13,13 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ChatListView, NostrEvent, RoomView } from '@beeline/buzz-client';
+import type { ChatListView, RoomView } from '@beeline/api-contract/phone';
+import type { NostrEvent } from '@beeline/nostr';
 
-import { SurfaceResponseCache, visibleLiveOverlays } from '@beeline/buzz-client';
+import { SurfaceResponseCache } from '@/buzz/surface-registry';
+import { visibleLiveOverlays } from '@beeline/api-contract/helper-overlay';
 
-import type { MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
+import type { MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 
 import { prefetchPushRoom } from '@/push/push-room-prefetch';
 
@@ -27,7 +29,7 @@ import { loadBuzzIdentity, loadBuzzViewerPubkey } from '@/auth/buzz-identity-sto
 
 
 
-import { RoomViewHttpError } from '@beeline/buzz-client';
+import { RoomViewHttpError } from '@/sync/transport/room-view-client';
 
 import { READ_CURSOR_DEBOUNCE_MS } from '@/buzz/read-cursor-advance';
 
@@ -40,7 +42,7 @@ import {
   useRoomMessageRecords,
 } from '@/buzz/room-store';
 
-import type { RoomHistoryView, RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomHistoryView, RoomViewMessage } from '@beeline/api-contract/phone';
 
 import {
   LIVE_TRACE_STORAGE_KEY,
@@ -331,6 +333,10 @@ vi.mock('@/buzz/surface-storage', async () => {
     })),
   },
   surfaceAddress: vi.fn((_relay: string, _viewer: string, path: string) => path),
+});
+});
+
+vi.mock('@/buzz/message-outbox-storage', () => ({
   createRoomOutbox: vi.fn(() => ({
     restore: vi.fn(async () => {
       await controls.outboxRestore;
@@ -348,8 +354,7 @@ vi.mock('@/buzz/surface-storage', async () => {
     remove: vi.fn(async () => undefined),
     get: controls.outboxGet,
   })),
-});
-});
+}));
 
 
 vi.mock('@/buzz/chat-list-store', () => ({
@@ -361,24 +366,20 @@ vi.mock('@/buzz/chat-list-store', () => ({
 
 
 vi.mock('@/sync/transport', () => ({
-  BuzzRigTransport: class {
+  MonolithRigTransport: class {
     constructor() {
       controls.transportCount += 1;
     }
-    async ensureClient() {
+    async surfaceSubscribe(filters: unknown, emit: (event: TestSurfaceEvent) => void) {
       await controls.ensureClientPromise;
-      return {
-        surfaceSubscribe: async (filters: unknown, emit: (event: TestSurfaceEvent) => void) => {
-          const stop = vi.fn();
-          const deliver = (event: TestSurfaceEvent) => {
-            if ('monolithLive' in event) publishPhoneLiveEvent(event.monolithLive);
-            emit(event);
-          };
-          controls.subscriptions.push({ filters, stop, emit: deliver });
-          for (const event of controls.replayEvents) emit(event);
-          return stop;
-        },
+      const stop = vi.fn();
+      const deliver = (event: TestSurfaceEvent) => {
+        if ('monolithLive' in event) publishPhoneLiveEvent(event.monolithLive);
+        emit(event);
       };
+      controls.subscriptions.push({ filters, stop, emit: deliver });
+      for (const event of controls.replayEvents) emit(event);
+      return stop;
     }
     async publishPreparedMessage() {}
     reconnectLive() {
@@ -393,7 +394,7 @@ vi.mock('@/sync/transport', () => ({
 
 vi.mock('@/sync/transport/room-view-client', async () => {
   const { RoomViewHttpError } =
-    await vi.importActual<typeof import('@beeline/buzz-client')>('@beeline/buzz-client');
+    await vi.importActual<typeof import('@/sync/transport/room-view-client')>('@/sync/transport/room-view-client');
   return {
     RoomViewHttpError,
     readPushedMonolithRoom: async (_roomId: string) => {
@@ -402,9 +403,6 @@ vi.mock('@/sync/transport/room-view-client', async () => {
       if (controls.roomResponse) return controls.roomResponse;
       return new Promise<RoomView>(() => undefined);
     },
-    isRoomViewTimeoutError: (error: unknown) =>
-      error instanceof RoomViewHttpError &&
-      (error.code === 'timeout' || error.code === 'surface_request_timed_out'),
     RoomViewClient: class {
       private pending: Array<{resolve(view:RoomView):void;reject(error:unknown):void}> = [];
       constructor() {

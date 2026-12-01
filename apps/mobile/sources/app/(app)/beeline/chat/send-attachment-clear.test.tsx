@@ -10,7 +10,7 @@ vi.mock('react-native', () => ({ TextInput: 'input', Platform: { OS: 'web' } }))
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn() }));
 vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
-vi.mock('@/sync/transport', () => ({ BuzzRigTransport: class {} }));
+vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/buzz/viewer-conversation', () => ({ publishViewerConversation: vi.fn(), removeViewerConversation: vi.fn() }));
 vi.mock('@/buzz/host-scheduler', () => ({ yieldToNextPaint: async () => undefined }));
@@ -36,7 +36,7 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
   const draft = new TextDraft<string>(null, { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined }, '');
   draft.set('Look at this');
   const compose = vi.fn(async () => ({ id: 'signed', created_at: 100 }));
-  const transport = { ensureClient: async () => ({}), composeMessage: compose, composeReplyMessage: compose };
+  const transport = { composeMessage: compose, composeReplyMessage: compose };
   const outbox = { enqueue: vi.fn(options.enqueue ?? (async (_event: unknown, _row: unknown) => undefined)), send: vi.fn(async () => ({})), get: () => undefined };
   const view = {} as {
     send: ReturnType<typeof useChatComposerSend>['handleSend'];
@@ -121,7 +121,6 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
       cornerAgentPubkey: undefined,
       agentPresences: {},
       presenceNow: 0,
-      presenceReconnectGrace: {},
       agentByPubkey: new Map(),
       replyTargetForMessage: no,
       setCornerProposalAction: no,

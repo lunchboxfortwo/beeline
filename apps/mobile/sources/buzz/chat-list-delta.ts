@@ -4,13 +4,7 @@ import {
   type SidebarPreview,
   type ChatListCorner,
 } from '@beeline/api-contract/phone';
-import type {
-  ChatListItem,
-  ChatListView,
-  RoomViewAgentTurn,
-  RoomViewMessage,
-  RoomView,
-} from '@beeline/buzz-client';
+import type { ChatListItem, ChatListView, RoomViewAgentTurn, RoomViewMessage, RoomView } from '@beeline/api-contract/phone';
 
 export type ChatListDelta =
   | { readonly type: 'read-state'; readonly roomId: string; readonly readCursor: NonNullable<RoomView['viewer']['readCursor']> }

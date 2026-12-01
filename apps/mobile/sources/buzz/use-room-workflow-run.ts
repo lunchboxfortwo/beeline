@@ -38,7 +38,7 @@ function observeWorkflowRuns(roomId: string) {
   return async (invalidate: () => void, refresh: () => void,
     replace: (runs: readonly WorkflowRunSummaryView[]) => void, recover: () => void) => {
     const stopLive = await sharedLiveConnection().register([{ '#h': [roomId] }], (event) => {
-      if (AppState.currentState !== 'active' || !('monolithLive' in event)) return;
+      if (AppState.currentState !== 'active') return;
       const live = event.monolithLive;
       if (!('roomId' in live) || live.roomId !== roomId) return;
       if (live.type === 'message-delta' && live.workflowRuns) {

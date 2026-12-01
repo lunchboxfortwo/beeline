@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { messageArtifactGroup } from './artifact-group';
 
 const file = (name: string, mimeType: string, extra: Partial<AttachmentReference> = {}): AttachmentReference =>

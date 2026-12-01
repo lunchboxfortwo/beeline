@@ -1,9 +1,9 @@
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { writeAsStringAsync, EncodingType, cacheDirectory } from 'expo-file-system/legacy';
 import type { ClipboardImage } from 'expo-clipboard';
-import type { BuzzClient, AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
+import type { MediaUploader } from '@/sync/transport';
 import { canonicalizeJpeg, canonicalizePng } from '@/buzz/avatar-png';
-import { RawPhotoDecodeError } from '@/buzz/publish-failure';
 import { readFileBytes } from '@/utils/readFileBytes';
 import type { PickedChatAttachment } from './chat-attachment-pick';
 export { MAX_MESSAGE_ATTACHMENTS, pickedPhotoAttachments } from './chat-attachment-pick';
@@ -141,7 +141,12 @@ async function prepareImageForUpload(attachment: PickedChatAttachment): Promise<
       format: SaveFormat.JPEG,
     });
   } catch (error) {
-    if (raw) throw new RawPhotoDecodeError(error);
+    if (raw) {
+      throw new Error(
+        'This RAW photo could not be converted on this device. Choose Files to preserve the original bytes.',
+        { cause: error },
+      );
+    }
     throw error;
   }
   const bytes = await readFileBytes(encoded.uri);
@@ -153,7 +158,7 @@ async function prepareImageForUpload(attachment: PickedChatAttachment): Promise<
 }
 
 async function uploadImageThumbnail(
-  client: BuzzClient,
+  client: MediaUploader,
   attachment: PickedChatAttachment,
 ): Promise<string | undefined> {
   if (!attachment.mimeType.startsWith('image/')) return undefined;
@@ -176,7 +181,7 @@ async function uploadImageThumbnail(
 
 /** Uploads bytes to Buzz media, then returns only a durable URL and bounded metadata. */
 export async function uploadChatAttachment(
-  client: BuzzClient,
+  client: MediaUploader,
   attachment: PickedChatAttachment,
 ): Promise<AttachmentReference> {
   const prepared =
@@ -241,7 +246,7 @@ export function createChatAttachmentUploader() {
     for (const listener of listeners) listener();
   };
   let queue: Promise<unknown> = Promise.resolve();
-  const start = (client: BuzzClient, attachment: PickedChatAttachment) => {
+  const start = (client: MediaUploader, attachment: PickedChatAttachment) => {
     const existing = uploads.get(attachment);
     if (existing) return existing;
     const upload: Promise<AttachmentReference> = queue.then(() => {
@@ -276,7 +281,7 @@ export function createChatAttachmentUploader() {
       };
     },
     /** Begins uploading every attachment not already uploading or uploaded. */
-    start(client: BuzzClient, attachments: readonly PickedChatAttachment[]) {
+    start(client: MediaUploader, attachments: readonly PickedChatAttachment[]) {
       for (const attachment of attachments) void start(client, attachment).catch(() => undefined);
     },
     /** Drops every attachment no longer staged in the composer. */
@@ -307,7 +312,7 @@ export function createChatAttachmentUploader() {
      * already running when send began gets one fresh attempt if it fails.
      */
     uploadAll(
-      client: BuzzClient,
+      client: MediaUploader,
       attachments: readonly PickedChatAttachment[],
     ): Promise<AttachmentReference[]> {
       return Promise.all(

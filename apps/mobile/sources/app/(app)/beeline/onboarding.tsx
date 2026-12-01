@@ -17,21 +17,17 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { getRandomBytes } from 'expo-crypto';
 import {
-  lookupManagedIdentity,
+  buildOidcBindEvent,
   normalizeManagedHandle,
   OidcBindError,
-  type BuzzClient,
-  buildOidcBindEvent,
-  finishOidcBind,
-  recoverOidcBind,
-  type Identity,
   type ManagedIdentity,
   type OidcBindChallenge,
-} from '@beeline/buzz-client';
+} from '@/auth/oidc-bind';
 import {
   clearPendingGitHubIdentity,
   loadBuzzIdentity,
   loadPendingGitHubIdentity,
+  type Identity,
 } from '@/auth/buzz-identity-storage';
 import {
   clearOnboardingNotice,
@@ -49,9 +45,12 @@ import { authSessionOptions } from '@/auth/auth-session';
 import {
   clearPendingGitHubSignInState,
   cancelPendingGitHubSignIn,
+  finishOidcBind,
   isGitHubSignInLeft,
   isPendingGitHubReconnect,
   loadPendingGitHubBindChallenge,
+  lookupManagedIdentity,
+  recoverOidcBind,
   recoverPendingGitHubBindChallenge,
   resumeInitialGitHubSignIn,
   runResilientGitHubSignInSession,
@@ -66,7 +65,7 @@ import {
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { BeelineMark } from '@/components/buzz/BeelineMark';
 import { registerBuzzPushNotifications } from '@/push/buzz-push-registration';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import { GitHubAccountMismatchError, monolithSession } from '@/auth/monolith-session';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
@@ -127,7 +126,7 @@ export default function BuzzOnboarding() {
     'google' | 'github' | 'bind' | 'recover' | 'name' | null
   >(null);
   const [namingIdentity, setNamingIdentity] = useState<Identity | null>(null);
-  const [namingClient, setNamingClient] = useState<BuzzClient | null>(null);
+  const [namingClient, setNamingClient] = useState<MonolithRigTransport | null>(null);
   const [nameInput, setNameInput, onboardingNameDraft] = useTextDraft('onboarding:name',
     '',
     namingIdentity?.publicKey ?? null,
@@ -193,8 +192,7 @@ export default function BuzzOnboarding() {
   ) => {
     setStatus('entering_workspace');
     try {
-      const transport = new BuzzRigTransport(identity);
-      const client = await transport.ensureClient();
+      const client = new MonolithRigTransport(identity);
       const enterWithManagedIdentity = async (managedIdentity: ManagedIdentity) => {
         let displayName = managedIdentity.displayName;
         try {
@@ -546,7 +544,7 @@ export default function BuzzOnboarding() {
     try {
       const claim = await monolithPhoneOperation('claimManagedHandle', { handle: normalized });
       try {
-        const client = namingClient ?? (await new BuzzRigTransport(namingIdentity).ensureClient());
+        const client = namingClient ?? new MonolithRigTransport(namingIdentity);
         const current = await client
           .getGlobalPersonProfile(namingIdentity.publicKey)
           .catch(() => null);

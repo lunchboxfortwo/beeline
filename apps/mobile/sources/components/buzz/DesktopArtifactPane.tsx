@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import { Platform } from 'react-native';
 import { Copy as CopyIcon, Download, ExternalLink } from 'lucide-react-native';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 import type { DesktopArtifactSelection } from '@/buzz/desktop-artifact-pane';
 
 import { artifactFormat, wrapArtifactMarkup } from '@/buzz/artifact';

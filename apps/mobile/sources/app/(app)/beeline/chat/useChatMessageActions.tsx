@@ -3,7 +3,7 @@ import { useRef, useCallback } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Modal } from '@/modal';
-import { type MessageReactionEmoji } from '@beeline/buzz-client';
+import type { MessageReactionEmoji } from '@beeline/api-contract/phone';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { readChatList } from '@/buzz/chat-list-store';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';

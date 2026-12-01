@@ -933,38 +933,6 @@
       "phase": "M4"
     },
     {
-      "id": "packages/buzz-client/src/auth-json.ts::fetch",
-      "file": "packages/buzz-client/src/auth-json.ts",
-      "kind": "fetch",
-      "count": 1,
-      "compatibility": "legacy-only",
-      "phase": "M4"
-    },
-    {
-      "id": "packages/buzz-client/src/http.ts::fetch",
-      "file": "packages/buzz-client/src/http.ts",
-      "kind": "fetch",
-      "count": 2,
-      "compatibility": "legacy-only",
-      "phase": "M4"
-    },
-    {
-      "id": "packages/buzz-client/src/nip05.ts::fetch",
-      "file": "packages/buzz-client/src/nip05.ts",
-      "kind": "fetch",
-      "count": 1,
-      "compatibility": "legacy-only",
-      "phase": "M4"
-    },
-    {
-      "id": "packages/buzz-client/src/nip05.ts::fetch-impl",
-      "file": "packages/buzz-client/src/nip05.ts",
-      "kind": "fetch-impl",
-      "count": 1,
-      "compatibility": "legacy-only",
-      "phase": "M4"
-    },
-    {
       "id": "apps/body/src/update-download.ts::fetch",
       "file": "apps/body/src/update-download.ts",
       "kind": "fetch",

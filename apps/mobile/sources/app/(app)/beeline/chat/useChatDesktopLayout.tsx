@@ -3,7 +3,7 @@ import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { getEffectiveRelayUrl, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { useGitHubAccess } from '@/buzz/github-access-surface';
-import { type GitHubInstallationAccess } from '@beeline/buzz-client';
+import type { GitHubInstallationAccess } from '@/buzz/github-access-surface';
 import { roomIsArchived, roomViewParentId } from '@/buzz/corner-display-state';
 import { type RepoCandidate } from '@/buzz/room-repo-picker';
 import { type ChannelKind } from '@/buzz/corner-session';

@@ -1,4 +1,4 @@
-import type { RoomHistoryView, RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomHistoryView, RoomViewMessage } from '@beeline/api-contract/phone';
 
 export type RoomHistoryCursor = { readonly createdAt: number; readonly id: string };
 

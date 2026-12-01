@@ -155,17 +155,12 @@ export function useChatComposerDraft({
   useEffect(() => {
     attachmentUploader.retain(pendingAttachments);
     if (!transport || pendingAttachments.length === 0) return;
-    void transport
-      .ensureClient()
-      .then((client) =>
-        attachmentUploader.start(
-          client,
-          pendingAttachments.filter((attachment) =>
-            pendingAttachmentsRef.current.includes(attachment),
-          ),
-        ),
-      )
-      .catch(() => undefined);
+    attachmentUploader.start(
+      transport,
+      pendingAttachments.filter((attachment) =>
+        pendingAttachmentsRef.current.includes(attachment),
+      ),
+    );
   }, [attachmentUploader, pendingAttachments, transport]);
 
   const [attachmentPickerVisible, setAttachmentPickerVisible] = useState(false);

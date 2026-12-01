@@ -3,7 +3,7 @@ import { Input, ListItem, Switch, XStack, YStack } from 'tamagui';
 import { FlatList } from 'react-native';
 import { renderPhoneSheetScrollComponent } from '@/components/buzz/phone-sheet-list-scroll';
 import { Lock, Pencil, Search } from 'lucide-react-native';
-import type { GitHubInstallationAccess } from '@beeline/buzz-client';
+import type { GitHubInstallationAccess } from '@/buzz/github-access-surface';
 import { SelectedRepositoryPill } from '@/components/buzz/SelectedRepositoryPill';
 import { RepositoryMark } from '@/components/buzz/RepositoryMark';
 import { GitHubMark } from '@/components/buzz/GitHubMark';

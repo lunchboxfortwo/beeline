@@ -1,7 +1,9 @@
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import React, { useEffect } from 'react';
 import { router } from 'expo-router';
-import { type AgentDetailView, type AgentModelConfigInput, type AgentModelConfigOption } from '@beeline/buzz-client';
+import type { AgentDetailView, AgentModelConfigOption } from '@beeline/api-contract/phone';
+import type { AgentModelConfigInput } from '@/buzz/agent-model-picker';
+import type { MonolithRigTransport } from '@/sync/transport';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { recordWorkspaceRemoval } from '@/buzz/workspace-records';
 import { Modal } from '@/modal/ModalManager';
@@ -16,7 +18,7 @@ type Props = [
   setWorking: React.Dispatch<React.SetStateAction<MembersAction | null>>,
   pendingConfigWriteRef: React.RefObject<boolean>,
   setError: React.Dispatch<React.SetStateAction<string | null>>,
-  writeClient: () => Promise<import("@beeline/buzz-client").BuzzClient & { refreshAgentModelCatalog(workspaceId: string, agentId: string): Promise<unknown>; }>,
+  writeClient: () => Promise<MonolithRigTransport>,
   applyAgentReceipt: (value: AgentDetailView) => void,
   setOpenModelAxis: React.Dispatch<React.SetStateAction<ModelAxisKind | null>>,
   finishConfigWrite: (agentId: string) => void,

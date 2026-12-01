@@ -1,4 +1,4 @@
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import type { DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { PickedChatAttachment } from '@/buzz/chat-attachment';

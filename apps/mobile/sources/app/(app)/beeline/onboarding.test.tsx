@@ -71,9 +71,7 @@ vi.mock('@/push/buzz-push-registration', () => ({
   registerBuzzPushNotifications: vi.fn(async () => undefined),
 }));
 vi.mock('@/sync/transport', () => ({
-  BuzzRigTransport: class {
-    ensureClient = vi.fn(async () => ({}));
-  },
+  MonolithRigTransport: class {},
 }));
 vi.mock('@/components/buzz/BeelineMark', async () => {
   const ReactModule = await import('react');

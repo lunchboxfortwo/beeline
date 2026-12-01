@@ -864,6 +864,7 @@ export type GitHubRepositoryAccessInput = { readonly fullName: string };
 export type GitHubRepositoryAccessResult = {
   readonly accessible: boolean;
   readonly reason?: string;
+  readonly installUrl?: string;
 };
 export type UploadMediaInput = {
   readonly bytes: Uint8Array;

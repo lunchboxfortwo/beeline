@@ -9,13 +9,7 @@ vi.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
 // Screens take useFocusEffect from React Navigation; this file's mock above stays its focus wiring.
 vi.mock('@react-navigation/native', async () => ({ useFocusEffect: (await import('expo-router')).useFocusEffect }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  isWorkspaceListView,
-  isWorkspaceView,
-  type RoomView,
-  type WorkspaceListView,
-  type WorkspaceView,
-} from '@beeline/buzz-client';
+import { isWorkspaceListView, isWorkspaceView, type RoomView, type WorkspaceListView, type WorkspaceView } from '@beeline/api-contract/phone';
 
 const relay = 'https://relay.test';
 const viewer = 'a'.repeat(64);

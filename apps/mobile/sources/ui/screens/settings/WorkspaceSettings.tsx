@@ -4,8 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import { router, useFocusEffect } from 'expo-router';
 import { Input, Switch, XStack, YStack } from 'tamagui';
 import { Check, Copy as CopyIcon } from 'lucide-react-native';
-import { isWorkspaceView, type BuzzClient } from '@beeline/buzz-client';
-import { roomTitle } from '@beeline/api-contract/phone';
+import { isWorkspaceView, roomTitle } from '@beeline/api-contract/phone';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { appErrorCopy, appReadErrorCopy } from '@/buzz/app-error-copy';
 import { useTextDraft } from '@/buzz/use-text-draft';
@@ -20,7 +19,7 @@ import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { isWorkspaceOwnerRole } from '@/buzz/workspace-role';
 import { ROOM_LABEL, WORKSPACE_LABEL } from '@/buzz/vocabulary';
 import { CHAT_VISIBILITY_EFFECTS, CHAT_VISIBILITY_LABELS } from '@/buzz/chat-visibility';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { roomHref } from '@/buzz/corner-navigation';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
@@ -35,7 +34,7 @@ type ChatSetting = { id: string; name: string; visibility: 'public' | 'invite-on
  * admins reach this tab; invites and roles live on the People tab.
  */
 export function WorkspaceSettings({ workspaceId }: { workspaceId: string }) {
-    const [client, setClient] = useState<BuzzClient | null>(null);
+    const [client, setClient] = useState<MonolithRigTransport | null>(null);
     const [address, setAddress] = useState<ReturnType<typeof surfaceAddress> | null>(null);
     const view = useSurfaceSnapshot(address, isWorkspaceView);
     const [chatListKey, setChatListKey] = useState<ChatListKey | null>(null);
@@ -68,9 +67,8 @@ export function WorkspaceSettings({ workspaceId }: { workspaceId: string }) {
                 setAddress(next);
                 setChatListKey({ relayUrl: relay, viewerPubkey: identity.publicKey, workspaceId });
                 await mobileSurfaceCache.read(next, isWorkspaceView);
-                const currentClient = await new BuzzRigTransport(identity).ensureClient();
                 if (cancelled) return;
-                setClient(currentClient);
+                setClient(new MonolithRigTransport(identity));
                 const http = new RoomViewClient({ baseUrl: relay, identity });
                 const read = async () => {
                     if (cancelled) return;
@@ -83,7 +81,7 @@ export function WorkspaceSettings({ workspaceId }: { workspaceId: string }) {
                 };
                 readRef.current = read;
                 const release = await sharedLiveConnection().register([], (event) => {
-                    if (!cancelled && 'monolithLive' in event && event.monolithLive.type === 'invalidate' &&
+                    if (!cancelled && event.monolithLive.type === 'invalidate' &&
                         event.monolithLive.roomId === '' && event.monolithLive.reason === 'reconnect') void read();
                 });
                 if (cancelled) { release(); return; }

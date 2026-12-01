@@ -1,4 +1,14 @@
-import type { AgentModelConfigOption } from '@beeline/buzz-client';
+import {
+  AGENT_MODEL_EFFORT_CATEGORIES,
+  isFastModeConfigAxis,
+  type AgentModelConfigOption,
+} from '@beeline/api-contract/phone';
+
+export interface AgentModelConfigInput {
+  fastMode?: boolean;
+  model?: string;
+  effort?: string | null;
+}
 
 /**
  * Case-insensitive live filter for the advertised model catalog. Every
@@ -17,8 +27,6 @@ export function filterAgentModelOptions(
   });
 }
 
-const EFFORT_CATEGORIES = ['thought_level', 'effort', 'reasoning_effort'];
-
 /**
  * The harness's Fast mode axis, only when it offers both `on` and `off`. It is
  * the one `model_config` axis the picker may read or write.
@@ -28,8 +36,7 @@ export function fastModeConfigAxis<
 >(catalog: readonly T[]): T | undefined {
   return catalog.find(
     (axis) =>
-      axis.id === 'fast-mode' &&
-      axis.category === 'model_config' &&
+      isFastModeConfigAxis(axis.category, axis.id) &&
       axis.options.some((choice) => choice.id === 'on') &&
       axis.options.some((choice) => choice.id === 'off'),
   );
@@ -44,10 +51,10 @@ export function effortConfigAxis<T extends Pick<AgentModelConfigOption, 'id' | '
   catalog: readonly T[],
 ): T | undefined {
   const axis = (
-    catalog.find((axis) => EFFORT_CATEGORIES.includes(axis.category)) ??
+    catalog.find((axis) => AGENT_MODEL_EFFORT_CATEGORIES.includes(axis.category)) ??
     catalog.find(
       (axis) =>
-        axis.category !== 'model' && !(axis.id === 'fast-mode' && axis.category === 'model_config'),
+        axis.category !== 'model' && !isFastModeConfigAxis(axis.category, axis.id),
     )
   );
   return axis?.options.some((choice) => choice.id !== 'off') ? axis : undefined;

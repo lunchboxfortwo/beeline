@@ -3,7 +3,7 @@ import equal from 'fast-deep-equal';
 import { ListItem, XStack, YStack } from 'tamagui';
 import { ChevronDown, ChevronUp, CornerDownRight, Hash, Pin } from 'lucide-react-native';
 import type { ChatListCorner } from '@beeline/api-contract/phone';
-import type { ChatListItem } from '@beeline/buzz-client';
+import type { ChatListItem } from '@beeline/api-contract/phone';
 import { compactRelativeTime } from '@/buzz/relative-time';
 import { roomRowName } from '@/buzz/room-list-row';
 import { IdentityMark } from '@/components/buzz/IdentityMark';

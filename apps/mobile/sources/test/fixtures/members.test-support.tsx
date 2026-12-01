@@ -397,11 +397,10 @@ vi.mock('@/components/buzz/HullActionSheet', async () => {
 vi.mock('@/modal/ModalManager', () => ({ Modal: modal }));
 
 vi.mock('@/sync/transport', () => ({
-  BuzzRigTransport: class {
-    ensureClient = vi.fn(async () => client);
-    resolveDirectMessage = client.resolveDirectMessage;
-    composeMessage = client.composeMessage;
-    publishPreparedMessage = client.publishPreparedMessage;
+  MonolithRigTransport: class {
+    constructor() {
+      return client as any;
+    }
   },
 }));
 
@@ -413,41 +412,6 @@ vi.mock('@/sync/transport/room-view-client', () => ({
     workspaceMembers = roomView.workspaceMembers;
   },
 }));
-
-vi.mock('@beeline/buzz-client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@beeline/buzz-client')>();
-  class RoomViewClient {
-    workspace = roomView.workspace;
-    agent = roomView.agent;
-    agentVoices=roomView.agentVoices;
-    workspaceMembers = roomView.workspaceMembers;
-  }
-  class SurfaceRefreshScheduler<T> {
-    constructor(
-      private readonly options: {
-        fetch: () => Promise<T>;
-        apply: (value: T) => void;
-        onError: (reason: unknown) => void;
-      },
-    ) {}
-    async startAfter(wait: Promise<unknown>) {
-      await wait;
-      try {
-        this.options.apply(await this.options.fetch());
-      } catch (reason) {
-        this.options.onError(reason);
-      }
-    }
-    force() {
-      void this.options.fetch().then(this.options.apply, this.options.onError);
-    }
-    signal() {
-      this.force();
-    }
-    dispose() {}
-  }
-  return { ...actual, RoomViewClient, SurfaceRefreshScheduler };
-});
 
 
 /**

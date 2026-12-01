@@ -1,5 +1,71 @@
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
-import { surfaceCacheKey, type SurfaceCacheAddress, type SurfaceResponseCache } from '@beeline/buzz-client';
+
+const CONTRACT_VERSION = 'room-surfaces-1';
+
+type SurfaceCacheStorage = {
+  readonly get: (key: string) => Promise<string | null>;
+  readonly set: (key: string, value: string) => Promise<void>;
+  readonly remove: (key: string) => Promise<void>;
+};
+
+export type SurfaceCacheAddress = {
+  readonly relayOrigin: string;
+  readonly viewerPubkey: string;
+  readonly endpoint: string;
+  readonly params?: Readonly<Record<string, string | number | undefined>>;
+};
+
+export function surfaceCacheKey(address: SurfaceCacheAddress): string {
+  const origin = new URL(address.relayOrigin).origin;
+  const params = Object.entries(address.params ?? {})
+    .filter(([, value]) => value !== undefined)
+    .sort(([left], [right]) => left.localeCompare(right));
+  return JSON.stringify([CONTRACT_VERSION, origin, address.viewerPubkey, address.endpoint, params]);
+}
+
+export class SurfaceResponseCache {
+  constructor(
+    private readonly storage: SurfaceCacheStorage,
+    private readonly normalize: (value: unknown) => unknown = (value) => value,
+  ) {}
+
+  async read<T>(
+    address: SurfaceCacheAddress,
+    guard: (value: unknown) => value is T,
+  ): Promise<T | null> {
+    const value = await this.storage.get(surfaceCacheKey(address));
+    if (!value) return null;
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      const normalized = this.normalize(parsed);
+      if (!guard(normalized)) {
+        await this.storage.remove(surfaceCacheKey(address));
+        return null;
+      }
+      if (normalized !== parsed) {
+        await this.storage.set(surfaceCacheKey(address), JSON.stringify(normalized));
+      }
+      return normalized;
+    } catch {
+      await this.storage.remove(surfaceCacheKey(address));
+      return null;
+    }
+  }
+
+  async write<T>(
+    address: SurfaceCacheAddress,
+    value: T,
+    guard: (value: unknown) => value is T,
+  ): Promise<void> {
+    const normalized = this.normalize(value);
+    if (!guard(normalized)) throw new Error('refusing to cache an invalid surface response');
+    await this.storage.set(surfaceCacheKey(address), JSON.stringify(normalized));
+  }
+
+  async remove(address: SurfaceCacheAddress): Promise<void> {
+    await this.storage.remove(surfaceCacheKey(address));
+  }
+}
 
 type Guard<T> = (value: unknown) => value is T;
 /** The projection a surface reads, selected from the stored value and the time it was stored. */
@@ -172,22 +238,22 @@ export class SurfaceRegistry {
       return /^\/room\/[^/]+$/.test(candidateEndpoint);
     });
     for (const oldest of inactiveRooms.slice(0, Math.max(0, inactiveRooms.length - this.maxInactiveRooms))) {
-      this.values.delete(oldest);
-      this.addresses.delete(oldest);
-      this.stamps.delete(oldest);
-      this.selected.delete(oldest);
-      if (!this.reads.has(oldest) && !this.fetches.has(oldest)) this.revisions.delete(oldest);
+      this.evict(oldest);
     }
     if (this.values.size <= MAX_HOT_SURFACES) return;
     for (const oldest of this.values.keys()) {
       if (this.listeners.has(oldest)) continue;
-      this.values.delete(oldest);
-      this.addresses.delete(oldest);
-      this.stamps.delete(oldest);
-      this.selected.delete(oldest);
-      if (!this.reads.has(oldest) && !this.fetches.has(oldest)) this.revisions.delete(oldest);
+      this.evict(oldest);
       if (this.values.size <= MAX_HOT_SURFACES) break;
     }
+  }
+
+  private evict(key: string): void {
+    this.values.delete(key);
+    this.addresses.delete(key);
+    this.stamps.delete(key);
+    this.selected.delete(key);
+    if (!this.reads.has(key) && !this.fetches.has(key)) this.revisions.delete(key);
   }
 
   async read<T>(address: SurfaceCacheAddress, guard: Guard<T>): Promise<T | null> {

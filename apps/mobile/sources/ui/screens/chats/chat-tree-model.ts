@@ -1,6 +1,6 @@
 import { cornerShortTitle, isConnectorIdentity, roomTitle } from '@beeline/api-contract/phone';
 import { threadWorkState, type ChatListCorner } from '@beeline/api-contract/phone';
-import type { ChatListItem } from '@beeline/buzz-client';
+import type { ChatListItem } from '@beeline/api-contract/phone';
 import { roomRowAttentionReason, roomRowName, roomRowPreview } from '@/buzz/room-list-row';
 import type { RepoCandidate } from '@/buzz/room-repo-picker';
 

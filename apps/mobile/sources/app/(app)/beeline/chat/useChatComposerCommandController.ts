@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AgentComposerCommand } from '@beeline/api-contract/phone';
 import * as Haptics from 'expo-haptics';
 import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';
-import { BuzzRigTransport } from '@/sync/transport';
+import { MonolithRigTransport } from '@/sync/transport';
 import { mentionedAgentPubkey } from '@/buzz/room-participants';
 import {
   availableAgentMentionCommands,
@@ -197,11 +197,10 @@ export function useChatComposerCommandController({
       if (!writeTransport) {
         const identity = await loadBuzzIdentity();
         if (!identity) throw new Error('Beeline identity is unavailable');
-        writeTransport = new BuzzRigTransport(identity);
+        writeTransport = new MonolithRigTransport(identity);
         setSessionTransport(writeTransport);
       }
-      const client = await writeTransport.ensureClient();
-      await client.setAgentModelConfig(activeCommunityId, pubkey, { fastMode: enabled });
+      await writeTransport.setAgentModelConfig(activeCommunityId, pubkey, { fastMode: enabled });
       setAgentFastModeByScope((state) => ({ ...state, [scope]: { enabled } }));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {

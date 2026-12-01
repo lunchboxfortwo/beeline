@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { isAllowedAgentModelConfigCategory, type AgentDetailView, type AgentModelConfigOption } from '@beeline/buzz-client';
+import { isAllowedAgentModelConfigCategory, type AgentDetailView, type AgentModelConfigOption } from '@beeline/api-contract/phone';
 import { effortConfigAxis, fastModeConfigAxis } from '@/buzz/agent-model-picker';
 import { MembersAction } from './members';
 

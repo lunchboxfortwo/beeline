@@ -5,12 +5,24 @@ const event = (id = 'a'.repeat(64)) => ({ id, pubkey: 'c'.repeat(64), kind: 9, s
   content: 'Please check the market', tags: [['h', 'room-a'], ['monolith-attachments', '[]'], ['monolith-mentions', '[]']] });
 const row = (id = 'a'.repeat(64)) => ({ id, text: 'Please check the market', createdAt: 1,
   author: { pubkey: 'c'.repeat(64), kind: 'human' as const, name: 'Kai' }, presentation: 'message' as const });
-function setup(stored: MessageOutboxRecord[] = []) {
+function setup(initial: MessageOutboxRecord[] = []) {
+  const byId = new Map(initial.map((record) => [record.event.id, structuredClone(record)]));
   const send = vi.fn(async (value: ReturnType<typeof event>) => ({ messageId: value.id }));
-  const save = vi.fn(async (records: readonly MessageOutboxRecord[]) => { stored = structuredClone([...records]); });
-  const outbox = new MessageOutbox({ load: async () => stored, save, send,
-    rejection: error => error instanceof Error && error.message === 'Room access denied' ? error.message : undefined });
-  return { outbox, send, save, stored: () => stored };
+  const putRecordSync = vi.fn((record: MessageOutboxRecord) => {
+    byId.set(record.event.id, structuredClone(record));
+  });
+  const deleteRecordSync = vi.fn((id: string) => {
+    byId.delete(id);
+    return true;
+  });
+  const outbox = new MessageOutbox({
+    loadSync: () => ({ records: [...byId.values()].map((record) => structuredClone(record)) }),
+    putRecordSync,
+    deleteRecordSync,
+    send,
+    rejection: error => error instanceof Error && error.message === 'Room access denied' ? error.message : undefined,
+  });
+  return { outbox, send, putRecordSync, stored: () => [...byId.values()] };
 }
 
 it('pending delivery stays pending without inferring failure from elapsed time', async () => {
@@ -75,9 +87,9 @@ it('legacy failed records without a refusal are restored as pending; Delete remo
 });
 
 it('a failed retry save keeps the failure durable and never starts a send', async () => {
-  const { outbox, send, save } = setup();
+  const { outbox, send, putRecordSync } = setup();
   await outbox.enqueue(event(), row()); await outbox.fail(event().id);
-  save.mockRejectedValueOnce(new Error('Storage unavailable'));
+  putRecordSync.mockImplementationOnce(() => { throw new Error('Storage unavailable'); });
   await expect(outbox.retry([event().id])).rejects.toThrow('Storage unavailable');
   expect(outbox.state(event().id)?.text).toBe('Not sent');
   expect(send).not.toHaveBeenCalled(); outbox.dispose();

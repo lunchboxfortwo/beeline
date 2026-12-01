@@ -1,19 +1,69 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  fallbackPersonName,
-  normalizePersonName,
-  personHandle,
-  type BuzzClient,
-  type PersonProfile,
-} from '@beeline/buzz-client';
+
+/** Stable friendly fallback names for human identities. Presentation only; never authority. */
+const FIRST_NAMES = [
+  'Ada', 'Alden', 'Alice', 'Alma', 'Amos', 'Ansel', 'Arlo', 'Aster', 'Bea', 'Bram',
+  'Cato', 'Celia', 'Charles', 'Clara', 'Cleo', 'Cora', 'Dara', 'Della', 'Eli', 'Elio',
+  'Elsa', 'Emil', 'Esme', 'Ezra', 'Felix', 'Flora', 'Freya', 'Galen', 'Gemma', 'Greta',
+  'Hana', 'Hazel', 'Hugo', 'Ida', 'Inez', 'Iris', 'Ivan', 'Jasper', 'Juno', 'Kai',
+  'Kit', 'Lena', 'Leo', 'Lina', 'Luca', 'Mara', 'Milo', 'Mira', 'Nico', 'Nina',
+  'Noa', 'Nora', 'Oren', 'Orla', 'Otis', 'Pia', 'Quinn', 'Remy', 'Rhea', 'Romy',
+  'Sage', 'Silas', 'Tess', 'Theo', 'Una', 'Vera', 'Willa', 'Xanthe', 'Yara', 'Zane',
+  'Zara', 'Zora',
+] as const;
+
+const PERSON_NAME_MAX_LENGTH = 60;
+
+function stableHash(value: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function defaultPersonName(pubkey: string): string {
+  return FIRST_NAMES[stableHash(pubkey.toLowerCase()) % FIRST_NAMES.length]!;
+}
+export { defaultPersonName as fallbackPersonName };
+
+export function normalizePersonName(value: string): string | null {
+  const normalized = value.trim().replace(/\s+/g, ' ');
+  if (
+    !normalized ||
+    normalized.length > PERSON_NAME_MAX_LENGTH ||
+    /[\u0000-\u001f\u007f]/u.test(normalized)
+  ) {
+    return null;
+  }
+  return normalized;
+}
+
+export function personHandle(name: string, pubkey: string): string {
+  const handle = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  return handle || defaultPersonName(pubkey).toLowerCase();
+}
+
+export interface PersonProfile {
+  pubkey: string;
+  name?: string;
+  handle?: string;
+  avatar?: string;
+  updatedAt: number;
+}
 
 const PREFERRED_PERSON_NAME_PREFIX = '@beeline/person-name/preferred/';
 const PERSON_NAME_ONBOARDING_PENDING_KEY = '@beeline/person-name/onboarding-pending';
 
-type PersonNameClient = Pick<
-  BuzzClient,
-  'getGlobalPersonProfile' | 'getPersonProfile' | 'listCommunities' | 'setGlobalPersonProfile'
->;
+type PersonNameClient = {
+  getGlobalPersonProfile(pubkey?: string): Promise<PersonProfile | null>;
+  setGlobalPersonProfile(profile: { name?: string; handle?: string; avatar?: string }): Promise<unknown>;
+};
 
 function preferredPersonNameKey(pubkey: string): string {
   return `${PREFERRED_PERSON_NAME_PREFIX}${pubkey}`;
@@ -60,14 +110,13 @@ export async function isPersonNameOnboardingPending(): Promise<boolean> {
   }
 }
 
-export type OnboardingPersonName = {
+type OnboardingPersonName = {
   name: string;
-  communityId: string | null;
   profile?: PersonProfile;
   needsPrompt: boolean;
 };
 
-/** Resolve whether this identity already completed naming on this device or relay. */
+/** Resolve whether this identity already completed naming on this device or server. */
 export async function resolveOnboardingPersonName(
   client: PersonNameClient,
   pubkey: string,
@@ -77,60 +126,27 @@ export async function resolveOnboardingPersonName(
   try {
     globalProfile = await client.getGlobalPersonProfile(pubkey);
   } catch {
-    if (stored) return { name: stored, communityId: null, needsPrompt: false };
+    if (stored) return { name: stored, needsPrompt: false };
     globalProfile = null;
   }
   if (globalProfile?.name) {
     const name = globalProfile.name;
     if (stored !== name) await rememberPreferredPersonName(pubkey, name);
-    return { name, communityId: null, profile: globalProfile, needsPrompt: false };
-  }
-  let communities: Awaited<ReturnType<PersonNameClient['listCommunities']>>;
-  try {
-    communities = await client.listCommunities();
-  } catch {
-    if (stored) return { name: stored, communityId: null, needsPrompt: false };
-    return { name: fallbackPersonName(pubkey), communityId: null, needsPrompt: true };
-  }
-
-  for (const community of communities) {
-    let profile: PersonProfile | null = null;
-    try {
-      profile = await client.getPersonProfile(community.communityId, pubkey);
-    } catch {
-      continue;
-    }
-    if (profile?.name) {
-      const name = profile.name;
-      await rememberPreferredPersonName(pubkey, name);
-      try {
-        const migrated = await client.setGlobalPersonProfile({
-          name,
-          handle: profile.handle ?? personHandle(name, pubkey),
-          avatar: profile.avatar,
-        });
-        return { name, communityId: community.communityId, profile: migrated, needsPrompt: false };
-      } catch {
-        return { name, communityId: community.communityId, profile, needsPrompt: false };
-      }
-    }
+    return { name, profile: globalProfile, needsPrompt: false };
   }
 
   if (stored) {
-    try {
-      const profile = await client.setGlobalPersonProfile({
+    await client
+      .setGlobalPersonProfile({
         name: stored,
         handle: personHandle(stored, pubkey),
-      });
-      return { name: stored, communityId: null, profile, needsPrompt: false };
-    } catch {
-      return { name: stored, communityId: null, needsPrompt: false };
-    }
+      })
+      .catch(() => undefined);
+    return { name: stored, needsPrompt: false };
   }
 
   return {
-    name: fallbackPersonName(pubkey),
-    communityId: communities[0]?.communityId ?? null,
+    name: defaultPersonName(pubkey),
     needsPrompt: true,
   };
 }

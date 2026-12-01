@@ -1,19 +1,21 @@
-import { readActiveToolStep } from '@beeline/api-contract/helper-overlay';
+import { readActiveToolStep, type LiveOverlay } from '@beeline/api-contract/helper-overlay';
+import { isRoomView, type RoomView } from '@beeline/api-contract/phone';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
+import { liveChatList } from '@/buzz/chat-list-store';
 import type { MessageSendState } from '@/buzz/message-outbox';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
 import { AppState } from 'react-native';
 import { router } from 'expo-router';
 import { finishRestoredRoom } from '@/navigation/restored-page';
-import { KIND_AGENT_DRAFT, LiveOverlayDecoder, isRoomView, type LiveOverlay, type RoomView } from '@beeline/buzz-client';
 import { clientResetGeneration } from '@/sync/client-reset';
 import { RoomViewClient, RoomViewHttpError } from '@/sync/transport/room-view-client';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { isPhoneSocketTransportError } from '@/sync/transport/phone-socket-error';
 import { loadBuzzIdentity, loadBuzzViewerPubkey, peekBuzzViewerContext, getEffectiveRelayUrl } from '@/auth/buzz-identity-storage';
 import { markRoomOpen, markRoomOpenWeight } from '@/buzz/room-open-trace';
-import { displayRoomMessages, reconcileRoomView } from '@/buzz/room-view-presentation';
+import { displayRoomMessages, reconcileRoomView, type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import {
   clearRoomCoverageWatermark,
   offerRoomView,
@@ -27,62 +29,167 @@ import { saveActiveCommunityId, saveLastViewedChannel } from '@/buzz/community-s
 import { ReadCursorAdvancer } from '@/buzz/read-cursor-advance';
 import { liveDraftRowId } from '@/buzz/draft-settle';
 import { applyLiveOverlayStructure, liveDraftDrainKey, type LiveDraftDrainStore } from '@/buzz/live-draft-drain';
-import { createRoomOutbox, mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
+import { createRoomOutbox } from '@/buzz/message-outbox-storage';
+import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { identityScope } from '@/buzz/identity-records';
 import { nextSurfaceStamp } from '@/buzz/surface-clock';
-import { BuzzRigTransport } from '@/sync/transport';
-import type { MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
+import { MonolithRigTransport } from '@/sync/transport';
+import type { LiveWireTrace, MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 import { mergeAgentPresenceBatch, type RoomAgentPresence } from '@/buzz/agent-presence';
+import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { takePrefetchedPushRoom } from '@/push/push-room-prefetch';
-import { LIVE_CACHE_WRITE_DELAY_MS, ROOM_READ_UNCHANGED_REASONS, ReceivedLiveTrace, logLiveTrace, queueNewestFrameMark, logLivePaintAck, eventTag, eventMarkers, reopenIfDismissed, RoomSurfaceSessionBindings } from './useRoomSurfaceSession';
+
+const LIVE_CACHE_WRITE_DELAY_MS = 1_000;
+
+/**
+ * Invalidations that change nothing this Room read shows, so they read
+ * nothing: a child corner's list status; a stored draft, thought or presence
+ * row (each arrives as its own live frame); an agent's command queue and
+ * schedules; and the viewer's own read mark, which the open visit captured.
+ */
+const ROOM_READ_UNCHANGED_REASONS: ReadonlySet<string> = new Set([
+  'corner-status',
+  'read-mark',
+  'postgres:live_outputs',
+  'postgres:agent_schedules',
+  'postgres:room_read_marks',
+  'postgres:registry_mcp_oauth_attempts',
+]);
+
+export type ReceivedLiveTrace = LiveWireTrace & {
+  reason: string;
+  receivedAt: number;
+  acknowledgePaint?: () => void;
+};
+let remainingLiveTraceLogs = 32;
+let liveTraceRows: unknown[] = [];
+let liveTraceWrite = Promise.resolve();
+export const LIVE_TRACE_STORAGE_KEY = '@beeline/live-event-trace-v1';
+
+export function logLiveTrace(phase: string, traces: readonly ReceivedLiveTrace[], at = Date.now()): void {
+  if (traces.length === 0 || remainingLiveTraceLogs <= 0) return;
+  remainingLiveTraceLogs -= 1;
+  const row = {
+    phase,
+    at,
+    events: traces.map(({ id, reason, databaseAt, emittedAt, startedAt, receivedAt }) => ({
+      id,
+      reason,
+      databaseAt,
+      emittedAt,
+      ...(typeof startedAt === 'number' ? { startedAt } : {}),
+      receivedAt,
+    })),
+  };
+  if (__DEV__) console.info(`[live-trace] ${JSON.stringify(row)}`);
+  liveTraceRows = [...liveTraceRows.slice(-127), row];
+  if (phase !== 'paint' && phase !== 'room-read-error') return;
+  const snapshot = JSON.stringify(liveTraceRows);
+  liveTraceWrite = liveTraceWrite
+    .then(() => AsyncStorage.setItem(LIVE_TRACE_STORAGE_KEY, snapshot))
+    .catch(() => undefined);
+}
+
+export function queueNewestFrameMark(detail?: string, roomId?: string): void {
+  if (
+    !scheduleAnimationFrame(() => {
+      scheduleAnimationFrame(() => markRoomOpen('newest-frame', detail, roomId));
+    })
+  ) {
+    markRoomOpen('newest-js', detail);
+  }
+}
+
+function logLivePaintAck(event: {
+  id: string;
+  databaseAt: number;
+  startedAt?: number;
+  serverReceivedAt?: number;
+  databaseClockAt?: number;
+  upperBoundMs: number;
+}): void {
+  if (remainingLiveTraceLogs <= 0) return;
+  remainingLiveTraceLogs -= 1;
+  const row = {
+    phase: 'server-paint-ack',
+    at: Date.now(),
+    event,
+  };
+  if (__DEV__) console.info(`[live-trace] ${JSON.stringify(row)}`);
+  liveTraceRows = [...liveTraceRows.slice(-127), row];
+  const snapshot = JSON.stringify(liveTraceRows);
+  liveTraceWrite = liveTraceWrite
+    .then(() => AsyncStorage.setItem(LIVE_TRACE_STORAGE_KEY, snapshot))
+    .catch(() => undefined);
+}
+
+async function reopenIfDismissed(
+  transport: MonolithRigTransport,
+  view: RoomView,
+  relayUrl: string,
+  viewerPubkey: string,
+): Promise<void> {
+  const workspaceId = view.room.workspaceId;
+  if (workspaceId) {
+    const list = liveChatList({ relayUrl, viewerPubkey, workspaceId });
+    const row = list?.chats.find((item) => item.room.id === view.room.id);
+    if (row && !row.closed) return;
+  }
+  await transport.reopenChat(view.room.id);
+}
+
+export interface RoomSurfaceSessionBindings {
+  resetTranscript(): void;
+  restoreOutboxMessages(messages: readonly ChatDisplayMessage[]): void;
+  dismissOptimisticMessage(eventId: string): void;
+  /** Refresh render-time lease evaluation whenever a RoomView is applied. */
+  observeRoomSurface(): void;
+}
 
 type Props = {
   liveDraftDrainStore: LiveDraftDrainStore;
   channelId: string;
   sessionActivated: boolean;
-  isCornerRef: import("react/index").RefObject<boolean>;
-  setFirstUnreadMessageId: import("react/index").Dispatch<import("react/index").SetStateAction<string | null>>;
-  isFocusedRef: import("react/index").RefObject<boolean>;
-  sessionStartedRef: import("react/index").RefObject<boolean>;
+  isCornerRef: RefObject<boolean>;
+  setFirstUnreadMessageId: Dispatch<SetStateAction<string | null>>;
+  isFocusedRef: RefObject<boolean>;
+  sessionStartedRef: RefObject<boolean>;
   openingCache: { view: RoomView; scope: string; relayUrl: string; viewerPubkey: string; } | null;
-  agentPresencesRef: import("react/index").RefObject<Record<string, RoomAgentPresence>>;
-  reconnectGraceRef: import("react/index").RefObject<Record<string, number>>;
-  setAgentPresences: import("react/index").Dispatch<import("react/index").SetStateAction<Record<string, RoomAgentPresence>>>;
-  setPresenceReconnectGrace: import("react/index").Dispatch<import("react/index").SetStateAction<Record<string, number>>>;
-  setPresenceResolved: import("react/index").Dispatch<import("react/index").SetStateAction<boolean>>;
-  liveOverlaysRef: import("react/index").RefObject<readonly LiveOverlay[]>;
-  setLiveOverlays: import("react/index").Dispatch<import("react/index").SetStateAction<readonly LiveOverlay[]>>;
-  reconciledViewRef: import("react/index").RefObject<RoomView | null>;
-  setFailedIds: import("react/index").Dispatch<import("react/index").SetStateAction<ReadonlySet<string>>>;
-  setOutboxStates: import("react/index").Dispatch<import("react/index").SetStateAction<ReadonlyMap<string, MessageSendState>>>;
-  setHydrationFailed: import("react/index").Dispatch<import("react/index").SetStateAction<boolean>>;
-  setHydrationError: import("react/index").Dispatch<import("react/index").SetStateAction<string | null>>;
+  agentPresencesRef: RefObject<Record<string, RoomAgentPresence>>;
+  setAgentPresences: Dispatch<SetStateAction<Record<string, RoomAgentPresence>>>;
+  liveOverlaysRef: RefObject<readonly LiveOverlay[]>;
+  setLiveOverlays: Dispatch<SetStateAction<readonly LiveOverlay[]>>;
+  reconciledViewRef: RefObject<RoomView | null>;
+  setFailedIds: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  setOutboxStates: Dispatch<SetStateAction<ReadonlyMap<string, MessageSendState>>>;
+  setHydrationFailed: Dispatch<SetStateAction<boolean>>;
+  setHydrationError: Dispatch<SetStateAction<string | null>>;
   bindingsRef: MutableRefObject<RoomSurfaceSessionBindings>;
   applyAgentPresence: (presence: RoomAgentPresence | undefined) => void;
-  readCursorRef: import("react/index").RefObject<ReadCursorAdvancer | null>;
-  messageRecordScopeRef: import("react/index").RefObject<string | null>;
-  setRoomSurface: import("react/index").Dispatch<import("react/index").SetStateAction<RoomView | null>>;
-  setPresenceNow: import("react/index").Dispatch<import("react/index").SetStateAction<number>>;
-  outboxRef: import("react/index").RefObject<ReturnType<typeof createRoomOutbox> | null>;
-  scheduleCacheWriteRef: import("react/index").RefObject<(() => void) | undefined>;
+  readCursorRef: RefObject<ReadCursorAdvancer | null>;
+  messageRecordScopeRef: RefObject<string | null>;
+  setRoomSurface: Dispatch<SetStateAction<RoomView | null>>;
+  setPresenceNow: Dispatch<SetStateAction<number>>;
+  outboxRef: RefObject<ReturnType<typeof createRoomOutbox> | null>;
+  scheduleCacheWriteRef: RefObject<(() => void) | undefined>;
   notificationResponseId: string | undefined;
-  readCursorViewerRef: import("react/index").RefObject<string>;
-  pendingPaintTracesRef: import("react/index").RefObject<readonly ReceivedLiveTrace[]>;
-  setUserPubkey: import("react/index").Dispatch<import("react/index").SetStateAction<string>>;
-  setIdentityRecordScope: import("react/index").Dispatch<import("react/index").SetStateAction<string | null>>;
-  setTransport: import("react/index").Dispatch<import("react/index").SetStateAction<BuzzRigTransport | null>>;
-  setRoomClient: import("react/index").Dispatch<import("react/index").SetStateAction<RoomViewClient | null>>;
-  roomReadStampRef: import("react/index").RefObject<number>;
-  readRoomRef: import("react/index").RefObject<((newVisit?: boolean) => Promise<void>) | null>;
+  readCursorViewerRef: RefObject<string>;
+  pendingPaintTracesRef: RefObject<readonly ReceivedLiveTrace[]>;
+  setUserPubkey: Dispatch<SetStateAction<string>>;
+  setIdentityRecordScope: Dispatch<SetStateAction<string | null>>;
+  setTransport: Dispatch<SetStateAction<MonolithRigTransport | null>>;
+  setRoomClient: Dispatch<SetStateAction<RoomViewClient | null>>;
+  roomReadStampRef: RefObject<number>;
+  readRoomRef: RefObject<((newVisit?: boolean) => Promise<void>) | null>;
   hydrationAttempt: number;
 };
 export function useRoomSurfaceSubscription({
-  liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, reconnectGraceRef, setAgentPresences, setPresenceReconnectGrace, setPresenceResolved, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
+  liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
 }: Props) {
   const visitEpochRef = useRef(0);
 
   useEffect(() => {
-    if ((!channelId)) return;
+    if (!channelId) return;
     if (!sessionActivated) return;
     const visitEpoch = ++visitEpochRef.current;
     const sessionEpoch = clientResetGeneration();
@@ -145,8 +252,6 @@ export function useRoomSurfaceSubscription({
     const activeReadFlights = new Set<ReadFlight>();
     let nextReadSeq = 0;
     let appliedReadSeq = 0;
-    let decoder: LiveOverlayDecoder | undefined;
-    let pendingOverlayEvents: Parameters<LiveOverlayDecoder['decode']>[0][] = [];
     let watchGeneration = 0;
     let subscribedGeneration: number | undefined;
     let hasPainted = false;
@@ -168,10 +273,7 @@ export function useRoomSurfaceSubscription({
     // Reset only when an existing session changes, not before its first frame.
     if (!firstSession) {
       agentPresencesRef.current = {};
-      reconnectGraceRef.current = {};
       setAgentPresences({});
-      setPresenceReconnectGrace({});
-      setPresenceResolved(false);
       liveOverlaysRef.current = [];
       setLiveOverlays([]);
       reconciledViewRef.current = null;
@@ -284,26 +386,10 @@ export function useRoomSurfaceSubscription({
       );
       agentPresencesRef.current = mergedPresences;
       setAgentPresences(mergedPresences);
-      if (fresh) setPresenceResolved(true);
       setPresenceNow(Date.now());
 
-      decoder = new LiveOverlayDecoder(
-        channelId,
-        new Set(
-          stableView.members
-            .filter((member) => member.identity.kind === 'agent')
-            .map((member) => member.identity.pubkey),
-        ),
-        new Set([channelId, ...(stableView.parent ? [stableView.parent.id] : [])]),
-      );
-      const replayedOverlays = pendingOverlayEvents;
-      pendingOverlayEvents = [];
-      for (const event of replayedOverlays) {
-        const overlay = decoder.decode(event);
-        if (overlay) applyDecodedOverlay(overlay);
-      }
       cacheAddress = surfaceAddress(relayUrl, identityPubkey, `/room/${channelId}`);
-      if ((fresh)) {
+      if (fresh) {
         void mobileSurfaceCache.write(cacheAddress, stableView, isRoomView, readStamp, { authoritative: true });
       }
     };
@@ -349,238 +435,164 @@ export function useRoomSurfaceSubscription({
       const generation = ++watchGeneration;
       const currentTransport = transportForEffect;
       if (!currentTransport) return;
-      const client = await currentTransport.ensureClient();
-      let replaying = true;
       // One Room open is one live subscription. watchFilters still name the
       // workspace, parent, and (from a stale cache) every corner; expanding
       // those #h/#d keys is the subscribe storm. The opened Room is the only
       // lane this surface paints.
-      const stop = await client.surfaceSubscribe(
+      const stop = await currentTransport.surfaceSubscribe(
         [{ '#h': [channelId] }],
-        (event: Parameters<LiveOverlayDecoder['decode']>[0] | MonolithSurfaceEvent) => {
+        (surfaceEvent: MonolithSurfaceEvent) => {
           if (!isCurrentVisit() || generation !== watchGeneration) return;
-
-          if ('monolithLive' in event) {
-            const surfaceEvent = event as MonolithSurfaceEvent;
-            const live = surfaceEvent.monolithLive;
-            if (live.type === 'trace-painted') {
-              logLivePaintAck(live);
+          const live = surfaceEvent.monolithLive;
+          if (live.type === 'trace-painted') {
+            logLivePaintAck(live);
+            return;
+          }
+          if (live.type === 'subscribed') {
+            markRoomOpen('subscribed', live.roomId);
+            const scope = messageRecordScopeRef.current;
+            if (live.coverageWatermark) {
+              recordRoomCoverageWatermark(scope, live.roomId, live.coverageWatermark);
+            }
+            const socketGeneration = sharedLiveConnection().diagnostics().generation;
+            const replayedCleanly =
+              subscribedGeneration !== undefined &&
+              surfaceEvent.watermarkReplayed === true &&
+              Boolean(live.coverageWatermark) &&
+              gapCoveredGeneration !== socketGeneration;
+            const needsCoveringRead = subscribedGeneration === undefined
+              ? openingReadTransportFailed && !hasPainted
+              : socketGeneration !== subscribedGeneration &&
+                gapCoveredGeneration !== socketGeneration &&
+                !replayedCleanly;
+            subscribedGeneration = socketGeneration;
+            if (needsCoveringRead) void readVisibleRoom();
+            return;
+          }
+          if (live.type === 'sidebar-preview') {
+            if (live.roomId === channelId) void readVisibleRoom();
+            return;
+          }
+          if (live.type === 'read-state' || live.type === 'room-commands') {
+            if (live.roomId !== channelId) return;
+            for (const flight of activeReadFlights) {
+              if (live.type === 'read-state') flight.cursorDuringRead = live.readCursor;
+              else flight.commandsDuringRead = live.commands;
+            }
+            if (live.type === 'read-state' && live.readCursor.messageId)
+              readCursorRef.current?.acknowledge(live.readCursor.messageId);
+            return;
+          }
+          if (live.type === 'message-delta' || live.type === 'turn-delta') {
+            if (live.roomId !== channelId) return;
+            if (live.type === 'message-delta') {
+              if (live.chatLinks) {
+                sharedChatLinkStore().seed(live.roomId, live.chatLinks, nextSurfaceStamp());
+              }
+              if (live.message.author.pubkey === readCursorViewerRef.current)
+                readCursorRef.current?.acknowledge(live.message.id);
+            }
+            if (live.trace) {
+              const received = { ...live.trace, reason: live.type, receivedAt: Date.now(),
+                ...(surfaceEvent.acknowledgePaint ? { acknowledgePaint: surfaceEvent.acknowledgePaint } : {}) };
+              logLiveTrace('socket-receipt', [received], received.receivedAt);
+              if (responseChanged)
+                pendingPaintTracesRef.current = [...pendingPaintTracesRef.current, received];
+              else received.acknowledgePaint?.();
+            }
+            responseChanged = false;
+            return;
+          }
+          if (live.type === 'invalidate') {
+            if (live.reason === 'watermark-gap') {
+              if (live.roomId === channelId) {
+                clearRoomCoverageWatermark(messageRecordScopeRef.current, channelId);
+                readForWatermarkGap();
+              }
               return;
             }
-            if (live.type === 'sync-ok') return;
-            if (live.type === 'subscribed') {
-              markRoomOpen('subscribed', live.roomId);
-              const scope = messageRecordScopeRef.current;
-              if (live.coverageWatermark) {
-                recordRoomCoverageWatermark(scope, live.roomId, live.coverageWatermark);
-              }
-              // First admission covers a cold open whose read already failed
-              // on the socket. Later admissions cover missed push updates unless
-              // the matching subscribe actually sent a watermark token and replayed
-              // without a gap, or watermark-gap already triggered a covering read.
-              const socketGeneration = sharedLiveConnection().diagnostics().generation;
-              const replayedCleanly =
-                subscribedGeneration !== undefined &&
-                surfaceEvent.watermarkReplayed === true &&
-                Boolean(live.coverageWatermark) &&
-                gapCoveredGeneration !== socketGeneration;
-              const needsCoveringRead = subscribedGeneration === undefined
-                ? openingReadTransportFailed && !hasPainted
-                : socketGeneration !== subscribedGeneration &&
-                  gapCoveredGeneration !== socketGeneration &&
-                  !replayedCleanly;
-              subscribedGeneration = socketGeneration;
-              if (needsCoveringRead) void readVisibleRoom();
-              return;
+            if (live.reason === 'reconnect' && !sharedLiveConnection().commandState().ready) return;
+            if (ROOM_READ_UNCHANGED_REASONS.has(live.reason)) return;
+            if (live.deliveryId) return;
+            if (live.trace) {
+              const received = {
+                ...live.trace,
+                reason: live.reason,
+                receivedAt: Date.now(),
+                ...(surfaceEvent.acknowledgePaint
+                  ? { acknowledgePaint: surfaceEvent.acknowledgePaint }
+                  : {}),
+              };
+              pendingReadTraces = [...pendingReadTraces.slice(-15), received];
+              logLiveTrace('socket-receipt', [received], received.receivedAt);
             }
-            if (live.type === 'sidebar-preview') {
-              if (live.roomId === channelId) void readVisibleRoom();
-              return;
-            }
-            if (live.type === 'read-state' || live.type === 'room-commands') {
-              if (live.roomId !== channelId) return;
-              for (const flight of activeReadFlights) {
-                if (live.type === 'read-state') flight.cursorDuringRead = live.readCursor;
-                else flight.commandsDuringRead = live.commands;
-              }
-              if (live.type === 'read-state' && live.readCursor.messageId)
-                readCursorRef.current?.acknowledge(live.readCursor.messageId);
-              return;
-            }
-            if (live.type === 'message-delta' || live.type === 'turn-delta') {
-              if (live.roomId !== channelId) return;
-              // The shared committed-frame owner has already published this
-              // response. This listener owns only visit effects and read replay.
-              if (live.type === 'message-delta') {
-                if (live.chatLinks) {
-                  sharedChatLinkStore().seed(live.roomId, live.chatLinks, nextSurfaceStamp());
-                }
-                if (live.message.author.pubkey === readCursorViewerRef.current)
-                  readCursorRef.current?.acknowledge(live.message.id);
-              }
-              if (live.trace) {
-                const received = { ...live.trace, reason: live.type, receivedAt: Date.now(),
-                  ...(surfaceEvent.acknowledgePaint ? { acknowledgePaint: surfaceEvent.acknowledgePaint } : {}) };
-                logLiveTrace('socket-receipt', [received], received.receivedAt);
-                if (responseChanged)
-                  pendingPaintTracesRef.current = [...pendingPaintTracesRef.current, received];
-                else received.acknowledgePaint?.();
-              }
-              responseChanged = false;
-              return;
-            }
-            if (live.type === 'invalidate') {
-              if (live.reason === 'watermark-gap') {
-                if (live.roomId === channelId) {
-                  clearRoomCoverageWatermark(messageRecordScopeRef.current, channelId);
-                  readForWatermarkGap();
-                }
-                return;
-              }
-              // Wait for replacement admission rather than starting a second
-              // Room read during recovery. An in-place resync still reads now.
-              if (live.reason === 'reconnect' && !sharedLiveConnection().commandState().ready) return;
-              if (ROOM_READ_UNCHANGED_REASONS.has(live.reason)) return;
-              // A committed row's own delta follows this hint and paints it.
-              // Only a row the server could not read (its fallback, which
-              // `reconcilesDelivery` names) or a change no row describes
-              // falls through to one Room read.
-              if (live.deliveryId) return;
-              if (live.trace) {
-                const received = {
-                  ...live.trace,
-                  reason: live.reason,
-                  receivedAt: Date.now(),
-                  ...(surfaceEvent.acknowledgePaint
-                    ? { acknowledgePaint: surfaceEvent.acknowledgePaint }
-                    : {}),
-                };
-                pendingReadTraces = [...pendingReadTraces.slice(-15), received];
-                logLiveTrace('socket-receipt', [received], received.receivedAt);
-              }
-              // A claim has already committed its WORKING receipt before the
-              // server emits this invalidation. Give that receipt an immediate
-              // authoritative read instead of placing it behind ordinary
-              // surface coalescing, where a short turn can complete first.
-              if (['message', 'turn', 'activity', 'phone-write'].includes(live.reason)) {
-                // A same-process committed-row delta follows only when the
-                // invalidation names its row. A targetless phone-write is the
-                // whole hint — swallowing it leaves the newest message
-                // unpainted until remount.
-                const namedRow =
-                  typeof live.messageId === 'string' ||
-                  (typeof live.agentId === 'string' && typeof live.requestId === 'string');
-                if (!namedRow) readVisibleRoom();
-              } else if (live.reason === 'postgres:agent_turns') {
-                readVisibleRoom();
-              } else {
-                readVisibleRoom();
-              }
-            } else if (live.roomId !== channelId) {
-              // A Room watch no longer includes child corners. An ephemeral
-              // lane still belongs exclusively to its emitting Room.
-              return;
-            } else if (live.type === 'presence') {
-              applyDecodedOverlay({
-                kind: 'presence',
-                key: `presence:${live.agentId}:${live.roomId}`,
-                agentPubkey: live.agentId,
-                status: live.status,
-                createdAt: live.observedAt,
-                ...(live.held === true ? { held: true } : {}),
-              });
-            } else if (live.type === 'draft') {
-              const activeTool = readActiveToolStep(live.overlayV1?.activeTool);
-              applyDecodedOverlay({
-                kind: 'draft',
-                key: `draft:${live.agentId}:${live.turnId}`,
-                stableId: liveDraftRowId(live.agentId, live.turnId),
-                agentPubkey: live.agentId,
-                requestId: live.turnId,
-                text: live.text,
-                ...(activeTool ? { activeTool } : {}),
-                closed: false,
-                createdAt: liveLaneStamp(),
-              });
-            } else if (live.type === 'thought') {
-              applyDecodedOverlay({
-                kind: 'thought',
-                key: `thought:${live.agentId}:${live.turnId}`,
-                agentPubkey: live.agentId,
-                sessionId: live.turnId,
-                text: live.text,
-                closed: false,
-                createdAt: liveLaneStamp(),
-              });
-            } else if (live.type === 'retract') {
-              applyDecodedOverlay(
-                live.kind === 'draft'
-                  ? {
-                      kind: 'draft',
-                      key: `draft:${live.agentId}:${live.turnId}`,
-                      stableId: liveDraftRowId(live.agentId, live.turnId),
-                      agentPubkey: live.agentId,
-                      requestId: live.turnId,
-                      closed: true,
-                      createdAt: liveLaneStamp(),
-                    }
-                  : {
-                      kind: 'thought',
-                      key: `thought:${live.agentId}:${live.turnId}`,
-                      agentPubkey: live.agentId,
-                      sessionId: live.turnId,
-                      closed: true,
-                      createdAt: liveLaneStamp(),
-                    },
-              );
+            if (['message', 'turn', 'activity', 'phone-write'].includes(live.reason)) {
+              const namedRow =
+                typeof live.messageId === 'string' ||
+                (typeof live.agentId === 'string' && typeof live.requestId === 'string');
+              if (!namedRow) readVisibleRoom();
+            } else {
+              readVisibleRoom();
             }
             return;
           }
-          if (!decoder && event.kind === KIND_AGENT_DRAFT) {
-            pendingOverlayEvents = [...pendingOverlayEvents.slice(-63), event];
-            return;
-          }
-          const overlay = decoder?.decode(event);
-          if (overlay) {
-            applyDecodedOverlay(overlay);
-            return;
-          }
-
-          const markers = eventMarkers(event);
-          const requestId = eventTag(event, 'request');
-          const replayedWorkingReceipt = replaying && eventTag(event, 'status') === 'working';
-          if (
-            event.kind === 9 &&
-            eventTag(event, 'h') === channelId &&
-            markers.includes('agent-turn') &&
-            requestId &&
-            (!replaying || replayedWorkingReceipt)
-          ) {
-            readVisibleRoom();
-            return;
-          }
-          if (replaying) return;
-          const expectsPaintedMessage =
-            event.kind === 9 &&
-            eventTag(event, 'h') === channelId &&
-            (markers.length === 0 ||
-              markers.some((marker: string) =>
-                [
-                  'agent-message',
-                  'github-event',
-                  'buzz-attachment',
-                  'corner-branch-ended',
-                  'corner-worktree-cleaned',
-                ].includes(marker),
-              ));
-          if (expectsPaintedMessage) {
-            readVisibleRoom();
-          } else {
-            readVisibleRoom();
+          if (live.roomId !== channelId) return;
+          if (live.type === 'presence') {
+            applyDecodedOverlay({
+              kind: 'presence',
+              key: `presence:${live.agentId}:${live.roomId}`,
+              agentPubkey: live.agentId,
+              status: live.status,
+              createdAt: live.observedAt,
+              ...(live.held === true ? { held: true } : {}),
+            });
+          } else if (live.type === 'draft') {
+            const activeTool = readActiveToolStep(live.overlayV1?.activeTool);
+            applyDecodedOverlay({
+              kind: 'draft',
+              key: `draft:${live.agentId}:${live.turnId}`,
+              stableId: liveDraftRowId(live.agentId, live.turnId),
+              agentPubkey: live.agentId,
+              requestId: live.turnId,
+              text: live.text,
+              ...(activeTool ? { activeTool } : {}),
+              closed: false,
+              createdAt: liveLaneStamp(),
+            });
+          } else if (live.type === 'thought') {
+            applyDecodedOverlay({
+              kind: 'thought',
+              key: `thought:${live.agentId}:${live.turnId}`,
+              agentPubkey: live.agentId,
+              sessionId: live.turnId,
+              text: live.text,
+              closed: false,
+              createdAt: liveLaneStamp(),
+            });
+          } else if (live.type === 'retract') {
+            applyDecodedOverlay(
+              live.kind === 'draft'
+                ? {
+                    kind: 'draft',
+                    key: `draft:${live.agentId}:${live.turnId}`,
+                    stableId: liveDraftRowId(live.agentId, live.turnId),
+                    agentPubkey: live.agentId,
+                    requestId: live.turnId,
+                    closed: true,
+                    createdAt: liveLaneStamp(),
+                  }
+                : {
+                    kind: 'thought',
+                    key: `thought:${live.agentId}:${live.turnId}`,
+                    agentPubkey: live.agentId,
+                    sessionId: live.turnId,
+                    closed: true,
+                    createdAt: liveLaneStamp(),
+                  },
+            );
           }
         },
       );
-      replaying = false;
       if (!isCurrentVisit() || generation !== watchGeneration) {
         stop();
         return;
@@ -612,7 +624,7 @@ export function useRoomSurfaceSubscription({
     };
     if (openingViewer) observeResponse(openingViewer.relayUrl, openingViewer.viewerPubkey);
 
-    let transportForEffect: BuzzRigTransport | undefined;
+    let transportForEffect: MonolithRigTransport | undefined;
     void (async () => {
       try {
         markRoomOpen('session-effect', channelId);
@@ -662,13 +674,10 @@ export function useRoomSurfaceSubscription({
         }
         if (cancelled) return;
 
-        const nextTransport = new BuzzRigTransport(identity);
+        const nextTransport = new MonolithRigTransport(identity);
         const nextRoomClient = new RoomViewClient({
           baseUrl: relayUrl,
           identity,
-          onPhysicalRequest: ({ method, path }) => {
-            markRoomOpen('physical-request', `${method} ${path}`);
-          },
         });
         transportForEffect = nextTransport;
 
@@ -776,7 +785,6 @@ export function useRoomSurfaceSubscription({
 
             if (cancelled) return;
             if (opening) openingReadTransportFailed = isPhoneSocketTransportError(error);
-            setPresenceResolved(false);
             const terminal =
               error instanceof RoomViewHttpError &&
               (error.status === 401 || error.status === 403 || error.status === 404);

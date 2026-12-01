@@ -2,7 +2,7 @@ import React from 'react';
 // @ts-expect-error No renderer declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { RoomViewHttpError } from '@beeline/buzz-client';
+import { RoomViewHttpError } from '@/sync/transport/room-view-client';
 
 const controls = vi.hoisted(() => ({ room: vi.fn(), operation: vi.fn(), confirm: vi.fn() }));
 vi.mock('react-native', () => {
@@ -21,7 +21,10 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 vi.mock('@/utils/use-fine-pointer', () => ({ useFinePointer: () => false }));
 vi.mock('@/buzz/latency-route-hook', () => ({ useLatencyRouteFrame: () => undefined }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: async () => ({ publicKey: 'viewer' }), getEffectiveRelayUrl: async () => 'https://relay.test' }));
-vi.mock('@/sync/transport/room-view-client', () => ({ RoomViewClient: class { room = controls.room; } }));
+vi.mock('@/sync/transport/room-view-client', async () => {
+  const { RoomViewHttpError } = await import('@/sync/transport/phone-socket-error');
+  return { RoomViewHttpError, RoomViewClient: class { room = controls.room; } };
+});
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: controls.operation }));
 vi.mock('@/components/buzz/SurfaceGlyphLoader', () => ({ SurfaceGlyphLoader: () => null }));
 vi.mock('@/modal/ModalManager', () => ({ Modal: { confirm: controls.confirm } }));

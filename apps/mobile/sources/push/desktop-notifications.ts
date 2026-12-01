@@ -1,5 +1,5 @@
 import { deviceTimeZone, localizeReportTimes } from '@beeline/api-contract/report-time';
-import type { ChatListItem, RoomViewMessage } from '@beeline/buzz-client';
+import type { ChatListItem, RoomViewMessage } from '@beeline/api-contract/phone';
 import { cornerTitle, directMessageTitle, roomTitle } from '@beeline/api-contract/phone';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { subscribeClientReset } from '@/sync/client-reset';
@@ -7,10 +7,11 @@ import { getOpenBuzzChannelId } from '@/buzz/open-room-tracker';
 import { getBuzzPushEnabled } from './buzz-push-registration';
 import { loadStoredPushLevel } from './push-level-storage';
 import { desktopMessageMayNotify } from './desktop-notification-policy';
-import { RoomViewClient, BuzzRigTransport } from '@/sync/transport';
+import { RoomViewClient } from '@/sync/transport';
+import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { readManagedIdentity } from '@/buzz/managed-identity-surface';
-import type { MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
 import { chatWatchFiltersKey } from '@/buzz/chat-list-delta';
+import { invalidatesWorkspaceList } from '@/buzz/workspace-list-invalidation';
 import { acquireChatList, type ChatListHandle } from '@/buzz/chat-list-store';
 import {
   applyCornerListRead,
@@ -27,7 +28,7 @@ import { isTauri } from '@/utils/isTauri';
  * header and list: `@peer` for a DM, `#room ↳ corner` for a corner (when its
  * parent Room is known), `#room` for a Room.
  */
-export function desktopNotificationTitle(
+function desktopNotificationTitle(
   room: Pick<ChatListItem, 'room' | 'directMessage'>,
   parentRoomName?: string,
 ): string {
@@ -76,8 +77,7 @@ export function startDesktopNotifications(): () => void {
     const native = await import('@tauri-apps/plugin-notification');
     if (!(await native.isPermissionGranted())) await native.requestPermission();
     if (disposed || current !== generation) return;
-    const transport = new BuzzRigTransport(identity);
-    const relay = await transport.ensureClient();
+    const live = sharedLiveConnection();
     const relayUrl = await getEffectiveRelayUrl();
     if (disposed || current !== generation) return;
     const reader = new RoomViewClient({ baseUrl: relayUrl, identity });
@@ -86,8 +86,10 @@ export function startDesktopNotifications(): () => void {
     // Each parent's corner summary as last read, so a change re-reads only that parent.
     const cornerKeys = new Map<string, string>();
     let watchKey = '';
+    let initialReadDone = false;
     let refreshing = false;
     let pendingRefresh = false;
+    let reconnectReadPending = false;
     let following = false;
     let pendingFollow = false;
     // A Room's corner count lives in the corner store, so its changes follow too.
@@ -185,8 +187,7 @@ export function startDesktopNotifications(): () => void {
         })
       )
         return;
-      const notification = await import('@tauri-apps/plugin-notification');
-      if (!(await notification.isPermissionGranted()) || disposed || current !== generation) return;
+      if (!(await native.isPermissionGranted()) || disposed || current !== generation) return;
       const prose = localizeReportTimes(message.text, managed?.timeZone ?? deviceTimeZone());
       const title = desktopNotificationTitle(room, parentName);
       const body = (room.directMessage ? prose : `${message.author.name}: ${prose}`).slice(0, 240);
@@ -200,18 +201,21 @@ export function startDesktopNotifications(): () => void {
           } });
         }).catch(report);
       });
-      if (!handled) notification.sendNotification({ title, body });
+      if (!handled) native.sendNotification({ title, body });
     }
 
     /** Read the Workspace list, hold each Workspace's Room list, and read each once more. */
-    async function refresh() {
+    async function refresh(coalesceReconnect = false) {
       if (refreshing) {
+        if (coalesceReconnect && reconnectReadPending) return;
         pendingRefresh = true;
         return;
       }
       refreshing = true;
+      reconnectReadPending = coalesceReconnect;
       try {
         const workspaces = await reader.workspaces();
+        reconnectReadPending = false;
         if (disposed || current !== generation) return;
         const ids = new Set(workspaces.workspaces.map((workspace) => workspace.id));
         for (const [id, list] of lists) {
@@ -240,6 +244,7 @@ export function startDesktopNotifications(): () => void {
         report(error);
       } finally {
         refreshing = false;
+        reconnectReadPending = false;
         if (pendingRefresh && !disposed && current === generation) {
           pendingRefresh = false;
           void refresh();
@@ -289,11 +294,10 @@ export function startDesktopNotifications(): () => void {
         const nextKey = chatWatchFiltersKey(filters);
         if (nextKey === watchKey) return;
         const nextStop = filters.length
-          ? await relay.surfaceSubscribe(filters, (event) => {
-              const live =
-                'monolithLive' in event ? (event as MonolithSurfaceEvent).monolithLive : undefined;
-              if (live?.type === 'message-delta')
-                void display(live.roomId, live.message).catch(report);
+          ? await live.register(filters, (event) => {
+              const wire = event.monolithLive;
+              if (wire.type === 'message-delta')
+                void display(wire.roomId, wire.message).catch(report);
             })
           : undefined;
         if (disposed || current !== generation) {
@@ -314,24 +318,30 @@ export function startDesktopNotifications(): () => void {
       }
     }
 
-    const workspaceStop = await relay.surfaceSubscribe(
-      [{ '#p': [identity.publicKey] }],
-      () => void refresh(),
-    );
+    const workspaceStop = await live.register([], (event) => {
+      if (!invalidatesWorkspaceList(event)) return;
+      const isReconnect =
+        !event.missedUpdates &&
+        event.monolithLive.type === 'invalidate' &&
+        event.monolithLive.reason === 'reconnect';
+      // Drop pre-open reconnect invalidations because subscribeConnected covers them;
+      // server missed-updates always queue a covering read, even during initial/reconnect reads.
+      if (isReconnect && (!initialReadDone || !live.commandState().ready)) return;
+      void refresh(isReconnect);
+    });
     if (disposed || current !== generation) {
       workspaceStop();
       return;
     }
     stopWorkspaces = workspaceStop;
-    // Clients never poll: the #p subscription's invalidate events and the
+    // Clients never poll: workspace-level invalidate events and the
     // room/corner subscriptions' message-deltas are the ordinary drive. The
     // one exception is a genuine reconnect, where the socket itself may have
     // missed events while it was down — a single covering re-read then, not
     // a recurring timer, is what reconciles it.
-    let initialReadDone = false;
-    stopConnected = transport.subscribeConnected(() => {
+    stopConnected = live.subscribeConnected(() => {
       if (!initialReadDone || disposed || current !== generation) return;
-      void refresh().catch(report);
+      void refresh(true);
     });
     await refresh();
     initialReadDone = true;

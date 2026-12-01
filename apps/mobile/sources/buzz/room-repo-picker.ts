@@ -1,10 +1,24 @@
-/**
- * Pure logic for the Room→repo picker (Stage 2 app UI over Stage 1's
- * `packages/buzz-client/src/room-repository.ts`). Kept dependency-free so it
- * is unit-testable with no React Native mocks, matching `corners.ts` /
- * `room-management.ts`.
- */
-import type { GitHubInstallationAccess, RoomRepository } from '@beeline/buzz-client';
+import type {
+  GitHubInstallation as GitHubInstallationAccess,
+  SetRoomRepositoryInput,
+} from '@beeline/api-contract/phone';
+
+interface RepositoryBinding {
+  key: string;
+  name: string;
+  remote?: string;
+  githubInstallationId?: number;
+}
+
+export type RoomRepositoryInput = Omit<SetRoomRepositoryInput, 'roomId' | 'targetBranch'> & {
+  targetBranch?: string;
+};
+
+export interface RoomRepository {
+  binding: RepositoryBinding;
+  targetBranch?: string;
+  allowAutoMerge?: boolean;
+}
 
 export type RepoCandidate = {
   key: string;
@@ -72,7 +86,7 @@ export function githubRepositoryLinkagePlan(
 }
 
 /** Why a repository the user named is absent from the picker's own list. */
-export type MissingRepoReason =
+type MissingRepoReason =
   | 'owner-not-connected'
   | 'owner-grant-needed'
   | 'installation-suspended'
@@ -80,7 +94,7 @@ export type MissingRepoReason =
   | 'not-selected'
   | 'listing-stale';
 
-export type MissingRepoExplanation = {
+type MissingRepoExplanation = {
   reason: MissingRepoReason;
   owner: string;
   message: string;
@@ -203,14 +217,18 @@ export function filterRepoCandidates(
   });
 }
 
+function candidateFullName(candidate: Pick<RepoCandidate, 'name' | 'remote'>): string | null {
+  return (
+    githubFullNameFromInput(candidate.name) ??
+    (candidate.remote ? githubFullNameFromInput(candidate.remote) : null)
+  );
+}
+
 /** Owner login from `owner/repo` or a GitHub remote; null when neither names one. */
 export function repoOwnerFromCandidate(
   candidate: Pick<RepoCandidate, 'name' | 'remote'>,
 ): string | null {
-  const full =
-    githubFullNameFromInput(candidate.name) ??
-    (candidate.remote ? githubFullNameFromInput(candidate.remote) : null);
-  const owner = full?.split('/')[0]?.trim();
+  const owner = candidateFullName(candidate)?.split('/')[0]?.trim();
   return owner || null;
 }
 
@@ -219,16 +237,14 @@ export function repoShortName(
   candidate: Pick<RepoCandidate, 'name' | 'remote'>,
   owner?: string | null,
 ): string {
-  const full =
-    githubFullNameFromInput(candidate.name) ??
-    (candidate.remote ? githubFullNameFromInput(candidate.remote) : null);
+  const full = candidateFullName(candidate);
   if (full && owner && full.split('/')[0]?.toLowerCase() === owner.toLowerCase()) {
     return full.split('/')[1] || candidate.name;
   }
   return candidate.name;
 }
 
-export type RepoOwnerGroup = {
+type RepoOwnerGroup = {
   owner: string | null;
   data: RepoCandidate[];
 };
@@ -259,23 +275,6 @@ export function groupRepoCandidatesByOwner(candidates: readonly RepoCandidate[])
   }));
   if (ungrouped.length > 0) sections.push({ owner: null, data: ungrouped });
   return sections;
-}
-
-/** Distinct repositories exposed by the account's GitHub App installation. */
-export function dedupeRepoCandidates(bindings: readonly RepoCandidate[]): RepoCandidate[] {
-  const byKey = new Map<string, RepoCandidate>();
-  for (const binding of bindings) {
-    if (!binding.key || byKey.has(binding.key)) continue;
-    byKey.set(binding.key, binding);
-  }
-  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** The header/settings chip's label, or `null` for a chat-only Room. */
-export function roomRepoChipLabel(
-  repo: RoomRepository | Pick<RoomRepository, 'binding'> | null,
-): string | null {
-  return repo?.binding.name.trim() || null;
 }
 
 /**

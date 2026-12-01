@@ -3,10 +3,10 @@ import React from 'react';
 import {act,create} from 'react-test-renderer';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import type {RoomRosterParticipant} from '@/buzz/room-participants';
-import {AGENT_PRESENCE_DORMANT_MS} from '@beeline/buzz-client';
-import {agentPresenceTier,mergeAgentPresenceBatch,type RoomAgentPresence} from '@/buzz/agent-presence';
+import { AGENT_PRESENCE_DORMANT_MS } from '@/buzz/agent-presence';
+import {mergeAgentPresenceBatch,type RoomAgentPresence} from '@/buzz/agent-presence';
 
-vi.mock('@/sync/transport',()=>({BuzzRigTransport:vi.fn()}));
+vi.mock('@/sync/transport',()=>({MonolithRigTransport:vi.fn()}));
 vi.mock('@/auth/buzz-identity-storage',()=>({loadBuzzIdentity:vi.fn()}));
 vi.mock('expo-haptics',()=>({selectionAsync:vi.fn(),notificationAsync:vi.fn()}));
 // `real` runs the actual corner hook and store, so a test can count reads.
@@ -85,7 +85,7 @@ it('offers @claude when an old disconnected session is cached despite a current 
   // MCP delivery reconnects can reuse created_at. The retained presence merge
   // prefers its offline tie even when the current Room reports a held stream.
   const presences=mergeAgentPresenceBatch({[claude.pubkey]:offline},[{...offline,status:'online',held:true}]);
-  expect(agentPresenceTier(presences[claude.pubkey],now)).toBe('dormant');
+  expect(presences[claude.pubkey]?.status).toBe('offline');
   act(()=>{tree=create(<Composer presences={presences}/>);});
   expect(current.mentionMenuVisible).toBe(true);
   expect(current.mentionSuggestions.matches).toMatchObject([claude]);

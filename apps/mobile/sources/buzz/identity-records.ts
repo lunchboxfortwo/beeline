@@ -11,7 +11,7 @@ import type {
   WorkspaceListView,
   WorkspaceView,
 } from '@beeline/api-contract/phone';
-import type { SurfaceCacheAddress } from '@beeline/buzz-client';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { useSyncExternalStore } from 'react';
 import { subscribeClientReset } from '@/sync/client-reset';
 

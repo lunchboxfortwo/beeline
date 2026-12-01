@@ -15,7 +15,7 @@ import { mobileSurfaceCache, surfaceAddress } from './surface-storage';
 import { useSharedSurface } from './use-shared-surface';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { subscribeClientReset } from '@/sync/client-reset';
-import type { SurfaceCacheAddress } from '@beeline/buzz-client';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 
 /** The longest a prompt's first sentence runs on a list row before it ellipsizes. */
 const PROMPT_LEAD = 48;
@@ -176,7 +176,7 @@ function holdScheduledWork(roomId: string, address: SurfaceCacheAddress): { firs
   if (!held) {
     watched.set(key, entry);
     void sharedLiveConnection().register([{ '#h': [roomId] }], (event) => {
-      if (watched.get(key) !== entry || !entry.refs || AppState.currentState !== 'active' || !('monolithLive' in event)) return;
+      if (watched.get(key) !== entry || !entry.refs || AppState.currentState !== 'active') return;
       const live = event.monolithLive;
       if ((live.type === 'message-delta' && live.roomId === roomId) || live.type === 'invalidate' &&
           ((live.roomId === roomId &&

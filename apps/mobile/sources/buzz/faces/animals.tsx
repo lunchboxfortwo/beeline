@@ -25,10 +25,10 @@
 
 import React from 'react';
 import { Circle, Ellipse, G, Line, Path, Polygon, Rect } from 'react-native-svg';
-import { FACE_IDS, type FaceId } from './index';
+import { FACE_IDS, type FaceId } from '@beeline/api-contract/phone';
 import { IDENTITY_ART } from '@beeline/design-tokens';
 
-export { FACE_IDS, type FaceId } from './index';
+export { FACE_IDS, type FaceId } from '@beeline/api-contract/phone';
 export const BONE: string = IDENTITY_ART.bone;
 export const INK: string = IDENTITY_ART.ink;
 

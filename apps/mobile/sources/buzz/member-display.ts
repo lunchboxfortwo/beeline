@@ -1,16 +1,13 @@
+import type { ChatTitleIdentity, RoomViewIdentity } from '@beeline/api-contract/phone';
 import {
   fallbackPersonName as fallbackMemberName,
-  personHandle,
-  type DirectMessage,
   type PersonProfile,
-  type RoomViewIdentity,
-} from '@beeline/buzz-client';
-import type { ChatTitleIdentity } from '@beeline/api-contract/phone';
+} from './person-name';
 
 export { fallbackMemberName };
 
 export function fallbackMemberHandle(pubkey: string): string {
-  return personHandle(fallbackMemberName(pubkey), pubkey);
+  return fallbackMemberName(pubkey).toLowerCase();
 }
 
 /**

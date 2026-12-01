@@ -8,7 +8,7 @@ import { mobileSurfaceCache } from '@/buzz/surface-storage';
 import { loadBuzzIdentity, loadBuzzViewerPubkey } from '@/auth/buzz-identity-storage';
 import { LIVE_TRACE_STORAGE_KEY, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 import BuzzChat from './[channelId]';
-import { type MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
+import { type MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 
 describe('useRoomSurfaceSession', () => {
   it('keeps the known viewer on a cold visit before asynchronous identity setup', async () => {

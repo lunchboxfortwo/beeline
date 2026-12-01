@@ -1,4 +1,4 @@
-import type { Identity } from '@beeline/buzz-client';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { getOpenBuzzChannelId } from '@/buzz/open-room-tracker';
 import type { BuzzPushRegistrationResult } from './buzz-push-registration';

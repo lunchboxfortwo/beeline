@@ -137,7 +137,7 @@ jobs:
         run: |
           npm test --prefix apps/mobile -- --run sources/sync/transport/monolith-operation.test.ts --maxWorkers="$CI_TEST_WORKERS" --minWorkers=1
       - name: Run hermetic shared-package tests
-        run: npm test -w @beeline/nostr -- --maxWorkers="$CI_TEST_WORKERS" --minWorkers=1 && npm test -w @beeline/api-contract -- --maxWorkers="$CI_TEST_WORKERS" --minWorkers=1 && npm test -w @beeline/buzz-client -- --maxWorkers="$CI_TEST_WORKERS" --minWorkers=1
+        run: npm test -w @beeline/nostr -- --maxWorkers="$CI_TEST_WORKERS" --minWorkers=1 && npm test -w @beeline/api-contract -- --maxWorkers="$CI_TEST_WORKERS" --minWorkers=1
       - name: Protect Room navigation responsiveness
         run: npm test --prefix apps/mobile -- --run --maxWorkers="$CI_TEST_WORKERS" --minWorkers=1     'sources/app/(app)/beeline/chat/useRoomSurfaceSession.test.ts'
   dead-code:

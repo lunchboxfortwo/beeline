@@ -1,7 +1,7 @@
 import { offerRoomView, selectRoomViewRecords, writeRoomMessage } from './room-store';
 import { currentSurfaceStamp } from './surface-clock';
 import { describe, expect, it } from 'vitest';
-import type { RoomView, RoomViewMessage } from '@beeline/buzz-client';
+import type { RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
 import { buildTurnActivity } from './activity-timeline';
 import {
   conversationIdentityByPubkey,

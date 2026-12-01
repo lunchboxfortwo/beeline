@@ -1,4 +1,4 @@
-import type { Identity } from '@beeline/buzz-client';
+import type { Identity } from '@/auth/buzz-identity-storage';
 import type { DevicePushToken } from 'expo-notifications';
 import type { BuzzPushRegistrationOptions, BuzzPushRegistrationResult } from './buzz-push-registration';
 

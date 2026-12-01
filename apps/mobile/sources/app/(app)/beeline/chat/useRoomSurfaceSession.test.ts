@@ -8,14 +8,14 @@ import { roomTransitionWork } from '@/buzz/room-transition-work';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { SurfaceResponseCache } from '@beeline/buzz-client';
+import { SurfaceResponseCache } from '@/buzz/surface-registry';
 import * as runtimeConfig from '@/buzz/runtime-config';
 import { prefetchDirectMessageOpen, prefetchPushRoom } from '@/push/push-room-prefetch';
 import { mobileSurfaceCache } from '@/buzz/surface-storage';
 import { READ_CURSOR_DEBOUNCE_MS } from '@/buzz/read-cursor-advance';
 import BuzzChat from './[channelId]';
-import { type RoomView } from '@beeline/buzz-client';
-import { type MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
+import type { RoomView } from '@beeline/api-contract/phone';
+import { type MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 
@@ -528,7 +528,6 @@ describe('useRoomSurfaceSession', () => {
     });
     await flushEffects();
     expect(current.heartbeatPresences['agent-a']?.status).toBe('offline');
-    expect(current.presenceResolved).toBe(false);
 
     await act(async () => {
       controls.subscriptions[0]!.emit({ monolithLive: { type: 'subscribed', roomId: 'room-a' } });
@@ -561,7 +560,6 @@ describe('useRoomSurfaceSession', () => {
         ],
       }),
     );
-    expect(current.presenceResolved).toBe(true);
     await act(async () => {
       controls.subscriptions[0]!.emit({
         monolithLive: {

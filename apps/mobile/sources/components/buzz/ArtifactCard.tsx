@@ -7,7 +7,7 @@ import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { ChevronLeft, ChevronRight, FileText, Image as ImageIcon } from 'lucide-react-native';
 import { Copy, Glyph, HEIGHT, T, TypedView } from '@/ui/grammar';
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 
 import {
   ARTIFACT_MAX_PREVIEW_HEIGHT,

@@ -2,7 +2,7 @@ import { appErrorCopy } from '@/buzz/app-error-copy';
 import { isWorkbenchCompanyIndex } from './workbench-company-validation';
 import { useCallback, useEffect } from 'react';
 import { useFocusEffect } from 'expo-router';
-import type { SurfaceCacheAddress } from '@beeline/buzz-client';
+import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { getWorkbenchSource } from './workbench-source';
 import { mobileSurfaceCache, surfaceAddress } from './surface-storage';
@@ -56,7 +56,6 @@ export function holdSharedWorkbench(address: SurfaceCacheAddress, scope: Workben
   workbenchStarting = true;
   const generation = clientResetGeneration();
   void sharedLiveConnection().register([], (event) => {
-    if (!('monolithLive' in event)) return;
     const live = event.monolithLive;
     if ((live.type === 'resource-change' &&
         ['workbench', 'install', 'agent'].includes(live.resource)) ||

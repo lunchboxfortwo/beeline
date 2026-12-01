@@ -414,7 +414,6 @@
       "distinct": true,
       "scope": [
         "packages/api-contract",
-        "packages/buzz-client",
         "packages/design-tokens",
         "packages/nostr",
         "packages/usebeeline"
@@ -460,13 +459,12 @@
       "pattern": "(?:\\bfunction\\s*\\*?\\s*|\\b(?:const|let|var)\\s+|\\b(?:private|protected|public|static|async)\\s+)\\w*(?:[Ll]egacy|[Ff]allback|[Cc]ompat)\\w*\\b",
       "scope": [
         "packages/api-contract",
-        "packages/buzz-client",
         "packages/design-tokens",
         "packages/nostr",
         "packages/usebeeline"
       ],
       "owners": [],
-      "total": 4,
+      "total": 0,
       "fix": "Change the main path instead of adding a legacy/fallback/compat variant beside it, or remove an old variant in the same PR."
     },
     {
@@ -625,8 +623,8 @@
       "invariant": "Non-test source file counts and comment-free TypeScript AST token counts per package cannot grow past their declared ceilings.",
       "packages": {
         "apps/mobile": {
-          "maxFiles": 786,
-          "maxTokens": 765838
+          "maxFiles": 780,
+          "maxTokens": 765060
         },
         "apps/server": {
           "maxFiles": 509,
@@ -643,10 +641,6 @@
         "packages/api-contract": {
           "maxFiles": 98,
           "maxTokens": 115267
-        },
-        "packages/buzz-client": {
-          "maxFiles": 39,
-          "maxTokens": 31996
         },
         "packages/scripts": {
           "maxFiles": 249,

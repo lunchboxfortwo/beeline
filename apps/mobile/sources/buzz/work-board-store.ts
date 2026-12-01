@@ -3,7 +3,7 @@ import type { WorkBoardView } from '@beeline/api-contract/phone';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
-import type { MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
+import type { MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 
 type Slot = {
   value: WorkBoardView | null;

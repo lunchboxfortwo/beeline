@@ -1,94 +1,23 @@
 import { generateKeypair, verifyEvent } from '@beeline/nostr';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('expo-linking', () => ({ createURL: (p: string) => `beeline://${p}` }));
+vi.mock('@react-native-async-storage/async-storage', () => ({
+  default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
+}));
+vi.mock('@/utils/isDesktopShell', () => ({ isDesktopShell: () => false }));
+
 import {
   OIDC_BIND_KIND,
   OIDC_BIND_MARKER,
-  MOBILE_APP_SCHEMES,
   OidcBindError,
   buildOidcBindEvent,
-  finishOidcBind,
-  recoverOidcBind,
-  lookupManagedIdentity,
-  lookupRecovery,
+  normalizeManagedHandle,
   parseOidcBindCallback,
   startGitHubBind,
   type OidcBindChallenge,
-} from './oidc-bind.js';
-
-const StandardURL = URL;
-
-/** The URL behavior shipped by React Native, limited to the surface this module uses. */
-class ReactNativeURLFixture {
-  readonly parsed: URL;
-
-  constructor(input: string | URL, base?: string | URL) {
-    const inputString = String(input);
-    let rendered: string;
-    if (base !== undefined && !/^https?:\/\//.test(inputString)) {
-      const baseString = String(base).replace(/\/$/, '');
-      const path = inputString.startsWith('/') ? inputString : `/${inputString}`;
-      rendered = baseString.endsWith(path) ? baseString : `${baseString}${path}`;
-    } else {
-      rendered = new StandardURL(inputString).toString();
-      if (!rendered.endsWith('/') && !rendered.includes('?') && !rendered.includes('#')) {
-        rendered += '/';
-      }
-    }
-    this.parsed = new StandardURL(rendered);
-  }
-
-  get protocol(): string {
-    return this.parsed.protocol;
-  }
-
-  get origin(): string {
-    return this.isHttp ? this.parsed.origin : '';
-  }
-
-  get hostname(): string {
-    return this.isHttp ? this.parsed.hostname : '';
-  }
-
-  get host(): string {
-    return this.isHttp ? this.parsed.host : '';
-  }
-
-  get pathname(): string {
-    return this.isHttp ? this.parsed.pathname : '/';
-  }
-
-  get username(): string {
-    return this.parsed.username;
-  }
-
-  get password(): string {
-    return this.parsed.password;
-  }
-
-  get port(): string {
-    return this.parsed.port;
-  }
-
-  get search(): string {
-    return this.parsed.search;
-  }
-
-  get hash(): string {
-    return this.parsed.hash;
-  }
-
-  get searchParams(): URLSearchParams {
-    return this.parsed.searchParams;
-  }
-
-  toString(): string {
-    return this.parsed.toString();
-  }
-
-  private get isHttp(): boolean {
-    return this.parsed.protocol === 'http:' || this.parsed.protocol === 'https:';
-  }
-}
+} from './oidc-bind';
+import { finishOidcBind, lookupManagedIdentity, recoverOidcBind } from './github-auth-session';
 
 const identity = generateKeypair();
 const challenge: OidcBindChallenge = {
@@ -241,22 +170,23 @@ describe('OIDC device-key bind protocol', () => {
 
   it('uses a separate explicit request to replace a conflicting device key', async () => {
     const event = buildOidcBindEvent(challenge, identity, challenge.issued_at);
-    const fetchMock = vi.fn().mockResolvedValueOnce(
+    const requestMock = vi.fn().mockResolvedValueOnce(
       new Response(JSON.stringify({ linked: true, replaced: true, pubkey: identity.publicKey }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       }),
     );
-    vi.stubGlobal('fetch', fetchMock);
 
-    await expect(recoverOidcBind('https://relay.example', challenge, event)).resolves.toEqual({
+    await expect(
+      recoverOidcBind('https://relay.example', challenge, event, requestMock),
+    ).resolves.toEqual({
       linked: true,
       replaced: true,
       pubkey: identity.publicKey,
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    expect(url.toString()).toBe('https://relay.example/auth/oidc/recover');
+    expect(requestMock).toHaveBeenCalledTimes(1);
+    const [url, init] = requestMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://relay.example/auth/oidc/recover');
     expect(JSON.parse(String(init.body))).toMatchObject({
       ticket: challenge.ticket,
       confirm_replace: true,
@@ -265,43 +195,45 @@ describe('OIDC device-key bind protocol', () => {
   });
 
   it('rejects missing or duplicate signed fields before sending the secret-free request', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
+    const requestMock = vi.fn();
     const event = buildOidcBindEvent(challenge, identity, challenge.issued_at);
     const duplicate = { ...event, tags: [...event.tags, ['ticket', challenge.ticket]] };
     await expect(
-      finishOidcBind('https://relay.example', challenge, duplicate),
+      finishOidcBind('https://relay.example', challenge, duplicate, requestMock),
     ).rejects.toMatchObject({
       code: 'invalid_bind_event',
     });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(requestMock).not.toHaveBeenCalled();
   });
 
-  it('uses fresh NIP-98 auth for private recovery lookup', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
+  it('uses fresh NIP-98 auth for managed identity lookup and validates managed handles', async () => {
+    const requestMock = vi.fn().mockResolvedValueOnce(
       new Response(
         JSON.stringify({
-          links: [
-            {
-              community: challenge.community,
-              provider: challenge.provider,
-              audience: challenge.audience,
-              subject: challenge.subject,
-              pubkey: identity.publicKey,
-              created_at: '2026-08-11T00:00:00.000Z',
-            },
-          ],
+          identity: {
+            handle: 'ada-lovelace',
+            display_name: 'Ada Lovelace',
+            source: 'github',
+            github_login: 'ada-lovelace',
+            github_rename_available: false,
+          },
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       ),
     );
-    vi.stubGlobal('fetch', fetchMock);
-    await expect(lookupRecovery('https://relay.example', identity)).resolves.toHaveLength(1);
-    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    await expect(
+      lookupManagedIdentity('https://relay.example', identity, requestMock),
+    ).resolves.toEqual({
+      handle: 'ada-lovelace',
+      displayName: 'Ada Lovelace',
+      source: 'github',
+      githubLogin: 'ada-lovelace',
+      githubRenameAvailable: false,
+    });
+    const init = requestMock.mock.calls[0]?.[1] as RequestInit;
     expect((init.headers as Record<string, string>).authorization).toMatch(/^Nostr /);
-    expect((init.headers as Record<string, string>).authorization).not.toContain(
-      identity.secretKey,
-    );
+    expect(normalizeManagedHandle('  Ada-123  ')).toBe('ada-123');
+    expect(normalizeManagedHandle('admin')).toBeNull();
   });
 
   it('exposes typed protocol errors', () => {

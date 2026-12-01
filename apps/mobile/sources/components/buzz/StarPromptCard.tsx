@@ -77,7 +77,6 @@ export function useStarPrompt(roomId: string | undefined, enabled: boolean) {
     let cancelled = false;
     let stop: (() => void) | undefined;
     void sharedLiveConnection().register([{ '#h': [roomId] }], event => {
-      if (!('monolithLive' in event)) return;
       const live = event.monolithLive;
       if (live.type === 'message-delta' && live.roomId === roomId && 'starPrompt' in live)
         accept({ prompt: live.starPrompt ?? null });

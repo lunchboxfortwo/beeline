@@ -1,29 +1,32 @@
-import {
-  AGENT_PRESENCE_DORMANT_MS,
-  AGENT_PRESENCE_STALE_MS,
-  newerAgentPresence,
-  resolveAgentPresenceTier,
-  type AgentPresence,
-  type AgentPresenceTier,
-  type RoomViewAgentTurn,
-} from '@beeline/buzz-client';
+import { AGENT_REACHABLE_HORIZON_MS } from '@beeline/api-contract/agent-access';
+import type { RoomViewAgentTurn } from '@beeline/api-contract/phone';
 
-export type RoomAgentPresence = AgentPresence & { generationId?: string };
+export const AGENT_PRESENCE_STALE_MS = AGENT_REACHABLE_HORIZON_MS;
+export const AGENT_PRESENCE_DORMANT_MS = 24 * 60 * 60_000;
 
-/**
- * One tier answer for every surface. Thin over the canonical SDK door so all
- * consumers share the same invariants; kept here because mobile resolves the
- * SDK through its built `dist/` and every screen already imports this module.
- */
-export function agentPresenceTier(
-  presence: AgentPresence | undefined,
-  now = Date.now(),
-): AgentPresenceTier {
-  return resolveAgentPresenceTier(presence, now);
+export type RoomAgentPresence = {
+  agentPubkey: string;
+  status: 'online' | 'offline';
+  /** Unix seconds on the wire and in RoomView; convert only when comparing with Date.now(). */
+  observedAt: number;
+  /** A live helper connection holds this presence: online until the server says otherwise. */
+  held?: boolean;
+};
+
+/** Keep the newest signal; an explicit offline marker wins a same-second tie. */
+function newerAgentPresence(
+  current: RoomAgentPresence | undefined,
+  incoming: RoomAgentPresence,
+): RoomAgentPresence {
+  if (!current || incoming.observedAt > current.observedAt) return incoming;
+  if (incoming.observedAt === current.observedAt && incoming.status === 'offline') {
+    return incoming;
+  }
+  return current;
 }
 
 export function nextAgentPresenceTransitionAt(
-  presences: Readonly<Record<string, RoomAgentPresence | AgentPresence>>,
+  presences: Readonly<Record<string, RoomAgentPresence>>,
   now = Date.now(),
 ): number | undefined {
   let next: number | undefined;

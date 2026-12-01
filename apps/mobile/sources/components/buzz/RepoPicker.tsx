@@ -10,7 +10,7 @@ import React, { memo, useMemo, useState } from 'react';
 import { SectionList } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
-import type { GitHubInstallationAccess } from '@beeline/buzz-client';
+import type { GitHubInstallationAccess } from '@/buzz/github-access-surface';
 import type { GitHubRepositoryLinkagePlan, RepoCandidate } from '@/buzz/room-repo-picker';
 import {
   explainMissingRepo,

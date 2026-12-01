@@ -2,12 +2,7 @@ vi.mock('@/buzz/room-transition-work', () => ({
   deferRoomWrite: (_key: string, work: () => Promise<void>) => work(),
 }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  isAgentDetailView,
-  isWorkspaceView,
-  type AgentDetailView,
-  type WorkspaceView,
-} from '@beeline/buzz-client';
+import { isAgentDetailView, isWorkspaceView, type AgentDetailView, type WorkspaceView } from '@beeline/api-contract/phone';
 
 vi.mock('react-native-mmkv', () => ({
   MMKV: class {

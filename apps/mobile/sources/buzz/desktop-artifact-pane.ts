@@ -1,4 +1,4 @@
-import type { AttachmentReference } from '@beeline/buzz-client';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { artifactFormat } from '@/buzz/artifact';
 import type { DesktopViewerLayout } from '@/buzz/desktop-workbench-state';
 

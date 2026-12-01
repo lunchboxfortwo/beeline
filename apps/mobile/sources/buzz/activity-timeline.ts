@@ -1,4 +1,4 @@
-import type { AgentActivityItem } from '@/sync/transport/rig-transport';
+import type { AgentActivityItem } from '@/sync/transport';
 import {
   describeMcpCall,
   displayFilePath,

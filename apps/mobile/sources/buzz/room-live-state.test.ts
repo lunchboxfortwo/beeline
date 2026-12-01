@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { SurfaceResponseCache, isRoomView, type RoomView, type RoomViewAgentTurn } from '@beeline/buzz-client';
+import { SurfaceResponseCache } from '@/buzz/surface-registry';
+import { isRoomView, type RoomView, type RoomViewAgentTurn } from '@beeline/api-contract/phone';
 import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
 import { observeRoomLiveState } from './room-live-state';
 import { SurfaceRegistry } from './surface-registry';
 import { applyChatListDelta } from './chat-list-delta';
 import { roomSurfaceRecords } from './room-store';
 import { resetClientState } from '@/sync/client-reset';
-import type { ChatListView } from '@beeline/buzz-client';
+import type { ChatListView } from '@beeline/api-contract/phone';
 
 const ROOM = '11111111-1111-4111-8111-111111111111';
 const VIEWER = 'a'.repeat(64), RUBY = 'b'.repeat(64);
@@ -68,7 +69,7 @@ it('notifies mounted Room observers from the same committed reply while a coveri
 });
 
 it('takes a missed reply and completed turn from readChats into the same records before any Room read', async () => {
-  const { isChatListView } = await import('@beeline/buzz-client');
+  const { isChatListView } = await import('@beeline/api-contract/phone');
   const { roomMessageRecord, selectRoomViewRecords } = await import('./room-store');
   const { identityScope } = await import('./identity-records');
   const { currentSurfaceStamp } = await import('./surface-clock');
@@ -165,7 +166,7 @@ it('retains settled corner tools in the canonical tool window as replies arrive'
 });
 
 it('repaints and orders the deck from shared records while retaining arrival unread semantics', async () => {
-  const { isChatListView } = await import('@beeline/buzz-client');
+  const { isChatListView } = await import('@beeline/api-contract/phone');
   const cache = new SurfaceRegistry(new SurfaceResponseCache({ get: async () => null, set: async () => {}, remove: async () => {} }),
     undefined, undefined, undefined, roomSurfaceRecords);
   const human = { id: '1'.repeat(64), text: '@niglet help', createdAt: 10, presentation: 'message' as const,
@@ -191,7 +192,7 @@ it('repaints and orders the deck from shared records while retaining arrival unr
 });
 
 it('does not revive Working when an older concurrent list response finishes last', async () => {
-  const { isChatListView } = await import('@beeline/buzz-client');
+  const { isChatListView } = await import('@beeline/api-contract/phone');
   const { selectRoomViewRecords } = await import('./room-store');
   const { identityScope } = await import('./identity-records');
   const cache = new SurfaceRegistry(new SurfaceResponseCache({ get: async () => null, set: async () => {}, remove: async () => {} }),
@@ -225,7 +226,7 @@ it('paints every returned row when another live message arrives during the Room 
 });
 
 it('keeps the list preview visible when active tool rows fill the bounded Room window', async () => {
-  const { isChatListView } = await import('@beeline/buzz-client');
+  const { isChatListView } = await import('@beeline/api-contract/phone');
   const cache = new SurfaceRegistry(new SurfaceResponseCache({ get: async () => null, set: async () => {}, remove: async () => {} }),
     undefined, undefined, undefined, roomSurfaceRecords);
   const human = { id: '0'.repeat(64), text: '@niglet help', createdAt: 1, author: initial().viewer.identity, presentation: 'message' as const };
@@ -244,7 +245,7 @@ it('keeps the list preview visible when active tool rows fill the bounded Room w
 });
 
 it.each(['complete', 'cancelled'] as const)('publishes %s to an open Room and deck when stored values have Metro spread semantics', async status => {
-  const { isChatListView } = await import('@beeline/buzz-client');
+  const { isChatListView } = await import('@beeline/api-contract/phone');
   const cache = new SurfaceRegistry(new SurfaceResponseCache({ get: async () => null, set: async () => {}, remove: async () => {} }),
     undefined, undefined, undefined, { ...roomSurfaceRecords,
       store(address, value, stamp) {

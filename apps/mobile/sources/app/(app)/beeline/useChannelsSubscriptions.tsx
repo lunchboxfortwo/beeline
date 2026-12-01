@@ -1,14 +1,14 @@
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { invalidatesWorkspaceList } from '@/buzz/workspace-list-invalidation';
 import { takePendingBrowserShare } from '@/buzz/pending-browser-share';
-import { RoomViewHttpError } from '@beeline/buzz-client';
+import { RoomViewHttpError } from '@/sync/transport/room-view-client';
 import { acquireChatList } from '@/buzz/chat-list-store';
 import { saveActiveCommunityId } from '@/buzz/community-storage';
 import { loadPendingInvite } from '@/buzz/pending-invite';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { clientResetGeneration } from '@/sync/client-reset';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
-import { isWorkspaceListView } from '@beeline/buzz-client';
+import { isWorkspaceListView } from '@beeline/api-contract/phone';
 import { router } from 'expo-router';
 import { startTransition, useCallback, useEffect } from 'react';
 import { AppState } from 'react-native';
@@ -65,7 +65,6 @@ export function useChannelsSubscriptions(
       }
       const nextTransport = transport;
       const http = new RoomViewClient({ baseUrl: nextRelayUrl, identity: nextIdentity });
-      const relayPromise = nextTransport.ensureClient();
 
       const workspaceCacheAddress = surfaceAddress(
         nextRelayUrl,
@@ -169,10 +168,9 @@ export function useChannelsSubscriptions(
           else paint();
         });
       }
-      const relay = await relayPromise;
       if (cancelled) return;
 
-      const workspaceListenReady = relay
+      const workspaceListenReady = nextTransport
         .surfaceSubscribe(
           cachedWorkspaces?.watchFilters ?? [
             { kinds: [9000, 9001, 9007], '#p': [nextIdentity.publicKey] },

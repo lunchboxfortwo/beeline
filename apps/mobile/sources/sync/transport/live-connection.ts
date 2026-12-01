@@ -20,9 +20,7 @@ import {
   readRoomCoverageWatermark,
   recordRoomCoverageWatermark,
 } from '@/buzz/room-fence';
-import type { NostrEvent } from '@beeline/nostr';
-import type { LiveWireEvent, MonolithSurfaceEvent } from './monolith-rig-transport';
-import { publishPhoneLiveEvent } from './phone-live-events';
+import { publishPhoneLiveEvent, type LiveWireEvent, type MonolithSurfaceEvent } from './phone-live-events';
 import { subscribeClientReset } from '@/sync/client-reset';
 
 type MissedUpdates = { type: 'missed-updates'; roomIds: string[]; streams: string[]; workspace: boolean };
@@ -31,7 +29,7 @@ type SurfaceFilters = readonly {
   readonly '#d'?: readonly string[];
 }[];
 const TELEMETRY_OPERATIONS: readonly string[] = ['reportDiagnostics', 'reportSigninFunnel'];
-type SurfaceListener = (event: NostrEvent | MonolithSurfaceEvent) => void;
+type SurfaceListener = (event: MonolithSurfaceEvent) => void;
 type Registration = { roomIds: ReadonlySet<string>; listener: SurfaceListener; closed: boolean };
 type RequestOptions = {
   timeoutMs?: number;
@@ -627,14 +625,15 @@ export class LiveConnection {
     } else {
       const error = reply.error as { code: string; message: string; retryable: boolean };
       if (error.code === 'unauthorized') this.deps.invalidateAuthorization?.(token);
+      const socketError = new PhoneSocketError(error.code, error.message, error.retryable);
       if (
         pending.operation === 'readRoom' &&
         pending.roomId &&
-        (error.code === 'unauthorized' || error.code === 'forbidden' || error.code === 'not_found')
+        (socketError.status === 401 || socketError.status === 403 || socketError.status === 404)
       ) {
         this.clearWatermark(pending.roomId);
       }
-      pending.reject(new PhoneSocketError(error.code, error.message, error.retryable));
+      pending.reject(socketError);
     }
   }
 
@@ -854,7 +853,7 @@ export class LiveConnection {
   notePushedMessage(roomId: string): void {
     if (this.roomReferences.has(roomId)) this.refreshRoom(roomId);
   }
-  refreshRoom(roomId?: string, excludeRoomId?: string): void {
+  refreshRoom(roomId?: string, excludeRoomId?: string, missedUpdates = false): void {
     for (const registration of this.registrations) {
       if (registration.closed || (roomId && !registration.roomIds.has(roomId))) continue;
       const targetRoomId = roomId ?? [...registration.roomIds].find((id) => id !== excludeRoomId);
@@ -865,18 +864,19 @@ export class LiveConnection {
           roomId: targetRoomId ?? '',
           reason: roomId ? 'resync' : 'reconnect',
         },
+        ...(missedUpdates ? { missedUpdates: true } : {}),
       });
     }
   }
 
-  private dispatch(live: LiveWireEvent | { type: 'pong' } | MissedUpdates, socket: WebSocket): void {
+  private dispatch(live: LiveWireEvent | { type: 'pong' | 'sync-ok' } | MissedUpdates, socket: WebSocket): void {
     let watermarkReplayed = false;
     switch (live.type) {
       case 'pong':
       case 'sync-ok':
         return;
       case 'missed-updates':
-        this.refreshRoom();
+        this.refreshRoom(undefined, undefined, true);
         return;
       case 'sidebar-preview':
         if (!readSidebarPreview(live)) {
@@ -961,7 +961,8 @@ function currentViewerScope(): string | null {
   return activeWatermarkScope();
 }
 export function sharedLiveConnection(): LiveConnection {
-  shared ??= new LiveConnection({
+  if (shared) return shared;
+  const connection = (shared = new LiveConnection({
     authorization: () => monolithSession.authorization(),
     invalidateAuthorization: (token) => monolithSession.invalidateAuthorization(token),
     liveUrl: () => `${getBuzzRuntimeConfig().monolithUrl.replace(/^http/, 'ws')}/v1/phone/live`,
@@ -975,8 +976,7 @@ export function sharedLiveConnection(): LiveConnection {
       record: step => { void import('@/track/diagnostics').then(t=>t.diagnostic(step)).catch(()=>undefined); },
       flush: () => { void import('@/track/diagnostics').then(t=>t.flushDiagnostics()).catch(()=>undefined); },
     },
-  });
-  const connection = shared;
+  }));
   void import('@/auth/buzz-identity-storage').then((storage) => {
     peekViewer = storage.peekBuzzViewerContext;
   }).catch(() => undefined);
@@ -986,7 +986,7 @@ export function sharedLiveConnection(): LiveConnection {
     await t.identifyDiagnostics(await monolithSession.identityId());
     t.flushDiagnostics();
   }).catch(()=>undefined);
-  return shared;
+  return connection;
 }
 export function reconnectNow(): void {
   const connection = sharedLiveConnection();

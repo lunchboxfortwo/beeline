@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useLayoutEffe
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { Separator, YStack } from 'tamagui';
-import { isWorkspaceListView } from '@beeline/buzz-client';
+import { isWorkspaceListView } from '@beeline/api-contract/phone';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { saveActiveCommunityId } from '@/buzz/community-storage';
 import { workspaceRailItem } from '@/buzz/room-view-presentation';

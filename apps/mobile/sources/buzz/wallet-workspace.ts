@@ -1,7 +1,7 @@
 import { loadBuzzIdentity, getEffectiveRelayUrl } from '@/auth/buzz-identity-storage';
 import { loadActiveCommunityId } from '@/buzz/community-storage';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
-import { isWorkspaceListView } from '@beeline/buzz-client';
+import { isWorkspaceListView } from '@beeline/api-contract/phone';
 import { mobileSurfaceCache, surfaceAddress } from './surface-storage';
 
 /**

@@ -4,7 +4,7 @@ import { appErrorCopy } from '@/buzz/app-error-copy';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
-import type { RoomViewIdentity } from '@beeline/buzz-client';
+import type { RoomViewIdentity } from '@beeline/api-contract/phone';
 
 import { ROOM_LABEL } from '@/buzz/vocabulary';
 import { HullActionSheetCancel, HullActionSheetModal, HullActionSheetRow } from './HullActionSheet';
