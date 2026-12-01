@@ -305,8 +305,13 @@ export async function callTool(name: string, args: JsonObject): Promise<string> 
   }
 }
 
-export function requiredEnv(name: string): string {
+function optionalEnv(name: string): string | undefined {
   const value = process.env[name]?.trim();
+  return value || undefined;
+}
+
+export function requiredEnv(name: string): string {
+  const value = optionalEnv(name);
   if (!value) throw new Error(`agent tool is missing host context: ${name}`);
   return value;
 }
@@ -395,8 +400,13 @@ export async function daemonExecute(name: string, input: JsonObject): Promise<Js
     ...(name === 'message' ? { roomId: placeId } : usesCommand ? authority : {}),
     ...(name === 'reportFeedback' && promptSectionIds ? { promptSectionIds } : {}),
   };
+  const useSessionEndpoint = Boolean(
+    bridged &&
+      (!optionalEnv('BEELINE_DAEMON_TOKEN') ||
+        ['message', 'postRoomMessage', 'approveCornerMerge'].includes(name)),
+  );
   try {
-    if (bridged) {
+    if (useSessionEndpoint) {
       return (await sessionToolRequest('session', {
         placeId: placeId ?? process.env.BEELINE_DAEMON_ROOM_ID,
         action: 'operation',
@@ -733,8 +743,8 @@ export async function daemonUploadArtifact(
 ): Promise<DaemonArtifactUploadResult> {
   const commandId = (await currentToolCommand())?.itemId;
   const bridged = process.env.BEELINE_GRANT_RUNNER_FILE || process.env.BEELINE_GRANT_RUNNER_URL;
-  if (bridged) {
-    const body = (await sessionToolRequest('/session', {
+  if (bridged && !optionalEnv('BEELINE_DAEMON_TOKEN')) {
+    const body = (await sessionToolRequest('session', {
       placeId: process.env.BEELINE_DAEMON_CORNER_ID || requiredEnv('BEELINE_DAEMON_ROOM_ID'),
       action: 'uploadArtifact',
       bytesBase64: bytes.toString('base64'),
