@@ -31,6 +31,7 @@ import { ARTIFACT_TTL_HOURS, mediaTtlHours } from './media-ttl.js';
 import type { ObjectStorage } from './object-storage.js';
 import { RUNNABLE_MIME } from './runnable-artifact.js';
 import { artifactByteMetadata } from './artifact-byte-metadata.js';
+import type { ObjectPreviewTrigger } from './object-preview-worker.js';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -87,6 +88,7 @@ export class ObjectService {
   /** Person-upload retention, kept public for diagnostics and tests. */
   readonly ttlHours: number;
   readonly artifactTtlHours: number;
+  #previewScheduler?: ObjectPreviewTrigger;
 
   constructor(
     private readonly database: SqlDatabase,
@@ -97,9 +99,40 @@ export class ObjectService {
     private readonly maximumBytes: number = Number.MAX_SAFE_INTEGER,
     ttlHours: number = mediaTtlHours(),
     artifactTtlHours: number = ARTIFACT_TTL_HOURS,
+    previewScheduler?: ObjectPreviewTrigger,
   ) {
     this.ttlHours = ttlHours;
     this.artifactTtlHours = artifactTtlHours;
+    this.#previewScheduler = previewScheduler;
+  }
+
+  /** Attach or replace the off-critical-path background preview scheduler. */
+  setPreviewScheduler(scheduler: ObjectPreviewTrigger | undefined): void {
+    this.#previewScheduler = scheduler;
+  }
+
+  /**
+   * Persist a generated preview image in `objects` under the original uploader's
+   * ownership without recursively scheduling another preview job.
+   */
+  async storePreviewObject(
+    ownerId: string,
+    bytes: Uint8Array,
+    mimeType: 'image/webp',
+    title: string,
+    sourceKind: 'media' | 'artifact',
+  ): Promise<{ objectId: string }> {
+    const retentionHours = this.#retentionHours(sourceKind);
+    const result = await this.#putReadyObject(
+      ownerId,
+      bytes,
+      mimeType,
+      title.slice(0, 200),
+      'media',
+      this.database,
+      retentionHours,
+    );
+    return { objectId: result.objectId };
   }
 
   #retentionHours(kind: 'media' | 'artifact'): number {
@@ -147,7 +180,16 @@ export class ObjectService {
       throw new Error(`artifact size must be between 1 and ${ARTIFACT_MAXIMUM_BYTES} bytes`);
     if (!title.trim()) throw new Error('artifact title is required');
     const metadata = artifactByteMetadata(bytes, mimeType, title);
-    return this.#putReadyObject(agentId, bytes, metadata.mimeType, metadata.title, 'artifact', database);
+    const result = await this.#putReadyObject(agentId, bytes, metadata.mimeType, metadata.title, 'artifact', database);
+    this.#schedulePreview({
+      objectId: result.objectId,
+      ownerId: agentId,
+      mimeType: result.mimeType,
+      title: result.title,
+      kind: 'artifact',
+      bytes: new Uint8Array(bytes),
+    }, database.inTransaction === true);
+    return result;
   }
 
   /**
@@ -165,7 +207,31 @@ export class ObjectService {
     if (!bytes.length || bytes.length > this.maximumBytes)
       throw new Error(`upload size must be between 1 and ${this.maximumBytes} bytes`);
     const title = name.trim() || 'upload';
-    return this.#putReadyObject(ownerId, bytes, mimeType, title.slice(0, 200), 'media');
+    const result = await this.#putReadyObject(ownerId, bytes, mimeType, title.slice(0, 200), 'media');
+    this.#schedulePreview({
+      objectId: result.objectId,
+      ownerId,
+      mimeType: result.mimeType,
+      title: result.title,
+      kind: 'media',
+      bytes: new Uint8Array(bytes),
+    }, false);
+    return result;
+  }
+
+  #schedulePreview(
+    job: {
+      objectId: string;
+      ownerId: string;
+      mimeType: string;
+      title: string;
+      kind: 'media' | 'artifact';
+      bytes?: Uint8Array;
+    },
+    inTransaction: boolean,
+  ): void {
+    if (inTransaction) return;
+    this.#previewScheduler?.schedule(job);
   }
 
   /**
@@ -246,8 +312,9 @@ export class ObjectService {
     title: string,
     kind: 'media' | 'artifact',
     database: SqlDatabase = this.database,
+    retentionHoursOverride?: number,
   ): Promise<UploadArtifactResult> {
-    const retentionHours = this.#retentionHours(kind);
+    const retentionHours = retentionHoursOverride ?? this.#retentionHours(kind);
     const digest = createHash('sha256').update(bytes).digest('hex');
     const existing = await database.query<{
       id: string;
@@ -394,10 +461,12 @@ export class ObjectService {
         id: string;
         key: string;
         kind: 'media' | 'artifact';
+        mime: string;
+        title: string | null;
         size: string;
         state: string;
       }>(
-        `SELECT id,key,kind,size,state FROM objects WHERE id=$1 AND owner_id=$2`,
+        `SELECT id,key,kind,mime,title,size,state FROM objects WHERE id=$1 AND owner_id=$2`,
         [input.objectId, agentId],
       )
     ).rows[0];
@@ -414,6 +483,13 @@ export class ObjectService {
       );
       await database.query(`DELETE FROM object_expirations WHERE id=$1`, [row.id]);
     });
+    this.#schedulePreview({
+      objectId: row.id,
+      ownerId: agentId,
+      mimeType: row.mime,
+      title: row.title ?? 'upload',
+      kind: row.kind,
+    }, false);
     return { state: 'ready' };
   }
 

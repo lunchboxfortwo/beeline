@@ -8,24 +8,39 @@ import { AttachmentFacts, MessageRow, AgentTurnRow } from './types.js';
 import { phoneOptionalEnrichment } from './optional-enrichment.js';
 import { unix } from './values.js';
 
-type AttachmentObjectRow = {
+export type AttachmentObjectRow = {
   id: string;
-  kind: 'media' | 'artifact';
+  kind?: 'media' | 'artifact';
   title: string;
   mime: string;
   size: string;
+  sha256?: string | null;
+  width?: number | null;
+  height?: number | null;
+  thumbhash?: string | null;
+  preview_object_id?: string | null;
   author: string;
 };
 
-function artifactFacts(rows: readonly AttachmentObjectRow[]): AttachmentFacts['artifacts'] {
-  return new Map(rows.map(row => [row.id, {
-    kind: 'artifact',
+export function artifactFacts(
+  rows: readonly AttachmentObjectRow[],
+  publicOrigin: string,
+): AttachmentFacts['artifacts'] {
+  return new Map(rows.map((row) => [row.id, {
+    ...(row.kind === 'artifact' ? { kind: 'artifact' as const } : {}),
     // A media object's title is an upload-time default shared by every
     // message using the same bytes. The message owns that share's filename.
     ...(row.kind === 'artifact' && row.title ? { title: row.title } : {}),
     mimeType: row.mime,
     size: Number(row.size),
     author: row.author,
+    ...(row.sha256 ? { sha256: row.sha256 } : {}),
+    ...(typeof row.width === 'number' && row.width > 0 ? { width: row.width } : {}),
+    ...(typeof row.height === 'number' && row.height > 0 ? { height: row.height } : {}),
+    ...(row.thumbhash ? { thumbhash: row.thumbhash } : {}),
+    ...(row.preview_object_id
+      ? { thumbnailUrl: `${publicOrigin}/v1/media/${row.preview_object_id}` }
+      : {}),
   }]));
 }
 import { projectedMessage, messageOrder } from './read-projection.js';
@@ -34,7 +49,7 @@ import { projectedMessage, messageOrder } from './read-projection.js';
   /**
    * Which media ids referenced by these messages have expired, and which name
    * ready object rows. Two queries per read, both over indexed id sets: expiry
-   * is a fact the sweep wrote, and card facts live on the `objects` row.
+   * is a fact the sweep wrote, and card/preview facts live on the `objects` row.
    */
   export async function phoneAttachmentFacts(ctx: PhoneContext,
     ...groups: readonly (readonly RoomViewMessage[])[]
@@ -54,15 +69,21 @@ import { projectedMessage, messageOrder } from './read-projection.js';
       ),
       ctx.database.query<AttachmentObjectRow>(
         `SELECT o.id::text id,o.kind,COALESCE(o.title, '') title,o.mime mime,o.size::text size,
+                o.sha256 sha256,o.width width,o.height height,o.thumbhash thumbhash,
+                CASE WHEN p.id IS NOT NULL AND p.state='ready' AND p.expires_at>now()
+                       AND NOT EXISTS(SELECT 1 FROM object_expirations pe WHERE pe.id=p.id)
+                     THEN p.id::text END preview_object_id,
                 COALESCE(beeline_workspace_handle(i.id,NULL), i.name) author
-         FROM objects o JOIN identities i ON i.id=o.owner_id
+         FROM objects o
+         JOIN identities i ON i.id=o.owner_id
+         LEFT JOIN objects p ON p.id=o.preview_object_id
          WHERE o.state='ready' AND o.id=ANY($1::uuid[])`,
         [[...ids]], 'phone-room-media-1',
       ),
     ]);
     return {
       expired: new Set(expired.rows.map((row) => row.id)),
-      artifacts: artifactFacts(objectRows.rows),
+      artifacts: artifactFacts(objectRows.rows, ctx.publicOrigin),
     };
   }
 
@@ -95,8 +116,15 @@ import { projectedMessage, messageOrder } from './read-projection.js';
             WHERE expired.id=ANY($3::uuid[])),'[]'::jsonb) expired,
           COALESCE((SELECT jsonb_agg(jsonb_build_object('id',object.id::text,'kind',object.kind,
             'title',COALESCE(object.title,''),'mime',object.mime,
-            'size',object.size::text,'author',COALESCE(beeline_workspace_handle(author.id,NULL),author.name)))
-            FROM objects object JOIN identities author ON author.id=object.owner_id
+            'size',object.size::text,'sha256',object.sha256,'width',object.width,
+            'height',object.height,'thumbhash',object.thumbhash,
+            'preview_object_id',CASE WHEN preview.id IS NOT NULL AND preview.state='ready' AND preview.expires_at>now()
+              AND NOT EXISTS(SELECT 1 FROM object_expirations pe WHERE pe.id=preview.id)
+              THEN preview.id::text END,
+            'author',COALESCE(beeline_workspace_handle(author.id,NULL),author.name)))
+            FROM objects object
+            JOIN identities author ON author.id=object.owner_id
+            LEFT JOIN objects preview ON preview.id=object.preview_object_id
             WHERE object.state='ready' AND object.id=ANY($3::uuid[])),'[]'::jsonb) artifacts`,
         [rows.map((row) => row.id),viewerId,[...mediaIds]],
       ),
@@ -111,7 +139,7 @@ import { projectedMessage, messageOrder } from './read-projection.js';
     }
     return {
       expired: new Set(data?.expired ?? []),
-      artifacts: artifactFacts(data?.artifacts ?? []),
+      artifacts: artifactFacts(data?.artifacts ?? [], ctx.publicOrigin),
     };
   }
 

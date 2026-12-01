@@ -36,8 +36,14 @@ export function installShutdown(server: Server, cleanup: () => Promise<void>): v
   process.on('SIGTERM', stop);
 }
 
-/** Bound peers that do not acknowledge the restart close frame. */
-export async function finishLiveClose(closed: Promise<unknown>, terminate: () => void): Promise<void> {
-  const deadline = setTimeout(terminate, LIVE_CLOSE_MS);
+/** Bound peers or isolated workers that do not finish within their termination deadline. */
+export async function finishLiveClose(
+  closed: Promise<unknown>,
+  terminate: () => void,
+  deadlineMs: number = LIVE_CLOSE_MS,
+  unref = false,
+): Promise<void> {
+  const deadline = setTimeout(terminate, deadlineMs);
+  if (unref) deadline.unref();
   try { await closed; } finally { clearTimeout(deadline); }
 }

@@ -20,6 +20,7 @@ import type { PhoneContext } from './context.js';
 import { ArchivedCornerCursor, ARCHIVED_CORNER_PAGE, OPEN_CORNER_PAGE, unix } from './values.js';
 import { deckCornerSummary, DeckCornerFacts, RoomRow, CornerRow, RoomReadRow, MemberRow, AttachmentFacts, RoomReadEnrichment, mcpClientIdentitySql } from './types.js';
 import { reviveDates, roomHeader, reactionIdentitiesSql, replyPreviewSql, projectedMessage } from './read-projection.js';
+import { artifactFacts } from './message-enrichment.js';
 import { phoneOptionalEnrichment } from './optional-enrichment.js';
 
 
@@ -297,6 +298,18 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            EXISTS(SELECT 1 FROM starter_onboarding_runs onboarding
              WHERE onboarding.room_id=authorized_room.id AND onboarding.user_id=$2
                AND onboarding.status<>'complete') starter_onboarding_pending,
+           jsonb_build_object(
+             'seq', GREATEST(
+               COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=authorized_room.id), 0),
+               COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=authorized_room.id), 0)
+             )::text,
+             'visible_count', (SELECT count(*)::integer FROM messages m
+               WHERE m.room_id=authorized_room.id
+                 AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
+                 AND ${visibleMessageSql('m')}),
+             'tail_id', (SELECT t.id FROM transcript_rows t
+               ORDER BY t.created_at DESC,t.id DESC LIMIT 1)
+           ) coverage,
            (to_jsonb(authorized_room) - 'github_installation_id')
              || jsonb_build_object(
                'github_installation_id',authorized_room.github_installation_id::text
@@ -478,7 +491,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
         bookmarks: Array<{ message_id: string }>;
         reports: Array<{ trigger_message_id: string }>;
         expired: Array<{ id: string }>;
-        objects: Array<{ id: string; title: string; mime: string; size: string; author: string }>;
+        objects: RoomReadEnrichment['objects'];
         allow_auto_merge: boolean | null;
       }>(
         `SELECT
@@ -500,10 +513,16 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
                AND trigger_message_id=ANY($5::text[])),'[]'::jsonb) reports,
            COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id::text))
              FROM object_expirations WHERE id=ANY($6::uuid[])),'[]'::jsonb) expired,
-           COALESCE((SELECT jsonb_agg(jsonb_build_object('id',o.id::text,
+           COALESCE((SELECT jsonb_agg(jsonb_build_object('id',o.id::text,'kind',o.kind,
              'title',COALESCE(o.title,''),'mime',o.mime,'size',o.size::text,
+             'sha256',o.sha256,'width',o.width,'height',o.height,'thumbhash',o.thumbhash,
+             'preview_object_id',CASE WHEN p.id IS NOT NULL AND p.state='ready' AND p.expires_at>now()
+               AND NOT EXISTS(SELECT 1 FROM object_expirations pe WHERE pe.id=p.id)
+               THEN p.id::text END,
              'author',COALESCE(beeline_room_handle(i.id,$1),i.name)))
-             FROM objects o JOIN identities i ON i.id=o.owner_id
+             FROM objects o
+             JOIN identities i ON i.id=o.owner_id
+             LEFT JOIN objects p ON p.id=o.preview_object_id
              WHERE o.state='ready' AND o.id=ANY($6::uuid[])),'[]'::jsonb) objects,
            (SELECT allow_auto_merge FROM github_repositories WHERE repository_id=$7) allow_auto_merge`,
         [
@@ -529,18 +548,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
       ...value,
       attachmentFacts: {
         expired: new Set(value.expired.map((item) => item.id)),
-        artifacts: new Map(
-          value.objects.map((item) => [
-            item.id,
-            {
-              kind: 'artifact' as const,
-              title: item.title,
-              mimeType: item.mime,
-              size: Number(item.size),
-              author: item.author,
-            },
-          ]),
-        ),
+        artifacts: artifactFacts(value.objects, ctx.publicOrigin),
       },
     };
   }

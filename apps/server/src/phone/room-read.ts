@@ -14,6 +14,7 @@ import { roomHeader, projectedMessage, messageOrder, decorateAttachments } from 
 import { phoneDecorateCornerOpenCards, phoneDecorateMessageCards } from './message-decoration.js';
 import { phoneRoomChatLinks } from './chat-links.js';
 import { unix, roomFilters, SLOW_ROOM_READ_MS, messageId } from './values.js';
+import { sealRoomWatermark } from '../room-watermark.js';
 
 
 
@@ -213,6 +214,20 @@ import { unix, roomFilters, SLOW_ROOM_READ_MS, messageId } from './values.js';
       ...(room.parent_id ? { cornerLocked: facts?.locked === true } : {}),
       ...(cornerLifecycle ? { cornerLifecycle: cornerLifecycle.lifecycle } : {}),
       ...(cornerLifecycle?.owed !== undefined ? { cornerOwed: cornerLifecycle.owed } : {}),
+      ...(rows.coverage
+        ? {
+            coverageWatermark: sealRoomWatermark(
+              {
+                v: 1,
+                seq: Number(rows.coverage.seq),
+                visibleCount: rows.coverage.visible_count,
+                tailId: rows.coverage.tail_id,
+              },
+              roomId,
+              viewerId,
+            ),
+          }
+        : {}),
       watchFilters: room.archived_at ? [] : roomFilters(
         roomId,
         room.workspace_id,

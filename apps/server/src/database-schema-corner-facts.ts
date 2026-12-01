@@ -250,6 +250,11 @@ CREATE TABLE IF NOT EXISTS objects (
 );
 CREATE INDEX IF NOT EXISTS objects_expires_idx ON objects(expires_at);
 CREATE INDEX IF NOT EXISTS objects_pending_idx ON objects(created_at) WHERE state='pending';
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS width integer CHECK (width IS NULL OR width > 0);
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS height integer CHECK (height IS NULL OR height > 0);
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS thumbhash text;
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS preview_object_id uuid REFERENCES objects(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS objects_preview_object_idx ON objects(preview_object_id) WHERE preview_object_id IS NOT NULL;
 
 -- One row per swept object id, so the media read answers 410 Gone instead of 404.
 CREATE TABLE IF NOT EXISTS object_expirations (

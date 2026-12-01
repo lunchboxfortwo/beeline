@@ -4,7 +4,8 @@ import { readRepositoryOnboardingCard } from './repository-onboarding.js';
 import { readVaultSaveCard } from './vault-save.js';
 import { isSystemEvent } from './system-events.js';
 import { readVoiceCall } from './voice.js';
-import { MESSAGE_REACTION_EMOJIS, type ChatListCorner, type RoomCornerSummary, type ChatListItem, type ChatListWorkspace, type ChoiceCardView, type CornerLifecycleView, type MessageReactionView, type RoomViewAgentTurn, type RoomViewPendingAgentCommand, type RoomViewMessage } from './phone-types.js';
+import { readRoomChatLinks } from './chat-links.js';
+import { MESSAGE_REACTION_EMOJIS, type ChatListCorner, type RoomCornerSummary, type ChatListItem, type ChatListWorkspace, type ChoiceCardView, type CornerLifecycleView, type MessageReactionView, type RoomLiveDelta, type RoomViewAgentTurn, type RoomViewPendingAgentCommand, type RoomViewMessage } from './phone-types.js';
 import { isChoiceMode, isChoiceStatus } from './room-choices.js';
 
 
@@ -761,4 +762,57 @@ export function readCheck(
     ...field('conclusion', typeof item.conclusion === 'string' ? item.conclusion : undefined),
     ...field('url', httpUrl(item.url) ? item.url : undefined),
   };
+}
+
+
+export function readRoomLiveDelta(value: unknown): RoomLiveDelta | null {
+  const item = record(value);
+  if (!item || !uuid(item.roomId)) return null;
+  if (item.type === 'message-delta') {
+    const message = readScopedMessage(item.message, item.roomId);
+    if (!message) return null;
+    const deckPreview =
+      item.deckPreview === null
+        ? null
+        : item.deckPreview !== undefined
+          ? (readLatest(item.deckPreview) ?? undefined)
+          : undefined;
+    return {
+      type: 'message-delta',
+      roomId: item.roomId,
+      message,
+      ...field('version', integer(item.version) ? item.version : undefined),
+      ...(deckPreview !== undefined ? { deckPreview } : {}),
+      ...field('chatLinks', readRoomChatLinks(item.chatLinks)),
+    };
+  }
+  if (item.type === 'turn-delta') {
+    const turn = readAgentTurn(item.turn);
+    if (!turn) return null;
+    const agentState =
+      item.agentState === null
+        ? null
+        : oneOf(item.agentState, ['needs-you', 'working']);
+    const attentionReason = record(item.attentionReason);
+    const projectedAttentionReason =
+      attentionReason?.kind === 'approval'
+        ? {
+            kind: 'approval' as const,
+            ...field(
+              'actor',
+              typeof attentionReason.actor === 'string' && attentionReason.actor.trim()
+                ? attentionReason.actor
+                : undefined,
+            ),
+          }
+        : undefined;
+    return {
+      type: 'turn-delta',
+      roomId: item.roomId,
+      turn,
+      ...(agentState !== undefined ? { agentState } : {}),
+      ...field('attentionReason', projectedAttentionReason),
+    };
+  }
+  return null;
 }

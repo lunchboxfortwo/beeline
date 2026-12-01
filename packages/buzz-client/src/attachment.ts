@@ -23,12 +23,28 @@ export interface AttachmentReference {
   size: number;
   sha256?: string;
   thumbnailUrl?: string;
+  thumbhash?: string;
   width?: number;
   height?: number;
 }
 
 const MAX_ATTACHMENT_NAME_LENGTH = 255;
 const MAX_ATTACHMENT_SIZE = 1024 * 1024 * 1024;
+const THUMBHASH_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function cleanThumbhash(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !THUMBHASH_BASE64.test(value)) return undefined;
+  const eq = value.indexOf('=');
+  if (eq !== -1 && value.length % 4 !== 0) return undefined;
+  const rem = value.length % 4;
+  if (rem === 1) return undefined;
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  const byteLength =
+    eq !== -1
+      ? (value.length / 4) * 3 - padding
+      : Math.floor(value.length / 4) * 3 + (rem === 2 ? 1 : rem === 3 ? 2 : 0);
+  return byteLength >= 5 && byteLength <= 64 ? value : undefined;
+}
 
 function httpUrl(value: string): string | undefined {
   try {
@@ -68,6 +84,7 @@ export function normalizeAttachmentReference(
   const size = cleanSize(value.size);
   if (!url || !name || !mimeType || size === undefined) return null;
   const thumbnailUrl = value.thumbnailUrl ? httpUrl(value.thumbnailUrl) : undefined;
+  const thumbhash = cleanThumbhash(value.thumbhash);
   const previewUrl = value.previewUrl ? httpUrl(value.previewUrl) : undefined;
   const sha256 = value.sha256?.toLowerCase();
   const width = cleanSize(value.width ?? 0);
@@ -86,6 +103,7 @@ export function normalizeAttachmentReference(
     ...(previewUrl ? { previewUrl } : {}),
     ...(sha256 && /^[0-9a-f]{64}$/.test(sha256) ? { sha256 } : {}),
     ...(thumbnailUrl ? { thumbnailUrl } : {}),
+    ...(thumbhash ? { thumbhash } : {}),
     ...(value.width !== undefined && width !== undefined && width > 0 ? { width } : {}),
     ...(value.height !== undefined && height !== undefined && height > 0 ? { height } : {}),
   };
@@ -106,6 +124,7 @@ export function buildAttachmentTag(reference: AttachmentReference): string[] {
     ...(attachment.previewUrl ? [`preview ${attachment.previewUrl}`] : []),
     ...(attachment.sha256 ? [`x ${attachment.sha256}`] : []),
     ...(attachment.thumbnailUrl ? [`thumb ${attachment.thumbnailUrl}`] : []),
+    ...(attachment.thumbhash ? [`thumbhash ${attachment.thumbhash}`] : []),
     ...(attachment.width && attachment.height
       ? [`dim ${attachment.width}x${attachment.height}`]
       : []),
@@ -167,6 +186,7 @@ export function parseAttachmentTags(tags: readonly string[][]): AttachmentRefere
       ...(fields.get('x') ? { sha256: fields.get('x') } : {}),
       ...(fields.get('preview') ? { previewUrl: fields.get('preview') } : {}),
       ...(fields.get('thumb') ? { thumbnailUrl: fields.get('thumb') } : {}),
+      ...(fields.get('thumbhash') ? { thumbhash: fields.get('thumbhash') } : {}),
       ...(dim ? { width: Number(dim[1]), height: Number(dim[2]) } : {}),
     });
     return normalized ? [normalized] : [];

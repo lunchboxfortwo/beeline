@@ -89,4 +89,31 @@ describe('link-first attachment metadata', () => {
     ]);
     expect(JSON.stringify(plain)).not.toContain('kind');
   });
+
+  it('round-trips valid thumbhash (5..64 bytes), strips invalid thumbhash, and carries no expiresAt gate', () => {
+    // 25-byte ThumbHash in standard base64.
+    const validThumbhash = 'IQgSLYZ4iHePh4iHh4iHh4eIeAiI+A==';
+    const withThumbhash: AttachmentReference = {
+      ...image,
+      thumbhash: validThumbhash,
+    };
+    const tags = buildAttachmentTags([withThumbhash]);
+    expect(tags).toContainEqual(expect.arrayContaining([`thumbhash ${validThumbhash}`]));
+    const parsed = parseAttachmentTags(tags);
+    expect(parsed).toEqual([withThumbhash]);
+    expect(parsed[0]).not.toHaveProperty('expiresAt');
+
+    // Too short (< 5 bytes), too long (> 64 bytes), and non-base64 thumbhashes are stripped without dropping the attachment.
+    for (const bad of ['AAAA', 'A'.repeat(92), 'not!valid!base64', 'AAA=A']) {
+      const stripped = parseAttachmentTags([
+        ['t', ATTACHMENT_MARKER],
+        ['imeta', `url ${image.url}`, 'm image/png', 'size 12', `thumbhash ${bad}`],
+        ['attachment', image.url, image.name],
+      ]);
+      expect(stripped).toEqual([
+        { url: image.url, name: image.name, mimeType: 'image/png', size: 12 },
+      ]);
+      expect(stripped[0]).not.toHaveProperty('thumbhash');
+    }
+  });
 });

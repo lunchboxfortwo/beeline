@@ -193,12 +193,31 @@ export interface RoomReadEnrichment {
   bookmarks: Array<{ message_id: string }>;
   reports: Array<{ trigger_message_id: string }>;
   expired: Array<{ id: string }>;
-  objects: Array<{ id: string; title: string; mime: string; size: string; author: string }>;
+  objects: Array<{
+    id: string;
+    kind?: 'media' | 'artifact';
+    title: string;
+    mime: string;
+    size: string;
+    sha256?: string | null;
+    width?: number | null;
+    height?: number | null;
+    thumbhash?: string | null;
+    preview_object_id?: string | null;
+    author: string;
+  }>;
   allow_auto_merge: boolean | null;
+}
+
+export interface RoomCoverageSnapshot {
+  seq: string;
+  visible_count: number;
+  tail_id: string | null;
 }
 
 export interface RoomReadRow {
   starter_onboarding_pending: boolean;
+  coverage?: RoomCoverageSnapshot;
   room: RoomRow & {
     viewer_push_muted: boolean;
     workspace_role: 'owner' | 'admin' | 'member';
@@ -246,8 +265,22 @@ export interface RoomScheduleRow {
 }
 
 
-/** Expiry tombstones and artifact facts, collected in one read. */
+/** Ready object facts stamped onto attachments, for both media and artifact rows. */
+export interface AttachmentObjectFacts {
+  kind?: ArtifactAttachment['kind'];
+  title?: string;
+  mimeType: string;
+  size: number;
+  author: string;
+  sha256?: string;
+  width?: number;
+  height?: number;
+  thumbhash?: string;
+  thumbnailUrl?: string;
+}
+
+/** Expiry tombstones and object/artifact facts, collected in one read. */
 export interface AttachmentFacts {
   expired: ReadonlySet<string>;
-  artifacts: ReadonlyMap<string, Omit<ArtifactAttachment, 'title'> & { title?: string }>;
+  artifacts: ReadonlyMap<string, AttachmentObjectFacts>;
 }

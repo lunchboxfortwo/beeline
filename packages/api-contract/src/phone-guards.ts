@@ -7,7 +7,7 @@ import { isConnectorOfferIntent, isConnectorOfferStatus, type ConnectorOfferCard
 import { optional, required, view, type Align } from './phone-view.js';
 import { isConnectorKind } from './workbench.js';
 import { CHOICE_LETTERS } from './room-choices.js';
-export { readRoomViewMessage, isRoomViewMessage } from './phone-guards-read-choice-card.js';
+export { readRoomViewMessage, isRoomViewMessage, readRoomLiveDelta } from './phone-guards-read-choice-card.js';
 export { readRoomView, isRoomView, readRoomHistoryView, readMessageSearchView, readRoomHistoryOutline, readWorkspaceListView, isWorkspaceListView, readWorkspaceView, isWorkspaceView, readWorkspaceMemberListView, isWorkspaceMemberListView, readChatListView, isChatListView, readCornerListView, isCornerListView } from './phone-guards-read-corner-lifecycle.js';
 export { readAgentDetailView, isAgentDetailView, readInviteView, isInviteView, readAgentPairingClaimWireView, readAgentPairingClaimView, readAgentPairingAbandonView, readMessageLinkView } from './phone-guards-read-agent-detail-view.js';
 
@@ -289,6 +289,26 @@ export function readWatchFilters(value: unknown): SurfaceWatchFilter[] {
 }
 
 
+const THUMBHASH_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+export function readThumbhash(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !THUMBHASH_BASE64.test(value)) return undefined;
+  const eq = value.indexOf('=');
+  if (eq !== -1 && value.length % 4 !== 0) return undefined;
+  const rem = value.length % 4;
+  if (rem === 1) return undefined;
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  const byteLength =
+    eq !== -1
+      ? (value.length / 4) * 3 - padding
+      : Math.floor(value.length / 4) * 3 + (rem === 2 ? 1 : rem === 3 ? 2 : 0);
+  return byteLength >= 5 && byteLength <= 64 ? value : undefined;
+}
+
+export function readCoverageWatermark(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 && value.length <= 512 ? value : undefined;
+}
+
 export function readAttachment(
   value: unknown,
 ): NonNullable<RoomViewMessage['attachments']>[number] | null {
@@ -311,6 +331,7 @@ export function readAttachment(
     ...field('expired', typeof item.expired === 'boolean' ? item.expired : undefined),
     ...field('previewUrl', httpUrl(item.previewUrl) ? item.previewUrl : undefined),
     ...field('thumbnailUrl', httpUrl(item.thumbnailUrl) ? item.thumbnailUrl : undefined),
+    ...field('thumbhash', readThumbhash(item.thumbhash)),
     ...field('sha256', hex64(item.sha256) ? item.sha256 : undefined),
     ...field('width', integer(item.width) && item.width > 0 ? item.width : undefined),
     ...field('height', integer(item.height) && item.height > 0 ? item.height : undefined),

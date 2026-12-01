@@ -781,6 +781,80 @@ m45_it('keeps the message text when a preceding phone cannot recognize a newly r
   m45_expect(decoded?.systemEvent).toBeUndefined();
   m45_expect(m45_readRoomViewMessage({...scope1.message,systemEvent:{...event,kind:'left'}})?.systemEvent?.kind).toBe('left');
 });
+
+m45_it('preserves attachment preview metadata without expiresAt and strips invalid thumbhash', async () => {
+  const { readRoomLiveDelta } = await import('./phone-guards.js');
+  const thumbhash = 'IQgSLYZ4iHePh4iHh4iHh4eIeAiI+A==';
+  const sha256 = 'a'.repeat(64);
+  const attachment = {
+    url: 'https://server.test/v1/media/11111111-1111-4111-8111-111111111111',
+    thumbnailUrl: 'https://server.test/v1/media/22222222-2222-4222-8222-222222222222',
+    name: 'photo.png',
+    mimeType: 'image/png',
+    size: 4096,
+    sha256,
+    width: 1200,
+    height: 800,
+    thumbhash,
+    expiresAt: 1_900_000_000_000,
+  };
+  const decoded = m45_readRoomViewMessage({ ...scope1.message, attachments: [attachment] });
+  m45_expect(decoded?.attachments).toEqual([
+    {
+      url: attachment.url,
+      thumbnailUrl: attachment.thumbnailUrl,
+      name: 'photo.png',
+      mimeType: 'image/png',
+      size: 4096,
+      sha256,
+      width: 1200,
+      height: 800,
+      thumbhash,
+    },
+  ]);
+  m45_expect(decoded?.attachments?.[0]).not.toHaveProperty('expiresAt');
+
+  // Invalid thumbhash is stripped without rejecting the attachment.
+  const badThumbhash = m45_readRoomViewMessage({
+    ...scope1.message,
+    attachments: [{ ...attachment, thumbhash: 'AAAA' }, { ...attachment, thumbhash: 'A'.repeat(92) }],
+  });
+  m45_expect(badThumbhash?.attachments).toHaveLength(2);
+  m45_expect(badThumbhash?.attachments?.[0]).not.toHaveProperty('thumbhash');
+  m45_expect(badThumbhash?.attachments?.[1]).not.toHaveProperty('thumbhash');
+
+  // RoomView preserves coverageWatermark <= 512 chars and drops oversized/invalid values.
+  const validRoom = m45_readRoomView({ ...scope1.currentRoom, coverageWatermark: 'wm-token-123' });
+  m45_expect(validRoom?.coverageWatermark).toBe('wm-token-123');
+  m45_expect(m45_readRoomView({ ...scope1.currentRoom, coverageWatermark: 'x'.repeat(513) })?.coverageWatermark).toBeUndefined();
+  m45_expect(m45_readRoomView({ ...scope1.currentRoom, coverageWatermark: '' })?.coverageWatermark).toBeUndefined();
+
+  // RoomLiveDelta preserves viewer-scoped chatLinks on message-delta.
+  const chatLinks = {
+    '↳design-review': {
+      key: '↳design-review',
+      kind: 'thread' as const,
+      roomId: scope1.roomId,
+      parentRoomId: scope1.roomId,
+      name: 'design-review',
+    },
+    '↳secret-thread': {
+      key: '↳secret-thread',
+      kind: 'private' as const,
+    },
+  };
+  const delta = readRoomLiveDelta({
+    type: 'message-delta',
+    roomId: scope1.roomId,
+    message: { ...scope1.message, text: 'See ↳design-review and ↳secret-thread' },
+    version: 2,
+    chatLinks,
+  });
+  m45_expect(delta?.type).toBe('message-delta');
+  if (delta?.type === 'message-delta') {
+    m45_expect(delta.chatLinks).toEqual(chatLinks);
+  }
+});
 });
 movedDescribe9("phone-guards.approvals.test.ts", () => {
 const scope5 = fixtureScope5();
