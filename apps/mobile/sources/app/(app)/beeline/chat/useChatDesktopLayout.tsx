@@ -1,4 +1,5 @@
 import { useDesktopParentRoom } from '@/buzz/use-desktop-parent-room';
+import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { getEffectiveRelayUrl, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { useGitHubAccess } from '@/buzz/github-access-surface';
@@ -16,16 +17,17 @@ const NO_REPO_CANDIDATES: RepoCandidate[] = [];
 const NO_INSTALLATIONS: GitHubInstallationAccess[] = [];
 
 type Props = Pick<ReturnType<typeof useChatRoute>, 'desktopExperience' | 'decodedId' | 'routeParentChannelId' | 'allowOlderHistoryRef' | 'routeChannelTitle' | 'routeCommunityId'> &
-  Pick<ReturnType<typeof useChatRoomSession>, 'userPubkey' | 'roomSurface' | 'roomClient' | 'firstUnreadMessageId'> &
-  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'participantPickerVisible' | 'setMembershipError'> &
-  {
-  desktopWorkPaneContent: import("@/buzz/desktop-workbench-state").DesktopWorkPaneContent | null;
-};
+  Pick<ReturnType<typeof useChatRoomSession>, 'userPubkey' | 'roomSurface' | 'roomClient' | 'firstUnreadMessageId' | 'isFocused'> &
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'participantPickerVisible' | 'setMembershipError'>;
 
 export function useChatDesktopLayout({
-  desktopExperience, decodedId, userPubkey, roomSurface, routeParentChannelId, isDirectMessage, desktopWorkPaneContent, roomClient, firstUnreadMessageId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, participantPickerVisible, setMembershipError,
+  desktopExperience, decodedId, userPubkey, roomSurface, routeParentChannelId, isDirectMessage, isFocused, roomClient, firstUnreadMessageId, allowOlderHistoryRef, routeChannelTitle, routeCommunityId, participantPickerVisible, setMembershipError,
 }: Props) {
 
+  const { content: focusedDesktopWorkPaneContent, select: commitDesktopWorkPane } = useDesktopLayout();
+
+  // Only the focused chat shows the shared desktop work pane.
+  const desktopWorkPaneContent = isFocused() ? focusedDesktopWorkPaneContent : null;
 
   const cacheViewerPubkey = userPubkey;
 
@@ -114,6 +116,6 @@ export function useChatDesktopLayout({
 
   const githubInstallations = githubAccess?.installations ?? NO_INSTALLATIONS;
   return {
-    chatListKey, isArchived, isCorner, activeCommunityId, surfaceParentId, parentChannelId, resolvedChannelName, desktopWorkRoomId, cacheViewerPubkey, workspaceRoster, channelKind, openWorkspaceRoster, roomRepoCandidates, githubScope, chatListRelayUrl, githubInstallations, inspectorRoomId, displayedDesktopWorkPaneContent,
+    chatListKey, isArchived, isCorner, activeCommunityId, surfaceParentId, parentChannelId, resolvedChannelName, desktopWorkRoomId, cacheViewerPubkey, workspaceRoster, channelKind, openWorkspaceRoster, roomRepoCandidates, githubScope, chatListRelayUrl, githubInstallations, inspectorRoomId, displayedDesktopWorkPaneContent, commitDesktopWorkPane,
   };
 }

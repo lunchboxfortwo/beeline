@@ -22,12 +22,12 @@ type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'inputSelection' | 'i
   Pick<ReturnType<typeof useChatActionState>, 'composerFocused' | 'isDirectMessage' | 'participantPickerVisible'> &
   Pick<ReturnType<typeof useChatDesktopLayout>, 'parentChannelId'> &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
-  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'roomSurface' | 'presenceReconnectGrace'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'roomSurface'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'workspaceChats' | 'roomRepository'> &
   Pick<ReturnType<typeof useChatTranscriptHistory>, 'unprojectedMessages' | 'combinedMessages'>;
 
 export function useChatComposerSuggestions({
-  inputSelection, inputText, describedRoomParticipants, composerFocused, dismissedMentionKey, isDirectMessage, parentChannelId, decodedId, roomClient, workspaceChats, roomSurface, presenceReconnectGrace, unprojectedMessages, participantsHydrated, participantPickerVisible, combinedMessages, roomRepository,
+  inputSelection, inputText, describedRoomParticipants, composerFocused, dismissedMentionKey, isDirectMessage, parentChannelId, decodedId, roomClient, workspaceChats, roomSurface, unprojectedMessages, participantsHydrated, participantPickerVisible, combinedMessages, roomRepository,
 }: Props) {
 
   const activeMention = useMemo(

@@ -9,8 +9,6 @@ import type { useChatRoute } from './useChatRoute';
 
 type Props = Pick<ReturnType<typeof useChatRoute>, 'sendPreview'> &
   {
-  readDesktopScrollNodeRef: () => React.RefObject<HTMLElement | null>;
-  readDesktopRowNodesRef: () => React.RefObject<Map<string, HTMLElement>>;
   readDesktopTranscript: () => boolean;
   readTranscriptMessagesRef: () => React.RefObject<ChatDisplayMessage[]>;
   readTranscriptHostIdsRef: () => React.RefObject<ReadonlyMap<string, string>>;
@@ -21,18 +19,29 @@ type Props = Pick<ReturnType<typeof useChatRoute>, 'sendPreview'> &
   readLoadOlderTranscriptMessages: () => () => void;
   readTranscriptJump: () => import("@/buzz/room-message-store").RoomJump | null;
   readEndTranscriptJump: () => () => void;
-  readPhoneContentHeightRef: () => React.RefObject<number>;
-  readPhoneScrollOffsetRef: () => React.RefObject<number>;
-  readPhoneListHeightRef: () => React.RefObject<number>;
   readRaiseSourceLandingFlash: () => (messageId: string) => void;
   readMessageAnchorIdRef: () => React.RefObject<string>;
   readRaiseArrivalFlash: () => (messageId: string) => void;
 };
 
 export function useChatScrollState({
-  sendPreview, readDesktopScrollNodeRef, readDesktopRowNodesRef, readDesktopTranscript, readTranscriptMessagesRef, readTranscriptHostIdsRef, readMessageJumpCanScrollTo, readFoldedMessages, readRevealTranscriptThrough, readTranscriptHistoryStatus, readLoadOlderTranscriptMessages, readTranscriptJump, readEndTranscriptJump, readPhoneContentHeightRef, readPhoneScrollOffsetRef, readPhoneListHeightRef, readRaiseSourceLandingFlash, readMessageAnchorIdRef, readRaiseArrivalFlash,
+  sendPreview, readDesktopTranscript, readTranscriptMessagesRef, readTranscriptHostIdsRef, readMessageJumpCanScrollTo, readFoldedMessages, readRevealTranscriptThrough, readTranscriptHistoryStatus, readLoadOlderTranscriptMessages, readTranscriptJump, readEndTranscriptJump, readRaiseSourceLandingFlash, readMessageAnchorIdRef, readRaiseArrivalFlash,
 }: Props) {
   const flatListRef = useRef<RoomSendListRef>(null);
+  // Track the phone list's latest reported content height and chronological scroll offset.
+  const phoneContentHeightRef = useRef(0);
+  const phoneScrollOffsetRef = useRef(0);
+  const phoneListHeightRef = useRef(0);
+  // The desktop transcript's real scroll container — a plain scrollable View
+  // over real DOM (`shouldFollowDesktopTail` in `buzz/room-scroll-follow.ts`),
+  // not React Native Web's FlatList/VirtualizedList, whose own provisional
+  // layout accounting is the root cause the append-overlap investigation
+  // traces eight prior scroll-timing patches back to.
+  const desktopScrollNodeRef = useRef<HTMLElement | null>(null);
+  // Row DOM nodes by message id, for id-based jumps (notification anchor,
+  // unread boundary, artifact origin) and viewability — no index math, no
+  // scrollToIndex failure/retry.
+  const desktopRowNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   // Each window's rows get their own keys (`transcriptWindowId`) so a detached
   // jump window starts with fresh measurements.
   const transcriptWindowIdRef = useRef(0);
@@ -47,20 +56,20 @@ export function useChatScrollState({
     phoneTranscriptList(
       () => flatListRef.current,
       (rowId) => Boolean(readMeasuredRowLayout(rowId)),
-      readPhoneScrollOffsetRef,
+      () => phoneScrollOffsetRef,
       {
         row: (id) => readMeasuredRowLayout(id),
         viewportHeight: () =>
-          flatListRef.current?.getViewportHeight?.() || readPhoneListHeightRef().current,
+          flatListRef.current?.getViewportHeight?.() || phoneListHeightRef.current,
         contentHeight: () =>
-          flatListRef.current?.getContentHeight?.() || readPhoneContentHeightRef().current,
+          flatListRef.current?.getContentHeight?.() || phoneContentHeightRef.current,
       },
     ),
   );
   const [desktopScrollList] = useState(() =>
     desktopTranscriptList(
-      () => readDesktopScrollNodeRef().current,
-      (rowId) => readDesktopRowNodesRef().current.get(rowId),
+      () => desktopScrollNodeRef.current,
+      (rowId) => desktopRowNodesRef.current.get(rowId),
     ),
   );
   // The only code that moves the transcript list
@@ -132,6 +141,6 @@ export function useChatScrollState({
   });
   const handledNotificationAnchorRef = useRef<string | null>(null);
   return {
-    transcriptWindowIdRef, scrollController, handledNotificationAnchorRef, flatListRef, phoneRowKey,
+    transcriptWindowIdRef, scrollController, handledNotificationAnchorRef, flatListRef, phoneRowKey, desktopScrollNodeRef, desktopRowNodesRef, phoneContentHeightRef, phoneScrollOffsetRef, phoneListHeightRef,
   };
 }

@@ -15,15 +15,12 @@ import type { useChatComposerDraft } from './useChatComposerDraft';
 import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
 import type { useChatComposerRefs } from './useChatComposerRefs';
 
-type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'pendingAttachments' | 'replacePendingAttachments' | 'setAttachmentPickerVisible' | 'setInputSelection' | 'setDismissedMentionKey' | 'setHighlightedMentionIndex'> &
+type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'pendingAttachments' | 'replacePendingAttachments' | 'setAttachmentPickerVisible' | 'replaceInputText' | 'setDismissedMentionKey' | 'setHighlightedMentionIndex'> &
   Pick<ReturnType<typeof useChatComposerSuggestions>, 'activeMention' | 'activeChannel'> &
-  Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'selectedAgentMentionsRef' | 'selectedMentionsRef' | 'composerRef'> &
-  {
-  setInputText: (update: string | ((previous: string) => string)) => void;
-};
+  Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'selectedAgentMentionsRef' | 'selectedMentionsRef' | 'composerRef'>;
 
 export function useChatComposerAttachments({
-  pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, activeMention, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection, setDismissedMentionKey, setHighlightedMentionIndex, composerRef, activeChannel,
+  pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, activeMention, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, replaceInputText, setDismissedMentionKey, setHighlightedMentionIndex, composerRef, activeChannel,
 }: Props) {
 
 
@@ -119,9 +116,7 @@ export function useChatComposerAttachments({
       recordMentionPick(selectedMentionsRef.current, participant);
       const nextSelection = { start: inserted.cursor, end: inserted.cursor };
       const completedMention = activeMentionAtCursor(inserted.text, inserted.cursor);
-      inputTextRef.current = inserted.text;
-      setInputText(inserted.text);
-      setInputSelection((current) =>
+      replaceInputText(inserted.text, (current) =>
         current.start === nextSelection.start && current.end === nextSelection.end
           ? current
           : nextSelection,
@@ -150,9 +145,7 @@ export function useChatComposerAttachments({
       if (!activeChannel) return;
       const inserted = replaceActiveChannel(inputTextRef.current, activeChannel, channelSuggestionText(suggestion));
       const nextSelection = { start: inserted.cursor, end: inserted.cursor };
-      inputTextRef.current = inserted.text;
-      setInputText(inserted.text);
-      setInputSelection(nextSelection);
+      replaceInputText(inserted.text, nextSelection);
       setHighlightedMentionIndex(0);
       scheduleAnimationFrame(() => {
         focusComposerSelection(

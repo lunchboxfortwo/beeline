@@ -5,7 +5,6 @@ import * as Haptics from 'expo-haptics';
 import { Modal } from '@/modal';
 import { type MessageReactionEmoji } from '@beeline/buzz-client';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { readChatList } from '@/buzz/chat-list-store';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display';
@@ -20,7 +19,6 @@ import type { useChatTranscriptWindow } from './useChatTranscriptWindow';
 import type { useChatRoute } from './useChatRoute';
 import type { useChatComposerDraft } from './useChatComposerDraft';
 import type { useChatComposerRefs } from './useChatComposerRefs';
-import type { useChatScrollState } from './useChatScrollState';
 import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
 import type { useChatRoomPresentation } from './useChatRoomPresentation';
@@ -31,8 +29,7 @@ type Props = Pick<ReturnType<typeof useChatRoster>, 'agentByPubkey' | 'personPro
   Pick<ReturnType<typeof useChatTranscriptWindow>, 'chronologicalMessagesRef' | 'applyComposerPrefill' | 'composerPrefillRef'> &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
   Pick<ReturnType<typeof useChatComposerDraft>, 'setReplyTarget' | 'setDismissedMentionKey' | 'reactingRef' | 'optimisticReactionsRef' | 'setOptimisticReactions' | 'showReportToast' | 'setOptimisticDeletes' | 'setMessageActionsTarget' | 'setForwardTarget' | 'setForwardRooms' | 'setForwardError' | 'forwardTarget' | 'forwardBusyRoomId' | 'setForwardBusyRoomId'> &
-  Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'composerRef'> &
-  Pick<ReturnType<typeof useChatScrollState>, 'scrollController'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'focusComposer'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'applyRoomMessageResult' | 'messageRecordScope' | 'roomClient' | 'transport' | 'outbox'> &
   Pick<ReturnType<typeof useChatComposerSuggestions>, 'starPrompt'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'canManageWorkspace' | 'workspaceChatList'> &
@@ -40,7 +37,7 @@ type Props = Pick<ReturnType<typeof useChatRoster>, 'agentByPubkey' | 'personPro
   Pick<ReturnType<typeof useChatHeader>, 'displayRoomName'>;
 
 export function useChatMessageActions({
-  agentByPubkey, personProfileByPubkey, chronologicalMessagesRef, decodedId, setReplyTarget, applyComposerPrefill, inputTextRef, composerPrefillRef, setDismissedMentionKey, scrollController, composerRef, reactingRef, optimisticReactionsRef, setOptimisticReactions, applyRoomMessageResult, starPrompt, messageRecordScope, showReportToast, canManageWorkspace, setOptimisticDeletes, setMessageActionsTarget, workspaceChatList, roomClient, activeCommunityId, setForwardTarget, setForwardRooms, setForwardError, chatListKey, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, transport, displayRoomName, outbox,
+  agentByPubkey, personProfileByPubkey, chronologicalMessagesRef, decodedId, setReplyTarget, applyComposerPrefill, inputTextRef, composerPrefillRef, setDismissedMentionKey, focusComposer, reactingRef, optimisticReactionsRef, setOptimisticReactions, applyRoomMessageResult, starPrompt, messageRecordScope, showReportToast, canManageWorkspace, setOptimisticDeletes, setMessageActionsTarget, workspaceChatList, roomClient, activeCommunityId, setForwardTarget, setForwardRooms, setForwardError, chatListKey, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, transport, displayRoomName, outbox,
 }: Props) {
 
 
@@ -109,7 +106,7 @@ export function useChatMessageActions({
         void Haptics.selectionAsync();
         // Keep the reader's position and tail-follow state while the reply
         // banner and keyboard open. Beginning a reply is not a transcript jump.
-        scheduleAnimationFrame(() => composerRef.current?.focus());
+        focusComposer();
       };
       install();
     },

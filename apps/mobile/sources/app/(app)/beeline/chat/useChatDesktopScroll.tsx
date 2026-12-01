@@ -19,27 +19,17 @@ import type { useChatRoomPresentation } from './useChatRoomPresentation';
 import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
 
-type Props = Pick<ReturnType<typeof useChatTranscriptWindow>, 'desktopScrollNodeRef' | 'observeVisibleMessages' | 'chronologicalMessagesRef' | 'newMessageHasObservedVisibility' | 'newestTranscriptMessageId' | 'desktopContentObserverRef' | 'desktopContentNodeRef' | 'observeTailPinned'> &
-  Pick<ReturnType<typeof useChatScrollState>, 'scrollController'> &
+type Props = Pick<ReturnType<typeof useChatTranscriptWindow>, 'observeVisibleMessages' | 'chronologicalMessagesRef' | 'newMessageHasObservedVisibility' | 'newestTranscriptMessageId' | 'desktopContentObserverRef' | 'desktopContentNodeRef' | 'observeTailPinned'> &
+  Pick<ReturnType<typeof useChatScrollState>, 'scrollController' | 'desktopScrollNodeRef' | 'desktopRowNodesRef'> &
   Pick<ReturnType<typeof useChatRoute>, 'messageAnchorId' | 'decodedId'> &
   Pick<ReturnType<typeof useChatTranscriptProjection>, 'desktopTranscript' | 'visibleMessages' | 'transcriptMessagesRef' | 'transcriptMessages'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'transcriptJump' | 'transcriptPositions' | 'revealTranscriptThrough' | 'loadNewerTranscriptMessages'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'advanceReadCursor' | 'isFocused'> &
   Pick<ReturnType<typeof useChatTranscriptHistory>, 'anchoredSegmentActive' | 'combinedMessages' | 'loadOlderTranscriptMessages'>;
 
-// Call after useChatTranscriptLanding so its requests own the opening layout.
-export function useChatDesktopScrollLayout(commitDesktopScroll: () => void) {
-  useLayoutEffect(commitDesktopScroll);
-}
-
 export function useChatDesktopScroll({
-  desktopScrollNodeRef, scrollController, messageAnchorId, decodedId, desktopTranscript, transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor, chronologicalMessagesRef, anchoredSegmentActive, isFocused, newMessageHasObservedVisibility, newestTranscriptMessageId, visibleMessages, transcriptMessagesRef, transcriptMessages, combinedMessages, revealTranscriptThrough, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
+  desktopScrollNodeRef, desktopRowNodesRef, scrollController, messageAnchorId, decodedId, desktopTranscript, transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor, chronologicalMessagesRef, anchoredSegmentActive, isFocused, newMessageHasObservedVisibility, newestTranscriptMessageId, visibleMessages, transcriptMessagesRef, transcriptMessages, combinedMessages, revealTranscriptThrough, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
 }: Props) {
-
-  // Row DOM nodes by message id, for id-based jumps (notification anchor,
-  // unread boundary, artifact origin) and viewability — no index math, no
-  // scrollToIndex failure/retry.
-  const desktopRowNodesRef = useRef<Map<string, HTMLElement>>(new Map());
 
   const desktopVisibilityObserverRef = useRef<IntersectionObserver | null>(null);
 
@@ -373,6 +363,6 @@ export function useChatDesktopScroll({
     ],
   );
   return {
-    desktopRowNodesRef, messageJumpCanScrollTo, raiseSourceLandingFlash, messageAnchorIdRef, raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource, arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll, setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages, commitDesktopScroll,
+    messageJumpCanScrollTo, raiseSourceLandingFlash, messageAnchorIdRef, raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource, arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll, setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages, commitDesktopScroll,
   };
 }

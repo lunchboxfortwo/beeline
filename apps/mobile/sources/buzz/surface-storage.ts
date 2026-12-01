@@ -74,7 +74,16 @@ export const mobileSurfaceCache = new SurfaceRegistry(
   durableSurfaceCache, stripRetiredAgentNotices, selectIdentities,
   (key, work) => /^\/room\/[^/]+$/.test(String((JSON.parse(key) as unknown[])[3]))
     ? deferRoomWrite(key, work) : work(),
-  roomSurfaceRecords,
+  {
+    ...roomSurfaceRecords,
+    purge(address) {
+      roomSurfaceRecords.purge(address);
+      // File bytes and image previews load on demand; starting the store never needs them.
+      void Promise.all([import('./artifact-byte-owner'), import('expo-image')])
+        .then(([bytes, { Image }]) => { bytes.purgeArtifactBytes(); return Image.clearMemoryCache(); })
+        .catch(() => undefined);
+    },
+  },
   MAX_WARM_INACTIVE_ROOMS,
 );
 

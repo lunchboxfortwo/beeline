@@ -59,7 +59,6 @@ function Composer({text='@claude',members=[claude],presences={},roomClient=null}
     roomClient: roomClient,
     workspaceChats: [{room:{id:'room',name:'design'},directMessage:false}],
     roomSurface: room,
-    presenceReconnectGrace: {},
     unprojectedMessages: [],
     participantsHydrated: true,
     participantPickerVisible: false,
@@ -69,8 +68,8 @@ function Composer({text='@claude',members=[claude],presences={},roomClient=null}
   current=useChatComposerSuggestions(args as unknown as Parameters<typeof useChatComposerSuggestions>[0]);
   commands=useChatComposerCommandController({
     roomParticipants:participants,inputText:text,decodedId:'room',viewerPubkey:'viewer',roomClient:null,
-    activeCommunityId:'workspace',transport:null,setSessionTransport:no,inputTextRef:React.useRef(text),
-    setInputText:no,setInputSelection:no,setComposerHeight:no,isCorner:false,isDirectMessage:false,
+    activeCommunityId:'workspace',transport:null,setSessionTransport:no,
+    replaceInputText:no,setComposerHeight:no,isCorner:false,isDirectMessage:false,
     viewerIsAgent:false,roomSurface:room as never,canManageWorkspace:false,pendingCornerRequest:undefined,
     pendingTargetBranchProposal:undefined,targetBranchActionId:null,composerFocused:true,
     dismissedSlashText:null,setHighlightedSlashVerbIndex:no,

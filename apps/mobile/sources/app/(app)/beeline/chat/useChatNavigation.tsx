@@ -4,25 +4,21 @@ import { BackHandler, Platform } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
 import { Modal } from '@/modal';
-import { type DesktopWorkPaneEvent } from '@/buzz/desktop-workbench-state';
 import { MAX_MESSAGE_ATTACHMENTS,  } from '@/buzz/chat-attachment';
 import { chatBackAction, cornerOpenAction, cornerHref, roomHref, type ChatStackRoute } from '@/buzz/corner-navigation';
 import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatRoute } from './useChatRoute';
 import type { useChatDesktopLayout } from './useChatDesktopLayout';
 import type { useChatRoomPresentation } from './useChatRoomPresentation';
-import type { useChatHeader } from './useChatHeader';
+import type { useChatComposerRefs } from './useChatComposerRefs';
 import type { useChatComposerDraft } from './useChatComposerDraft';
 
 type Props = Pick<ReturnType<typeof useChatRoomSession>, 'liveDraftStore' | 'transport' | 'readRoom'> &
   Pick<ReturnType<typeof useChatRoute>, 'navigation' | 'cornerReturnTarget' | 'decodedId' | 'desktopExperience'> &
-  Pick<ReturnType<typeof useChatDesktopLayout>, 'parentChannelId' | 'inspectorRoomId'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'parentChannelId' | 'inspectorRoomId' | 'commitDesktopWorkPane'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'openDesktopCorner'> &
-  Pick<ReturnType<typeof useChatHeader>, 'focusComposer'> &
-  Pick<ReturnType<typeof useChatComposerDraft>, 'sending' | 'pendingAttachments' | 'replacePendingAttachments'> &
-  {
-  commitDesktopWorkPane: (event: DesktopWorkPaneEvent) => import("@/buzz/desktop-workbench-state").DesktopWorkPaneTransition;
-};
+  Pick<ReturnType<typeof useChatComposerRefs>, 'focusComposer'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'sending' | 'pendingAttachments' | 'replacePendingAttachments'>;
 
 export function useChatNavigation({
   liveDraftStore, navigation, parentChannelId, cornerReturnTarget, transport, decodedId, readRoom, desktopExperience, openDesktopCorner, commitDesktopWorkPane, focusComposer, inspectorRoomId, sending, pendingAttachments, replacePendingAttachments,

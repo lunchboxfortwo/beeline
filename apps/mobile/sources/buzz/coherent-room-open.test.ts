@@ -29,6 +29,11 @@ import {
   seedOpeningPresences,
 } from './room-live-state';
 import { createChatLinkStore } from './chat-link-store';
+
+// A purge clears the shared chat-link store, which reconnects through the live socket.
+vi.mock('@/sync/transport/live-connection', () => ({
+  sharedLiveConnection: () => ({ subscribeConnected: () => () => undefined }),
+}));
 import {
   MAX_WARM_INACTIVE_ROOMS,
   observeIdleRoomPrewarm,

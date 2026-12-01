@@ -285,7 +285,7 @@ export function foldRoomDeltaJournal(
   const entry = liveEntry(key);
   if (!entry) return view;
   for (const { value: message } of entry.messages.values()) {
-    writeRoomMessage(scope, roomId, message, true);
+    writeRoomMessage(scope, roomId, message);
   }
   if (entry.turns.size > 0) {
     offerRoomTurns(scope, roomId, [...entry.turns.values()].map((item) => item.value), nextSurfaceStamp());
@@ -298,7 +298,7 @@ export function foldRoomDeltaJournal(
 export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, readStamp: number): void {
   if (!scope || readStamp <= 0) return;
   const key = journalKey(scope, roomId);
-  readmitRoom(scope, roomId);
+  readmitRoom(scope, roomId, readStamp);
   retireEntry(retryableEvicted.get(key));
   retryableEvicted.delete(key);
   const entry = deltaJournal.get(key);
@@ -578,7 +578,7 @@ export function observeRoomLiveState(
       }
       const message =
         event.version === undefined ? event.message : { ...event.message, version: event.version };
-      writeRoomMessage(scope, event.roomId, message, true);
+      writeRoomMessage(scope, event.roomId, message);
       if (event.deckPreview) {
         writeDeckPreview(
           scope,

@@ -33,7 +33,7 @@ it('guards corner creation without redrawing the departing conversation', async 
   function Fixture() {
     renders++;
     const state = useChatActionState({
-    decodedId: 'room', userPubkey: 'viewer', roomSurface: null, inputTextRef: { current: '' }, inputText: '', setDesktopDeliveryState: vi.fn(), setInputText: vi.fn(), setInputSelection: vi.fn(), setDismissedMentionKey: vi.fn(), composerRef: { current: null },
+    decodedId: 'room', userPubkey: 'viewer', roomSurface: null, inputTextRef: { current: '' }, inputText: '', setDesktopDeliveryState: vi.fn(), replaceInputText: vi.fn(), setDismissedMentionKey: vi.fn(), composerRef: { current: null },
   });
     const props = {
       canRenameTitle: false, renameTextDraft: {}, storedRoomName: 'Room', setRenameError: vi.fn(), setRenameEditing: vi.fn(),
@@ -77,7 +77,7 @@ it('warms the parent only when its corner actions are opened', () => {
   function Fixture() {
     const surface = { room: { parentId: 'parent' } } as unknown as Parameters<typeof useChatActionState>[0]['roomSurface'];
     const state = useChatActionState({
-    decodedId: 'corner', userPubkey: 'viewer', roomSurface: surface, inputTextRef: { current: '' }, inputText: '', setDesktopDeliveryState: vi.fn(), setInputText: vi.fn(), setInputSelection: vi.fn(), setDismissedMentionKey: vi.fn(), composerRef: { current: null },
+    decodedId: 'corner', userPubkey: 'viewer', roomSurface: surface, inputTextRef: { current: '' }, inputText: '', setDesktopDeliveryState: vi.fn(), replaceInputText: vi.fn(), setDismissedMentionKey: vi.fn(), composerRef: { current: null },
   });
     show = state.setCornerActionsVisible;
     return null;

@@ -1,11 +1,16 @@
 import type { ComposerInputRevision } from '@/components/buzz/ConversationComposer';
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import type { TextInput } from 'react-native';
 import { createRoomMessageProjector } from '@/buzz/room-view-presentation';
+import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 
 export function useChatComposerRefs() {
 
   const composerRef = useRef<TextInput>(null);
+
+  const focusComposer = useCallback(() => {
+    scheduleAnimationFrame(() => composerRef.current?.focus());
+  }, []);
 
   // React state can lag the final Android native text event when the user
   // immediately taps send. Keep the authoritative in-flight draft beside the
@@ -34,6 +39,6 @@ export function useChatComposerRefs() {
     roomMessageProjectorRef.current ??
     (roomMessageProjectorRef.current = createRoomMessageProjector());
   return {
-    inputTextRef, composerRef, roomMessageProjector, selectedAgentMentionsRef, selectedMentionsRef, sendInFlightRef, composerInputRevisionRef,
+    inputTextRef, composerRef, focusComposer, roomMessageProjector, selectedAgentMentionsRef, selectedMentionsRef, sendInFlightRef, composerInputRevisionRef,
   };
 }

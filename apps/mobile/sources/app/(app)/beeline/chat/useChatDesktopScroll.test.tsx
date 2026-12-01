@@ -4,7 +4,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { createTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
-import { useChatDesktopScroll, useChatDesktopScrollLayout } from './useChatDesktopScroll';
+import { useChatDesktopScroll } from './useChatDesktopScroll';
 import { useChatTranscriptLanding } from './useChatTranscriptLanding';
 
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
@@ -87,7 +87,7 @@ function desktop() {
     const messagesRef = useRef(messages);
     messagesRef.current = messages;
     const scrollBindings = useChatDesktopScroll({
-    desktopScrollNodeRef: viewportRef, scrollController: controller, messageAnchorId: messageAnchor, decodedId: 'desktop-test', desktopTranscript: true, transcriptJump: null, transcriptPositions: positions, observeVisibleMessages: noop, advanceReadCursor: noop, chronologicalMessagesRef: messagesRef, anchoredSegmentActive: false, isFocused: () => true, newMessageHasObservedVisibility: false, newestTranscriptMessageId: messages.at(-1)?.id ?? null, visibleMessages: messages, transcriptMessagesRef: messagesRef, transcriptMessages: messages, combinedMessages: messages, revealTranscriptThrough: noop, desktopContentObserverRef: observerRef, desktopContentNodeRef: contentRef, observeTailPinned: noop, loadNewerTranscriptMessages: noop, loadOlderTranscriptMessages: noop,
+    desktopScrollNodeRef: viewportRef, desktopRowNodesRef: useRef(new Map<string, HTMLElement>()), scrollController: controller, messageAnchorId: messageAnchor, decodedId: 'desktop-test', desktopTranscript: true, transcriptJump: null, transcriptPositions: positions, observeVisibleMessages: noop, advanceReadCursor: noop, chronologicalMessagesRef: messagesRef, anchoredSegmentActive: false, isFocused: () => true, newMessageHasObservedVisibility: false, newestTranscriptMessageId: messages.at(-1)?.id ?? null, visibleMessages: messages, transcriptMessagesRef: messagesRef, transcriptMessages: messages, combinedMessages: messages, revealTranscriptThrough: noop, desktopContentObserverRef: observerRef, desktopContentNodeRef: contentRef, observeTailPinned: noop, loadNewerTranscriptMessages: noop, loadOlderTranscriptMessages: noop,
   });
     const {
       messageJumpCanScrollTo: canScroll, restoreDesktopReadingAnchor: restoreAnchor,
@@ -101,7 +101,6 @@ function desktop() {
       restoreDesktopReadingAnchor: restoreAnchor,
       transcriptMessages: messages,
       transcriptJump: null,
-      isCorner: false,
       firstUnreadMessageId: firstUnread,
       messageAnchorId: messageAnchor,
       decodedId: 'desktop-test',
@@ -124,7 +123,7 @@ function desktop() {
       desktopScrollNodeRef: viewportRef,
       loadNewerTranscriptMessages: noop,
     } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
-    useChatDesktopScrollLayout(commitDesktopScroll);
+    useLayoutEffect(commitDesktopScroll);
     useLayoutEffect(() => {
       layoutOffsets.push(viewport.scrollTop);
     });

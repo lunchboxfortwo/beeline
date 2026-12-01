@@ -50,12 +50,12 @@ export type RoomJump = { readonly messageId: string; readonly status: RoomJumpSt
 
 /**
  * Rows a jump keeps newer than its target. They must fill the screen below
- * the target: the inverted phone list cannot scroll past its newest row, so
+ * the target: the phone list cannot scroll past its newest row, so
  * with fewer the target stops mid-screen instead of at the top. The list
  * draws them within its first few batches, and more newer rows load as the
  * reader scrolls toward the newest end.
  */
-export const JUMP_NEWER_ROWS = 20;
+const JUMP_NEWER_ROWS = 20;
 
 const PAGE_SIZE = 30;
 

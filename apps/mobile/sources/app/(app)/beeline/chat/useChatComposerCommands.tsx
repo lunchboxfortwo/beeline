@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
-import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { type BuiltInSlashVerbId } from '@/buzz/slash-verbs';
 import { useNewThread } from '@/ui/screens/chats/use-new-thread';
@@ -26,8 +25,8 @@ import type { useChatMembershipActions } from './useChatMembershipActions';
 import type { useChatComposerSend } from './useChatComposerSend';
 import type { useChatMessageActions } from './useChatMessageActions';
 
-type Props = Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'composerRef'> &
-  Pick<ReturnType<typeof useChatComposerDraft>, 'setInputSelection' | 'setComposerHeight' | 'setDismissedSlashText' | 'setHighlightedSlashVerbIndex' | 'inputText' | 'highlightedSlashVerbIndex'> &
+type Props = Pick<ReturnType<typeof useChatComposerRefs>, 'focusComposer'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'replaceInputText' | 'setComposerHeight' | 'setDismissedSlashText' | 'setHighlightedSlashVerbIndex' | 'inputText' | 'highlightedSlashVerbIndex'> &
   Pick<ReturnType<typeof useChatDesktopLayout>, 'activeCommunityId' | 'openWorkspaceRoster' | 'cacheViewerPubkey'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'transport'> &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
@@ -41,24 +40,21 @@ type Props = Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'comp
   Pick<ReturnType<typeof useChatComposerSend>, 'handleSend'> &
   Pick<ReturnType<typeof useChatMessageActions>, 'beginForward'> &
   {
-  setInputText: (update: string | ((previous: string) => string)) => void;
   commandController: ChatComposerCommandController;
 };
 
 export function useChatComposerCommands({
-  inputTextRef, setInputText, setInputSelection, setComposerHeight, setDismissedSlashText, setHighlightedSlashVerbIndex, composerRef, inputText, commandController, activeCommunityId, transport, decodedId, setCreatePollVisible, canManageWorkspace, pendingCornerRequest, handleWritePermission, startRenameFromTitle, handleCloseCorner, pendingTargetBranchProposal, handleConfirmTargetBranch, handleConnectAgent, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible, highlightedSlashVerbIndex, handleSend, beginForward, handleForwardToNewCorner, handleOpenChannelReference, handleOpenMention, cacheViewerPubkey,
+  replaceInputText, setComposerHeight, setDismissedSlashText, setHighlightedSlashVerbIndex, focusComposer, inputText, commandController, activeCommunityId, transport, decodedId, setCreatePollVisible, canManageWorkspace, pendingCornerRequest, handleWritePermission, startRenameFromTitle, handleCloseCorner, pendingTargetBranchProposal, handleConfirmTargetBranch, handleConnectAgent, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible, highlightedSlashVerbIndex, handleSend, beginForward, handleForwardToNewCorner, handleOpenChannelReference, handleOpenMention, cacheViewerPubkey,
 }: Props) {
 
   const { mentionAgentCommands, slashVerbs, selectAgentCommand } = commandController;
 
   const clearSlashComposer = useCallback(() => {
-    inputTextRef.current = '';
-    setInputText('');
-    setInputSelection({ start: 0, end: 0 });
+    replaceInputText('', { start: 0, end: 0 });
     setComposerHeight(COMPOSER_MIN_HEIGHT);
     setDismissedSlashText(null);
     setHighlightedSlashVerbIndex(0);
-    scheduleAnimationFrame(() => composerRef.current?.focus());
+    focusComposer();
   }, []);
 
 

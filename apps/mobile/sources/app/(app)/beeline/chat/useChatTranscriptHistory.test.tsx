@@ -25,9 +25,7 @@ vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   };
 });
 vi.mock('@/buzz/use-new-message-control', () => ({ useUnreadLineControl: () => ({ dividerMessageId: null, retire: fixture.noop }) }));
-vi.mock('@/buzz/use-room-workflow-run', () => ({ useRoomWorkflowRun: () => ({}) }));
 vi.mock('@/ui/shell/panel', () => ({ openPlace: fixture.noop }));
-vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
 vi.mock('@/components/buzz/Ledger', () => ({ LedgerHistoryLine: (props: any) => React.createElement('HistoryLine', props) }));
 vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({ TranscriptLine: (props: any) => React.createElement('TranscriptLine', props, props.children) }));
 vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCard: (props: any) => React.createElement('WorkflowRunCard', props) }));
@@ -79,12 +77,10 @@ async function renderHistory(history: string, newer: string, jump?: string) {
       resolvedChannelName: 'design',
       loadOlderHistory: fixture.noop,
       allowOlderHistoryRef: { current: true },
-      retryOlderHistory: retry,
+      isDesktop: false,
       transcriptJump: jump ? { messageId: 'older', status: jump } : null,
       scrollController: {},
-      jumpToTranscriptMessage: retry,
       transcriptNewerStatus: newer,
-      retryNewerTranscriptMessages: retry,
       transcriptHistoryStatus: history,
     } as unknown as Parameters<typeof useChatTranscriptHistory>[0];
     const result = useChatTranscriptHistory(args);
@@ -147,12 +143,10 @@ it('grows visible window monotonically on live arrivals without popping index 0,
       resolvedChannelName: 'design',
       loadOlderHistory: fixture.noop,
       allowOlderHistoryRef: { current: true },
-      retryOlderHistory: fixture.noop,
+      isDesktop: false,
       transcriptJump: null,
       scrollController: scrollController,
-      jumpToTranscriptMessage: fixture.noop,
       transcriptNewerStatus: 'complete',
-      retryNewerTranscriptMessages: fixture.noop,
       transcriptHistoryStatus: 'idle',
       compactVisibleCount: compactVisibleCount,
     } as unknown as Parameters<typeof useChatTranscriptHistory>[0];
@@ -253,12 +247,10 @@ it('defers high-water compaction while non-drag momentum is active at the tail a
       resolvedChannelName: 'design',
       loadOlderHistory: fixture.noop,
       allowOlderHistoryRef: { current: true },
-      retryOlderHistory: fixture.noop,
+      isDesktop: false,
       transcriptJump: null,
       scrollController: scrollController,
-      jumpToTranscriptMessage: fixture.noop,
       transcriptNewerStatus: 'complete',
-      retryNewerTranscriptMessages: fixture.noop,
       transcriptHistoryStatus: 'idle',
       compactVisibleCount: compactVisibleCount,
     } as unknown as Parameters<typeof useChatTranscriptHistory>[0];

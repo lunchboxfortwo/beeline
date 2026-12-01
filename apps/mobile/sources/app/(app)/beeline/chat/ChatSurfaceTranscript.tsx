@@ -6,7 +6,7 @@ import { type ComposerAckPresentation } from '@/buzz/room-indicators';
 import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
 import { isScrollKey, type TranscriptLanding } from '@/buzz/transcript-landing';
 import { StarPromptCard } from '@/components/buzz/StarPromptCard';
-import { phoneTranscriptTailPadding } from '@/buzz/room-scroll-follow';
+import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
 import { TranscriptScrubber } from '@/components/buzz/TranscriptScrubber';
@@ -202,9 +202,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   // `top` to the visual tail padding at the bottom while
                   // keeping `y="4"` as the consistent visual head gutter
                   // before both empty and filled transcripts).
-                  top={isArchived ? undefined : phoneTranscriptTailPadding({
-                    turnChromeVisible: Boolean(composerAck || settledTurn),
-                  })}
+                  top={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
                   emptyGrow
                   headAligned={Boolean(leadBlock) || Boolean(anchoredSegmentActive)}
                   preview={sendPreview}

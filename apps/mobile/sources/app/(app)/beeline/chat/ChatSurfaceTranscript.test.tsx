@@ -23,8 +23,6 @@ vi.mock('@/buzz/activity-timeline', () => ({ buildTurnActivity: vi.fn() }));
 vi.mock('@/components/buzz/ConversationComposer', () => ({ COMPOSER_MAX_INPUT_HEIGHT: 100, COMPOSER_SINGLE_LINE_INPUT_HEIGHT: 40 }));
 vi.mock('@/buzz/room-send-list', () => ({ RoomSendList: 'RoomSendList' }));
 vi.mock('@/buzz/room-scroll-follow', () => ({
-  phoneTranscriptTailPadding: () => 40,
-  roomOpenLandsOnTail: () => false,
   useScrollFollowOnArrival: () => 'hold',
 }));
 vi.mock('@/components/buzz/StarPromptCard', () => ({ StarPromptCard: () => null }));
@@ -32,6 +30,7 @@ vi.mock('@/components/buzz/RoomUnreadControls', () => ({ RoomUnreadControls: () 
 vi.mock('@/components/buzz/TranscriptScrubber', () => ({ TranscriptScrubber: () => null }));
 
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
+import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 
 type Props = React.ComponentProps<typeof ChatSurfaceTranscript>;
 let renderer: ReactTestRenderer;
@@ -484,7 +483,7 @@ it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHe
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   const empty = renderer.root.findByType('RoomSendList').props;
   expect(empty.inverted).toBeUndefined();
-  expect(empty.top).toBe(40);
+  expect(empty.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(empty.headAligned).toBe(true);
   expect(empty.ListHeaderComponent).toBeTruthy();
   act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={[
@@ -492,7 +491,7 @@ it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHe
   ]} />));
   const one = renderer.root.findByType('RoomSendList').props;
   expect(one.inverted).toBeUndefined();
-  expect(one.top).toBe(40);
+  expect(one.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(one.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={[
     { id: 'one', text: 'one', timestamp: 1, isUser: false },
@@ -500,9 +499,9 @@ it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHe
   ]} />));
   const two = renderer.root.findByType('RoomSendList').props;
   expect(two.inverted).toBeUndefined();
-  expect(two.top).toBe(40);
+  expect(two.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(two.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
-  expect(renderer.root.findByType('RoomSendList').props.top).toBe(40);
+  expect(renderer.root.findByType('RoomSendList').props.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);
 });

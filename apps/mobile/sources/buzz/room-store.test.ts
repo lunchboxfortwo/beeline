@@ -1,8 +1,14 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { ChatListView, RoomView, RoomViewMessage, SurfaceCacheAddress } from '@beeline/buzz-client';
 import { resetClientState } from '@/sync/client-reset';
 import { identityScope } from './identity-records';
-import { offerRoomView, roomMessageRecord, roomSurfaceRecords, writeRoomMessage } from './room-store';
+import { offerRoomView, purgeRoom, readmitRoom, roomMessageRecord, roomSurfaceRecords, writeRoomMessage } from './room-store';
+import { nextSurfaceStamp } from './surface-clock';
+
+// A purge clears the shared chat-link store, which reconnects through the live socket.
+vi.mock('@/sync/transport/live-connection', () => ({
+  sharedLiveConnection: () => ({ subscribeConnected: () => () => undefined }),
+}));
 
 // Reproduction R1 on web: the Room read gives the reply its preview, then the
 // chat list's latest-message copy of the same reply arrives without one.
@@ -76,4 +82,23 @@ it('signs out with a two-Room desktop sidebar still reading its chat list', () =
   } finally {
     unsubscribe();
   }
+});
+
+it('a purged Room drops late writes until a read that started after the purge admits it', () => {
+  const roomAddress: SurfaceCacheAddress = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${ROOM}` };
+  const late = { ...reply, id: '3'.repeat(64), createdAt: 20 };
+  offerRoomView(scope, roomView(reply), 1);
+  const readBeforePurge = nextSurfaceStamp();
+  purgeRoom(roomAddress);
+  expect(roomMessageRecord(scope, ROOM, REPLY)).toBeUndefined();
+  writeRoomMessage(scope, ROOM, late);
+  expect(roomMessageRecord(scope, ROOM, late.id)).toBeUndefined();
+  // A read already in flight when access ended cannot lift the fence.
+  readmitRoom(scope, ROOM, readBeforePurge);
+  writeRoomMessage(scope, ROOM, late);
+  expect(roomMessageRecord(scope, ROOM, late.id)).toBeUndefined();
+  // A chat list read after the purge shows membership again.
+  roomSurfaceRecords.store(listAddress, listView(reply), nextSurfaceStamp());
+  writeRoomMessage(scope, ROOM, late);
+  expect(roomMessageRecord(scope, ROOM, late.id)).toBeDefined();
 });

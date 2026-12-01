@@ -1,51 +1,22 @@
 import { useLayoutEffect, useRef } from 'react';
-import { PHONE_TRANSCRIPT_TAIL_PADDING } from './room-bottom-chrome';
 
 /**
- * The captain's scroll rule for the transcript (2026-09): whenever a new
- * message or live card mutation arrives for the open Room or corner, the
- * viewport follows only while the reader is already at the newest end.
- * Reading history is never interrupted. A cold open follows the same tail
- * landing the platform's list already gives: `openLandsOnTail` is true where
- * an inverted list puts the newest row in view by itself, and a chronological
- * list (the desktop transcript) asks for one scroll call instead.
+ * The scroll rule for the transcript (2026-09): whenever a new message or live
+ * card mutation arrives for the open Room or corner, the viewport follows only
+ * while the reader is already at the newest end. Reading history is never
+ * interrupted. Both transcripts render oldest to newest, so a cold open asks
+ * for one tail scroll.
  *
- * C97: a send that collapses the composer (pending attach unmounts, field
- * snaps back to its minimum height, keyboard usually drops) makes the list
- * taller with no new row id, so the arrival rule above never fires for it.
- * `maintainVisibleContentPosition` anchors on the previous row (index 1, by
- * design — see `[channelId].tsx`) and only auto-follows a shrink within
- * `autoscrollToTopThreshold` of the tail, which a keyboard-sized drop
- * exceeds. `scrollFollowOnLayoutChange` covers that gap: it follows the
- * composer/keyboard footprint directly instead of widening that threshold.
- *
- * Pure decisions so the FlatList wiring in `[channelId].tsx` stays effects
- * off the render path and the rules stay independently testable.
+ * `scrollFollowOnLayoutChange` follows a shrinking composer/keyboard footprint
+ * on the web, where a send can make the list taller with no new row id.
  */
-export type ScrollFollowDecision = 'scroll' | 'hold';
-
-/** The visual tail belongs to the whole newest row, including reaction chips.
- * It stays fixed when the absolute thinking line mounts or unmounts. */
-export function phoneTranscriptTailPadding(_chrome: { turnChromeVisible: boolean }): number {
-  return PHONE_TRANSCRIPT_TAIL_PADDING;
-}
-
-/** Both phone and desktop transcripts render chronologically from oldest to
- *  newest, so neither lands on the tail automatically like a legacy inverted
- *  list; cold opens without an unread or message anchor ask for a tail scroll. */
-export function roomOpenLandsOnTail(_params: {
-  desktopTranscript: boolean;
-  messageAnchorId?: string | null;
-}): boolean {
-  return false;
-}
+type ScrollFollowDecision = 'scroll' | 'hold';
 
 export function scrollFollowOnArrival({
   previousNewestId,
   nextNewestId,
   isPinnedToTail,
   isUserDragging,
-  openLandsOnTail = true,
 }: {
   /** Newest row id seen before this commit; null on a cold open. */
   previousNewestId: string | null;
@@ -55,18 +26,11 @@ export function scrollFollowOnArrival({
   isPinnedToTail: boolean;
   /** A drag (or its momentum) is in progress right now. */
   isUserDragging: boolean;
-  /** Opening puts the newest row in view by itself (a native inverted list
-   *  starts at its bottom). A chronological desktop list starts at its top,
-   *  so its open must land on the tail through a scroll call. */
-  openLandsOnTail?: boolean;
 }): ScrollFollowDecision {
   // Nothing arrived (same newest row, or an emptied transcript).
   if (!nextNewestId || nextNewestId === previousNewestId) return 'hold';
-  // Cold open: an inverted list already shows the newest end at offset 0; a
-  // chronological list shows its oldest row there and must scroll to the
-  // tail to match the same landing.
   if (!isPinnedToTail) return 'hold';
-  if (previousNewestId === null) return openLandsOnTail ? 'hold' : 'scroll';
+  if (previousNewestId === null) return 'scroll';
   // Never fight the user's finger mid-drag.
   if (isUserDragging) return 'hold';
   return 'scroll';
@@ -80,13 +44,10 @@ export function useScrollFollowOnArrival({
   newestId,
   isPinnedToTail,
   isUserDragging,
-  openLandsOnTail = true,
 }: {
   newestId: string | null;
   isPinnedToTail: boolean;
   isUserDragging: boolean;
-  /** See `scrollFollowOnArrival`. */
-  openLandsOnTail?: boolean;
 }): ScrollFollowDecision {
   const previousNewestIdRef = useRef<string | null>(null);
   const decision = scrollFollowOnArrival({
@@ -94,7 +55,6 @@ export function useScrollFollowOnArrival({
     nextNewestId: newestId,
     isPinnedToTail,
     isUserDragging,
-    openLandsOnTail,
   });
   useLayoutEffect(() => {
     previousNewestIdRef.current = newestId;
@@ -128,9 +88,8 @@ export function scrollFollowOnLayoutChange({
   const fixedChromeChanged =
     previousLayoutKey != null && nextLayoutKey != null && previousLayoutKey !== nextLayoutKey;
   // A composer/keyboard shrink makes the viewport taller. Mounting or
-  // unmounting either fixed status line changes the viewport in the other
-  // direction, but maintainVisibleContentPosition can retain an offset in
-  // both cases. Growth from opening the keyboard alone remains native-owned.
+  // unmounting either fixed status line changes it in the other direction.
+  // Growth from opening the keyboard alone remains the browser's.
   if (nextFootprint >= previousFootprint && !fixedChromeChanged) return 'hold';
   // A reader who scrolled back to read history keeps their place.
   if (!isPinnedToTail) return 'hold';
@@ -140,10 +99,9 @@ export function scrollFollowOnLayoutChange({
 }
 
 /**
- * Capture the tail verdict during render, before the native list lays out the
- * new footer height and reports the resulting offset. Reading the pinned ref
- * from an effect is too late: `maintainVisibleContentPosition` has already
- * moved it away from zero by then, so the old composer-sized gap is retained.
+ * Capture the tail verdict during render, before the list lays out the new
+ * footer height and reports the resulting offset; an effect would read the
+ * pinned state after the offset already moved.
  */
 export function useScrollFollowOnLayoutChange({
   footprint,

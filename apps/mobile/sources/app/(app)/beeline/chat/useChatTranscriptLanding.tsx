@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useCallback } from 'react';
 import { Platform } from 'react-native';
-import { roomOpenLandsOnTail, useScrollFollowOnArrival } from '@/buzz/room-scroll-follow';
+import { useScrollFollowOnArrival } from '@/buzz/room-scroll-follow';
 import { requestMessageJump } from '@/buzz/transcript-scroll-controller';
 import { unreadLineSpent } from '@/buzz/unread-line-ticket';
 import { boundaryRowIndex } from '@/buzz/room-new-message-boundary';
@@ -17,18 +17,18 @@ import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatRoute } from './useChatRoute';
 import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
 
-type Props = Pick<ReturnType<typeof useChatScrollState>, 'scrollController' | 'handledNotificationAnchorRef'> &
-  Pick<ReturnType<typeof useChatTranscriptWindow>, 'observeTailPinned' | 'desktopScrollNodeRef'> &
+type Props = Pick<ReturnType<typeof useChatScrollState>, 'scrollController' | 'handledNotificationAnchorRef' | 'desktopScrollNodeRef'> &
+  Pick<ReturnType<typeof useChatTranscriptWindow>, 'observeTailPinned'> &
   Pick<ReturnType<typeof useChatTranscriptProjection>, 'desktopTranscript' | 'transcriptMessages'> &
   Pick<ReturnType<typeof useChatDesktopScroll>, 'restoreDesktopReadingAnchor' | 'messageJumpCanScrollTo'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'transcriptJump' | 'loadLatestTranscriptMessages' | 'voice' | 'jumpToTranscriptMessage' | 'transcriptNewerStatus' | 'loadNewerTranscriptMessages'> &
-  Pick<ReturnType<typeof useChatDesktopLayout>, 'isCorner' | 'cacheViewerPubkey'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'cacheViewerPubkey'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'firstUnreadMessageId' | 'liveDraftStore' | 'roomClient' | 'roomSurface'> &
   Pick<ReturnType<typeof useChatRoute>, 'messageAnchorId' | 'decodedId' | 'notificationResponseId' | 'notificationMessageId' | 'notificationTarget'> &
   Pick<ReturnType<typeof useChatTranscriptHistory>, 'foldedMessages' | 'transcriptHostIdsRef' | 'anchoredSegmentActive'>;
 
 export function useChatTranscriptLanding({
-  scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor, transcriptMessages, transcriptJump, isCorner, firstUnreadMessageId, messageAnchorId, decodedId, loadLatestTranscriptMessages, liveDraftStore, voice, foldedMessages, notificationResponseId, notificationMessageId, notificationTarget, handledNotificationAnchorRef, transcriptHostIdsRef, messageJumpCanScrollTo, roomClient, cacheViewerPubkey, roomSurface, jumpToTranscriptMessage, anchoredSegmentActive, transcriptNewerStatus, desktopScrollNodeRef, loadNewerTranscriptMessages,
+  scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor, transcriptMessages, transcriptJump, firstUnreadMessageId, messageAnchorId, decodedId, loadLatestTranscriptMessages, liveDraftStore, voice, foldedMessages, notificationResponseId, notificationMessageId, notificationTarget, handledNotificationAnchorRef, transcriptHostIdsRef, messageJumpCanScrollTo, roomClient, cacheViewerPubkey, roomSurface, jumpToTranscriptMessage, anchoredSegmentActive, transcriptNewerStatus, desktopScrollNodeRef, loadNewerTranscriptMessages,
 }: Props) {
 
   // Pinned? `tailDistance` is `max(0, contentHeight - viewportHeight - scrollY)`
@@ -160,7 +160,6 @@ export function useChatTranscriptLanding({
     newestId: newestMessageId,
     isPinnedToTail: scrollController.isPinnedToTail(),
     isUserDragging: scrollController.isUserDragging(),
-    openLandsOnTail: roomOpenLandsOnTail({ desktopTranscript, messageAnchorId }),
   });
 
   useLayoutEffect(() => {

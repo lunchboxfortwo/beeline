@@ -1,7 +1,6 @@
-import React, { useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { router } from 'expo-router';
 import { directMessageTitle } from '@beeline/api-contract/phone';
-import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { planComposerFill, type ComposerMention } from '@/buzz/composer-fill';
 import { roomStarterIntro, roomStarterPrompts } from '@/buzz/starter-prompts';
 import { ROOM_TITLE } from '@/buzz/vocabulary';
@@ -29,16 +28,13 @@ type Props = Pick<ReturnType<typeof useChatDesktopLayout>, 'parentChannelId' | '
   Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'directMessage' | 'setAgentConnectVisible' | 'setMembershipError' | 'setParticipantPickerKind' | 'setParticipantPickerVisible'> &
   Pick<ReturnType<typeof useChatRoster>, 'personProfileByPubkey' | 'agentByPubkey'> &
   Pick<ReturnType<typeof useChatComposerSuggestions>, 'directMessageListItem' | 'isReadOnlyDirectMessage'> &
-  Pick<ReturnType<typeof useChatComposerRefs>, 'composerRef' | 'inputTextRef' | 'selectedAgentMentionsRef' | 'selectedMentionsRef'> &
-  Pick<ReturnType<typeof useChatComposerDraft>, 'setInputSelection'> &
-  Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerIsAgent' | 'canManageWorkspace'> &
-  {
-  setInputText: (update: string | ((previous: string) => string)) => void;
-};
+  Pick<ReturnType<typeof useChatComposerRefs>, 'focusComposer' | 'inputTextRef' | 'selectedAgentMentionsRef' | 'selectedMentionsRef'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'replaceInputText' | 'insertedStarterRef'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerIsAgent' | 'canManageWorkspace'>;
 
 export function useChatHeader({
-  parentChannelId, roomSurface, resolvedChannelName, isCorner, channelKind, decodedId, isDirectMessage, userPubkey, directMessage, personProfileByPubkey, directMessageListItem, agentByPubkey, presenceNow, workspaceRoster, isReadOnlyDirectMessage, composerRef, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection, activeCommunityId, viewerIsAgent, setAgentConnectVisible, canManageWorkspace, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible,
-}: Props, insertedStarterRef: React.RefObject<string | null>) {
+  parentChannelId, roomSurface, resolvedChannelName, isCorner, channelKind, decodedId, isDirectMessage, userPubkey, directMessage, personProfileByPubkey, directMessageListItem, agentByPubkey, presenceNow, workspaceRoster, isReadOnlyDirectMessage, focusComposer, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, replaceInputText, insertedStarterRef, activeCommunityId, viewerIsAgent, setAgentConnectVisible, canManageWorkspace, setMembershipError, setParticipantPickerKind, openWorkspaceRoster, setParticipantPickerVisible,
+}: Props) {
 
   // `null` means "show a skeleton": the channel kind or its name is still
   // resolving and no honest word exists yet. A corner never renders the Room
@@ -164,17 +160,11 @@ export function useChatHeader({
   // peer is known, which the cached roster usually already answers.
   const displayHeaderTitle = dmPeerPubkey ? displayRoomName : headerTitle;
 
-  const headerTitleKind: 'room' | 'dm' | 'corner' = isCorner ? 'corner' : dmPeerPubkey ? 'dm' : 'room';
-
   const emptyLedgerVariant: EmptyLedgerVariant = isCorner
     ? 'corner'
     : isDirectMessage
       ? 'dm'
       : 'room';
-
-  const focusComposer = useCallback(() => {
-    scheduleAnimationFrame(() => composerRef.current?.focus());
-  }, []);
 
   // The first Room teaches by doing: each starter fills the live composer
   // (tagging the Room's first agent when there is one) or opens the invite.
@@ -192,15 +182,13 @@ export function useChatHeader({
   const fillComposer = useCallback(
     (text: string, options: { mention?: ComposerMention; focusOnRefusal?: boolean } = {}) => {
       const plan = planComposerFill({ draft: inputTextRef.current, text, ...options });
-      if (plan.focus) scheduleAnimationFrame(() => composerRef.current?.focus());
+      if (plan.focus) focusComposer();
       if (!plan.fill) return false;
       if (plan.fill.mention) {
         selectedAgentMentionsRef.current.set(plan.fill.mention.handle, plan.fill.mention.pubkey);
         selectedMentionsRef.current.set(plan.fill.mention.handle, plan.fill.mention.pubkey);
       }
-      inputTextRef.current = plan.fill.text;
-      setInputText(plan.fill.text);
-      setInputSelection(plan.fill.selection);
+      replaceInputText(plan.fill.text, plan.fill.selection);
       return true;
     },
     [],
@@ -277,6 +265,6 @@ export function useChatHeader({
     }));
   }, [activeCommunityId, connectAgent, fillComposer, insertedStarterRef, starterPromptDefs,openWorkspaceRoster]);
   return {
-    emptyLedgerVariant, displayRoomName, roomName, firstRoomAgent, startCornerMessage, focusComposer, starterPrompts, starterIntro, storedRoomName, headerTitleKind, displayHeaderTitle, dmPeerPubkey, dmPeerIdentity, dmPeerAgentDisplay, dmPeerProfile, dmHeaderPresence, headerTitle, closeAgentConnect, connectAgent, dmPeerMark,
+    emptyLedgerVariant, displayRoomName, roomName, firstRoomAgent, startCornerMessage, starterPrompts, starterIntro, storedRoomName, displayHeaderTitle, dmHeaderPresence, headerTitle, closeAgentConnect, dmPeerMark,
   };
 }

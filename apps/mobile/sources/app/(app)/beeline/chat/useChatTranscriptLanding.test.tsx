@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 vi.mock('@/buzz/room-scroll-follow', () => ({
-  roomOpenLandsOnTail: () => false, useScrollFollowOnArrival: () => 'hold',
+  useScrollFollowOnArrival: () => 'hold',
 }));
 vi.mock('@/buzz/room-message-store', () => ({ hostRowIndex: () => -1 }));
 vi.mock('./chat-surface-values', () => ({ TAIL_PIN_THRESHOLD: 32 }));
@@ -30,7 +30,6 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
     restoreDesktopReadingAnchor: noop,
     transcriptMessages: [],
     transcriptJump: null,
-    isCorner: roomId === 'corner',
     firstUnreadMessageId: null,
     messageAnchorId: messageId,
     decodedId: roomId,
@@ -89,7 +88,6 @@ it.each([false, true])('lands each new opening boundary once (corner %s)', async
       restoreDesktopReadingAnchor: noop,
       transcriptMessages: [],
       transcriptJump: null,
-      isCorner: isCorner,
       firstUnreadMessageId: boundary,
       messageAnchorId: '',
       decodedId: roomId,

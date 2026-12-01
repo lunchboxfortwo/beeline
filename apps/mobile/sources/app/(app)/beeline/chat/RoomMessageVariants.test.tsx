@@ -78,8 +78,8 @@ import { foldTranscriptRows } from '@/buzz/room-message-store';
 
 const MESSAGE_ACTIONS_PARAMS = [
   'agentByPubkey', 'personProfileByPubkey', 'chronologicalMessagesRef', 'decodedId', 'setReplyTarget',
-  'applyComposerPrefill', 'inputTextRef', 'composerPrefillRef', 'setDismissedMentionKey', 'scrollController',
-  'composerRef', 'reactingRef', 'optimisticReactionsRef', 'setOptimisticReactions', 'applyRoomMessageResult',
+  'applyComposerPrefill', 'inputTextRef', 'composerPrefillRef', 'setDismissedMentionKey',
+  'focusComposer', 'reactingRef', 'optimisticReactionsRef', 'setOptimisticReactions', 'applyRoomMessageResult',
   'starPrompt', 'messageRecordScope', 'showReportToast', 'canManageWorkspace', 'setOptimisticDeletes',
   'setMessageActionsTarget', 'workspaceChatList', 'roomClient', 'activeCommunityId', 'setForwardTarget',
   'setForwardRooms', 'setForwardError', 'chatListKey', 'forwardTarget', 'forwardBusyRoomId',
@@ -243,7 +243,7 @@ it.each([
       ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((key) => [key, vi.fn()])),
       agentByPubkey: new Map(), personProfileByPubkey: new Map(), chronologicalMessagesRef: { current: [messageRow] }, decodedId: stored.room_id,
       setReplyTarget: installReply, applyComposerPrefill: prefill, inputTextRef: { current: '' }, composerPrefillRef: { current: null },
-      composerRef: { current: { focus } },
+      focusComposer: () => { requestAnimationFrame(() => focus()); },
     };
     const {
     beginReply,
@@ -404,7 +404,6 @@ it.each(cardRendererCases)('wraps the $name renderer once and replies to that ca
       ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((key) => [key, vi.fn()])),
       agentByPubkey: new Map(), personProfileByPubkey: new Map(), chronologicalMessagesRef: { current: [row] }, decodedId: source.room_id,
       setReplyTarget: installReply, applyComposerPrefill: vi.fn(), inputTextRef: { current: '' }, composerPrefillRef: { current: null },
-      composerRef: { current: { focus: vi.fn() } },
     };
     const {
     beginReply,

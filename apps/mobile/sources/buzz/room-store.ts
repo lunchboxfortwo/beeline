@@ -45,8 +45,9 @@ type RoomRecords = {
 const rooms = new Map<string, RoomRecords>();
 const deckLatestByRoom = new Map<string, DeckLatestEntry>();
 const coverageWatermarks = new Map<string, string>();
-/** Rooms whose access ended; cleared by the next authoritative read. */
-const purgedRooms = new Set<string>();
+/** Rooms whose access ended, with the surface stamp of the purge. A read
+ * that started after it admits the Room again. */
+const purgedRooms = new Map<string, number>();
 /** Advances when a Room is purged or re-read, so deferred work started before can tell. */
 const roomEpochs = new Map<string, number>();
 const surfaceListeners = new Set<(scope: string, roomId: string) => void>();
@@ -97,15 +98,17 @@ export function advanceRoomEpoch(key: string): void {
 }
 
 /** An authoritative read admitted this Room again after a purge. */
-export function readmitRoom(scope: string | null, roomId: string): void {
-  if (scope) purgedRooms.delete(keyOf(scope, roomId));
+export function readmitRoom(scope: string | null, roomId: string, readStamp: number): void {
+  if (!scope) return;
+  const key = keyOf(scope, roomId);
+  if (readStamp > (purgedRooms.get(key) ?? Infinity)) purgedRooms.delete(key);
 }
 
 /**
  * Access to one Room ended (401/403/404). The surface registry calls this when
  * it removes the Room's response: every copy the phone holds of the Room goes
- * at once — records, watermark, chat links, thread counts, unsent messages,
- * cached file bytes and image previews — and late writes stay fenced until an
+ * at once — records, watermark, chat links, thread counts and unsent messages
+ * (surface-storage adds file bytes and image previews) — and late writes stay fenced until an
  * authoritative read admits the Room again.
  */
 export function purgeRoom(address: SurfaceCacheAddress): void {
@@ -114,7 +117,7 @@ export function purgeRoom(address: SurfaceCacheAddress): void {
   const { relayOrigin, viewerPubkey } = address;
   const scope = identityScope(relayOrigin, viewerPubkey);
   const key = keyOf(scope, roomId);
-  purgedRooms.add(key);
+  purgedRooms.set(key, nextSurfaceStamp());
   advanceRoomEpoch(key);
   coverageWatermarks.delete(key);
   const room = rooms.get(key);
@@ -130,10 +133,6 @@ export function purgeRoom(address: SurfaceCacheAddress): void {
   removeStoredRoomCornerSummary(relayOrigin, viewerPubkey, roomId);
   const outbox = restorePreparedMessageOutboxSync(relayOrigin, viewerPubkey);
   for (const record of outbox?.list(roomId) ?? []) void outbox!.remove(record.event.id).catch(() => undefined);
-  // File bytes and image previews load on demand; the store itself never needs them.
-  void Promise.all([import('./artifact-byte-owner'), import('expo-image')])
-    .then(([bytes, { Image }]) => { bytes.purgeArtifactBytes(); return Image.clearMemoryCache(); })
-    .catch(() => undefined);
 }
 
 subscribeClientReset(() => {
@@ -404,15 +403,8 @@ export function writeDeckPreview(
 }
 
 /** Update one loaded row; the server version and viewer state remain authoritative. */
-export function writeRoomMessage(scope: string | null, roomId: string, message: RoomViewMessage, complete = true): void {
+export function writeRoomMessage(scope: string | null, roomId: string, message: RoomViewMessage): void {
   if (!scope || purgedRooms.has(keyOf(scope, roomId))) return;
-  if (!complete) {
-    const key = keyOf(scope, roomId);
-    const existing = rooms.get(key);
-    if (existing?.messages.has(message.id) && !existing.incomplete.has(message.id)) return;
-    writeDeckPreview(scope, roomId, message, false, nextSurfaceStamp());
-    return;
-  }
   const key = keyOf(scope, roomId);
   const room = records(key);
   if (accept(room, message, true, true)) {
@@ -625,12 +617,9 @@ export const roomSurfaceRecords = {
     const view = value as ChatListView;
     return { ...view, chats: view.chats.map(item => {
       const latest = item.latestMessage;
-      if (latest) {
-        const room = records(keyOf(scope, item.room.id));
-        const complete = latest.presentation !== undefined && (!room.incomplete.has(latest.id) ||
-          latest.version !== undefined || latest.reference !== undefined || latest.requestId !== undefined);
-        writeDeckPreview(scope, item.room.id, latest, complete, stamp, latest.mentionsViewer);
-      }
+      // The list read shows the viewer is a member again.
+      if (stamp > 0) readmitRoom(scope, item.room.id, stamp);
+      if (latest) writeDeckPreview(scope, item.room.id, latest, undefined, stamp, latest.mentionsViewer);
       if (item.latestAgentTurns) offerRoomTurns(scope, item.room.id, item.latestAgentTurns, stamp);
       const { latestMessage: _latest, latestAgentTurns: _turns, ...metadata } = item;
       return { ...metadata, [indexedPreviewId]: latest?.id };

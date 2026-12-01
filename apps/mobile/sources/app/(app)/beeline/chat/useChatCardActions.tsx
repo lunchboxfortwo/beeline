@@ -12,14 +12,14 @@ import type { useChatRoomPresentation } from './useChatRoomPresentation';
 import type { useChatDesktopLayout } from './useChatDesktopLayout';
 import type { useChatActionState } from './useChatActionState';
 import type { useChatRoute } from './useChatRoute';
-import type { useChatHeader } from './useChatHeader';
+import type { useChatComposerRefs } from './useChatComposerRefs';
 
 type Props = Pick<ReturnType<typeof useChatRoomSession>, 'transport' | 'roomSurface' | 'readRoom' | 'applyRoomRepositoryResult'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerIsAgent' | 'canManageWorkspace'> &
   Pick<ReturnType<typeof useChatDesktopLayout>, 'cacheViewerPubkey' | 'activeCommunityId'> &
   Pick<ReturnType<typeof useChatActionState>, 'setPermissionActionId' | 'grantActionId' | 'setGrantActionId' | 'choiceActionId' | 'setChoiceActionId' | 'createPollBusy' | 'setCreatePollBusy' | 'setCreatePollVisible' | 'connectorOfferActionId' | 'setConnectorOfferActionId' | 'targetBranchActionId' | 'setTargetBranchNotice' | 'setTargetBranchActionId'> &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
-  Pick<ReturnType<typeof useChatHeader>, 'focusComposer'>;
+  Pick<ReturnType<typeof useChatComposerRefs>, 'focusComposer'>;
 
 export function useChatCardActions({
   transport, viewerIsAgent, cacheViewerPubkey, setPermissionActionId, decodedId, grantActionId, setGrantActionId, choiceActionId, setChoiceActionId, roomSurface, focusComposer, readRoom, createPollBusy, setCreatePollBusy, setCreatePollVisible, activeCommunityId, connectorOfferActionId, setConnectorOfferActionId, targetBranchActionId, canManageWorkspace, setTargetBranchNotice, setTargetBranchActionId, applyRoomRepositoryResult,

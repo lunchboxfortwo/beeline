@@ -17,6 +17,7 @@ import type { useChatRoster } from './useChatRoster';
 import type { useChatComposerDraft } from './useChatComposerDraft';
 import type { useChatRoomPresentation } from './useChatRoomPresentation';
 import type { useChatHeader } from './useChatHeader';
+import type { useChatComposerRefs } from './useChatComposerRefs';
 import type { useChatActionState } from './useChatActionState';
 
 type Props = Pick<ReturnType<typeof useChatDesktopLayout>, 'isCorner' | 'parentChannelId' | 'isArchived'> &
@@ -26,7 +27,8 @@ type Props = Pick<ReturnType<typeof useChatDesktopLayout>, 'isCorner' | 'parentC
   Pick<ReturnType<typeof useChatRoster>, 'agentByPubkey' | 'participantsHydrated'> &
   Pick<ReturnType<typeof useChatComposerDraft>, 'optimisticDeletes' | 'optimisticReactions'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerIsAgent'> &
-  Pick<ReturnType<typeof useChatHeader>, 'emptyLedgerVariant' | 'displayRoomName' | 'roomName' | 'firstRoomAgent' | 'startCornerMessage' | 'focusComposer' | 'starterPrompts' | 'starterIntro'> &
+  Pick<ReturnType<typeof useChatHeader>, 'emptyLedgerVariant' | 'displayRoomName' | 'roomName' | 'firstRoomAgent' | 'startCornerMessage' | 'starterPrompts' | 'starterIntro'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'focusComposer'> &
   Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage'>;
 
 export function useChatTranscriptProjection({

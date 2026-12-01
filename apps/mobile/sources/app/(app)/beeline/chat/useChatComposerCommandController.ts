@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
-import type { AgentComposerCommand, RoomView } from '@beeline/api-contract/phone';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { AgentComposerCommand } from '@beeline/api-contract/phone';
 import * as Haptics from 'expo-haptics';
 import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { BuzzRigTransport } from '@/sync/transport';
-import type { RoomViewClient } from '@/sync/transport/room-view-client';
-import { mentionedAgentPubkey, type RoomRosterParticipant } from '@/buzz/room-participants';
+import { mentionedAgentPubkey } from '@/buzz/room-participants';
 import {
   availableAgentMentionCommands,
   availableSlashVerbs,
@@ -15,34 +14,24 @@ import {
   insertAgentSlashCommand,
   type FastModeCommandState,
 } from '@/buzz/slash-verbs';
-import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { COMPOSER_MIN_HEIGHT } from './chat-surface-values';
+import type { useChatRoster } from './useChatRoster';
+import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
 
-type Props = {
-  roomParticipants: RoomRosterParticipant[];
-  inputText: string;
-  decodedId: string;
-  viewerPubkey: string | undefined;
-  roomClient: RoomViewClient | null;
-  activeCommunityId: string | null;
-  transport: BuzzRigTransport | null;
-  setSessionTransport: (transport: BuzzRigTransport) => void;
-  inputTextRef: RefObject<string>;
-  setInputText: (text: string) => void;
-  setInputSelection: (selection: { start: number; end: number }) => void;
-  setComposerHeight: (height: number) => void;
-  isCorner: boolean;
-  isDirectMessage: boolean;
-  viewerIsAgent: boolean;
-  roomSurface: RoomView | null;
-  canManageWorkspace: boolean;
-  pendingCornerRequest: ChatDisplayMessage | undefined;
-  pendingTargetBranchProposal: ChatDisplayMessage | undefined;
-  targetBranchActionId: string | null;
-  composerFocused: boolean;
-  dismissedSlashText: string | null;
-  setHighlightedSlashVerbIndex: (index: number) => void;
-};
+type Props = Pick<ReturnType<typeof useChatRoster>, 'roomParticipants'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'inputText' | 'replaceInputText' | 'setComposerHeight' | 'dismissedSlashText' | 'setHighlightedSlashVerbIndex'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerPubkey' | 'viewerIsAgent' | 'canManageWorkspace'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'transport' | 'setSessionTransport' | 'roomSurface'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'activeCommunityId' | 'isCorner'> &
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'targetBranchActionId' | 'composerFocused'> &
+  Pick<ReturnType<typeof useChatComposerSuggestions>, 'pendingCornerRequest' | 'pendingTargetBranchProposal'>;
 
 export function useChatComposerCommandController({
   roomParticipants,
@@ -53,9 +42,7 @@ export function useChatComposerCommandController({
   activeCommunityId,
   transport,
   setSessionTransport,
-  inputTextRef,
-  setInputText,
-  setInputSelection,
+  replaceInputText,
   setComposerHeight,
   isCorner,
   isDirectMessage,
@@ -178,13 +165,11 @@ export function useChatComposerCommandController({
   const insertAgentCommand = useCallback(
     (name: string) => {
       const next = insertAgentSlashCommand(inputText, name);
-      inputTextRef.current = next;
-      setInputText(next);
-      setInputSelection({ start: next.length, end: next.length });
+      replaceInputText(next, { start: next.length, end: next.length });
       setComposerHeight(COMPOSER_MIN_HEIGHT);
       void Haptics.selectionAsync();
     },
-    [inputText, inputTextRef, setInputText, setInputSelection, setComposerHeight],
+    [inputText, replaceInputText, setComposerHeight],
   );
 
   /**

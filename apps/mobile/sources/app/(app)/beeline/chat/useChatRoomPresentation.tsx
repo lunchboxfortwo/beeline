@@ -11,7 +11,7 @@ import { roomViewTranscriptMessages, workspaceRailItem } from '@/buzz/room-view-
 import { buildChannelReferenceIndex, isUnavailableChannelReferenceError, resolveCornerFromList, type ChannelReferenceIndex, type ChannelReferenceTarget } from '@/buzz/channel-reference';
 import { subscribeDesktopArtifact } from '@/buzz/desktop-artifact-pane';
 import { subscribeDesktopComputer } from '@/buzz/desktop-computer-pane';
-import { type DesktopWorkPaneEvent, type DesktopWorkPanePrimary } from '@/buzz/desktop-workbench-state';
+import { type DesktopWorkPanePrimary } from '@/buzz/desktop-workbench-state';
 import { useChatList } from '@/buzz/chat-list-store';
 import { cornerHref, resolveMentionDirectMessageAction, roomHref } from '@/buzz/corner-navigation';
 import { useRoomMessageStore } from '@/buzz/room-message-store';
@@ -25,13 +25,10 @@ import type { useChatRoute } from './useChatRoute';
 import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatActionState } from './useChatActionState';
 
-type Props = Pick<ReturnType<typeof useChatDesktopLayout>, 'chatListKey' | 'isArchived' | 'isCorner' | 'activeCommunityId' | 'surfaceParentId' | 'parentChannelId' | 'resolvedChannelName' | 'desktopWorkRoomId' | 'cacheViewerPubkey'> &
+type Props = Pick<ReturnType<typeof useChatDesktopLayout>, 'chatListKey' | 'isArchived' | 'isCorner' | 'activeCommunityId' | 'surfaceParentId' | 'parentChannelId' | 'resolvedChannelName' | 'desktopWorkRoomId' | 'cacheViewerPubkey' | 'commitDesktopWorkPane'> &
   Pick<ReturnType<typeof useChatRoute>, 'decodedId' | 'routeChannelTitle' | 'desktopExperience'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'roomSurface' | 'userPubkey' | 'isFocused' | 'roomClient' | 'transport'> &
-  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'roomRepoAccessIssue' | 'setCornerOpenRepoPrompt'> &
-  {
-  commitDesktopWorkPane: (event: DesktopWorkPaneEvent) => import("@/buzz/desktop-workbench-state").DesktopWorkPaneTransition;
-};
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'roomRepoAccessIssue' | 'setCornerOpenRepoPrompt'>;
 
 export function useChatRoomPresentation({
   chatListKey, decodedId, roomSurface, userPubkey, isFocused, isDirectMessage, isArchived, isCorner, activeCommunityId, surfaceParentId, roomRepoAccessIssue, setCornerOpenRepoPrompt, parentChannelId, resolvedChannelName, routeChannelTitle, commitDesktopWorkPane, desktopExperience, desktopWorkRoomId, roomClient, cacheViewerPubkey, transport,
@@ -364,14 +361,12 @@ export function useChatRoomPresentation({
     loadNewer: loadNewerTranscriptMessages,
     fill: fillTranscript,
     fillStatus: transcriptFillStatus,
-    retryNewer: retryNewerTranscriptMessages,
     endJump: endTranscriptJump,
     loadLatest: loadLatestTranscriptMessages,
     jumpTo: jumpToTranscriptMessage,
     visibleMessageCount,
     status: transcriptHistoryStatus,
     loadOlder: loadOlderHistory,
-    retryOlder: retryOlderHistory,
     revealThrough: revealTranscriptThrough,
     compactVisibleCount,
     reset: resetTranscriptHistory,
@@ -383,6 +378,6 @@ export function useChatRoomPresentation({
     initialVisibleCount: isCorner ? INITIAL_CORNER_MESSAGE_WINDOW : INITIAL_MESSAGE_WINDOW,
   });
   return {
-    revealTranscriptThrough, transcriptHistoryStatus, transcriptJump, endTranscriptJump, serverTailRows, serverHistoryRows, transcriptWindowId, historyAttached, resetTranscriptHistory, visibleMessageCount, cornerTask, loadOlderHistory, retryOlderHistory, jumpToTranscriptMessage, transcriptNewerStatus, retryNewerTranscriptMessages, workspaceChats, viewerPubkey, roomRepository, viewerIsAgent, canManageWorkspace, fillTranscript, transcriptFillStatus, transcriptPositions, loadNewerTranscriptMessages, loadLatestTranscriptMessages, voice, workspaceChatList, captureUntaggedSend, roomRepositoryResolved, canRenameTitle, openDesktopCorner, handleOpenChannelReference, handleOpenMention, channelReferenceIndex, handleOpenProfile, hintMessageIds, channelReferenceKey, communities, compactVisibleCount,
+    revealTranscriptThrough, transcriptHistoryStatus, transcriptJump, endTranscriptJump, serverTailRows, serverHistoryRows, transcriptWindowId, historyAttached, resetTranscriptHistory, visibleMessageCount, cornerTask, loadOlderHistory, jumpToTranscriptMessage, transcriptNewerStatus, workspaceChats, viewerPubkey, roomRepository, viewerIsAgent, canManageWorkspace, fillTranscript, transcriptFillStatus, transcriptPositions, loadNewerTranscriptMessages, loadLatestTranscriptMessages, voice, workspaceChatList, captureUntaggedSend, roomRepositoryResolved, canRenameTitle, openDesktopCorner, handleOpenChannelReference, handleOpenMention, channelReferenceIndex, handleOpenProfile, hintMessageIds, channelReferenceKey, communities, compactVisibleCount,
   };
 }

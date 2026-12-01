@@ -16,8 +16,8 @@ import { useChatMessageActions } from './useChatMessageActions';
 
 const MESSAGE_ACTIONS_PARAMS = [
   'agentByPubkey', 'personProfileByPubkey', 'chronologicalMessagesRef', 'decodedId', 'setReplyTarget',
-  'applyComposerPrefill', 'inputTextRef', 'composerPrefillRef', 'setDismissedMentionKey', 'scrollController',
-  'composerRef', 'reactingRef', 'optimisticReactionsRef', 'setOptimisticReactions', 'applyRoomMessageResult',
+  'applyComposerPrefill', 'inputTextRef', 'composerPrefillRef', 'setDismissedMentionKey',
+  'focusComposer', 'reactingRef', 'optimisticReactionsRef', 'setOptimisticReactions', 'applyRoomMessageResult',
   'starPrompt', 'messageRecordScope', 'showReportToast', 'canManageWorkspace', 'setOptimisticDeletes',
   'setMessageActionsTarget', 'workspaceChatList', 'roomClient', 'activeCommunityId', 'setForwardTarget',
   'setForwardRooms', 'setForwardError', 'chatListKey', 'forwardTarget', 'forwardBusyRoomId',
@@ -51,7 +51,7 @@ it.each([false, true])('swipe-reply-1: replying preserves the reading offset (ta
       ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((name) => [name, vi.fn()])),
       agentByPubkey: new Map(), personProfileByPubkey: new Map(), chronologicalMessagesRef: { current: [message] }, decodedId: 'room',
       setReplyTarget, inputTextRef: { current: '' }, composerPrefillRef: { current: null },
-      scrollController: controller, composerRef: { current: { focus } },
+      focusComposer: () => { requestAnimationFrame(() => focus()); },
     };
     ({ beginReply } = useChatMessageActions(props as unknown as Parameters<typeof useChatMessageActions>[0]));
     return null;

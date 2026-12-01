@@ -18,13 +18,10 @@ import type { useChatComposerDraft } from './useChatComposerDraft';
 type Props = Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'userPubkey' | 'roomSurface'> &
   Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'composerRef'> &
-  Pick<ReturnType<typeof useChatComposerDraft>, 'inputText' | 'setDesktopDeliveryState' | 'setInputSelection' | 'setDismissedMentionKey'> &
-  {
-  setInputText: (update: string | ((previous: string) => string)) => void;
-};
+  Pick<ReturnType<typeof useChatComposerDraft>, 'inputText' | 'setDesktopDeliveryState' | 'replaceInputText' | 'setDismissedMentionKey'>;
 
 export function useChatActionState({
-  decodedId, userPubkey, roomSurface, inputTextRef, inputText, setDesktopDeliveryState, setInputText, setInputSelection, setDismissedMentionKey, composerRef,
+  decodedId, userPubkey, roomSurface, inputTextRef, inputText, setDesktopDeliveryState, replaceInputText, setDismissedMentionKey, composerRef,
 }: Props) {
 
   // Typed "the App does not cover this repository yet" state: rendered as a
@@ -147,9 +144,7 @@ export function useChatActionState({
       const existing = inputTextRef.current;
       const merged = existing && existing !== staged ? `${existing}\n${staged}` : staged;
       const selection = { start: merged.length, end: merged.length };
-      inputTextRef.current = merged;
-      setInputText(merged);
-      setInputSelection(selection);
+      replaceInputText(merged, selection);
       // The forward ends with the author's @handle; the cursor after it should
       // not reopen the mention menu.
       const mention = activeMentionAtCursor(merged, merged.length);

@@ -132,7 +132,7 @@ export type RoomSendListRef = {
   getRowLayout(rowId: string): RoomSendListRowLayout | undefined;
   /** Whether FlashList has measured the row's real height. */
   isRowMeasured(rowId: string): boolean;
-  /** Current list viewport height (excluding native floating chrome inset). */
+  /** Current list viewport height (excluding the keyboard inset). */
   getViewportHeight(): number;
   /** Current total scrollable content height (including any active collapse slack). */
   getContentHeight(): number;
@@ -411,7 +411,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     return Math.max(0, height - bottomInset.current);
   }, []);
 
-  // FlashList measures its entire host. Rows behind floating chrome are outside
+  // FlashList measures its entire host. Rows behind the keyboard are outside
   // the reader's viewport even when FlashList includes them in its candidates.
   type Token = ViewToken<ChatDisplayMessage>;
   const candidates = useRef<Token[]>([]);

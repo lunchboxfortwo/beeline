@@ -1,5 +1,4 @@
-import { useDesktopLayout } from '@/buzz/desktop-layout-state';
-import { useLayoutEffect, useCallback, useRef, type MutableRefObject, type Ref } from 'react';
+import { useLayoutEffect, useCallback, type MutableRefObject, type Ref } from 'react';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useAnimatedStyle } from 'react-native-reanimated';
@@ -29,7 +28,7 @@ import { useChatComposerCommandController } from './useChatComposerCommandContro
 import { useChatHeader } from './useChatHeader';
 import { useChatTranscriptProjection } from './useChatTranscriptProjection';
 import { useChatTranscriptWindow } from './useChatTranscriptWindow';
-import { useChatDesktopScroll, useChatDesktopScrollLayout } from './useChatDesktopScroll';
+import { useChatDesktopScroll } from './useChatDesktopScroll';
 import { useChatTranscriptLanding } from './useChatTranscriptLanding';
 import { useChatTurnPresentation } from './useChatTurnPresentation';
 import { useChatMessageActions } from './useChatMessageActions';
@@ -48,7 +47,7 @@ import { ThreadsDropdown, ThreadsDropdownScope } from '@/ui/screens/chat/Threads
 import { openPlace } from '@/ui/shell/panel';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
 import { ChatSurfaceComposer } from './ChatSurfaceComposer';
-import { ChatSurfaceWorkPane } from './ChatSurfaceWorkPane';
+import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
 import { ChatLinkProvider } from '@/components/buzz/ChatLinkProvider';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
@@ -82,31 +81,19 @@ export function BuzzChatSurface({
   bindingsRef: MutableRefObject<RoomSurfaceSessionBindings>;
 }) {
   const route = useChatRoute(anchor);
-  const scroll = useChatScrollState({ ...route, readDesktopScrollNodeRef: () => viewport.desktopScrollNodeRef, readDesktopRowNodesRef: () => desktopScroll.desktopRowNodesRef, readDesktopTranscript: () => projection.desktopTranscript, readTranscriptMessagesRef: () => projection.transcriptMessagesRef, readTranscriptHostIdsRef: () => transcript.transcriptHostIdsRef, readMessageJumpCanScrollTo: () => desktopScroll.messageJumpCanScrollTo, readFoldedMessages: () => transcript.foldedMessages, readRevealTranscriptThrough: () => presentation.revealTranscriptThrough, readTranscriptHistoryStatus: () => presentation.transcriptHistoryStatus, readLoadOlderTranscriptMessages: () => transcript.loadOlderTranscriptMessages, readTranscriptJump: () => presentation.transcriptJump, readEndTranscriptJump: () => presentation.endTranscriptJump, readPhoneContentHeightRef: () => viewport.phoneContentHeightRef, readPhoneScrollOffsetRef: () => viewport.phoneScrollOffsetRef, readPhoneListHeightRef: () => viewport.phoneListHeightRef, readRaiseSourceLandingFlash: () => desktopScroll.raiseSourceLandingFlash, readMessageAnchorIdRef: () => desktopScroll.messageAnchorIdRef, readRaiseArrivalFlash: () => desktopScroll.raiseArrivalFlash });
+  const scroll = useChatScrollState({ ...route, readDesktopTranscript: () => projection.desktopTranscript, readTranscriptMessagesRef: () => projection.transcriptMessagesRef, readTranscriptHostIdsRef: () => transcript.transcriptHostIdsRef, readMessageJumpCanScrollTo: () => desktopScroll.messageJumpCanScrollTo, readFoldedMessages: () => transcript.foldedMessages, readRevealTranscriptThrough: () => presentation.revealTranscriptThrough, readTranscriptHistoryStatus: () => presentation.transcriptHistoryStatus, readLoadOlderTranscriptMessages: () => transcript.loadOlderTranscriptMessages, readTranscriptJump: () => presentation.transcriptJump, readEndTranscriptJump: () => presentation.endTranscriptJump, readRaiseSourceLandingFlash: () => desktopScroll.raiseSourceLandingFlash, readMessageAnchorIdRef: () => desktopScroll.messageAnchorIdRef, readRaiseArrivalFlash: () => desktopScroll.raiseArrivalFlash });
   const refs = useChatComposerRefs();
   const room = useChatRoomSession({ ...route, readSetMembershipError: () => actions.setMembershipError, session });
-  const draft = useChatComposerDraft({ ...route, ...room });
-  const insertedStarterRef = useRef<string | null>(null);
-  const setInputText = useCallback((update: string | ((previous: string) => string)) => {
-    insertedStarterRef.current = null;
-    draft.setInputText(update);
-  }, [draft.setInputText]);
-  const actions = useChatActionState({ ...route, ...refs, ...room, ...draft, setInputText });
-  const { content: desktopWorkPaneContent, select: commitDesktopWorkPane } = useDesktopLayout();
-  const layout = useChatDesktopLayout({ ...route, ...room, ...actions, desktopWorkPaneContent: room.isFocused() ? desktopWorkPaneContent : null });
-  const presentation = useChatRoomPresentation({ ...route, ...room, ...actions, ...layout, commitDesktopWorkPane });
+  const draft = useChatComposerDraft({ ...route, ...refs, ...room });
+  const actions = useChatActionState({ ...route, ...refs, ...room, ...draft });
+  const layout = useChatDesktopLayout({ ...route, ...room, ...actions });
+  const presentation = useChatRoomPresentation({ ...route, ...room, ...actions, ...layout });
   const transcript = useChatTranscriptHistory({ ...route, ...scroll, ...refs, ...room, ...layout, ...presentation, bindingsRef });
   const roster = useChatRoster({ ...room, ...layout, ...transcript });
   const suggestions = useChatComposerSuggestions({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster });
-  const commandController = useChatComposerCommandController({
-    roomParticipants: roster.roomParticipants, inputText: draft.inputText, decodedId: route.decodedId, viewerPubkey: presentation.viewerPubkey, roomClient: room.roomClient, activeCommunityId: layout.activeCommunityId,
-    transport: room.transport, setSessionTransport: room.setSessionTransport, inputTextRef: refs.inputTextRef, setInputText, setInputSelection: draft.setInputSelection, setComposerHeight: draft.setComposerHeight,
-    isCorner: layout.isCorner, isDirectMessage: actions.isDirectMessage, viewerIsAgent: presentation.viewerIsAgent, roomSurface: room.roomSurface, canManageWorkspace: presentation.canManageWorkspace, pendingCornerRequest: suggestions.pendingCornerRequest,
-    pendingTargetBranchProposal: suggestions.pendingTargetBranchProposal, targetBranchActionId: actions.targetBranchActionId, composerFocused: actions.composerFocused, dismissedSlashText: draft.dismissedSlashText,
-    setHighlightedSlashVerbIndex: draft.setHighlightedSlashVerbIndex,
-  });
-  const header = useChatHeader({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions, setInputText }, insertedStarterRef);
-  const projection = useChatTranscriptProjection({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions, ...header });
+  const commandController = useChatComposerCommandController({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions });
+  const header = useChatHeader({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions });
+  const projection = useChatTranscriptProjection({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions, ...header });
   const reviewerNoticeEligible = presentation.canManageWorkspace && !layout.isCorner && Boolean(room.roomSurface?.room.reviewerAgentId);
   const showReviewerNotice = reviewerNoticeEligible && presentation.roomRepository?.allowAutoMerge === true;
   // An empty ledger is centered in the remaining space. Reserve the warning's
@@ -134,10 +121,11 @@ export function BuzzChatSurface({
     objective: transcript.cornerObjectiveText, isArchived: layout.isArchived, isDesktop: route.isDesktop, positions: presentation.transcriptPositions,
     conversationIdentities: transcript.conversationIdentities, agentByPubkey: roster.agentByPubkey,
   });
-  const viewport = useChatTranscriptWindow({ ...route, ...scroll, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...projection, setInputText });
+  const viewport = useChatTranscriptWindow({ ...route, ...scroll, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...projection });
   const desktopScroll = useChatDesktopScroll({ ...route, ...scroll, ...room, ...presentation, ...transcript, ...projection, ...viewport });
   const lander = useChatTranscriptLanding({ ...route, ...scroll, ...room, ...layout, ...presentation, ...transcript, ...projection, ...viewport, ...desktopScroll });
-  useChatDesktopScrollLayout(desktopScroll.commitDesktopScroll);
+  // Must run after useChatTranscriptLanding's layout effects so its requests own the opening layout.
+  useLayoutEffect(desktopScroll.commitDesktopScroll);
   const turn = useChatTurnPresentation({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...suggestions, ...projection, residentMessages: transcript.combinedMessages });
   // The composer's foot follows the keyboard on the UI thread: the scroll view
   // and the footer both subtract the covered safe area from the keyboard lift.
@@ -155,13 +143,13 @@ export function BuzzChatSurface({
   );
   const messageActions = useChatMessageActions({ ...route, ...scroll, ...refs, ...room, ...draft, ...layout, ...presentation, ...roster, ...suggestions, ...header, ...viewport });
   const send = useChatComposerSend({ ...route, ...scroll, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...suggestions, ...projection, ...lander, ...messageActions });
-  const attachments = useChatComposerAttachments({ ...refs, ...draft, ...suggestions, setInputText });
-  const cards = useChatCardActions({ ...route, ...room, ...actions, ...layout, ...presentation, ...header });
+  const attachments = useChatComposerAttachments({ ...refs, ...draft, ...suggestions });
+  const cards = useChatCardActions({ ...route, ...refs, ...room, ...actions, ...layout, ...presentation, ...header });
   const membership = useChatMembershipActions({ ...route, ...room, ...actions, ...layout, ...presentation, ...header });
   const cornerActions = useChatCornerActions({ ...route, ...room, ...actions, ...layout, ...presentation, ...header });
   const repos = useChatRepositories({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...membership });
-  const nav = useChatNavigation({ ...route, ...room, ...draft, ...layout, ...presentation, ...header, commitDesktopWorkPane });
-  const commands = useChatComposerCommands({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...suggestions, ...messageActions, ...send, ...cards, ...membership, ...cornerActions, ...nav, setInputText, commandController });
+  const nav = useChatNavigation({ ...route, ...refs, ...room, ...draft, ...layout, ...presentation, ...header });
+  const commands = useChatComposerCommands({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...suggestions, ...messageActions, ...send, ...cards, ...membership, ...cornerActions, ...nav, commandController });
   const renderer = useChatTranscriptRenderer({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...suggestions, ...header, ...projection, ...desktopScroll, ...turn, ...messageActions, ...send, ...cards, ...nav, ...commands });
 
   const openChatInfo = useCallback(() => openPlace({ kind: 'chat-info', roomId: route.decodedId }, route.isDesktop), [route.decodedId, route.isDesktop]);
@@ -260,14 +248,14 @@ export function BuzzChatSurface({
   composerAck={turn.composerAck}
   settledTurn={turn.settledTurn}
   anchoredSegmentActive={transcript.anchoredSegmentActive}
-  phoneContentHeightRef={viewport.phoneContentHeightRef}
-  phoneScrollOffsetRef={viewport.phoneScrollOffsetRef}
+  phoneContentHeightRef={scroll.phoneContentHeightRef}
+  phoneScrollOffsetRef={scroll.phoneScrollOffsetRef}
   observePhoneTailOffset={lander.observePhoneTailOffset}
   transcriptPositions={presentation.transcriptPositions}
   loadNewerTranscriptMessages={presentation.loadNewerTranscriptMessages}
   observeVisibleTranscriptMessages={desktopScroll.observeVisibleTranscriptMessages}
   allowOlderHistoryRef={route.allowOlderHistoryRef}
-  phoneListHeightRef={viewport.phoneListHeightRef}
+  phoneListHeightRef={scroll.phoneListHeightRef}
   phoneUnderfill={viewport.phoneUnderfill}
   detachedFillMeasuredRef={viewport.detachedFillMeasuredRef}
   loadOlderTranscriptIfReaderAsked={transcript.loadOlderTranscriptIfReaderAsked}
@@ -362,7 +350,7 @@ export function BuzzChatSurface({
   replyTarget={draft.replyTarget}
   setReplyTarget={draft.setReplyTarget}
   composerTagHandles={roster.composerTagHandles}
-  insertedStarterRef={insertedStarterRef}
+  insertedStarterRef={draft.insertedStarterRef}
   pendingAttachments={draft.pendingAttachments}
   pendingAttachmentsRef={draft.pendingAttachmentsRef}
   attachmentUploader={draft.attachmentUploader}
@@ -379,7 +367,7 @@ export function BuzzChatSurface({
   handleDesktopDrop={nav.handleDesktopDrop}
   handleDesktopPaste={nav.handleDesktopPaste}
   inputTextRef={refs.inputTextRef}
-  setInputText={setInputText}
+  setInputText={draft.setInputText}
   setComposerHeight={draft.setComposerHeight}
   setComposerFocused={actions.setComposerFocused}
   selectHighlightedPaletteItem={commands.selectHighlightedPaletteItem}
@@ -398,11 +386,9 @@ export function BuzzChatSurface({
           </ChatLinkProvider>
           {draft.reportToast}
         </YStack>
-<ChatSurfaceWorkPane
-  inspectorRoomId={layout.inspectorRoomId}
-  displayedDesktopWorkPaneContent={layout.displayedDesktopWorkPaneContent}
-  closeDesktopWorkPane={nav.closeDesktopWorkPane}
-/>
+        {layout.inspectorRoomId && layout.displayedDesktopWorkPaneContent ? <DesktopRoomInspector
+          roomId={layout.inspectorRoomId} content={layout.displayedDesktopWorkPaneContent} onClose={nav.closeDesktopWorkPane}
+        /> : null}
       </ConversationFrame>
 
 <ChatSurfaceOverlays
