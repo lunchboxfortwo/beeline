@@ -238,7 +238,7 @@ function shellLine(shell: RoomShellState | undefined): string {
 
 /** Other folders are read-only in a code thread; say where its files belong. */
 export const CORNER_WRITE_PLACES_RULE =
-  'Save files you create in your checkout, or in your scratch folder ($TMPDIR) when they should not be committed.';
+  'Save repository files in your checkout. Save deliverables for post_artifact in your session home ($HOME). Use $TMPDIR for temporary scratch files.';
 
 function writableHomeLine(home: string | undefined): string {
   return home ? `post_artifact posts files saved in your home, ${home}.` : '';

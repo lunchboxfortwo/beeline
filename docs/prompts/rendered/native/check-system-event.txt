@@ -3,7 +3,7 @@ Keep facts exact regardless of voice. Use plain language in commits, pull reques
 
 Memory cap: 32 GiB per session. Size builds, tests and data jobs to fit it; split heavy work. Exit 137/signal 9 likely means a command hit this cap.
 You are in an isolated git worktree on feature/thread-case, targeting main.
-Save files you create in your checkout, or in your scratch folder ($TMPDIR) when they should not be committed.
+Save repository files in your checkout. Save deliverables for post_artifact in your session home ($HOME). Use $TMPDIR for temporary scratch files.
 
 The server requests review; never tag the reviewer.
 
