@@ -41,7 +41,8 @@ it('loads the Pi extension and permits prompts without contacting an unresponsiv
   const discovery = tools[0]!.execute('list', {});
   expect(spawn).toHaveBeenCalledTimes(1);
   expect(spawn.mock.calls[0]?.[2]).toMatchObject({ detached: false });
-  expect(child.stdin.write).toHaveBeenCalledTimes(2);
+  expect(child.stdin.write).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(child.stdin.write.mock.calls[0]![0])).toMatchObject({ method: 'initialize' });
   const failed = expect(discovery).rejects.toThrow('exited before answering');
   child.emit('close', 1, null);
   await failed;
@@ -120,16 +121,27 @@ it('asks the Beeline capability endpoint before a Squire call without BEELINE_DA
   }
 });
 
-it('lists concise purposes and retrieves only the requested Beeline schemas over stdio', async () => {
+it('Reproduction pi-mcp-initialize: discovers schemas and calls thread tools after initialization', async () => {
   const definitions = agentToolsFor(true, false, false, false, true, true, true);
   // Use the shipped catalog and echo call parameters so metadata and arguments are observable.
   const server = `
     const tools = JSON.parse(process.argv[1]);
+    let initialized = false;
     require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
       const { id, method, params } = JSON.parse(line);
-      const result = method === 'tools/list' ? { tools }
-        : { content: [{ type: 'text', text: JSON.stringify(params) }] };
-      console.log(JSON.stringify({ id, result }));
+      const reply = result => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+      if (method === 'initialize') {
+        setImmediate(() => reply({
+          protocolVersion: params.protocolVersion, capabilities: { tools: {} },
+          serverInfo: { name: 'beeline-agent', version: 'fixture' },
+        }));
+      } else if (method === 'notifications/initialized') {
+        initialized = true;
+      } else if (method === 'tools/list') {
+        reply({ tools: initialized ? tools : [] });
+      } else {
+        reply(initialized ? { content: [{ type: 'text', text: JSON.stringify(params) }] } : {});
+      }
     });
   `;
   const tools: Tool[] = [];
@@ -146,17 +158,41 @@ it('lists concise purposes and retrieves only the requested Beeline schemas over
   expect(catalog).toContain('describe:');
   expect(catalog).toContain('query:');
   for (const tool of definitions) expect(catalog.split('\n').some(line => line.startsWith(tool.name + ' — '))).toBe(true);
-  const selected = definitions.filter(tool => ['read', 'message'].includes(tool.name));
+  const selected = definitions.filter(tool => ['claim_thread', 'read', 'workspace'].includes(tool.name));
   const full = (tool: typeof definitions[number]) => ({
     name: tool.name, description: tool.description, inputSchema: tool.inputSchema,
   });
-  expect(JSON.parse(await execute({ describe: 'message, read' }))).toEqual(selected.map(full));
+  expect(JSON.parse(await execute({ describe: 'claim_thread, read, workspace' }))).toEqual(selected.map(full));
   expect(JSON.parse(await execute({ describe: 'unknown' }))).toEqual([]);
   expect(JSON.parse(await execute({ query: 'APPROVAL' }))).toEqual(definitions.filter(tool =>
     (tool.name + ' ' + tool.description).toLowerCase().includes('approval')).map(full));
-  expect(JSON.parse(await execute({ name: 'read', arguments: { facet: 'session' } }))).toEqual({
-    name: 'read', arguments: { facet: 'session' }, _meta: { beelineToolCallId: 'test-id' },
+  for (const [name, args] of [
+    ['claim_thread', {}], ['read', { facet: 'session' }], ['workspace', {}],
+  ] as const) {
+    expect(JSON.parse(await execute({ name, arguments: args }))).toEqual({
+      name, arguments: args, _meta: { beelineToolCallId: 'test-id' },
+    });
+  }
+});
+
+it('reports a refused MCP initialization without dispatching the tool call', async () => {
+  const server = `
+    require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method } = JSON.parse(line);
+      const response = method === 'initialize'
+        ? { error: { code: -32603, message: 'MCP configuration is unavailable' } }
+        : { result: { content: [{ type: 'text', text: 'unexpected tool call' }] } };
+      console.log(JSON.stringify({ jsonrpc: '2.0', id, ...response }));
+    });
+  `;
+  const tools: Tool[] = [];
+  loadBridge(piMcpBridgeSource([{ name: 'beeline-agent', command: process.execPath,
+    args: ['-e', server] }]), spawn, vi.fn())({
+    registerTool: (tool: Tool) => tools.push(tool),
   });
+  await expect(tools[0]!.execute('claim', { name: 'claim_thread' })).rejects.toThrow(
+    'beeline-agent initialization failed: MCP configuration is unavailable',
+  );
 });
 
 it('keeps both ends of an oversized third-party call or tool error', async () => {
