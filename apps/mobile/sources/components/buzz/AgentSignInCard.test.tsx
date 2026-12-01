@@ -23,7 +23,7 @@ it.each([
 ] as const)('opens the $kind card URL', ({ label, ...flow }) => {
   let tree: ReturnType<typeof create>;
   act(() => {
-    tree = create(<AgentSignInCard agentName="Emberus" isOwner onSubmit={vi.fn()}
+    tree = create(<AgentSignInCard agentName="Emberus" isOwner onStart={vi.fn()} onSubmit={vi.fn()}
       card={{ agentId: 'agent', ownerId: 'owner', status: 'pending', ...flow }} />);
   });
   const open = tree.root.findByProps({ testID: 'agent-sign-in-open', accessibilityRole: 'button' });
@@ -32,5 +32,34 @@ it.each([
   expect(open.findByProps({ testID: 'button-destination-external' })).toBeDefined();
   act(() => open.props.onPress());
   expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith(flow.authorizeUrl);
+  act(() => tree.unmount());
+});
+
+it('opens Google only when the Antigravity owner presses the button', async () => {
+  const link = 'https://accounts.google.com/o/oauth2/auth?state=fixture';
+  const onStart = vi.fn().mockResolvedValue(link);
+  const onSubmit = vi.fn().mockResolvedValue(undefined);
+  const card = {
+    agentId: 'agent', ownerId: 'owner', harness: 'antigravity', status: 'pending', kind: 'paste-code',
+  } as const;
+  const render = (authorizeUrl?: string) =>
+    <AgentSignInCard agentName="Carbon" isOwner onStart={onStart} onSubmit={onSubmit}
+      card={{ ...card, ...(authorizeUrl ? { authorizeUrl } : {}) }} />;
+  let tree: ReturnType<typeof create>;
+  act(() => { tree = create(render()); });
+  expect(onStart).not.toHaveBeenCalled();
+  const start = tree.root.findByProps({ testID: 'agent-sign-in-start', accessibilityRole: 'button' });
+  await act(async () => { start.props.onPress(); });
+  expect(onStart).toHaveBeenCalledOnce();
+  expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith(link);
+  act(() => tree.update(render(link)));
+
+  const input = tree.root.findByProps({ testID: 'agent-sign-in-input', accessibilityLabel: 'Code from Google' });
+  expect(input.props.secureTextEntry).toBe(true);
+  expect(input.props.type).toBe('password');
+  act(() => input.props.onChangeText('test-google-code'));
+  const submit = tree.root.findByProps({ testID: 'agent-sign-in-submit', accessibilityRole: 'button' });
+  await act(async () => { submit.props.onPress(); });
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith('test-google-code');
   act(() => tree.unmount());
 });

@@ -361,6 +361,11 @@ export const SYSTEM_MESSAGE_VOICE_SERVICE = {
     variables: [],
   },
 
+  'agent-sign-in.antigravity': {
+    parts: ['Google Antigravity'],
+    variables: [],
+  },
+
   'agent-sign-in.its-provider': {
     parts: ['its provider'],
     variables: [],

@@ -176,6 +176,31 @@ describe('agent sign-in credentials and tagged login', () => {
     expect(helperFrames).toEqual([]);
   });
 
+  it('waits for the Antigravity owner to start the card, then relays the pasted code', async () => {
+    await database.query("UPDATE agents SET harness='antigravity' WHERE agent_id=$1", [AGENT]);
+    const authorizeUrl = 'https://accounts.google.com/o/oauth2/auth?state=fixture';
+    helper(event => event.step === 'start'
+      ? { kind: 'paste-code', authorizeUrl }
+      : event.step === 'code' && event.code === CODE ? { outcome: 'signed-in' } : undefined);
+    await send(OWNER, '@clara /login');
+    const { rows } = await database.query<{ id: string; card: object }>(
+      "SELECT id,card FROM messages WHERE card_type='agent-sign-in'",
+    );
+    expect(rows).toEqual([{ id: expect.any(String), card: expect.objectContaining({
+      harness: 'antigravity', kind: 'paste-code', status: 'pending',
+    }) }]);
+    expect(helperFrames).toEqual([]);
+    expect((await database.query('SELECT 1 FROM agent_commands')).rowCount).toBe(0);
+    const input = { roomId: ROOM, messageId: rows[0]!.id };
+    await expect(phone.execute('startAgentSignIn', input, MEMBER)).rejects.toThrow('owner');
+    expect(helperFrames).toEqual([]);
+    await expect(phone.execute('startAgentSignIn', input, OWNER)).resolves.toEqual({ authorizeUrl });
+    await expect(phone.execute('completeAgentSignIn', { ...input, code: CODE }, OWNER))
+      .resolves.toEqual({ signedIn: true });
+    expect(helperFrames.map(frame => frame.step)).toEqual(['start', 'code']);
+    expect(await persistedAnywhere(database, CODE)).toEqual([]);
+  });
+
   it('relays an explicit sign-in code only to its own helper without persisting it', async () => {
     helper(event => event.step === 'start' ? {kind:'paste-code',authorizeUrl:LINK} : {outcome:'signed-in'});
     const attemptId = randomUUID();

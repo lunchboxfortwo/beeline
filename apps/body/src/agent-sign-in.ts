@@ -1,8 +1,8 @@
 /**
  * `@agent /login` on the agent's own machine: one dispatcher, four kinds.
  *
- * - paste-code (Claude Code): `claude-sign-in.ts` builds the PKCE link and
- *   exchanges the pasted code.
+ * - paste-code: `claude-sign-in.ts` handles Claude's PKCE exchange, and
+ *   `antigravity-sign-in.ts` drives Antigravity's native Google login.
  * - device-code (Codex, Grok) and approve-wait (Cursor): this helper runs a
  *   headless login, reads the link (and code) it prints, and reports the
  *   result when that process ends. Codex and Grok run the machine
@@ -35,6 +35,7 @@ import {
   type ReportAgentSignInInput,
 } from '@beeline/api-contract/daemon';
 import { readJsonObject, writePrivateFileAtomically } from './atomic-private-file.js';
+import { AntigravitySignIn } from './antigravity-sign-in.js';
 import { ClaudeSignIn } from './claude-sign-in.js';
 import { parseEnvFile } from './config.js';
 import { invalidateQuotaReads } from './harness-quota.js';
@@ -179,6 +180,7 @@ export type AgentSignInOptions = {
   readonly llmEnvFile?: string;
   /** The model the agent runs, `provider/model` for OpenCode. */
   readonly model?: () => string | undefined | Promise<string | undefined>;
+  readonly antigravityCommand?: () => string;
   /** A result that arrives on its own, after `start` answered. */
   readonly onResult: (
     attemptId: string,
@@ -204,6 +206,7 @@ type Pending =
 /** One agent runtime's sign-in attempts. Secrets never leave this process. */
 export class AgentSignIn {
   readonly #claude: ClaudeSignIn;
+  readonly #antigravity: AntigravitySignIn | undefined;
   readonly #pending = new Map<string, Pending>();
   readonly #spawn: typeof spawn;
   readonly #fetch: typeof fetch;
@@ -217,9 +220,22 @@ export class AgentSignIn {
       fetch: this.#fetch,
       now: this.#now,
     });
+    if (options.harness === 'antigravity') {
+      this.#antigravity = new AntigravitySignIn({
+        command: options.antigravityCommand ?? (() => 'agy'),
+        operatorHome: options.operatorHome,
+        env: options.agentEnv,
+        spawn: this.#spawn,
+        onResult: (attemptId, result) => {
+          if (result.ok) this.#signedIn();
+          options.onResult(attemptId, result);
+        },
+      });
+    }
   }
 
   async start(attemptId: string): Promise<AgentSignInLink> {
+    if (this.#antigravity) return this.#antigravity.start(attemptId);
     const { harness } = this.options;
     const env = {
       ...(this.options.llmEnvFile ? parseEnvFile(this.options.llmEnvFile) : {}),
@@ -234,8 +250,13 @@ export class AgentSignIn {
     return this.#startKey(attemptId, model);
   }
 
-  /** A pasted code (Claude) or key (Pi, Goose, OpenCode). */
+  /** A pasted code (Claude, Antigravity) or key (Pi, Goose, OpenCode). */
   async submit(attemptId: string, value: string): Promise<void> {
+    if (this.#antigravity) {
+      await this.#antigravity.submit(attemptId, value);
+      this.#signedIn();
+      return;
+    }
     const pending = this.#pending.get(attemptId);
     if (!pending) {
       await (
@@ -255,6 +276,7 @@ export class AgentSignIn {
 
   /** Stop every CLI login this runtime started (runtime shutdown). */
   stop(): void {
+    this.#antigravity?.stop();
     for (const [attemptId, pending] of this.#pending) {
       this.#pending.delete(attemptId);
       if (pending.kind === 'cli') {

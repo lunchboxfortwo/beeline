@@ -1,7 +1,7 @@
 import { agentInvitationPickerGuide } from '@beeline/api-contract/agent-invitation-guide';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { recordFreeAgentGuideStarted } from '../free-agent-warning.js';
-import { beginAgentSignInCards, AGENT_SIGN_IN_NO_ANSWER_MESSAGE, completeAgentSignInCard } from '../agent-sign-in.js';
+import { beginAgentSignInCards, AGENT_SIGN_IN_NO_ANSWER_MESSAGE, completeAgentSignInCard, startAgentSignInCard } from '../agent-sign-in.js';
 import { isTaggedLoginText } from '../agent-command.js';
 import { randomBytes } from 'node:crypto';
 import { createAgentPairingCode } from '@beeline/api-contract/phone';
@@ -226,6 +226,11 @@ import { effortCatalogAxis } from './read-projection.js';
   export async function phoneCompleteAgentSignIn(ctx: PhoneContext, input: Input<'completeAgentSignIn'>, viewerId: string) {
     if (!ctx.live) throw new Error(AGENT_SIGN_IN_NO_ANSWER_MESSAGE);
     return completeAgentSignInCard(ctx.database, ctx.live, input, viewerId);
+  }
+
+  export async function phoneStartAgentSignIn(ctx: PhoneContext, input: Input<'startAgentSignIn'>, viewerId: string) {
+    if (!ctx.live) throw new Error(AGENT_SIGN_IN_NO_ANSWER_MESSAGE);
+    return startAgentSignInCard(ctx.database, ctx.live, input, viewerId);
   }
 
   export async function phoneRefreshAgentModelCatalog(ctx: PhoneContext,

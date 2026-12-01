@@ -103,6 +103,7 @@ export const PHONE_OPERATION_NAMES = new Set<keyof PhoneOperationMap>([
   'refreshAgentUsage',
   'refreshAgentModelCatalog',
   'completeAgentSignIn',
+  'startAgentSignIn',
   'updateAgentYolo',
   'updateAgentWake',
   'updateAgentAccessPolicy',

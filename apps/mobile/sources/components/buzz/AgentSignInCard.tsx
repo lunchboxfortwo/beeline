@@ -1,7 +1,7 @@
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import { ErrorBanner } from './ErrorBanner';
 import React, { useState } from 'react';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import { Input, XStack, YStack } from 'tamagui';
 import { HEIGHT, T } from '@/ui/grammar';
 import type {
@@ -24,6 +24,7 @@ const HARNESS_SERVICE: Record<
   codex: { name: 'ChatGPT', domain: 'openai.com', site: 'the sign-in page', harness: 'Codex' },
   grok: { name: 'Grok', domain: 'x.ai', site: 'the sign-in page', harness: 'Grok' },
   cursor: { name: 'Cursor', domain: 'cursor.com', site: 'cursor.com', harness: 'Cursor' },
+  antigravity: { name: 'Google Antigravity', domain: 'google.com', site: 'Google', harness: 'Antigravity' },
 };
 
 const KEY_HARNESS_LABEL: Record<'opencode' | 'pi' | 'goose', string> = {
@@ -79,6 +80,8 @@ type Props = {
   /** The viewer owns this agent: only they see the link, the code, and the field. */
   isOwner: boolean;
   stamp?: string;
+  /** Start the native login on demand and return its link. */
+  onStart: () => Promise<string>;
   /** Relay a pasted code or key to the agent's machine. Rejects with the reason. */
   onSubmit: (value: string) => Promise<void>;
   testID?: string;
@@ -95,6 +98,7 @@ export function AgentSignInCard({
   agentName,
   isOwner,
   stamp,
+  onStart,
   onSubmit,
   testID = 'agent-sign-in',
 }: Props) {
@@ -152,6 +156,21 @@ export function AgentSignInCard({
   const open = (url: string) => {
     setOpened(true);
     void Linking.openURL(url);
+  };
+  const start = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setValue('');
+    try {
+      const url = await onStart();
+      await Linking.openURL(url);
+      setOpened(true);
+    } catch (reason) {
+      setError(appErrorCopy(reason));
+    } finally {
+      setBusy(false);
+    }
   };
   const paste = async () => {
     const text = (await pasteText().catch(() => '')).trim();
@@ -238,6 +257,7 @@ export function AgentSignInCard({
         placeholder={placeholder}
         placeholderTextColor="secondary"
         secureTextEntry={secure}
+        {...(Platform.OS === 'web' && secure && card.harness === 'antigravity' ? { type: 'password' } : {})}
         testID={`${testID}-input`}
         value={value}
       />
@@ -255,6 +275,21 @@ export function AgentSignInCard({
   let steps: React.ReactNode = null;
   if (ask && waitingForLink) {
     steps = waitLine(`Asking ${agentName}'s machine to start its sign-in…`);
+  } else if (ask && card.harness === 'antigravity' && canAct &&
+      (!card.authorizeUrl || card.status === 'failed')) {
+    steps = (
+      <>
+        {failureLine}
+        <Button
+          label="Open Google"
+          onPress={() => void start()}
+          loading={busy}
+          testID={`${testID}-start`}
+          fullWidth
+          destination="external"
+        />
+      </>
+    );
   } else if (ask && canAct && card.kind === 'paste-code' && card.authorizeUrl && service) {
     steps = (
       <>
@@ -273,8 +308,8 @@ export function AgentSignInCard({
             <T color={opened || value ? 'ink' : 'secondary'}>
               {`Paste the code ${service.site} shows`}
             </T>
-            {field(`Code from ${service.site}`, false)}
-            {value && CLAUDE_CODE_SHAPE.test(value) ? (
+            {field(`Code from ${service.site}`, card.harness === 'antigravity')}
+            {card.harness === 'claude' && value && CLAUDE_CODE_SHAPE.test(value) ? (
               <XStack gap="1" alignItems="center" minWidth={0} testID={`${testID}-shape`}>
                 <T v="meta" color="secondary" flex={1} minWidth={0} numberOfLines={1}>
                   {`✓ Looks like a ${service.name} login code ·`}

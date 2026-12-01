@@ -31,6 +31,7 @@ const phoneOperations = {
   closeAgentAsk: true,
   closeChat: true,
   completeAgentSignIn: true,
+  startAgentSignIn: true,
   completeAppSignIn: true,
   completeGitHubIdentityBind: true,
   completeWelcomeCards: true,

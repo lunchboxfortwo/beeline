@@ -123,7 +123,9 @@ export async function routeTaggedLifecycleCommand(
         agentId: target.agent_id,
         ownerId: target.owner_id,
         harness,
-        status: 'starting',
+        ...(harness === 'antigravity'
+          ? { status: 'pending', kind: 'paste-code' }
+          : { status: 'starting' }),
         sourceMessageId: sourceId,
       },
     });

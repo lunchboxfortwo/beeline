@@ -368,6 +368,17 @@ export function useChatTranscriptRenderer([
                 card={card}
                 agentName={agentName}
                 isOwner={!rowViewer && cacheViewerPubkey === card.ownerId}
+                onStart={async () => {
+                  try {
+                    const link = await monolithPhoneOperation('startAgentSignIn', {
+                      roomId: decodedId,
+                      messageId: item.id,
+                    });
+                    return link.authorizeUrl;
+                  } catch (error) {
+                    throw new Error(phoneOperationFailureReason(error));
+                  }
+                }}
                 onSubmit={async (code) => {
                   try {
                     await monolithPhoneOperation('completeAgentSignIn', {
