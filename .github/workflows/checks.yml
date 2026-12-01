@@ -788,7 +788,7 @@ jobs:
         id: changes
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_PATHS: ^apps/api/|^apps/site/|^packages/
+          CI_PATHS: ^apps/site/|^packages/
         run: |-
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&

@@ -1,5 +1,10 @@
 import ts from 'typescript';
 import { judgeFileLines, validateFileLines } from './architecture-file-lines.mjs';
+import {
+  judgePackageBudgets,
+  packageBudgetRelaxations,
+  validatePackageBudgets,
+} from './architecture-package-budgets.mjs';
 // Architecture invariants: each rule says a sink (a SQL write, a notify, a
 // timer) lives only in the files that own it. Sites outside those files are
 // counted against the rule's `total`, a one-way ratchet for today's
@@ -221,6 +226,163 @@ function findSites(root, rule) {
   return rule.distinct ? [...named.values()] : sites;
 }
 
+/** AST helper-env scanner: catches process.env.* and env.BEELINE_* (dot, bracket, destructuring). */
+export function findHelperEnvSites(root, rule) {
+  const files = [];
+  for (const scope of rule.scope) walk(root, scope, files);
+  const owners = new Set(rule.owners ?? []);
+  const named = new Map();
+  const unwrap = (expr) => {
+    let current = expr;
+    while (
+      current &&
+      (ts.isParenthesizedExpression(current) ||
+        ts.isNonNullExpression(current) ||
+        ts.isAsExpression(current) ||
+        ts.isSatisfiesExpression(current) ||
+        ts.isTypeAssertionExpression(current))
+    )
+      current = current.expression;
+    return current;
+  };
+  const isProcessEnv = (expr) => {
+    const e = unwrap(expr);
+    return Boolean(
+      e &&
+        ts.isPropertyAccessExpression(e) &&
+        e.name.text === 'env' &&
+        ts.isIdentifier(unwrap(e.expression)) &&
+        unwrap(e.expression).text === 'process',
+    );
+  };
+  const isEnvObject = (expr) => {
+    const e = unwrap(expr);
+    if (!e) return false;
+    if (ts.isIdentifier(e) && e.text === 'env') return true;
+    if (ts.isPropertyAccessExpression(e) && e.name.text === 'env') return true;
+    if (
+      ts.isBinaryExpression(e) &&
+      (e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+        e.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+    )
+      return isEnvObject(e.left) || isEnvObject(e.right);
+    return false;
+  };
+  const bindingKey = (el) => {
+    if (el.propertyName) {
+      if (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName))
+        return el.propertyName.text;
+      return undefined;
+    }
+    return ts.isIdentifier(el.name) ? el.name.text : undefined;
+  };
+  for (const file of files.sort()) {
+    if (owners.has(file)) continue;
+    const source = readFileSync(path.join(root, file), 'utf8');
+    const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    const record = (key, node, fromProcessEnv) => {
+      if (!key) return;
+      if (fromProcessEnv ? !/^[A-Z][A-Z0-9_]*$/.test(key) : !/^BEELINE_[A-Z0-9_]*$/.test(key))
+        return;
+      if (!named.has(key)) {
+        const line = parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1;
+        named.set(key, `${key} (first at ${file}:${line})`);
+      }
+    };
+    const visitBinding = (pattern, sourceExpr) => {
+      const proc = isProcessEnv(sourceExpr);
+      if (!proc && !isEnvObject(sourceExpr)) return;
+      for (const el of pattern.elements) record(bindingKey(el), el, proc);
+    };
+    const visit = (node) => {
+      if (ts.isPropertyAccessExpression(node)) {
+        const proc = isProcessEnv(node.expression);
+        if (proc || isEnvObject(node.expression)) record(node.name.text, node, proc);
+      } else if (
+        ts.isElementAccessExpression(node) &&
+        node.argumentExpression &&
+        ts.isStringLiteralLike(node.argumentExpression)
+      ) {
+        const proc = isProcessEnv(node.expression);
+        if (proc || isEnvObject(node.expression))
+          record(node.argumentExpression.text, node, proc);
+      } else if (
+        (ts.isVariableDeclaration(node) || ts.isParameter(node)) &&
+        ts.isObjectBindingPattern(node.name) &&
+        node.initializer
+      ) {
+        visitBinding(node.name, node.initializer);
+      } else if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isObjectLiteralExpression(node.left)
+      ) {
+        const proc = isProcessEnv(node.right);
+        if (proc || isEnvObject(node.right)) {
+          for (const prop of node.left.properties) {
+            if (ts.isShorthandPropertyAssignment(prop)) record(prop.name.text, prop, proc);
+            else if (
+              ts.isPropertyAssignment(prop) &&
+              (ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name))
+            )
+              record(prop.name.text, prop, proc);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(parsed);
+  }
+  return named;
+}
+
+function validateHelperEnv(rule) {
+  const errors = [];
+  const name = rule.id ?? '(no id)';
+  for (const key of ['id', 'module', 'invariant', 'scope', 'owners', 'total', 'fix'])
+    if (rule[key] === undefined) errors.push(`${INVARIANTS_PATH}: rule ${name} needs "${key}"`);
+  if (!Number.isInteger(rule.total) || rule.total < 0)
+    errors.push(`${INVARIANTS_PATH}: rule ${name} total must be a whole number`);
+  if (
+    rule.allowedKeys !== undefined &&
+    (!Array.isArray(rule.allowedKeys) ||
+      new Set(rule.allowedKeys).size !== rule.allowedKeys.length ||
+      rule.allowedKeys.some((key) => typeof key !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(key)))
+  )
+    errors.push(`${INVARIANTS_PATH}: rule ${name} allowedKeys must be unique uppercase env names`);
+  return errors;
+}
+
+function judgeHelperEnv(root, rule) {
+  const errors = [];
+  const found = findHelperEnvSites(root, rule);
+  if (Array.isArray(rule.allowedKeys)) {
+    const allowed = new Set(rule.allowedKeys);
+    const unregistered = [...found.entries()]
+      .filter(([key]) => !allowed.has(key))
+      .map(([, site]) => site);
+    if (unregistered.length > 0)
+      errors.push(
+        [
+          `[${rule.id}] ${rule.invariant}`,
+          `  Found ${unregistered.length} unregistered helper env key(s):`,
+          ...unregistered.map((site) => `    ${site}`),
+          `  Fix: ${rule.fix}`,
+        ].join('\n'),
+      );
+  }
+  if (found.size > rule.total)
+    errors.push(
+      [
+        `[${rule.id}] ${rule.invariant}`,
+        `  Found ${found.size} distinct helper env key(s); at most ${rule.total} are allowed:`,
+        ...[...found.values()].map((site) => `    ${site}`),
+        `  Fix: ${rule.fix}`,
+      ].join('\n'),
+    );
+  return errors;
+}
+
 export function validateRules(invariants) {
   const errors = [];
   const ids = new Set();
@@ -228,6 +390,18 @@ export function validateRules(invariants) {
     const name = rule.id ?? '(no id)';
     if (rule.kind === 'file-lines') {
       errors.push(...validateFileLines(rule));
+      if (ids.has(rule.id)) errors.push(`${INVARIANTS_PATH}: rule ${name} is listed twice`);
+      ids.add(rule.id);
+      continue;
+    }
+    if (rule.kind === 'package-budgets') {
+      errors.push(...validatePackageBudgets(rule));
+      if (ids.has(rule.id)) errors.push(`${INVARIANTS_PATH}: rule ${name} is listed twice`);
+      ids.add(rule.id);
+      continue;
+    }
+    if (rule.kind === 'helper-env') {
+      errors.push(...validateHelperEnv(rule));
       if (ids.has(rule.id)) errors.push(`${INVARIANTS_PATH}: rule ${name} is listed twice`);
       ids.add(rule.id);
       continue;
@@ -257,6 +431,14 @@ export function judgeTree(root, invariants) {
       errors.push(...judgeFileLines(root, rule));
       continue;
     }
+    if (rule.kind === 'package-budgets') {
+      errors.push(...judgePackageBudgets(root, rule));
+      continue;
+    }
+    if (rule.kind === 'helper-env') {
+      errors.push(...judgeHelperEnv(root, rule));
+      continue;
+    }
     const sites = findSites(root, rule);
     if (rule.ownerSites !== undefined) {
       const all = findSites(root, { ...rule, owners: [], ownerFunctions: undefined });
@@ -282,18 +464,27 @@ export function judgeTree(root, invariants) {
 /** How the PR's rules are weaker than the base rules. Empty means none. */
 export function relaxations(root, base, head) {
   if (!base) return [];
-  const found = [];
+  const found = [...packageBudgetRelaxations(base, head)];
   const current = new Map(head.rules.map((rule) => [rule.id, rule]));
   for (const was of base.rules) {
     const rule = current.get(was.id);
-    if (was.kind === 'file-lines') continue;
+    if (was.kind === 'file-lines' || was.kind === 'package-budgets') continue;
     if (!rule) {
       // A rule whose pattern no longer matches anything in its scope is dead.
-      if (findSites(root, { ...was, owners: [] }).length) found.push(`rule ${was.id} removed`);
+      const alive =
+        was.kind === 'helper-env'
+          ? findHelperEnvSites(root, { ...was, owners: [] }).size > 0
+          : findSites(root, { ...was, owners: [] }).length > 0;
+      if (alive) found.push(`rule ${was.id} removed`);
       continue;
     }
     if (rule.total > was.total)
       found.push(`rule ${was.id} total raised from ${was.total} to ${rule.total}`);
+    if (rule.kind === 'helper-env' && was.kind === 'helper-env') {
+      const beforeKeys = new Set(was.allowedKeys ?? []);
+      const addedKeys = (rule.allowedKeys ?? []).filter((key) => !beforeKeys.has(key));
+      if (addedKeys.length) found.push(`rule ${was.id} allowedKeys added: ${addedKeys.join(', ')}`);
+    }
     for (const key of BOUNDARY_KEYS)
       if (JSON.stringify(rule[key] ?? null) !== JSON.stringify(was[key] ?? null))
         found.push(`rule ${was.id} ${key} changed`);

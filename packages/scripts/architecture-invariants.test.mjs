@@ -264,3 +264,99 @@ it('rejects every planted thread-state writer outside the corner machine and Wor
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+it('catches env.BEELINE_* and destructured env reads in settings.helper-env while ignoring comments', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'helper-env-ast-'));
+  const rule = readInvariants(process.cwd()).rules.find(item => item.id === 'settings.helper-env');
+  assert.ok(rule && rule.kind === 'helper-env');
+  const write = (file, source) => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), source);
+  };
+  try {
+    write('apps/body/src/clean.ts', [
+      '// env.BEELINE_COMMENT_ONLY and process.env.COMMENT_ONLY',
+      'const doc = "env.BEELINE_STRING_ONLY process.env.STRING_ONLY";',
+      'export function read(env: NodeJS.ProcessEnv = process.env) { return env.BEELINE_LAB ?? process.env.HOME; }',
+    ].join('\n'));
+    assert.deepEqual(judgeTree(root, { rules: [rule] }), []);
+    for (const planted of [
+      'export const a = (env: NodeJS.ProcessEnv) => env.BEELINE_PLANTED_DOT;',
+      'export const b = (opts: { env: NodeJS.ProcessEnv }) => opts.env.BEELINE_PLANTED_MEMBER;',
+      'export const c = (env: NodeJS.ProcessEnv) => env["BEELINE_PLANTED_BRACKET"];',
+      'export const d = (env: NodeJS.ProcessEnv) => { const { BEELINE_PLANTED_DESTRUCTURED } = env; return BEELINE_PLANTED_DESTRUCTURED; };',
+      'export const e = (env: NodeJS.ProcessEnv) => { const { BEELINE_PLANTED_ALIAS: v } = env ?? process.env; return v; };',
+      'export function f({ BEELINE_PLANTED_PARAM } = process.env) { return BEELINE_PLANTED_PARAM; }',
+      'export const g = () => process.env.BEELINE_PLANTED_PROCESS;',
+    ]) {
+      write('apps/body/src/planted.ts', planted);
+      assert.match(judgeTree(root, { rules: [rule] }).join('\n'), /\[settings\.helper-env\].*unregistered helper env/s, planted);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it('enforces comment-free TS AST token and file-count budgets per package through check-architecture', async () => {
+  const { execFileSync, spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const { countCodeTokens } = await import('./architecture-package-budgets.mjs');
+  const root = mkdtempSync(path.join(tmpdir(), 'architecture-package-budgets-'));
+  const write = (name, source) => {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), source);
+  };
+  const check = () => spawnSync(process.execPath, [fileURLToPath(new URL('./check-architecture.mjs', import.meta.url)), '--root', root], { encoding: 'utf8' });
+  try {
+    const baseSource = 'export const answer = 42;\n';
+    const baseTokens = countCodeTokens('apps/body/src/a.ts', baseSource);
+    assert.equal(
+      countCodeTokens('apps/body/src/a.ts', `// long comment\n/* block\ncomment */\n/** jsdoc */\n${baseSource}`),
+      baseTokens,
+      'comments and JSDoc must not add AST tokens',
+    );
+    assert.equal(
+      countCodeTokens('apps/body/src/regex.ts', 'const p = /[/*]/; const after = 1;'),
+      10,
+      'regex character classes containing /* must not swallow trailing code',
+    );
+    assert.equal(
+      countCodeTokens('apps/mobile/sources/view.tsx', 'const view = <p>keep // this</p>; const after = 1;'),
+      17,
+      'JSX text containing // must not swallow trailing code',
+    );
+    assert.equal(
+      countCodeTokens('apps/mobile/sources/comment.tsx', 'const view = <p>{/* ignored */}hi</p>;'),
+      countCodeTokens('apps/mobile/sources/comment.tsx', 'const view = <p>hi</p>;'),
+      'JSX comment expressions must not add AST tokens',
+    );
+    execFileSync('git', ['init', '-q', root]);
+    write('docs/architecture/invariants.json', JSON.stringify({
+      rules: [{
+        id: 'code.package-budgets',
+        kind: 'package-budgets',
+        module: 'Code complexity',
+        invariant: 'Per-package file and AST token budgets hold.',
+        packages: { 'apps/body': { maxFiles: 1, maxTokens: baseTokens } },
+        fix: 'Simplify code.',
+      }],
+    }));
+    write('docs/architecture/machine-connection-sinks.json', '{}');
+    write('apps/body/src/a.ts', `// comment ignored\n${baseSource}`);
+    write('apps/body/src/a.test.ts', 'export const ignoredInTest = 1 + 2 + 3;\n');
+    execFileSync('git', ['add', '.'], { cwd: root });
+    assert.equal(check().status, 0);
+
+    // Exceed token ceiling with real code.
+    write('apps/body/src/a.ts', `${baseSource}export const extra = 1;\n`);
+    let result = check();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /\[code\.package-budgets\] apps\/body: .*comment-free AST tokens exceeds ceiling/);
+
+    // Restore tokens, exceed file-count ceiling with a second non-test file.
+    write('apps/body/src/a.ts', 'export const a = 1;\n');
+    write('apps/body/src/b.ts', 'export const b = 2;\n');
+    execFileSync('git', ['add', '.'], { cwd: root });
+    result = check();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /\[code\.package-budgets\] apps\/body: 2 non-test source files exceeds ceiling 1/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

@@ -15,7 +15,7 @@ import { checkSystemTranscript } from './system-transcript-boundary.mjs';
 import { checkMachineConnections } from './machine-connection-boundaries.mjs';
 
 /** CI executes the candidate guard; changes remain visible in the weekly review. */
-const RUNNER_FILES = ['packages/scripts/check-architecture.mjs', 'packages/scripts/system-transcript-boundary.mjs', 'packages/scripts/corner-machine-boundary.mjs', 'packages/scripts/architecture-invariants.mjs', 'packages/scripts/architecture-storage.mjs', 'packages/scripts/architecture-file-lines.mjs', 'packages/scripts/machine-connection-boundaries.mjs', 'docs/architecture/machine-connection-sinks.json'];
+const RUNNER_FILES = ['packages/scripts/check-architecture.mjs', 'packages/scripts/system-transcript-boundary.mjs', 'packages/scripts/corner-machine-boundary.mjs', 'packages/scripts/architecture-invariants.mjs', 'packages/scripts/architecture-storage.mjs', 'packages/scripts/architecture-file-lines.mjs', 'packages/scripts/architecture-package-budgets.mjs', 'packages/scripts/machine-connection-boundaries.mjs', 'docs/architecture/machine-connection-sinks.json'];
 
 function changedRunnerFiles(root, base) {
   return RUNNER_FILES.filter((file) => {

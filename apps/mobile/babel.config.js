@@ -29,9 +29,6 @@ module.exports = function (api) {
       ...(web ? [require.resolve('@babel/plugin-transform-object-rest-spread')] : []),
       require.resolve('./plugins/direct-lucide-imports.cjs'),
       require.resolve('./plugins/direct-library-imports.cjs'),
-      ...(process.env.BEELINE_TRANSCRIPT_MEASURE === '1'
-        ? [require.resolve('../../packages/scripts/transcript-speed/commits.cjs')]
-        : []),
       workletsPlugin // Must be last - automatically selects correct plugin for version
     ],
   };
