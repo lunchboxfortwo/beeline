@@ -7,7 +7,7 @@ import { sharedChatLinkStore } from './chat-link-store';
 import { IdentitySelection, identityScope, useIdentityRecords } from './identity-records';
 import { purgeRoomCornerSummary } from './room-corner-store';
 import { removeStoredRoomCornerSummary, restorePreparedMessageOutboxSync } from './room-corner-storage';
-import { fenceRoom, isRoomPurged, purgeCount, readmitRoom, roomStoreKey } from './room-fence';
+import { fenceRoom, isRoomPurged, purgeCutoff, readmitRoom, roomStoreKey } from './room-fence';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 export {
   activeWatermarkScope, advanceRoomEpoch, clearRoomCoverageWatermark, isRoomPurged, readmitRoom,
@@ -626,6 +626,12 @@ function offer(key: string, viewKey: string, groups: readonly (readonly RoomView
   return changed;
 }
 
+/** Rows not read before `cutoff`; the same array when none were. Local rows carry no read stamp. */
+function readAfter(rows: readonly RoomViewMessage[], cutoff: number): readonly RoomViewMessage[] {
+  const kept = rows.filter(row => (readAt.get(row) ?? Infinity) > cutoff);
+  return kept.length === rows.length ? rows : kept;
+}
+
 function useRevision(key: string | undefined): number {
   const subscribe = useCallback((listener: () => void) => {
     if (!key) return () => undefined;
@@ -668,9 +674,9 @@ export function useRoomMessageRecords<const Groups extends readonly (readonly Ro
   const [viewKey] = useState(() => `view:${++nextViewId}`);
   const key = scope && roomId ? keyOf(scope, roomId) : undefined;
   useRevision(key);
-  // An account reset or a purge of this Room retires the rows a window
-  // already holds: they stay hidden until the window is given new rows.
-  const generation = `${clientResetGeneration()}:${key ? purgeCount(key) : 0}`;
+  // An account reset retires the rows a window already holds: they stay
+  // hidden until the window is given new rows.
+  const generation = clientResetGeneration();
   const held = useRef({ generation, scope, roomId,
     groups: [...groups] as readonly (readonly RoomViewMessage[])[], blocked: false });
   if (generation !== held.current.generation)
@@ -679,8 +685,11 @@ export function useRoomMessageRecords<const Groups extends readonly (readonly Ro
     groups.length !== held.current.groups.length ||
     groups.some((rows, index) => rows !== held.current.groups[index])))
     held.current.blocked = false;
+  // A purged Room shows nothing until a newer read admits it again; after
+  // that, rows read before the purge (an old page, a late reply) stay out.
   const fenced = held.current.blocked || (key !== undefined && isRoomPurged(key));
-  const visible = fenced ? groups.map(() => []) : groups;
+  const cutoff = key ? purgeCutoff(key) : 0;
+  const visible = fenced ? groups.map(() => []) : cutoff ? groups.map(rows => readAfter(rows, cutoff)) : groups;
   const identityVersion = useIdentityRecords();
   const room = key ? rooms.get(key) : undefined;
   // Rows enter the shared records after commit; until then a window shows its own rows.

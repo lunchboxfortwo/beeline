@@ -13,18 +13,19 @@ const coverageWatermarks = new Map<string, string>();
 const purgedRooms = new Map<string, number>();
 /** Advances when a Room is purged or re-read, so deferred work started before can tell. */
 const roomEpochs = new Map<string, number>();
-/** How many times each Room was purged; windows mounted before a purge stop showing their rows. */
-const purges = new Map<string, number>();
+/** The stamp of each Room's latest purge. It outlives readmission: a row read
+ * before it never shows or re-enters the store, whenever it arrives. */
+const purgeCutoffs = new Map<string, number>();
 
 subscribeClientReset(() => {
   coverageWatermarks.clear();
   purgedRooms.clear();
   roomEpochs.clear();
-  purges.clear();
+  purgeCutoffs.clear();
 });
 
-export function purgeCount(key: string): number {
-  return purges.get(key) ?? 0;
+export function purgeCutoff(key: string): number {
+  return purgeCutoffs.get(key) ?? 0;
 }
 
 export function roomEpoch(key: string): number {
@@ -49,7 +50,7 @@ export function readmitRoom(scope: string | null, roomId: string, readStamp: num
 /** Fence a Room whose access ended: late writes drop until a newer read readmits it. */
 export function fenceRoom(key: string, stamp: number): void {
   purgedRooms.set(key, stamp);
-  purges.set(key, purgeCount(key) + 1);
+  purgeCutoffs.set(key, stamp);
   advanceRoomEpoch(key);
   coverageWatermarks.delete(key);
 }
