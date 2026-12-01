@@ -75,6 +75,10 @@ export async function sessionToolRequest(
   let status: number;
   let body: { error?: string };
   const resetId = env.BEELINE_PLACE_RESET_ID;
+  const payload =
+    endpoint.invocationId && input && typeof input === 'object' && !Array.isArray(input)
+      ? { ...(input as Record<string, unknown>), invocationId: endpoint.invocationId }
+      : input;
   try {
     const response = await ask(
       { url: new URL(route, `${endpoint.url}/`) },
@@ -85,7 +89,7 @@ export async function sessionToolRequest(
           'content-type': 'application/json',
           ...(resetId ? { 'x-beeline-place-reset': resetId } : {}),
         },
-        body: JSON.stringify(input),
+        body: JSON.stringify(payload),
       },
     );
     if (response.headers.get('content-type')?.startsWith('application/x-ndjson')) {

@@ -4,19 +4,54 @@ import type { AddressInfo } from 'node:net';
 import type { GrantCommandRunner } from './grant-runner.js';
 import { listen, type Listening } from './wait.js';
 
+export type HostMcpRole = 'room' | 'corner' | 'reviewer';
+
+export interface HostMcpCapability {
+  readonly token: string;
+  readonly agentId: string;
+  readonly placeId: string;
+  readonly role: HostMcpRole;
+  readonly invocationId: string;
+  readonly requestId: string;
+  readonly resetId?: string;
+}
+
 export interface GrantRunnerEndpoint {
   url: string;
   token: string;
+  invocationId?: string;
 }
+
+export type SessionToolInput = {
+  action?: unknown;
+  prepare?: unknown;
+  app?: unknown;
+  tool?: unknown;
+  args?: unknown;
+  operation?: unknown;
+  commandId?: unknown;
+  requestId?: unknown;
+  input?: unknown;
+  bytesBase64?: unknown;
+  mime?: unknown;
+  title?: unknown;
+  page?: unknown;
+  shareId?: unknown;
+  roomId?: unknown;
+  invocationId?: unknown;
+};
 
 /**
  * The loopback door the in-sandbox MCP server knocks on. bubblewrap shares the
  * network namespace (see `bwrap-sandbox.ts`), so 127.0.0.1 reaches the daemon;
- * a per-process random bearer token keeps other local users out.
+ * per-invocation capability tokens keep turns isolated by
+ * (agentId, placeId, role, invocationId) without exposing BEELINE_DAEMON_TOKEN.
  */
 export class GrantRunnerServer {
   private server?: Listening;
   private endpoint?: GrantRunnerEndpoint;
+  private readonly capabilities = new Map<string, HostMcpCapability>();
+  private readonly activePlaceToken = new Map<string, string>();
 
   constructor(
     private readonly runner: GrantCommandRunner,
@@ -24,20 +59,39 @@ export class GrantRunnerServer {
     private readonly workspace?: (placeId: string, parentRoomId?: string) => Promise<string>,
     private readonly session?: (
       placeId: string,
-      input: {
-        action?: unknown;
-        prepare?: unknown;
-        app?: unknown;
-        tool?: unknown;
-        args?: unknown;
-        operation?: unknown;
-        commandId?: unknown;
-        requestId?: unknown;
-        input?: unknown;
-      },
+      input: SessionToolInput,
+      capability?: HostMcpCapability,
     ) => Promise<unknown>,
     private readonly currentSession?: (placeId: string, resetId: string | string[] | undefined) => boolean,
+    private readonly options?: { requireCapability?: boolean },
   ) {}
+
+  /** Mint a per-invocation capability bound to (agentId, placeId, role, invocationId),
+   *  immediately revoking any prior invocation for the same place. */
+  mintCapability(scope: Omit<HostMcpCapability, 'token'>): GrantRunnerEndpoint & { capability: HostMcpCapability } {
+    if (!this.endpoint) throw new Error('Grant runner server is not listening');
+    this.revokeCapability(scope.placeId);
+    const token = randomBytes(32).toString('base64url');
+    const capability: HostMcpCapability = { ...scope, token };
+    this.capabilities.set(token, capability);
+    this.activePlaceToken.set(scope.placeId, token);
+    return {
+      url: this.endpoint.url,
+      token,
+      invocationId: capability.invocationId,
+      capability,
+    };
+  }
+
+  /** Revoke the active capability for a place (optionally scoped to one invocation). */
+  revokeCapability(placeId: string, invocationId?: string): void {
+    const token = this.activePlaceToken.get(placeId);
+    if (!token) return;
+    const current = this.capabilities.get(token);
+    if (invocationId && current && current.invocationId !== invocationId) return;
+    this.capabilities.delete(token);
+    this.activePlaceToken.delete(placeId);
+  }
 
   async start(): Promise<GrantRunnerEndpoint> {
     if (this.endpoint) return this.endpoint;
@@ -57,6 +111,8 @@ export class GrantRunnerServer {
     const server = this.server;
     this.server = undefined;
     this.endpoint = undefined;
+    this.capabilities.clear();
+    this.activePlaceToken.clear();
     await server?.close();
   }
 
@@ -69,8 +125,17 @@ export class GrantRunnerServer {
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(body));
     };
-    if (request.headers.authorization !== `Bearer ${token}`) {
-      send(401, { error: 'grant runner token required' });
+    const authHeader = request.headers.authorization;
+    const bearer = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7)
+      : undefined;
+    const capability = bearer ? this.capabilities.get(bearer) : undefined;
+    if (!capability && (this.options?.requireCapability || bearer !== token)) {
+      send(401, {
+        error: this.options?.requireCapability
+          ? 'capability expired or revoked'
+          : 'grant runner token required',
+      });
       return;
     }
     if (
@@ -94,20 +159,50 @@ export class GrantRunnerServer {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      const placeId = request.url === '/run' ? body.roomId : body.placeId;
+      const requestedPlaceId = request.url === '/run' ? body.roomId : body.placeId;
+      if (capability) {
+        // Capability-bound endpoint: never trust a caller-supplied place, invocation,
+        // reset generation, or agent identity to cross boundaries.
+        if (typeof requestedPlaceId === 'string' && requestedPlaceId && requestedPlaceId !== capability.placeId) {
+          finish(403, { error: 'capability is bound to another place' });
+          return;
+        }
+        if (typeof body.invocationId === 'string' && body.invocationId !== capability.invocationId) {
+          finish(403, { error: 'capability invocation mismatch' });
+          return;
+        }
+        const resetHeader = request.headers['x-beeline-place-reset'];
+        const normalizedReset = Array.isArray(resetHeader) ? resetHeader[0] : resetHeader;
+        if (normalizedReset && capability.resetId !== normalizedReset) {
+          finish(403, { error: 'session reset revoked capability' });
+          return;
+        }
+        if (
+          request.url === '/session' &&
+          body.action === 'operation' &&
+          body.input &&
+          typeof body.input === 'object' &&
+          typeof (body.input as Record<string, unknown>).agentId === 'string' &&
+          (body.input as Record<string, unknown>).agentId !== capability.agentId
+        ) {
+          finish(403, { error: 'capability agent mismatch' });
+          return;
+        }
+      }
+      const placeId = capability ? capability.placeId : requestedPlaceId;
       if (typeof placeId === 'string' && this.currentSession &&
           !this.currentSession(placeId, request.headers['x-beeline-place-reset']))
         throw new Error('this daemon is not serving that chat');
       if (request.url === '/session') {
-        if (!this.session || typeof body.placeId !== 'string')
+        if (!this.session || typeof placeId !== 'string')
           throw new Error('Session tools unavailable');
-        finish(200, await this.session(body.placeId, body));
+        finish(200, await this.session(placeId, body, capability));
       } else if (request.url === '/workspace') {
-        if (!this.workspace || typeof body.placeId !== 'string')
+        if (!this.workspace || typeof placeId !== 'string')
           throw new Error('workspace is unavailable here');
         finish(200, {
           text: await this.workspace(
-            body.placeId,
+            placeId,
             typeof body.parentRoomId === 'string' ? body.parentRoomId : undefined,
           ),
         });
@@ -115,7 +210,7 @@ export class GrantRunnerServer {
         finish(
           200,
           await this.runner.run(
-            { roomId: body.roomId, argv: body.argv, stdin: body.stdin, secrets: body.secrets },
+            { roomId: placeId, argv: body.argv, stdin: body.stdin, secrets: body.secrets },
             (output) => frame({ type: 'output', ...output }),
           ),
         );

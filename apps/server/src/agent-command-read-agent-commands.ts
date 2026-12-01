@@ -1,9 +1,9 @@
 import { connectorHostAcceptedSql } from './rooms-mcp-delivery.js';
 import { legacyMessageBody } from './messaging-cutover.js';
 import { publicMentionCommandSql } from './owed-mentions.js';
-import type { AgentCommand,AgentPlaceReset,RoomInboxResult } from '@beeline/api-contract/daemon';
+import type { AgentCommand,AgentPlaceReset,CornerListResult,OpenBacklogTask,RoomInboxResult } from '@beeline/api-contract/daemon';
 import { OPERATOR_OWNER_ID } from '@beeline/api-contract/daemon';
-import { isResumeKind } from '@beeline/api-contract/phone';
+import { cornerShortTitle, isResumeKind } from '@beeline/api-contract/phone';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import { CommandRow,createAgentCommand } from './agent-command.js';
@@ -11,10 +11,29 @@ import { checkFailureLogBody,reportedHeadBody } from './github-event-body.js';
 import { advanceCorner } from './corner-lifecycle.js';
 import { cornerLifecycleSql } from './corner-github-cache.js';
 import { currentIdleReportSql } from './corner-idle.js';
+import { cornerObjectiveSql } from './corner-objective.js';
+import { cornerImplementerSql, cornerOwnerSql } from './corner-worker.js';
 import type { SqlDatabase } from './database.js';
 import { deliveredTranscriptIdSql } from './message-route.js';
 import { savedScheduleCommand } from './scheduled-command-authority.js';
 import { readAgentPlaceResets } from './agent-place-reset.js';
+
+const AUTHORITATIVE_FETCH_REASONS = new Set([
+  'corner_review_dispatch',
+  'corner_review_needed',
+  'corner_merge_conflict',
+  'corner_land',
+  'corner_merge_refused',
+  'corner_check',
+]);
+
+const AUTHORITATIVE_FETCH_EVENTS = new Set([
+  'check-passed',
+  'check-failed',
+  'merge-conflict',
+  'review-requested',
+  'pr-ready',
+]);
 
 type ReviewRollup = Pick<CornerLifecycleView, 'checks' | 'checksSummary'>;
 
@@ -47,7 +66,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
   return db.query<CommandRow & { parent_room_id: string | null; room_name: string | null;
     return_room_name: string | null; offline_seconds: number | null; operator_agent:boolean;
     selected_model: string | null; selected_effort: string | null; fast_mode: boolean | null;
-    review_rollup: ReviewRollup | null; delivered_message_id: string | null }>(
+    review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null }>(
     `WITH queued AS MATERIALIZED (
        SELECT * FROM agent_commands WHERE agent_id=$1 AND ($2::text IS NULL OR room_id::text=$2) AND state='pending' AND action<>'restart'
      ), obsolete AS MATERIALIZED (
@@ -88,8 +107,15 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
        room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,
        agent.owner_id='${OPERATOR_OWNER_ID}' operator_agent,
        agent.selected_model,agent.selected_effort,agent.fast_mode,
-       CASE WHEN review.corner_id IS NOT NULL THEN jsonb_build_object(
-         'checks',review.lifecycle->'checks','checksSummary',review.lifecycle->'checksSummary') END review_rollup,
+       CASE WHEN item.reason='corner_review_dispatch' AND corner_cache.corner_id IS NOT NULL
+         AND corner_cache.lifecycle->'pr'->>'headSha'=item.review_context->>'headSha'
+         AND corner_cache.lifecycle->'pr'->'number'=item.review_context->'pullRequest'
+         THEN jsonb_build_object(
+           'checks',corner_cache.lifecycle->'checks','checksSummary',corner_cache.lifecycle->'checksSummary') END review_rollup,
+       CASE WHEN room.parent_id IS NOT NULL THEN COALESCE(
+         NULLIF(item.review_context->>'headSha',''),
+         NULLIF(corner_cache.lifecycle->'pr'->>'headSha','')
+       ) END observed_head_sha,
        CASE WHEN item.created_at<=connection.connected_at THEN
          EXTRACT(EPOCH FROM connection.connected_at-connection.offline_since)::double precision END offline_seconds
      FROM queued item
@@ -97,9 +123,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
      LEFT JOIN rooms return_room ON return_room.id=COALESCE(item.return_room_id,item.room_id)
      LEFT JOIN agent_connections connection ON connection.agent_id=item.agent_id
      LEFT JOIN agents agent ON agent.agent_id=item.agent_id
-     LEFT JOIN corner_github_cache review ON item.reason='corner_review_dispatch' AND review.corner_id=item.room_id
-       AND review.lifecycle->'pr'->>'headSha'=item.review_context->>'headSha'
-       AND review.lifecycle->'pr'->'number'=item.review_context->'pullRequest'
+     LEFT JOIN corner_github_cache corner_cache ON room.parent_id IS NOT NULL AND corner_cache.corner_id=item.room_id
      WHERE NOT EXISTS(SELECT 1 FROM retired WHERE retired.id=item.id)
        AND NOT ${connectorHostAcceptedSql('item')}
        ${wakeSource}
@@ -124,6 +148,118 @@ export function staleReviewWakeSql(item: string): string {
         AND approval.pull_request_number=(${item}.review_context->>'pullRequest')::int)))`;
 }
 
+/** Batch active thread summaries across places in one SQL round-trip. */
+async function readBatchedActiveThreads(
+  db: SqlDatabase,
+  placeIds: readonly string[],
+  agentId: string,
+): Promise<Map<string, CornerListResult>> {
+  const result = new Map<string, CornerListResult>(placeIds.map((id) => [id, { corners: [] }]));
+  if (!placeIds.length) return result;
+  const rows = await db.query<{
+    place_id: string;
+    id: string;
+    parent_id: string;
+    created_by: string | null;
+    archived: boolean;
+    closed_at: Date | null;
+    lifecycle: CornerLifecycleView;
+    name: string;
+    objective: string;
+  }>(
+    `WITH requested AS (SELECT DISTINCT unnest($1::uuid[]) AS place_id)
+     SELECT req.place_id,r.id,r.parent_id,r.name,r.archived_at closed_at,${cornerObjectiveSql('r')} objective,${cornerLifecycleSql('f.corner_id')},
+            COALESCE(${cornerOwnerSql('r.id')},r.created_by) created_by,
+            r.archived_at IS NOT NULL archived
+     FROM requested req
+     JOIN rooms r ON (r.parent_id=req.place_id OR (EXISTS(SELECT 1 FROM rooms dm WHERE dm.id=req.place_id AND dm.direct_participants IS NOT NULL)
+       AND EXISTS(SELECT 1 FROM memberships target WHERE target.room_id=r.parent_id AND target.identity_id=$2 AND target.removed_at IS NULL)))
+     JOIN corner_facts f ON f.corner_id=r.id
+     WHERE r.archived_at IS NULL AND COALESCE(f.machine->>'backlog','false')<>'true'
+       AND EXISTS(
+         SELECT 1 FROM memberships m
+         WHERE m.room_id=COALESCE(r.parent_id,r.id) AND m.identity_id=$2 AND m.removed_at IS NULL)`,
+    [placeIds, agentId],
+  );
+  for (const row of rows.rows) {
+    const entry = result.get(row.place_id);
+    if (!entry) continue;
+    (entry.corners as Array<CornerListResult['corners'][number]>).push({
+      cornerId: row.id,
+      parentRoomId: row.parent_id,
+      createdBy: row.created_by ?? agentId,
+      archived: row.archived,
+      ...(row.closed_at ? { closedAt: Math.floor(new Date(row.closed_at).getTime() / 1_000) } : {}),
+      ...(row.lifecycle?.pr?.number ? { pullRequestNumber: row.lifecycle.pr.number } : {}),
+      ...(row.lifecycle?.pr?.mergeCommitSha ? { mergeCommitSha: row.lifecycle.pr.mergeCommitSha } : {}),
+      name: row.name,
+      objective: row.objective,
+    });
+  }
+  return result;
+}
+
+/** Batch bounded open backlog tasks across places while preserving per-place limit and viewer scope. */
+async function readBatchedOpenBacklogTasks(
+  db: SqlDatabase,
+  placeIds: readonly string[],
+  agentId: string,
+  limit = 15,
+): Promise<Map<string, OpenBacklogTask[]>> {
+  const result = new Map<string, OpenBacklogTask[]>(placeIds.map((id) => [id, []]));
+  if (!placeIds.length) return result;
+  const rows = await db.query<{
+    place_id: string;
+    id: string;
+    chat_name: string;
+    name: string;
+    objective: string;
+    assignee_handle: string | null;
+    assignee_name: string | null;
+  }>(
+    `WITH chats AS (
+       SELECT r.id AS place_id,r.workspace_id,r.name FROM rooms r
+       JOIN room_access a ON a.room_id=r.id AND a.identity_id=$2 AND a.removed_at IS NULL
+       WHERE r.id=ANY($1::uuid[]) AND r.parent_id IS NULL AND r.direct_participants IS NULL AND r.archived_at IS NULL
+     ), backlog_rows AS (
+       SELECT chat.place_id,w.id,chat.name chat_name,COALESCE(w.title,chat.name) name,COALESCE(w.objective,'') objective,
+         w.assignee_id,w.updated_at,chat.workspace_id
+       FROM chats chat
+       JOIN work_items w ON w.room_id=chat.place_id AND w.source_message_id IS NULL
+         AND (w.state='backlog' OR w.state IS NULL)
+       UNION ALL
+       SELECT chat.place_id,t.id::text id,chat.name chat_name,t.name,COALESCE(NULLIF(${cornerObjectiveSql('t')},''),w.objective,'') objective,
+         COALESCE(w.assignee_id,${cornerImplementerSql('f', 't')}) assignee_id,
+         GREATEST(w.updated_at,t.created_at) updated_at,chat.workspace_id
+       FROM chats chat
+       JOIN rooms t ON t.parent_id=chat.place_id AND t.archived_at IS NULL
+       JOIN corner_facts f ON f.corner_id=t.id AND f.locked IS NOT TRUE AND f.machine->>'backlog'='true'
+       LEFT JOIN work_items w ON w.id=t.id::text
+     ), ranked AS (
+       SELECT b.*,ROW_NUMBER() OVER (PARTITION BY b.place_id ORDER BY b.updated_at DESC,b.id) AS rn
+       FROM backlog_rows b
+     )
+     SELECT r.place_id,r.id,r.chat_name,r.name,r.objective,
+       CASE WHEN r.assignee_id IS NOT NULL THEN beeline_workspace_handle(r.assignee_id,r.workspace_id) END assignee_handle,
+       assignee.name assignee_name
+     FROM ranked r
+     LEFT JOIN identities assignee ON assignee.id=r.assignee_id
+     WHERE r.rn<=$3
+     ORDER BY r.place_id,r.rn`,
+    [placeIds, agentId, limit],
+  );
+  for (const row of rows.rows) {
+    result.get(row.place_id)?.push({
+      id: row.id,
+      title: cornerShortTitle(row.chat_name, row.name, row.id),
+      ...(row.objective ? { objective: row.objective } : {}),
+      ...(row.assignee_handle ? { assigneeHandle: row.assignee_handle } : {}),
+      ...(row.assignee_name ? { assigneeName: row.assignee_name } : {}),
+    });
+  }
+  return result;
+}
+
 /** Every current pending item in one agent's queue, in append order.
  * Membership belongs to insertion and publication; accepted requests stay owed. */
 export async function readAgentCommands(
@@ -133,15 +269,10 @@ export async function readAgentCommands(
 ): Promise<{ commandProtocol: 2; commands: AgentCommand[]; resets?: AgentPlaceReset[] }> {
   const resets = await readAgentPlaceResets(db,agentId,roomId);
   const rows = await readAgentQueueRows(db,agentId,{roomId});
-  // Loaded here: a static import closes a module cycle through the migrations.
-  const [{ daemonCorners }, { readOpenBacklogTasks }] = await Promise.all([
-    import('./daemon/corner-reads.js'),
-    import('./work-board.js'),
-  ]);
   const placeIds = [...new Set(rows.rows.map(item => item.parent_room_id ?? item.room_id))];
   const [threads, tasks] = await Promise.all([
-    Promise.all(placeIds.map(async placeId => [placeId, await daemonCorners({ database: db }, placeId, agentId, true)] as const)).then(entries => new Map(entries)),
-    Promise.all(placeIds.map(async placeId => [placeId, await readOpenBacklogTasks(db, placeId, agentId, 15)] as const)).then(entries => new Map(entries)),
+    readBatchedActiveThreads(db, placeIds, agentId),
+    readBatchedOpenBacklogTasks(db, placeIds, agentId, 15),
   ]);
   return {
     commandProtocol: 2,
@@ -161,6 +292,13 @@ export async function readAgentCommands(
         conversationContext: [blockGuidance, source.conversationContext].filter(Boolean).join('\n\n'),
         ...(source.conversationWindow ? { conversationWindow: `${blockGuidance}\n\n${source.conversationWindow}` } : {}),
       } : {};
+      const requiresAuthoritativeFetch = Boolean(
+        item.parent_room_id && (
+          AUTHORITATIVE_FETCH_REASONS.has(item.reason) ||
+          AUTHORITATIVE_FETCH_EVENTS.has(source.systemEvent?.kind ?? '') ||
+          Boolean(item.review_context?.headSha)
+        ),
+      );
       return {
         ...(item.offline_seconds != null ? { offlineSeconds: Math.max(0, item.offline_seconds) } : {}),
         ...(item.selected_model || item.selected_effort || item.fast_mode != null ? { modelSelection: {
@@ -174,6 +312,8 @@ export async function readAgentCommands(
         ...(item.room_name ? { roomName: item.room_name } : {}),
         ...(item.return_room_name ? { returnRoomName: item.return_room_name } : {}),
         ...(item.parent_room_id ? {parentRoomId:item.parent_room_id} : {}),
+        ...(item.observed_head_sha ? { observedHeadSha: item.observed_head_sha } : {}),
+        ...(requiresAuthoritativeFetch ? { requiresAuthoritativeFetch: true } : {}),
         agentId: item.agent_id, createdAt, sourceMessageId: source.id,
         from: source.route?.from ?? item.private_payload?.route?.from ?? {agent:source.authorId,
           place:item.private_payload?.fromRoomId ?? item.room_id},

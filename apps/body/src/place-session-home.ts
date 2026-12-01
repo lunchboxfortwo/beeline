@@ -46,16 +46,29 @@ export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> 
   await prepareGitHubLaunchers(input);
 }
 
+const cachedBinaryPaths = new Map<string, Promise<string | undefined>>();
+
+/** Resolve a host binary once per daemon boot (keyed by PATH), avoiding per-turn `which` spawns. */
+export function resolveHostBinary(name: string, pathEnv = process.env.PATH ?? ''): Promise<string | undefined> {
+  const key = `${name}\0${pathEnv}`;
+  const cached = cachedBinaryPaths.get(key);
+  if (cached) return cached;
+  const lookup = runOwnedFile('which', [name])
+    .then((result) => String(result.stdout).trim() || undefined)
+    .catch(() => undefined);
+  cachedBinaryPaths.set(key, lookup);
+  return lookup;
+}
+
 /** Install the corner's git and gh wrappers in its agent home. */
 export async function prepareGitHubLaunchers(input: PlaceHomeInput): Promise<void> {
   const { config, parentRoomId, placeId } = input;
   const homeRoot = input.privateHomeRoot() ?? config.agentHomeRoot;
   if (parentRoomId && config.runtimeConfigPath && homeRoot) {
-    const which = (name: string) =>
-      runOwnedFile('which', [name])
-        .then((result) => String(result.stdout).trim())
-        .catch(() => undefined);
-    const gitBinary = await which('git');
+    const [gitBinary, ghBinary] = await Promise.all([
+      resolveHostBinary('git'),
+      resolveHostBinary('gh'),
+    ]);
     if (!gitBinary) throw new Error('git is not installed');
     await installCornerGitHubWrappers({
       root: homeRoot,
@@ -64,7 +77,7 @@ export async function prepareGitHubLaunchers(input: PlaceHomeInput): Promise<voi
       cornerId: placeId,
       cliEntrypoint: process.argv[1]!,
       gitBinary,
-      ghBinary: await which('gh'),
+      ghBinary,
       featureBranch:
         input.resources.context.restore?.featureBranch ??
         `feature/corner-${placeId.replaceAll('-', '').slice(0, 12)}`,
@@ -82,6 +95,8 @@ export async function refreshFeatureBranch(input: {
   readonly placeId: string;
   readonly parentRoomId?: string;
   readonly resources: SessionResources;
+  readonly observedHeadSha?: string;
+  readonly requiresAuthoritativeFetch?: boolean;
 }): Promise<string | undefined> {
   const { parentRoomId, placeId, api, folder } = input;
   if (!parentRoomId || !existsSync(resolve(folder, '.git'))) return undefined;
@@ -89,16 +104,20 @@ export async function refreshFeatureBranch(input: {
     input.resources.context.restore?.featureBranch ??
     `feature/corner-${placeId.replaceAll('-', '').slice(0, 12)}`;
   try {
-    const remote = (await runOwnedFile('git', ['-C', folder, 'remote', 'get-url', 'origin'])).stdout
-      .toString()
-      .trim();
-    const env = remote.startsWith('file://')
-      ? undefined
-      : githubGitEnv((await api.execute('getRoomGitHubToken', { roomId: parentRoomId })).token);
     await syncCornerBranch({
       worktreePath: folder,
       featureBranch: branch,
-      ...(env ? { env } : {}),
+      ...(input.observedHeadSha ? { observedHeadSha: input.observedHeadSha } : {}),
+      ...(input.requiresAuthoritativeFetch ? { requiresAuthoritativeFetch: true } : {}),
+      resolveEnv: async () => {
+        const remote = (await runOwnedFile('git', ['-C', folder, 'remote', 'get-url', 'origin']))
+          .stdout
+          .toString()
+          .trim();
+        return remote.startsWith('file://')
+          ? undefined
+          : githubGitEnv((await api.execute('getRoomGitHubToken', { roomId: parentRoomId })).token);
+      },
     });
     return undefined;
   } catch (error) {

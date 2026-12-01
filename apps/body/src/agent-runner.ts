@@ -1,15 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentCommand, AgentInvocation, AgentPlaceReset } from '@beeline/api-contract/daemon';
-import { isBackgroundCommand } from '@beeline/api-contract/daemon';
+import { rm } from 'node:fs/promises';
+import { encodeArtifactTitleHeader, isBackgroundCommand, type AgentCommand, type AgentInvocation, type AgentPlaceReset } from '@beeline/api-contract/daemon';
 import { dirname, resolve } from 'node:path';
 import { HostPlaces, resolveSessionIdleMs } from './agent-process.js';
-import { answer } from './wait.js';
+import { answer, ask } from './wait.js';
 import { AnswerStore, type StoredAnswer } from './answer-store.js';
 import { writePrivateFileAtomically } from './atomic-private-file.js';
+import { startHostedBrowserShare } from './browser-share-host.js';
+import type { ChromiumPage } from './browser-share.js';
 import type { BodyConfig } from './config.js';
 import { captureConnectionUsage, ConnectorUsageRecorder } from './connector-runner.js';
 import { DaemonApiError, isAgentRemovedError, type DaemonApiClient } from './daemon-api-client.js';
-import { GrantCommandRunner, GrantRunnerServer, type GrantRunnerEndpoint } from './grant-runner.js';
+import {
+  GrantCommandRunner,
+  GrantRunnerServer,
+  type GrantRunnerEndpoint,
+  type HostMcpRole,
+} from './grant-runner.js';
 import { mergeHarnessTurnMetrics } from './harness-turn-tokens.js';
 import type { StorageRoomState } from './helper-storage.js';
 import { openRouterRoutingCacheDir } from './openrouter-routing.js';
@@ -30,6 +37,7 @@ function isCancelledTurn(error: unknown): boolean {
 
 interface Place {
   session: PlaceSession;
+  capabilityFile: string;
   retirement: AbortController;
   resetId?: string;
   waiting: AgentCommand[];
@@ -84,7 +92,6 @@ export class AgentRunner {
   private readonly grantRunner: GrantCommandRunner;
   private readonly grantRunnerServer: GrantRunnerServer;
   private grantEndpoint?: Promise<GrantRunnerEndpoint | undefined>;
-  private endpoint?: GrantRunnerEndpoint;
   private latest: readonly AgentCommand[] = [];
   private stopped = false;
   private removalReads = 0;
@@ -122,20 +129,71 @@ export class AgentRunner {
           placeId,
           ...(parentRoomId ? { parentRoomId } : {}),
         }),
-      async (placeId, input) => {
+      async (placeId, input, capability) => {
         const place = this.places.get(placeId);
         if (!place) throw new Error('This place has no live session');
         const { session } = place;
+        if (capability && session.currentInvocation && session.currentInvocation.id !== capability.invocationId)
+          throw new Error('capability invocation expired');
         if (input.action === 'operation') {
           const { operation } = input;
+          if (typeof operation !== 'string' || !operation) throw new Error('operation is required');
+          const activeInvocation = capability
+            ? { id: capability.invocationId, requestId: capability.requestId }
+            : session.currentInvocation;
           const authority = operation === 'message' ? { resetId: place.resetId ?? null }
-            : (operation === 'postRoomMessage' || operation === 'approveCornerMerge') && session.currentInvocation
-              ? { invocation: session.currentInvocation } : {};
-          return options.daemonApi.execute(
-            operation as keyof import('@beeline/api-contract/daemon').DaemonOperationMap,
-            { ...input.input as Record<string, unknown>, ...authority } as never,
-            typeof input.commandId === 'string' ? input.commandId : undefined,
+            : (operation === 'postRoomMessage' || operation === 'approveCornerMerge') && activeInvocation
+              ? { invocation: activeInvocation } : {};
+          try {
+            return await options.daemonApi.execute(
+              operation as keyof import('@beeline/api-contract/daemon').DaemonOperationMap,
+              { ...(input.input as Record<string, unknown>), ...authority } as never,
+              typeof input.commandId === 'string' ? input.commandId : undefined,
+            );
+          } catch (error) {
+            if (error instanceof DaemonApiError)
+              throw new Error(`daemon operation ${operation} failed (${error.status}: ${error.code})`);
+            throw error;
+          }
+        }
+        if (input.action === 'uploadArtifact') {
+          if (typeof input.bytesBase64 !== 'string' || typeof input.mime !== 'string' || typeof input.title !== 'string')
+            throw new Error('artifact upload requires bytesBase64, mime, and title');
+          const connection = options.daemonApi.connection();
+          const bytes = Buffer.from(input.bytesBase64, 'base64');
+          const response = await ask(
+            { url: new URL('/v1/daemon/artifacts', `${connection.baseUrl}/`) },
+            {
+              method: 'POST',
+              headers: {
+                authorization: `Bearer ${connection.daemonToken}`,
+                ...(typeof input.commandId === 'string' ? { 'x-beeline-command-id': input.commandId } : {}),
+                'content-type': input.mime,
+                'x-artifact-title': encodeArtifactTitleHeader(input.title),
+                'x-beeline-helper-version': connection.helperVersion || 'v0.0.0',
+              },
+              body: bytes,
+            },
           );
+          if (!response.ok) {
+            const parsed = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+            const code = typeof parsed?.error === 'string' ? parsed.error : 'request_failed';
+            throw new Error(`artifact upload failed (${response.status}: ${code})`);
+          }
+          return await response.json();
+        }
+        if (input.action === 'startBrowserShare') {
+          const socketPath = this.baseConfig.browserShareHostSocket;
+          if (!socketPath) throw new Error('agent tool is missing host context: BEELINE_BROWSER_SHARE_HOST_SOCKET');
+          const connection = options.daemonApi.connection();
+          await startHostedBrowserShare(socketPath, {
+            page: input.page as ChromiumPage,
+            shareId: String(input.shareId ?? ''),
+            roomId: String(input.roomId ?? placeId),
+            serverBaseUrl: connection.baseUrl,
+            daemonToken: connection.daemonToken,
+          });
+          return { ok: true };
         }
         if (input.action === 'command') {
           const item = session.command(typeof input.requestId === 'string' ? input.requestId : undefined);
@@ -158,6 +216,7 @@ export class AgentRunner {
         const place = this.places.get(placeId);
         return place !== undefined && place.resetId === resetId;
       },
+      { requireCapability: true },
     );
     this.storage = new PlaceStorage({
       supervisorRoot: runtime.supervisorRoot,
@@ -217,22 +276,24 @@ export class AgentRunner {
     const placeId = item.roomId;
     const resetId = this.resetIds.get(placeId);
     const retirement = new AbortController();
+    const config = this.placeConfig(placeId, Boolean(item.parentRoomId));
+    const capabilityFile = resolve(config.workspaceRoot!, 'session-capability.json');
     const created: Place = {
       waiting: [],
+      capabilityFile,
       resetId,
       retirement,
       session: new PlaceSession({
         agent: this.agent,
         runtime: this.runtime,
-        config: this.placeConfig(placeId, Boolean(item.parentRoomId)),
+        config,
         api: this.options.daemonApi,
-        grantRunnerFile: resolve(dirname(this.configPath), 'session-tools.json'),
+        grantRunnerFile: capabilityFile,
         placeId,
         resetId,
         retirement: retirement.signal,
         ...(item.parentRoomId ? { parentRoomId: item.parentRoomId } : {}),
         workspaceId: this.runtime.communityId,
-        ...(this.endpoint ? { grantRunner: this.endpoint } : {}),
         onExit: () => this.sessionExited(placeId, created),
         cancelGrantedCommands: () => this.grantRunner.cancel(placeId),
       }),
@@ -259,6 +320,8 @@ export class AgentRunner {
         if (place) {
           clearTimeout(place.idleTimer);
           this.places.delete(roomId);
+          this.grantRunnerServer.revokeCapability(roomId);
+          void rm(place.capabilityFile, { force: true }).catch(() => undefined);
           this.grantRunner.unregister(roomId);
           place.retirement.abort();
           place.session.retire();
@@ -267,8 +330,12 @@ export class AgentRunner {
     for (const id of completed) this.completed.add(id);
     // A person stopped a run after its reply: the item is already done, so
     // queue absence cannot carry the Stop. Its closing receipt still follows.
-    for (const place of this.places.values())
-      if (place.running && stopped.includes(place.running.id)) place.session.cancel();
+    for (const [placeId, place] of this.places)
+      if (place.running && stopped.includes(place.running.id)) {
+        this.grantRunnerServer.revokeCapability(placeId);
+        void rm(place.capabilityFile, { force: true }).catch(() => undefined);
+        place.session.cancel();
+      }
     // An older serving image may still include a pending restart control.
     this.latest = commands.filter((item) => item.action !== 'restart');
     void this.restored
@@ -349,8 +416,11 @@ export class AgentRunner {
       if (state) this.archivePlace(state);
       if (this.places.get(item.roomId) === place && place.running === item &&
           !this.archived.has(item.roomId) && !this.answered.has(item.id) &&
-          !this.completed.has(item.id) && !this.latest.some(command => command.id === item.id))
+          !this.completed.has(item.id) && !this.latest.some(command => command.id === item.id)) {
+        this.grantRunnerServer.revokeCapability(item.roomId);
+        void rm(place.capabilityFile, { force: true }).catch(() => undefined);
         place.session.cancel();
+      }
     } finally {
       if (place.checkingRemoval === item) place.checkingRemoval = undefined;
     }
@@ -400,6 +470,31 @@ export class AgentRunner {
       });
       retirement.throwIfAborted();
       started = true;
+      const endpoint = await this.grantRunnerEndpoint();
+      if (endpoint && !this.archived.has(placeId) && !retirement.aborted) {
+        const role: HostMcpRole = !item.parentRoomId
+          ? 'room'
+          : place.session.resources?.context?.configuration?.isReviewer === true
+            ? 'reviewer'
+            : 'corner';
+        const cap = this.grantRunnerServer.mintCapability({
+          agentId: this.agent.publicKey,
+          placeId,
+          role,
+          invocationId: invocation.id,
+          requestId: item.turnRequestId,
+          ...(place.resetId ? { resetId: place.resetId } : {}),
+        });
+        await writePrivateFileAtomically(
+          place.capabilityFile,
+          JSON.stringify({ url: cap.url, token: cap.token, invocationId: invocation.id }),
+        );
+        if (this.archived.has(placeId) || retirement.aborted) {
+          this.grantRunnerServer.revokeCapability(placeId, invocation.id);
+          await rm(place.capabilityFile, { force: true }).catch(() => undefined);
+        }
+      }
+      retirement.throwIfAborted();
       const answer = await place.session.deliver(item, batch, invocation);
       retirement.throwIfAborted();
       place.turnStarted = undefined;
@@ -519,11 +614,13 @@ export class AgentRunner {
         }
       }
     } finally {
+      this.grantRunnerServer.revokeCapability(placeId, invocation.id);
       place.running = undefined;
       place.turnStarted = undefined;
       HostPlaces.leave(placeId);
       const state = this.archived.get(placeId);
       if (state && this.places.get(placeId) === place) void this.finishArchivedPlace(state, place);
+      else void rm(place.capabilityFile, { force: true }).catch(() => undefined);
     }
     if (started && !retirement.aborted) void this.pump(placeId);
   }
@@ -740,6 +837,8 @@ export class AgentRunner {
     const { roomId } = state;
     try {
       if (place) {
+        this.grantRunnerServer.revokeCapability(roomId);
+        await rm(place.capabilityFile, { force: true }).catch(() => undefined);
         this.grantRunner.cancel(roomId);
         await place.session.dispose();
         this.places.delete(roomId);
@@ -787,16 +886,9 @@ export class AgentRunner {
       onProgress?: (status: string, fault?: unknown) => void | Promise<void>;
     } = {},
   ): Promise<'aborted' | 'agent-removed'> {
-    void this.grantRunnerEndpoint()
-      .then(async (endpoint) => {
-        this.endpoint = endpoint;
-        if (endpoint)
-          await writePrivateFileAtomically(
-            resolve(dirname(this.configPath), 'session-tools.json'),
-            JSON.stringify(endpoint),
-          );
-      })
-      .catch((error) => console.warn('[body] session tools unavailable:', error));
+    void this.grantRunnerEndpoint().catch((error) =>
+      console.warn('[body] session tools unavailable:', error),
+    );
     this.options.daemonApi.subscribeQueue();
     let established = false;
     try {

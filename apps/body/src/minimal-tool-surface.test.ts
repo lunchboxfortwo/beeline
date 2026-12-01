@@ -7,8 +7,7 @@ import { Check } from 'typebox/value';
 import { institutionalMemoryKeywords } from '@beeline/api-contract/daemon';
 import { agentToolsFor, callAgentTool } from './read-only-mcp.js';
 import { advertisedAgentTool, normalizeAgentToolArgs, validateAdvertisedToolInput } from './read-only-mcp-open-poll.js';
-import { toolValidationSchema, type ToolDefinition } from './minimal-tool-surface.js';
-import { combinationSummary } from './minimal-tool-surface-repository-tools.js';
+import { combinationSummary, toolValidationSchema, type ToolDefinition } from './minimal-tool-surface.js';
 import { drawAvatarSkillMarkdown } from './draw-avatar-skill.js';
 import { beelineManagedSkills } from '@beeline/api-contract/beeline-guides';
 import { assembleSessionPrompt, PROMPT_SURFACES } from './prompt-assembly.js';
@@ -213,7 +212,7 @@ describe('Beeline tool surface across harnesses', () => {
         const body = JSON.parse(text || '{}') as Record<string, unknown>;
         received.push({ path: request.url ?? '', body });
         response.setHeader('content-type', 'application/json');
-        response.end(JSON.stringify(request.url === '/session'
+        response.end(JSON.stringify(request.url === '/session' && body.action === 'command'
           ? { roomId: 'room-1', requestId: body.requestId }
           : { paused: true, receipt: 'Paused fixture schedule' }));
       });
@@ -223,7 +222,7 @@ describe('Beeline tool surface across harnesses', () => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('BEELINE_')));
     const child = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('./read-only-mcp.ts', import.meta.url))], {
       env: { ...env, BEELINE_MCP_SURFACE: 'agent', BEELINE_NATIVE_IO_PROVEN: '1', BEELINE_DAEMON_ROOM_ID: 'room-1',
-        BEELINE_DAEMON_BASE_URL: url, BEELINE_DAEMON_TOKEN: 'fixture', BEELINE_GRANT_RUNNER_URL: url, BEELINE_GRANT_RUNNER_TOKEN: 'fixture' },
+        BEELINE_DAEMON_BASE_URL: url, BEELINE_GRANT_RUNNER_URL: url, BEELINE_GRANT_RUNNER_TOKEN: 'fixture' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     try {
@@ -238,9 +237,14 @@ describe('Beeline tool surface across harnesses', () => {
       const response = JSON.parse(stdout.trim()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
       expect(response.result.isError, response.result.content[0]?.text).not.toBe(true);
       expect(JSON.parse(response.result.content[0]!.text)).toMatchObject({ paused: true, receipt: 'Paused fixture schedule' });
-      expect(received.find(call => call.path === '/session')?.body).toMatchObject({ action: 'command', requestId: 'req-stdio' });
-      expect(received.find(call => call.path.endsWith('/setAgentWakePaused'))?.body)
-        .toMatchObject({ roomId: 'room-1', requestId: 'req-stdio', scheduleId: 'sched-1', paused: true });
+      expect(received.find(call => call.path === '/session' && call.body.action === 'command')?.body)
+        .toMatchObject({ action: 'command', requestId: 'req-stdio' });
+      expect(received.find(call => call.path === '/session' && call.body.action === 'operation')?.body)
+        .toMatchObject({
+          action: 'operation',
+          operation: 'setAgentWakePaused',
+          input: { roomId: 'room-1', requestId: 'req-stdio', scheduleId: 'sched-1', paused: true },
+        });
     } finally {
       child.kill();
       await new Promise(resolve => server.close(resolve));

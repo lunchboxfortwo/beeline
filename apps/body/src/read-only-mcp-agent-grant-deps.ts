@@ -12,6 +12,7 @@ import { startHostedBrowserShare } from "./browser-share-host.js";
 import { isOfferableConnectorKind, OFFERABLE_CONNECTOR_KINDS, CONNECTOR_OFFER_REASON_MAX_LENGTH } from "@beeline/api-contract/connector-offers";
 import { JsonObject, daemonExecute, stringArg, asObject, activeCommandContext, squireShareEndpoint, requiredEnv, connectorOfferDepsFromEnv } from './read-only-mcp.js';
 import { agentScheduleRoomId, resolveAttachPath } from './read-only-mcp-download-attachment.js';
+import { sessionToolRequest } from './session-tool-connection.js';
 
 
 
@@ -451,11 +452,21 @@ export async function shareBrowser(args: JsonObject): Promise<string> {
   });
   console.error(`[computer-share] card published ms=${Date.now() - startedAt}`);
   try {
-    await startHostedBrowserShare(requiredEnv('BEELINE_BROWSER_SHARE_HOST_SOCKET'), {
-      page, shareId: String(result.id), roomId: context.roomId,
-      serverBaseUrl: requiredEnv('BEELINE_DAEMON_BASE_URL'),
-      daemonToken: requiredEnv('BEELINE_DAEMON_TOKEN'),
-    });
+    if (process.env.BEELINE_GRANT_RUNNER_FILE || process.env.BEELINE_GRANT_RUNNER_URL) {
+      await sessionToolRequest('/session', {
+        placeId: process.env.BEELINE_DAEMON_CORNER_ID || requiredEnv('BEELINE_DAEMON_ROOM_ID'),
+        action: 'startBrowserShare',
+        page,
+        shareId: String(result.id),
+        roomId: context.roomId,
+      });
+    } else {
+      await startHostedBrowserShare(requiredEnv('BEELINE_BROWSER_SHARE_HOST_SOCKET'), {
+        page, shareId: String(result.id), roomId: context.roomId,
+        serverBaseUrl: requiredEnv('BEELINE_DAEMON_BASE_URL'),
+        daemonToken: requiredEnv('BEELINE_DAEMON_TOKEN'),
+      });
+    }
   } catch (error) {
     await daemonExecute('endComputerSession', { roomId: context.roomId, sessionId: page.id });
     throw error;
