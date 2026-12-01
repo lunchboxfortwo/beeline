@@ -40,7 +40,10 @@ export function fileLineRelaxations(root, base, head, ref) {
   const rule = head.rules.find(rule => rule.id === was.id);
   if (!rule) return ['file line rule removed'];
   const errors = [];
-  for (const key of ['kind', 'scope', 'limit', 'generated'])
+  for (const key of ['kind', 'scope', 'limit'])
     if (JSON.stringify(was[key]) !== JSON.stringify(rule[key])) errors.push(`file line rule ${key} changed`);
+  const allowed = new Set(was.generated ?? []);
+  if ((rule.generated ?? []).some(file => !allowed.has(file)))
+    errors.push('file line rule generated changed');
   return errors;
 }
