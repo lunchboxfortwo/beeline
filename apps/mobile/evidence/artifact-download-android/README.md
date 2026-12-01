@@ -8,10 +8,10 @@ Before build (fixture APK sha256 `c25b82e8…87e2`, app code at `a01a669`): tapp
 
 ## Demonstrated
 
-After build (fixture APK sha256 `20e876ac…3db9`):
+After build (fixture APK sha256 `d691bada…b018`):
 - While the file is fetched and saved, Download shows a spinner and is disabled (`after-busy.png`, captured on the previous build `2ce858d0…3e2a`, which has the same viewer code). A second tap during that time made no second request.
 - The first save opens the system folder picker. Android refuses the Download folder itself, so the proof made `Download/Beeline` and picked it.
 - The file was saved as `Download/Beeline/build.zip` (3145728 bytes).
-- A second Download went straight to that folder without the picker. Android named it `build (1).zip`, and the viewer said "Saved build (1).zip" (`after-saved.png`).
+- A second Download went straight to that folder without the picker. Android named it `build (1).zip`. The viewer read that name from the folder's display names and said "Saved build (1).zip" (`after-saved.png`; the shared emulator was in dark mode by then).
 
 A percent is not shown. Showing one would need a streaming fetch, which is a new phone network channel, and lunchboxfortwo declined it.
