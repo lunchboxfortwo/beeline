@@ -75,8 +75,6 @@ export type RoomMessagePresentation = {
   cornerSwipeEnabled?: boolean;
   /** This row's proposal choices accept a tap. Absent when the row is not a proposal. */
   cornerProposalEnabled?: boolean;
-  /** Row carries a live raster inside the opening `[anchor - 4 .. anchor + 4]` warm slice. */
-  openingRasterWarm?: boolean;
 };
 
 /** Only the newest row in each visible consecutive failure run owns its action. */

@@ -64,9 +64,10 @@ it('downloads a roughly 500 KB agent image without a thumbnail for the phone art
     expect(Buffer.from(await response.arrayBuffer()).equals(bytes)).toBe(true);
     host = await phoneArtifactHost(VIEWER, origin);
     host.phone.host.operation = operation;
-    const image = await host.phone.artifactImageSource({ ...attachment, name: 'canyon.png', kind: 'artifact' }, { preview: true });
-    expect(image).toEqual({ uri: 'file:///synthetic/image.png' });
-    expect(await host.phone.artifactLocalUri({ ...attachment, name: 'canyon.png', kind: 'artifact' })).toBe(image.uri);
+    const directUrl = host.phone.artifactMediaUrl({ ...attachment, name: 'canyon.png', kind: 'artifact' });
+    expect(directUrl).toBe(`${origin}/v1/media/${id}`);
+    const localUri = await host.phone.artifactLocalUri({ ...attachment, name: 'canyon.png', kind: 'artifact' });
+    expect(localUri).toBe('file:///synthetic/image.png');
     expect(host.phone.host.requests).toEqual([`${origin}/v1/media/${id}`]);
     expect(Buffer.from([...host.phone.host.bytes.values()][0] as Uint8Array).equals(bytes)).toBe(true);
     expect(await sharp(Buffer.from([...host.phone.host.bytes.values()][0] as Uint8Array)).metadata()).toMatchObject({ width: 512, height: 331 });

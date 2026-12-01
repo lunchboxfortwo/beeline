@@ -9,7 +9,17 @@ import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_MESSAGE_LIMIT } from '@beeline/api-con
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { subscribePhoneLiveEvents } from '@/sync/transport/phone-live-events';
 import { mergeAgentPresence, mergeAgentPresenceBatch, type RoomAgentPresence } from './agent-presence';
+import { sharedChatLinkStore } from './chat-link-store';
 import { identityScope } from './identity-records';
+import {
+  clearRoomCoverageWatermark,
+  clearRoomWatermarkPurge,
+  markRoomWatermarkPurged,
+  readRoomCoverageWatermark,
+  recordRoomCoverageWatermark,
+  setActiveWatermarkScopeReader,
+} from './room-coverage-watermark';
+export { clearRoomCoverageWatermark, readRoomCoverageWatermark, recordRoomCoverageWatermark };
 import {
   offerRoomTurns,
   selectRoomViewRecords,
@@ -31,8 +41,8 @@ type RoomDeltaJournalEntry = {
   readonly address: SurfaceCacheAddress;
   readonly generation: number;
   readonly lifecycleEpoch: number;
-  messages: Map<string, RoomViewMessage>;
-  turns: Map<string, RoomViewAgentTurn>;
+  messages: Map<string, { value: RoomViewMessage; stamp: number }>;
+  turns: Map<string, { value: RoomViewAgentTurn; stamp: number }>;
   readCursor?: { value: NonNullable<RoomView['viewer']['readCursor']>; stamp: number };
   pendingAgentCommands?: { value: NonNullable<RoomView['pendingAgentCommands']>; stamp: number };
   version: number;
@@ -153,27 +163,27 @@ function touchJournalEntry(
   return entry;
 }
 
-function recordJournalMessage(entry: RoomDeltaJournalEntry, message: RoomViewMessage): void {
+function recordJournalMessage(entry: RoomDeltaJournalEntry, message: RoomViewMessage, stamp: number): void {
   const held = entry.messages.get(message.id);
-  if (held && (held.version ?? 0) > (message.version ?? 0)) return;
-  entry.messages.set(message.id, message);
+  if (held && (held.value.version ?? 0) > (message.version ?? 0)) return;
+  entry.messages.set(message.id, { value: message, stamp });
   if (entry.messages.size > ROOM_VIEW_MESSAGE_LIMIT) {
     const kept = [...entry.messages.values()]
-      .sort(compareMessages)
+      .sort((a, b) => compareMessages(a.value, b.value))
       .slice(-ROOM_VIEW_MESSAGE_LIMIT);
-    entry.messages = new Map(kept.map((row) => [row.id, row]));
+    entry.messages = new Map(kept.map((row) => [row.value.id, row]));
   }
 }
 
-function recordJournalTurn(entry: RoomDeltaJournalEntry, turn: RoomViewAgentTurn): void {
+function recordJournalTurn(entry: RoomDeltaJournalEntry, turn: RoomViewAgentTurn, stamp: number): void {
   const held = entry.turns.get(turn.agentPubkey);
-  if (held?.version !== undefined && turn.version !== undefined && held.version > turn.version) return;
-  entry.turns.set(turn.agentPubkey, turn);
+  if (held?.value.version !== undefined && turn.version !== undefined && held.value.version > turn.version) return;
+  entry.turns.set(turn.agentPubkey, { value: turn, stamp });
   if (entry.turns.size > ROOM_VIEW_AGENT_LIMIT) {
     const kept = [...entry.turns.values()]
-      .sort((a, b) => b.createdAt - a.createdAt || a.agentPubkey.localeCompare(b.agentPubkey))
+      .sort((a, b) => b.value.createdAt - a.value.createdAt || a.value.agentPubkey.localeCompare(b.value.agentPubkey))
       .slice(0, ROOM_VIEW_AGENT_LIMIT);
-    entry.turns = new Map(kept.map((row) => [row.agentPubkey, row]));
+    entry.turns = new Map(kept.map((row) => [row.value.agentPubkey, row]));
   }
 }
 
@@ -199,7 +209,8 @@ function applyJournalEntryToView(view: RoomView, entry: RoomDeltaJournalEntry, v
   if (entry.messages.size > 0) {
     const byId = new Map(next.messages.map((row) => [row.id, row]));
     let changed = false;
-    for (const [id, message] of entry.messages) {
+    for (const [id, { value: message, stamp }] of entry.messages) {
+      if (viewStamp > 0 && stamp <= viewStamp) continue;
       const held = byId.get(id);
       if (held && (held.version ?? 0) > (message.version ?? 0)) continue;
       if (held !== message) {
@@ -217,7 +228,8 @@ function applyJournalEntryToView(view: RoomView, entry: RoomDeltaJournalEntry, v
   if (entry.turns.size > 0) {
     const byAgent = new Map(next.latestAgentTurns.map((turn) => [turn.agentPubkey, turn]));
     let changed = false;
-    for (const [pubkey, turn] of entry.turns) {
+    for (const [pubkey, { value: turn, stamp }] of entry.turns) {
+      if (viewStamp > 0 && stamp <= viewStamp) continue;
       const held = byAgent.get(pubkey);
       if (held?.version !== undefined && turn.version !== undefined && held.version > turn.version) continue;
       if (held !== turn) {
@@ -276,21 +288,22 @@ export function foldRoomDeltaJournal(
   const key = journalKey(scope, roomId);
   const entry = deltaJournal.get(key) ?? retryableEvicted.get(key);
   if (!entry || entry.retired || entry.generation !== clientResetGeneration()) return view;
-  for (const message of entry.messages.values()) {
+  for (const { value: message } of entry.messages.values()) {
     writeRoomMessage(scope, roomId, message, true);
   }
   if (entry.turns.size > 0) {
-    offerRoomTurns(scope, roomId, [...entry.turns.values()], nextSurfaceStamp());
+    offerRoomTurns(scope, roomId, [...entry.turns.values()].map((item) => item.value), nextSurfaceStamp());
   }
   const withMetadata = applyJournalMetadata(view, entry, viewStamp);
   return selectRoomViewRecords(scope, withMetadata);
 }
 
-/** Retire journal metadata already covered by an authoritative Room read. */
+/** Retire journal entries already covered by an authoritative Room read while preserving newer concurrent deltas. */
 export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, readStamp: number): void {
   if (!scope || readStamp <= 0) return;
   const key = journalKey(scope, roomId);
   purgedKeys.delete(key);
+  clearRoomWatermarkPurge(scope, roomId);
   retireEntry(retryableEvicted.get(key));
   retryableEvicted.delete(key);
   const entry = deltaJournal.get(key);
@@ -302,20 +315,25 @@ export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, 
   if (entry.pendingAgentCommands && entry.pendingAgentCommands.stamp <= readStamp) {
     entry.pendingAgentCommands = undefined;
   }
-  entry.messages.clear();
-  entry.turns.clear();
-  if (!entry.readCursor && !entry.pendingAgentCommands) {
+  for (const [id, row] of entry.messages) {
+    if (row.stamp <= readStamp) entry.messages.delete(id);
+  }
+  for (const [pubkey, row] of entry.turns) {
+    if (row.stamp <= readStamp) entry.turns.delete(pubkey);
+  }
+  if (!entry.readCursor && !entry.pendingAgentCommands && entry.messages.size === 0 && entry.turns.size === 0) {
     retireEntry(entry);
     deltaJournal.delete(key);
     advanceRoomLifecycleEpoch(key);
   }
 }
 
-/** Remove a room from the RAM delta journal immediately (e.g. terminal 401/403/404). */
+/** Remove a room from the RAM delta journal and watermark table immediately (e.g. terminal 401/403/404). */
 export function purgeRoomDeltaJournal(scope: string | null, roomId: string): void {
   if (!scope) return;
   const key = journalKey(scope, roomId);
   purgedKeys.add(key);
+  markRoomWatermarkPurged(scope, roomId);
   advanceRoomLifecycleEpoch(key);
   retireEntry(deltaJournal.get(key));
   retireEntry(retryableEvicted.get(key));
@@ -514,6 +532,10 @@ export function observeRoomLiveState(
   options?: { readonly onBackground?: (flush: () => void) => () => void },
 ): () => void {
   activeFlushCache = cache;
+  const stopScopeReader = setActiveWatermarkScopeReader(() => {
+    const current = viewer();
+    return current ? identityScope(current.relayUrl, current.viewerPubkey) : null;
+  });
   const stopBackground = options?.onBackground?.(() => flushRoomDeltaJournal(cache));
   const stopEvents = subscribePhoneLiveEvents((event) => {
     const current = viewer();
@@ -540,10 +562,21 @@ export function observeRoomLiveState(
       endpoint: `/room/${event.roomId}`,
     };
 
+    if (event.type === 'subscribed') {
+      if (event.coverageWatermark) recordRoomCoverageWatermark(scope, event.roomId, event.coverageWatermark);
+      return;
+    }
+
+    if (event.type === 'invalidate') {
+      if (event.reason === 'watermark-gap') clearRoomCoverageWatermark(scope, event.roomId);
+      return;
+    }
+
     if (event.type === 'turn-delta') {
+      const stamp = nextSurfaceStamp();
       writeRoomTurn(scope, event.roomId, event.turn);
       const entry = touchJournalEntry(scope, event.roomId, address, generation);
-      recordJournalTurn(entry, event.turn);
+      recordJournalTurn(entry, event.turn, stamp);
       entry.version += 1;
       entry.dirty = true;
       scheduleDeltaJournalFlush(cache);
@@ -557,6 +590,10 @@ export function observeRoomLiveState(
     }
 
     if (event.type === 'message-delta') {
+      const stamp = nextSurfaceStamp();
+      if (event.chatLinks) {
+        sharedChatLinkStore().seed(event.roomId, event.chatLinks, stamp);
+      }
       const message =
         event.version === undefined ? event.message : { ...event.message, version: event.version };
       writeRoomMessage(scope, event.roomId, message, true);
@@ -566,11 +603,11 @@ export function observeRoomLiveState(
           event.roomId,
           { ...event.deckPreview, presentation: event.deckPreview.presentation ?? 'message' },
           event.deckPreview.presentation !== undefined,
-          nextSurfaceStamp(),
+          stamp,
         );
       }
       const entry = touchJournalEntry(scope, event.roomId, address, generation);
-      recordJournalMessage(entry, message);
+      recordJournalMessage(entry, message, stamp);
       entry.version += 1;
       entry.dirty = true;
       scheduleDeltaJournalFlush(cache);
@@ -600,6 +637,7 @@ export function observeRoomLiveState(
     scheduleDeltaJournalFlush(cache);
   });
   return () => {
+    stopScopeReader();
     stopEvents();
     stopBackground?.();
   };

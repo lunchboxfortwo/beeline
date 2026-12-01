@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
   platformOS: { value: 'android' as string },
   safeAreaTop: { value: 42 },
   safeAreaBottom: { value: 0 },
-  artifactImageSource: vi.fn(),
   fetchArtifactBytes: vi.fn(),
   fetchArtifactText: vi.fn(),
   openArtifactInBrowserOrExplain: vi.fn(),
@@ -71,7 +70,6 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 vi.mock('@/buzz/artifact-link', () => ({
   subscribeArtifactBytesPurge: () => () => {},
-  artifactImageSource: mocks.artifactImageSource,
   artifactPdfLocalUri: mocks.artifactPdfLocalUri,
   fetchArtifactBytes: mocks.fetchArtifactBytes,
   fetchArtifactText: mocks.fetchArtifactText,
@@ -817,4 +815,32 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
 it('lets the artifact modal own keyboard avoidance for its dock', () => {
   const renderer = render(<ArtifactViewerScreen notice={{ title: 'HTML', message: 'Fixture' }} onClose={mocks.onClose} />);
   expect(renderer.root.findByType(ViewerConversationDock).props.keyboardAvoidedByParent).toBe(true);
+});
+
+it('initializes ZoomableArtifactImage frame bounds synchronously on Frame 1 from attachment width and height', () => {
+  const widePhoto = attachment({
+    name: 'wide.png',
+    mimeType: 'image/png',
+    width: 1600,
+    height: 400,
+  });
+  const renderer = render(<ArtifactViewerScreen attachment={widePhoto} onClose={mocks.onClose} />);
+  const viewport = renderer.root.findByProps({ testID: 'artifact-viewer-image-viewport' });
+  const actions = () => renderer.root.findByProps({ testID: 'artifact-viewer-image-actions' });
+  // Lay out a 400x400 viewport BEFORE ArtifactImage calls onLoadImageSize.
+  act(() => {
+    viewport.props.onLayout({ nativeEvent: { layout: { width: 400, height: 400 } } });
+  });
+  // Zoom in 2x and pan vertically: a 1600x400 image fitted to 400x400 is 400x100,
+  // so at 2x (800x200) vertical pan must clamp to 0 immediately on Frame 1.
+  act(() => {
+    renderer.root.findByProps({ testID: 'artifact-viewer-zoom-in' }).props.onPress();
+    renderer.root.findByProps({ testID: 'artifact-viewer-zoom-in' }).props.onPress();
+  });
+  act(() => {
+    viewport.props.onPanResponderGrant({ nativeEvent: { touches: [{ pageX: 200, pageY: 200 }] } });
+    viewport.props.onPanResponderMove({ nativeEvent: { touches: [{ pageX: 100, pageY: 100 }] } });
+  });
+  expect(actions().props.x).not.toBe(0);
+  expect(actions().props.y).toBe(0);
 });

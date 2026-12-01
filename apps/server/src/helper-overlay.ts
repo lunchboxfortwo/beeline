@@ -1,7 +1,8 @@
 import { committedCommandNotificationSchema } from './postgres-live.js';
 import {
-  HELPER_OVERLAY_MAX_FRAME_BYTES, appendHelperOverlay, readHelperOverlayFrame, type HelperOverlayAck,
-  readHelperOverlayMetadata as helperOverlayMetadata, type HelperOverlayDemand, type HelperOverlayMetadata,
+  HELPER_OVERLAY_MAX_BYTES, HELPER_OVERLAY_MAX_FRAME_BYTES, appendHelperOverlay, readHelperOverlayFrame,
+  type HelperOverlayAck, type HelperOverlayDemand, type HelperOverlayFrame,
+  readHelperOverlayMetadata as helperOverlayMetadata, type HelperOverlayMetadata,
 } from '@beeline/api-contract/helper-overlay';
 import { authorizeCommandOutput, type CommandRow } from './agent-command.js';
 import { lockAgentPlace, readAgentPlaceResets } from './agent-place-reset.js';
@@ -103,7 +104,8 @@ async function currentOwner(db:SqlDatabase,metadata:HelperOverlayMetadata):Promi
 /** Caller authenticates the agent and pins the actual machine registration.
  * Every token is still authorized against current command and Room authority. */
 export async function applyHelperOverlay(db:SqlDatabase,authenticatedAgentId:string,
-  owner:{connectionId:string;epoch:number},raw:unknown):Promise<{ack:HelperOverlayAck;event?:HelperOverlayLiveEvent}>{
+  owner:{connectionId:string;epoch:number},raw:unknown,
+  options?:{expectedPriorRevision?:number}):Promise<{ack:HelperOverlayAck;event?:HelperOverlayLiveEvent}>{
   const frame=readHelperOverlayFrame(raw);
   if(!frame||frame.kind!=='draft'||frame.agentId!==authenticatedAgentId||appendHelperOverlay('',0,frame.text)===undefined)
     return {ack:{accepted:false,reason:'stale'}};
@@ -129,8 +131,9 @@ export async function applyHelperOverlay(db:SqlDatabase,authenticatedAgentId:str
     if(same&&(old.runGeneration>frame.runGeneration||old.revision>=frame.revision||
       old.type==='end'||old.type==='retract'))return {ack:{accepted:false,reason:'stale'}};
     const baseline=frame.type==='baseline';
+    const expectedPriorRevision=options?.expectedPriorRevision??(frame.revision-1);
     if(!baseline&&(!same||old?.runGeneration!==frame.runGeneration||old.viewingRevision!==frame.viewingRevision||
-      old.revision+1!==frame.revision))return {ack:{accepted:false,reason:'gap'}};
+      old.revision!==expectedPriorRevision))return {ack:{accepted:false,reason:'gap'}};
     let text=frame.text;
     if(frame.type==='append'){
       const appended=appendHelperOverlay(typeof prior?.text==='string'?prior.text:'',frame.offset,frame.text);
@@ -258,5 +261,114 @@ export class HelperOverlayViewer {
     const baseline=room.admitted.get(key);
     if(baseline&&metadata.revision>baseline.revision)this.buffer(room,event as HelperOverlayLiveEvent);
     return false;
+  }
+}
+
+type CoalescedWaiter={revision:number;resolve:(result:{ack:HelperOverlayAck;event?:HelperOverlayLiveEvent})=>void};
+type CoalescedBatch={frame:HelperOverlayFrame;firstRevision:number;waiters:CoalescedWaiter[]};
+type CoalescedLane={scheduled:boolean;running:boolean;queue:CoalescedBatch[]};
+
+/** Coalesces rapid contiguous helper draft deltas before Postgres live_outputs
+ * persistence/fan-out, while preserving gap, generation, terminal-frame, and
+ * synchronous per-reader enqueue fences. */
+export class HelperOverlayCoalescer {
+  private readonly lanes=new Map<string,CoalescedLane>();
+  private closed=false;
+  constructor(
+    private readonly db:SqlDatabase,
+    private readonly authenticatedAgentId:string,
+    private readonly owner:()=>{connectionId:string;epoch:number}|undefined,
+    private readonly onEvent?:(event:HelperOverlayLiveEvent)=>void,
+  ){}
+  submit(raw:unknown):Promise<{ack:HelperOverlayAck;event?:HelperOverlayLiveEvent}>{
+    const owner=this.owner();
+    if(this.closed||!owner)return Promise.resolve({ack:{accepted:false,reason:'unavailable'}});
+    const frame=readHelperOverlayFrame(raw);
+    if(!frame||frame.kind!=='draft'||frame.agentId!==this.authenticatedAgentId||appendHelperOverlay('',0,frame.text)===undefined)
+      return Promise.resolve({ack:{accepted:false,reason:'stale'}});
+    const key=`${frame.roomId}:${frame.agentId}:${frame.turnId}:${frame.kind}`;
+    let lane=this.lanes.get(key);
+    if(!lane){lane={scheduled:false,running:false,queue:[]};this.lanes.set(key,lane);}
+    return new Promise(resolve=>{
+      const tail=lane!.queue.at(-1);
+      const coalesced=tail?this.tryMerge(tail,frame):undefined;
+      if(coalesced){
+        tail!.frame=coalesced;
+        tail!.waiters.push({revision:frame.revision,resolve});
+      }else{
+        lane!.queue.push({frame,firstRevision:frame.revision,waiters:[{revision:frame.revision,resolve}]});
+      }
+      if(!lane!.scheduled&&!lane!.running){
+        lane!.scheduled=true;
+        queueMicrotask(()=>void this.drain(key,lane!));
+      }
+    });
+  }
+  private tryMerge(batch:CoalescedBatch,next:HelperOverlayFrame):HelperOverlayFrame|undefined{
+    const prev=batch.frame;
+    if(prev.type==='end'||prev.type==='retract'||next.type==='end'||next.type==='retract')return;
+    if(prev.commandId!==next.commandId||prev.turnGeneration!==next.turnGeneration||
+      prev.runGeneration!==next.runGeneration||prev.viewingRevision!==next.viewingRevision||
+      next.revision!==prev.revision+1)return;
+    if(next.type==='append'){
+      if(next.offset!==prev.offset+Buffer.byteLength(prev.text))return;
+      const combined=prev.text+next.text;
+      if(Buffer.byteLength(combined)>HELPER_OVERLAY_MAX_BYTES)return;
+      return {
+        ...prev,
+        revision:next.revision,
+        text:combined,
+        ...(next.activeTool!==undefined?{activeTool:next.activeTool}:{}),
+      };
+    }
+    if(next.type==='replace'){
+      return {
+        ...next,
+        type:prev.type==='baseline'?'baseline':'replace',
+        offset:0,
+        ...(next.activeTool===undefined&&prev.activeTool!==undefined?{activeTool:prev.activeTool}:{}),
+      };
+    }
+    return;
+  }
+  private async drain(key:string,lane:CoalescedLane):Promise<void>{
+    lane.scheduled=false;
+    if(lane.running)return;
+    lane.running=true;
+    try{
+      while(!this.closed&&lane.queue.length){
+        const batch=lane.queue.shift()!;
+        const owner=this.owner();
+        const result=owner
+          ? await applyHelperOverlay(
+              this.db,
+              this.authenticatedAgentId,
+              owner,
+              batch.frame,
+              batch.frame.type==='baseline'?undefined:{expectedPriorRevision:batch.firstRevision-1},
+            )
+          : {ack:{accepted:false as const,reason:'unavailable' as const}};
+        if(result.event&&!this.closed)this.onEvent?.(result.event);
+        const last=batch.waiters.at(-1);
+        for(const waiter of batch.waiters){
+          waiter.resolve({
+            ack:result.ack.accepted?{accepted:true,revision:waiter.revision}:result.ack,
+            ...(waiter===last&&result.event?{event:result.event}:{}),
+          });
+        }
+      }
+    }finally{
+      lane.running=false;
+      if(!lane.queue.length&&!lane.scheduled)this.lanes.delete(key);
+    }
+  }
+  clear():void{
+    this.closed=true;
+    for(const lane of this.lanes.values()){
+      for(const batch of lane.queue.splice(0))
+        for(const waiter of batch.waiters)
+          waiter.resolve({ack:{accepted:false,reason:'unavailable'}});
+    }
+    this.lanes.clear();
   }
 }

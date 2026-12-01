@@ -1,80 +1,188 @@
 import { IndexRow } from '@/components/buzz/IndexRow';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Image as ExpoImage } from 'expo-image';
+import { thumbHashToDataURL } from 'thumbhash';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { ArtifactByteError } from '@/buzz/artifact-byte-error';
+import { base64ToBytes } from '@/buzz/byte-base64';
+import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { Platform } from 'react-native';
-import { Image, ScrollView, YStack } from 'tamagui';
+import { ScrollView, YStack } from 'tamagui';
 import { Image as ImageGlyph } from 'lucide-react-native';
-import { Glyph, T } from '@/ui/grammar';
+import { FillView, Glyph, T } from '@/ui/grammar';
 import type { AttachmentReference } from '@beeline/buzz-client';
 
-import { artifactTextPreview } from '@/buzz/artifact';
-import {
-  artifactImageSource,
-  fetchArtifactText,
-  releaseArtifactImageSource,
-  subscribeArtifactBytesPurge,
-} from '@/buzz/artifact-link';
-import {
-  invalidatePreparedArtifactImageUri,
-  peekPreparedArtifactImage,
-  reportPreparedArtifactImageSize,
-  retainPreparedArtifactImage,
-  type RetainedPreparedMedia,
-} from '@/buzz/prepared-media-store';
+import { artifactTextPreview, mediaIdFromUrl } from '@/buzz/artifact';
+import { fetchArtifactText, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';
 
-type ImageSource = Awaited<ReturnType<typeof artifactImageSource>>;
+const MAX_THUMBHASH_CACHE = 128;
+const thumbhashDataUrlCache = new Map<string, string | null>();
 
-function imageTargetKey(attachment: AttachmentReference, fit: 'cover' | 'contain'): string {
-  return `${attachment.url}\0${attachment.thumbnailUrl ?? ''}\0${attachment.mimeType}\0${attachment.size}\0${attachment.sha256 ?? ''}\0${attachment.expired ? '1' : '0'}\0${fit}`;
+function decodeThumbhashDataUrl(thumbhash: string | undefined): string | null {
+  if (!thumbhash) return null;
+  const cached = thumbhashDataUrlCache.get(thumbhash);
+  if (cached !== undefined) return cached;
+  let decoded: string | null = null;
+  try {
+    decoded = thumbHashToDataURL(base64ToBytes(thumbhash));
+  } catch {
+    decoded = null;
+  }
+  if (thumbhashDataUrlCache.size >= MAX_THUMBHASH_CACHE) {
+    const oldest = thumbhashDataUrlCache.keys().next().value;
+    if (oldest !== undefined) thumbhashDataUrlCache.delete(oldest);
+  }
+  thumbhashDataUrlCache.set(thumbhash, decoded);
+  return decoded;
 }
 
-export function ArtifactRaster({ source, fit, label, onLoadImageSize, onError, testID }: {
-  source: ImageSource;
+export type DirectArtifactMediaResolution =
+  | Readonly<{ kind: 'ready'; targetId: string; uri: string }>
+  | Readonly<{ kind: 'no-thumbnail' }>
+  | Readonly<{ kind: 'invalid' }>;
+
+/**
+ * Synchronously derive the canonical `/v1/media/<id>` URL for raster and
+ * snapshot previews against the configured monolith origin.
+ */
+export function resolveDirectArtifactMedia(
+  attachment: AttachmentReference,
+  options: Readonly<{ preview?: boolean; thumbnailOnly?: boolean }> = {},
+): DirectArtifactMediaResolution {
+  if (attachment.expired) return { kind: 'invalid' };
+  const objectId = mediaIdFromUrl(attachment.url);
+  if (!objectId) return { kind: 'invalid' };
+  const rawThumbnailId = attachment.thumbnailUrl ? mediaIdFromUrl(attachment.thumbnailUrl) : null;
+  const thumbnailId = rawThumbnailId && rawThumbnailId !== objectId ? rawThumbnailId : null;
+  const origin = getBuzzRuntimeConfig().monolithUrl;
+  if (options.thumbnailOnly) {
+    if (!thumbnailId) return { kind: 'no-thumbnail' };
+    return { kind: 'ready', targetId: thumbnailId, uri: `${origin}/v1/media/${thumbnailId}` };
+  }
+  const targetId = options.preview && thumbnailId ? thumbnailId : objectId;
+  return { kind: 'ready', targetId, uri: `${origin}/v1/media/${targetId}` };
+}
+
+/**
+ * Track image load failure per target and allow one retry bump on confirmed
+ * connection recovery without interrupting healthy loads or recycling stale errors.
+ */
+export function useDirectImageErrorRecovery(targetKey: string) {
+  const recovery = useArtifactRecoveryGeneration();
+  const [state, setState] = useState<{
+    targetKey: string;
+    failed: boolean;
+    attempt: number;
+    retried: boolean;
+  }>({ targetKey, failed: false, attempt: 0, retried: false });
+  const prevRecoveryRef = useRef(recovery);
+
+  useEffect(() => {
+    if (recovery === prevRecoveryRef.current) return;
+    prevRecoveryRef.current = recovery;
+    setState((current) => {
+      if (current.targetKey !== targetKey || !current.failed || current.retried) return current;
+      return { targetKey, failed: false, attempt: current.attempt + 1, retried: true };
+    });
+  }, [recovery, targetKey]);
+
+  const matching = state.targetKey === targetKey;
+  const failed = matching ? state.failed : false;
+  const attempt = matching ? state.attempt : 0;
+  const onError = useCallback(() => {
+    setState((current) => {
+      if (current.targetKey === targetKey) {
+        return current.failed ? current : { ...current, failed: true };
+      }
+      return { targetKey, failed: true, attempt: 0, retried: false };
+    });
+  }, [targetKey]);
+
+  return { failed, attempt, onError };
+}
+
+export function ArtifactRaster({
+  uri,
+  targetId,
+  fit,
+  thumbhash,
+  label,
+  onLoadImageSize,
+  onError,
+  testID,
+}: {
+  uri: string;
+  targetId: string;
   fit: 'cover' | 'contain';
+  thumbhash?: string;
   label?: string;
   onLoadImageSize?: (width: number, height: number) => void;
   onError: () => void;
   testID?: string;
 }) {
-  // Tamagui's web Image renders an img without translating source.uri to src.
+  const [loadedUri, setLoadedUri] = useState<string | null>(null);
+  const webPlaceholder = useMemo(
+    () => (Platform.OS === 'web' ? decodeThumbhashDataUrl(thumbhash) : null),
+    [thumbhash],
+  );
+  const nativePlaceholder = useMemo(
+    () => (thumbhash ? { thumbhash } : undefined),
+    [thumbhash],
+  );
+  const nativeSource = useMemo(() => ({ uri }), [uri]);
+
   if (Platform.OS === 'web') {
+    const showPlaceholder = loadedUri !== uri && Boolean(webPlaceholder);
     return (
-      <img
-        alt={label ?? ''}
-        src={source.uri}
-        className={`artifact-raster artifact-raster-${fit}`}
-        onLoad={({ currentTarget }) => {
-          const { naturalWidth, naturalHeight } = currentTarget;
-          if (naturalWidth > 0 && naturalHeight > 0) {
-            reportPreparedArtifactImageSize(source.uri, naturalWidth, naturalHeight);
-            onLoadImageSize?.(naturalWidth, naturalHeight);
-          }
-        }}
-        onError={onError}
-        data-testid={testID}
-      />
+      <YStack width="100%" height="100%" position="relative">
+        {showPlaceholder ? (
+          <img
+            alt=""
+            aria-hidden
+            src={webPlaceholder!}
+            className={`artifact-raster artifact-raster-placeholder artifact-raster-${fit}`}
+            data-testid={testID ? `${testID}-placeholder` : undefined}
+          />
+        ) : null}
+        <img
+          alt={label ?? ''}
+          src={uri}
+          className={`artifact-raster artifact-raster-${fit}`}
+          onLoad={({ currentTarget }) => {
+            setLoadedUri(uri);
+            const { naturalWidth, naturalHeight } = currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              onLoadImageSize?.(naturalWidth, naturalHeight);
+            }
+          }}
+          onError={onError}
+          data-testid={testID}
+        />
+      </YStack>
     );
   }
   return (
-    <Image
+    <FillView
+      view={ExpoImage}
       accessibilityIgnoresInvertColors
       accessibilityLabel={label}
+      source={nativeSource}
+      cachePolicy="memory-disk"
+      recyclingKey={targetId}
+      placeholder={nativePlaceholder}
+      placeholderContentFit={fit}
+      contentFit={fit}
+      transition={100}
       onLoad={(event: any) => {
-        const native = event?.nativeEvent;
-        const width = native?.source?.width ?? native?.target?.naturalWidth ?? event?.target?.naturalWidth ?? 0;
-        const height = native?.source?.height ?? native?.target?.naturalHeight ?? event?.target?.naturalHeight ?? 0;
+        const source = event?.source ?? event?.nativeEvent?.source;
+        const width = source?.width ?? event?.nativeEvent?.target?.naturalWidth ?? event?.target?.naturalWidth ?? 0;
+        const height = source?.height ?? event?.nativeEvent?.target?.naturalHeight ?? event?.target?.naturalHeight ?? 0;
         if (width > 0 && height > 0) {
-          reportPreparedArtifactImageSize(source.uri, width, height);
           onLoadImageSize?.(width, height);
         }
       }}
       onError={onError}
-      resizeMode={fit}
-      source={source}
-      width="100%"
-      height="100%"
       testID={testID}
     />
   );
@@ -94,11 +202,9 @@ function useArtifactRecoveryRead() {
 }
 
 /**
- * A raster artifact — PNG, JPEG, GIF, WebP — painted wherever the artifact
- * appears: cropped to the card as its own thumbnail, and fitted whole in the
- * viewer and the desktop pane. Warm handles paint synchronously on Frame 1 via
- * PreparedMediaStore.peekSync() without flashing `Loading…`; cold loads fill in
- * asynchronously through the app's session without blocking navigation.
+ * A raster artifact — PNG, JPEG, GIF, WebP — rendered directly from its
+ * canonical `/v1/media/<id>` URL through native `expo-image` (`memory-disk`)
+ * or web `<img>`, with an inline ThumbHash placeholder plate while cold bytes load.
  */
 export function ArtifactImage({
   attachment,
@@ -111,107 +217,14 @@ export function ArtifactImage({
   onLoadImageSize?: (width: number, height: number) => void;
   testID: string;
 }) {
-  const reread = useArtifactRecoveryRead();
   const preview = fit === 'cover';
-  const targetKey = imageTargetKey(attachment, fit);
-  const attachmentRef = useRef(attachment);
-  attachmentRef.current = attachment;
-  const [viewState, setViewState] = useState<{
-    targetKey: string;
-    source: ImageSource | null;
-    failed: boolean;
-    fromWarmCache: boolean;
-  }>(() => {
-    const peeked = peekPreparedArtifactImage(attachment, { preview });
-    return {
-      targetKey,
-      source: peeked,
-      failed: false,
-      fromWarmCache: Boolean(peeked),
-    };
-  });
-  const warmErrorRecoveryRef = useRef<(() => void) | undefined>(undefined);
+  const resolved = resolveDirectArtifactMedia(attachment, { preview });
+  const targetKey = resolved.kind === 'ready'
+    ? `${resolved.uri}\0${fit}`
+    : `invalid\0${attachment.url}\0${attachment.expired ? '1' : '0'}\0${fit}`;
+  const { failed, attempt, onError } = useDirectImageErrorRecovery(targetKey);
 
-  // A fresh Room DTO is not new byte demand. Only fields used by the byte
-  // owner can replace this read; recovery only consumes a failed read's handoff.
-  useEffect(() => {
-    let live = true;
-    let loaded: ImageSource | null = null;
-    let retained: RetainedPreparedMedia | null = null;
-    const controller = new AbortController();
-    const currentAttachment = attachmentRef.current;
-    reread.current = undefined;
-    warmErrorRecoveryRef.current = undefined;
-    const stopPurge = subscribeArtifactBytesPurge(currentAttachment, () => {
-      reread.current = undefined;
-      warmErrorRecoveryRef.current = undefined;
-      controller.abort();
-      retained?.release();
-      retained = null;
-      releaseArtifactImageSource(loaded);
-      loaded = null;
-      setViewState({ targetKey, source: null, failed: true, fromWarmCache: false });
-    });
-    const read = (afterRecovery = false) => {
-      warmErrorRecoveryRef.current = undefined;
-      setViewState({ targetKey, source: null, failed: false, fromWarmCache: false });
-      void artifactImageSource(currentAttachment, { signal: controller.signal, preview })
-        .then((next) => {
-          loaded = next;
-          if (live && !controller.signal.aborted) {
-            setViewState({ targetKey, source: next, failed: false, fromWarmCache: false });
-          } else {
-            releaseArtifactImageSource(next);
-          }
-        })
-        .catch((cause) => {
-          if (!live || controller.signal.aborted) return;
-          setViewState({
-            targetKey,
-            source: null,
-            failed: cause instanceof ArtifactByteError || Boolean(appReadErrorCopy(cause)),
-            fromWarmCache: false,
-          });
-          if (!afterRecovery) reread.current = () => read(true);
-        });
-    };
-    const warm = retainPreparedArtifactImage(currentAttachment, { preview });
-    if (warm) {
-      retained = warm;
-      warmErrorRecoveryRef.current = () => {
-        if (!live || controller.signal.aborted) return;
-        warmErrorRecoveryRef.current = undefined;
-        invalidatePreparedArtifactImageUri(warm.uri);
-        retained?.release();
-        retained = null;
-        read();
-      };
-      setViewState((previous) =>
-        previous.targetKey === targetKey && previous.source?.uri === warm.uri && !previous.failed && previous.fromWarmCache
-          ? previous
-          : { targetKey, source: { uri: warm.uri }, failed: false, fromWarmCache: true },
-      );
-    } else {
-      read();
-    }
-    return () => {
-      reread.current = undefined;
-      warmErrorRecoveryRef.current = undefined;
-      live = false;
-      controller.abort();
-      stopPurge();
-      retained?.release();
-      releaseArtifactImageSource(loaded);
-    };
-  }, [targetKey, preview, reread]);
-
-  // Synchronous render projection prevents recycled FlashList cells from
-  // flashing the previous row's URI for a frame before the effect runs.
-  const matching = viewState.targetKey === targetKey;
-  const source = matching ? viewState.source : peekPreparedArtifactImage(attachment, { preview });
-  const failed = matching ? viewState.failed : false;
-
-  if (failed) {
+  if (resolved.kind !== 'ready' || failed) {
     return (
       <YStack width="100%" height="100%" alignItems="center" justifyContent="center" gap="2" padding="4" testID="artifact-image-failed">
         <Glyph icon={ImageGlyph} />
@@ -219,26 +232,16 @@ export function ArtifactImage({
       </YStack>
     );
   }
-  if (!source) {
-    return (
-      <YStack width="100%" height="100%" alignItems="center" justifyContent="center" overflow="hidden" testID="artifact-image-loading">
-        <T v="meta" color="secondary" textAlign="center" maxWidth="100%" numberOfLines={1}>Loading…</T>
-      </YStack>
-    );
-  }
   return (
     <ArtifactRaster
+      key={`${resolved.targetId}:${attempt}`}
+      uri={resolved.uri}
+      targetId={resolved.targetId}
+      thumbhash={attachment.thumbhash}
       label={attachment.title ?? attachment.name}
       onLoadImageSize={onLoadImageSize}
-      onError={() => {
-        if (warmErrorRecoveryRef.current) {
-          warmErrorRecoveryRef.current();
-          return;
-        }
-        setViewState({ targetKey, source: null, failed: true, fromWarmCache: false });
-      }}
+      onError={onError}
       fit={fit}
-      source={source}
       testID={testID}
     />
   );

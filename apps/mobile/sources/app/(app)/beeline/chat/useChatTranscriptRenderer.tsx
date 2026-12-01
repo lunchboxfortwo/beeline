@@ -1,12 +1,11 @@
 import { VaultSaveCard } from '@/components/buzz/VaultSaveCard';
 import { RepositoryOnboardingCard } from './RepositoryOnboardingCard';
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { router } from 'expo-router';
 import { Modal } from '@/modal';
 import { type RoomRepository, type MessageReactionEmoji } from '@beeline/buzz-client';
-import { openingRasterWindow, warmOpeningRasterAttachments } from '@/buzz/prepared-media-store';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { type ChannelReferenceIndex, type ChannelReferenceTarget } from '@/buzz/channel-reference';
 import { continuedSpeakerIds, ledgerSpeakerKey } from '@/buzz/ledger-attribution';
@@ -123,26 +122,6 @@ export function useChatTranscriptRenderer([
 ] {
 
   const knownAgentPubkeys = useMemo(() => knownAgentPubkeysFor(agentByPubkey), [agentByPubkey]);
-  // Isolated opening `[anchor - 4 .. anchor + 4]` raster warm slice. Kept
-  // strictly separate from `artifact-viewport.ts` so off-screen live
-  // ComputerSession cards are never woken.
-  const openingAnchorId = sourceLandingFlashMessageId ?? arrivalFlashMessageId ?? firstNewMessageId;
-  const openingRasters = useMemo(
-    () => openingRasterWindow(visibleMessages, openingAnchorId),
-    [visibleMessages, openingAnchorId],
-  );
-  const openingRasterSignature = useMemo(
-    () => openingRasters.attachments.map(att => `${att.url}\0${att.thumbnailUrl ?? ''}\0${att.sha256 ?? ''}`).join('\n'),
-    [openingRasters.attachments],
-  );
-  const openingRasterAttachmentsRef = useRef(openingRasters.attachments);
-  openingRasterAttachmentsRef.current = openingRasters.attachments;
-  useEffect(() => {
-    return warmOpeningRasterAttachments(
-      decodedId,
-      openingRasterAttachmentsRef.current,
-    );
-  }, [decodedId, openingRasterSignature]);
   // A pill face: the Beeline account, or the roster's agent or person by id.
   const resolvePillIdentity = useCallback<PillIdentityResolver>((id, name, kind) => {
     if (id === SYSTEM_IDENTITY_PUBKEY) return { kind: 'system', name: 'Beeline' };
@@ -200,7 +179,6 @@ export function useChatTranscriptRenderer([
         agentAvatar: rowAgentAvatar,
         agentFace: rowAgentFace,
         agentHandle: rowAgentHandle,
-        openingRasterWarm: rowOpeningRasterWarm,
       }: RoomMessageRenderContext,
     ) => {
       // Props win over the closed-over renderer. The cell only re-renders a row
@@ -614,7 +592,6 @@ export function useChatTranscriptRenderer([
           cornerProposalAnswer={cornerProposalAnswer}
           cornerProposalAction={rowCornerProposalAction}
           onDismiss={dismissOutboxMessage}
-          {...(rowOpeningRasterWarm ? { openingRasterWarm: true } : {})}
         />
       );
       ownsReplyGesture = item.presentation !== 'card' || item.choice?.mode === 'question';
@@ -731,7 +708,6 @@ export function useChatTranscriptRenderer([
       cornerSwipeOffered: !isDirectMessage && !viewerIsAgent,
       cornerProposalOffered: !isCorner && !viewerIsAgent && !isReadOnlyDirectMessage,
     }),
-    ...(openingRasters.messageIds.has(item.id) ? { openingRasterWarm: true } : {}),
     channelReferenceKey,
   }), [
     bylineOpeners,
@@ -764,7 +740,6 @@ export function useChatTranscriptRenderer([
     isDesktop,
     isCorner,
     isReadOnlyDirectMessage,
-    openingRasters.messageIds,
   ]);
 
   const pendingMessageContext = useCallback((item: ChatDisplayMessage) => {

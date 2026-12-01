@@ -1,4 +1,4 @@
-import { sessionCommandContext, type SessionCommandContext } from './session-tool-connection.js';
+import { sessionCommandContext, sessionToolRequest, type SessionCommandContext } from './session-tool-connection.js';
 import { squireApprovalCall, squireApprovalSchemas } from './squire-approval-intent.js';
 import { boundToolResponse } from './tool-output-budget.js';
 import { squireApprovalAction, type SquireApprovalDetails } from '@beeline/api-contract/phone';
@@ -521,35 +521,87 @@ function resourceRequestHeaders(auth: { daemonToken: string; helperVersion?: str
   };
 }
 
+type ResourceAuth = {
+  baseUrl?: string;
+  daemonToken?: string;
+  placeId: string;
+  resetId?: string;
+  helperVersion?: string;
+  grantRunnerFile?: string;
+};
+
 async function resourceCommand(authFile: string) {
-  const auth = JSON.parse(await readFile(authFile, 'utf8')) as {
-    baseUrl: string;
-    daemonToken: string;
-    placeId: string;
-    resetId?: string;
-    helperVersion?: string;
+  const auth = JSON.parse(await readFile(authFile, 'utf8')) as ResourceAuth;
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...(auth.resetId ? { BEELINE_PLACE_RESET_ID: auth.resetId } : {}),
+    ...(auth.grantRunnerFile ? { BEELINE_GRANT_RUNNER_FILE: auth.grantRunnerFile } : {}),
   };
-  const context = await sessionCommandContext(undefined, auth.placeId, {
-    ...process.env, BEELINE_PLACE_RESET_ID: auth.resetId,
-  });
-  return { auth, context };
+  const context = await sessionCommandContext(undefined, auth.placeId, env);
+  return { auth, context, env };
 }
 
-// These closed adapters use the server's existing command-authorized HTTP ingress.
+async function resourceOperation(
+  auth: ResourceAuth,
+  context: SessionCommandContext,
+  env: NodeJS.ProcessEnv,
+  operation: string,
+  input: Record<string, unknown>,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<{ status: number; ok: boolean; body: Record<string, unknown> }> {
+  if (!auth.daemonToken || !auth.baseUrl) {
+    try {
+      const value = (await sessionToolRequest(
+        '/session',
+        {
+          placeId: auth.placeId,
+          action: 'operation',
+          operation,
+          ...(typeof context.itemId === 'string' && context.itemId ? { commandId: context.itemId } : {}),
+          input,
+        },
+        undefined,
+        env,
+      )) as Record<string, unknown>;
+      return { status: 200, ok: true, body: value ?? {} };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const match = /^daemon operation [^\s]+ failed \((\d+): ([^)]+)\)$/.exec(message);
+      return {
+        status: match ? Number(match[1]) : 400,
+        ok: false,
+        body: { error: match ? match[2] : message },
+      };
+    }
+  }
+  const response = await fetchImpl(new URL(`/v1/daemon/operations/${operation}`, auth.baseUrl), {
+    method: 'POST',
+    headers: resourceRequestHeaders({ daemonToken: auth.daemonToken, helperVersion: auth.helperVersion }, context),
+    body: JSON.stringify(input),
+    signal,
+  });
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  return { status: response.status, ok: response.ok, body };
+}
+
+// These closed adapters use the host capability endpoint (or direct auth in unit fixtures).
 async function postSquireApproval(
   approval: SquireApprovalRelay,
   authFile: string,
   signInUrl?: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
-  const { auth, context } = await resourceCommand(authFile);
+  const { auth, context, env } = await resourceCommand(authFile);
   if (!context) return;
-  await fetchImpl(new URL('/v1/daemon/operations/postSquireApproval', auth.baseUrl), {
-    method: 'POST',
-    headers: resourceRequestHeaders(auth, context),
-    body: JSON.stringify({ roomId: context.roomId, requestId: context.requestId, ...approval, ...(signInUrl ? { signInUrl } : {}) }),
-    signal: undefined,
-  });
+  await resourceOperation(
+    auth,
+    context,
+    env,
+    'postSquireApproval',
+    { roomId: context.roomId, requestId: context.requestId, ...approval, ...(signInUrl ? { signInUrl } : {}) },
+    fetchImpl,
+  );
 }
 
 async function postSquireLoginWall(
@@ -557,14 +609,16 @@ async function postSquireLoginWall(
   authFile: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
-  const { auth, context } = await resourceCommand(authFile);
+  const { auth, context, env } = await resourceCommand(authFile);
   if (!context) return;
-  await fetchImpl(new URL('/v1/daemon/operations/postSquireLoginWall', auth.baseUrl), {
-    method: 'POST',
-    headers: resourceRequestHeaders(auth, context),
-    body: JSON.stringify({ roomId: context.roomId, requestId: context.requestId, wall: wall.wall, message: wall.message }),
-    signal: undefined,
-  });
+  await resourceOperation(
+    auth,
+    context,
+    env,
+    'postSquireLoginWall',
+    { roomId: context.roomId, requestId: context.requestId, wall: wall.wall, message: wall.message },
+    fetchImpl,
+  );
 }
 
 /**
@@ -588,37 +642,36 @@ export async function authorizeResourceMessage(
 ): Promise<boolean> {
   if (!message || Array.isArray(message) || typeof message !== 'object') return false;
   if (typeof message.method !== 'string') return false;
-  const { auth, context } = await resourceCommand(authFile);
+  const { auth, context, env } = await resourceCommand(authFile);
   if (!context) return false;
-  const response = await fetchImpl(
-    new URL('/v1/daemon/operations/authorizeResourceCall', auth.baseUrl),
+  const { status, ok, body: result } = await resourceOperation(
+    auth,
+    context,
+    env,
+    'authorizeResourceCall',
     {
-      method: 'POST',
-      headers: resourceRequestHeaders(auth, context),
-      body: JSON.stringify({
-        roomId: context.roomId,
-        requestId: context.requestId,
-        target,
-        ...(spendsGrant && !NON_CONSUMING.has(message.method) ? {} : { consume: false }),
-        ...resourceCallFacts(message),
-        ...(proof ? { challenge: proof.challenge } : {}),
-      }),
-      signal,
+      roomId: context.roomId,
+      requestId: context.requestId,
+      target,
+      ...(spendsGrant && !NON_CONSUMING.has(message.method) ? {} : { consume: false }),
+      ...resourceCallFacts(message),
+      ...(proof ? { challenge: proof.challenge } : {}),
     },
+    fetchImpl,
+    signal,
   );
-  const result = (await response.json()) as { allowed?: boolean; error?: string; receipt?: string };
   if (
-    response.status === 403 &&
+    status === 403 &&
     [
       'command output authority rejected',
       'command turn cancelled',
       'command already completed',
-    ].includes(result.error ?? '')
+    ].includes(String(result.error ?? ''))
   )
-    throw new TurnStoppedError(result.error);
-  if (!response.ok || result.allowed !== true) return false;
+    throw new TurnStoppedError(String(result.error));
+  if (!ok || result.allowed !== true) return false;
   if (proof) {
-    if (!result.receipt) return false;
+    if (typeof result.receipt !== 'string' || !result.receipt) return false;
     proof.receive(result.receipt);
   }
   return true;

@@ -7,7 +7,11 @@ import {
   readStoredRoomCornerSummary,
   restorePreparedMessageOutboxSync,
 } from './room-corner-storage';
-import { foldRoomDeltaJournal } from './room-live-state';
+import {
+  foldRoomDeltaJournal,
+  readRoomCoverageWatermark,
+  recordRoomCoverageWatermark,
+} from './room-live-state';
 import {
   mobileSurfaceCache,
   surfaceAddress,
@@ -51,6 +55,9 @@ export function prepareRoomVisit(
 
   if (folded.chatLinks) {
     sharedChatLinkStore().seed(roomId, folded.chatLinks, originalStamp);
+  }
+  if (folded.coverageWatermark && !readRoomCoverageWatermark(scope, roomId)) {
+    recordRoomCoverageWatermark(scope, roomId, folded.coverageWatermark);
   }
 
   const workspaceId = folded.room.workspaceId;

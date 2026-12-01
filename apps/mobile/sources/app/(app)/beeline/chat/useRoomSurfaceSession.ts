@@ -131,22 +131,6 @@ export function queueNewestFrameMark(detail?: string, roomId?: string): void {
   }
 }
 
-/** Give React Native a turn to commit the cached (or fetched) transcript
- * before listen/GET occupy the JS thread. Tests have no frame pump, so they
- * yield a macrotask instead of hanging on a stub rAF. */
-export function yieldToPaint(): Promise<void> {
-  return new Promise((resolve) => {
-    if (
-      scheduleAnimationFrame(() => {
-        scheduleAnimationFrame(() => resolve());
-      })
-    ) {
-      return;
-    }
-    setTimeout(resolve, 0);
-  });
-}
-
 export function logLivePaintAck(event: {
   id: string;
   databaseAt: number;

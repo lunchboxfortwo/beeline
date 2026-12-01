@@ -47,21 +47,22 @@ it('loads the Pi extension and permits prompts without contacting an unresponsiv
   await failed;
 });
 
-it('asks the Beeline server before a Squire call and keeps its refusal', async () => {
-  const seen: Array<{ url?: string; authorization?: string; commandId: unknown; body: string }> = [];
+it('asks the Beeline capability endpoint before a Squire call without BEELINE_DAEMON_TOKEN and keeps its refusal', async () => {
+  const seen: Array<{ url?: string; authorization?: string; body: Record<string, unknown> }> = [];
   const server = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk) => {
       body += chunk;
     });
     request.on('end', () => {
-      if (request.url === '/session') {
+      const parsed = JSON.parse(body) as Record<string, unknown>;
+      seen.push({ url: request.url, authorization: request.headers.authorization, body: parsed });
+      response.setHeader('content-type', 'application/json');
+      if (parsed.action === 'command') {
         response.end(JSON.stringify({ status: 200, value: { roomId: 'room-1', requestId: 'request-1', itemId: 'c'.repeat(64) } }));
         return;
       }
-      seen.push({ url: request.url, authorization: request.headers.authorization, commandId: request.headers['x-beeline-command-id'], body });
-      response.setHeader('content-type', 'application/json');
-      response.end(JSON.stringify({ allowed: false }));
+      response.end(JSON.stringify({ status: 200, value: { allowed: false } }));
     });
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -77,7 +78,6 @@ it('asks the Beeline server before a Squire call and keeps its refusal', async (
           command: 'agent',
           env: [
             { name: 'BEELINE_DAEMON_BASE_URL', value: `http://127.0.0.1:${port}` },
-            { name: 'BEELINE_DAEMON_TOKEN', value: 'daemon-token' },
             { name: 'BEELINE_DAEMON_ROOM_ID', value: 'room-1' },
             { name: 'BEELINE_GRANT_RUNNER_URL', value: `http://127.0.0.1:${port}` },
             { name: 'BEELINE_GRANT_RUNNER_TOKEN', value: 'runner-token' },
@@ -98,10 +98,20 @@ it('asks the Beeline server before a Squire call and keeps its refusal', async (
     );
     expect(seen).toEqual([
       {
-        url: '/v1/daemon/operations/authorizeSquireCall',
-        authorization: 'Bearer daemon-token',
-        commandId: 'c'.repeat(64),
-        body: JSON.stringify({ roomId: 'room-1', requestId: 'request-1' }),
+        url: '/session',
+        authorization: 'Bearer runner-token',
+        body: { placeId: 'room-1', action: 'command' },
+      },
+      {
+        url: '/session',
+        authorization: 'Bearer runner-token',
+        body: {
+          placeId: 'room-1',
+          action: 'operation',
+          operation: 'authorizeSquireCall',
+          commandId: 'c'.repeat(64),
+          input: { roomId: 'room-1', requestId: 'request-1' },
+        },
       },
     ]);
     expect(spawn).not.toHaveBeenCalled();

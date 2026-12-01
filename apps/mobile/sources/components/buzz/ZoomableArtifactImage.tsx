@@ -17,6 +17,18 @@ import {
 const PHOTO_SWIPE_SLOP = 10;
 const PHOTO_SWIPE_DISTANCE = 48;
 
+function inlineImageDimensions(attachment: AttachmentReference): Pick<ImageFrame, 'imageWidth' | 'imageHeight'> {
+  if (
+    typeof attachment.width === 'number' &&
+    attachment.width > 0 &&
+    typeof attachment.height === 'number' &&
+    attachment.height > 0
+  ) {
+    return { imageWidth: attachment.width, imageHeight: attachment.height };
+  }
+  return {};
+}
+
 export function ZoomableArtifactImage({
   attachment,
   title,
@@ -30,7 +42,7 @@ export function ZoomableArtifactImage({
 }) {
   const [zoom, setZoom] = useState<ImageZoom>({ scale: 1, x: 0, y: 0 });
   const zoomRef = useRef(zoom);
-  const frameRef = useRef<ImageFrame>({ width: 0, height: 0 });
+  const frameRef = useRef<ImageFrame>({ width: 0, height: 0, ...inlineImageDimensions(attachment) });
   const gestureRef = useRef({ distance: 0, x: 0, y: 0, start: zoom });
   // Only a gesture that began with one finger at fitted size may page.
   const swipeRef = useRef(false);
@@ -38,7 +50,14 @@ export function ZoomableArtifactImage({
   const swipePhotoRef = useRef(onSwipePhoto);
   swipePhotoRef.current = onSwipePhoto;
   const attachmentRef = useRef(attachment);
-  attachmentRef.current = attachment;
+  if (attachmentRef.current !== attachment) {
+    attachmentRef.current = attachment;
+    frameRef.current = {
+      width: frameRef.current.width,
+      height: frameRef.current.height,
+      ...inlineImageDimensions(attachment),
+    };
+  }
   const liveRef = useRef(true);
   const setImageZoom = (next: ImageZoom) => {
     zoomRef.current = next;
@@ -46,7 +65,11 @@ export function ZoomableArtifactImage({
   };
   useEffect(() => {
     liveRef.current = true;
-    frameRef.current = { width: frameRef.current.width, height: frameRef.current.height };
+    frameRef.current = {
+      width: frameRef.current.width,
+      height: frameRef.current.height,
+      ...inlineImageDimensions(attachment),
+    };
     swipeRef.current = false;
     setImageZoom({ scale: 1, x: 0, y: 0 });
     return () => { liveRef.current = false; };
@@ -249,6 +272,12 @@ export function ZoomableArtifactImage({
             fit="contain"
             onLoadImageSize={(imageWidth, imageHeight) => {
               if (!liveRef.current || attachmentRef.current !== attachment) return;
+              if (
+                frameRef.current.imageWidth === imageWidth &&
+                frameRef.current.imageHeight === imageHeight
+              ) {
+                return;
+              }
               frameRef.current = { ...frameRef.current, imageWidth, imageHeight };
               setImageZoom(clampImageZoom(zoomRef.current, frameRef.current));
             }}
