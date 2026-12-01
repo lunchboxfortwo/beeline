@@ -1,12 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type MutableRefObject } from 'react';
-import { router } from 'expo-router';
-import { type WorkflowRunSummaryView } from '@beeline/api-contract/phone';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { conversationIdentityByPubkey, displayRoomMessages, mergeDisplayPages, type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { cornerObjectiveItems } from '@/buzz/corner-context';
 import { useRoomSendFrame } from '@/buzz/room-send-frame';
 import { liveDraftMessages } from '@/buzz/live-turn-stream';
 import { createTranscriptRowFolder, foldTranscriptRows } from '@/buzz/room-message-store';
-import { useRoomMessageRecords } from '@/buzz/room-message-records';
+import { useRoomMessageRecords } from '@/buzz/room-store';
 import { type RoomSurfaceSessionBindings } from './useRoomSurfaceSession';
 import {
   advanceMonotonicTranscriptWindow,
@@ -20,80 +18,31 @@ import { EMPTY_TRANSCRIPT_ARRIVAL_STATE, observeTranscriptArrivals } from '@/buz
 import { messageBoundaryIds } from '@/buzz/room-new-message-boundary';
 import { useUnreadLineControl } from '@/buzz/use-new-message-control';
 import { sameRecordValueMap, useStable } from '@/buzz/use-stable';
-import { useRoomWorkflowRun } from '@/buzz/use-room-workflow-run';
-import { workflowRunHref } from '@/buzz/workflow-run-copy';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
 import { WorkflowRunCard } from '@/ui/screens/transcript/cards/WorkflowRunCard';
 import { openPlace } from '@/ui/shell/panel';
-import { useIsDesktop } from '@/utils/responsive';
 import { LedgerHistoryLine } from '@/components/buzz/Ledger';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatComposerRefs } from './useChatComposerRefs';
+import type { useChatScrollState } from './useChatScrollState';
 
-type Props = [
-  messageRecordScope: string | null,
-  decodedId: string,
-  serverTailRows: import("@beeline/api-contract/phone").RoomViewMessage[],
-  serverHistoryRows: readonly import("@beeline/api-contract/phone").RoomViewMessage[],
-  cacheViewerPubkey: string,
-  roomMessageProjector: import("@/buzz/room-view-presentation").RoomMessageProjector,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  liveOverlays: readonly import("@beeline/buzz-client").LiveOverlay[],
-  transcriptWindowIdRef: React.RefObject<number>,
-  transcriptWindowId: number,
-  historyAttached: boolean,
-  bindingsRef: React.MutableRefObject<RoomSurfaceSessionBindings>,
-  resetTranscriptHistory: () => void,
-  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle,
-  userPubkey: string,
-  isCorner: boolean,
-  firstUnreadMessageId: string | null,
-  visibleMessageCount: number,
-  cornerTask: string | undefined,
-  resolvedChannelName: string | null,
-  loadOlderHistory: (residentRowCount: number) => void,
-  allowOlderHistoryRef: React.RefObject<boolean>,
-  retryOlderHistory: (residentRowCount: number) => void,
-  transcriptJump: import("@/buzz/room-message-store").RoomJump | null,
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
-  jumpToTranscriptMessage: (messageId: string) => void,
-  transcriptNewerStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  retryNewerTranscriptMessages: () => void,
-  transcriptHistoryStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  compactVisibleCount?: (target: number) => void,
-];
+type Props = Pick<ReturnType<typeof useChatRoomSession>, 'messageRecordScope' | 'roomSurface' | 'liveOverlays' | 'outbox' | 'userPubkey' | 'firstUnreadMessageId'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId' | 'allowOlderHistoryRef' | 'isDesktop'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'serverTailRows' | 'serverHistoryRows' | 'transcriptWindowId' | 'historyAttached' | 'resetTranscriptHistory' | 'visibleMessageCount' | 'cornerTask' | 'loadOlderHistory' | 'transcriptJump' | 'transcriptNewerStatus' | 'transcriptHistoryStatus'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'cacheViewerPubkey' | 'isCorner' | 'resolvedChannelName'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'roomMessageProjector'> &
+  Pick<ReturnType<typeof useChatScrollState>, 'transcriptWindowIdRef' | 'scrollController'> &
+  {
+  bindingsRef: React.MutableRefObject<RoomSurfaceSessionBindings>;
+  compactVisibleCount?: (target: number) => void;
+};
 
-export function useChatTranscriptHistory([
-  messageRecordScope, decodedId, serverTailRows, serverHistoryRows, cacheViewerPubkey,
-  roomMessageProjector, roomSurface, liveOverlays, transcriptWindowIdRef, transcriptWindowId,
-  historyAttached, bindingsRef, resetTranscriptHistory, outbox, userPubkey, isCorner,
-  firstUnreadMessageId, visibleMessageCount, cornerTask, resolvedChannelName, loadOlderHistory,
-  allowOlderHistoryRef, retryOlderHistory, transcriptJump, scrollController,
-  jumpToTranscriptMessage, transcriptNewerStatus, retryNewerTranscriptMessages,
-  transcriptHistoryStatus, compactVisibleCount,
-]: Props): [
-  transcriptHostIdsRef: React.RefObject<ReadonlyMap<string, string>>,
-  foldedMessages: ChatDisplayMessage[],
-  loadOlderTranscriptMessages: () => void,
-  anchoredSegmentActive: boolean,
-  conversationIdentities: Map<string, import("@beeline/api-contract/phone").RoomViewIdentity>,
-  durableMessages: ChatDisplayMessage[],
-  unprojectedMessages: ChatDisplayMessage[],
-  combinedMessages: ChatDisplayMessage[],
-  arrivalMessages: ChatDisplayMessage[],
-  unreadLine: { dividerMessageId: string | null; retire: () => void; },
-  transcriptArrivalObservation: import("@/buzz/transcript-motion").TranscriptArrivalObservation,
-  addMessages: (incoming: readonly ChatDisplayMessage[]) => void,
-  removeOptimistic: (optimisticId: string) => void,
-  reconcileOptimistic: (optimisticId: string, eventId: string) => void,
-  openCurrentBrief: (() => void) | undefined,
-  firstNewMessageId: string | null,
-  cornerObjectiveText: string,
-  openRoomWorkflowRun: (run: WorkflowRunSummaryView) => void,
-  roomWorkflowRun: WorkflowRunSummaryView | undefined,
-  roomOtherLiveRuns: readonly WorkflowRunSummaryView[] | WorkflowRunSummaryView[],
-  transcriptHistoryLine: import("react/jsx-runtime").JSX.Element | null,
-  transcriptForwardLine: import("react/jsx-runtime").JSX.Element | null,
-  loadOlderTranscriptIfReaderAsked: () => void,
-] {
+export function useChatTranscriptHistory({
+  messageRecordScope, decodedId, serverTailRows, serverHistoryRows, cacheViewerPubkey, roomMessageProjector, roomSurface, liveOverlays, transcriptWindowIdRef, transcriptWindowId, historyAttached, bindingsRef, resetTranscriptHistory, outbox, userPubkey, isCorner, firstUnreadMessageId, visibleMessageCount, cornerTask, resolvedChannelName, loadOlderHistory, allowOlderHistoryRef, isDesktop, transcriptJump, scrollController, transcriptNewerStatus, transcriptHistoryStatus, compactVisibleCount,
+}: Props) {
 
   const [tailRows, historyRows] = useRoomMessageRecords(messageRecordScope, decodedId, [
     serverTailRows, serverHistoryRows,
@@ -172,7 +121,7 @@ export function useChatTranscriptHistory([
 
   // All four display partitions share the same chronological merge. A durable
   // outbox row may be older than the current server tail after an interrupted
-  // publish, so it must never claim the inverted list's newest slot.
+  // publish, so it must never claim the transcript's newest slot.
   const combinedMessages = useMemo(
     () =>
       anchoredSegmentActive
@@ -341,22 +290,11 @@ export function useChatTranscriptHistory([
   // desktop), from the title block and from a "revised the corner brief"
   // system line. No brief, no link.
   const hasCornerBrief = Boolean(roomSurface?.cornerBrief);
-  const isDesktop = useIsDesktop();
 
   const openCurrentBrief = useMemo(
     () => (hasCornerBrief ? () => openPlace({ kind: 'brief', roomId: decodedId }, isDesktop) : undefined),
     [decodedId, hasCornerBrief, isDesktop],
   );
-
-  // A live workflow run in this corner: one line under the objective, → its run page.
-  const {
-    workflow: roomWorkflowRun,
-    otherLiveRuns: roomOtherLiveRuns,
-  } = useRoomWorkflowRun(isCorner ? decodedId : undefined);
-
-  const openRoomWorkflowRun = useCallback((run: WorkflowRunSummaryView) => {
-    router.push(workflowRunHref(run));
-  }, []);
 
 
   const loadOlderTranscriptMessages = useCallback(() => {
@@ -391,12 +329,7 @@ export function useChatTranscriptHistory([
     transcriptHistoryStatus === 'loading' ? (
       <LedgerHistoryLine text="Loading earlier messages…" />
     ) : null;
-  return [
-    transcriptHostIdsRef, foldedMessages, loadOlderTranscriptMessages, anchoredSegmentActive,
-    conversationIdentities, durableMessages, unprojectedMessages, combinedMessages, arrivalMessages,
-    unreadLine, transcriptArrivalObservation, addMessages, removeOptimistic, reconcileOptimistic,
-    openCurrentBrief, firstNewMessageId,
-    cornerObjectiveText, openRoomWorkflowRun, roomWorkflowRun, roomOtherLiveRuns,
-    transcriptHistoryLine, transcriptForwardLine, loadOlderTranscriptIfReaderAsked,
-  ];
+  return {
+    transcriptHostIdsRef, foldedMessages, loadOlderTranscriptMessages, anchoredSegmentActive, conversationIdentities, durableMessages, unprojectedMessages, combinedMessages, arrivalMessages, unreadLine, transcriptArrivalObservation, addMessages, removeOptimistic, reconcileOptimistic, openCurrentBrief, firstNewMessageId, cornerObjectiveText, transcriptHistoryLine, transcriptForwardLine, loadOlderTranscriptIfReaderAsked,
+  };
 }

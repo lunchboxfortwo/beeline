@@ -10,40 +10,28 @@ import {
   dismissNativePresentedNotificationsForChannels,
 } from '@/push/presented-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { router } from 'expo-router';
 import type { RoomRepositoryResult } from '@beeline/api-contract/phone';
 import {
-  KIND_AGENT_DRAFT,
-  LiveOverlayDecoder,
   isRoomView,
   type LiveOverlay,
   type RoomView,
   type RoomViewMessage,
 } from '@beeline/buzz-client';
-import { isRoomViewTimeoutError, RoomViewClient, RoomViewHttpError, } from '@/sync/transport/room-view-client';
+import { RoomViewClient } from '@/sync/transport/room-view-client';
 
 import {
-  loadBuzzIdentity,
-  loadBuzzViewerPubkey,
   peekBuzzViewerContext,
-  getEffectiveRelayUrl,
 } from '@/auth/buzz-identity-storage';
-import { markRoomOpen, markRoomOpenWeight } from '@/buzz/room-open-trace';
+import { markRoomOpen } from '@/buzz/room-open-trace';
 import { issueUnreadLine, spendUnreadLine, unreadLineSpent } from '@/buzz/unread-line-ticket';
 import {
-  displayRoomMessages,
   reconcileRoomView,
   reconcileRoomMessageDelta,
-  reconcileRoomTurnDelta,
   type ChatDisplayMessage,
 } from '@/buzz/room-view-presentation';
-import { selectRoomViewRecords, useRoomTurnRecords, writeRoomMessage } from '@/buzz/room-message-records';
-import { saveActiveCommunityId, saveLastViewedChannel } from '@/buzz/community-storage';
+import { selectRoomViewRecords, useRoomTurnRecords, writeRoomMessage } from '@/buzz/room-store';
 import { ReadCursorAdvancer, readBoundaries } from '@/buzz/read-cursor-advance';
-import { liveDraftRowId } from '@/buzz/draft-settle';
 import {
-  applyLiveOverlayStructure,
-  liveDraftDrainKey,
   createLiveDraftDrainStore,
   type LiveDraftDrainStore,
 } from '@/buzz/live-draft-drain';
@@ -51,18 +39,14 @@ import { createRoomOutbox, mobileSurfaceCache, surfaceAddress } from '@/buzz/sur
 import { peekPreparedRoomOutbox } from '@/buzz/room-corner-storage';
 import { projectRoomDeltaJournal, seedOpeningPresences } from '@/buzz/room-live-state';
 import { IdentitySelection, identityScope, useIdentityRecords } from '@/buzz/identity-records';
-import { currentSurfaceStamp } from '@/buzz/surface-clock';
 import { liveChatList } from '@/buzz/chat-list-store';
 import { BuzzRigTransport } from '@/sync/transport';
-import type { LiveWireTrace, MonolithSurfaceEvent } from '@/sync/transport/monolith-rig-transport';
+import type { LiveWireTrace } from '@/sync/transport/monolith-rig-transport';
 import {
   mergeAgentPresence,
-  mergeAgentPresenceBatch,
   type RoomAgentPresence,
 } from '@/buzz/agent-presence';
-import { ROOM_LABEL } from '@/buzz/vocabulary';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
-import { takePrefetchedPushRoom } from '@/push/push-room-prefetch';
 
 /** A socket that never answers must not hold the open's one Room read. */
 export const LIVE_CACHE_WRITE_DELAY_MS = 1_000;
@@ -598,16 +582,9 @@ export function useRoomSurfaceSession({
   // Focus starts a session once. A covered native-stack route retains its
   // transcript and transport; focus alone never tears them down or rebuilds them.
   const sessionActivated = isFocused || sessionStartedRef.current;
-  useRoomSurfaceSubscription([
-    liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef,
-    sessionStartedRef, openingCache, agentPresencesRef, reconnectGraceRef, setAgentPresences,
-    setPresenceReconnectGrace, setPresenceResolved, liveOverlaysRef, setLiveOverlays,
-    reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError,
-    bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface,
-    setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef,
-    pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient,
-    roomReadStampRef, readRoomRef, hydrationAttempt,
-  ]);
+  useRoomSurfaceSubscription({
+    liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, reconnectGraceRef, setAgentPresences, setPresenceReconnectGrace, setPresenceResolved, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
+  });
 
 
   const outbox = useMemo<RoomSurfaceOutboxHandle>(

@@ -37,7 +37,7 @@ import { markRoomOpen } from '@/buzz/room-open-trace';
 import { sharedLiveConnection } from './live-connection';
 import { PhoneSocketError } from './phone-socket-error';
 import type { PhoneOperationMap } from '@beeline/api-contract/phone';
-import { stampRoomMessageRows } from '@/buzz/room-message-records';
+import { stampRoomMessageRows } from '@/buzz/room-store';
 import { currentSurfaceStamp } from '@/buzz/surface-clock';
 
 export { RoomViewHttpError };

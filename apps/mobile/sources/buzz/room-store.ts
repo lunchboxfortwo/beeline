@@ -3,8 +3,24 @@ import equal from 'fast-deep-equal';
 import type { ChatListView, RoomView, RoomViewAgentTurn, RoomViewMessage, SurfaceCacheAddress } from '@beeline/buzz-client';
 import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_MESSAGE_LIMIT, ROOM_VIEW_TOOL_ROW_LIMIT } from '@beeline/api-contract/phone';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
+import { sharedChatLinkStore } from './chat-link-store';
 import { IdentitySelection, identityScope, useIdentityRecords } from './identity-records';
+import { purgeRoomCornerSummary } from './room-corner-store';
+import { removeStoredRoomCornerSummary, restorePreparedMessageOutboxSync } from './room-corner-storage';
+import { fenceRoom, isRoomPurged, purgeCutoff, readmitRoom, roomStoreKey } from './room-fence';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
+export {
+  activeWatermarkScope, advanceRoomEpoch, clearRoomCoverageWatermark, isRoomPurged, readmitRoom,
+  readRoomCoverageWatermark, recordRoomCoverageWatermark, roomEpoch, roomStoreKey, setActiveWatermarkScopeReader,
+} from './room-fence';
+
+/**
+ * The one scoped Room store. Every per-Room record is keyed by
+ * (identity scope, Room id): message bodies, turns, the deck preview, the
+ * coverage watermark, and the lifecycle fence that late writes check after a
+ * Room is purged. `purgeRoom` clears this with every other cache that holds
+ * the Room.
+ */
 
 type DeckLatestEntry = {
   message: RoomViewMessage;
@@ -36,7 +52,7 @@ const deckLatestByRoom = new Map<string, DeckLatestEntry>();
 const surfaceListeners = new Set<(scope: string, roomId: string) => void>();
 /** List delivery metadata contains an id, never another message body. */
 export const indexedPreviewId = Symbol('indexed-preview-id');
-const keyOf = (scope: string, roomId: string) => `${scope}\u0000${roomId}`;
+const keyOf = roomStoreKey;
 const readAt = new WeakMap<RoomViewMessage, number>();
 const identityRows = new WeakMap<RoomViewMessage, { scope: string; version: number; row: RoomViewMessage }>();
 let nextViewId = 0;
@@ -67,20 +83,33 @@ function clearRoomRecords(key: string, room: RoomRecords): void {
   if (!room.listeners.size) rooms.delete(key);
 }
 
-/** Purge one room's normalized messages, turns, and sidebar preview immediately (e.g. 401/403/404). */
-export function purgeRoomMessageRecords(scope: string | null, roomId: string): void {
-  if (!scope) return;
+/**
+ * Access to one Room ended (401/403/404). The surface registry calls this when
+ * it removes the Room's response: every copy the phone holds of the Room goes
+ * at once — records, watermark, chat links, thread counts and unsent messages
+ * (surface-storage adds file bytes and image previews) — and late writes stay fenced until an
+ * authoritative read admits the Room again.
+ */
+export function purgeRoom(address: SurfaceCacheAddress): void {
+  const roomId = /^\/room\/([^/]+)$/.exec(address.endpoint)?.[1];
+  if (!roomId) return;
+  const { relayOrigin, viewerPubkey } = address;
+  const scope = identityScope(relayOrigin, viewerPubkey);
   const key = keyOf(scope, roomId);
+  fenceRoom(key, nextSurfaceStamp());
   const room = rooms.get(key);
   const hadDeck = deckLatestByRoom.delete(key);
-  if (!room) {
-    if (hadDeck) {
-      for (const listener of surfaceListeners) listener(scope, roomId);
-    }
-    return;
+  if (room) {
+    clearRoomRecords(key, room);
+    notify(room);
+  } else if (hadDeck) {
+    for (const listener of surfaceListeners) listener(scope, roomId);
   }
-  clearRoomRecords(key, room);
-  notify(room);
+  sharedChatLinkStore().clearRoom(roomId);
+  purgeRoomCornerSummary(roomId);
+  removeStoredRoomCornerSummary(relayOrigin, viewerPubkey, roomId);
+  const outbox = restorePreparedMessageOutboxSync(relayOrigin, viewerPubkey);
+  for (const record of outbox?.list(roomId) ?? []) void outbox!.remove(record.event.id).catch(() => undefined);
 }
 
 subscribeClientReset(() => {
@@ -117,9 +146,10 @@ function records(key: string): RoomRecords {
 }
 
 function prune(room: RoomRecords): void {
+  const kept = new Set([...room.tailIds, ...room.toolIds, ...(room.latestId ? [room.latestId] : [])]);
+  for (const ids of room.views.values()) for (const id of ids) kept.add(id);
   for (const id of room.messages.keys()) {
-    if (room.tailIds.includes(id) || room.toolIds.includes(id) || room.latestId === id) continue;
-    if ([...room.views.values()].some((ids) => ids.has(id))) continue;
+    if (kept.has(id)) continue;
     room.messages.delete(id);
     room.incomplete.delete(id);
   }
@@ -147,7 +177,7 @@ export function offerRoomTurns(scope: string | null, roomId: string, turns: read
 }
 
 export function writeRoomTurn(scope: string | null, roomId: string, turn: RoomViewAgentTurn): void {
-  if (!scope) return;
+  if (!scope || isRoomPurged(keyOf(scope, roomId))) return;
   const room = records(keyOf(scope, roomId));
   const held = room.turns.get(turn.agentPubkey)?.row;
   if (held?.version !== undefined && turn.version !== undefined && held.version > turn.version) return;
@@ -246,7 +276,7 @@ export function writeDeckPreview(
   stamp = nextSurfaceStamp(),
   mentionsViewerOverride?: true,
 ): boolean {
-  if (!scope) return false;
+  if (!scope || isRoomPurged(keyOf(scope, roomId))) return false;
   const key = keyOf(scope, roomId);
   const room = records(key);
   const message: RoomViewMessage = preview.presentation
@@ -347,15 +377,8 @@ export function writeDeckPreview(
 }
 
 /** Update one loaded row; the server version and viewer state remain authoritative. */
-export function writeRoomMessage(scope: string | null, roomId: string, message: RoomViewMessage, complete = true): void {
-  if (!scope) return;
-  if (!complete) {
-    const key = keyOf(scope, roomId);
-    const existing = rooms.get(key);
-    if (existing?.messages.has(message.id) && !existing.incomplete.has(message.id)) return;
-    writeDeckPreview(scope, roomId, message, false, nextSurfaceStamp());
-    return;
-  }
+export function writeRoomMessage(scope: string | null, roomId: string, message: RoomViewMessage): void {
+  if (!scope || isRoomPurged(keyOf(scope, roomId))) return;
   const key = keyOf(scope, roomId);
   const room = records(key);
   if (accept(room, message, true, true)) {
@@ -542,14 +565,10 @@ export const roomSurfaceRecords = {
     surfaceListeners.add(listener);
     return () => { surfaceListeners.delete(listener); };
   },
+  purge: purgeRoom,
   matches(address: SurfaceCacheAddress, scope: string, roomId: string) {
     return identityScope(address.relayOrigin, address.viewerPubkey) === scope &&
       (address.endpoint === `/room/${roomId}` || address.endpoint === '/workspace/:id/chats');
-  },
-  purge(address: SurfaceCacheAddress) {
-    const match = /^\/room\/([^/]+)$/.exec(address.endpoint);
-    if (!match) return;
-    purgeRoomMessageRecords(identityScope(address.relayOrigin, address.viewerPubkey), match[1]!);
   },
   store(
     address: SurfaceCacheAddress,
@@ -572,12 +591,9 @@ export const roomSurfaceRecords = {
     const view = value as ChatListView;
     return { ...view, chats: view.chats.map(item => {
       const latest = item.latestMessage;
-      if (latest) {
-        const room = records(keyOf(scope, item.room.id));
-        const complete = latest.presentation !== undefined && (!room.incomplete.has(latest.id) ||
-          latest.version !== undefined || latest.reference !== undefined || latest.requestId !== undefined);
-        writeDeckPreview(scope, item.room.id, latest, complete, stamp, latest.mentionsViewer);
-      }
+      // The list read shows the viewer is a member again.
+      if (stamp > 0) readmitRoom(scope, item.room.id, stamp);
+      if (latest) writeDeckPreview(scope, item.room.id, latest, undefined, stamp, latest.mentionsViewer);
       if (item.latestAgentTurns) offerRoomTurns(scope, item.room.id, item.latestAgentTurns, stamp);
       const { latestMessage: _latest, latestAgentTurns: _turns, ...metadata } = item;
       return { ...metadata, [indexedPreviewId]: latest?.id };
@@ -608,6 +624,12 @@ function offer(key: string, viewKey: string, groups: readonly (readonly RoomView
   room.views.set(viewKey, next);
   if (previous && [...previous].some((id) => !next.has(id))) prune(room);
   return changed;
+}
+
+/** Rows not read before `cutoff`; the same array when none were. Local rows carry no read stamp. */
+function readAfter(rows: readonly RoomViewMessage[], cutoff: number): readonly RoomViewMessage[] {
+  const kept = rows.filter(row => (readAt.get(row) ?? Infinity) > cutoff);
+  return kept.length === rows.length ? rows : kept;
 }
 
 function useRevision(key: string | undefined): number {
@@ -650,22 +672,28 @@ export function useRoomMessageRecords<const Groups extends readonly (readonly Ro
   scope: string | null, roomId: string | undefined, groups: Groups,
 ): Groups {
   const [viewKey] = useState(() => `view:${++nextViewId}`);
-  const held = useRef({ generation: clientResetGeneration(), scope, roomId,
-    groups: [...groups] as readonly (readonly RoomViewMessage[])[], blocked: false });
+  const key = scope && roomId ? keyOf(scope, roomId) : undefined;
+  useRevision(key);
+  // An account reset retires the rows a window already holds: they stay
+  // hidden until the window is given new rows.
   const generation = clientResetGeneration();
+  const held = useRef({ generation, scope, roomId,
+    groups: [...groups] as readonly (readonly RoomViewMessage[])[], blocked: false });
   if (generation !== held.current.generation)
     held.current = { generation, scope, roomId, groups: [...groups], blocked: true };
   else if (held.current.blocked && (scope !== held.current.scope || roomId !== held.current.roomId ||
     groups.length !== held.current.groups.length ||
     groups.some((rows, index) => rows !== held.current.groups[index])))
     held.current.blocked = false;
-  const visible = held.current.blocked ? groups.map(() => []) : groups;
+  // A purged Room shows nothing until a newer read admits it again; after
+  // that, rows read before the purge (an old page, a late reply) stay out.
+  const fenced = held.current.blocked || (key !== undefined && isRoomPurged(key));
+  const cutoff = key ? purgeCutoff(key) : 0;
+  const visible = fenced ? groups.map(() => []) : cutoff ? groups.map(rows => readAfter(rows, cutoff)) : groups;
   const identityVersion = useIdentityRecords();
-  const key = scope && roomId ? keyOf(scope, roomId) : undefined;
-  const changed = key ? offer(key, viewKey, visible) : false;
   const room = key ? rooms.get(key) : undefined;
-  useRevision(key);
-  useLayoutEffect(() => { if (changed && room) notify(room); });
+  // Rows enter the shared records after commit; until then a window shows its own rows.
+  useLayoutEffect(() => { if (key && offer(key, viewKey, visible)) notify(rooms.get(key)!); });
   useLayoutEffect(() => {
     if (!key) return;
     return () => { const held = rooms.get(key); held?.views.delete(viewKey); if (held) prune(held); };

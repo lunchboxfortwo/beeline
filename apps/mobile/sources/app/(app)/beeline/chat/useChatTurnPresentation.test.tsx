@@ -1,4 +1,3 @@
-import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -43,9 +42,29 @@ it.each([true, false])('resolves an offscreen parent on the first reply render (
   const no = () => undefined;
   let index!: Map<string, ChatDisplayMessage>;
   function Harness() {
-    const args = [[reply], null, [], no, null, undefined, no, false, null, 'viewer', new Map(), new Map(),
-      'room', no, false, no, {}, no, 0, [parent, reply]];
-    [, , index] = useChatTurnPresentation(args as unknown as Parameters<typeof useChatTurnPresentation>[0]);
+    const args = {
+      visibleMessages: [reply],
+      pendingAck: null,
+      agentTurnMarkers: [],
+      setPendingAck: no,
+      receivedSteer: null,
+      activeAgentTurn: undefined,
+      setReceivedSteer: no,
+      isCorner: false,
+      roomSurface: null,
+      viewerPubkey: 'viewer',
+      conversationIdentities: new Map(),
+      agentByPubkey: new Map(),
+      decodedId: 'room',
+      readRoom: no,
+      desktopExperience: false,
+      setDesktopDeliveryState: no,
+      agentPresences: {},
+      setPresenceNow: no,
+      presenceNow: 0,
+      residentMessages: [parent, reply],
+    };
+    ({ visibleMessageById: index } = useChatTurnPresentation(args as unknown as Parameters<typeof useChatTurnPresentation>[0]));
     return <blockquote>{index.get(reply.replyToId!)?.text}</blockquote>;
   }
   let tree!: ReturnType<typeof create>;
@@ -73,11 +92,31 @@ function renderStopHarness(readRoom: () => void | Promise<void>) {
   let latestHandleStop!: (stop: { agentPubkey: string; requestId: string }) => Promise<boolean>;
   function Harness({ active }: { active: RoomViewAgentTurn | undefined }) {
     const markers = active ? [active] : [{ ...workingTurn, status: 'cancelled' as const }];
-    const args = [[], null, markers, no, null, active, no, true, roomSurface, 'viewer', identities, new Map(),
-      'room-a', readRoom, false, no, {}, no, 0, []];
-    [, , , , , , latestStopping, latestHandleStop] = useChatTurnPresentation(
+    const args = {
+      visibleMessages: [],
+      pendingAck: null,
+      agentTurnMarkers: markers,
+      setPendingAck: no,
+      receivedSteer: null,
+      activeAgentTurn: active,
+      setReceivedSteer: no,
+      isCorner: true,
+      roomSurface: roomSurface,
+      viewerPubkey: 'viewer',
+      conversationIdentities: identities,
+      agentByPubkey: new Map(),
+      decodedId: 'room-a',
+      readRoom: readRoom,
+      desktopExperience: false,
+      setDesktopDeliveryState: no,
+      agentPresences: {},
+      setPresenceNow: no,
+      presenceNow: 0,
+      residentMessages: [],
+    };
+    ({ stoppingThisTurn: latestStopping, handleStopTurn: latestHandleStop } = useChatTurnPresentation(
       args as unknown as Parameters<typeof useChatTurnPresentation>[0],
-    );
+    ));
     return <span data-stopping={String(latestStopping)} />;
   }
   let tree!: ReturnType<typeof create>;

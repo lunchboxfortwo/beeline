@@ -1,46 +1,33 @@
 import { focusComposerSelection } from '@/buzz/composer-selection';
-import React, { useCallback } from 'react';
-import { type TextInput, Platform } from 'react-native';
+import { useCallback } from 'react';
+import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { Modal } from '@/modal';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
-import { channelSuggestionText, replaceActiveChannel, type ChannelSuggestion } from '@/buzz/channel-suggestions';
+import { activeChannelAtCursor, channelSuggestionText, replaceActiveChannel, type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { activeMentionAtCursor, recordMentionPick, replaceActiveMention } from '@/buzz/room-participants';
-import { MAX_MESSAGE_ATTACHMENTS, pastedImageAttachment, pickedPhotoAttachments, type PickedChatAttachment } from '@/buzz/chat-attachment';
+import { MAX_MESSAGE_ATTACHMENTS, pastedImageAttachment, pickedPhotoAttachments } from '@/buzz/chat-attachment';
 import { RoomMemberOption } from './chat-surface-values';
+import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { useChatComposerRefs } from './useChatComposerRefs';
 
-type Props = [
-  pendingAttachments: PickedChatAttachment[],
-  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void,
-  setAttachmentPickerVisible: React.Dispatch<React.SetStateAction<boolean>>,
-  activeMention: import("@/buzz/room-participants").ActiveMention | null,
-  inputTextRef: React.RefObject<string>,
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>,
-  selectedMentionsRef: React.RefObject<Map<string, string>>,
-  setInputText: (update: string | ((previous: string) => string)) => void,
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
-  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>,
-  setHighlightedMentionIndex: React.Dispatch<React.SetStateAction<number>>,
-  composerRef: React.RefObject<TextInput | null>,
-  activeChannel: import("@/buzz/channel-suggestions").ActiveChannel | null,
-];
+type Props = Pick<ReturnType<typeof useChatComposerDraft>, 'pendingAttachments' | 'replacePendingAttachments' | 'setAttachmentPickerVisible' | 'replaceInputText' | 'setDismissedMentionKey' | 'setHighlightedMentionIndex' | 'composerInput'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'selectedAgentMentionsRef' | 'selectedMentionsRef' | 'composerRef'>;
 
-export function useChatComposerAttachments([
-  pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, activeMention,
-  inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, setInputText, setInputSelection,
-  setDismissedMentionKey, setHighlightedMentionIndex, composerRef, activeChannel,
-]: Props): [
-  selectMention: (participant: RoomMemberOption) => void,
-  selectChannel: (suggestion: ChannelSuggestion) => void,
-  chooseAttachment: () => void,
-  pickDocument: () => Promise<void>,
-  pickPhoto: () => Promise<void>,
-  pasteImage: () => Promise<void>,
-] {
+export function useChatComposerAttachments({
+  pendingAttachments, replacePendingAttachments, setAttachmentPickerVisible, inputTextRef, selectedAgentMentionsRef, selectedMentionsRef, replaceInputText, setDismissedMentionKey, setHighlightedMentionIndex, composerRef, composerInput,
+}: Props) {
 
+
+  // The token at the caret when a menu row is picked; the composer owns the
+  // live text, so read it now rather than from this render.
+  const caretToken = <Token,>(at: (text: string, cursor: number) => Token | null) => {
+    const { selection } = composerInput.get();
+    return selection.start === selection.end ? at(inputTextRef.current, selection.start) : null;
+  };
 
   const pickPhoto = useCallback(async () => {
     const remaining = MAX_MESSAGE_ATTACHMENTS - pendingAttachments.length;
@@ -120,6 +107,7 @@ export function useChatComposerAttachments([
 
   const selectMention = useCallback(
     (participant: RoomMemberOption) => {
+      const activeMention = caretToken(activeMentionAtCursor);
       if (!activeMention) return;
       const inserted = replaceActiveMention(
         inputTextRef.current,
@@ -134,9 +122,7 @@ export function useChatComposerAttachments([
       recordMentionPick(selectedMentionsRef.current, participant);
       const nextSelection = { start: inserted.cursor, end: inserted.cursor };
       const completedMention = activeMentionAtCursor(inserted.text, inserted.cursor);
-      inputTextRef.current = inserted.text;
-      setInputText(inserted.text);
-      setInputSelection((current) =>
+      replaceInputText(inserted.text, (current) =>
         current.start === nextSelection.start && current.end === nextSelection.end
           ? current
           : nextSelection,
@@ -156,18 +142,17 @@ export function useChatComposerAttachments([
       });
       void Haptics.selectionAsync();
     },
-    [activeMention],
+    [],
   );
 
 
   const selectChannel = useCallback(
     (suggestion: ChannelSuggestion) => {
+      const activeChannel = caretToken(activeChannelAtCursor);
       if (!activeChannel) return;
       const inserted = replaceActiveChannel(inputTextRef.current, activeChannel, channelSuggestionText(suggestion));
       const nextSelection = { start: inserted.cursor, end: inserted.cursor };
-      inputTextRef.current = inserted.text;
-      setInputText(inserted.text);
-      setInputSelection(nextSelection);
+      replaceInputText(inserted.text, nextSelection);
       setHighlightedMentionIndex(0);
       scheduleAnimationFrame(() => {
         focusComposerSelection(
@@ -178,9 +163,9 @@ export function useChatComposerAttachments([
       });
       void Haptics.selectionAsync();
     },
-    [activeChannel],
+    [],
   );
-  return [
+  return {
     selectMention, selectChannel, chooseAttachment, pickDocument, pickPhoto, pasteImage,
-  ];
+  };
 }

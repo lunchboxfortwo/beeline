@@ -239,11 +239,11 @@ import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 
 it.each([false, true])('UAR-1 chat renders person-facing report text immediately (desktop=%s)', desktop => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  const args: unknown[] = Array(66).fill(undefined);
-  args[10] = new Map(); args[11] = new Map(); args[12] = new Map([['ruby', {}], ['worker', {}]]);
-  args[13] = []; args[17] = {}; args[20] = desktop; args[50] = desktop;
-  args[51] = new Set(); args[52] = new Set(); args[53] = new Set();
-  args[54] = { states: new Map(), retry: vi.fn() }; args[55] = new Map(); args[60] = [];
+  const args: Record<string, unknown> = {};
+  args.personProfileByPubkey = new Map(); args.agentProfileModelByPubkey = new Map(); args.agentByPubkey = new Map([['ruby', {}], ['worker', {}]]);
+  args.roomParticipants = []; args.rowActions = {}; args.desktopExperience = desktop; args.isDesktop = desktop;
+  args.bylineOpeners = new Set(); args.hintMessageIds = new Set(); args.failedOutboxIds = new Set();
+  args.outbox = { states: new Map(), retry: vi.fn() }; args.answerByMessageId = new Map(); args.visibleMessages = [];
   const message = (kind: 'human' | 'agent' | undefined): ChatDisplayMessage => ({
     id: 'report', text: 'Ruby reported to recipient', isUser: false, timestamp: 1_800_000_000,
     pubkey: 'ruby', isAgentAuthor: true, mentionPubkeys: ['worker'],
@@ -251,7 +251,9 @@ it.each([false, true])('UAR-1 chat renders person-facing report text immediately
       text: 'needs-decision: Choose the endpoint' },
   });
   function Harness({ kind }: { kind: 'human' | 'agent' | undefined }) {
-    const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
+    const {
+    renderItem: render,
+  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: message(kind) });
   }
   let tree: any;
@@ -317,14 +319,15 @@ function display(number: number, patch: Partial<RoomViewMessage> = {}) {
 function TranscriptFixture({ rows, desktop, openCorner = vi.fn() }: {
   rows: ChatDisplayMessage[]; desktop: boolean; openCorner?: (id: string) => void;
 }) {
-  const args: unknown[] = Array(66).fill(undefined);
-  Object.assign(args, {
-    0: false, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
-    14: ROOM, 15: person.pubkey, 17: {}, 18: openCorner, 20: desktop, 30: vi.fn(),
-    50: desktop, 51: new Set(), 52: new Set(), 53: new Set(),
-    54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: rows,
-  });
-  const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
+  const args = {
+    viewerIsAgent: false, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
+    decodedId: ROOM, cacheViewerPubkey: person.pubkey, rowActions: {}, openCorner: openCorner, desktopExperience: desktop, targetBranchNotice: vi.fn(),
+    isDesktop: desktop, bylineOpeners: new Set(), hintMessageIds: new Set(), failedOutboxIds: new Set(),
+    outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(), visibleMessages: rows,
+  };
+  const {
+    renderItem: render,
+  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
   return <>{(desktop ? rows : [...rows].reverse()).map(row => <React.Fragment key={row.id}>{render({ item: row })}</React.Fragment>)}</>;
 }
 

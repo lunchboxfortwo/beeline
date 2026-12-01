@@ -1,4 +1,4 @@
-import { offerRoomView, selectRoomViewRecords, writeRoomMessage } from './room-message-records';
+import { offerRoomView, selectRoomViewRecords, writeRoomMessage } from './room-store';
 import { currentSurfaceStamp } from './surface-clock';
 import { describe, expect, it } from 'vitest';
 import type { RoomView, RoomViewMessage } from '@beeline/buzz-client';

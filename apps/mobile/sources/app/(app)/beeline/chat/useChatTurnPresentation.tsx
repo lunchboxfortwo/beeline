@@ -1,5 +1,4 @@
-import { type PendingComposerAck } from '@/buzz/room-indicators';
-import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { transcriptBylineOpeners } from '@/buzz/message-dates';
 import * as Haptics from 'expo-haptics';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -10,45 +9,34 @@ import { formatTerminalTurnOverlay, type TurnVerb } from '@/buzz/turn-clock';
 import { requestAgentTurnStop } from './stop-agent-turn';
 import { isAgentTurnActive, nextAgentPresenceTransitionAt } from '@/buzz/agent-presence';
 import { sameMessageRefMap, sameRecordValueMap, sameStringSet, useStable } from '@/buzz/use-stable';
+import type { useChatTranscriptProjection } from './useChatTranscriptProjection';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
+import type { useChatRoster } from './useChatRoster';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatComposerDraft } from './useChatComposerDraft';
 
-type Props = [
-  visibleMessages: ChatDisplayMessage[],
-  pendingAck: PendingComposerAck | null,
-  agentTurnMarkers: readonly import("@beeline/api-contract/phone").RoomViewAgentTurn[],
-  setPendingAck: React.Dispatch<React.SetStateAction<PendingComposerAck | null>>,
-  receivedSteer: { agentPubkey: string; turnRequestId: string; receivedAt: number; } | null,
-  activeAgentTurn: import("@beeline/api-contract/phone").RoomViewAgentTurn,
-  setReceivedSteer: React.Dispatch<React.SetStateAction<{ agentPubkey: string; turnRequestId: string; receivedAt: number; } | null>>,
-  isCorner: boolean,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  viewerPubkey: string | undefined,
-  conversationIdentities: Map<string, import("@beeline/api-contract/phone").RoomViewIdentity>,
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  decodedId: string,
-  readRoom: () => void,
-  desktopExperience: boolean,
-  setDesktopDeliveryState: React.Dispatch<React.SetStateAction<"failed" | "sending" | "delivered" | null>>,
-  agentPresences: Record<string, import("@/buzz/agent-presence").RoomAgentPresence>,
-  setPresenceNow: (now: number) => void,
-  presenceNow: number,
-  residentMessages: readonly ChatDisplayMessage[],
-];
+type Props = Pick<ReturnType<typeof useChatTranscriptProjection>, 'visibleMessages'> &
+  Pick<ReturnType<typeof useChatActionState>, 'pendingAck' | 'setPendingAck' | 'receivedSteer' | 'setReceivedSteer'> &
+  Pick<ReturnType<typeof useChatComposerSuggestions>, 'agentTurnMarkers' | 'activeAgentTurn'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'isCorner'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomSurface' | 'readRoom' | 'setPresenceNow' | 'presenceNow'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerPubkey'> &
+  Pick<ReturnType<typeof useChatTranscriptHistory>, 'conversationIdentities'> &
+  Pick<ReturnType<typeof useChatRoster>, 'agentByPubkey' | 'agentPresences'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId' | 'desktopExperience'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'setDesktopDeliveryState'> &
+  {
+  residentMessages: readonly ChatDisplayMessage[];
+};
 
-export function useChatTurnPresentation([
-  visibleMessages, pendingAck, agentTurnMarkers, setPendingAck, receivedSteer, activeAgentTurn,
-  setReceivedSteer, isCorner, roomSurface, viewerPubkey, conversationIdentities, agentByPubkey,
-  decodedId, readRoom, desktopExperience,
-  setDesktopDeliveryState, agentPresences, setPresenceNow, presenceNow, residentMessages,
-]: Props): [
-  bylineOpeners: Set<string>,
-  answerByMessageId: Map<string, { decision: "open" | "cancel" | null; handle: string; }>,
-  visibleMessageById: Map<string, ChatDisplayMessage>,
-  immediatelyPrecedingVisibleMessageById: Map<string, ChatDisplayMessage>,
-  composerAck: ComposerAckPresentation | null,
-  settledTurn: { line: string; } | null,
-  stoppingThisTurn: boolean,
-  handleStopTurn: (stop: { agentPubkey: string; requestId: string; }) => Promise<boolean>,
-] {
+export function useChatTurnPresentation({
+  visibleMessages, pendingAck, agentTurnMarkers, setPendingAck, receivedSteer, activeAgentTurn, setReceivedSteer, isCorner, roomSurface, viewerPubkey, conversationIdentities, agentByPubkey, decodedId, readRoom, desktopExperience, setDesktopDeliveryState, agentPresences, setPresenceNow, presenceNow, residentMessages,
+}: Props) {
 
   // A reconciled draft/final bubble keeps a stable display `id` across the
   // turn, so it also needs to resolve by its real relay event id — the id
@@ -317,8 +305,7 @@ export function useChatTurnPresentation([
     const timer = setTimeout(() => setPresenceNow(Date.now()), delay);
     return () => clearTimeout(timer);
   }, [agentPresences, agentTurnMarkers, presenceNow]);
-  return [
-    bylineOpeners, answerByMessageId, visibleMessageById, immediatelyPrecedingVisibleMessageById,
-    composerAck, settledTurn, stoppingThisTurn, handleStopTurn,
-  ];
+  return {
+    bylineOpeners, answerByMessageId, visibleMessageById, immediatelyPrecedingVisibleMessageById, composerAck, settledTurn, stoppingThisTurn, handleStopTurn,
+  };
 }

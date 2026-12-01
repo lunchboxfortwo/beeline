@@ -691,9 +691,9 @@ export const ContainedList = React.forwardRef(function ContainedList<P extends {
 /**
  * A list (FlatList, or a wrapper that forwards its props) with its content
  * padded on the grammar's steps: `x`/`y` pad the content; `top` replaces the
- * top pad with a measured inset in points (an inverted transcript's visual
- * tail); `emptyGrow` lets an empty list's content fill it through the
- * wrapper's `emptyContentContainerStyle`. `headAligned` aligns a short inverted
+ * top pad with a measured inset in points (the bottom-anchored transcript's
+ * visual tail); `emptyGrow` lets an empty list's content fill it through the
+ * wrapper's `emptyContentContainerStyle`. `headAligned` aligns a short
  * thread's oldest block with the top of its viewport. `<ListPad list={FlatList} x="4" … />`.
  */
 export function ListPad<P extends object>({ list: List, x = '0', y = '0', top, emptyGrow = false, headAligned = false, ...rest }: {
@@ -707,7 +707,6 @@ export function ListPad<P extends object>({ list: List, x = '0', y = '0', top, e
     return <List {...(rest as unknown as P)} {...pad} />;
 }
 /** The native transcript scroll host shares the available height with its parent. */
-export const CHAT_SCROLL_HOST_LAYOUT = { style: { flexGrow: 1, flexShrink: 1 } } as const;
 
 const LIST_GROW = { flexGrow: 1 } as const;
 

@@ -7,11 +7,8 @@ import {
   readStoredRoomCornerSummary,
   restorePreparedMessageOutboxSync,
 } from './room-corner-storage';
-import {
-  foldRoomDeltaJournal,
-  readRoomCoverageWatermark,
-  recordRoomCoverageWatermark,
-} from './room-live-state';
+import { foldRoomDeltaJournal } from './room-live-state';
+import { readRoomCoverageWatermark, recordRoomCoverageWatermark } from './room-store';
 import {
   mobileSurfaceCache,
   surfaceAddress,

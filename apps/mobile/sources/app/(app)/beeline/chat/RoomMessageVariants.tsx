@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext } from 'react';
 import { YStack } from 'tamagui';
 import { formatChoiceClock, workflowGateOptionLabel } from '@beeline/api-contract/phone';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -14,8 +14,6 @@ import { openExternalUrl } from '@/utils/open-external-url';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { TranscriptCard, transcriptCardInGutter, type TranscriptCardAction, type TranscriptCardChoice } from '@/components/buzz/TranscriptCard';
-import { OrdinaryLedgerMessageProps, ConnectorReceiptCard } from './RoomMessageVariants-attachment-card';
-import { OrdinaryLedgerMessage } from './RoomMessageVariants-ordinary-ledger-message';
 
 
 
@@ -510,7 +508,8 @@ export const WalletCards = React.memo(function WalletCards({
 });
 
 
-export { agentCommandTranscriptMessage } from '@/buzz/agent-command-transcript';
+export { agentCommandTranscriptMessage,
+} from '@/buzz/agent-command-transcript';
 
 
 export interface TargetBranchProposalCardProps {

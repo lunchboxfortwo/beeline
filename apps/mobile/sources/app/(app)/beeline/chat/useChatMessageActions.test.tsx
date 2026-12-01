@@ -1,4 +1,3 @@
-import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
@@ -9,11 +8,21 @@ import { scrollFollowOnLayoutChange } from '@/buzz/room-scroll-follow';
 vi.mock('react-native', () => ({ AccessibilityInfo: { announceForAccessibility: vi.fn() } }));
 vi.mock('@/modal', () => ({ Modal: {} }));
 vi.mock('@/buzz/chat-list-store', () => ({ readChatList: vi.fn() }));
-vi.mock('@/buzz/room-message-records', () => ({ roomMessageRecord: vi.fn() }));
+vi.mock('@/buzz/room-store', () => ({ roomMessageRecord: vi.fn() }));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn(), phoneOperationFailureReason: vi.fn() }));
 vi.mock('@/buzz/message-forward', () => ({ forwardMessageToRoom: vi.fn(), forwardTargets: vi.fn(), resolveForwardTargetRoom: vi.fn() }));
 
 import { useChatMessageActions } from './useChatMessageActions';
+
+const MESSAGE_ACTIONS_PARAMS = [
+  'agentByPubkey', 'personProfileByPubkey', 'chronologicalMessagesRef', 'decodedId', 'setReplyTarget',
+  'applyComposerPrefill', 'inputTextRef', 'composerPrefillRef', 'setDismissedMentionKey',
+  'focusComposer', 'reactingRef', 'optimisticReactionsRef', 'setOptimisticReactions', 'applyRoomMessageResult',
+  'starPrompt', 'messageRecordScope', 'showReportToast', 'canManageWorkspace', 'setOptimisticDeletes',
+  'setMessageActionsTarget', 'workspaceChatList', 'roomClient', 'activeCommunityId', 'setForwardTarget',
+  'setForwardRooms', 'setForwardError', 'chatListKey', 'forwardTarget', 'forwardBusyRoomId',
+  'setForwardBusyRoomId', 'transport', 'displayRoomName', 'outbox',
+] as const;
 
 it.each([false, true])('swipe-reply-1: replying preserves the reading offset (tail=%s)', (atTail) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -38,13 +47,13 @@ it.each([false, true])('swipe-reply-1: replying preserves the reading offset (ta
   const setReplyTarget = vi.fn();
   let beginReply!: (message: ChatDisplayMessage) => void;
   function Fixture() {
-    const props: unknown[] = Array.from({ length: 36 }, () => vi.fn());
-    Object.assign(props, {
-      0: new Map(), 1: new Map(), 2: { current: [message] }, 3: 'room',
-      4: setReplyTarget, 6: { current: '' }, 7: { current: null },
-      9: controller, 10: { current: { focus } },
-    });
-    [, , beginReply] = useChatMessageActions(props as Parameters<typeof useChatMessageActions>[0]);
+    const props = {
+      ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((name) => [name, vi.fn()])),
+      agentByPubkey: new Map(), personProfileByPubkey: new Map(), chronologicalMessagesRef: { current: [message] }, decodedId: 'room',
+      setReplyTarget, inputTextRef: { current: '' }, composerPrefillRef: { current: null },
+      focusComposer: () => { requestAnimationFrame(() => focus()); },
+    };
+    ({ beginReply } = useChatMessageActions(props as unknown as Parameters<typeof useChatMessageActions>[0]));
     return null;
   }
   let renderer: ReturnType<typeof create>;

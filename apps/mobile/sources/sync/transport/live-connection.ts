@@ -19,7 +19,7 @@ import {
   clearRoomCoverageWatermark,
   readRoomCoverageWatermark,
   recordRoomCoverageWatermark,
-} from '@/buzz/room-coverage-watermark';
+} from '@/buzz/room-fence';
 import type { NostrEvent } from '@beeline/nostr';
 import type { LiveWireEvent, MonolithSurfaceEvent } from './monolith-rig-transport';
 import { publishPhoneLiveEvent } from './phone-live-events';

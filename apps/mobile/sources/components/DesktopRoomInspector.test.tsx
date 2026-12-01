@@ -12,7 +12,6 @@ vi.mock('@/buzz/desktop-workbench-state', async original => ({ ...await original
 vi.mock('@/components/buzz/DesktopArtifactPane', async () => { const R = await import('react'); return { DesktopArtifactPane: (p: any) => R.createElement('ArtifactViewer', p) }; });
 vi.mock('@/components/buzz/ComputerSession', async () => { const R = await import('react'); return { ComputerSessionViewer: (p: any) => R.createElement('BrowserViewer', p) }; });
 import { DesktopRoomInspector } from './DesktopRoomInspector';
-import { ChatSurfaceWorkPane } from '@/app/(app)/beeline/chat/ChatSurfaceWorkPane';
 import type { DesktopWorkPaneContent } from '@/buzz/desktop-workbench-state';
 const roomId = 'room';
 const artifact = { kind: 'artifact', artifact: { attachment: { id: 'file', name: 'report.html', mimeType: 'text/html', size: 1, url: '/file' } } } as DesktopWorkPaneContent;
@@ -24,10 +23,6 @@ const pane = () => tree.root.findByProps({ testID: 'desktop-inspector' });
 beforeEach(() => { fixture.width = 1280; fixture.stored = undefined; fixture.active = true; fixture.save.mockClear(); });
 afterEach(async () => { if (tree) await act(async () => tree.unmount()); });
 describe('artifact/browser-only desktop pane', () => {
-  it('has no pane at all without an opened viewer', async () => {
-    await act(async () => { tree = create(<ChatSurfaceWorkPane inspectorRoomId={roomId} displayedDesktopWorkPaneContent={null} closeDesktopWorkPane={vi.fn()} />); });
-    expect(tree.toJSON()).toBeNull();
-  });
   it('renders an artifact with the original metadata and close action', async () => {
     const close = vi.fn();
     await act(async () => { tree = create(<DesktopRoomInspector roomId={roomId} content={artifact} onClose={close} />); });

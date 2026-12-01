@@ -12,21 +12,20 @@ import { mergeAgentPresence, mergeAgentPresenceBatch, type RoomAgentPresence } f
 import { sharedChatLinkStore } from './chat-link-store';
 import { identityScope } from './identity-records';
 import {
+  advanceRoomEpoch,
   clearRoomCoverageWatermark,
-  clearRoomWatermarkPurge,
-  markRoomWatermarkPurged,
-  readRoomCoverageWatermark,
-  recordRoomCoverageWatermark,
-  setActiveWatermarkScopeReader,
-} from './room-coverage-watermark';
-export { clearRoomCoverageWatermark, readRoomCoverageWatermark, recordRoomCoverageWatermark };
-import {
+  isRoomPurged,
   offerRoomTurns,
+  readmitRoom,
+  recordRoomCoverageWatermark,
+  roomEpoch,
+  roomStoreKey as journalKey,
   selectRoomViewRecords,
+  setActiveWatermarkScopeReader,
   writeDeckPreview,
   writeRoomMessage,
   writeRoomTurn,
-} from './room-message-records';
+} from './room-store';
 import { nextSurfaceStamp } from './surface-clock';
 import type { SurfaceRegistry } from './surface-registry';
 
@@ -53,11 +52,8 @@ type RoomDeltaJournalEntry = {
 const MAX_JOURNAL_ROOMS = 64;
 const deltaJournal = new Map<string, RoomDeltaJournalEntry>();
 const retryableEvicted = new Map<string, RoomDeltaJournalEntry>();
-const roomLifecycleEpoch = new Map<string, number>();
-const purgedKeys = new Set<string>();
 const inFlightCompactions = new Map<string, Promise<void>>();
 const livePresencesByScope = new Map<string, Record<string, RoomAgentPresence>>();
-const journalKey = (scope: string, roomId: string) => `${scope}\u0000${roomId}`;
 
 let activeFlushCache: Cache | null = null;
 let flushScheduled = false;
@@ -68,17 +64,11 @@ function retireEntry(entry: RoomDeltaJournalEntry | undefined): void {
   entry.dirty = false;
 }
 
-function advanceRoomLifecycleEpoch(key: string): void {
-  roomLifecycleEpoch.set(key, (roomLifecycleEpoch.get(key) ?? 0) + 1);
-}
-
 subscribeClientReset(() => {
   for (const entry of deltaJournal.values()) retireEntry(entry);
   for (const entry of retryableEvicted.values()) retireEntry(entry);
   deltaJournal.clear();
   retryableEvicted.clear();
-  roomLifecycleEpoch.clear();
-  purgedKeys.clear();
   inFlightCompactions.clear();
   livePresencesByScope.clear();
   flushScheduled = false;
@@ -89,8 +79,8 @@ function isEntryLive(entry: RoomDeltaJournalEntry, cache: Cache, generation: num
     !entry.retired &&
     entry.generation === generation &&
     generation === clientResetGeneration() &&
-    entry.lifecycleEpoch === (roomLifecycleEpoch.get(entry.key) ?? 0) &&
-    !purgedKeys.has(entry.key) &&
+    entry.lifecycleEpoch === roomEpoch(entry.key) &&
+    !isRoomPurged(entry.key) &&
     !cache.isRemoved?.(entry.address)
   );
 }
@@ -108,7 +98,7 @@ function rememberRetryableEvicted(entry: RoomDeltaJournalEntry): void {
     if (oldest === undefined) break;
     // Drop from the retry map without retiring: any already-queued compaction
     // remains eligible to finish writing under healthy storage while still
-    // fenced by generation, lifecycleEpoch, purgedKeys, and cache.isRemoved.
+    // fenced by generation, the Room epoch, its purge, and cache.isRemoved.
     retryableEvicted.delete(oldest);
   }
 }
@@ -124,7 +114,7 @@ function touchJournalEntry(
   generation: number,
 ): RoomDeltaJournalEntry {
   const key = journalKey(scope, roomId);
-  const currentEpoch = roomLifecycleEpoch.get(key) ?? 0;
+  const currentEpoch = roomEpoch(key);
   let entry = deltaJournal.get(key) ?? retryableEvicted.get(key);
   retryableEvicted.delete(key);
   if (entry && (entry.retired || entry.generation !== generation || entry.lifecycleEpoch !== currentEpoch)) {
@@ -155,7 +145,7 @@ function touchJournalEntry(
     if (oldest === undefined) break;
     const evicted = deltaJournal.get(oldest);
     deltaJournal.delete(oldest);
-    if (evicted?.dirty && activeFlushCache && !purgedKeys.has(oldest)) {
+    if (evicted?.dirty && activeFlushCache && !isRoomPurged(oldest)) {
       rememberRetryableEvicted(evicted);
       void compactEvictedEntry(activeFlushCache, evicted, evicted.generation);
     }
@@ -263,6 +253,12 @@ function applyJournalEntryToView(view: RoomView, entry: RoomDeltaJournalEntry, v
   return next;
 }
 
+function liveEntry(key: string): RoomDeltaJournalEntry | undefined {
+  const entry = deltaJournal.get(key) ?? retryableEvicted.get(key);
+  return entry && !entry.retired && entry.generation === clientResetGeneration() &&
+    entry.lifecycleEpoch === roomEpoch(key) ? entry : undefined;
+}
+
 /** Pure read-only fold of any uncompacted RAM deltas onto a RoomView (safe inside or outside render). */
 export function projectRoomDeltaJournal(
   scope: string | null,
@@ -272,12 +268,12 @@ export function projectRoomDeltaJournal(
 ): RoomView {
   if (!scope) return view;
   const key = journalKey(scope, roomId);
-  const entry = deltaJournal.get(key) ?? retryableEvicted.get(key);
-  if (!entry || entry.retired || entry.generation !== clientResetGeneration()) return view;
+  const entry = liveEntry(key);
+  if (!entry) return view;
   return applyJournalEntryToView(view, entry, viewStamp);
 }
 
-/** Fold uncompacted RAM deltas into room-message-records and return the merged RoomView (call outside render). */
+/** Fold uncompacted RAM deltas into the room store and return the merged RoomView (call outside render). */
 export function foldRoomDeltaJournal(
   scope: string | null,
   roomId: string,
@@ -286,10 +282,10 @@ export function foldRoomDeltaJournal(
 ): RoomView {
   if (!scope) return view;
   const key = journalKey(scope, roomId);
-  const entry = deltaJournal.get(key) ?? retryableEvicted.get(key);
-  if (!entry || entry.retired || entry.generation !== clientResetGeneration()) return view;
+  const entry = liveEntry(key);
+  if (!entry) return view;
   for (const { value: message } of entry.messages.values()) {
-    writeRoomMessage(scope, roomId, message, true);
+    writeRoomMessage(scope, roomId, message);
   }
   if (entry.turns.size > 0) {
     offerRoomTurns(scope, roomId, [...entry.turns.values()].map((item) => item.value), nextSurfaceStamp());
@@ -302,13 +298,12 @@ export function foldRoomDeltaJournal(
 export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, readStamp: number): void {
   if (!scope || readStamp <= 0) return;
   const key = journalKey(scope, roomId);
-  purgedKeys.delete(key);
-  clearRoomWatermarkPurge(scope, roomId);
+  readmitRoom(scope, roomId, readStamp);
   retireEntry(retryableEvicted.get(key));
   retryableEvicted.delete(key);
   const entry = deltaJournal.get(key);
   if (!entry) {
-    advanceRoomLifecycleEpoch(key);
+    advanceRoomEpoch(key);
     return;
   }
   if (entry.readCursor && entry.readCursor.stamp <= readStamp) entry.readCursor = undefined;
@@ -324,21 +319,8 @@ export function noteAuthoritativeRoomRead(scope: string | null, roomId: string, 
   if (!entry.readCursor && !entry.pendingAgentCommands && entry.messages.size === 0 && entry.turns.size === 0) {
     retireEntry(entry);
     deltaJournal.delete(key);
-    advanceRoomLifecycleEpoch(key);
+    advanceRoomEpoch(key);
   }
-}
-
-/** Remove a room from the RAM delta journal and watermark table immediately (e.g. terminal 401/403/404). */
-export function purgeRoomDeltaJournal(scope: string | null, roomId: string): void {
-  if (!scope) return;
-  const key = journalKey(scope, roomId);
-  purgedKeys.add(key);
-  markRoomWatermarkPurged(scope, roomId);
-  advanceRoomLifecycleEpoch(key);
-  retireEntry(deltaJournal.get(key));
-  retireEntry(retryableEvicted.get(key));
-  deltaJournal.delete(key);
-  retryableEvicted.delete(key);
 }
 
 /** Extract member presences from a RoomView and merge any fresher live heartbeats for the viewer scope. */
@@ -555,7 +537,7 @@ export function observeRoomLiveState(
       return;
     }
 
-    if (!('roomId' in event) || !event.roomId) return;
+    if (!('roomId' in event) || !event.roomId || isRoomPurged(journalKey(scope, event.roomId))) return;
     const address: SurfaceCacheAddress = {
       relayOrigin: current.relayUrl,
       viewerPubkey: current.viewerPubkey,
@@ -596,7 +578,7 @@ export function observeRoomLiveState(
       }
       const message =
         event.version === undefined ? event.message : { ...event.message, version: event.version };
-      writeRoomMessage(scope, event.roomId, message, true);
+      writeRoomMessage(scope, event.roomId, message);
       if (event.deckPreview) {
         writeDeckPreview(
           scope,

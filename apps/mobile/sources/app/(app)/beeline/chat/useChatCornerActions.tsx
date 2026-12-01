@@ -1,8 +1,7 @@
-import React, { useCallback } from 'react';
+import { useCallback } from 'react';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { Modal } from '@/modal';
-import { BuzzRigTransport } from '@/sync/transport';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { CORNER_LABEL } from '@/buzz/vocabulary';
 import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display';
@@ -13,40 +12,23 @@ import { alertCornerOpenFailure } from '@/buzz/room-list-new-corner';
 import { cornerOpenTappedAgain } from '@/buzz/corner-open-status';
 import { forwardMessageToNewCorner, stageCornerComposerDraft } from '@/buzz/message-corner-forward';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatHeader } from './useChatHeader';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatRoute } from './useChatRoute';
 
-type Props = [
-  canRenameTitle: boolean,
-  renameTextDraft: import("@/buzz/text-draft-store").TextDraft<string>,
-  storedRoomName: string,
-  setRenameError: React.Dispatch<React.SetStateAction<string | null>>,
-  setRenameEditing: React.Dispatch<React.SetStateAction<boolean>>,
-  isCorner: boolean,
-  setRoomActionsVisible: (visible: boolean) => void | undefined,
-  openingRandomCorner: React.RefObject<boolean>,
-  isArchived: boolean,
-  viewerIsAgent: boolean,
-  transport: BuzzRigTransport | null,
-  setOpeningRandomCorner: React.Dispatch<React.SetStateAction<boolean>>,
-  parentChannelId: string | undefined,
-  decodedId: string,
-  desktopExperience: boolean,
-  openDesktopCorner: (roomId: string, cornerId: string) => void,
-  setForwardCornerPrompt: React.Dispatch<React.SetStateAction<ChatDisplayMessage | null>>,
-  forwardCornerPrompt: ChatDisplayMessage | null,
-  displayRoomName: string,
-];
+type Props = Pick<ReturnType<typeof useChatRoomPresentation>, 'canRenameTitle' | 'viewerIsAgent' | 'openDesktopCorner'> &
+  Pick<ReturnType<typeof useChatActionState>, 'renameTextDraft' | 'setRenameError' | 'setRenameEditing' | 'setRoomActionsVisible' | 'openingRandomCorner' | 'setOpeningRandomCorner' | 'setForwardCornerPrompt' | 'forwardCornerPrompt'> &
+  Pick<ReturnType<typeof useChatHeader>, 'storedRoomName' | 'displayRoomName'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'isCorner' | 'isArchived' | 'parentChannelId'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'transport'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId' | 'desktopExperience'>;
 
-export function useChatCornerActions([
-  canRenameTitle, renameTextDraft, storedRoomName, setRenameError, setRenameEditing, isCorner,
-  setRoomActionsVisible, openingRandomCorner, isArchived, viewerIsAgent, transport,
-  setOpeningRandomCorner, parentChannelId, decodedId, desktopExperience, openDesktopCorner,
-  setForwardCornerPrompt, forwardCornerPrompt, displayRoomName,
-]: Props): [
-  startRenameFromTitle: () => void,
-  handleForwardToNewCorner: (message: ChatDisplayMessage) => void,
-  handleOpenRandomCorner: (attempt?: CornerOpenAttempt) => Promise<void>,
-  confirmForwardToNewCorner: (retry?: { target: ChatDisplayMessage; attempt: CornerOpenAttempt; }) => Promise<void>,
-] {
+export function useChatCornerActions({
+  canRenameTitle, renameTextDraft, storedRoomName, setRenameError, setRenameEditing, isCorner, setRoomActionsVisible, openingRandomCorner, isArchived, viewerIsAgent, transport, setOpeningRandomCorner, parentChannelId, decodedId, desktopExperience, openDesktopCorner, setForwardCornerPrompt, forwardCornerPrompt, displayRoomName,
+}: Props) {
 
 
   const startRenameFromTitle = useCallback(() => {
@@ -190,8 +172,7 @@ export function useChatCornerActions([
     transport,
     viewerIsAgent,
   ]);
-  return [
-    startRenameFromTitle, handleForwardToNewCorner, handleOpenRandomCorner,
-    confirmForwardToNewCorner,
-  ];
+  return {
+    startRenameFromTitle, handleForwardToNewCorner, handleOpenRandomCorner, confirmForwardToNewCorner,
+  };
 }

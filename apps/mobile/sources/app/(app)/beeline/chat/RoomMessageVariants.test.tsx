@@ -35,7 +35,7 @@ vi.mock('@/components/buzz/Button', () => ({ Button: vi.fn(() => null) }));
 vi.mock('@/components/buzz/MonoHull', () => ({ NewMessageMaterialize: vi.fn(() => null), PixelLoader: vi.fn(() => null) }));
 vi.mock('@/modal', () => ({ Modal: vi.fn(() => null) }));
 vi.mock('@/buzz/chat-list-store', () => ({ readChatList: vi.fn() }));
-vi.mock('@/buzz/room-message-records', () => ({ roomMessageRecord: vi.fn() }));
+vi.mock('@/buzz/room-store', () => ({ roomMessageRecord: vi.fn() }));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn(), phoneOperationFailureReason: vi.fn() }));
 vi.mock('@/buzz/message-forward', async importOriginal => ({ ...await importOriginal<typeof import('@/buzz/message-forward')>(), forwardMessageToRoom: vi.fn(), forwardTargets: vi.fn(), resolveForwardTargetRoom: vi.fn() }));
 
@@ -75,6 +75,16 @@ import { readRoomViewMessage } from '@beeline/api-contract/phone';
 import { displayRoomMessage } from '@/buzz/room-view-presentation';
 import { useChatTranscriptRenderer } from './useChatTranscriptRenderer';
 import { foldTranscriptRows } from '@/buzz/room-message-store';
+
+const MESSAGE_ACTIONS_PARAMS = [
+  'agentByPubkey', 'personProfileByPubkey', 'chronologicalMessagesRef', 'decodedId', 'setReplyTarget',
+  'applyComposerPrefill', 'inputTextRef', 'composerPrefillRef', 'setDismissedMentionKey',
+  'focusComposer', 'reactingRef', 'optimisticReactionsRef', 'setOptimisticReactions', 'applyRoomMessageResult',
+  'starPrompt', 'messageRecordScope', 'showReportToast', 'canManageWorkspace', 'setOptimisticDeletes',
+  'setMessageActionsTarget', 'workspaceChatList', 'roomClient', 'activeCommunityId', 'setForwardTarget',
+  'setForwardRooms', 'setForwardError', 'chatListKey', 'forwardTarget', 'forwardBusyRoomId',
+  'setForwardBusyRoomId', 'transport', 'displayRoomName', 'outbox',
+] as const;
 
 vi.mock('expo-router', () => ({ router: {} }));
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
@@ -229,22 +239,25 @@ it.each([
   const frames: Array<() => void> = [];
   vi.stubGlobal('requestAnimationFrame', (callback: () => void) => { frames.push(callback); return frames.length; });
   function Fixture({ messageRow = row }: { messageRow?: ChatDisplayMessage }) {
-    const inputs: unknown[] = Array.from({ length: 34 }, () => vi.fn());
-    Object.assign(inputs, {
-      0: new Map(), 1: new Map(), 2: { current: [messageRow] }, 3: stored.room_id,
-      4: installReply, 5: prefill, 6: { current: '' }, 7: { current: null },
-      10: { current: { focus } },
-    });
-    const [, , beginReply] = useChatMessageActions(inputs as Parameters<typeof useChatMessageActions>[0]);
-    const args: unknown[] = Array(66).fill(undefined);
-    Object.assign(args, {
-      0: false, 4: null, 10: new Map(), 11: new Map(), 12: new Map(),
-      13: [], 14: stored.room_id, 15: VIEWER, 17: {}, 20: false,
-      21: onAnswer, 41: beginReply, 50: false,
-      51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: [messageRow],
-    });
-    const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
+    const inputs = {
+      ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((key) => [key, vi.fn()])),
+      agentByPubkey: new Map(), personProfileByPubkey: new Map(), chronologicalMessagesRef: { current: [messageRow] }, decodedId: stored.room_id,
+      setReplyTarget: installReply, applyComposerPrefill: prefill, inputTextRef: { current: '' }, composerPrefillRef: { current: null },
+      focusComposer: () => { requestAnimationFrame(() => focus()); },
+    };
+    const {
+    beginReply,
+  } = useChatMessageActions(inputs as unknown as Parameters<typeof useChatMessageActions>[0]);
+    const args = {
+      viewerIsAgent: false, choiceActionId: null, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(),
+      roomParticipants: [], decodedId: stored.room_id, cacheViewerPubkey: VIEWER, rowActions: {}, desktopExperience: false,
+      handleChoiceAnswer: onAnswer, beginReply: beginReply, isDesktop: false,
+      bylineOpeners: new Set(), hintMessageIds: new Set(), failedOutboxIds: new Set(),
+      outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(), visibleMessages: [messageRow],
+    };
+    const {
+    renderItem: render,
+  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: messageRow });
   }
   if (row.choice?.status === 'answered') {
@@ -308,14 +321,15 @@ it.each([
   };
   const beginReply = vi.fn();
   function Fixture() {
-    const args: unknown[] = Array(66).fill(undefined);
-    Object.assign(args, {
-      0: false, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
-      14: roomId, 15: VIEWER, 17: {}, 20: !!scenario.desktop, 35: !!scenario.announcement,
-      41: beginReply, 50: !!scenario.desktop, 51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: [row],
-    });
-    const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
+    const args = {
+      viewerIsAgent: false, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
+      decodedId: roomId, cacheViewerPubkey: VIEWER, rowActions: {}, desktopExperience: !!scenario.desktop, isReadOnlyDirectMessage: !!scenario.announcement,
+      beginReply: beginReply, isDesktop: !!scenario.desktop, bylineOpeners: new Set(), hintMessageIds: new Set(), failedOutboxIds: new Set(),
+      outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(), visibleMessages: [row],
+    };
+    const {
+    renderItem: render,
+  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
@@ -386,21 +400,23 @@ it.each(cardRendererCases)('wraps the $name renderer once and replies to that ca
   const frames: Array<() => void> = [];
   vi.stubGlobal('requestAnimationFrame', (callback: () => void) => { frames.push(callback); return frames.length; });
   function Fixture() {
-    const inputs: unknown[] = Array.from({ length: 34 }, () => vi.fn());
-    Object.assign(inputs, {
-      0: new Map(), 1: new Map(), 2: { current: [row] }, 3: source.room_id,
-      4: installReply, 5: vi.fn(), 6: { current: '' }, 7: { current: null },
-      10: { current: { focus: vi.fn() } },
-    });
-    const [, , beginReply] = useChatMessageActions(inputs as Parameters<typeof useChatMessageActions>[0]);
-    const args: unknown[] = Array(66).fill(undefined);
-    Object.assign(args, {
-      0: false, 4: null, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
-      14: source.room_id, 15: VIEWER, 17: {}, 20: false, 21: onAnswer,
-      41: beginReply, 50: false, 51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: [row],
-    });
-    const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
+    const inputs = {
+      ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((key) => [key, vi.fn()])),
+      agentByPubkey: new Map(), personProfileByPubkey: new Map(), chronologicalMessagesRef: { current: [row] }, decodedId: source.room_id,
+      setReplyTarget: installReply, applyComposerPrefill: vi.fn(), inputTextRef: { current: '' }, composerPrefillRef: { current: null },
+    };
+    const {
+    beginReply,
+  } = useChatMessageActions(inputs as unknown as Parameters<typeof useChatMessageActions>[0]);
+    const args = {
+      viewerIsAgent: false, choiceActionId: null, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
+      decodedId: source.room_id, cacheViewerPubkey: VIEWER, rowActions: {}, desktopExperience: false, handleChoiceAnswer: onAnswer,
+      beginReply: beginReply, isDesktop: false, bylineOpeners: new Set(), hintMessageIds: new Set(), failedOutboxIds: new Set(),
+      outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(), visibleMessages: [row],
+    };
+    const {
+    renderItem: render,
+  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
@@ -477,15 +493,16 @@ it('renders the morning workflow approval as its question and choices only', () 
   expect(folded.rows.map(row => row.id)).toEqual([askId]);
   expect(folded.hostIds.get(askId)).toBe(askId);
   function Fixture() {
-    const args: unknown[] = Array(66).fill(undefined);
-    Object.assign(args, {
-      0: false, 4: null, 10: new Map(), 11: new Map(), 12: new Map(),
-      13: [], 14: syntheticImageChoice.room_id, 15: owner, 17: {}, 20: false,
-      21: onAnswer, 50: false,
-      51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: folded.rows,
-    });
-    const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
+    const args = {
+      viewerIsAgent: false, choiceActionId: null, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(),
+      roomParticipants: [], decodedId: syntheticImageChoice.room_id, cacheViewerPubkey: owner, rowActions: {}, desktopExperience: false,
+      handleChoiceAnswer: onAnswer, isDesktop: false,
+      bylineOpeners: new Set(), hintMessageIds: new Set(), failedOutboxIds: new Set(),
+      outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(), visibleMessages: folded.rows,
+    };
+    const {
+    renderItem: render,
+  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
     return <>{folded.rows.map(item => <React.Fragment key={item.id}>{render({ item })}</React.Fragment>)}</>;
   }
   act(() => { renderer = create(<Fixture />); });
@@ -782,15 +799,16 @@ it('R1: a reply whose original is not loaded quotes the server preview, not "Mes
   };
   vi.mocked(LedgerSteer).mockImplementation((ledger: any) => React.createElement('LedgerSteer', ledger, ledger.replyReference));
   function Fixture() {
-    const args: unknown[] = Array(66).fill(undefined);
-    Object.assign(args, {
-      0: false, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
-      14: 'room', 15: VIEWER, 17: {}, 20: true, 28: true, 46: false, 47: false, 50: true,
-      51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: new Map(),
-      58: new Map([[row.id, row]]), 60: [row],
-    });
-    const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
+    const args = {
+      viewerIsAgent: false, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
+      decodedId: 'room', cacheViewerPubkey: VIEWER, rowActions: {}, desktopExperience: true, isCorner: true, isDirectMessage: false, isArchived: false, isDesktop: true,
+      bylineOpeners: new Set(), hintMessageIds: new Set(), failedOutboxIds: new Set(),
+      outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(),
+      visibleMessageById: new Map([[row.id, row]]), visibleMessages: [row],
+    };
+    const {
+    renderItem: render,
+  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
@@ -813,15 +831,16 @@ it('removes desktop New thread when an ordinary message Room is archived', () =>
   const row: ChatDisplayMessage = { id: 'message', text: 'Start here', timestamp: 1, isUser: false };
   const forward = vi.fn();
   function Fixture({ archived }: { archived: boolean }) {
-    const args: unknown[] = Array(66).fill(undefined);
-    Object.assign(args, {
-      0: false, 10: new Map(), 11: new Map(), 12: new Map(), 13: [],
-      14: 'room', 15: VIEWER, 17: { handleForwardToNewCorner: forward },
-      20: true, 28: true, 46: false, 47: archived, 50: true,
-      51: new Set(), 52: new Set(), 53: new Set(),
-      54: { states: new Map(), retry: vi.fn() }, 55: new Map(), 60: [row],
-    });
-    const [render] = useChatTranscriptRenderer(args as Parameters<typeof useChatTranscriptRenderer>[0]);
+    const args = {
+      viewerIsAgent: false, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
+      decodedId: 'room', cacheViewerPubkey: VIEWER, rowActions: { handleForwardToNewCorner: forward },
+      desktopExperience: true, isCorner: true, isDirectMessage: false, isArchived: archived, isDesktop: true,
+      bylineOpeners: new Set(), hintMessageIds: new Set(), failedOutboxIds: new Set(),
+      outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(), visibleMessages: [row],
+    };
+    const {
+    renderItem: render,
+  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture archived={false} />); });

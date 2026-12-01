@@ -1,5 +1,4 @@
-import React, { useEffect, useRef, useCallback, useMemo } from 'react';
-import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { cancelScheduledAnimationFrame, scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { answerPrefillCandidate, planAnswerPrefill, type ComposerPrefill, type ComposerPrefillPlan } from '@/buzz/composer-prefill';
 import { visibleTranscriptWindow } from '@/buzz/transcript-presentation';
@@ -7,61 +6,33 @@ import { newestTranscriptRowId } from '@/buzz/room-new-message-boundary';
 import { useNewMessageControl } from '@/buzz/use-new-message-control';
 import { useDesktopUnderfillHistory, usePhoneUnderfillHistory } from '@/buzz/phone-underfill-history';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
+import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
+import type { useChatScrollState } from './useChatScrollState';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatTranscriptProjection } from './useChatTranscriptProjection';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoster } from './useChatRoster';
+import type { useChatActionState } from './useChatActionState';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatComposerRefs } from './useChatComposerRefs';
+import type { useChatComposerDraft } from './useChatComposerDraft';
 
-type Props = [
-  anchoredSegmentActive: boolean,
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
-  fillTranscript: (residentRowCount: number) => void,
-  foldedMessages: ChatDisplayMessage[],
-  desktopTranscript: boolean,
-  transcriptMessages: ChatDisplayMessage[],
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  cacheViewerPubkey: string,
-  transcriptFillStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  visibleMessageCount: number,
-  visibleMessages: ChatDisplayMessage[],
-  viewerIsAgent: boolean,
-  userPubkey: string,
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  isDirectMessage: boolean,
-  decodedId: string,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  selectedAgentMentionsRef: React.RefObject<Map<string, string>>,
-  selectedMentionsRef: React.RefObject<Map<string, string>>,
-  inputTextRef: React.RefObject<string>,
-  setInputText: (update: string | ((previous: string) => string)) => void,
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>,
-  arrivalMessages: ChatDisplayMessage[],
-  unreadLine: { dividerMessageId: string | null; retire: () => void; },
-  transcriptArrivalObservation: import("@/buzz/transcript-motion").TranscriptArrivalObservation,
-  isCorner: boolean,
-];
+type Props = Pick<ReturnType<typeof useChatTranscriptHistory>, 'anchoredSegmentActive' | 'foldedMessages' | 'arrivalMessages' | 'unreadLine' | 'transcriptArrivalObservation'> &
+  Pick<ReturnType<typeof useChatScrollState>, 'scrollController' | 'desktopScrollNodeRef' | 'phoneContentHeightRef'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'fillTranscript' | 'transcriptFillStatus' | 'visibleMessageCount' | 'viewerIsAgent'> &
+  Pick<ReturnType<typeof useChatTranscriptProjection>, 'desktopTranscript' | 'transcriptMessages' | 'visibleMessages'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'userPubkey' | 'roomSurface'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'cacheViewerPubkey'> &
+  Pick<ReturnType<typeof useChatRoster>, 'agentByPubkey'> &
+  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'selectedAgentMentionsRef' | 'selectedMentionsRef' | 'inputTextRef'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'replaceInputText'>;
 
-export function useChatTranscriptWindow([
-  anchoredSegmentActive, scrollController, fillTranscript, foldedMessages, desktopTranscript,
-  transcriptMessages, roomClient, cacheViewerPubkey, transcriptFillStatus, visibleMessageCount,
-  visibleMessages, viewerIsAgent, userPubkey, agentByPubkey, isDirectMessage, decodedId,
-  roomSurface, selectedAgentMentionsRef, selectedMentionsRef, inputTextRef, setInputText,
-  setInputSelection, arrivalMessages, unreadLine, transcriptArrivalObservation, isCorner,
-]: Props): [
-  desktopScrollNodeRef: React.RefObject<HTMLElement | null>,
-  phoneContentHeightRef: React.RefObject<number>,
-  phoneScrollOffsetRef: React.RefObject<number>,
-  phoneListHeightRef: React.RefObject<number>,
-  observeVisibleMessages: (visible: readonly ChatDisplayMessage[]) => void,
-  chronologicalMessagesRef: React.RefObject<ChatDisplayMessage[]>,
-  newMessageHasObservedVisibility: boolean,
-  newestTranscriptMessageId: string | null,
-  desktopContentObserverRef: React.RefObject<ResizeObserver | null>,
-  desktopContentNodeRef: React.RefObject<HTMLElement | null>,
-  observeTailPinned: (pinned: boolean) => void,
-  applyComposerPrefill: (plan: ComposerPrefillPlan, agent?: { handle: string; pubkey: string; }) => void,
-  composerPrefillRef: React.RefObject<ComposerPrefill | null>,
-  phoneUnderfill: { observeListHeight: (height: number) => void; observeContentHeight: (height: number) => void; },
-  detachedFillMeasuredRef: React.RefObject<boolean>,
-  newMessageBadgeCount: number,
-  newestJumpDiscShown: boolean,
-] {
+export function useChatTranscriptWindow({
+  anchoredSegmentActive, scrollController, desktopScrollNodeRef, phoneContentHeightRef, fillTranscript, foldedMessages, desktopTranscript, transcriptMessages, roomClient, cacheViewerPubkey, transcriptFillStatus, visibleMessageCount, visibleMessages, viewerIsAgent, userPubkey, agentByPubkey, isDirectMessage, decodedId, roomSurface, selectedAgentMentionsRef, selectedMentionsRef, inputTextRef, replaceInputText, arrivalMessages, unreadLine, transcriptArrivalObservation,
+}: Props) {
 
   // A detached window fills with newer rows only once a pending landing has
   // landed, so the rows it measured stay where they are. It fills one page
@@ -77,13 +48,6 @@ export function useChatTranscriptWindow([
     }
     fillTranscript(visibleTranscriptWindow(foldedMessages, Number.MAX_SAFE_INTEGER).length);
   }, [anchoredSegmentActive, fillTranscript, foldedMessages, scrollController]);
-
-  // Track the phone list's latest reported content height and chronological scroll offset.
-  const phoneContentHeightRef = useRef(0);
-
-  const phoneScrollOffsetRef = useRef(0);
-
-  const phoneListHeightRef = useRef(0);
 
   // The fill waits for the Room connection: the store drops a page request
   // made without one, and nothing else would re-check a short saved copy.
@@ -173,11 +137,9 @@ export function useChatTranscriptWindow([
         selectedAgentMentionsRef.current.set(handle, agent.pubkey);
         selectedMentionsRef.current.set(handle, agent.pubkey);
       }
-      inputTextRef.current = text;
-      setInputText(text);
-      setInputSelection({ start: text.length, end: text.length });
+      replaceInputText(text, { start: text.length, end: text.length });
     },
-    [setInputText],
+    [replaceInputText],
   );
 
   useEffect(() => {
@@ -193,7 +155,7 @@ export function useChatTranscriptWindow([
   }, [answerPrefill?.sourceMessageId, applyComposerPrefill]);
 
   // The row the jump control exists to reach. Read from the chronological
-  // order so the inverted phone list and the desktop list name the same row.
+  // order so the phone and desktop lists name the same row.
   const newestTranscriptMessageId = newestTranscriptRowId(visibleMessages);
 
   const newestArrivalMessageId = anchoredSegmentActive
@@ -224,14 +186,8 @@ export function useChatTranscriptWindow([
     isPinnedToTail: () => !anchoredSegmentActive && scrollController.isPinnedToTail(),
   });
 
-  // The desktop transcript's real scroll container and content node — a
-  // plain scrollable View over real DOM (`shouldFollowDesktopTail` in
-  // `buzz/room-scroll-follow.ts`), not React Native Web's FlatList/
-  // VirtualizedList, whose own provisional layout accounting is the root
-  // cause the append-overlap investigation traces eight prior scroll-
-  // timing patches back to.
-  const desktopScrollNodeRef = useRef<HTMLElement | null>(null);
-
+  // The desktop transcript's content node (the scroll container lives in
+  // `useChatScrollState`).
   const desktopContentNodeRef = useRef<HTMLElement | null>(null);
 
   const desktopContentObserverRef = useRef<ResizeObserver | null>(null);
@@ -248,12 +204,7 @@ export function useChatTranscriptWindow([
     threshold: TAIL_PIN_THRESHOLD,
     fill: fillShortTranscript,
   });
-  return [
-    desktopScrollNodeRef, phoneContentHeightRef, phoneScrollOffsetRef,
-    phoneListHeightRef, observeVisibleMessages, chronologicalMessagesRef,
-    newMessageHasObservedVisibility, newestTranscriptMessageId, desktopContentObserverRef,
-    desktopContentNodeRef, observeTailPinned, applyComposerPrefill, composerPrefillRef,
-    phoneUnderfill, detachedFillMeasuredRef, newMessageBadgeCount,
-    newestJumpDiscShown,
-  ];
+  return {
+    observeVisibleMessages, chronologicalMessagesRef, newMessageHasObservedVisibility, newestTranscriptMessageId, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, applyComposerPrefill, composerPrefillRef, phoneUnderfill, detachedFillMeasuredRef, newMessageBadgeCount, newestJumpDiscShown,
+  };
 }

@@ -2,20 +2,17 @@ import React from 'react';
 import type { ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { type ComposerAckPresentation } from '@/buzz/room-indicators';
 import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
 import { isScrollKey, type TranscriptLanding } from '@/buzz/transcript-landing';
 import { StarPromptCard } from '@/components/buzz/StarPromptCard';
-import { phoneTranscriptTailPadding } from '@/buzz/room-scroll-follow';
+import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
 import { TranscriptScrubber } from '@/components/buzz/TranscriptScrubber';
-import type { SharedValue } from 'react-native-reanimated';
 import { KeyboardChatControls, DesktopScroll, ListPad } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
-  chromeHeight?: SharedValue<number>;
   keyboardOffset?: number;
   desktopTranscript: boolean;
   setDesktopScrollNode: (node: HTMLElement | null) => void;
@@ -32,8 +29,6 @@ type Props = {
   flatListRef: React.RefObject<RoomSendListRef | null>;
   phoneRowKey: (rowId: string) => string;
   isArchived: boolean;
-  composerAck: ComposerAckPresentation | null;
-  settledTurn: { line: string; } | null;
   anchoredSegmentActive: boolean;
   phoneContentHeightRef: React.RefObject<number>;
   phoneScrollOffsetRef: React.RefObject<number>;
@@ -61,7 +56,6 @@ type Props = {
 };
 
 export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
-  chromeHeight,
   keyboardOffset,
   desktopTranscript,
   setDesktopScrollNode,
@@ -78,8 +72,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   flatListRef,
   phoneRowKey,
   isArchived,
-  composerAck,
-  settledTurn,
   anchoredSegmentActive,
   phoneContentHeightRef,
   phoneScrollOffsetRef,
@@ -197,7 +189,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
               ) : (
                 <ListPad
                   list={RoomSendList}
-                  extraContentPadding={chromeHeight}
                   keyboardOffset={keyboardOffset}
                   keyboardPinThreshold={TAIL_PIN_THRESHOLD}
                   x="4"
@@ -206,9 +197,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   // `top` to the visual tail padding at the bottom while
                   // keeping `y="4"` as the consistent visual head gutter
                   // before both empty and filled transcripts).
-                  top={isArchived ? undefined : phoneTranscriptTailPadding({
-                    turnChromeVisible: Boolean(composerAck || settledTurn),
-                  })}
+                  top={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
                   emptyGrow
                   headAligned={Boolean(leadBlock) || Boolean(anchoredSegmentActive)}
                   preview={sendPreview}
@@ -349,6 +338,6 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   }
                 />
               )}
-              {chromeHeight ? <KeyboardChatControls chromeHeight={chromeHeight} keyboardOffset={keyboardOffset}>{controls}</KeyboardChatControls> : controls}
+              {native ? <KeyboardChatControls keyboardOffset={keyboardOffset}>{controls}</KeyboardChatControls> : controls}
             </YStack>);
 });

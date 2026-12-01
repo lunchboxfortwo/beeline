@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PHONE_TRANSCRIPT_TAIL_PADDING,
   roomBottomChromeStyles,
   TURN_CHROME_COMPOSER_OVERLAP,
   TURN_LABEL_LINE_HEIGHT,
@@ -7,7 +8,6 @@ import {
   TURN_LINE_INK_AIR,
   TURN_LINE_ROW_MIN_HEIGHT,
 } from './room-bottom-chrome';
-import { phoneTranscriptTailPadding } from './room-scroll-follow';
 
 const chrome = roomBottomChromeStyles({ bgTerminal: '#14091A', border: '#291e33' });
 const coverage = chrome.turnChromeCoverage;
@@ -26,7 +26,7 @@ describe('phone thinking line and newest transcript row', () => {
     ['reaction chips outside the Ledger entry', 0],
     ['card without Ledger padding', 0],
   ])('keeps the entire %s above the canvas', (_name, rowBottomPadding) => {
-    const tail = phoneTranscriptTailPadding({ turnChromeVisible: true });
+    const tail = PHONE_TRANSCRIPT_TAIL_PADDING;
     const newestVisibleBottom = -tail - rowBottomPadding;
     expect(newestVisibleBottom).toBeLessThanOrEqual(canvasTop);
     // No chip margin or Ledger padding is needed to keep the border visible.
@@ -34,17 +34,12 @@ describe('phone thinking line and newest transcript row', () => {
   });
 
   it('balances visible air against the field border, including composer padding and border', () => {
-    const newestRowBottom = -phoneTranscriptTailPadding({ turnChromeVisible: true });
+    const newestRowBottom = -PHONE_TRANSCRIPT_TAIL_PADDING;
     const upperAir = labelTop - newestRowBottom;
     const lowerAir = fieldTop - labelBottom;
     expect(upperAir).toBe(lowerAir);
     expect(upperAir).toBe(TURN_LINE_INK_AIR);
     expect(fieldTop).toBe(9);
-  });
-
-  it('keeps the same tail with and without thinking chrome', () => {
-    expect(phoneTranscriptTailPadding({ turnChromeVisible: true })).toBe(36);
-    expect(phoneTranscriptTailPadding({ turnChromeVisible: false })).toBe(36);
   });
 
   it('paints continuously into the opaque composer canvas', () => {
@@ -53,7 +48,7 @@ describe('phone thinking line and newest transcript row', () => {
     expect(chrome.composerRow.borderTopColor).toBe(coverage.backgroundColor);
     expect(translateY).toBeGreaterThanOrEqual(TURN_CHROME_COMPOSER_OVERLAP);
     expect(translateY).toBe(TURN_CHROME_COMPOSER_OVERLAP);
-    expect(-canvasTop).toBe(phoneTranscriptTailPadding({ turnChromeVisible: true }));
+    expect(-canvasTop).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   });
 
   it('preserves the shared desktop row and its bottom margin', () => {

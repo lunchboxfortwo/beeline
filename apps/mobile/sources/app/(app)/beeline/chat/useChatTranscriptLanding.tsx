@@ -1,58 +1,35 @@
 import React, { useEffect, useLayoutEffect, useCallback } from 'react';
 import { Platform } from 'react-native';
-import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { roomOpenLandsOnTail, useScrollFollowOnArrival } from '@/buzz/room-scroll-follow';
+import { useScrollFollowOnArrival } from '@/buzz/room-scroll-follow';
 import { requestMessageJump } from '@/buzz/transcript-scroll-controller';
 import { unreadLineSpent } from '@/buzz/unread-line-ticket';
 import { boundaryRowIndex } from '@/buzz/room-new-message-boundary';
 import { hostRowIndex } from '@/buzz/room-message-store';
 import type { TranscriptLanding } from '@/buzz/transcript-landing';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
+import type { useChatScrollState } from './useChatScrollState';
+import type { useChatTranscriptWindow } from './useChatTranscriptWindow';
+import type { useChatTranscriptProjection } from './useChatTranscriptProjection';
+import type { useChatDesktopScroll } from './useChatDesktopScroll';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
 
-type Props = [
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
-  observeTailPinned: (pinned: boolean) => void,
-  desktopTranscript: boolean,
-  restoreDesktopReadingAnchor: () => void,
-  transcriptMessages: ChatDisplayMessage[],
-  transcriptJump: import("@/buzz/room-message-store").RoomJump | null,
-  isCorner: boolean,
-  firstUnreadMessageId: string | null,
-  messageAnchorId: string,
-  decodedId: string,
-  loadLatestTranscriptMessages: () => void,
-  liveDraftStore: import("@/buzz/live-draft-drain").LiveDraftDrainStore,
-  voice: import("@/buzz/use-voice-call").VoiceCallState,
-  foldedMessages: ChatDisplayMessage[],
-  notificationResponseId: string | undefined,
-  notificationMessageId: string | undefined,
-  notificationTarget: string | undefined,
-  handledNotificationAnchorRef: React.RefObject<string | null>,
-  transcriptHostIdsRef: React.RefObject<ReadonlyMap<string, string>>,
-  messageJumpCanScrollTo: (messageId: string, index: number) => boolean,
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  cacheViewerPubkey: string,
-  roomSurface: import("@beeline/api-contract/phone").RoomView | null,
-  jumpToTranscriptMessage: (messageId: string) => void,
-  anchoredSegmentActive: boolean,
-  transcriptNewerStatus: import("@/buzz/room-message-store").TranscriptHistoryStatus,
-  desktopScrollNodeRef: React.RefObject<HTMLElement | null>,
-  loadNewerTranscriptMessages: () => void,
-];
+type Props = Pick<ReturnType<typeof useChatScrollState>, 'scrollController' | 'handledNotificationAnchorRef' | 'desktopScrollNodeRef'> &
+  Pick<ReturnType<typeof useChatTranscriptWindow>, 'observeTailPinned'> &
+  Pick<ReturnType<typeof useChatTranscriptProjection>, 'desktopTranscript' | 'transcriptMessages'> &
+  Pick<ReturnType<typeof useChatDesktopScroll>, 'restoreDesktopReadingAnchor' | 'messageJumpCanScrollTo'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'transcriptJump' | 'loadLatestTranscriptMessages' | 'voice' | 'jumpToTranscriptMessage' | 'transcriptNewerStatus' | 'loadNewerTranscriptMessages'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'cacheViewerPubkey'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'firstUnreadMessageId' | 'liveDraftStore' | 'roomClient' | 'roomSurface'> &
+  Pick<ReturnType<typeof useChatRoute>, 'messageAnchorId' | 'decodedId' | 'notificationResponseId' | 'notificationMessageId' | 'notificationTarget'> &
+  Pick<ReturnType<typeof useChatTranscriptHistory>, 'foldedMessages' | 'transcriptHostIdsRef' | 'anchoredSegmentActive'>;
 
-export function useChatTranscriptLanding([
-  scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor,
-  transcriptMessages, transcriptJump, isCorner, firstUnreadMessageId, messageAnchorId, decodedId,
-  loadLatestTranscriptMessages, liveDraftStore, voice, foldedMessages, notificationResponseId,
-  notificationMessageId, notificationTarget, handledNotificationAnchorRef, transcriptHostIdsRef,
-  messageJumpCanScrollTo, roomClient, cacheViewerPubkey, roomSurface, jumpToTranscriptMessage,
-  anchoredSegmentActive, transcriptNewerStatus, desktopScrollNodeRef, loadNewerTranscriptMessages,
-]: Props): [
-  landAtOwnSend: (messageId: string) => void,
-  observePhoneTailOffset: (tailDistance: number) => void,
-  landAtNewestMessage: () => void,
-  landing: TranscriptLanding | null,
-] {
+export function useChatTranscriptLanding({
+  scrollController, observeTailPinned, desktopTranscript, restoreDesktopReadingAnchor, transcriptMessages, transcriptJump, firstUnreadMessageId, messageAnchorId, decodedId, loadLatestTranscriptMessages, liveDraftStore, voice, foldedMessages, notificationResponseId, notificationMessageId, notificationTarget, handledNotificationAnchorRef, transcriptHostIdsRef, messageJumpCanScrollTo, roomClient, cacheViewerPubkey, roomSurface, jumpToTranscriptMessage, anchoredSegmentActive, transcriptNewerStatus, desktopScrollNodeRef, loadNewerTranscriptMessages,
+}: Props) {
 
   // Pinned? `tailDistance` is `max(0, contentHeight - viewportHeight - scrollY)`
   // on the chronological phone list. iOS drops `onScroll` ticks inside the
@@ -183,7 +160,6 @@ export function useChatTranscriptLanding([
     newestId: newestMessageId,
     isPinnedToTail: scrollController.isPinnedToTail(),
     isUserDragging: scrollController.isUserDragging(),
-    openLandsOnTail: roomOpenLandsOnTail({ desktopTranscript, messageAnchorId }),
   });
 
   useLayoutEffect(() => {
@@ -252,7 +228,7 @@ export function useChatTranscriptLanding([
     transcriptMessages,
     loadNewerTranscriptMessages,
   ]);
-  return [
+  return {
     landAtOwnSend, observePhoneTailOffset, landAtNewestMessage, landing,
-  ];
+  };
 }

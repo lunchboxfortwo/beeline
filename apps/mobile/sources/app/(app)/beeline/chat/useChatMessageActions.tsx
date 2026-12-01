@@ -1,79 +1,44 @@
 import { appErrorCopy } from '@/buzz/app-error-copy';
-import React, { useRef, useCallback } from 'react';
-import { type TextInput, AccessibilityInfo } from 'react-native';
+import { useRef, useCallback } from 'react';
+import { AccessibilityInfo } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Modal } from '@/modal';
-import { BuzzRigTransport } from '@/sync/transport';
 import { type MessageReactionEmoji } from '@beeline/buzz-client';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { readChatList } from '@/buzz/chat-list-store';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display';
-import { beginReplyTarget, type MessageReplyDisplayTarget, type MessageReplyTarget } from '@/buzz/message-reply';
-import { planReplyPrefill, type ComposerPrefill, type ComposerPrefillPlan } from '@/buzz/composer-prefill';
-import { roomMessageRecord } from '@/buzz/room-message-records';
+import { beginReplyTarget, type MessageReplyDisplayTarget } from '@/buzz/message-reply';
+import { planReplyPrefill } from '@/buzz/composer-prefill';
+import { roomMessageRecord } from '@/buzz/room-store';
 import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/transport/monolith-operation';
 import { promptAndReportMessageIssue, reportIssueToastCopy } from '@/buzz/report-message-issue';
 import { forwardMessageToRoom, forwardTargets, resolveForwardTargetRoom, type ForwardTarget } from '@/buzz/message-forward';
+import type { useChatRoster } from './useChatRoster';
+import type { useChatTranscriptWindow } from './useChatTranscriptWindow';
+import type { useChatRoute } from './useChatRoute';
+import type { useChatComposerDraft } from './useChatComposerDraft';
+import type { useChatComposerRefs } from './useChatComposerRefs';
+import type { useChatRoomSession } from './useChatRoomSession';
+import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
+import type { useChatRoomPresentation } from './useChatRoomPresentation';
+import type { useChatDesktopLayout } from './useChatDesktopLayout';
+import type { useChatHeader } from './useChatHeader';
 
-type Props = [
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>,
-  personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>,
-  chronologicalMessagesRef: React.RefObject<ChatDisplayMessage[]>,
-  decodedId: string,
-  setReplyTarget: React.Dispatch<React.SetStateAction<MessageReplyTarget | null>>,
-  applyComposerPrefill: (plan: ComposerPrefillPlan, agent?: { handle: string; pubkey: string; }) => void,
-  inputTextRef: React.RefObject<string>,
-  composerPrefillRef: React.RefObject<ComposerPrefill | null>,
-  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>,
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>,
-  composerRef: React.RefObject<TextInput | null>,
-  reactingRef: React.RefObject<Set<string>>,
-  optimisticReactionsRef: React.RefObject<Record<string, readonly import("@beeline/api-contract/phone").MessageReactionView[] | undefined>>,
-  setOptimisticReactions: React.Dispatch<React.SetStateAction<Record<string, readonly import("@beeline/api-contract/phone").MessageReactionView[] | undefined>>>,
-  applyRoomMessageResult: (message: import("@beeline/api-contract/phone").RoomViewMessage) => void,
-  starPrompt: ReturnType<typeof import('@/components/buzz/StarPromptCard').useStarPrompt>,
-  messageRecordScope: string | null,
-  showReportToast: (message: string) => void,
-  canManageWorkspace: boolean,
-  setOptimisticDeletes: React.Dispatch<React.SetStateAction<Record<string, true>>>,
-  setMessageActionsTarget: React.Dispatch<React.SetStateAction<ChatDisplayMessage | null>>,
-  workspaceChatList: import("@beeline/api-contract/phone").ChatListView | null,
-  roomClient: import("@/sync/transport/room-view-client").RoomViewClient | null,
-  activeCommunityId: string | null,
-  setForwardTarget: React.Dispatch<React.SetStateAction<ChatDisplayMessage | null>>,
-  setForwardRooms: React.Dispatch<React.SetStateAction<readonly ForwardTarget[] | null>>,
-  setForwardError: React.Dispatch<React.SetStateAction<string | null>>,
-  chatListKey: { relayUrl: string; viewerPubkey: string; workspaceId: string; } | null,
-  forwardTarget: ChatDisplayMessage | null,
-  forwardBusyRoomId: string | null,
-  setForwardBusyRoomId: React.Dispatch<React.SetStateAction<string | null>>,
-  transport: BuzzRigTransport | null,
-  displayRoomName: string,
-  outbox: import("@/app/(app)/beeline/chat/useRoomSurfaceSession").RoomSurfaceOutboxHandle,
-];
+type Props = Pick<ReturnType<typeof useChatRoster>, 'agentByPubkey' | 'personProfileByPubkey'> &
+  Pick<ReturnType<typeof useChatTranscriptWindow>, 'chronologicalMessagesRef' | 'applyComposerPrefill' | 'composerPrefillRef'> &
+  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
+  Pick<ReturnType<typeof useChatComposerDraft>, 'setReplyTarget' | 'setDismissedMentionKey' | 'reactingRef' | 'optimisticReactionsRef' | 'setOptimisticReactions' | 'showReportToast' | 'setOptimisticDeletes' | 'setMessageActionsTarget' | 'setForwardTarget' | 'setForwardRooms' | 'setForwardError' | 'forwardTarget' | 'forwardBusyRoomId' | 'setForwardBusyRoomId'> &
+  Pick<ReturnType<typeof useChatComposerRefs>, 'inputTextRef' | 'focusComposer'> &
+  Pick<ReturnType<typeof useChatRoomSession>, 'applyRoomMessageResult' | 'messageRecordScope' | 'roomClient' | 'transport' | 'outbox'> &
+  Pick<ReturnType<typeof useChatComposerSuggestions>, 'starPrompt'> &
+  Pick<ReturnType<typeof useChatRoomPresentation>, 'canManageWorkspace' | 'workspaceChatList'> &
+  Pick<ReturnType<typeof useChatDesktopLayout>, 'activeCommunityId' | 'chatListKey'> &
+  Pick<ReturnType<typeof useChatHeader>, 'displayRoomName'>;
 
-export function useChatMessageActions([
-  agentByPubkey, personProfileByPubkey, chronologicalMessagesRef, decodedId, setReplyTarget,
-  applyComposerPrefill, inputTextRef, composerPrefillRef, setDismissedMentionKey, scrollController,
-  composerRef, reactingRef, optimisticReactionsRef, setOptimisticReactions, applyRoomMessageResult,
-  starPrompt, messageRecordScope, showReportToast, canManageWorkspace, setOptimisticDeletes,
-  setMessageActionsTarget, workspaceChatList, roomClient, activeCommunityId, setForwardTarget,
-  setForwardRooms, setForwardError, chatListKey, forwardTarget, forwardBusyRoomId,
-  setForwardBusyRoomId, transport, displayRoomName, outbox,
-]: Props): [
-  replyTargetForMessage: (message: ChatDisplayMessage) => MessageReplyDisplayTarget,
-  beginForward: (message: ChatDisplayMessage) => Promise<void>,
-  beginReply: (message: ChatDisplayMessage) => void,
-  openMessageActions: (message: ChatDisplayMessage) => void,
-  handleReactToMessage: (message: ChatDisplayMessage, emoji: MessageReactionEmoji) => Promise<void>,
-  handleReportMessage: (message: ChatDisplayMessage) => Promise<void>,
-  dismissOutboxMessage: (eventId: string) => void,
-  canDeleteMessage: (message: ChatDisplayMessage) => boolean,
-  handleDeleteMessage: (message: ChatDisplayMessage) => Promise<void>,
-  forwardToRoom: (target: ForwardTarget) => Promise<boolean>,
-] {
+export function useChatMessageActions({
+  agentByPubkey, personProfileByPubkey, chronologicalMessagesRef, decodedId, setReplyTarget, applyComposerPrefill, inputTextRef, composerPrefillRef, setDismissedMentionKey, focusComposer, reactingRef, optimisticReactionsRef, setOptimisticReactions, applyRoomMessageResult, starPrompt, messageRecordScope, showReportToast, canManageWorkspace, setOptimisticDeletes, setMessageActionsTarget, workspaceChatList, roomClient, activeCommunityId, setForwardTarget, setForwardRooms, setForwardError, chatListKey, forwardTarget, forwardBusyRoomId, setForwardBusyRoomId, transport, displayRoomName, outbox,
+}: Props) {
 
 
   const replyTargetForMessage = useCallback(
@@ -141,7 +106,7 @@ export function useChatMessageActions([
         void Haptics.selectionAsync();
         // Keep the reader's position and tail-follow state while the reply
         // banner and keyboard open. Beginning a reply is not a transcript jump.
-        scheduleAnimationFrame(() => composerRef.current?.focus());
+        focusComposer();
       };
       install();
     },
@@ -364,9 +329,7 @@ export function useChatMessageActions([
 
 
   const dismissOutboxMessage = outbox.dismiss;
-  return [
-    replyTargetForMessage, beginForward, beginReply, openMessageActions, handleReactToMessage,
-    handleReportMessage, dismissOutboxMessage,
-    canDeleteMessage, handleDeleteMessage, forwardToRoom,
-  ];
+  return {
+    replyTargetForMessage, beginForward, beginReply, openMessageActions, handleReactToMessage, handleReportMessage, dismissOutboxMessage, canDeleteMessage, handleDeleteMessage, forwardToRoom,
+  };
 }

@@ -25,11 +25,14 @@ vi.mock('expo-router', async () => {
   const React = await import('react');
   return { useFocusEffect: (effect: React.EffectCallback) => React.useEffect(effect, []) };
 });
+const desktopLayout = vi.hoisted(() => ({ content: null as unknown, select: () => {} }));
+vi.mock('@/buzz/desktop-layout-state', () => ({ useDesktopLayout: () => desktopLayout }));
 import { useChatDesktopLayout } from './useChatDesktopLayout';
 import { mobileSurfaceCache } from '@/buzz/surface-storage';
 import { resetClientState } from '@/sync/client-reset';
 
 beforeEach(() => {
+  desktopLayout.content = null;
   resetClientState();
   mobileSurfaceCache.clear();
   storage.clear();
@@ -41,8 +44,9 @@ it('does not redraw a new phone chat just to observe an unused desktop profile f
   function Chat() {
     renders++;
     const history = React.useRef(false);
-    useChatDesktopLayout([false, 'room', 'viewer', null, undefined,
-      false, null, null, null, history, 'Room', undefined, false, () => {}]);
+    useChatDesktopLayout({
+    desktopExperience: false, decodedId: 'room', userPubkey: 'viewer', roomSurface: null, routeParentChannelId: undefined, isDirectMessage: false, isFocused: () => true, roomClient: null, firstUnreadMessageId: null, allowOlderHistoryRef: history, routeChannelTitle: 'Room', routeCommunityId: undefined, participantPickerVisible: false, setMembershipError: () => {},
+  });
     return <React.Fragment />;
   }
   let tree: ReturnType<typeof create>;
@@ -73,9 +77,10 @@ it.each([
   let received: WorkspaceView | null = null;
   function Chat() {
     const history = React.useRef(false);
-    const layout = useChatDesktopLayout([false, 'room', viewerPubkey, surface as any, parent,
-      dm, null, client as any, null, history, 'Room', workspaceId, picker, () => {}]);
-    received = layout[9];
+    const layout = useChatDesktopLayout({
+    desktopExperience: false, decodedId: 'room', userPubkey: viewerPubkey, roomSurface: surface as any, routeParentChannelId: parent, isDirectMessage: dm, isFocused: () => true, roomClient: client as any, firstUnreadMessageId: null, allowOlderHistoryRef: history, routeChannelTitle: 'Room', routeCommunityId: workspaceId, participantPickerVisible: picker, setMembershipError: () => {},
+  });
+    received = layout.workspaceRoster;
     return <React.Fragment />;
   }
   let tree: ReturnType<typeof create>;
@@ -99,11 +104,13 @@ it('places the browser in the thread immediately and refreshes it when the paren
   const client = { room: () => new Promise(resolve => { resolveParent = resolve; }) };
   const content = { kind: 'computer', session: { id: 'session', access: 'selected', status: 'opening' } } as any;
   const frames: unknown[] = [];
+  desktopLayout.content = content;
   function Chat() {
     const history = React.useRef(false);
-    const layout = useChatDesktopLayout([true, 'thread', 'viewer', null, 'parent', false, content,
-      client as any, null, history, undefined, undefined, false, () => {}]);
-    frames.push([layout[16], layout[17]]);
+    const layout = useChatDesktopLayout({
+    desktopExperience: true, decodedId: 'thread', userPubkey: 'viewer', roomSurface: null, routeParentChannelId: 'parent', isDirectMessage: false, isFocused: () => true, roomClient: client as any, firstUnreadMessageId: null, allowOlderHistoryRef: history, routeChannelTitle: undefined, routeCommunityId: undefined, participantPickerVisible: false, setMembershipError: () => {},
+  });
+    frames.push([layout.inspectorRoomId, layout.displayedDesktopWorkPaneContent]);
     return null;
   }
   let tree: ReturnType<typeof create>;

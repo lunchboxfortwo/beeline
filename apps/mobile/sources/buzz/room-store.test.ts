@@ -1,8 +1,16 @@
-import { afterEach, expect, it } from 'vitest';
+import * as React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { ChatListView, RoomView, RoomViewMessage, SurfaceCacheAddress } from '@beeline/buzz-client';
 import { resetClientState } from '@/sync/client-reset';
 import { identityScope } from './identity-records';
-import { offerRoomView, roomMessageRecord, roomSurfaceRecords, writeRoomMessage } from './room-message-records';
+import { offerRoomView, purgeRoom, readmitRoom, roomMessageRecord, roomSurfaceRecords, stampRoomMessageRows, useRoomMessageRecords, writeRoomMessage } from './room-store';
+import { nextSurfaceStamp } from './surface-clock';
+
+// A purge clears the shared chat-link store, which reconnects through the live socket.
+vi.mock('@/sync/transport/live-connection', () => ({
+  sharedLiveConnection: () => ({ subscribeConnected: () => () => undefined }),
+}));
 
 // Reproduction R1 on web: the Room read gives the reply its preview, then the
 // chat list's latest-message copy of the same reply arrives without one.
@@ -76,4 +84,66 @@ it('signs out with a two-Room desktop sidebar still reading its chat list', () =
   } finally {
     unsubscribe();
   }
+});
+
+it('a purged Room drops late writes until a read that started after the purge admits it', () => {
+  const roomAddress: SurfaceCacheAddress = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${ROOM}` };
+  const late = { ...reply, id: '3'.repeat(64), createdAt: 20 };
+  offerRoomView(scope, roomView(reply), 1);
+  const readBeforePurge = nextSurfaceStamp();
+  purgeRoom(roomAddress);
+  expect(roomMessageRecord(scope, ROOM, REPLY)).toBeUndefined();
+  writeRoomMessage(scope, ROOM, late);
+  expect(roomMessageRecord(scope, ROOM, late.id)).toBeUndefined();
+  // A read already in flight when access ended cannot lift the fence.
+  readmitRoom(scope, ROOM, readBeforePurge);
+  writeRoomMessage(scope, ROOM, late);
+  expect(roomMessageRecord(scope, ROOM, late.id)).toBeUndefined();
+  // A chat list read after the purge shows membership again.
+  roomSurfaceRecords.store(listAddress, listView(reply), nextSurfaceStamp());
+  writeRoomMessage(scope, ROOM, late);
+  expect(roomMessageRecord(scope, ROOM, late.id)).toBeDefined();
+});
+
+it('a mounted history window keeps rows read before a purge out, also after the Room is admitted again', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const roomAddress: SurfaceCacheAddress = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${ROOM}` };
+  const row = (n: string, createdAt: number): RoomViewMessage => ({ ...reply, id: n.repeat(64), createdAt });
+  const older = row('4', 5);
+  let groups: (readonly RoomViewMessage[])[] = [[reply], [older]];
+  let shown: readonly (readonly RoomViewMessage[])[] = [];
+  function Window() {
+    shown = useRoomMessageRecords(scope, ROOM, groups);
+    return null;
+  }
+  const ids = () => shown.map(rows => rows.map(item => item.id));
+  let renderer!: ReactTestRenderer;
+  act(() => { renderer = create(React.createElement(Window)); });
+  expect(ids()).toEqual([[REPLY], [older.id]]);
+  const pageReadBeforePurge = nextSurfaceStamp();
+  act(() => purgeRoom(roomAddress));
+  act(() => renderer.update(React.createElement(Window)));
+  expect(ids()).toEqual([[], []]);
+  expect(roomMessageRecord(scope, ROOM, older.id)).toBeUndefined();
+
+  // A newer Room read admits the Room and replaces the tail; the mounted
+  // history group still holds the rows read before the purge.
+  const fresh = row('5', 30);
+  const readStamp = nextSurfaceStamp();
+  stampRoomMessageRows([fresh], readStamp);
+  readmitRoom(scope, ROOM, readStamp);
+  groups = [[fresh], groups[1]!];
+  act(() => renderer.update(React.createElement(Window)));
+  expect(ids()).toEqual([[fresh.id], []]);
+  expect(roomMessageRecord(scope, ROOM, fresh.id)).toBeDefined();
+  expect(roomMessageRecord(scope, ROOM, older.id)).toBeUndefined();
+
+  // A history page requested before the purge lands after readmission.
+  const late = row('6', 3);
+  stampRoomMessageRows([late], pageReadBeforePurge);
+  groups = [[fresh], [late, older]];
+  act(() => renderer.update(React.createElement(Window)));
+  expect(ids()).toEqual([[fresh.id], []]);
+  expect(roomMessageRecord(scope, ROOM, late.id)).toBeUndefined();
+  act(() => renderer.unmount());
 });

@@ -1,7 +1,6 @@
 import { localizeReportTimes } from '@beeline/api-contract/report-time';
 import { useReaderZone } from '@/buzz/report-time';
 import { useArtifactRowVisible } from '@/buzz/artifact-viewport';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import { LedgerUntaggedHint } from '@/components/buzz/Ledger';
 import { TurnSettledLine } from '@/components/buzz/TurnProgressLine';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';

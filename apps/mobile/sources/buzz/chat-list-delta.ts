@@ -1,4 +1,4 @@
-import { indexedPreviewId } from './room-message-records';
+import { indexedPreviewId } from './room-store';
 import {
   chatActivityAt,
   type SidebarPreview,

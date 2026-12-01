@@ -12,6 +12,19 @@ export function useTextDraft<T extends string | string[]>(
   explicitIdentity?: string | null,
   legacyKey?: string,
 ) {
+  const [setValue, draft] = useTextDraftHandle(context, initial, explicitIdentity, legacyKey);
+  const value = useSyncExternalStore(draft.subscribe, () => draft.value, () => draft.value);
+  return [value, setValue, draft] as const;
+}
+
+/** The draft without subscribing to its value: a caller that only writes, or
+ * hands the draft to the one component that shows it, does not re-render per keystroke. */
+export function useTextDraftHandle<T extends string | string[]>(
+  context: string | null,
+  initial: T,
+  explicitIdentity?: string | null,
+  legacyKey?: string,
+) {
   type Value = T extends string ? string : string[];
   const defaultValue = initial as unknown as Value;
   const navigation = useContext(NavigationContext);
@@ -40,7 +53,6 @@ export function useTextDraft<T extends string | string[]>(
   const setValue = useCallback((update: Value | ((previous: Value) => Value)) => {
     currentDraft.current.set(update);
   }, []);
-  const value = useSyncExternalStore(draft.subscribe, () => draft.value, () => draft.value);
   useEffect(() => {
     void draft.hydrate();
     const subscription = AppState.addEventListener('change', (status) => {
@@ -65,5 +77,5 @@ export function useTextDraft<T extends string | string[]>(
       }),
     [navigation, draft],
   );
-  return [value, setValue, draft] as const;
+  return [setValue, draft] as const;
 }

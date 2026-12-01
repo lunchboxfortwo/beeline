@@ -23,7 +23,7 @@ import { getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store
 import { MAX_WARM_INACTIVE_ROOMS, observeIdleRoomPrewarm } from './room-idle-prewarm';
 import { parseStoredSurface, SurfaceRegistry } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
-import { roomSurfaceRecords } from './room-message-records';
+import { roomSurfaceRecords } from './room-store';
 import { webRuntimeStorage } from '@/utils/web-storage';
 
 const web = webRuntimeStorage();
@@ -74,7 +74,16 @@ export const mobileSurfaceCache = new SurfaceRegistry(
   durableSurfaceCache, stripRetiredAgentNotices, selectIdentities,
   (key, work) => /^\/room\/[^/]+$/.test(String((JSON.parse(key) as unknown[])[3]))
     ? deferRoomWrite(key, work) : work(),
-  roomSurfaceRecords,
+  {
+    ...roomSurfaceRecords,
+    purge(address) {
+      roomSurfaceRecords.purge(address);
+      // File bytes and image previews load on demand; starting the store never needs them.
+      void Promise.all([import('./artifact-byte-owner'), import('expo-image')])
+        .then(([bytes, { Image }]) => { bytes.purgeArtifactBytes(); return Image.clearMemoryCache(); })
+        .catch(() => undefined);
+    },
+  },
   MAX_WARM_INACTIVE_ROOMS,
 );
 

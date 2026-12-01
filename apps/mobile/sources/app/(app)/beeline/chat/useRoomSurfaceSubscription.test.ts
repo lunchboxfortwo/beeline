@@ -6,11 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { MonolithRequestTimeoutError } from '@/auth/monolith-session';
 import { PhoneSocketDisconnectedError } from '@/sync/transport/phone-socket-error';
 import { identityScope } from '@/buzz/identity-records';
-import {
-  clearRoomCoverageWatermark,
-  readRoomCoverageWatermark,
-  recordRoomCoverageWatermark,
-} from '@/buzz/room-live-state';
+import { clearRoomCoverageWatermark, readRoomCoverageWatermark, recordRoomCoverageWatermark } from '@/buzz/room-store';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import type { UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 

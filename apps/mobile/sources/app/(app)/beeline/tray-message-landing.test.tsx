@@ -72,13 +72,36 @@ it.each([
       id: m.id, text: m.text, timestamp: m.createdAt, isUser: false,
     }));
     const handled = React.useRef<string | null>(null);
-    useChatTranscriptLanding([
-      controller, noop, false, noop, rows, history.jump, false, newer[50]!.id,
-      destination.messageId ?? '', destination.roomId, noop, { subscribeCommit: () => noop }, { call: null },
-      [...rows].reverse(), 'card-tap', destination.messageId, undefined, handled, { current: new Map() },
-      () => true, client, 'viewer', { room: { id: destination.roomId } }, history.jumpTo,
-      !history.attached, history.newerStatus, { current: null }, history.loadNewer,
-    ] as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+    useChatTranscriptLanding({
+      scrollController: controller,
+      observeTailPinned: noop,
+      desktopTranscript: false,
+      restoreDesktopReadingAnchor: noop,
+      transcriptMessages: rows,
+      transcriptJump: history.jump,
+      isCorner: false,
+      firstUnreadMessageId: newer[50]!.id,
+      messageAnchorId: destination.messageId ?? '',
+      decodedId: destination.roomId,
+      loadLatestTranscriptMessages: noop,
+      liveDraftStore: { subscribeCommit: () => noop },
+      voice: { call: null },
+      foldedMessages: [...rows].reverse(),
+      notificationResponseId: 'card-tap',
+      notificationMessageId: destination.messageId,
+      notificationTarget: undefined,
+      handledNotificationAnchorRef: handled,
+      transcriptHostIdsRef: { current: new Map() },
+      messageJumpCanScrollTo: () => true,
+      roomClient: client,
+      cacheViewerPubkey: 'viewer',
+      roomSurface: { room: { id: destination.roomId } },
+      jumpToTranscriptMessage: history.jumpTo,
+      anchoredSegmentActive: !history.attached,
+      transcriptNewerStatus: history.newerStatus,
+      desktopScrollNodeRef: { current: null },
+      loadNewerTranscriptMessages: history.loadNewer,
+    } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
     React.useLayoutEffect(() => controller.observeLayout(), [history.rows]);
     return null;
   }

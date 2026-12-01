@@ -39,7 +39,7 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
   const transport = { ensureClient: async () => ({}), composeMessage: compose, composeReplyMessage: compose };
   const outbox = { enqueue: vi.fn(options.enqueue ?? (async (_event: unknown, _row: unknown) => undefined)), send: vi.fn(async () => ({})), get: () => undefined };
   const view = {} as {
-    send: ReturnType<typeof useChatComposerSend>[0];
+    send: ReturnType<typeof useChatComposerSend>['handleSend'];
     messages: ChatDisplayMessage[];
     attachments: PickedChatAttachment[];
     replyTarget: MessageReplyTarget | null;
@@ -63,18 +63,70 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
         attachmentsRef.current = next;
         return next;
       });
-    const args = [draft, input, replyTarget, attachmentsRef, inFlight, false,
-      [], { current: new Map() }, () => no, { current: new Map() }, [], true,
-      { current: () => outbox }, true, confirmation.setReceivedSteer, confirmation.setPendingAck,
-      no, true, no, null, 'viewer', { remove: no }, { request: no }, no,
-      (rows: ChatDisplayMessage[]) => setMessages(current => [...current.filter(message => !rows.some(row => row.id === message.id)), ...rows]), true, null,
-      false, null, no, null, [], transport, null, no,
-      (id: string) => setMessages(current => current.filter(message => message.id !== id)),
-      uploader, 'room',
-      (from: string, to: string) => setMessages(current => current.map(message => message.id === from ? { ...message, id: to } : message)),
-      { current: draft }, { current: 0 }, { current: null }, no, no, no, replace, setReplyTarget, no, no, null,
-      no, () => false, undefined, 'viewer', undefined, {}, 0, {}, new Map(), no, no];
-    [view.send] = useChatComposerSend(args as unknown as Parameters<typeof useChatComposerSend>[0]);
+    const args = {
+      composerDraft: draft,
+      inputTextRef: input,
+      replyTarget: replyTarget,
+      pendingAttachmentsRef: attachmentsRef,
+      sendInFlightRef: inFlight,
+      isArchived: false,
+      roomParticipants: [],
+      selectedMentionsRef: { current: new Map() },
+      captureUntaggedSend: () => no,
+      selectedAgentMentionsRef: { current: new Map() },
+      roomAgents: [],
+      isCorner: true,
+      outbox: { current: () => outbox },
+      desktopTranscript: true,
+      setReceivedSteer: confirmation.setReceivedSteer,
+      setPendingAck: confirmation.setPendingAck,
+      setSending: no,
+      desktopExperience: true,
+      setDesktopDeliveryState: no,
+      roomSurface: null,
+      userPubkey: 'viewer',
+      sendPreview: { remove: no },
+      scrollController: { request: no },
+      landAtOwnSend: no,
+      addMessages: (rows: ChatDisplayMessage[]) => setMessages(current => [...current.filter(message => !rows.some(row => row.id === message.id)), ...rows]),
+      isDirectMessage: true,
+      roomRepository: null,
+      roomRepositoryResolved: false,
+      roomRepoAccessIssue: null,
+      setCornerOpenRepoPrompt: no,
+      activeCommunityId: null,
+      roomRepoCandidates: [],
+      transport: transport,
+      githubScope: null,
+      setSessionTransport: no,
+      removeOptimistic: (id: string) => setMessages(current => current.filter(message => message.id !== id)),
+      attachmentUploader: uploader,
+      decodedId: 'room',
+      reconcileOptimistic: (from: string, to: string) => setMessages(current => current.map(message => message.id === from ? { ...message, id: to } : message)),
+      activeComposerDraftRef: { current: draft },
+      composerInputRevisionRef: { current: 0 },
+      composerRef: { current: null },
+      setComposerInputRevision: no,
+      setComposerHeight: no,
+      setInputSelection: no,
+      replacePendingAttachments: replace,
+      setReplyTarget: setReplyTarget,
+      applyRoomMessageResult: no,
+      applyPendingAgentCommands: no,
+      activeAgentTurn: null,
+      acknowledgeReadMark: no,
+      isFocused: () => false,
+      parentChannelId: undefined,
+      cacheViewerPubkey: 'viewer',
+      cornerAgentPubkey: undefined,
+      agentPresences: {},
+      presenceNow: 0,
+      presenceReconnectGrace: {},
+      agentByPubkey: new Map(),
+      replyTargetForMessage: no,
+      setCornerProposalAction: no,
+    };
+    view.send = useChatComposerSend(args as unknown as Parameters<typeof useChatComposerSend>[0]).handleSend;
     Object.assign(view, { messages, attachments, replyTarget, input });
     return null;
   }

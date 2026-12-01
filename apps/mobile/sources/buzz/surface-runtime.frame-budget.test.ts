@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { RoomView, RoomViewMessage } from '@beeline/buzz-client';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import { createRoomMessageProjector, reconcileRoomView } from './room-view-presentation';
-import { useRoomMessageRecords } from './room-message-records';
+import { useRoomMessageRecords } from './room-store';
 import { useRoomSendFrame } from './room-send-frame';
 
 vi.mock('react-native-mmkv', () => ({
