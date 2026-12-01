@@ -527,16 +527,17 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const holdLanding = useCallback((): boolean => {
     const target = landingRef.current;
     if (!target || landingEndedRef.current) return false;
-    if (target.kind === 'tail') {
+    const list = flashListRef.current;
+    const index = target.kind === 'message' ? chronDataRef.current.findIndex((row) => row.id === target.id) : -1;
+    // The newest end, or where a message landing waits for its row to load.
+    if (index < 0) {
       const before = nativeScrollYRef.current;
       const maxOffset = Math.max(0, getContentHeight() - getViewportHeight());
       if (Math.abs(maxOffset - before) <= 0.5) return false;
       scrollToBottomSync(false);
       return true;
     }
-    const list = flashListRef.current;
-    const index = chronDataRef.current.findIndex((row) => row.id === target.id);
-    const layout = index >= 0 ? list?.getLayout?.(index) : undefined;
+    const layout = list?.getLayout?.(index);
     const viewportH = getViewportHeight();
     const contentH = getContentHeight();
     if (!list || !layout || viewportH <= 0 || contentH <= 0) return false;
@@ -943,11 +944,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   // this render.
   let initialScrollIndex: number | undefined;
   if (!openingHintDone && landing && chronologicalData.length > 0) {
-    const index =
-      landing.kind === 'tail'
-        ? chronologicalData.length - 1
-        : chronologicalData.findIndex((row) => row.id === landing.id);
-    if (index >= 0) initialScrollIndex = index;
+    const index = landing.kind === 'message' ? chronologicalData.findIndex((row) => row.id === landing.id) : -1;
+    initialScrollIndex = index >= 0 ? index : chronologicalData.length - 1;
   }
 
   return (

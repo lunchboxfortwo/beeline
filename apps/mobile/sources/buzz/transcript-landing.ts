@@ -1,7 +1,8 @@
 /**
  * Where a chat open lands: the newest end, or the row with this id (the unread
  * boundary row or a linked message). It is never an index; the row is found
- * in the current rows on every pass.
+ * in the current rows on every pass. While that row is not in the window yet
+ * (its read is loading), the list rests at the newest end and keeps the id.
  */
 export type TranscriptLanding = { kind: 'tail' } | { kind: 'message'; id: string };
 

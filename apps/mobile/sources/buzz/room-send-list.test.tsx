@@ -724,6 +724,37 @@ it.each(['drag', 'wheel', 'touch', 'key'] as const)(
   },
 );
 
+it('keeps a message landing whose row is still loading, then lands on that id when it arrives', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preview = new RoomSendPreview();
+  // A link to m-5, outside the cached window m-20..m-21.
+  let rows = [message('m-20'), message('m-21')];
+  flashMock.layouts.set(0, { x: 0, y: 0, width: 390, height: 500, isHeightMeasured: true });
+  flashMock.layouts.set(1, { x: 0, y: 500, width: 390, height: 500, isHeightMeasured: true });
+  flashMock.childHeight = 1000;
+  const render = () => (
+    <RoomSendList preview={preview} data={rows} renderItem={() => null} landing={{ kind: 'message', id: 'm-5' }} />
+  );
+  act(() => { renderer = create(render()); });
+  const list = () => renderer!.root.findByType('flash-list' as never);
+  const lastOffset = () => flashMock.scrollToOffset.mock.lastCall?.[0].offset as number;
+  // While the anchor read loads, the list rests at the newest cached rows.
+  expect(list().props.initialScrollIndex).toBe(1);
+  act(() => list().props.onCommitLayoutEffect());
+  expect(lastOffset()).toBe(416);
+  act(() => list().props.onScroll(scrollEvent(416, 1016)));
+
+  // The anchor read opens a window around m-5: the landing finds it by id.
+  rows = [message('m-4'), message('m-5'), message('m-6')];
+  flashMock.layouts.set(0, { x: 0, y: 0, width: 390, height: 300, isHeightMeasured: true });
+  flashMock.layouts.set(1, { x: 0, y: 300, width: 390, height: 400, isHeightMeasured: true });
+  flashMock.layouts.set(2, { x: 0, y: 700, width: 390, height: 600, isHeightMeasured: true });
+  flashMock.childHeight = 1300;
+  act(() => renderer!.update(render()));
+  act(() => list().props.onCommitLayoutEffect());
+  expect(lastOffset()).toBe(316);
+});
+
 it('holds a tail landing below a tall newest row until the app scrolls elsewhere', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const preview = new RoomSendPreview();

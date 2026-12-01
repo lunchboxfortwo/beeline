@@ -95,19 +95,18 @@ export function useChatTranscriptLanding([
     residentBoundary && firstUnreadMessageId && !messageAnchorId
       ? `${decodedId}:${firstUnreadMessageId}`
       : null;
-  // Where the phone list lands on open, by row id: the row that shows a linked
+  // Where the phone list lands on open, by id: the row that shows a linked
   // message, else the row that holds the "New" line, else the newest end. A
-  // target row not in the window yet lands on the newest end until it arrives.
+  // target not in the window yet keeps its message id while the anchor read or
+  // the server read brings it; the row that shows it is resolved once it is.
   const landing = React.useMemo<TranscriptLanding | null>(() => {
     if (desktopTranscript) return null;
-    let index = -1;
-    if (messageAnchorId) {
-      index = hostRowIndex(transcriptMessages, transcriptHostIdsRef.current, messageAnchorId);
-    } else if (residentBoundary && firstUnreadMessageId) {
-      index = boundaryRowIndex(transcriptMessages, firstUnreadMessageId);
-    }
-    const row = index >= 0 ? transcriptMessages[index] : undefined;
-    return row ? { kind: 'message', id: row.id } : { kind: 'tail' };
+    const target = messageAnchorId || (residentBoundary ? firstUnreadMessageId : null);
+    if (!target) return { kind: 'tail' };
+    const index = messageAnchorId
+      ? hostRowIndex(transcriptMessages, transcriptHostIdsRef.current, messageAnchorId)
+      : boundaryRowIndex(transcriptMessages, target);
+    return { kind: 'message', id: index >= 0 ? transcriptMessages[index]!.id : target };
   }, [
     desktopTranscript,
     firstUnreadMessageId,
