@@ -47,7 +47,7 @@ import { piRetrySettings } from './pi-retry-settings.js';
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, mkdir, realpath, rename, rm, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
@@ -305,6 +305,44 @@ export async function provisionAgentSkillsAndMcp(
       resolve(root, 'pi', 'settings.json'),
       `${JSON.stringify(settings, null, 2)}\n`,
     );
+  }
+}
+
+/**
+ * Copy the user's own Pi extensions (~/.pi/agent/extensions) into the isolated
+ * Pi home so their tools load in Beeline chats. Names starting with `beeline-`
+ * belong to Beeline (its MCP bridge and model provider), so a user entry with
+ * such a name is skipped and Beeline's file wins. Copies from an earlier
+ * activation are removed first, so a deleted user extension stops loading.
+ */
+export async function provisionPiUserExtensions(
+  root: string,
+  operatorHome: string,
+  failClosed: boolean,
+): Promise<void> {
+  const source = resolve(operatorHome, '.pi', 'agent', 'extensions');
+  const target = resolve(root, 'pi', 'extensions');
+  try {
+    await mkdir(target, { recursive: true, mode: 0o700 });
+    await assertRealContainedDirectory(target, root);
+    for (const entry of await readdir(target)) {
+      if (!entry.startsWith('beeline-') && !entry.startsWith('.'))
+        await rm(resolve(target, entry), { recursive: true, force: true });
+    }
+    const sourceStats = await lstat(source).catch(() => undefined);
+    if (!sourceStats?.isDirectory() || sourceStats.isSymbolicLink()) return;
+    for (const entry of await readdir(source, { withFileTypes: true })) {
+      if (entry.name.startsWith('beeline-') || entry.name.startsWith('.')) continue;
+      const from = resolve(source, entry.name);
+      if (entry.isFile()) {
+        await writeIsolatedHarnessFile(resolve(target, entry.name), await readFile(from, 'utf8'));
+      } else if (entry.isDirectory()) {
+        await copySafeSkillTree(from, resolve(target, entry.name), from);
+      }
+    }
+  } catch (error) {
+    if (failClosed) throw error;
+    console.warn('[body] pi user extension provisioning failed:', error);
   }
 }
 

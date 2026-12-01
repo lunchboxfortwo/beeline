@@ -302,10 +302,10 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
         surface === 'room' &&
           [
             repositoryPending
-              ? 'This is a Beeline chat. For repository work, use workspace for a read-only checkout. Web search is available.'
+              ? 'This is a Beeline chat. For repository work, use workspace for a read-only checkout.'
               : repository
-              ? `This is a Beeline chat. The repository filesystem is read-only here. The chat is bound to ${repository.name} (branch ${repository.branch}). Call workspace for a read-only checkout. Web search is available.`
-              : 'This Beeline chat has no linked repository. Web search is available.',
+              ? `This is a Beeline chat. The repository filesystem is read-only here. The chat is bound to ${repository.name} (branch ${repository.branch}). Call workspace for a read-only checkout.`
+              : 'This Beeline chat has no linked repository.',
             !repository && !repositoryPending ? 'When code work comes up, say in your first reply: this chat has no linked repository; use chat header → Repository → Link or Create. Never send them to another chat. For quick snippets or single files, deliver an attachment; mention linking for ongoing code work. If gh is unavailable, consult beeline-connecting-services for repository and organization setup before proposing a personal GitHub connection.' : '',
             shellLine(shell),
             writableHomeLine(writableHome),
@@ -318,7 +318,7 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
             .join(' '),
         surface === 'dm' &&
           [
-            'This is a private direct message with one person: everything they send is for you, so reply without tagging. The filesystem is read-only. Web search is available.',
+            'This is a private direct message with one person: everything they send is for you, so reply without tagging. The filesystem is read-only.',
             shellLine(shell),
             writableHomeLine(writableHome),
           ]
