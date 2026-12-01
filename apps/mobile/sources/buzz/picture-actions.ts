@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
+import { MMKV } from 'react-native-mmkv';
 import type { AttachmentReference } from '@beeline/buzz-client';
 
 import {
@@ -11,6 +12,7 @@ import {
 } from '@/buzz/artifact-link';
 import { Modal } from '@/modal';
 import { mediaIdFromUrl } from './artifact';
+import { downloadFileName } from './artifact-download';
 
 /** Copies the picture; true once it is on the clipboard. The caller reports the outcome. */
 export async function copyPicture(attachment: AttachmentReference): Promise<boolean> {
@@ -51,11 +53,58 @@ export async function sharePicture(attachment: AttachmentReference): Promise<voi
   }
 }
 
+/** How a download ended, so the viewer can speak it once. */
+export type DownloadOutcome = 'saved' | 'shared' | 'cancelled' | 'unavailable' | 'failed';
+
+export type DownloadOptions = Readonly<{
+  /** Bytes received so far while the file is fetched. */
+  onProgress?: (receivedBytes: number) => void;
+}>;
+
+const DOWNLOAD_FOLDER_KEY = 'download.folder';
+let downloadPrefs: MMKV | undefined;
+function downloadFolderPrefs(): MMKV {
+  // Opened on first native download; the web path never reaches it.
+  downloadPrefs ??= new MMKV({ id: 'buzz-artifact-download' });
+  return downloadPrefs;
+}
+
+function isPickerCancel(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  return code === 'ERR_PICKER_CANCELLED' || (typeof message === 'string' && /cancel/i.test(message));
+}
+
 /**
- * Download from a viewer header. A phone gets the system share and save
- * sheet; a desktop browser saves the file under its own name.
+ * Android: write the bytes into a folder the person picks through the system
+ * file picker, under the file's real name. The picker opens at the folder
+ * used last time. Returns undefined when the picker is unavailable, so the
+ * caller can fall back to the share sheet.
  */
-export async function downloadArtifact(attachment: AttachmentReference): Promise<void> {
+async function saveToPickedFolder(source: import('expo-file-system').File, name: string, mimeType: string): Promise<'saved' | 'cancelled' | undefined> {
+  const { Directory } = await import('expo-file-system');
+  if (typeof Directory?.pickDirectoryAsync !== 'function') return undefined;
+  const prefs = downloadFolderPrefs();
+  let folder: import('expo-file-system').Directory;
+  try {
+    folder = await Directory.pickDirectoryAsync(prefs.getString(DOWNLOAD_FOLDER_KEY));
+  } catch (error) {
+    if (isPickerCancel(error)) return 'cancelled';
+    return undefined;
+  }
+  prefs.set(DOWNLOAD_FOLDER_KEY, folder.uri);
+  const target = folder.createFile(name, mimeType);
+  target.write(await source.bytes());
+  return 'saved';
+}
+
+/**
+ * Download from a viewer header. A desktop browser saves the file under its
+ * own name. Android saves into a folder the person picks; iOS, and Android
+ * when no picker is available, get the system share and save sheet. Phones
+ * always hand out a copy named after the file, never the byte cache's own
+ * `<key>.<fmt>` file.
+ */
+export async function downloadArtifact(attachment: AttachmentReference, options: DownloadOptions = {}): Promise<DownloadOutcome> {
   try {
     if (Platform.OS === 'web') {
       const blob = new Blob([await fetchArtifactBytes(attachment) as unknown as BlobPart], { type: attachment.mimeType });
@@ -72,19 +121,39 @@ export async function downloadArtifact(attachment: AttachmentReference): Promise
         // The click starts the save synchronously; the next task may free the URL.
         setTimeout(() => URL.revokeObjectURL(url), 0);
       }
-      return;
+      return 'saved';
+    }
+    const cached = await artifactLocalUri(attachment, options.onProgress ? { onProgress: options.onProgress } : {});
+    const { Directory, File, Paths } = await import('expo-file-system');
+    const name = downloadFileName(attachment);
+    const mimeType = attachment.mimeType || 'application/octet-stream';
+    const source = new File(cached);
+    if (Platform.OS === 'android') {
+      const saved = await saveToPickedFolder(source, name, mimeType);
+      if (saved) return saved;
     }
     if (!(await Sharing.isAvailableAsync())) {
       Modal.alert('Download unavailable', 'This device cannot save files from the app.');
-      return;
+      return 'unavailable';
     }
-    const path = await artifactLocalUri(attachment);
-    await Sharing.shareAsync(path, {
-      dialogTitle: `Save ${attachment.title ?? attachment.name}`,
-      mimeType: attachment.mimeType,
-    });
+    // A private folder per download, so two files with one name never collide
+    // and the whole copy is removed once the sheet closes.
+    const folder = new Directory(Paths.cache, 'downloads', `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+    try {
+      folder.create({ intermediates: true });
+      const copy = new File(folder, name);
+      source.copy(copy);
+      await Sharing.shareAsync(copy.uri, {
+        dialogTitle: `Save ${attachment.title ?? attachment.name}`,
+        mimeType,
+      });
+    } finally {
+      try { folder.delete(); } catch { /* already gone */ }
+    }
+    return 'shared';
   } catch {
     Modal.alert('Could not download file', 'The file could not be downloaded. Try again.');
+    return 'failed';
   }
 }
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { Platform } from 'react-native';
 import { Card, ScrollView, Separator, XStack, YStack } from 'tamagui';
 import { ChevronLeft, ChevronRight, ExternalLink, Minus, Plus, X } from 'lucide-react-native';
-import { Btn, Copy, Glyph, HEIGHT, SafeBottom, SafeTop, T } from '@/ui/grammar';
+import { Btn, Copy, Glyph, HEIGHT, SafeBottom, SafeTop, Spinner, T } from '@/ui/grammar';
 
 type IconComponent = React.ComponentProps<typeof Glyph>['icon'];
 
@@ -63,21 +63,31 @@ export function ViewerHeader({ title, detail, leading, children, onClose, closeL
  * no frame and no fill; the label is its accessible name and, on desktop, the
  * name shown on hover.
  */
-export function ViewerAction({ label, icon, onPress, testID, disabled }: {
+export function ViewerAction({ label, icon, onPress, testID, disabled, busy }: {
     /** The accessible name and the hover name. */
     label: string;
     icon: IconComponent;
     onPress: () => void;
     testID?: string;
     disabled?: boolean;
+    /** Working: a percent when the total is known, else true for a spinner. Disables the action. */
+    busy?: number | boolean;
 }) {
     const [named, setNamed] = React.useState(false);
     const hover = Platform.OS === 'web';
+    const working = busy !== undefined && busy !== false;
     return (
         <YStack position="relative">
-            <Btn kind="icon" label={label} onPress={onPress} testID={testID} disabled={disabled}
+            <Btn kind="icon" label={working ? `${label}, ${typeof busy === 'number' ? `${busy}%` : 'working'}` : label}
+                onPress={onPress} testID={testID} disabled={disabled || working}
                 {...(hover ? { onHoverIn: () => setNamed(true), onHoverOut: () => setNamed(false) } : null)}>
-                <Glyph icon={icon} size={20} color="ink" />
+                {typeof busy === 'number' ? (
+                    <T v="meta" color="ink" testID={testID ? `${testID}-progress` : undefined}>{`${busy}%`}</T>
+                ) : busy ? (
+                    <Spinner color="ink" accessibilityLabel={`${label} working`} testID={testID ? `${testID}-progress` : undefined} />
+                ) : (
+                    <Glyph icon={icon} size={20} color="ink" />
+                )}
             </Btn>
             {hover && named ? (
                 <YStack pointerEvents="none" position="absolute" top="100%" right={0} zIndex={10}

@@ -20,6 +20,7 @@ import { CodeHighlighter } from '@/components/buzz/CodeHighlighter';
 import type { CodeDocument } from '@/buzz/code-document';
 import * as Clipboard from 'expo-clipboard';
 import { copyPicture, downloadArtifact } from '@/buzz/picture-actions';
+import { downloadFileName } from '@/buzz/artifact-download';
 import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import { ViewerConversationDock } from '@/components/buzz/ViewerConversationDock';
 import { RunnableArtifact } from './RunnableArtifact';
@@ -86,6 +87,7 @@ export function ArtifactViewerScreen({
   const { showCopied, showCopyFailed, toast } = useCopiedToast('artifact-viewer-copied');
   const copied = (copiedText: string, failedText: string) => (done: boolean) =>
     done ? showCopied(copiedText) : showCopyFailed(failedText);
+  const download = useArtifactDownload(showCopied);
   // One action set in one order (approved viewer mock v4): Copy for code,
   // text and images; Download and Open in browser for every file; then Close.
   // An interactive file has no Reopen: closing and opening it restarts it.
@@ -118,8 +120,8 @@ export function ArtifactViewerScreen({
         ) : null}
         {attachment ? (
           <>
-            <ViewerAction label="Download" icon={Download}
-              onPress={() => void downloadArtifact(attachment)} testID="artifact-viewer-download" />
+            <ViewerAction label="Download" icon={Download} busy={download.busy}
+              onPress={() => download.start(attachment)} testID="artifact-viewer-download" />
             <ViewerAction label="Open in browser" icon={ExternalLink}
               onPress={() => void openArtifactInBrowserOrExplain(attachment)} testID="artifact-viewer-open-browser" />
           </>
@@ -166,6 +168,36 @@ export function ArtifactViewerScreen({
       {toast}
     </ViewerScreen>
   );
+}
+
+/**
+ * One download at a time: the header action shows a percent while bytes
+ * arrive (or a spinner when the size is unknown) and is disabled until the
+ * save ends. A save is announced once; a failure speaks through its alert.
+ */
+function useArtifactDownload(announce: (message: string) => void) {
+  const [busy, setBusy] = useState<number | boolean>(false);
+  const running = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  const start = (file: AttachmentReference) => {
+    if (running.current) return;
+    running.current = true;
+    const total = file.size && file.size > 0 ? file.size : undefined;
+    setBusy(total ? 0 : true);
+    let shown = -1;
+    const onProgress = total ? (received: number) => {
+      const percent = Math.min(99, Math.floor((received / total) * 100));
+      if (percent !== shown && mounted.current) { shown = percent; setBusy(percent); }
+    } : undefined;
+    void downloadArtifact(file, onProgress ? { onProgress } : {}).then((outcome) => {
+      if (outcome === 'saved' && mounted.current) announce(`Saved ${downloadFileName(file)}`);
+    }).finally(() => {
+      running.current = false;
+      if (mounted.current) setBusy(false);
+    });
+  };
+  return { busy, start };
 }
 
 /** HTML/SVG/PDF-iOS: the sandboxed render of the full page. */

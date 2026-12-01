@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   monolithUrl: 'https://server.usebeeline.app',
   authorization: vi.fn(),
   fetch: vi.fn(),
+  expoFetch: vi.fn(),
   openExternalUrl: vi.fn(),
   writeAsStringAsync: vi.fn(),
   platformOS: { value: 'ios' as 'ios' | 'android' | 'web' },
@@ -25,6 +26,7 @@ vi.mock('react-native', () => ({
 vi.mock('@/buzz/runtime-config', () => ({
   getBuzzRuntimeConfig: () => ({ monolithUrl: mocks.monolithUrl }),
 }));
+vi.mock('expo/fetch', () => ({ fetch: mocks.expoFetch }));
 vi.mock('@/auth/monolith-session', () => ({
   monolithSession: { authorization: mocks.authorization, fetch: mocks.fetch },
 }));
@@ -273,6 +275,31 @@ describe('the PDF bytes as a string for the hosts that take one', () => {
       /not a monolith media URL/,
     );
     expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('a download that reports progress', () => {
+  it('reads a native download through the streaming fetch and reports each chunk', async () => {
+    mocks.platformOS.value = 'android';
+    const chunks = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])];
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-length': '5' }),
+      body: {
+        getReader: () => {
+          let index = 0;
+          return {
+            read: async () => index < chunks.length ? { done: false, value: chunks[index++] } : { done: true, value: undefined },
+            cancel: async () => {},
+            releaseLock: () => {},
+          };
+        },
+      },
+    });
+    const onProgress = vi.fn();
+    await artifactLocalUri(attachment(`/v1/media/${ID}`), { onProgress });
+    expect(mocks.fetch.mock.calls[0]![2]).toMatchObject({ fetchImpl: mocks.expoFetch });
+    expect(onProgress.mock.calls.map(([received]) => received)).toEqual([3, 5]);
   });
 });
 
