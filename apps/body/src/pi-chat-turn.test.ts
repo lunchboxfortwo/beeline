@@ -6,19 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { afterEach, expect, it, vi } from 'vitest';
-import { readAgentCommands } from '../../server/src/agent-command.js';
+import WebSocket from 'ws';
 import type { TokenAuth } from '../../server/src/auth.js';
-import { DaemonService } from '../../server/src/daemon-service.js';
-import { LiveHub } from '../../server/src/live.js';
-import { PhoneService } from '../../server/src/phone-service.js';
-import { PostgresLiveListener } from '../../server/src/postgres-live.js';
-import { createBeelineServer } from '../../server/src/server.js';
 import { PgliteListenClient } from '../../server/src/test-support-postgres-live.test-support.js';
 import { insertCornerFacts, migratedDatabase } from '../../server/src/test-support.js';
-import { AcpClient } from './acp.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
-import { AgentRunner } from './agent-runner.js';
-import { DaemonApiClient } from './daemon-api-client.js';
 import { installPiSystemPrompt } from './pi-session-instructions.js';
 import { itemPrompt, memberThreads } from './place-prompt.js';
 import { assembleSessionPrompt } from './prompt-assembly.js';
@@ -108,7 +100,30 @@ it('a Pi person tag omits unrelated thread work and gets its session rules once'
   expect(count(system, 'You are Grunt in Beeline')).toBe(1);
 });
 
-it.each(['person tag', 'commanded batch', 'empty output', 'harness exit'])('settles a failed Pi invocation with %s', async (scenario) => {
+// BEELINE_TEST_BUILT=1 runs the same fixture against the compiled helper and server.
+it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helper disconnect'])('settles a failed Pi invocation with %s', async (scenario) => {
+  const built = process.env.BEELINE_TEST_BUILT === '1';
+  const [
+    { readAgentCommands }, { ConnectionPresence }, { DaemonService }, { LiveHub }, { PhoneService },
+    { PostgresLiveListener }, { createBeelineServer }, { AcpClient }, { AgentRunner }, { DaemonApiClient },
+  ] = [
+    await (built ? import('../../server/dist/agent-command.js') : import('../../server/src/agent-command.js')),
+    await (built ? import('../../server/dist/connection-presence.js') : import('../../server/src/connection-presence.js')),
+    await (built ? import('../../server/dist/daemon-service.js') : import('../../server/src/daemon-service.js')),
+    await (built ? import('../../server/dist/live.js') : import('../../server/src/live.js')),
+    await (built ? import('../../server/dist/phone-service.js') : import('../../server/src/phone-service.js')),
+    await (built ? import('../../server/dist/postgres-live.js') : import('../../server/src/postgres-live.js')),
+    await (built ? import('../../server/dist/server.js') : import('../../server/src/server.js')),
+    await (built ? import('../dist/acp.js') : import('./acp.js')),
+    await (built ? import('../dist/agent-runner.js') : import('./agent-runner.js')),
+    await (built ? import('../dist/daemon-api-client.js') : import('./daemon-api-client.js')),
+  ] as [
+    typeof import('../../server/src/agent-command.js'), typeof import('../../server/src/connection-presence.js'),
+    typeof import('../../server/src/daemon-service.js'), typeof import('../../server/src/live.js'),
+    typeof import('../../server/src/phone-service.js'), typeof import('../../server/src/postgres-live.js'),
+    typeof import('../../server/src/server.js'), typeof import('./acp.js'), typeof import('./agent-runner.js'),
+    typeof import('./daemon-api-client.js'),
+  ];
   const root = mkdtempSync(join(tmpdir(), 'beeline-pi-quota-turn-'));
   roots.push(root);
   const db = await migratedDatabase();
@@ -122,12 +137,18 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit'])('sett
     : scenario === 'harness exit' ? 'ACP agent exited (signal SIGKILL)' : message;
   const errorMessage = `429: ${JSON.stringify({ type: 'server_error', code: 'quota', message })}`;
   const sessionId = randomUUID();
-  const start = vi.spyOn(AcpClient.prototype, 'startProcess').mockImplementation(async function (this: AcpClient) {
+  const interrupted = Promise.withResolvers<void>();
+  let prompts = 0;
+  const start = vi.spyOn(AcpClient.prototype, 'startProcess').mockImplementation(async function () {
     this.alive = true;
   });
-  const request = vi.spyOn(AcpClient.prototype, 'request').mockImplementation(async function (this: AcpClient, method, params) {
+  const request = vi.spyOn(AcpClient.prototype, 'request').mockImplementation(async function (method, params) {
     if (method === 'session/new') return { sessionId };
     if (method !== 'session/prompt') throw new Error(`Unexpected ACP method ${method}`);
+    if (++prompts === 1 && scenario === 'helper disconnect') {
+      await interrupted.promise;
+      throw new Error('Harness ended with the disconnected helper');
+    }
     if (scenario === 'empty output') return { stopReason: 'end_turn' };
     if (scenario === 'harness exit') throw new Error(failure);
     const directory = join(this.agentEnv.PI_CODING_AGENT_DIR!, 'sessions', 'fixture');
@@ -140,12 +161,13 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit'])('sett
       JSON.stringify({ type: 'message', message: { ...entry, timestamp: Date.now() } })).join('\n') + '\n');
     return { stopReason: 'end_turn' };
   });
-  const abort = new AbortController();
+  let abort = new AbortController();
   let server: ReturnType<typeof createBeelineServer> | undefined;
-  let fanout: PostgresLiveListener | undefined;
-  let api: DaemonApiClient | undefined;
-  let commanderApi: DaemonApiClient | undefined;
-  let running: ReturnType<AgentRunner['run']> | undefined;
+  let connectionPresence: InstanceType<typeof ConnectionPresence> | undefined;
+  let fanout: InstanceType<typeof PostgresLiveListener> | undefined;
+  let api: InstanceType<typeof DaemonApiClient> | undefined;
+  let commanderApi: InstanceType<typeof DaemonApiClient> | undefined;
+  let running: ReturnType<InstanceType<typeof AgentRunner>['run']> | undefined;
   try {
     await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Person','person'),($2,'agent','Grunt','grunt')`, [human, agentId]);
     await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [agentId, human]);
@@ -179,8 +201,9 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit'])('sett
     const command = commands[0]!;
     const token = `bdt_${'a'.repeat(43)}`;
     const commanderToken = `bdt_${'c'.repeat(43)}`;
+    connectionPresence = new ConnectionPresence(db, live);
     server = createBeelineServer({
-      database: db, phone, daemon, live, mediaMaximumBytes: 1,
+      database: db, phone, daemon, live, connectionPresence, mediaMaximumBytes: 1,
       auth: { authenticateDaemon: async (candidate: string) =>
         ({ [token]: agentId, [commanderToken]: commander })[candidate] ?? null } as TokenAuth,
     });
@@ -196,25 +219,57 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit'])('sett
       commanderApi.subscribeQueue();
       await vi.waitFor(() => expect(commanderQueue).toBeDefined());
     }
-    api = new DaemonApiClient(origin, token, agentId);
-    const execute = vi.spyOn(api, 'execute');
-    const runner = new AgentRunner({
+    const runtime = {
       agent: { publicKey: agentId, secretKeyHex, name }, communityId: workspaceId, rooms: [], supervisorRoot: root,
-    } as AgentRuntimeRecord, join(root, 'runtime.json'), {
-      workspaceRoot: root, operatorHome: root, agentKind: 'pi', agentBinary: 'pi-acp', mcpBinary: 'fixture', agentEnv: {},
-    }, { daemonApi: api });
-    running = runner.run({ signal: abort.signal });
+    } as AgentRuntimeRecord;
+    let workerSocket: WebSocket | undefined;
+    const startWorker = () => {
+      const client = api = new DaemonApiClient(origin, token, agentId, fetch,
+        (url, protocols, options) => workerSocket = new WebSocket(url, protocols, options));
+      const execute = vi.spyOn(client, 'execute');
+      const runner = new AgentRunner(runtime, join(root, 'runtime.json'), {
+        workspaceRoot: root, operatorHome: root, agentKind: 'pi', agentBinary: 'pi-acp', mcpBinary: 'fixture', agentEnv: {},
+      }, { daemonApi: client });
+      running = runner.run({ signal: abort.signal });
+      return execute;
+    };
+    let execute = startWorker();
+    if (scenario === 'helper disconnect') {
+      const disconnectedWorker = execute;
+      await vi.waitFor(() => expect(prompts).toBe(1), { timeout: 5_000 });
+      const readTurn = async () => (await db.query<{ status: string; invocation_id: string }>(
+        'SELECT status,invocation_id FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows[0];
+      const originalTurn = await readTurn();
+      expect(originalTurn).toMatchObject({ status: 'working', invocation_id: expect.any(String) });
+      expect(execute).not.toHaveBeenCalledWith('postRoomMessage', expect.anything());
+      workerSocket!.terminate();
+      api!.closeLive();
+      abort.abort();
+      await running;
+      interrupted.resolve();
+      await vi.waitFor(async () => expect(await readTurn()).toMatchObject({ ...originalTurn, status: 'cancelled' }), { timeout: 5_000 });
+      expect(disconnectedWorker).not.toHaveBeenCalledWith('postRoomMessage', expect.anything());
+      expect((await readAgentCommands(db, agentId, roomId)).commands.map(item => item.id)).toEqual(commands.map(item => item.id));
+      expect(commanderQueue?.filter(item => item.reason === 'reply')).toEqual([]);
+      abort = new AbortController();
+      execute = startWorker();
+      await vi.waitFor(async () => {
+        const restartedTurn = await readTurn();
+        expect(restartedTurn).toMatchObject({ invocation_id: expect.any(String) });
+        expect(restartedTurn?.invocation_id).not.toBe(originalTurn!.invocation_id);
+      }, { timeout: 5_000 });
+    }
     await vi.waitFor(() => expect(execute).toHaveBeenCalledWith('postRoomMessage', expect.objectContaining({
       requestId: command.id, text: expect.any(String), harnessEnded: true,
     })), { timeout: 5_000 });
     const posts = execute.mock.results.filter((_, index) => execute.mock.calls[index]![0] === 'postRoomMessage');
     expect(posts).toHaveLength(1);
     await posts[0]!.value;
-    expect(request.mock.calls.filter(([method]) => method === 'session/prompt')).toHaveLength(1);
+    expect(prompts).toBe(scenario === 'helper disconnect' ? 2 : 1);
     await db.backgroundWork.drain();
     if (commanded) {
       const closing = execute.mock.calls.find(call => call[0] === 'postRoomMessage')![1];
-      expect(await api.execute('postRoomMessage', closing as never)).toMatchObject({ completed: true });
+      expect(await api!.execute('postRoomMessage', closing as never)).toMatchObject({ completed: true });
       const notices = (await phone.readRoom(roomId, human))!.messages.filter(row => row.text.includes(failure));
       expect(notices.map(row => row.text)).toEqual([`@grunt failed · ${failure}`]);
       await vi.waitFor(() => expect(commanderQueue?.filter(item => item.reason === 'reply')).toMatchObject([
@@ -234,9 +289,11 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit'])('sett
   } finally {
     abort.abort();
     await running;
+    interrupted.resolve();
     api?.closeLive();
     commanderApi?.closeLive();
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+    await connectionPresence?.stop();
     await fanout?.stop();
     await db.close();
     start.mockRestore();
