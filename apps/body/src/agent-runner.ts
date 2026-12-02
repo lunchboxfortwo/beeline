@@ -522,11 +522,9 @@ export class AgentRunner {
       const pendingBatch = batch.filter((next) =>
         this.latest.some((listed) => listed.id === next.id),
       );
-      const providerError = answer.providerError && redactToolDetail(answer.providerError).slice(0, 2_000);
-      const failureReason = providerError || (!answer.text && answer.stopReason !== 'cancelled'
-        ? EMPTY_ANSWER_REASON : undefined);
-      const taggedProviderError = pendingBatch.some(next => next.reason === 'human_tag') ? providerError : undefined;
-      const replyText = providerError ? taggedProviderError ?? '' : answer.text;
+      const { providerError } = answer;
+      const failureReason = !providerError && !answer.text && answer.stopReason !== 'cancelled'
+        ? EMPTY_ANSWER_REASON : undefined;
       const silentCompletion = !providerError && !answer.text && answer.stopReason === 'end_turn' &&
         pendingBatch.some((next) => next.reason === 'schedule');
       if (pendingBatch.length || this.completed.has(item.id))
@@ -538,9 +536,9 @@ export class AgentRunner {
           resetId: place.resetId,
           ...(!pendingBatch.length ? { finishesAnsweredItem: true } : {}),
           queuedRequestIds: pendingBatch.slice(1).map((next) => next.id),
-          text: replyText,
+          text: answer.text,
           harnessEnded: true,
-          ...(taggedProviderError ? { providerError: true } : {}),
+          ...(providerError ? { providerError: providerError.status ?? true } : {}),
           ...(failureReason ? { failureReason } : {}),
           ...(silentCompletion ? { silentCompletion: true } : {}),
           ...steps,

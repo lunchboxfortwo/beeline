@@ -16,7 +16,7 @@ import { queuedWorkflowWakeDetail,squireDecisionDetail,type WorkflowWakeCard } f
 import { repairAgentPost } from './agent-post-text.js';
 import { subscriptionPromptBody } from './agent-subscriptions.js';
 import { endAgentTurn, failAgentTurn, PERSON_STOP_REASON } from './agent-turn-end.js';
-import { finishPublishedAnswer,holdFinalAfterReply } from './answer-activity.js';
+import { finishPublishedAnswer,holdFinalAfterReply,INVOCATION_REPLIED_SQL,providerFailureNotice } from './answer-activity.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { cornerLifecycleSql } from './corner-github-cache.js';
 import { currentIdleReportSql } from './corner-idle.js';
@@ -802,17 +802,18 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
   /** Publish this text even after a same-place reply (a review verdict, for example). */
   keepFinal?: boolean;
   silentCompletion?: boolean;
-  providerError?: boolean; failureReason?: string;
+  providerError?: boolean | number; failureReason?: string;
   invocation?: import('@beeline/api-contract/daemon').AgentInvocation;
   invocationId?: string;
   outputFiles?: Attachment[];
   sharedReplyId?: string;
   peerReplyFlags?: { suppressCrossRoom: boolean; allowPill: boolean };
 }): Promise<AnswerReceipt> {
-  if (input.harnessEnded && input.invocation && !input.explicitReply) return finalizeAgentInvocation(database,agentId,input.roomId,input.invocation,
-    db => answerQueuedMessage(db,agentId,{...input,invocation:undefined,invocationId:input.invocation!.id,messageId:hash(`local-final:${input.invocation!.requestId}:${input.invocation!.id}`)}));
-  if (input.queuedRequestIds?.length) return database.transaction(async db => {
-    const ids = [...new Set([input.requestId, ...(input.queuedRequestIds ?? [])].filter((id): id is string => Boolean(id)))];
+  const { invocation, queuedRequestIds } = input;
+  if (input.harnessEnded && invocation && !input.explicitReply) return finalizeAgentInvocation(database,agentId,input.roomId,invocation,
+    db => answerQueuedMessage(db,agentId,{...input,invocation:undefined,invocationId:invocation.id,messageId:hash(`local-final:${invocation.requestId}:${invocation.id}`)}));
+  if (queuedRequestIds?.length) return database.transaction(async db => {
+    const ids = [...new Set([input.requestId, ...queuedRequestIds].filter((id): id is string => Boolean(id)))];
     const items = (await db.query<CommandRow>(`SELECT * FROM agent_commands
       WHERE agent_id=$1 AND room_id=$2 AND id=ANY($3::text[])
       ORDER BY inbox_sequence,id FOR UPDATE`, [agentId,input.roomId,ids])).rows;
@@ -826,7 +827,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
     for (const item of items) {
       const saved = await answerQueuedMessage(db,agentId,{
         ...input,queuedRequestIds:undefined,batchCommandIds:ids,requestId:item.id,
-        sharedReplyId: input.providerError && item.reason !== 'human_tag' ? undefined : sharedReplyId,
+        sharedReplyId,
         peerReplyFlags, outputFiles:files, messageId:outputId,
       });
       result ??= saved;
@@ -841,11 +842,13 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
   });
   let completedNow = false;
   let suppressedFinal = false;
+  const providerNotice = input.harnessEnded && input.invocationId ? providerFailureNotice(input.providerError) : undefined;
   const published = await database.transaction<AnswerReceipt>(async db => {
     const item = (await db.query<CommandRow & { public_reply_id: string | null;
-      name: string; stop_requested_at: Date | null; public_reply_at: Date | null; room_archived: boolean; self_closed: boolean }>(
+      name: string; stop_requested_at: Date | null; public_reply_at: Date | null; room_archived: boolean; self_closed: boolean; invocation_replied: boolean }>(
       `SELECT item.*,identity.name,posted.id public_reply_id,posted.created_at public_reply_at,
          room.archived_at IS NOT NULL room_archived,
+         ($5::text IS NOT NULL AND ${INVOCATION_REPLIED_SQL}) invocation_replied,
          EXISTS(SELECT 1 FROM agent_invocations inv WHERE inv.self_closed AND (inv.command_id=item.id OR item.id=ANY(inv.batched_command_ids))
            AND ($4::text IS NOT NULL AND inv.invocation_id=$4 OR $4::text IS NULL AND item.state='pending' AND NOT inv.ended)) self_closed
        FROM agent_commands item JOIN identities identity ON identity.id=item.agent_id
@@ -853,7 +856,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
        LEFT JOIN messages posted ON posted.id=COALESCE(item.result_message_id,item.posted_reply_id) AND posted.deleted_at IS NULL
          AND posted.author_id=item.agent_id
        WHERE item.agent_id=$1 AND item.room_id::text=$2 AND item.id=$3 FOR UPDATE OF item`,
-      [agentId, input.roomId, input.requestId ?? null, input.invocationId ?? input.invocation?.id ?? null],
+      [agentId, input.roomId, input.requestId ?? null, input.invocationId ?? input.invocation?.id ?? null, providerNotice && input.messageId || null],
     )).rows[0];
     if (item?.state === 'pending' && item.private_payload?.automatic && item.private_payload.idleSince
       && item.private_payload.authorId === SYSTEM_IDENTITY_ID
@@ -863,10 +866,9 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
       return { commandId: item.id, completed: true, published: false };
     }
     const payload = item?.private_payload;
-    const providerError = input.providerError === true && input.harnessEnded === true && Boolean(input.invocationId);
-    // A tool may have delivered a reply before the helper received the queue update.
-    const text = providerError && (item?.public_reply_id || input.failureReason && item?.reason !== 'human_tag') ? '' : input.text;
-    const messageText = repairAgentPost(item?.reason === 'voice_order' ? cleanVoiceReply(text,item.name) : text).text.trim();
+    const messageText = providerNotice
+      ? item && !item.public_reply_id && !item.invocation_replied ? providerNotice : ''
+      : repairAgentPost(item?.reason === 'voice_order' ? cleanVoiceReply(input.text,item.name) : input.text).text.trim();
     if (item?.state === 'cancelled') refuseStoppedMessage(false);
     if (item) {
       const receipt = {commandId: item.id, completed: item.state === 'complete', published: Boolean(item.public_reply_id),
@@ -874,7 +876,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
           stored:true,visible:true,delivered:true} : {})};
       if (!input.explicitReply) {
         const files = input.outputFiles ?? item.answer_attachments ?? [];
-        if (providerError && item.state === 'complete') return receipt;
+        if (providerNotice && item.state === 'complete') return receipt;
         if (item.stop_requested_at || item.state === 'complete' && !item.result_message_id && (payload?.automatic || isBackgroundCommand(item.reason))) return receipt;
         if (!input.publicPost && !messageText && !files.length && !input.sharedReplyId) {
           if (item.state === 'complete') return receipt;
@@ -898,7 +900,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
           const silentSchedule = item.reason === 'schedule' && input.harnessEnded === true &&
             input.silentCompletion === true && Boolean(input.invocationId);
           if (!silentSchedule && !item.public_reply_id && !payload?.automatic && !isBackgroundCommand(item.reason) && !isInformationalReply(item.reason,payload?.messageAsk)) {
-            const reason = typeof input.failureReason === 'string' ? pgText(input.failureReason).trim().slice(0, 2_000) : '';
+            const reason = !providerNotice && typeof input.failureReason === 'string' ? pgText(input.failureReason).trim().slice(0, 2_000) : '';
             if (input.harnessEnded && input.invocationId && reason && !item.room_archived && replyNeeded(item.reason, payload?.messageAsk)) {
               await failAgentTurn(db, item, agentId, reason, input.messageId);
               return { ...receipt, completed: true };
@@ -915,9 +917,6 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
           'SELECT id,created_at,deleted_at FROM messages WHERE id=$1 AND room_id=$2 AND author_id=$3', [outputId,item.room_id,agentId])).rows[0] : undefined;
         if (previous) return { ...receipt, id: previous.id, messageId: previous.id, published: true,
           createdAt: Math.floor(new Date(previous.created_at).getTime() / 1000), delivered: true, stored: true, visible: !previous.deleted_at };
-        // The agent already replied in this place during the turn. Its closing
-        // text goes to the turn's activity, not into the chat a second time.
-        // A native reply leaves the command pending, so the reply completes it.
         const replyId = item.reply_tool_message_id;
         if (input.harnessEnded && !input.keepFinal && !input.publicPost && !input.sharedReplyId && !files.length && replyId) {
           const reply = await holdFinalAfterReply(db, {id: hash(`suppressed-final:${item.id}:${outputId}`), replyId,
@@ -931,8 +930,8 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
           }
         }
         const existing = input.sharedReplyId;
-        const failed = providerError && item.reason === 'human_tag' && Boolean(messageText);
-        const peerOut: PeerReplyWakeOutput = {
+        const failed = providerNotice && messageText;
+        const peerOut: PeerReplyWakeOutput = failed ? { kind:'failed', outputId, text:systemText(`${item.name} failed to answer: ${failed}`) } : {
           kind: 'answer', outputId, text: messageText, attachments: files,
           batchCommandIds: input.batchCommandIds, invocationId: input.invocationId ?? input.invocation?.id,
           suppressCrossRoom: input.peerReplyFlags?.suppressCrossRoom, allowPill: input.peerReplyFlags?.allowPill,
@@ -992,6 +991,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
     return { ...(stored ? {id,messageId:id,createdAt} : {}), stored, visible, receipt, woken, notWoken,
       completed:false,published:stored,delivered:stored };
   });
-  if (completedNow) await finishPublishedAnswer(database, agentId, input, suppressedFinal ? undefined : published.messageId);
+  if (completedNow) await finishPublishedAnswer(database, agentId, input, suppressedFinal ? undefined : published.messageId,
+    published.messageId && published.messageId === input.messageId ? providerNotice : undefined);
   return published;
 }

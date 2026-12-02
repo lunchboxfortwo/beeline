@@ -34,12 +34,12 @@ interface PiRecordedMessage {
 }
 
 /**
- * pi phrases a provider refusal as `<status>: <body>` where the body is often
- * the provider's JSON. Keep its message for chat and a one-line reason for diagnostics.
+ * Pi records provider refusals with a colon or space between the HTTP status
+ * and the body. Keep the status separate from the diagnostic detail.
  */
 export function summarizeProviderError(errorMessage: string): { reason: string; text?: string; status?: number } {
   const trimmed = errorMessage.trim();
-  const statusMatch = /^(\d{3}):\s*([\s\S]*)$/.exec(trimmed);
+  const statusMatch = /^([45]\d{2})(?::\s*|\s+)([\s\S]*)$/.exec(trimmed);
   const status = statusMatch ? Number(statusMatch[1]) : undefined;
   let body = statusMatch ? statusMatch[2]!.trim() : trimmed;
   if (body.startsWith('{')) {

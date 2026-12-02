@@ -1,4 +1,5 @@
 import { AgentMessageRunProjection, PromptToolCalls } from './acp-stderr-tail-max-chars.js';
+import { acpProviderTurnError, type ProviderTurnError } from './provider-turn-error.js';
 import { CodexPromptDelivery } from './codex-prompt-delivery.js';
 
 
@@ -18,6 +19,7 @@ import {
   flattenHarnessCause,
   AcpRuntimeExitedError,
   AcpResourceLimitError,
+  AcpRequestError,
   AcpAvailableCommand,
   McpServerWire,
   AcpPromptBlock,
@@ -342,10 +344,15 @@ export async function acpClientSessionPrompt(
 
   try {
     const startedAt = Date.now();
+    let requestError: ProviderTurnError | undefined;
     const result = await ctx.request('session/prompt', {
       sessionId,
       prompt: typeof text === 'string' ? [{ type: 'text', text }] : [...text],
-    }) as { stopReason?: string };
+    }).catch(error => {
+      if (!(error instanceof AcpRequestError) || !error.providerError) throw error;
+      requestError = error.providerError;
+      return { stopReason: 'error' };
+    }) as { stopReason?: string; error?: Parameters<typeof acpProviderTurnError>[0] };
     const agentText = finalAgentMessageText(updates, ctx.agentLabel);
     const stopReason = result?.stopReason ?? 'end_turn';
     // Pi ACP maps a provider refusal to end_turn. The native record distinguishes
@@ -353,7 +360,8 @@ export async function acpClientSessionPrompt(
     const piTurn = isPiAcpHarness(ctx.agentLabel) && (stopReason === 'end_turn' || stopReason === 'error')
       ? await readPiTurnRecord({ agentEnv: ctx.agentEnv, sessionId, startedAt })
       : undefined;
-    const providerError = piTurn?.kind === 'error' ? piTurn.text ?? piTurn.reason : undefined;
+    const providerError = piTurn?.kind === 'error' ? { status: piTurn.status ?? requestError?.status }
+      : requestError ?? (stopReason === 'error' && result.error ? acpProviderTurnError(result.error) : undefined);
 
     completed = result?.stopReason !== 'cancelled';
     const tokenUsage = harnessTurnTokens(result, updates);
@@ -361,7 +369,7 @@ export async function acpClientSessionPrompt(
     return {
       stopReason,
       updates,
-      agentText,
+      agentText: providerError ? '' : agentText,
       toolCalls: [...toolCalls.entries(), ...asyncTasks.values()],
       ...(providerError ? { providerError } : {}),
       ...(tokenUsage ? { tokenUsage } : {}),

@@ -66,11 +66,11 @@ export function flattenHarnessCause(tail: string): string {
 
 /** Preserve the remote JSON-RPC code for callers classifying a precise refusal. */
 export class AcpRequestError extends Error {
-  constructor(readonly code: number | undefined, message: string) {
+  constructor(readonly code: number | undefined, message: string,
+    readonly providerError?: import('./provider-turn-error.js').ProviderTurnError) {
     super(message);
   }
 }
-
 
 export class AcpRuntimeExitedError extends Error {
   override readonly cause = 'runtime_exited';
@@ -147,8 +147,7 @@ export interface PromptResult {
   updates: SessionUpdate[];
   /** Concatenated agent text from message chunks. */
   agentText: string;
-  /** Provider text from a terminal model error in the harness's turn record. */
-  providerError?: string;
+  providerError?: import('./provider-turn-error.js').ProviderTurnError;
   toolCalls: ToolCallEntry[];
   /** Present only when the harness result included a token figure. */
   tokenUsage?: TurnTokenFigure;

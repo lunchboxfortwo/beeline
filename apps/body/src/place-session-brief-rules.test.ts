@@ -52,7 +52,7 @@ it('sends a late brief’s pull request rules once without restarting the sessio
 
     served = { ...restore, brief: brief(1, true) };
     f.prompt.mockResolvedValueOnce({
-      agentText: '', stopReason: 'end_turn', updates: [], toolCalls: [], providerError: 'provider failed',
+      agentText: '', stopReason: 'end_turn', updates: [], toolCalls: [], providerError: {},
     } as never);
     expect(await turn(1)).toContain(replaced);
     const rules = await turn(1);

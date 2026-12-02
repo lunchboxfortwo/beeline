@@ -115,3 +115,28 @@ it('surfaces a missing Codex platform package from the actual adapter startup', 
     await expect(startAgentProcess(client)).rejects.toThrow('missing platform package @openai/codex-linux-x64');
   } finally { await stopAgentProcess(client); }
 });
+
+it.each([
+  { error: { code: -32603, message: 'Internal error: API Error: 429 private provider detail' } },
+  { result: { stopReason: 'error', error: { data: { statusCode: 429, details: 'private provider detail' } } } },
+])('reports a terminal provider status from the shared ACP prompt path', async response => {
+  const script = fixture.replace("process.stderr.write('prompt-ready');", `
+    process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,...${JSON.stringify(response)}})+'\\n');
+  `);
+  const client = new AcpClient({
+    agentCommand: process.execPath,
+    agentArgs: ['-e', script],
+    agentEnv: {},
+    inheritProcessEnv: false,
+    resourceScope: 'none',
+  });
+  try {
+    await startAgentProcess(client);
+    const { sessionId } = await client.sessionNew({ cwd: process.cwd() });
+    await expect(client.sessionPrompt(sessionId, 'work')).resolves.toMatchObject({
+      stopReason: 'error', agentText: '', providerError: { status: 429 },
+    });
+  } finally {
+    await stopAgentProcess(client);
+  }
+});

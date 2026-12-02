@@ -285,6 +285,18 @@ it('keeps the original reply when the model fails after already answering the ta
     .toEqual([{ ended: true }]);
 });
 
+it('omits the provider notice when a reply to an earlier request in the batch already landed', async () => {
+  const first = await ask(), second = await ask();
+  const invocation = { id: 'provider-failure-after-batch-reply', requestId: first.turnRequestId };
+  await daemon.execute('startAgentTurn', { roomId: R, requestId: first.turnRequestId,
+    invocationId: invocation.id, batchedCommandIds: [second.id] }, A);
+  await daemon.execute('postRoomMessage', { roomId: R, requestId: first.id, text: 'An answer during work.' }, A);
+  await daemon.execute('postRoomMessage', { roomId: R, requestId: second.id, invocation,
+    harnessEnded: true, providerError: 429, text: '' }, A);
+  expect((await phone.readRoom(R, H))!.messages.filter(row => row.author.pubkey === A).map(row => row.text))
+    .toEqual(['An answer during work.']);
+});
+
 it('ends the working line at the reply while the run stays open, and later work cannot bring it back', async () => {
   const {c,invocation}=await answeredWhileRunning('running-session');
   expect((await db.query('SELECT state FROM agent_commands WHERE id=$1',[c.id])).rows).toEqual([{state:'complete'}]);
