@@ -4,8 +4,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { migrate, migrateData, MIGRATION_LOCK_TIMEOUT_MS, PostgresDatabase } from './database.js';
 import { alreadyNoOp, alreadySatisfied, normalizeDefault, lockedTables, noOpCheck, logLockHolders, normalizeTriggerDefinition, runMigrationStep, satisfiedCheck, splitMigrationStatements, triggerAlreadyCurrent, triggerPair } from './migration-steps.js';
 import { CORNER_ATTENTION_SCHEMA } from './corner-attention.js';
+import { AGENT_COMMAND_SCHEMA } from './agent-command.js';
 import { CHAT_SEQ_INDEX } from './chat-seq.js';
+import { cornerFollowsSchemaSql } from './corner-follow.js';
+import { cornerOwedSchemaSql } from './corner-owed.js';
 import { createIndexConcurrently } from './database-backfill-squire-approval-expiry.js';
+import { DATABASE_SCHEMA_CORNER_FACTS } from './database-schema-corner-facts.js';
+import { DIAGNOSTIC_COMMAND_SCHEMA } from './diagnostics-schema.js';
+import { needsYouMarksSchema } from './needs-you-marks.js';
+import { SENTRY_WAKE_SOURCE_SCHEMA } from './sentry-wake-source.js';
+import { PgliteDatabase } from './test-support.js';
+import { WORK_BOARD_SCHEMA } from './work-board-schema.js';
 
 import { PREREGISTERED_MCP_CLIENTS } from './rooms-mcp-preregistered.js';
 
@@ -445,6 +454,227 @@ describe('already-current trigger pairs', () => {
       await admin.end();
     }
   });
+
+  const extractTriggerPairs = (sql: string) => {
+    const statements = splitMigrationStatements(sql);
+    const pairs: { drop: string; create: string }[] = [];
+    const strip = (s: string) => s.replace(/^(?:\s*--[^\n]*\n)*/, '').trim();
+    for (let index = 0; index < statements.length - 1; index++) {
+      const drop = statements[index]!;
+      const create = statements[index + 1]!;
+      if (/^DROP\s+TRIGGER\s+IF\s+EXISTS\b/i.test(strip(drop)) && /^CREATE\s+(?:CONSTRAINT\s+)?TRIGGER\b/i.test(strip(create))) {
+        pairs.push({ drop, create });
+        index++;
+      }
+    }
+    return pairs;
+  };
+
+  it('skips every unchanged trigger pair across schemas and preserves rooms trigger OIDs on re-migration', async () => {
+    const db = new PgliteDatabase();
+    try {
+      await migrate(db);
+      const schemas = [
+        { name: 'DATABASE_SCHEMA_CORNER_FACTS', sql: DATABASE_SCHEMA_CORNER_FACTS },
+        { name: 'needsYouMarksSchema', sql: needsYouMarksSchema() },
+        { name: 'SENTRY_WAKE_SOURCE_SCHEMA', sql: SENTRY_WAKE_SOURCE_SCHEMA },
+        { name: 'cornerOwedSchemaSql', sql: cornerOwedSchemaSql() },
+        { name: 'cornerFollowsSchemaSql', sql: cornerFollowsSchemaSql() },
+        { name: 'WORK_BOARD_SCHEMA', sql: WORK_BOARD_SCHEMA },
+        { name: 'DIAGNOSTIC_COMMAND_SCHEMA', sql: DIAGNOSTIC_COMMAND_SCHEMA },
+        { name: 'AGENT_COMMAND_SCHEMA', sql: AGENT_COMMAND_SCHEMA },
+      ];
+      const matchedPairs: string[] = [];
+      for (const schema of schemas) {
+        const pairs = extractTriggerPairs(schema.sql);
+        expect(pairs.length, schema.name).toBeGreaterThan(0);
+        for (const { drop, create } of pairs) {
+          const pair = triggerPair(drop, create);
+          expect(pair, `${schema.name}: ${drop}`).not.toBeNull();
+          matchedPairs.push(`${pair![1]}.${pair![0]}`);
+          await expect(triggerAlreadyCurrent(db, drop, create), `${schema.name}: ${pair!.join(' on ')}`).resolves.toBe(true);
+        }
+      }
+      expect(matchedPairs).toEqual(expect.arrayContaining([
+        'rooms.rooms_refuse_locked_archive',
+        'rooms.room_close_needs_you_marks',
+        'rooms.beeline_sentry_eligibility',
+        'memberships.beeline_sentry_eligibility',
+        'identities.beeline_sentry_eligibility',
+        'corner_owed.beeline_sentry_eligibility',
+        'agent_commands.beeline_commit_delegated_order',
+        'agent_commands.diagnostic_command_state',
+        'memberships.corner_owed_member_update',
+        'identities.corner_owed_handle_update',
+        'agent_commands.corner_owed_opening_insert',
+        'agent_commands.corner_follows_opening_insert',
+        'work_item_entries.work_note_changed',
+      ]));
+
+      const activationDrops = splitMigrationStatements(AGENT_COMMAND_SCHEMA)
+        .filter((sql) => /^DROP\s+TRIGGER\s+IF\s+EXISTS\s+beeline_activation_source\s+ON\b/i.test(
+          sql.replace(/^(?:\s*--[^\n]*\n)*/, '').trim(),
+        ));
+      expect(activationDrops).toHaveLength(13);
+      for (const statement of activationDrops) {
+        await expect(alreadyNoOp(db, statement), statement).resolves.toBe(true);
+      }
+
+      const roomsTriggerOids = async () => {
+        const { rows } = await db.query<{ tgname: string; oid: string }>(
+          `SELECT tgname, oid::text AS oid FROM pg_trigger
+            WHERE tgrelid = 'rooms'::regclass AND NOT tgisinternal ORDER BY tgname`,
+        );
+        return Object.fromEntries(rows.map((row) => [row.tgname, row.oid]));
+      };
+      const beforeOids = await roomsTriggerOids();
+      expect(beforeOids).toMatchObject({
+        rooms_refuse_locked_archive: expect.any(String),
+        room_close_needs_you_marks: expect.any(String),
+        beeline_sentry_eligibility: expect.any(String),
+      });
+
+      const roomsTriggerDdl: string[] = [];
+      const wrap = (target: { query: typeof db.query }) => {
+        const original = target.query.bind(target);
+        target.query = async (sql, values) => {
+          const clean = sql.replace(/^(?:\s*--[^\n]*\n)*/, '').trim();
+          if (
+            /^(?:DROP\s+TRIGGER|CREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER)\b/i.test(clean) &&
+            /\bON\s+(?:ONLY\s+)?(?:public\.)?rooms\b/i.test(clean)
+          ) {
+            roomsTriggerDdl.push(clean);
+          }
+          return original(sql, values);
+        };
+      };
+      wrap(db);
+      const originalTransaction = db.transaction.bind(db);
+      db.transaction = (work) => originalTransaction((tx) => {
+        wrap(tx);
+        return work(tx);
+      });
+
+      await migrate(db);
+      expect(roomsTriggerDdl).toEqual([]);
+      const afterOids = await roomsTriggerOids();
+      expect(afterOids.rooms_refuse_locked_archive).toBe(beforeOids.rooms_refuse_locked_archive);
+      expect(afterOids.room_close_needs_you_marks).toBe(beforeOids.room_close_needs_you_marks);
+      expect(afterOids.beeline_sentry_eligibility).toBe(beforeOids.beeline_sentry_eligibility);
+    } finally {
+      await db.close();
+    }
+  }, 60_000);
+
+  it('detects OLD/NEW swaps, WHEN predicate edits, and CONSTRAINT trigger option changes', async () => {
+    const roomsDrop = 'DROP TRIGGER IF EXISTS rooms_refuse_locked_archive ON rooms;';
+    const roomsStored = 'CREATE TRIGGER rooms_refuse_locked_archive BEFORE UPDATE OF archived_at ON public.rooms FOR EACH ROW WHEN (((old.archived_at IS NULL) AND (new.archived_at IS NOT NULL))) EXECUTE FUNCTION refuse_locked_corner_archive()';
+    const roomsQuery = vi.fn(async () => ({ rows: [{ definition: roomsStored }] }));
+    await expect(triggerAlreadyCurrent({ query: roomsQuery }, roomsDrop,
+      'CREATE TRIGGER rooms_refuse_locked_archive BEFORE UPDATE OF archived_at ON rooms FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL) EXECUTE FUNCTION refuse_locked_corner_archive();')).resolves.toBe(true);
+    await expect(triggerAlreadyCurrent({ query: roomsQuery }, roomsDrop,
+      'CREATE TRIGGER rooms_refuse_locked_archive BEFORE UPDATE OF archived_at ON rooms FOR EACH ROW WHEN (NEW.archived_at IS NULL AND OLD.archived_at IS NOT NULL) EXECUTE FUNCTION refuse_locked_corner_archive();')).resolves.toBe(false);
+    await expect(triggerAlreadyCurrent({ query: roomsQuery }, roomsDrop,
+      'CREATE TRIGGER rooms_refuse_locked_archive BEFORE UPDATE OF archived_at ON rooms FOR EACH ROW WHEN (OLD.archived_at IS NULL OR NEW.archived_at IS NOT NULL) EXECUTE FUNCTION refuse_locked_corner_archive();')).resolves.toBe(false);
+
+    const constraintDrop = 'DROP TRIGGER IF EXISTS beeline_commit_delegated_order ON agent_commands;';
+    const constraintStored = 'CREATE CONSTRAINT TRIGGER beeline_commit_delegated_order AFTER INSERT ON public.agent_commands DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION beeline_commit_delegated_order()';
+    const constraintQuery = vi.fn(async () => ({ rows: [{ definition: constraintStored }] }));
+    await expect(triggerAlreadyCurrent({ query: constraintQuery }, constraintDrop,
+      'CREATE CONSTRAINT TRIGGER beeline_commit_delegated_order AFTER INSERT ON agent_commands DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION beeline_commit_delegated_order();')).resolves.toBe(true);
+    await expect(triggerAlreadyCurrent({ query: constraintQuery }, constraintDrop,
+      'CREATE CONSTRAINT TRIGGER beeline_commit_delegated_order AFTER INSERT ON agent_commands DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION beeline_commit_delegated_order();')).resolves.toBe(false);
+    await expect(triggerAlreadyCurrent({ query: constraintQuery }, constraintDrop,
+      'CREATE TRIGGER beeline_commit_delegated_order AFTER INSERT ON agent_commands FOR EACH ROW EXECUTE FUNCTION beeline_commit_delegated_order();')).resolves.toBe(false);
+
+    const inDrop = 'DROP TRIGGER IF EXISTS corner_owed_opening_insert ON agent_commands;';
+    const inStored = "CREATE TRIGGER corner_owed_opening_insert AFTER INSERT ON public.agent_commands FOR EACH ROW WHEN ((new.reason = ANY (ARRAY['corner_objective'::text, 'human_tag'::text]))) EXECUTE FUNCTION corner_owed_opening_inserted()";
+    const inQuery = vi.fn(async () => ({ rows: [{ definition: inStored }] }));
+    await expect(triggerAlreadyCurrent({ query: inQuery }, inDrop,
+      "CREATE TRIGGER corner_owed_opening_insert AFTER INSERT ON agent_commands FOR EACH ROW WHEN (NEW.reason IN ('corner_objective','human_tag')) EXECUTE FUNCTION corner_owed_opening_inserted();")).resolves.toBe(true);
+    await expect(triggerAlreadyCurrent({ query: inQuery }, inDrop,
+      "CREATE TRIGGER corner_owed_opening_insert AFTER INSERT ON agent_commands FOR EACH ROW WHEN (NEW.reason IN ('corner_objective')) EXECUTE FUNCTION corner_owed_opening_inserted();")).resolves.toBe(false);
+
+    expect(normalizeTriggerDefinition(
+      'CREATE TRIGGER t AFTER UPDATE ON x FOR EACH ROW WHEN (ROW(OLD.a, OLD.b) IS DISTINCT FROM ROW(NEW.a, NEW.b)) EXECUTE FUNCTION f();',
+    )).toBe(normalizeTriggerDefinition(
+      'CREATE TRIGGER t AFTER UPDATE ON public.x FOR EACH ROW WHEN (((old.a IS DISTINCT FROM new.a) OR (old.b IS DISTINCT FROM new.b))) EXECUTE FUNCTION f()',
+    ));
+    expect(normalizeTriggerDefinition(
+      "CREATE TRIGGER t AFTER INSERT ON x FOR EACH ROW WHEN (NEW.kind != 'note') EXECUTE FUNCTION f();",
+    )).toBe(normalizeTriggerDefinition(
+      "CREATE TRIGGER t AFTER INSERT ON public.x FOR EACH ROW WHEN ((new.kind <> 'note'::text)) EXECUTE FUNCTION f()",
+    ));
+    expect(normalizeTriggerDefinition(
+      'CREATE TRIGGER t AFTER UPDATE ON x FOR EACH ROW WHEN ((OLD.a = 1 OR OLD.b = 2) AND NEW.c = 3) EXECUTE FUNCTION f();',
+    )).not.toBe(normalizeTriggerDefinition(
+      'CREATE TRIGGER t AFTER UPDATE ON x FOR EACH ROW WHEN (OLD.a = 1 OR (OLD.b = 2 AND NEW.c = 3)) EXECUTE FUNCTION f();',
+    ));
+  });
+
+  it.skipIf(!postgresUrl)('skips rooms trigger pairs and retired drops while a concurrent reader holds AccessShareLock on rooms', async () => {
+    const schema = `rooms_trigger_lock_${randomUUID().replaceAll('-', '')}`;
+    const admin = new Pool({ connectionString: postgresUrl, max: 1 });
+    const holder = await admin.connect();
+    const database = new PostgresDatabase('', 1, { mode: 'migration', pool: new Pool({
+      connectionString: postgresUrl, max: 1,
+      options: `-c search_path=${schema},public -c lock_timeout=30ms`,
+    }) });
+    const checker = new Pool({
+      connectionString: postgresUrl, max: 1,
+      options: `-c search_path=${schema},public -c lock_timeout=30ms`,
+    });
+    const findPair = (sql: string, triggerName: string) => {
+      const pair = extractTriggerPairs(sql).find(({ drop }) =>
+        new RegExp(`DROP\\s+TRIGGER\\s+IF\\s+EXISTS\\s+${triggerName}\\s+ON\\s+rooms\\b`, 'i').test(drop));
+      expect(pair, triggerName).toBeDefined();
+      return pair!;
+    };
+    const roomsPairs = [
+      findPair(DATABASE_SCHEMA_CORNER_FACTS, 'rooms_refuse_locked_archive'),
+      findPair(needsYouMarksSchema(), 'room_close_needs_you_marks'),
+      findPair(SENTRY_WAKE_SOURCE_SCHEMA, 'beeline_sentry_eligibility'),
+    ];
+    const retiredDrop = splitMigrationStatements(AGENT_COMMAND_SCHEMA).find((sql) =>
+      /^DROP\s+TRIGGER\s+IF\s+EXISTS\s+beeline_activation_source\s+ON\s+rooms\b/i.test(
+        sql.replace(/^(?:\s*--[^\n]*\n)*/, '').trim(),
+      ));
+    expect(retiredDrop).toBeDefined();
+    try {
+      await holder.query(`CREATE SCHEMA ${schema}`);
+      await migrate(database, { deferData: true });
+      const beforeOids = (await database.query<{ tgname: string; oid: string }>(
+        `SELECT tgname, oid::text AS oid FROM pg_trigger
+          WHERE tgrelid = 'rooms'::regclass AND NOT tgisinternal ORDER BY tgname`,
+      )).rows;
+      await holder.query(`BEGIN; SELECT count(*) FROM ${schema}.rooms`);
+      // Confirm the concurrent AccessShareLock rejects an unskipped DROP TRIGGER with 55P03.
+      await expect(checker.query(roomsPairs[0]!.drop)).rejects.toMatchObject({ code: '55P03' });
+      await checker.query('BEGIN');
+      for (const { drop, create } of roomsPairs) {
+        await expect(triggerAlreadyCurrent(checker, drop, create)).resolves.toBe(true);
+      }
+      await expect(alreadyNoOp(checker, retiredDrop!)).resolves.toBe(true);
+      expect((await checker.query(`SELECT mode FROM pg_locks
+        WHERE pid = pg_backend_pid() AND relation = 'rooms'::regclass`)).rows).toEqual([]);
+      await checker.query('COMMIT');
+      // A full re-migration succeeds while the concurrent reader still holds AccessShareLock on rooms.
+      await migrate(database, { deferData: true });
+      const afterOids = (await database.query<{ tgname: string; oid: string }>(
+        `SELECT tgname, oid::text AS oid FROM pg_trigger
+          WHERE tgrelid = 'rooms'::regclass AND NOT tgisinternal ORDER BY tgname`,
+      )).rows;
+      expect(afterOids).toEqual(beforeOids);
+    } finally {
+      await checker.query('ROLLBACK').catch(() => undefined);
+      await holder.query('ROLLBACK').catch(() => undefined);
+      await checker.end();
+      await database.close();
+      await holder.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      holder.release();
+      await admin.end();
+    }
+  }, 60_000);
 });
 
 describe('already-done drops and nullability', () => {

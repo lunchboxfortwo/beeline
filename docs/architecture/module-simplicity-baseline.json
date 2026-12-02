@@ -741,7 +741,7 @@
       "maxInputProps": 27
     },
     "apps/server/src/agent-command.ts": {
-      "maxLines": 1000,
+      "maxLines": 997,
       "maxStatements": 365,
       "maxCrammedLines": 2,
       "maxInputProps": 25
