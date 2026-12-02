@@ -216,12 +216,17 @@ export function ViewerPager({ index, count, noun, onPrevious, onNext, safeBottom
     /** Reports the pager's full height so floating controls can sit above it. */
     onHeight?: (height: number) => void;
 }) {
+    // Phones show no header position, so there the dots speak it.
+    const web = Platform.OS === 'web';
+    const label = `${noun === 'photo' ? 'Photo' : 'File'} ${index + 1} of ${count}`;
     return (
         <YStack onLayout={onHeight ? (event) => onHeight(event.nativeEvent.layout.height) : undefined}>
             <Separator borderColor="stroke" />
             <XStack paddingHorizontal="3" paddingVertical="1" alignItems="center" justifyContent="space-between" backgroundColor="canvas" testID="artifact-viewer-pager">
                 <Btn kind="icon" label={`Previous ${noun}`} onPress={onPrevious} testID="artifact-viewer-photo-previous"><Glyph icon={ChevronLeft} color="ink" /></Btn>
-                <XStack flexShrink={1} flexWrap="wrap" justifyContent="center" gap="2" importantForAccessibility="no-hide-descendants" aria-hidden>
+                <XStack flexShrink={1} flexWrap="wrap" justifyContent="center" gap="2"
+                    importantForAccessibility={web ? 'no-hide-descendants' : undefined} aria-hidden={web} accessible={!web}
+                    aria-label={label} accessibilityLabel={label} accessibilityLiveRegion="polite">
                     {Array.from({ length: count }, (_, dot) => (
                         <YStack key={dot} width={6} height={6} borderRadius="full"
                             // The accent, as the stacked mock: brass in Brass, neutral in Stone.
