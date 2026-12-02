@@ -1,5 +1,11 @@
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { agentBehavior } from './agent-command.js';
+import {
+  digestPiProvisionedState,
+  provisionPiRuntimeFiles,
+} from './agent-home-provision-agent-skills-and-mcp.js';
 import { prepareRoomAgentHome } from './agent-home.js';
 import { machineCliProxyEndpoint } from './cliproxy.js';
 import type { BodyConfig } from './config.js';
@@ -19,6 +25,7 @@ export interface PlaceHomeInput {
   /** The session's private home now, when it has one; else the configured agent home is used. */
   readonly privateHomeRoot: () => string | undefined;
   readonly resources: SessionResources;
+  readonly selectedModel?: () => string | undefined;
 }
 
 /** Prepare the agent home once optional configuration has loaded. */
@@ -26,6 +33,7 @@ export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> 
   const { config } = input;
   const homeRoot = input.privateHomeRoot() ?? config.agentHomeRoot;
   const configuration = input.resources.context.configuration;
+  const selectedModel = input.selectedModel?.() ?? configuration?.model ?? config.modelSelection?.model;
   if (homeRoot)
     await prepareRoomAgentHome({
       root: homeRoot,
@@ -36,14 +44,53 @@ export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> 
       agentEnv: config.agentEnv,
       cliProxy: machineCliProxyEndpoint(),
       isReviewer: configuration?.isReviewer === true,
+      selectedModel,
       ...openRouterRoutingInput(
         config,
-        { model: configuration?.model ?? config.modelSelection?.model },
+        { model: selectedModel },
         undefined,
         {},
       ),
     });
   await prepareGitHubLaunchers(input);
+}
+
+/** SHA-256 digest of the provisioned Pi startup files (`models.json`, `settings.json`, `extensions/`). */
+export async function piProvisionedDigest(input: PlaceHomeInput): Promise<string | undefined> {
+  const homeRoot = input.privateHomeRoot();
+  if (!homeRoot || agentBehavior(input.config.agentKind).hostedModelConfig !== 'model-file') {
+    return undefined;
+  }
+  return digestPiProvisionedState(homeRoot);
+}
+
+/**
+ * Refresh Pi's `models.json`, `settings.json`, and user `extensions/` from
+ * `operatorHome` before a wake on a warm idle Pi session. Returns true when
+ * the provisioned bytes changed so the caller can recycle the idle `pi-acp`
+ * process and resume the warm conversation.
+ */
+export async function refreshPiRuntimeOnWake(
+  input: PlaceHomeInput,
+  previousDigest: string | undefined,
+  queuedModel?: string,
+): Promise<boolean> {
+  const homeRoot = input.privateHomeRoot();
+  if (!homeRoot || agentBehavior(input.config.agentKind).hostedModelConfig !== 'model-file') {
+    return false;
+  }
+  const configuration = input.resources.context.configuration;
+  await provisionPiRuntimeFiles({
+    root: homeRoot,
+    operatorHome: input.config.operatorHome ?? homedir(),
+    failClosed: true,
+    selectedModel:
+      queuedModel ?? input.selectedModel?.() ?? configuration?.model ?? input.config.modelSelection?.model,
+    cliProxy: machineCliProxyEndpoint(),
+    agentEnv: input.config.agentEnv,
+  });
+  const nextDigest = await digestPiProvisionedState(homeRoot);
+  return previousDigest !== undefined && nextDigest !== previousDigest;
 }
 
 const cachedBinaryPaths = new Map<string, Promise<string | undefined>>();

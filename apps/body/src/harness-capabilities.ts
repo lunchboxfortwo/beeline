@@ -177,17 +177,20 @@ export function harnessHonorsSessionSystemPrompt(agentCommand: string | undefine
 /**
  * Can a new harness process reopen the same provider-owned conversation?
  *
- * This is deliberately narrower than the ACP capability bit. Codex and Grok
- * persist their logical conversation ids and implement `session/load`; their
- * session prompt/instruction semantics have been measured across a process
- * restart. Other adapters keep the conservative new-session + bounded
- * re-prime path even if a future version starts advertising the method.
+ * This is deliberately narrower than the ACP capability bit. Codex, Grok, and
+ * pi-acp persist their logical conversation ids and implement `session/load`;
+ * their session prompt/instruction semantics have been measured across a
+ * process restart (`pi-acp` reads `$PI_CODING_AGENT_DIR/SYSTEM.md` alongside
+ * its persisted session file). Other adapters keep the conservative
+ * new-session + bounded re-prime path even if a future version starts
+ * advertising the method.
  */
 export function harnessSupportsNativeSessionResume(agentCommand: string | undefined): boolean {
   return Boolean(
     agentCommand &&
     (/(^|[/\\])codex-acp(\.[a-z]+)?$/i.test(agentCommand) ||
-      /(^|[/\\])grok(\.[a-z]+)?$/i.test(agentCommand)),
+      /(^|[/\\])grok(\.[a-z]+)?$/i.test(agentCommand) ||
+      /(^|[/\\])pi-acp(\.[a-z]+)?$/i.test(agentCommand)),
   );
 }
 

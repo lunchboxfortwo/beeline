@@ -49,10 +49,9 @@ import { agentOpenRouterKey } from './openrouter-key-usage.js';
 import { installOwnedModelProvider } from './owned-model-install.js';
 import { installPiMcpBridge } from './pi-mcp-bridge.js';
 import {
-  prepareGitHubLaunchers as installGitHubLaunchers,
-  prepareOptionalHome,
-  refreshFeatureBranch as syncFeatureBranch,
-  type PlaceHomeInput,
+  piProvisionedDigest, prepareGitHubLaunchers as installGitHubLaunchers,
+  prepareOptionalHome, refreshFeatureBranch as syncFeatureBranch,
+  refreshPiRuntimeOnWake, type PlaceHomeInput,
 } from './place-session-home.js';
 import { itemPrompt, memberTasks, memberThreads, offlineBatchPrompt } from './place-prompt.js';
 import type { PromptSurface } from './prompt-assembly.js';
@@ -144,6 +143,7 @@ export class PlaceSession {
   /** Where received pictures are downloaded for an image-capable harness. */
   private attachmentDir?: string;
   private privateHomeRoot?: string;
+  private piProvisionedDigest?: string;
   private stopping = false;
   private stoppingProcess?: Promise<void>;
   private readonly retirement: AbortSignal;
@@ -377,6 +377,7 @@ export class PlaceSession {
       this.operatorAgent = item.operatorAgent === true;
     }
     try {
+      if (this.alive && !this.stale && (await refreshPiRuntimeOnWake(this.homeInput(), this.piProvisionedDigest, item?.modelSelection?.model))) this.stale = true;
       if (!this.alive || this.stale) await this.startFresh();
       signal.throwIfAborted();
       await this.prepareGitHubLaunchers();
@@ -448,6 +449,7 @@ export class PlaceSession {
           operatorHome: config.operatorHome,
           agentEnv: config.agentEnv,
           cliProxy: machineCliProxyEndpoint(),
+          selectedModel: selection.model,
         })
       : {};
     this.privateHomeRoot = homeOverlay.HOME ? dirname(homeOverlay.HOME) : undefined;
@@ -602,6 +604,7 @@ export class PlaceSession {
       piHome: agentEnv.PI_CODING_AGENT_DIR,
       servers,
     });
+    this.piProvisionedDigest = await piProvisionedDigest(this.homeInput());
     const mountedServers = servers.map((server) => server.name);
     const hostServers = [...CODE_OWNED_HOST_MCP_NAMES];
     const plan = sandboxed ? sandboxMountPlan(sandboxSpec) : undefined;
@@ -770,6 +773,7 @@ export class PlaceSession {
       ...(parentRoomId ? { parentRoomId } : {}),
       privateHomeRoot: () => this.privateHomeRoot,
       resources: this.resources,
+      selectedModel: () => this.selectionFrom(this.resources.context.configuration).model,
     };
   }
 
@@ -811,6 +815,7 @@ export class PlaceSession {
     batch: readonly AgentCommand[] = [],
     invocation?: AgentInvocation,
   ): Promise<Answer> {
+    if (this.alive && (await refreshPiRuntimeOnWake(this.homeInput(), this.piProvisionedDigest, item.modelSelection?.model))) { this.stale = true; await this.start(item); }
     // start() ran first; a session that died since fails its prompt.
     const client = this.client!;
     const sessionId = this.sessionId!;
@@ -967,7 +972,7 @@ export class PlaceSession {
   private async stopHarness(): Promise<void> {
     const client = this.client;
     const homeRoot = this.privateHomeRoot;
-    this.privateHomeRoot = undefined;
+    this.privateHomeRoot = this.piProvisionedDigest = undefined;
     this.client = undefined;
     this.sessionId = undefined;
     if (client) {

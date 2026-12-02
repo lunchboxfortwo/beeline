@@ -123,3 +123,46 @@ it('retries a user extension whose copy failed once its source is fixed', async 
   await provision();
   expect(await readdir(roomExtensions)).toEqual([]);
 });
+
+it('refreshes an unmanifested Grunt-managed grunt-session.js while preserving a custom room-local copy', async () => {
+  const root = await mkdtemp(`${testTmpDir()}/beeline-pi-grunt-extension-`);
+  roots.push(root);
+  const operatorHome = join(root, 'operator');
+  const userExtensions = join(operatorHome, '.pi', 'agent', 'extensions');
+  const roomExtensions = join(root, 'home', 'pi', 'extensions');
+  await mkdir(userExtensions, { recursive: true });
+  await mkdir(roomExtensions, { recursive: true });
+
+  const gruntV1 = `// Managed by Grunt: v1\n${lookExtension}`;
+  const gruntV2 = `// Managed by Grunt: v2\n${lookExtension.replace("'seen'", "'v2'")}`;
+  await writeFile(join(roomExtensions, 'grunt-session.js'), gruntV1);
+  await writeFile(join(userExtensions, 'grunt-session.js'), gruntV2);
+
+  await prepareRoomAgentCredentials({
+    root: join(root, 'home'),
+    operatorHome,
+    agentKind: 'pi',
+    failClosed: true,
+  });
+  expect(await readFile(join(roomExtensions, 'grunt-session.js'), 'utf8')).toBe(gruntV2);
+  expect(
+    JSON.parse(await readFile(join(root, 'home', 'pi', 'beeline-user-extensions.json'), 'utf8')),
+  ).toContain('grunt-session.js');
+
+  // A genuinely custom room-local grunt-session.js without the Grunt header stays untouched.
+  const customRoot = await mkdtemp(`${testTmpDir()}/beeline-pi-custom-grunt-extension-`);
+  roots.push(customRoot);
+  const customRoomExtensions = join(customRoot, 'home', 'pi', 'extensions');
+  await mkdir(customRoomExtensions, { recursive: true });
+  const customExtension = `// Custom room extension\n${lookExtension}`;
+  await writeFile(join(customRoomExtensions, 'grunt-session.js'), customExtension);
+  await prepareRoomAgentCredentials({
+    root: join(customRoot, 'home'),
+    operatorHome,
+    agentKind: 'pi',
+    failClosed: true,
+  });
+  expect(await readFile(join(customRoomExtensions, 'grunt-session.js'), 'utf8')).toBe(
+    customExtension,
+  );
+});

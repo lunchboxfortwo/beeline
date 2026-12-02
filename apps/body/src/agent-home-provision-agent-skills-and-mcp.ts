@@ -1,4 +1,4 @@
-import { piRetrySettings } from './pi-retry-settings.js';
+import { piRoomSettings } from './pi-retry-settings.js';
 /**
  * Per-room-instance harness state directories.
  *
@@ -45,7 +45,7 @@ import { piRetrySettings } from './pi-retry-settings.js';
  * Pi uses `PI_CODING_AGENT_DIR` and the isolated `$HOME`, preventing its
  * otherwise-implicit reads from the operator's `~/.pi` and `~/.agents` trees.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -162,6 +162,7 @@ export async function provisionAgentSkillsAndMcp(
   squireScope?: RoomAgentHomeInput['squireScope'],
   cliProxy?: RoomAgentHomeInput['cliProxy'],
   agentEnv: Record<string, string> = {},
+  selectedModel?: string,
 ): Promise<void> {
   const shared = await resolveSharedSkillSources(operatorHome, sharedSkills);
   await provisionManagedSkillsDir(
@@ -295,18 +296,97 @@ export async function provisionAgentSkillsAndMcp(
     cliProxy,
     agentEnv,
   );
-  // Keep the transport deadline and let Pi retry a temporary model failure twice.
+  // Keep the transport deadline, compaction override for Grunt, and retry policy.
   // Generate isolated settings rather than inheriting operator retry defaults.
   if (appliesToHarness(agentKind, 'pi')) {
-    const settings = {
-      httpIdleTimeoutMs: 300_000,
-      ...piRetrySettings(),
-    };
-    await writeIsolatedHarnessFile(
-      resolve(root, 'pi', 'settings.json'),
-      `${JSON.stringify(settings, null, 2)}\n`,
-    );
+    await provisionPiSettings(root, selectedModel);
   }
+}
+
+async function provisionPiSettings(root: string, selectedModel?: string): Promise<void> {
+  const settings = piRoomSettings({ model: selectedModel });
+  await writeIsolatedHarnessFile(
+    resolve(root, 'pi', 'settings.json'),
+    `${JSON.stringify(settings, null, 2)}\n`,
+  );
+}
+
+/**
+ * Provision the Pi files that `pi-acp` reads at startup (`models.json`,
+ * `settings.json`, and user `extensions/`). Shared by cold start and warm wake
+ * refreshes so both paths produce identical on-disk state.
+ */
+export async function provisionPiRuntimeFiles(input: {
+  root: string;
+  operatorHome: string;
+  failClosed?: boolean;
+  selectedModel?: string;
+  cliProxy?: RoomAgentHomeInput['cliProxy'];
+  agentEnv?: Record<string, string>;
+}): Promise<void> {
+  await provisionPiCustomModelConfig(
+    input.root,
+    input.operatorHome,
+    input.failClosed ?? true,
+    undefined,
+    input.cliProxy,
+    input.agentEnv ?? {},
+  );
+  await provisionPiSettings(input.root, input.selectedModel);
+  // Pi loads extensions when it starts, so they must be in place before ACP.
+  await provisionPiUserExtensions(input.root, input.operatorHome, false);
+}
+
+/**
+ * Deterministic SHA-256 digest of the provisioned Pi files that `pi-acp` loads
+ * only at startup (`models.json`, `settings.json`, and `extensions/`).
+ */
+export async function digestPiProvisionedState(root: string): Promise<string> {
+  const hash = createHash('sha256');
+  const piDir = resolve(root, 'pi');
+  const hashFile = async (label: string, path: string) => {
+    const stats = await lstat(path).catch(() => undefined);
+    if (!stats) {
+      hash.update(`missing:${label}\0`);
+      return;
+    }
+    if (stats.isSymbolicLink() || !stats.isFile()) {
+      hash.update(`other:${label}\0`);
+      return;
+    }
+    const bytes = await readFile(path);
+    hash.update(`file:${label}:${bytes.length}\0`);
+    hash.update(bytes);
+    hash.update('\0');
+  };
+  await hashFile('models.json', resolve(piDir, PI_CUSTOM_MODEL_CONFIG.target));
+  await hashFile('settings.json', resolve(piDir, 'settings.json'));
+
+  const walk = async (dir: string, prefix: string) => {
+    const stats = await lstat(dir).catch(() => undefined);
+    if (!stats || !stats.isDirectory() || stats.isSymbolicLink()) return;
+    const names = (await readdir(dir)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const name of names) {
+      const full = resolve(dir, name);
+      const rel = prefix ? `${prefix}/${name}` : name;
+      const entryStats = await lstat(full).catch(() => undefined);
+      if (!entryStats || entryStats.isSymbolicLink()) {
+        hash.update(`other:extensions/${rel}\0`);
+        continue;
+      }
+      if (entryStats.isDirectory()) {
+        hash.update(`dir:extensions/${rel}\0`);
+        await walk(full, rel);
+      } else if (entryStats.isFile()) {
+        const bytes = await readFile(full);
+        hash.update(`file:extensions/${rel}:${bytes.length}\0`);
+        hash.update(bytes);
+        hash.update('\0');
+      }
+    }
+  };
+  await walk(resolve(piDir, 'extensions'), '');
+  return hash.digest('hex');
 }
 
 /** Extension files Beeline writes itself; a user entry with one of these names is skipped. */
@@ -315,6 +395,15 @@ const beelinePiExtensionNames = () =>
   new Set([PI_MCP_BRIDGE_FILENAME, 'beeline-owned-model.js', 'beeline-turn-budget.js']);
 /** Names this provisioner copied last time, kept outside the extensions folder. */
 const PI_USER_EXTENSION_MANIFEST = 'beeline-user-extensions.json';
+const GRUNT_MANAGED_EXTENSION_NAME = 'grunt-session.js';
+const GRUNT_MANAGED_EXTENSION_HEADER = '// Managed by Grunt:';
+
+async function isManagedGruntExtensionFile(path: string): Promise<boolean> {
+  const stats = await lstat(path).catch(() => undefined);
+  if (!stats || !stats.isFile() || stats.isSymbolicLink()) return false;
+  const body = await readFile(path, 'utf8').catch(() => '');
+  return body.startsWith(GRUNT_MANAGED_EXTENSION_HEADER);
+}
 
 function plainEntryName(name: unknown): name is string {
   return typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && basename(name) === name;
@@ -336,7 +425,7 @@ async function readCopiedPiExtensions(path: string): Promise<string[]> {
  * provisioner did not copy. Copies from an earlier activation are removed
  * first, so a deleted user extension stops loading.
  */
-export async function provisionPiUserExtensions(
+async function provisionPiUserExtensions(
   root: string,
   operatorHome: string,
   failClosed: boolean,
@@ -355,6 +444,15 @@ export async function provisionPiUserExtensions(
         ? await readdir(source, { withFileTypes: true })
         : [];
     const roomLocal = new Set(await readdir(target));
+    // An unmanifested Grunt-managed `grunt-session.js` in a room must still
+    // receive operator updates instead of staying pinned as room-local forever.
+    if (
+      roomLocal.has(GRUNT_MANAGED_EXTENSION_NAME) &&
+      entries.some((entry) => entry.name === GRUNT_MANAGED_EXTENSION_NAME && entry.isFile()) &&
+      (await isManagedGruntExtensionFile(resolve(target, GRUNT_MANAGED_EXTENSION_NAME)))
+    ) {
+      roomLocal.delete(GRUNT_MANAGED_EXTENSION_NAME);
+    }
     const reserved = beelinePiExtensionNames();
     const candidates = entries.filter(
       (entry) =>
@@ -469,7 +567,7 @@ export async function applyGrantedHostRoutes(
   }
 }
 
-export async function provisionPiCustomModelConfig(
+async function provisionPiCustomModelConfig(
   root: string,
   operatorHome: string,
   failClosed: boolean,

@@ -72,8 +72,7 @@ import {
   localGooseConfig,
   provisionAgentSkills,
   provisionAgentSkillsAndMcp,
-  provisionPiCustomModelConfig,
-  provisionPiUserExtensions,
+  provisionPiRuntimeFiles,
   readJsonObject,
 } from './agent-home-provision-agent-skills-and-mcp.js';
 import {
@@ -317,6 +316,8 @@ export interface RoomAgentHomeInput {
   cliProxy?: CliProxyEndpoint;
   /** The session's own env; a provider key there keeps that provider off the proxy. */
   agentEnv?: Record<string, string>;
+  /** Selected model id for this activation, used for provider-specific Pi settings. */
+  selectedModel?: string;
 }
 
 /**
@@ -552,16 +553,14 @@ async function provisionConfiguredRoomAgentCredentials(
     }
   }
   if (agentBehavior(input.agentKind).hostedModelConfig === 'model-file') {
-    await provisionPiCustomModelConfig(
+    await provisionPiRuntimeFiles({
       root,
       operatorHome,
-      true,
-      undefined,
-      input.cliProxy,
-      input.agentEnv,
-    );
-    // Pi loads extensions when it starts, so they must be in place before ACP.
-    await provisionPiUserExtensions(root, operatorHome, false);
+      failClosed: true,
+      selectedModel: input.selectedModel,
+      cliProxy: input.cliProxy,
+      agentEnv: input.agentEnv,
+    });
   }
   const env = tmpLinkReady
     ? roomAgentHomeEnv(root)
@@ -606,6 +605,7 @@ export async function prepareRoomAgentHome(
         input.squireScope,
         input.cliProxy,
         input.agentEnv,
+        input.selectedModel,
       ),
     );
   agentHomeProvisionQueues.set(root, provision);

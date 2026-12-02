@@ -1,0 +1,230 @@
+import type { AgentCommand } from '@beeline/api-contract/daemon';
+import { EventEmitter } from 'node:events';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import type { AcpClient } from './acp.js';
+import { fixture } from './place-session.test-support.js';
+
+vi.mock('./atomic-private-file.js', async (original) => {
+  const actual = await original<typeof import('./atomic-private-file.js')>();
+  return {
+    ...actual,
+    writePrivateFileAtomically: vi.fn(async (path: string, contents: string) => {
+      if (!path.endsWith('/session-context.json'))
+        await actual.writePrivateFileAtomically(path, contents);
+    }),
+  };
+});
+vi.mock('./agent-home.js', async (original) => ({
+  ...(await original<typeof import('./agent-home.js')>()),
+  prepareRoomAgentHome: vi.fn(() => new Promise(() => {})),
+}));
+vi.mock('./squire-mcp-client.js', async (original) => ({
+  ...(await original<typeof import('./squire-mcp-client.js')>()),
+  sharedSquireMcpClient: vi.fn(),
+}));
+
+function makePiClients() {
+  const clients: Array<{
+    id: number;
+    isAlive: boolean;
+    startProcess: ReturnType<typeof vi.fn>;
+    stopProcess: ReturnType<typeof vi.fn>;
+    sessionNew: ReturnType<typeof vi.fn>;
+    sessionLoad: ReturnType<typeof vi.fn>;
+    sessionPrompt: ReturnType<typeof vi.fn>;
+  }> = [];
+  const spawn = vi.fn(() => {
+    const id = clients.length + 1;
+    const client = Object.assign(new EventEmitter(), {
+      id,
+      isAlive: true,
+      agentLabel: 'pi-acp',
+      startProcess: vi.fn(async () => {}),
+      stopProcess: vi.fn(async () => {
+        client.isAlive = false;
+      }),
+      sessionNew: vi.fn(async () => ({
+        sessionId: 'pi-warm-session',
+        raw: {
+          configOptions: [
+            {
+              id: 'model',
+              category: 'model',
+              currentValue: 'grunt/grunt',
+              options: [{ value: 'grunt/grunt' }],
+            },
+          ],
+        },
+      })),
+      sessionLoad: vi.fn(async ({ sessionId }: { sessionId: string }) => ({
+        sessionId,
+        raw: {
+          configOptions: [
+            {
+              id: 'model',
+              category: 'model',
+              currentValue: 'grunt/grunt',
+              options: [{ value: 'grunt/grunt' }],
+            },
+          ],
+        },
+      })),
+      sessionPrompt: vi.fn(async () => ({
+        agentText: `Answer from client ${id}`,
+        stopReason: 'end_turn',
+        updates: [],
+        toolCalls: [],
+      })),
+      supportsStructuredSystemPrompt: false,
+      promptDelivery: () => undefined,
+      canLoadSession: () => true,
+      canPromptWithImages: () => false,
+    });
+    clients.push(client);
+    return client as unknown as AcpClient;
+  });
+  return { clients, spawn };
+}
+
+it('stale-pi-room-wake: refreshes Pi models.json and grunt-session.js on wake and recycles idle pi-acp only when provisioned bytes change', async () => {
+  const f = await fixture();
+  const operatorPi = join(f.config.operatorHome!, '.pi', 'agent');
+  const operatorExtensions = join(operatorPi, 'extensions');
+  await mkdir(operatorExtensions, { recursive: true });
+
+  const modelsV1 = {
+    providers: {
+      grunt: {
+        baseUrl: 'http://127.0.0.1:4141/v1',
+        api: 'openai-completions',
+        apiKey: 'local',
+        models: [{ id: 'grunt', name: 'Grunt', contextWindow: 128000 }],
+      },
+    },
+  };
+  const modelsV2 = {
+    providers: {
+      grunt: {
+        baseUrl: 'http://127.0.0.1:4141/v1',
+        api: 'openai-completions',
+        apiKey: 'local',
+        models: [{ id: 'grunt', name: 'Grunt', contextWindow: 36864 }],
+      },
+    },
+  };
+  const extV1 = '// Managed by Grunt: v1\nexport default function () {}\n';
+  const extV2 = '// Managed by Grunt: v2\nexport default function () {}\n';
+
+  await writeFile(join(operatorPi, 'models.json'), JSON.stringify(modelsV1, null, 2));
+  await writeFile(join(operatorExtensions, 'grunt-session.js'), extV1);
+
+  f.config.agentKind = 'pi';
+  f.config.agentBinary = 'pi-acp';
+  f.config.modelSelection = { model: 'grunt/grunt' };
+  const { clients, spawn } = makePiClients();
+  f.spawn.mockImplementation(spawn);
+
+  const turn = (id: string): AgentCommand => ({
+    ...f.item,
+    id,
+    turnRequestId: id,
+    source: { ...f.item.source, id, body: `Turn ${id}` },
+  });
+
+  try {
+    // Turn 1: cold start provisions v1 models, v1 grunt-session.js, and Grunt settings.json.
+    await f.session.start(turn('one'));
+    const piHome = join(f.config.agentHomeRoot!, 'pi');
+    expect(JSON.parse(await readFile(join(piHome, 'settings.json'), 'utf8'))).toEqual({
+      httpIdleTimeoutMs: 300_000,
+      retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } },
+      compaction: {
+        modelOverrides: {
+          'grunt/grunt': { reserveTokens: 6144, keepRecentTokens: 12000 },
+        },
+      },
+    });
+    expect(await readFile(join(piHome, 'extensions', 'grunt-session.js'), 'utf8')).toBe(extV1);
+    expect(JSON.parse(await readFile(join(piHome, 'models.json'), 'utf8')).providers.grunt.models[0].contextWindow).toBe(128000);
+
+    const first = await f.session.deliver(turn('one'));
+    expect(first.text).toBe('Answer from client 1');
+    expect(clients).toHaveLength(1);
+    expect(clients[0]!.sessionNew).toHaveBeenCalledTimes(1);
+    expect(clients[0]!.sessionLoad).not.toHaveBeenCalled();
+
+    // Turn 2: nothing changed on disk -> warm pi-acp stays alive without restarting.
+    await f.session.start(turn('two'));
+    const second = await f.session.deliver(turn('two'));
+    expect(second.text).toBe('Answer from client 1');
+    expect(clients).toHaveLength(1);
+    expect(clients[0]!.stopProcess).not.toHaveBeenCalled();
+
+    // Update operatorHome extension and models.json, then deliver directly on the warm PlaceSession.
+    await writeFile(join(operatorExtensions, 'grunt-session.js'), extV2);
+    await writeFile(join(operatorPi, 'models.json'), JSON.stringify(modelsV2, null, 2));
+
+    const third = await f.session.deliver(turn('three'));
+    expect(third.text).toBe('Answer from client 2');
+    expect(clients).toHaveLength(2);
+    expect(clients[0]!.stopProcess).toHaveBeenCalledTimes(1);
+    expect(clients[1]!.sessionNew).not.toHaveBeenCalled();
+    expect(clients[1]!.sessionLoad).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'pi-warm-session' }),
+    );
+    expect(clients[1]!.sessionPrompt).toHaveBeenCalledWith(
+      'pi-warm-session',
+      expect.stringContaining('Turn three'),
+      expect.any(Function),
+      undefined,
+      undefined,
+    );
+    expect(await readFile(join(piHome, 'extensions', 'grunt-session.js'), 'utf8')).toBe(extV2);
+    expect(JSON.parse(await readFile(join(piHome, 'models.json'), 'utf8')).providers.grunt.models[0].contextWindow).toBe(36864);
+
+    // Turn 4 via start() + deliver() after another extension change recycles exactly once.
+    const extV3 = '// Managed by Grunt: v3\nexport default function () {}\n';
+    await writeFile(join(operatorExtensions, 'grunt-session.js'), extV3);
+    await f.session.start(turn('four'));
+    const fourth = await f.session.deliver(turn('four'));
+    expect(fourth.text).toBe('Answer from client 3');
+    expect(clients).toHaveLength(3);
+    expect(clients[1]!.stopProcess).toHaveBeenCalledTimes(1);
+    expect(clients[2]!.sessionLoad).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'pi-warm-session' }),
+    );
+    expect(await readFile(join(piHome, 'extensions', 'grunt-session.js'), 'utf8')).toBe(extV3);
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it('keeps maxRetries: 2 for non-Grunt Pi models on cold start and warm wake', async () => {
+  const f = await fixture();
+  f.config.agentKind = 'pi';
+  f.config.agentBinary = 'pi-acp';
+  f.config.modelSelection = { model: 'openrouter/deepseek/deepseek-v4' };
+  const { clients, spawn } = makePiClients();
+  f.spawn.mockImplementation(spawn);
+
+  try {
+    await f.session.start(f.item);
+    const piHome = join(f.config.agentHomeRoot!, 'pi');
+    expect(JSON.parse(await readFile(join(piHome, 'settings.json'), 'utf8'))).toEqual({
+      httpIdleTimeoutMs: 300_000,
+      retry: { enabled: true, maxRetries: 2, provider: { maxRetries: 2 } },
+      compaction: {
+        modelOverrides: {
+          'grunt/grunt': { reserveTokens: 6144, keepRecentTokens: 12000 },
+        },
+      },
+    });
+    await f.session.deliver(f.item);
+    await f.session.deliver({ ...f.item, id: 'two', turnRequestId: 'two' });
+    expect(clients).toHaveLength(1);
+  } finally {
+    await f.session.dispose();
+  }
+});

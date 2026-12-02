@@ -175,3 +175,61 @@ it('removes old chat-only skills at thread startup and keeps them out after opti
   await prepareRoomAgentHome(thread);
   expect((await names()).sort()).toEqual(expected);
 });
+
+it('writes Pi settings.json at startup and optional prep with Grunt compaction overrides and model-aware retries', async () => {
+  const { home, operatorHome } = await newRoom();
+  const readSettings = async () =>
+    JSON.parse(await readFile(join(home, 'pi', 'settings.json'), 'utf8')) as Record<string, unknown>;
+
+  const gruntEnv = await prepareRoomAgentCredentials({
+    root: home,
+    operatorHome,
+    agentKind: 'pi',
+    selectedModel: 'grunt/grunt',
+    failClosed: true,
+  });
+  links.push(gruntEnv.TMPDIR!);
+  expect(await readSettings()).toEqual({
+    httpIdleTimeoutMs: 300_000,
+    retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } },
+    compaction: {
+      modelOverrides: {
+        'grunt/grunt': { reserveTokens: 6144, keepRecentTokens: 12000 },
+      },
+    },
+  });
+
+  await prepareRoomAgentHome({
+    root: home,
+    operatorHome,
+    agentKind: 'pi',
+    selectedModel: 'grunt',
+    failClosed: true,
+  });
+  expect(await readSettings()).toEqual({
+    httpIdleTimeoutMs: 300_000,
+    retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } },
+    compaction: {
+      modelOverrides: {
+        'grunt/grunt': { reserveTokens: 6144, keepRecentTokens: 12000 },
+      },
+    },
+  });
+
+  await prepareRoomAgentHome({
+    root: home,
+    operatorHome,
+    agentKind: 'pi',
+    selectedModel: 'openrouter/deepseek/deepseek-v4',
+    failClosed: true,
+  });
+  expect(await readSettings()).toEqual({
+    httpIdleTimeoutMs: 300_000,
+    retry: { enabled: true, maxRetries: 2, provider: { maxRetries: 2 } },
+    compaction: {
+      modelOverrides: {
+        'grunt/grunt': { reserveTokens: 6144, keepRecentTokens: 12000 },
+      },
+    },
+  });
+});
