@@ -1,7 +1,7 @@
 import type { ActivityFile } from '@beeline/api-contract/daemon';
 import type { ToolCallEntry } from './acp.js';
 import { redactToolDetail } from './turn-failure-reason.js';
-import { boundStepOutputWithMeta, MAX_STEP_OUTPUT_BYTES } from './room-turn-steps-result.js';
+import { boundStepOutputWithMeta } from './room-turn-steps-result.js';
 
 const MAX_STEP_FILES = 8;
 const MAX_STEP_FILE_PATH_LENGTH = 260;
@@ -24,11 +24,11 @@ const RECOGNIZED_DISPLAY_PREFIXES = [
   /(?:file:\/\/)?(?:\/(?:home|Users)\/[^/\s"'`]+\/\.local\/state\/beeline\/[^/\s"'`]+\/)?agent-home\/(?:codex|claude|pi|user)\//gi,
 ] as const;
 
-function oneLine(value: string): string {
+export function oneLine(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
@@ -77,10 +77,10 @@ export type BoundedDiff = {
   removedLines?: number;
 };
 
-export function boundDiffBody(rawDiff: string, maxBytes = MAX_STEP_OUTPUT_BYTES): BoundedDiff | undefined {
+function boundDiffBody(rawDiff: string): BoundedDiff | undefined {
   const trimmed = rawDiff.trim();
   if (!trimmed) return undefined;
-  const bounded = boundStepOutputWithMeta(trimmed, maxBytes);
+  const bounded = boundStepOutputWithMeta(trimmed);
   if (bounded.truncated) {
     return { diff: bounded.text, truncated: true };
   }
@@ -129,7 +129,7 @@ export function buildUnifiedDiff(oldText: string, newText: string): BoundedDiff 
   for (let i = prefix; i < oldLines.length - suffix; i += 1) out.push(`-${oldLines[i]}`);
   for (let i = prefix; i < newLines.length - suffix; i += 1) out.push(`+${newLines[i]}`);
   for (let i = oldLines.length - suffix; i < oldEndIdx; i += 1) out.push(` ${oldLines[i]}`);
-  return boundDiffBody(out.join('\n'), MAX_STEP_OUTPUT_BYTES);
+  return boundDiffBody(out.join('\n'));
 }
 
 function redactPatchText(patchText: string): string {
@@ -173,16 +173,12 @@ function parseApplyPatchFiles(patchText: string): ExtractedFileDiff[] {
       continue;
     }
     if (/^\*\*\*\s+(?:Begin|End)\s+Patch/.test(line)) continue;
-    if (/^\*\*\*\s+Move to:\s+/.test(line)) {
-      if (current) current.diffLines.push(line);
-      continue;
-    }
     if (current) current.diffLines.push(line);
   }
   return results.map(({ path, status, diffLines }) => ({
     path,
     status,
-    boundedDiff: boundDiffBody(diffLines.join('\n'), MAX_STEP_OUTPUT_BYTES),
+    boundedDiff: boundDiffBody(diffLines.join('\n')),
   }));
 }
 
@@ -392,7 +388,7 @@ export function extractStepFiles(
         })
         .filter((hunk): hunk is string => Boolean(hunk));
       if (hunks.length) {
-        upsertEdit(primaryPath, boundDiffBody(hunks.join('\n'), MAX_STEP_OUTPUT_BYTES));
+        upsertEdit(primaryPath, boundDiffBody(hunks.join('\n')));
       }
     }
     if (primaryPath && typeof args.Target === 'string' && typeof args.Replacement === 'string') {

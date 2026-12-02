@@ -2,7 +2,7 @@ import { maskCredentialResult } from './mask-credential-result.js';
 import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 import type { AgentTurnStep, ToolCallEntry } from './acp.js';
 import { redactToolDetail } from './turn-failure-reason.js';
-import { extractStepFiles, stripRecognizedDisplayPrefix } from './room-turn-steps-files.js';
+import { asRecord, extractStepFiles, oneLine, stripRecognizedDisplayPrefix } from './room-turn-steps-files.js';
 import {
   boundStepOutputHeadTail,
   enforceStepByteBudget,
@@ -87,18 +87,8 @@ const INPUT_SUMMARY_KEYS = [
 const CREDENTIAL_IDENTITY_PATTERN =
   /fetch_credential|read_credential|raw_credential|[._]netrc\b|\.pgpass\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|\.docker[\\/]+config\.json\b|\.aws[\\/]+credentials\b|\.env|(?:(?<![a-z0-9_])credentials\b|credentials\.(?:json|ya?ml|toml|txt|ini|xml|env)|[\\/]+credentials\b)|\bid_[a-z0-9_]+\b|\.(?:pem|key)\b|private.?key/i;
 
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, ' ').trim();
-}
-
 function preserveLines(value: string): string {
   return value.replace(/\r\n?/g, '\n').trim();
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 function parseJsonObject(value: unknown): Record<string, unknown> | undefined {

@@ -41,8 +41,6 @@ export function registryMcpRouteName(serverName: string, connectorId: string): s
 export const seconds = (date: Date) => Math.floor(date.getTime() / 1_000);
 
 
-export { MAX_REPLY_NOTE_LENGTH,MAX_REPLY_STEPS,MAX_REPLY_STEPS_BYTES,replySteps } from '../answer-activity.js';
-
 /** Corner reads and merge writes that also admit a current parent Room member. */
 export const CORNER_REACH_OPERATIONS = new Set<string>([
   'getCornerRestoreState',
