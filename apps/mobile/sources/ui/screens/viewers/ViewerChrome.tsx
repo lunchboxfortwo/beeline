@@ -198,13 +198,11 @@ export function useFilePaging<F extends { url: string }>(initial: F | undefined,
     return { file, index, count: files?.length ?? 1, paged: Boolean(files), step };
 }
 
-/**
- * “2 of 5” at the header's end: where this file sits in its message. The
- * pager's dots speak the place, so phones, which drop this, still announce it.
- */
-export function ViewerPosition({ index, count }: { index: number; count: number }) {
+/** “2 of 5” at the header's end: where this file sits in its message. */
+export function ViewerPosition({ index, count, noun }: { index: number; count: number; noun: 'photo' | 'file' }) {
+    const label = `${noun === 'photo' ? 'Photo' : 'File'} ${index + 1} of ${count}`;
     return (
-        <T v="code" aria-hidden testID="artifact-viewer-photo-position">
+        <T v="code" aria-label={label} accessibilityLabel={label} accessibilityLiveRegion="polite" testID="artifact-viewer-photo-position">
             {`${index + 1} of ${count}`}
         </T>
     );
@@ -218,13 +216,17 @@ export function ViewerPager({ index, count, noun, onPrevious, onNext, safeBottom
     /** Reports the pager's full height so floating controls can sit above it. */
     onHeight?: (height: number) => void;
 }) {
+    // Phones show no header position, so there the dots speak it.
+    const web = Platform.OS === 'web';
     const label = `${noun === 'photo' ? 'Photo' : 'File'} ${index + 1} of ${count}`;
     return (
         <YStack onLayout={onHeight ? (event) => onHeight(event.nativeEvent.layout.height) : undefined}>
             <Separator borderColor="stroke" />
             <XStack paddingHorizontal="3" paddingVertical="1" alignItems="center" justifyContent="space-between" backgroundColor="canvas" testID="artifact-viewer-pager">
                 <Btn kind="icon" label={`Previous ${noun}`} onPress={onPrevious} testID="artifact-viewer-photo-previous"><Glyph icon={ChevronLeft} color="ink" /></Btn>
-                <XStack flexShrink={1} flexWrap="wrap" justifyContent="center" gap="2" accessible aria-label={label} accessibilityLabel={label} accessibilityLiveRegion="polite">
+                <XStack flexShrink={1} flexWrap="wrap" justifyContent="center" gap="2"
+                    importantForAccessibility={web ? 'no-hide-descendants' : undefined} aria-hidden={web} accessible={!web}
+                    aria-label={label} accessibilityLabel={label} accessibilityLiveRegion="polite">
                     {Array.from({ length: count }, (_, dot) => (
                         <YStack key={dot} width={6} height={6} borderRadius="full"
                             // The accent, as the stacked mock: brass in Brass, neutral in Stone.

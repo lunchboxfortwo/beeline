@@ -285,9 +285,7 @@ describe('the desktop work pane artifact view', () => {
     await flush();
     const byId = (testID: string) => renderer.root.find((node: any) => typeof node.type === 'string' && node.props.testID === testID);
     expect(byId('desktop-artifact-title').props.children).toBe('Spec');
-    expect(byId('artifact-viewer-photo-position').props.children).toBe('2 of 2');
-    // The pager speaks the place; the header text is for sight.
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'File 2 of 2' }).length).toBeGreaterThan(0);
+    expect(byId('artifact-viewer-photo-position').props.accessibilityLabel).toBe('File 2 of 2');
     act(() => byId('artifact-viewer-photo-next').props.onPress());
     await flush();
     expect(byId('desktop-artifact-title').props.children).toBe('Login mock');

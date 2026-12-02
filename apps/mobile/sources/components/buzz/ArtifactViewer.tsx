@@ -123,7 +123,7 @@ export function ArtifactViewerScreen({
         closeLabel="Close artifact viewer"
         closeTestID="artifact-viewer-close"
       >
-        {!phone && paging.paged ? <ViewerPosition index={paging.index} count={paging.count} /> : null}
+        {!phone && paging.paged ? <ViewerPosition index={paging.index} count={paging.count} noun={noun} /> : null}
         {!phone && copy ? (
           <ViewerAction label={copy.label} icon={CopyIcon}
             onPress={() => void copy.run().catch(() => showCopyFailed(`Couldn't ${copy.label.toLowerCase()}`))}

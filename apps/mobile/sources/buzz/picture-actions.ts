@@ -170,7 +170,7 @@ export async function downloadArtifact(attachment: AttachmentReference, share = 
       if (saved) return saved;
     }
     if (!(await Sharing.isAvailableAsync())) {
-      Modal.alert('Download unavailable', 'This device cannot save files from the app.');
+      Modal.alert(`${share ? 'Sharing' : 'Download'} unavailable`, `This device cannot ${share ? 'share' : 'save'} files from the app.`);
       return { outcome: 'unavailable' };
     }
     // A private folder per download, so two files with one name never collide
@@ -181,7 +181,7 @@ export async function downloadArtifact(attachment: AttachmentReference, share = 
       const copy = new File(folder, name);
       source.copy(copy);
       await Sharing.shareAsync(copy.uri, {
-        dialogTitle: `Save ${attachment.title ?? attachment.name}`,
+        dialogTitle: `${share ? 'Share' : 'Save'} ${attachment.title ?? attachment.name}`,
         mimeType,
       });
     } finally {

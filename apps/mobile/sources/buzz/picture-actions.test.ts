@@ -57,6 +57,7 @@ const mocks = vi.hoisted(() => {
     platformOS: { value: 'android' as string },
     artifactLocalUri: vi.fn(),
     shareAsync: vi.fn(async (_uri: string, _options?: unknown) => {}),
+    sharingAvailable: { value: true },
     alert: vi.fn(),
   };
 });
@@ -70,7 +71,7 @@ vi.mock('react-native-mmkv', () => ({
   },
 }));
 vi.mock('expo-clipboard', () => ({}));
-vi.mock('expo-sharing', () => ({ isAvailableAsync: async () => true, shareAsync: mocks.shareAsync }));
+vi.mock('expo-sharing', () => ({ isAvailableAsync: async () => mocks.sharingAvailable.value, shareAsync: mocks.shareAsync }));
 vi.mock('expo-file-system', () => ({
   File: mocks.File,
   Directory: mocks.Directory,
@@ -196,6 +197,25 @@ describe('downloadArtifact on a phone', () => {
     expect(mocks.alert).toHaveBeenCalledTimes(1);
     mocks.failures[failure] = false;
     await expect(downloadArtifact(attachment())).resolves.toEqual({ outcome: 'saved', savedName: 'report.html' });
+  });
+
+  it.each([
+    [true, 'Share report.html', 'Sharing unavailable', 'This device cannot share files from the app.'],
+    [false, 'Save report.html', 'Download unavailable', 'This device cannot save files from the app.'],
+  ])('with share %s, names the sheet and the unavailable alert for that action', async (share, title, unavailable, reason) => {
+    mocks.platformOS.value = 'android';
+    mocks.Directory.pickDirectoryAsync.mockRejectedValue(new Error('No activity found'));
+    await expect(downloadArtifact(attachment(), share)).resolves.toEqual({ outcome: 'shared' });
+    // Share never asks for a download folder.
+    expect(mocks.Directory.pickDirectoryAsync).toHaveBeenCalledTimes(share ? 0 : 1);
+    expect(mocks.shareAsync.mock.calls.at(-1)![1]).toMatchObject({ dialogTitle: title });
+    mocks.sharingAvailable.value = false;
+    try {
+      await expect(downloadArtifact(attachment(), share)).resolves.toEqual({ outcome: 'unavailable' });
+      expect(mocks.alert).toHaveBeenLastCalledWith(unavailable, reason);
+    } finally {
+      mocks.sharingAvailable.value = true;
+    }
   });
 
   it('reports a failed fetch once', async () => {

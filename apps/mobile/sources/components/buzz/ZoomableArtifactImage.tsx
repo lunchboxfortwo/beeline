@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { PanResponder, Platform } from 'react-native';
+import { PanResponder, Platform, type GestureResponderEvent } from 'react-native';
 import { YStack } from 'tamagui';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 
@@ -67,12 +67,8 @@ export function ZoomableArtifactImage({
     setZoom(next);
   };
   useEffect(() => {
+    // The frame already took the new file's size during render, above.
     liveRef.current = true;
-    frameRef.current = {
-      width: frameRef.current.width,
-      height: frameRef.current.height,
-      ...inlineImageDimensions(attachment),
-    };
     swipeRef.current = false;
     setImageZoom({ scale: 1, x: 0, y: 0 });
     return () => { liveRef.current = false; };
@@ -84,13 +80,7 @@ export function ZoomableArtifactImage({
       zoomImageAt(zoomRef.current, zoomRef.current.scale * factor, center(), frameRef.current),
     );
   };
-  const touches = (event: {
-    nativeEvent: {
-      touches?: readonly { pageX: number; pageY: number }[];
-      pageX?: number;
-      pageY?: number;
-    };
-  }) => {
+  const touches = (event: GestureResponderEvent) => {
     const native = event.nativeEvent;
     if (native.touches?.length) return native.touches;
     return native.pageX !== undefined && native.pageY !== undefined
@@ -220,15 +210,12 @@ export function ZoomableArtifactImage({
     lastTapRef.current = second ? 0 : Date.now();
   };
 
-  const wheel = (event: {
-    preventDefault(): void;
-    nativeEvent: { deltaY: number; offsetX?: number; offsetY?: number };
-  }) => {
+  const wheel = (event: React.WheelEvent) => {
     event.preventDefault();
     const { width, height } = frameRef.current;
     const focal = {
-      x: (event.nativeEvent.offsetX ?? width / 2) - width / 2,
-      y: (event.nativeEvent.offsetY ?? height / 2) - height / 2,
+      x: event.nativeEvent.offsetX - width / 2,
+      y: event.nativeEvent.offsetY - height / 2,
     };
     setImageZoom(
       zoomImageAt(

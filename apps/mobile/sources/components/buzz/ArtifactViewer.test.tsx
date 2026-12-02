@@ -797,7 +797,10 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     expect(position.props.accessibilityLiveRegion).toBe('polite');
     act(() => renderer.root.findByProps({ testID: 'artifact-viewer-photo-next' }).props.onPress());
     expect(renderer.root.findByProps({ accessibilityLabel: 'Photo 1 of 3' })).toBeDefined();
-    expect(gallery('web').root.findByProps({ testID: 'artifact-viewer-photo-position' })).toBeDefined();
+    // Web keeps the spoken header counter and the dots stay hidden.
+    const web = gallery('web');
+    expect(web.root.findByProps({ testID: 'artifact-viewer-photo-position' }).props.accessibilityLabel).toBe('Photo 3 of 3');
+    expect(web.root.findAllByProps({ accessibilityLabel: 'Photo 3 of 3', 'aria-hidden': true }).length).toBeGreaterThan(0);
   });
 
   it.each([
