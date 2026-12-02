@@ -31,7 +31,8 @@ vi.mock('./chat-surface-values',()=>({
   CHANNEL_MENTION_OPTION:{pubkey:'@channel',name:'Everyone',handle:'channel',kind:'agent'},
   SYSTEM_MENTION_OPTION:{pubkey:'@system',name:'System',handle:'system',kind:'agent'},
 }));
-import { useComposerMenus, useComposerCommandController } from './ChatComposerPane';
+import { useComposerMenus } from './ChatComposerPane';
+import { useComposerCommandController } from './chat-composer-commands';
 import { deriveRoomRosterDetails, projectRoomRosterInputs } from './chat-roster';
 
 const claude:RoomRosterParticipant={pubkey:'b'.repeat(64),name:'Claude',handle:'claude',kind:'agent'};

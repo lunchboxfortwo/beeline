@@ -41,7 +41,9 @@ import { ROOM_TITLE } from '@/buzz/vocabulary';
 import type { OwnerGrantNeeded } from '@/components/buzz/OwnerGrantNeededCard';
 import type { RoomActionsSheetHandle, RoomRepositoryOptions } from '@/components/buzz/RoomRepositoryChoice';
 import type { UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
-import { createChatRoomActions, type ChatRoomActionContext, type RoomRepoAccessIssue } from './chat-room-actions';
+import { createChatRoomActions, type ChatRoomActionContext } from './chat-room-actions';
+import { createChatRoomCardActions, type ChatRoomCardContext } from './chat-room-card-actions';
+import { createChatRoomRepoActions, type ChatRoomRepoContext, type RoomRepoAccessIssue } from './chat-room-repo-actions';
 import { buildRoomChannelReferences, resolveDesktopWorkPaneDisplay } from './chat-roster';
 
 export type NotificationAnchor = {
@@ -476,18 +478,19 @@ export function useChatRoomOwner({
     }, [commitDesktopWorkPane, desktopExperience, desktopWorkPanePrimary, isFocused]),
   );
 
-  // Imperative actions backed by a single latest-state ref (zero callback-dep churn).
+  // Sub-domain imperative actions backed by narrow per-domain refs.
   const actionContextRef = useRef<ChatRoomActionContext>(null as unknown as ChatRoomActionContext);
+  const repoContextRef = useRef<ChatRoomRepoContext>(null as unknown as ChatRoomRepoContext);
+  const cardContextRef = useRef<ChatRoomCardContext>(null as unknown as ChatRoomCardContext);
   const [actions] = useState(() => createChatRoomActions(actionContextRef));
+  const [repoActions] = useState(() => createChatRoomRepoActions(repoContextRef));
+  const [cardActions] = useState(() => createChatRoomCardActions(cardContextRef));
 
-  const startGitHubInstallation = useCallback(
-    async (installationId?: number) => {
-      if (!transport) throw new Error('GitHub transport is unavailable');
-      return transport.githubInstallationStart(githubInstallationRedirectUri(), installationId);
-    },
-    [transport],
-  );
-  const refreshGitHubRepositories = useCallback(() => actions.loadRoomRepoPicker(true), [actions]);
+  const startGitHubInstallation = useCallback(async (installationId?: number) => {
+    if (!transport) throw new Error('GitHub transport is unavailable');
+    return transport.githubInstallationStart(githubInstallationRedirectUri(), installationId);
+  }, [transport]);
+  const refreshGitHubRepositories = useCallback(() => repoActions.loadRoomRepoPicker(true), [repoActions]);
   const resumeRoomRepoPicker = useCallback(() => setShowRoomRepoPicker(true), []);
   const { handleAddGitHubAccount, handleManageGitHubInstallation } = useGitHubInstallationSession({
     ready: Boolean(transport && activeCommunityId),
@@ -498,65 +501,60 @@ export function useChatRoomOwner({
     onNotice: setRoomRepoNotice,
     onColdResume: resumeRoomRepoPicker,
   });
-
   const {
     openCornerCount,
     selectCandidate: handleSelectRoomRepoCandidate,
     createRepository: handleCreateRoomRepository,
   } = useRoomRepoReplacementGuard(parentChannelId ?? decodedId, roomRepository, {
-    link: actions.applyRoomRepository,
-    create: actions.handleCreateGitHubRepository,
+    link: repoActions.applyRoomRepository,
+    create: repoActions.handleCreateGitHubRepository,
   });
 
   actionContextRef.current = {
-    decodedId, isDesktop, desktopExperience, isCorner, isArchived, viewerIsAgent,
-    canManageWorkspace, canRenameTitle, parentChannelId, cornerReturnTarget, storedRoomName,
-    activeCommunityId, cacheViewerPubkey, chatListKey, githubScope, navigation, roomSurface,
-    roomClient, transport, liveDraftStore, roomRepository, roomRepoAccessIssue, openCornerCount,
+    decodedId, desktopExperience, isCorner, isArchived, viewerIsAgent, canManageWorkspace,
+    canRenameTitle, parentChannelId, cornerReturnTarget, storedRoomName, activeCommunityId,
+    cacheViewerPubkey, chatListKey, navigation, roomSurface, roomClient, transport, liveDraftStore,
     pushMuted, pushMuteWorking, roomLifecycleBusy, renameBusy, renameDraft, renameTextDraft,
-    forwardCornerPrompt, roomRepoBusy, createPollBusy, grantActionId, choiceActionId,
-    connectorOfferActionId, targetBranchActionId, openingRandomCorner, uncoveredOwnersRef,
-    openDesktopCorner, readRoom, applyRoomName, applyRoomRepositoryResult, clearRoomRepository,
-    handleAddGitHubAccount, handleManageGitHubInstallation, setPushMuted, setPushMuteWorking,
-    setMembershipError, setRoomActionsVisible, setDmActionsVisible, setCornerActionsVisible,
+    forwardCornerPrompt, openingRandomCorner, openDesktopCorner, readRoom, applyRoomName,
+    setPushMuted, setPushMuteWorking, setMembershipError, setRoomActionsVisible,
     setParticipantPickerVisible, setAgentConnectVisible, setRoomLifecycleBusy, setRenameEditing,
-    setRenameBusy, setRenameError, setForwardCornerPrompt, setRoomRepoListLoading,
-    setRoomRepoError, setRoomRepoNotice, setRoomRepoBusy, setShowRoomRepoPicker,
-    setCornerOpenRepoPrompt, setOwnerGrant, setRoomRepoAccessIssue, setPermissionActionId,
-    setGrantActionId, setChoiceActionId, setConnectorOfferActionId, setTargetBranchActionId,
-    setTargetBranchNotice, setCreatePollBusy, setCreatePollVisible,
+    setRenameBusy, setRenameError, setForwardCornerPrompt,
+  };
+  repoContextRef.current = {
+    decodedId, activeCommunityId, viewerIsAgent, canManageWorkspace, githubScope, transport,
+    roomRepository, roomRepoAccessIssue, openCornerCount, roomRepoBusy, targetBranchActionId,
+    uncoveredOwnersRef, applyRoomRepositoryResult, clearRoomRepository, handleAddGitHubAccount,
+    handleManageGitHubInstallation, setRoomRepoListLoading, setRoomRepoError, setRoomRepoNotice,
+    setRoomRepoBusy, setShowRoomRepoPicker, setCornerOpenRepoPrompt, setOwnerGrant,
+    setRoomRepoAccessIssue, setTargetBranchActionId, setTargetBranchNotice,
+  };
+  cardContextRef.current = {
+    decodedId, activeCommunityId, cacheViewerPubkey, viewerIsAgent, roomSurface, transport,
+    grantActionId, choiceActionId, connectorOfferActionId, createPollBusy, readRoom,
+    setPermissionActionId, setGrantActionId, setChoiceActionId, setConnectorOfferActionId,
+    setCreatePollBusy, setCreatePollVisible,
   };
 
   useFocusEffect(
     useCallback(() => {
       if (Platform.OS !== 'android' || !parentChannelId) return;
-      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
         actions.handleBack();
         return true;
       });
-      return () => subscription.remove();
+      return () => sub.remove();
     }, [actions, parentChannelId]),
   );
 
   const roomRepoOptions: RoomRepositoryOptions = {
-    canManage: canManageWorkspace,
-    roomName: roomSurface?.room.name ?? '',
-    current: roomRepository?.binding ?? null,
-    candidates: roomRepoCandidates,
-    installations: githubInstallations,
-    loading: roomRepoListLoading,
-    busy: roomRepoBusy,
-    error: roomRepoError,
-    notice: roomRepoNotice,
-    listOpen: showRoomRepoPicker,
-    setListOpen: setShowRoomRepoPicker,
-    onLoad: () => void actions.loadRoomRepoChoice(),
-    onConnect: () => void handleAddGitHubAccount(),
-    onLink: handleSelectRoomRepoCandidate,
-    onCreate: handleCreateRoomRepository,
-    onUnlink: () => void actions.handleUnlinkRoomRepository(),
-    onCancel: actions.closeRoomActions,
-    draftContext: decodedId,
+    canManage: canManageWorkspace, roomName: roomSurface?.room.name ?? '',
+    current: roomRepository?.binding ?? null, candidates: roomRepoCandidates,
+    installations: githubInstallations, loading: roomRepoListLoading, busy: roomRepoBusy,
+    error: roomRepoError, notice: roomRepoNotice, listOpen: showRoomRepoPicker,
+    setListOpen: setShowRoomRepoPicker, onLoad: () => void repoActions.loadRoomRepoChoice(),
+    onConnect: () => void handleAddGitHubAccount(), onLink: handleSelectRoomRepoCandidate,
+    onCreate: handleCreateRoomRepository, onUnlink: () => void repoActions.handleUnlinkRoomRepository(),
+    onCancel: actions.closeRoomActions, draftContext: decodedId,
   };
 
   return {
@@ -585,7 +583,7 @@ export function useChatRoomOwner({
     targetBranchActionId, setTargetBranchActionId, targetBranchNotice, roomRepoBusy, roomRepoError,
     roomRepoNotice, openDesktopCorner, closeDesktopWorkPane, roomRepoOptions,
     handleAddGitHubAccount, handleManageGitHubInstallation, handleSelectRoomRepoCandidate,
-    ...actions,
+    ...actions, ...repoActions, ...cardActions,
   };
 }
 

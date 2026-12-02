@@ -46,9 +46,9 @@ import {
   buildMessagePresentation,
   buildPendingMessageContext,
   renderChatEmptyLedger,
-  renderTranscriptMessage,
   resolvePillIdentityFor,
-} from './ChatTranscriptRow';
+} from './ChatTranscriptPresentation';
+import { renderTranscriptMessage } from './ChatTranscriptRow';
 import type { ChatRoomOwner } from './useChatRoomOwner';
 import type { ChatWindowOwner } from './useChatWindowOwner';
 
@@ -64,6 +64,24 @@ export function useChatComposerOwner({
   room: ChatRoomOwner;
   window: ChatWindowOwner;
 }) {
+  const {
+    decodedId, parentChannelId, activeCommunityId, cacheViewerPubkey, userPubkey, viewerIsAgent,
+    canManageWorkspace, isCorner, isDirectMessage, isArchived, desktopExperience, chatListKey,
+    githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox, sendPreview,
+    messageRecordScope, workspaceChatList, roomRepository, roomRepositoryResolved,
+    roomRepoAccessIssue, roomRepoCandidates, starPrompt, presenceNow, isFocused,
+    captureUntaggedSend, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
+    openWorkspaceRoster, setMembershipError, setParticipantPickerKind, setParticipantPickerVisible,
+    setCreatePollVisible, setCornerOpenRepoPrompt, startRenameFromTitle, handleConnectAgent,
+    handleCloseCorner, handleWritePermission, handleConfirmTargetBranch, handleChoiceAnswer,
+  } = room;
+  const {
+    desktopTranscript, displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
+    firstRoomAgent, agentByPubkey, personProfileByPubkey, agentPresences, activeAgentTurn,
+    pendingCornerRequest, pendingTargetBranchProposal, scrollController, landAtOwnSend, addMessages,
+    reconcileOptimistic, removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
+    setOptimisticDeletes, setPendingAck, setReceivedSteer, visibleMessages,
+  } = win;
   const composerRef = useRef<TextInput>(null);
   const focusComposer = useCallback(() => {
     scheduleAnimationFrame(() => composerRef.current?.focus());
@@ -76,22 +94,21 @@ export function useChatComposerOwner({
   const [composerFocused, setComposerFocused] = useState(false);
 
   // Draft storage + pending corner carry-over.
-  const pendingAttemptId = parsePendingCornerAttemptId(room.decodedId);
+  const pendingAttemptId = parsePendingCornerAttemptId(decodedId);
   const lastPendingAttemptIdRef = useRef<string | undefined>(pendingAttemptId);
   if (pendingAttemptId) lastPendingAttemptIdRef.current = pendingAttemptId;
   const carriedPendingDraft = pendingAttemptId
     ? (getPendingCornerAttempt(pendingAttemptId)?.draft ?? '')
     : lastPendingAttemptIdRef.current &&
-        getPendingCornerAttempt(lastPendingAttemptIdRef.current)?.authoritativeCornerId ===
-          room.decodedId
+        getPendingCornerAttempt(lastPendingAttemptIdRef.current)?.authoritativeCornerId === decodedId
       ? (getPendingCornerAttempt(lastPendingAttemptIdRef.current)?.draft ?? '')
       : '';
 
   const [rawSetInputText, composerDraft] = useTextDraftHandle(
-    `composer:${room.decodedId}`,
+    `composer:${decodedId}`,
     carriedPendingDraft,
-    room.userPubkey || null,
-    room.desktopExperience && !pendingAttemptId ? desktopDraftKey(room.decodedId) : undefined,
+    userPubkey || null,
+    desktopExperience && !pendingAttemptId ? desktopDraftKey(decodedId) : undefined,
   );
   const insertedStarterRef = useRef<string | null>(null);
   const setInputText = useCallback(
@@ -146,11 +163,11 @@ export function useChatComposerOwner({
   const [desktopDeliveryState, setDesktopDeliveryState] = useState<
     'sending' | 'delivered' | 'failed' | null
   >(null);
-  useEffect(() => setDesktopDeliveryState(null), [room.decodedId, room.userPubkey]);
+  useEffect(() => setDesktopDeliveryState(null), [decodedId, userPubkey]);
   useEffect(() => {
-    if (!room.desktopExperience || (!win.composerAck && !win.settledTurn)) return;
+    if (!desktopExperience || (!win.composerAck && !win.settledTurn)) return;
     setDesktopDeliveryState((state) => (state === 'delivered' ? null : state));
-  }, [room.desktopExperience, win.composerAck, win.settledTurn]);
+  }, [desktopExperience, win.composerAck, win.settledTurn]);
 
   const [replyTarget, setReplyTarget] = useState<MessageReplyTarget | null>(null);
   const [turnChromeTopInset, setTurnChromeTopInset] = useState(0);
@@ -181,19 +198,19 @@ export function useChatComposerOwner({
   );
   useEffect(() => {
     attachmentUploader.retain(pendingAttachments);
-    if (!room.transport || pendingAttachments.length === 0) return;
+    if (!transport || pendingAttachments.length === 0) return;
     attachmentUploader.start(
-      room.transport,
+      transport,
       pendingAttachments.filter((a) => pendingAttachmentsRef.current.includes(a)),
     );
-  }, [attachmentUploader, pendingAttachments, room.transport]);
+  }, [attachmentUploader, pendingAttachments, transport]);
   const [attachmentPickerVisible, setAttachmentPickerVisible] = useState(false);
 
   // Staged corner forward draft & answer prefill.
   const stagedComposerFocusRef = useRef<{ start: number; end: number } | null>(null);
   useEffect(() => {
     const consume = () => {
-      const staged = takeCornerComposerDraft(room.decodedId);
+      const staged = takeCornerComposerDraft(decodedId);
       if (staged === undefined) return;
       const existing = inputTextRef.current;
       const merged = existing && existing !== staged ? `${existing}\n${staged}` : staged;
@@ -204,52 +221,38 @@ export function useChatComposerOwner({
       stagedComposerFocusRef.current = selection;
     };
     consume();
-    if (!room.decodedId || typeof subscribeCornerComposerDraft !== 'function') return;
-    return subscribeCornerComposerDraft(room.decodedId, consume);
-  }, [replaceInputText, room.decodedId, setDismissedMentionKey]);
+    if (!decodedId || typeof subscribeCornerComposerDraft !== 'function') return;
+    return subscribeCornerComposerDraft(decodedId, consume);
+  }, [replaceInputText, decodedId, setDismissedMentionKey]);
 
-  const composerMounted = Boolean(room.roomSurface);
+  const composerMounted = Boolean(roomSurface);
   useEffect(() => {
     const selection = stagedComposerFocusRef.current;
     if (!composerMounted || !selection) return;
     stagedComposerFocusRef.current = null;
     scheduleAnimationFrame(() => focusComposerSelection(composerRef.current, selection, Platform.OS));
-  }, [composerMounted, room.decodedId]);
+  }, [composerMounted, decodedId]);
 
   const composerPrefillRef = useRef<ComposerPrefill | null>(null);
   const offeredPrefillsRef = useRef(new Set<string>());
   const answerPrefill = useMemo(
     () =>
-      room.viewerIsAgent || win.anchoredSegmentActive
+      viewerIsAgent || win.anchoredSegmentActive
         ? undefined
         : answerPrefillCandidate(
-            win.visibleMessages,
-            room.userPubkey,
-            (m) =>
-              m.authorIdentity?.handle ?? (m.pubkey ? win.agentByPubkey.get(m.pubkey)?.handle : undefined),
-            room.isDirectMessage
+            visibleMessages,
+            userPubkey,
+            (m) => m.authorIdentity?.handle ?? (m.pubkey ? agentByPubkey.get(m.pubkey)?.handle : undefined),
+            isDirectMessage
               ? undefined
               : {
-                  roomId: room.decodedId,
-                  agents:
-                    room.roomSurface?.members
-                      .filter((m) => m.identity.kind === 'agent')
-                      .map((m) => m.identity) ?? [],
-                  viewerIsAgent: room.viewerIsAgent,
-                  humanCount:
-                    room.roomSurface?.members.filter((m) => m.identity.kind === 'human').length ?? 0,
+                  roomId: decodedId,
+                  agents: roomSurface?.members.filter((m) => m.identity.kind === 'agent').map((m) => m.identity) ?? [],
+                  viewerIsAgent,
+                  humanCount: roomSurface?.members.filter((m) => m.identity.kind === 'human').length ?? 0,
                 },
           ),
-    [
-      room.decodedId,
-      room.isDirectMessage,
-      room.roomSurface?.members,
-      room.userPubkey,
-      room.viewerIsAgent,
-      win.agentByPubkey,
-      win.anchoredSegmentActive,
-      win.visibleMessages,
-    ],
+    [decodedId, isDirectMessage, roomSurface?.members, userPubkey, viewerIsAgent, agentByPubkey, win.anchoredSegmentActive, visibleMessages],
   );
   const answerPrefillRef = useRef(answerPrefill);
   answerPrefillRef.current = answerPrefill;
@@ -281,14 +284,14 @@ export function useChatComposerOwner({
 
   // Keyboard lift & desktop shortcuts.
   const { os, native, interactiveDismiss } = chatKeyboardPlatform();
-  const closedPadding = composerBottomPadding(os, room.insets.bottom, 0);
+  const insetsBottom = room.insets.bottom;
+  const closedPadding = composerBottomPadding(os, insetsBottom, 0);
   const keyboardOffset =
-    room.isArchived || room.isReadOnlyDirectMessage
+    isArchived || room.isReadOnlyDirectMessage
       ? 0
-      : closedPadding - composerBottomPadding(os, room.insets.bottom, 1);
+      : closedPadding - composerBottomPadding(os, insetsBottom, 1);
   const keyboardOpen = useKeyboardState((state) => state.height > 0);
   const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
-  const insetsBottom = room.insets.bottom;
   const composerBottomInset = useAnimatedStyle(
     () => ({
       height: !native ? composerBottomPadding('web', insetsBottom, keyboardProgress.value) : closedPadding,
@@ -296,7 +299,7 @@ export function useChatComposerOwner({
     [closedPadding, insetsBottom, native],
   );
   useEffect(() => {
-    if (!room.desktopExperience || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    if (!desktopExperience || Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'm') {
         event.preventDefault();
@@ -308,7 +311,7 @@ export function useChatComposerOwner({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [focusComposer, room.closeDesktopWorkPane, room.desktopExperience, room.inspectorRoomId]);
+  }, [focusComposer, room.closeDesktopWorkPane, desktopExperience, room.inspectorRoomId]);
 
   // Message action & forward sheet state + stable imperative actions factory.
   const [messageActionsTarget, setMessageActionsTarget] = useState<ChatDisplayMessage | null>(null);
@@ -318,45 +321,34 @@ export function useChatComposerOwner({
   const [forwardRooms, setForwardRooms] = useState<readonly ForwardTarget[] | null>(null);
   const [forwardBusyRoomId, setForwardBusyRoomId] = useState<string | null>(null);
   const [forwardError, setForwardError] = useState<string | null>(null);
-  const openNewThread = useNewThread(() => room.transport);
+  const openNewThread = useNewThread(() => transport);
 
   const actionState: ChatComposerActionState = {
-    room,
-    win,
-    composerDraft,
-    activeComposerDraftRef,
-    composerRef,
-    inputTextRef,
-    composerInputRevisionRef,
-    composerInput,
-    selectedAgentMentionsRef,
-    selectedMentionsRef,
-    sendInFlightRef,
-    pendingAttachmentsRef,
-    pendingAttachmentsLength: pendingAttachments.length,
-    attachmentUploader,
-    composerPrefillRef,
-    reactingRef,
-    replyTarget,
-    sending,
-    forwardTarget,
-    forwardBusyRoomId,
-    openNewThread,
-    focusComposer,
-    replaceInputText,
-    applyComposerPrefill,
-    replacePendingAttachments,
-    showReportToast,
-    setReplyTarget,
-    setSending,
-    setDesktopDeliveryState,
-    setAttachmentPickerVisible,
-    setMessageActionsTarget,
-    setForwardTarget,
-    setForwardRooms,
-    setForwardBusyRoomId,
-    setForwardError,
-    setCornerProposalAction,
+    room: {
+      decodedId, parentChannelId, activeCommunityId, cacheViewerPubkey, userPubkey,
+      canManageWorkspace, isCorner, isDirectMessage, isArchived, desktopExperience, chatListKey,
+      githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox, sendPreview,
+      messageRecordScope, workspaceChatList, roomRepository, roomRepositoryResolved,
+      roomRepoAccessIssue, roomRepoCandidates, starPrompt, presenceNow, isFocused,
+      captureUntaggedSend, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
+      openWorkspaceRoster, setMembershipError, setParticipantPickerKind, setParticipantPickerVisible,
+      setCreatePollVisible, setCornerOpenRepoPrompt, startRenameFromTitle, handleConnectAgent,
+      handleCloseCorner, handleWritePermission, handleConfirmTargetBranch, handleChoiceAnswer,
+    },
+    win: {
+      desktopTranscript, displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
+      firstRoomAgent, agentByPubkey, personProfileByPubkey, agentPresences, activeAgentTurn,
+      pendingCornerRequest, pendingTargetBranchProposal, scrollController, landAtOwnSend, addMessages,
+      reconcileOptimistic, removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
+      setOptimisticDeletes, setPendingAck, setReceivedSteer,
+    },
+    composerDraft, activeComposerDraftRef, composerRef, inputTextRef, composerInputRevisionRef,
+    composerInput, selectedAgentMentionsRef, selectedMentionsRef, sendInFlightRef, pendingAttachmentsRef,
+    pendingAttachmentsLength: pendingAttachments.length, attachmentUploader, composerPrefillRef, reactingRef,
+    replyTarget, sending, forwardTarget, forwardBusyRoomId, openNewThread, focusComposer, replaceInputText,
+    applyComposerPrefill, replacePendingAttachments, showReportToast, setReplyTarget, setSending,
+    setDesktopDeliveryState, setAttachmentPickerVisible, setMessageActionsTarget, setForwardTarget,
+    setForwardRooms, setForwardBusyRoomId, setForwardError, setCornerProposalAction,
   };
   const actionStateRef = useRef(actionState);
   actionStateRef.current = actionState;
@@ -364,32 +356,29 @@ export function useChatComposerOwner({
 
   useFocusEffect(
     useCallback(() => {
-      if (!room.roomSurface || !room.isFocused()) return;
+      if (!roomSurface || !isFocused()) return;
       publishViewerConversation({
-        roomId: room.decodedId,
-        messages: room.roomSurface.messages,
+        roomId: decodedId,
+        messages: roomSurface.messages,
         send: (m, dictated) => actions.handleSend({ text: m.text, viewer: m }, dictated).then(Boolean),
       });
-      return () => removeViewerConversation(room.decodedId);
-    }, [actions, room.decodedId, room.isFocused, room.roomSurface]),
+      return () => removeViewerConversation(decodedId);
+    }, [actions, decodedId, isFocused, roomSurface]),
   );
 
   // Starter prompts & empty ledger.
   const starterPromptDefs = useMemo(() => {
-    if (win.emptyLedgerVariant !== 'room' || room.viewerIsAgent) return undefined;
-    if (!room.roomSurface) return null;
-    if (!room.roomSurface.viewer.permissions.send) return undefined;
+    if (win.emptyLedgerVariant !== 'room' || viewerIsAgent) return undefined;
+    if (!roomSurface) return null;
+    if (!roomSurface.viewer.permissions.send) return undefined;
     if (!room.workspaceRoster) return null;
     return roomStarterPrompts({
-      roomAgent: win.firstRoomAgent,
+      roomAgent: firstRoomAgent,
       workspaceAgentCount: room.workspaceRoster.agents.length,
-      canManageWorkspace: room.canManageWorkspace,
+      canManageWorkspace,
       workspaceName: room.workspaceRoster.workspace.name,
     });
-  }, [
-    room.canManageWorkspace, room.roomSurface, room.viewerIsAgent, room.workspaceRoster,
-    win.emptyLedgerVariant, win.firstRoomAgent,
-  ]);
+  }, [canManageWorkspace, roomSurface, viewerIsAgent, room.workspaceRoster, win.emptyLedgerVariant, firstRoomAgent]);
   const starterPrompts = useMemo(() => {
     if (!starterPromptDefs) return starterPromptDefs;
     return starterPromptDefs.map((prompt) => ({
@@ -400,21 +389,21 @@ export function useChatComposerOwner({
             insertedStarterRef.current = prompt.action.text;
           }
         } else if (prompt.action.kind === 'add-room-agent') {
-          room.setMembershipError(null);
-          room.setParticipantPickerKind('agent');
-          room.openWorkspaceRoster();
-          room.setParticipantPickerVisible(true);
+          setMembershipError(null);
+          setParticipantPickerKind('agent');
+          openWorkspaceRoster();
+          setParticipantPickerVisible(true);
         } else if (prompt.action.kind === 'connect-agent') {
-          if (room.activeCommunityId && !room.viewerIsAgent) room.setAgentConnectVisible(true);
+          if (activeCommunityId && !viewerIsAgent) room.setAgentConnectVisible(true);
         } else {
           router.push({
             pathname: '/beeline/members',
-            params: { ...(room.activeCommunityId ? { communityId: room.activeCommunityId } : {}), action: 'invite' },
+            params: { ...(activeCommunityId ? { communityId: activeCommunityId } : {}), action: 'invite' },
           } as never);
         }
       },
     }));
-  }, [actions, room, starterPromptDefs]);
+  }, [actions, activeCommunityId, openWorkspaceRoster, room.setAgentConnectVisible, setMembershipError, setParticipantPickerKind, setParticipantPickerVisible, starterPromptDefs, viewerIsAgent]);
   const starterIntro = starterPromptDefs ? roomStarterIntro(starterPromptDefs) : undefined;
   const emptyLedger = renderChatEmptyLedger(room, win, {
     onStartCornerMessage: actions.startCornerMessage,
@@ -426,20 +415,20 @@ export function useChatComposerOwner({
   // Row renderer.
   const rowActions = useScopedCallbacks(
     {
-      handleWritePermission: room.handleWritePermission,
+      handleWritePermission,
       beginForward: actions.beginForward,
       handleForwardToNewCorner: room.handleForwardToNewCorner,
-      handleConfirmTargetBranch: room.handleConfirmTargetBranch,
+      handleConfirmTargetBranch,
       handleOpenChannelReference: room.handleOpenChannelReference,
       handleOpenMention: room.handleOpenMention,
     },
-    `${room.decodedId}\0${room.cacheViewerPubkey}`,
+    `${decodedId}\0${cacheViewerPubkey}`,
   );
-  const knownAgentPubkeys = useMemo(() => knownAgentPubkeysFor(win.agentByPubkey), [win.agentByPubkey]);
+  const knownAgentPubkeys = useMemo(() => knownAgentPubkeysFor(agentByPubkey), [agentByPubkey]);
   const resolvePillIdentity = useCallback(
     (id: string, name: string, kind?: 'human' | 'agent') =>
-      resolvePillIdentityFor(id, name, kind, win.agentByPubkey, win.personProfileByPubkey),
-    [win.agentByPubkey, win.personProfileByPubkey],
+      resolvePillIdentityFor(id, name, kind, agentByPubkey, personProfileByPubkey),
+    [agentByPubkey, personProfileByPubkey],
   );
   const renderMessage = useCallback(
     (item: ChatDisplayMessage, context: Parameters<typeof renderTranscriptMessage>[1]) =>
@@ -456,18 +445,14 @@ export function useChatComposerOwner({
       }),
     [actions, resolvePillIdentity, room, rowActions, win],
   );
-  const failureGroups = useMemo(
-    () => messageFailureGroups(win.visibleMessages, room.outbox.states),
-    [room.outbox.states, win.visibleMessages],
-  );
+  const failureGroups = useMemo(() => messageFailureGroups(visibleMessages, outbox.states), [outbox.states, visibleMessages]);
   const presentationForMessage = useCallback(
-    (item: ChatDisplayMessage) =>
-      buildMessagePresentation(item, room, win, failureGroups, cornerProposalAction),
+    (item: ChatDisplayMessage) => buildMessagePresentation(item, room, win, failureGroups, cornerProposalAction),
     [cornerProposalAction, failureGroups, room, win],
   );
   const pendingMessageContext = useCallback(
-    (item: ChatDisplayMessage) => buildPendingMessageContext(item, win.visibleMessages, knownAgentPubkeys),
-    [knownAgentPubkeys, win.visibleMessages],
+    (item: ChatDisplayMessage) => buildPendingMessageContext(item, visibleMessages, knownAgentPubkeys),
+    [knownAgentPubkeys, visibleMessages],
   );
   const renderItem = useRoomMessageRenderItem({
     render: renderMessage,
@@ -481,7 +466,7 @@ export function useChatComposerOwner({
     sourceLandingFlashMessageId: win.sourceLandingFlashMessageId,
   });
 
-  const composerRoom = useComposerRoom(room.roomSurface);
+  const composerRoom = useComposerRoom(roomSurface);
   const channelRooms = useChannelRooms(room.workspaceChats);
   const composerActions = useScopedCallbacks(
     {
@@ -495,7 +480,7 @@ export function useChatComposerOwner({
       handleManageGitHubInstallation: room.handleManageGitHubInstallation,
       handleSelectRoomRepoCandidate: room.handleSelectRoomRepoCandidate,
     },
-    room.decodedId,
+    decodedId,
   );
 
   return {

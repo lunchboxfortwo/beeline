@@ -75,8 +75,8 @@ export function createPhoneOpeningLandingMachine(
     end() {
       ended = true;
     },
-    reset(next = null) {
-      target = next;
+    reset(next?: TranscriptLanding | null) {
+      if (next !== undefined) target = next;
       ended = false;
     },
     initialScrollIndex(rows, hintDone) {
@@ -151,6 +151,7 @@ export function resolvePhoneOpeningLanding({
 
 export type PhoneTranscriptScrollMachine = TranscriptScrollController<ChatDisplayMessage> & {
   readonly opening: PhoneOpeningLandingMachine;
+  reset(next?: TranscriptLanding | null): void;
 };
 
 /**
@@ -238,8 +239,8 @@ export function createPhoneTranscriptScrollMachine(options: {
       opening.end();
       core.userScrolled();
     },
-    reset() {
-      opening.reset(null);
+    reset(next?: TranscriptLanding | null) {
+      opening.reset(next);
       core.reset();
     },
   };
@@ -378,30 +379,13 @@ export function usePhoneTranscriptScroll(
     [firstRenderRows, transcriptJump, transcriptMessagesRef],
   );
 
-  const latestRef = useRef({
-    foldedMessages,
-    transcriptHistoryStatus,
-    transcriptJump,
-    messageAnchorId,
-    messageJumpCanScrollTo,
-    revealTranscriptThrough,
-    loadOlderTranscriptMessages,
-    endTranscriptJump,
-    raiseSourceLandingFlash,
-    raiseArrivalFlash,
-  });
-  latestRef.current = {
-    foldedMessages,
-    transcriptHistoryStatus,
-    transcriptJump,
-    messageAnchorId,
-    messageJumpCanScrollTo,
-    revealTranscriptThrough,
-    loadOlderTranscriptMessages,
-    endTranscriptJump,
-    raiseSourceLandingFlash,
-    raiseArrivalFlash,
+  const latest = {
+    foldedMessages, transcriptHistoryStatus, transcriptJump, messageAnchorId,
+    messageJumpCanScrollTo, revealTranscriptThrough, loadOlderTranscriptMessages,
+    endTranscriptJump, raiseSourceLandingFlash, raiseArrivalFlash,
   };
+  const latestRef = useRef(latest);
+  latestRef.current = latest;
 
   const [internalController] = useState<PhoneTranscriptScrollMachine>(() =>
     createPhoneTranscriptScrollMachine({
@@ -477,13 +461,15 @@ export function usePhoneTranscriptScroll(
     });
   }, [enabled, decodedId, firstUnreadMessageId, messageAnchorId, transcriptMessages, transcriptHostIdsRef]);
 
+  const landingRef = useRef<TranscriptLanding | null>(landing);
+  landingRef.current = landing;
   if (enabled && !externalController) internalController.opening.syncTarget(landing);
 
   useLayoutEffect(() => {
     if (!enabled) return;
     if (!externalHandledNotificationAnchorRef) handledNotificationAnchorRef.current = null;
-    if (!externalController) controller.reset?.();
-  }, [decodedId, enabled, controller]);
+    if (!externalController) internalController.reset(landingRef.current);
+  }, [decodedId, enabled, externalController, internalController]);
 
   const anchorKey = enabled && messageAnchorId ? `${decodedId}:${messageAnchorId}` : null;
   const boundaryKey =

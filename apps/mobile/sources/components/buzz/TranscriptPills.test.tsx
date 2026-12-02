@@ -238,9 +238,9 @@ import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-mess
 import {
   buildMessagePresentation,
   buildPendingMessageContext,
-  renderTranscriptMessage,
   resolvePillIdentityFor,
-} from '@/app/(app)/beeline/chat/ChatTranscriptRow';
+} from '@/app/(app)/beeline/chat/ChatTranscriptPresentation';
+import { renderTranscriptMessage } from '@/app/(app)/beeline/chat/ChatTranscriptRow';
 
 function useTestTranscriptRenderer(args: any) {
   const knownAgents = new Set<string>(args.agentByPubkey?.keys?.() ?? []);

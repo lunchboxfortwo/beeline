@@ -59,9 +59,82 @@ export type ReplacePendingAttachments = (
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>;
 
+export type ChatComposerRoomSlice = Pick<
+  ChatRoomOwner,
+  | 'decodedId'
+  | 'parentChannelId'
+  | 'activeCommunityId'
+  | 'cacheViewerPubkey'
+  | 'userPubkey'
+  | 'canManageWorkspace'
+  | 'isCorner'
+  | 'isDirectMessage'
+  | 'isArchived'
+  | 'desktopExperience'
+  | 'chatListKey'
+  | 'githubScope'
+  | 'roomSurface'
+  | 'roomClient'
+  | 'transport'
+  | 'setSessionTransport'
+  | 'outbox'
+  | 'sendPreview'
+  | 'messageRecordScope'
+  | 'workspaceChatList'
+  | 'roomRepository'
+  | 'roomRepositoryResolved'
+  | 'roomRepoAccessIssue'
+  | 'roomRepoCandidates'
+  | 'starPrompt'
+  | 'presenceNow'
+  | 'isFocused'
+  | 'captureUntaggedSend'
+  | 'applyRoomMessageResult'
+  | 'applyPendingAgentCommands'
+  | 'acknowledgeReadMark'
+  | 'openWorkspaceRoster'
+  | 'setMembershipError'
+  | 'setParticipantPickerKind'
+  | 'setParticipantPickerVisible'
+  | 'setCreatePollVisible'
+  | 'setCornerOpenRepoPrompt'
+  | 'startRenameFromTitle'
+  | 'handleConnectAgent'
+  | 'handleCloseCorner'
+  | 'handleWritePermission'
+  | 'handleConfirmTargetBranch'
+  | 'handleChoiceAnswer'
+>;
+
+export type ChatComposerWindowSlice = Pick<
+  ChatWindowOwner,
+  | 'desktopTranscript'
+  | 'displayRoomName'
+  | 'chronologicalMessagesRef'
+  | 'roomParticipants'
+  | 'roomAgents'
+  | 'firstRoomAgent'
+  | 'agentByPubkey'
+  | 'personProfileByPubkey'
+  | 'agentPresences'
+  | 'activeAgentTurn'
+  | 'pendingCornerRequest'
+  | 'pendingTargetBranchProposal'
+  | 'scrollController'
+  | 'landAtOwnSend'
+  | 'addMessages'
+  | 'reconcileOptimistic'
+  | 'removeOptimistic'
+  | 'optimisticReactionsRef'
+  | 'setOptimisticReactions'
+  | 'setOptimisticDeletes'
+  | 'setPendingAck'
+  | 'setReceivedSteer'
+>;
+
 export interface ChatComposerActionState {
-  room: ChatRoomOwner;
-  win: ChatWindowOwner;
+  room: ChatComposerRoomSlice;
+  win: ChatComposerWindowSlice;
   composerDraft: TextDraft<string>;
   activeComposerDraftRef: React.MutableRefObject<TextDraft<string>>;
   composerRef: React.RefObject<TextInput | null>;

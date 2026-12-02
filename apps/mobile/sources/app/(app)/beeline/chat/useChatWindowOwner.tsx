@@ -87,41 +87,48 @@ export function useChatWindowOwner({
   room: ChatRoomOwner;
   bindingsRef: React.MutableRefObject<RoomSurfaceSessionBindings>;
 }) {
-  const desktopTranscript = room.desktopExperience;
+  const {
+    decodedId, isCorner, isArchived, isDirectMessage, isDesktop, desktopExperience,
+    roomSurface, roomClient, cacheViewerPubkey, userPubkey, viewerPubkey, parentChannelId,
+    roomRepository, outbox, readRoom, resolvedChannelName, firstUnreadMessageId,
+    messageAnchorId, notificationMessageId, notificationResponseId, notificationTarget,
+    liveDraftStore, sendPreview, advanceReadCursor, isFocused,
+  } = room;
+  const desktopTranscript = desktopExperience;
   const projectorRef = useRef<ReturnType<typeof createRoomMessageProjector> | null>(null);
   const roomMessageProjector = projectorRef.current ?? (projectorRef.current = createRoomMessageProjector());
 
   const store = useRoomMessageStore({
-    roomId: room.decodedId,
-    tailMessages: room.roomSurface?.room.id === room.decodedId ? room.roomSurface.messages : undefined,
-    roomClient: room.roomClient,
-    enabled: Boolean(room.cacheViewerPubkey),
-    initialVisibleCount: room.isCorner ? INITIAL_CORNER_MESSAGE_WINDOW : INITIAL_MESSAGE_WINDOW,
+    roomId: decodedId,
+    tailMessages: roomSurface?.room.id === decodedId ? roomSurface.messages : undefined,
+    roomClient,
+    enabled: Boolean(cacheViewerPubkey),
+    initialVisibleCount: isCorner ? INITIAL_CORNER_MESSAGE_WINDOW : INITIAL_MESSAGE_WINDOW,
   });
-  const [tailRows, historyRows] = useRoomMessageRecords(room.messageRecordScope, room.decodedId, [
+  const [tailRows, historyRows] = useRoomMessageRecords(room.messageRecordScope, decodedId, [
     room.serverTailRows, store.rows,
   ]);
   const cachedMessages = useMemo(
-    () => (room.cacheViewerPubkey ? roomMessageProjector.project(tailRows, room.cacheViewerPubkey) : []),
-    [room.cacheViewerPubkey, roomMessageProjector, tailRows],
+    () => (cacheViewerPubkey ? roomMessageProjector.project(tailRows, cacheViewerPubkey) : []),
+    [cacheViewerPubkey, roomMessageProjector, tailRows],
   );
   const committedMessageIds = useMemo(() => new Set(cachedMessages.map((m) => m.id)), [cachedMessages]);
   const liveMessages = useMemo<ChatDisplayMessage[]>(
-    () => room.roomSurface ? liveDraftMessages(room.liveOverlays, [...tailRows, ...historyRows], room.roomSurface.latestAgentTurns) : [],
-    [historyRows, room.liveOverlays, room.roomSurface, tailRows],
+    () => roomSurface ? liveDraftMessages(room.liveOverlays, [...tailRows, ...historyRows], roomSurface.latestAgentTurns) : [],
+    [historyRows, room.liveOverlays, roomSurface, tailRows],
   );
   const anchoredSegmentActive = !store.attached;
   const olderMessages = useMemo(
-    () => (room.cacheViewerPubkey ? displayRoomMessages(historyRows, room.cacheViewerPubkey) : []),
-    [room.cacheViewerPubkey, historyRows],
+    () => (cacheViewerPubkey ? displayRoomMessages(historyRows, cacheViewerPubkey) : []),
+    [cacheViewerPubkey, historyRows],
   );
   const durableMessages = useMemo(
     () => (anchoredSegmentActive ? olderMessages : mergeDisplayPages(olderMessages, cachedMessages, liveMessages)),
     [anchoredSegmentActive, cachedMessages, liveMessages, olderMessages],
   );
   const initialOutboxMessages = useMemo(() => {
-    const records = room.outbox.current()?.list() ?? [];
-    return records.length && room.userPubkey ? records.map((r) => displayRoomMessages([r.row], room.userPubkey)[0]!) : [];
+    const records = outbox.current()?.list() ?? [];
+    return records.length && userPubkey ? records.map((r) => displayRoomMessages([r.row], userPubkey)[0]!) : [];
   }, []);
   const { frame: roomSendFrame, append: addMessages, reconcile: reconcileOptimistic, remove: removeOptimistic, clear: clearOptimistic } =
     useRoomSendFrame(durableMessages, committedMessageIds, initialOutboxMessages);
@@ -133,21 +140,21 @@ export function useChatWindowOwner({
     observeRoomSurface: () => undefined,
   };
   useLayoutEffect(() => {
-    const records = room.outbox.current()?.list() ?? [];
-    if (records.length && room.userPubkey) addMessages(records.map((r) => displayRoomMessages([r.row], room.userPubkey)[0]!));
-  }, [addMessages, room.outbox, room.userPubkey]);
+    const records = outbox.current()?.list() ?? [];
+    if (records.length && userPubkey) addMessages(records.map((r) => displayRoomMessages([r.row], userPubkey)[0]!));
+  }, [addMessages, outbox, userPubkey]);
 
   const combinedMessages = useMemo(
     () => (anchoredSegmentActive ? durableMessages : mergeDisplayPages(durableMessages, roomSendFrame.optimistic)),
     [anchoredSegmentActive, durableMessages, roomSendFrame.optimistic],
   );
   const conversationIdentities = useStable(
-    useMemo(() => conversationIdentityByPubkey(room.roomSurface?.members ?? [], combinedMessages), [combinedMessages, room.roomSurface?.members]),
+    useMemo(() => conversationIdentityByPubkey(roomSurface?.members ?? [], combinedMessages), [combinedMessages, roomSurface?.members]),
     sameRecordValueMap,
   );
-  const unreadLine = useUnreadLineControl({ roomId: room.decodedId, firstUnreadMessageId: room.firstUnreadMessageId });
+  const unreadLine = useUnreadLineControl({ roomId: decodedId, firstUnreadMessageId });
   const firstNewMessageId = unreadLine.dividerMessageId;
-  const foldRoomRows = useMemo(createTranscriptRowFolder, [room.decodedId, room.messageRecordScope]);
+  const foldRoomRows = useMemo(createTranscriptRowFolder, [decodedId, room.messageRecordScope]);
   const foldedTranscript = useMemo(() => foldRoomRows(combinedMessages, firstNewMessageId), [combinedMessages, firstNewMessageId, foldRoomRows]);
   const foldedMessages = foldedTranscript.rows;
   const transcriptHostIdsRef = useRef(foldedTranscript.hostIds);
@@ -160,9 +167,9 @@ export function useChatWindowOwner({
   const transcriptArrivalStateRef = useRef(EMPTY_TRANSCRIPT_ARRIVAL_STATE);
   const transcriptArrivalObservation = useMemo(
     () => observeTranscriptArrivals(transcriptArrivalStateRef.current, {
-      surfaceId: room.decodedId, hydrated: Boolean(room.roomSurface), ids: arrivalMessages.flatMap(messageBoundaryIds),
+      surfaceId: decodedId, hydrated: Boolean(roomSurface), ids: arrivalMessages.flatMap(messageBoundaryIds),
     }),
-    [arrivalMessages, room.decodedId, room.roomSurface],
+    [arrivalMessages, decodedId, roomSurface],
   );
   useEffect(() => { transcriptArrivalStateRef.current = transcriptArrivalObservation.state; }, [transcriptArrivalObservation.state]);
 
@@ -170,49 +177,49 @@ export function useChatWindowOwner({
   const [compactionEpoch, setCompactionEpoch] = useState(0);
   const monotonicWindow = useMemo(
     () => advanceMonotonicTranscriptWindow(monotonicWindowStateRef.current, {
-      roomId: room.decodedId, windowId: store.windowId, rows: foldedMessages, requestedCount: store.visibleMessageCount, compactionEpoch,
+      roomId: decodedId, windowId: store.windowId, rows: foldedMessages, requestedCount: store.visibleMessageCount, compactionEpoch,
     }),
-    [compactionEpoch, room.decodedId, foldedMessages, store.windowId, store.visibleMessageCount],
+    [compactionEpoch, decodedId, foldedMessages, store.windowId, store.visibleMessageCount],
   );
   useLayoutEffect(() => { monotonicWindowStateRef.current = monotonicWindow.state; }, [monotonicWindow.state]);
   useEffect(() => () => { monotonicWindowStateRef.current = EMPTY_MONOTONIC_WINDOW_STATE; }, []);
   const unprojectedMessages = monotonicWindow.rows;
 
   // Roster & speech lexicon.
-  const rosterInputs = useMemo(() => projectRoomRosterInputs(room.roomSurface, conversationIdentities), [conversationIdentities, room.roomSurface]);
+  const rosterInputs = useMemo(() => projectRoomRosterInputs(roomSurface, conversationIdentities), [conversationIdentities, roomSurface]);
   const availableAgents = useStable(rosterInputs.availableAgents, (a, b) => a.length === b.length && a.every((v, i) => shallowEqualRecord(v, b[i]!)));
   const availablePeople = useStable(rosterInputs.availablePeople, sameSelectedMembers);
   const selectedMembers = useStable(rosterInputs.selectedMembers, sameSelectedMembers);
   const personProfiles = useStable(rosterInputs.personProfiles, (a, b) => a.length === b.length && a.every((v, i) => shallowEqualRecord(v, b[i]!)));
-  const participantsHydrated = room.roomSurface !== null;
+  const participantsHydrated = roomSurface !== null;
   const roster = useMemo(
     () => deriveRoomRosterDetails({
-      userPubkey: room.userPubkey, availablePeople, availableAgents, selectedMembers, personProfiles,
-      workspaceRoster: room.workspaceRoster, roomSurface: room.roomSurface, heartbeatPresences: room.heartbeatPresences,
+      userPubkey, availablePeople, availableAgents, selectedMembers, personProfiles,
+      workspaceRoster: room.workspaceRoster, roomSurface, heartbeatPresences: room.heartbeatPresences,
     }),
-    [availableAgents, availablePeople, personProfiles, room.heartbeatPresences, room.roomSurface, room.userPubkey, room.workspaceRoster, selectedMembers],
+    [availableAgents, availablePeople, personProfiles, room.heartbeatPresences, roomSurface, userPubkey, room.workspaceRoster, selectedMembers],
   );
   const agentProfileModelByPubkey = useStable(
     useMemo(() => new Map(
-      [...(room.workspaceRoster?.agents ?? []), ...(room.roomSurface?.members ?? [])].flatMap((m) =>
+      [...(room.workspaceRoster?.agents ?? []), ...(roomSurface?.members ?? [])].flatMap((m) =>
         m.identity.kind === 'agent' && m.model ? [[m.identity.pubkey, m.model] as const] : [],
       ),
-    ), [room.workspaceRoster, room.roomSurface?.members]),
+    ), [room.workspaceRoster, roomSurface?.members]),
     sameMessageRefMap,
   );
   const speechMessageText = useStable(durableMessages.filter((m) => !m.isSystemNotice && !m.deleted).map((m) => m.text), sameElementRefs);
   const speechHints = useCallback(
     () => buildSpeechLexicon({
-      roomName: room.resolvedChannelName, parentRoomName: room.roomSurface?.parent?.name,
-      repositoryName: room.roomSurface?.repository?.name,
+      roomName: resolvedChannelName, parentRoomName: roomSurface?.parent?.name,
+      repositoryName: roomSurface?.repository?.name,
       memberNames: selectedMembers.map((m) => m.identity.displayName),
       memberHandles: selectedMembers.map((m) => m.identity.handle),
       messages: speechMessageText,
     }),
-    [room.resolvedChannelName, room.roomSurface?.parent?.name, room.roomSurface?.repository?.name, selectedMembers, speechMessageText],
+    [resolvedChannelName, roomSurface?.parent?.name, roomSurface?.repository?.name, selectedMembers, speechMessageText],
   );
   const memberManagement = roomMemberManagementState({
-    isDirectMessage: room.isDirectMessage, participantsHydrated, pickerRequested: room.participantPickerVisible,
+    isDirectMessage, participantsHydrated, pickerRequested: room.participantPickerVisible,
   });
 
   // Optimistic row mutations & transcript projection.
@@ -220,18 +227,18 @@ export function useChatWindowOwner({
   const optimisticReactionsRef = useRef(optimisticReactions);
   optimisticReactionsRef.current = optimisticReactions;
   const [optimisticDeletes, setOptimisticDeletes] = useState<Record<string, true>>({});
-  const agentTurnMarkers = useMemo(() => room.roomSurface?.latestAgentTurns ?? [], [room.roomSurface?.latestAgentTurns]);
+  const agentTurnMarkers = useMemo(() => roomSurface?.latestAgentTurns ?? [], [roomSurface?.latestAgentTurns]);
   const activeAgentTurns = useStable(useMemo(() => agentTurnMarkers.filter(isAgentTurnActive), [agentTurnMarkers]), sameElementRefs);
   const activeAgentTurn = activeAgentTurns[0];
 
   const visibleMessages = useMemo(
-    () => projectActiveTurnStream(unprojectedMessages, activeAgentTurns, room.isArchived).map((message) => {
+    () => projectActiveTurnStream(unprojectedMessages, activeAgentTurns, isArchived).map((message) => {
       const id = message.relayId ?? message.id;
       if (optimisticDeletes[id]) return { ...message, text: 'Deleting message…', deleted: true, isSystemNotice: true, systemEvent: undefined };
       const reactions = optimisticReactions[id];
       return reactions ? { ...message, reactions } : message;
     }),
-    [activeAgentTurns, optimisticDeletes, optimisticReactions, room.isArchived, unprojectedMessages],
+    [activeAgentTurns, optimisticDeletes, optimisticReactions, isArchived, unprojectedMessages],
   );
   const transcriptMessages = visibleMessages;
   const transcriptMessagesRef = useRef(transcriptMessages);
@@ -252,8 +259,8 @@ export function useChatWindowOwner({
   const immediatelyPrecedingVisibleMessageById = useStable(rawIndexes.preceding, sameMessageRefMap);
   const bylineOpeners = useStable(useMemo(() => transcriptBylineOpeners(visibleMessages), [visibleMessages]), sameStringSet);
   const { pendingCornerRequest, pendingTargetBranchProposal } = useMemo(
-    () => derivePendingRequests(combinedMessages, room.roomRepository),
-    [combinedMessages, room.roomRepository],
+    () => derivePendingRequests(combinedMessages, roomRepository),
+    [combinedMessages, roomRepository],
   );
 
   // Header & Thread header (Header B).
@@ -261,53 +268,52 @@ export function useChatWindowOwner({
     () => deriveChatHeader(room, roster.personProfileByPubkey, roster.agentByPubkey),
     [roster.agentByPubkey, roster.personProfileByPubkey, room],
   );
-  const cornerHeaderSource = useCornerHeaderItem(room.isCorner ? (room.parentChannelId ?? undefined) : undefined, room.decodedId, room.isArchived, room.roomClient);
+  const cornerHeaderSource = useCornerHeaderItem(isCorner ? (parentChannelId ?? undefined) : undefined, decodedId, isArchived, roomClient);
   const cornerAgentPubkey = useMemo(
-    () => resolveCornerViewAgentPubkey(unprojectedMessages, (pk) => roster.agentByPubkey.has(pk), room.roomSurface?.cornerOpenerAgentId),
-    [roster.agentByPubkey, room.roomSurface?.cornerOpenerAgentId, unprojectedMessages],
+    () => resolveCornerViewAgentPubkey(unprojectedMessages, (pk) => roster.agentByPubkey.has(pk), roomSurface?.cornerOpenerAgentId),
+    [roster.agentByPubkey, roomSurface?.cornerOpenerAgentId, unprojectedMessages],
   );
   const cornerOwnerDisplay = cornerAgentPubkey
     ? resolvePendingAgentDisplay(cornerAgentPubkey, roster.agentByPubkey.get(cornerAgentPubkey), participantsHydrated)
     : undefined;
   const cornerObjectiveText = useMemo(
-    () => cornerObjectiveItems({ ...(room.cornerTask ? { task: room.cornerTask } : {}), ...(room.resolvedChannelName ? { cornerName: room.resolvedChannelName } : {}) }).join(' '),
-    [room.cornerTask, room.resolvedChannelName],
+    () => cornerObjectiveItems({ ...(room.cornerTask ? { task: room.cornerTask } : {}), ...(resolvedChannelName ? { cornerName: resolvedChannelName } : {}) }).join(' '),
+    [room.cornerTask, resolvedChannelName],
   );
-  const hasCornerBrief = Boolean(room.roomSurface?.cornerBrief);
+  const hasCornerBrief = Boolean(roomSurface?.cornerBrief);
   const openCurrentBrief = useMemo(
-    () => (hasCornerBrief ? () => openPlace({ kind: 'brief', roomId: room.decodedId }, room.isDesktop) : undefined),
-    [hasCornerBrief, room.decodedId, room.isDesktop],
+    () => (hasCornerBrief ? () => openPlace({ kind: 'brief', roomId: decodedId }, isDesktop) : undefined),
+    [hasCornerBrief, decodedId, isDesktop],
   );
 
-  const recordedWorkItem = useRecordedWorkItem(room.roomSurface?.room.workspaceId, room.notificationMessageId ?? room.notificationTarget);
-  const cornersRecord = useRoomCornerRecord(room.isCorner ? room.parentChannelId : undefined);
-  const openingCornerRow = cornersRecord ? findRoomCornerRow(cornersRecord, room.decodedId) : undefined;
-  const openingCornerSummary = cornersRecord?.summary?.openCorners.find((c) => c.id === room.decodedId);
-  const threadVisibility = useTitleBlockVisibility(room.isCorner, store.positions);
+  const recordedWorkItem = useRecordedWorkItem(roomSurface?.room.workspaceId, notificationMessageId ?? notificationTarget);
+  const cornersRecord = useRoomCornerRecord(isCorner ? parentChannelId : undefined);
+  const openingCornerRow = cornersRecord ? findRoomCornerRow(cornersRecord, decodedId) : undefined;
+  const openingCornerSummary = cornersRecord?.summary?.openCorners.find((c) => c.id === decodedId);
+  const threadVisibility = useTitleBlockVisibility(isCorner, store.positions);
   const cachedThreadState = cornerHeaderSource?.state ?? openingCornerRow?.state ?? openingCornerSummary?.state;
   const threadReason = openingCornerRow?.reason ?? openingCornerSummary?.reason;
   const { activityState, workingAgentName } = useMemo(
     () => resolveThreadActivity({
-      roomSurface: room.roomSurface, isArchived: room.isArchived, cachedState: cachedThreadState,
+      roomSurface, isArchived, cachedState: cachedThreadState,
       cachedWorkingAgentName: openingCornerRow?.workingAgentName ?? openingCornerSummary?.workingAgentName,
       threadReason, openingAgentPubkey: openingCornerRow?.agent?.pubkey,
       headerReviewerAgentId: cornersRecord?.header?.room.reviewerAgentId,
       conversationIdentities, agentByPubkey: roster.agentByPubkey,
     }),
-    [cachedThreadState, conversationIdentities, cornersRecord?.header?.room.reviewerAgentId, openingCornerRow?.agent?.pubkey, openingCornerRow?.workingAgentName, openingCornerSummary?.workingAgentName, room.isArchived, room.roomSurface, roster.agentByPubkey, threadReason],
+    [cachedThreadState, conversationIdentities, cornersRecord?.header?.room.reviewerAgentId, openingCornerRow?.agent?.pubkey, openingCornerRow?.workingAgentName, openingCornerSummary?.workingAgentName, isArchived, roomSurface, roster.agentByPubkey, threadReason],
   );
   const threadHeaderData = useMemo(
     () => buildThreadHeaderData({
-      isCorner: room.isCorner, roomSurface: room.roomSurface, decodedId: room.decodedId,
-      resolvedChannelName: room.resolvedChannelName, isArchived: room.isArchived, cornerObjectiveText,
+      isCorner, roomSurface, decodedId, resolvedChannelName, isArchived, cornerObjectiveText,
       cachedState: cachedThreadState, threadReason,
-      parentName: room.roomSurface?.parent?.name ?? cornersRecord?.header?.room.name ?? null,
+      parentName: roomSurface?.parent?.name ?? cornersRecord?.header?.room.name ?? null,
       openingName: openingCornerRow?.corner.name ?? openingCornerSummary?.name ?? null,
       recordedWorkItem, activityState, workingAgentName,
     }),
-    [activityState, cachedThreadState, cornerObjectiveText, cornersRecord?.header?.room.name, openingCornerRow?.corner.name, openingCornerSummary?.name, recordedWorkItem, room.decodedId, room.isArchived, room.isCorner, room.resolvedChannelName, room.roomSurface, threadReason, workingAgentName],
+    [activityState, cachedThreadState, cornerObjectiveText, cornersRecord?.header?.room.name, openingCornerRow?.corner.name, openingCornerSummary?.name, recordedWorkItem, decodedId, isArchived, isCorner, resolvedChannelName, roomSurface, threadReason, workingAgentName],
   );
-  const prUrl = room.roomSurface?.cornerLifecycle?.pr?.url;
+  const prUrl = roomSurface?.cornerLifecycle?.pr?.url;
   const openPr = useMemo(
     () => prUrl ? () => void openExternalUrl(prUrl).catch(() => Modal.alert('Could not open pull request', 'Open the PR from GitHub instead.')) : undefined,
     [prUrl],
@@ -327,8 +333,7 @@ export function useChatWindowOwner({
   useSendConfirmationReceipts(pendingAck, setPendingAck, receivedSteer, setReceivedSteer, agentTurnMarkers, activeAgentTurn);
   const composerAck = useMemo<ComposerAckPresentation | null>(
     () => selectComposerAckPresentation({
-      isCorner: room.isCorner, activeTurns: agentTurnMarkers.filter(isAgentTurnActive),
-      viewerCanSend: room.roomSurface?.viewer.permissions.send,
+      isCorner, activeTurns: activeAgentTurns, viewerCanSend: roomSurface?.viewer.permissions.send,
       ...(activeAgentTurn?.agentPubkey ? { activeTurnPubkey: activeAgentTurn.agentPubkey } : {}),
       ...(activeAgentTurn ? {
         activeTurnGenerationId: activeAgentTurn.generationId,
@@ -336,17 +341,17 @@ export function useChatWindowOwner({
         activeTurnRequestId: activeAgentTurn.requestId, activeTurnAgentPubkey: activeAgentTurn.agentPubkey,
         ...(activeAgentTurn.requestedBy ? { activeTurnRequestedBy: activeAgentTurn.requestedBy } : {}),
       } : {}),
-      ...(room.viewerPubkey ? { viewerPubkey: room.viewerPubkey } : {}),
+      ...(viewerPubkey ? { viewerPubkey } : {}),
       ...(pendingAck ? { pendingAckSentAt: pendingAck.sentAt, externalHandles: pendingAck.externalHandles } : {}),
       ...(receivedSteer ? { receivedSteer } : {}),
       now: pendingAck?.sentAt ?? Date.now(), conversationIdentities, agentsByPubkey: roster.agentByPubkey,
     }),
-    [activeAgentTurn, agentTurnMarkers, conversationIdentities, pendingAck, receivedSteer, room.isCorner, room.roomSurface?.viewer.permissions.send, room.viewerPubkey, roster.agentByPubkey],
+    [activeAgentTurn, activeAgentTurns, conversationIdentities, pendingAck, receivedSteer, isCorner, roomSurface?.viewer.permissions.send, viewerPubkey, roster.agentByPubkey],
   );
   const [stoppingTurn, setStoppingTurn] = useState<{ agentPubkey: string; requestId: string; confirmed: boolean } | null>(null);
   const handleStopTurn = useCallback(async (stop: { agentPubkey: string; requestId: string }) => {
     setStoppingTurn({ ...stop, confirmed: false });
-    const stopped = await requestAgentTurnStop(room.decodedId, stop, room.readRoom);
+    const stopped = await requestAgentTurnStop(decodedId, stop, readRoom);
     if (stopped) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       setStoppingTurn((c) => (c?.requestId === stop.requestId && c.agentPubkey === stop.agentPubkey ? { ...c, confirmed: true } : c));
@@ -354,10 +359,10 @@ export function useChatWindowOwner({
     }
     setStoppingTurn((c) => (c?.requestId === stop.requestId && c.agentPubkey === stop.agentPubkey ? null : c));
     return false;
-  }, [room.decodedId, room.readRoom]);
+  }, [decodedId, readRoom]);
   const stoppingTurnStillActive = Boolean(stoppingTurn && (
     (activeAgentTurn?.requestId === stoppingTurn.requestId && activeAgentTurn.agentPubkey === stoppingTurn.agentPubkey) ||
-    agentTurnMarkers.some((t) => isAgentTurnActive(t) && t.requestId === stoppingTurn.requestId && t.agentPubkey === stoppingTurn.agentPubkey)
+    activeAgentTurns.some((t) => t.requestId === stoppingTurn.requestId && t.agentPubkey === stoppingTurn.agentPubkey)
   ));
   useEffect(() => { if (stoppingTurn && !stoppingTurnStillActive) setStoppingTurn(null); }, [stoppingTurn, stoppingTurnStillActive]);
   useEffect(() => {
@@ -365,12 +370,12 @@ export function useChatWindowOwner({
     let cancelled = false;
     const target = { agentPubkey: stoppingTurn.agentPubkey, requestId: stoppingTurn.requestId };
     const timer = setTimeout(() => {
-      void Promise.resolve().then(() => room.readRoom()).catch(() => undefined).finally(() => {
+      void Promise.resolve().then(() => readRoom()).catch(() => undefined).finally(() => {
         if (!cancelled) setStoppingTurn((c) => (c?.requestId === target.requestId && c.agentPubkey === target.agentPubkey ? null : c));
       });
     }, 2_000);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [stoppingTurn, stoppingTurnStillActive, room.readRoom]);
+  }, [stoppingTurn, stoppingTurnStillActive, readRoom]);
   const stoppingThisTurn = Boolean(stoppingTurn && composerAck?.stop && stoppingTurn.requestId === composerAck.stop.requestId && stoppingTurn.agentPubkey === composerAck.stop.agentPubkey);
 
   const [settledTurn, setSettledTurn] = useState<{ line: string } | null>(null);
@@ -417,8 +422,8 @@ export function useChatWindowOwner({
   const forwardStatusLine =
     store.jump?.status === 'missing' ? <LedgerHistoryLine text="That message is no longer available" />
     : store.newerStatus === 'loading' ? <LedgerHistoryLine text="Loading later messages…" /> : null;
-  const transcriptForwardLine = room.isCorner
-    ? <><TranscriptLine><WorkflowRunCard roomId={room.decodedId} /></TranscriptLine>{forwardStatusLine}</>
+  const transcriptForwardLine = isCorner
+    ? <><TranscriptLine><WorkflowRunCard roomId={decodedId} /></TranscriptLine>{forwardStatusLine}</>
     : forwardStatusLine;
   const transcriptHistoryLine = store.status === 'loading' ? <LedgerHistoryLine text="Loading earlier messages…" /> : null;
 
@@ -433,8 +438,8 @@ export function useChatWindowOwner({
 
   const transcriptWindowIdRef = useRef(store.windowId);
   transcriptWindowIdRef.current = store.windowId;
-  const sendPreviewRef = useRef(room.sendPreview);
-  sendPreviewRef.current = room.sendPreview;
+  const sendPreviewRef = useRef(sendPreview);
+  sendPreviewRef.current = sendPreview;
   const phoneRowKey = useCallback((rowId: string) => `${transcriptWindowIdRef.current}:${sendPreviewRef.current.key(rowId)}`, []);
 
   const activeControllerRef = useRef<ReturnType<typeof useDesktopTranscriptScroll>['controller'] | null>(null);
@@ -444,13 +449,13 @@ export function useChatWindowOwner({
     discVisible: newestJumpDiscShown, badgeCount: newMessageBadgeCount,
     hasObservedVisibility: newMessageHasObservedVisibility, observeVisibleMessages, observeTailPinned,
   } = useNewMessageControl({
-    unreadLine, roomId: room.decodedId, queueableMessages: arrivalMessages,
+    unreadLine, roomId: decodedId, queueableMessages: arrivalMessages,
     arrivingIds: transcriptArrivalObservation.arrivingIds, newestMessageId: newestArrivalMessageId,
     isPinnedToTail: () => !anchoredSegmentActive && Boolean(activeControllerRef.current?.isPinnedToTail()),
   });
 
-  const messageAnchorIdRef = useRef(room.messageAnchorId);
-  messageAnchorIdRef.current = room.messageAnchorId;
+  const messageAnchorIdRef = useRef(messageAnchorId);
+  messageAnchorIdRef.current = messageAnchorId;
   const observeVisibleTranscriptMessages = useCallback(
     ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[] }) => {
       const visibleRows = viewableItems.filter((t) => t.isViewable).map((t) => t.item);
@@ -458,24 +463,23 @@ export function useChatWindowOwner({
       if (sourceId && visibleRows.some((r) => messageBoundaryIds(r).includes(sourceId))) {
         console.info(`[TRANSCRIPT TARGET VISIBLE] ${sourceId}`);
       }
-      observeArtifactRows(room.decodedId, visibleRows.flatMap(messageBoundaryIds));
+      observeArtifactRows(decodedId, visibleRows.flatMap(messageBoundaryIds));
       store.positions.observeVisibleRows(visibleRows);
       observeVisibleMessages(visibleRows);
-      room.advanceReadCursor(chronologicalMessagesRef.current, visibleRows);
+      advanceReadCursor(chronologicalMessagesRef.current, visibleRows);
       activeControllerRef.current?.observeVisibleRows(visibleRows);
     },
-    [observeVisibleMessages, room.advanceReadCursor, room.decodedId, store.positions],
+    [observeVisibleMessages, advanceReadCursor, decodedId, store.positions],
   );
 
   const sharedScrollProps = {
-    decodedId: room.decodedId, firstUnreadMessageId: room.firstUnreadMessageId, messageAnchorId: room.messageAnchorId,
-    notificationMessageId: room.notificationMessageId, notificationResponseId: room.notificationResponseId,
-    notificationTarget: room.notificationTarget, transcriptMessages, transcriptMessagesRef, foldedMessages,
+    decodedId, firstUnreadMessageId, messageAnchorId, notificationMessageId, notificationResponseId,
+    notificationTarget, transcriptMessages, transcriptMessagesRef, foldedMessages,
     transcriptHostIdsRef, transcriptJump: store.jump, transcriptFillStatus: store.fillStatus,
-    visibleMessageCount: store.visibleMessageCount, anchoredSegmentActive, roomClient: room.roomClient,
-    cacheViewerPubkey: room.cacheViewerPubkey, roomSurface: room.roomSurface, jumpToTranscriptMessage: store.jumpTo,
+    visibleMessageCount: store.visibleMessageCount, anchoredSegmentActive, roomClient,
+    cacheViewerPubkey, roomSurface, jumpToTranscriptMessage: store.jumpTo,
     loadLatestTranscriptMessages: store.loadLatest, loadOlderTranscriptMessages, revealTranscriptThrough: store.revealThrough,
-    endTranscriptJump: store.endJump, fillTranscript: store.fill, liveDraftStore: room.liveDraftStore,
+    endTranscriptJump: store.endJump, fillTranscript: store.fill, liveDraftStore,
     voiceCallId: room.voice.call?.id ?? null, observeTailPinned, raiseSourceLandingFlash, raiseArrivalFlash,
     tailPinThreshold: TAIL_PIN_THRESHOLD,
   };
@@ -511,18 +515,18 @@ export function useChatWindowOwner({
     syncTimer();
     const unsubscribe = scrollController.subscribeState?.(syncTimer);
     return () => { unsubscribe?.(); if (timer !== null) clearTimeout(timer); };
-  }, [anchoredSegmentActive, foldedMessages, room.decodedId, scrollController, store.compactVisibleCount, store.windowId, unprojectedMessages.length]);
+  }, [anchoredSegmentActive, foldedMessages, decodedId, scrollController, store.compactVisibleCount, store.windowId, unprojectedMessages.length]);
 
   useFocusEffect(
     useCallback(() => {
-      if (anchoredSegmentActive || !room.isFocused()) return;
+      if (anchoredSegmentActive || !isFocused()) return;
       const chronological = chronologicalMessagesRef.current;
       const report = pinnedTailReadReport(chronological, {
         pinnedToTail: scrollController.isPinnedToTail(), landing: scrollController.isLanding(),
         hasObservedVisibility: newMessageHasObservedVisibility,
       });
-      if (report.length) room.advanceReadCursor(chronological, report);
-    }, [anchoredSegmentActive, newMessageHasObservedVisibility, newestTranscriptMessageId, room.advanceReadCursor, room.isFocused, scrollController, visibleMessages]),
+      if (report.length) advanceReadCursor(chronological, report);
+    }, [anchoredSegmentActive, newMessageHasObservedVisibility, newestTranscriptMessageId, advanceReadCursor, isFocused, scrollController, visibleMessages]),
   );
 
   const handleOpenCode = useArtifactReturn({

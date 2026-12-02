@@ -92,9 +92,9 @@ import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-mess
 import {
   buildMessagePresentation,
   buildPendingMessageContext,
-  renderTranscriptMessage,
   resolvePillIdentityFor,
-} from './ChatTranscriptRow';
+} from './ChatTranscriptPresentation';
+import { renderTranscriptMessage } from './ChatTranscriptRow';
 import { foldTranscriptRows } from '@/buzz/room-message-store';
 
 function useTestMessageActions(inputs: any) {

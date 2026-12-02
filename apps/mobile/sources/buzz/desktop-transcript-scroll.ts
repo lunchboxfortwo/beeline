@@ -81,28 +81,13 @@ export function useDesktopTranscriptScroll(
   const pendingNotificationKey =
     notificationId ? `${notificationResponseId ?? notificationId}:${notificationId}` : null;
 
-  const latestRef = useRef({
-    foldedMessages,
-    transcriptJump,
-    revealTranscriptThrough,
-    endTranscriptJump,
-    raiseSourceLandingFlash,
-    raiseArrivalFlash,
-    landingFlashesArrival,
-    messageAnchorId,
-    pendingNotificationKey,
-  });
-  latestRef.current = {
-    foldedMessages,
-    transcriptJump,
-    revealTranscriptThrough,
-    endTranscriptJump,
-    raiseSourceLandingFlash,
-    raiseArrivalFlash,
-    landingFlashesArrival,
-    messageAnchorId,
-    pendingNotificationKey,
+  const latest = {
+    foldedMessages, transcriptJump, revealTranscriptThrough, endTranscriptJump,
+    raiseSourceLandingFlash, raiseArrivalFlash, landingFlashesArrival,
+    messageAnchorId, pendingNotificationKey,
   };
+  const latestRef = useRef(latest);
+  latestRef.current = latest;
 
   const captureAnchorRef = useRef<() => void>(() => {});
 

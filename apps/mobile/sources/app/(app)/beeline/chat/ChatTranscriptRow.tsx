@@ -16,7 +16,6 @@ import {
 } from '@/components/buzz/TranscriptPills';
 import type { TranscriptSender } from '@/ui/screens/transcript/TranscriptLine';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { continuedSpeakerIds, ledgerSpeakerKey } from '@/buzz/ledger-attribution';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { openAppSignIn } from '@/buzz/app-sign-in';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
@@ -26,28 +25,12 @@ import {
   replyPreviewTarget,
   type MessageReplyDisplayTarget,
 } from '@/buzz/message-reply';
-import {
-  archiveActionPresentation,
-  liveCardPresentation,
-  messageRosterPresentation,
-  type RoomMessagePresentation,
-  type RoomMessageRenderContext,
-} from '@/buzz/room-message-cell';
+import type { RoomMessageRenderContext } from '@/buzz/room-message-cell';
 import { hasCardBody, isHiddenSystemLine, isPillMessage } from '@/buzz/transcript-pills';
 import { transcriptCardAuthor, type TranscriptCardAuthor } from '@/buzz/transcript-card-author';
-import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
 import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/transport/monolith-operation';
 import type { ChannelReferenceTarget } from '@/buzz/channel-reference';
 import type { MessageReactionEmoji } from '@beeline/api-contract/phone';
-import {
-  EmptyLedgerState,
-  cornerNeedsStarter,
-  type EmptyLedgerStarterPrompt,
-} from '@/components/buzz/EmptyLedgerState';
-import {
-  RoomReviewerAutoMergeNotice,
-  RoomReviewerSurfaceNotice,
-} from '@/components/buzz/RoomReviewerActions';
 import { RepositoryOnboardingCard } from './RepositoryOnboardingCard';
 import type { ChatRoomOwner } from './useChatRoomOwner';
 import type { ChatWindowOwner } from './useChatWindowOwner';
@@ -67,7 +50,26 @@ import {
   SwipeToReply,
 } from './RoomMessageVariants';
 import { durableFactLine, rosterAgent } from './chat-surface-values';
-import type { ChatPersonProfile } from './chat-roster';
+
+export type TranscriptRowRoomSlice = Pick<
+  ChatRoomOwner,
+  | 'decodedId' | 'activeCommunityId' | 'cacheViewerPubkey' | 'desktopExperience'
+  | 'isCorner' | 'isDirectMessage' | 'isReadOnlyDirectMessage' | 'isArchived'
+  | 'viewerIsAgent' | 'canManageWorkspace' | 'channelReferenceIndex' | 'roomRepository'
+  | 'outbox' | 'permissionActionId' | 'grantActionId' | 'choiceActionId'
+  | 'connectorOfferActionId' | 'appSignInActionId' | 'targetBranchActionId'
+  | 'targetBranchNotice' | 'setConnectorOfferActionId' | 'setAppSignInActionId'
+  | 'setTargetBranchActionId' | 'openCorner' | 'openWorkbench' | 'continueConnectorOffer'
+  | 'handleAcceptConnectorOffer' | 'handleGrantDecision' | 'handleOpenProfile'
+  | 'handleCopyLedgerMessage' | 'handleOpenGitHubEvent' | 'handleOpenSystemIdentity'
+>;
+
+export type TranscriptRowWindowSlice = Pick<
+  ChatWindowOwner,
+  | 'roomName' | 'roomParticipants' | 'participantsHydrated' | 'agentByPubkey'
+  | 'personProfileByPubkey' | 'openCurrentBrief' | 'handleOpenCode'
+  | 'handleOpenMessageSource' | 'dismissComposerKeyboard'
+>;
 
 export type TranscriptRowExtras = {
   resolvePillIdentity: PillIdentityResolver;
@@ -88,55 +90,26 @@ export type TranscriptRowExtras = {
   handleCornerProposalDecision: (message: ChatDisplayMessage, decision: 'open' | 'cancel') => void;
 };
 
-export function resolvePillIdentityFor(
-  id: string,
-  name: string,
-  kind: 'human' | 'agent' | undefined,
-  agentByPubkey: ReadonlyMap<string, AgentPresentation>,
-  personProfileByPubkey: ReadonlyMap<string, ChatPersonProfile>,
-): ReturnType<PillIdentityResolver> {
-  if (id === SYSTEM_IDENTITY_PUBKEY) return { kind: 'system', name: 'Beeline' };
-  const agent = agentByPubkey.get(id);
-  if (agent || (kind === 'agent' && !personProfileByPubkey.has(id))) {
-    return {
-      kind: 'agent',
-      seed: id,
-      name: agent?.displayName || name,
-      ...(agent?.face ? { face: agent.face } : {}),
-      ...(agent?.avatar ? { avatarUrl: agent.avatar } : {}),
-    };
-  }
-  const person = personProfileByPubkey.get(id);
-  return {
-    kind: 'human',
-    seed: id,
-    name: person?.name || name,
-    ...(person?.face ? { face: person.face } : {}),
-    ...(person?.avatar ? { avatarUrl: person.avatar } : {}),
-  };
-}
+const pick = <T,>(a: T | undefined, b: T): T => (a === undefined ? b : a);
 
 export function renderTranscriptMessage(
   item: ChatDisplayMessage,
   ctx: RoomMessageRenderContext,
-  room: ChatRoomOwner,
-  win: ChatWindowOwner,
+  room: TranscriptRowRoomSlice,
+  win: TranscriptRowWindowSlice,
   ex: TranscriptRowExtras,
 ) {
   let ownsReplyGesture = false;
   const renderContent = () => {
     const rowViewer = ctx.viewerIsAgent ?? room.viewerIsAgent;
     const rowManage = ctx.canManageWorkspace ?? room.canManageWorkspace;
-    const rowPermission = ctx.permissionActionId !== undefined ? ctx.permissionActionId : room.permissionActionId;
-    const rowGrant = ctx.grantActionId !== undefined ? ctx.grantActionId : room.grantActionId;
-    const rowChoice = ctx.choiceActionId !== undefined ? ctx.choiceActionId : room.choiceActionId;
-    const rowConnector =
-      ctx.connectorOfferActionId !== undefined ? ctx.connectorOfferActionId : room.connectorOfferActionId;
-    const rowAppSignIn =
-      ctx.appSignInActionId !== undefined ? ctx.appSignInActionId : room.appSignInActionId;
-    const rowBranchAction =
-      ctx.targetBranchActionId !== undefined ? ctx.targetBranchActionId : room.targetBranchActionId;
-    const rowBranch = ctx.targetBranch !== undefined ? ctx.targetBranch : room.roomRepository?.targetBranch;
+    const rowPermission = pick(ctx.permissionActionId, room.permissionActionId);
+    const rowGrant = pick(ctx.grantActionId, room.grantActionId);
+    const rowChoice = pick(ctx.choiceActionId, room.choiceActionId);
+    const rowConnector = pick(ctx.connectorOfferActionId, room.connectorOfferActionId);
+    const rowAppSignIn = pick(ctx.appSignInActionId, room.appSignInActionId);
+    const rowBranchAction = pick(ctx.targetBranchActionId, room.targetBranchActionId);
+    const rowBranch = pick(ctx.targetBranch, room.roomRepository?.targetBranch);
     const rosterFromProps = ctx.participantsHydrated !== undefined;
     const rowHydrated = rosterFromProps ? ctx.participantsHydrated! : win.participantsHydrated;
     const profileName = rosterFromProps
@@ -614,133 +587,5 @@ export function renderTranscriptMessage(
     >
       {content}
     </SwipeToReply>
-  );
-}
-
-export function buildMessagePresentation(
-  item: ChatDisplayMessage,
-  room: ChatRoomOwner,
-  win: ChatWindowOwner,
-  failureGroups: ReadonlyMap<string, readonly string[]>,
-  cornerProposalAction: { messageId: string; decision: 'open' | 'cancel' } | null,
-): RoomMessagePresentation {
-  return {
-    desktopLayout: room.isDesktop,
-    firstBylineOfDay: win.bylineOpeners.has(item.id),
-    untaggedHint: room.hintMessageIds.has(item.id),
-    deliveryFailed: room.outbox.failedIds.has(item.id),
-    sendState: room.outbox.states?.get(item.id),
-    sendFailureIds: failureGroups.get(item.id),
-    cornerProposalAnswer: win.answerByMessageId.get(item.relayId ?? item.id) ?? null,
-    cornerProposalAction:
-      cornerProposalAction?.messageId === item.id ? cornerProposalAction.decision : null,
-    ...liveCardPresentation(item, {
-      permissionActionId: room.permissionActionId,
-      grantActionId: room.grantActionId,
-      choiceActionId: room.choiceActionId,
-      connectorOfferActionId: room.connectorOfferActionId,
-      appSignInActionId: room.appSignInActionId,
-      targetBranchActionId: room.targetBranchActionId,
-      targetBranchNotice: room.targetBranchNotice,
-      targetBranch: room.roomRepository?.targetBranch,
-      canManageWorkspace: room.canManageWorkspace,
-      viewerIsAgent: room.viewerIsAgent,
-    }),
-    ...messageRosterPresentation(
-      item,
-      {
-        participantsHydrated: win.participantsHydrated,
-        personByPubkey: win.personProfileByPubkey,
-        agentByPubkey: win.agentByPubkey,
-        agentModelByPubkey: win.agentProfileModelByPubkey,
-        roleByPubkey: win.speakerRoleByPubkey,
-        participants: win.roomParticipants,
-      },
-      item.replyToId ? win.visibleMessageById.get(item.replyToId) : undefined,
-    ),
-    ...archiveActionPresentation(item, {
-      roomArchived: room.isArchived,
-      cornerSwipeOffered: !room.isDirectMessage && !room.viewerIsAgent,
-      cornerProposalOffered: !room.isCorner && !room.viewerIsAgent && !room.isReadOnlyDirectMessage,
-    }),
-    channelReferenceKey: room.channelReferenceKey,
-  };
-}
-
-export function buildPendingMessageContext(
-  item: ChatDisplayMessage,
-  visibleMessages: readonly ChatDisplayMessage[],
-  knownAgentPubkeys: ReadonlySet<string>,
-) {
-  const preceding = visibleMessages.at(-1);
-  const pair = preceding ? [preceding, item] : [item];
-  return {
-    immediatelyPrecedingMessage: preceding,
-    continued: continuedSpeakerIds(
-      pair.map((message) => ({
-        id: message.id,
-        speaker: ledgerSpeakerKey(message, knownAgentPubkeys),
-        isMachine: message.isAgentActivity,
-        hasReplyReference: Boolean(message.replyToId),
-      })),
-    ).has(item.id),
-  };
-}
-
-export function renderChatEmptyLedger(
-  room: ChatRoomOwner,
-  win: ChatWindowOwner,
-  {
-    onStartCornerMessage,
-    onFocusComposer,
-    starterPrompts,
-    starterIntro,
-  }: {
-    onStartCornerMessage: () => void;
-    onFocusComposer: () => void;
-    starterPrompts: EmptyLedgerStarterPrompt[] | null | undefined;
-    starterIntro: string | undefined;
-  },
-) {
-  if (!room.roomSurface) return null;
-  const showEmptyLedger = room.isCorner
-    ? !room.viewerIsAgent && cornerNeedsStarter(win.transcriptMessages)
-    : win.transcriptMessages.length === 0;
-  const reviewerNoticeEligible =
-    room.canManageWorkspace && !room.isCorner && Boolean(room.roomSurface.room.reviewerAgentId);
-  const showReviewerNotice = reviewerNoticeEligible && room.roomRepository?.allowAutoMerge === true;
-  const reserveReviewerNotice = reviewerNoticeEligible && win.transcriptMessages.length === 0;
-  return (
-    <>
-      {reserveReviewerNotice && !showReviewerNotice ? (
-        <YStack
-          opacity={0}
-          aria-hidden
-          importantForAccessibility="no-hide-descendants"
-          pointerEvents="none"
-        >
-          <RoomReviewerAutoMergeNotice visible surface testID="room-reviewer-notice-space" />
-        </YStack>
-      ) : (
-        <RoomReviewerSurfaceNotice
-          allowAutoMerge={room.roomRepository?.allowAutoMerge}
-          canManage={room.canManageWorkspace}
-          isCorner={room.isCorner}
-          reviewerAgentId={room.roomSurface.room.reviewerAgentId}
-        />
-      )}
-      {showEmptyLedger ? (
-        <YStack flexGrow={1}>
-          <EmptyLedgerState
-            variant={win.emptyLedgerVariant}
-            name={room.isDirectMessage ? win.displayRoomName : room.isCorner ? undefined : win.roomName}
-            agentHandle={room.isCorner ? win.firstRoomAgent?.handle : undefined}
-            onPress={room.isCorner ? onStartCornerMessage : onFocusComposer}
-            starterPrompts={starterPrompts}
-            starterIntro={starterIntro}
-          />
-        </YStack>
-      ) : null}
-    </>
   );
 }

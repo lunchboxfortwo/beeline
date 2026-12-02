@@ -1,5 +1,4 @@
 import React from 'react';
-import { Share } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
@@ -24,7 +23,6 @@ import {
   resolveCornerFromList,
   type ChannelReferenceTarget,
 } from '@/buzz/channel-reference';
-import { openChatMessageLink } from '@/buzz/message-link';
 import { copyEntireTurn } from '@/buzz/message-copy';
 import { storeTempText } from '@/sync/persistence';
 import { openExternalUrl } from '@/utils/open-external-url';
@@ -43,38 +41,14 @@ import {
   stageCornerComposerDraft,
 } from '@/buzz/message-corner-forward';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
-import { installRepositoryCandidate } from '@/buzz/install-repository-candidate';
-import {
-  readGitHubAccess,
-  updateGitHubAccess,
-  writeGitHubAccess,
-  type GitHubInstallationAccess,
-} from '@/buzz/github-access-surface';
-type GitHubAccessScope = Parameters<typeof readGitHubAccess>[1];
-import {
-  GITHUB_REPOSITORY_SELECTION_INSTRUCTION,
-  githubRepositoryLinkagePlan,
-  type RepoCandidate,
-  type RoomRepository,
-} from '@/buzz/room-repo-picker';
-import { ownerGrantShareMessage, type OwnerGrantNeeded } from '@/components/buzz/OwnerGrantNeededCard';
-import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/transport/monolith-operation';
-import { connectorOfferCeremonyRoute } from '@/buzz/connector-offer-ceremony';
+import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import type { MonolithRigTransport, RoomViewClient as RoomClient } from '@/sync/transport';
-import type { PollDraft } from '@/components/buzz/CreatePollSheet';
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>;
 
-export type RoomRepoAccessIssue = {
-  fullName: string;
-  reason: 'revoked' | 'not_granted';
-  installationId?: number;
-};
-
 export type ChatRoomActionContext = {
   decodedId: string;
-  isDesktop: boolean;
   desktopExperience: boolean;
   isCorner: boolean;
   isArchived: boolean;
@@ -87,15 +61,11 @@ export type ChatRoomActionContext = {
   activeCommunityId: string | null;
   cacheViewerPubkey: string;
   chatListKey: ChatListKey | null;
-  githubScope: GitHubAccessScope | null;
   navigation: { getState(): { routes?: unknown[] } | undefined };
   roomSurface: RoomView | null;
   roomClient: RoomClient | null;
   transport: MonolithRigTransport | null;
   liveDraftStore: { setActive(active: boolean): void };
-  roomRepository: RoomRepository | null;
-  roomRepoAccessIssue: RoomRepoAccessIssue | null;
-  openCornerCount: number;
   pushMuted: boolean;
   pushMuteWorking: boolean;
   roomLifecycleBusy: boolean;
@@ -103,27 +73,14 @@ export type ChatRoomActionContext = {
   renameDraft: string;
   renameTextDraft: { capture(clear?: boolean): () => void; initialize(value: string): void };
   forwardCornerPrompt: ChatDisplayMessage | null;
-  roomRepoBusy: boolean;
-  createPollBusy: boolean;
-  grantActionId: string | null;
-  choiceActionId: string | null;
-  connectorOfferActionId: string | null;
-  targetBranchActionId: string | null;
   openingRandomCorner: { current: boolean };
-  uncoveredOwnersRef: { current: Set<string> };
   openDesktopCorner: (roomId: string, cornerId: string) => void;
   readRoom: () => void;
-  applyRoomName: (name: string, expected?: string) => void;
-  applyRoomRepositoryResult: (published: any) => void;
-  clearRoomRepository: () => void;
-  handleAddGitHubAccount: () => Promise<void> | void;
-  handleManageGitHubInstallation: (installation: GitHubInstallationAccess) => Promise<void> | void;
+  applyRoomName: (name: string, previous?: string) => void;
   setPushMuted: Setter<boolean>;
   setPushMuteWorking: Setter<boolean>;
   setMembershipError: Setter<string | null>;
   setRoomActionsVisible: (visible: boolean) => void;
-  setDmActionsVisible: Setter<boolean>;
-  setCornerActionsVisible: Setter<boolean>;
   setParticipantPickerVisible: Setter<boolean>;
   setAgentConnectVisible: Setter<boolean>;
   setRoomLifecycleBusy: Setter<boolean>;
@@ -131,54 +88,16 @@ export type ChatRoomActionContext = {
   setRenameBusy: Setter<boolean>;
   setRenameError: Setter<string | null>;
   setForwardCornerPrompt: Setter<ChatDisplayMessage | null>;
-  setRoomRepoListLoading: Setter<boolean>;
-  setRoomRepoError: Setter<string | null>;
-  setRoomRepoNotice: Setter<string | null>;
-  setRoomRepoBusy: Setter<boolean>;
-  setShowRoomRepoPicker: Setter<boolean>;
-  setCornerOpenRepoPrompt: Setter<boolean>;
-  setOwnerGrant: Setter<OwnerGrantNeeded | null>;
-  setRoomRepoAccessIssue: Setter<RoomRepoAccessIssue | null>;
-  setPermissionActionId: Setter<string | null>;
-  setGrantActionId: Setter<string | null>;
-  setChoiceActionId: Setter<string | null>;
-  setConnectorOfferActionId: Setter<string | null>;
-  setTargetBranchActionId: Setter<string | null>;
-  setTargetBranchNotice: Setter<{ proposalId: string; text: string } | null>;
-  setCreatePollBusy: Setter<boolean>;
-  setCreatePollVisible: Setter<boolean>;
 };
 
 /**
- * Pure non-hook factory for all imperative room/corner/repo/card/navigation
- * actions. Reads latest render state via `ref.current`, keeping every handler
- * referentially stable without `useCallback` dependency-array bloat.
+ * Room navigation, corner creation/forwarding, rename, mute, and lifecycle
+ * imperative actions owned 1:1 by `useChatRoomOwner`.
  */
 export function createChatRoomActions(ref: { current: ChatRoomActionContext }) {
   let openingChannelReference: string | null = null;
   let openingMention: string | null = null;
   let closeCornerPending = false;
-
-  const openConnectorOfferCeremony = (
-    offerId: string,
-    connectorType: string,
-    pairedConnectorId: string,
-    roomId: string,
-    directSignIn = false,
-  ) => {
-    const s = ref.current;
-    router.push(
-      connectorOfferCeremonyRoute({
-        workspaceId: s.activeCommunityId ?? '',
-        viewerId: s.cacheViewerPubkey,
-        roomId,
-        offerId,
-        connectorType,
-        pairedConnectorId,
-        directSignIn,
-      }) as Href,
-    );
-  };
 
   const handleBack = () => {
     const s = ref.current;
@@ -325,79 +244,11 @@ export function createChatRoomActions(ref: { current: ChatRoomActionContext }) {
     }
   };
 
-  const loadRoomRepoPicker = async (refresh = false) => {
-    const s = ref.current;
-    if (!s.transport || !s.activeCommunityId || !s.githubScope) return;
-    s.setRoomRepoListLoading(true);
-    try {
-      const access = await readGitHubAccess(s.transport, s.githubScope, refresh);
-      s.setRoomRepoError(
-        access.githubReconnectNeeded
-          ? 'GitHub sign-in expired — reconnect GitHub in Settings to see new repositories.'
-          : null,
-      );
-    } catch (error) {
-      if (refresh) throw error;
-      const { candidates } = await s.transport.workspaceGitHubAccess();
-      await writeGitHubAccess(s.githubScope, {
-        installed: false,
-        candidates,
-        installations: [],
-        githubReconnectNeeded: false,
-      });
-    } finally {
-      s.setRoomRepoListLoading(false);
-    }
-  };
-
-  const applyRoomRepository = async (input: RepoCandidate) => {
-    const s = ref.current;
-    if (!s.transport || !input.remote || s.roomRepoBusy) return;
-    s.setRoomRepoBusy(true);
-    s.setRoomRepoError(null);
-    try {
-      const installed = await installRepositoryCandidate(
-        input,
-        `/beeline/chat/${encodeURIComponent(s.decodedId)}`,
-      );
-      if (!installed?.remote) return;
-      input = installed;
-      if (!input.githubInstallationId) {
-        const access = await s.transport.githubRepositoryAccess(input.name).catch(() => undefined);
-        if (access && access.accessible === false && access.reason !== 'revoked') {
-          s.uncoveredOwnersRef.current.add(input.name.split('/')[0]?.toLowerCase() ?? '');
-          if (access.installUrl) {
-            s.setOwnerGrant({ repository: input.name, installUrl: access.installUrl });
-            return;
-          }
-        }
-      }
-      const published = await s.transport.roomRepositorySet(s.decodedId, {
-        key: input.key,
-        name: input.name,
-        remote: installed.remote,
-        ...(input.githubInstallationId ? { githubInstallationId: input.githubInstallationId } : {}),
-        ...(input.defaultBranch ? { targetBranch: input.defaultBranch } : {}),
-        ...(s.activeCommunityId ? { communityId: s.activeCommunityId } : {}),
-      });
-      s.applyRoomRepositoryResult(published);
-      s.setShowRoomRepoPicker(false);
-      s.setCornerOpenRepoPrompt(false);
-      s.setOwnerGrant(null);
-    } catch (err) {
-      s.setRoomRepoError(appErrorCopy(err, 'Could not link repo.'));
-    } finally {
-      s.setRoomRepoBusy(false);
-    }
-  };
-
   return {
     handleBack,
     handleOpenChannelReference,
     handleOpenRandomCorner,
     confirmForwardToNewCorner,
-    loadRoomRepoPicker,
-    applyRoomRepository,
     togglePushMute: async () => {
       const s = ref.current;
       if (s.pushMuteWorking) return;
@@ -599,284 +450,6 @@ export function createChatRoomActions(ref: { current: ChatRoomActionContext }) {
       void Haptics.selectionAsync();
       s.setForwardCornerPrompt(message);
     },
-    loadRoomRepoChoice: async () => {
-      const s = ref.current;
-      if (!s.transport || !s.activeCommunityId) return;
-      s.setRoomRepoError(null);
-      try {
-        await loadRoomRepoPicker(true);
-      } catch {
-        s.setRoomRepoError('Could not load repos. Try again.');
-      }
-    },
-    handleAskOwnerGrant: async (fullName: string) => {
-      const s = ref.current;
-      if (!s.transport) return;
-      s.setOwnerGrant(null);
-      const access = await s.transport.githubRepositoryAccess(fullName).catch(() => undefined);
-      s.uncoveredOwnersRef.current.add(fullName.split('/')[0]?.toLowerCase() ?? '');
-      if (access?.installUrl) {
-        s.setOwnerGrant({ repository: fullName, installUrl: access.installUrl });
-        void Share.share({
-          message: ownerGrantShareMessage({ repository: fullName, installUrl: access.installUrl }),
-        });
-        return;
-      }
-      s.setRoomRepoNotice(
-        access?.accessible
-          ? `${fullName} is already available below.`
-          : `Could not confirm GitHub coverage for ${fullName}. Try again once the owner has installed the app.`,
-      );
-    },
-    handleCreateGitHubRepository: async (installationId: number, name: string) => {
-      const s = ref.current;
-      if (!s.transport) return;
-      s.setRoomRepoError(null);
-      try {
-        const candidate = await s.transport.githubRepositoryCreate({
-          installationId,
-          name,
-          private: true,
-        });
-        if (s.githubScope) {
-          await updateGitHubAccess(s.githubScope, (current) => ({
-            ...current,
-            candidates: [...current.candidates, candidate],
-          }));
-        }
-        await applyRoomRepository(candidate);
-      } catch (err) {
-        s.setRoomRepoError(appErrorCopy(err, 'Could not create repo.'));
-        throw err;
-      }
-    },
-    handleUnlinkRoomRepository: async () => {
-      const s = ref.current;
-      if (!s.transport || !s.roomRepository || s.roomRepoBusy) return;
-      const confirmed = await Modal.confirm(
-        `Unlink ${s.roomRepository.binding.name}?`,
-        s.openCornerCount > 0
-          ? `This ${ROOM_LABEL} becomes chat-only. Open ${CORNER_LABEL}s keep their copies of the repo; messages and history are untouched.`
-          : `This ${ROOM_LABEL} becomes chat-only. Messages and history are untouched.`,
-        { cancelText: 'Cancel', confirmText: 'Unlink repo', destructive: true },
-      );
-      if (!confirmed) return;
-      s.setRoomRepoBusy(true);
-      s.setRoomRepoError(null);
-      try {
-        await s.transport.roomRepositoryRemove(s.decodedId);
-        s.clearRoomRepository();
-        s.setShowRoomRepoPicker(false);
-      } catch {
-        s.setRoomRepoError('Could not unlink the repository.');
-      } finally {
-        s.setRoomRepoBusy(false);
-      }
-    },
-    handleReconnectRoomRepository: async () => {
-      const s = ref.current;
-      if (!s.roomRepoAccessIssue || !s.transport || !s.githubScope) return;
-      s.setRoomRepoError(null);
-      s.setRoomRepoNotice('Refreshing repositories…');
-      let candidates: RepoCandidate[];
-      let installations: GitHubInstallationAccess[];
-      try {
-        const access = await readGitHubAccess(s.transport, s.githubScope, true);
-        candidates = access.candidates;
-        installations = access.installations;
-        s.setRoomRepoNotice(null);
-      } catch {
-        s.setRoomRepoNotice(null);
-        s.setRoomRepoError('Could not refresh repositories. Return to Beeline and try again.');
-        return;
-      }
-      const plan = githubRepositoryLinkagePlan(s.roomRepoAccessIssue.fullName, candidates, installations);
-      if (plan.kind === 'available') {
-        s.setRoomRepoAccessIssue(null);
-        s.setCornerOpenRepoPrompt(false);
-        return;
-      }
-      const confirmed = await Modal.confirm(
-        'Choose repositories on GitHub',
-        GITHUB_REPOSITORY_SELECTION_INSTRUCTION,
-        { cancelText: 'Cancel', confirmText: 'Continue to GitHub' },
-      );
-      if (!confirmed) return;
-      if (plan.kind === 'manage') void s.handleManageGitHubInstallation(plan.installation);
-      else void s.handleAddGitHubAccount();
-    },
-    handleWritePermission: async (message: ChatDisplayMessage, decision: 'allow' | 'deny') => {
-      const s = ref.current;
-      const p = message.writePermission;
-      if (
-        !s.transport ||
-        !p ||
-        !p.repository ||
-        p.status !== 'pending' ||
-        s.viewerIsAgent ||
-        (p.purpose === 'squire-spending' && p.ownerPubkey !== s.cacheViewerPubkey)
-      ) {
-        return;
-      }
-      s.setPermissionActionId(p.permissionId);
-      try {
-        await s.transport.respondToWritePermission(
-          s.decodedId,
-          p.permissionId,
-          p.requestId,
-          p.agentPubkey,
-          decision,
-          p.repository,
-        );
-        void Haptics.notificationAsync(
-          decision === 'allow'
-            ? Haptics.NotificationFeedbackType.Success
-            : Haptics.NotificationFeedbackType.Warning,
-        );
-      } catch (err) {
-        console.warn('Write permission response failed:', err);
-      } finally {
-        s.setPermissionActionId(null);
-      }
-    },
-    handleGrantDecision: async (grantId: string, decision: 'always' | 'once' | 'deny') => {
-      const s = ref.current;
-      if (s.viewerIsAgent || s.grantActionId) return;
-      s.setGrantActionId(grantId);
-      try {
-        await monolithPhoneOperation('decideAgentGrant', { grantId, decision });
-        void Haptics.notificationAsync(
-          decision === 'deny'
-            ? Haptics.NotificationFeedbackType.Warning
-            : Haptics.NotificationFeedbackType.Success,
-        );
-      } catch (err) {
-        Modal.alert('Could not answer', phoneOperationFailureReason(err));
-      } finally {
-        s.setGrantActionId(null);
-      }
-    },
-    handleChoiceAnswer: async (choiceId: string, optionId: string): Promise<boolean> => {
-      const s = ref.current;
-      if (s.viewerIsAgent || s.choiceActionId) return false;
-      s.setChoiceActionId(choiceId);
-      try {
-        await monolithPhoneOperation('answerChoice', { choiceId, optionId });
-        const picked = s.roomSurface?.messages.find((m) => m.choice?.choiceId === choiceId)?.choice;
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        return picked?.options.find((o) => o.optionId === optionId)?.label === 'Something else';
-      } catch (err) {
-        s.readRoom();
-        console.warn('Choice answer failed:', err);
-        Modal.alert('Could not answer', phoneOperationFailureReason(err));
-        return false;
-      } finally {
-        s.setChoiceActionId(null);
-      }
-    },
-    handleCreatePoll: async (draft: PollDraft): Promise<boolean> => {
-      const s = ref.current;
-      if (s.createPollBusy) return false;
-      s.setCreatePollBusy(true);
-      try {
-        await monolithPhoneOperation('createRoomPoll', { roomId: s.decodedId, ...draft });
-        s.setCreatePollVisible(false);
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        return true;
-      } catch (err) {
-        Modal.alert('Could not create poll', phoneOperationFailureReason(err));
-        return false;
-      } finally {
-        s.setCreatePollBusy(false);
-      }
-    },
-    continueConnectorOffer: async (
-      offerId: string,
-      connectorType: string,
-      pairedConnectorId: string,
-      reconnect: boolean,
-    ) => {
-      try {
-        if (reconnect) await monolithPhoneOperation('acceptConnectorOffer', { offerId });
-        openConnectorOfferCeremony(
-          offerId,
-          connectorType,
-          pairedConnectorId,
-          ref.current.decodedId,
-          reconnect,
-        );
-      } catch (err) {
-        Modal.alert('Could not open sign-in', phoneOperationFailureReason(err));
-      }
-    },
-    handleAcceptConnectorOffer: async (offerId: string, connectorType: string) => {
-      const s = ref.current;
-      if (s.viewerIsAgent || s.connectorOfferActionId) return;
-      s.setConnectorOfferActionId(offerId);
-      try {
-        const accepted = await monolithPhoneOperation('acceptConnectorOffer', { offerId });
-        if (accepted.status !== 'accepted') {
-          openConnectorOfferCeremony(offerId, connectorType, accepted.connectorId, accepted.roomId);
-        }
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch (err) {
-        Modal.alert('Could not connect', phoneOperationFailureReason(err));
-      } finally {
-        s.setConnectorOfferActionId(null);
-      }
-    },
-    openWorkbench: () => {
-      const s = ref.current;
-      router.push({
-        pathname: '/beeline/settings/workbench',
-        params: {
-          ...(s.activeCommunityId ? { workspaceId: s.activeCommunityId } : {}),
-          ...(s.cacheViewerPubkey ? { viewerId: s.cacheViewerPubkey } : {}),
-        },
-      } as Href);
-    },
-    handleConfirmTargetBranch: async (message: ChatDisplayMessage) => {
-      const s = ref.current;
-      const proposal = message.targetBranchProposal;
-      if (!s.transport || !proposal || s.targetBranchActionId) return;
-      if (s.viewerIsAgent || !s.canManageWorkspace) {
-        s.setTargetBranchNotice({
-          proposalId: proposal.proposalId,
-          text: 'Only a workspace manager can change the target branch.',
-        });
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-        return;
-      }
-      s.setTargetBranchActionId(proposal.proposalId);
-      s.setTargetBranchNotice(null);
-      try {
-        const result = await s.transport.roomTargetBranchSet(s.decodedId, proposal.to);
-        s.applyRoomRepositoryResult(result);
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch (err) {
-        s.setTargetBranchNotice({ proposalId: proposal.proposalId, text: appErrorCopy(err) });
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      } finally {
-        s.setTargetBranchActionId(null);
-      }
-    },
-    openChatInfo: () =>
-      openPlace({ kind: 'chat-info', roomId: ref.current.decodedId }, ref.current.isDesktop),
-    openMembers: () =>
-      openPlace({ kind: 'members', roomId: ref.current.decodedId }, ref.current.isDesktop),
-    openDmActions: () => {
-      ref.current.setMembershipError(null);
-      ref.current.setDmActionsVisible(true);
-    },
-    openCornerActions: () => ref.current.setCornerActionsVisible(true),
-    openLinkedThread: (link: { roomId: string; parentRoomId: string }) =>
-      void handleOpenChannelReference({
-        kind: 'corner',
-        channelId: link.roomId,
-        parentChannelId: link.parentRoomId,
-      }),
-    openLinkedMessage: (link: { roomId: string; messageId: string; workspaceId: string }) =>
-      openChatMessageLink(link, (href) => router.navigate(href as Href)),
     handleOpenGitHubEvent: (url: string) => void openExternalUrl(url).catch(() => undefined),
     handleOpenSystemIdentity: () =>
       router.push({
