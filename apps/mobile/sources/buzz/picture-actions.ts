@@ -11,13 +11,11 @@ import {
   openArtifactInBrowserOrExplain,
 } from '@/buzz/artifact-link';
 import { Modal } from '@/modal';
-import { mediaIdFromUrl } from './artifact';
 import { downloadFileName } from './artifact-download';
 
 /** Copies the picture; true once it is on the clipboard. The caller reports the outcome. */
 export async function copyPicture(attachment: AttachmentReference): Promise<boolean> {
   try {
-    const objectId = mediaIdFromUrl(attachment.url);
     await Clipboard.setImageAsync(await artifactBase64(attachment));
     return true;
   } catch {
@@ -27,7 +25,6 @@ export async function copyPicture(attachment: AttachmentReference): Promise<bool
 
 export async function sharePicture(attachment: AttachmentReference): Promise<void> {
   try {
-    const objectId = mediaIdFromUrl(attachment.url);
     if (Platform.OS === 'web') {
       const file = new File([await fetchArtifactBytes(attachment) as unknown as BlobPart], attachment.name, {
         type: attachment.mimeType,
@@ -39,15 +36,8 @@ export async function sharePicture(attachment: AttachmentReference): Promise<voi
       await navigator.share({ files: [file], title: attachment.title ?? attachment.name });
       return;
     }
-    if (!(await Sharing.isAvailableAsync())) {
-      Modal.alert('Sharing unavailable', 'This device cannot share image files.');
-      return;
-    }
-    const path = await artifactLocalUri(attachment);
-    await Sharing.shareAsync(path, {
-      dialogTitle: `Share ${attachment.title ?? attachment.name}`,
-      mimeType: attachment.mimeType,
-    });
+    // A phone shares through the viewer's Share: a copy named after the file.
+    await downloadArtifact(attachment, true);
   } catch {
     Modal.alert('Could not share image', 'The image could not be shared. Try again.');
   }
@@ -148,9 +138,10 @@ async function saveToChosenFolder(source: import('expo-file-system').File, name:
  * own name. Android saves into the folder the person chose; iOS, and Android
  * when no picker is available, get the system share and save sheet. Phones
  * always hand out a copy named after the file, never the byte cache's own
- * `<key>.<fmt>` file.
+ * `<key>.<fmt>` file. `share` is the phone viewer's Share: straight to the
+ * system share sheet with the file.
  */
-export async function downloadArtifact(attachment: AttachmentReference): Promise<DownloadResult> {
+export async function downloadArtifact(attachment: AttachmentReference, share = false): Promise<DownloadResult> {
   try {
     if (Platform.OS === 'web') {
       const blob = new Blob([await fetchArtifactBytes(attachment) as unknown as BlobPart], { type: attachment.mimeType });
@@ -174,12 +165,12 @@ export async function downloadArtifact(attachment: AttachmentReference): Promise
     const name = downloadFileName(attachment);
     const mimeType = attachment.mimeType || 'application/octet-stream';
     const source = new File(cached);
-    if (Platform.OS === 'android') {
+    if (Platform.OS === 'android' && !share) {
       const saved = await saveToChosenFolder(source, name, mimeType);
       if (saved) return saved;
     }
     if (!(await Sharing.isAvailableAsync())) {
-      Modal.alert('Download unavailable', 'This device cannot save files from the app.');
+      Modal.alert(`${share ? 'Sharing' : 'Download'} unavailable`, `This device cannot ${share ? 'share' : 'save'} files from the app.`);
       return { outcome: 'unavailable' };
     }
     // A private folder per download, so two files with one name never collide
@@ -190,7 +181,7 @@ export async function downloadArtifact(attachment: AttachmentReference): Promise
       const copy = new File(folder, name);
       source.copy(copy);
       await Sharing.shareAsync(copy.uri, {
-        dialogTitle: `Save ${attachment.title ?? attachment.name}`,
+        dialogTitle: `${share ? 'Share' : 'Save'} ${attachment.title ?? attachment.name}`,
         mimeType,
       });
     } finally {
@@ -198,7 +189,7 @@ export async function downloadArtifact(attachment: AttachmentReference): Promise
     }
     return { outcome: 'shared' };
   } catch {
-    Modal.alert('Could not download file', 'The file could not be downloaded. Try again.');
+    Modal.alert(`Could not ${share ? 'share' : 'download'} file`, `The file could not be ${share ? 'shared' : 'downloaded'}. Try again.`);
     return { outcome: 'failed' };
   }
 }
