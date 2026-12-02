@@ -18,7 +18,7 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
   export async function gitHubOperationsRefreshCheckRollup(ctx: GitHubOperations,
     target: CornerWebhookTarget & { has_pr?: boolean; pr_number?: string | null }, repository: string,
     check: NonNullable<ReturnType<typeof checkFact>>, database: SqlDatabase,
-    options?: { quiet?: boolean; claim?: GitHubWebhookClaim; snapshot?: {
+    options?: { quiet?: boolean; claim?: GitHubWebhookClaim; skipMergeabilityRefresh?: boolean; snapshot?: {
       rollup: Awaited<ReturnType<GitHubAppClient['readCommitCheckRollup']>>;
       pr: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>;
       fetchStartedAt: number;
@@ -270,7 +270,7 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
     }
     // A checks read repairs only its check snapshot; mergeability refreshes
     // retain their event path and must not reset a pending merge claim's age.
-    if (!options?.snapshot) {
+    if (!options?.snapshot && !(options?.skipMergeabilityRefresh && !confirmedPr)) {
       claim?.assertActive();
       await ctx.refreshStaleMergeability(target.corner_id, confirmedPr, claim);
     }
@@ -444,6 +444,7 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
       });
     });
     if (!updated) return;
+    ctx.cancelMergeabilityFollowUp(target.corner_id);
     ctx.onRoomChanged?.(target.corner_id);
     ctx.onRoomChanged?.(target.parent_id);
     if (archived) await ctx.deleteCornerBranch(target.corner_id);

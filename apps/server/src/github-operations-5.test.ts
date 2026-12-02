@@ -576,6 +576,7 @@ const scope1 = fixtureScope1();
         )
       ).rowCount,
     ).toBe(4);
+    await Promise.all([operations.stopCheckRefreshes(), otherServer.stopCheckRefreshes()]);
   });
 
   it("reconverges a stored-dirty PR to GitHub's cleared verdict and stops the conflict wake", async () => {
@@ -794,5 +795,149 @@ const scope1 = fixtureScope1();
     console.info(`Reproduction C2-1: failing wake body="${command?.body ?? ''}"`);
     expect(command?.body).toBe('Check failed · typecheck · 1111111');
     expect((await readAgentCommands(scope1.database, REVIEWER, corner)).commands[0]?.source.body).toContain('typecheck');
+  });
+
+  it('Reproduction R1: PR synchronize poke-then-collect resolves dirty after unknown, dedupes per (corner,head,base), and stops once concrete', async () => {
+    const { corners, app } = await scope1.checksFixture();
+    const corner = corners[0]!;
+    const headSha = '2'.repeat(40);
+    const baseSha = '4'.repeat(40);
+    app.readCommitCheckRollup.mockResolvedValue({ state: 'pending', total: 0, failing: [], checks: [] });
+    const readPullRequest = app.readPullRequest as ReturnType<typeof vi.fn>;
+    readPullRequest
+      .mockResolvedValueOnce({ number: 1, url: 'https://github.com/owner/widgets/pull/1', headSha, baseSha, mergeability: 'unknown' })
+      .mockResolvedValueOnce({ number: 1, url: 'https://github.com/owner/widgets/pull/1', headSha, baseSha, mergeability: 'unknown' })
+      .mockResolvedValueOnce({ number: 1, url: 'https://github.com/owner/widgets/pull/1', headSha, baseSha, mergeability: 'dirty' });
+    const operations = new GitHubOperations(scope1.database, {} as GitHubOAuthClient, app as unknown as GitHubAppClient, 'secret');
+    vi.useFakeTimers();
+    try {
+      const syncPayload = {
+        action: 'synchronize',
+        installation: { id: 77 },
+        repository: { full_name: 'owner/widgets' },
+        pull_request: {
+          number: 1,
+          title: 'Fix checks',
+          html_url: 'https://github.com/owner/widgets/pull/1',
+          head: { ref: 'feature/corner-333333330001', sha: headSha },
+          base: { ref: 'main', sha: baseSha },
+          mergeable_state: 'unknown',
+          merged: false,
+        },
+      };
+      await operations.processWebhook('pull_request', syncPayload, 'sync-1');
+      expect(readPullRequest).toHaveBeenCalledTimes(1);
+      // Duplicate webhook for the same (corner, head, base) pokes once but keeps only one follow-up.
+      await operations.processWebhook('pull_request', syncPayload, 'sync-2');
+      expect(readPullRequest).toHaveBeenCalledTimes(2);
+      expect(
+        (await scope1.database.query<{ mergeability: string }>(
+          `SELECT lifecycle->'pr'->>'mergeability' mergeability FROM corner_facts WHERE corner_id=$1`, [corner],
+        )).rows[0]?.mergeability,
+      ).toBe('unknown');
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(3);
+      expect(
+        (await scope1.database.query<{ mergeability: string }>(
+          `SELECT lifecycle->'pr'->>'mergeability' mergeability FROM corner_facts WHERE corner_id=$1`, [corner],
+        )).rows[0]?.mergeability,
+      ).toBe('dirty');
+      expect(
+        (await scope1.database.query(
+          `SELECT 1 FROM messages WHERE room_id=$1 AND card_type='github-corner-note' AND system_event->'object'->>'text'='1 merge conflict'`,
+          [corner],
+        )).rowCount,
+      ).toBe(1);
+      expect(
+        (await scope1.database.query(
+          `SELECT 1 FROM agent_commands WHERE room_id=$1 AND reason='corner_merge_conflict'`, [corner],
+        )).rowCount,
+      ).toBe(1);
+      // Stops scheduling further reads once concrete.
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(3);
+    } finally {
+      await operations.stopCheckRefreshes();
+      vi.useRealTimers();
+    }
+  });
+
+  it('Reproduction R1: base-branch push poke-then-collect resolves dirty, stops at hard cap when unknown, and respects rate-limit cooldown', async () => {
+    const { corners, headSha, app } = await scope1.checksFixture();
+    const corner = corners[0]!;
+    await scope1.database.query(
+      `UPDATE corner_github_cache SET lifecycle=jsonb_set(lifecycle,'{pr,targetBranch}','"main"') WHERE corner_id=$1`,
+      [corner],
+    );
+    const readBranchHead = vi.fn();
+    Object.assign(app, { readBranchHead });
+    const readPullRequest = app.readPullRequest as ReturnType<typeof vi.fn>;
+    const operations = new GitHubOperations(scope1.database, {} as GitHubOAuthClient, app as unknown as GitHubAppClient, 'secret');
+    vi.useFakeTimers();
+    try {
+      const base1 = '4'.repeat(40);
+      readBranchHead.mockResolvedValue(base1);
+      readPullRequest
+        .mockResolvedValueOnce({ number: 1, url: 'https://github.com/owner/widgets/pull/1', headSha, baseSha: base1, mergeability: 'unknown' })
+        .mockResolvedValueOnce({ number: 1, url: 'https://github.com/owner/widgets/pull/1', headSha, baseSha: base1, mergeability: 'unknown' })
+        .mockResolvedValueOnce({ number: 1, url: 'https://github.com/owner/widgets/pull/1', headSha, baseSha: base1, mergeability: 'dirty' });
+      await operations.processWebhook('push', {
+        installation: { id: 77 }, repository: { full_name: 'owner/widgets' }, ref: 'refs/heads/main', after: base1,
+      });
+      expect(readPullRequest).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(2);
+      expect(
+        (await scope1.database.query(`SELECT 1 FROM agent_commands WHERE room_id=$1 AND reason='corner_merge_conflict'`, [corner])).rowCount,
+      ).toBe(0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(3);
+      expect(
+        (await scope1.database.query<{ mergeability: string }>(
+          `SELECT lifecycle->'pr'->>'mergeability' mergeability FROM corner_facts WHERE corner_id=$1`, [corner],
+        )).rows[0]?.mergeability,
+      ).toBe('dirty');
+      expect(
+        (await scope1.database.query(`SELECT 1 FROM agent_commands WHERE room_id=$1 AND reason='corner_merge_conflict'`, [corner])).rowCount,
+      ).toBe(1);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(3);
+
+      // Hard cap: when GitHub stays unknown across all retries, stop after 1 poke + 3 follow-ups.
+      const base2 = '5'.repeat(40);
+      readBranchHead.mockResolvedValue(base2);
+      readPullRequest.mockResolvedValue({ number: 1, url: 'https://github.com/owner/widgets/pull/1', headSha, baseSha: base2, mergeability: 'unknown' });
+      const beforeCap = readPullRequest.mock.calls.length;
+      await operations.processWebhook('push', {
+        installation: { id: 77 }, repository: { full_name: 'owner/widgets' }, ref: 'refs/heads/main', after: base2,
+      });
+      expect(readPullRequest).toHaveBeenCalledTimes(beforeCap + 1);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(beforeCap + 2);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(beforeCap + 3);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(beforeCap + 4);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(beforeCap + 4);
+
+      // Installation rate-limit cooldown suppresses follow-up reads.
+      const base3 = '6'.repeat(40);
+      readBranchHead.mockResolvedValue(base3);
+      await scope1.database.query(
+        `UPDATE github_installations SET api_retry_at=$2::timestamptz WHERE installation_id=$1`,
+        [77, new Date(Date.now() + 300_000).toISOString()],
+      );
+      const beforeCooldown = readPullRequest.mock.calls.length;
+      await operations.processWebhook('push', {
+        installation: { id: 77 }, repository: { full_name: 'owner/widgets' }, ref: 'refs/heads/main', after: base3,
+      });
+      expect(readPullRequest).toHaveBeenCalledTimes(beforeCooldown + 1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(readPullRequest).toHaveBeenCalledTimes(beforeCooldown + 1);
+    } finally {
+      await operations.stopCheckRefreshes();
+      vi.useRealTimers();
+    }
   });
 });

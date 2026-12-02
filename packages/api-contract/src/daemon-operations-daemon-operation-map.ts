@@ -246,6 +246,7 @@ export type DaemonOperationMap = {
       };
       pullRequest: string;
       headSha: string;
+      mergeability?: 'clean' | 'dirty' | 'draft' | 'unknown' | 'other';
       /** A yes said on this exact head: a configured reviewer agent's PASS, or a Workspace owner or admin. */
       approved: boolean;
       /** The parent Room's currently-configured reviewer, as `@handle`, or null when none is configured. */

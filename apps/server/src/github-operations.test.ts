@@ -545,9 +545,13 @@ const scope1 = fixtureScope1();
     app.readPullRequest.mockResolvedValue({ ...clean, mergeability: 'dirty' });
     await operations.processWebhook('check_run', payload);
     expect(await readLine()).toBe('PR #1 · merge conflict');
-    // The server reports the conflict; GitHub decides whether the merge is accepted.
+    // The server reports the conflict in the live status and blockedReason.
     expect(await operations.prChecksStatus({ cornerId: corner })).toMatchObject({
-      checks: 'passed', mergeAllowed: false, blockedReason: 'no yes on this head' });
+      checks: 'passed',
+      mergeability: 'dirty',
+      mergeAllowed: false,
+      blockedReason: 'the pull request has merge conflicts; no yes on this head',
+    });
     app.readPullRequest.mockResolvedValue(clean);
     await operations.refreshStaleMergeability(corner);
     expect(await readLine()).toBe('PR #1 · all 1 test passed');

@@ -544,10 +544,18 @@ export class RoomsMcpAgentTools {
       case 'attachment': return this.attachment(at, args, exec);
       case 'brief': return exec('listCornerBriefRevisions', { cornerId: at, limit: args.limit, beforeRevision: cursor.beforeRevision });
       case 'status': {
-        const status = await exec('getCornerRestoreState', { cornerId: at }) as { lifecycle?: { pr?: { number?: number } } };
+        const status = await exec('getCornerRestoreState', { cornerId: at }) as {
+          lifecycle?: { pr?: { number?: number; mergeability?: string } & Record<string, unknown> } & Record<string, unknown>;
+        } & Record<string, unknown>;
         const pr = status.lifecycle?.pr?.number;
-        const verdict = pr ? await exec('getPrChecksStatus', { cornerId: at, pullRequest: pr }).catch(() => undefined) : undefined;
-        return { ...status, ...(verdict ? { verdict } : {}) };
+        const verdict = pr
+          ? await exec('getPrChecksStatus', { cornerId: at, pullRequest: pr }).catch(() => undefined) as
+              ({ mergeability?: string } & Record<string, unknown>) | undefined
+          : undefined;
+        const lifecycle = status.lifecycle?.pr && verdict?.mergeability
+          ? { ...status.lifecycle, pr: { ...status.lifecycle.pr, mergeability: verdict.mergeability } }
+          : status.lifecycle;
+        return { ...status, ...(lifecycle ? { lifecycle } : {}), ...(verdict ? { verdict } : {}) };
       }
       case 'checks': return exec('getPrChecksStatus', { cornerId: at, pullRequest: args.pullRequest });
       case 'pr': return exec('readCornerPullRequest', {
