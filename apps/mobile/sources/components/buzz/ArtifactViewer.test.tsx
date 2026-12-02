@@ -17,8 +17,7 @@ const mocks = vi.hoisted(() => ({
   artifactPdfLocalUri: vi.fn(),
   copyPicture: vi.fn(async () => true),
   downloadArtifact: vi.fn(async (..._args: unknown[]) => ({ outcome: 'shared' })),
-  shareArtifactFile: vi.fn(async (..._args: unknown[]) => {}),
-  shareArtifactText: vi.fn(async (..._args: unknown[]) => {}),
+  shareText: vi.fn(async (_content: { message: string; title: string }) => ({ action: 'sharedAction' })),
   showPictureActions: vi.fn(),
   copyText: vi.fn(async () => true),
   onClose: vi.fn(),
@@ -50,6 +49,7 @@ vi.mock('react-native', async () => {
       select: (choices: Record<string, unknown>) => choices.default,
     },
     Pressable: host('Pressable'),
+    Share: { share: mocks.shareText },
     PanResponder: { create: (handlers: Record<string, unknown>) => ({ panHandlers: handlers }) },
     Image: host('Image'),
     ScrollView: host('ScrollView'),
@@ -80,8 +80,6 @@ vi.mock('@/buzz/artifact-link', () => ({
 vi.mock('@/buzz/picture-actions', () => ({
   copyPicture: mocks.copyPicture,
   downloadArtifact: mocks.downloadArtifact,
-  shareArtifactFile: mocks.shareArtifactFile,
-  shareArtifactText: mocks.shareArtifactText,
   showPictureActions: mocks.showPictureActions,
 }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: mocks.copyText }));
@@ -186,23 +184,19 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
   const onWeb = () => { mocks.platformOS.value = 'web'; };
   const imageScale = (renderer: ReactTestRenderer) =>
     renderer.root.findByProps({ testID: 'artifact-viewer-image-actions' }).props.scale;
-  // Two quick taps in one spot on the image viewport.
-  function doubleTap(renderer: ReactTestRenderer, x = 200, y = 150) {
-    const viewport = renderer.root.findByProps({ testID: 'artifact-viewer-image-viewport' });
+  // Taps on the image at the given clock times; two within 300 ms double-tap.
+  function tap(renderer: ReactTestRenderer, ...times: number[]) {
     const now = vi.spyOn(Date, 'now');
     try {
-      act(() => {
-        for (const at of [1000, 1100]) {
-          now.mockReturnValue(at);
-          viewport.props.onTouchStart({ nativeEvent: { touches: [{ pageX: x, pageY: y }], pageX: x, pageY: y } });
-          now.mockReturnValue(at + 60);
-          viewport.props.onTouchEnd({ nativeEvent: { touches: [], pageX: x, pageY: y } });
-        }
-      });
+      for (const at of times) {
+        now.mockReturnValue(at);
+        act(() => renderer.root.findByProps({ testID: 'artifact-viewer-image-actions' }).props.onPress());
+      }
     } finally {
       now.mockRestore();
     }
   }
+  const doubleTap = (renderer: ReactTestRenderer) => tap(renderer, 1000, 1100);
   it('labels runnable pages Interactive while keeping the existing game MIME', () => {
     const renderer = render(<ArtifactViewerScreen
       attachment={attachment({ mimeType: 'application/vnd.beeline.game+html', title: 'After midnight' })}
@@ -755,41 +749,32 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     expect(mocks.openArtifactInBrowserOrExplain).toHaveBeenCalledWith(game);
   });
 
-  it('on a phone Share hands over an image, PDF or SVG as the file itself', async () => {
-    for (const mimeType of ['image/png', 'application/pdf', 'image/svg+xml']) {
-      mocks.shareArtifactFile.mockClear();
+  it('on a phone Share hands over a file as the file, and code or text as text', async () => {
+    for (const mimeType of ['image/png', 'application/pdf', 'image/svg+xml', 'text/markdown', 'application/zip']) {
+      mocks.downloadArtifact.mockClear();
       mocks.artifactPdfLocalUri.mockResolvedValue('file:///cache/spec.pdf');
       mocks.fetchArtifactBytes.mockResolvedValue(new TextEncoder().encode('<svg/>'));
+      mocks.fetchArtifactText.mockResolvedValue('# notes');
       const file = attachment({ mimeType, name: 'file' });
       const renderer = render(<ArtifactViewerScreen attachment={file} onClose={mocks.onClose} />);
       await flush();
       await act(async () => { renderer.root.findByProps({ testID: 'artifact-viewer-share' }).props.onPress(); });
-      expect(mocks.shareArtifactFile).toHaveBeenCalledWith(file);
-      expect(mocks.shareArtifactText).not.toHaveBeenCalled();
+      expect(mocks.downloadArtifact).toHaveBeenCalledWith(file, true);
       act(() => renderer.unmount());
     }
-  });
-
-  it('on a phone Share hands over code and text as text, not a file', async () => {
-    mocks.shareArtifactFile.mockClear();
-    mocks.shareArtifactText.mockClear();
+    mocks.shareText.mockClear();
     const document = { type: 'code' as const, title: 'typescript', inscription: 'ts', code: 'const a = 1;', language: 'typescript' };
     const code = render(<ArtifactViewerScreen document={document} onClose={mocks.onClose} />);
     await act(async () => { code.root.findByProps({ testID: 'artifact-viewer-share' }).props.onPress(); });
-    const [codeTitle, readCode] = mocks.shareArtifactText.mock.calls[0]! as [string, () => Promise<string>];
-    expect(codeTitle).toBe('typescript');
-    await expect(readCode()).resolves.toBe('const a = 1;');
-
+    expect(mocks.shareText).toHaveBeenLastCalledWith({ message: 'const a = 1;', title: 'typescript' });
     mocks.fetchArtifactText.mockResolvedValue('line one');
     const notes = attachment({ mimeType: 'text/plain', name: 'notes.txt', title: 'Notes' });
     const text = render(<ArtifactViewerScreen attachment={notes} onClose={mocks.onClose} />);
     await flush();
+    mocks.downloadArtifact.mockClear();
     await act(async () => { text.root.findByProps({ testID: 'artifact-viewer-share' }).props.onPress(); });
-    const [textTitle, readText] = mocks.shareArtifactText.mock.calls[1]! as [string, () => Promise<string>];
-    expect(textTitle).toBe('Notes');
-    await expect(readText()).resolves.toBe('line one');
-    expect(mocks.fetchArtifactText).toHaveBeenCalledWith(notes);
-    expect(mocks.shareArtifactFile).not.toHaveBeenCalled();
+    expect(mocks.shareText).toHaveBeenLastCalledWith({ message: 'line one', title: 'Notes' });
+    expect(mocks.downloadArtifact).not.toHaveBeenCalled();
   });
 
   it('on a phone a no-preview file keeps Share in the header and Open in browser in the body', async () => {
@@ -812,11 +797,7 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     expect(position.props.accessibilityLiveRegion).toBe('polite');
     act(() => renderer.root.findByProps({ testID: 'artifact-viewer-photo-next' }).props.onPress());
     expect(renderer.root.findByProps({ accessibilityLabel: 'Photo 1 of 3' })).toBeDefined();
-  });
-
-  it('on web paged photos keep the header counter', () => {
-    const renderer = gallery('web');
-    expect(renderer.root.findByProps({ testID: 'artifact-viewer-photo-position' })).toBeDefined();
+    expect(gallery('web').root.findByProps({ testID: 'artifact-viewer-photo-position' })).toBeDefined();
   });
 
   it.each([
@@ -830,15 +811,20 @@ describe('the full-screen artifact viewer (mock 1c)', () => {
     expect(renderer.root.findAllByProps({ testID: 'artifact-viewer-zoom-reset' }).length > 0).toBe(shown);
   });
 
-  it('on a phone double-tap zooms a fitted image to 2x about the tap and back to 1x', () => {
+  it('on a phone double-tap toggles 1x and 2x; slow taps and web clicks do not', () => {
     const renderer = render(<ArtifactViewerScreen attachment={photos[0]!} onClose={mocks.onClose} />);
-    const viewport = renderer.root.findByProps({ testID: 'artifact-viewer-image-viewport' });
-    act(() => viewport.props.onLayout({ nativeEvent: { layout: { width: 400, height: 300 } } }));
-    doubleTap(renderer, 300, 150);
-    const zoomed = renderer.root.findByProps({ testID: 'artifact-viewer-image-actions' }).props;
-    expect({ scale: zoomed.scale, x: zoomed.x, y: zoomed.y }).toEqual({ scale: 2, x: 0, y: 0 });
-    doubleTap(renderer);
+    tap(renderer, 1000, 1400, 1900);
     expect(imageScale(renderer)).toBe(1);
+    tap(renderer, 2500, 2600);
+    expect(imageScale(renderer)).toBe(2);
+    // A third quick tap starts a new pair rather than toggling again.
+    tap(renderer, 2700);
+    expect(imageScale(renderer)).toBe(2);
+    tap(renderer, 3500, 3600);
+    expect(imageScale(renderer)).toBe(1);
+    onWeb();
+    const web = render(<ArtifactViewerScreen attachment={photos[0]!} onClose={mocks.onClose} />);
+    expect(web.root.findByProps({ testID: 'artifact-viewer-image-actions' }).props.onPress).toBeUndefined();
   });
 
   it('every navigation after the initial load is denied', async () => {
@@ -985,6 +971,8 @@ it('initializes ZoomableArtifactImage frame bounds synchronously on Frame 1 from
     width: 1600,
     height: 400,
   });
+  // The zoom bar's + is the web and desktop control.
+  mocks.platformOS.value = 'web';
   const renderer = render(<ArtifactViewerScreen attachment={widePhoto} onClose={mocks.onClose} />);
   const viewport = renderer.root.findByProps({ testID: 'artifact-viewer-image-viewport' });
   const actions = () => renderer.root.findByProps({ testID: 'artifact-viewer-image-actions' });
@@ -995,10 +983,8 @@ it('initializes ZoomableArtifactImage frame bounds synchronously on Frame 1 from
   // Zoom in 2x and pan vertically: a 1600x400 image fitted to 400x400 is 400x100,
   // so at 2x (800x200) vertical pan must clamp to 0 immediately on Frame 1.
   act(() => {
-    for (let tap = 0; tap < 2; tap += 1) {
-      viewport.props.onTouchStart({ nativeEvent: { touches: [{ pageX: 200, pageY: 200 }], pageX: 200, pageY: 200 } });
-      viewport.props.onTouchEnd({ nativeEvent: { touches: [], pageX: 200, pageY: 200 } });
-    }
+    renderer.root.findByProps({ testID: 'artifact-viewer-zoom-in' }).props.onPress();
+    renderer.root.findByProps({ testID: 'artifact-viewer-zoom-in' }).props.onPress();
   });
   act(() => {
     viewport.props.onPanResponderGrant({ nativeEvent: { touches: [{ pageX: 200, pageY: 200 }] } });
@@ -1006,4 +992,5 @@ it('initializes ZoomableArtifactImage frame bounds synchronously on Frame 1 from
   });
   expect(actions().props.x).not.toBe(0);
   expect(actions().props.y).toBe(0);
+  mocks.platformOS.value = 'android';
 });

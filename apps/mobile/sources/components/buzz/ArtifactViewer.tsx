@@ -1,7 +1,7 @@
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import React, { useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, Share } from 'react-native';
 import { FillView } from '@/ui/grammar';
 import { Copy as CopyIcon, Download, ExternalLink, Share2 } from 'lucide-react-native';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
@@ -19,7 +19,7 @@ import { ArtifactMarkdown, ArtifactMarkdownBody } from './ArtifactMarkdown';
 import { CodeHighlighter } from '@/components/buzz/CodeHighlighter';
 import type { CodeDocument } from '@/buzz/code-document';
 import * as Clipboard from 'expo-clipboard';
-import { copyPicture, downloadArtifact, shareArtifactFile, shareArtifactText } from '@/buzz/picture-actions';
+import { copyPicture, downloadArtifact } from '@/buzz/picture-actions';
 import { downloadFileName } from '@/buzz/artifact-download';
 import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import { ViewerConversationDock } from '@/components/buzz/ViewerConversationDock';
@@ -87,23 +87,18 @@ export function ArtifactViewerScreen({
   const { showCopied, showCopyFailed, toast } = useCopiedToast('artifact-viewer-copied');
   const copied = (copiedText: string, failedText: string) => (done: boolean) =>
     done ? showCopied(copiedText) : showCopyFailed(failedText);
-  const download = useArtifactDownload(showCopied);
-  const share = useBusyAction();
+  const busy = useBusyAction();
   // A phone shows one header action and Close (approved table): Open in
   // browser for an interactive file, which is never shared, and Share for
   // everything else. Code and text go to the share sheet as text, so the
   // sheet offers Copy; every other file goes as the file itself. The
   // "N of M" counter moves to the pager's spoken label.
-  const phone = Platform.OS === 'ios' || Platform.OS === 'android';
-  const shareRun = format === 'game' || format === 'notice'
-    ? null
-    : format === 'code' && document
-      ? () => shareArtifactText(title, async () => document.code)
-      : attachment && (format === 'text' || format === 'markdown')
-        ? () => shareArtifactText(title, () => fetchArtifactText(attachment))
-        : attachment
-          ? () => shareArtifactFile(attachment)
-          : null;
+  const phone = Platform.OS !== 'web';
+  const shareRun = document
+    ? () => Share.share({ message: document.code, title })
+    : attachment && format !== 'game'
+      ? () => (format === 'text' ? fetchArtifactText(attachment).then((message) => Share.share({ message, title })) : downloadArtifact(attachment, true))
+      : undefined;
   // Web and desktop keep one action set in one order: Copy for code, text
   // and images; Download and Open in browser for every file; then Close.
   // An interactive file has no Reopen: closing and opening it restarts it.
@@ -128,28 +123,25 @@ export function ArtifactViewerScreen({
         closeLabel="Close artifact viewer"
         closeTestID="artifact-viewer-close"
       >
-        {phone ? (
-          format === 'game' && attachment ? (
-            <ViewerAction label="Open in browser" icon={ExternalLink}
-              onPress={() => void openArtifactInBrowserOrExplain(attachment)} testID="artifact-viewer-open-browser" />
-          ) : shareRun ? (
-            <ViewerAction label="Share" icon={Share2} busy={share.busy}
-              onPress={() => share.start(shareRun)} testID="artifact-viewer-share" />
-          ) : null
-        ) : null}
-        {!phone && paging.paged ? <ViewerPosition index={paging.index} count={paging.count} noun={noun} /> : null}
+        {!phone && paging.paged ? <ViewerPosition index={paging.index} count={paging.count} /> : null}
         {!phone && copy ? (
           <ViewerAction label={copy.label} icon={CopyIcon}
             onPress={() => void copy.run().catch(() => showCopyFailed(`Couldn't ${copy.label.toLowerCase()}`))}
             testID="artifact-viewer-copy" />
         ) : null}
+        {phone && shareRun ? (
+          <ViewerAction label="Share" icon={Share2} busy={busy.busy} onPress={() => busy.start(() => shareRun().catch(() => showCopyFailed("Couldn't share")))} testID="artifact-viewer-share" />
+        ) : null}
         {!phone && attachment ? (
-          <>
-            <ViewerAction label="Download" icon={Download} busy={download.busy}
-              onPress={() => download.start(attachment)} testID="artifact-viewer-download" />
-            <ViewerAction label="Open in browser" icon={ExternalLink}
-              onPress={() => void openArtifactInBrowserOrExplain(attachment)} testID="artifact-viewer-open-browser" />
-          </>
+          <ViewerAction label="Download" icon={Download} busy={busy.busy}
+            onPress={() => busy.start(() => downloadArtifact(attachment).then(({ outcome, savedName }) => {
+              // A save is announced once; a failure speaks through its alert.
+              if (outcome === 'saved') showCopied(`Saved ${savedName ?? downloadFileName(attachment)}`);
+            }))} testID="artifact-viewer-download" />
+        ) : null}
+        {attachment && (!phone || format === 'game') ? (
+          <ViewerAction label="Open in browser" icon={ExternalLink}
+            onPress={() => void openArtifactInBrowserOrExplain(attachment)} testID="artifact-viewer-open-browser" />
         ) : null}
       </ViewerHeader>
       <ViewerBody key={attachment?.url}>
@@ -185,7 +177,7 @@ export function ArtifactViewerScreen({
         )}
       </ViewerBody>
       {paging.paged ? (
-        <ViewerPager index={paging.index} count={paging.count} noun={noun} safeBottom announcePosition={phone} onHeight={setPagerHeight}
+        <ViewerPager index={paging.index} count={paging.count} noun={noun} safeBottom onHeight={setPagerHeight}
           onPrevious={() => paging.step(-1)} onNext={() => paging.step(1)} />
       ) : null}
       <ViewerConversationDock keyboardAvoidedByParent kind="artifact" bottomInset={paging.paged ? pagerHeight : 0} title={attachment?.name ?? title} roomId={roomId} agentHandle={authorHandle}
@@ -196,43 +188,15 @@ export function ArtifactViewerScreen({
 }
 
 /**
- * One download at a time: the header action shows a spinner and is disabled
- * until the save ends. A save is announced once; a failure speaks through
- * its alert.
+ * One run at a time (a download or a share): the header action shows a
+ * spinner and is disabled until the run ends.
  */
-/** One run at a time: the action shows a spinner and is disabled until the run ends. */
 function useBusyAction() {
   const [busy, setBusy] = useState(false);
-  const running = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
-  const start = (run: () => Promise<void>) => {
-    if (running.current) return;
-    running.current = true;
+  const start = (run: () => Promise<unknown>) => {
+    if (busy) return;
     setBusy(true);
-    void run().finally(() => {
-      running.current = false;
-      if (mounted.current) setBusy(false);
-    });
-  };
-  return { busy, start };
-}
-
-function useArtifactDownload(announce: (message: string) => void) {
-  const [busy, setBusy] = useState(false);
-  const running = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
-  const start = (file: AttachmentReference) => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    void downloadArtifact(file).then(({ outcome, savedName }) => {
-      if (outcome === 'saved' && mounted.current) announce(`Saved ${savedName ?? downloadFileName(file)}`);
-    }).finally(() => {
-      running.current = false;
-      if (mounted.current) setBusy(false);
-    });
+    void run().finally(() => setBusy(false));
   };
   return { busy, start };
 }

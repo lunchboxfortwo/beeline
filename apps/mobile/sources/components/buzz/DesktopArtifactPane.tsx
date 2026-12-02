@@ -82,7 +82,7 @@ export function DesktopArtifactPane({
         closeLabel="Close artifact pane"
         closeTestID="desktop-artifact-close"
       >
-        {paging.paged ? <ViewerPosition index={paging.index} count={paging.count} noun={noun} /> : null}
+        {paging.paged ? <ViewerPosition index={paging.index} count={paging.count} /> : null}
         {copy ? (
           <ViewerAction label={copy.label} icon={CopyIcon}
             onPress={() => void copy.run().catch(() => showCopyFailed(`Couldn't ${copy.label.toLowerCase()}`))}

@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
-import { Platform, Share } from 'react-native';
+import { Platform } from 'react-native';
 import { MMKV } from 'react-native-mmkv';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 
@@ -11,13 +11,11 @@ import {
   openArtifactInBrowserOrExplain,
 } from '@/buzz/artifact-link';
 import { Modal } from '@/modal';
-import { mediaIdFromUrl } from './artifact';
 import { downloadFileName } from './artifact-download';
 
 /** Copies the picture; true once it is on the clipboard. The caller reports the outcome. */
 export async function copyPicture(attachment: AttachmentReference): Promise<boolean> {
   try {
-    const objectId = mediaIdFromUrl(attachment.url);
     await Clipboard.setImageAsync(await artifactBase64(attachment));
     return true;
   } catch {
@@ -27,7 +25,6 @@ export async function copyPicture(attachment: AttachmentReference): Promise<bool
 
 export async function sharePicture(attachment: AttachmentReference): Promise<void> {
   try {
-    const objectId = mediaIdFromUrl(attachment.url);
     if (Platform.OS === 'web') {
       const file = new File([await fetchArtifactBytes(attachment) as unknown as BlobPart], attachment.name, {
         type: attachment.mimeType,
@@ -39,15 +36,8 @@ export async function sharePicture(attachment: AttachmentReference): Promise<voi
       await navigator.share({ files: [file], title: attachment.title ?? attachment.name });
       return;
     }
-    if (!(await Sharing.isAvailableAsync())) {
-      Modal.alert('Sharing unavailable', 'This device cannot share image files.');
-      return;
-    }
-    const path = await artifactLocalUri(attachment);
-    await Sharing.shareAsync(path, {
-      dialogTitle: `Share ${attachment.title ?? attachment.name}`,
-      mimeType: attachment.mimeType,
-    });
+    // A phone shares through the viewer's Share: a copy named after the file.
+    await downloadArtifact(attachment, true);
   } catch {
     Modal.alert('Could not share image', 'The image could not be shared. Try again.');
   }
@@ -148,9 +138,10 @@ async function saveToChosenFolder(source: import('expo-file-system').File, name:
  * own name. Android saves into the folder the person chose; iOS, and Android
  * when no picker is available, get the system share and save sheet. Phones
  * always hand out a copy named after the file, never the byte cache's own
- * `<key>.<fmt>` file.
+ * `<key>.<fmt>` file. `share` is the phone viewer's Share: straight to the
+ * system share sheet with the file.
  */
-export async function downloadArtifact(attachment: AttachmentReference): Promise<DownloadResult> {
+export async function downloadArtifact(attachment: AttachmentReference, share = false): Promise<DownloadResult> {
   try {
     if (Platform.OS === 'web') {
       const blob = new Blob([await fetchArtifactBytes(attachment) as unknown as BlobPart], { type: attachment.mimeType });
@@ -170,11 +161,11 @@ export async function downloadArtifact(attachment: AttachmentReference): Promise
       return { outcome: 'saved' };
     }
     const cached = await artifactLocalUri(attachment);
-    const { File } = await import('expo-file-system');
+    const { Directory, File, Paths } = await import('expo-file-system');
     const name = downloadFileName(attachment);
     const mimeType = attachment.mimeType || 'application/octet-stream';
     const source = new File(cached);
-    if (Platform.OS === 'android') {
+    if (Platform.OS === 'android' && !share) {
       const saved = await saveToChosenFolder(source, name, mimeType);
       if (saved) return saved;
     }
@@ -182,67 +173,24 @@ export async function downloadArtifact(attachment: AttachmentReference): Promise
       Modal.alert('Download unavailable', 'This device cannot save files from the app.');
       return { outcome: 'unavailable' };
     }
-    await shareNamedCopy(source, attachment, `Save ${attachment.title ?? attachment.name}`);
+    // A private folder per download, so two files with one name never collide
+    // and the whole copy is removed once the sheet closes.
+    const folder = new Directory(Paths.cache, 'downloads', `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+    try {
+      folder.create({ intermediates: true });
+      const copy = new File(folder, name);
+      source.copy(copy);
+      await Sharing.shareAsync(copy.uri, {
+        dialogTitle: `Save ${attachment.title ?? attachment.name}`,
+        mimeType,
+      });
+    } finally {
+      try { folder.delete(); } catch { /* already gone */ }
+    }
     return { outcome: 'shared' };
   } catch {
-    Modal.alert('Could not download file', 'The file could not be downloaded. Try again.');
+    Modal.alert(`Could not ${share ? 'share' : 'download'} file`, `The file could not be ${share ? 'shared' : 'downloaded'}. Try again.`);
     return { outcome: 'failed' };
-  }
-}
-
-/**
- * Hands the system share sheet a copy named after the file, never the byte
- * cache's own `<key>.<fmt>` file. A private folder per share keeps two files
- * with one name apart, and the whole copy is removed once the sheet closes.
- */
-async function shareNamedCopy(
-  source: import('expo-file-system').File,
-  attachment: AttachmentReference,
-  dialogTitle: string,
-): Promise<void> {
-  const { Directory, File, Paths } = await import('expo-file-system');
-  const folder = new Directory(Paths.cache, 'downloads', `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
-  try {
-    folder.create({ intermediates: true });
-    const copy = new File(folder, downloadFileName(attachment));
-    source.copy(copy);
-    await Sharing.shareAsync(copy.uri, {
-      dialogTitle,
-      mimeType: attachment.mimeType || 'application/octet-stream',
-    });
-  } finally {
-    try { folder.delete(); } catch { /* already gone */ }
-  }
-}
-
-/**
- * Phone viewer Share for a file (image, PDF, SVG, page, no-preview file): the
- * system share sheet with the file itself, so Files, Drive or a chat app can
- * take it.
- */
-export async function shareArtifactFile(attachment: AttachmentReference): Promise<void> {
-  try {
-    if (!(await Sharing.isAvailableAsync())) {
-      Modal.alert('Sharing unavailable', 'This device cannot share files from the app.');
-      return;
-    }
-    const { File } = await import('expo-file-system');
-    const source = new File(await artifactLocalUri(attachment));
-    await shareNamedCopy(source, attachment, `Share ${attachment.title ?? attachment.name}`);
-  } catch {
-    Modal.alert('Could not share file', 'The file could not be shared. Try again.');
-  }
-}
-
-/**
- * Phone viewer Share for code and text: the system share sheet with the
- * content as text, so the sheet offers Copy alongside apps that take text.
- */
-export async function shareArtifactText(title: string, read: () => Promise<string>): Promise<void> {
-  try {
-    await Share.share({ message: await read(), title });
-  } catch {
-    Modal.alert('Could not share text', 'The text could not be shared. Try again.');
   }
 }
 
