@@ -99,7 +99,9 @@ describe('media object routes', () => {
     expect(game.policy).toMatch(/(^|; )font-src data:(;|$)/);
     expect(game.body).toContain('<canvas>');
     expect(openRunnableArtifact).toHaveBeenCalledWith(UUID,123,'opaque');
-    expect((await gameRequest('/v1/phone/identity')).status).toBe(404);
+    const offRoute = await gameRequest('/v1/phone/identity');
+    expect(offRoute.status).toBe(404);
+    expect(offRoute.body).toBe('This interactive link is unavailable. Close and reopen the artifact.');
     openRunnableArtifact.mockResolvedValueOnce(undefined as never);
     const failed = await gameRequest(`/play/${UUID}?expires=1&token=bad`);
     expect(failed.status).toBe(404);
@@ -212,6 +214,11 @@ describe('media object routes', () => {
     expect(api.status).toBe(status);
     expect(api.headers.get('content-type')).toBe('application/json');
     await expect(api.json()).resolves.toEqual({ error });
+
+    const refused = await fetch(url, { headers: { accept: 'application/json, text/html;q=0' } });
+    expect(refused.status).toBe(status);
+    expect(refused.headers.get('content-type')).toBe('application/json');
+    await expect(refused.json()).resolves.toEqual({ error });
   });
 
   it('uploads small artifacts through the server with a title header', async () => {

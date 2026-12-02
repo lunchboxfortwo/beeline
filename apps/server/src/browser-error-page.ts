@@ -20,9 +20,17 @@ export const PLAY_UNAVAILABLE_PAGE: BrowserErrorPage = {
   message: 'The link has expired or is not valid. Close it and reopen the artifact from Beeline.',
 };
 
-/** Browsers navigating to a link send text/html in Accept; API clients do not. */
+/**
+ * Browsers navigating to a link accept text/html; API clients do not. A
+ * `text/html;q=0` range is an explicit refusal, so it does not count.
+ */
 export function wantsHtml(request: IncomingMessage): boolean {
-  return /\btext\/html\b/i.test(request.headers.accept ?? '');
+  return (request.headers.accept ?? '').split(',').some((range) => {
+    const [type, ...params] = range.split(';').map((part) => part.trim().toLowerCase());
+    if (type !== 'text/html') return false;
+    const q = params.find((param) => /^q\s*=/.test(param));
+    return q === undefined || Number(q.slice(q.indexOf('=') + 1).trim()) > 0;
+  });
 }
 
 /** Headers for the error page outside the game origin, which keeps its own policy. */
