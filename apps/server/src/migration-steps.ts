@@ -183,7 +183,59 @@ export async function alreadySatisfied(database: CatalogDatabase, statement: str
 const stripStatement = (statement: string) =>
   statement.replace(/^(?:\s*--[^\n]*\n)*/, '').trim().replace(/;\s*$/, '');
 const DROP_TRIGGER = new RegExp(`^DROP\\s+TRIGGER\\s+IF\\s+EXISTS\\s+${IDENT}\\s+ON\\s+(?:ONLY\\s+)?${IDENT}$`, 'i');
-const CREATE_TRIGGER = new RegExp(`^CREATE\\s+TRIGGER\\s+${IDENT}\\s[\\s\\S]*?\\bON\\s+${IDENT}\\s`, 'i');
+const CREATE_TRIGGER = new RegExp(`^CREATE\\s+(?:CONSTRAINT\\s+)?TRIGGER\\s+${IDENT}\\s[\\s\\S]*?\\bON\\s+${IDENT}\\s`, 'i');
+
+/** Apply a text transformation only outside single-quoted SQL literals. */
+function transformUnquotedSql(sql: string, transform: (chunk: string) => string): string {
+  return sql.replace(/'(?:[^']|'')*'|[^']+/g, (segment) =>
+    segment.startsWith("'") ? segment : transform(segment));
+}
+
+/** True when a character can be part of a SQL identifier or keyword token. */
+const isSqlWordChar = (char: string | undefined) => char !== undefined && /[A-Za-z0-9_$]/.test(char);
+
+/** Split a SQL expression on a top-level keyword outside quotes, parens, and brackets. */
+function splitTopLevelKeyword(text: string, keyword: string): string[] {
+  const parts: string[] = [];
+  const upper = keyword.toUpperCase();
+  let depth = 0;
+  let quote = '';
+  let start = 0;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!;
+    if (quote) {
+      if (char === quote) {
+        if (text[index + 1] === quote) index++;
+        else quote = '';
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      continue;
+    }
+    if (char === '(' || char === '[') {
+      depth++;
+      continue;
+    }
+    if (char === ')' || char === ']') {
+      depth--;
+      continue;
+    }
+    if (
+      depth === 0 &&
+      !isSqlWordChar(text[index - 1]) &&
+      !isSqlWordChar(text[index + upper.length]) &&
+      text.slice(index, index + upper.length).toUpperCase() === upper
+    ) {
+      parts.push(text.slice(start, index).trim());
+      start = index + upper.length;
+      index += upper.length - 1;
+    }
+  }
+  parts.push(text.slice(start).trim());
+  return parts;
+}
 
 /** PostgreSQL adds an outer expression pair to a trigger's WHEN clause. */
 function unwrapTriggerCondition(condition: string): string {
@@ -209,20 +261,97 @@ function unwrapTriggerCondition(condition: string): string {
   return text;
 }
 
+/** Extract comma-separated items from a parenthesized or ROW(...) tuple expression. */
+function tupleItems(expr: string): string[] | null {
+  const trimmed = expr.trim().replace(/^ROW\s*(?=\()/i, '');
+  if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return null;
+  const inner = unwrapTriggerCondition(trimmed);
+  if (inner === trimmed) return null;
+  return topLevelParts(inner).map((item) => item.trim());
+}
+
+/** Normalize an atomic predicate from a trigger WHEN clause to match pg_get_triggerdef output. */
+function normalizeAtomicPredicate(raw: string): string {
+  // Strip only PostgreSQL's implicit ::text cast on string literals so explicit
+  // type casts (for example ::numeric vs ::real) still trigger replacement.
+  const uncast = transformUnquotedSql(
+    raw.replace(/'(?:[^']|'')*'(?:::text\b(?!\[\]))?/gi, (match) =>
+      match.endsWith("'") ? match : match.slice(0, match.lastIndexOf("'") + 1)),
+    (chunk) => chunk.replace(/\s+/g, ' '),
+  ).trim();
+  const distinctParts = splitTopLevelKeyword(uncast, 'IS DISTINCT FROM');
+  if (distinctParts.length === 2) {
+    const leftItems = tupleItems(distinctParts[0]!);
+    const rightItems = tupleItems(distinctParts[1]!);
+    if (leftItems && rightItems && leftItems.length > 1 && leftItems.length === rightItems.length) {
+      return leftItems
+        .map((left, index) => normalizeAtomicPredicate(`${left} IS DISTINCT FROM ${rightItems[index]!}`))
+        .join(' OR ');
+    }
+  }
+  const anyArray = uncast.match(/^([\s\S]+?)\s*=\s*ANY\s*\(\s*ARRAY\s*\[([\s\S]*)\]\s*\)$/i);
+  const notAllArray = anyArray ? null : uncast.match(/^([\s\S]+?)\s*<>\s*ALL\s*\(\s*ARRAY\s*\[([\s\S]*)\]\s*\)$/i);
+  const rewritten = anyArray
+    ? `${unwrapTriggerCondition(anyArray[1]!)} IN (${anyArray[2]!.trim()})`
+    : notAllArray
+      ? `${unwrapTriggerCondition(notAllArray[1]!)} NOT IN (${notAllArray[2]!.trim()})`
+      : uncast;
+  return transformUnquotedSql(rewritten, (chunk) =>
+    chunk
+      .replace(/\s*!=\s*/g, ' <> ')
+      .replace(/\s*(<>|<=|>=|(?<![<>!:-])=(?!=))\s*/g, ' $1 ')
+      .replace(/\s*([(),])\s*/g, '$1')
+      .replace(/\s+/g, ' '),
+  ).trim();
+}
+
+/** Normalize a trigger WHEN condition so source SQL and pg_get_triggerdef output compare equal. */
+function normalizeTriggerCondition(raw: string): string {
+  const text = unwrapTriggerCondition(raw);
+  const orParts = splitTopLevelKeyword(text, 'OR');
+  if (orParts.length > 1) {
+    const flattened: string[] = [];
+    for (const part of orParts) {
+      const normalized = normalizeTriggerCondition(part);
+      for (const sub of splitTopLevelKeyword(normalized, 'OR')) flattened.push(sub);
+    }
+    return flattened.join(' OR ');
+  }
+  const andParts = splitTopLevelKeyword(text, 'AND');
+  if (andParts.length > 1) {
+    const flattened: string[] = [];
+    for (const part of andParts) {
+      const normalized = normalizeTriggerCondition(part);
+      if (splitTopLevelKeyword(normalized, 'OR').length > 1) {
+        flattened.push(`(${normalized})`);
+      } else {
+        for (const sub of splitTopLevelKeyword(normalized, 'AND')) flattened.push(sub);
+      }
+    }
+    return flattened.join(' AND ');
+  }
+  return normalizeAtomicPredicate(text);
+}
+
 /** Compare trigger definitions the way pg_get_triggerdef prints them. */
 export function normalizeTriggerDefinition(sql: string): string {
-  return stripStatement(sql)
-    .replace(/\b[A-Za-z_][A-Za-z0-9_]*\.([A-Za-z_][A-Za-z0-9_]*)/g, '$1')
+  const normalized = transformUnquotedSql(
+    stripStatement(sql),
+    (chunk) => chunk.replace(/\b(?!(?:old|new)\b)[A-Za-z_][A-Za-z0-9_]*\.([A-Za-z_][A-Za-z0-9_]*)/gi, '$1'),
+  )
     .replace(/\bEXECUTE\s+PROCEDURE\b/gi, 'EXECUTE FUNCTION')
     // pg_get_triggerdef orders events INSERT, DELETE, UPDATE, TRUNCATE,
     // independently of their order in CREATE TRIGGER. Compare the same set.
     .replace(/\b(BEFORE|AFTER|INSTEAD\s+OF)\s+((?:INSERT|DELETE|UPDATE|TRUNCATE)\b[\s\S]*?)\s+ON\b/i,
       (_, timing: string, events: string) => `${timing} ${events.split(/\s+OR\s+/i)
         .map(event => event.trim().toLowerCase()).sort().join(' OR ')} ON`)
-    .replace(/\bWHEN\s+([\s\S]*?)\s+EXECUTE\b/i, (_, condition: string) => `WHEN ${unwrapTriggerCondition(condition)} EXECUTE`)
-    .replace(/\s+/g, ' ')
-    .replace(/\s*([(),])\s*/g, '$1')
-    .toLowerCase();
+    .replace(/\bWHEN\s+([\s\S]*?)\s+EXECUTE\b/i, (_, condition: string) => `WHEN ${normalizeTriggerCondition(condition)} EXECUTE`);
+  return transformUnquotedSql(normalized, (chunk) =>
+    chunk
+      .replace(/\s+/g, ' ')
+      .replace(/\s*([(),])\s*/g, '$1')
+      .toLowerCase(),
+  ).trim();
 }
 
 /** A drop-and-recreate trigger pair whose trigger already has exactly the new

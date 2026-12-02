@@ -37,11 +37,9 @@ BEGIN
  RETURN NULL;
 END;
 $$;
-DO $$ DECLARE source text; BEGIN
- FOREACH source IN ARRAY ARRAY['memberships','identities','rooms','corner_owed'] LOOP
-   EXECUTE format('DROP TRIGGER IF EXISTS beeline_sentry_eligibility ON %I',source);
-   EXECUTE format('CREATE TRIGGER beeline_sentry_eligibility AFTER INSERT OR UPDATE OR DELETE ON %I
-     FOR EACH ROW EXECUTE FUNCTION beeline_sentry_eligibility_change()',source);
- END LOOP;
-END $$;
+${['memberships', 'identities', 'rooms', 'corner_owed'].map(source => `
+DROP TRIGGER IF EXISTS beeline_sentry_eligibility ON ${source};
+CREATE TRIGGER beeline_sentry_eligibility AFTER INSERT OR DELETE OR UPDATE ON ${source}
+  FOR EACH ROW EXECUTE FUNCTION beeline_sentry_eligibility_change();
+`).join('\n')}
 `;

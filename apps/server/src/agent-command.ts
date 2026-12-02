@@ -126,12 +126,9 @@ DROP TRIGGER IF EXISTS beeline_bind_command_generation ON agent_commands;
 DROP TRIGGER IF EXISTS beeline_fence_ended_command_claim ON agent_commands;
 DROP TRIGGER IF EXISTS beeline_fence_unknown_model_generation ON agent_commands;
 -- Helper activation snapshots were read only by claims.
-DO $$ DECLARE source text; BEGIN
- FOREACH source IN ARRAY ARRAY['workspaces','agents','identities','memberships','rooms','agent_grants','workspace_apps',
-   'workspace_connectors','corner_facts','corner_brief_revisions','corner_merge_holds','corner_merge_approvals','free_agents'] LOOP
-   EXECUTE format('DROP TRIGGER IF EXISTS beeline_activation_source ON %I',source);
- END LOOP;
-END $$;
+${['workspaces', 'agents', 'identities', 'memberships', 'rooms', 'agent_grants', 'workspace_apps',
+  'workspace_connectors', 'corner_facts', 'corner_brief_revisions', 'corner_merge_holds', 'corner_merge_approvals',
+  'free_agents'].map(source => `DROP TRIGGER IF EXISTS beeline_activation_source ON ${source};`).join('\n')}
 ALTER TABLE agent_commands DROP CONSTRAINT IF EXISTS agent_commands_turn_owner_pair;
 ALTER TABLE agent_commands DROP CONSTRAINT IF EXISTS agent_commands_execution_kind;
 -- Retained storage is inert in this queue implementation. Removal belongs to
