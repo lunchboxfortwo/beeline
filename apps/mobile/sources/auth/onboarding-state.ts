@@ -5,12 +5,10 @@ export type OnboardingStatus =
   | 'checking_device'
   | 'opening_browser'
   | 'binding'
-  | 'entering_workspace'
   | 'bind_retry'
   | 'browser_canceled'
   | 'token_expired'
-  | 'offline'
-  | 'link_conflict';
+  | 'offline';
 
 export interface OnboardingNotice {
   status: OnboardingStatus;
@@ -79,8 +77,6 @@ export function finishSignInAttempt(attempt: AbortController): void {
   if (activeSignIn === attempt) markSignInInFlight(false);
 }
 
-type OnboardingEvent = 'callback_received' | 'bind_succeeded';
-
 interface AuthBrowserResult {
   type: string;
   url?: string;
@@ -104,16 +100,6 @@ interface WaitForAuthCallbackInput {
 export interface AuthCallbackResult {
   url: string;
   source: 'browser' | 'linking';
-}
-
-/** Keep the onboarding state transition explicit and independently testable. */
-export function nextOnboardingStatus(
-  current: OnboardingStatus,
-  event: OnboardingEvent,
-): OnboardingStatus {
-  if (event === 'callback_received' && current === 'opening_browser') return 'binding';
-  if (event === 'bind_succeeded' && current === 'binding') return 'entering_workspace';
-  return current;
 }
 
 function isExpectedCallback(url: string, redirectUri: string): boolean {
@@ -209,15 +195,6 @@ export function noticeForAuthError(error: unknown, provider: 'google' | 'github'
       status: 'token_expired',
       title: 'Sign-in expired',
       message: `Continue with ${providerName} again to start a new sign-in.`,
-      retryable: false,
-    };
-  }
-  if (code === 'identity_conflict') {
-    return {
-      status: 'link_conflict',
-      title: 'Device key already linked',
-      message:
-        `This ${providerName} account is linked to another device key. Replace it to continue with a new identity, or import your backed-up key to keep the existing identity.`,
       retryable: false,
     };
   }

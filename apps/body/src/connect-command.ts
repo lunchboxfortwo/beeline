@@ -670,9 +670,10 @@ export async function collectConnectWizard(
 }
 
 export interface DeviceGrantResponse {
-  agent_secret_key: string;
+  agent_secret_key?: string;
   agent_pubkey: string;
-  body_secret_key: string;
+  body_secret_key?: string;
+  body_pubkey?: string;
   daemon_exchange_token: string;
   agent_name: string;
   agent_face?: string;

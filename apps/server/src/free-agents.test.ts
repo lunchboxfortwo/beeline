@@ -669,6 +669,8 @@ describe('free starter agents', () => {
     expect(grant).toMatchObject({
       agentId: agent.agent_id,
       agentSecretKey: keys.agent,
+      bodySecretKey: keys.body,
+      body_pubkey: getPublicKey(Buffer.from(keys.body, 'hex')),
       harness: 'pi',
       model: 'beeline/deepseek/deepseek-v4-flash',
       upstreamModel: 'deepseek/deepseek-v4-flash',
