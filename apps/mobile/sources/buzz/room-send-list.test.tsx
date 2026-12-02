@@ -78,6 +78,7 @@ vi.mock('tamagui', () => ({
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
+import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
 import { RoomSendList } from './room-send-list';
 import { createRoomTranscriptStore } from './room-transcript-store';
 
@@ -107,35 +108,49 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('updates streaming text without rendering a sibling or changing the list order', () => {
-  const store = createRoomTranscriptStore();
-  const prose = message('prose');
-  const draft = message('draft');
-  store.projectTranscriptRows([prose, draft]);
-  const renderItem = vi.fn(({ item }: { item: ChatDisplayMessage }) => React.createElement('row', null, item.text));
-  act(() => { renderer = create(<RoomSendList store={store} renderItem={renderItem} />); });
-  const list = () => renderer!.root.findByType('flash-list' as never);
-  const ids = list().props.data;
-  renderItem.mockClear();
-  act(() => store.projectTranscriptRows([prose, { ...draft, text: 'streamed' }]));
-  expect(list().props.data).toBe(ids);
-  expect(renderItem.mock.calls.map(([{ item }]) => item.id)).toEqual(['draft']);
-  expect(renderer!.root.findAllByType('row').map((node: any) => node.children[0])).toEqual(['prose', 'streamed']);
-});
-
-it.each([600, 1600])('keeps the follow boundary at the same distance in a %i point viewport', height => {
+it.each([600, 1600])('follows arrivals only within the effective bottom boundary in a %i point host', height => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 0));
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
   const store = createRoomTranscriptStore();
   store.projectTranscriptRows([message('tail')]);
   const view = (headAligned: boolean) => <RoomSendList store={store} headAligned={headAligned} keyboardPinThreshold={32} renderItem={() => null} />;
   act(() => { renderer = create(view(false)); });
   const list = () => renderer!.root.findByType('flash-list' as never);
   act(() => list().props.onLayout({ nativeEvent: { layout: { height } } }));
-  const config = list().props.maintainVisibleContentPosition;
-  expect(config.startRenderingFromBottom).toBe(true);
-  expect(config.animateAutoScrollToBottom).toBe(false);
-  const distance = height * config.autoscrollToBottomThreshold;
-  expect(31 <= distance).toBe(true);
-  expect(33 <= distance).toBe(false);
+  const scrollToEnd = vi.fn();
+  let offset = 0;
+  let checkBounds!: () => void;
+  const manager = {
+    props: list().props, hasLayout: () => true, getIsFirstLayoutComplete: () => true,
+    isOffsetProjectionEnabled: true, firstItemOffset: 0, getAbsoluteLastScrollOffset: () => offset,
+    getWindowSize: () => ({ height, width: 390 }), getChildContainerDimensions: () => ({ height: 3000, width: 390 }),
+  };
+  const scroller = { current: { scrollToEnd } };
+  function BoundDetection() {
+    checkBounds = useBoundDetection(manager as never, scroller as never).checkBounds;
+    return null;
+  }
+  let detector: ReactTestRenderer;
+  act(() => { detector = create(<BoundDetection />); });
+  for (const inset of [0, 300, 0]) {
+    act(() => list().props.onContentInsetChange({ bottom: inset }));
+    const config = list().props.maintainVisibleContentPosition;
+    expect(config.startRenderingFromBottom).toBe(true);
+    expect(config.animateAutoScrollToBottom).toBe(false);
+    manager.props = { ...manager.props, maintainVisibleContentPosition: config };
+    act(() => detector.update(<BoundDetection />));
+    for (const distance of [31, 33, 100]) {
+      offset = 3000 - (height - inset) - distance;
+      checkBounds();
+      manager.props = { ...manager.props, data: [...manager.props.data, 'arrival'] };
+      act(() => detector.update(<BoundDetection />));
+      act(() => vi.runAllTimers());
+      expect(scrollToEnd).toHaveBeenCalledTimes(distance <= 32 ? 1 : 0);
+      scrollToEnd.mockClear();
+    }
+  }
+  act(() => detector.unmount());
   act(() => renderer!.update(view(true)));
   expect(list().props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(false);
 });

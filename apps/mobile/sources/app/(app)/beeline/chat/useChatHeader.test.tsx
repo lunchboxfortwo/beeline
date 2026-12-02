@@ -1,3 +1,7 @@
+import { RoomSendList } from '@/buzz/room-send-list';
+import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { renderTranscriptMessage } from './ChatTranscriptRow';
+import { createRoomTranscriptStore } from '@/buzz/room-transcript-store';
 import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
@@ -18,6 +22,7 @@ vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 vi.mock('react-native-keyboard-controller', () => ({
+  KeyboardChatScrollView: 'KeyboardChatScrollView',
   useKeyboardState: () => false,
   useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }),
 }));
@@ -47,7 +52,14 @@ vi.mock('@/components/buzz/TranscriptPills', () => ({ TranscriptPills: () => nul
 vi.mock('@/components/buzz/VaultSaveCard', () => ({ VaultSaveCard: () => null }));
 vi.mock('@/components/buzz/AgentSignInCard', () => ({ AgentSignInCard: () => null }));
 vi.mock('@/components/buzz/ComputerSession', () => ({ ComputerSessionCard: () => null }));
-vi.mock('@/components/buzz/Ledger', () => ({ LedgerRoomUpdate: () => null }));
+vi.mock('@/components/buzz/Ledger', () => ({ LedgerRoomUpdate: () => null, withLedgerDayCaption: (node: unknown) => node }));
+vi.mock('./ChatTranscriptRow', () => ({
+  renderTranscriptMessage: vi.fn((item: ChatDisplayMessage) => React.createElement('message-row', null, item.text)),
+}));
+vi.mock('@shopify/flash-list', () => ({
+  FlashList: ({ data, renderItem }: { data: string[]; renderItem: (info: { item: string; index: number }) => React.ReactNode }) =>
+    data.map((item, index) => <React.Fragment key={item}>{renderItem({ item, index })}</React.Fragment>),
+}));
 vi.mock('@/components/buzz/TranscriptCard', () => ({ TranscriptCard: () => null }));
 vi.mock('@/components/buzz/AgentApprovalCard', () => ({ AgentCardLine: () => null }));
 vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
@@ -184,6 +196,7 @@ function makeOwners({
   } as unknown as ChatRoomOwner;
 
   const win = {
+    transcriptStore: createRoomTranscriptStore(),
     emptyLedgerVariant: 'room',
     displayRoomName: 'general',
     roomName: 'general',
@@ -327,4 +340,35 @@ it.each([
   } finally {
     act(() => tree.unmount());
   }
+});
+
+it('streams through the composer and native list without rendering a sibling cell or body', () => {
+  const owners = makeOwners({ roomSurface: null, workspaceRoster: null });
+  const store = owners.window.transcriptStore;
+  const kept: ChatDisplayMessage = { id: 'kept', text: 'Kept', isUser: true, timestamp: 1 };
+  const draft = { ...kept, id: 'draft', text: 'Draft' };
+  const states = new Map([['kept', { kind: 'offline' as const, text: 'Not sent' }]]);
+  const room = { ...owners.room, outbox: { ...owners.room.outbox, states, failedIds: new Set(states.keys()) } };
+  const calls: string[] = [];
+  function Chat({ rows }: { rows: ChatDisplayMessage[] }) {
+    const window = { ...owners.window, visibleMessages: rows, visibleMessageById: new Map(rows.map(row => [row.id, row])) };
+    const composer = useChatComposerOwner({ room, window });
+    const render = React.useCallback((info: { item: ChatDisplayMessage }) => {
+      calls.push(info.item.id);
+      return composer.renderItem(info);
+    }, [composer.renderItem]);
+    React.useLayoutEffect(() => store.projectTranscriptRows(rows), [rows]);
+    return <RoomSendList store={store} renderItem={render} />;
+  }
+  let tree!: ReturnType<typeof create>;
+  act(() => { tree = create(<Chat rows={[kept, draft]} />); });
+  const ids = store.getState().orderedIds;
+  calls.length = 0;
+  vi.mocked(renderTranscriptMessage).mockClear();
+  act(() => tree.update(<Chat rows={[kept, { ...draft, text: 'Streamed' }]} />));
+  expect(store.getState().orderedIds).toBe(ids);
+  expect(calls).toEqual(['draft']);
+  expect(vi.mocked(renderTranscriptMessage).mock.calls.map(([row]) => row.id)).toEqual(['draft']);
+  expect(tree.root.findAllByType('message-row').map((node: any) => node.children[0])).toEqual(['Kept', 'Streamed']);
+  act(() => tree.unmount());
 });

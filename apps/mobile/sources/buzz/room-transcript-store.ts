@@ -10,6 +10,7 @@ export function displayOutboxMessages(records: readonly { row: RoomViewMessage; 
 }
 
 type State = {
+  presentationRevision: number;
   durableMessages: ChatDisplayMessage[];
   rawMessagesById: ReadonlyMap<string, RoomViewMessage>;
   pendingOutboxIds: readonly string[];
@@ -19,7 +20,7 @@ type State = {
 };
 
 const empty = (): State => ({
-  durableMessages: [], rawMessagesById: new Map(), pendingOutboxIds: [], pendingById: new Map(),
+  presentationRevision: 0, durableMessages: [], rawMessagesById: new Map(), pendingOutboxIds: [], pendingById: new Map(),
   orderedIds: [], rowsById: new Map(),
 });
 

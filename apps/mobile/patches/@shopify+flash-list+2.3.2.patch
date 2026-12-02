@@ -1,0 +1,103 @@
+diff --git a/node_modules/@shopify/flash-list/src/FlashListProps.ts b/node_modules/@shopify/flash-list/src/FlashListProps.ts
+--- a/node_modules/@shopify/flash-list/src/FlashListProps.ts
++++ b/node_modules/@shopify/flash-list/src/FlashListProps.ts
+@@ -397,6 +397,8 @@
+      * When content is added at the bottom, automatically scroll to maintain position if the user is within this threshold of the bottom
+      */
+     autoscrollToBottomThreshold?: number;
++    /** Bottom area obscured by the keyboard, in layout points. */
++    autoscrollBottomInset?: number;
+     /**
+      * Scroll with animation whenever `autoscrollToBottom` is triggered. Default is `true`.
+      * Default is true.
+diff --git a/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts b/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
+--- a/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
++++ b/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
+@@ -302,6 +302,8 @@
+          * When content is added at the bottom, automatically scroll to maintain position if the user is within this threshold of the bottom
+          */
+         autoscrollToBottomThreshold?: number;
++        /** Bottom area obscured by the keyboard, in layout points. */
++        autoscrollBottomInset?: number;
+         /**
+          * Scroll with animation whenever `autoscrollToBottom` is triggered. Default is `true`.
+          * Default is true.
+diff --git a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts
+--- a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts
++++ b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts
+@@ -1,4 +1,4 @@
+-import { useCallback, useEffect, useMemo, useRef } from "react";
++import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+
+ import { RecyclerViewManager } from "../RecyclerViewManager";
+ import { CompatScroller } from "../components/CompatScroller";
+@@ -124,11 +124,13 @@
+
+       // Handle auto-scrolling to bottom for vertical lists
+       if (!isHorizontal && autoscrollToBottomThreshold >= 0) {
++        const effectiveLength = Math.max(0, visibleLength -
++          (maintainVisibleContentPosition?.autoscrollBottomInset ?? 0));
+         const autoscrollToBottomThresholdDistance =
+-          autoscrollToBottomThreshold * visibleLength;
++          autoscrollToBottomThreshold * effectiveLength;
+
+         const isNearBottom =
+-          Math.ceil(lastScrollOffset + visibleLength) >=
++          Math.ceil(lastScrollOffset + effectiveLength) >=
+           contentLength - autoscrollToBottomThresholdDistance;
+
+         if (isNearBottom) {
+@@ -139,6 +141,15 @@
+       }
+     }
+   }, [recyclerViewManager]);
++
++  const bottomInset = recyclerViewManager.props.maintainVisibleContentPosition?.autoscrollBottomInset ?? 0;
++  const lastBottomInset = useRef(bottomInset);
++  useLayoutEffect(() => {
++    if (bottomInset !== lastBottomInset.current) {
++      lastBottomInset.current = bottomInset;
++      checkBounds();
++    }
++  }, [bottomInset, checkBounds]);
+
+   const runAutoScrollToBottomCheck = useCallback(() => {
+     // Suppress MVCP autoscroll while a programmatic scrollToIndex is in
+diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
+--- a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
++++ b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
+@@ -1,4 +1,4 @@
+-import { useCallback, useEffect, useMemo, useRef } from "react";
++import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+ import { useUnmountAwareAnimationFrame } from "./useUnmountAwareCallbacks";
+ /**
+  * Hook to detect when the scroll position reaches near the start or end of the list
+@@ -87,8 +87,10 @@
+             }
+             // Handle auto-scrolling to bottom for vertical lists
+             if (!isHorizontal && autoscrollToBottomThreshold >= 0) {
+-                const autoscrollToBottomThresholdDistance = autoscrollToBottomThreshold * visibleLength;
+-                const isNearBottom = Math.ceil(lastScrollOffset + visibleLength) >=
++                const effectiveLength = Math.max(0, visibleLength -
++                  (maintainVisibleContentPosition?.autoscrollBottomInset ?? 0));
++                const autoscrollToBottomThresholdDistance = autoscrollToBottomThreshold * effectiveLength;
++                const isNearBottom = Math.ceil(lastScrollOffset + effectiveLength) >=
+                     contentLength - autoscrollToBottomThresholdDistance;
+                 if (isNearBottom) {
+                     pendingAutoscrollToBottom.current = true;
+@@ -99,6 +101,15 @@
+             }
+         }
+     }, [recyclerViewManager]);
++    const bottomInset = recyclerViewManager.props.maintainVisibleContentPosition?.autoscrollBottomInset ?? 0;
++    const lastBottomInset = useRef(bottomInset);
++    useLayoutEffect(() => {
++      if (bottomInset !== lastBottomInset.current) {
++        lastBottomInset.current = bottomInset;
++        checkBounds();
++      }
++    }, [bottomInset, checkBounds]);
++
+     const runAutoScrollToBottomCheck = useCallback(() => {
+         // Suppress MVCP autoscroll while a programmatic scrollToIndex is in
+         // flight. FlashList disables offset projection at the start of

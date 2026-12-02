@@ -27,7 +27,7 @@ import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import type { ForwardTarget } from '@/buzz/message-forward';
 import type { ComposerInputRevision, DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { useScopedCallbacks } from '@/buzz/use-stable';
+import { sameRecordValueMap, useScopedCallbacks, useStable } from '@/buzz/use-stable';
 import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
 import { roomStarterIntro, roomStarterPrompts } from '@/buzz/starter-prompts';
 import {
@@ -458,7 +458,10 @@ export function useChatComposerOwner({
       }),
     [actions, handleReactToMessage, handleReportMessage, openMessageActions, resolvePillIdentity, room, rowActions, win],
   );
-  const failureGroups = useMemo(() => messageFailureGroups(visibleMessages, outbox.states), [outbox.states, visibleMessages]);
+  const failureGroups = useStable(
+    useMemo(() => messageFailureGroups(visibleMessages, outbox.states), [outbox.states, visibleMessages]),
+    sameRecordValueMap,
+  );
   const presentationForMessage = useCallback(
     (item: ChatDisplayMessage) => buildMessagePresentation(item, room, win, failureGroups, cornerProposalAction),
     [cornerProposalAction, failureGroups, room, win],
@@ -468,6 +471,7 @@ export function useChatComposerOwner({
     [knownAgentPubkeys, visibleMessages],
   );
   const renderItem = useRoomMessageRenderItem({
+    store: win.transcriptStore,
     render: renderMessage,
     presentationForMessage,
     pendingContext: pendingMessageContext,

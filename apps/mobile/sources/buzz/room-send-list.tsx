@@ -63,7 +63,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const list = useRef<FlashListRef<string>>(null);
   const ids = useStore(store, state => state.orderedIds);
   const { container, isHeadAligned } = normalizeContentContainerStyle(contentContainerStyle, headAligned);
-  const [viewport, setViewport] = useState(0);
+  const [viewport, setViewport] = useState({ height: 0, bottomInset: 0 });
   const [readingHistory, setReadingHistory] = useState(false);
   const hostHeight = useRef(0);
   const inset = useRef(0);
@@ -94,8 +94,10 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   }, [store]);
 
   const measure = () => {
-    const height = Math.max(0, hostHeight.current - inset.current);
-    setViewport(height);
+    const bottomInset = inset.current;
+    const height = Math.max(0, hostHeight.current - bottomInset);
+    setViewport(previous => previous.height === height && previous.bottomInset === bottomInset
+      ? previous : { height, bottomInset });
     callbacks.current.onVisibleHeightChange?.(height);
     publishVisible();
   };
@@ -129,7 +131,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     initialScrollIndex={target >= 0 ? target : isHeadAligned ? Math.max(0, ids.length - 1) : undefined}
     maintainVisibleContentPosition={{
       startRenderingFromBottom: ids.length > 0 && !isHeadAligned && target < 0,
-      autoscrollToBottomThreshold: viewport > 0 ? Math.min(1, keyboardPinThreshold / viewport) : 0,
+      autoscrollToBottomThreshold: viewport.height > 0 ? Math.min(1, keyboardPinThreshold / viewport.height) : 0,
+      autoscrollBottomInset: viewport.bottomInset,
       animateAutoScrollToBottom: false,
     }}
     {...(Platform.OS !== 'web' && {

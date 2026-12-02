@@ -1,3 +1,4 @@
+import { createRoomTranscriptStore } from '@/buzz/room-transcript-store';
 import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -59,6 +60,7 @@ describe('RoomMessageCell', () => {
     const render = vi.fn<RoomMessageRenderer>((item) => React.createElement('message-row', { id: item.id }));
     function Harness({ rows }: { rows: ChatDisplayMessage[] }) {
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render, continuedIds: new Set(),
         precedingMessageById: new Map(), messageById: new Map(),
       });
@@ -87,6 +89,7 @@ describe('RoomMessageCell', () => {
     );
     function Harness({ rows, hint }: { rows: ChatDisplayMessage[]; hint?: string }) {
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         continuedIds: new Set(),
         precedingMessageById: new Map(rows.slice(1).map((row, index) => [row.id, rows[index]!])),
@@ -251,6 +254,7 @@ describe('RoomMessageCell', () => {
       precedingMessageById: ReadonlyMap<string, ChatDisplayMessage>;
     }) {
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         continuedIds: new Set(),
         precedingMessageById,
@@ -365,6 +369,7 @@ describe('RoomMessageCell', () => {
         });
       };
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         continuedIds: new Set(),
         precedingMessageById: new Map(rows.slice(1).map((row, index) => [row.id, rows[index]!])),
@@ -500,6 +505,7 @@ describe('RoomMessageCell', () => {
         viewerIsAgent: false,
       };
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render: paint,
         presentationForMessage: (item) => liveCardPresentation(item, inputs),
         continuedIds: new Set(),
@@ -632,6 +638,7 @@ describe('RoomMessageCell', () => {
         });
       };
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         presentationForMessage: (item) => messageRosterPresentation(item, sources),
         continuedIds: new Set(),
@@ -728,6 +735,7 @@ describe('RoomMessageCell', () => {
         });
       };
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         presentationForMessage: (item) => archiveActionPresentation(item, inputs),
         continuedIds: new Set(),
