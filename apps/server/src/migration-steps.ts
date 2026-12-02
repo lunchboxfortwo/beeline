@@ -272,11 +272,11 @@ function tupleItems(expr: string): string[] | null {
 
 /** Normalize an atomic predicate from a trigger WHEN clause to match pg_get_triggerdef output. */
 function normalizeAtomicPredicate(raw: string): string {
+  // Strip only PostgreSQL's implicit ::text cast on string literals so explicit
+  // type casts (for example ::numeric vs ::real) still trigger replacement.
   const uncast = transformUnquotedSql(
-    raw.replace(
-      /'((?:[^']|'')*)'::(?:character\s+varying|double\s+precision|timestamp(?:\s+(?:with|without)\s+time\s+zone)?|[A-Za-z_][A-Za-z0-9_]*)(?:\[\])?/gi,
-      "'$1'",
-    ),
+    raw.replace(/'(?:[^']|'')*'(?:::text\b(?!\[\]))?/gi, (match) =>
+      match.endsWith("'") ? match : match.slice(0, match.lastIndexOf("'") + 1)),
     (chunk) => chunk.replace(/\s+/g, ' '),
   ).trim();
   const distinctParts = splitTopLevelKeyword(uncast, 'IS DISTINCT FROM');

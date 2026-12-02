@@ -612,6 +612,34 @@ describe('already-current trigger pairs', () => {
     ));
   });
 
+  it('preserves explicit literal type cast changes in real PostgreSQL catalogs', async () => {
+    const db = new PgliteDatabase();
+    try {
+      await db.query(`
+        CREATE TABLE cast_check (amount numeric, fired boolean NOT NULL DEFAULT false);
+        CREATE FUNCTION mark_cast_check() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.fired := true; RETURN NEW; END $$;
+      `);
+      const drop = 'DROP TRIGGER IF EXISTS cast_check_amount ON cast_check;';
+      const numericCreate = "CREATE TRIGGER cast_check_amount BEFORE INSERT ON cast_check FOR EACH ROW WHEN (NEW.amount = '16777217'::numeric) EXECUTE FUNCTION mark_cast_check();";
+      const realCreate = "CREATE TRIGGER cast_check_amount BEFORE INSERT ON cast_check FOR EACH ROW WHEN (NEW.amount = '16777217'::real) EXECUTE FUNCTION mark_cast_check();";
+      await db.query(numericCreate);
+
+      expect((await db.query<{ fired: boolean }>('INSERT INTO cast_check(amount) VALUES (16777217) RETURNING fired')).rows)
+        .toEqual([{ fired: true }]);
+      await expect(triggerAlreadyCurrent(db, drop, numericCreate)).resolves.toBe(true);
+      await expect(triggerAlreadyCurrent(db, drop, realCreate)).resolves.toBe(false);
+
+      await db.query(drop);
+      await db.query(realCreate);
+      expect((await db.query<{ fired: boolean }>('INSERT INTO cast_check(amount) VALUES (16777217) RETURNING fired')).rows)
+        .toEqual([{ fired: false }]);
+      await expect(triggerAlreadyCurrent(db, drop, numericCreate)).resolves.toBe(false);
+    } finally {
+      await db.close();
+    }
+  });
+
   it.skipIf(!postgresUrl)('skips rooms trigger pairs and retired drops while a concurrent reader holds AccessShareLock on rooms', async () => {
     const schema = `rooms_trigger_lock_${randomUUID().replaceAll('-', '')}`;
     const admin = new Pool({ connectionString: postgresUrl, max: 1 });
