@@ -46,7 +46,7 @@ test('maps from nonancestor, stale or distant release commits require full suite
   assert.match(staleMapReason({ ...map(), version: 0 }, options), /version/);
 });
 
-test('the map CLI stamps the release SHA and rejects foreign-commit provenance', () => {
+test('the map CLI validates provenance and source readers at the recorded release', () => {
   const directory = mkdtempSync(join(tmpdir(), 'release-map-'));
   const output = join(directory, 'map.json');
   const cli = join(directory, 'apps/server/scripts/test-selection.mjs');
@@ -62,8 +62,12 @@ test('the map CLI stamps the release SHA and rejects foreign-commit provenance',
     git(['config', 'user.email', 'fixture@example.invalid']);
     git(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'previous release']);
     const previous = git(['rev-parse', 'HEAD']);
-    git(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'current release']);
-    writeFileSync(join(directory, 'record.json'), JSON.stringify(records[0]));
+    mkdirSync(join(directory, 'apps/server/src'));
+    const reader = join(directory, tests[1]);
+    writeFileSync(reader, "readFileSync('./source.ts', 'utf8');");
+    git(['add', tests[1]]);
+    git(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'current release']);
+    writeFileSync(join(directory, 'record.json'), JSON.stringify(records[1]));
     const sha = git(['rev-parse', 'HEAD']);
     const args = [cli, 'build-map', '--records', directory,
       '--commit', sha, '--release-run', '123', '--out', output];
@@ -71,6 +75,11 @@ test('the map CLI stamps the release SHA and rejects foreign-commit provenance',
     const built = JSON.parse(readFileSync(output, 'utf8'));
     assert.equal(built.commit, sha);
     assert.deepEqual(built.provenance, { kind: 'release', runId: '123', commit: sha });
+    writeFileSync(reader, "import './source.js';");
+    git(['commit', '-qam', 'replace source read with static import']);
+    run([cli, 'check-map', output]);
+    writeFileSync(output, JSON.stringify({ ...built, commit: git(['rev-parse', 'HEAD']) }));
+    assert.throws(() => run([cli, 'check-map', output]), /source-text scan missed/);
     rmSync(output);
     args[args.indexOf('--commit') + 1] = previous;
     assert.throws(() => run(args), error => {
