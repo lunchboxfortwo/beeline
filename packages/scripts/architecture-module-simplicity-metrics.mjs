@@ -76,15 +76,19 @@ const isTypeScope = (node) =>
   ts.isSourceFile(node) ||
   ts.isModuleBlock(node) ||
   ts.isBlock(node) ||
-  ts.isCaseClause(node) ||
-  ts.isDefaultClause(node);
+  ts.isCaseBlock(node);
+
+function scopeStatements(node) {
+  if (ts.isCaseBlock(node)) return node.clauses.flatMap((clause) => [...clause.statements]);
+  return node.statements;
+}
 
 function buildScopeTypeDecls(sourceFile) {
   const scopeDecls = new Map();
   function indexScope(node) {
     if (isTypeScope(node)) {
       const decls = new Map();
-      for (const stmt of node.statements) {
+      for (const stmt of scopeStatements(node)) {
         if (ts.isInterfaceDeclaration(stmt)) {
           const entry = decls.get(stmt.name.text) ?? { interfaces: [], typeAlias: null };
           entry.interfaces.push(stmt);

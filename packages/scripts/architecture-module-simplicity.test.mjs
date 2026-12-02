@@ -380,6 +380,50 @@ describe('architecture-module-simplicity', () => {
       const mergedInterfaces = runCheckArch(root, 'HEAD');
       assert.equal(mergedInterfaces.status, 1);
       assert.match(mergedInterfaces.stderr, /scoped\.ts: 17 input properties \(useMerged at line 3\)/);
+
+      // Unbraced switch clauses share one CaseBlock scope in TypeScript
+      writeRel(
+        root,
+        'apps/server/src/scoped.ts',
+        [
+          'export function pick(kind: number) {',
+          '  switch (kind) {',
+          '    case 0:',
+          `      type Context = { ${props('p', 17)} };`,
+          '      return null;',
+          '    default:',
+          '      return (ctx: Context) => ctx.p0;',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      );
+      const crossClause = runCheckArch(root, 'HEAD');
+      assert.equal(crossClause.status, 1);
+      assert.match(crossClause.stderr, /scoped\.ts: 17 input properties \(function at line 7\)/);
+
+      // Explicit braced blocks inside a switch clause remain isolated from sibling clauses
+      writeRel(
+        root,
+        'apps/server/src/scoped.ts',
+        [
+          'type Context = { small: number };',
+          'export function pickBraced(kind: number) {',
+          '  switch (kind) {',
+          '    case 0: {',
+          `      type Context = { ${props('p', 17)} };`,
+          '      const unused: Context | null = null;',
+          '      return unused;',
+          '    }',
+          '    default:',
+          '      return (ctx: Context) => ctx.small;',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      );
+      const bracedClause = runCheckArch(root, 'HEAD');
+      assert.equal(bracedClause.status, 0, bracedClause.stderr);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
