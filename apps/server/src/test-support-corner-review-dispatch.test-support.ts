@@ -163,6 +163,7 @@ export { join } from 'node:path';
 export { afterAll,beforeAll,beforeEach,describe,expect,it,vi } from 'vitest';
 export { AcpClient } from '../../body/src/acp.js';
 export { assembleTurnPrompt,cornerReviewerInstruction } from '../../body/src/prompt-assembly.js';
+export { itemPrompt } from '../../body/src/place-prompt.js';
 export { createAgentCommand,reconcileConfiguredCornerReviewers,REVIEWER_DISPATCH_REASONS,reviewerDispatchCarriesHead,routeSystemCommand } from './agent-command.js';
 export { PushDeliveryLoop } from './background.js';
 export { announceAgentLifecycle } from './connection-presence.js';

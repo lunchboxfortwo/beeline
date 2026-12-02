@@ -163,6 +163,17 @@ export type AgentCommand = {
   readonly parentRoomId?: string;
   /** Latest server-observed remote head SHA for this thread at queue read time. */
   readonly observedHeadSha?: string;
+  /**
+   * This agent's role in the thread at queue read time, from the thread's
+   * recorded implementer and configured reviewer. `review` is set only on a
+   * reviewer's review wake and carries the thread's current PR and head.
+   */
+  readonly threadRole?: {
+    readonly role: 'implementer' | 'reviewer';
+    readonly implementerHandle?: string;
+    readonly reviewerHandle?: string;
+    readonly review?: { readonly pullRequestNumber: number; readonly headSha: string };
+  };
   /** True for review, merge, or PR-gate wakes that must run an authoritative git fetch. */
   readonly requiresAuthoritativeFetch?: boolean;
   readonly agentId: string;

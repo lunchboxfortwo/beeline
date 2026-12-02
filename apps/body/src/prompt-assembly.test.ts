@@ -5,6 +5,8 @@ import { beelineManagedSkills as managedSkillsForSilence } from '@beeline/api-co
 import { vi } from 'vitest';
 import { roomAgentHomeEnv } from './agent-home.js';
 import { postArtifact } from './read-only-mcp-download-attachment.js';
+import { itemPrompt } from './place-prompt.js';
+import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { describe, expect, it, PROMPT_SURFACES, SESSION_SECTIONS, SESSION_BUDGET_BYTES, TURN_SECTIONS, assembleSessionPrompt, assembleTurnPrompt, sessionSections, CORNER_REVIEWER_SESSION_INSTRUCTION, CORNER_CHECKS_NUDGE, cornerMergeInstruction, cornerReviewerInstruction, cornerHasRepositoryWork, CORNER_REVIEWER_AUTHOR_MERGE, renderReplyContext, beelineConnectSkillMarkdown, beelineManagedSkills, beelineReviewSkillMarkdown, soul, repositoryBrief, SESSION_VARIANTS, memory, TURN_VARIANTS, codexOf, sentences, repeatedTopics, fixtureScope4, fixtureScope5, fixtureScope6, fixtureScope9, fixtureScope10 } from './test-support-prompt-assembly.test-support.js';
 import * as promptRules from "./prompt-assembly.js";
 
@@ -878,6 +880,26 @@ const scope9 = fixtureScope9();
     expect(failed).toContain('After two failed CI runs on the same suite, run that suite locally before pushing again');
     expect(failed).toContain('after a third, send the failing tests with message(type:blocked)');
     expect(turn('check-passed')).not.toContain('run that suite locally');
+  });
+
+
+  it('tells each thread agent its role, and the reviewer its exact review target', () => {
+    const head = 'c'.repeat(40);
+    const wake = (threadRole: AgentCommand['threadRole'], reason = 'corner_review_dispatch') => itemPrompt({
+      id: 'cmd', roomId: 'thread', returnRoomId: 'thread', agentId: 'agent', sourceMessageId: 'msg',
+      turnRequestId: 'cmd', action: 'input', reason, rootCommandId: 'cmd', rootSourceMessageId: 'msg', agentDepth: 0,
+      createdAt: 1, ...(threadRole ? { threadRole } : {}),
+      source: { id: 'msg', authorId: 'system', type: 'system', body: 'Checks: passing', createdAt: 1, attachments: [] },
+    } as AgentCommand, { names: new Map(), briefRevision: 3 });
+    const reviewer = wake({ role: 'reviewer', implementerHandle: 'ruby', reviewerHandle: 'speedy',
+      review: { pullRequestNumber: 375, headSha: head } });
+    expect(reviewer).toContain('In this thread you are the reviewer; @ruby is the implementer.');
+    expect(reviewer).toContain(`Review PR 375 at ${head} against brief revision 3 with beeline-review.`);
+    expect(reviewer).toContain('approve_merge');
+    const implementer = wake({ role: 'implementer', implementerHandle: 'ruby', reviewerHandle: 'speedy' }, 'corner_check');
+    expect(implementer).toContain('In this thread you are the implementer; @speedy is the reviewer.');
+    expect(implementer).not.toContain('Review PR');
+    expect(wake(undefined)).not.toContain('In this thread you are');
   });
 
 

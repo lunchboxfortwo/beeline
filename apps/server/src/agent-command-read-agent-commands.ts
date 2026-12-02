@@ -66,7 +66,9 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
   return db.query<CommandRow & { parent_room_id: string | null; room_name: string | null;
     return_room_name: string | null; offline_seconds: number | null; operator_agent:boolean;
     selected_model: string | null; selected_effort: string | null; fast_mode: boolean | null;
-    review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null }>(
+    review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
+    thread_role: 'implementer' | 'reviewer' | null; thread_implementer_handle: string | null;
+    thread_reviewer_handle: string | null; review_pr_number: number | null; review_head_sha: string | null }>(
     `WITH queued AS MATERIALIZED (
        SELECT * FROM agent_commands WHERE agent_id=$1 AND ($2::text IS NULL OR room_id::text=$2) AND state='pending' AND action<>'restart'
      ), obsolete AS MATERIALIZED (
@@ -116,6 +118,12 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
          NULLIF(item.review_context->>'headSha',''),
          NULLIF(corner_cache.lifecycle->'pr'->>'headSha','')
        ) END observed_head_sha,
+       CASE WHEN item.agent_id=thread.implementer_id THEN 'implementer'
+         WHEN item.agent_id=thread.reviewer_id THEN 'reviewer' END thread_role,
+       beeline_workspace_handle(thread.implementer_id,thread.workspace_id) thread_implementer_handle,
+       beeline_workspace_handle(thread.reviewer_id,thread.workspace_id) thread_reviewer_handle,
+       CASE WHEN item.reason='corner_review_dispatch' THEN (corner_cache.lifecycle->'pr'->>'number')::int END review_pr_number,
+       CASE WHEN item.reason='corner_review_dispatch' THEN NULLIF(corner_cache.lifecycle->'pr'->>'headSha','') END review_head_sha,
        CASE WHEN item.created_at<=connection.connected_at THEN
          EXTRACT(EPOCH FROM connection.connected_at-connection.offline_since)::double precision END offline_seconds
      FROM queued item
@@ -124,6 +132,13 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
      LEFT JOIN agent_connections connection ON connection.agent_id=item.agent_id
      LEFT JOIN agents agent ON agent.agent_id=item.agent_id
      LEFT JOIN corner_github_cache corner_cache ON room.parent_id IS NOT NULL AND corner_cache.corner_id=item.room_id
+     LEFT JOIN LATERAL (
+       SELECT ${cornerImplementerSql('fact', 'corner')} implementer_id,
+         COALESCE(fact.reviewer_agent_id,parent.reviewer_agent_id) reviewer_id,corner.workspace_id
+       FROM rooms corner JOIN rooms parent ON parent.id=corner.parent_id
+       LEFT JOIN corner_facts fact ON fact.corner_id=corner.id
+       WHERE corner.id=item.room_id
+     ) thread ON room.parent_id IS NOT NULL
      WHERE NOT EXISTS(SELECT 1 FROM retired WHERE retired.id=item.id)
        AND NOT ${connectorHostAcceptedSql('item')}
        ${wakeSource}
@@ -313,6 +328,13 @@ export async function readAgentCommands(
         ...(item.return_room_name ? { returnRoomName: item.return_room_name } : {}),
         ...(item.parent_room_id ? {parentRoomId:item.parent_room_id} : {}),
         ...(item.observed_head_sha ? { observedHeadSha: item.observed_head_sha } : {}),
+        ...(item.thread_role ? { threadRole: {
+          role: item.thread_role,
+          ...(item.thread_implementer_handle ? { implementerHandle: item.thread_implementer_handle } : {}),
+          ...(item.thread_reviewer_handle ? { reviewerHandle: item.thread_reviewer_handle } : {}),
+          ...(item.thread_role === 'reviewer' && item.review_pr_number && item.review_head_sha
+            ? { review: { pullRequestNumber: item.review_pr_number, headSha: item.review_head_sha } } : {}),
+        } } : {}),
         ...(requiresAuthoritativeFetch ? { requiresAuthoritativeFetch: true } : {}),
         agentId: item.agent_id, createdAt, sourceMessageId: source.id,
         from: source.route?.from ?? item.private_payload?.route?.from ?? {agent:source.authorId,
