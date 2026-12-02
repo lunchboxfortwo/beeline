@@ -72,11 +72,104 @@ function collectTypeMembers(members, out) {
   }
 }
 
-function collectTypeProperties(typeNode, typeDecls, visited = new Set()) {
+const isTypeScope = (node) =>
+  ts.isSourceFile(node) ||
+  ts.isModuleBlock(node) ||
+  ts.isBlock(node) ||
+  ts.isCaseClause(node) ||
+  ts.isDefaultClause(node);
+
+function buildScopeTypeDecls(sourceFile) {
+  const scopeDecls = new Map();
+  function indexScope(node) {
+    if (isTypeScope(node)) {
+      const decls = new Map();
+      for (const stmt of node.statements) {
+        if (ts.isInterfaceDeclaration(stmt)) {
+          const entry = decls.get(stmt.name.text) ?? { interfaces: [], typeAlias: null };
+          entry.interfaces.push(stmt);
+          decls.set(stmt.name.text, entry);
+        } else if (ts.isTypeAliasDeclaration(stmt)) {
+          const entry = decls.get(stmt.name.text) ?? { interfaces: [], typeAlias: null };
+          entry.typeAlias = stmt;
+          decls.set(stmt.name.text, entry);
+        }
+      }
+      if (decls.size > 0) scopeDecls.set(node, decls);
+    }
+    ts.forEachChild(node, indexScope);
+  }
+  indexScope(sourceFile);
+  return scopeDecls;
+}
+
+function resolveTypeInScope(name, anchorNode, scopeDecls) {
+  for (let current = anchorNode; current; current = current.parent) {
+    if (current.typeParameters?.some((tp) => tp.name.text === name)) return null;
+    if (isTypeScope(current)) {
+      const found = scopeDecls.get(current)?.get(name);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function collectNamedTypeProperties(name, typeArgs, anchorNode, scopeDecls, visited) {
+  const props = new Set();
+  const resolved = resolveTypeInScope(name, anchorNode, scopeDecls);
+  if (resolved) {
+    for (const iface of resolved.interfaces) {
+      if (visited.has(iface)) continue;
+      const nextVisited = new Set(visited);
+      nextVisited.add(iface);
+      collectTypeMembers(iface.members, props);
+      for (const clause of iface.heritageClauses ?? []) {
+        for (const expr of clause.types) {
+          if (ts.isIdentifier(expr.expression)) {
+            const inherited = collectNamedTypeProperties(
+              expr.expression.text,
+              expr.typeArguments,
+              expr,
+              scopeDecls,
+              nextVisited,
+            );
+            for (const prop of inherited) props.add(prop);
+          }
+        }
+      }
+    }
+    if (resolved.typeAlias && !visited.has(resolved.typeAlias)) {
+      const nextVisited = new Set(visited);
+      nextVisited.add(resolved.typeAlias);
+      for (const prop of collectTypeProperties(resolved.typeAlias.type, scopeDecls, nextVisited)) {
+        props.add(prop);
+      }
+    }
+    return props;
+  }
+  if (
+    (name === 'Readonly' || name === 'Partial' || name === 'Required') &&
+    typeArgs?.length === 1
+  ) {
+    return collectTypeProperties(typeArgs[0], scopeDecls, visited);
+  }
+  if (name === 'Pick' && typeArgs?.length === 2) {
+    const keys = collectLiteralKeys(typeArgs[1]);
+    return keys.size > 0 ? keys : collectTypeProperties(typeArgs[0], scopeDecls, visited);
+  }
+  if (name === 'Omit' && typeArgs?.length === 2) {
+    const baseProps = collectTypeProperties(typeArgs[0], scopeDecls, visited);
+    for (const key of collectLiteralKeys(typeArgs[1])) baseProps.delete(key);
+    return baseProps;
+  }
+  return props;
+}
+
+function collectTypeProperties(typeNode, scopeDecls, visited = new Set()) {
   const props = new Set();
   if (!typeNode) return props;
   if (ts.isParenthesizedTypeNode(typeNode)) {
-    return collectTypeProperties(typeNode.type, typeDecls, visited);
+    return collectTypeProperties(typeNode.type, scopeDecls, visited);
   }
   if (ts.isTypeLiteralNode(typeNode)) {
     collectTypeMembers(typeNode.members, props);
@@ -84,58 +177,26 @@ function collectTypeProperties(typeNode, typeDecls, visited = new Set()) {
   }
   if (ts.isIntersectionTypeNode(typeNode)) {
     for (const part of typeNode.types) {
-      for (const prop of collectTypeProperties(part, typeDecls, visited)) props.add(prop);
+      for (const prop of collectTypeProperties(part, scopeDecls, visited)) props.add(prop);
     }
     return props;
   }
   if (ts.isUnionTypeNode(typeNode)) {
     let widest = new Set();
     for (const branch of typeNode.types) {
-      const branchProps = collectTypeProperties(branch, typeDecls, visited);
+      const branchProps = collectTypeProperties(branch, scopeDecls, visited);
       if (branchProps.size > widest.size) widest = branchProps;
     }
     return widest;
   }
   if (!ts.isTypeReferenceNode(typeNode) || !ts.isIdentifier(typeNode.typeName)) return props;
-
-  const name = typeNode.typeName.text;
-  if (
-    (name === 'Readonly' || name === 'Partial' || name === 'Required') &&
-    typeNode.typeArguments?.length === 1
-  ) {
-    return collectTypeProperties(typeNode.typeArguments[0], typeDecls, visited);
-  }
-  if (name === 'Pick' && typeNode.typeArguments?.length === 2) {
-    const keys = collectLiteralKeys(typeNode.typeArguments[1]);
-    return keys.size > 0
-      ? keys
-      : collectTypeProperties(typeNode.typeArguments[0], typeDecls, visited);
-  }
-  if (name === 'Omit' && typeNode.typeArguments?.length === 2) {
-    const baseProps = collectTypeProperties(typeNode.typeArguments[0], typeDecls, visited);
-    for (const key of collectLiteralKeys(typeNode.typeArguments[1])) baseProps.delete(key);
-    return baseProps;
-  }
-  if (visited.has(name)) return props;
-
-  const nextVisited = new Set(visited);
-  nextVisited.add(name);
-  for (const iface of typeDecls.interfaces.get(name) ?? []) {
-    collectTypeMembers(iface.members, props);
-    for (const clause of iface.heritageClauses ?? []) {
-      for (const expr of clause.types) {
-        if (ts.isIdentifier(expr.expression)) {
-          const ref = ts.factory.createTypeReferenceNode(expr.expression, expr.typeArguments);
-          for (const prop of collectTypeProperties(ref, typeDecls, nextVisited)) props.add(prop);
-        }
-      }
-    }
-  }
-  const alias = typeDecls.typeAliases.get(name);
-  if (alias) {
-    for (const prop of collectTypeProperties(alias.type, typeDecls, nextVisited)) props.add(prop);
-  }
-  return props;
+  return collectNamedTypeProperties(
+    typeNode.typeName.text,
+    typeNode.typeArguments,
+    typeNode,
+    scopeDecls,
+    visited,
+  );
 }
 
 function unwrapExpression(expr) {
@@ -251,18 +312,7 @@ export function measureModuleSimplicity(file, source) {
   let maxInputTarget = '';
   const crammedSet = new Set();
 
-  const typeDecls = { interfaces: new Map(), typeAliases: new Map() };
-  function collectTypeDecls(node) {
-    if (ts.isInterfaceDeclaration(node)) {
-      const existing = typeDecls.interfaces.get(node.name.text) ?? [];
-      existing.push(node);
-      typeDecls.interfaces.set(node.name.text, existing);
-    } else if (ts.isTypeAliasDeclaration(node)) {
-      typeDecls.typeAliases.set(node.name.text, node);
-    }
-    ts.forEachChild(node, collectTypeDecls);
-  }
-  collectTypeDecls(sourceFile);
+  const scopeDecls = buildScopeTypeDecls(sourceFile);
 
   function recordInputProps(count, fnNode) {
     if (count > inputProps) {
@@ -303,7 +353,7 @@ export function measureModuleSimplicity(file, source) {
       recordInputProps(params.length, node);
       for (const param of params) {
         if (ts.isObjectBindingPattern(param.name)) recordInputProps(param.name.elements.length, node);
-        if (param.type) recordInputProps(collectTypeProperties(param.type, typeDecls).size, node);
+        if (param.type) recordInputProps(collectTypeProperties(param.type, scopeDecls).size, node);
         if (ts.isIdentifier(param.name) && node.body) {
           recordInputProps(countBodyParamAccesses(node.body, param.name.text), node);
         }

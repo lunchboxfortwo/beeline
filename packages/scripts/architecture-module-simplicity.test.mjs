@@ -313,6 +313,78 @@ describe('architecture-module-simplicity', () => {
     }
   });
 
+  it('resolves type aliases and interfaces in lexical scope without cross-scope shadowing or merging', () => {
+    const props = (prefix, count) =>
+      Array.from({ length: count }, (_, i) => `${prefix}${i}: number`).join('; ');
+    const root = createFixtureRepo({
+      files: {
+        'apps/server/src/scoped.ts': 'export const ok = 1;\n',
+      },
+      baselineFiles: {},
+    });
+
+    try {
+      // Unrelated function with a local `type Context = { small: number }` must not hide top-level 17-prop `Context`
+      writeRel(
+        root,
+        'apps/server/src/scoped.ts',
+        [
+          `type Context = { ${props('p', 17)} };`,
+          'export function run(ctx: Context) {',
+          '  return ctx.p0;',
+          '}',
+          'export function unrelated() {',
+          '  type Context = { small: number };',
+          '  const useLocal = (ctx: Context) => ctx.small;',
+          '  return useLocal({ small: 1 });',
+          '}',
+          '',
+        ].join('\n'),
+      );
+      const shadowedAlias = runCheckArch(root, 'HEAD');
+      assert.equal(shadowedAlias.status, 1);
+      assert.match(shadowedAlias.stderr, /scoped\.ts: 17 input properties \(run at line 2\)/);
+
+      // Same-named interfaces in unrelated local scopes must not merge together
+      writeRel(
+        root,
+        'apps/server/src/scoped.ts',
+        [
+          'export function first() {',
+          `  interface Props { ${props('a', 10)} }`,
+          '  return (p: Props) => p.a0;',
+          '}',
+          'export function second() {',
+          `  interface Props { ${props('b', 10)} }`,
+          '  return (p: Props) => p.b0;',
+          '}',
+          '',
+        ].join('\n'),
+      );
+      const separateInterfaces = runCheckArch(root, 'HEAD');
+      assert.equal(separateInterfaces.status, 0, separateInterfaces.stderr);
+
+      // Same-scope declaration merging still combines interface members
+      writeRel(
+        root,
+        'apps/server/src/scoped.ts',
+        [
+          `interface Merged { ${props('a', 9)} }`,
+          `interface Merged { ${props('b', 8)} }`,
+          'export function useMerged(m: Merged) {',
+          '  return m.a0;',
+          '}',
+          '',
+        ].join('\n'),
+      );
+      const mergedInterfaces = runCheckArch(root, 'HEAD');
+      assert.equal(mergedInterfaces.status, 1);
+      assert.match(mergedInterfaces.stderr, /scoped\.ts: 17 input properties \(useMerged at line 3\)/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('hard-fails CI if the baseline is deleted, adds a new file, or raises any ceiling above --base', () => {
     const legacySource = makeLinesFile(700, 150, 550);
     const root = createFixtureRepo({
