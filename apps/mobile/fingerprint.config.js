@@ -29,6 +29,8 @@ module.exports = {
     // Router path parsing and its Node test contain no native source or configuration.
     'patches/expo-router+55.0.17.patch',
     'patches/expo-router.test.cjs',
+    // FlashList's keyboard follow boundary changes only JS and TypeScript declarations.
+    'patches/@shopify+flash-list+2.3.2.patch',
     'patches/@expo+vector-icons+15.1.1.patch',
     'patches/react-native-unistyles+3.1.1.patch',
     // Autolinking hashes the installed package too. These are the exact web-only
