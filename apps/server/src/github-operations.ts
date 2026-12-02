@@ -6,7 +6,7 @@ import { OwnerScheduleClock } from './owner-schedule-clock.js';
 import { setLiveCornerChecksReader } from './corner-live-checks.js';
 import { CommandRefusalError } from './command-refusal.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { GitHubAppClient, GitHubOAuthClient, githubRetryDelay, transientGitHubError, type BootstrapEmptyRepositoryResult } from '@beeline/auth/github';
+import { GitHubAppClient, GitHubOAuthClient, githubRetryDelay, transientGitHubError, type BootstrapEmptyRepositoryResult } from './auth/github.js';
 import type { CornerLifecycleView, PhoneOperationMap } from '@beeline/api-contract/phone';
 import type { CornerPullRequestResult } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
@@ -591,7 +591,7 @@ async listAdministeredInstallations(token: string): Promise<Set<number> | undefi
  * redirect — only the installing admin's browser receives it, bound to
  * this flow's one-time state — is the authority; the listing still refuses
  * when it definitively denies access, and its failures are logged rather
- * than fatal. Canonical comment: apps/auth/src/server-context.ts.
+ * than fatal. Canonical comment: apps/server/src/auth/server-context.ts.
  */
 async userCanAdministerInstallation(token: string, installationId: number, accountType: 'User' | 'Organization'): Promise<boolean | undefined> { return gitHubOperationsUserCanAdministerInstallation(this, token, installationId, accountType); }
 async assertInstallationAccess(viewerId: string, installationId: number, database: SqlDatabase = this.database) { return gitHubOperationsAssertInstallationAccess(this, viewerId, installationId, database); }

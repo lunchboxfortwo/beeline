@@ -8,7 +8,7 @@ import { cornerRunStateSql } from './corner-run.js';
 
 import { generateKeyPair, exportPKCS8 } from 'jose';
 
-import { GitHubAppClient, GitHubHttpError, GitHubOAuthClient } from '@beeline/auth/github';
+import { GitHubAppClient, GitHubHttpError, GitHubOAuthClient } from './auth/github.js';
 
 import { type QueryResult, type SqlDatabase } from './database.js';
 
@@ -464,7 +464,7 @@ export { createHash } from 'node:crypto';
 export { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 export { cornerRunStateSql } from './corner-run.js';
 export { generateKeyPair, exportPKCS8 } from 'jose';
-export { GitHubAppClient, GitHubHttpError, GitHubOAuthClient } from '@beeline/auth/github';
+export { GitHubAppClient, GitHubHttpError, GitHubOAuthClient } from './auth/github.js';
 export { seedCornerOpening, PgliteDatabase, migratedDatabase, insertCornerFacts, setCornerOwner } from './test-support.js';
 export { captureServerError } from './sentry.js';
 export { GitHubOperations } from './github-operations.js';
@@ -474,9 +474,6 @@ export { cornerFactsSql, cornerRowState } from './chat-corner-counts.js';
 export { LiveHub } from './live.js';
 export { PhoneService } from './phone-service.js';
 export { readRoomView } from '@beeline/api-contract/phone';
-export { readFileSync } from 'node:fs';
-export { runInNewContext } from 'node:vm';
-export { transformSync } from 'esbuild';
 export { createServer } from 'node:http';
 export type { QueryResult, SqlDatabase } from './database.js';
 export type { QueryResultRow } from 'pg';

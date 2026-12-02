@@ -201,7 +201,7 @@
       "pattern": "pg_notify\\s*\\(",
       "flags": "i",
       "scope": ["apps/server/src"],
-      "owners": ["apps/server/src/postgres-live-schema.ts", "apps/server/src/postgres-live.ts"],
+      "owners": ["apps/server/src/postgres-live-schema.ts", "apps/server/src/postgres-live.ts", "apps/server/src/auth/store-flows-and-tickets.ts"],
       "total": 0,
       "fix": "Publish through a named notifier in apps/server/src/postgres-live.ts (add one beside notifyConnectorAssignment) and call it, so LiveNotification and its decoder cover the event."
     },
@@ -219,13 +219,13 @@
     {
       "id": "timers.server-timeout",
       "module": "Background work and timers",
-      "invariant": "Server timers belong only to owner-created schedules and bounded process shutdown.",
+      "invariant": "Server timers belong to owner-created schedules, bounded process shutdown and auth deadlines.",
       "pattern": "\\bsetTimeout\\b|\\bAbortSignal\\s*\\.\\s*timeout\\s*\\(",
       "scope": ["apps/server/src"],
-      "owners": ["apps/server/src/owner-schedule-clock.ts", "apps/server/src/shutdown.ts"],
+      "owners": ["apps/server/src/owner-schedule-clock.ts", "apps/server/src/shutdown.ts", "apps/server/src/auth/completion-wait.ts", "apps/server/src/auth/external-fetch.ts"],
       "total": 0,
       "strict": true,
-      "fix": "Drive work from its source event. Only owner-schedule-clock.ts and shutdown.ts own schedule and shutdown deadlines."
+      "fix": "Drive work from its source event. Keep auth deadlines in completion-wait.ts and external-fetch.ts."
     },
     {
       "id": "helper.waits",
@@ -627,12 +627,8 @@
           "maxTokens": 765060
         },
         "apps/server": {
-          "maxFiles": 509,
-          "maxTokens": 699211
-        },
-        "apps/auth": {
-          "maxFiles": 29,
-          "maxTokens": 62936
+          "maxFiles": 534,
+          "maxTokens": 756248
         },
         "apps/body": {
           "maxFiles": 235,
@@ -675,7 +671,7 @@
     }
   ],
   "storage": {
-    "scope": ["apps/server/src", "apps/auth/src"],
+    "scope": ["apps/server/src"],
     "bootstrapTotal": 1644,
     "unusedTotal": 168,
     "tables": {

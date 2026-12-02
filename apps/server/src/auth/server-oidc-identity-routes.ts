@@ -1,3 +1,4 @@
+import { key as githubProviderKey } from '../providers/github.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { registerOidcIdentityLinkRoutes } from './server-oidc-identity-link-routes.js';
 import { waitForAuthTicket } from './completion-wait.js';
@@ -59,7 +60,7 @@ export function registerServerOidcIdentityRoutes(context: AuthRouteContext): voi
       // Sign-in must survive measurement failure.
     }
   };
-  const startObservation = async (query: Record<string, unknown>, state: string, provider: 'github' | 'google', issuedAt: Date, recoveryHash?: string | null) => {
+  const startObservation = async (query: Record<string, unknown>, state: string, provider: typeof githubProviderKey | 'google', issuedAt: Date, recoveryHash?: string | null) => {
     let attemptContext;
     if (typeof query.funnel === 'string' && query.funnel.length <= 1024) {
       try { attemptContext = parseSigninFunnelEvent(JSON.parse(query.funnel)); } catch { /* Invalid context is omitted. */ }
@@ -73,7 +74,7 @@ export function registerServerOidcIdentityRoutes(context: AuthRouteContext): voi
     if (!context || context.event !== 'provider_tapped' || context.provider !== provider) return;
     await observe({ phase: 'start', flowHash: sha256(state), provider, context });
   };
-  const callbackObservation = async (state: string, provider: 'github' | 'google', outcome: 'success' | 'cancelled' | 'error', failureCode = 'provider_error') => {
+  const callbackObservation = async (state: string, provider: typeof githubProviderKey | 'google', outcome: 'success' | 'cancelled' | 'error', failureCode = 'provider_error') => {
     if (outcome === 'error') await observeSigninAttempt({ stage: 'failed', flowHash: sha256(state), errorCode: failureCode, at: now() });
     return observe({
     phase: 'callback', flowHash: sha256(state), provider, outcome,
@@ -461,7 +462,7 @@ export function registerServerOidcIdentityRoutes(context: AuthRouteContext): voi
       createdAt: issuedAt,
       expiresAt: new Date(issuedAt.getTime() + flowTtlMs),
     });
-    await startObservation(query,state,'github', issuedAt, appRecoveryHash);
+    await startObservation(query,state,githubProviderKey, issuedAt, appRecoveryHash);
     noStore(reply);
     reply.header(
       'set-cookie',
@@ -523,7 +524,7 @@ export function registerServerOidcIdentityRoutes(context: AuthRouteContext): voi
     await observeSigninAttempt({ stage: 'provider_returned', flowHash: sha256(state), at: now(),
       ...(typeof query.error === 'string' ? { errorCode: query.error } : {}) });
     if (typeof query.error === 'string') {
-      await callbackObservation(state,'github','cancelled');
+      await callbackObservation(state,githubProviderKey,'cancelled');
       const completion = nativeCompletion(flow, {
         error: 'github_denied',
         message: 'GitHub authorization was canceled or denied',
@@ -536,13 +537,13 @@ export function registerServerOidcIdentityRoutes(context: AuthRouteContext): voi
         message: 'GitHub did not finish authorizing the installation. Return and try again.' });
       if (completion) return deliverNativeCompletion(reply, completion);
     }
-    if(typeof query.code !== 'string') await callbackObservation(state,'github','error','missing_provider_code');
+    if(typeof query.code !== 'string') await callbackObservation(state,githubProviderKey,'error','missing_provider_code');
     const code = requiredQueryString(query.code, 'code');
     let identity: GitHubIdentity;
     try {
       identity = await options.github.oauth.exchangeCode(code, flow.redirectUri, flow.pkceVerifier || undefined);
     } catch {
-      await callbackObservation(state,'github','error','invalid_github_proof');
+      await callbackObservation(state,githubProviderKey,'error','invalid_github_proof');
       const completion = nativeCompletion(flow, {
         error: 'invalid_github_proof',
         message: 'GitHub authorization expired or could not be verified',
@@ -550,7 +551,7 @@ export function registerServerOidcIdentityRoutes(context: AuthRouteContext): voi
       if (completion) return deliverNativeCompletion(reply, completion);
       throw new ProtocolError(401, 'invalid_github_proof', 'GitHub code exchange failed');
     }
-    await callbackObservation(state,'github','success');
+    await callbackObservation(state,githubProviderKey,'success');
     if (flow.nonce.startsWith('onboarding_user:') && flow.nonce !== `onboarding_user:${identity.subject}`)
       throw new ProtocolError(403, 'onboarding_account_mismatch', 'Use the GitHub account that started this installation');
     const existing = reply.getHeader('set-cookie');

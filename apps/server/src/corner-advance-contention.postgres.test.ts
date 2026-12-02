@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { GitHubAppClient } from '@beeline/auth/github';
+import type { GitHubAppClient } from './auth/github.js';
 import { advanceCorner, createCornerFacts, type CornerEvent } from './corner-lifecycle.js';
 import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
 import { GitHubOperations } from './github-operations.js';

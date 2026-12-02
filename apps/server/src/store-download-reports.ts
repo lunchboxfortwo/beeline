@@ -1,4 +1,4 @@
-import { externalFetch } from '@beeline/auth/external-fetch';
+import { externalFetch } from './auth/external-fetch.js';
 import { createSign } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 

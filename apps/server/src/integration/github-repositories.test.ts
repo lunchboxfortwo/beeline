@@ -8,7 +8,7 @@ import { PhoneService } from '.././phone-service.js';
 import { createBeelineServer } from '.././server.js';
 import { GitHubOperations } from '.././github-operations.js';
 import type { GitHubWebhookClaim } from '.././github-webhook-claim.js';
-import { type GitHubAppClient, type GitHubOAuthClient, GitHubHttpError } from '@beeline/auth/github';
+import { type GitHubAppClient, type GitHubOAuthClient, GitHubHttpError } from '../auth/github.js';
 import { monolithFixture, HUMAN, AGENT, WORKSPACE, ROOM } from '../test-fixtures/test-support-monolith.js';
 
 describe('monolith integration: github-repositories', () => {

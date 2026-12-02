@@ -8,7 +8,7 @@ Paths and commands below are relative to the repository root. Read these invaria
 
 ## GitHub identity
 
-- GitHub identity and repository access authority: [auth README](../apps/auth/README.md).
+- GitHub identity and repository access authority: [auth README](../apps/server/README.md).
 - **Mobile sign-in** (`apps/mobile/sources/auth/github-auth-session.ts`) seals identity before the browser opens and keeps one state-bound pending session; a recovery token lets `/auth/github/completion` finish even if Android drops the callback. GitHub and Google (`auth/google-auth-session.ts`) share correlated completion flights across warm/cold callback adapters; a replaced native picker cannot complete or start browser fallback. A callback deep link routes a second onboarding screen, so press outcomes live in `auth/onboarding-state.ts`, not component state. Coverage: the provider session tests and `router-group-c-connection.postgres.test.ts`.
 
 ## Mobile client

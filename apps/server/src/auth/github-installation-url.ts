@@ -312,7 +312,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
     for (let page = 1; page <= 30; page++) {
       const response = await ctx.service.request(
         `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/pulls/${number}/files?per_page=100&page=${page}`,
-        { headers: githubHeaders(accessToken), signal: AbortSignal.timeout(15_000) },
+        { headers: githubHeaders(accessToken) },
       );
       const rows = await jsonArray(response, 'GitHub pull request files');
       for (const row of rows) {
@@ -331,7 +331,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
     const list = async (path: string) => {
       const response = await ctx.service.request(
         `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/${path}?per_page=100`,
-        { headers: githubHeaders(accessToken), signal: AbortSignal.timeout(15_000) },
+        { headers: githubHeaders(accessToken) },
       );
       return jsonArray(response, 'GitHub pull request read');
     };
@@ -397,7 +397,6 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
     url.searchParams.set('per_page', '100');
     const response = await ctx.service.request(url, {
       headers: githubHeaders(accessToken),
-      signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw new GitHubHttpError('GitHub branch pull requests', response.status, responseRetryAfter(response));
     const body: unknown = await response.json();
@@ -432,7 +431,6 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
       const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/graphql`, {
         method: 'POST',
         headers: { ...githubHeaders(accessToken), 'content-type': 'application/json' },
-        signal: AbortSignal.timeout(15_000),
         body: JSON.stringify({
           query: `query CommitCheckRollup($owner:String!,$name:String!,$expression:String!,$after:String){
             repository(owner:$owner,name:$name){object(expression:$expression){... on Commit{
@@ -595,7 +593,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
   ): Promise<string[]> {
     const response = await ctx.service.request(
       `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/commits/${headSha}/pulls?per_page=100`,
-      { headers: githubHeaders(accessToken), signal: AbortSignal.timeout(15_000) },
+      { headers: githubHeaders(accessToken) },
     );
     const pulls = await jsonArray(response, 'GitHub commit pull requests');
     if (pulls.length >= 100) throw new Error('GitHub commit pull requests are incomplete');

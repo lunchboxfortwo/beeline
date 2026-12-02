@@ -20,7 +20,7 @@ import { createPhoneOperationDispatcher, PhoneOperationError } from "./phone-ope
 import { acceptedJsonEncoding, type JsonEncoding, encodeJsonBody } from "./json-response.js";
 import { recordOperatorFunctionEvent } from "./operator-dashboard.js";
 import { vaultSaveHttp } from "./vault-save-http.js";
-import { GitHubHttpError } from "@beeline/auth/github";
+import { GitHubHttpError } from "./auth/github.js";
 import { captureServerError, withSentryUserScope } from "./sentry.js";
 import { upgradeComputerSession, upgradeBodyComputerSource, upgradeComputerWaiter } from "./computer-session.js";
 import { bearer, type TokenAuth } from "./auth.js";

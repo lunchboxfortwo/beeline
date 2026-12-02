@@ -35,7 +35,7 @@ import {
 import { runMigrationStep } from './migration-steps.js';
 import { backfillArtifactByteMetadata } from './migrations/artifact-byte-metadata.js';
 import { databaseConnectionBudget } from './database-budget.js';
-import { AuthStore, type TransactionalDatabase } from '@beeline/auth/store';
+import { AuthStore, type TransactionalDatabase } from './auth/store.js';
 import { TokenAuth, verifierFromEnvironment } from './auth.js';
 import { PhoneService } from './phone-service.js';
 import { DaemonService } from './daemon-service.js';
@@ -56,7 +56,7 @@ import { createBeelineServer, DEFAULT_MEDIA_MAXIMUM_BYTES } from './server.js';
 import { objectStorageFromEnv } from './object-storage.js';
 import { ObjectService } from './object-service.js';
 import { ObjectPreviewScheduler } from './object-preview-worker.js';
-import { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import type { GitHubWebhookClaim } from './github-webhook-claim.js';
 import { GitHubOperations } from './github-operations.js';
 import { createMonolithAuth } from './monolith-auth.js';
@@ -181,9 +181,6 @@ async function main() {
           privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
           slug: process.env.GITHUB_APP_SLUG!,
         }),
-        ...(process.env.GITHUB_WEBHOOK_SECRET
-          ? { webhookSecret: process.env.GITHUB_WEBHOOK_SECRET }
-          : {}),
       }
     : undefined;
   let mountedAuth!: MonolithAuthMount;

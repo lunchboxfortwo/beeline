@@ -4,10 +4,9 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { AuthStore, type ManagedIdentity } from './store.js';
 import { GITHUB_IDENTITY_AUDIENCE, type GitHubOrganizationMembership } from './github.js';
 import { appSetupEnvBlock, buildAppManifest, checkGitHubAppDriftBestEffort, convertAppManifestCode, setupTokenMatches } from './github-manifest.js';
-import { extractGitHubRepoEvent } from './github-repo-events.js';
 import { resolveGitHubRepositoryAccess } from './github-repository-access.js';
 import { isGitHubHandle, normalizeHost, OIDC_BIND_KIND, OIDC_BIND_MARKER, randomToken, sha256, verifyBindEvent, verifyNip98Header } from './protocol.js';
-import { AuthServerOptions, DEFAULT_FLOW_TTL_MS, DEFAULT_TICKET_TTL_MS, GITHUB_SIGN_IN_DEEP_LINK, GITHUB_INSTALLATION_DEEP_LINK, LEGACY_GITHUB_SIGN_IN_DEEP_LINK, LEGACY_GITHUB_INSTALLATION_DEEP_LINK, exactRedirect, FLOW_COOKIE, AuthTenant, GITHUB_INSTALLATION_RECONCILE_INTERVAL_MS, isGitHubUserTokenAuthError, ProtocolError, githubInstallationId, noStore, githubInstallPendingPage, githubInstallConnectedPage, requiredQueryString, githubInstallErrorPage, githubInstallationManageUrl, managedIdentityJson, nativeReturnPage, githubInstallReturnPage, githubAppSetupFormPage, githubAppSetupEnvPage, githubAppSetupErrorPage, githubRepositoryFromPayload, verifyGitHubWebhookSignature, flowCookie, publicUrl, GITHUB_REPO_EVENT_TYPES, GITHUB_REPO_EVENT_FETCH_LIMIT, GITHUB_REPO_EVENT_MAX_WAIT_MS, GITHUB_ROOM_AUTHORITY_CACHE_TTL_MS, sha256Bytes } from './server-context.js';
+import { AuthServerOptions, DEFAULT_FLOW_TTL_MS, DEFAULT_TICKET_TTL_MS, GITHUB_SIGN_IN_DEEP_LINK, GITHUB_INSTALLATION_DEEP_LINK, LEGACY_GITHUB_SIGN_IN_DEEP_LINK, LEGACY_GITHUB_INSTALLATION_DEEP_LINK, exactRedirect, FLOW_COOKIE, AuthTenant, GITHUB_INSTALLATION_RECONCILE_INTERVAL_MS, isGitHubUserTokenAuthError, ProtocolError, githubInstallationId, noStore, githubInstallPendingPage, githubInstallConnectedPage, requiredQueryString, githubInstallErrorPage, githubInstallationManageUrl, managedIdentityJson, nativeReturnPage, githubInstallReturnPage, githubAppSetupFormPage, githubAppSetupEnvPage, githubAppSetupErrorPage, flowCookie, publicUrl, sha256Bytes } from './server-context.js';
 
 
 
@@ -279,36 +278,6 @@ export function createAuthRouteContext(options: AuthServerOptions) {
     return tenant;
   };
 
-  // Long-poll waiters for stored repository events, keyed by lowercased
-  // full_name. A verified webhook insert wakes every daemon parked on that
-  // repository so a Room sees a star/issue/PR within milliseconds of the
-  // delivery instead of on the next poll tick.
-  const githubRepoEventWaiters = new Map<string, Set<() => void>>();
-  const wakeGitHubRepoEventWaiters = (fullName: string): void => {
-    const waiters = githubRepoEventWaiters.get(fullName.toLowerCase());
-    if (!waiters) return;
-    githubRepoEventWaiters.delete(fullName.toLowerCase());
-    for (const waiter of waiters) waiter();
-  };
-  const waitForGitHubRepoEvent = (fullName: string, waitMs: number): Promise<void> => {
-    const key = fullName.toLowerCase();
-    let waiters = githubRepoEventWaiters.get(key);
-    if (!waiters) {
-      waiters = new Set();
-      githubRepoEventWaiters.set(key, waiters);
-    }
-    return new Promise<void>((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        waiters!.delete(done);
-        resolve();
-      };
-      const timer = setTimeout(done, waitMs);
-      timer.unref?.();
-      waiters.add(done);
-    });
-  };
-
   // Complete pending Room→repo links whose repository just became covered by
   // an installation (install callback, webhook, or reconcile), and announce
   // each completion into the stored repository-event feed the daemon already
@@ -334,23 +303,7 @@ export function createAuthRouteContext(options: AuthServerOptions) {
       })),
       now(),
     );
-    for (const link of activated) wakeGitHubRepoEventWaiters(link.fullName);
   };
-
-  // A successful Room authority proof costs several authenticated relay reads.
-  // Reusing it for a short window keeps a long-polling daemon from re-reading
-  // relay state every request; the cache is authorized results only, so a
-  // refusal is always re-derived from current truth.
-  const roomAuthorityCache = new Map<
-    string,
-    {
-      authorizedBy: string;
-      currentAuthorizedBy?: string;
-      fullName: string;
-      githubInstallationId?: number;
-      expiresAt: number;
-    }
-  >();
 
   const nativeCompletion = (
     flow: { appRedirectUri: string | null; appState: string | null },
@@ -749,10 +702,7 @@ export function createAuthRouteContext(options: AuthServerOptions) {
     setAgentConnectApproval,
     reconcileGitHubInstallations,
     tenantFor,
-    wakeGitHubRepoEventWaiters,
-    waitForGitHubRepoEvent,
     completeActivatedRoomLinks,
-    roomAuthorityCache,
     nativeCompletion,
     deliverNativeCompletion,
     issueBindChallenge,
@@ -770,20 +720,13 @@ export function createAuthRouteContext(options: AuthServerOptions) {
     githubAppSetupEnvPage,
     githubAppSetupErrorPage,
     requiredQueryString,
-    githubRepositoryFromPayload,
     githubInstallationId,
-    verifyGitHubWebhookSignature,
     flowCookie,
     publicUrl,
     ProtocolError,
-    GITHUB_REPO_EVENT_TYPES,
-    GITHUB_REPO_EVENT_FETCH_LIMIT,
-    GITHUB_REPO_EVENT_MAX_WAIT_MS,
-    GITHUB_ROOM_AUTHORITY_CACHE_TTL_MS,
     GITHUB_SIGN_IN_DEEP_LINK,
     GITHUB_INSTALLATION_DEEP_LINK,
     sha256Bytes,
-    extractGitHubRepoEvent,
     resolveGitHubRepositoryAccess,
     appSetupEnvBlock,
     buildAppManifest,

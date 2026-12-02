@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { GitHubOperations } from './github-operations.js';
 import { open, worker, authority, commands, claim, rootFixture, DM, RUBY, WORKER, HUMAN } from './test-support-commander.integration.test-support.js';
 

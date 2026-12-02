@@ -1,5 +1,5 @@
 import { githubProviderKey } from './providers/index.js';
-import { GitHubCredentialRejectedError } from '@beeline/auth/github';
+import { GitHubCredentialRejectedError } from './auth/github.js';
 import type { SqlDatabase } from './database.js';
 import { GitHubOperations } from './github-operations.js';
 

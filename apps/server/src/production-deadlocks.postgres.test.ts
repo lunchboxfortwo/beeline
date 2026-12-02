@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { migrate, PostgresDatabase } from './database.js';
 import { DaemonService } from './daemon-service.js';
 import { GitHubOperations } from './github-operations.js';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { LiveHub } from './live.js';
 import {concurrentWriters} from './test-fixtures/concurrent-writers.js';
 import { createAgentCommand, reconcileConfiguredCornerReviewers } from './agent-command.js';

@@ -1,14 +1,7 @@
+import { key as githubProviderKey } from '../providers/github.js';
 import type { QueryResultRow } from 'pg';
 import { AuthStore, GITHUB_REPO_EVENT_RETENTION_MS, ManagedIdentity, ManagedIdentityRow, SqlResult, managedIdentityFromRow } from './store.js';
 
-
-
-  export async function authStoreReleaseGitHubWebhookDelivery(ctx: AuthStore, deliveryId: string): Promise<void> {
-    await ctx.database.query(
-      `DELETE FROM beeline_github_webhook_deliveries WHERE delivery_id = $1`,
-      [deliveryId],
-    );
-  }
 
 
   /** Store extracted repository-activity events; a repeated delivery is a no-op. */
@@ -51,72 +44,6 @@ import { AuthStore, GITHUB_REPO_EVENT_RETENTION_MS, ManagedIdentity, ManagedIden
     await ctx.database.query(`DELETE FROM beeline_github_repo_events WHERE received_at < $1`, [
       new Date(now.getTime() - GITHUB_REPO_EVENT_RETENTION_MS),
     ]);
-  }
-
-
-  /** The stored activity for one repository newer than `sinceId`, oldest first. */
-  export async function authStoreGithubRepoEvents(ctx: AuthStore,
-    fullName: string,
-    sinceId: number,
-    limit: number,
-  ): Promise<
-    Array<{
-      id: number;
-      fullName: string;
-      eventType: string;
-      action: string;
-      actor: string;
-      number?: number;
-      title?: string;
-      url?: string;
-      summary: string;
-      receivedAt: string;
-    }>
-  > {
-    const result = await ctx.database.query<
-      QueryResultRow & {
-        id: string | number;
-        full_name: string;
-        event_type: string;
-        action: string;
-        actor: string;
-        number: number | null;
-        title: string | null;
-        url: string | null;
-        summary: string;
-        received_at: string | Date;
-      }
-    >(
-      `SELECT id, full_name, event_type, action, actor, number, title, url, summary, received_at
-       FROM beeline_github_repo_events
-       WHERE full_name = $1 AND id > $2
-       ORDER BY id ASC
-       LIMIT $3`,
-      [fullName, sinceId, limit],
-    );
-    return result.rows.map((row) => ({
-      id: Number(row.id),
-      fullName: row.full_name,
-      eventType: row.event_type,
-      action: row.action,
-      actor: row.actor,
-      ...(row.number === null ? {} : { number: Number(row.number) }),
-      ...(row.title ? { title: row.title } : {}),
-      ...(row.url ? { url: row.url } : {}),
-      summary: row.summary,
-      receivedAt: new Date(row.received_at).toISOString(),
-    }));
-  }
-
-
-  /** The newest stored event id for a repository (0 when none) — the bootstrap cursor. */
-  export async function authStoreLatestGitHubRepoEventId(ctx: AuthStore, fullName: string): Promise<number> {
-    const result = await ctx.database.query<QueryResultRow & { id: string | number }>(
-      `SELECT MAX(id) AS id FROM beeline_github_repo_events WHERE full_name = $1`,
-      [fullName],
-    );
-    const value = result.rows[0]?.id;
-    return value === null || value === undefined ? 0 : Number(value);
   }
 
 
@@ -251,7 +178,7 @@ import { AuthStore, GITHUB_REPO_EVENT_RETENTION_MS, ManagedIdentity, ManagedIden
              github_subject = $3,
              github_login = $4,
              github_rename_available = (handle <> $4),
-             display_name = CASE WHEN source = 'github' THEN $5 ELSE display_name END,
+             display_name = CASE WHEN source = '${githubProviderKey}' THEN $5 ELSE display_name END,
              updated_at = $6
            WHERE community = $1 AND pubkey = $2
            RETURNING handle, display_name, source, github_login, github_rename_available`,
@@ -262,7 +189,7 @@ import { AuthStore, GITHUB_REPO_EVENT_RETENTION_MS, ManagedIdentity, ManagedIden
           `INSERT INTO beeline_identity_handles
             (community, pubkey, handle, display_name, source, github_subject, github_login,
              github_rename_available, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, 'github', $5, $3, FALSE, $6, $6)
+           VALUES ($1, $2, $3, $4, '${githubProviderKey}', $5, $3, FALSE, $6, $6)
            RETURNING handle, display_name, source, github_login, github_rename_available`,
           [community, pubkey, login, displayName, subject, now],
         );
@@ -305,7 +232,7 @@ import { AuthStore, GITHUB_REPO_EVENT_RETENTION_MS, ManagedIdentity, ManagedIden
       const updated = await transaction.query<ManagedIdentityRow>(
         `UPDATE beeline_identity_handles SET
            handle = github_login,
-           source = 'github',
+           source = '${githubProviderKey}',
            display_name = CASE WHEN display_name = handle THEN github_login ELSE display_name END,
            github_rename_available = FALSE,
            updated_at = $3

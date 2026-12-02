@@ -34,7 +34,7 @@ import { LiveHub } from './live.js';
 import { agentMachineOfflineSql } from './machine-offline.js';
 import { PhoneService } from './phone-service.js';
 import { POSTGRES_LIVE_CHANNEL } from './postgres-live.js';
-import { AuthStore, type TransactionalDatabase } from '@beeline/auth/store';
+import { AuthStore, type TransactionalDatabase } from './auth/store.js';
 import type { GitHubOperations } from './github-operations.js';
 import { ObjectService } from './object-service.js';
 import { PgliteDatabase, MemoryObjectStorage, migratedDatabase } from './test-support.js';

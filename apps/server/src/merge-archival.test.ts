@@ -2,7 +2,7 @@ import { startQueuedTurn } from './test-fixtures/queued-turn.test-support.js';
 import { randomUUID } from 'node:crypto';
 import { Pool, type QueryResultRow } from 'pg';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
 import { PgliteDatabase, insertCornerFacts } from './test-support.js';
 import { GitHubOperations } from './github-operations.js';

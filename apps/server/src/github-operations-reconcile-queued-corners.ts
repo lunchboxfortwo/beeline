@@ -3,7 +3,7 @@ import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { cornerObjectiveSql } from './corner-objective.js';
 import { cornerOwnerSql } from './corner-worker.js';
 import { cornerFeatureBranchSql } from './corner-branch.js';
-import { GitHubAppClient, githubMergeability } from '@beeline/auth/github';
+import { GitHubAppClient, githubMergeability } from './auth/github.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import { GITHUB_SUBJECT, systemLine } from './system-line.js';
 import { recordCornerGithubFact, advanceCorner, lockCornerLifecycle, cornerMergeGate } from './corner-lifecycle.js';

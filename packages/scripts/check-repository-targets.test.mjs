@@ -8,7 +8,7 @@ test('refuses old repository reads, writes, docs, prompts and billing destinatio
     ['packages/scripts/read.mjs', "fetch('https://github.com/Beeline-Work/beeline/issues/42')"],
     ['docs/development.md', 'git clone https://github.com/Beeline-Work/beeline.git'],
     ['docs/prompts/room.md', 'The repository is beeline-work/beeline'],
-    ['apps/auth/README.md', 'gh api repos/Beeline-Work/beeline/actions/secrets'],
+    ['apps/server/README.md', 'gh api repos/Beeline-Work/beeline/actions/secrets'],
     ['apps/server/src/services.ts', 'https://github.com/organizations/Beeline-Work/settings/billing'],
     ['docs/approval-matrix.md', 'Read https://github.com/Beeline-Work/beeline/blob/main/README.md'],
     ['docs/ci-baseline-new/live.md', 'Beeline-Work/beeline'],

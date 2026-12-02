@@ -1,5 +1,5 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
-import type { GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubOAuthClient } from './auth/github.js';
 import { randomBytes,randomUUID } from 'node:crypto';
 import { afterAll,afterEach,beforeAll,beforeEach,expect,it,vi } from 'vitest';
 import { createAgentCommand,readAgentCommands,type CommandRow } from './agent-command.js';

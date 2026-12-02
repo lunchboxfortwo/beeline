@@ -631,13 +631,3 @@ import { AuthStore, SqlExecutor, IdentityLink, asDate, GitHubInstallFlow, GITHUB
       activatedAt: now,
     }));
   }
-
-
-  export async function authStoreClaimGitHubWebhookDelivery(ctx: AuthStore, deliveryId: string, now: Date): Promise<boolean> {
-    const result = await ctx.database.query(
-      `INSERT INTO beeline_github_webhook_deliveries (delivery_id, received_at)
-       VALUES ($1, $2) ON CONFLICT (delivery_id) DO NOTHING`,
-      [deliveryId, now],
-    );
-    return result.rowCount === 1;
-  }

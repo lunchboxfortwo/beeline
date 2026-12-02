@@ -2,22 +2,6 @@
   "schema": 1,
   "entries": [
     {
-      "id": "apps/auth/src/external-fetch.ts::fetch",
-      "file": "apps/auth/src/external-fetch.ts",
-      "kind": "fetch",
-      "count": 2,
-      "compatibility": "legacy-only",
-      "phase": "M4"
-    },
-    {
-      "id": "apps/auth/src/oidc.ts::fetch",
-      "file": "apps/auth/src/oidc.ts",
-      "kind": "fetch",
-      "count": 2,
-      "compatibility": "legacy-only",
-      "phase": "M4"
-    },
-    {
       "id": "apps/body/src/agent-runtime.ts::fetch",
       "file": "apps/body/src/agent-runtime.ts",
       "kind": "fetch",
@@ -530,6 +514,24 @@
       "count": 1,
       "compatibility": "legacy-only",
       "phase": "M2"
+    },
+    {
+      "id": "apps/server/src/auth/external-fetch.ts::fetch",
+      "file": "apps/server/src/auth/external-fetch.ts",
+      "kind": "fetch",
+      "count": 2,
+      "compatibility": "legacy-only",
+      "phase": "M2",
+      "reason": "Existing provider requests moved into the server with the auth routes."
+    },
+    {
+      "id": "apps/server/src/auth/oidc.ts::fetch",
+      "file": "apps/server/src/auth/oidc.ts",
+      "kind": "fetch",
+      "count": 2,
+      "compatibility": "legacy-only",
+      "phase": "M2",
+      "reason": "Existing provider requests moved into the server with the auth routes."
     },
     {
       "id": "apps/server/src/company-logos.ts::import:node:https",

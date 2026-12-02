@@ -151,7 +151,7 @@ export function sourceTextTests(ts, root = repo) {
 
 // ---- Coverage map ------------------------------------------------------------
 
-// Shared packages and the auth app run from their built output.
+// Map built workspace modules back to their source files.
 export function sourcePath(file, exists = (path) => existsSync(join(repo, path))) {
   const built = file.match(/^((?:packages|apps)\/[^/]+)\/dist\/(.*)\.js$/);
   if (!built) return file;
@@ -671,7 +671,18 @@ function main() {
   }
   if (command === 'check-map') {
     const map = JSON.parse(readFileSync(process.argv[3], 'utf8'));
-    const missing = unscannedSourceReaders(map, sourceTextTests(ts));
+    // A PR can replace a release-time source read with a static import.
+    const missing = unscannedSourceReaders(map, sourceTextTests(ts)).filter(file => {
+      if (!map.commit || !file.startsWith('apps/server/src/') || !testPattern.test(file)) return true;
+      let releasedSource;
+      try {
+        releasedSource = git(['cat-file', 'blob', '--', `${map.commit}:${file}`]);
+      } catch (error) {
+        if (error.status === 128) return true; // The commit or file is unavailable.
+        throw error;
+      }
+      return !readsSourceText(ts, file, releasedSource);
+    });
     if (missing.length) {
       console.error(`These tests read source code as text but the source-text scan missed them:\n${missing.join('\n')}`);
       console.error('Extend readsSourceText() in apps/server/scripts/test-selection.mjs so it finds them.');

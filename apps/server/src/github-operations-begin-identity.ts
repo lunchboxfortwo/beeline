@@ -5,7 +5,7 @@ import { cornerLifecycleSql } from './corner-github-cache.js';
 import { CommandRefusalError } from './command-refusal.js';
 import { cornerFeatureBranchSql } from './corner-branch.js';
 import { randomBytes } from 'node:crypto';
-import { GITHUB_IDENTITY_AUDIENCE, GitHubHttpError, type BootstrapEmptyRepositoryResult } from '@beeline/auth/github';
+import { GITHUB_IDENTITY_AUDIENCE, GitHubHttpError, type BootstrapEmptyRepositoryResult } from './auth/github.js';
 import type { SqlDatabase } from './database.js';
 import { cornerImplementerSql } from './corner-worker.js';
 import { currentCornerBrief } from './corner-brief.js';
@@ -276,7 +276,7 @@ import { GitHubOperations, Input, hash, challenge, record, GitHubRecord, text, i
           // GET /user/installations is keyed to the lookup token's visibility
           // and cannot list organization installations — the same blindness
           // the install callback accommodates (see the reconciliation gate in
-          // apps/auth/src/server-context.ts for the canonical comment). A
+          // apps/server/src/auth/server-context.ts for the canonical comment). A
           // positively listed organization claims; an UNAVAILABLE listing
           // follows the install-callback precedent and claims an organization
           // nobody else owns yet; a definitive answer without it falls back to

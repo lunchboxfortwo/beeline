@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { GitHubOperations } from './github-operations.js';
 import { PhoneService } from './phone-service.js';
 import { migratedDatabase, type PgliteDatabase } from './test-support.js';

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { GitHubHttpError } from '@beeline/auth/github';
+import { GitHubHttpError } from '../auth/github.js';
 import { CommandRefusalError } from '../command-refusal.js';
 import { phoneIdentity as identity } from '../phone-identity.js';
 import { postRepositoryOnboarding, validateRepositoryName } from '../repository-onboarding.js';

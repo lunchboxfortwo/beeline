@@ -41,7 +41,7 @@ import { unreadMessageSql } from './read-cursor.js';
 
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 
 
 export const HUMAN = 'a'.repeat(64), RUBY = 'b'.repeat(64), WORKER = 'c'.repeat(64);
@@ -223,4 +223,4 @@ export { GITHUB_SUBJECT, systemLine } from './system-line.js';
 export { unreadMessageSql } from './read-cursor.js';
 export type { CommandRow } from './agent-command.js';
 export type { AgentCommand } from '@beeline/api-contract/daemon';
-export type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+export type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';

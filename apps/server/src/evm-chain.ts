@@ -1,4 +1,4 @@
-import { externalFetch } from '@beeline/auth/external-fetch';
+import { externalFetch } from './auth/external-fetch.js';
 /**
  * Per-chain facts and the small amount of raw EVM plumbing the CDP client
  * needs: public JSON-RPC reads, EIP-1559 RLP serialization, ERC-20 calldata

@@ -1,3 +1,4 @@
+import { externalFetch } from './external-fetch.js';
 import {
   decodeProtectedHeader,
   importJWK,
@@ -122,11 +123,10 @@ export class RotatingJwksCache {
   }
 
   async #load(): Promise<void> {
-    const response = await this.#fetch(this.#jwksUri, {
+    const response = await externalFetch(this.#jwksUri, {
       headers: { accept: 'application/json' },
       redirect: 'error',
-      signal: AbortSignal.timeout(5_000),
-    });
+    }, this.#fetch, 5_000);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const text = await response.text();
     if (Buffer.byteLength(text, 'utf8') > MAX_JWKS_BYTES)
@@ -223,13 +223,12 @@ export class OidcClient {
       code_verifier: codeVerifier,
     });
     if (this.config.clientSecret) body.set('client_secret', this.config.clientSecret);
-    const response = await this.#fetch(this.config.tokenEndpoint, {
+    const response = await externalFetch(this.config.tokenEndpoint, {
       method: 'POST',
       headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
       body,
       redirect: 'error',
-      signal: AbortSignal.timeout(5_000),
-    });
+    }, this.#fetch, 5_000);
     const text = await response.text();
     if (Buffer.byteLength(text, 'utf8') > MAX_TOKEN_BYTES)
       throw new Error('OIDC token response too large');
