@@ -732,8 +732,8 @@
       "maxCrammedLines": 12
     },
     "apps/server/scripts/test-selection.mjs": {
-      "maxLines": 722,
-      "maxStatements": 570,
+      "maxLines": 641,
+      "maxStatements": 507,
       "maxCrammedLines": 6,
       "maxInputProps": 17
     },

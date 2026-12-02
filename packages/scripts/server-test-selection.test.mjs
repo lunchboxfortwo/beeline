@@ -4,9 +4,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
 import {
-  buildMap, fullSuiteReason, MAX_MAP_AGE_DAYS, MAX_MAP_DISTANCE, selectTests,
-  staleMapReason, unscannedSourceReaders,
+  buildMap, fullSuiteReason, MAX_MAP_AGE_DAYS, MAX_MAP_DISTANCE, readsSourceText, selectTests,
+  sourceTextTests, staleMapReason, unscannedSourceReaders,
 } from '../../apps/server/scripts/test-selection.mjs';
 
 const tests = ['apps/server/src/a.test.ts', 'apps/server/src/b.test.ts'];
@@ -57,6 +58,10 @@ test('the map CLI validates provenance and source readers at the recorded releas
   try {
     mkdirSync(join(directory, 'apps/server/scripts'), { recursive: true });
     copyFileSync('apps/server/scripts/test-selection.mjs', cli);
+    copyFileSync(
+      'apps/server/scripts/source-text-readers.mjs',
+      join(directory, 'apps/server/scripts/source-text-readers.mjs'),
+    );
     git(['init', '--quiet']);
     git(['config', 'user.name', 'Fixture']);
     git(['config', 'user.email', 'fixture@example.invalid']);
@@ -64,10 +69,24 @@ test('the map CLI validates provenance and source readers at the recorded releas
     const previous = git(['rev-parse', 'HEAD']);
     mkdirSync(join(directory, 'apps/server/src'));
     const reader = join(directory, tests[1]);
+    const wrappedReaderPath = 'apps/server/src/invite-wrapper.test.ts';
+    const wrappedReader = join(directory, wrappedReaderPath);
     writeFileSync(reader, "readFileSync('./source.ts', 'utf8');");
-    git(['add', tests[1]]);
+    writeFileSync(
+      wrappedReader,
+      [
+        "import { readFileSync } from 'node:fs';",
+        "const repoFile = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');",
+        "repoFile('apps/site/join/invite-source.js');",
+      ].join('\n'),
+    );
+    git(['add', tests[1], wrappedReaderPath]);
     git(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'current release']);
-    writeFileSync(join(directory, 'record.json'), JSON.stringify(records[1]));
+    writeFileSync(join(directory, 'record-direct.json'), JSON.stringify(records[1]));
+    writeFileSync(
+      join(directory, 'record-wrapped.json'),
+      JSON.stringify({ test: wrappedReaderPath, sources: {}, reads: ['apps/site/join/invite-source.js'] }),
+    );
     const sha = git(['rev-parse', 'HEAD']);
     const args = [cli, 'build-map', '--records', directory,
       '--commit', sha, '--release-run', '123', '--out', output];
@@ -75,6 +94,8 @@ test('the map CLI validates provenance and source readers at the recorded releas
     const built = JSON.parse(readFileSync(output, 'utf8'));
     assert.equal(built.commit, sha);
     assert.deepEqual(built.provenance, { kind: 'release', runId: '123', commit: sha });
+    assert.deepEqual(built.sourceReaders, [tests[1], wrappedReaderPath]);
+    run([cli, 'check-map', output]);
     writeFileSync(reader, "import './source.js';");
     git(['commit', '-qam', 'replace source read with static import']);
     run([cli, 'check-map', output]);
@@ -89,6 +110,64 @@ test('the map CLI validates provenance and source readers at the recorded releas
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('readsSourceText recognizes local read helper wrappers including invite-web.test.ts', () => {
+  const inviteTest = 'apps/server/src/invite-web.test.ts';
+  assert.equal(readsSourceText(ts, inviteTest, readFileSync(inviteTest, 'utf8')), true);
+  assert.ok(sourceTextTests(ts).includes(inviteTest));
+
+  // Transitive arrow/function/method wrappers match; parameterless or non-read helpers do not.
+  assert.equal(
+    readsSourceText(
+      ts,
+      'apps/server/src/transitive.test.ts',
+      [
+        "import { readFileSync } from 'node:fs';",
+        'function readLow(path: string) { return readFileSync(path, "utf8"); }',
+        'const readHigh = (path: string) => readLow(path);',
+        "readHigh('apps/site/join/invite.js');",
+      ].join('\n'),
+    ),
+    true,
+  );
+  assert.equal(
+    readsSourceText(
+      ts,
+      'apps/server/src/method.test.ts',
+      [
+        "import { readFileSync } from 'node:fs';",
+        'class Loader { load(path: string) { return readFileSync(path, "utf8"); } }',
+        "new Loader().load('apps/site/join/invite.js');",
+      ].join('\n'),
+    ),
+    true,
+  );
+  assert.equal(
+    readsSourceText(
+      ts,
+      'apps/server/src/non-wrapper.test.ts',
+      [
+        "import { readFileSync } from 'node:fs';",
+        "const readJson = () => readFileSync('config.json', 'utf8');",
+        'const formatLabel = (name: string) => name.toUpperCase();',
+        "readJson(); formatLabel('apps/site/join/invite.js');",
+      ].join('\n'),
+    ),
+    false,
+  );
+  assert.equal(
+    readsSourceText(
+      ts,
+      'apps/server/src/zero-param.test.ts',
+      [
+        "import { readFileSync } from 'node:fs';",
+        "const readJson = () => readFileSync('config.json', 'utf8');",
+        "(readJson as (ignored?: string) => string)('apps/site/join/invite.js');",
+      ].join('\n'),
+    ),
+    false,
+  );
+});
+
 test('PR selection includes changes merged since the release map, not just the PR diff', () => {
   const directory = mkdtempSync(join(tmpdir(), 'release-selection-'));
   const git = args => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
@@ -97,6 +176,10 @@ test('PR selection includes changes merged since the release map, not just the P
     mkdirSync(join(directory, 'apps/server/scripts'), { recursive: true });
     mkdirSync(join(directory, 'apps/server/src'));
     copyFileSync('apps/server/scripts/test-selection.mjs', join(directory, 'apps/server/scripts/test-selection.mjs'));
+    copyFileSync(
+      'apps/server/scripts/source-text-readers.mjs',
+      join(directory, 'apps/server/scripts/source-text-readers.mjs'),
+    );
     const fixtureRecords = [];
     for (const name of ['a', 'b', 'c']) {
       writeFileSync(join(directory, `apps/server/src/${name}.ts`), `export function ${name}() { return 1; }\n`);
