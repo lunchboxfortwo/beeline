@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import fs from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,8 +14,31 @@ const gone = (pid: number) => {
   } catch {
     return true;
   }
-  return process.platform === 'linux' && /\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  if (process.platform !== 'linux') return false;
+  try {
+    return /\) Z /.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    // The kernel can reap the process after the signal check succeeds.
+    if (code === 'ESRCH' || code === 'ENOENT') return true;
+    throw error;
+  }
 };
+
+it.skipIf(process.platform !== 'linux').each(['ESRCH', 'ENOENT'])(
+  'counts the process as exited when its stat read fails with %s',
+  (code) => {
+    const readStat = vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error(code), { code });
+    });
+    try {
+      expect(gone(process.pid)).toBe(true);
+      expect(readStat).toHaveBeenCalledWith(`/proc/${process.pid}/stat`, 'utf8');
+    } finally {
+      readStat.mockRestore();
+    }
+  },
+);
 
 it.each(['SIGTERM', 'SIGKILL'] as const)(
   'ends a candidate adapter when its update owner receives %s',
