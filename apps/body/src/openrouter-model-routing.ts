@@ -1,4 +1,14 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import type { OpenRouterRouting } from './openrouter-routing.js';
+
+export interface OpenRouterModelPin {
+  model: string;
+  routing: OpenRouterRouting;
+  input?: Array<'text' | 'image'>;
+  /** `contextWindow` is absent when the listing named no window. */
+  limits?: { contextWindow?: number; maxTokens: number };
+}
 
 /**
  * Pin ONE model inside pi's `models.json` without touching operator custom
@@ -13,15 +23,7 @@ import type { OpenRouterRouting } from './openrouter-routing.js';
  */
 export function withOpenRouterModelRouting(
   value: unknown,
-  pin:
-    | {
-        model: string;
-        routing: OpenRouterRouting;
-        input?: Array<'text' | 'image'>;
-        /** `contextWindow` is absent when the listing named no window. */
-        limits?: { contextWindow?: number; maxTokens: number };
-      }
-    | undefined,
+  pin: OpenRouterModelPin | undefined,
 ): Record<string, unknown> {
   const root =
     value && typeof value === 'object' && !Array.isArray(value)
@@ -104,4 +106,131 @@ export function openRouterModelId(
   }
   if (env.OPENROUTER_API_KEY?.trim() && /^[^/\s]+\/[^/\s][^\s]*$/.test(trimmed)) return trimmed;
   return undefined;
+}
+
+function pinInputModalities(value: unknown): Array<'text' | 'image'> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const filtered = value.filter((item): item is 'text' | 'image' => item === 'text' || item === 'image');
+  return filtered.length ? filtered : undefined;
+}
+
+function pinLimits(
+  value: unknown,
+  defaultMaxTokens: number,
+): { contextWindow?: number; maxTokens: number } {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as { contextWindow?: unknown; maxTokens?: unknown };
+    if (
+      typeof record.contextWindow === 'number' &&
+      record.contextWindow > 0 &&
+      typeof record.maxTokens === 'number' &&
+      record.maxTokens > 0
+    ) {
+      return { contextWindow: record.contextWindow, maxTokens: record.maxTokens };
+    }
+  }
+  return { maxTokens: defaultMaxTokens };
+}
+
+function stringProviders(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || !value.length) return undefined;
+  return value.every((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+    ? [...value]
+    : undefined;
+}
+
+/**
+ * Read a cached OpenRouter routing pin from disk without making any network
+ * calls (accepts both fresh and stale daily/uptime caches). Used on the
+ * required startup and warm-wake paths so prompt delivery never blocks on live
+ * OpenRouter lookups.
+ */
+export async function readCachedOpenRouterPin(
+  cacheDir: string,
+  model: string,
+  defaultMaxTokens: number,
+): Promise<OpenRouterModelPin | undefined> {
+  const slug = model.replace(/[^A-Za-z0-9._-]+/g, '_');
+  const readJson = async (path: string) => {
+    try {
+      const parsed = JSON.parse(await readFile(path, 'utf8')) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  for (const [suffix, requiredPolicy] of [
+    ['.daily.json', 'cost-daily-v1'],
+    ['.json', undefined],
+  ] as const) {
+    const row = await readJson(resolve(cacheDir, `${slug}${suffix}`));
+    if (!row || row.model !== model) continue;
+    if (requiredPolicy && row.policy !== requiredPolicy) continue;
+    const providers = stringProviders(row.providers);
+    if (!providers) continue;
+    const input = pinInputModalities(row.input);
+    return {
+      model,
+      routing: { only: providers, allow_fallbacks: true, require_parameters: false },
+      ...(input ? { input } : {}),
+      limits: pinLimits(row.limits, defaultMaxTokens),
+    };
+  }
+  return undefined;
+}
+
+/** Preserve an already-generated OpenRouter pin from a room's existing `models.json`. */
+export function extractExistingOpenRouterPin(
+  value: unknown,
+  model: string,
+  defaultMaxTokens: number,
+): OpenRouterModelPin | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const providers = (value as Record<string, unknown>).providers;
+  const provider = Array.isArray(providers)
+    ? providers.find(
+        (entry): entry is Record<string, unknown> =>
+          Boolean(entry && typeof entry === 'object' && (entry as Record<string, unknown>).name === 'openrouter'),
+      )
+    : providers && typeof providers === 'object'
+      ? (providers as Record<string, unknown>).openrouter
+      : undefined;
+  if (!provider || typeof provider !== 'object' || Array.isArray(provider)) return undefined;
+  const overrides = (provider as Record<string, unknown>).modelOverrides;
+  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) return undefined;
+  const override = (overrides as Record<string, unknown>)[model];
+  if (!override || typeof override !== 'object' || Array.isArray(override)) return undefined;
+  const record = override as Record<string, unknown>;
+  const compat = record.compat;
+  const routing =
+    compat && typeof compat === 'object' && !Array.isArray(compat)
+      ? (compat as Record<string, unknown>).openRouterRouting
+      : undefined;
+  if (!routing || typeof routing !== 'object' || Array.isArray(routing)) return undefined;
+  const r = routing as Record<string, unknown>;
+  const only = stringProviders(r.only);
+  if (!only) return undefined;
+  const order = stringProviders(r.order);
+  const input = pinInputModalities(record.input);
+  const contextWindow =
+    typeof record.contextWindow === 'number' && record.contextWindow > 0
+      ? record.contextWindow
+      : undefined;
+  const maxTokens =
+    typeof record.maxTokens === 'number' && record.maxTokens > 0
+      ? record.maxTokens
+      : defaultMaxTokens;
+  return {
+    model,
+    routing: {
+      only,
+      ...(order ? { order } : {}),
+      allow_fallbacks: r.allow_fallbacks === true,
+      require_parameters: r.require_parameters === true,
+    },
+    ...(input ? { input } : {}),
+    limits: contextWindow ? { contextWindow, maxTokens } : { maxTokens },
+  };
 }

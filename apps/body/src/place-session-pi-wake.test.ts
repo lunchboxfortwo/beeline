@@ -304,3 +304,95 @@ it('preserves cached OpenRouter provider pin, limits, and input modalities acros
     await f.session.dispose();
   }
 });
+
+it.each([
+  { mode: 'keyed', env: { OPENROUTER_API_KEY: 'sk-or-test' } },
+  { mode: 'keyless', env: {} },
+])(
+  'never blocks $mode OpenRouter startup or warm delivery on a stalled lookup when the cache is cold or stale',
+  async ({ env }) => {
+    const f = await fixture();
+    const cacheDir = join(f.config.workspaceRoot!, 'openrouter-routing');
+    await mkdir(cacheDir, { recursive: true });
+    f.config.agentKind = 'pi';
+    f.config.agentBinary = 'pi-acp';
+    f.config.agentEnv = env;
+    f.config.modelSelection = { model: 'openrouter/deepseek/deepseek-v4' };
+    f.config.openRouterRoutingCacheDir = cacheDir;
+    const { clients, spawn } = makePiClients();
+    f.spawn.mockImplementation(spawn);
+
+    const stalledFetch = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal('fetch', stalledFetch);
+    try {
+      // Cold cache: startup and warm delivery complete without calling fetch.
+      await f.session.start(f.item);
+      expect((await f.session.deliver(f.item)).text).toBe('Answer from client 1');
+      await f.session.deliver({ ...f.item, id: 'two', turnRequestId: 'two' });
+      expect(stalledFetch).not.toHaveBeenCalled();
+      expect(clients).toHaveLength(1);
+
+      // Existing generated pin in models.json (e.g. from optional setup without cache) is preserved.
+      const piHome = join(f.config.agentHomeRoot!, 'pi');
+      const existingPin = {
+        compat: {
+          openRouterRouting: {
+            only: ['deepinfra'],
+            order: ['deepinfra'],
+            allow_fallbacks: false,
+            require_parameters: false,
+          },
+        },
+        input: ['text', 'image'],
+        contextWindow: 65536,
+        maxTokens: 16384,
+      };
+      await writeFile(
+        join(piHome, 'models.json'),
+        JSON.stringify(
+          { providers: { openrouter: { modelOverrides: { 'deepseek/deepseek-v4': existingPin } } } },
+          null,
+          2,
+        ),
+      );
+      await f.session.deliver({ ...f.item, id: 'three', turnRequestId: 'three' });
+      expect(stalledFetch).not.toHaveBeenCalled();
+      const preserved = JSON.parse(await readFile(join(piHome, 'models.json'), 'utf8'));
+      expect(preserved.providers.openrouter.modelOverrides['deepseek/deepseek-v4']).toEqual(
+        existingPin,
+      );
+
+      // Stale (>24h expired) cache on disk is also read locally without calling fetch.
+      await writeFile(
+        join(cacheDir, 'deepseek_deepseek-v4.json'),
+        JSON.stringify({
+          policy: 'cache-sticky-v1',
+          model: 'deepseek/deepseek-v4',
+          fetchedAt: Date.now() - 48 * 60 * 60 * 1000,
+          providers: ['novita', 'deepinfra'],
+          bar: 98,
+          input: ['text', 'image'],
+          limits: { contextWindow: 131072, maxTokens: 32768 },
+        }),
+      );
+      await f.session.deliver({ ...f.item, id: 'four', turnRequestId: 'four' });
+      expect(stalledFetch).not.toHaveBeenCalled();
+      const fromStaleCache = JSON.parse(await readFile(join(piHome, 'models.json'), 'utf8'));
+      expect(fromStaleCache.providers.openrouter.modelOverrides['deepseek/deepseek-v4']).toEqual({
+        compat: {
+          openRouterRouting: {
+            only: ['novita', 'deepinfra'],
+            allow_fallbacks: true,
+            require_parameters: false,
+          },
+        },
+        input: ['text', 'image'],
+        contextWindow: 131072,
+        maxTokens: 32768,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      await f.session.dispose();
+    }
+  },
+);

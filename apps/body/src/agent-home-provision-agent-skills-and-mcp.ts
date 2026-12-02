@@ -94,6 +94,11 @@ import {
   nativeShellHookConfig,
 } from './native-shell-output.js';
 import {
+  extractExistingOpenRouterPin,
+  readCachedOpenRouterPin,
+  type OpenRouterModelPin,
+} from './openrouter-model-routing.js';
+import {
   OPENROUTER_MAX_OUTPUT_TOKENS,
   resolveOpenRouterRouting,
   withOpenRouterModelRouting,
@@ -389,6 +394,7 @@ export async function provisionPiCustomModelConfig(
   openRouterRouting: RoomAgentHomeInput['openRouterRouting'],
   cliProxy?: RoomAgentHomeInput['cliProxy'],
   agentEnv: Record<string, string> = {},
+  cacheOnly = false,
 ): Promise<void> {
   const source = resolve(operatorHome, PI_CUSTOM_MODEL_CONFIG.source);
   // Subscription providers this session holds no key for reach the proxy.
@@ -401,10 +407,22 @@ export async function provisionPiCustomModelConfig(
       : value;
   };
   const target = resolve(root, 'pi', PI_CUSTOM_MODEL_CONFIG.target);
-  // One decision per activation, one log line; never a failed activation.
-  let decision: OpenRouterRoutingDecision | undefined;
-  if (openRouterRouting) {
-    decision = await resolveOpenRouterRouting(openRouterRouting);
+  let pin: OpenRouterModelPin | undefined;
+  if (openRouterRouting && cacheOnly) {
+    pin =
+      (await readCachedOpenRouterPin(
+        openRouterRouting.cacheDir,
+        openRouterRouting.model,
+        OPENROUTER_MAX_OUTPUT_TOKENS,
+      )) ??
+      extractExistingOpenRouterPin(
+        readJsonObject(target),
+        openRouterRouting.model,
+        OPENROUTER_MAX_OUTPUT_TOKENS,
+      );
+  } else if (openRouterRouting) {
+    // One decision per optional activation, one log line; never a failed activation.
+    const decision: OpenRouterRoutingDecision = await resolveOpenRouterRouting(openRouterRouting);
     console.log(decision.line);
     openRouterRouting.onDecision?.(decision);
     // The answer probe never blocks an activation; its own line lands when the
@@ -414,21 +432,19 @@ export async function provisionPiCustomModelConfig(
         if (next) console.log(next.line);
       })
       .catch(() => undefined);
+    pin = {
+      model: decision.model,
+      routing: decision.routing,
+      // The model's live input modalities ride with the routing pin: a
+      // custom-model entry replaces pi's catalog record and defaults it to
+      // text, which strips every image from the prompt (C87).
+      ...(decision.input ? { input: decision.input } : {}),
+      // The routed endpoints' window and output cap replace pi's catalog
+      // values, which can ask for more output than the window leaves. With
+      // no listing to read, the output cap alone still applies.
+      limits: decision.limits ?? { maxTokens: OPENROUTER_MAX_OUTPUT_TOKENS },
+    };
   }
-  const pin = decision
-    ? {
-        model: decision.model,
-        routing: decision.routing,
-        // The model's live input modalities ride with the routing pin: a
-        // custom-model entry replaces pi's catalog record and defaults it to
-        // text, which strips every image from the prompt (C87).
-        ...(decision.input ? { input: decision.input } : {}),
-        // The routed endpoints' window and output cap replace pi's catalog
-        // values, which can ask for more output than the window leaves. With
-        // no listing to read, the output cap alone still applies.
-        limits: decision.limits ?? { maxTokens: OPENROUTER_MAX_OUTPUT_TOKENS },
-      }
-    : undefined;
   try {
     const sourceStats = await lstat(source).catch(() => undefined);
     if (!sourceStats) {

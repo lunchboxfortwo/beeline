@@ -163,6 +163,7 @@ export async function provisionPiRuntimeFiles(input: {
     input.openRouterRouting,
     input.cliProxy,
     input.agentEnv ?? {},
+    true,
   );
   await provisionPiSettings(input.root, input.selectedModel);
   await provisionPiUserExtensions(input.root, input.operatorHome, false);
