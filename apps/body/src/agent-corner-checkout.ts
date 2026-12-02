@@ -19,6 +19,9 @@ import { CRASH_SAFE_CLONE_ARGS, fetchRepositoryCache } from './repository-cache-
 import { workspaceDependenciesDir } from './dependency-generation.js';
 
 const git = (args: string[], env?: NodeJS.ProcessEnv) => runOwnedFile('git', args, { env });
+const gitAt = (gitDir: string, args: string[], env?: NodeJS.ProcessEnv) =>
+  git([`--git-dir=${gitDir}`, ...args], env);
+const rmTree = (path: string) => rm(path, { recursive: true, force: true });
 
 export function isMissingRemoteRefError(error: unknown): boolean {
   return /remote ref does not exist|remote reference does not exist|couldn't find remote ref/i.test(
@@ -27,8 +30,7 @@ export function isMissingRemoteRefError(error: unknown): boolean {
 }
 
 async function remoteHeadCount(gitDir: string, env?: NodeJS.ProcessEnv): Promise<number> {
-  const heads = (await git([`--git-dir=${gitDir}`, 'ls-remote', '--heads', 'origin'], env)).stdout
-    .trim();
+  const heads = (await gitAt(gitDir, ['ls-remote', '--heads', 'origin'], env)).stdout.trim();
   return heads ? heads.split('\n').filter(Boolean).length : 0;
 }
 
@@ -63,7 +65,7 @@ async function linkSeedRepository(seed: string, staging: string): Promise<void> 
   // `clone -c` would persist these settings; `init -c` does not.
   for (const setting of CRASH_SAFE_CLONE_ARGS.filter((arg) => arg !== '-c')) {
     const [key, value] = setting.split('=', 2) as [string, string];
-    await git([`--git-dir=${staging}`, 'config', key, value]);
+    await gitAt(staging, ['config', key, value]);
   }
   const linkTree = async (from: string, to: string): Promise<void> => {
     await mkdir(to, { recursive: true });
@@ -99,8 +101,8 @@ async function linkSeedRepository(seed: string, staging: string): Promise<void> 
     seed,
     '+refs/*:refs/*',
   ]);
-  await git([`--git-dir=${staging}`, 'config', 'remote.origin.url', seed]);
-  await git([`--git-dir=${staging}`, 'config', 'remote.origin.mirror', 'true']);
+  await gitAt(staging, ['config', 'remote.origin.url', seed]);
+  await gitAt(staging, ['config', 'remote.origin.mirror', 'true']);
 }
 
 /**
@@ -159,26 +161,25 @@ export async function materializeAgentCornerCheckout(input: {
   };
   const staging = `${paths.gitCommonDir}.creating`;
   // A stopped owner may have installed HEAD before it could remove staging.
-  await rm(staging, { recursive: true, force: true });
+  await rmTree(staging);
   if (creating) {
     try {
       try {
         await linkSeedRepository(input.sourceGitDir, staging);
-        await git([`--git-dir=${staging}`, 'fsck', '--connectivity-only', '--no-dangling']);
+        await gitAt(staging, ['fsck', '--connectivity-only', '--no-dangling']);
       } catch (error) {
         if (!input.targetBranch) throw error;
         // A damaged immutable seed must not disable every new corner. Rebuild
         // only this private staging copy from the remote; keep the seed intact.
-        await rm(staging, { recursive: true, force: true });
+        await rmTree(staging);
         await git(
           ['clone', '--mirror', ...CRASH_SAFE_CLONE_ARGS, input.remote, staging],
           input.env,
         );
       }
-      await git([`--git-dir=${staging}`, 'config', '--unset', 'remote.origin.mirror']);
-      await git([`--git-dir=${staging}`, 'remote', 'set-url', 'origin', input.remote]);
-      await git([
-        `--git-dir=${staging}`,
+      await gitAt(staging, ['config', '--unset', 'remote.origin.mirror']);
+      await gitAt(staging, ['remote', 'set-url', 'origin', input.remote]);
+      await gitAt(staging, [
         'config',
         '--replace-all',
         'remote.origin.fetch',
@@ -207,17 +208,15 @@ export async function materializeAgentCornerCheckout(input: {
         }
       }
       if (!unborn) {
-        const head = (
-          await git([`--git-dir=${staging}`, 'rev-parse', '--verify', startRef])
-        ).stdout.trim();
-        await git([`--git-dir=${staging}`, 'update-ref', `refs/heads/${input.branch}`, head]);
+        const head = (await gitAt(staging, ['rev-parse', '--verify', startRef])).stdout.trim();
+        await gitAt(staging, ['update-ref', `refs/heads/${input.branch}`, head]);
       }
-      await git([`--git-dir=${staging}`, 'symbolic-ref', 'HEAD', `refs/heads/${input.branch}`]);
+      await gitAt(staging, ['symbolic-ref', 'HEAD', `refs/heads/${input.branch}`]);
       // Seed objects are shared; inherited local branches are not this agent's
       // work. Keep only its branch so later publication checks cover every
       // branch the agent creates without pinning other legacy corners.
       const inherited = (
-        await git([`--git-dir=${staging}`, 'for-each-ref', '--format=%(refname)', 'refs/heads'])
+        await gitAt(staging, ['for-each-ref', '--format=%(refname)', 'refs/heads'])
       ).stdout
         .trim()
         .split('\n')
@@ -233,20 +232,18 @@ export async function materializeAgentCornerCheckout(input: {
       // HEAD is the completion marker, so interrupted installs rebuild here.
       await mkdir(paths.gitCommonDir, { recursive: true });
       for (const entry of await readdir(paths.gitCommonDir))
-        if (entry !== workspaceDependenciesDir)
-          await rm(resolve(paths.gitCommonDir, entry), { recursive: true, force: true });
+        if (entry !== workspaceDependenciesDir) await rmTree(resolve(paths.gitCommonDir, entry));
       for (const entry of await readdir(staging)) {
         if (entry !== 'HEAD')
           await rename(resolve(staging, entry), resolve(paths.gitCommonDir, entry));
       }
       await rename(resolve(staging, 'HEAD'), resolve(paths.gitCommonDir, 'HEAD'));
     } finally {
-      await rm(staging, { recursive: true, force: true });
+      await rmTree(staging);
     }
   }
-  await git([`--git-dir=${paths.gitCommonDir}`, 'remote', 'set-url', 'origin', input.remote]);
-  await git([
-    `--git-dir=${paths.gitCommonDir}`,
+  await gitAt(paths.gitCommonDir, ['remote', 'set-url', 'origin', input.remote]);
+  await gitAt(paths.gitCommonDir, [
     'config',
     '--replace-all',
     'remote.origin.fetch',
@@ -254,7 +251,7 @@ export async function materializeAgentCornerCheckout(input: {
   ]);
   if (!creating && input.targetBranch)
     await fetchTargetOrBootstrap(paths.gitCommonDir, input.targetBranch);
-  await git([`--git-dir=${paths.gitCommonDir}`, 'config', 'extensions.worktreeConfig', 'true']);
+  await gitAt(paths.gitCommonDir, ['config', 'extensions.worktreeConfig', 'true']);
   const gitFile = resolve(paths.path, '.git');
   const pendingFiles = resolve(paths.gitCommonDir, 'beeline-worktree-pending');
   const attached =
@@ -276,7 +273,7 @@ export async function materializeAgentCornerCheckout(input: {
     const canonicalGitFile = resolve(canonicalParent, basename(paths.path), '.git');
     const registrations = resolve(paths.gitCommonDir, 'worktrees');
     let registration: string | undefined;
-    let abandonedWorktree: string | undefined;
+    const abandonedWorktrees: [string, string][] = [];
     for (const entry of await readdir(registrations).catch(() => [] as string[])) {
       const candidate = resolve(registrations, entry);
       const gitdir = await readFile(resolve(candidate, 'gitdir'), 'utf8').catch(() => '');
@@ -294,33 +291,26 @@ export async function materializeAgentCornerCheckout(input: {
         (await readFile(resolve(candidate, 'HEAD'), 'utf8').catch(() => '')).trim() ===
           `ref: refs/heads/${input.branch}`
       )
-        abandonedWorktree = worktree;
+        abandonedWorktrees.push([candidate, worktree]);
     }
     if (registration) {
       await writeFile(gitFile, `gitdir: ${registration}\n`);
-      await git([`--git-dir=${paths.gitCommonDir}`, 'worktree', 'repair', paths.path]);
+      await gitAt(paths.gitCommonDir, ['worktree', 'repair', paths.path]);
     } else {
       // Register at an empty temporary path, then move only the Git marker.
       // Bound checkout folders keep their inode and surviving files in place.
-      if (abandonedWorktree) {
-        // The checkout lock is held, so this earlier temporary attachment is abandoned.
-        for (const path of [dirname(abandonedWorktree), abandonedWorktree])
+      // The checkout lock is held, so earlier temporary attachments are abandoned.
+      for (const [candidate, worktree] of abandonedWorktrees) {
+        for (const path of [dirname(worktree), worktree])
           if ((await lstat(path).catch(() => undefined))?.isSymbolicLink())
             throw new Error('refusing symlinked temporary agent checkout');
-        await git([
-          `--git-dir=${paths.gitCommonDir}`,
-          'worktree',
-          'remove',
-          '--force',
-          '--force',
-          abandonedWorktree,
-        ]);
+        await rmTree(dirname(worktree));
+        await rmTree(candidate);
       }
       const temporary = await mkdtemp(resolve(checkoutParent, '.reattach-'));
       try {
         const worktree = resolve(temporary, 'worktree');
-        const hasBranchCommit = await git([
-          `--git-dir=${paths.gitCommonDir}`,
+        const hasBranchCommit = await gitAt(paths.gitCommonDir, [
           'rev-parse',
           '--verify',
           `refs/heads/${input.branch}`,
@@ -328,32 +318,18 @@ export async function materializeAgentCornerCheckout(input: {
           () => true,
           () => false,
         );
-        await git(
+        await gitAt(
+          paths.gitCommonDir,
           hasBranchCommit
-            ? [
-                `--git-dir=${paths.gitCommonDir}`,
-                'worktree',
-                'add',
-                '--no-checkout',
-                worktree,
-                input.branch,
-              ]
-            : [
-                `--git-dir=${paths.gitCommonDir}`,
-                'worktree',
-                'add',
-                '--orphan',
-                '-b',
-                input.branch,
-                worktree,
-              ],
+            ? ['worktree', 'add', '--no-checkout', worktree, input.branch]
+            : ['worktree', 'add', '--orphan', '-b', input.branch, worktree],
         );
         await rename(resolve(worktree, '.git'), gitFile);
-        await git([`--git-dir=${paths.gitCommonDir}`, 'worktree', 'repair', paths.path]);
+        await gitAt(paths.gitCommonDir, ['worktree', 'repair', paths.path]);
         await git(['-C', paths.path, 'config', '--worktree', 'core.bare', 'false']);
         if (hasBranchCommit) await git(['-C', paths.path, 'reset', '--mixed', 'HEAD']);
       } finally {
-        await rm(temporary, { recursive: true, force: true });
+        await rmTree(temporary);
       }
     }
   }
