@@ -1,12 +1,10 @@
 /**
  * Buzz identity access — the signed-in identity comes from the monolith
- * session; device storage keeps only the pending GitHub candidate key and
- * clears the retired device key on sign-out.
+ * session. Sign-out clears both retired device keys.
  *
  * Web build (browser and Tauri): localStorage. Native: expo-secure-store.
  */
 
-import { decodeNsec, getPublicKey } from '@beeline/nostr';
 import * as SecureStore from 'expo-secure-store';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { monolithSession } from '@/auth/monolith-session';
@@ -17,12 +15,6 @@ export interface Identity {
   secretKey: Uint8Array;
   publicKey: string;
   name?: string;
-}
-
-function loadIdentityFromNsec(nsec: string, name?: string): Identity {
-  const secretKey = decodeNsec(nsec);
-  const publicKey = getPublicKey(secretKey);
-  return name ? { secretKey, publicKey, name } : { secretKey, publicKey };
 }
 
 // SecureStore on Android requires keys matching [A-Za-z0-9._-]+
@@ -43,12 +35,6 @@ const NSEC_STORAGE_OPTIONS: SecureStore.SecureStoreOptions = {
 function webStore(): BrowserStringStorage | null {
   const web = webRuntimeStorage();
   return web ? webStringStorage(web.storage) : null;
-}
-
-async function secretGetAt(key: string): Promise<string | null> {
-  const web = webStore();
-  if (web) return web.getString(key) ?? null;
-  return SecureStore.getItemAsync(key, NSEC_STORAGE_OPTIONS);
 }
 
 async function secretRemoveAt(key: string): Promise<void> {
@@ -82,16 +68,6 @@ export async function loadBuzzIdentity(): Promise<Identity | null> {
   const identityId = await monolithSession.identityId();
   if (!identityId) return null;
   return { publicKey: identityId, secretKey: new Uint8Array() };
-}
-
-/** The OAuth candidate key, kept across deep-link remounts and process death. */
-export async function loadPendingGitHubIdentity(): Promise<Identity | null> {
-  const nsec = await secretGetAt(PENDING_GITHUB_NSEC_KEY);
-  return nsec ? loadIdentityFromNsec(nsec, 'buzzy-mobile') : null;
-}
-
-export async function clearPendingGitHubIdentity(): Promise<void> {
-  await secretRemoveAt(PENDING_GITHUB_NSEC_KEY);
 }
 
 /** Forget the stored identity (logout). */

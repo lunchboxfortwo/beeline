@@ -6,13 +6,13 @@ import { activateDaemonTransport, type DaemonFetch } from './daemon-api-client.j
 import { validateAgentModelSelection } from './model-catalog.js';
 import { selectPairAgentCommand } from './pair-agent-selection.js';
 import { convergeMachine } from './recovery.js';
-import { identityFromKey, stageMonolithAgentRuntime } from './runtime.js';
-
-const DEFAULT_BODY_IDENTITY_NAME = 'beeline-body';
+import { pairingIdentity, stageMonolithAgentRuntime } from './runtime.js';
 
 export interface DevicePairingGrant {
-  agentSecretKey: string;
-  bodySecretKey: string;
+  agentPubkey?: string;
+  agentSecretKey?: string;
+  bodySecretKey?: string;
+  bodyPubkey?: string;
   agentName: string;
   harness: Exclude<AgentKind, 'reference' | 'custom'>;
   model: string;
@@ -35,21 +35,25 @@ export interface DeviceConnectionResult {
   pid: number;
 }
 
+interface DevicePairingOptions {
+  signal?: AbortSignal;
+  fetchImpl?: DaemonFetch;
+  supervisorRoot?: string;
+  selectedAgent?: AgentCommand;
+  localConfig?: { agentBinary: string; mcpBinary: string; agentEnv: Record<string, string> };
+  validateSelection?: (
+    agent: AgentCommand,
+    env: Record<string, string>,
+    selection: { model?: string; effort?: string },
+    signal?: AbortSignal,
+  ) => Promise<void>;
+  launch?: (configPath: string, agentPubkey: string) => Promise<number>;
+}
+
 /** Complete app-authorized onboarding from the installed canonical launcher. */
 export async function completeDevicePairing(
   grant: DevicePairingGrant,
-  options: {
-    fetchImpl?: DaemonFetch;
-    supervisorRoot?: string;
-    selectedAgent?: AgentCommand;
-    localConfig?: { agentBinary: string; mcpBinary: string; agentEnv: Record<string, string> };
-    validateSelection?: (
-      agent: AgentCommand,
-      env: Record<string, string>,
-      selection: { model?: string; effort?: string },
-    ) => Promise<void>;
-    launch?: (configPath: string, agentPubkey: string) => Promise<number>;
-  } = {},
+  options: DevicePairingOptions = {},
 ): Promise<DeviceConnectionResult> {
   try {
     return await pairDevice(grant, options);
@@ -73,20 +77,7 @@ async function rollbackPairing(grant: DevicePairingGrant, fetchImpl?: DaemonFetc
 
 async function pairDevice(
   grant: DevicePairingGrant,
-  options: {
-    signal?: AbortSignal;
-    fetchImpl?: DaemonFetch;
-    supervisorRoot?: string;
-    selectedAgent?: AgentCommand;
-    localConfig?: { agentBinary: string; mcpBinary: string; agentEnv: Record<string, string> };
-    validateSelection?: (
-      agent: AgentCommand,
-      env: Record<string, string>,
-      selection: { model?: string; effort?: string },
-      signal?: AbortSignal,
-    ) => Promise<void>;
-    launch?: (configPath: string, agentPubkey: string) => Promise<number>;
-  } = {},
+  options: DevicePairingOptions,
 ): Promise<DeviceConnectionResult> {
   return withCallerSignal(async (signal) => {
     signal.throwIfAborted();
@@ -118,7 +109,7 @@ async function pairDevice(
       signal,
     );
     signal.throwIfAborted();
-    const agentIdentity = identityFromKey(grant.agentSecretKey, grant.agentName);
+    const agentIdentity = pairingIdentity(grant.agentSecretKey, grant.agentPubkey, grant.agentName || 'beeline-agent');
     const staged = await stageMonolithAgentRuntime({
       workspaceId: grant.workspaceId,
       pairedBy: grant.pairedBy,
@@ -133,7 +124,7 @@ async function pairDevice(
       ...(grant.accessPolicy ? { accessPolicy: grant.accessPolicy } : {}),
       mcpBinary: localConfig.mcpBinary,
       agentIdentity,
-      bodyIdentity: identityFromKey(grant.bodySecretKey, DEFAULT_BODY_IDENTITY_NAME),
+      bodyIdentity: pairingIdentity(grant.bodySecretKey, grant.bodyPubkey, 'beeline-body'),
       ...(options.supervisorRoot ? { supervisorRoot: options.supervisorRoot } : {}),
     });
     const activated = await activateDaemonTransport(staged.configPath, options.fetchImpl);

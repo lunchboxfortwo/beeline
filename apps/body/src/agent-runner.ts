@@ -27,7 +27,7 @@ import type { StorageRoomState } from './helper-storage.js';
 import { openRouterRoutingCacheDir } from './openrouter-routing.js';
 import { PlaceSession, type Answer } from './place-session.js';
 import { PlaceStorage } from './place-storage.js';
-import { runtimeIdentity, type AgentRuntimeRecord } from './runtime.js';
+import type { PublicAgentIdentity, AgentRuntimeRecord } from './runtime.js';
 import { publishStorageFacts } from './storage-owners.js';
 import { distillTurnFailureReason, redactToolDetail } from './turn-failure-reason.js';
 import { TurnTrace, turnTraceDirectory } from './turn-trace.js';
@@ -94,7 +94,7 @@ export class AgentRunner {
   private readonly releaseLiveOpen: () => void;
   private readonly connectionUsage = new ConnectorUsageRecorder();
   private readonly storage: PlaceStorage;
-  private readonly agent: ReturnType<typeof runtimeIdentity>;
+  private readonly agent: PublicAgentIdentity & { name: string };
   private readonly grantRunner: GrantCommandRunner;
   private readonly grantRunnerServer: GrantRunnerServer;
   private grantEndpoint?: Promise<GrantRunnerEndpoint | undefined>;
@@ -116,7 +116,7 @@ export class AgentRunner {
     },
   ) {
     const runtimeDir = dirname(configPath);
-    this.agent = runtimeIdentity(runtime.agent);
+    this.agent = { publicKey: runtime.agent.publicKey, name: runtime.agent.name };
     this.answers = new AnswerStore(resolve(runtimeDir, 'answers'));
     this.restored = this.answers.all();
     this.grantRunner = new GrantCommandRunner({

@@ -4,7 +4,7 @@ import { readFile, mkdir, writeFile, chmod, unlink } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { normalizeAgentPairingCode } from '@beeline/api-contract/phone';
 import { agentBehavior } from './agent-command.js';
-import { defaultSupervisorRoot, findAgentRuntimeConfigPaths } from './runtime.js';
+import { defaultSupervisorRoot, findAgentRuntimeConfigPaths, isIdentityKey } from './runtime.js';
 import { runOwned } from './wait.js';
 import * as clack from '@clack/prompts';
 import { clackPromptOutput } from './clack-support.js';
@@ -357,6 +357,8 @@ export async function runConnectWizard(
       `grant-${process.pid}-${Date.now()}.json`,
     );
     await writePrivateJson(grantPath, {
+      agentPubkey: grant.agent_pubkey,
+      bodyPubkey: grant.body_pubkey,
       agentSecretKey: grant.agent_secret_key,
       bodySecretKey: grant.body_secret_key,
       agentName: grant.agent_name,
@@ -487,10 +489,8 @@ export function isDevicePairingGrant(value: unknown): value is DevicePairingGran
     return false;
   }
   return (
-    typeof grant.agentSecretKey === 'string' &&
-    /^[0-9a-f]{64}$/.test(grant.agentSecretKey) &&
-    typeof grant.bodySecretKey === 'string' &&
-    /^[0-9a-f]{64}$/.test(grant.bodySecretKey) &&
+    isIdentityKey(grant.agentSecretKey ?? grant.agentPubkey) &&
+    isIdentityKey(grant.bodySecretKey ?? grant.bodyPubkey) &&
     typeof grant.agentName === 'string' &&
     CONNECT_HARNESSES.includes(grant.harness as (typeof CONNECT_HARNESSES)[number]) &&
     typeof grant.model === 'string' &&
@@ -498,11 +498,9 @@ export function isDevicePairingGrant(value: unknown): value is DevicePairingGran
     typeof grant.soul === 'string' &&
     typeof grant.workspaceId === 'string' &&
     typeof grant.workspaceName === 'string' &&
-    typeof grant.pairedBy === 'string' &&
-    /^[0-9a-f]{64}$/.test(grant.pairedBy) &&
-    typeof grant.monolithBaseUrl === 'string' &&
+    isIdentityKey(grant.pairedBy) &&
     grant.monolithBaseUrl === monolithOrigin &&
-    /^https?:$/.test(new URL(monolithOrigin).protocol) &&
+    /^https?:\/\//.test(monolithOrigin) &&
     typeof grant.daemonExchangeToken === 'string' &&
     /^bde_[A-Za-z0-9_-]{43}$/.test(grant.daemonExchangeToken)
   );

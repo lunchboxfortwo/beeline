@@ -60,11 +60,6 @@ export interface PersonProfile {
 const PREFERRED_PERSON_NAME_PREFIX = '@beeline/person-name/preferred/';
 const PERSON_NAME_ONBOARDING_PENDING_KEY = '@beeline/person-name/onboarding-pending';
 
-type PersonNameClient = {
-  getGlobalPersonProfile(pubkey?: string): Promise<PersonProfile | null>;
-  setGlobalPersonProfile(profile: { name?: string; handle?: string; avatar?: string }): Promise<unknown>;
-};
-
 function preferredPersonNameKey(pubkey: string): string {
   return `${PREFERRED_PERSON_NAME_PREFIX}${pubkey}`;
 }
@@ -79,23 +74,11 @@ export async function loadPreferredPersonName(pubkey: string): Promise<string | 
   }
 }
 
-async function rememberPreferredPersonName(pubkey: string, name: string): Promise<void> {
-  try {
-    await savePreferredPersonName(pubkey, name);
-  } catch {
-    // Device-local hints are optional; relay-backed identity remains authoritative.
-  }
-}
-
 export async function savePreferredPersonName(pubkey: string, name: string): Promise<string> {
   const normalized = normalizePersonName(name);
   if (!normalized) throw new Error('Choose a name between 1 and 60 characters.');
   await AsyncStorage.setItem(preferredPersonNameKey(pubkey), normalized);
   return normalized;
-}
-
-export async function markPersonNameOnboardingPending(): Promise<void> {
-  await AsyncStorage.setItem(PERSON_NAME_ONBOARDING_PENDING_KEY, '1');
 }
 
 export async function clearPersonNameOnboardingPending(): Promise<void> {
@@ -108,45 +91,4 @@ export async function isPersonNameOnboardingPending(): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-type OnboardingPersonName = {
-  name: string;
-  profile?: PersonProfile;
-  needsPrompt: boolean;
-};
-
-/** Resolve whether this identity already completed naming on this device or server. */
-export async function resolveOnboardingPersonName(
-  client: PersonNameClient,
-  pubkey: string,
-): Promise<OnboardingPersonName> {
-  const stored = await loadPreferredPersonName(pubkey);
-  let globalProfile: PersonProfile | null;
-  try {
-    globalProfile = await client.getGlobalPersonProfile(pubkey);
-  } catch {
-    if (stored) return { name: stored, needsPrompt: false };
-    globalProfile = null;
-  }
-  if (globalProfile?.name) {
-    const name = globalProfile.name;
-    if (stored !== name) await rememberPreferredPersonName(pubkey, name);
-    return { name, profile: globalProfile, needsPrompt: false };
-  }
-
-  if (stored) {
-    await client
-      .setGlobalPersonProfile({
-        name: stored,
-        handle: personHandle(stored, pubkey),
-      })
-      .catch(() => undefined);
-    return { name: stored, needsPrompt: false };
-  }
-
-  return {
-    name: defaultPersonName(pubkey),
-    needsPrompt: true,
-  };
 }

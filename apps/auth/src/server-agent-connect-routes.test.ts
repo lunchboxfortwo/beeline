@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AGENT_CONNECT_HARNESSES, AGENT_SIGN_IN_HARNESSES } from '@beeline/api-contract/phone';
-import { generateKeypair } from '@beeline/nostr';
+import { generateKeypair, getPublicKey } from '@beeline/nostr';
 import { describe, expect, it } from 'vitest';
 import {
   alphaTenant,
@@ -195,7 +195,7 @@ describe('app-authorized agent connect', () => {
     daemonExchangeToken: `bde_${'d'.repeat(43)}`,
   } as const;
 
-  it('returns a complete grant immediately and reserves the app-minted code', async () => {
+  it.each(['/auth/agent/connect', '/auth/agent/connect/claim'])('returns matching keypairs and reserves the app-minted code at %s', async (url) => {
     let claimed: Parameters<typeof state.agentPairingClaim>[0] | undefined;
     state.agentPairingClaim = async (input) => {
       claimed = input;
@@ -204,7 +204,7 @@ describe('app-authorized agent connect', () => {
 
     const response = await app.inject({
       method: 'POST',
-      url: '/auth/agent/connect',
+      url,
       headers: { host: alphaTenant.host },
       payload,
     });
@@ -221,9 +221,9 @@ describe('app-authorized agent connect', () => {
       soul: 'You are a fox.',
       daemon_exchange_token: `bde_${'d'.repeat(43)}`,
     });
-    expect(response.json<Record<string, string>>().agent_secret_key).toMatch(/^[0-9a-f]{64}$/);
-    expect(response.json<Record<string, string>>().body_secret_key).toMatch(/^[0-9a-f]{64}$/);
-    expect(response.json<Record<string, string>>().agent_pubkey).toMatch(/^[0-9a-f]{64}$/);
+    const grant = response.json<Record<string, string>>();
+    expect(getPublicKey(Buffer.from(grant.agent_secret_key!, 'hex'))).toBe(grant.agent_pubkey);
+    expect(getPublicKey(Buffer.from(grant.body_secret_key!, 'hex'))).toBe(grant.body_pubkey);
     expect(claimed).toMatchObject({ code: payload.pairing_code, model: 'gpt-5.4' });
     expect(claimed).not.toHaveProperty('agentName');
     expect(claimed).not.toHaveProperty('soul');

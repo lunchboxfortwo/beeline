@@ -20,20 +20,20 @@ import { activeAdapterCommand } from './adapter-store.js';
 import type { ExternalMcpCapability } from './external-mcp-capabilities.js';
 import type { SandboxPolicy } from './bwrap-sandbox.js';
 
-const DEFAULT_AGENT_IDENTITY_NAME = 'beeline-agent';
-const DEFAULT_BODY_IDENTITY_NAME = 'beeline-body';
 export const DEFAULT_DAEMON_MONOLITH_BASE_URL = 'https://server.usebeeline.app';
 
-export interface Identity {
-  name: string;
-  secretKey: Uint8Array;
+export interface PublicAgentIdentity {
   publicKey: string;
 }
 
-interface StoredIdentity {
+export interface Identity extends PublicAgentIdentity {
   name: string;
-  secretKeyHex: string;
-  publicKey: string;
+  secretKey: Uint8Array;
+}
+
+interface StoredIdentity extends PublicAgentIdentity {
+  name: string;
+  secretKeyHex?: string;
 }
 
 export interface RoomRuntimeRecord {
@@ -99,15 +99,27 @@ export function identityFromKey(value: string | undefined, name: string): Identi
   return { name, secretKey, publicKey: getPublicKey(secretKey) };
 }
 
-function storeIdentity(identity: Identity, fallback: string): StoredIdentity {
-  return {
-    name: identity.name || fallback,
-    secretKeyHex: Buffer.from(identity.secretKey).toString('hex'),
-    publicKey: identity.publicKey,
-  };
+export function isIdentityKey(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+}
+
+export function pairingIdentity(
+  secretKeyHex: string | undefined,
+  publicKey: string | undefined,
+  name: string,
+): StoredIdentity {
+  if (secretKeyHex !== undefined) {
+    if (!/^[0-9a-f]{64}$/i.test(secretKeyHex)) throw new Error('invalid pairing secret key');
+    const derived = identityFromKey(secretKeyHex, name).publicKey;
+    if (publicKey !== undefined && publicKey !== derived) throw new Error('pairing public key mismatch');
+    return { name, publicKey: derived, secretKeyHex };
+  }
+  if (!isIdentityKey(publicKey)) throw new Error('invalid pairing public key');
+  return { name, publicKey };
 }
 
 export function runtimeIdentity(identity: StoredIdentity): Identity {
+  if (!identity.secretKeyHex) throw new Error('missing stored identity secret key');
   const restored = identityFromKey(identity.secretKeyHex, identity.name);
   if (restored.publicKey !== identity.publicKey)
     throw new Error('stored identity public key mismatch');
@@ -151,8 +163,12 @@ export async function readRuntimeRecord(path: string): Promise<AgentRuntimeRecor
     throw new Error(`invalid agent runtime record: ${path}`);
   }
   parsed.rooms ??= [];
-  runtimeIdentity(parsed.agent);
-  runtimeIdentity(parsed.body);
+  const token = parsed.transport?.daemonToken || parsed.transport?.exchangeToken;
+  for (const identity of [parsed.agent, parsed.body]) {
+    if (!token || identity.secretKeyHex !== undefined) runtimeIdentity(identity);
+    else if (!isIdentityKey(identity.publicKey))
+      throw new Error('invalid stored identity public key');
+  }
   return parsed;
 }
 
@@ -193,8 +209,8 @@ export async function stageMonolithAgentRuntime(input: {
   agentArgs: string[];
   modelSelection?: { model?: string; effort?: string };
   mcpBinary: string;
-  agentIdentity: Identity;
-  bodyIdentity: Identity;
+  agentIdentity: StoredIdentity;
+  bodyIdentity: StoredIdentity;
   supervisorRoot?: string;
   /** Who may drive this agent. Defaults to the safe `creator`. */
   accessPolicy?: AgentAccessPolicy;
@@ -205,21 +221,19 @@ export async function stageMonolithAgentRuntime(input: {
   const configPath = runtimeConfigPath(supervisorRoot, input.agentIdentity.publicKey);
   const configuredBaseUrl = input.monolithBaseUrl ?? DEFAULT_DAEMON_MONOLITH_BASE_URL;
   const baseUrl = new URL(configuredBaseUrl).origin;
-  if (baseUrl !== configuredBaseUrl || !/^https?:$/.test(new URL(baseUrl).protocol)) {
+  if (baseUrl !== configuredBaseUrl || !/^https?:\/\//.test(baseUrl)) {
     throw new Error('monolith base URL must be an HTTP or HTTPS origin');
   }
   if (!/^bde_[A-Za-z0-9_-]{43}$/.test(input.daemonExchangeToken)) {
     throw new Error('daemon exchange token is invalid');
   }
   try {
-    await stat(configPath);
     const existing = await readRuntimeRecord(configPath);
     const transport = existing.transport;
     const sameRuntime =
       existing.communityId === input.workspaceId &&
       existing.pairedBy === input.pairedBy &&
       existing.agent.publicKey === input.agentIdentity.publicKey &&
-      existing.agent.secretKeyHex === Buffer.from(input.agentIdentity.secretKey).toString('hex') &&
       existing.body.publicKey === input.bodyIdentity.publicKey &&
       transport?.kind === 'monolith' &&
       transport.baseUrl === baseUrl &&
@@ -237,8 +251,8 @@ export async function stageMonolithAgentRuntime(input: {
     version: 2,
     communityId: input.workspaceId,
     pairedBy: input.pairedBy,
-    agent: storeIdentity(input.agentIdentity, DEFAULT_AGENT_IDENTITY_NAME),
-    body: storeIdentity(input.bodyIdentity, DEFAULT_BODY_IDENTITY_NAME),
+    agent: input.agentIdentity,
+    body: input.bodyIdentity,
     rooms: [],
     supervisorRoot,
     transport: { kind: 'monolith', baseUrl, exchangeToken: input.daemonExchangeToken },

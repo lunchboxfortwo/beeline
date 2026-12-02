@@ -1,3 +1,4 @@
+import type { FastifyRequest, FastifyReply } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import {
   AGENT_CONNECT_HARNESSES,
@@ -102,7 +103,7 @@ export function registerServerAgentConnectRoutes(context: AuthRouteContext): voi
     decryptGitHubToken,
   } = context;
 
-  app.post('/auth/agent/connect', async (request, reply) => {
+  const claimAgent = async (request: FastifyRequest, reply: FastifyReply) => {
     tenantFor(request);
     if (!request.body || typeof request.body !== 'object') {
       throw new ProtocolError(400, 'invalid_request', 'expected agent connection request');
@@ -193,6 +194,7 @@ export function registerServerAgentConnectRoutes(context: AuthRouteContext): voi
     return reply.send({
       agent_secret_key: Buffer.from(agent.secretKey).toString('hex'),
       agent_pubkey: agent.publicKey,
+      body_pubkey: bodyIdentity.publicKey,
       body_secret_key: Buffer.from(bodyIdentity.secretKey).toString('hex'),
       daemon_exchange_token: claim.daemonExchangeToken,
       workspace_id: claim.workspaceId,
@@ -207,7 +209,9 @@ export function registerServerAgentConnectRoutes(context: AuthRouteContext): voi
       ...(effort ? { effort } : {}),
       soul: claim.soul,
     });
-  });
+  };
+  app.post('/auth/agent/connect', claimAgent);
+  app.post('/auth/agent/connect/claim', claimAgent);
 
   /**
    * The connect wizard's rename key. The pairing code is the authority: it was
@@ -486,6 +490,7 @@ export function registerServerAgentConnectRoutes(context: AuthRouteContext): voi
           pairing_code: code,
           agent_secret_key: Buffer.from(agent.secretKey).toString('hex'),
           agent_pubkey: agent.publicKey,
+          body_pubkey: bodyIdentity.publicKey,
           body_secret_key: Buffer.from(bodyIdentity.secretKey).toString('hex'),
           workspace_name: workspace.name,
         }),

@@ -1,74 +1,43 @@
 import { authPhase, observeAuth, authFailureCode } from '@/auth/auth-diagnostics';
-import { appErrorCopy } from '@/buzz/app-error-copy';
 import { beginFunnelAttempt, pendingFunnelAttempt, funnelScreen, funnelCallback } from '@/auth/signin-funnel';
 import { useRepositoryOnboarding } from '@/buzz/onboarding-rollout';
 import { clearPendingGoogleSignIn, resumeGoogleSignIn, runGoogleSignIn } from '@/auth/google-auth-session';
 import { useLatencyRouteFrame } from '@/buzz/latency-route-hook';
-import { useTextDraft } from '@/buzz/use-text-draft';
-/** Native GitHub-first onboarding. OAuth proves lookup only; the Nostr key remains device-held. */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
-import { Input, XStack, YStack } from 'tamagui';
+import { YStack } from 'tamagui';
 import { Btn, HEIGHT, T, Spinner } from '@/ui/grammar';
-import { Heading, OnboardingFrame, Primary, Problem } from '@/ui/screens/onboarding/OnboardingFrame';
+import { OnboardingFrame, Problem } from '@/ui/screens/onboarding/OnboardingFrame';
 import { Rise } from '@/ui/screens/onboarding/Rise';
 import { router } from 'expo-router';
-import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { getRandomBytes } from 'expo-crypto';
-import {
-  buildOidcBindEvent,
-  normalizeManagedHandle,
-  OidcBindError,
-  type ManagedIdentity,
-  type OidcBindChallenge,
-} from '@/auth/oidc-bind';
-import {
-  clearPendingGitHubIdentity,
-  loadBuzzIdentity,
-  loadPendingGitHubIdentity,
-  type Identity,
-} from '@/auth/buzz-identity-storage';
 import {
   clearOnboardingNotice,
   isSignInInFlight,
   beginSignInAttempt,
   finishSignInAttempt,
-  nextOnboardingStatus,
   noticeForAuthError,
   publishOnboardingNotice,
   subscribeToOnboardingNotices,
   type OnboardingNotice,
   type OnboardingStatus,
 } from '@/auth/onboarding-state';
+import { OidcBindError } from '@/auth/oidc-bind';
 import { authSessionOptions } from '@/auth/auth-session';
 import {
   clearPendingGitHubSignInState,
   cancelPendingGitHubSignIn,
-  finishOidcBind,
   isGitHubSignInLeft,
   isPendingGitHubReconnect,
   loadPendingGitHubBindChallenge,
-  lookupManagedIdentity,
-  recoverOidcBind,
   recoverPendingGitHubBindChallenge,
   resumeInitialGitHubSignIn,
   runResilientGitHubSignInSession,
 } from '@/auth/github-auth-session';
-import {
-  clearPersonNameOnboardingPending,
-  loadPreferredPersonName,
-  markPersonNameOnboardingPending,
-  resolveOnboardingPersonName,
-  savePreferredPersonName,
-} from '@/buzz/person-name';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { BeelineMark } from '@/components/buzz/BeelineMark';
-import { registerBuzzPushNotifications } from '@/push/buzz-push-registration';
-import { MonolithRigTransport } from '@/sync/transport';
 import { GitHubAccountMismatchError, monolithSession } from '@/auth/monolith-session';
-import { IdentityMark } from '@/components/buzz/IdentityMark';
-import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { isTauri } from '@/utils/isTauri';
 import { accountSignInAvailable } from '@/auth/account-sign-in-platform';
 import {
@@ -78,13 +47,6 @@ import {
 } from '@/auth/desktop-auth-session';
 
 WebBrowser.maybeCompleteAuthSession();
-
-interface PendingBind {
-  challenge: OidcBindChallenge;
-  identity: Identity;
-  bound: boolean;
-  managedIdentity?: ManagedIdentity;
-}
 
 async function exchangeFunnelTicket(ticket:string, provider: 'github' | 'google' = 'github'){
   const context=await pendingFunnelAttempt().catch(()=>undefined);
@@ -117,21 +79,10 @@ export default function BuzzOnboarding() {
   const repositoryOnboarding = useRepositoryOnboarding();
   useEffect(() => { void funnelScreen().catch(()=>undefined); }, []);
   useLatencyRouteFrame('/beeline/onboarding', true, true);
-  const pendingBind = useRef<PendingBind | null>(null);
-  const existingIdentity = useRef<Identity | null>(null);
   const canSignIn = accountSignInAvailable(Platform.OS, isTauri());
   const [status, setStatus] = useState<OnboardingStatus>('checking_device');
   const [notice, setNotice] = useState<OnboardingNotice | null>(canSignIn ? null : WEB_NOTICE);
-  const [loadingAction, setLoadingAction] = useState<
-    'google' | 'github' | 'bind' | 'recover' | 'name' | null
-  >(null);
-  const [namingIdentity, setNamingIdentity] = useState<Identity | null>(null);
-  const [namingClient, setNamingClient] = useState<MonolithRigTransport | null>(null);
-  const [nameInput, setNameInput, onboardingNameDraft] = useTextDraft('onboarding:name',
-    '',
-    namingIdentity?.publicKey ?? null,
-  );
-  const loading = loadingAction !== null;
+  const [loadingAction, setLoadingAction] = useState<'google' | 'github' | null>(null);
 
   const enterAfterMonolithSignIn = async (_identityId: string | undefined) => {
     // Repository discovery belongs to the in-app picker. An unavailable
@@ -139,162 +90,14 @@ export default function BuzzOnboarding() {
     await authPhase('navigation_started', async () => { router.replace('/beeline/channels'); });
   };
 
-  const restorePendingBind = async (): Promise<boolean> => {
-    const [challenge, identity] = await Promise.all([
-      loadPendingGitHubBindChallenge(),
-      loadBuzzIdentity().then(async (saved) => saved ?? (await loadPendingGitHubIdentity())),
-    ]);
-    if (!challenge || !identity) return false;
-    existingIdentity.current = identity;
-    pendingBind.current = { challenge, identity, bound: false };
-    return true;
-  };
-
   useEffect(
     () =>
       subscribeToOnboardingNotices((next) => {
-        if (next.status === 'link_conflict' && !pendingBind.current) {
-          void restorePendingBind()
-            .then((restored) => {
-              if (restored) {
-                setStatus(next.status);
-                setNotice(next);
-                return;
-              }
-              const expired = noticeForAuthError(
-                new OidcBindError(
-                  'ticket_expired',
-                  'The replacement proof is no longer available. Sign in again.',
-                  410,
-                ),
-                'github',
-              );
-              setStatus(expired.status);
-              setNotice(expired);
-            })
-            .catch((error: unknown) => {
-              const failed = noticeForAuthError(error, 'github');
-              setStatus(failed.status);
-              setNotice(failed);
-            });
-          return;
-        }
         setStatus(next.status);
         setNotice(next);
       }),
     [],
   );
-
-  const continueAfterIdentity = async (
-    identity: Identity,
-    suppliedManagedIdentity?: ManagedIdentity,
-    requireManagedHandle = false,
-  ) => {
-    setStatus('entering_workspace');
-    try {
-      const client = new MonolithRigTransport(identity);
-      const enterWithManagedIdentity = async (managedIdentity: ManagedIdentity) => {
-        let displayName = managedIdentity.displayName;
-        try {
-          const current = await client.getGlobalPersonProfile(identity.publicKey).catch(() => null);
-          displayName = current?.name ?? managedIdentity.displayName;
-          await client.setGlobalPersonProfile({
-            name: displayName,
-            handle: managedIdentity.handle,
-            avatar: current?.avatar,
-          });
-        } catch {
-          // The server-side assignment is already authoritative. Profile
-          // publication can retry after entry; GitHub users are never sent to
-          // a redundant naming prompt because relay projection is delayed.
-        }
-        await savePreferredPersonName(identity.publicKey, displayName).catch(() => undefined);
-        await clearPersonNameOnboardingPending().catch(() => undefined);
-        router.replace('/beeline/channels');
-      };
-      const managedIdentity =
-        suppliedManagedIdentity ??
-        (await lookupManagedIdentity(getBuzzRuntimeConfig().relayUrl, identity).catch(() => null));
-      if (managedIdentity) {
-        await enterWithManagedIdentity(managedIdentity);
-        return;
-      }
-      if (!requireManagedHandle) {
-        const resolved = await resolveOnboardingPersonName(client, identity.publicKey);
-        if (!resolved.needsPrompt) {
-          await clearPersonNameOnboardingPending();
-          router.replace('/beeline/channels');
-          return;
-        }
-      }
-      setNamingClient(client);
-      setNamingIdentity(identity);
-      setNotice(null);
-    } catch {
-      if (!requireManagedHandle) {
-        const preferred = await loadPreferredPersonName(identity.publicKey);
-        if (preferred) {
-          await clearPersonNameOnboardingPending();
-          router.replace('/beeline/channels');
-          return;
-        }
-      }
-      setNamingClient(null);
-      setNamingIdentity(identity);
-      setNotice(null);
-    }
-  };
-
-  const finishPendingBind = async (pending: PendingBind) => {
-    setLoadingAction('bind');
-    setStatus('binding');
-    clearOnboardingNotice();
-    setNotice(null);
-    try {
-      if (!pending.bound) {
-        if (pending.challenge.expires_at <= Math.floor(Date.now() / 1_000)) {
-          throw new OidcBindError('ticket_expired', 'The bind ticket expired', 410);
-        }
-        const event = buildOidcBindEvent(pending.challenge, pending.identity);
-        const result = await finishOidcBind(
-          getBuzzRuntimeConfig().relayUrl,
-          pending.challenge,
-          event,
-        );
-        pending.managedIdentity = result.identity;
-        pending.bound = true;
-      }
-      await clearPendingGitHubSignInState();
-      // GitHub OAuth establishes the identity. Repository installation is a
-      // separate, user-triggered action in the workspace and Room repo pickers.
-      // Everything after the bind is recoverable in-app. Never report a false
-      // sign-in failure after the durable identity is present.
-      await clearPendingGitHubIdentity().catch(() => undefined);
-      await markPersonNameOnboardingPending().catch(() => undefined);
-      // Push registration is recoverable in-app. Once the key is saved, never
-      // turn optional setup work into a false sign-in failure.
-      await registerBuzzPushNotifications(pending.identity).catch(() => undefined);
-      pendingBind.current = null;
-      setStatus(nextOnboardingStatus('binding', 'bind_succeeded'));
-      await continueAfterIdentity(pending.identity, pending.managedIdentity);
-    } catch (error) {
-      const normalized =
-        error instanceof OidcBindError
-          ? error
-          : new OidcBindError(
-              'storage_failed',
-              appErrorCopy(error),
-              500,
-            );
-      const next = noticeForAuthError(normalized, 'github');
-      if (!next.retryable && normalized.code !== 'identity_conflict') pendingBind.current = null;
-      setStatus(next.status);
-      setNotice(next);
-      publishOnboardingNotice(next);
-    } finally {
-      setLoadingAction(null);
-    }
-  };
 
   useEffect(() => {
     if (!canSignIn) {
@@ -496,146 +299,10 @@ export default function BuzzOnboarding() {
     }
   };
 
-  const handleReplaceDeviceKey = async () => {
-    const pending = pendingBind.current;
-    if (!pending || loading) return;
-    setLoadingAction('recover');
-    clearOnboardingNotice();
-    setNotice(null);
-    try {
-      if (pending.challenge.expires_at <= Math.floor(Date.now() / 1_000)) {
-        throw new OidcBindError('ticket_expired', 'The recovery ticket expired', 410);
-      }
-      const event = buildOidcBindEvent(pending.challenge, pending.identity);
-      const result = await recoverOidcBind(
-        getBuzzRuntimeConfig().relayUrl,
-        pending.challenge,
-        event,
-      );
-      pending.managedIdentity = result.identity;
-      pending.bound = true;
-      await finishPendingBind(pending);
-    } catch (error) {
-      const next = noticeForAuthError(error, 'github');
-      observeAuth({name:'notice_shown',code:authFailureCode(error,'callback_validated'),outcome:'failed'});
-      setStatus(next.status);
-      setNotice(next);
-      publishOnboardingNotice(next);
-    } finally {
-      setLoadingAction(null);
-    }
-  };
-
-  const handleNameContinue = async () => {
-    if (!namingIdentity) return;
-    const normalized = normalizeManagedHandle(nameInput);
-    if (!normalized) {
-      setNotice({
-        status: 'bind_retry',
-        title: "HANDLE NOT AVAILABLE",
-        message: "Use 3–30 lowercase letters, numbers, or dashes.",
-        retryable: false,
-      });
-      return;
-    }
-    setLoadingAction('name');
-    setNotice(null);
-    const clearOnboardingName = onboardingNameDraft.capture();
-    try {
-      const claim = await monolithPhoneOperation('claimManagedHandle', { handle: normalized });
-      try {
-        const client = namingClient ?? new MonolithRigTransport(namingIdentity);
-        const current = await client
-          .getGlobalPersonProfile(namingIdentity.publicKey)
-          .catch(() => null);
-        await client.setGlobalPersonProfile({
-          name: claim.name,
-          handle: claim.handle,
-          avatar: current?.avatar,
-        });
-      } catch {
-        // The authenticated server assignment is authoritative. Profile
-        // publication is best-effort here and can reconcile on next launch.
-      }
-      clearOnboardingName();
-      await savePreferredPersonName(namingIdentity.publicKey, claim.name).catch(() => undefined);
-      await clearPersonNameOnboardingPending().catch(() => undefined);
-      router.replace('/beeline/channels');
-    } catch (error) {
-      const taken = error instanceof Error && /already claimed/i.test(error.message);
-      setNotice({
-        status: 'bind_retry',
-        title: taken
-          ? "HANDLE ALREADY CLAIMED"
-          : "HANDLE NOT CLAIMED",
-        message: taken
-          ? `@${normalized} belongs to someone else. Choose another handle.`
-          : appErrorCopy(error),
-        retryable: false,
-      });
-    } finally {
-      setLoadingAction(null);
-    }
-  };
-
-  const canRetryBind = notice?.retryable === true && pendingBind.current !== null;
   // Offline, the one action is the person's own retry; nothing retries for them.
   const signInLabel = notice?.status === 'offline' ? 'Try again' : 'Continue with GitHub';
   const entryBusy = status === 'checking_device' || status === 'binding';
   const noticeLine = notice ? <Problem title={notice.title} message={notice.message} testID="onboarding-notice" /> : null;
-
-  if (namingIdentity) {
-    const normalized = normalizeManagedHandle(nameInput);
-    return (
-      <OnboardingFrame
-        stage={1}
-        testID="onboarding-handle-ceremony"
-        footer={
-          <Primary
-            disabled={!normalized || loading}
-            label="Claim handle"
-            busy={loadingAction === 'name'}
-            onPress={() => void handleNameContinue()}
-            testID="onboarding-claim-handle"
-          />
-        }
-      >
-        <Heading title="Choose your handle" line="This name is bound to your key. It becomes your verified Beeline identity everywhere." />
-        <Rise order={1}>
-          <YStack alignItems="center">
-            <IdentityMark kind="human" seed={namingIdentity.publicKey} name={(normalized ?? nameInput) || 'new identity'} size={104} />
-          </YStack>
-        </Rise>
-        <Rise order={2}>
-          <YStack gap="2">
-            <XStack alignItems="center" gap="2">
-              <T v="title" color="secondary">@</T>
-              <Input
-                flex={1}
-                minWidth={0}
-                borderColor="strongStroke"
-                aria-label="Choose your Beeline handle"
-                accessibilityLabel="Choose your Beeline handle"
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoFocus
-                disabled={loading}
-                maxLength={30}
-                onChangeText={(value: string) => setNameInput(value.toLowerCase())}
-                onSubmitEditing={() => void handleNameContinue()}
-                placeholder="ada-labs"
-                returnKeyType="done"
-                testID="onboarding-handle-input"
-                value={nameInput}
-              />
-            </XStack>
-            <T v="meta" color="secondary">{normalized ? `@${normalized}` : '3–30 · a–z · 0–9 · dash'}</T>
-            {noticeLine}
-          </YStack>
-        </Rise>
-      </OnboardingFrame>
-    );
-  }
 
   return (
     <OnboardingFrame
@@ -644,29 +311,7 @@ export default function BuzzOnboarding() {
       footer={
         <>
           {noticeLine}
-          {notice?.status === 'link_conflict' && pendingBind.current ? (
-            <>
-              <T v="meta" color="secondary">
-                Replacing the device key moves this GitHub link to your new key. Your Workspaces,
-                chats, and repository approvals follow this account — agents and people you work with
-                keep working with you, no re-invites.
-              </T>
-              <Primary
-                label="Replace device key"
-                busy={loadingAction === 'recover'}
-                onPress={() => void handleReplaceDeviceKey()}
-                disabled={loading}
-                testID="onboarding-replace-device-key"
-              />
-            </>
-          ) : canRetryBind ? (
-            <Primary
-              label="Retry device bind"
-              busy={loadingAction === 'bind'}
-              onPress={() => pendingBind.current && void finishPendingBind(pendingBind.current)}
-              disabled={loading}
-            />
-          ) : canSignIn ? (
+          {canSignIn ? (
             <>
               {/* A press in flight never disables either provider: a fresh
                   press starts a fresh attempt (onboarding-state.ts). */}
@@ -679,7 +324,7 @@ export default function BuzzOnboarding() {
                 disabled={entryBusy}
                 onPress={() => void handleSignIn()}
               >
-                {loadingAction === 'github' || loadingAction === 'bind' || status === 'checking_device'
+                {loadingAction === 'github' || status === 'checking_device'
                   ? <Spinner color="primaryInk" />
                   : signInLabel}
               </Btn>
