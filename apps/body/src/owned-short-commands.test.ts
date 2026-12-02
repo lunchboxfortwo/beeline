@@ -4,8 +4,9 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedPrivateFiles } from './read-only-mcp-download-attachment.js';
+import * as wait from './wait.js';
 import { ownedCommandModule, runOwned } from './wait.js';
 import { build } from 'esbuild';
 import { fetchRepositoryCache } from './repository-cache-repair.js';
@@ -23,6 +24,7 @@ const git = (cwd: string, ...args: string[]) =>
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
   });
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -44,11 +46,25 @@ describe('short local commands run as owned children', () => {
     );
     const gitDir = join(scratch(), 'cache.git');
     git(tmpdir(), 'init', '-q', '--bare', gitDir);
+    const runOwnedSpy = vi.spyOn(wait, 'runOwned');
     await fetchRepositoryCache({
       gitDir,
       label: 'fixture',
       args: [source, '+refs/heads/main:refs/remotes/origin/main'],
     });
+    expect(runOwnedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        step: 'git fetch',
+        file: 'git',
+        args: [
+          `--git-dir=${gitDir}`,
+          'fetch',
+          '--no-auto-maintenance',
+          source,
+          '+refs/heads/main:refs/remotes/origin/main',
+        ],
+      }),
+    );
     const missing = fetchRepositoryCache({
       gitDir,
       label: 'fixture',

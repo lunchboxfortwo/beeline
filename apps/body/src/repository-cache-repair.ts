@@ -210,7 +210,11 @@ export async function fetchRepositoryCache(input: {
   }
   await check;
   const gitFetch = (extra: readonly string[] = []) =>
-    git(gitDir, ['fetch', ...extra, ...args], input.env ? { env: input.env } : {});
+    git(
+      gitDir,
+      ['fetch', '--no-auto-maintenance', ...extra, ...args],
+      input.env ? { env: input.env } : {},
+    );
   const damaged = (error: unknown): never => {
     if (!isRepositoryCacheCorruption(error)) throw error;
     console.error(

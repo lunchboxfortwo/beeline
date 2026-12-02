@@ -16,20 +16,27 @@ import { workspaceDependenciesDir } from './dependency-generation.js';
 import { testTmpDir } from '../../../packages/test-helpers/helpers/helper.js';
 
 const exec = promisify(execFile);
-const host = vi.hoisted(() => ({ restrictUserNamespaces: false }));
+const host = vi.hoisted(() => ({
+  restrictUserNamespaces: false,
+  onReadFile: undefined as ((path: unknown) => Promise<void> | void) | undefined,
+}));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...fs,
-    readFile: (...args: Parameters<typeof fs.readFile>) =>
-      host.restrictUserNamespaces && args[0] === '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
-        ? Promise.resolve('1\n')
-        : fs.readFile(...args),
+    readFile: (async (...args: Parameters<typeof fs.readFile>) => {
+      if (host.restrictUserNamespaces && args[0] === '/proc/sys/kernel/apparmor_restrict_unprivileged_userns')
+        return '1\n';
+      const content = await fs.readFile(...args);
+      await host.onReadFile?.(args[0]);
+      return content;
+    }) as typeof fs.readFile,
   };
 });
 const roots: string[] = [];
 afterEach(async () => {
   host.restrictUserNamespaces = false;
+  host.onReadFile = undefined;
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
@@ -219,26 +226,52 @@ it('finishes installing tracked files after an interrupted worktree attachment',
   expect(await readFile(join(f.path, 'keep.txt'), 'utf8')).toBe('local edit\n');
 });
 
-it('installs tracked files on retry after Git registers a temporary worktree', async () => {
-  const f = await threadCheckout();
-  const runGit = wait.runOwnedFile;
-  const git = vi.spyOn(wait, 'runOwnedFile').mockImplementation(async (file, args, options) => {
-    const result = await runGit(file, args, options);
-    if (file === 'git' && args[1] === 'worktree' && args[2] === 'add')
-      throw new Error('worktree attachment stopped after registration');
-    return result;
-  });
-  await expect(f.workspace()).rejects.toThrow('worktree attachment stopped after registration');
-  git.mockRestore();
-  const linkedWorktrees = () =>
-    exec('git', [`--git-dir=${f.gitCommonDir}`, 'worktree', 'list', '--porcelain']);
-  expect((await linkedWorktrees()).stdout).toContain('/.reattach-');
-  expect(existsSync(join(f.path, '.git'))).toBe(false);
+it.each([
+  'removed temporary folder',
+  'temporary folder missing .git',
+  'concurrently pruned registration',
+] as const)(
+  'installs tracked files on retry after Git registers a temporary worktree (%s)',
+  async (scenario) => {
+    const f = await threadCheckout();
+    const runGit = wait.runOwnedFile;
+    const git = vi.spyOn(wait, 'runOwnedFile').mockImplementation(async (file, args, options) => {
+      const result = await runGit(file, args, options);
+      if (file === 'git' && args[1] === 'worktree' && args[2] === 'add')
+        throw new Error('worktree attachment stopped after registration');
+      return result;
+    });
+    await expect(f.workspace()).rejects.toThrow('worktree attachment stopped after registration');
+    git.mockRestore();
+    const linkedWorktrees = () =>
+      exec('git', [`--git-dir=${f.gitCommonDir}`, 'worktree', 'list', '--porcelain']);
+    const listBefore = (await linkedWorktrees()).stdout;
+    expect(listBefore).toContain('/.reattach-');
+    expect(existsSync(join(f.path, '.git'))).toBe(false);
+    const abandonedWorktree = listBefore.match(/^worktree (.+\/\.reattach-[^/]+\/worktree)$/m)?.[1];
+    expect(abandonedWorktree).toBeTruthy();
 
-  expect(await f.workspace()).toContain(`Checkout ready at ${f.path}`);
-  expect(await readFile(join(f.path, 'version.txt'), 'utf8')).toBe('v1\n');
-  expect((await linkedWorktrees()).stdout).not.toContain('/.reattach-');
-});
+    let prunedConcurrently = false;
+    if (scenario === 'temporary folder missing .git') {
+      await mkdir(abandonedWorktree!, { recursive: true });
+    } else if (scenario === 'concurrently pruned registration') {
+      const registrations = join(f.gitCommonDir, 'worktrees');
+      host.onReadFile = async (path) => {
+        if (typeof path === 'string' && path.startsWith(`${registrations}/`) && path.endsWith('/HEAD')) {
+          host.onReadFile = undefined;
+          prunedConcurrently = true;
+          await rm(join(path, '..'), { recursive: true, force: true });
+        }
+      };
+    }
+
+    expect(await f.workspace()).toContain(`Checkout ready at ${f.path}`);
+    if (scenario === 'concurrently pruned registration') expect(prunedConcurrently).toBe(true);
+    expect(await readFile(join(f.path, 'version.txt'), 'utf8')).toBe('v1\n');
+    expect(existsSync(join(abandonedWorktree!, '..'))).toBe(false);
+    expect((await linkedWorktrees()).stdout).not.toContain('/.reattach-');
+  },
+);
 
 /** A repository whose first test run needs installed packages and built output. */
 async function fixture(
