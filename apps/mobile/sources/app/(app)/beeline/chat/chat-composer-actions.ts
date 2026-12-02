@@ -5,11 +5,9 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import type { MessageReactionEmoji } from '@beeline/api-contract/phone';
 import { Modal } from '@/modal';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import {
-  createChatAttachmentUploader,
   MAX_MESSAGE_ATTACHMENTS,
   pastedImageAttachment,
   pickedPhotoAttachments,
@@ -31,25 +29,15 @@ import {
   type ChannelSuggestion,
 } from '@/buzz/channel-suggestions';
 import type { BuiltInSlashVerbId } from '@/buzz/slash-verbs';
-import type { ForwardTarget } from '@/buzz/message-forward';
-import type { ComposerInputRevision, DictatedSend } from '@/components/buzz/ConversationComposer';
+import type { DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import type { TextDraft } from '@/buzz/text-draft-store';
 import type { ComposerInput, InputSelection } from './ChatComposerPane';
 import {
   COMPOSER_MIN_HEIGHT,
   type MessageShortcut,
   type RoomMemberOption,
 } from './chat-surface-values';
-import {
-  deleteChatMessage,
-  forwardChatMessage,
-  loadForwardTargets,
-  reactToChatMessage,
-  replyTargetForMessage as buildReplyTargetForMessage,
-  reportChatMessage,
-  sendChatMessage,
-} from './chat-send';
+import { replyTargetForMessage as buildReplyTargetForMessage } from './chat-send';
 import type { ChatRoomOwner } from './useChatRoomOwner';
 import type { ChatWindowOwner } from './useChatWindowOwner';
 
@@ -59,117 +47,39 @@ export type ReplacePendingAttachments = (
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>;
 
-export type ChatComposerRoomSlice = Pick<
-  ChatRoomOwner,
-  | 'decodedId'
-  | 'parentChannelId'
-  | 'activeCommunityId'
-  | 'cacheViewerPubkey'
-  | 'userPubkey'
-  | 'canManageWorkspace'
-  | 'isCorner'
-  | 'isDirectMessage'
-  | 'isArchived'
-  | 'desktopExperience'
-  | 'chatListKey'
-  | 'githubScope'
-  | 'roomSurface'
-  | 'roomClient'
-  | 'transport'
-  | 'setSessionTransport'
-  | 'outbox'
-  | 'sendPreview'
-  | 'messageRecordScope'
-  | 'workspaceChatList'
-  | 'roomRepository'
-  | 'roomRepositoryResolved'
-  | 'roomRepoAccessIssue'
-  | 'roomRepoCandidates'
-  | 'starPrompt'
-  | 'presenceNow'
-  | 'isFocused'
-  | 'captureUntaggedSend'
-  | 'applyRoomMessageResult'
-  | 'applyPendingAgentCommands'
-  | 'acknowledgeReadMark'
-  | 'openWorkspaceRoster'
-  | 'setMembershipError'
-  | 'setParticipantPickerKind'
-  | 'setParticipantPickerVisible'
-  | 'setCreatePollVisible'
-  | 'setCornerOpenRepoPrompt'
-  | 'startRenameFromTitle'
-  | 'handleConnectAgent'
-  | 'handleCloseCorner'
-  | 'handleWritePermission'
-  | 'handleConfirmTargetBranch'
-  | 'handleChoiceAnswer'
->;
-
-export type ChatComposerWindowSlice = Pick<
-  ChatWindowOwner,
-  | 'desktopTranscript'
-  | 'displayRoomName'
-  | 'chronologicalMessagesRef'
-  | 'roomParticipants'
-  | 'roomAgents'
-  | 'firstRoomAgent'
-  | 'agentByPubkey'
-  | 'personProfileByPubkey'
-  | 'agentPresences'
-  | 'activeAgentTurn'
-  | 'pendingCornerRequest'
-  | 'pendingTargetBranchProposal'
-  | 'scrollController'
-  | 'landAtOwnSend'
-  | 'addMessages'
-  | 'reconcileOptimistic'
-  | 'removeOptimistic'
-  | 'optimisticReactionsRef'
-  | 'setOptimisticReactions'
-  | 'setOptimisticDeletes'
-  | 'setPendingAck'
-  | 'setReceivedSteer'
->;
-
-export interface ChatComposerActionState {
-  room: ChatComposerRoomSlice;
-  win: ChatComposerWindowSlice;
-  composerDraft: TextDraft<string>;
-  activeComposerDraftRef: React.MutableRefObject<TextDraft<string>>;
+export type ChatComposerActionState = {
+  room: Pick<
+    ChatRoomOwner,
+    | 'decodedId' | 'activeCommunityId' | 'canManageWorkspace' | 'desktopExperience'
+    | 'openWorkspaceRoster' | 'setMembershipError' | 'setParticipantPickerKind'
+    | 'setParticipantPickerVisible' | 'setCreatePollVisible' | 'startRenameFromTitle'
+    | 'handleConnectAgent' | 'handleCloseCorner' | 'handleWritePermission'
+    | 'handleConfirmTargetBranch' | 'handleChoiceAnswer'
+  >;
+  win: Pick<
+    ChatWindowOwner,
+    | 'chronologicalMessagesRef' | 'firstRoomAgent' | 'agentByPubkey' | 'personProfileByPubkey'
+    | 'pendingCornerRequest' | 'pendingTargetBranchProposal'
+  >;
   composerRef: React.RefObject<TextInput | null>;
   inputTextRef: React.MutableRefObject<string>;
-  composerInputRevisionRef: ComposerInputRevision;
   composerInput: ComposerInput;
   selectedAgentMentionsRef: React.MutableRefObject<Map<string, string>>;
   selectedMentionsRef: React.MutableRefObject<Map<string, string>>;
   sendInFlightRef: React.MutableRefObject<boolean>;
-  pendingAttachmentsRef: React.MutableRefObject<PickedChatAttachment[]>;
   pendingAttachmentsLength: number;
-  attachmentUploader: ReturnType<typeof createChatAttachmentUploader>;
   composerPrefillRef: React.MutableRefObject<ComposerPrefill | null>;
-  reactingRef: React.MutableRefObject<Set<string>>;
-  replyTarget: MessageReplyTarget | null;
   sending: boolean;
-  forwardTarget: ChatDisplayMessage | null;
-  forwardBusyRoomId: string | null;
   openNewThread: (roomId: string) => Promise<unknown>;
   focusComposer: () => void;
   replaceInputText: (text: string, selection?: React.SetStateAction<InputSelection>) => void;
   applyComposerPrefill: (plan: ComposerPrefillPlan, agent?: { handle: string; pubkey: string }) => void;
   replacePendingAttachments: ReplacePendingAttachments;
-  showReportToast: (message: string) => void;
+  handleSend: (shortcut?: MessageShortcut, dictated?: DictatedSend) => Promise<boolean | undefined>;
   setReplyTarget: Setter<MessageReplyTarget | null>;
-  setSending: Setter<boolean>;
-  setDesktopDeliveryState: Setter<'sending' | 'delivered' | 'failed' | null>;
   setAttachmentPickerVisible: Setter<boolean>;
-  setMessageActionsTarget: Setter<ChatDisplayMessage | null>;
-  setForwardTarget: Setter<ChatDisplayMessage | null>;
-  setForwardRooms: Setter<readonly ForwardTarget[] | null>;
-  setForwardBusyRoomId: Setter<string | null>;
-  setForwardError: Setter<string | null>;
   setCornerProposalAction: Setter<{ messageId: string; decision: 'open' | 'cancel' } | null>;
-}
+};
 
 function stageBrowserFilesInto(
   files: File[],
@@ -268,9 +178,11 @@ async function pasteImageInto(
   replacePendingAttachments((current) => [...current, attachment]);
 }
 
-export function createChatComposerActions(
-  ref: React.MutableRefObject<ChatComposerActionState>,
-) {
+/**
+ * Composer UI, attachment staging, mention/channel insertion, slash-verb, and
+ * reply actions owned 1:1 by `useChatComposerOwner`.
+ */
+export function createChatComposerActions(ref: React.MutableRefObject<ChatComposerActionState>) {
   const caretToken = <Token,>(at: (text: string, cursor: number) => Token | null) => {
     const s = ref.current;
     const { selection } = s.composerInput.get();
@@ -313,14 +225,10 @@ export function createChatComposerActions(
     return true;
   };
 
-  const handleSend = (shortcut?: MessageShortcut, dictated?: DictatedSend) =>
-    sendChatMessage(ref.current, shortcut, dictated);
-
   return {
     replyTargetForMessage,
     canDeleteMessage,
     fillComposer,
-    handleSend,
     chooseAttachment: () => ref.current.setAttachmentPickerVisible(true),
     pickPhoto: () =>
       pickPhotoInto(ref.current.pendingAttachmentsLength, ref.current.replacePendingAttachments),
@@ -479,18 +387,6 @@ export function createChatComposerActions(
       void Haptics.selectionAsync();
       s.focusComposer();
     },
-    handleReactToMessage: (message: ChatDisplayMessage, emoji: MessageReactionEmoji) =>
-      reactToChatMessage(ref.current, message, emoji),
-    handleReportMessage: (message: ChatDisplayMessage) => reportChatMessage(ref.current, message),
-    handleDeleteMessage: (message: ChatDisplayMessage) =>
-      deleteChatMessage(ref.current, message, canDeleteMessage(message)),
-    openMessageActions: (message: ChatDisplayMessage) => {
-      if (message.isAgentDraft || message.deleted) return;
-      void Haptics.selectionAsync();
-      ref.current.setMessageActionsTarget(message);
-    },
-    beginForward: (message: ChatDisplayMessage) => loadForwardTargets(ref.current, message),
-    forwardToRoom: (target: ForwardTarget) => forwardChatMessage(ref.current, target),
     handleCornerProposalDecision: (message: ChatDisplayMessage, decision: 'open' | 'cancel') => {
       const s = ref.current;
       if (s.sendInFlightRef.current) return;
@@ -499,14 +395,16 @@ export function createChatComposerActions(
         ...(message.reference ? { reference: message.reference } : {}),
       };
       s.setCornerProposalAction({ messageId: message.id, decision });
-      void handleSend({
-        text: decision === 'open' ? 'go' : 'cancel',
-        replyTarget: proposalReplyTarget,
-      }).finally(() =>
-        s.setCornerProposalAction((c) =>
-          c?.messageId === message.id && c.decision === decision ? null : c,
-        ),
-      );
+      void s
+        .handleSend({
+          text: decision === 'open' ? 'go' : 'cancel',
+          replyTarget: proposalReplyTarget,
+        })
+        .finally(() =>
+          s.setCornerProposalAction((c) =>
+            c?.messageId === message.id && c.decision === decision ? null : c,
+          ),
+        );
     },
     handleChoiceAnswerWithFocus: async (choiceId: string, optionId: string) => {
       if (await ref.current.room.handleChoiceAnswer(choiceId, optionId)) {

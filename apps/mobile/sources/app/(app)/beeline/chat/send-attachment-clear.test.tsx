@@ -21,8 +21,7 @@ vi.mock('@/buzz/host-scheduler', () => ({ yieldToNextPaint: async () => undefine
 vi.mock('expo-image-manipulator', () => ({ manipulateAsync: vi.fn(), SaveFormat: {} }));
 vi.mock('expo-file-system/legacy', () => ({ writeAsStringAsync: vi.fn(), EncodingType: {}, cacheDirectory: '' }));
 vi.mock('@/utils/readFileBytes', () => ({ readFileBytes: async () => new Uint8Array([1, 2, 3]) }));
-import { sendChatMessage } from './chat-send';
-import type { ChatComposerActionState } from './chat-composer-actions';
+import { sendChatMessage, type SendChatMessageInput } from './chat-send';
 import { useSendConfirmationState } from './send-confirmation';
 import { TextDraft } from '@/buzz/text-draft-store';
 import { createChatAttachmentUploader } from '@/buzz/chat-attachment';
@@ -130,7 +129,7 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
       replyTargetForMessage: no,
       setCornerProposalAction: no,
     };
-    view.send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as ChatComposerActionState);
+    view.send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as SendChatMessageInput);
     Object.assign(view, { messages, attachments, replyTarget, input });
     return null;
   }

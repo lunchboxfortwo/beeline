@@ -65,23 +65,14 @@ export function projectRoomRosterInputs(
 ) {
   const members = roomSurface?.members ?? [];
   const workspaceId = roomSurface?.room.workspaceId ?? '';
+  const idOf = (m: (typeof members)[number]) => conversationIdentities.get(m.identity.pubkey) ?? m.identity;
+  const humans = members.filter((m) => m.identity.kind === 'human');
   const availableAgents = members
     .filter((m) => m.identity.kind === 'agent')
-    .map((m) =>
-      memberAgent(
-        { ...m, identity: conversationIdentities.get(m.identity.pubkey) ?? m.identity },
-        workspaceId,
-      ),
-    );
-  const availablePeople = members
-    .filter((m) => m.identity.kind === 'human')
-    .map((m) => ({
-      pubkey: m.identity.pubkey,
-      role: m.role,
-      identity: conversationIdentities.get(m.identity.pubkey) ?? m.identity,
-    }));
+    .map((m) => memberAgent({ ...m, identity: idOf(m) }, workspaceId));
+  const availablePeople = humans.map((m) => ({ pubkey: m.identity.pubkey, role: m.role, identity: idOf(m) }));
   const selectedMembers = members.map((m) => {
-    const identity = conversationIdentities.get(m.identity.pubkey) ?? m.identity;
+    const identity = idOf(m);
     return {
       pubkey: identity.pubkey,
       role: m.role,
@@ -89,18 +80,16 @@ export function projectRoomRosterInputs(
       identity: { kind: identity.kind, displayName: identity.name, handle: identity.handle },
     };
   });
-  const personProfiles: ChatPersonProfile[] = members
-    .filter((m) => m.identity.kind === 'human')
-    .map((m) => {
-      const identity = conversationIdentities.get(m.identity.pubkey) ?? m.identity;
-      return {
-        pubkey: identity.pubkey,
-        name: identity.name,
-        ...(identity.handle ? { handle: identity.handle } : {}),
-        ...(identity.avatar ? { avatar: identity.avatar } : {}),
-        ...(identity.face ? { face: identity.face } : {}),
-      };
-    });
+  const personProfiles: ChatPersonProfile[] = humans.map((m) => {
+    const { pubkey, name, handle, avatar, face } = idOf(m);
+    return {
+      pubkey,
+      name,
+      ...(handle ? { handle } : {}),
+      ...(avatar ? { avatar } : {}),
+      ...(face ? { face } : {}),
+    };
+  });
   return { availableAgents, availablePeople, selectedMembers, personProfiles };
 }
 

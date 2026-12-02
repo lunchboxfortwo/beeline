@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction 
 import { Platform, type TextInput } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
+import * as Haptics from 'expo-haptics';
+import type { MessageReactionEmoji } from '@beeline/api-contract/phone';
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useAnimatedStyle } from 'react-native-reanimated';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
@@ -29,7 +31,7 @@ import { useNewThread } from '@/ui/screens/chats/use-new-thread';
 import { publishViewerConversation, removeViewerConversation } from '@/buzz/viewer-conversation';
 import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import type { ForwardTarget } from '@/buzz/message-forward';
-import type { ComposerInputRevision } from '@/components/buzz/ConversationComposer';
+import type { ComposerInputRevision, DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { useScopedCallbacks } from '@/buzz/use-stable';
 import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
@@ -40,8 +42,16 @@ import {
   useComposerRoom,
   type InputSelection,
 } from './ChatComposerPane';
-import { knownAgentPubkeysFor } from './chat-surface-values';
+import { knownAgentPubkeysFor, type MessageShortcut } from './chat-surface-values';
 import { createChatComposerActions, type ChatComposerActionState } from './chat-composer-actions';
+import { sendChatMessage, type SendChatMessageInput } from './chat-send';
+import {
+  deleteChatMessage,
+  forwardChatMessage,
+  loadForwardTargets,
+  reactToChatMessage,
+  reportChatMessage,
+} from './chat-message-actions';
 import {
   buildMessagePresentation,
   buildPendingMessageContext,
@@ -65,11 +75,11 @@ export function useChatComposerOwner({
   window: ChatWindowOwner;
 }) {
   const {
-    decodedId, parentChannelId, activeCommunityId, cacheViewerPubkey, userPubkey, viewerIsAgent,
+    decodedId, activeCommunityId, cacheViewerPubkey, userPubkey, viewerIsAgent,
     canManageWorkspace, isCorner, isDirectMessage, isArchived, desktopExperience, chatListKey,
     githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox, sendPreview,
     messageRecordScope, workspaceChatList, roomRepository, roomRepositoryResolved,
-    roomRepoAccessIssue, roomRepoCandidates, starPrompt, presenceNow, isFocused,
+    roomRepoAccessIssue, roomRepoCandidates, starPrompt, isFocused,
     captureUntaggedSend, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
     openWorkspaceRoster, setMembershipError, setParticipantPickerKind, setParticipantPickerVisible,
     setCreatePollVisible, setCornerOpenRepoPrompt, startRenameFromTitle, handleConnectAgent,
@@ -77,7 +87,7 @@ export function useChatComposerOwner({
   } = room;
   const {
     desktopTranscript, displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
-    firstRoomAgent, agentByPubkey, personProfileByPubkey, agentPresences, activeAgentTurn,
+    firstRoomAgent, agentByPubkey, personProfileByPubkey, activeAgentTurn,
     pendingCornerRequest, pendingTargetBranchProposal, scrollController, landAtOwnSend, addMessages,
     reconcileOptimistic, removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
     setOptimisticDeletes, setPendingAck, setReceivedSteer, visibleMessages,
@@ -323,36 +333,94 @@ export function useChatComposerOwner({
   const [forwardError, setForwardError] = useState<string | null>(null);
   const openNewThread = useNewThread(() => transport);
 
-  const actionState: ChatComposerActionState = {
+  const sendInputRef = useRef<SendChatMessageInput>(null as unknown as SendChatMessageInput);
+  sendInputRef.current = {
+    composerDraft, activeComposerDraftRef, composerRef, inputTextRef, composerInputRevisionRef,
+    composerInput, selectedAgentMentionsRef, selectedMentionsRef, sendInFlightRef,
+    pendingAttachmentsRef, attachmentUploader, replyTarget, replacePendingAttachments,
+    setReplyTarget, setSending, setDesktopDeliveryState,
     room: {
-      decodedId, parentChannelId, activeCommunityId, cacheViewerPubkey, userPubkey,
-      canManageWorkspace, isCorner, isDirectMessage, isArchived, desktopExperience, chatListKey,
-      githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox, sendPreview,
-      messageRecordScope, workspaceChatList, roomRepository, roomRepositoryResolved,
-      roomRepoAccessIssue, roomRepoCandidates, starPrompt, presenceNow, isFocused,
-      captureUntaggedSend, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
-      openWorkspaceRoster, setMembershipError, setParticipantPickerKind, setParticipantPickerVisible,
-      setCreatePollVisible, setCornerOpenRepoPrompt, startRenameFromTitle, handleConnectAgent,
-      handleCloseCorner, handleWritePermission, handleConfirmTargetBranch, handleChoiceAnswer,
+      acknowledgeReadMark, activeCommunityId, applyPendingAgentCommands, applyRoomMessageResult,
+      captureUntaggedSend, decodedId, desktopExperience, githubScope, isArchived, isCorner,
+      isDirectMessage, isFocused, outbox, roomRepoAccessIssue, roomRepoCandidates, roomRepository,
+      roomRepositoryResolved, roomSurface, sendPreview, setCornerOpenRepoPrompt,
+      setSessionTransport, transport, userPubkey,
     },
     win: {
-      desktopTranscript, displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
-      firstRoomAgent, agentByPubkey, personProfileByPubkey, agentPresences, activeAgentTurn,
-      pendingCornerRequest, pendingTargetBranchProposal, scrollController, landAtOwnSend, addMessages,
-      reconcileOptimistic, removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
-      setOptimisticDeletes, setPendingAck, setReceivedSteer,
+      activeAgentTurn, addMessages, desktopTranscript, landAtOwnSend, reconcileOptimistic,
+      removeOptimistic, roomAgents, roomParticipants, scrollController, setPendingAck,
+      setReceivedSteer,
     },
-    composerDraft, activeComposerDraftRef, composerRef, inputTextRef, composerInputRevisionRef,
-    composerInput, selectedAgentMentionsRef, selectedMentionsRef, sendInFlightRef, pendingAttachmentsRef,
-    pendingAttachmentsLength: pendingAttachments.length, attachmentUploader, composerPrefillRef, reactingRef,
-    replyTarget, sending, forwardTarget, forwardBusyRoomId, openNewThread, focusComposer, replaceInputText,
-    applyComposerPrefill, replacePendingAttachments, showReportToast, setReplyTarget, setSending,
-    setDesktopDeliveryState, setAttachmentPickerVisible, setMessageActionsTarget, setForwardTarget,
-    setForwardRooms, setForwardBusyRoomId, setForwardError, setCornerProposalAction,
   };
-  const actionStateRef = useRef(actionState);
-  actionStateRef.current = actionState;
+  const handleSend = useCallback(
+    (shortcut?: MessageShortcut, dictated?: DictatedSend) =>
+      sendChatMessage(sendInputRef.current, shortcut, dictated),
+    [],
+  );
+
+  const actionStateRef = useRef<ChatComposerActionState>(null as unknown as ChatComposerActionState);
+  actionStateRef.current = {
+    room: {
+      decodedId, activeCommunityId, canManageWorkspace, desktopExperience, openWorkspaceRoster,
+      setMembershipError, setParticipantPickerKind, setParticipantPickerVisible,
+      setCreatePollVisible, startRenameFromTitle, handleConnectAgent, handleCloseCorner,
+      handleWritePermission, handleConfirmTargetBranch, handleChoiceAnswer,
+    },
+    win: {
+      chronologicalMessagesRef, firstRoomAgent, agentByPubkey, personProfileByPubkey,
+      pendingCornerRequest, pendingTargetBranchProposal,
+    },
+    composerRef, inputTextRef, composerInput, selectedAgentMentionsRef, selectedMentionsRef,
+    sendInFlightRef, pendingAttachmentsLength: pendingAttachments.length, composerPrefillRef,
+    sending, openNewThread, focusComposer, replaceInputText, applyComposerPrefill,
+    replacePendingAttachments, handleSend, setReplyTarget, setAttachmentPickerVisible,
+    setCornerProposalAction,
+  };
   const actions = useMemo(() => createChatComposerActions(actionStateRef), []);
+
+  const handleReactToMessage = useCallback(
+    (message: ChatDisplayMessage, emoji: MessageReactionEmoji) =>
+      reactToChatMessage({
+        decodedId, reactingRef, optimisticReactionsRef, setOptimisticReactions,
+        applyRoomMessageResult, starPrompt,
+      }, message, emoji),
+    [applyRoomMessageResult, decodedId, optimisticReactionsRef, setOptimisticReactions, starPrompt],
+  );
+  const handleReportMessage = useCallback(
+    (message: ChatDisplayMessage) =>
+      reportChatMessage({ decodedId, messageRecordScope, applyRoomMessageResult, showReportToast }, message),
+    [applyRoomMessageResult, decodedId, messageRecordScope, showReportToast],
+  );
+  const handleDeleteMessage = useCallback(
+    (message: ChatDisplayMessage) =>
+      deleteChatMessage(
+        { decodedId, outbox, setOptimisticDeletes, applyRoomMessageResult },
+        message,
+        actions.canDeleteMessage(message),
+      ),
+    [actions, applyRoomMessageResult, decodedId, outbox, setOptimisticDeletes],
+  );
+  const openMessageActions = useCallback((message: ChatDisplayMessage) => {
+    if (message.isAgentDraft || message.deleted) return;
+    void Haptics.selectionAsync();
+    setMessageActionsTarget(message);
+  }, []);
+  const beginForward = useCallback(
+    (message: ChatDisplayMessage) =>
+      loadForwardTargets({
+        decodedId, activeCommunityId, roomClient, workspaceChatList, chatListKey,
+        setForwardTarget, setForwardRooms, setForwardError,
+      }, message),
+    [activeCommunityId, chatListKey, decodedId, roomClient, workspaceChatList],
+  );
+  const forwardToRoom = useCallback(
+    (target: ForwardTarget) =>
+      forwardChatMessage({
+        decodedId, activeCommunityId, transport, displayRoomName, forwardTarget,
+        forwardBusyRoomId, setForwardBusyRoomId, setForwardError,
+      }, target),
+    [activeCommunityId, decodedId, displayRoomName, forwardBusyRoomId, forwardTarget, transport],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -360,10 +428,10 @@ export function useChatComposerOwner({
       publishViewerConversation({
         roomId: decodedId,
         messages: roomSurface.messages,
-        send: (m, dictated) => actions.handleSend({ text: m.text, viewer: m }, dictated).then(Boolean),
+        send: (m, dictated) => handleSend({ text: m.text, viewer: m }, dictated).then(Boolean),
       });
       return () => removeViewerConversation(decodedId);
-    }, [actions, decodedId, isFocused, roomSurface]),
+    }, [decodedId, handleSend, isFocused, roomSurface]),
   );
 
   // Starter prompts & empty ledger.
@@ -416,7 +484,7 @@ export function useChatComposerOwner({
   const rowActions = useScopedCallbacks(
     {
       handleWritePermission,
-      beginForward: actions.beginForward,
+      beginForward,
       handleForwardToNewCorner: room.handleForwardToNewCorner,
       handleConfirmTargetBranch,
       handleOpenChannelReference: room.handleOpenChannelReference,
@@ -438,12 +506,12 @@ export function useChatComposerOwner({
         handleChoiceAnswer: actions.handleChoiceAnswerWithFocus,
         replyTargetForMessage: actions.replyTargetForMessage,
         beginReply: actions.beginReply,
-        openMessageActions: actions.openMessageActions,
-        handleReactToMessage: actions.handleReactToMessage,
-        handleReportMessage: actions.handleReportMessage,
+        openMessageActions,
+        handleReactToMessage,
+        handleReportMessage,
         handleCornerProposalDecision: actions.handleCornerProposalDecision,
       }),
-    [actions, resolvePillIdentity, room, rowActions, win],
+    [actions, handleReactToMessage, handleReportMessage, openMessageActions, resolvePillIdentity, room, rowActions, win],
   );
   const failureGroups = useMemo(() => messageFailureGroups(visibleMessages, outbox.states), [outbox.states, visibleMessages]);
   const presentationForMessage = useCallback(
@@ -471,7 +539,7 @@ export function useChatComposerOwner({
   const composerActions = useScopedCallbacks(
     {
       runSlashVerb: actions.runSlashVerb,
-      handleSend: actions.handleSend,
+      handleSend,
       speechHints: win.speechHints,
       handleReconnectRoomRepository: room.handleReconnectRoomRepository,
       handleAddGitHubAccount: room.handleAddGitHubAccount,
@@ -494,6 +562,8 @@ export function useChatComposerOwner({
     composerBottomInset, messageActionsTarget, setMessageActionsTarget, reportToast,
     showReportToast, forwardTarget, setForwardTarget, forwardRooms, setForwardRooms,
     forwardBusyRoomId, forwardError, setForwardError, emptyLedger, starterPrompts, starterIntro,
-    renderItem, composerRoom, channelRooms, composerActions, ...actions,
+    renderItem, composerRoom, channelRooms, composerActions, handleSend, handleReactToMessage,
+    handleReportMessage, handleDeleteMessage, openMessageActions, beginForward, forwardToRoom,
+    ...actions,
   };
 }

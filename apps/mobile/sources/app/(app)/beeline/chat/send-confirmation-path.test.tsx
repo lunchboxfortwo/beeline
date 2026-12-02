@@ -18,8 +18,7 @@ vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/buzz/viewer-conversation', () => ({ publishViewerConversation: vi.fn(), removeViewerConversation: vi.fn() }));
 vi.mock('@/buzz/host-scheduler', () => ({ yieldToNextPaint: async () => undefined }));
-import { sendChatMessage } from './chat-send';
-import type { ChatComposerActionState } from './chat-composer-actions';
+import { sendChatMessage, type SendChatMessageInput } from './chat-send';
 import { useSendConfirmationState } from './send-confirmation';
 import { selectComposerAckPresentation } from '@/buzz/room-indicators';
 
@@ -115,7 +114,7 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
       replyTargetForMessage: no,
       setCornerProposalAction: no,
     };
-    send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as ChatComposerActionState);
+    send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as SendChatMessageInput);
     const ack = selectComposerAckPresentation({ isCorner: true, now: Date.now(),
       ...(confirmation.pendingAck ? { pendingAckSentAt: confirmation.pendingAck.sentAt,
         externalHandles: confirmation.pendingAck.externalHandles } : {}) });

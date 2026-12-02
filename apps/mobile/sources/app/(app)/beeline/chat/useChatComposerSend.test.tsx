@@ -20,8 +20,7 @@ vi.mock('@/buzz/viewer-conversation', () => ({
   removeViewerConversation: vi.fn(),
 }));
 
-import { sendChatMessage } from './chat-send';
-import type { ChatComposerActionState } from './chat-composer-actions';
+import { sendChatMessage, type SendChatMessageInput } from './chat-send';
 import { useSendConfirmationState } from './send-confirmation';
 
 describe('useChatComposerSend zero-stall immediate dispatch', () => {
@@ -140,7 +139,7 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       replyTargetForMessage: no,
       setCornerProposalAction: no,
     };
-      send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as ChatComposerActionState);
+      send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as SendChatMessageInput);
       return null;
     }
 

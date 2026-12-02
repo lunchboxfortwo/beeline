@@ -1,6 +1,6 @@
-import { AccessibilityInfo } from 'react-native';
+import type React from 'react';
+import type { TextInput } from 'react-native';
 import { Buffer } from 'buffer';
-import * as Haptics from 'expo-haptics';
 import { Modal } from '@/modal';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import { trackDictatedMessage } from '@/buzz/dictation-timing';
@@ -20,23 +20,54 @@ import {
 import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { looksLikeCornerOpenIntent } from '@/buzz/room-repo-picker';
-import { prepareMessageReply, type MessageReplyDisplayTarget } from '@/buzz/message-reply';
-import type { DictatedSend } from '@/components/buzz/ConversationComposer';
-import type { MessageReactionEmoji } from '@beeline/api-contract/phone';
-import { readChatList } from '@/buzz/chat-list-store';
-import { roomMessageRecord } from '@/buzz/room-store';
-import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/transport/monolith-operation';
-import { promptAndReportMessageIssue, reportIssueToastCopy } from '@/buzz/report-message-issue';
-import {
-  forwardMessageToRoom,
-  forwardTargets,
-  resolveForwardTargetRoom,
-  type ForwardTarget,
-} from '@/buzz/message-forward';
+import { prepareMessageReply, type MessageReplyDisplayTarget, type MessageReplyTarget } from '@/buzz/message-reply';
+import type { createChatAttachmentUploader, PickedChatAttachment } from '@/buzz/chat-attachment';
+import type { TextDraft } from '@/buzz/text-draft-store';
+import type { ComposerInputRevision, DictatedSend } from '@/components/buzz/ConversationComposer';
+import type { ComposerInput } from './ChatComposerPane';
 import { COMPOSER_MIN_HEIGHT, NO_SELECTED_MENTIONS, type MessageShortcut } from './chat-surface-values';
 import { createSendConfirmation } from './send-confirmation';
 import type { ChatPersonProfile } from './chat-roster';
-import type { ChatComposerActionState } from './chat-composer-actions';
+import type { ChatRoomOwner } from './useChatRoomOwner';
+import type { ChatWindowOwner } from './useChatWindowOwner';
+
+type Setter<T> = React.Dispatch<React.SetStateAction<T>>;
+
+export type SendChatMessageInput = {
+  composerDraft: TextDraft<string>;
+  activeComposerDraftRef: React.MutableRefObject<TextDraft<string>>;
+  composerRef: React.RefObject<TextInput | null>;
+  inputTextRef: React.MutableRefObject<string>;
+  composerInputRevisionRef: ComposerInputRevision;
+  composerInput: ComposerInput;
+  selectedAgentMentionsRef: React.MutableRefObject<Map<string, string>>;
+  selectedMentionsRef: React.MutableRefObject<Map<string, string>>;
+  sendInFlightRef: React.MutableRefObject<boolean>;
+  pendingAttachmentsRef: React.MutableRefObject<PickedChatAttachment[]>;
+  attachmentUploader: ReturnType<typeof createChatAttachmentUploader>;
+  replyTarget: MessageReplyTarget | null;
+  replacePendingAttachments: (
+    update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[]),
+  ) => void;
+  setReplyTarget: Setter<MessageReplyTarget | null>;
+  setSending: Setter<boolean>;
+  setDesktopDeliveryState: Setter<'sending' | 'delivered' | 'failed' | null>;
+  room: Pick<
+    ChatRoomOwner,
+    | 'acknowledgeReadMark' | 'activeCommunityId' | 'applyPendingAgentCommands'
+    | 'applyRoomMessageResult' | 'captureUntaggedSend' | 'decodedId' | 'desktopExperience'
+    | 'githubScope' | 'isArchived' | 'isCorner' | 'isDirectMessage' | 'isFocused' | 'outbox'
+    | 'roomRepoAccessIssue' | 'roomRepoCandidates' | 'roomRepository' | 'roomRepositoryResolved'
+    | 'roomSurface' | 'sendPreview' | 'setCornerOpenRepoPrompt' | 'setSessionTransport'
+    | 'transport' | 'userPubkey'
+  >;
+  win: Pick<
+    ChatWindowOwner,
+    | 'activeAgentTurn' | 'addMessages' | 'desktopTranscript' | 'landAtOwnSend'
+    | 'reconcileOptimistic' | 'removeOptimistic' | 'roomAgents' | 'roomParticipants'
+    | 'scrollController' | 'setPendingAck' | 'setReceivedSteer'
+  >;
+};
 
 export function replyTargetForMessage(
   message: ChatDisplayMessage,
@@ -73,7 +104,7 @@ export function replyTargetForMessage(
 }
 
 export async function sendChatMessage(
-  s: ChatComposerActionState,
+  s: SendChatMessageInput,
   shortcut?: MessageShortcut,
   dictated?: DictatedSend,
 ): Promise<boolean | undefined> {
@@ -388,172 +419,5 @@ export async function sendChatMessage(
     releaseUploads?.(composerRestored);
     s.sendInFlightRef.current = false;
     confirmation.finished();
-  }
-}
-
-export async function reactToChatMessage(
-  s: ChatComposerActionState,
-  message: ChatDisplayMessage,
-  emoji: MessageReactionEmoji,
-) {
-  if (message.isAgentDraft) return;
-  const messageId = message.relayId ?? message.id;
-  if (s.reactingRef.current.has(messageId)) return;
-  s.reactingRef.current.add(messageId);
-  const previous = s.win.optimisticReactionsRef.current[messageId] ?? message.reactions ?? [];
-  const existing = previous.find((r) => r.emoji === emoji);
-  const next = existing
-    ? previous
-        .map((r) =>
-          r.emoji === emoji
-            ? { ...r, count: Math.max(0, r.count + (r.reacted ? -1 : 1)), reacted: !r.reacted }
-            : r,
-        )
-        .filter((r) => r.count > 0)
-    : [...previous, { emoji, count: 1, reacted: true }];
-  s.win.setOptimisticReactions((cur) => ({ ...cur, [messageId]: next }));
-  const clear = () =>
-    s.win.setOptimisticReactions((cur) => {
-      const updated = { ...cur };
-      delete updated[messageId];
-      return updated;
-    });
-  try {
-    const canonical = await monolithPhoneOperation('reactToMessage', {
-      roomId: s.room.decodedId,
-      messageId,
-      emoji,
-    });
-    if (canonical) {
-      s.room.applyRoomMessageResult(canonical);
-      if (canonical.prompt !== undefined) s.room.starPrompt.accept({ prompt: canonical.prompt });
-    }
-    clear();
-  } catch (error) {
-    clear();
-    Modal.alert('Could not react', appErrorCopy(error));
-  } finally {
-    s.reactingRef.current.delete(messageId);
-  }
-}
-
-export async function reportChatMessage(s: ChatComposerActionState, message: ChatDisplayMessage) {
-  if (message.isAgentActivity || message.isAgentDraft) return;
-  const messageId = message.relayId ?? message.id;
-  const outcome = await promptAndReportMessageIssue(
-    { roomId: s.room.decodedId, messageId },
-    {
-      prompt: (title, body, options) => Modal.prompt(title, body, options),
-      report: (input) => monolithPhoneOperation('reportMessageIssue', input),
-    },
-  );
-  if (outcome.status === 'cancelled') return;
-  if (outcome.status === 'failed') {
-    Modal.alert('Could not report message', phoneOperationFailureReason(outcome.error));
-    return;
-  }
-  const row = roomMessageRecord(s.room.messageRecordScope, s.room.decodedId, messageId);
-  if (row) s.room.applyRoomMessageResult({ ...row, feedbackReported: true });
-  const copy = reportIssueToastCopy(outcome.duplicate);
-  s.showReportToast(copy);
-  AccessibilityInfo.announceForAccessibility(copy);
-}
-
-export async function deleteChatMessage(
-  s: ChatComposerActionState,
-  message: ChatDisplayMessage,
-  canDelete: boolean,
-) {
-  if (!canDelete) return;
-  if (s.room.outbox.current()?.get(message.id)) {
-    s.room.outbox.dismiss(message.id);
-    AccessibilityInfo.announceForAccessibility('Message deleted');
-    return;
-  }
-  const confirmed = await Modal.confirm(
-    'Delete message?',
-    'The message text and attachments will be removed. A deleted-message record will remain in this chat.',
-    { cancelText: 'Cancel', confirmText: 'Delete', destructive: true },
-  );
-  if (!confirmed) return;
-  const messageId = message.relayId ?? message.id;
-  s.win.setOptimisticDeletes((cur) => ({ ...cur, [messageId]: true }));
-  const clear = () =>
-    s.win.setOptimisticDeletes((cur) => {
-      const updated = { ...cur };
-      delete updated[messageId];
-      return updated;
-    });
-  try {
-    const canonical = await monolithPhoneOperation('deleteRoomMessage', {
-      roomId: s.room.decodedId,
-      messageId,
-    });
-    if (canonical) s.room.applyRoomMessageResult(canonical);
-    clear();
-    AccessibilityInfo.announceForAccessibility('Message deleted');
-  } catch (error) {
-    clear();
-    Modal.alert('Could not delete message', appErrorCopy(error));
-  }
-}
-
-export async function loadForwardTargets(s: ChatComposerActionState, message: ChatDisplayMessage) {
-  const { room: r } = s;
-  if (message.isAgentDraft || !r.roomClient || !r.activeCommunityId) return;
-  s.setForwardTarget(message);
-  s.setForwardRooms(null);
-  s.setForwardError(null);
-  try {
-    const [chats, workspace] = await Promise.all([
-      r.workspaceChatList
-        ? r.workspaceChatList.chats
-        : r.chatListKey
-          ? readChatList(r.chatListKey).then((list) => list.chats)
-          : Promise.reject(new Error('No chat list is held yet.')),
-      r.roomClient.workspace(r.activeCommunityId),
-    ]);
-    s.setForwardRooms(forwardTargets(chats, workspace, r.decodedId));
-  } catch (error) {
-    s.setForwardError(appErrorCopy(error));
-    s.setForwardRooms([]);
-  }
-}
-
-export async function forwardChatMessage(
-  s: ChatComposerActionState,
-  target: ForwardTarget,
-): Promise<boolean> {
-  const { room: r, win: w, forwardTarget } = s;
-  if (!forwardTarget || s.forwardBusyRoomId) return false;
-  s.setForwardBusyRoomId(target.id);
-  s.setForwardError(null);
-  try {
-    if (!r.transport || !r.activeCommunityId) throw new Error('Beeline is still connecting.');
-    const destination = resolveForwardTargetRoom(target, r.activeCommunityId, (workspaceId, memberId) =>
-      r.transport!.resolveDirectMessage(workspaceId, memberId),
-    );
-    const roomId = typeof destination === 'string' ? destination : await destination;
-    await forwardMessageToRoom(
-      (input) => monolithPhoneOperation('sendRoomMessage', input),
-      roomId,
-      {
-        text: forwardTarget.text,
-        author: forwardTarget.authorIdentity ?? {
-          name: forwardTarget.pubkey ? fallbackMemberName(forwardTarget.pubkey) : 'SOMEONE',
-          ...(forwardTarget.pubkey ? { handle: fallbackMemberHandle(forwardTarget.pubkey) } : {}),
-        },
-        attachments: forwardTarget.attachments,
-        source: { roomId: r.decodedId, messageId: forwardTarget.relayId ?? forwardTarget.id },
-      },
-      w.displayRoomName,
-    );
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    return true;
-  } catch (error) {
-    s.setForwardError(appErrorCopy(error));
-    return false;
-  } finally {
-    s.setForwardBusyRoomId(null);
   }
 }
