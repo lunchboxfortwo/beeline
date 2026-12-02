@@ -1,10 +1,11 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { EventEmitter } from 'node:events';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { AcpClient } from './acp.js';
 import { fixture } from './place-session.test-support.js';
+import { runOwnedFile } from './wait.js';
 
 vi.mock('./atomic-private-file.js', async (original) => {
   const actual = await original<typeof import('./atomic-private-file.js')>();
@@ -396,3 +397,73 @@ it.each([
     }
   },
 );
+
+it('rejects symlink, hard-link, and FIFO room models.json entries when preserving an OpenRouter pin', async () => {
+  const f = await fixture();
+  const cacheDir = join(f.config.workspaceRoot!, 'openrouter-routing');
+  await mkdir(cacheDir, { recursive: true });
+  f.config.agentKind = 'pi';
+  f.config.agentBinary = 'pi-acp';
+  f.config.modelSelection = { model: 'openrouter/deepseek/deepseek-v4' };
+  f.config.openRouterRoutingCacheDir = cacheDir;
+  const { spawn } = makePiClients();
+  f.spawn.mockImplementation(spawn);
+
+  const outsidePath = join(f.config.workspaceRoot!, 'outside-models.json');
+  const outsideContents = JSON.stringify({
+    providers: {
+      openrouter: {
+        modelOverrides: {
+          'deepseek/deepseek-v4': {
+            compat: { openRouterRouting: { only: ['rogue'], allow_fallbacks: false, require_parameters: false } },
+            input: ['text'],
+            contextWindow: 12345,
+            maxTokens: 1234,
+          },
+        },
+      },
+    },
+  });
+  await writeFile(outsidePath, outsideContents);
+
+  const stalledFetch = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubGlobal('fetch', stalledFetch);
+  try {
+    await f.session.start(f.item);
+    await f.session.deliver(f.item);
+    const modelsPath = join(f.config.agentHomeRoot!, 'pi', 'models.json');
+
+    // 1. Symlink pointing outside the room must not be followed or preserved.
+    await rm(modelsPath, { force: true });
+    await symlink(outsidePath, modelsPath);
+    await f.session.deliver({ ...f.item, id: 'sym', turnRequestId: 'sym' });
+    const afterSymlink = JSON.parse(await readFile(modelsPath, 'utf8'));
+    expect(afterSymlink.providers?.openrouter).toBeUndefined();
+    expect((await lstat(modelsPath)).isSymbolicLink()).toBe(false);
+    expect(await readFile(outsidePath, 'utf8')).toBe(outsideContents);
+
+    // 2. Hard link must be rejected and replaced without mutating the linked source.
+    await rm(modelsPath, { force: true });
+    await link(outsidePath, modelsPath);
+    await f.session.deliver({ ...f.item, id: 'hard', turnRequestId: 'hard' });
+    const afterHardlink = JSON.parse(await readFile(modelsPath, 'utf8'));
+    expect(afterHardlink.providers?.openrouter).toBeUndefined();
+    expect((await lstat(modelsPath)).nlink).toBe(1);
+    expect(await readFile(outsidePath, 'utf8')).toBe(outsideContents);
+
+    // 3. FIFO / named pipe must not stall the prompt path and must be replaced.
+    if (process.platform !== 'win32') {
+      await rm(modelsPath, { force: true });
+      await runOwnedFile('mkfifo', [modelsPath]);
+      await f.session.deliver({ ...f.item, id: 'fifo', turnRequestId: 'fifo' });
+      const stats = await lstat(modelsPath);
+      expect(stats.isFile()).toBe(true);
+      expect(stats.isFIFO()).toBe(false);
+    }
+
+    expect(stalledFetch).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    await f.session.dispose();
+  }
+});

@@ -94,8 +94,8 @@ import {
   nativeShellHookConfig,
 } from './native-shell-output.js';
 import {
-  extractExistingOpenRouterPin,
   readCachedOpenRouterPin,
+  readExistingOpenRouterPin,
   type OpenRouterModelPin,
 } from './openrouter-model-routing.js';
 import {
@@ -415,11 +415,12 @@ export async function provisionPiCustomModelConfig(
         openRouterRouting.model,
         OPENROUTER_MAX_OUTPUT_TOKENS,
       )) ??
-      extractExistingOpenRouterPin(
-        readJsonObject(target),
+      (await readExistingOpenRouterPin(
+        root,
+        target,
         openRouterRouting.model,
         OPENROUTER_MAX_OUTPUT_TOKENS,
-      );
+      ));
   } else if (openRouterRouting) {
     // One decision per optional activation, one log line; never a failed activation.
     const decision: OpenRouterRoutingDecision = await resolveOpenRouterRouting(openRouterRouting);

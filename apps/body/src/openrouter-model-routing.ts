@@ -1,5 +1,6 @@
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { constants } from 'node:fs';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import type { OpenRouterRouting } from './openrouter-routing.js';
 
 export interface OpenRouterModelPin {
@@ -181,8 +182,68 @@ export async function readCachedOpenRouterPin(
   return undefined;
 }
 
-/** Preserve an already-generated OpenRouter pin from a room's existing `models.json`. */
-export function extractExistingOpenRouterPin(
+const MAX_EXISTING_MODELS_BYTES = 1024 * 1024;
+
+function isContainedPath(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\') && !isAbsolute(rel);
+}
+
+/**
+ * Safely read an already-generated OpenRouter pin from a writable room's
+ * existing `models.json` without following symlinks, opening non-regular files
+ * (such as FIFOs that could stall the prompt path), or trusting hard links.
+ */
+export async function readExistingOpenRouterPin(
+  root: string,
+  target: string,
+  model: string,
+  defaultMaxTokens: number,
+): Promise<OpenRouterModelPin | undefined> {
+  try {
+    const resolvedRoot = resolve(root);
+    const resolvedTarget = resolve(target);
+    const parent = dirname(resolvedTarget);
+    if (!isContainedPath(resolvedRoot, parent) || !isContainedPath(resolvedRoot, resolvedTarget)) {
+      return undefined;
+    }
+    const [rootStats, parentStats, targetStats] = await Promise.all([
+      lstat(resolvedRoot),
+      lstat(parent),
+      lstat(resolvedTarget),
+    ]);
+    if (
+      !rootStats.isDirectory() ||
+      rootStats.isSymbolicLink() ||
+      !parentStats.isDirectory() ||
+      parentStats.isSymbolicLink() ||
+      !targetStats.isFile() ||
+      targetStats.isSymbolicLink() ||
+      targetStats.nlink !== 1
+    ) {
+      return undefined;
+    }
+    const [realRoot, realParent] = await Promise.all([realpath(resolvedRoot), realpath(parent)]);
+    if (!isContainedPath(realRoot, realParent)) return undefined;
+    const flags =
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    const handle = await open(resolvedTarget, flags);
+    try {
+      const fdStats = await handle.stat();
+      if (!fdStats.isFile() || fdStats.nlink !== 1 || fdStats.size > MAX_EXISTING_MODELS_BYTES) {
+        return undefined;
+      }
+      const parsed = JSON.parse(await handle.readFile({ encoding: 'utf8' })) as unknown;
+      return extractExistingOpenRouterPin(parsed, model, defaultMaxTokens);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+function extractExistingOpenRouterPin(
   value: unknown,
   model: string,
   defaultMaxTokens: number,
