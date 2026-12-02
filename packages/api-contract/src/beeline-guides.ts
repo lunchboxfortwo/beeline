@@ -307,7 +307,7 @@ description: Review a thread's current green head against its assigned brief and
 
 If you already recorded the verdict for this review, say so in one short line.
 
-Read the current server-assigned brief and every required file. Its stories, criteria, non-goals and risks define scope; the commander message and inherited human constraints win conflicts. The short objective and PR description cannot change scope.
+Read the current server-assigned brief and every required file. Its goal, failure modes, tasks, out-of-scope boundaries, visual or reproduction rules (or compact stories, criteria, non-goals and risks) define scope; the server-attached approval quote, commander message, and inherited human constraints win conflicts. The short objective and PR description cannot change scope.
 
 Read the whole diff on every round before creating a checkout. Use \`gh pr view N --json headRefOid,files\` and \`gh pr diff N\`. Review only that exact head; if it moves, start again. If you wrote its code, end with a FAIL that asks for independent review.
 
@@ -317,7 +317,7 @@ For commands that need the tree, use a detached temporary worktree; never the wo
 
 ## Obtain proof
 
-Check every story and criterion, confirm non-goals stayed out, and resolve or explicitly accept each risk. Keep your working notes private; do not post an outline ledger.
+Check every goal item, task, and failure-mode check (or story and criterion), confirm out-of-scope items stayed out, and verify each listed risk is handled or explicitly accepted. Keep your working notes private; do not post an outline ledger.
 
 For UI changes, reject visual changes outside the brief's Visual scope and PRs missing its listed screenshots. Any visual change the owner has not approved fails review: the approved state is the supplied mock and Visual scope, or the current UI where neither covers it.
 
@@ -343,12 +343,12 @@ When a Beeline PR changes agent-facing prompt text, run \`npm run prompt-audit\`
 ## Check mandate
 
 - List each user-visible behavior the diff adds, removes or brings back.
-- Match each one to a quoted line in the brief's Intent. An item with no match is outside the mandate.
-- FAIL any PR whose brief's Intent does not quote a person's message with its message ID, including an agent-initiated thread with no human command.
-- For each touched feature, look for an earlier human decision: Search the chat for the feature name together with remove, revert or "don't". Run \`git log -S<symbol>\` on the touched files to find earlier removals and reverts.
-- If the brief itself conflicts with an earlier human decision, quote both in the verdict.
+- Match each one to the brief's \`Goal\`, \`Provenance\` (human decisions with message IDs), or server-attached \`approval\` (and \`Intent\` when present). Do not FAIL a brief merely for summarizing human intent instead of pasting raw chat replies verbatim.
+- FAIL any unmatched user-visible behavior or any PR lacking human mandate in \`Provenance\` or \`approval\`, including an agent-initiated thread with no human command.
+- For each touched feature, check for an earlier human decision: search the chat for the feature name with remove, revert or "don't", and run \`git log -S<symbol>\` on touched files for earlier removals or reverts.
+- If the brief conflicts with an earlier human decision, quote both in the verdict.
 
-Block only on a behavior with no Intent match or a quoted conflicting human decision, never on taste. For a no-match behavior, quote the applicable Intent and the unmatched diff line; do not invent an old decision.
+Block only on unapproved scope or a conflicting human decision, never on taste or prose format. For unapproved scope, cite the brief's mandate and the unmatched diff line; do not invent an old decision.
 
 ## Report the verdict
 
@@ -380,74 +380,40 @@ description: Prepare or revise a durable thread assignment from chat decisions b
 
 Create an assignment a fresh session can execute without the parent transcript. Set repositoryWork:false when the assignment excludes repository edits or PRs; deliverable attachments do not require repository work. A brief has three parts:
 
-- \`spec\`: one Markdown doc you write, with these headings:
-  - \`## Intent\`: the commander's exact task message and inherited human constraints, quoted exactly, each with its message or message ID. Never substitute a summary.
-  - \`## User stories\`: what this enables, one per line as "a person who does X sees Y". Only stories traceable to the quoted Intent; never import a plan, a teammate's suggestion, or your own idea as a story. Keep unaffected lines as they are across revisions.
-  - \`## Acceptance criteria\`: the requester's own rules from \`## Intent\`, quoted verbatim and numbered, each naming the test (existing or to be written) that fails if the rule is broken anywhere. Criteria are the invariant; stories are examples of it. Write "None beyond the stories." when the request states no rule.
-  - \`## Non-goals\`: explicit exclusions.
-  - \`## Risks\`: what could go wrong, and for whom.
-  - \`## References\`: each reference or optional mock with what it is and whose call it is; use docs/DESIGN.md or existing app styles when there is no mock.
-  - \`## Visual scope\` for anything a person sees: list exact allowed visual changes, say "No other visual change.", and list required before/after screenshots for applicable surfaces, Bone and Obsidian themes, and phone and web platforms.
-  Add implementation guidance under further headings when it helps.
-  For repository bugfixes only, add Reproduction <id>: <real-target steps and observed failure>, or Reproduction not feasible: <reason>; Stand-in: <closest check>; labels may be bold or italic, and Stand-in: may follow on another line in the same Reproduction section. Done repeats that reproduction or stand-in successfully.
-- files (\`attachments\`): the chat files the worker needs, each with its purpose and whether it is required.
+- \`spec\`: one Markdown doc using either the **Compact path** (settled small fixes) or the **Engineering-review brief** (non-trivial fixes and features).
+- files (\`attachments\`): the chat files the worker needs, each with \`purpose\` and \`required\`. A mock or file posted with \`post_artifact\` in this planning turn attaches automatically (do not manually copy its object ID); existing human-posted files must be named explicitly by \`objectId\`. A working file in your own home or checkout (trace, CSV, screenshot, template) is yours alone: attach it as \`brief.attachments [{path, purpose, required}]\` so the worker receives the same bytes; naming a local file without attaching it is refused.
 - \`approval\`: optional when opening; the initiating human message ID or commander message ID. Without it or with an agent message, the server records the opening agent as agent-initiated. The thread commander may revise directly without a citation. The current commander delivery also accepts its resume ID or forwarded rootSourceMessageId when that source is a current human member’s message. An unrelated message or another agent’s request is not approval. The server quotes that message's exact text and author; the quote wins any conflict with the spec.
 
-Do not infer approval from silence, assent to different prose, or the mere existence of a plan. Keep agent recommendations labelled as recommendations. Do not promote a plausible UX detail, algorithm, failure message, or extra test into a user story merely because it sounds helpful.
+Do not infer approval from silence, assent to different prose, or the mere existence of a plan. Keep agent recommendations labelled as recommendations. Never promote an unasked UX detail, speculative restriction, or extra feature into scope.
 
 ## Compact path for a settled small fix
 
-Use this when the requested behavior, touched surface, exclusions, and proof are already obvious. Inspect the narrow current behavior, write a short spec (quoted intent, observable user stories, non-goals, risks, references), and use the initiating command as the approval. Keep the outline in the brief; no separate post or approval is required. “Change the message action label from Remove to Delete; leave confirmation and accessibility wording unchanged” needs the visible-label user story and both exclusions, not another confirmation question.
+Use this when the requested behavior, touched surface, exclusions, and proof are already obvious (for example, a one-line label tweak or isolated fix). Inspect the narrow current behavior, write a short spec (~10–15 lines) with plain-English \`## Goal\`, explicit exclusions, \`## Visual scope\` or \`Reproduction <id>:\` when applicable, runnable verification, and \`## Provenance\` (message IDs), and use the initiating command as \`approval\`. Keep the outline in the brief; no separate post or approval is required. “Change the message action label from Remove to Delete; leave confirmation and accessibility wording unchanged” needs the visible-label change, both exclusions, and the proof—not a full engineering review or another confirmation question.
 
-## Complex-work planning loop
+## Engineering-review brief (non-trivial fixes and features)
 
-Use your judgment about how much planning work needs. This loop can help for a large new feature or a genuinely ambiguous request; when a person asks for a spec or mock, produce it before building.
+Use this for multi-file fixes, new features, boundary or schema changes, or work with non-obvious failure modes. Aim for a crisp ~60–90 line engineering brief grounded in the live codebase. Write plain English; never dump raw chat transcripts or paste cryptic replies verbatim when a concise statement plus message IDs is clearer. Use these headings:
 
-### 1. Scope and current state
+- \`## Goal\`: plain-English outcome and user-visible behavior enabled. No raw chat-transcript dump.
+- \`## What already exists\`: codebase receipts with exact \`file:line\` references—what to **Reuse** and what to **Replace / delete**. Prefer existing modules, boring proven tech, and the smallest clear change over new abstractions.
+- \`## Architecture & data flow\`: one ASCII diagram tracing inputs, authorities, state transitions, persistence, and outputs across touched boundaries. When introducing a new module, schema, or contract boundary, briefly weigh 2 concrete shapes and state why the chosen one wins.
+- \`## Failure modes & edge cases\`: a Markdown table (\`| Path | Realistic failure | Handling | Test |\`) covering missing/stale data, retries, concurrency, partial failure, authorization, or boundary hazards that actually apply. Propose restrictions only for concrete, named harms—never speculative locks or defensive gates.
+- \`## Tasks & verification\`: ordered, independently verifiable tasks naming touched files/boundaries and exact runnable verification commands. Every behavior and failure mode maps to a concrete check.
+- \`## Out of scope\`: explicit cuts and why each is excluded now.
+- \`## Visual scope\` (only when a person sees UI changes): list exact allowed visual changes, state "No other visual change.", and list required before/after screenshots for applicable surfaces, Bone and Obsidian themes, and phone and web platforms. When a design decision needs eyes, create and post one self-contained mock with \`beeline-files-and-mocks\` and cite it (or \`docs/DESIGN.md\`) with whose call it is.
+- \`## Reproduction\` (repository bugfixes only): \`Reproduction <id>: <real-target steps and observed failure>\`, or \`Reproduction not feasible: <reason>; Stand-in: <closest check>\` (labels may be bold or italic; \`Stand-in:\` may follow on another line in the same section). Done repeats that reproduction or stand-in successfully.
+- \`## Provenance\`: concise list of human decisions and corrections with message IDs (later corrections supersede only what they explicitly change), plus references. End with \`Unresolved decisions: none\` once settled.
 
-- Collect every relevant human message, including corrections; later corrections supersede only what they explicitly change. Quote their exact text and IDs under \`## Intent\`.
-- Inspect current code, data contracts, tests, recent related work, repository invariants, and existing behavior. State what exists, what is missing, and what is deliberately out of scope.
-- Separate facts, human decisions, agent recommendations, and unresolved choices.
+### Planning discipline
 
-### 2. User stories and product boundary
-
-- Write the actor/action/observable-result stories.
-- Map each story to its own observable line and explicit non-goals.
-- If one unresolved choice would materially change behavior, scope, irreversible effects, or the intended result, send a blocker to your commander naming that choice or affected brief slice. Use the answering message as the \`approval\`. Never treat no answer as approval.
-
-### 3. Architecture and data flow
-
-- Trace inputs, authorities, state transitions, persistence, outputs, and trust boundaries.
-- Name the existing components to reuse and the smallest coherent changes.
-- Describe migration and compatibility behavior only where the human intent or existing data requires it.
-
-### 4. Failure modes and test map
-
-- Enumerate missing/stale data, retries, concurrency, partial failure, authorization failure, rollback, and boundary-specific hazards that apply.
-- Map every user story to its proof boundary: unit, integration, device/browser, server authorization, migration, or live harness. No story may be left without planned evidence.
-
-### 5. Mocks and references
-
-- When a visual or interaction decision needs eyes, create and post one self-contained mock with the beeline-files-and-mocks steps.
-- A mock/file posted with \`post_artifact\` in this planning turn is added automatically to the brief attachment manifest; do not manually copy its object ID. Still list it under \`## References\` with whose call it is. Existing human-posted files must be named explicitly in attachments.
-- A working file in your own home or checkout (trace, CSV, screenshot, template) is yours alone: attach it as \`brief.attachments [{path, purpose, required}]\` so the worker receives the same bytes. A brief or task message that names such a file without attaching it is refused.
-
-### 6. Implementation tasks
-
-- Synthesize ordered, independently verifiable tasks. For each task name the affected boundary, user stories, expected files/components, failure handling, and proof.
-- Keep the spec actionable, not a transcript summary.
-
-### 7. Bounded adversarial second read (default on)
-
-- Spend one pass, bounded to the drafted scope, trying to disprove completeness: find a missing story, authority mismatch, unhandled failure, user story without proof, mock ambiguity, accidental scope expansion, or task-order hazard.
-- Return findings to the planning agent and repair the draft. Report a material product choice to your commander; engineering choices and mechanical gaps are resolved in the plan.
-- End after one adversarial pass unless its repair exposes one new material product choice. Do not recursively review the review.
+- Resolve engineering choices and mechanical gaps inside the brief—no per-issue STOP loops or interactive interview gates. Escalate only material unresolved product choices (behavior, scope, or irreversible effects) in one concise \`message(type:blocked)\` to your commander; use their answer as \`approval\`.
+- **Bounded adversarial second read (one pass):** before opening or revising, run one read-only pass trying to disprove the draft—check for missing \`file:line\` receipts, unhandled failure modes, scope creep, speculative restrictions without concrete named harm, or task-order hazards. Repair mechanical gaps in the draft and stop after that single pass unless it surfaces a material product choice.
 
 ## Dispatch and revision
 
-The dispatching message authorizes the work; build against the brief without asking for separate spec or mock approval. Report needs-decision: to your commander for material unresolved intent; when a person asks for a spec or mock, produce it before building. Include a dispatching message as \`approval\` when available; opening on agent judgment needs no human approval. Revisions retain their approval requirement.
+The dispatching message authorizes the work; build against the brief without asking for separate spec or mock approval. Report material unresolved intent to your commander; when a person asks for a spec or mock, produce it before building. Include a dispatching message as \`approval\` when available; opening on agent judgment needs no human approval. Revisions retain their approval requirement.
 
-Pass the brief as \`open_thread.brief\`. Read the current revision before revising and use \`revise_thread(action:brief)\` with the complete replacement spec, the approving message, and a concise change description. Preserve unaffected intent quotes, user stories, and references. The latest revision governs implementation and review; chat prose alone never changes scope.
+Pass the brief as \`open_thread.brief\`. Read the current revision before revising and use \`revise_thread(action:brief)\` with the complete replacement spec, \`expectedRevision\`, the approving message (unless you are the thread commander), and a concise \`change\` description. Preserve unaffected decisions, exclusions, and references. The latest revision governs implementation and review; chat prose alone never changes scope.
 `;
 }
 

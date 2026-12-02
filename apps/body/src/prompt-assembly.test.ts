@@ -974,3 +974,25 @@ describe('backlog tasks in turn context and proactive rules', () => {
     expect(triage).toContain('update_work');
   });
 });
+
+describe('engineering-review brief and mandate rules', () => {
+  it('splits compact small fixes from engineering-review briefs without verbatim dumps or STOP loops', () => {
+    const spec = beelineManagedSkills('test', { isReviewer: false }).find((skill) => skill.name === 'beeline-spec')!.content;
+    for (const expected of [
+      '## Compact path for a settled small fix', '## Engineering-review brief (non-trivial fixes and features)',
+      '`## Goal`', '`## What already exists`', 'file:line', '`## Architecture & data flow`', '2 concrete shapes',
+      '`## Failure modes & edge cases`', '| Path | Realistic failure | Handling | Test |', '`## Tasks & verification`',
+      '`## Out of scope`', '`## Visual scope`', '`## Reproduction`', '`## Provenance`', 'Unresolved decisions: none',
+      'concrete, named harms', 'no per-issue STOP loops', 'Bounded adversarial second read (one pass)',
+    ]) expect(spec).toContain(expected);
+    for (const retired of ['Never substitute a summary', '## Complex-work planning loop', 'gstack-skill-start'])
+      expect(spec).not.toContain(retired);
+  });
+
+  it('checks review mandate against Goal, Provenance and server approval without rejecting summaries', () => {
+    const review = beelineReviewSkillMarkdown('test');
+    for (const expected of ['`Goal`', '`Provenance`', 'server-attached `approval`', 'Do not FAIL a brief merely for summarizing human intent', 'git log -S<symbol>'])
+      expect(review).toContain(expected);
+    expect(review).not.toContain("whose brief's Intent does not quote a person's message");
+  });
+});
