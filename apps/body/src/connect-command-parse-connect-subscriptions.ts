@@ -8,6 +8,7 @@ import { defaultSupervisorRoot, findAgentRuntimeConfigPaths, isIdentityKey } fro
 import { runOwned } from './wait.js';
 import * as clack from '@clack/prompts';
 import { clackPromptOutput } from './clack-support.js';
+import { ensureConnectAppArmor } from './bwrap-apparmor.js';
 import { type AgentAccessPolicy, isAgentAccessPolicy } from './access-policy.js';
 import { verifyProviderKey } from './provider-key-check.js';
 import { agentComputeWarning } from './agent-compute-warning.js';
@@ -104,17 +105,16 @@ export function requestConnectGrant(
     {
       pairing_code: normalizedPairingCode,
       harness: selection.harness,
-      ...(selection.provider ? { provider: selection.provider } : {}),
+      provider: selection.provider,
       model: selection.model,
-      ...(selection.effort ? { effort: selection.effort } : {}),
+      effort: selection.effort || undefined,
       avatar_seed: avatarSeed,
       // This wizard always finishes the join itself (`finishConnectedAgentPairing`,
       // called once the rename prompt below settles), so the claim must not
       // join Rooms or announce yet.
       defer_join: true,
-      ...(machineInfo
-        ? { machine_id: machineInfo.machineId, machine_name: machineInfo.machineName }
-        : {}),
+      machine_id: machineInfo?.machineId,
+      machine_name: machineInfo?.machineName,
     },
     fetchImpl,
     step,
@@ -162,7 +162,7 @@ export async function finishConnectedAgentPairing(
     {
       pairing_code: normalizedPairingCode,
       workspace_joined: workspaceJoined,
-      ...(eventSubscriptions.length ? { event_subscriptions: [...eventSubscriptions] } : {}),
+      event_subscriptions: eventSubscriptions.length ? eventSubscriptions : undefined,
     },
     fetchImpl,
   );
@@ -185,15 +185,13 @@ export function providerEnvironment(
     google: 'GEMINI_API_KEY',
     xai: 'XAI_API_KEY',
   };
-  return {
-    [keyNames[selection.provider]]: selection.apiKey,
-    ...(agentBehavior(selection.harness).providerModelEnv
-      ? {
-          [agentBehavior(selection.harness).providerModelEnv!.provider]: selection.provider,
-          [agentBehavior(selection.harness).providerModelEnv!.model]: selection.model,
-        }
-      : {}),
-  };
+  const environment: Record<string, string> = { [keyNames[selection.provider]]: selection.apiKey };
+  const modelEnv = agentBehavior(selection.harness).providerModelEnv;
+  if (modelEnv) {
+    environment[modelEnv.provider] = selection.provider;
+    environment[modelEnv.model] = selection.model;
+  }
+  return environment;
 }
 
 export async function writePrivateJson(path: string, value: unknown): Promise<void> {
@@ -239,7 +237,7 @@ export async function runInstalledFinish(
     step: 'installed Beeline connect-finish',
     file: binary,
     args: ['connect-finish', grantPath],
-    ...(step ? { signal: step.signal } : {}),
+    signal: step?.signal,
     onLine: (line) => {
       diagnostic = `${diagnostic}${line}\n`.slice(-16_000);
       if (line.trim()) step?.say(line.trim());
@@ -303,6 +301,7 @@ export async function runConnectWizard(
   eventSubscriptions: readonly string[],
   accessPolicy: AgentAccessPolicy | undefined,
 ): Promise<void> {
+  await ensureConnectAppArmor();
   clack.intro(brass('Beeline connect'));
   const pairingCode =
     code?.trim() ||
@@ -320,7 +319,7 @@ export async function runConnectWizard(
       verifyProviderKey({
         ...input,
         fetchImpl,
-        ...(step ? { signal: step.signal } : {}),
+        signal: step?.signal,
       }),
   );
   const baseUrl = (process.env.BEELINE_AUTH_URL ?? 'https://server.usebeeline.app').replace(
@@ -366,15 +365,15 @@ export async function runConnectWizard(
       model: grant.model,
       // The server echoes back what it stored; the wizard's own answer is the
       // fallback for a server too old to carry the effort through.
-      ...((grant.effort ?? selection.effort) ? { effort: grant.effort ?? selection.effort } : {}),
+      effort: (grant.effort ?? selection.effort) || undefined,
       soul: grant.soul,
       workspaceId: grant.workspace_id,
       workspaceName: grant.workspace_name,
       pairedBy: grant.paired_by,
       monolithBaseUrl: baseUrl,
       daemonExchangeToken: grant.daemon_exchange_token,
-      ...(llmEnvFile ? { llmEnvFile } : {}),
-      ...(accessPolicy ? { accessPolicy } : {}),
+      llmEnvFile,
+      accessPolicy,
     } satisfies DevicePairingGrant);
     await brassSpinner(
       'Starting your agent…',
@@ -410,13 +409,9 @@ export async function runConnectWizard(
 // After a remote claim, cancellation must unwind through the wizard's rollback.
 // Ordinary setup prompts can still exit directly before anything is registered.
 const connectNamePrompts: Pick<ConnectPrompts, 'select' | 'text'> = {
-  async select<T extends string>(input: {
-    message: string;
-    options: Array<{ value: T; label: string; hint?: string }>;
-    initialValue?: T;
-  }) {
+  async select(input) {
     clackPromptOutput();
-    const result = await clack.select<T>(input as clack.SelectOptions<T>);
+    const result = await clack.select(input);
     if (clack.isCancel(result)) throw new ConnectFailureError('Connection cancelled.');
     return result;
   },
@@ -492,7 +487,7 @@ export function isDevicePairingGrant(value: unknown): value is DevicePairingGran
     isIdentityKey(grant.agentSecretKey ?? grant.agentPubkey) &&
     isIdentityKey(grant.bodySecretKey ?? grant.bodyPubkey) &&
     typeof grant.agentName === 'string' &&
-    CONNECT_HARNESSES.includes(grant.harness as (typeof CONNECT_HARNESSES)[number]) &&
+    CONNECT_HARNESSES.includes(grant.harness as ConnectWizardResult['harness']) &&
     typeof grant.model === 'string' &&
     (grant.effort === undefined || typeof grant.effort === 'string') &&
     typeof grant.soul === 'string' &&
@@ -552,7 +547,7 @@ export async function runConnectFinishCommand(path: string | undefined): Promise
       const decision = await resolveOpenRouterRouting({
         model,
         cacheDir: openRouterRoutingCacheDir(dirname(connected.configPath)),
-        ...(apiKey ? { apiKey } : {}),
+        apiKey: apiKey || undefined,
       });
       console.log(decision.line);
       // Connect is the one place the answer probe MAY block: warming it here

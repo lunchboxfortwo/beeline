@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFil
 import { homedir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { sessionCredentialMaskPaths, siblingAgentMaskPaths, wrapAgentCommand } from './bwrap-sandbox.js';
+import { appArmorRestrictsUserNamespaces, isSandboxPermissionDenial, isUbuntu } from './bwrap-apparmor.js';
 import { runtimeDirectory } from './runtime.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { agentGitIdentity } from './agent-git-identity.js';
@@ -22,13 +23,12 @@ import { prepareCodegraphIndex } from './codegraph.js';
 import type { BodyConfig } from './config.js';
 import { dependencyRequest, prepareWorkspaceDependencies, workspaceDependenciesDir } from './dependency-generation.js';
 
-const appArmorUsernsRestriction = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns';
-
 async function prepareSandboxError(output: string): Promise<string> {
-  if (!/^(?:bwrap:[^\n]*\b(?:mount|overlay)\b|mount:)[^\n]*(?:permission denied|operation not permitted)/im.test(output)) return output;
-  if ((await readFile(appArmorUsernsRestriction, 'utf8').catch(() => '')).trim() !== '1') return output;
-  return 'The sandbox mount was denied while AppArmor restricts unprivileged user namespaces. '
-    + 'Ask the host owner to update bubblewrap and its AppArmor profile so bubblewrap can mount temporary overlays.';
+  if (!isSandboxPermissionDenial(output) || !(await appArmorRestrictsUserNamespaces())) return output;
+  const fix = (await isUbuntu())
+    ? 'Ask the host owner to run `npx usebeeline connect` again to set up the sandbox.'
+    : 'Ask the host owner to update bubblewrap and its AppArmor profile so bubblewrap can mount temporary overlays.';
+  return 'The sandbox setup was denied while AppArmor restricts unprivileged user namespaces. ' + fix;
 }
 
 async function mobilePreparationRequested(path: string): Promise<boolean> {

@@ -44,6 +44,7 @@ import {
 import { ask } from './wait.js';
 
 export const CONNECT_HARNESSES = AUTO_DETECT_AGENT_KINDS;
+type ConnectHarness = (typeof CONNECT_HARNESSES)[number];
 
 export const AGENT_NAME_MAX_LENGTH = 32;
 
@@ -117,7 +118,7 @@ export const DEFAULT_MODELS: Record<
  * both from the animal it assigns the agent, so nobody types them.
  */
 export interface ConnectWizardResult {
-  harness: (typeof CONNECT_HARNESSES)[number];
+  harness: ConnectHarness;
   provider?: ConnectProvider;
   apiKey?: string;
   model: string;
@@ -125,28 +126,16 @@ export interface ConnectWizardResult {
   effort?: string;
 }
 
+type ConnectTextPrompt = {
+  message: string;
+  validate?: (value: string) => string | undefined;
+};
+
 export interface ConnectPrompts {
-  select<T extends string>(input: {
-    message: string;
-    options: Array<{ value: T; label: string; hint?: string }>;
-    initialValue?: T;
-  }): Promise<T>;
-  autocomplete(input: {
-    message: string;
-    options: Array<{ value: string; label: string }>;
-    initialValue?: string;
-    placeholder?: string;
-    maxItems?: number;
-  }): Promise<string>;
-  text(input: {
-    message: string;
-    initialValue?: string;
-    validate?: (value: string) => string | undefined;
-  }): Promise<string>;
-  password(input: {
-    message: string;
-    validate?: (value: string) => string | undefined;
-  }): Promise<string>;
+  select<T extends string>(input: clack.SelectOptions<T>): Promise<T>;
+  autocomplete(input: clack.AutocompleteOptions<string>): Promise<string>;
+  text(input: ConnectTextPrompt & { initialValue?: string }): Promise<string>;
+  password(input: ConnectTextPrompt): Promise<string>;
 }
 
 export function connectHarnessNeedsProvider(harness: AgentKind): boolean {
@@ -154,7 +143,7 @@ export function connectHarnessNeedsProvider(harness: AgentKind): boolean {
 }
 
 export function defaultConnectModel(
-  harness: (typeof CONNECT_HARNESSES)[number],
+  harness: ConnectHarness,
   provider?: ConnectProvider,
 ): string {
   return provider
@@ -221,24 +210,11 @@ export function paintWizardBrass(output: NodeJS.WriteStream = stdout): () => voi
 }
 
 export const clackPrompts: ConnectPrompts = {
-  async select<T extends string>(input: {
-    message: string;
-    options: Array<{ value: T; label: string; hint?: string }>;
-    initialValue?: T;
-  }) {
+  async select(input) {
     clackPromptOutput();
-    return unwrapPrompt(
-      await clack.select<T>(input as clack.SelectOptions<T>),
-      'Connection cancelled.',
-    );
+    return unwrapPrompt(await clack.select(input), 'Connection cancelled.');
   },
-  async autocomplete(input: {
-    message: string;
-    options: Array<{ value: string; label: string }>;
-    initialValue?: string;
-    placeholder?: string;
-    maxItems?: number;
-  }) {
+  async autocomplete(input) {
     clackPromptOutput();
     return unwrapPrompt(
       await clack.autocomplete<string>({ ...input, output: clackPromptOutput() }),
@@ -335,7 +311,7 @@ export function connectModelPickerFromAxes(
 }
 
 export interface ConnectModelCatalogRequest {
-  harness: ConnectWizardResult['harness'];
+  harness: ConnectHarness;
   provider?: ConnectProvider;
   apiKey?: string;
   /**
@@ -385,8 +361,8 @@ export async function loadConnectModelCatalog(
   // later PATH resolution. A picker choice must come from the exact command
   // that connect-finish will store for the daemon.
   await (dependencies.refreshAdapter ?? refreshConnectAdapter)(input.harness, {
-    ...(input.say ? { log: input.say } : {}),
-    ...(input.signal ? { signal: input.signal } : {}),
+    log: input.say,
+    signal: input.signal,
   });
   if (input.signal?.aborted) throw new Error('Connection cancelled.');
   const agent = (dependencies.resolveAgent ?? ((kind) => resolveAgentCommand({ kind })))(
@@ -397,12 +373,7 @@ export async function loadConnectModelCatalog(
     agent,
     {
       ...installedAgentProgramEnvironment(input.harness),
-      ...providerEnvironment({
-        harness: input.harness,
-        ...(input.provider ? { provider: input.provider } : {}),
-        ...(input.apiKey ? { apiKey: input.apiKey } : {}),
-        model,
-      }),
+      ...providerEnvironment({ ...input, model }),
     },
     input.model ? { model: input.model } : undefined,
     input.signal,
@@ -442,7 +413,7 @@ export function connectProbeFoundModels(catalog: ConnectModelCatalog): boolean {
   return catalog.note === undefined && catalog.options.length > 0;
 }
 
-export function connectHarnessLabel(harness: (typeof CONNECT_HARNESSES)[number]): string {
+export function connectHarnessLabel(harness: ConnectHarness): string {
   return agentBehavior(harness).label ?? harness[0]!.toUpperCase() + harness.slice(1);
 }
 
@@ -476,14 +447,14 @@ export async function collectConnectWizard(
   ) => Promise<void> = (input, step) =>
     verifyProviderKey({
       ...(input as { provider: ConnectKeyProvider; apiKey: string }),
-      ...(step ? { signal: step.signal } : {}),
+      signal: step?.signal,
     }),
   seams: ConnectWizardSeams = {},
 ): Promise<ConnectWizardResult> {
   const announce = seams.announce ?? ((line: string) => clack.log.info(brass(line)));
   const askModel = async (
     catalog: ConnectModelCatalog,
-    forHarness: (typeof CONNECT_HARNESSES)[number],
+    forHarness: ConnectHarness,
     forProvider?: ConnectProvider,
   ): Promise<string> => {
     const initialModel = catalog.currentValue ?? defaultConnectModel(forHarness, forProvider);
@@ -510,7 +481,7 @@ export async function collectConnectWizard(
    */
   const askEffort = async (
     catalog: ConnectModelCatalog,
-    forHarness: (typeof CONNECT_HARNESSES)[number],
+    forHarness: ConnectHarness,
     model: string,
     forProvider?: ConnectProvider,
     forKey?: string,
@@ -523,8 +494,8 @@ export async function collectConnectWizard(
           loadModels({
             harness: forHarness,
             model,
-            ...(forProvider ? { provider: forProvider } : {}),
-            ...(forKey ? { apiKey: forKey } : {}),
+            provider: forProvider || undefined,
+            apiKey: forKey || undefined,
             signal,
             say,
           }).catch(() => undefined),
@@ -554,7 +525,7 @@ export async function collectConnectWizard(
   // covers it; without one the wizard sits at "Choose harness" and reads as
   // hung. Cancelling stops the adapter (`brassSpinner`).
   const probe = (
-    candidate: (typeof CONNECT_HARNESSES)[number],
+    candidate: ConnectHarness,
   ): Promise<ConnectModelCatalog | undefined> =>
     brassSpinner(
       `Checking ${connectHarnessLabel(candidate)}…`,
@@ -574,7 +545,7 @@ export async function collectConnectWizard(
     );
 
   // Resolving a harness can launch its program. Leave that to the selected harness's model probe.
-  const harness = await prompts.select<(typeof CONNECT_HARNESSES)[number]>({
+  const harness = await prompts.select<ConnectHarness>({
     message: brass('Choose harness'),
     options: CONNECT_HARNESSES.map((value) => ({ value, label: connectHarnessLabel(value) })),
   });
@@ -703,7 +674,7 @@ export async function jsonRequest<T>(
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
-      ...(step ? { signal: step.signal } : {}),
+      signal: step?.signal,
     },
   );
   if (!response.ok) {
@@ -738,7 +709,7 @@ export async function installCurrentRelease(
     manifest,
     fetchImpl,
     logger: step?.say ?? (() => {}),
-    ...(step ? { signal: step.signal } : {}),
+    signal: step?.signal,
   });
   step?.signal.throwIfAborted();
   await withInstallLock(layout, () => {
@@ -774,14 +745,16 @@ export async function runConnectCommand(
     restoreRails();
   }
 }
-export { parseConnectSubscriptions } from './connect-command-parse-connect-subscriptions.js';
-export { readMachineId } from './connect-command-parse-connect-subscriptions.js';
-export { requestConnectGrant } from './connect-command-parse-connect-subscriptions.js';
-export { renameConnectedAgent } from './connect-command-parse-connect-subscriptions.js';
-export { finishConnectedAgentPairing } from './connect-command-parse-connect-subscriptions.js';
-export { seededIdentityLine } from './connect-command-parse-connect-subscriptions.js';
-export { brassSpinner } from './connect-command-parse-connect-subscriptions.js';
-export { confirmSeededName } from './connect-command-parse-connect-subscriptions.js';
-export { connectPlainFailure } from './connect-command-parse-connect-subscriptions.js';
-export { ConnectFailureError } from './connect-command-parse-connect-subscriptions.js';
-export { runConnectFinishCommand } from './connect-command-parse-connect-subscriptions.js';
+export {
+  parseConnectSubscriptions,
+  readMachineId,
+  requestConnectGrant,
+  renameConnectedAgent,
+  finishConnectedAgentPairing,
+  seededIdentityLine,
+  brassSpinner,
+  confirmSeededName,
+  connectPlainFailure,
+  ConnectFailureError,
+  runConnectFinishCommand,
+} from './connect-command-parse-connect-subscriptions.js';

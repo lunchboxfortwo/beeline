@@ -25,6 +25,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...fs,
     readFile: (async (...args: Parameters<typeof fs.readFile>) => {
+      if (host.restrictUserNamespaces && args[0] === '/etc/os-release') return 'ID=ubuntu\n';
       if (host.restrictUserNamespaces && args[0] === '/proc/sys/kernel/apparmor_restrict_unprivileged_userns')
         return '1\n';
       const content = await fs.readFile(...args);
@@ -441,7 +442,7 @@ it('names the AppArmor restriction and fix when bubblewrap cannot set up the mas
   host.restrictUserNamespaces = true;
 
   await expect(f.prepare('room')).rejects.toThrow(
-    /AppArmor restricts unprivileged user namespaces\. Ask the host owner to update bubblewrap and its AppArmor profile/,
+    /AppArmor restricts unprivileged user namespaces\. Ask the host owner to run `npx usebeeline connect` again/,
   );
 });
 
