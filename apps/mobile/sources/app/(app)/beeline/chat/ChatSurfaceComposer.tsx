@@ -9,7 +9,7 @@ import { type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { CORNER_LABEL, ROOM_LABEL } from '@/buzz/vocabulary';
 import { type ComposerAckPresentation } from '@/buzz/room-indicators';
 import { TURN_LINE_BOX_HEIGHT } from '@/buzz/room-bottom-chrome';
-import { TurnBandSlot, TurnSettledLine } from '@/components/buzz/TurnProgressLine';
+import { TurnBandSlot } from '@/components/buzz/TurnProgressLine';
 import { desktopComposerKeyAction } from '@/buzz/desktop-workbench-state';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { type RepoCandidate } from '@/buzz/room-repo-picker';
@@ -38,7 +38,6 @@ type Props = {
   composerAck: ComposerAckPresentation | null;
   stoppingThisTurn: boolean;
   handleStopTurn: (stop: { agentPubkey: string; requestId: string; }) => Promise<boolean>;
-  settledTurn: { line: string; } | null;
   transcriptHydrationFailed: boolean;
   transcriptHydrationError: string | null;
   retryHydration: () => void;
@@ -124,7 +123,6 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
   composerAck,
   stoppingThisTurn,
   handleStopTurn,
-  settledTurn,
   transcriptHydrationFailed,
   transcriptHydrationError,
   retryHydration,
@@ -276,8 +274,6 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                       />
                     ) : speakingName ? (
                       <TurnProgressLine label={`${speakingName} speaking`} speaking testID="turn-speaking-line" />
-                    ) : settledTurn ? (
-                      <TurnSettledLine line={settledTurn.line} testID="turn-settled-line" />
                     ) : null}
                   </TurnBandSlot>
                 )}
@@ -458,8 +454,6 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                               ? 'DELIVERED'
                               : 'Message failed · retry from the message'}
                           </T>
-                        ) : settledTurn ? (
-                          <TurnSettledLine line={settledTurn.line} testID="turn-settled-line" />
                         ) : null}
                         </YStack>
                       </XStack>

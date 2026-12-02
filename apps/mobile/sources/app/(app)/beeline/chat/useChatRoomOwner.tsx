@@ -69,10 +69,11 @@ export function useChatRoomOwner({
 }) {
   const { notificationMessageId, notificationResponseId, notificationTarget } = anchor;
   const isDesktop = useIsDesktop();
-  const { channelId, attemptId: rawAttemptId, communityId, parent, title, returnTo } =
+  const { channelId, attemptId: rawAttemptId, openToken, communityId, parent, title, returnTo } =
     useLocalSearchParams<{
       channelId: string;
       attemptId?: string;
+      openToken?: string;
       communityId?: string;
       parent?: string;
       title?: string;
@@ -96,8 +97,8 @@ export function useChatRoomOwner({
   const messageAnchorId = (notificationMessageId ?? notificationTarget ?? '').trim();
   const allowOlderHistoryRef = useRef(false);
   useEffect(() => {
-    allowOlderHistoryRef.current = Boolean(messageAnchorId);
-  }, [decodedId, messageAnchorId]);
+    allowOlderHistoryRef.current = false;
+  }, [decodedId]);
 
   const desktopExperience = isDesktop || isDesktopShell();
   const routeParentChannelId = parent?.trim() || undefined;
@@ -118,7 +119,7 @@ export function useChatRoomOwner({
   const {
     transport, adoptTransport: setSessionTransport, roomClient, roomSurface,
     messageRecordScope, applyRoomRepositoryResult, clearRoomRepository, applyRoomMessageResult,
-    applyPendingAgentCommands, applyRoomName, applyRoomReviewer, firstUnreadMessageId,
+    applyPendingAgentCommands, applyRoomName, applyRoomReviewer,
     advanceReadCursor, acknowledgeReadMark, liveOverlays, liveDraftStore, userPubkey,
     heartbeatPresences, presenceNow, setPresenceNow, hydrationFailed: transcriptHydrationFailed,
     hydrationError: transcriptHydrationError, retryHydration, readRoom, outbox,
@@ -238,9 +239,6 @@ export function useChatRoomOwner({
   const storedRoomName = resolvedChannelName?.trim() || ROOM_TITLE;
   const activeCommunityId = roomSurface?.room.workspaceId ?? routeCommunityId ?? null;
 
-  useEffect(() => {
-    if (!desktopExperience && firstUnreadMessageId) allowOlderHistoryRef.current = true;
-  }, [firstUnreadMessageId, desktopExperience]);
 
   const { content: focusedDesktopWorkPaneContent, select: commitDesktopWorkPane } =
     useDesktopLayout();
@@ -561,7 +559,7 @@ export function useChatRoomOwner({
     ...session, setSessionTransport, transcriptHydrationFailed, transcriptHydrationError,
     decodedId, isDesktop, desktopExperience, insets, readOnlyFooterInset, navigation,
     routeParentChannelId, routeCommunityId, routeChannelTitle, cornerReturnTarget,
-    messageAnchorId, notificationMessageId, notificationResponseId, notificationTarget,
+    openToken, messageAnchorId, notificationMessageId, notificationResponseId, notificationTarget,
     sendPreview, allowOlderHistoryRef, cacheViewerPubkey, isFocused, pushMuted, pushMuteWorking,
     directMessage, isDirectMessage, isReadOnlyDirectMessage, isArchived, surfaceParentId,
     parentChannelId, desktopWorkRoomId, channelKind, isCorner, resolvedChannelName,

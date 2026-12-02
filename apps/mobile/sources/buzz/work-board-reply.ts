@@ -3,7 +3,7 @@ import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { MonolithRigTransport } from '@/sync/transport/monolith-rig-transport';
 import { startMessageOutbox } from './message-outbox-runtime';
 import { getMessageOutbox } from './message-outbox-storage';
-import { prefillText, textTagsAgent } from './composer-prefill';
+import { textTagsAgent } from './message-reply';
 import { getBuzzRuntimeConfig } from './runtime-config';
 
 /** The ordinary composer outbox owns delivery and reconnect, including a board reply. */
@@ -20,7 +20,7 @@ export async function sendWorkReply(
   const asker = item.ask?.author;
   const addressed =
     asker?.kind === 'agent' && asker.handle && !textTagsAgent(text, asker.handle, asker.pubkey)
-      ? prefillText(asker.handle) + text
+      ? `@${asker.handle.replace(/^@/, '')} ${text}`
       : text;
   const event = await new MonolithRigTransport(identity).composeReplyMessage(addressed, reply);
   const outbox = getMessageOutbox(getBuzzRuntimeConfig().monolithUrl, identity);

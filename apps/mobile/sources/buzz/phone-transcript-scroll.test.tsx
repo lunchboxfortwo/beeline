@@ -88,15 +88,11 @@ it('preserves the opening landing target across mount reset on a cached phone op
     phone = usePhoneTranscriptScroll({
       enabled: true,
       decodedId: roomId,
-      firstUnreadMessageId,
       messageAnchorId: '',
       transcriptMessages: rows,
       transcriptMessagesRef: rowsRef,
       foldedMessages: rows,
       transcriptHostIdsRef: hostIdsRef,
-      transcriptJump: null,
-      transcriptHistoryStatus: 'idle',
-      anchoredSegmentActive: false,
       roomClient: null,
       cacheViewerPubkey: 'reader',
       roomSurface: { room: { id: roomId } },
@@ -107,7 +103,6 @@ it('preserves the opening landing target across mount reset on a cached phone op
       voiceCallId: null,
       observeTailPinned: noop,
       tailPinThreshold: 32,
-      firstRenderRows: 16,
     });
     return (
       <RoomSendList
@@ -126,7 +121,7 @@ it('preserves the opening landing target across mount reset on a cached phone op
     renderer = create(<CachedPhoneOpen firstUnreadMessageId="unread-1" />);
   });
   expect(renders).toBe(1);
-  expect(phone.opening!.activeTarget()).toEqual({ kind: 'message', id: 'unread-1' });
+  expect(phone.opening!.activeTarget()).toEqual({ kind: 'tail' });
   const list = () => renderer!.root.findByType('flash-list' as never);
   flashMock.scrollToOffset.mockClear();
   act(() => {
@@ -135,7 +130,7 @@ it('preserves the opening landing target across mount reset on a cached phone op
   });
   expect(renders).toBe(1);
   expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
-    offset: 816,
+    offset: 1216,
     animated: false,
     skipFirstItemOffset: true,
   });

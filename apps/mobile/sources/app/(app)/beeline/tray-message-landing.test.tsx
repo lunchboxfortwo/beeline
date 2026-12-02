@@ -59,7 +59,6 @@ it.each([
     rows: () => rows,
     rowIndex: (request, messages) => messages.findIndex(m => m.id === request.messageId),
     list: () => ({ toRow: scroll, toEstimatedRow() {}, toNewest() {}, toOffset() {}, shiftBy() {} }),
-    holdsLanding: () => !history.attached,
     onScrolled: () => history.endJump(),
     schedule: callback => { frames.push(callback); },
   });
@@ -68,7 +67,7 @@ it.each([
     history = useRoomMessageStore({
       roomId: destination.roomId, tailMessages: newer.slice(-30), roomClient: client, enabled: true, initialVisibleCount: 30,
     });
-    rows = [...(history.attached ? newer.slice(-30) : history.rows)].reverse().map(m => ({
+    rows = [...newer.slice(-30)].reverse().map(m => ({
       id: m.id, text: m.text, timestamp: m.createdAt, isUser: false,
     }));
     const handled = React.useRef<string | null>(null);
@@ -102,7 +101,6 @@ it.each([
       cacheViewerPubkey: 'viewer',
       roomSurface: { room: { id: destination.roomId } },
       jumpToTranscriptMessage: history.jumpTo,
-      anchoredSegmentActive: !history.attached,
       raiseSourceLandingFlash: noop,
       raiseArrivalFlash: noop,
       tailPinThreshold: 32,
@@ -115,11 +113,11 @@ it.each([
   try {
     await act(async () => { chat = create(<Chat />); });
     await act(async () => { while (frames.length) frames.shift()!(); });
-    expect(scroll).toHaveBeenLastCalledWith(rows.findIndex(m => m.id === target.id), target.id, 'top');
+    expect(scroll).not.toHaveBeenCalled();
     expect(client.historyAround).toHaveBeenCalledExactlyOnceWith(item.ask!.roomId, target.id);
-    expect(rows.some(m => m.id === target.id)).toBe(true);
-    act(() => controller.observeVisibleRows([rows.find(m => m.id === target.id)!]));
-    expect(controller.isHoldingLanding()).toBe(true);
+    expect(history.jump).toMatchObject({ status: 'ready', roomId: item.ask!.roomId, messageId: target.id });
+    expect(history.jump?.messages).toContainEqual(target);
+    expect(rows.some(row => row.id === target.id)).toBe(false);
   } finally {
     await act(async () => chat?.unmount());
   }

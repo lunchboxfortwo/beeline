@@ -151,7 +151,6 @@ type Props = {
   channelId: string;
   sessionActivated: boolean;
   isCornerRef: RefObject<boolean>;
-  setFirstUnreadMessageId: Dispatch<SetStateAction<string | null>>;
   isFocusedRef: RefObject<boolean>;
   sessionStartedRef: RefObject<boolean>;
   openingCache: { view: RoomView; scope: string; relayUrl: string; viewerPubkey: string; } | null;
@@ -184,8 +183,10 @@ type Props = {
   hydrationAttempt: number;
 };
 export function useRoomSurfaceSubscription({
-  liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
+  liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
 }: Props) {
+  const openingResponse = useRef(notificationResponseId);
+  openingResponse.current = notificationResponseId;
   const visitEpochRef = useRef(0);
 
   useEffect(() => {
@@ -194,7 +195,6 @@ export function useRoomSurfaceSubscription({
     const visitEpoch = ++visitEpochRef.current;
     const sessionEpoch = clientResetGeneration();
     isCornerRef.current = false;
-    setFirstUnreadMessageId(openingCache?.view.room.id === channelId ? openingCache.view.viewer.readCursor?.firstUnreadMessageId ?? null : null);
     liveDraftDrainStore.setActive(true);
 
     let cancelled = false;
@@ -258,7 +258,6 @@ export function useRoomSurfaceSubscription({
     let openingReadTransportFailed = false;
     let reopenedChat = false;
     let pendingReadTraces: ReceivedLiveTrace[] = [];
-    let capturedUnreadBoundary = false;
     let cacheAddress: ReturnType<typeof surfaceAddress> | undefined;
     let cacheWriteTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -344,13 +343,6 @@ export function useRoomSurfaceSubscription({
         // The server's own mark: a viewport that sees nothing past it writes nothing.
         const mark = view.viewer.readCursor?.messageId;
         if (mark) readCursorRef.current?.seed(mark);
-      }
-      if (!capturedUnreadBoundary) {
-        // This is the last server answer before markRead advances to the tail.
-        // Keep the exact id for the whole focused visit; later refreshes may
-        // clear the cursor but must not move the divider under the reader.
-        capturedUnreadBoundary = fresh;
-        setFirstUnreadMessageId(view.viewer.readCursor?.firstUnreadMessageId ?? null);
       }
       setRoomSurface(stableView);
       if (fresh) {
@@ -714,7 +706,7 @@ export function useRoomSurfaceSubscription({
         if (paintedCache) enrichView(paintedCache, identity.publicKey, relayUrl, false);
         if (cancelled) return;
 
-        let openingPrefetch = takePrefetchedPushRoom(notificationResponseId ?? `room-open:${channelId}`, channelId);
+        let openingPrefetch = takePrefetchedPushRoom(openingResponse.current ?? `room-open:${channelId}`, channelId);
         readRoom = async (opening = false) => {
           if (!isCurrentVisit()) return;
 
@@ -821,8 +813,7 @@ export function useRoomSurfaceSubscription({
             activeReadFlights.delete(flight);
           }
         };
-        readRoomRef.current = async (newVisit) => {
-          if (newVisit) capturedUnreadBoundary = false;
+        readRoomRef.current = async () => {
           await readRoom?.();
         };
         markRoomOpen('watch-install');
@@ -856,5 +847,5 @@ export function useRoomSurfaceSubscription({
       }
       liveOverlaysRef.current = [];
     };
-  }, [applyAgentPresence, bindingsRef, channelId, hydrationAttempt, notificationResponseId, sessionActivated]);
+  }, [applyAgentPresence, bindingsRef, channelId, hydrationAttempt, sessionActivated]);
 }

@@ -8,6 +8,9 @@ vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+vi.mock('@/ui/lower-keyboard', () => ({ lowerKeyboard: vi.fn() }));
+vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
+vi.mock('@/components/buzz/IndexRow', () => ({ ContentTarget: 'ContentTarget' }));
 vi.mock('@/components/buzz/CodeBlock', () => ({ CodeBlock: () => null }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn() }));
 vi.mock('@/components/buzz/HullDialog', () => ({
@@ -27,6 +30,9 @@ import { useRoomMessageStore } from '@/buzz/room-message-store';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { createChatLinkStore, sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { ChatLinkProvider } from './ChatLinkProvider';
+import { MessageContextSheet } from '@/app/(app)/beeline/chat/MessageContextSheet';
+import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
+import type { RoomHistoryView } from '@beeline/api-contract/phone';
 import { MonoMarkdown } from './MonoMarkdown';
 
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; });
@@ -137,6 +143,71 @@ it('commits paged prose and Markdown labels together without a resolver request'
   expect(firstPageCommit).toContain('↳Notes');
   expect(store.read('room-1', missing)).toBeNull();
   expect(resolveChatLinks).not.toHaveBeenCalled();
+  act(() => tree.unmount());
+});
+
+it('opens context once, seeds links, and replies to its original room and message', async () => {
+  const reference = { channelId: 'room-1', eventId: 'old', rootId: 'root' };
+  const target: RoomViewMessage = { id: 'old', reference, text: 'Earlier: ¶bbc-118',
+    createdAt: 1, presentation: 'message', author: { pubkey: 'agent', kind: 'agent', name: 'Ada' } };
+  const neighbors = Array.from({ length: 30 }, (_, i) => ({ ...target, id: String(i), text: 'Neighbor ' + i }));
+  const roomClient = { history: vi.fn(), historyAround: vi.fn(async () => ({
+    roomId: 'room-1', messages: [...neighbors.slice(0, 15), target, ...neighbors.slice(15)], chatLinks: LINKS,
+  })) };
+  const reply = vi.fn();
+  const store = sharedChatLinkStore();
+  store.reset();
+  let page!: ReturnType<typeof useRoomMessageStore>;
+  function Room() {
+    page = useRoomMessageStore({ roomId: 'room-1', roomClient, enabled: true, initialVisibleCount: 30, tailMessages: undefined });
+    return <ChatLinkProvider roomId="room-1" store={store} onOpenMessage={vi.fn()} onOpenThread={vi.fn()}>
+      {page.jump && <MessageContextSheet context={page.jump} viewer="reader" close={page.endJump} reply={reply} />}
+    </ChatLinkProvider>;
+  }
+  let tree: any;
+  await act(async () => { tree = create(<Room />); });
+  await act(async () => { await page.jumpTo('old'); });
+  expect(roomClient.historyAround).toHaveBeenCalledExactlyOnceWith('room-1', 'old');
+  expect(tree.root.findByProps({ testID: 'chat-link-message' })).toBeDefined();
+  expect(tree.root.findByProps({ testID: 'message-context-target' })).toBeDefined();
+  expect(JSON.stringify(tree.toJSON())).not.toContain('Neighbor 14');
+  expect(page.rows).toEqual([]);
+  act(() => tree.root.findByProps({ label: 'Reply' }).props.onPress());
+  expect(reply).toHaveBeenCalledWith(expect.objectContaining({ id: 'old', reference }));
+  expect(tree.root.findAllByType(MessageContextSheet)).toEqual([]);
+  act(() => tree.unmount());
+});
+
+it('ignores late context after close, another tap, or a room switch and distinguishes read failures', async () => {
+  let resolve!: (page: RoomHistoryView) => void;
+  const client = { history: vi.fn(), historyAround: vi.fn(() => new Promise<RoomHistoryView>(done => { resolve = done; })) };
+  let page!: ReturnType<typeof useRoomMessageStore>;
+  function Room({ id }: { id: string }) {
+    page = useRoomMessageStore({ roomId: id, roomClient: client, enabled: true, initialVisibleCount: 30, tailMessages: undefined });
+    return null;
+  }
+  let tree: any;
+  act(() => { tree = create(<Room id="one" />); });
+  act(() => { void page.jumpTo('old'); });
+  act(() => page.endJump());
+  await act(async () => resolve({ roomId: 'one', messages: [] }));
+  expect(page.jump).toBeNull();
+  act(() => { void page.jumpTo('second'); });
+  const stale = resolve;
+  act(() => { void page.jumpTo('third'); });
+  await act(async () => stale({ roomId: 'one', messages: [] }));
+  expect(page.jump).toMatchObject({ messageId: 'third', status: 'loading' });
+  act(() => tree.update(<Room id="two" />));
+  await act(async () => resolve({ roomId: 'one', messages: [] }));
+  expect(page.jump).toBeNull();
+  client.historyAround.mockResolvedValueOnce({ roomId: 'two', messages: [] });
+  await act(async () => { await page.jumpTo('absent'); });
+  expect(page.jump?.status).toBe('missing');
+  for (const [error, status] of [[new RoomViewHttpError(403, 'access_denied'), 'denied'], [new Error('disconnected'), 'offline']] as const) {
+    client.historyAround.mockRejectedValueOnce(error);
+    await act(async () => { await page.jumpTo('old'); });
+    expect(page.jump?.status).toBe(status);
+  }
   act(() => tree.unmount());
 });
 

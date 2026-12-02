@@ -48,7 +48,7 @@ const scope1 = fixtureScope1();
     await press(renderer, 'agent-profile-message');
     expect(client.resolveDirectMessage).toHaveBeenCalledWith(WORKSPACE, AGENT);
     expect(router.navigate).toHaveBeenCalledWith(
-      { pathname: '/beeline/chat/[channelId]', params: { channelId: 'dm-room' } },
+      { pathname: '/beeline/chat/[channelId]', params: { channelId: 'dm-room', openToken: expect.any(String) } },
       { dangerouslySingular: true },
     );
   });

@@ -18,12 +18,6 @@ import {
 import { desktopDraftKey } from '@/buzz/desktop-workbench-state';
 import { createChatAttachmentUploader, type PickedChatAttachment } from '@/buzz/chat-attachment';
 import type { MessageReplyTarget } from '@/buzz/message-reply';
-import {
-  answerPrefillCandidate,
-  planAnswerPrefill,
-  type ComposerPrefill,
-  type ComposerPrefillPlan,
-} from '@/buzz/composer-prefill';
 import { focusComposerSelection } from '@/buzz/composer-selection';
 import { subscribeCornerComposerDraft, takeCornerComposerDraft } from '@/buzz/message-corner-forward';
 import { activeMentionAtCursor } from '@/buzz/room-participants';
@@ -175,9 +169,9 @@ export function useChatComposerOwner({
   >(null);
   useEffect(() => setDesktopDeliveryState(null), [decodedId, userPubkey]);
   useEffect(() => {
-    if (!desktopExperience || (!win.composerAck && !win.settledTurn)) return;
+    if (!desktopExperience || !win.composerAck) return;
     setDesktopDeliveryState((state) => (state === 'delivered' ? null : state));
-  }, [desktopExperience, win.composerAck, win.settledTurn]);
+  }, [desktopExperience, win.composerAck]);
 
   const [replyTarget, setReplyTarget] = useState<MessageReplyTarget | null>(null);
   const [turnChromeTopInset, setTurnChromeTopInset] = useState(0);
@@ -216,7 +210,7 @@ export function useChatComposerOwner({
   }, [attachmentUploader, pendingAttachments, transport]);
   const [attachmentPickerVisible, setAttachmentPickerVisible] = useState(false);
 
-  // Staged corner forward draft & answer prefill.
+  // Staged corner forward draft.
   const stagedComposerFocusRef = useRef<{ start: number; end: number } | null>(null);
   useEffect(() => {
     const consume = () => {
@@ -242,55 +236,6 @@ export function useChatComposerOwner({
     stagedComposerFocusRef.current = null;
     scheduleAnimationFrame(() => focusComposerSelection(composerRef.current, selection, Platform.OS));
   }, [composerMounted, decodedId]);
-
-  const composerPrefillRef = useRef<ComposerPrefill | null>(null);
-  const offeredPrefillsRef = useRef(new Set<string>());
-  const answerPrefill = useMemo(
-    () =>
-      viewerIsAgent || win.anchoredSegmentActive
-        ? undefined
-        : answerPrefillCandidate(
-            visibleMessages,
-            userPubkey,
-            (m) => m.authorIdentity?.handle ?? (m.pubkey ? agentByPubkey.get(m.pubkey)?.handle : undefined),
-            isDirectMessage
-              ? undefined
-              : {
-                  roomId: decodedId,
-                  agents: roomSurface?.members.filter((m) => m.identity.kind === 'agent').map((m) => m.identity) ?? [],
-                  viewerIsAgent,
-                  humanCount: roomSurface?.members.filter((m) => m.identity.kind === 'human').length ?? 0,
-                },
-          ),
-    [decodedId, isDirectMessage, roomSurface?.members, userPubkey, viewerIsAgent, agentByPubkey, win.anchoredSegmentActive, visibleMessages],
-  );
-  const answerPrefillRef = useRef(answerPrefill);
-  answerPrefillRef.current = answerPrefill;
-  const applyComposerPrefill = useCallback(
-    (plan: ComposerPrefillPlan, agent?: { handle: string; pubkey: string }) => {
-      if (plan.kind === 'keep') return;
-      const text = plan.kind === 'fill' ? plan.text : '';
-      composerPrefillRef.current = plan.kind === 'fill' ? plan.prefill : null;
-      if (plan.kind === 'fill' && agent) {
-        const handle = agent.handle.replace(/^@/, '');
-        selectedAgentMentionsRef.current.set(handle, agent.pubkey);
-        selectedMentionsRef.current.set(handle, agent.pubkey);
-      }
-      replaceInputText(text, { start: text.length, end: text.length });
-    },
-    [replaceInputText],
-  );
-  useEffect(() => {
-    const candidate = answerPrefillRef.current;
-    const plan = planAnswerPrefill({
-      draft: inputTextRef.current,
-      prefill: composerPrefillRef.current,
-      candidate,
-      offered: offeredPrefillsRef.current,
-    });
-    if (plan.kind === 'fill' && candidate) offeredPrefillsRef.current.add(candidate.sourceMessageId);
-    applyComposerPrefill(plan, candidate);
-  }, [answerPrefill?.sourceMessageId, applyComposerPrefill]);
 
   // Keyboard lift & desktop shortcuts.
   const { os, native, interactiveDismiss } = chatKeyboardPlatform();
@@ -371,8 +316,8 @@ export function useChatComposerOwner({
       pendingCornerRequest, pendingTargetBranchProposal,
     },
     composerRef, inputTextRef, composerInput, selectedAgentMentionsRef, selectedMentionsRef,
-    sendInFlightRef, pendingAttachmentsLength: pendingAttachments.length, composerPrefillRef,
-    sending, openNewThread, focusComposer, replaceInputText, applyComposerPrefill,
+    sendInFlightRef, pendingAttachmentsLength: pendingAttachments.length,
+    sending, openNewThread, focusComposer, replaceInputText,
     replacePendingAttachments, handleSend, setReplyTarget, setAttachmentPickerVisible,
     setCornerProposalAction,
   };
@@ -529,8 +474,6 @@ export function useChatComposerOwner({
     continuedIds: win.continuedAttributionIds,
     precedingMessageById: win.immediatelyPrecedingVisibleMessageById,
     messageById: win.visibleMessageById,
-    firstNewMessageId: win.firstNewMessageId,
-    arrivalFlashMessageId: win.arrivalFlashMessageId,
     sourceLandingFlashMessageId: win.sourceLandingFlashMessageId,
   });
 

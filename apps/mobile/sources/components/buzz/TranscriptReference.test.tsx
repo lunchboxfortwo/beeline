@@ -13,7 +13,7 @@ vi.mock('@/ui/lower-keyboard', () => ({ lowerKeyboard: vi.fn() }));
 beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); });
 const longOriginal = Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}: ${'The second deploy failed. '.repeat(10)}`).join('\n\n');
 
-it.each<TextSize>(['small', 'medium', 'large'])('QUOTE-CLAMP: limits the quoted original to two lines at %s text size, with or without a source link', size => {
+it.each<TextSize>(['small', 'medium', 'large'])('QUOTE-CLAMP: limits the quoted original to one line at %s text size, with or without a source link', size => {
   for (const onPress of [undefined, vi.fn()]) {
     let tree: any;
     act(() => { tree = create(<TextSizeContext.Provider value={size}>
@@ -23,7 +23,7 @@ it.each<TextSize>(['small', 'medium', 'large'])('QUOTE-CLAMP: limits the quoted 
     </TextSizeContext.Provider>); });
     // Exercise the real grammar T through to the Text host shared by phone and web/desktop.
     const text = tree.root.findByType('Text');
-    expect(text.props.numberOfLines).toBe(2);
+    expect(text.props.numberOfLines).toBe(1);
     expect(text.props.children).toBe(longOriginal);
     if (onPress) {
       const link = tree.root.find((node: any) => node.type === 'YStack' && node.props.testID === 'quote');

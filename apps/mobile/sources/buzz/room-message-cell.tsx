@@ -15,7 +15,6 @@ import { messageContainsBoundary } from './room-new-message-boundary';
 import { arrivalFlashTiming } from './room-arrival-flash';
 import { ledgerDayCaption } from './message-dates';
 import { withLedgerDayCaption } from '@/components/buzz/Ledger';
-import { NewMessagesRule } from '@/ui/screens/transcript/TranscriptMarkers';
 
 export type RoomMessagePresentation = {
   /** Width-class changes must cross the memo boundary to repaint row controls. */
@@ -358,7 +357,6 @@ export function useRoomMessageRenderItem({
   continuedIds,
   precedingMessageById,
   messageById,
-  firstNewMessageId,
   arrivalFlashMessageId = null,
   sourceLandingFlashMessageId = null,
   presentationForMessage,
@@ -371,7 +369,6 @@ export function useRoomMessageRenderItem({
   continuedIds: ReadonlySet<string>;
   precedingMessageById: ReadonlyMap<string, ChatDisplayMessage>;
   messageById: ReadonlyMap<string, ChatDisplayMessage>;
-  firstNewMessageId?: string | null;
   /** The row a completed notification landing just put on screen, or null. */
   arrivalFlashMessageId?: string | null;
   /** The row a settled quote/forward/notification message-source jump just centered, or null. */
@@ -395,9 +392,7 @@ export function useRoomMessageRenderItem({
           {...presentationForMessage?.(item)}
           item={item}
           render={stableRender}
-          startsNewMessages={messageContainsBoundary(item, firstNewMessageId)}
           continued={
-            !messageContainsBoundary(item, firstNewMessageId) &&
             (continuedIds.has(item.id) || Boolean(pending?.continued))
           }
           immediatelyPrecedingMessage={
@@ -412,7 +407,6 @@ export function useRoomMessageRenderItem({
     [
       arrivalFlashMessageId,
       continuedIds,
-      firstNewMessageId,
       messageById,
       precedingMessageById,
       presentationForMessage,
@@ -430,7 +424,6 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
   continued,
   immediatelyPrecedingMessage,
   referencedMessage,
-  startsNewMessages = false,
   arrivalFlashing = false,
   landingMessageId,
   sourceLandingFlashing = Boolean(landingMessageId),
@@ -446,7 +439,6 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
   continued: boolean;
   immediatelyPrecedingMessage?: ChatDisplayMessage;
   referencedMessage?: ChatDisplayMessage;
-  startsNewMessages?: boolean;
   arrivalFlashing?: boolean;
   landingMessageId?: string;
   sourceLandingFlashing?: boolean;
@@ -456,7 +448,6 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
       flashing={arrivalFlashing || sourceLandingFlashing}
       tint={sourceLandingFlashing ? 'brass' : 'pointer'}
     >
-      {startsNewMessages && <NewMessagesRule />}
       {render(item, {
         landingMessageId,
         continued,

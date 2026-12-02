@@ -320,7 +320,7 @@ describe('RoomMessageCell', () => {
     expect(renderer.root.findByType('message-row' as any).props.id).toBe('later');
   });
 
-  it('places the first-new divider on the exact boundary row', () => {
+  it('shows a boundary row without an unread divider', () => {
     const message: ChatDisplayMessage = {
       id: 'host',
       text: 'New fact',
@@ -337,7 +337,6 @@ describe('RoomMessageCell', () => {
           item: message,
           render,
           continued: false,
-          startsNewMessages: true,
         }),
       );
     });
@@ -347,7 +346,7 @@ describe('RoomMessageCell', () => {
         (node: { type: unknown; props: Record<string, unknown> }) =>
           node.type === 'new-messages-rule' && node.props.testID === 'new-messages-divider',
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(renderer.root.findByType('message-row' as any).props.id).toBe('host');
   });
 

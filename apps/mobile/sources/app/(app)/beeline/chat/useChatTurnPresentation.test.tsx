@@ -48,7 +48,6 @@ vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   };
 });
 vi.mock('@/buzz/use-new-message-control', () => ({
-  useUnreadLineControl: () => ({ dividerMessageId: null, retire: noop }),
   useNewMessageControl: () => ({
     unreadCount: 0, newestJumpDiscShown: false, hasObservedVisibility: false,
     observeTailPinned: noop, observeVisibleMessages: noop,
@@ -70,7 +69,6 @@ vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCar
 vi.mock('./chat-surface-values', () => ({
   INITIAL_CORNER_MESSAGE_WINDOW: 30,
   INITIAL_MESSAGE_WINDOW: 30,
-  PHONE_FIRST_RENDER_ROWS: 16,
   TAIL_PIN_THRESHOLD: 32,
   knownAgentPubkeysFor: () => new Set(),
 }));

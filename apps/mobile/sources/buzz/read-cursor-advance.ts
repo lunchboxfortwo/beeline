@@ -158,7 +158,9 @@ export class ReadCursorAdvancer {
   observe(
     chronological: readonly ChatDisplayMessage[],
     visible: readonly ChatDisplayMessage[],
+    caughtUp = false,
   ): void {
+    if (this.#suspended && caughtUp) this.resume();
     if (this.#suspended) return;
     const candidate = newestVisibleMessageId(chronological, visible);
     if (!candidate || !this.#advances(chronological, candidate)) return;
@@ -186,6 +188,12 @@ export class ReadCursorAdvancer {
     this.#pending = null;
     this.#published = target;
     this.publish(target);
+  }
+
+  openAt(messageId: string): void {
+    if (this.#suspended) return;
+    this.#pending = messageId;
+    this.flush();
   }
 
   /** A client becoming available must not shorten an active viewport debounce. */
