@@ -198,19 +198,27 @@ export function useFilePaging<F extends { url: string }>(initial: F | undefined,
     return { file, index, count: files?.length ?? 1, paged: Boolean(files), step };
 }
 
+/** The spoken place of a file in its message: “Photo 2 of 5”. */
+function positionLabel(index: number, count: number, noun: 'photo' | 'file') {
+    const label = `${noun === 'photo' ? 'Photo' : 'File'} ${index + 1} of ${count}`;
+    return { accessible: true, 'aria-label': label, accessibilityLabel: label, accessibilityLiveRegion: 'polite' as const };
+}
+
 /** “2 of 5” at the header's end: where this file sits in its message. */
 export function ViewerPosition({ index, count, noun }: { index: number; count: number; noun: 'photo' | 'file' }) {
-    const label = `${noun === 'photo' ? 'Photo' : 'File'} ${index + 1} of ${count}`;
+    const { accessible: _accessible, ...label } = positionLabel(index, count, noun);
     return (
-        <T v="code" aria-label={label} accessibilityLabel={label} accessibilityLiveRegion="polite" testID="artifact-viewer-photo-position">
+        <T v="code" {...label} testID="artifact-viewer-photo-position">
             {`${index + 1} of ${count}`}
         </T>
     );
 }
 
 /** The pager under the body: previous, one dot per file, next. */
-export function ViewerPager({ index, count, noun, onPrevious, onNext, safeBottom = false, onHeight }: {
+export function ViewerPager({ index, count, noun, onPrevious, onNext, safeBottom = false, announcePosition = false, onHeight }: {
     index: number; count: number; noun: 'photo' | 'file'; onPrevious: () => void; onNext: () => void;
+    /** Phone viewers have no header position, so the dots speak it to a screen reader. */
+    announcePosition?: boolean;
     /** Phone viewers run to the screen edge, so the pager clears the system navigation bar. */
     safeBottom?: boolean;
     /** Reports the pager's full height so floating controls can sit above it. */
@@ -221,7 +229,8 @@ export function ViewerPager({ index, count, noun, onPrevious, onNext, safeBottom
             <Separator borderColor="stroke" />
             <XStack paddingHorizontal="3" paddingVertical="1" alignItems="center" justifyContent="space-between" backgroundColor="canvas" testID="artifact-viewer-pager">
                 <Btn kind="icon" label={`Previous ${noun}`} onPress={onPrevious} testID="artifact-viewer-photo-previous"><Glyph icon={ChevronLeft} color="ink" /></Btn>
-                <XStack flexShrink={1} flexWrap="wrap" justifyContent="center" gap="2" importantForAccessibility="no-hide-descendants" aria-hidden>
+                <XStack flexShrink={1} flexWrap="wrap" justifyContent="center" gap="2"
+                    {...(announcePosition ? positionLabel(index, count, noun) : { importantForAccessibility: 'no-hide-descendants', 'aria-hidden': true })}>
                     {Array.from({ length: count }, (_, dot) => (
                         <YStack key={dot} width={6} height={6} borderRadius="full"
                             // The accent, as the stacked mock: brass in Brass, neutral in Stone.

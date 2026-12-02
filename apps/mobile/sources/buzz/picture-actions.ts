@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
-import { Platform } from 'react-native';
+import { Platform, Share } from 'react-native';
 import { MMKV } from 'react-native-mmkv';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 
@@ -170,7 +170,7 @@ export async function downloadArtifact(attachment: AttachmentReference): Promise
       return { outcome: 'saved' };
     }
     const cached = await artifactLocalUri(attachment);
-    const { Directory, File, Paths } = await import('expo-file-system');
+    const { File } = await import('expo-file-system');
     const name = downloadFileName(attachment);
     const mimeType = attachment.mimeType || 'application/octet-stream';
     const source = new File(cached);
@@ -182,24 +182,67 @@ export async function downloadArtifact(attachment: AttachmentReference): Promise
       Modal.alert('Download unavailable', 'This device cannot save files from the app.');
       return { outcome: 'unavailable' };
     }
-    // A private folder per download, so two files with one name never collide
-    // and the whole copy is removed once the sheet closes.
-    const folder = new Directory(Paths.cache, 'downloads', `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
-    try {
-      folder.create({ intermediates: true });
-      const copy = new File(folder, name);
-      source.copy(copy);
-      await Sharing.shareAsync(copy.uri, {
-        dialogTitle: `Save ${attachment.title ?? attachment.name}`,
-        mimeType,
-      });
-    } finally {
-      try { folder.delete(); } catch { /* already gone */ }
-    }
+    await shareNamedCopy(source, attachment, `Save ${attachment.title ?? attachment.name}`);
     return { outcome: 'shared' };
   } catch {
     Modal.alert('Could not download file', 'The file could not be downloaded. Try again.');
     return { outcome: 'failed' };
+  }
+}
+
+/**
+ * Hands the system share sheet a copy named after the file, never the byte
+ * cache's own `<key>.<fmt>` file. A private folder per share keeps two files
+ * with one name apart, and the whole copy is removed once the sheet closes.
+ */
+async function shareNamedCopy(
+  source: import('expo-file-system').File,
+  attachment: AttachmentReference,
+  dialogTitle: string,
+): Promise<void> {
+  const { Directory, File, Paths } = await import('expo-file-system');
+  const folder = new Directory(Paths.cache, 'downloads', `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+  try {
+    folder.create({ intermediates: true });
+    const copy = new File(folder, downloadFileName(attachment));
+    source.copy(copy);
+    await Sharing.shareAsync(copy.uri, {
+      dialogTitle,
+      mimeType: attachment.mimeType || 'application/octet-stream',
+    });
+  } finally {
+    try { folder.delete(); } catch { /* already gone */ }
+  }
+}
+
+/**
+ * Phone viewer Share for a file (image, PDF, SVG, page, no-preview file): the
+ * system share sheet with the file itself, so Files, Drive or a chat app can
+ * take it.
+ */
+export async function shareArtifactFile(attachment: AttachmentReference): Promise<void> {
+  try {
+    if (!(await Sharing.isAvailableAsync())) {
+      Modal.alert('Sharing unavailable', 'This device cannot share files from the app.');
+      return;
+    }
+    const { File } = await import('expo-file-system');
+    const source = new File(await artifactLocalUri(attachment));
+    await shareNamedCopy(source, attachment, `Share ${attachment.title ?? attachment.name}`);
+  } catch {
+    Modal.alert('Could not share file', 'The file could not be shared. Try again.');
+  }
+}
+
+/**
+ * Phone viewer Share for code and text: the system share sheet with the
+ * content as text, so the sheet offers Copy alongside apps that take text.
+ */
+export async function shareArtifactText(title: string, read: () => Promise<string>): Promise<void> {
+  try {
+    await Share.share({ message: await read(), title });
+  } catch {
+    Modal.alert('Could not share text', 'The text could not be shared. Try again.');
   }
 }
 

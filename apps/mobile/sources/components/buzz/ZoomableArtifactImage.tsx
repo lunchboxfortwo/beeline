@@ -9,6 +9,8 @@ import { ZoomBar } from '@/ui/screens/viewers/ViewerChrome';
 import {
   MAX_IMAGE_ZOOM,
   clampImageZoom,
+  createDoubleTapDetector,
+  toggleDoubleTapZoom,
   zoomImageAt,
   type ImageFrame,
   type ImageZoom,
@@ -59,6 +61,11 @@ export function ZoomableArtifactImage({
     };
   }
   const liveRef = useRef(true);
+  // Phones zoom by pinch and double-tap; web and desktop keep the zoom bar.
+  const phone = Platform.OS === 'ios' || Platform.OS === 'android';
+  const doubleTapRef = useRef(createDoubleTapDetector());
+  const viewportRef = useRef<{ measureInWindow?: (done: (x: number, y: number) => void) => void } | null>(null);
+  const originRef = useRef<{ x: number; y: number } | null>(null);
   const setImageZoom = (next: ImageZoom) => {
     zoomRef.current = next;
     setZoom(next);
@@ -209,6 +216,38 @@ export function ZoomableArtifactImage({
     }),
   ).current;
 
+  type TouchEvent = {
+    nativeEvent: {
+      touches?: readonly unknown[];
+      changedTouches?: readonly { pageX: number; pageY: number }[];
+      pageX?: number;
+      pageY?: number;
+    };
+  };
+  const tapPoint = (event: TouchEvent) => {
+    const native = event.nativeEvent;
+    const changed = native.changedTouches?.[0];
+    return { x: native.pageX ?? changed?.pageX ?? 0, y: native.pageY ?? changed?.pageY ?? 0, at: Date.now() };
+  };
+  const doubleTap = {
+    onTouchStart: (event: TouchEvent) => {
+      doubleTapRef.current.start(event.nativeEvent.touches?.length ?? 1, tapPoint(event));
+    },
+    onTouchEnd: (event: TouchEvent) => {
+      const point = tapPoint(event);
+      if (!doubleTapRef.current.end(event.nativeEvent.touches?.length ?? 0, point)) return;
+      const { width, height } = frameRef.current;
+      const origin = originRef.current;
+      // Zoom about the tapped point when the viewport's place on screen is known.
+      const focal = origin
+        ? { x: point.x - origin.x - width / 2, y: point.y - origin.y - height / 2 }
+        : center();
+      swipeRef.current = false;
+      setImageZoom(toggleDoubleTapZoom(zoomRef.current, focal, frameRef.current));
+    },
+    onTouchCancel: () => doubleTapRef.current.cancel(),
+  };
+
   const wheel = (event: {
     preventDefault(): void;
     nativeEvent: { deltaY: number; offsetX?: number; offsetY?: number };
@@ -235,12 +274,15 @@ export function ZoomableArtifactImage({
         flex={1}
         overflow="hidden"
         touchAction={Platform.OS === 'web' ? 'none' : undefined}
+        ref={viewportRef as never}
         onLayout={(event) => {
           frameRef.current = { ...frameRef.current, ...event.nativeEvent.layout };
           setImageZoom(clampImageZoom(zoomRef.current, frameRef.current));
+          viewportRef.current?.measureInWindow?.((x, y) => { originRef.current = { x, y }; });
         }}
         testID={`${testIDPrefix}-image-viewport`}
         {...(gesture.panHandlers as object)}
+        {...(phone ? (doubleTap as object) : {})}
         {...(Platform.OS === 'web' ? ({ onWheel: wheel } as object) : {})}
       >
         <YStack
@@ -285,14 +327,16 @@ export function ZoomableArtifactImage({
           />
         </YStack>
       </YStack>
-      <ZoomBar
-        scale={zoom.scale}
-        canZoomIn={zoom.scale < MAX_IMAGE_ZOOM}
-        onZoomOut={() => step(1 / 1.5)}
-        onZoomIn={() => step(1.5)}
-        onReset={() => setImageZoom({ scale: 1, x: 0, y: 0 })}
-        testIDPrefix={testIDPrefix}
-      />
+      {phone ? null : (
+        <ZoomBar
+          scale={zoom.scale}
+          canZoomIn={zoom.scale < MAX_IMAGE_ZOOM}
+          onZoomOut={() => step(1 / 1.5)}
+          onZoomIn={() => step(1.5)}
+          onReset={() => setImageZoom({ scale: 1, x: 0, y: 0 })}
+          testIDPrefix={testIDPrefix}
+        />
+      )}
     </YStack>
   );
 }
