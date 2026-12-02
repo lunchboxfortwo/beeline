@@ -1,10 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { buildBwrapArgv } from './bwrap-sandbox.js';
 
 it('mounts the short TMPDIR as a real directory and reaches a bridge started afterward', () => {
+  const bwrapPath = 'bwrap';
+  const native = /^\s+--tmp-overlay\s/m.test(spawnSync(bwrapPath, ['--help'], { encoding: 'utf8' }).stdout ?? '');
   // Give the fixture its own /var/tmp so it can create the short link even
   // when Vitest itself is running in a read-only Beeline sandbox.
-  const result = spawnSync('/usr/bin/bwrap', [
+  const result = spawnSync(bwrapPath, [
     '--bind', '/', '/', '--dev-bind', '/dev', '/dev',
     '--tmpfs', '/var/tmp', '--tmpfs', '/mnt',
     '--setenv', 'XDG_STATE_HOME', '/mnt/' + 'long-state-directory/'.repeat(6), '--',
@@ -29,7 +35,7 @@ it('mounts the short TMPDIR as a real directory and reaches a bridge started aft
       assert(bridgeSocket.startsWith('/var/tmp/'));
       assert.equal(existsSync(dirname(bridgeSocket)), false);
       const command = wrapAgentCommand({
-        bwrapPath: '/usr/bin/bwrap',
+        bwrapPath: ${JSON.stringify(bwrapPath)},
         spec: { mode: 'readonly', cwd: process.cwd(), tmpDir },
         command: process.execPath,
         args: ['-e', \`
@@ -50,6 +56,8 @@ it('mounts the short TMPDIR as a real directory and reaches a bridge started aft
           console.log('sandbox ready');
         \`, bridgeSocket],
       });
+      assert.equal(command.args.includes('--tmp-overlay'), ${native});
+      assert.equal(command.args.includes('beeline-mountpoints'), ${!native});
       const sandbox = spawn(command.command, command.args, {
         env: { ...process.env, TMPDIR: tmpDir },
         stdio: ['pipe', 'pipe', 'inherit'],
@@ -76,4 +84,55 @@ it('mounts the short TMPDIR as a real directory and reaches a bridge started aft
     `,
   ], { encoding: 'utf8', timeout: 10000 });
   expect(result.status, result.stderr).toBe(0);
+});
+
+it.each(['native', 'outer', 'fallback'] as const)('builds %s argv with existing credential masks', (mode) => {
+  const root = mkdtempSync(join(tmpdir(), 'beeline-bwrap-argv-'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const bwrapPath = join(root, 'bwrap');
+    writeFileSync(bwrapPath, [
+      '#!/bin/sh',
+      `if [ "$1" = --help ]; then echo '${mode === 'native' ? '  --tmp-overlay DEST' : 'legacy bwrap'}'; exit 0; fi`,
+      `exit ${mode === 'outer' ? 0 : 32}`,
+    ].join('\n'), { mode: 0o700 });
+    const scratch = { path: '/var/tmp/beeline-0123456789ab', source: '/mnt/scratch' };
+    const missing = '/var/tmp/absent-mask';
+    const file = '/var/tmp/existing-file';
+    const directory = '/var/tmp/existing-dir';
+    const command = buildBwrapArgv({
+      bwrapPath,
+      cwd: '/var/tmp',
+      command: '/usr/bin/true',
+      plan: {
+        scratchAlias: scratch,
+        readOnly: [],
+        writable: [scratch.source],
+        masks: [
+          { path: missing, kind: 'dir', create: true },
+          { path: file, kind: 'file' },
+          { path: directory, kind: 'dir' },
+        ],
+      },
+    });
+    const argv = command.args.join('\n');
+    expect(argv).toContain(`--ro-bind\n/dev/null\n${file}\n`);
+    expect(argv).toContain(`--tmpfs\n${directory}\n`);
+    expect(argv).toContain(`--bind-try\n${scratch.source}\n${scratch.source}\n`);
+    expect(command.args.includes('--tmp-overlay')).toBe(mode === 'native');
+    expect(command.args.includes('beeline-mountpoints')).toBe(mode === 'outer');
+    expect(command.args.includes(scratch.path)).toBe(mode !== 'fallback');
+    expect(argv.includes(`--tmpfs\n${missing}\n`)).toBe(mode !== 'fallback');
+    if (mode === 'fallback') {
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        `[body] sandbox skipped mountpoints ${JSON.stringify([missing, scratch.path])}`,
+      );
+    } else {
+      expect(warn).not.toHaveBeenCalled();
+    }
+  } finally {
+    warn.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -133,6 +133,89 @@ let finished=false;const watcher=fs.watch(${JSON.stringify(root)},(_event,name)=
   },
 );
 
+it('runs an approved Room command when the legacy mount is denied', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'beeline-grant-mounts-'));
+  const bwrapPath = join(root, 'legacy-bwrap');
+  const ambientFile = join(root, 'ambient-file');
+  const createdAfterPlan = join(root, 'new-file');
+  const missing = join(root, 'missing-dir');
+  const script = `
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    assert.equal(fs.lstatSync(${JSON.stringify(ambientFile)}).isCharacterDevice(), true);
+    assert.equal(fs.lstatSync(${JSON.stringify(createdAfterPlan)}).isCharacterDevice(), true);
+    assert.equal(fs.existsSync(${JSON.stringify(missing)}), false);
+    console.log('approved command ran');
+  `;
+  const argv = ['node', '-e', script];
+  const target = JSON.stringify({ argv });
+  const env = { PATH: process.env.PATH, HOME: root };
+  const grant = {
+    grantId: 'approved',
+    workspaceId: 'workspace',
+    kind: 'command',
+    target,
+    status: 'approved',
+    requestedBy: 'owner',
+    script: readGrantScript(parseCommandGrantTarget(target), {
+      roomId: 'room',
+      scriptRoots: [root],
+      scriptEnv: env,
+      execute: async () => ({}),
+    }),
+  };
+  const runner = new GrantCommandRunner({
+    agentId: 'agent',
+    env,
+    api: {
+      execute: async (name: string) => name === 'listTurnAgentGrants' ? { grants: [grant] } : {},
+    } as never,
+  });
+  runner.register('room', {
+    workspaceId: 'workspace',
+    cwd: root,
+    turn: () => ({ requestId: 'request' }),
+    writePolicy: () => ({
+      surface: 'room',
+      bwrapPath,
+      maskPaths: [
+        { path: ambientFile, kind: 'file' },
+        { path: createdAfterPlan, kind: 'dir', create: true },
+        { path: missing, kind: 'dir', create: true },
+      ],
+    }),
+  });
+  const server = new GrantRunnerServer(runner);
+  try {
+    await writeFile(bwrapPath, [
+      '#!/bin/sh',
+      'if [ "$1" = "--help" ]; then echo "legacy bubblewrap"; exit 0; fi',
+      'for arg do',
+      '  if [ "$arg" = "beeline-mountpoints" ]; then',
+      '    echo "mount: /dev/shm/beeline-masks/0/lower: permission denied" >&2',
+      '    exit 32',
+      '  fi',
+      'done',
+      'exec bwrap "$@"',
+    ].join('\n'), { mode: 0o755 });
+    await writeFile(ambientFile, 'synthetic credential');
+    await writeFile(createdAfterPlan, 'synthetic credential');
+    const endpoint = await server.start();
+    const outcome = await sessionToolRequest('/run', { roomId: 'room', argv }, undefined, {
+      BEELINE_GRANT_RUNNER_URL: endpoint.url,
+      BEELINE_GRANT_RUNNER_TOKEN: endpoint.token,
+    });
+    expect(outcome).toMatchObject({
+      grantId: 'approved',
+      exitCode: 0,
+      output: expect.stringMatching(/^approved command ran\s*$/),
+    });
+  } finally {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it.each(['/session', '/workspace'])(
   'sends response headers while %s work is still pending',
   async (route) => {
