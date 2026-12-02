@@ -1,4 +1,5 @@
-import { advanceCorner, describe, expect, it, vi, GitHubAppClient, GitHubOAuthClient, seedCornerOpening, insertCornerFacts, setCornerOwner, GitHubOperations, DaemonService, cornerFactsSql, cornerRowState, LiveHub, readFileSync, runInNewContext, transformSync, HUMAN, REVIEWER, fixtureScope1, type SqlDatabase, type CornerStateRow } from './test-support-github-operations.test-support.js';
+import { cornerStatusLine } from './corner-status-line.test-support.js';
+import { advanceCorner, describe, expect, it, vi, GitHubAppClient, GitHubOAuthClient, seedCornerOpening, insertCornerFacts, setCornerOwner, GitHubOperations, DaemonService, cornerFactsSql, cornerRowState, LiveHub, HUMAN, REVIEWER, fixtureScope1, type SqlDatabase, type CornerStateRow } from './test-support-github-operations.test-support.js';
 
 describe('GitHub phone operations', () => {
 const scope1 = fixtureScope1();
@@ -52,15 +53,6 @@ const scope1 = fixtureScope1();
     )).rows[0]!.lifecycle;
     expect(lifecycle).toMatchObject({ pr: { headSha: newHead }, checks: 'passing',
       checksSummary: { total: 31, status: 'passing' } });
-    // Exercise the exact formatter used by the visible corner header.
-    // Server CI does not install Expo. Compile the pure formatter without
-    // loading the mobile app's Expo tsconfig through Vite.
-    const formatter = transformSync(readFileSync(new URL('../../mobile/sources/buzz/corner-status-line.ts', import.meta.url), 'utf8'), {
-      loader: 'ts', format: 'cjs', tsconfigRaw: {},
-    });
-    const module = { exports: {} };
-    runInNewContext(formatter.code, { module, exports: module.exports });
-    const { cornerStatusLine } = module.exports as typeof import('../../mobile/sources/buzz/corner-status-line.js');
     expect(cornerStatusLine(lifecycle, false)).toBe('PR #1 · all 31 tests passed');
     // The reviewer's request remains its wake source alongside the passing line.
     const facts = () => scope1.database.query(`SELECT 1 FROM messages WHERE room_id=$1

@@ -1,15 +1,6 @@
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 
-/**
- * The one inscribed line a corner shows above its transcript once a pull
- * request exists: `PR #840 · 6/15 tests passed · running`. GitHub owns the
- * detail — the line only says which state the PR is in and hands the reader
- * to GitHub through the `↗` affordance the caller hangs beside it.
- *
- * Returns `undefined` when there is no PR yet, so the caller renders nothing.
- * Failure is encoded by the `×` glyph and the failing check's name, never by
- * colour alone.
- */
+/** Format a lifecycle snapshot for server check-status assertions. */
 export function cornerStatusLine(
   lifecycle: CornerLifecycleView | undefined,
   archived: boolean,

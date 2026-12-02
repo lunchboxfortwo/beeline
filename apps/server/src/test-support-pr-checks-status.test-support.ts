@@ -1,9 +1,6 @@
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
-import type { readFileSync } from 'node:fs';
 
-import type { runInNewContext } from 'node:vm';
 
-import { transformSync } from 'esbuild';
 
 import { cornerFeatureBranch } from './corner-branch.js';
 
@@ -419,9 +416,6 @@ return {
 finishPrTurn,
 };
 }
-export { readFileSync } from 'node:fs';
-export { runInNewContext } from 'node:vm';
-export { transformSync } from 'esbuild';
 export { cornerFeatureBranch } from './corner-branch.js';
 export { spawn } from 'node:child_process';
 export { createServer } from 'node:http';
