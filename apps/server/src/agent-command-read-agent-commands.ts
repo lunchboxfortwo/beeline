@@ -68,7 +68,8 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
     selected_model: string | null; selected_effort: string | null; fast_mode: boolean | null;
     review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
     thread_role: 'implementer' | 'reviewer' | null; thread_implementer_handle: string | null;
-    thread_reviewer_handle: string | null; review_pr_number: number | null; review_head_sha: string | null }>(
+    thread_reviewer_handle: string | null; review_pr_number: number | null; review_head_sha: string | null;
+    review_brief_revision: number | null }>(
     `WITH queued AS MATERIALIZED (
        SELECT * FROM agent_commands WHERE agent_id=$1 AND ($2::text IS NULL OR room_id::text=$2) AND state='pending' AND action<>'restart'
      ), obsolete AS MATERIALIZED (
@@ -124,6 +125,8 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
        beeline_workspace_handle(thread.reviewer_id,thread.workspace_id) thread_reviewer_handle,
        CASE WHEN item.reason='corner_review_dispatch' THEN (corner_cache.lifecycle->'pr'->>'number')::int END review_pr_number,
        CASE WHEN item.reason='corner_review_dispatch' THEN NULLIF(corner_cache.lifecycle->'pr'->>'headSha','') END review_head_sha,
+       CASE WHEN item.reason='corner_review_dispatch' THEN
+         (SELECT max(revision)::int FROM corner_brief_revisions WHERE corner_id=item.room_id) END review_brief_revision,
        CASE WHEN item.created_at<=connection.connected_at THEN
          EXTRACT(EPOCH FROM connection.connected_at-connection.offline_since)::double precision END offline_seconds
      FROM queued item
@@ -275,6 +278,24 @@ async function readBatchedOpenBacklogTasks(
   return result;
 }
 
+/** This agent's role in the thread and, on a reviewer's review wake, its exact review target. */
+function threadRoleCommand(item: {
+  thread_role: 'implementer' | 'reviewer' | null; thread_implementer_handle: string | null; thread_reviewer_handle: string | null;
+  review_pr_number: number | null; review_head_sha: string | null; review_brief_revision: number | null;
+}): Pick<AgentCommand, 'threadRole'> {
+  if (!item.thread_role) return {};
+  const review = item.thread_role === 'reviewer' && item.review_pr_number && item.review_head_sha
+    ? { pullRequestNumber: item.review_pr_number, headSha: item.review_head_sha,
+        ...(item.review_brief_revision ? { briefRevision: item.review_brief_revision } : {}) }
+    : undefined;
+  return { threadRole: {
+    role: item.thread_role,
+    ...(item.thread_implementer_handle ? { implementerHandle: item.thread_implementer_handle } : {}),
+    ...(item.thread_reviewer_handle ? { reviewerHandle: item.thread_reviewer_handle } : {}),
+    ...(review ? { review } : {}),
+  } };
+}
+
 /** Every current pending item in one agent's queue, in append order.
  * Membership belongs to insertion and publication; accepted requests stay owed. */
 export async function readAgentCommands(
@@ -328,13 +349,7 @@ export async function readAgentCommands(
         ...(item.return_room_name ? { returnRoomName: item.return_room_name } : {}),
         ...(item.parent_room_id ? {parentRoomId:item.parent_room_id} : {}),
         ...(item.observed_head_sha ? { observedHeadSha: item.observed_head_sha } : {}),
-        ...(item.thread_role ? { threadRole: {
-          role: item.thread_role,
-          ...(item.thread_implementer_handle ? { implementerHandle: item.thread_implementer_handle } : {}),
-          ...(item.thread_reviewer_handle ? { reviewerHandle: item.thread_reviewer_handle } : {}),
-          ...(item.thread_role === 'reviewer' && item.review_pr_number && item.review_head_sha
-            ? { review: { pullRequestNumber: item.review_pr_number, headSha: item.review_head_sha } } : {}),
-        } } : {}),
+        ...threadRoleCommand(item),
         ...(requiresAuthoritativeFetch ? { requiresAuthoritativeFetch: true } : {}),
         agentId: item.agent_id, createdAt, sourceMessageId: source.id,
         from: source.route?.from ?? item.private_payload?.route?.from ?? {agent:source.authorId,

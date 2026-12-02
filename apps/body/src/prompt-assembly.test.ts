@@ -890,9 +890,9 @@ const scope9 = fixtureScope9();
       turnRequestId: 'cmd', action: 'input', reason, rootCommandId: 'cmd', rootSourceMessageId: 'msg', agentDepth: 0,
       createdAt: 1, ...(threadRole ? { threadRole } : {}),
       source: { id: 'msg', authorId: 'system', type: 'system', body: 'Checks: passing', createdAt: 1, attachments: [] },
-    } as AgentCommand, { names: new Map(), briefRevision: 3 });
+    } as AgentCommand, { names: new Map() });
     const reviewer = wake({ role: 'reviewer', implementerHandle: 'ruby', reviewerHandle: 'speedy',
-      review: { pullRequestNumber: 375, headSha: head } });
+      review: { pullRequestNumber: 375, headSha: head, briefRevision: 3 } });
     expect(reviewer).toContain('In this thread you are the reviewer; @ruby is the implementer.');
     expect(reviewer).toContain(`Review PR 375 at ${head} against brief revision 3 with beeline-review.`);
     expect(reviewer).toContain('approve_merge');

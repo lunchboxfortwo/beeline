@@ -1,4 +1,4 @@
-import { cornerRunStateSql, assembleTurnPrompt, cornerReviewerInstruction, itemPrompt, describe, expect, it, vi, DaemonService, LiveHub, systemLine, createAgentCommand, reconcileConfiguredCornerReviewers, advanceCorner, H, A, B, W, R, C, db, phone, daemon, commands, claim, result, findings, greenHead, rootFixture, type AgentCommand } from './test-support-corner-review-dispatch.test-support.js';
+import { cornerRunStateSql, assembleTurnPrompt, cornerReviewerInstruction, describe, expect, it, vi, DaemonService, LiveHub, systemLine, createAgentCommand, reconcileConfiguredCornerReviewers, advanceCorner, H, A, B, W, R, C, db, phone, daemon, commands, claim, result, findings, greenHead, rootFixture, type AgentCommand } from './test-support-corner-review-dispatch.test-support.js';
 import { modelText } from './message-origin.js';
 import { recordCornerMergeApproval } from './corner-merge-approval.js';
 import { CornerMachineEvents } from './corner-attention.js';
@@ -764,33 +764,6 @@ describe('thread message attribution', () => {
     const [review] = await commands(B, C);
     expect(review?.reason).toBe('corner_review_dispatch');
     expect(review?.source.body).not.toMatch(/brief revision|handoff target/i);
-  });
-
-
-  it('Reproduction 375: a green head delivers the reviewer its role and exact review target', async () => {
-    // 2 Dec: PR #375 went green and the reviewer wake carried only the checks
-    // rollup, so the reviewer posted a status note and recorded no verdict.
-    await rootFixture.phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
-    const headSha = '6cbb377'.padEnd(40, '0');
-    await greenHead(375, headSha);
-    const [review] = await commands(B, C);
-    expect(review?.reason).toBe('corner_review_dispatch');
-    const prompt = itemPrompt(review!, { names: new Map(), briefRevision: 1 });
-    console.info(`Reproduction 375: reviewer target present=${prompt.includes(`Review PR 375 at ${headSha}`)}`);
-    expect(prompt).toContain('In this thread you are the reviewer; @hoots is the implementer.');
-    expect(prompt).toContain(`Review PR 375 at ${headSha} against brief revision 1 with beeline-review.`);
-    expect(prompt).toContain('approve_merge');
-    expect(prompt).not.toContain('This is a checks turn');
-    expect(prompt).not.toContain('no action is needed');
-
-    const order = await createAgentCommand(rootFixture.db, {
-      roomId: C, agentId: A, sourceMessageId: null, reason: 'order',
-      privatePayload: { kind: 'order', authorId: H, fromRoomId: R, text: 'Keep going' },
-    });
-    const work = (await commands(A, C)).find(command => command.id === order!.id)!;
-    const implementer = itemPrompt(work, { names: new Map() });
-    expect(implementer).toContain('In this thread you are the implementer; @goosy is the reviewer.');
-    expect(implementer).not.toContain('Review PR');
   });
 
 

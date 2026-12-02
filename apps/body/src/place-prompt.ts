@@ -5,7 +5,8 @@ import { existsSync } from 'node:fs';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { escapeAntigravitySlashCommands, isAntigravityAcpHarness } from './antigravity-acp.js';
 import { attachmentMarkerLines } from './attachment-delivery.js';
-import { renderMemberTasks, renderMemberThreads, threadRolePrompt, type OpenCornerRow, type OpenTaskRow, type PromptSurface } from './prompt-assembly.js';
+import { threadRolePrompt } from './thread-role-prompt.js';
+import { renderMemberTasks, renderMemberThreads, type OpenCornerRow, type OpenTaskRow, type PromptSurface } from './prompt-assembly.js';
 
 /**
  * Whether this principal may start a turn. Agents are server-validated Room members
@@ -179,8 +180,6 @@ function itemPromptContext(item: AgentCommand, options: {
   tasks?: string;
   /** The session has not received the recent window yet. */
   fresh?: boolean;
-  /** The thread's current brief revision, for a reviewer's review target. */
-  briefRevision?: number;
   asks?: string;
   batched?: boolean;
 }): string {
@@ -211,7 +210,7 @@ function itemPromptContext(item: AgentCommand, options: {
   const framing = [
     ...(options.turnPrefix ? [options.turnPrefix] : []),
     ...(options.notes?.length ? ['Session setup notes:', ...options.notes.map(note => `- ${note}`)] : []),
-    ...(item.threadRole ? [threadRolePrompt(item.threadRole, options.briefRevision)] : []),
+    ...(item.threadRole ? [threadRolePrompt(item.threadRole)] : []),
     ...(!personTag && options.threads ? [options.threads] : []),
     ...(!personTag && options.tasks ? [options.tasks] : []),
   ];
@@ -269,7 +268,6 @@ export function offlineBatchPrompt(items: readonly AgentCommand[], options: Para
     ...framing.map(renderContext),
     ...visible.map((item, index) => itemPromptContext(item, {
       names: options.names, agentCommand: options.agentCommand, fresh: index === 0 && options.fresh, batched: true,
-      ...(options.briefRevision ? { briefRevision: options.briefRevision } : {}),
     })),
     ...(asks ? [renderContext(asks)] : []),
   ].join('\n\n');

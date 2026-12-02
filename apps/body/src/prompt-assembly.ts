@@ -1,5 +1,5 @@
 import { generatedThreadRenamePrompt } from '@beeline/api-contract/daemon';
-import type { AgentCommand, CornerBrief } from '@beeline/api-contract/daemon';
+import type { CornerBrief } from '@beeline/api-contract/daemon';
 import { boundReplyExcerpt,subscriptionActionPrompt,WORKSPACE_CORE_SKILL_SLUG,type RoomInboxResult,type SystemEvent } from '@beeline/api-contract/daemon';
 import { createHash } from 'node:crypto';
 import { ACP_SESSION_MEMORY_MAX_BYTES } from './acp-resource-scope.js';
@@ -216,33 +216,6 @@ export function cornerReviewerInstruction(input: {
   const number = input.pullRequestNumber ?? 'N';
   const headSha = input.headSha ?? '<head sha>';
   return `Review PR ${number} at ${headSha}${input.briefRevision ? ` against brief revision ${input.briefRevision}` : ''} with beeline-review. ${REVIEW_VERDICT_INSTRUCTION} Finish the review and list all blockers with concrete fixes, including every blocker on the first round. For later rounds, read the entire PR, find your last FAIL for this PR and its reviewed head in this thread, and use git diff from that head to the assigned head. Fail only for unresolved prior blockers or regressions introduced since that review; newly found issues in unchanged code are notes, not blockers. Keep notes separate; omit outline ledgers, message IDs and commit hashes from the posted verdict. Obtain live proof in the review Workspace. The server owns merging.`;
-}
-
-/**
- * Which role this agent holds in the thread, said on every thread wake. The
- * server derives the role from the thread's recorded implementer and
- * configured reviewer; an agent that is both gets the implementer role.
- * A reviewer's review wake also names the exact PR and head to review, read
- * when the queue was delivered.
- */
-export function threadRolePrompt(
-  threadRole: AgentCommand['threadRole'],
-  briefRevision?: number,
-): string {
-  if (!threadRole) return '';
-  const handle = (value?: string) => `@${value!.replace(/^@/, '')}`;
-  const line = threadRole.role === 'implementer'
-    ? `In this thread you are the implementer${threadRole.reviewerHandle ? `; ${handle(threadRole.reviewerHandle)} is the reviewer` : ''}.`
-    : `In this thread you are the reviewer${threadRole.implementerHandle ? `; ${handle(threadRole.implementerHandle)} is the implementer` : ''}.`;
-  const review = threadRole.role === 'reviewer' && threadRole.review
-    ? cornerReviewerInstruction({
-        isReviewer: true,
-        pullRequestNumber: threadRole.review.pullRequestNumber,
-        headSha: threadRole.review.headSha,
-        ...(briefRevision ? { briefRevision } : {}),
-      })
-    : undefined;
-  return [line, review].filter(Boolean).join('\n');
 }
 
 /**

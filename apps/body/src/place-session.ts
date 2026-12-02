@@ -854,7 +854,6 @@ export class PlaceSession {
       threads: memberThreads(this.surface, this.resources.threadsForDelivery(batch.length ? batch : [item]), this.options),
       tasks: memberTasks(this.surface, this.resources.tasksForDelivery(batch.length ? batch : [item])),
       fresh: !this.windowDelivered,
-      briefRevision: this.resources.context.restore?.brief?.revision,
     };
     this.windowDelivered = true;
     const prompt =
