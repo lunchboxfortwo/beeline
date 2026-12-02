@@ -900,11 +900,6 @@
     "apps/server/src/database-lock-diagnostics.ts": {
       "maxCrammedLines": 6
     },
-    "apps/server/src/database-migrate.ts": {
-      "maxLines": 735,
-      "maxStatements": 298,
-      "maxCrammedLines": 1
-    },
     "apps/server/src/database-schema-agent-grants.ts": {
       "maxLines": 617,
       "maxStatements": 2
@@ -914,11 +909,11 @@
       "maxStatements": 2
     },
     "apps/server/src/database-schema-institutional-memory-items.ts": {
-      "maxLines": 637,
+      "maxLines": 636,
       "maxStatements": 2
     },
     "apps/server/src/database-schema-workflow-backfills.ts": {
-      "maxLines": 652,
+      "maxLines": 647,
       "maxStatements": 3
     },
     "apps/server/src/database.ts": {
@@ -988,7 +983,7 @@
       "maxCrammedLines": 1
     },
     "apps/server/src/migration-steps.ts": {
-      "maxCrammedLines": 9
+      "maxCrammedLines": 6
     },
     "apps/server/src/migrations/artifact-byte-metadata.ts": {
       "maxCrammedLines": 1
