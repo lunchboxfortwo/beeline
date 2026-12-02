@@ -1,5 +1,6 @@
 import { harnessApprovalIntent } from '@beeline/api-contract/phone';
 import { agentMessageChunkText } from './acp-stderr-tail-max-chars.js';
+import { acpProviderTurnError } from './provider-turn-error.js';
 import { ANTIGRAVITY_WAIT_INSTRUCTION, isAntigravityAcpHarness } from './antigravity-acp.js';
 import {
   AcpClient,
@@ -122,7 +123,7 @@ export function acpClientHandleMessage(ctx: AcpClient, msg: Record<string, unkno
     if (!p) return;
     ctx.pending.delete(n);
     if (msg.error) {
-      const err = msg.error as { code?: number; message?: string; data?: { details?: unknown } };
+      const err = msg.error as Parameters<typeof acpProviderTurnError>[0];
       const details =
         typeof err.data?.details === 'string' && err.data.details.trim()
           ? err.data.details.replace(/\s+/g, ' ').trim()
@@ -135,6 +136,7 @@ export function acpClientHandleMessage(ctx: AcpClient, msg: Record<string, unkno
         new AcpRequestError(
           err.code,
           `ACP error ${err.code}: ${err.message}${extra ? `; ${extra}` : ''}`,
+          p.sessionId ? acpProviderTurnError(err) : undefined,
         ),
       );
     } else {

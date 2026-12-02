@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { afterEach, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
@@ -101,7 +102,7 @@ it('a Pi person tag omits unrelated thread work and gets its session rules once'
 });
 
 // BEELINE_TEST_BUILT=1 runs the same fixture against the compiled helper and server.
-it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helper disconnect'])('settles a failed Pi invocation with %s', async (scenario) => {
+it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty output', 'harness exit', 'helper disconnect'])('settles a failed invocation with %s', async (scenario) => {
   const built = process.env.BEELINE_TEST_BUILT === '1';
   const [
     { readAgentCommands }, { ConnectionPresence }, { DaemonService }, { LiveHub }, { PhoneService },
@@ -128,21 +129,54 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helpe
   roots.push(root);
   const db = await migratedDatabase();
   const workspaceId = randomUUID(), parentId = randomUUID(), human = 'a'.repeat(64);
-  const commander = 'c'.repeat(64), commanded = scenario !== 'person tag';
-  const roomId = commanded ? randomUUID() : parentId;
+  const commander = 'c'.repeat(64), commanded = !scenario.endsWith('tag');
+  const roomId = scenario === 'person tag' ? parentId : randomUUID();
+  const livePi = scenario === 'thread tag' && process.env.BEELINE_TEST_PI_ACP;
+  const cursor = scenario === 'Cursor tag';
+  const cursorLaunch = cursor ? (await (built ? import('../dist/agent-command.js') : import('./agent-command.js'))).cursorAcpBridgeLaunch() : undefined;
   const secretKeyHex = '01'.repeat(32);
   const { publicKey: agentId, name } = identityFromKey(secretKeyHex, 'Grunt');
   const message = 'No tool-capable adapter is available for a request with function tools; finish setup or retry after quota resets Routes skipped: all tool-capable routes exhausted.';
+  const privateDetail = 'private provider detail from Cursor';
+  const status = scenario === 'thread tag' ? 402 : 429;
+  const providerFailure = !['empty output', 'harness exit'].includes(scenario);
   const failure = scenario === 'empty output' ? 'Agent harness ended without a public answer'
-    : scenario === 'harness exit' ? 'ACP agent exited (signal SIGKILL)' : message;
-  const errorMessage = `429: ${JSON.stringify({ type: 'server_error', code: 'quota', message })}`;
+    : scenario === 'harness exit' ? 'ACP agent exited (signal SIGKILL)' : `Stopped: my model provider returned an error (${status}).`;
+  const providerBody = status === 402 ? { type: 'pool_exhausted' } : { type: 'server_error', code: 'quota', message };
+  const errorMessage = `${status}: ${JSON.stringify(providerBody)}`;
   const sessionId = randomUUID();
   const interrupted = Promise.withResolvers<void>();
   let prompts = 0;
-  const start = vi.spyOn(AcpClient.prototype, 'startProcess').mockImplementation(async function () {
+  let modelRequests = 0;
+  const modelServer = livePi ? createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/chat/completions') modelRequests++;
+    req.resume();
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(providerBody));
+  }) : undefined;
+  const startProcess = AcpClient.prototype.startProcess;
+  const sendRequest = AcpClient.prototype.request;
+  const start = vi.spyOn(AcpClient.prototype, 'startProcess').mockImplementation(async function (signal) {
+    if (livePi || cursor) return startProcess.call(this, signal);
     this.alive = true;
   });
   const request = vi.spyOn(AcpClient.prototype, 'request').mockImplementation(async function (method, params) {
+    if (cursor) {
+      if (method === 'session/prompt') prompts++;
+      return sendRequest.call(this, method, params);
+    }
+    if (livePi) {
+      if (method === 'session/new') {
+        const piDir = this.agentEnv.PI_CODING_AGENT_DIR!;
+        await writeFile(join(piDir, 'models.json'), JSON.stringify({ providers: { fixture: {
+          baseUrl: `http://127.0.0.1:${(modelServer!.address() as AddressInfo).port}`,
+          api: 'openai-completions', apiKey: 'local-stub', models: [{ id: 'test-model', name: 'Test model' }],
+        } } }));
+        await writeFile(join(piDir, 'settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'test-model' }));
+      }
+      if (method === 'session/prompt') prompts++;
+      return sendRequest.call(this, method, params);
+    }
     if (method === 'session/new') return { sessionId };
     if (method !== 'session/prompt') throw new Error(`Unexpected ACP method ${method}`);
     if (++prompts === 1 && scenario === 'helper disconnect') {
@@ -169,6 +203,11 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helpe
   let commanderApi: InstanceType<typeof DaemonApiClient> | undefined;
   let running: ReturnType<InstanceType<typeof AgentRunner>['run']> | undefined;
   try {
+    if (modelServer) await new Promise<void>(resolve => modelServer.listen(0, '127.0.0.1', resolve));
+    if (cursor) {
+      const terminalResult = { type: 'result', subtype: 'error', result: `429 Too Many Requests. ${privateDetail}` };
+      await writeFile(join(root, 'cursor-agent'), `#!${process.execPath}\nif (process.argv.includes('--print')) console.log(${JSON.stringify(JSON.stringify(terminalResult))});\n`, { mode: 0o700 });
+    }
     await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Person','person'),($2,'agent','Grunt','grunt')`, [human, agentId]);
     await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [agentId, human]);
     await db.query("INSERT INTO workspaces(id,name) VALUES($1,'Workspace')", [workspaceId]);
@@ -180,13 +219,15 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helpe
     const phone = new PhoneService(db, live);
     const daemon = new DaemonService(db, live);
     let tag: { messageId: string } | undefined;
+    if (roomId !== parentId) {
+      await db.query("INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Thread')", [roomId, workspaceId, parentId]);
+      await insertCornerFacts(db, { cornerId: roomId, ownerAgentId: agentId });
+    }
     if (commanded) {
       await db.query("INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Commander','commander')", [commander]);
       await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [commander, human]);
       await db.query("INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$3,'member'),($1,$2,$3,'member')",
         [workspaceId, parentId, commander]);
-      await db.query("INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Thread')", [roomId, workspaceId, parentId]);
-      await insertCornerFacts(db, { cornerId: roomId, ownerAgentId: agentId });
       const root = await phone.execute('sendRoomMessage', { roomId, text: '@commander Please delegate' }, human);
       const source = (await readAgentCommands(db, commander, roomId)).commands.find(item => item.sourceMessageId === root.messageId)!;
       for (const task of ['First task', 'Second task']) {
@@ -228,7 +269,9 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helpe
         (url, protocols, options) => workerSocket = new WebSocket(url, protocols, options));
       const execute = vi.spyOn(client, 'execute');
       const runner = new AgentRunner(runtime, join(root, 'runtime.json'), {
-        workspaceRoot: root, operatorHome: root, agentKind: 'pi', agentBinary: 'pi-acp', mcpBinary: 'fixture', agentEnv: {},
+        workspaceRoot: root, operatorHome: root, agentKind: cursor ? 'cursor' : 'pi',
+        agentBinary: cursorLaunch?.command ?? (livePi || 'pi-acp'), agentArgs: cursorLaunch?.args, mcpBinary: 'fixture',
+        agentEnv: cursor ? { PATH: [root, process.env.PATH].join(delimiter) } : livePi ? { PATH: process.env.PATH! } : {},
       }, { daemonApi: client });
       running = runner.run({ signal: abort.signal });
       return execute;
@@ -266,12 +309,16 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helpe
     expect(posts).toHaveLength(1);
     await posts[0]!.value;
     expect(prompts).toBe(scenario === 'helper disconnect' ? 2 : 1);
+    if (livePi) expect(modelRequests).toBeGreaterThan(0);
     await db.backgroundWork.drain();
+    const closing = execute.mock.calls.find(call => call[0] === 'postRoomMessage')![1];
+    expect(await api!.execute('postRoomMessage', closing as never)).toMatchObject({ completed: true });
+    const transcript = (await phone.readRoom(roomId, human))!.messages;
+    const notices = transcript.filter(row =>
+      providerFailure ? row.author.pubkey === agentId : row.text.includes(failure));
+    expect(notices.map(row => row.text)).toEqual([providerFailure ? failure : `@grunt failed · ${failure}`]);
+    if (cursor) expect(transcript.map(row => row.text).join('\n')).not.toContain(privateDetail);
     if (commanded) {
-      const closing = execute.mock.calls.find(call => call[0] === 'postRoomMessage')![1];
-      expect(await api!.execute('postRoomMessage', closing as never)).toMatchObject({ completed: true });
-      const notices = (await phone.readRoom(roomId, human))!.messages.filter(row => row.text.includes(failure));
-      expect(notices.map(row => row.text)).toEqual([`@grunt failed · ${failure}`]);
       await vi.waitFor(() => expect(commanderQueue?.filter(item => item.reason === 'reply')).toMatchObject([
         { parentCommandId: command.id, source: { body: expect.stringContaining(failure) } },
       ]));
@@ -279,9 +326,10 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helpe
         [commands.map(item => item.id)])).rows).toEqual(commands.map(() => ({ report_outcome: 'failed' })));
       expect((await db.query('SELECT failure_reason FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows)
         .toEqual([{ failure_reason: failure }]);
-    } else {
+    }
+    if (providerFailure) {
       expect((await db.query('SELECT text,reply_to_message_id FROM messages WHERE room_id=$1 AND author_id=$2', [roomId, agentId])).rows)
-        .toEqual([{ text: message, reply_to_message_id: tag!.messageId }]);
+        .toEqual([{ text: failure, reply_to_message_id: tag?.messageId ?? command.sourceMessageId ?? command.id }]);
     }
     expect((await readAgentCommands(db, agentId, roomId)).commands).toEqual([]);
     expect((await db.query('SELECT status FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows)
@@ -292,6 +340,7 @@ it.each(['person tag', 'commanded batch', 'empty output', 'harness exit', 'helpe
     interrupted.resolve();
     api?.closeLive();
     commanderApi?.closeLive();
+    if (modelServer?.listening) await new Promise<void>(resolve => modelServer.close(() => resolve()));
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
     await connectionPresence?.stop();
     await fanout?.stop();

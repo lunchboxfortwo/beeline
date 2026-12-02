@@ -58,7 +58,7 @@ async function recordAnswerActivity(db: SqlDatabase, agentId: string, messageId:
 
 export async function finishPublishedAnswer(db: SqlDatabase, agentId: string,
   { roomId, requestId, steps }: { roomId: string; requestId?: string; steps?: unknown },
-  messageId?: string): Promise<void> {
+  messageId?: string, failureReason?: string): Promise<void> {
   const turn = [roomId, agentId, requestId ?? null];
   const tasks = [
     ...(messageId ? [
@@ -69,8 +69,8 @@ export async function finishPublishedAnswer(db: SqlDatabase, agentId: string,
       () => recordAnswerActivity(db, agentId, messageId, steps)
         .catch(error => console.warn('[answer] optional activity omitted:', error)),
     ] : []),
-    () => db.query(`SELECT beeline_record_agent_answer(id,false,NULL) FROM agent_commands
-        WHERE room_id=$1 AND agent_id=$2 AND turn_request_id=$3`, turn)
+    () => db.query(`SELECT beeline_record_agent_answer(id,false,$4) FROM agent_commands
+        WHERE room_id=$1 AND agent_id=$2 AND turn_request_id=$3`, [...turn, failureReason ?? null])
       .catch(error => console.warn('[answer] optional turn status omitted:', error)),
     () => db.query('DELETE FROM agent_pending_attachments WHERE room_id=$1 AND agent_id=$2 AND request_id=$3', turn)
       .catch(error => console.warn('[answer] optional media cleanup omitted:', error)),
@@ -86,6 +86,19 @@ export async function finishPublishedAnswer(db: SqlDatabase, agentId: string,
   if (db.backgroundWork) db.backgroundWork.run(after);
   else void after();
 }
+
+export function providerFailureNotice(status: unknown): string | undefined {
+  if (status === true || (typeof status === 'number' && /^[45]\d\d$/.test(String(status))))
+    return `Stopped: my model provider returned an error${status === true ? '' : ` (${status})`}.`;
+}
+
+// Check replies to other requests in the same invocation. A notice already
+// published for this invocation is shared across the batch.
+export const INVOCATION_REPLIED_SQL = `EXISTS(SELECT 1 FROM agent_invocations inv
+  JOIN agent_commands answered ON answered.id=inv.command_id OR answered.id=ANY(inv.batched_command_ids)
+  JOIN messages reply ON reply.id=COALESCE(answered.result_message_id,answered.posted_reply_id)
+    AND reply.author_id=item.agent_id AND reply.deleted_at IS NULL AND reply.id IS DISTINCT FROM $5
+  WHERE inv.invocation_id=$4 AND (inv.command_id=item.id OR item.id=ANY(inv.batched_command_ids)))`;
 
 /**
  * A turn's closing text after the agent already replied in the same place.

@@ -18,6 +18,7 @@ import { basename, dirname, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { enumerateCursorModels, type CursorModelCatalog } from './cursor-models.js';
+import { cursorTurnFailure } from './cursor-turn-failure.js';
 import { runOwned } from './wait.js';
 
 /** Hidden CLI flag so a bundled `beeline` process can be the ACP child. */
@@ -429,39 +430,6 @@ export function cursorResultIsError(event: CursorStreamEvent): boolean {
   return event.is_error === true || event.subtype === 'error';
 }
 
-function trimReason(value: string): string {
-  return value.replace(/\s+/g, ' ').trim().slice(0, 200);
-}
-
-/** Named failure for a cursor-agent run that must never become a silent empty turn. */
-export function describeCursorTurnFailure(input: {
-  isError?: boolean;
-  resultText?: string;
-  exitCode: number | null;
-  signal?: NodeJS.Signals | null;
-  stderr?: string;
-  spawnError?: string;
-}): string | undefined {
-  if (input.spawnError) {
-    return trimReason(`cursor-agent failed to start: ${input.spawnError}`);
-  }
-  const stderr = input.stderr?.trim() ?? '';
-  if (input.isError) {
-    const named =
-      input.resultText?.trim() || stderr || 'cursor-agent reported an error with no answer text';
-    return trimReason(`cursor-agent reported an error: ${named}`);
-  }
-  if (input.signal) {
-    return trimReason(`cursor-agent terminated by ${input.signal}${stderr ? `: ${stderr}` : ''}`);
-  }
-  if (input.exitCode !== 0 && input.exitCode !== null) {
-    return trimReason(
-      `cursor-agent exited ${input.exitCode}${stderr ? `: ${stderr}` : ' with no answer text'}`,
-    );
-  }
-  return undefined;
-}
-
 function promptTextFromParams(params: unknown, systemPrompt?: string): string {
   const record = asRecord(params);
   const blocks = Array.isArray(record?.prompt) ? record.prompt : [];
@@ -625,7 +593,7 @@ export class CursorAcpServer {
     });
   }
 
-  private async sessionPrompt(params: unknown): Promise<{ stopReason: string }> {
+  private async sessionPrompt(params: unknown) {
     const session = this.session(params);
     if (session.child) {
       throw new Error('cursor-agent is already running a turn for this session');
@@ -699,20 +667,17 @@ export class CursorAcpServer {
         },
       );
       if (pending.length) consumeLine(pending.join(''));
-      const failure = describeCursorTurnFailure({
-        isError: resultEvent ? cursorResultIsError(resultEvent) : false,
-        resultText: resultEvent ? resultEventText(resultEvent) : undefined,
-        exitCode: spawnError ? 1 : code,
+      const resultText = resultEvent && resultEventText(resultEvent);
+      const failure = cursorTurnFailure({
+        isError: resultEvent && cursorResultIsError(resultEvent),
+        resultText,
+        exitCode: code,
         signal,
-        stderr,
+        stderr: stderr.trim(),
         spawnError,
       });
-      if (failure) throw new Error(failure);
-      if (!sawAssistant) {
-        const fallback =
-          resultEvent && !cursorResultIsError(resultEvent) ? resultEventText(resultEvent) : '';
-        if (fallback) this.emitUpdate(session.id, chunkUpdate('agent_message_chunk', fallback));
-      }
+      if (failure) return failure;
+      if (!sawAssistant && resultText) this.emitUpdate(session.id, chunkUpdate('agent_message_chunk', resultText));
       return { stopReason: 'end_turn' };
     } finally {
       session.child = undefined;

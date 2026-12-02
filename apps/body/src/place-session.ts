@@ -106,7 +106,7 @@ export interface PlaceSessionOptions {
 
 export interface Answer {
   readonly text: string;
-  readonly providerError?: string;
+  readonly providerError?: PromptResult['providerError'];
   readonly steps: NonNullable<DaemonOperationMap['postRoomMessage']['input']['steps']>;
   readonly stopReason: string;
   readonly toolCalls: readonly ToolCallEntry[];

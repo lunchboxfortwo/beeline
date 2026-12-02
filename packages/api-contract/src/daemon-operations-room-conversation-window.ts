@@ -508,8 +508,8 @@ export type PostRoomMessageInput = TurnOutputAuthority &
     readonly failureReason?: string;
     /** The harness completed without output, so a scheduled wake may close quietly. */
     readonly silentCompletion?: boolean;
-    /** The helper is answering a person-tagged turn with the provider's terminal error text. */
-    readonly providerError?: boolean;
+    /** The provider's HTTP status, or true when the harness did not report one. */
+    readonly providerError?: boolean | number;
     readonly invocation?: import('./daemon-operations.js').AgentInvocation;
     readonly requestId?: string;
     /** Other queue items answered by this combined reply, in the same chat. */
