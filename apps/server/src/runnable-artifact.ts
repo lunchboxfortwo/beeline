@@ -1,6 +1,7 @@
 import { getDomain } from 'tldts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ObjectService } from './object-service.js';
+import { PLAY_UNAVAILABLE_PAGE, browserErrorPage } from './browser-error-page.js';
 
 export const RUNNABLE_MIME = 'application/vnd.beeline.game+html';
 export const RUNNABLE_CSP =
@@ -61,8 +62,9 @@ export async function serveRunnableArtifact(
 ): Promise<void> {
   const url = new URL(request.url ?? '/', origin);
   const match = /^\/play\/([0-9a-f-]{36})$/.exec(url.pathname);
+  const play = request.method === 'GET' && match !== null;
   const result =
-    request.method === 'GET' && match && objects
+    play && objects
       ? await objects.openRunnableArtifact(
           match[1]!,
           Number(url.searchParams.get('expires')),
@@ -83,6 +85,8 @@ export async function serveRunnableArtifact(
       ? url.searchParams.get('embed') === '1'
         ? embeddedDocument(result)
         : result
-      : 'This interactive link is unavailable. Close and reopen the artifact.',
+      : play
+        ? browserErrorPage(PLAY_UNAVAILABLE_PAGE)
+        : 'This interactive link is unavailable. Close and reopen the artifact.',
   );
 }

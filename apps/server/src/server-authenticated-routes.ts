@@ -5,6 +5,7 @@ import { InvitePreviewAccess } from "./invite-preview.js";
 import { HelperVersionGate } from "./helper-version-gate.js";
 import { isMediaId } from "./media-ttl.js";
 import { runnableOrigin } from "./runnable-artifact.js";
+import { type BrowserErrorPage, ERROR_PAGE_HEADERS, LINK_INVALID_PAGE, MEDIA_EXPIRED_PAGE, MEDIA_NOT_FOUND_PAGE, browserErrorPage, wantsHtml } from "./browser-error-page.js";
 import { PhoneOperationError } from "./phone-operations.js";
 import { wantsCompactView, COMPACT_VIEW_HEADER, compactRoomView, compactRoomHistoryView } from "./compact-room-view.js";
 import type { RoomHistoryView } from "@beeline/api-contract/phone";
@@ -83,15 +84,22 @@ export async function routeAuthenticated(request: IncomingMessage, response: Ser
         response.end();
         return;
       }
+      // A browser tab gets a readable page; API clients keep the JSON error.
+      const fail = (status: number, error: string, page: BrowserErrorPage) => {
+        if (wantsHtml(request)) {
+          response.writeHead(status, ERROR_PAGE_HEADERS);
+          response.end(browserErrorPage(page));
+        } else json(response, status, { error });
+      };
       if (result.kind === 'expired') {
-        json(response, 410, { error: 'media_expired' });
+        fail(410, 'media_expired', MEDIA_EXPIRED_PAGE);
         return;
       }
       if (result.kind === 'missing' || result.kind === 'pending') {
-        json(response, 404, { error: 'media_not_found' });
+        fail(404, 'media_not_found', MEDIA_NOT_FOUND_PAGE);
         return;
       }
-      json(response, 403, { error: 'link_invalid_or_expired' });
+      fail(403, 'link_invalid_or_expired', LINK_INVALID_PAGE);
       return;
     }
     // `open in browser` minting: hand out the capability URL at tap time.
