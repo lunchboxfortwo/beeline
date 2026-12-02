@@ -66,7 +66,8 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
   return db.query<CommandRow & { parent_room_id: string | null; room_name: string | null;
     return_room_name: string | null; offline_seconds: number | null; operator_agent:boolean;
     selected_model: string | null; selected_effort: string | null; fast_mode: boolean | null;
-    review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null }>(
+    review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
+    thread_role: AgentCommand['threadRole'] | null }>(
     `WITH queued AS MATERIALIZED (
        SELECT * FROM agent_commands WHERE agent_id=$1 AND ($2::text IS NULL OR room_id::text=$2) AND state='pending' AND action<>'restart'
      ), obsolete AS MATERIALIZED (
@@ -116,6 +117,14 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
          NULLIF(item.review_context->>'headSha',''),
          NULLIF(corner_cache.lifecycle->'pr'->>'headSha','')
        ) END observed_head_sha,
+       CASE WHEN thread.role IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object('role',thread.role,
+         'implementerHandle',beeline_workspace_handle(thread.implementer_id,thread.workspace_id),
+         'reviewerHandle',beeline_workspace_handle(thread.reviewer_id,thread.workspace_id),
+         'review',CASE WHEN thread.role='reviewer' AND item.reason='corner_review_dispatch'
+           AND corner_cache.lifecycle->'pr'->'number' IS NOT NULL AND NULLIF(corner_cache.lifecycle->'pr'->>'headSha','') IS NOT NULL
+           THEN jsonb_build_object('pullRequestNumber',(corner_cache.lifecycle->'pr'->>'number')::int,
+             'headSha',corner_cache.lifecycle->'pr'->>'headSha',
+             'briefRevision',(SELECT max(revision)::int FROM corner_brief_revisions WHERE corner_id=item.room_id)) END)) END thread_role,
        CASE WHEN item.created_at<=connection.connected_at THEN
          EXTRACT(EPOCH FROM connection.connected_at-connection.offline_since)::double precision END offline_seconds
      FROM queued item
@@ -124,6 +133,15 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
      LEFT JOIN agent_connections connection ON connection.agent_id=item.agent_id
      LEFT JOIN agents agent ON agent.agent_id=item.agent_id
      LEFT JOIN corner_github_cache corner_cache ON room.parent_id IS NOT NULL AND corner_cache.corner_id=item.room_id
+     LEFT JOIN LATERAL (
+       SELECT ids.*,CASE WHEN item.agent_id=ids.implementer_id THEN 'implementer'
+         WHEN item.agent_id=ids.reviewer_id THEN 'reviewer' END role FROM (
+         SELECT ${cornerImplementerSql('fact', 'corner')} implementer_id,
+           COALESCE(fact.reviewer_agent_id,parent.reviewer_agent_id) reviewer_id,corner.workspace_id
+         FROM rooms corner JOIN rooms parent ON parent.id=corner.parent_id
+         LEFT JOIN corner_facts fact ON fact.corner_id=corner.id
+         WHERE corner.id=item.room_id) ids
+     ) thread ON room.parent_id IS NOT NULL
      WHERE NOT EXISTS(SELECT 1 FROM retired WHERE retired.id=item.id)
        AND NOT ${connectorHostAcceptedSql('item')}
        ${wakeSource}
@@ -260,6 +278,10 @@ async function readBatchedOpenBacklogTasks(
   return result;
 }
 
+/** This agent's role in the thread and, on a reviewer's review wake, its exact review target. */
+const threadRoleCommand = ({ thread_role }: { thread_role: AgentCommand['threadRole'] | null }) =>
+  thread_role ? { threadRole: thread_role } : {};
+
 /** Every current pending item in one agent's queue, in append order.
  * Membership belongs to insertion and publication; accepted requests stay owed. */
 export async function readAgentCommands(
@@ -313,6 +335,7 @@ export async function readAgentCommands(
         ...(item.return_room_name ? { returnRoomName: item.return_room_name } : {}),
         ...(item.parent_room_id ? {parentRoomId:item.parent_room_id} : {}),
         ...(item.observed_head_sha ? { observedHeadSha: item.observed_head_sha } : {}),
+        ...threadRoleCommand(item),
         ...(requiresAuthoritativeFetch ? { requiresAuthoritativeFetch: true } : {}),
         agentId: item.agent_id, createdAt, sourceMessageId: source.id,
         from: source.route?.from ?? item.private_payload?.route?.from ?? {agent:source.authorId,

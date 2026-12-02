@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { escapeAntigravitySlashCommands, isAntigravityAcpHarness } from './antigravity-acp.js';
 import { attachmentMarkerLines } from './attachment-delivery.js';
+import { threadRolePrompt } from './thread-role-prompt.js';
 import { renderMemberTasks, renderMemberThreads, type OpenCornerRow, type OpenTaskRow, type PromptSurface } from './prompt-assembly.js';
 
 /**
@@ -209,6 +210,7 @@ function itemPromptContext(item: AgentCommand, options: {
   const framing = [
     ...(options.turnPrefix ? [options.turnPrefix] : []),
     ...(options.notes?.length ? ['Session setup notes:', ...options.notes.map(note => `- ${note}`)] : []),
+    ...(item.threadRole ? [threadRolePrompt(item.threadRole)] : []),
     ...(!personTag && options.threads ? [options.threads] : []),
     ...(!personTag && options.tasks ? [options.tasks] : []),
   ];

@@ -149,7 +149,9 @@ it('dispatches green review to the corner reviewer and projects its reviewer sur
   expect(liveChecks).not.toHaveBeenCalled();
   const commands = await daemon.execute('getAgentCommands', { roomId: C }, REVIEWER_B);
   expect(commands.commands.some(command => ['corner_review_dispatch','subscribed_event'].includes(command.reason))).toBe(true);
-  expect((await daemon.execute('getAgentCommands', {roomId:C}, REVIEWER_A)).commands).toEqual(previous);
+  // The role line follows the current assignment; the queued items themselves stay.
+  const withoutRole = (list: typeof previous) => list.map(({ threadRole: _role, ...rest }) => rest);
+  expect(withoutRole((await daemon.execute('getAgentCommands', {roomId:C}, REVIEWER_A)).commands)).toEqual(withoutRole(previous));
   expect(await daemon.execute('getAgentConfiguration', { roomId: C, agentId: REVIEWER_B }, REVIEWER_B)).toMatchObject({ isReviewer: true });
   await startQueuedCommand(daemon, { roomId:C, commandId:commands.commands[0]!.id }, REVIEWER_B);
   await set('reviewera');
