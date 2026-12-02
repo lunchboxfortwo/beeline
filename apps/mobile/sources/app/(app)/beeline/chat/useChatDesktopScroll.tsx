@@ -20,27 +20,45 @@ import type { useChatRoomSession } from './useChatRoomSession';
 import type { useChatTranscriptHistory } from './useChatTranscriptHistory';
 
 type Props = Pick<ReturnType<typeof useChatTranscriptWindow>, 'observeVisibleMessages' | 'chronologicalMessagesRef' | 'newMessageHasObservedVisibility' | 'newestTranscriptMessageId' | 'desktopContentObserverRef' | 'desktopContentNodeRef' | 'observeTailPinned'> &
-  Pick<ReturnType<typeof useChatScrollState>, 'scrollController' | 'desktopScrollNodeRef' | 'desktopRowNodesRef'> &
-  Pick<ReturnType<typeof useChatRoute>, 'messageAnchorId' | 'decodedId'> &
+  Pick<ReturnType<typeof useChatScrollState>, 'scrollController' | 'desktopScrollNodeRef' | 'desktopRowNodesRef' | 'desktopReadingAnchorRef' | 'handledNotificationAnchorRef'> &
+  Pick<ReturnType<typeof useChatRoute>, 'messageAnchorId' | 'decodedId' | 'notificationMessageId' | 'notificationResponseId'> &
   Pick<ReturnType<typeof useChatTranscriptProjection>, 'desktopTranscript' | 'visibleMessages' | 'transcriptMessagesRef' | 'transcriptMessages'> &
   Pick<ReturnType<typeof useChatRoomPresentation>, 'transcriptJump' | 'transcriptPositions' | 'revealTranscriptThrough' | 'loadNewerTranscriptMessages'> &
   Pick<ReturnType<typeof useChatRoomSession>, 'advanceReadCursor' | 'isFocused'> &
   Pick<ReturnType<typeof useChatTranscriptHistory>, 'anchoredSegmentActive' | 'combinedMessages' | 'loadOlderTranscriptMessages'>;
 
+function useTransientFlashId() {
+  const [id, setId] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const raise = useCallback((messageId: string) => {
+    clearTimeout(timer.current);
+    setId(messageId);
+    timer.current = setTimeout(() => setId(null), arrivalFlashTiming(false).totalMs);
+  }, []);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return [id, raise] as const;
+}
+
 export function useChatDesktopScroll({
-  desktopScrollNodeRef, desktopRowNodesRef, scrollController, messageAnchorId, decodedId, desktopTranscript, transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor, chronologicalMessagesRef, anchoredSegmentActive, isFocused, newMessageHasObservedVisibility, newestTranscriptMessageId, visibleMessages, transcriptMessagesRef, transcriptMessages, combinedMessages, revealTranscriptThrough, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
+  desktopScrollNodeRef, desktopRowNodesRef, desktopReadingAnchorRef, scrollController, handledNotificationAnchorRef, messageAnchorId, decodedId, notificationMessageId, notificationResponseId, desktopTranscript, transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor, chronologicalMessagesRef, anchoredSegmentActive, isFocused, newMessageHasObservedVisibility, newestTranscriptMessageId, visibleMessages, transcriptMessagesRef, transcriptMessages, combinedMessages, revealTranscriptThrough, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
 }: Props) {
 
   const desktopVisibilityObserverRef = useRef<IntersectionObserver | null>(null);
 
   const desktopIntersectingIdsRef = useRef<Set<string>>(new Set());
 
-  const desktopReadingAnchorRef = useRef<{ id: string; offset: number } | null>(null);
+  const notificationId = notificationMessageId?.trim();
+  const anchorKey = notificationId && `${notificationResponseId ?? notificationId}:${notificationId}`;
 
   const captureDesktopReadingAnchor = useCallback(() => {
     const node = desktopScrollNodeRef.current;
     desktopReadingAnchorRef.current = null;
-    if (!node || scrollController.isPinnedToTail() || scrollController.isLanding()) return;
+    if (
+      !node ||
+      scrollController.isPinnedToTail() ||
+      scrollController.isLanding() ||
+      (anchorKey && handledNotificationAnchorRef.current !== anchorKey)
+    ) return;
     const viewport = node.getBoundingClientRect();
     let firstTop = Infinity;
     for (const [id, row] of desktopRowNodesRef.current) {
@@ -50,35 +68,30 @@ export function useChatDesktopScroll({
         desktopReadingAnchorRef.current = { id, offset: bounds.top - viewport.top };
       }
     }
-  }, [scrollController]);
+  }, [anchorKey, scrollController]);
 
   const restoreDesktopReadingAnchor = useCallback(() => {
     const node = desktopScrollNodeRef.current;
     const anchor = desktopReadingAnchorRef.current;
-    const row = anchor ? desktopRowNodesRef.current.get(anchor.id) : undefined;
-    if (node && row && anchor && !scrollController.active() && !scrollController.isPinnedToTail()) {
+    const row = anchor && desktopRowNodesRef.current.get(anchor.id);
+    if (
+      node &&
+      row &&
+      !scrollController.active() &&
+      !scrollController.isPinnedToTail() &&
+      !(anchorKey && handledNotificationAnchorRef.current !== anchorKey)
+    ) {
       const delta = row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset;
       if (delta !== 0) node.scrollTop += delta;
     }
     captureDesktopReadingAnchor();
-  }, [captureDesktopReadingAnchor, desktopScrollNodeRef, scrollController]);
+  }, [anchorKey, captureDesktopReadingAnchor, scrollController]);
 
-  // The row a completed notification landing is pointing at, for as long as
-  // the pointer plays. Cleared on its own timer, so the next landing on the
-  // same row is a fresh false→true edge and a re-render is not.
-  const [arrivalFlashMessageId, setArrivalFlashMessageId] = useState<string | null>(null);
+  // Completed arrival and settled message-source jump flash ids. Each clears
+  // on its own timer so repeating the same row is a fresh false→true edge.
+  const [arrivalFlashMessageId, raiseArrivalFlash] = useTransientFlashId();
 
-  const arrivalFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // The row a settled message-source jump (a quote reference, a forward
-  // source, a notification target) just centered. Same one-cycle timing as
-  // the arrival pointer above, but its own brass tint — this is a reader
-  // reaching for a specific message, not the passive "you arrived here" mark.
-  const [sourceLandingFlashMessageId, setSourceLandingFlashMessageId] = useState<string | null>(
-    null,
-  );
-
-  const sourceLandingFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [sourceLandingFlashMessageId, raiseSourceLandingFlash] = useTransientFlashId();
 
   const messageAnchorIdRef = useRef(messageAnchorId);
 
@@ -92,36 +105,6 @@ export function useChatDesktopScroll({
       messageJumpHref(roomId, messageId, `message-source:${sourceJumpSequenceRef.current}`),
     );
   }, []);
-
-  const raiseArrivalFlash = useCallback((messageId: string) => {
-    if (arrivalFlashTimerRef.current !== null) clearTimeout(arrivalFlashTimerRef.current);
-    setArrivalFlashMessageId(messageId);
-    arrivalFlashTimerRef.current = setTimeout(() => {
-      arrivalFlashTimerRef.current = null;
-      setArrivalFlashMessageId(null);
-      // The cell reads the system setting itself; this timer only has to
-      // outlast the longer of the two shapes it can take.
-    }, arrivalFlashTiming(false).totalMs);
-  }, []);
-
-  const raiseSourceLandingFlash = useCallback((messageId: string) => {
-    if (sourceLandingFlashTimerRef.current !== null)
-      clearTimeout(sourceLandingFlashTimerRef.current);
-    setSourceLandingFlashMessageId(messageId);
-    sourceLandingFlashTimerRef.current = setTimeout(() => {
-      sourceLandingFlashTimerRef.current = null;
-      setSourceLandingFlashMessageId(null);
-    }, arrivalFlashTiming(false).totalMs);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (arrivalFlashTimerRef.current !== null) clearTimeout(arrivalFlashTimerRef.current);
-      if (sourceLandingFlashTimerRef.current !== null)
-        clearTimeout(sourceLandingFlashTimerRef.current);
-    },
-    [],
-  );
 
   useLayoutEffect(() => {
     scrollController.reset();
@@ -197,20 +180,17 @@ export function useChatDesktopScroll({
   ]));
 
   // Back from the code reader: center the row the reader opened it from.
-  const scrollToArtifactOrigin = useCallback(
-    (index: number) => {
-      const messageId = transcriptMessagesRef.current[index]?.id;
-      if (!messageId) return;
-      scrollController.request({ kind: 'message', messageId, align: 'center', jump: false });
-    },
-    [scrollController],
-  );
-
   const handleOpenCode = useArtifactReturn({
     transcriptMessages,
     residentMessages: combinedMessages,
     onReveal: revealTranscriptThrough,
-    onScroll: scrollToArtifactOrigin,
+    onScroll: useCallback(
+      (index: number) => {
+        const messageId = transcriptMessagesRef.current[index]?.id;
+        if (messageId) scrollController.request({ kind: 'message', messageId, align: 'center', jump: false });
+      },
+      [scrollController],
+    ),
   });
 
   const followDesktopTail = useCallback(() => {
@@ -252,17 +232,14 @@ export function useChatDesktopScroll({
     observer.observe(viewport);
     observer.observe(content);
     desktopContentObserverRef.current = observer;
-  }, [
-    desktopContentNodeRef, desktopContentObserverRef, desktopScrollNodeRef,
-    followDesktopTail, restoreDesktopReadingAnchor,
-  ]);
+  }, [followDesktopTail, restoreDesktopReadingAnchor]);
 
   const setDesktopContentNode = useCallback(
     (node: HTMLElement | null) => {
       desktopContentNodeRef.current = node;
       observeDesktopResize();
     },
-    [desktopContentNodeRef, observeDesktopResize],
+    [observeDesktopResize],
   );
 
   const setDesktopScrollNode = useCallback(
@@ -291,7 +268,7 @@ export function useChatDesktopScroll({
       desktopVisibilityObserverRef.current = observer;
       for (const rowNode of desktopRowNodesRef.current.values()) observer.observe(rowNode);
     },
-    [desktopScrollNodeRef, observeDesktopResize, observeVisibleTranscriptMessages],
+    [observeDesktopResize, observeVisibleTranscriptMessages],
   );
 
   const registerDesktopRowNode = useCallback((id: string, node: HTMLElement | null) => {
@@ -309,18 +286,12 @@ export function useChatDesktopScroll({
   // A stable ref callback per row id, so a re-render that leaves a row's id
   // unchanged does not toggle its DOM node out of and back into the
   // observers above (a fresh inline `ref` closure does that on every commit).
-  const desktopRowRefCallbacksRef = useRef<Map<string, (node: HTMLElement | null) => void>>(
-    new Map(),
-  );
+  const desktopRowRefCallbacksRef = useRef(new Map<string, (node: HTMLElement | null) => void>());
 
   const getDesktopRowRefCallback = useCallback(
     (id: string) => {
-      let callback = desktopRowRefCallbacksRef.current.get(id);
-      if (!callback) {
-        callback = (node) => registerDesktopRowNode(id, node);
-        desktopRowRefCallbacksRef.current.set(id, callback);
-      }
-      return callback;
+      const map = desktopRowRefCallbacksRef.current;
+      return map.get(id) ?? map.set(id, (node) => registerDesktopRowNode(id, node)).get(id)!;
     },
     [registerDesktopRowNode],
   );
@@ -344,7 +315,12 @@ export function useChatDesktopScroll({
       scrollController.observeTailPinned(pinned);
       observeTailPinned(pinned);
       captureDesktopReadingAnchor();
-      if (anchoredSegmentActive && pinned && !scrollController.isLanding())
+      if (
+        anchoredSegmentActive &&
+        pinned &&
+        !scrollController.isLanding() &&
+        !scrollController.isHoldingLanding()
+      )
         loadNewerTranscriptMessages();
       if (
         (!pinned || node.scrollHeight <= node.clientHeight + TAIL_PIN_THRESHOLD) &&
@@ -363,6 +339,6 @@ export function useChatDesktopScroll({
     ],
   );
   return {
-    messageJumpCanScrollTo, raiseSourceLandingFlash, messageAnchorIdRef, raiseArrivalFlash, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource, arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll, setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages, commitDesktopScroll,
+    messageJumpCanScrollTo, raiseSourceLandingFlash, messageAnchorIdRef, raiseArrivalFlash, captureDesktopReadingAnchor, restoreDesktopReadingAnchor, handleOpenCode, handleOpenMessageSource, arrivalFlashMessageId, sourceLandingFlashMessageId, setDesktopScrollNode, handleDesktopScroll, setDesktopContentNode, getDesktopRowRefCallback, observeVisibleTranscriptMessages, commitDesktopScroll,
   };
 }

@@ -1,10 +1,12 @@
-import React from 'react';
+import { memo, useCallback, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import type { ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
 import { isScrollKey, type TranscriptLanding } from '@/buzz/transcript-landing';
-import { StarPromptCard } from '@/components/buzz/StarPromptCard';
+import { StarPromptCard, type useStarPrompt } from '@/components/buzz/StarPromptCard';
+import type { TranscriptScrollController } from '@/buzz/transcript-scroll-controller';
+import type { TranscriptScrubberStore } from '@/buzz/use-transcript-scrubber';
 import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
@@ -17,31 +19,31 @@ type Props = {
   desktopTranscript: boolean;
   setDesktopScrollNode: (node: HTMLElement | null) => void;
   handleDesktopScroll: (event: { currentTarget: HTMLElement; }) => void;
-  scrollController: import("@/buzz/transcript-scroll-controller").TranscriptScrollController<ChatDisplayMessage>;
+  scrollController: TranscriptScrollController<ChatDisplayMessage>;
   setDesktopContentNode: (node: HTMLElement | null) => void;
   transcriptMessages: ChatDisplayMessage[];
-  emptyLedger: import("react/jsx-runtime").JSX.Element | null;
-  transcriptHistoryLine: import("react/jsx-runtime").JSX.Element | null;
+  emptyLedger: ReactElement | null;
+  transcriptHistoryLine: ReactNode;
   getDesktopRowRefCallback: (id: string) => (node: HTMLElement | null) => void;
-  renderItem: ({ item }: { item: ChatDisplayMessage; }) => import("react/jsx-runtime").JSX.Element;
-  transcriptForwardLine: import("react/jsx-runtime").JSX.Element | null;
+  renderItem: ({ item }: { item: ChatDisplayMessage }) => ReactElement;
+  transcriptForwardLine: ReactNode;
   sendPreview: RoomSendPreview;
-  flatListRef: React.RefObject<RoomSendListRef | null>;
+  flatListRef: RefObject<RoomSendListRef | null>;
   phoneRowKey: (rowId: string) => string;
   isArchived: boolean;
   anchoredSegmentActive: boolean;
-  phoneContentHeightRef: React.RefObject<number>;
-  phoneScrollOffsetRef: React.RefObject<number>;
+  phoneContentHeightRef: RefObject<number>;
+  phoneScrollOffsetRef: RefObject<number>;
   observePhoneTailOffset: (tailDistance: number) => void;
-  transcriptPositions: { getSnapshot: () => import("@/buzz/use-transcript-scrubber").TranscriptScrubberSnapshot; subscribe(listener: () => void): () => void; reveal: (position?: number) => void; observeScroll(event: { contentOffset: { y: number; }; contentSize: { height: number; }; layoutMeasurement: { height: number; }; }, readerScrolling?: boolean): void; observeContentSize(contentHeight: number): void; observeVisibleRows(rows: readonly ChatDisplayMessage[]): void; reset(): void; dispose(): void; };
+  transcriptPositions: TranscriptScrubberStore;
   loadNewerTranscriptMessages: () => void;
   observeVisibleTranscriptMessages: ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[]; }) => void;
-  allowOlderHistoryRef: React.RefObject<boolean>;
-  phoneListHeightRef: React.RefObject<number>;
+  allowOlderHistoryRef: RefObject<boolean>;
+  phoneListHeightRef: RefObject<number>;
   phoneUnderfill: { observeListHeight: (height: number) => void; observeContentHeight: (height: number) => void; };
-  detachedFillMeasuredRef: React.RefObject<boolean>;
+  detachedFillMeasuredRef: RefObject<boolean>;
   loadOlderTranscriptIfReaderAsked: () => void;
-  starPrompt: ReturnType<typeof import('@/components/buzz/StarPromptCard').useStarPrompt>;
+  starPrompt: ReturnType<typeof useStarPrompt>;
   loadOlderTranscriptMessages: () => void;
   desktopExperience: boolean;
   turnChromeTopInset: number;
@@ -52,10 +54,10 @@ type Props = {
   /** Where the phone list lands on open, by row id (`useChatTranscriptLanding`). */
   landing?: TranscriptLanding | null;
   /** The transcript's first (oldest) block: a thread's title block (header B). */
-  leadBlock?: React.ReactNode;
+  leadBlock?: ReactNode;
 };
 
-export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
+export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   keyboardOffset,
   desktopTranscript,
   setDesktopScrollNode,
@@ -96,7 +98,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
   leadBlock,
 }: Props) {
   const { native, dismissMode } = chatKeyboardPlatform();
-  const pinTailOnLayout = React.useCallback(
+  const pinTailOnLayout = useCallback(
     () =>
       !anchoredSegmentActive &&
       landing?.kind !== 'message' &&
@@ -107,11 +109,11 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
     [anchoredSegmentActive, landing?.kind, scrollController],
   );
   // A held landing is put back after each layout pass, so it is observed too.
-  const handleLayoutCommitted = React.useCallback(() => {
+  const handleLayoutCommitted = useCallback(() => {
     if (scrollController.isLanding() || scrollController.isHoldingLanding()) scrollController.observeLayout();
   }, [scrollController]);
 
-  const tailDistanceFromEvent = React.useCallback(
+  const tailDistanceFromEvent = useCallback(
     (nativeEvent: {
       contentOffset: { y: number };
       contentSize?: { height: number };
@@ -123,6 +125,18 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
     },
     [phoneContentHeightRef, phoneListHeightRef],
   );
+
+  const touchStartRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const clearTouch = () => { touchStartRef.current = null; };
+  const touchPoint = (e: any) => {
+    const t = (e?.touches ?? e?.changedTouches ?? e?.nativeEvent?.touches)?.[0];
+    return typeof t?.clientX === 'number' && typeof t?.clientY === 'number' ? t : null;
+  };
+  const releaseDesktopScroll = (node: HTMLElement | undefined, forward: boolean) => {
+    scrollController.userScrolled();
+    if (anchoredSegmentActive && forward && node && node.scrollHeight - node.scrollTop - node.clientHeight <= TAIL_PIN_THRESHOLD)
+      loadNewerTranscriptMessages();
+  };
 
   const controls = <>
     {!desktopTranscript && (
@@ -150,16 +164,28 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                 // real layout on this surface.
                 <DesktopScroll
                   testID="chat-messages"
-                  ref={setDesktopScrollNode as unknown as React.Ref<never>}
+                  ref={setDesktopScrollNode as never}
                   {...{
                     onScroll: handleDesktopScroll,
-                    // A wheel or touch scroll is the reader taking the list.
-                    onWheel: scrollController.userScrolled,
-                    onTouchMove: scrollController.userScrolled,
+                    // A wheel, touch, or scroll-key input is the reader taking the list.
+                    onWheel: (e: any) => releaseDesktopScroll(e?.currentTarget, e?.deltaY > 0),
+                    onTouchStart: (e: any) => { touchStartRef.current = touchPoint(e); },
+                    onTouchMove: (e: any) => {
+                      const s = touchStartRef.current;
+                      const p = touchPoint(e);
+                      if (s && p && Math.abs(p.clientX - s.clientX) >= Math.abs(p.clientY - s.clientY)) return;
+                      releaseDesktopScroll(e?.currentTarget, Boolean(s && p && p.clientY < s.clientY));
+                    },
+                    onTouchEnd: clearTouch,
+                    onTouchCancel: clearTouch,
+                    onKeyDown: (e: any) => {
+                      if (isScrollKey(e) && !(e.altKey || e.ctrlKey || e.metaKey))
+                        releaseDesktopScroll(e.currentTarget, !e.shiftKey && /^(ArrowDown|PageDown|End| )$/.test(e.key));
+                    },
                   }}
                 >
                   <YStack
-                    ref={setDesktopContentNode as unknown as React.Ref<never>}
+                    ref={setDesktopContentNode as never}
                     padding="4"
                     width="100%"
                     maxWidth={720}
@@ -176,7 +202,7 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                           <YStack
                             key={item.id}
                             data-row-id={item.id}
-                            ref={getDesktopRowRefCallback(item.id) as unknown as React.Ref<never>}
+                            ref={getDesktopRowRefCallback(item.id) as never}
                           >
                             {renderItem({ item })}
                           </YStack>
