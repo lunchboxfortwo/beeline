@@ -49,6 +49,8 @@ import { agentOpenRouterKey } from './openrouter-key-usage.js';
 import { installOwnedModelProvider } from './owned-model-install.js';
 import { installPiMcpBridge } from './pi-mcp-bridge.js';
 import {
+  cornerFeatureBranch,
+  createPlaceSquireRelay,
   prepareGitHubLaunchers as installGitHubLaunchers,
   prepareOptionalHome,
   refreshFeatureBranch as syncFeatureBranch,
@@ -57,7 +59,6 @@ import {
 import { itemPrompt, memberTasks, memberThreads, offlineBatchPrompt } from './place-prompt.js';
 import type { PromptSurface } from './prompt-assembly.js';
 import { SessionRules, type BriefFreeContext } from './session-rules.js';
-import { resourceCallFacts } from './resource-mcp-facade.js';
 import { roomPermissionDecision, unsandboxedPermissionDecision } from './room-permissions.js';
 import { beelineAgentMcpServer, readOnlyMcpServer } from './room-session.js';
 import { LiveTurnSteps } from './live-turn-steps.js';
@@ -73,7 +74,7 @@ import {
   switchLiveModel,
   type RunningModelReport,
 } from './session-running-model.js';
-import { SquireTaskRelay } from './squire-task-relay.js';
+import type { SquireTaskRelay } from './squire-task-relay.js';
 import { CLIPROXY_SIGNED_OUT } from './turn-failure-reason.js';
 import { AgentTurnStream, durableReplyText } from './turn-stream.js';
 import { WarmTranscript } from './warm-transcript.js';
@@ -160,80 +161,38 @@ export class PlaceSession {
   private sessionRules?: SessionRules;
 
   constructor(readonly options: PlaceSessionOptions) {
+    const { api, agent, config, placeId, parentRoomId, resetId, runtime, workspaceId } = options;
     this.retirement = options.retirement ?? new AbortController().signal;
-    const root =
-      options.config.workspaceRoot ??
-      resolve(options.runtime.supervisorRoot, 'places', options.placeId);
-    this.resourceAuthPath = resolve(root, options.resetId ? `resource-auth-${options.resetId}.json` : 'resource-auth.json');
+    const root = config.workspaceRoot ?? resolve(runtime.supervisorRoot, 'places', placeId);
+    this.resourceAuthPath = resolve(root, resetId ? `resource-auth-${resetId}.json` : 'resource-auth.json');
     this.resources = new SessionResources({
-      api: options.api,
-      agentId: options.agent.publicKey,
-      placeId: options.placeId,
-      workspaceId: options.workspaceId,
-      parentRoomId: options.parentRoomId,
+      api,
+      agentId: agent.publicKey,
+      placeId,
+      workspaceId,
+      parentRoomId,
       cachePath: resolve(root, 'session-context.json'),
-      brokerSocket: options.config.registryMcpBrokerSocket,
+      brokerSocket: config.registryMcpBrokerSocket,
       configured: () => prepareOptionalHome(this.homeInput()),
       checkout: (homeReady) =>
         prepareWorkspace(
           {
-            api: options.api,
-            config: options.config,
-            supervisorRoot: options.runtime.supervisorRoot,
-            workspaceId: options.workspaceId,
-            agent: options.agent,
-            placeId: options.placeId,
-            ...(options.parentRoomId ? { parentRoomId: options.parentRoomId } : {}),
+            api,
+            config,
+            supervisorRoot: runtime.supervisorRoot,
+            workspaceId,
+            agent,
+            placeId,
+            ...(parentRoomId ? { parentRoomId } : {}),
           },
           homeReady,
         ),
       squireMcp: (input) => this.requestSquire(input),
       onConfiguration: (configuration) => this.selectionRead(configuration),
     });
-    this.running = new RunningModelReporter(options.api, options.agent.publicKey);
+    this.running = new RunningModelReporter(api, agent.publicKey);
     this.warm = new WarmTranscript({ path: resolve(root, 'agent-home', 'warm-transcript.json') });
-    const api = options.api;
-    const roomId = options.placeId;
-    const logged = (label: string) => (error: unknown) => console.error(`[body] ${label}:`, error);
-    this.squireRelay = new SquireTaskRelay(
-      options.agent.publicKey,
-      roomId,
-      async (call) =>
-        (
-          await api.execute('authorizeResourceCall', {
-            roomId: call.roomId,
-            requestId: call.requestId,
-            target: 'squire',
-            ...resourceCallFacts({ method: 'tools/call', params: { name: call.tool } }),
-          })
-        ).allowed === true,
-      options.config.operatorHome ?? homedir(),
-      undefined,
-      (decision) => {
-        void api
-          .execute('postSquireApprovalDecision', { roomId, ...decision })
-          .catch(logged('Squire approval decision not published'));
-      },
-      (sessionId) => {
-        void api
-          .execute('endComputerSession', { roomId, sessionId })
-          .catch(logged('Squire session end not published'));
-      },
-      async (lease) => (await api.execute('refreshComputerSession', { roomId, ...lease })).live,
-      (url, siteUrl) => {
-        void api
-          .execute('forgetSquireSignIn', { url, ...(siteUrl ? { siteUrl } : {}) })
-          .catch(logged('Squire sign-in removal failed'));
-      },
-      async (service) =>
-        (await api.execute('readAgentWorkbench', { roomId })).apps?.find(
-          (app) =>
-            app.appKey === service.trim().toLowerCase() &&
-            app.transport === 'squire-api' &&
-            app.status === 'connected',
-        )?.connectionReference,
-      () => api.refreshMachineVault(),
-    );
+    this.squireRelay = createPlaceSquireRelay(api, agent.publicKey, placeId, config.operatorHome);
   }
 
   /** What run_granted_command needs from this place. */
@@ -324,30 +283,6 @@ export class PlaceSession {
   private queuedReviewer?: boolean;
   private queuedReviewerHandle?: string;
 
-  /**
-   * The queue item carries this agent's authoritative thread role as the server
-   * read it with the item. It outranks lazy configuration reads on corners and
-   * restarts a warm corner session whenever reviewer status flips.
-   */
-  private queuedThreadRole(item: AgentCommand): void {
-    if (!item.parentRoomId && !this.options.parentRoomId) return;
-    const nextReviewer = item.threadRole?.role === 'reviewer';
-    this.queuedReviewer = nextReviewer;
-    this.queuedReviewerHandle = item.threadRole?.reviewerHandle;
-    if (this.activeReviewer !== undefined && this.activeReviewer !== nextReviewer)
-      this.stale = true;
-  }
-
-  private isReviewerFrom(configuration: SessionResources['context']['configuration']): boolean {
-    return this.queuedReviewer ?? configuration?.isReviewer === true;
-  }
-
-  private reviewerHandleFrom(
-    configuration: SessionResources['context']['configuration'],
-  ): string | undefined {
-    return this.queuedReviewerHandle ?? configuration?.reviewerHandle;
-  }
-
   private selectionFrom(configuration: SessionResources['context']['configuration']) {
     const { config } = this.options;
     const owner = this.queued ?? configuration;
@@ -356,11 +291,6 @@ export class PlaceSession {
       effort: owner?.effort ?? config.modelSelection?.effort,
       fastMode: owner?.fastMode,
     };
-  }
-
-  /** The harness has answered the model setter, applied or refused. */
-  private modelSwitch(switching: Promise<void>): Promise<void> {
-    return switching;
   }
 
   /** Only the current session's reports reach the server. */
@@ -402,13 +332,18 @@ export class PlaceSession {
     signal.throwIfAborted();
     if (item) {
       this.queuedSelection(item);
-      this.queuedThreadRole(item);
+      if (item.parentRoomId || this.options.parentRoomId) {
+        const nextReviewer = item.threadRole?.role === 'reviewer';
+        if (this.activeReviewer !== undefined && this.activeReviewer !== nextReviewer) this.stale = true;
+        this.queuedReviewer = nextReviewer;
+        this.queuedReviewerHandle = item.threadRole?.reviewerHandle;
+      }
       this.operatorAgent = item.operatorAgent === true;
     }
     try {
       if (!this.alive || this.stale) await this.startFresh();
       signal.throwIfAborted();
-      await this.prepareGitHubLaunchers();
+      await installGitHubLaunchers(this.homeInput());
     } catch (error) {
       if (signal.aborted) void this.stop().catch(console.warn);
       throw error;
@@ -445,7 +380,7 @@ export class PlaceSession {
   }
 
   private async activate(sandboxed: boolean): Promise<void> {
-    const { config, api, agent, runtime, placeId, parentRoomId, workspaceId } = this.options;
+    const { config, api, agent, runtime, placeId, parentRoomId, workspaceId, resetId, grantRunner, grantRunnerFile } = this.options;
     const corner = Boolean(parentRoomId);
     const folder = this.folder();
     await mkdir(folder, { recursive: true, mode: 0o700 });
@@ -465,8 +400,8 @@ export class PlaceSession {
     const self = roster?.members.find((member) => member.identityId === agent.publicKey);
     const selection = this.selectionFrom(configuration);
     this.activeSelection = JSON.stringify(selection);
-    const isReviewer = this.isReviewerFrom(configuration);
-    const reviewerHandle = this.reviewerHandleFrom(configuration);
+    const isReviewer = this.queuedReviewer ?? configuration?.isReviewer === true;
+    const reviewerHandle = this.queuedReviewerHandle ?? configuration?.reviewerHandle;
     this.activeReviewer = isReviewer;
     const operatorHome = config.operatorHome ?? homedir();
     const homeOverlay = config.agentHomeRoot
@@ -482,8 +417,7 @@ export class PlaceSession {
           cliProxy: machineCliProxyEndpoint(),
         })
       : {};
-    this.privateHomeRoot = homeOverlay.HOME ? dirname(homeOverlay.HOME) : undefined;
-    const privateHomeRoot = this.privateHomeRoot;
+    const privateHomeRoot = (this.privateHomeRoot = homeOverlay.HOME ? dirname(homeOverlay.HOME) : undefined);
     const command = bodyAgentCommand(config);
     const harnessLabel = harnessIdentityLabel({ kind: config.agentKind, command });
     const agentEnv: Record<string, string> = {
@@ -491,15 +425,14 @@ export class PlaceSession {
       ...homeOverlay,
       ...(corner ? agentGitIdentityEnv(agent) : {}),
       BEELINE_DAEMON_ROOM_ID: placeId,
-      BEELINE_PLACE_RESET_ID: this.options.resetId ?? '',
-      ...(this.options.grantRunnerFile ? { BEELINE_GRANT_RUNNER_FILE: this.options.grantRunnerFile } : {}),
-      ...(this.options.grantRunner ? {
-        BEELINE_GRANT_RUNNER_URL: this.options.grantRunner.url,
-        BEELINE_GRANT_RUNNER_TOKEN: this.options.grantRunner.token,
+      BEELINE_PLACE_RESET_ID: resetId ?? '',
+      ...(grantRunnerFile ? { BEELINE_GRANT_RUNNER_FILE: grantRunnerFile } : {}),
+      ...(grantRunner ? {
+        BEELINE_GRANT_RUNNER_URL: grantRunner.url,
+        BEELINE_GRANT_RUNNER_TOKEN: grantRunner.token,
       } : {}),
     };
-    const featureBranch =
-      restore?.featureBranch ?? `feature/corner-${placeId.replaceAll('-', '').slice(0, 12)}`;
+    const featureBranch = cornerFeatureBranch(placeId, restore?.featureBranch);
     const targetBranch = repository?.targetBranch || 'main';
     const repositoryBacked = repository?.resolution === 'repository';
     // Cold context loads after delivery; its absence does not mean no repository.
@@ -522,7 +455,7 @@ export class PlaceSession {
     if (corner && tmpDir) agentEnv[WRITE_REFUSED_NOTE_ENV] = writeRefusedNote(folder, tmpDir);
     const homeStateDirs = harnessHomeStateDirs(harnessLabel, agentEnv.HOME ?? operatorHome);
     await Promise.all(homeStateDirs.map((dir) => mkdir(dir, { recursive: true })));
-    const attachScratchRoot = homeOverlay.HOME ? dirname(homeOverlay.HOME) : tmpDir;
+    const attachScratchRoot = privateHomeRoot ?? tmpDir;
     if (attachScratchRoot) await mkdir(attachScratchRoot, { recursive: true });
     this.attachmentDir = attachScratchRoot ? join(attachScratchRoot, 'attachments') : undefined;
     const sandboxSpec: SandboxSessionSpec = {
@@ -583,11 +516,9 @@ export class PlaceSession {
             : {}),
           ...(corner && !repositoryBacked ? { cornerScratchRoot: folder } : {}),
           operatorAgent: this.operatorAgent,
-          resetId: this.options.resetId,
-          ...(this.options.grantRunner ? { grantRunner: this.options.grantRunner } : {}),
-          ...(this.options.grantRunnerFile
-            ? { grantRunnerFile: this.options.grantRunnerFile }
-            : {}),
+          resetId,
+          ...(grantRunner ? { grantRunner } : {}),
+          ...(grantRunnerFile ? { grantRunnerFile } : {}),
         }),
       undefined,
     );
@@ -617,8 +548,8 @@ export class PlaceSession {
     if (hostRoutes.length) {
       const resourceAuth = {
         placeId,
-        ...(this.options.resetId ? { resetId: this.options.resetId } : {}),
-        ...(this.options.grantRunnerFile ? { grantRunnerFile: this.options.grantRunnerFile } : {}),
+        ...(resetId ? { resetId } : {}),
+        ...(grantRunnerFile ? { grantRunnerFile } : {}),
       };
       void writePrivateFileAtomically(this.resourceAuthPath, JSON.stringify(resourceAuth))
         .catch(error => console.warn('[body] resource authorization file could not be written:', error));
@@ -737,7 +668,7 @@ export class PlaceSession {
       folder,
       sandboxed,
       session.systemPrompt,
-      ...(this.options.resetId ? [this.options.resetId] : []),
+      ...(resetId ? [resetId] : []),
     ]);
     const mode = editing ? 'edit' : 'readonly';
     const opened = await openAcpConversation({
@@ -775,7 +706,7 @@ export class PlaceSession {
       remember: (catalog) => this.resources.rememberModelCatalog(catalog),
       report: (report) => this.reportRunningModel(client, report),
     });
-    if (switching) await this.modelSwitch(switching);
+    if (switching) await switching;
     if (agentOpenRouterKey(config.agentKind, selection.model, config.agentEnv))
       console.log(`[body] place ${placeId} uses an OpenRouter key`);
   }
@@ -804,10 +735,6 @@ export class PlaceSession {
       privateHomeRoot: () => this.privateHomeRoot,
       resources: this.resources,
     };
-  }
-
-  private prepareGitHubLaunchers(): Promise<void> {
-    return installGitHubLaunchers(this.homeInput());
   }
 
   /**
@@ -853,7 +780,7 @@ export class PlaceSession {
     // A stopped machine proxy starts again at the endpoint this session holds; the turn never waits for it.
     void machineCliProxy();
     // A received picture rides inline as before, within MAX_INLINE_IMAGE_BYTES each.
-    const pictures = (batch.length ? batch : [item])
+    const pictures = items
       .flatMap((next) => next.source.attachments ?? [])
       .filter((attachment) => attachment.mimeType?.startsWith('image/'));
     const images: AcpPromptBlock[] =
@@ -884,14 +811,14 @@ export class PlaceSession {
       agentCommand: client.agentLabel,
       notes: this.notes,
       turnPrefix: [prefix, rules?.text].filter(Boolean).join('\n\n'),
-      threads: memberThreads(this.surface, this.resources.threadsForDelivery(batch.length ? batch : [item]), this.options),
-      tasks: memberTasks(this.surface, this.resources.tasksForDelivery(batch.length ? batch : [item])),
+      threads: memberThreads(this.surface, this.resources.threadsForDelivery(items), this.options),
+      tasks: memberTasks(this.surface, this.resources.tasksForDelivery(items)),
       fresh: !this.windowDelivered,
     };
     this.windowDelivered = true;
     const prompt =
       batch.length > 1 || item.offlineSeconds !== undefined
-        ? offlineBatchPrompt(batch.length ? batch : [item], options)
+        ? offlineBatchPrompt(items, options)
         : itemPrompt(item, options);
     this.notes = [];
     const stream = this.stream = new AgentTurnStream({
