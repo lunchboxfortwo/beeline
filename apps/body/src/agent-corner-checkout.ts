@@ -299,16 +299,13 @@ export async function materializeAgentCornerCheckout(input: {
     } else {
       // Register at an empty temporary path, then move only the Git marker.
       // Bound checkout folders keep their inode and surviving files in place.
-      if (abandonedWorktrees.length) {
-        // The checkout lock is held, so earlier temporary attachments are abandoned.
-        for (const [candidate, worktree] of abandonedWorktrees) {
-          for (const path of [dirname(worktree), worktree])
-            if ((await lstat(path).catch(() => undefined))?.isSymbolicLink())
-              throw new Error('refusing symlinked temporary agent checkout');
-          await rmTree(dirname(worktree));
-          await rmTree(candidate);
-        }
-        await gitAt(paths.gitCommonDir, ['worktree', 'prune', '--expire=now']);
+      // The checkout lock is held, so earlier temporary attachments are abandoned.
+      for (const [candidate, worktree] of abandonedWorktrees) {
+        for (const path of [dirname(worktree), worktree])
+          if ((await lstat(path).catch(() => undefined))?.isSymbolicLink())
+            throw new Error('refusing symlinked temporary agent checkout');
+        await rmTree(dirname(worktree));
+        await rmTree(candidate);
       }
       const temporary = await mkdtemp(resolve(checkoutParent, '.reattach-'));
       try {

@@ -124,3 +124,81 @@ it.each([
   },
   30_000,
 );
+
+it(
+  'preserves a temporarily unavailable real worktree during abandoned temporary worktree recovery',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-checkout-'));
+    roots.push(root);
+    const seed = join(root, 'seed');
+    await git('init', '-b', 'main', seed);
+    await writeFile(join(seed, 'proof.txt'), 'seed\n');
+    await git('-C', seed, 'add', '.');
+    await git(
+      '-C',
+      seed,
+      '-c',
+      'user.name=Proof',
+      '-c',
+      'user.email=proof@example.com',
+      'commit',
+      '-m',
+      'seed',
+    );
+    const input = {
+      root,
+      cornerId: 'thread',
+      agentId: 'agent',
+      sourceGitDir: join(seed, '.git'),
+      remote: `file://${seed}`,
+      branch: 'feature/thread',
+      startRef: 'refs/heads/main',
+      targetBranch: 'main',
+    };
+    const paths = await materializeAgentCornerCheckout(input);
+    const other = join(root, 'other');
+    const movedAside = join(root, 'other-moved');
+    await git(
+      `--git-dir=${paths.gitCommonDir}`,
+      'worktree',
+      'add',
+      '-b',
+      'feature/other',
+      other,
+      'refs/remotes/origin/main',
+    );
+    await git('-C', other, 'config', '--worktree', 'core.bare', 'false');
+    await rename(other, movedAside);
+
+    await rm(join(paths.path, '.git'));
+    const worktrees = join(paths.gitCommonDir, 'worktrees');
+    for (const entry of await readdir(worktrees)) {
+      if (entry !== 'other') await rm(join(worktrees, entry), { recursive: true, force: true });
+    }
+    const abandonedWorktree = join(paths.path, '..', '.reattach-AbCd12', 'worktree');
+    await mkdir(abandonedWorktree, { recursive: true });
+    const abandonedReg = join(worktrees, 'reattach-stale');
+    await mkdir(abandonedReg, { recursive: true });
+    await writeFile(join(abandonedReg, 'gitdir'), `${join(abandonedWorktree, '.git')}\n`);
+    await writeFile(join(abandonedReg, 'HEAD'), `ref: refs/heads/${input.branch}\n`);
+
+    await materializeAgentCornerCheckout(input);
+
+    await rename(movedAside, other);
+    const listed = await git(`--git-dir=${paths.gitCommonDir}`, 'worktree', 'list', '--porcelain');
+    expect(listed).not.toContain('/.reattach-');
+    expect(listed).toContain(`worktree ${other}`);
+    expect(await git('-C', other, 'branch', '--show-current')).toBe('feature/other');
+    await expect(git('-C', other, 'status', '--porcelain')).resolves.toBe('');
+    await expect(
+      git(
+        `--git-dir=${paths.gitCommonDir}`,
+        'worktree',
+        'add',
+        join(root, 'replacement'),
+        'feature/other',
+      ),
+    ).rejects.toThrow(/already (checked out|used by worktree)/);
+  },
+  30_000,
+);
