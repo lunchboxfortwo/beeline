@@ -1,5 +1,5 @@
 import { AddressInfo } from 'node:net';
-import { get as httpGet } from 'node:http';
+import { get as httpGet, type IncomingHttpHeaders } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SqlDatabase } from './database.js';
 import type { TokenAuth } from './auth.js';
@@ -9,6 +9,7 @@ import type { LiveHub } from './live.js';
 import type { ObjectService } from './object-service.js';
 import { encodeArtifactTitleHeader } from '@beeline/api-contract/daemon';
 import { createBeelineServer } from './server.js';
+import { RUNNABLE_CSP } from './runnable-artifact.js';
 
 const UUID = '44444444-4444-4444-8444-444444444444';
 const MEDIA_UUID = '55555555-5555-4555-8555-555555555555';
@@ -86,10 +87,10 @@ describe('media object routes', () => {
     const minted = await fetch(`${origin}/v1/media/${UUID}/play`,{headers:{authorization:PHONE_TOKEN}});
     expect(minted.status).toBe(200);
     expect(runnableLink).toHaveBeenCalledWith(UUID,'https://beeline-games.fly.dev');
-    const gameRequest = (path:string) => new Promise<{status:number|undefined;policy:string|undefined;body:string}>((resolve,reject)=>{
+    const gameRequest = (path:string) => new Promise<{status:number|undefined;policy:string|undefined;headers:IncomingHttpHeaders;body:string}>((resolve,reject)=>{
       httpGet(origin+path,{headers:{host:'beeline-games.fly.dev'}},response=>{
         let body='';response.setEncoding('utf8');response.on('data',chunk=>{body+=chunk});
-        response.on('end',()=>resolve({status:response.statusCode,policy:response.headers['content-security-policy'],body}));
+        response.on('end',()=>resolve({status:response.statusCode,policy:response.headers['content-security-policy'],headers:response.headers,body}));
       }).on('error',reject);
     });
     const game = await gameRequest(`/play/${UUID}?expires=123&token=opaque`);
@@ -99,6 +100,17 @@ describe('media object routes', () => {
     expect(game.body).toContain('<canvas>');
     expect(openRunnableArtifact).toHaveBeenCalledWith(UUID,123,'opaque');
     expect((await gameRequest('/v1/phone/identity')).status).toBe(404);
+    openRunnableArtifact.mockResolvedValueOnce(undefined as never);
+    const failed = await gameRequest(`/play/${UUID}?expires=1&token=bad`);
+    expect(failed.status).toBe(404);
+    expect(failed.headers['content-type']).toBe('text/html; charset=utf-8');
+    expect(failed.policy).toBe(RUNNABLE_CSP);
+    expect(failed.headers['cache-control']).toBe('no-store');
+    expect(failed.headers['x-content-type-options']).toBe('nosniff');
+    expect(failed.headers['referrer-policy']).toBe('no-referrer');
+    expect(failed.body).toContain('<h1>This interactive link is unavailable</h1>');
+    expect(failed.body).not.toContain(UUID);
+    expect(failed.body).not.toMatch(/<script|<link /);
   });
 
   it('answers 410 with the ttl fact for swept objects', async () => {
@@ -172,6 +184,34 @@ describe('media object routes', () => {
     expect((await verdict('missing', { kind: 'missing' })).status).toBe(404);
     expect((await verdict('pending', { kind: 'pending' })).status).toBe(404);
     expect((await verdict('invalid', { kind: 'invalid' })).status).toBe(403);
+  });
+
+  it.each([
+    ['expired', 410, 'media_expired', 'This file has expired'],
+    ['missing', 404, 'media_not_found', 'This file is not available'],
+    ['pending', 404, 'media_not_found', 'This file is not available'],
+    ['invalid', 403, 'link_invalid_or_expired', 'This link has expired or is not valid'],
+  ])('a browser opening a %s link gets a readable page; API clients keep JSON', async (kind, status, error, title) => {
+    const origin = await start({
+      objectService: objectService({ openMediaLink: vi.fn(async () => ({ kind })) } as never) as ObjectService,
+    });
+    const url = `${origin}/v1/media/${UUID}/open?expires=1&token=${'a'.repeat(64)}`;
+    const page = await fetch(url, {
+      headers: { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
+    });
+    expect(page.status).toBe(status);
+    expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(page.headers.get('cache-control')).toBe('no-store');
+    const html = await page.text();
+    expect(html).toContain(`<h1>${title}</h1>`);
+    expect(html).not.toContain(UUID);
+    expect(html).not.toContain('a'.repeat(64));
+    expect(html).not.toMatch(/<script|<link /);
+
+    const api = await fetch(url, { headers: { accept: 'application/json' } });
+    expect(api.status).toBe(status);
+    expect(api.headers.get('content-type')).toBe('application/json');
+    await expect(api.json()).resolves.toEqual({ error });
   });
 
   it('uploads small artifacts through the server with a title header', async () => {

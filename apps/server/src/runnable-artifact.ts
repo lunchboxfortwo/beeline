@@ -1,6 +1,7 @@
 import { getDomain } from 'tldts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ObjectService } from './object-service.js';
+import { PLAY_UNAVAILABLE_PAGE, browserErrorPage } from './browser-error-page.js';
 
 export const RUNNABLE_MIME = 'application/vnd.beeline.game+html';
 export const RUNNABLE_CSP =
@@ -83,6 +84,6 @@ export async function serveRunnableArtifact(
       ? url.searchParams.get('embed') === '1'
         ? embeddedDocument(result)
         : result
-      : 'This interactive link is unavailable. Close and reopen the artifact.',
+      : browserErrorPage(PLAY_UNAVAILABLE_PAGE),
   );
 }
