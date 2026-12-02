@@ -665,16 +665,25 @@ function reviewerWakeFromFacts(input: {
 
   const MERGEABILITY_FOLLOW_UP_DELAYS_MS = [3_000, 10_000, 25_000] as const;
 
-  type MergeabilityProbeOutcome = 'resolved' | 'unknown' | 'rate-limited' | 'transient-error' | 'error' | 'missing';
+  type MergeabilityProbeOutcome = 'resolved' | 'unknown' | 'rate-limited' | 'transient-error' | 'error' | 'missing' | 'aborted';
+
+  type ExpectedMergeabilityTarget = { number: number; headSha: string; baseSha: string | null };
 
   async function refreshStaleMergeabilityInternal(
     ctx: GitHubOperations,
     cornerId?: string,
     confirmedPr?: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>,
     claim?: GitHubWebhookClaim,
-    options?: { scheduleFollowUp?: boolean },
+    options?: {
+      scheduleFollowUp?: boolean;
+      expected?: ExpectedMergeabilityTarget;
+      signal?: AbortSignal;
+    },
   ): Promise<MergeabilityProbeOutcome> {
+    const aborted = () => Boolean(options?.signal?.aborted);
+    if (aborted()) return 'aborted';
     claim?.assertActive();
+    const expected = options?.expected;
     const rows = await ctx.database.query<{
       corner_id: string;
       repository: string;
@@ -709,9 +718,19 @@ function reviewerWakeFromFacts(input: {
          AND ($1::uuid IS NULL OR fact.corner_id=$1)`,
       [cornerId ?? null],
     );
+    if (aborted()) return 'aborted';
     let lastOutcome: MergeabilityProbeOutcome = 'missing';
     for (const row of rows.rows) {
+      if (aborted()) return 'aborted';
       claim?.assertActive();
+      if (
+        expected &&
+        (row.number !== expected.number ||
+          row.head_sha !== expected.headSha ||
+          (row.base_sha ?? null) !== expected.baseSha)
+      ) {
+        return 'missing';
+      }
       try {
         let cachedToken: string | undefined;
         const readToken = async () => {
@@ -724,9 +743,17 @@ function reviewerWakeFromFacts(input: {
         const pr = cornerId && confirmedPr?.number === row.number
           ? confirmedPr
           : await ctx.app.readPullRequest(await readToken(), row.repository, row.number);
+        if (aborted()) return 'aborted';
         claim?.assertActive();
+        if (expected && (pr.number !== expected.number || pr.headSha !== expected.headSha)) {
+          return 'missing';
+        }
         if (pr.state === 'closed' || pr.merged === true) {
-          ctx.cancelMergeabilityFollowUp(row.corner_id);
+          ctx.cancelMergeabilityFollowUp(row.corner_id, {
+            number: row.number,
+            headSha: row.head_sha,
+            baseSha: row.base_sha,
+          });
           lastOutcome = 'resolved';
           continue;
         }
@@ -749,6 +776,7 @@ function reviewerWakeFromFacts(input: {
               (await ctx.app.readBranchHead(await readToken(), row.repository, row.target_branch)) !==
                 pr.baseSha),
         );
+        if (aborted()) return 'aborted';
         // GitHub can leave a conflicting PR's base sha behind the branch head
         // indefinitely. A conflict is still reported against the base already
         // recorded; any other verdict waits for GitHub to reach that base.
@@ -762,28 +790,44 @@ function reviewerWakeFromFacts(input: {
           try {
             const branch = row.target_branch || 'main';
             const mainHead = await ctx.app.readBranchHead(await readToken(), row.repository, branch);
+            if (aborted()) return 'aborted';
             const compared = await ctx.app.readRepositoryJson(await readToken(), row.repository, `compare/${branch}...${pr.headSha}`);
             contained = headContainsCurrentMain(pr.mergeability, comparedMergeBase(compared), mainHead);
           } catch { contained = false; }
         }
+        if (aborted()) return 'aborted';
         claim?.assertActive();
         let committed = false;
         await ctx.database.transaction(async (tx) => {
           // Conflict dispatch advances the lifecycle in this transaction, like
           // check refresh. Take its lock before retaining the cache row.
           await lockCornerLifecycle(tx, row.corner_id);
+          if (aborted()) return;
           if (claim) await claim.assertOwned(tx);
-          const current = (
-            await tx.query<{ lifecycle: CornerLifecycleView }>(
-              `SELECT lifecycle FROM corner_github_cache WHERE corner_id=$1 FOR UPDATE`,
+          const locked = (
+            await tx.query<{ lifecycle: CornerLifecycleView; archived: boolean }>(
+              `SELECT fact.lifecycle, (corner.archived_at IS NOT NULL OR parent.archived_at IS NOT NULL) archived
+               FROM corner_github_cache fact
+               JOIN rooms corner ON corner.id=fact.corner_id
+               JOIN rooms parent ON parent.id=corner.parent_id
+               WHERE fact.corner_id=$1 FOR UPDATE OF fact`,
               [row.corner_id],
             )
-          ).rows[0]?.lifecycle;
+          ).rows[0];
+          if (aborted()) return;
+          const current = locked?.lifecycle;
           if (
+            !locked ||
+            locked.archived ||
             !current?.pr ||
             current.pr.number !== row.number ||
             current.pr.headSha !== pr.headSha ||
             (current.pr.baseSha ?? null) !== row.base_sha ||
+            (expected &&
+              (current.pr.number !== expected.number ||
+                current.pr.headSha !== expected.headSha ||
+                (current.pr.baseSha ?? null) !== expected.baseSha ||
+                current.pr.mergeability !== 'unknown')) ||
             (!cornerId && current.pr.mergeability !== 'unknown' && current.pr.mergeability !== 'dirty' && current.pr.mergeability !== 'draft')
           )
             return;
@@ -818,10 +862,19 @@ function reviewerWakeFromFacts(input: {
           if (note.inserted) ctx.onRoomChanged?.(row.corner_id);
         });
         if (committed) {
-          ctx.cancelMergeabilityFollowUp(row.corner_id);
+          ctx.cancelMergeabilityFollowUp(row.corner_id, {
+            number: row.number,
+            headSha: row.head_sha,
+            baseSha: row.base_sha,
+          });
           lastOutcome = 'resolved';
+        } else if (aborted()) {
+          return 'aborted';
+        } else if (expected) {
+          lastOutcome = 'missing';
         }
       } catch (error) {
+        if (aborted()) return 'aborted';
         if (claim?.signal.aborted) throw claim.signal.reason ?? error;
         if (error instanceof GitHubHttpError && (error.rateLimited || error.status === 429)) {
           lastOutcome = 'rate-limited';
@@ -890,6 +943,7 @@ function reviewerWakeFromFacts(input: {
         )
       ).rows[0];
       if (
+        signal.aborted ||
         !current ||
         current.archived ||
         current.number !== input.number ||
@@ -899,8 +953,11 @@ function reviewerWakeFromFacts(input: {
       )
         return;
       if (current.retry_at && Date.parse(current.retry_at) > Date.now()) return;
-      const outcome = await refreshStaleMergeabilityInternal(ctx, input.cornerId);
-      if (outcome === 'resolved' || outcome === 'rate-limited' || outcome === 'error' || outcome === 'missing')
+      const outcome = await refreshStaleMergeabilityInternal(ctx, input.cornerId, undefined, undefined, {
+        expected: { number: input.number, headSha: input.headSha, baseSha: input.baseSha },
+        signal,
+      });
+      if (outcome === 'resolved' || outcome === 'rate-limited' || outcome === 'error' || outcome === 'missing' || outcome === 'aborted')
         return;
     }
   }

@@ -48,16 +48,20 @@ export class GitHubOperations {
     await Promise.allSettled(this.#checkWork);
   }
 
-  cancelMergeabilityFollowUp(cornerId: string): void {
+  cancelMergeabilityFollowUp(
+    cornerId: string,
+    expected?: { number: number; headSha: string; baseSha: string | null },
+  ): void {
     const entry = this.#mergeabilityFollowUps.get(cornerId);
     if (!entry) return;
+    if (expected && entry.key !== `${expected.number}:${expected.headSha}:${expected.baseSha ?? ''}`) return;
     this.#mergeabilityFollowUps.delete(cornerId);
     entry.abort.abort();
   }
 
   scheduleMergeabilityFollowUp(input: { cornerId: string; number: number; headSha: string; baseSha: string | null }): void {
     if (this.#stoppingChecks) return;
-    const key = `${input.headSha}:${input.baseSha ?? ''}`;
+    const key = `${input.number}:${input.headSha}:${input.baseSha ?? ''}`;
     const existing = this.#mergeabilityFollowUps.get(input.cornerId);
     if (existing?.key === key) return;
     existing?.abort.abort();
