@@ -128,7 +128,7 @@ it('refuses partial visibility and settles phone unread landing only when top-al
   flush();
   // Targets chronological top edge of `unread` (y = 300), not offset 600 where
   // only the lower half of the tall unread message was visible.
-  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 300, animated: false });
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 300, animated: false, landingRowId: 'unread' });
   expect(controller.isLanding()).toBe(true);
 
   // Queued event still at old offset 600 (where unread is visible, but top edge
@@ -152,7 +152,7 @@ it('clamps chronological top and center targets cleanly at the scroll bounds', (
   });
   // Top alignment: chronological y = 800.
   expect(adapter.toRow(1, 'unread', 'top')).toBe(true);
-  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 800, animated: false });
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 800, animated: false, landingRowId: 'unread' });
   expect(native.scrollToIndex).not.toHaveBeenCalled();
 
   // Center alignment: 800 - (600 - 100) / 2 = 550.
@@ -163,7 +163,7 @@ it('clamps chronological top and center targets cleanly at the scroll bounds', (
 
   // Unread row near the bottom clamps cleanly to maxOffset = 1800 - 600 = 1200.
   expect(adapter.toRow(2, 'tailUnread', 'top')).toBe(true);
-  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 1200, animated: false });
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 1200, animated: false, landingRowId: 'tailUnread' });
   offset.current = 1200;
   expect(adapter.toRow(2, 'tailUnread', 'top')).toBe('no-op');
 });
@@ -185,6 +185,7 @@ it.each(['drag', 'userScrolled'] as const)(
       index: 1,
       viewPosition: 0,
       animated: false,
+      landingRowId: 'unread',
     });
     expect(native.scrollToOffset).not.toHaveBeenCalled();
 
@@ -275,4 +276,35 @@ it('keeps a held phone landing on its message id when rows are inserted above it
   controller.observeScroll();
   flush();
   expect(offset.current).toBe(200);
+});
+
+it.each([-528, 348])('re-aligns a displaced short phone transcript back to 0 when content <= viewport (offset %i)', (displacedOffset) => {
+  const offset = { current: displacedOffset };
+  const { adapter, native } = phone(640, 382, offset, {
+    read: { y: 0, height: 272 },
+    unread: { y: 272, height: 110 },
+  });
+  native.scrollToOffset.mockImplementation(({ offset: next }: { offset: number }) => {
+    offset.current = next;
+  });
+  expect(adapter.isRowAligned?.('unread', 'top')).toBe(false);
+
+  const { controller, rows, flush } = transcript(adapter);
+  controller.observeVisibleRows(rows);
+  controller.request({ kind: 'firstUnread', messageId: 'unread' });
+  flush();
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: false, landingRowId: 'unread' });
+  expect(offset.current).toBe(0);
+  expect(controller.isLanding()).toBe(true);
+
+  controller.observeScroll();
+  expect(controller.isLanding()).toBe(false);
+  expect(controller.isHoldingLanding()).toBe(true);
+
+  // A later stray displacement on the held short transcript also snaps back to 0.
+  native.scrollToOffset.mockClear();
+  offset.current = displacedOffset;
+  controller.observeScroll();
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: false, landingRowId: 'unread' });
+  expect(offset.current).toBe(0);
 });
