@@ -20,7 +20,7 @@ export function phoneTranscriptUnderfilled({
   listHeight: number;
   threshold: number;
 }): boolean {
-  if (listHeight <= 0 || contentHeight <= 0) return false;
+  if (listHeight <= 0 || contentHeight < 0) return false;
   return contentHeight <= listHeight + threshold;
 }
 
@@ -39,10 +39,10 @@ export function usePhoneUnderfillHistory({
   historyRevision: number;
   threshold: number;
   /** The store's `fill`. */
-  fill: () => void;
+  fill?: () => void;
 }) {
   const listHeightRef = useRef(0);
-  const contentHeightRef = useRef(0);
+  const contentHeightRef = useRef(-1);
   const enabledRef = useRef(enabled);
   const statusRef = useRef(status);
   const fillRef = useRef(fill);
@@ -60,7 +60,7 @@ export function usePhoneUnderfillHistory({
       })
     )
       return;
-    fillRef.current();
+    fillRef.current?.();
   }, [threshold]);
 
   // A page that lands (status back to idle) or a revealed window that folds
@@ -94,7 +94,7 @@ export function useDesktopUnderfillHistory({ enabled, status, historyRevision, s
   scrollNode: RefObject<HTMLElement | null>;
   contentNode: RefObject<HTMLElement | null>;
   threshold: number;
-  fill: () => void;
+  fill?: () => void;
 }) {
   useEffect(() => {
     if (!enabled || status !== 'idle') return;
@@ -102,7 +102,7 @@ export function useDesktopUnderfillHistory({ enabled, status, historyRevision, s
     const content = contentNode.current;
     if (!node || !content) return;
     const check = () => {
-      if (phoneTranscriptUnderfilled({ contentHeight: node.scrollHeight, listHeight: node.clientHeight, threshold })) fill();
+      if (phoneTranscriptUnderfilled({ contentHeight: node.scrollHeight, listHeight: node.clientHeight, threshold })) fill?.();
     };
     check();
     if (typeof ResizeObserver === 'undefined') return;

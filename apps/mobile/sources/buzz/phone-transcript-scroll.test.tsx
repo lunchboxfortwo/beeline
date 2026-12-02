@@ -1,3 +1,4 @@
+import { createRoomTranscriptStore } from './room-transcript-store';
 import { afterEach, expect, it, vi } from 'vitest';
 import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
@@ -47,8 +48,8 @@ vi.mock('tamagui', () => ({
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
-import { RoomSendList, RoomSendPreview } from './room-send-list';
-import { usePhoneTranscriptScroll } from './phone-transcript-scroll';
+import { RoomSendList } from './room-send-list';
+import { usePhoneTranscriptScroll } from './use-transcript-navigation';
 
 const msg = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: true });
 
@@ -75,7 +76,8 @@ it('preserves the opening landing target across mount reset on a cached phone op
     y += height;
   }
   flashMock.childHeight = y;
-  const preview = new RoomSendPreview();
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows(rows);
   const noop = () => {};
   const hostIdsRef = { current: new Map<string, string>() };
   const rowsRef = { current: rows };
@@ -88,29 +90,29 @@ it('preserves the opening landing target across mount reset on a cached phone op
     phone = usePhoneTranscriptScroll({
       enabled: true,
       decodedId: roomId,
-      messageAnchorId: '',
       transcriptMessages: rows,
       transcriptMessagesRef: rowsRef,
-      foldedMessages: rows,
       transcriptHostIdsRef: hostIdsRef,
-      roomClient: null,
-      cacheViewerPubkey: 'reader',
-      roomSurface: { room: { id: roomId } },
-      jumpToTranscriptMessage: noop,
-      loadLatestTranscriptMessages: noop,
-      loadOlderTranscriptMessages: noop,
-      liveDraftStore: { subscribeCommit: () => noop },
       voiceCallId: null,
       observeTailPinned: noop,
       tailPinThreshold: 32,
+      notification: {
+        messageAnchorId: '',
+        jumpToTranscriptMessage: noop,
+      },
+      history: {
+        roomClient: null,
+        cacheViewerPubkey: 'reader',
+        roomSurface: { room: { id: roomId } },
+        loadLatestTranscriptMessages: noop,
+        loadOlderTranscriptMessages: noop,
+      },
     });
     return (
       <RoomSendList
         ref={phone.flatListRef}
-        preview={preview}
-        data={rows}
+        store={store}
         landing={phone.landing}
-        openingLanding={phone.opening}
         renderItem={() => null}
       />
     );
@@ -121,36 +123,8 @@ it('preserves the opening landing target across mount reset on a cached phone op
     renderer = create(<CachedPhoneOpen firstUnreadMessageId="unread-1" />);
   });
   expect(renders).toBe(1);
-  expect(phone.opening!.activeTarget()).toEqual({ kind: 'tail' });
-  const list = () => renderer!.root.findByType('flash-list' as never);
-  flashMock.scrollToOffset.mockClear();
-  act(() => {
-    list().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
-    list().props.onContentSizeChange(390, 1816);
-  });
-  expect(renders).toBe(1);
-  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
-    offset: 1216,
-    animated: false,
-    skipFirstItemOffset: true,
-  });
-
-  // Switching to a cached read room after the user ended the previous landing re-arms tail hold.
-  phone.opening!.end();
-  flashMock.scrollToOffset.mockClear();
-  act(() => {
-    renderer!.update(<CachedPhoneOpen firstUnreadMessageId={null} />);
-  });
-  expect(renders).toBe(2);
-  expect(phone.opening!.activeTarget()).toEqual({ kind: 'tail' });
-  act(() => {
-    list().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
-    list().props.onContentSizeChange(390, 1816);
-  });
-  expect(renders).toBe(2);
-  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
-    offset: 1216,
-    animated: false,
-    skipFirstItemOffset: true,
-  });
+  const list = renderer!.root.findByType('flash-list' as never);
+  expect(list.props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(true);
+  act(() => list.props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
+  expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
 });

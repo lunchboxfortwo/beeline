@@ -153,9 +153,8 @@ export function BuzzChatSurface({
                   getDesktopRowRefCallback={win.getDesktopRowRefCallback}
                   renderItem={composer.renderItem}
                   transcriptForwardLine={win.transcriptForwardLine}
-                  sendPreview={room.sendPreview}
+                  transcriptStore={win.transcriptStore}
                   flatListRef={win.flatListRef}
-                  phoneRowKey={win.phoneRowKey}
                   isArchived={room.isArchived}
                   phoneContentHeightRef={win.phoneContentHeightRef}
                   phoneScrollOffsetRef={win.phoneScrollOffsetRef}
@@ -174,7 +173,6 @@ export function BuzzChatSurface({
                   newestJumpDiscShown={win.newestJumpDiscShown}
                   landAtNewestMessage={win.landAtNewestMessage}
                   landing={win.landing}
-                  openingLanding={win.phoneOpeningLanding}
                   leadBlock={win.threadHeader.titleBlock}
                 />
                 <KeyboardChatFooter
@@ -210,7 +208,6 @@ export function BuzzChatSurface({
                     <ChatComposerPane
                       composerInput={composer.composerInput}
                       composerDraft={composer.composerDraft}
-                      webScroll={composer.native ? undefined : win.scrollController}
                       describedRoomParticipants={win.describedRoomParticipants}
                       roomParticipants={win.roomParticipants}
                       parentChannelId={room.parentChannelId}

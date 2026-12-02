@@ -1,4 +1,5 @@
-import { createPhoneOpeningLandingMachine } from '@/buzz/phone-transcript-scroll';
+import { createRoomTranscriptStore } from '@/buzz/room-transcript-store';
+import { usePhoneUnderfillHistory } from '@/buzz/phone-underfill-history';
 import { useNewMessageControl } from '@/buzz/use-new-message-control';
 import React from 'react';
 import { Platform } from 'react-native';
@@ -8,9 +9,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { useRoomMessageStore } from '@/buzz/room-message-store';
-import { createTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
+import { createTranscriptScrollController } from '@/buzz/transcript-navigation';
 import { useDesktopTranscriptScroll } from '@/buzz/desktop-transcript-scroll';
-import { usePhoneTranscriptScroll } from '@/buzz/phone-transcript-scroll';
+import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
 
 vi.mock('react-native', () => ({ View: 'View', FlatList: 'FlatList', Platform: { OS: 'android' } }));
 vi.mock('tamagui', () => ({ YStack: 'YStack' }));
@@ -25,9 +26,7 @@ vi.mock('@/ui/grammar', async () => {
 vi.mock('@/buzz/activity-timeline', () => ({ buildTurnActivity: vi.fn() }));
 vi.mock('@/components/buzz/ConversationComposer', () => ({ COMPOSER_MAX_INPUT_HEIGHT: 100, COMPOSER_SINGLE_LINE_INPUT_HEIGHT: 40 }));
 vi.mock('@/buzz/room-send-list', () => ({ RoomSendList: 'RoomSendList' }));
-vi.mock('@/buzz/room-scroll-follow', () => ({
-  useScrollFollowOnArrival: () => 'hold',
-}));
+
 vi.mock('@/components/buzz/StarPromptCard', () => ({ StarPromptCard: () => null }));
 vi.mock('@/components/buzz/RoomUnreadControls', () => ({ RoomUnreadControls: () => null }));
 
@@ -52,13 +51,13 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
     rows: () => displayed,
     rowIndex: (destination, rows) => rows.findIndex(row => row.id === destination.messageId),
     list: () => ({ toRow: () => true, toNewest() {}, toOffset() {}, toEstimatedRow() {} }),
-    onUnreachable: () => history.loadOlder(displayed.length),
+    onUnreachable: () => history.loadOlder(),
     schedule: work => { frames.push(work); },
   });
   const noop = () => {};
   function ColdOpen() {
     history = useRoomMessageStore({ roomId: 'room', tailMessages: tail, roomClient: client,
-      enabled: true, initialVisibleCount: 30 });
+      enabled: true });
     displayed = [...history.rows, ...tail].map(row => ({
       id: row.id, text: row.text, timestamp: row.createdAt, isUser: false,
     }));
@@ -71,28 +70,32 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
       transcriptMessagesRef: { current: displayed },
       transcriptJump: null,
       firstUnreadMessageId: 'oldest-unread',
-      messageAnchorId: '',
       decodedId: 'room',
-      loadLatestTranscriptMessages: noop,
       loadNewerTranscriptMessages: noop,
       liveDraftStore: { subscribeCommit: () => noop },
       voiceCallId: null,
       foldedMessages: displayed,
-      notificationResponseId: undefined,
-      notificationMessageId: undefined,
-      notificationTarget: undefined,
       externalHandledNotificationAnchorRef: { current: null },
       transcriptHostIdsRef: { current: new Map() },
-      roomClient: client,
-      cacheViewerPubkey: 'reader',
-      roomSurface: { room: { id: 'room' } },
-      jumpToTranscriptMessage: history.jumpTo,
       anchoredSegmentActive: false,
       newMessageHasObservedVisibility: false,
       transcriptNewerStatus: 'complete',
-      raiseSourceLandingFlash: noop,
       raiseArrivalFlash: noop,
       tailPinThreshold: 32,
+      notification: {
+        messageAnchorId: '',
+        notificationResponseId: undefined,
+        notificationMessageId: undefined,
+        notificationTarget: undefined,
+        jumpToTranscriptMessage: history.jumpTo,
+        raiseSourceLandingFlash: noop,
+      },
+      history: {
+        loadLatestTranscriptMessages: noop,
+        roomClient: client,
+        cacheViewerPubkey: 'reader',
+        roomSurface: { room: { id: 'room' } },
+      },
     } as unknown as Parameters<typeof useDesktopTranscriptScroll>[0]);
     return null;
   }
@@ -101,63 +104,8 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
   expect(client.history).not.toHaveBeenCalled();
   expect(displayed.map(row => row.id)).toEqual(tail.map(row => row.id));
   // Older history remains available when the reader actually asks for it.
-  await act(async () => history.loadOlder(displayed.length));
+  await act(async () => history.loadOlder());
   expect(client.history).toHaveBeenCalledExactlyOnceWith('room', { createdAt: 1000, id: 'newest-0' });
-});
-
-it('keeps phone transcript non-inverted through draft replacement and arrivals, pinning tail only when eligible (R1)', () => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
-  const history = Array.from({ length: 20 }, (_, n) => row(`earlier-${n}`));
-  let pinned = true;
-  let dragging = false;
-  let landing = false;
-  let holding = false;
-  const observeLayout = vi.fn();
-  const scrollController = {
-    isPinnedToTail: () => pinned,
-    isUserDragging: () => dragging,
-    isLanding: () => landing,
-    isHoldingLanding: () => holding,
-    observeLayout,
-  };
-  const props = {
-    desktopTranscript: false, transcriptMessages: [...history, row('draft')],
-    scrollController, starPrompt: { prompt: null },
-    renderItem: ({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>,
-  } as unknown as Props;
-  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
-  expect(renderer.root.findAllByType('KeyboardChatControls')).toHaveLength(1);
-  for (const messages of [props.transcriptMessages, [...history, row('committed')], [...history, row('committed'), row('next-draft')]]) {
-    act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={messages} />));
-    const list = renderer.root.findByType('RoomSendList');
-    expect(list.props.showsVerticalScrollIndicator).toBe(true);
-    expect(list.props.inverted).toBeUndefined();
-    expect(list.props.data).toEqual(messages);
-    expect(list.props.pinTailOnLayout()).toBe(true);
-  }
-  const list = () => renderer.root.findByType('RoomSendList');
-  pinned = false;
-  expect(list().props.pinTailOnLayout()).toBe(false);
-  pinned = true; dragging = true;
-  expect(list().props.pinTailOnLayout()).toBe(false);
-  dragging = false; landing = true;
-  expect(list().props.pinTailOnLayout()).toBe(false);
-  list().props.onLayoutCommitted();
-  expect(observeLayout).toHaveBeenCalledTimes(1);
-  landing = false; holding = true;
-  expect(list().props.pinTailOnLayout()).toBe(false);
-  // A held landing is put back after layout passes, so it is observed too.
-  list().props.onLayoutCommitted();
-  expect(observeLayout).toHaveBeenCalledTimes(2);
-  holding = false;
-  const opening = createPhoneOpeningLandingMachine({ kind: 'message', id: 'history' });
-  act(() => renderer.update(<ChatSurfaceTranscript {...props} landing={{ kind: 'message', id: 'history' }} openingLanding={opening} />));
-  expect(list().props.pinTailOnLayout()).toBe(false);
-  opening.end();
-  expect(list().props.pinTailOnLayout()).toBe(true);
-  list().props.onLayoutCommitted();
-  expect(observeLayout).toHaveBeenCalledTimes(2);
 });
 
 it('opens an unread room at the tail', () => {
@@ -186,32 +134,36 @@ it('opens an unread room at the tail', () => {
       transcriptMessagesRef: { current: messages },
       transcriptJump: null,
       transcriptHistoryStatus: 'idle',
-      transcriptFillStatus: 'idle',
       visibleMessageCount: messages.length,
       firstUnreadMessageId: 'unread-1',
-      messageAnchorId: '',
       decodedId: 'room-unread',
-      loadLatestTranscriptMessages: noop,
       revealTranscriptThrough: noop,
-      endTranscriptJump: noop,
-      fillTranscript: noop,
       liveDraftStore: { subscribeCommit: () => noop },
       voiceCallId: null,
       foldedMessages: messages,
-      notificationResponseId: undefined,
-      notificationMessageId: undefined,
-      notificationTarget: undefined,
       externalHandledNotificationAnchorRef: { current: null },
       transcriptHostIdsRef: { current: new Map() },
-      roomClient: null,
-      cacheViewerPubkey: 'reader',
-      roomSurface: { room: { id: 'room-unread' } },
-      jumpToTranscriptMessage: noop,
       anchoredSegmentActive: false,
-      raiseSourceLandingFlash: noop,
       raiseArrivalFlash: noop,
       tailPinThreshold: 32,
       firstRenderRows: 16,
+      notification: {
+        messageAnchorId: '',
+        endTranscriptJump: noop,
+        notificationResponseId: undefined,
+        notificationMessageId: undefined,
+        notificationTarget: undefined,
+        jumpToTranscriptMessage: noop,
+        raiseSourceLandingFlash: noop,
+      },
+      history: {
+        transcriptFillStatus: 'idle',
+        loadLatestTranscriptMessages: noop,
+        fillTranscript: noop,
+        roomClient: null,
+        cacheViewerPubkey: 'reader',
+        roomSurface: { room: { id: 'room-unread' } },
+      },
     } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
     landings.push(landing);
     return (
@@ -236,27 +188,7 @@ it('opens an unread room at the tail', () => {
   const list = renderer.root.findByType('RoomSendList');
   expect(landings[0]).toEqual({ kind: 'tail' });
   expect(list.props.landing).toEqual({ kind: 'tail' });
-  expect(list.props.pinTailOnLayout()).toBe(true);
   expect(controller.active()).toBeNull();
-});
-
-it('does not redraw unchanged transcript rows when surrounding conversation state updates', () => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  const renderItem = vi.fn(({ item }: { item: ChatDisplayMessage }) => <React.Fragment>{item.text}</React.Fragment>);
-  const props = {
-    desktopTranscript: true,
-    transcriptMessages: [{ id: 'one', text: 'one', timestamp: 1, isUser: false }],
-    getDesktopRowRefCallback: () => undefined,
-    scrollController: {}, starPrompt: { prompt: null }, renderItem,
-  } as unknown as Props;
-  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
-  expect(renderItem).toHaveBeenCalledTimes(1);
-  act(() => renderer.update(<ChatSurfaceTranscript {...props} />));
-  expect(renderItem).toHaveBeenCalledTimes(1);
-  act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={[
-    ...props.transcriptMessages, { id: 'two', text: 'two', timestamp: 2, isUser: false },
-  ]} />));
-  expect(renderItem).toHaveBeenCalledTimes(3);
 });
 
 it.each(['onWheel', 'onTouchMove'])('pages older history after a narrow web %s gesture (history-14)', (gesture) => {
@@ -330,7 +262,7 @@ it('releases a held desktop landing on keyboard scroll keys and ignores non-scro
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const userScrolled = vi.fn();
   const props = {
-    desktopTranscript: true,
+    desktopTranscript: true, transcriptStore: createRoomTranscriptStore(),
     transcriptMessages: [{ id: 'one', text: 'one', timestamp: 1, isUser: false }],
     getDesktopRowRefCallback: () => undefined,
     scrollController: { userScrolled },
@@ -357,7 +289,7 @@ it.each([0, 10])('recognizes only a desktop scrollbar press until mouseup (clien
     clientLeft, clientWidth: 100, scrollHeight: 800, clientHeight: 400,
     getBoundingClientRect: () => ({ left: 20 }), ownerDocument: { defaultView: owner },
   };
-  const props = { desktopTranscript: true, transcriptMessages: [], scrollController: controller,
+  const props = { desktopTranscript: true, transcriptStore: createRoomTranscriptStore(), transcriptMessages: [], scrollController: controller,
     starPrompt: { prompt: null } } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   const press = (x: number) => renderer.root.findByType('DesktopScroll').props.onMouseDownCapture({
@@ -401,4 +333,29 @@ it('waits for first visibility and counts off-tail arrivals until the newest row
   act(() => { control.observeVisibleMessages([latest]); control.observeTailPinned(true); });
   expect(control.discVisible).toBe(false);
   expect(control.badgeCount).toBe(0);
+});
+
+it('continues an underfilled history walk through a zero-height page and stops at a repeated cursor', async () => {
+  const tail: RoomViewMessage[] = [{
+    id: 'tail', createdAt: 3, author: { pubkey: 'r', kind: 'human', name: 'Reader' },
+    text: 'tail', presentation: 'message',
+  }];
+  const before = { createdAt: 2, id: 'older' };
+  const history = vi.fn(async () => ({ roomId: 'room', messages: tail, nextBefore: before }));
+  let measured!: ReturnType<typeof usePhoneUnderfillHistory>;
+  function Room() {
+    const page = useRoomMessageStore({ roomId: 'room', tailMessages: tail, roomClient: { history }, enabled: true });
+    measured = usePhoneUnderfillHistory({
+      enabled: true, status: page.fillStatus, historyRevision: page.pageRevision, threshold: 8, fill: page.fill,
+    });
+    return null;
+  }
+  await act(async () => { renderer = create(<Room />); });
+  await act(async () => {
+    measured.observeListHeight(600);
+    measured.observeContentHeight(0);
+  });
+  expect(history.mock.calls).toEqual([['room', { createdAt: 3, id: 'tail' }], ['room', before]]);
+  await act(async () => measured.observeListHeight(800));
+  expect(history).toHaveBeenCalledTimes(2);
 });

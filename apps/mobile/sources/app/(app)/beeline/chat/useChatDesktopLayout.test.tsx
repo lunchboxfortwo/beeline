@@ -98,12 +98,7 @@ vi.mock('@/buzz/use-text-draft', () => ({ useTextDraft: () => ['', vi.fn(), {}] 
 vi.mock('@/buzz/room-repo-replacement', () => ({
   useRoomRepoReplacementGuard: () => ({ openCornerCount: 0, selectCandidate: vi.fn(), createRepository: vi.fn() }),
 }));
-vi.mock('@/buzz/room-send-list', () => ({
-  RoomSendPreview: class {
-    activate() {}
-    dispose() {}
-  },
-}));
+
 vi.mock('@/push/push-room-prefetch', () => ({ prefetchRoomOpen: vi.fn() }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn() }));
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => desktopFlag.value }));

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, type ViewToken } from 'react-native';
+import { Keyboard, Platform, type ViewToken } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
@@ -7,18 +7,16 @@ import { Modal } from '@/modal';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { openPlace } from '@/ui/shell/panel';
 import {
-  conversationIdentityByPubkey, createRoomMessageProjector, displayRoomMessages,
+  conversationIdentityByPubkey,
   mergeDisplayPages, type ChatDisplayMessage,
 } from '@/buzz/room-view-presentation';
 import { cornerObjectiveItems } from '@/buzz/corner-context';
-import { useRoomSendFrame } from '@/buzz/room-send-frame';
+import { useStore } from 'zustand';
+import { createRoomTranscriptStore, displayOutboxMessages } from '@/buzz/room-transcript-store';
 import { liveDraftMessages, projectActiveTurnStream } from '@/buzz/live-turn-stream';
 import { createTranscriptRowFolder, useRoomMessageStore } from '@/buzz/room-message-store';
 import { useRoomMessageRecords } from '@/buzz/room-store';
-import {
-  advanceMonotonicTranscriptWindow, EMPTY_MONOTONIC_WINDOW_STATE, TRANSCRIPT_COMPACT_IDLE_MS,
-  TRANSCRIPT_WINDOW_COMPACT_TARGET, TRANSCRIPT_WINDOW_HIGH_WATER, visibleTranscriptWindow,
-} from '@/buzz/transcript-presentation';
+import { rendersTranscriptRow } from '@/buzz/transcript-presentation';
 import { EMPTY_TRANSCRIPT_ARRIVAL_STATE, observeTranscriptArrivals } from '@/buzz/transcript-motion';
 import { messageBoundaryIds, newestTranscriptRowId } from '@/buzz/room-new-message-boundary';
 import { useNewMessageControl } from '@/buzz/use-new-message-control';
@@ -42,7 +40,7 @@ import {
   sameElementRefs, sameMessageRefMap, sameRecordValueMap, sameSelectedMembers,
   sameStringSet, shallowEqualRecord, useStable,
 } from '@/buzz/use-stable';
-import { usePhoneTranscriptScroll } from '@/buzz/phone-transcript-scroll';
+import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
 import { useDesktopTranscriptScroll } from '@/buzz/desktop-transcript-scroll';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
 import { WorkflowRunCard } from '@/ui/screens/transcript/cards/WorkflowRunCard';
@@ -50,7 +48,6 @@ import { LedgerHistoryLine } from '@/components/buzz/Ledger';
 import { ThreadTitleBlock } from '@/ui/screens/thread/ThreadHeader';
 import { useTitleBlockVisibility } from '@/ui/screens/thread/useTitleBlockVisibility';
 import {
-  INITIAL_CORNER_MESSAGE_WINDOW, INITIAL_MESSAGE_WINDOW,
   TAIL_PIN_THRESHOLD, knownAgentPubkeysFor,
 } from './chat-surface-values';
 import type { RoomSurfaceSessionBindings } from './useRoomSurfaceSession';
@@ -87,64 +84,53 @@ export function useChatWindowOwner({
   bindingsRef: React.MutableRefObject<RoomSurfaceSessionBindings>;
 }) {
   const {
-    decodedId, isCorner, isArchived, isDirectMessage, isDesktop, desktopExperience,
+    decodedId, isCorner, isArchived, isDirectMessage, isDesktop,
     roomSurface, roomClient, cacheViewerPubkey, userPubkey, viewerPubkey, parentChannelId,
     roomRepository, outbox, readRoom, resolvedChannelName,
     messageAnchorId, notificationMessageId, notificationResponseId, notificationTarget,
-    liveDraftStore, sendPreview, advanceReadCursor, isFocused,
+    advanceReadCursor, isFocused,
   } = room;
-  const desktopTranscript = desktopExperience;
-  const projectorRef = useRef<ReturnType<typeof createRoomMessageProjector> | null>(null);
-  const roomMessageProjector = projectorRef.current ?? (projectorRef.current = createRoomMessageProjector());
-
+  const desktopTranscript = Platform.OS === 'web';
   const store = useRoomMessageStore({
     roomId: decodedId,
     tailMessages: roomSurface?.room.id === decodedId ? roomSurface.messages : undefined,
     roomClient,
     enabled: Boolean(cacheViewerPubkey),
-    initialVisibleCount: isCorner ? INITIAL_CORNER_MESSAGE_WINDOW : INITIAL_MESSAGE_WINDOW,
   });
   const [tailRows, historyRows] = useRoomMessageRecords(room.messageRecordScope, decodedId, [
     room.serverTailRows, store.rows,
   ]);
-  const cachedMessages = useMemo(
-    () => (cacheViewerPubkey ? roomMessageProjector.project(tailRows, cacheViewerPubkey) : []),
-    [cacheViewerPubkey, roomMessageProjector, tailRows],
-  );
-  const committedMessageIds = useMemo(() => new Set(cachedMessages.map((m) => m.id)), [cachedMessages]);
   const liveMessages = useMemo<ChatDisplayMessage[]>(
     () => roomSurface ? liveDraftMessages(room.liveOverlays, [...tailRows, ...historyRows], roomSurface.latestAgentTurns) : [],
     [historyRows, room.liveOverlays, roomSurface, tailRows],
   );
-  const olderMessages = useMemo(
-    () => (cacheViewerPubkey ? displayRoomMessages(historyRows, cacheViewerPubkey) : []),
-    [cacheViewerPubkey, historyRows],
-  );
-  const durableMessages = useMemo(
-    () => mergeDisplayPages(olderMessages, cachedMessages, liveMessages),
-    [cachedMessages, liveMessages, olderMessages],
-  );
-  const initialOutboxMessages = useMemo(() => {
-    const records = outbox.current()?.list() ?? [];
-    return records.length && userPubkey ? records.map((r) => displayRoomMessages([r.row], userPubkey)[0]!) : [];
-  }, []);
-  const { frame: roomSendFrame, append: addMessages, reconcile: reconcileOptimistic, remove: removeOptimistic, clear: clearOptimistic } =
-    useRoomSendFrame(durableMessages, committedMessageIds, initialOutboxMessages);
+  const transcriptStore = useMemo(createRoomTranscriptStore, [room.messageRecordScope, cacheViewerPubkey, decodedId]);
+  useLayoutEffect(() => {
+    transcriptStore.activate();
+    return transcriptStore.dispose;
+  }, [transcriptStore]);
+  const durableRows = useStore(transcriptStore, state => state.durableMessages);
+  const durableMessages = useMemo(() => mergeDisplayPages(durableRows, liveMessages), [durableRows, liveMessages]);
+  const pendingById = useStore(transcriptStore, state => state.pendingById);
+  const { append: addMessages, remove: removeOptimistic, reconcile: reconcileOptimistic, clear: clearOptimistic } = transcriptStore;
+  useLayoutEffect(() => {
+    transcriptStore.receive([historyRows, tailRows], cacheViewerPubkey);
+  }, [transcriptStore, historyRows, tailRows, cacheViewerPubkey]);
 
   bindingsRef.current = {
-    resetTranscript: () => { roomMessageProjector.reset(); store.reset(); clearOptimistic(); },
+    resetTranscript: () => { store.reset(); clearOptimistic(); },
     restoreOutboxMessages: addMessages,
     dismissOptimisticMessage: removeOptimistic,
     observeRoomSurface: () => undefined,
   };
   useLayoutEffect(() => {
     const records = outbox.current()?.list() ?? [];
-    if (records.length && userPubkey) addMessages(records.map((r) => displayRoomMessages([r.row], userPubkey)[0]!));
+    if (records.length && userPubkey) addMessages(displayOutboxMessages(records, userPubkey));
   }, [addMessages, outbox, userPubkey]);
 
   const combinedMessages = useMemo(
-    () => mergeDisplayPages(durableMessages, roomSendFrame.optimistic),
-    [durableMessages, roomSendFrame.optimistic],
+    () => pendingById.size ? mergeDisplayPages([...pendingById.values()], durableMessages) : durableMessages,
+    [durableMessages, pendingById],
   );
   const conversationIdentities = useStable(
     useMemo(() => conversationIdentityByPubkey(roomSurface?.members ?? [], combinedMessages), [combinedMessages, roomSurface?.members]),
@@ -166,17 +152,7 @@ export function useChatWindowOwner({
   );
   useEffect(() => { transcriptArrivalStateRef.current = transcriptArrivalObservation.state; }, [transcriptArrivalObservation.state]);
 
-  const monotonicWindowStateRef = useRef(EMPTY_MONOTONIC_WINDOW_STATE);
-  const [compactionEpoch, setCompactionEpoch] = useState(0);
-  const monotonicWindow = useMemo(
-    () => advanceMonotonicTranscriptWindow(monotonicWindowStateRef.current, {
-      roomId: decodedId, windowId: 0, rows: foldedMessages, requestedCount: store.visibleMessageCount, compactionEpoch,
-    }),
-    [compactionEpoch, decodedId, foldedMessages, store.visibleMessageCount],
-  );
-  useLayoutEffect(() => { monotonicWindowStateRef.current = monotonicWindow.state; }, [monotonicWindow.state]);
-  useEffect(() => () => { monotonicWindowStateRef.current = EMPTY_MONOTONIC_WINDOW_STATE; }, []);
-  const unprojectedMessages = monotonicWindow.rows;
+  const unprojectedMessages = useMemo(() => foldedMessages.filter(rendersTranscriptRow), [foldedMessages]);
 
   // Roster & speech lexicon.
   const rosterInputs = useMemo(() => projectRoomRosterInputs(roomSurface, conversationIdentities), [conversationIdentities, roomSurface]);
@@ -389,10 +365,7 @@ export function useChatWindowOwner({
   }, [roster.agentPresences, agentTurnMarkers, room.presenceNow, room.setPresenceNow]);
 
   // History paging & status chrome.
-  const loadOlderTranscriptMessages = useCallback(
-    () => store.loadOlder(visibleTranscriptWindow(foldedMessages, Number.MAX_SAFE_INTEGER).length),
-    [foldedMessages, store.loadOlder],
-  );
+  const loadOlderTranscriptMessages = store.loadOlder;
   const loadOlderTranscriptIfReaderAsked = useCallback(() => {
     if (room.allowOlderHistoryRef.current) loadOlderTranscriptMessages();
   }, [loadOlderTranscriptMessages, room.allowOlderHistoryRef]);
@@ -416,9 +389,9 @@ export function useChatWindowOwner({
     router.navigate(messageJumpHref(roomId, messageId, `message-source:${sourceJumpSequenceRef.current}`));
   }, []);
 
-  const sendPreviewRef = useRef(sendPreview);
-  sendPreviewRef.current = sendPreview;
-  const phoneRowKey = useCallback((rowId: string) => sendPreviewRef.current.key(rowId), []);
+  useLayoutEffect(() => {
+    transcriptStore.projectTranscriptRows(visibleMessages);
+  }, [transcriptStore, visibleMessages]);
 
   const activeControllerRef = useRef<ReturnType<typeof useDesktopTranscriptScroll>['controller'] | null>(null);
   const newestTranscriptMessageId = newestTranscriptRowId(visibleMessages);
@@ -458,15 +431,34 @@ export function useChatWindowOwner({
     if (caughtUp) readCaughtUpTail();
   }, [observeTailPinned, readCaughtUpTail]);
   const sharedScrollProps = {
-    decodedId, messageAnchorId, notificationMessageId, notificationResponseId,
-    notificationTarget, transcriptMessages, transcriptMessagesRef, foldedMessages,
-    transcriptHostIdsRef, transcriptFillStatus: store.fillStatus,
-    visibleMessageCount: store.visibleMessageCount, roomClient,
-    cacheViewerPubkey, roomSurface, hydrationFailed: room.transcriptHydrationFailed, jumpToTranscriptMessage: store.jumpTo,
-    loadLatestTranscriptMessages: store.loadLatest, loadOlderTranscriptMessages,
-    finishTargetJump, endTranscriptJump: store.endJump, fillTranscript: store.fill, liveDraftStore,
-    voiceCallId: room.voice.call?.id ?? null, observeTailPinned: observeReaderTail, raiseSourceLandingFlash,
+    decodedId,
+    transcriptMessages,
+    transcriptMessagesRef,
+    transcriptHostIdsRef,
+    voiceCallId: room.voice.call?.id ?? null,
+    observeTailPinned: observeReaderTail,
     tailPinThreshold: TAIL_PIN_THRESHOLD,
+    notification: {
+      messageAnchorId,
+      notificationMessageId,
+      notificationResponseId,
+      notificationTarget,
+      hydrationFailed: room.transcriptHydrationFailed,
+      jumpToTranscriptMessage: store.jumpTo,
+      finishTargetJump,
+      endTranscriptJump: store.endJump,
+      raiseSourceLandingFlash,
+    },
+    history: {
+      transcriptFillStatus: store.fillStatus,
+      historyRevision: store.pageRevision,
+      roomClient,
+      cacheViewerPubkey,
+      roomSurface,
+      loadLatestTranscriptMessages: store.loadLatest,
+      loadOlderTranscriptMessages,
+      fillTranscript: store.fill,
+    },
   };
   const phoneScroll = usePhoneTranscriptScroll({
     ...sharedScrollProps, enabled: !desktopTranscript,
@@ -488,29 +480,6 @@ export function useChatWindowOwner({
     scrollController.request({ kind: 'newest' });
   }, [room.openToken, messageAnchorId, scrollController, store.endJump]);
 
-  // High-water idle compaction (200 -> 60 rows once idle at tail).
-  useEffect(() => {
-    if (unprojectedMessages.length < TRANSCRIPT_WINDOW_HIGH_WATER) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const isIdleAtTail = () =>
-      scrollController.isIdleAtTail ? scrollController.isIdleAtTail()
-        : Boolean(scrollController.isPinnedToTail?.()) && !scrollController.isUserDragging?.() &&
-          !scrollController.isLanding?.() && !scrollController.isHoldingLanding?.();
-    const syncTimer = () => {
-      if (timer !== null) { clearTimeout(timer); timer = null; }
-      if (!isIdleAtTail()) return;
-      timer = setTimeout(() => {
-        timer = null;
-        if (!isIdleAtTail()) return;
-        store.compactVisibleCount?.(TRANSCRIPT_WINDOW_COMPACT_TARGET);
-        setCompactionEpoch((e) => e + 1);
-      }, TRANSCRIPT_COMPACT_IDLE_MS);
-    };
-    syncTimer();
-    const unsubscribe = scrollController.subscribeState?.(syncTimer);
-    return () => { unsubscribe?.(); if (timer !== null) clearTimeout(timer); };
-  }, [foldedMessages, decodedId, scrollController, store.compactVisibleCount, unprojectedMessages.length]);
-
   useFocusEffect(
     useCallback(() => {
       if (!isFocused()) return;
@@ -524,7 +493,7 @@ export function useChatWindowOwner({
   );
 
   const handleOpenCode = useArtifactReturn({
-    transcriptMessages, residentMessages: combinedMessages, onReveal: store.revealThrough,
+    transcriptMessages, hostIds: foldedTranscript.hostIds,
     onScroll: useCallback((index: number) => {
       const messageId = transcriptMessagesRef.current[index]?.id;
       if (messageId) scrollController.request({ kind: 'message', messageId, align: 'center', jump: false });
@@ -537,13 +506,13 @@ export function useChatWindowOwner({
   }, [closeMessageContext, scrollController, readCaughtUpTail]);
   const landAtOwnSend = useCallback((messageId: string) => {
     closeMessageContext();
-    scrollController.request(desktopTranscript ? { kind: 'newest', untilRowId: messageId } : { kind: 'newest' });
-  }, [desktopTranscript, scrollController, closeMessageContext]);
+    scrollController.request({ kind: 'newest', untilRowId: messageId });
+  }, [scrollController, closeMessageContext]);
   const dismissComposerKeyboard = useCallback(() => Keyboard.dismiss(), []);
 
   return {
     messageContext: store.jump, closeMessageContext,
-    desktopTranscript, transcriptMessages, visibleMessages, combinedMessages, unprojectedMessages,
+    transcriptStore, desktopTranscript, transcriptMessages, visibleMessages, combinedMessages, unprojectedMessages,
     chronologicalMessagesRef, transcriptPositions: store.positions,
     continuedAttributionIds, bylineOpeners, answerByMessageId,
     visibleMessageById, immediatelyPrecedingVisibleMessageById, pendingCornerRequest,
@@ -559,9 +528,9 @@ export function useChatWindowOwner({
       onBarLayout: threadVisibility.onBarLayout, titleBlock: threadTitleBlock,
     },
     setPendingAck, setReceivedSteer, activeAgentTurn, composerAck, stoppingThisTurn,
-    handleStopTurn, scrollController, phoneOpeningLanding: phoneScroll.opening,
+    handleStopTurn, scrollController,
     landing: phoneScroll.landing, observePhoneTailOffset: phoneScroll.observePhoneTailOffset,
-    flatListRef: phoneScroll.flatListRef, phoneRowKey,
+    flatListRef: phoneScroll.flatListRef,
     phoneContentHeightRef: phoneScroll.phoneContentHeightRef,
     phoneScrollOffsetRef: phoneScroll.phoneScrollOffsetRef,
     phoneListHeightRef: phoneScroll.phoneListHeightRef,

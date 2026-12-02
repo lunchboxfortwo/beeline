@@ -71,7 +71,7 @@ export function useChatComposerOwner({
   const {
     decodedId, activeCommunityId, cacheViewerPubkey, userPubkey, viewerIsAgent,
     canManageWorkspace, isCorner, isDirectMessage, isArchived, desktopExperience, chatListKey,
-    githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox, sendPreview,
+    githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox,
     messageRecordScope, workspaceChatList, roomRepository, roomRepositoryResolved,
     roomRepoAccessIssue, roomRepoCandidates, starPrompt, isFocused,
     captureUntaggedSend, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
@@ -80,7 +80,7 @@ export function useChatComposerOwner({
     handleCloseCorner, handleWritePermission, handleConfirmTargetBranch, handleChoiceAnswer,
   } = room;
   const {
-    desktopTranscript, displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
+    displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
     firstRoomAgent, agentByPubkey, personProfileByPubkey, activeAgentTurn,
     pendingCornerRequest, pendingTargetBranchProposal, scrollController, landAtOwnSend, addMessages,
     reconcileOptimistic, removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
@@ -288,11 +288,11 @@ export function useChatComposerOwner({
       acknowledgeReadMark, activeCommunityId, applyPendingAgentCommands, applyRoomMessageResult,
       captureUntaggedSend, decodedId, desktopExperience, githubScope, isArchived, isCorner,
       isDirectMessage, isFocused, outbox, roomRepoAccessIssue, roomRepoCandidates, roomRepository,
-      roomRepositoryResolved, roomSurface, sendPreview, setCornerOpenRepoPrompt,
+      roomRepositoryResolved, roomSurface, setCornerOpenRepoPrompt,
       setSessionTransport, transport, userPubkey,
     },
     win: {
-      activeAgentTurn, addMessages, desktopTranscript, landAtOwnSend, reconcileOptimistic,
+      activeAgentTurn, addMessages, landAtOwnSend, reconcileOptimistic,
       removeOptimistic, roomAgents, roomParticipants, scrollController, setPendingAck,
       setReceivedSteer,
     },

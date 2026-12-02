@@ -1,13 +1,13 @@
+import { useStore } from 'zustand';
 import { memo, useCallback, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import type { ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
+import { RoomSendList, type RoomSendListRef } from '@/buzz/room-send-list';
 import { isScrollKey, type TranscriptLanding } from '@/buzz/transcript-landing';
-import type { PhoneOpeningLandingMachine } from '@/buzz/phone-transcript-scroll';
 import { StarPromptCard, type useStarPrompt } from '@/components/buzz/StarPromptCard';
 import { beginDesktopScrollbarDrag } from '@/buzz/transcript-scroll-adapters';
-import type { TranscriptScrollController } from '@/buzz/transcript-scroll-controller';
+import type { TranscriptScrollController } from '@/buzz/transcript-navigation';
 import type { TranscriptPositions } from '@/buzz/transcript-positions';
 import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
@@ -28,9 +28,8 @@ type Props = {
   getDesktopRowRefCallback: (id: string) => (node: HTMLElement | null) => void;
   renderItem: ({ item }: { item: ChatDisplayMessage }) => ReactElement;
   transcriptForwardLine: ReactNode;
-  sendPreview: RoomSendPreview;
+  transcriptStore: import('@/buzz/room-transcript-store').RoomTranscriptStore;
   flatListRef: RefObject<RoomSendListRef | null>;
-  phoneRowKey: (rowId: string) => string;
   isArchived: boolean;
   phoneContentHeightRef: RefObject<number>;
   phoneScrollOffsetRef: RefObject<number>;
@@ -50,11 +49,25 @@ type Props = {
   landAtNewestMessage: () => void;
   /** Where the phone list lands on open, by row id. */
   landing?: TranscriptLanding | null;
-  /** Shared phone opening-landing state machine from the phone scroll owner. */
-  openingLanding?: PhoneOpeningLandingMachine;
   /** The transcript's first (oldest) block: a thread's title block (header B). */
   leadBlock?: ReactNode;
 };
+
+const DesktopRow = memo(function DesktopRow({ transcriptStore, rowId, renderItem, getDesktopRowRefCallback }:
+  Pick<Props, 'transcriptStore' | 'renderItem' | 'getDesktopRowRefCallback'> & { rowId: string }) {
+  const row = useStore(transcriptStore, state => state.rowsById.get(rowId));
+  if (!row) return null;
+  return (
+    <YStack data-row-id={row.id} ref={getDesktopRowRefCallback(row.id) as never}>
+      {renderItem({ item: row })}
+    </YStack>
+  );
+});
+
+function DesktopRows(props: Pick<Props, 'transcriptStore' | 'renderItem' | 'getDesktopRowRefCallback'>) {
+  const ids = useStore(props.transcriptStore, state => state.orderedIds);
+  return ids.map(id => <DesktopRow key={id} rowId={id} {...props} />);
+}
 
 export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   keyboardOffset,
@@ -69,9 +82,8 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   getDesktopRowRefCallback,
   renderItem,
   transcriptForwardLine,
-  sendPreview,
+  transcriptStore,
   flatListRef,
-  phoneRowKey,
   isArchived,
   phoneContentHeightRef,
   phoneScrollOffsetRef,
@@ -90,24 +102,9 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   newestJumpDiscShown,
   landAtNewestMessage,
   landing = null,
-  openingLanding,
   leadBlock,
 }: Props) {
   const { native, dismissMode } = chatKeyboardPlatform();
-  const pinTailOnLayout = useCallback(
-    () =>
-      (openingLanding ? openingLanding.activeTarget() : landing)?.kind !== 'message' &&
-      scrollController.isPinnedToTail() &&
-      !scrollController.isUserDragging() &&
-      !scrollController.isLanding() &&
-      !scrollController.isHoldingLanding(),
-    [landing, openingLanding, scrollController],
-  );
-  // A held landing is put back after each layout pass, so it is observed too.
-  const handleLayoutCommitted = useCallback(() => {
-    if (scrollController.isLanding() || scrollController.isHoldingLanding()) scrollController.observeLayout();
-  }, [scrollController]);
-
   const tailDistanceFromEvent = useCallback(
     (nativeEvent: {
       contentOffset: { y: number };
@@ -127,6 +124,21 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
     const t = (e?.touches ?? e?.changedTouches ?? e?.nativeEvent?.touches)?.[0];
     return typeof t?.clientX === 'number' && typeof t?.clientY === 'number' ? t : null;
   };
+  const footer = starPrompt.prompt || starPrompt.starred || transcriptForwardLine ? (
+    <YStack>
+      {transcriptForwardLine}
+      {starPrompt.prompt || starPrompt.starred ? (
+        <YStack paddingTop="4">
+          <StarPromptCard
+            prompt={starPrompt.prompt}
+            busy={starPrompt.busy}
+            starred={starPrompt.starred}
+            onAnswer={(action) => void starPrompt.answer(action)}
+          />
+        </YStack>
+      ) : null}
+    </YStack>
+  ) : null;
   const controls = <>
     <RoomUnreadControls
       bottomInset={!desktopExperience && !isArchived ? turnChromeTopInset : undefined}
@@ -140,11 +152,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   return (<YStack flex={1} position="relative"
     {...(!native && { onScrollEndCapture: scrollController.userScrollEnded })}>
               {desktopTranscript ? (
-                // A plain scrollable View over real DOM — no FlatList/
-                // VirtualizedList. See `shouldFollowDesktopTail` in
-                // `buzz/room-scroll-follow.ts` and the append-overlap investigation
-                // NOTES.md for why RN Web's own list machinery raced the browser's
-                // real layout on this surface.
+                // Keep selectable DOM rows mounted across desktop transcript updates.
                 <DesktopScroll
                   testID="chat-messages"
                   ref={setDesktopScrollNode as never}
@@ -182,16 +190,8 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                     {transcriptMessages.length > 0 && (
                       <>
                         {transcriptHistoryLine}
-                        {transcriptMessages.map((item) => (
-                          <YStack
-                            key={item.id}
-                            data-row-id={item.id}
-                            ref={getDesktopRowRefCallback(item.id) as never}
-                          >
-                            {renderItem({ item })}
-                          </YStack>
-                        ))}
-                        {transcriptForwardLine}
+                        <DesktopRows transcriptStore={transcriptStore} renderItem={renderItem} getDesktopRowRefCallback={getDesktopRowRefCallback} />
+                        {desktopExperience ? transcriptForwardLine : footer}
                       </>
                     )}
                   </YStack>
@@ -210,27 +210,21 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   top={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
                   emptyGrow
                   headAligned={Boolean(leadBlock)}
-                  preview={sendPreview}
-                  pinTailOnLayout={pinTailOnLayout}
+                  store={transcriptStore}
                   landing={landing}
-                  openingLanding={openingLanding}
-                  onLayoutCommitted={handleLayoutCommitted}
                   testID="chat-messages"
                   ref={flatListRef}
-                  data={transcriptMessages}
-                  keyExtractor={(item: ChatDisplayMessage) => phoneRowKey(item.id)}
                   keyboardShouldPersistTaps="handled"
                   keyboardDismissMode={dismissMode}
                   showsVerticalScrollIndicator={true}
-                  onScroll={(event, meta) => {
+                  onScroll={(event) => {
                     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
                     phoneScrollOffsetRef.current = contentOffset.y;
                     if (contentSize?.height && phoneContentHeightRef) {
                       phoneContentHeightRef.current = contentSize.height;
                     }
-                    scrollController.observeScroll();
                     const tailDistance = tailDistanceFromEvent(event.nativeEvent);
-                    if (!meta?.layoutLag) observePhoneTailOffset(tailDistance);
+                    observePhoneTailOffset(tailDistance);
                     transcriptPositions.observeScroll(
                       {
                         ...event.nativeEvent,
@@ -319,23 +313,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                     ) : null
                   }
                   // Visual tail slot (rendered at the bottom of the chronological FlashList).
-                  ListFooterComponent={
-                    starPrompt.prompt || starPrompt.starred || transcriptForwardLine ? (
-                      <YStack>
-                        {transcriptForwardLine}
-                        {starPrompt.prompt || starPrompt.starred ? (
-                          <YStack paddingTop="4">
-                            <StarPromptCard
-                              prompt={starPrompt.prompt}
-                              busy={starPrompt.busy}
-                              starred={starPrompt.starred}
-                              onAnswer={(action) => void starPrompt.answer(action)}
-                            />
-                          </YStack>
-                        ) : null}
-                      </YStack>
-                    ) : null
-                  }
+                  ListFooterComponent={footer}
                 />
               )}
               {native ? <KeyboardChatControls keyboardOffset={keyboardOffset}>{controls}</KeyboardChatControls> : controls}

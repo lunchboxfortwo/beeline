@@ -3,7 +3,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { createTranscriptScrollController, desktopTranscriptList } from '@/buzz/transcript-scroll-controller';
+import { createTranscriptScrollController, desktopTranscriptList } from '@/buzz/transcript-navigation';
 import { useDesktopTranscriptScroll } from '@/buzz/desktop-transcript-scroll';
 
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
@@ -26,7 +26,6 @@ const positions = {
   getSnapshot: vi.fn(), subscribe: () => noop, reveal: noop, observeScroll: noop,
   observeContentSize: noop, observeVisibleRows: noop, reset: noop, dispose: noop,
 };
-const liveDrafts = { subscribeCommit: () => noop };
 const observers = new Set<DesktopResizeObserver>();
 
 class DesktopResizeObserver {
@@ -97,23 +96,13 @@ function desktop() {
     } = useDesktopTranscriptScroll({
       enabled: true,
       decodedId: 'desktop-test',
-      messageAnchorId: messageAnchor,
       transcriptMessages: messages,
       transcriptMessagesRef: messagesRef,
-      foldedMessages: messages,
       transcriptHostIdsRef: { current: new Map() },
       newMessageHasObservedVisibility: false,
-      roomClient: null,
-      cacheViewerPubkey: '',
-      roomSurface: null,
-      jumpToTranscriptMessage: noop,
-      loadLatestTranscriptMessages: noop,
-      loadOlderTranscriptMessages: noop,
-      liveDraftStore: liveDrafts,
       voiceCallId: null,
       observeTailPinned: noop,
       observeVisibleTranscriptMessages: noop,
-      raiseSourceLandingFlash: noop,
       tailPinThreshold: 32,
       externalController: controller,
       externalScrollNodeRef: viewportRef,
@@ -121,6 +110,18 @@ function desktop() {
       externalRowNodesRef: useRef(new Map<string, HTMLElement>()),
       externalReadingAnchorRef: useRef<{ id: string; offset: number } | null>(null),
       externalHandledNotificationAnchorRef: { current: null },
+      notification: {
+        messageAnchorId: messageAnchor,
+        jumpToTranscriptMessage: noop,
+        raiseSourceLandingFlash: noop,
+      },
+      history: {
+        roomClient: null,
+        cacheViewerPubkey: '',
+        roomSurface: null,
+        loadLatestTranscriptMessages: noop,
+        loadOlderTranscriptMessages: noop,
+      },
     });
     useLayoutEffect(() => {
       layoutOffsets.push(viewport.scrollTop);
@@ -297,26 +298,13 @@ function desktopJumpHarness() {
     const scrollBindings = useDesktopTranscriptScroll({
       enabled: true,
       decodedId: 'desktop-jump-test',
-      messageAnchorId,
-      notificationMessageId,
-      notificationResponseId,
-      notificationTarget: undefined,
       transcriptMessages: messages,
       transcriptMessagesRef: messagesRef,
-      foldedMessages: messages,
       transcriptHostIdsRef: { current: new Map([['folded-child', 'row-22']]) },
       newMessageHasObservedVisibility,
-      roomClient: ready ? {} : null,
-      cacheViewerPubkey: ready ? 'viewer' : '',
-      roomSurface: ready ? { room: { id: 'desktop-jump-test' } } : null,
-      jumpToTranscriptMessage: noop,
-      loadLatestTranscriptMessages: noop,
-      loadOlderTranscriptMessages: noop,
-      liveDraftStore: liveDrafts,
       voiceCallId: null,
       observeTailPinned: noop,
       observeVisibleTranscriptMessages: noop,
-      raiseSourceLandingFlash,
       tailPinThreshold: 32,
       externalController: controller,
       externalScrollNodeRef: viewportRef,
@@ -324,6 +312,21 @@ function desktopJumpHarness() {
       externalRowNodesRef: rowNodesRef,
       externalReadingAnchorRef: desktopReadingAnchorRef,
       externalHandledNotificationAnchorRef: handledNotificationAnchorRef,
+      notification: {
+        messageAnchorId,
+        notificationMessageId,
+        notificationResponseId,
+        notificationTarget: undefined,
+        jumpToTranscriptMessage: noop,
+        raiseSourceLandingFlash,
+      },
+      history: {
+        roomClient: ready ? {} : null,
+        cacheViewerPubkey: ready ? 'viewer' : '',
+        roomSurface: ready ? { room: { id: 'desktop-jump-test' } } : null,
+        loadLatestTranscriptMessages: noop,
+        loadOlderTranscriptMessages: noop,
+      },
     });
     captureReadingAnchor = scrollBindings.captureReadingAnchor;
     raiseSourceFlash = raiseSourceLandingFlash;

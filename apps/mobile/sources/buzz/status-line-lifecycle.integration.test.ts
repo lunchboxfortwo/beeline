@@ -45,9 +45,7 @@ vi.mock('@/sync/transport/monolith-operation', () => ({
   monolithPhoneOperation: vi.fn(),
   phoneOperationFailureReason: vi.fn(),
 }));
-vi.mock('@/buzz/room-send-frame', () => ({
-  useRoomSendFrame: () => ({ frame: { optimistic: [] }, append: () => {}, reconcile: () => {}, remove: () => {}, clear: () => {} }),
-}));
+
 vi.mock('@/buzz/use-new-message-control', () => ({
   useNewMessageControl: () => ({ unreadCount: 0, newestJumpDiscShown: false, hasObservedVisibility: false, observeTailPinned: () => {}, observeVisibleMessages: () => {} }),
 }));

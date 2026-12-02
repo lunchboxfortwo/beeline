@@ -15,7 +15,8 @@ import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { isPhoneSocketTransportError } from '@/sync/transport/phone-socket-error';
 import { loadBuzzIdentity, loadBuzzViewerPubkey, peekBuzzViewerContext, getEffectiveRelayUrl } from '@/auth/buzz-identity-storage';
 import { markRoomOpen, markRoomOpenWeight } from '@/buzz/room-open-trace';
-import { displayRoomMessages, reconcileRoomView, type ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { displayOutboxMessages } from '@/buzz/room-transcript-store';
+import { reconcileRoomView, type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import {
   clearRoomCoverageWatermark,
   offerRoomView,
@@ -681,13 +682,10 @@ export function useRoomSurfaceSubscription({
           setTransport(nextTransport);
           setRoomClient(nextRoomClient);
         }
-        const restored = outbox
-          .list()
-          .map((record) => displayRoomMessages([record.row], identity.publicKey)[0]!);
-        if (restored.length) bindingsRef.current.restoreOutboxMessages(restored);
         const updateOutbox = () => {
           if (cancelled) return;
           if (isFocusedRef.current && AppState.currentState === 'active') void outbox.acknowledgeFailures();
+          bindingsRef.current.restoreOutboxMessages(displayOutboxMessages(outbox.list(), identity.publicKey));
           // Pending rows keep the muted treatment until committed server data arrives.
           const states = new Map<string, MessageSendState>();
           const failed = new Set<string>();

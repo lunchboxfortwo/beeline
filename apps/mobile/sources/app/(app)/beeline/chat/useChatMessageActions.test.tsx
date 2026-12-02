@@ -3,8 +3,7 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { createTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
-import { scrollFollowOnLayoutChange } from '@/buzz/room-scroll-follow';
+import { createTranscriptScrollController } from '@/buzz/transcript-navigation';
 
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
@@ -94,16 +93,7 @@ it.each([false, true])('swipe-reply-1: replying preserves the reading offset (ta
     expect(focus).toHaveBeenCalledOnce();
     expect(offset).toBe(initialOffset);
     expect(controller.isPinnedToTail()).toBe(atTail);
-    // The real keyboard/composer layout owner must retain history and still
-    // follow a reader at the tail when the keyboard closes again.
-    expect(scrollFollowOnLayoutChange({
-      previousFootprint: 44, nextFootprint: 360,
-      isPinnedToTail: controller.isPinnedToTail(), isUserDragging: false,
-    })).toBe('hold');
-    expect(scrollFollowOnLayoutChange({
-      previousFootprint: 360, nextFootprint: 44,
-      isPinnedToTail: controller.isPinnedToTail(), isUserDragging: false,
-    })).toBe(atTail ? 'scroll' : 'hold');
+
   } finally {
     act(() => renderer?.unmount());
     vi.unstubAllGlobals();

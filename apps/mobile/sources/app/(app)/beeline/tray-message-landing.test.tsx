@@ -6,8 +6,8 @@ import type { NeedsYouApprovalKind } from '@beeline/api-contract/phone';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { useRoomMessageStore } from '@/buzz/room-message-store';
-import { createTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
-import { usePhoneTranscriptScroll } from '@/buzz/phone-transcript-scroll';
+import { createTranscriptScrollController } from '@/buzz/transcript-navigation';
+import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
 import { ask, press, renderTags, serve, state } from '@/test/fixtures/tray.test-support';
 
 vi.mock('react-native-gesture-handler', async () => (await import('@/ui/screens/tags/work-board-drag.test-support')).gestureHandlerHosts());
@@ -65,7 +65,7 @@ it.each([
   const noop = () => {};
   function Chat() {
     history = useRoomMessageStore({
-      roomId: destination.roomId, tailMessages: newer.slice(-30), roomClient: client, enabled: true, initialVisibleCount: 30,
+      roomId: destination.roomId, tailMessages: newer.slice(-30), roomClient: client, enabled: true,
     });
     rows = [...newer.slice(-30)].reverse().map(m => ({
       id: m.id, text: m.text, timestamp: m.createdAt, isUser: false,
@@ -79,32 +79,36 @@ it.each([
       transcriptMessagesRef: { current: rows },
       transcriptJump: history.jump,
       transcriptHistoryStatus: 'idle',
-      transcriptFillStatus: 'idle',
       visibleMessageCount: rows.length,
       firstUnreadMessageId: newer[50]!.id,
-      messageAnchorId: destination.messageId ?? '',
       decodedId: destination.roomId,
-      loadLatestTranscriptMessages: noop,
-      loadOlderTranscriptMessages: noop,
       revealTranscriptThrough: noop,
-      endTranscriptJump: history.endJump,
-      fillTranscript: noop,
       liveDraftStore: { subscribeCommit: () => noop },
       voiceCallId: null,
       foldedMessages: [...rows].reverse(),
-      notificationResponseId: 'card-tap',
-      notificationMessageId: destination.messageId,
-      notificationTarget: undefined,
       externalHandledNotificationAnchorRef: handled,
       transcriptHostIdsRef: { current: new Map() },
-      roomClient: client,
-      cacheViewerPubkey: 'viewer',
-      roomSurface: { room: { id: destination.roomId } },
-      jumpToTranscriptMessage: history.jumpTo,
-      raiseSourceLandingFlash: noop,
       raiseArrivalFlash: noop,
       tailPinThreshold: 32,
       firstRenderRows: 16,
+      notification: {
+        messageAnchorId: destination.messageId ?? '',
+        endTranscriptJump: history.endJump,
+        notificationResponseId: 'card-tap',
+        notificationMessageId: destination.messageId,
+        notificationTarget: undefined,
+        jumpToTranscriptMessage: history.jumpTo,
+        raiseSourceLandingFlash: noop,
+      },
+      history: {
+        transcriptFillStatus: 'idle',
+        loadLatestTranscriptMessages: noop,
+        loadOlderTranscriptMessages: noop,
+        fillTranscript: noop,
+        roomClient: client,
+        cacheViewerPubkey: 'viewer',
+        roomSurface: { room: { id: destination.roomId } },
+      },
     } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
     React.useLayoutEffect(() => controller.observeLayout(), [history.rows]);
     return null;

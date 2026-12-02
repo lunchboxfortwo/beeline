@@ -41,8 +41,6 @@ export type RoomJump = {
   readonly messages?: readonly RoomViewMessage[];
 };
 
-const PAGE_SIZE = 30;
-
 function useCurrentState<T>(initial: T) {
   const [value, setValue] = useState(initial);
   const ref = useRef(initial);
@@ -60,26 +58,20 @@ export function useRoomMessageStore({
   tailMessages,
   roomClient,
   enabled,
-  initialVisibleCount,
 }: {
   roomId: string;
   tailMessages: readonly RoomViewMessage[] | undefined;
   roomClient: RoomHistoryClient | null;
   enabled: boolean;
-  initialVisibleCount: number;
 }) {
   const [olderRows, setOlderRows] = useState<readonly RoomViewMessage[]>([]);
   const olderRowsRef = useRef(olderRows);
   const [jump, setJump] = useState<RoomJump | null>(null);
   const contextRequest = useRef(0);
-  const [visibleMessageCount, setVisibleMessageCount] = useState(initialVisibleCount);
+  const [pageRevision, setPageRevision] = useState(0);
   const [status, statusRef, updateStatus] = useCurrentState<TranscriptHistoryStatus>('idle');
   const cursorRef = useRef<RoomHistoryCursorState | null>(null);
   const loadingRef = useRef(false);
-  // A screen-fill page added no rows. Fill stops until the window changes or
-  // a page adds rows, so a short Room cannot loop on an empty page.
-  const fillStalledRef = useRef(false);
-  const visibleCountRef = useRef(initialVisibleCount);
   const requestVersionRef = useRef(0);
   const previousRoomIdRef = useRef(roomId);
   const completedTailIdRef = useRef<string | null>(null);
@@ -90,8 +82,6 @@ export function useRoomMessageStore({
   clientRef.current = roomClient;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
-  const initialVisibleCountRef = useRef(initialVisibleCount);
-  initialVisibleCountRef.current = initialVisibleCount;
   // The thread header observes reader travel without rendering the room on every scroll.
   const [positions] = useState(createTranscriptPositions);
 
@@ -106,17 +96,6 @@ export function useRoomMessageStore({
     },
     [],
   );
-  const reveal = useCallback((count: number) => {
-    visibleCountRef.current = Math.max(visibleCountRef.current, count);
-    setVisibleMessageCount(visibleCountRef.current);
-  }, []);
-  const compactVisibleCount = useCallback((target: number) => {
-    const next = Math.max(0, target);
-    if (visibleCountRef.current <= next) return;
-    visibleCountRef.current = next;
-    setVisibleMessageCount(next);
-  }, []);
-
   const previousTail = previousTailRef.current;
   if (tailMessages) previousTailRef.current = { roomId, rows: tailMessages };
   if (tailMessages && previousTail?.roomId === roomId && previousTail.rows !== tailMessages) {
@@ -133,8 +112,6 @@ export function useRoomMessageStore({
       setOlder([]);
     } else if (displaced.length) {
       setOlder((current) => mergeSortedRows(current, displaced));
-      visibleCountRef.current += displaced.length;
-      setVisibleMessageCount(visibleCountRef.current);
     }
   }
   cursorRef.current = retainRoomHistoryCursor(cursorRef.current, roomId, tailMessages);
@@ -153,7 +130,10 @@ export function useRoomMessageStore({
     contextRequest.current++;
     setJump(null);
   }, []);
-  useLayoutEffect(() => () => { contextRequest.current++; }, [roomId]);
+  useLayoutEffect(() => () => {
+    contextRequest.current++;
+    requestVersionRef.current++;
+  }, [roomId]);
 
   const jumpTo = useCallback(async (messageId: string) => {
     const request = ++contextRequest.current;
@@ -189,10 +169,7 @@ export function useRoomMessageStore({
       cursorRef.current = null;
       completedTailIdRef.current = null;
       loadingRef.current = false;
-      fillStalledRef.current = false;
-      visibleCountRef.current = initialVisibleCountRef.current;
       setOlder([]);
-      setVisibleMessageCount(initialVisibleCountRef.current);
       updateStatus('idle');
     },
     [setOlder, updateStatus],
@@ -206,27 +183,14 @@ export function useRoomMessageStore({
     positions.reset();
   }, [roomId, clear, closeContext, positions]);
 
-  useEffect(() => {
-    visibleCountRef.current = Math.max(visibleCountRef.current, initialVisibleCount);
-    setVisibleMessageCount((count) => Math.max(count, initialVisibleCount));
-  }, [initialVisibleCount]);
-
   const requestOlderAttached = useCallback(
-    (residentRowCount: number, retry: boolean, fill = false) => {
+    (retry: boolean) => {
       if (
         loadingRef.current ||
         statusRef.current === 'complete' ||
         (statusRef.current === 'error' && !retry)
       )
         return;
-      if (visibleCountRef.current < residentRowCount) {
-        const next = Math.min(residentRowCount, visibleCountRef.current + PAGE_SIZE);
-        visibleCountRef.current = next;
-        setVisibleMessageCount(next);
-        return;
-      }
-
-      if (fill && fillStalledRef.current) return;
       const cursor = cursorRef.current;
       const client = clientRef.current;
       if (!client || !enabledRef.current) return;
@@ -244,18 +208,19 @@ export function useRoomMessageStore({
             previousRoomIdRef.current !== requestedRoomId
           )
             return;
+          loadingRef.current = false;
           const tail = tailRef.current;
           if (page.chatLinks) sharedChatLinkStore().seed(requestedRoomId, page.chatLinks, readStamp);
           cursorRef.current = advanceRoomHistoryCursor(requestedRoomId, page);
           const tailIds = new Set(tail?.map((message) => message.id) ?? []);
           const fresh = page.messages.filter((message) => !tailIds.has(message.id));
-          fillStalledRef.current = fresh.length === 0;
           if (fresh.length > 0) {
             setOlder((current) => mergeSortedRows(current, fresh));
-            visibleCountRef.current += fresh.length;
-            setVisibleMessageCount(visibleCountRef.current);
           }
-          if (page.nextBefore) {
+          setPageRevision(version => version + 1);
+          const next = page.nextBefore;
+          const advanced = next && (next.id !== cursor?.before?.id || next.createdAt !== cursor?.before?.createdAt);
+          if (advanced) {
             completedTailIdRef.current = null;
             updateStatus('idle');
           } else {
@@ -267,35 +232,32 @@ export function useRoomMessageStore({
           if (
             requestVersionRef.current === requestVersion &&
             previousRoomIdRef.current === requestedRoomId
-          )
+          ) {
+            loadingRef.current = false;
             updateStatus('error');
-        })
-        .finally(() => {
-          if (requestVersionRef.current === requestVersion) loadingRef.current = false;
+          }
         });
     },
     [setOlder, updateStatus],
   );
 
-  const loadOlder = useCallback((count: number) => requestOlderAttached(count, false), [requestOlderAttached]);
-  const retryOlder = useCallback((count: number) => requestOlderAttached(count, true), [requestOlderAttached]);
-  const fill = useCallback((count: number) => requestOlderAttached(count, false, true), [requestOlderAttached]);
+  const loadOlder = useCallback(() => requestOlderAttached(false), [requestOlderAttached]);
+  const retryOlder = useCallback(() => requestOlderAttached(true), [requestOlderAttached]);
+  const fill = loadOlder;
 
   return {
     rows: olderRows,
     positions,
     jump: jump?.roomId === roomId ? jump : null,
-    visibleMessageCount,
     status: statusRef.current,
     fillStatus: statusRef.current,
+    pageRevision,
     loadLatest: closeContext,
     loadOlder,
     retryOlder,
     fill,
     jumpTo,
     endJump: closeContext,
-    revealThrough: reveal,
-    compactVisibleCount,
     reset: clear,
   };
 }

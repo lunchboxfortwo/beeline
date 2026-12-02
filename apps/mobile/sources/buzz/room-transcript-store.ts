@@ -1,0 +1,124 @@
+import { createStore } from 'zustand/vanilla';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
+import { createRoomMessageProjector, displayRoomMessages, type ChatDisplayMessage } from './room-view-presentation';
+
+export function displayOutboxMessages(records: readonly { row: RoomViewMessage; transcriptKey?: string }[], viewer: string) {
+  return records.map(({ row, transcriptKey }) => {
+    const message = displayRoomMessages([row], viewer)[0]!;
+    return typeof transcriptKey === 'string' ? { ...message, transcriptKey } : message;
+  });
+}
+
+type State = {
+  durableMessages: ChatDisplayMessage[];
+  rawMessagesById: ReadonlyMap<string, RoomViewMessage>;
+  pendingOutboxIds: readonly string[];
+  pendingById: ReadonlyMap<string, ChatDisplayMessage>;
+  orderedIds: readonly string[];
+  rowsById: ReadonlyMap<string, ChatDisplayMessage>;
+};
+
+const empty = (): State => ({
+  durableMessages: [], rawMessagesById: new Map(), pendingOutboxIds: [], pendingById: new Map(),
+  orderedIds: [], rowsById: new Map(),
+});
+
+export function createRoomTranscriptStore() {
+  const store = createStore<State>(() => empty());
+  const projector = createRoomMessageProjector();
+  let viewer = '';
+  let active = true;
+  const keys = new Map<string, string>();
+  const key = (id: string) => keys.get(id) ?? id;
+
+  function append(messages: readonly (ChatDisplayMessage & { transcriptKey?: string })[]) {
+    if (!active || messages.length === 0) return;
+    const { pendingById, rawMessagesById, rowsById } = store.getState();
+    const pending = new Map(pendingById);
+    for (const message of messages) {
+      if (message.transcriptKey && !rowsById.has(message.id)) keys.set(message.id, message.transcriptKey);
+      if (!rawMessagesById.has(message.id))
+        pending.set(message.id, { ...message, isNew: true, isPendingSend: true });
+    }
+    store.setState({ pendingById: pending, pendingOutboxIds: [...pending.keys()] });
+  }
+
+  function remove(id: string) {
+    const pending = new Map(store.getState().pendingById);
+    if (pending.delete(id)) store.setState({ pendingById: pending, pendingOutboxIds: [...pending.keys()] });
+  }
+
+  function reconcile(from: string, to: string) {
+    if (from === to) return;
+    const state = store.getState();
+    const message = state.pendingById.get(from);
+    if (!message) return;
+    keys.set(to, key(from));
+    const pending = new Map(state.pendingById);
+    pending.delete(from);
+    if (!state.rawMessagesById.has(to) && !pending.has(to)) pending.set(to, { ...message, id: to });
+    store.setState({ pendingById: pending, pendingOutboxIds: [...pending.keys()] });
+  }
+
+  function receive(pages: readonly (readonly RoomViewMessage[])[], viewerPubkey = '') {
+    if (!active) return;
+    const rawMessagesById = new Map<string, RoomViewMessage>();
+    for (const page of pages) for (const row of page) rawMessagesById.set(row.id, row);
+    const state = store.getState();
+    if (viewer === viewerPubkey && rawMessagesById.size === state.rawMessagesById.size &&
+        [...rawMessagesById].every(([id, row]) => state.rawMessagesById.get(id) === row)) return;
+    viewer = viewerPubkey;
+    const durableMessages = viewer ? projector.project([...rawMessagesById.values()], viewer) : [];
+    const pending = new Map(state.pendingById);
+    for (const id of state.pendingOutboxIds) if (rawMessagesById.has(id)) pending.delete(id);
+    store.setState(pending.size === state.pendingById.size ? { rawMessagesById, durableMessages } : {
+      rawMessagesById, durableMessages, pendingById: pending, pendingOutboxIds: [...pending.keys()],
+    });
+  }
+
+  function projectTranscriptRows(rows: readonly ChatDisplayMessage[]) {
+    const state = store.getState();
+    if (!active) return;
+    let changedRows: Map<string, ChatDisplayMessage> | undefined;
+    let changedOrder: string[] | undefined;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      const id = key(row.id);
+      if (changedOrder) changedOrder.push(id);
+      else if (state.orderedIds[i] !== id) changedOrder = [...state.orderedIds.slice(0, i), id];
+      if (state.rowsById.get(id) !== row) {
+        changedRows ??= new Map(state.rowsById);
+        changedRows.set(id, row);
+      }
+    }
+    const orderedIds = changedOrder ?? (rows.length < state.orderedIds.length
+      ? state.orderedIds.slice(0, rows.length) : state.orderedIds);
+    if (orderedIds !== state.orderedIds) {
+      const retained = new Set(orderedIds);
+      for (const id of state.orderedIds) {
+        if (retained.has(id)) continue;
+        changedRows ??= new Map(state.rowsById);
+        changedRows.delete(id);
+      }
+    }
+    if (changedRows || orderedIds !== state.orderedIds)
+      store.setState({ rowsById: changedRows ?? state.rowsById, orderedIds });
+  }
+
+  function clear() {
+    keys.clear();
+    viewer = '';
+    projector.reset();
+    store.setState(empty());
+  }
+  return {
+    ...store, append, reconcile, remove, receive, projectTranscriptRows, clear, key,
+    activate() { active = true; },
+    dispose() {
+      active = false;
+      clear();
+    },
+  };
+}
+
+export type RoomTranscriptStore = ReturnType<typeof createRoomTranscriptStore>;

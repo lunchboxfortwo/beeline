@@ -12,7 +12,6 @@ import { setArtifactViewportActive } from '@/buzz/artifact-viewport';
 import { pushOpenBuzzChannelId, releaseOpenBuzzChannelId } from '@/buzz/open-room-tracker';
 import { parsePendingCornerAttemptId, usePendingCornerAttempt } from '@/buzz/pending-corner-attempt';
 import { markRoomOpen } from '@/buzz/room-open-trace';
-import { RoomSendPreview } from '@/buzz/room-send-list';
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import { useDesktopParentRoom } from '@/buzz/use-desktop-parent-room';
 import { subscribeDesktopWorkCorner } from '@/buzz/desktop-work-pane';
@@ -87,12 +86,6 @@ export function useChatRoomOwner({
     pendingAttempt?.status === 'bound' && pendingAttempt.authoritativeCornerId
       ? pendingAttempt.authoritativeCornerId
       : rawDecodedId;
-
-  const sendPreview = useMemo(() => new RoomSendPreview(), [pendingAttemptId ?? decodedId]);
-  useEffect(() => {
-    sendPreview.activate();
-    return () => sendPreview.dispose();
-  }, [sendPreview]);
 
   const messageAnchorId = (notificationMessageId ?? notificationTarget ?? '').trim();
   const allowOlderHistoryRef = useRef(false);
@@ -560,7 +553,7 @@ export function useChatRoomOwner({
     decodedId, isDesktop, desktopExperience, insets, readOnlyFooterInset, navigation,
     routeParentChannelId, routeCommunityId, routeChannelTitle, cornerReturnTarget,
     openToken, messageAnchorId, notificationMessageId, notificationResponseId, notificationTarget,
-    sendPreview, allowOlderHistoryRef, cacheViewerPubkey, isFocused, pushMuted, pushMuteWorking,
+    allowOlderHistoryRef, cacheViewerPubkey, isFocused, pushMuted, pushMuteWorking,
     directMessage, isDirectMessage, isReadOnlyDirectMessage, isArchived, surfaceParentId,
     parentChannelId, desktopWorkRoomId, channelKind, isCorner, resolvedChannelName,
     storedRoomName, activeCommunityId, viewerIsAgent, viewerPubkey, canManageWorkspace,

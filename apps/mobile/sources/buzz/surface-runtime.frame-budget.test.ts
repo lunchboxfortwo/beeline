@@ -6,7 +6,7 @@ import type { RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import { createRoomMessageProjector, reconcileRoomView } from './room-view-presentation';
 import { useRoomMessageRecords } from './room-store';
-import { useRoomSendFrame } from './room-send-frame';
+import { createRoomTranscriptStore } from './room-transcript-store';
 
 vi.mock('react-native-mmkv', () => ({
   MMKV: class {
@@ -22,28 +22,6 @@ vi.mock('react-native-mmkv', () => ({
 }));
 
 const originalConsoleError = console.error;
-type RoomSendHook = ReturnType<typeof useRoomSendFrame>;
-
-function RoomSendHarness({
-  transcript,
-  committedIds,
-  capture,
-}: {
-  transcript: ChatDisplayMessage[];
-  committedIds: ReadonlySet<string>;
-  capture: (hook: RoomSendHook) => void;
-}) {
-  const hook = useRoomSendFrame(transcript, committedIds);
-  capture(hook);
-  return React.createElement(
-    'room-send-overlay',
-    null,
-    hook.frame.optimistic.map((message) =>
-      React.createElement('message-row', { key: message.id, messageId: message.id }, message.text),
-    ),
-  );
-}
-
 beforeAll(() => {
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -146,88 +124,29 @@ describe('FRAME-BUDGET gate — server-indexed Room surfaces', () => {
     act(() => renderer?.unmount());
   });
 
-  it('keeps an optimistic send in a constant-size partition until the screen merges it by time', () => {
-    const durable = Array.from({ length: 1_000 }, (_, index) => ({
-      id: `durable-${index}`,
-      text: `Loaded Room message ${index}`,
-      isUser: index % 2 === 0,
-      timestamp: index,
-    })) satisfies ChatDisplayMessage[];
-    const guardedDurable = new Proxy(durable, {
-      get(target, property, receiver) {
-        if (property === Symbol.iterator || property === 'map' || property === 'sort') {
-          throw new Error('Room send walked the server transcript');
-        }
-        return Reflect.get(target, property, receiver);
-      },
-    });
-    const optimistic = {
-      id: 'signed-event-id',
-      text: 'Captain send',
-      isUser: true,
-      timestamp: 2_000,
-    } satisfies ChatDisplayMessage;
-    let hook!: RoomSendHook;
-    let renderer!: ReactTestRenderer;
+  it.each(['echo-first', 'ack-first'])('keeps one signed row through %s and an outbox restore', order => {
+    const store = createRoomTranscriptStore();
+    const provisional = { id: 'pending', text: 'Sending', timestamp: 1, isUser: true };
+    const signed = { ...provisional, id: 'signed' };
+    const echo = { id: signed.id, text: signed.text, createdAt: 1 } as RoomViewMessage;
+    store.append([provisional]);
+    store.projectTranscriptRows([provisional]);
+    const ids = store.getState().orderedIds;
+    if (order === 'echo-first') store.receive([[echo]]);
+    store.reconcile(provisional.id, signed.id);
+    if (order === 'ack-first') store.receive([[echo]]);
+    store.append([signed]);
+    store.projectTranscriptRows([signed]);
+    expect(store.getState().orderedIds).toBe(ids);
+    expect(store.getState().rowsById.get('pending')).toBe(signed);
+    expect(store.getState().pendingOutboxIds).toEqual([]);
 
-    act(() => {
-      renderer = create(
-        React.createElement(RoomSendHarness, {
-          transcript: guardedDurable,
-          committedIds: new Set<string>(),
-          capture: (next: RoomSendHook) => {
-            hook = next;
-          },
-        }),
-      );
-    });
-    act(() => hook.append([optimistic]));
-
-    expect(hook.frame.transcript).toBe(guardedDurable);
-    expect(hook.frame.optimistic.map((message) => message.id)).toEqual(['signed-event-id']);
-    expect(renderer.root.findAllByType('message-row')).toHaveLength(1);
-
-    act(() => {
-      renderer.update(
-        React.createElement(RoomSendHarness, {
-          transcript: guardedDurable,
-          committedIds: new Set(['signed-event-id']),
-          capture: (next: RoomSendHook) => {
-            hook = next;
-          },
-        }),
-      );
-    });
-    expect(hook.frame.transcript).toBe(guardedDurable);
-    expect(hook.frame.optimistic).toEqual([]);
-    act(() => renderer.unmount());
-  });
-
-  it('uses the same append-only optimistic overlay for Rooms and corners', () => {
-    const incoming = [
-      { id: 'sent-first', text: 'First', isUser: true, timestamp: 20 },
-      { id: 'sent-second', text: 'Second', isUser: true, timestamp: 10 },
-    ] satisfies ChatDisplayMessage[];
-    let hook!: RoomSendHook;
-    let renderer!: ReactTestRenderer;
-
-    act(() => {
-      renderer = create(
-        React.createElement(RoomSendHarness, {
-          transcript: [],
-          committedIds: new Set<string>(),
-          capture: (next: RoomSendHook) => {
-            hook = next;
-          },
-        }),
-      );
-    });
-    act(() => hook.append(incoming));
-
-    expect(hook.frame.optimistic.map((message) => message.id)).toEqual([
-      'sent-first',
-      'sent-second',
-    ]);
-    act(() => renderer.unmount());
+    const restored = createRoomTranscriptStore();
+    restored.append([{ ...signed, transcriptKey: provisional.id }]);
+    expect(restored.getState().pendingOutboxIds).toEqual(['signed']);
+    restored.receive([[echo]]);
+    restored.projectTranscriptRows([signed]);
+    expect(restored.getState().orderedIds).toEqual(ids);
+    expect(restored.getState().pendingOutboxIds).toEqual([]);
   });
 });

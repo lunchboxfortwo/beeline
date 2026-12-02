@@ -2,18 +2,16 @@ import { useCallback, useRef } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { restoreTranscriptAnchor } from '@/buzz/transcript-presentation';
+import { hostRowIndex } from './room-message-store';
 
 /** Keep a code reader's originating row restorable across route focus changes. */
 export function useArtifactReturn({
   transcriptMessages,
-  residentMessages,
-  onReveal,
+  hostIds,
   onScroll,
 }: {
   transcriptMessages: readonly ChatDisplayMessage[];
-  residentMessages: readonly ChatDisplayMessage[];
-  onReveal(rowsFromNewest: number): void;
+  hostIds: ReadonlyMap<string, string>;
   onScroll(index: number, viewPosition: number): void;
 }): (messageId: string) => void {
   const returnMessageIdRef = useRef<string | null>(null);
@@ -22,17 +20,12 @@ export function useArtifactReturn({
     useCallback(() => {
       const messageId = returnMessageIdRef.current;
       if (!messageId) return;
-      restoreTranscriptAnchor({
-        messageId,
-        transcriptMessages,
-        residentMessages,
-        onReveal,
-        onScroll: (index, viewPosition) => {
-          returnMessageIdRef.current = null;
-          onScroll(index, viewPosition);
-        },
-      });
-    }, [onReveal, onScroll, residentMessages, transcriptMessages]),
+      const index = hostRowIndex(transcriptMessages, hostIds, messageId);
+      if (index >= 0) {
+        returnMessageIdRef.current = null;
+        onScroll(index, 0.5);
+      }
+    }, [hostIds, onScroll, transcriptMessages]),
   );
 
   return useCallback((messageId: string) => {
