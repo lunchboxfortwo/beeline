@@ -61,7 +61,7 @@ export type TranscriptScrollList = {
    * or no-op when the requested alignment cannot move the viewport. */
   toRow(index: number, rowId: string, align: TranscriptRowAlign): boolean | 'no-op' | 'synced';
   /** Cancellable one-shot scroll near an unmeasured row so its neighbours measure. */
-  toEstimatedRow(index: number, align?: TranscriptRowAlign): void;
+  toEstimatedRow(index: number, align?: TranscriptRowAlign, rowId?: string): void;
   toOffset(offset: number): void;
 };
 
@@ -279,7 +279,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       // Scroll near the unmeasured row with one cancellable estimate so the
       // list draws and measures it; the next layout commit refines to exact
       // measured alignment unless a reader gesture cancels first.
-      list.toEstimatedRow(index, align);
+      list.toEstimatedRow(index, align, rowId);
       return;
     }
     if (!current.scrolled) {
@@ -318,7 +318,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     const rowId = rows[index]!.id;
     const align = destination.kind === 'message' ? destination.align : 'top';
     if (list.isRowAligned?.(rowId, align) !== false) return;
-    if (!list.toRow(index, rowId, align)) list.toEstimatedRow(index, align);
+    if (!list.toRow(index, rowId, align)) list.toEstimatedRow(index, align, rowId);
   };
 
   const request = (destination: TranscriptScrollDestination, following = false) => {
@@ -515,8 +515,8 @@ export function useTranscriptScrollController<Row extends TranscriptScrollRow>(
 }
 
 type PhoneList = {
-  scrollToIndex(params: { index: number; viewPosition: number; animated: boolean }): void;
-  scrollToOffset(params: { offset: number; animated: boolean }): void;
+  scrollToIndex(params: { index: number; viewPosition: number; animated: boolean; landingRowId?: string }): void;
+  scrollToOffset(params: { offset: number; animated: boolean; landingRowId?: string }): void;
   scrollToEnd?(params?: { animated?: boolean }): void;
 };
 
@@ -596,14 +596,19 @@ export function phoneTranscriptList(
       if (content <= viewport && offset === undefined) return 'no-op';
       const target = phoneTargetOffset(row, viewport, content, align);
       if (offset !== undefined && Math.abs(target - offset) <= ALIGN_TOLERANCE) return 'no-op';
-      list.scrollToOffset({ offset: target, animated: false });
+      list.scrollToOffset({
+        offset: target,
+        animated: false,
+        ...(align === 'top' ? { landingRowId: rowId } : null),
+      });
       return true;
     },
-    toEstimatedRow(index, align = 'top') {
+    toEstimatedRow(index, align = 'top', rowId) {
       getList()?.scrollToIndex({
         index,
         viewPosition: align === 'top' ? 0 : 0.5,
         animated: false,
+        ...(align === 'top' && rowId ? { landingRowId: rowId } : null),
       });
     },
     toOffset(offset) {

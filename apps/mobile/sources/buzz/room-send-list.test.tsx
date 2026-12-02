@@ -977,11 +977,19 @@ it('remounts FlashList across cold 0 -> 5 unread open, keeps holdLanding alive t
   act(() => list().props.onScroll(scrollEvent(-528, 382, 640)));
   expect(flashMock.scrollToOffset.mock.lastCall?.[0].offset).toBe(0);
 
-  // Transient header (older-history line) does not remount; scrollToEnd ends the message landing.
+  // Transient header (older-history line) does not remount the populated FlashList.
   act(() => renderer!.update(view(hydrated, { kind: 'message', id: 'join-5' }, React.createElement('history-line'))));
   expect(flashMock.mounts).toHaveLength(2);
-  act(() => ref.current!.scrollToEnd());
+
+  // Explicit offset (scrubber) while content fits (every scroll clamps to 0) must still end
+  // the opening hold so later older-history layout growth cannot yank back to the unread row.
+  act(() => list().props.onScroll(scrollEvent(0, 382, 640)));
+  act(() => controller.request({ kind: 'offset', offset: 0 }));
+  rows = [message('older-1'), message('older-2'), ...hydrated];
+  setRows([500, 500, 100, 56, 58, 58, 54]);
   flashMock.scrollToOffset.mockClear();
-  act(() => list().props.onScroll(scrollEvent(120, 382, 640)));
+  act(() => renderer!.update(view(rows, { kind: 'message', id: 'join-5' })));
+  act(() => list().props.onCommitLayoutEffect());
+  act(() => list().props.onScroll(scrollEvent(0, 1382, 640)));
   expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
 });

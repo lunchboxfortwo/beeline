@@ -123,9 +123,9 @@ export type RoomSendListScrollMeta = {
 
 export type RoomSendListRef = {
   /** Scroll to a chronological offset (`0` = oldest/top, `maxOffset` = newest/bottom). */
-  scrollToOffset(params: { offset: number; animated?: boolean }): void;
+  scrollToOffset(params: { offset: number; animated?: boolean; landingRowId?: string }): void;
   /** Cancellable one-shot scroll to a chronological `data` index (`0` = oldest, viewPosition `0` = top, `0.5` = center). */
-  scrollToIndex(params: { index: number; viewPosition?: number; animated?: boolean }): void;
+  scrollToIndex(params: { index: number; viewPosition?: number; animated?: boolean; landingRowId?: string }): void;
   /** Scroll synchronously to the newest/bottom end of the transcript. */
   scrollToEnd(params?: { animated?: boolean }): void;
   /** Measured layout of `rowId` in chronological coordinates (`y = 0` at top), or undefined if unmeasured. */
@@ -296,15 +296,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   // The opening landing ends for good when the reader scrolls or the app
   // scrolls the list somewhere else.
   const landingEndedRef = useRef(false);
-  const readerScrolledRef = useRef(false);
   const landingRef = useRef(landing);
   landingRef.current = landing;
-  const landingKey = landing?.kind === 'message' ? landing.id : landing?.kind ?? null;
-  const prevLandingKeyRef = useRef(landingKey);
-  if (landingKey !== prevLandingKeyRef.current) {
-    prevLandingKeyRef.current = landingKey;
-    if (landing?.kind === 'message' && !readerScrolledRef.current) landingEndedRef.current = false;
-  }
   const scrollTo = useCallback((offset: number, animated = false) => {
     flashListRef.current?.scrollToOffset({ offset, animated, skipFirstItemOffset: true });
   }, []);
@@ -466,18 +459,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     setOpeningHintDone(true);
   }, []);
 
-  const messageLandingOffset = useCallback((): number | null => {
-    const target = landingRef.current;
-    const list = flashListRef.current;
-    if (target?.kind !== 'message' || !list) return null;
-    const index = chronDataRef.current.findIndex((row) => row.id === target.id);
-    const layout = index >= 0 ? list.getLayout?.(index) : undefined;
-    const viewportH = getViewportHeight();
-    const contentH = getContentHeight();
-    if (!layout || viewportH <= 0 || contentH <= 0) return null;
-    return clamp((list.getFirstItemOffset?.() ?? 0) + layout.y, 0, contentH - viewportH);
-  }, [getContentHeight, getViewportHeight]);
-
   /**
    * Put the viewport back on the opening landing: the newest end, or the top of
    * the landing row, found by id in the current rows. Returns true when it
@@ -486,6 +467,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const holdLanding = useCallback((): boolean => {
     const target = landingRef.current;
     if (!target || landingEndedRef.current) return false;
+    const list = flashListRef.current;
     const index = target.kind === 'message' ? chronDataRef.current.findIndex((row) => row.id === target.id) : -1;
     // The newest end, or where a message landing waits for its row to load.
     if (index < 0) {
@@ -494,53 +476,58 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       scrollToBottomSync(false);
       return true;
     }
-    const offset = messageLandingOffset();
-    if (offset === null || Math.abs(offset - nativeScrollYRef.current) <= 0.5) return false;
+    const layout = list?.getLayout?.(index);
+    const viewportH = getViewportHeight();
+    const contentH = getContentHeight();
+    if (!list || !layout || viewportH <= 0 || contentH <= 0) return false;
+    const offset = clamp((list.getFirstItemOffset?.() ?? 0) + layout.y, 0, contentH - viewportH);
+    if (Math.abs(offset - nativeScrollYRef.current) <= 0.5) return false;
     scrollTo(offset);
     return true;
-  }, [getContentHeight, getViewportHeight, messageLandingOffset, scrollTo, scrollToBottomSync]);
+  }, [getContentHeight, getViewportHeight, scrollTo, scrollToBottomSync]);
 
   useImperativeHandle(
     ref,
-    () => ({
-      scrollToOffset({ offset, animated = false }) {
-        const target = clamp(offset, 0, Math.max(0, getContentHeight() - getViewportHeight()));
-        const landingOffset = messageLandingOffset();
-        if (landingOffset === null || Math.abs(target - landingOffset) > 2) endLanding();
-        if (!flashListRef.current) return;
-        if (!animated && Math.abs(target - nativeScrollYRef.current) <= 0.5) return;
-        scrollTo(target, animated);
-      },
-      scrollToIndex({ index, viewPosition = 0, animated = false }) {
-        // Use a single synchronous cancellable scrollToOffset from FlashList's
-        // layout estimate instead of FlashList's uncancellable 5-step async
-        // scrollToIndex loop, so any reader drag/wheel/touch immediately wins.
-        const list = flashListRef.current;
-        const rows = chronDataRef.current;
-        const chronIndex = rows.length > 0 ? clamp(index, 0, rows.length - 1) : -1;
-        if (landingRef.current?.kind !== 'message' || viewPosition !== 0 || rows[chronIndex]?.id !== landingRef.current.id) {
-          endLanding();
-        }
-        const contentH = getContentHeight();
-        const viewportH = getViewportHeight();
-        if (!list || rows.length === 0 || contentH <= 0 || viewportH <= 0) return;
-        const maxOffset = Math.max(0, contentH - viewportH);
-        const layout = list.getLayout?.(chronIndex);
-        const raw = layout
-          ? (list.getFirstItemOffset?.() ?? 0) + layout.y - (viewportH - layout.height) * clamp(viewPosition, 0, 1)
-          : rows.length > 1 ? (chronIndex / (rows.length - 1)) * maxOffset : 0;
-        scrollTo(clamp(raw, 0, maxOffset), animated);
-      },
-      scrollToEnd(params) {
-        if (landingRef.current?.kind !== 'tail') endLanding();
-        scrollToBottomSync(Boolean(params?.animated));
-      },
-      getRowLayout,
-      isRowMeasured: (rowId: string) => getRowLayout(rowId) !== undefined,
-      getViewportHeight,
-      getContentHeight,
-    }),
-    [endLanding, getContentHeight, getRowLayout, getViewportHeight, messageLandingOffset, scrollTo, scrollToBottomSync],
+    () => {
+      const matchesOpeningRow = (rowId?: string) =>
+        Boolean(rowId) && landingRef.current?.kind === 'message' && landingRef.current.id === rowId;
+      return {
+        scrollToOffset({ offset, animated = false, landingRowId }) {
+          if (!matchesOpeningRow(landingRowId)) endLanding();
+          if (!flashListRef.current) return;
+          const target = clamp(offset, 0, Math.max(0, getContentHeight() - getViewportHeight()));
+          if (!animated && Math.abs(target - nativeScrollYRef.current) <= 0.5) return;
+          scrollTo(target, animated);
+        },
+        scrollToIndex({ index, viewPosition = 0, animated = false, landingRowId }) {
+          // Use a single synchronous cancellable scrollToOffset from FlashList's
+          // layout estimate instead of FlashList's uncancellable 5-step async
+          // scrollToIndex loop, so any reader drag/wheel/touch immediately wins.
+          if (viewPosition !== 0 || !matchesOpeningRow(landingRowId)) endLanding();
+          const list = flashListRef.current;
+          const rows = chronDataRef.current;
+          const contentH = getContentHeight();
+          const viewportH = getViewportHeight();
+          if (!list || rows.length === 0 || contentH <= 0 || viewportH <= 0) return;
+          const chronIndex = clamp(index, 0, rows.length - 1);
+          const maxOffset = Math.max(0, contentH - viewportH);
+          const layout = list.getLayout?.(chronIndex);
+          const raw = layout
+            ? (list.getFirstItemOffset?.() ?? 0) + layout.y - (viewportH - layout.height) * clamp(viewPosition, 0, 1)
+            : rows.length > 1 ? (chronIndex / (rows.length - 1)) * maxOffset : 0;
+          scrollTo(clamp(raw, 0, maxOffset), animated);
+        },
+        scrollToEnd(params) {
+          if (landingRef.current?.kind !== 'tail') endLanding();
+          scrollToBottomSync(Boolean(params?.animated));
+        },
+        getRowLayout,
+        isRowMeasured: (rowId: string) => getRowLayout(rowId) !== undefined,
+        getViewportHeight,
+        getContentHeight,
+      };
+    },
+    [endLanding, getContentHeight, getRowLayout, getViewportHeight, scrollTo, scrollToBottomSync],
   );
 
   const normalizeScrollEvent = useCallback(
@@ -685,7 +672,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   );
 
   const interruptByReader = useCallback(() => {
-    readerScrolledRef.current = true;
     mvcpShiftPendingRef.current = false;
     collapseRestoreGuardRef.current = null;
     endLanding();
