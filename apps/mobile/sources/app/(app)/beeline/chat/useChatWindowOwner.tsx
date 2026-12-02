@@ -104,18 +104,16 @@ export function useChatWindowOwner({
     () => roomSurface ? liveDraftMessages(room.liveOverlays, [...tailRows, ...historyRows], roomSurface.latestAgentTurns) : [],
     [historyRows, room.liveOverlays, roomSurface, tailRows],
   );
-  const transcriptStore = useMemo(createRoomTranscriptStore, [room.messageRecordScope, cacheViewerPubkey, decodedId]);
-  useLayoutEffect(() => {
-    transcriptStore.activate();
-    return transcriptStore.dispose;
-  }, [transcriptStore]);
-  const durableRows = useStore(transcriptStore, state => state.durableMessages);
+  const scope = useMemo(() => ({ store: createRoomTranscriptStore(), mounted: false }), [
+    room.messageRecordScope, cacheViewerPubkey, decodedId,
+  ]);
+  const transcriptStore = scope.store;
+  const source = useMemo(() => transcriptStore.prepareMessages([historyRows, tailRows], cacheViewerPubkey),
+    [transcriptStore, historyRows, tailRows, cacheViewerPubkey]);
+  const durableRows = source.durableMessages;
   const durableMessages = useMemo(() => mergeDisplayPages(durableRows, liveMessages), [durableRows, liveMessages]);
   const pendingById = useStore(transcriptStore, state => state.pendingById);
   const { append: addMessages, remove: removeOptimistic, reconcile: reconcileOptimistic, clear: clearOptimistic } = transcriptStore;
-  useLayoutEffect(() => {
-    transcriptStore.receive([historyRows, tailRows], cacheViewerPubkey);
-  }, [transcriptStore, historyRows, tailRows, cacheViewerPubkey]);
 
   bindingsRef.current = {
     resetTranscript: () => { store.reset(); clearOptimistic(); },
@@ -389,9 +387,17 @@ export function useChatWindowOwner({
     router.navigate(messageJumpHref(roomId, messageId, `message-source:${sourceJumpSequenceRef.current}`));
   }, []);
 
+  // The new scope is private until its children mount. Seed it before their
+  // first render, then publish subsequent page and visible-row changes together.
+  if (!scope.mounted) transcriptStore.projectTranscriptRows(visibleMessages, source);
   useLayoutEffect(() => {
-    transcriptStore.projectTranscriptRows(visibleMessages);
-  }, [transcriptStore, visibleMessages]);
+    scope.mounted = true;
+    transcriptStore.activate();
+    return () => { scope.mounted = false; transcriptStore.dispose(); };
+  }, [scope, transcriptStore]);
+  useLayoutEffect(() => {
+    transcriptStore.projectTranscriptRows(visibleMessages, source);
+  }, [transcriptStore, visibleMessages, source]);
 
   const activeControllerRef = useRef<ReturnType<typeof useDesktopTranscriptScroll>['controller'] | null>(null);
   const newestTranscriptMessageId = newestTranscriptRowId(visibleMessages);
@@ -536,6 +542,7 @@ export function useChatWindowOwner({
     phoneListHeightRef: phoneScroll.phoneListHeightRef,
     phoneUnderfill: phoneScroll.phoneUnderfill,
     newMessageBadgeCount, newestJumpDiscShown,
+    followDesktopTail: desktopTranscript ? desktopScroll.followTail : undefined,
     setDesktopScrollNode: desktopScroll.setScrollNode,
     setDesktopContentNode: desktopScroll.setContentNode,
     getDesktopRowRefCallback: desktopScroll.getRowRefCallback,

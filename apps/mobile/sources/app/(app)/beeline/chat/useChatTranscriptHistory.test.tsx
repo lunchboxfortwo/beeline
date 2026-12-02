@@ -241,6 +241,7 @@ it('retains loaded history while idle and releases its row store on room leave',
   vi.useFakeTimers();
   let rows = Array.from({ length: 40 }, (_, i) => msg(i));
   let latestSlice: ChatDisplayMessage[] = [];
+  const mountedSizes: number[] = [];
   let controller!: ReturnType<typeof useChatWindowOwner>['scrollController'];
   let projection!: ReturnType<typeof useChatWindowOwner>['transcriptStore'];
 
@@ -249,6 +250,7 @@ it('retains loaded history while idle and releases its row store on room leave',
     const bindingsRef = React.useRef({} as any);
     const result = useChatWindowOwner({ room: makeRoom(roomId), bindingsRef });
     projection = result.transcriptStore;
+    mountedSizes.push(projection.getState().orderedIds.length);
     latestSlice = result.unprojectedMessages;
     controller = result.scrollController;
     return null;
@@ -256,6 +258,7 @@ it('retains loaded history while idle and releases its row store on room leave',
 
   let tree: any;
   await act(async () => { tree = create(<LiveTranscript data={rows} />); });
+  expect(mountedSizes[0]).toBe(40);
   expect(latestSlice).toHaveLength(40);
   expect(latestSlice[0]!.id).toBe('msg-0');
   expect(latestSlice.at(-1)!.id).toBe('msg-39');

@@ -9,6 +9,7 @@ import { normalizeContentContainerStyle } from './room-send-list-layout';
 import type { TranscriptLanding } from './transcript-landing';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
+import { TranscriptRowIdentity } from './transcript-row-identity';
 import { hasCardBody, isPillMessage } from './transcript-pills';
 
 /** Coarse immutable recycling buckets for FlashList cell reuse. */
@@ -52,7 +53,9 @@ export const TranscriptCell = memo(function TranscriptCell({ store, rowId, rende
   store: RoomTranscriptStore; rowId: string; renderItem: RenderItemFn; index?: number;
 }) {
   const row = useStore(store, state => state.rowsById.get(rowId));
-  return row ? <React.Fragment key={rowId}>{renderItem({ item: row, index, separators })}</React.Fragment> : null;
+  return row ? <TranscriptRowIdentity.Provider value={rowId}>
+    {renderItem({ item: row, index, separators })}
+  </TranscriptRowIdentity.Provider> : null;
 });
 
 export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSendList({
@@ -117,7 +120,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
 
   return <ContainedList
     {...props}
-    key={!isHeadAligned && ids.length === 0 ? 'empty' : 'transcript'}
+    key={ids.length === 0 ? 'empty' : 'transcript'}
     list={FlashList<string>}
     ref={list}
     container={container}
@@ -128,7 +131,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       return row ? transcriptItemType(row) : 'prose';
     }}
     renderItem={render}
-    initialScrollIndex={target >= 0 ? target : isHeadAligned ? Math.max(0, ids.length - 1) : undefined}
+    initialScrollIndex={target >= 0 ? target : isHeadAligned && ids.length ? ids.length - 1 : undefined}
     maintainVisibleContentPosition={{
       startRenderingFromBottom: ids.length > 0 && !isHeadAligned && target < 0,
       autoscrollToBottomThreshold: viewport.height > 0 ? Math.min(1, keyboardPinThreshold / viewport.height) : 0,

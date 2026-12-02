@@ -132,9 +132,10 @@ describe('FRAME-BUDGET gate — server-indexed Room surfaces', () => {
     store.append([provisional]);
     store.projectTranscriptRows([provisional]);
     const ids = store.getState().orderedIds;
-    if (order === 'echo-first') store.receive([[echo]]);
+    const receiveEcho = () => store.projectTranscriptRows([provisional], store.prepareMessages([[echo]], ''));
+    if (order === 'echo-first') receiveEcho();
     store.reconcile(provisional.id, signed.id);
-    if (order === 'ack-first') store.receive([[echo]]);
+    if (order === 'ack-first') receiveEcho();
     store.append([signed]);
     store.projectTranscriptRows([signed]);
     expect(store.getState().orderedIds).toBe(ids);
@@ -144,8 +145,7 @@ describe('FRAME-BUDGET gate — server-indexed Room surfaces', () => {
     const restored = createRoomTranscriptStore();
     restored.append([{ ...signed, transcriptKey: provisional.id }]);
     expect(restored.getState().pendingOutboxIds).toEqual(['signed']);
-    restored.receive([[echo]]);
-    restored.projectTranscriptRows([signed]);
+    restored.projectTranscriptRows([signed], restored.prepareMessages([[echo]], ''));
     expect(restored.getState().orderedIds).toEqual(ids);
     expect(restored.getState().pendingOutboxIds).toEqual([]);
   });

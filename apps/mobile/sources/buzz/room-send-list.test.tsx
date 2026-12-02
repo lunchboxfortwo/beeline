@@ -79,7 +79,8 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
 import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
-import { RoomSendList } from './room-send-list';
+import { useTranscriptRowState } from './transcript-row-identity';
+import { RoomSendList, TranscriptCell } from './room-send-list';
 import { createRoomTranscriptStore } from './room-transcript-store';
 
 const message = (id: string, text = id): ChatDisplayMessage => ({
@@ -174,4 +175,34 @@ it('clips native visibility at the keyboard inset and restores the tail on dismi
   expect(visible.mock.lastCall?.[0].viewableItems.map((t: any) => t.item.id)).toEqual(['upper']);
   act(() => list.props.onContentInsetChange({ bottom: 0 }));
   expect(visible.mock.lastCall?.[0].viewableItems.map((t: any) => t.item.id)).toEqual(['upper', 'lower']);
+});
+
+it('starts a cold long thread at the newest row when the first page arrives', () => {
+  const store = createRoomTranscriptStore();
+  act(() => { renderer = create(<RoomSendList store={store} headAligned renderItem={() => null} />); });
+  act(() => store.projectTranscriptRows(Array.from({ length: 50 }, (_, index) => message(String(index)))));
+  expect(flashMock.mounts.at(-1)).toMatchObject({ dataLength: 50, initialScrollIndex: 49 });
+});
+
+it('recycles the row host while clearing its disclosure and ignoring a late update', () => {
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('old'), message('new')]);
+  let mounts = 0;
+  let toggle!: (open: boolean) => void;
+  function Disclosure() {
+    const [open, setOpen] = useTranscriptRowState(false);
+    toggle = setOpen;
+    React.useEffect(() => { mounts++; }, []);
+    return React.createElement('disclosure', { open });
+  }
+  const render = () => <Disclosure />;
+  const cell = (id: string) => <TranscriptCell store={store} rowId={id} renderItem={render} />;
+  act(() => { renderer = create(cell('old')); });
+  const previous = toggle;
+  act(() => previous(true));
+  expect(renderer!.root.findByType('disclosure').props.open).toBe(true);
+  act(() => renderer!.update(cell('new')));
+  act(() => previous(true));
+  expect(mounts).toBe(1);
+  expect(renderer!.root.findByType('disclosure').props.open).toBe(false);
 });

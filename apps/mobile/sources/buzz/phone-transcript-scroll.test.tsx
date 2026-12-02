@@ -10,6 +10,7 @@ const flashMock = vi.hoisted(() => {
   return {
     scrollToOffset,
     scrollToIndex: vi.fn(),
+    scrollToEnd: vi.fn(),
     layouts: new Map<number, { x: number; y: number; width: number; height: number; isHeightMeasured: boolean }>(),
     firstItemOffset: 16,
     windowHeight: 600,
@@ -30,6 +31,7 @@ vi.mock('@shopify/flash-list', async () => {
   const ReactMod = await import('react');
   const FlashList = ReactMod.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) => {
     ReactMod.useImperativeHandle(ref, () => ({
+      scrollToEnd: flashMock.scrollToEnd,
       scrollToOffset: flashMock.scrollToOffset,
       scrollToIndex: flashMock.scrollToIndex,
       getNativeScrollRef: () => ({ scrollTo: vi.fn() }),
@@ -84,13 +86,14 @@ it('preserves the opening landing target across mount reset on a cached phone op
   let renders = 0;
   let phone!: ReturnType<typeof usePhoneTranscriptScroll>;
 
-  function CachedPhoneOpen({ firstUnreadMessageId }: { firstUnreadMessageId: string | null }) {
+  function CachedPhoneOpen({ firstUnreadMessageId, messages = rows }: { firstUnreadMessageId: string | null; messages?: typeof rows }) {
+    rowsRef.current = messages;
     renders += 1;
     const roomId = firstUnreadMessageId ? 'room-cached-unread' : 'room-cached-read';
     phone = usePhoneTranscriptScroll({
       enabled: true,
       decodedId: roomId,
-      transcriptMessages: rows,
+      transcriptMessages: messages,
       transcriptMessagesRef: rowsRef,
       transcriptHostIdsRef: hostIdsRef,
       voiceCallId: null,
@@ -127,4 +130,13 @@ it('preserves the opening landing target across mount reset on a cached phone op
   expect(list.props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(true);
   act(() => list.props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
   expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
+
+  phone.controller.request({ kind: 'newest', untilRowId: 'sending' });
+  const next = [...rows, msg('sending')];
+  act(() => {
+    store.projectTranscriptRows(next);
+    renderer!.update(<CachedPhoneOpen firstUnreadMessageId="unread-1" messages={next} />);
+  });
+  expect(flashMock.scrollToEnd).toHaveBeenCalled();
+  expect(phone.controller.active()).toBeNull();
 });

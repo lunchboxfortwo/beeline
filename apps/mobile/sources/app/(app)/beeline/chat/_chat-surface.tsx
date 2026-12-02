@@ -21,6 +21,7 @@ import { ThreadsDropdown, ThreadsDropdownScope } from '@/ui/screens/chat/Threads
 import { openPlace } from '@/ui/shell/panel';
 import { MessageContextSheet } from './MessageContextSheet';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
+import { WebComposerMeasured } from '@/buzz/use-web-composer-measurement';
 import { ChatComposerPane } from './ChatComposerPane';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
@@ -143,6 +144,7 @@ export function BuzzChatSurface({
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
                   desktopTranscript={win.desktopTranscript}
+                  followDesktopTail={win.followDesktopTail}
                   setDesktopScrollNode={win.setDesktopScrollNode}
                   handleDesktopScroll={win.handleDesktopScroll}
                   scrollController={win.scrollController}
@@ -205,6 +207,7 @@ export function BuzzChatSurface({
                       )}
                     </>
                   ) : (
+                    <WebComposerMeasured.Provider value={win.followDesktopTail}>
                     <ChatComposerPane
                       composerInput={composer.composerInput}
                       composerDraft={composer.composerDraft}
@@ -296,6 +299,7 @@ export function BuzzChatSurface({
                       setDismissedMentionKey={composer.setDismissedMentionKey}
                       setInputSelection={composer.setInputSelection}
                     />
+                    </WebComposerMeasured.Provider>
                   )}
                 </KeyboardChatFooter>
               </KeyboardChatBody>

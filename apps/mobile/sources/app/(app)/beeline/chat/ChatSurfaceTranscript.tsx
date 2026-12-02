@@ -1,5 +1,5 @@
 import { useStore } from 'zustand';
-import { memo, useCallback, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useLayoutEffect, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import type { ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -18,6 +18,7 @@ import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 type Props = {
   keyboardOffset?: number;
   desktopTranscript: boolean;
+  followDesktopTail?: () => void;
   setDesktopScrollNode: (node: HTMLElement | null) => void;
   handleDesktopScroll: (event: { currentTarget: HTMLElement; }) => void;
   scrollController: TranscriptScrollController<ChatDisplayMessage>;
@@ -64,14 +65,18 @@ const DesktopRow = memo(function DesktopRow({ transcriptStore, rowId, renderItem
   );
 });
 
-function DesktopRows(props: Pick<Props, 'transcriptStore' | 'renderItem' | 'getDesktopRowRefCallback'>) {
+function DesktopRows({ followDesktopTail, ...props }: Pick<Props, 'transcriptStore' | 'renderItem' | 'getDesktopRowRefCallback' | 'followDesktopTail'>) {
   const ids = useStore(props.transcriptStore, state => state.orderedIds);
+  useLayoutEffect(() => {
+    if (ids.length) followDesktopTail?.();
+  }, [ids, followDesktopTail]);
   return ids.map(id => <DesktopRow key={id} rowId={id} {...props} />);
 }
 
 export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   keyboardOffset,
   desktopTranscript,
+  followDesktopTail,
   setDesktopScrollNode,
   handleDesktopScroll,
   scrollController,
@@ -190,7 +195,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                     {transcriptMessages.length > 0 && (
                       <>
                         {transcriptHistoryLine}
-                        <DesktopRows transcriptStore={transcriptStore} renderItem={renderItem} getDesktopRowRefCallback={getDesktopRowRefCallback} />
+                        <DesktopRows followDesktopTail={followDesktopTail} transcriptStore={transcriptStore} renderItem={renderItem} getDesktopRowRefCallback={getDesktopRowRefCallback} />
                         {desktopExperience ? transcriptForwardLine : footer}
                       </>
                     )}

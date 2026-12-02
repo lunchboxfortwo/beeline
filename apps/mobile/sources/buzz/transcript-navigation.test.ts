@@ -83,3 +83,15 @@ it('respects an off-tail observation after layout and native momentum', () => {
   expect(controller.isPinnedToTail()).toBe(false);
   expect(list.toNewest).not.toHaveBeenCalled();
 });
+
+it('retries an unconfirmed native jump after layout and settles the visible target', async () => {
+  const { controller, list, flush } = transcript();
+  list.toRow.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  controller.request({ kind: 'message', messageId: 'unread', align: 'center', jump: true });
+  flush();
+  await Promise.resolve();
+  controller.observeLayout();
+  await Promise.resolve();
+  expect(list.toRow).toHaveBeenCalledTimes(2);
+  expect(controller.isLanding()).toBe(false);
+});

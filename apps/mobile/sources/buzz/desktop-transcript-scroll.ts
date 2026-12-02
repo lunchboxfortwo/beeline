@@ -321,6 +321,7 @@ export function useDesktopTranscriptScroll(
 
   return {
     controller,
+    followTail,
     captureReadingAnchor,
     setScrollNode,
     setContentNode,

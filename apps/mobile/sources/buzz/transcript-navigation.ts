@@ -123,8 +123,9 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     const list = options.list();
     if (!target || !list) return;
     if (target.kind === 'newest') {
+      if (target.untilRowId && !options.rows().some(row => row.id === target.untilRowId)) return;
       list.toNewest();
-      if (!target.untilRowId || options.rows().some(row => row.id === target.untilRowId)) pending = null;
+      pending = null;
     } else if (target.kind === 'offset') {
       list.toOffset(target.offset);
       pending = null;
@@ -144,7 +145,9 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       options.onScrolled?.(target, row.id);
       if (typeof result === 'object') {
         void result.then(visible => {
-          if (pending === target && visible) land(target, row.id);
+          if (pending !== target || requestedRow !== row.id) return;
+          if (visible) land(target, row.id);
+          else requestedRow = null;
         }).catch(() => { if (pending === target) cancel('cancelled'); });
       } else if (list.isRowAligned?.(row.id, align)) land(target, row.id);
     }

@@ -27,7 +27,6 @@ const empty = (): State => ({
 export function createRoomTranscriptStore() {
   const store = createStore<State>(() => empty());
   const projector = createRoomMessageProjector();
-  let viewer = '';
   let active = true;
   const keys = new Map<string, string>();
   const key = (id: string) => keys.get(id) ?? id;
@@ -61,23 +60,14 @@ export function createRoomTranscriptStore() {
     store.setState({ pendingById: pending, pendingOutboxIds: [...pending.keys()] });
   }
 
-  function receive(pages: readonly (readonly RoomViewMessage[])[], viewerPubkey = '') {
-    if (!active) return;
+  function prepareMessages(pages: readonly (readonly RoomViewMessage[])[], viewerPubkey: string) {
     const rawMessagesById = new Map<string, RoomViewMessage>();
     for (const page of pages) for (const row of page) rawMessagesById.set(row.id, row);
-    const state = store.getState();
-    if (viewer === viewerPubkey && rawMessagesById.size === state.rawMessagesById.size &&
-        [...rawMessagesById].every(([id, row]) => state.rawMessagesById.get(id) === row)) return;
-    viewer = viewerPubkey;
-    const durableMessages = viewer ? projector.project([...rawMessagesById.values()], viewer) : [];
-    const pending = new Map(state.pendingById);
-    for (const id of state.pendingOutboxIds) if (rawMessagesById.has(id)) pending.delete(id);
-    store.setState(pending.size === state.pendingById.size ? { rawMessagesById, durableMessages } : {
-      rawMessagesById, durableMessages, pendingById: pending, pendingOutboxIds: [...pending.keys()],
-    });
+    const durableMessages = viewerPubkey ? projector.project([...rawMessagesById.values()], viewerPubkey) : [];
+    return { rawMessagesById, durableMessages };
   }
 
-  function projectTranscriptRows(rows: readonly ChatDisplayMessage[]) {
+  function projectTranscriptRows(rows: readonly ChatDisplayMessage[], source?: ReturnType<typeof prepareMessages>) {
     const state = store.getState();
     if (!active) return;
     let changedRows: Map<string, ChatDisplayMessage> | undefined;
@@ -102,18 +92,31 @@ export function createRoomTranscriptStore() {
         changedRows.delete(id);
       }
     }
-    if (changedRows || orderedIds !== state.orderedIds)
-      store.setState({ rowsById: changedRows ?? state.rowsById, orderedIds });
+    const sourceChanged = source && state.rawMessagesById !== source.rawMessagesById;
+    if (!changedRows && orderedIds === state.orderedIds && !sourceChanged) return;
+    const confirmed = sourceChanged && state.pendingOutboxIds.filter(id => source.rawMessagesById.has(id));
+    let pending = state.pendingById;
+    if (confirmed && confirmed.length) {
+      const remaining = new Map(pending);
+      for (const id of confirmed) remaining.delete(id);
+      pending = remaining;
+    }
+    store.setState({
+      ...source,
+      orderedIds,
+      rowsById: changedRows ?? state.rowsById,
+      pendingById: pending,
+      pendingOutboxIds: pending === state.pendingById ? state.pendingOutboxIds : [...pending.keys()],
+    });
   }
 
   function clear() {
     keys.clear();
-    viewer = '';
     projector.reset();
     store.setState(empty());
   }
   return {
-    ...store, append, reconcile, remove, receive, projectTranscriptRows, clear, key,
+    ...store, append, reconcile, remove, prepareMessages, projectTranscriptRows, clear, key,
     activate() { active = true; },
     dispose() {
       active = false;

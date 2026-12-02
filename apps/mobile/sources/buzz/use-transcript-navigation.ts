@@ -128,6 +128,10 @@ export function usePhoneTranscriptScroll(
     if (!externalController) internalController.reset();
   }, [decodedId, enabled, externalController, internalController]);
 
+  useLayoutEffect(() => {
+    if (enabled) controller.observeLayout();
+  }, [controller, enabled, transcriptMessages]);
+
   useTranscriptNotificationJump(opts, controller, handledNotificationAnchorRef);
   useEffect(() => {
     if (enabled && opts.voiceCallId && controller.enterCall()) opts.history.loadLatestTranscriptMessages();

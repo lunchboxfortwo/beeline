@@ -462,6 +462,7 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
 }) {
   return withLedgerDayCaption(
     <ArrivalFlashGround
+      messageId={item.id}
       flashing={arrivalFlashing || sourceLandingFlashing}
       tint={sourceLandingFlashing ? 'brass' : 'pointer'}
     >
@@ -493,17 +494,19 @@ type FlashTint = 'pointer' | 'brass';
  * would remount the message under it every time a pointer started or ended.
  */
 function ArrivalFlashGround({
+  messageId,
   children,
   flashing,
   tint = 'pointer',
 }: {
   children: React.ReactNode;
+  messageId: string;
   flashing: boolean;
   tint?: FlashTint;
 }) {
   return (
     <YStack>
-      {flashing ? <ArrivalFlashFill tint={tint} /> : null}
+      {flashing ? <ArrivalFlashFill key={messageId} tint={tint} /> : null}
       {children}
     </YStack>
   );

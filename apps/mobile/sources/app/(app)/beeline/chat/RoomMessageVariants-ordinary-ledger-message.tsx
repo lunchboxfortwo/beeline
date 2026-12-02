@@ -200,14 +200,14 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
   }, [draftKey, liveDraftDrainStore, message.agentMessageDraft, message.agentMessageDraftKey, message.pubkey]);
   // Spent once per settled reply, and decided once per mounted row: a
   // re-render mid-transition must not restart or cancel the dissolve.
-  const settleRef = useRef<string | undefined>(undefined);
-  if (settleRef.current === undefined) {
-    settleRef.current =
+  const settleRef = useRef<{ id: string; text?: string } | null>(null);
+  if (settleRef.current?.id !== message.id) {
+    settleRef.current = { id: message.id, text:
       isAgent && message.requestId && message.pubkey && !message.isAgentActivity
-        ? (liveDraftDrainStore.takeProvisionalDraft(provisionalDraftKey(message.pubkey, message.requestId)) ?? '')
-        : '';
+        ? liveDraftDrainStore.takeProvisionalDraft(provisionalDraftKey(message.pubkey, message.requestId))
+        : undefined };
   }
-  const settleFrom = settleRef.current || undefined;
+  const settleFrom = settleRef.current.text || undefined;
   const taggedMentionPubkeys = useMemo(
     () => new Set(message.mentionPubkeys ?? []),
     [message.mentionPubkeys],

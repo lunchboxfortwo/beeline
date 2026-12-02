@@ -14,7 +14,7 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
   const request = vi.fn();
   const jump = vi.fn();
   const handled = { current: null };
-  const controller = { request, cancel: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
+  const controller = { request, cancel: vi.fn(), observeLayout: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
   const liveDrafts = { subscribeCommit: () => () => {} };
   const noop = () => {};
   const landings: unknown[] = [];
@@ -84,7 +84,7 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
 it.each([false, true])('ignores opening unread boundaries (corner %s)', async isCorner => {
   const roomId = isCorner ? 'warm-thread' : 'warm-chat';
   const request = vi.fn();
-  const controller = { request, cancel: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
+  const controller = { request, cancel: vi.fn(), observeLayout: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
   const noop = () => {};
   function Transcript({ boundary }: { boundary: string }) {
     usePhoneTranscriptScroll({
