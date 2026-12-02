@@ -505,3 +505,25 @@ it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHe
   expect(renderer.root.findByType('RoomSendList').props.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);
 });
+
+it('releases a held desktop landing on keyboard scroll keys and ignores non-scroll keys', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const userScrolled = vi.fn();
+  const props = {
+    desktopTranscript: true,
+    transcriptMessages: [{ id: 'one', text: 'one', timestamp: 1, isUser: false }],
+    getDesktopRowRefCallback: () => undefined,
+    scrollController: { userScrolled },
+    starPrompt: { prompt: null },
+    renderItem: () => null,
+  } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+  const scroller = renderer.root.findByType('DesktopScroll');
+  act(() => scroller.props.onKeyDown({ key: 'a' }));
+  act(() => scroller.props.onKeyDown({ key: 'Escape' }));
+  expect(userScrolled).not.toHaveBeenCalled();
+  act(() => scroller.props.onKeyDown({ key: 'ArrowDown' }));
+  act(() => scroller.props.onKeyDown({ key: 'PageDown' }));
+  act(() => scroller.props.onKeyDown({ key: ' ' }));
+  expect(userScrolled).toHaveBeenCalledTimes(3);
+});

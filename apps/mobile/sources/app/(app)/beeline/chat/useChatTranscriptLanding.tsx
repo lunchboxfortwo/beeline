@@ -43,15 +43,6 @@ export function useChatTranscriptLanding({
     [observeTailPinned, scrollController],
   );
 
-  // Older history paging and rolling live windows can both change rows above
-  // the reader. Restore a visible row's screen offset, with browser anchoring
-  // disabled so this is the only correction. Tail and explicit landings retain
-  // their own authority.
-  useLayoutEffect(() => {
-    if (!desktopTranscript) return;
-    restoreDesktopReadingAnchor();
-  }, [restoreDesktopReadingAnchor, desktopTranscript, transcriptMessages]);
-
   // Desktop rows are in the DOM once they commit, so each commit is a layout
   // pass for the active request: a landing scrolls again, and a send that
   // waits for its own row lands once that row exists, before paint. The phone
@@ -178,7 +169,7 @@ export function useChatTranscriptLanding({
   // a window that keeps the target near its newest end: from resident rows at
   // once, or from a read around the id. The room stays usable throughout, and
   // the target is highlighted when its row is drawn.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const messageId = notificationMessageId?.trim();
     if (!messageId) return;
     // Canonical message links carry the message id without a native receipt.
@@ -208,6 +199,16 @@ export function useChatTranscriptLanding({
     transcriptJump,
     transcriptMessages,
   ]);
+
+  // Older history paging and rolling live windows can both change rows above
+  // the reader. Restore a visible row's screen offset, with browser anchoring
+  // disabled so this is the only correction. Tail and explicit landings retain
+  // their own authority, so this runs after both first-unread and message-jump
+  // layout effects have registered any pending landing.
+  useLayoutEffect(() => {
+    if (!desktopTranscript) return;
+    restoreDesktopReadingAnchor();
+  }, [restoreDesktopReadingAnchor, desktopTranscript, transcriptMessages]);
 
   useEffect(() => {
     if (

@@ -153,9 +153,10 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   ref={setDesktopScrollNode as unknown as React.Ref<never>}
                   {...{
                     onScroll: handleDesktopScroll,
-                    // A wheel or touch scroll is the reader taking the list.
+                    // A wheel, touch, or scroll-key input is the reader taking the list.
                     onWheel: scrollController.userScrolled,
                     onTouchMove: scrollController.userScrolled,
+                    onKeyDown: (event: unknown) => isScrollKey(event) && scrollController.userScrolled(),
                   }}
                 >
                   <YStack

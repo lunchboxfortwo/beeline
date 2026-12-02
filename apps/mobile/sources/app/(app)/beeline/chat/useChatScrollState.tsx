@@ -19,13 +19,14 @@ type Props = Pick<ReturnType<typeof useChatRoute>, 'sendPreview'> &
   readLoadOlderTranscriptMessages: () => () => void;
   readTranscriptJump: () => import("@/buzz/room-message-store").RoomJump | null;
   readEndTranscriptJump: () => () => void;
+  readCaptureDesktopReadingAnchor: () => () => void;
   readRaiseSourceLandingFlash: () => (messageId: string) => void;
   readMessageAnchorIdRef: () => React.RefObject<string>;
   readRaiseArrivalFlash: () => (messageId: string) => void;
 };
 
 export function useChatScrollState({
-  sendPreview, readDesktopTranscript, readTranscriptMessagesRef, readTranscriptHostIdsRef, readMessageJumpCanScrollTo, readFoldedMessages, readRevealTranscriptThrough, readTranscriptHistoryStatus, readLoadOlderTranscriptMessages, readTranscriptJump, readEndTranscriptJump, readRaiseSourceLandingFlash, readMessageAnchorIdRef, readRaiseArrivalFlash,
+  sendPreview, readDesktopTranscript, readTranscriptMessagesRef, readTranscriptHostIdsRef, readMessageJumpCanScrollTo, readFoldedMessages, readRevealTranscriptThrough, readTranscriptHistoryStatus, readLoadOlderTranscriptMessages, readTranscriptJump, readEndTranscriptJump, readCaptureDesktopReadingAnchor, readRaiseSourceLandingFlash, readMessageAnchorIdRef, readRaiseArrivalFlash,
 }: Props) {
   const flatListRef = useRef<RoomSendListRef>(null);
   // Track the phone list's latest reported content height and chronological scroll offset.
@@ -42,6 +43,7 @@ export function useChatScrollState({
   // unread boundary, artifact origin) and viewability — no index math, no
   // scrollToIndex failure/retry.
   const desktopRowNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const desktopReadingAnchorRef = useRef<{ id: string; offset: number } | null>(null);
   // Each window's rows get their own keys (`transcriptWindowId`) so a detached
   // jump window starts with fresh measurements.
   const transcriptWindowIdRef = useRef(0);
@@ -109,11 +111,13 @@ export function useChatScrollState({
       }
     },
     onScrolled: (destination) => {
+      desktopReadingAnchorRef.current = null;
       if (destination.kind !== 'message' || !destination.jump) return;
       readEndTranscriptJump()();
     },
     onLanded: (destination, rowId) => {
       // The landing is COMPLETE here — the row is aligned on screen.
+      readCaptureDesktopReadingAnchor()();
       if (destination.kind === 'message' && destination.jump) readRaiseSourceLandingFlash()(rowId);
       if (
         destination.kind === 'firstUnread' &&
@@ -141,6 +145,6 @@ export function useChatScrollState({
   });
   const handledNotificationAnchorRef = useRef<string | null>(null);
   return {
-    transcriptWindowIdRef, scrollController, handledNotificationAnchorRef, flatListRef, phoneRowKey, desktopScrollNodeRef, desktopRowNodesRef, phoneContentHeightRef, phoneScrollOffsetRef, phoneListHeightRef,
+    transcriptWindowIdRef, scrollController, handledNotificationAnchorRef, flatListRef, phoneRowKey, desktopScrollNodeRef, desktopRowNodesRef, desktopReadingAnchorRef, phoneContentHeightRef, phoneScrollOffsetRef, phoneListHeightRef,
   };
 }
