@@ -1,5 +1,5 @@
 import { resourceReadAuthority, resourceRequester } from './resource-requester.js';
-import { cornerCommissionerSql } from './corner-opening.js';
+import { cornerHumanRequesterSql } from './corner-opening.js';
 import { randomUUID } from 'node:crypto';
 import { INSTITUTIONAL_CONTEXT_HARD_MAX_BYTES, institutionalMemoryRequestWords, INSTITUTIONAL_CONTEXT_VECTOR_MAX_DISTANCE, INSTITUTIONAL_CONTEXT_VECTOR_ITEMS_MAX, parseInstitutionalMemoryProposal, type InstitutionalMemoryItem, type InstitutionalContextSnapshot, type InstitutionalMemoryProposal } from '@beeline/api-contract/daemon';
 import type { CommandRow } from './agent-command.js';
@@ -303,20 +303,6 @@ type MemoryWriteAuthority = {
 
 
 /**
- * A corner's durable requester: the person who commissioned it, else the
- * person who approved its current brief.
- */
-const CORNER_REQUESTER_SQL = (cornerId: string) => `COALESCE(
-  (SELECT person.id FROM identities person
-   WHERE person.id=${cornerCommissionerSql(cornerId)} AND person.kind='human'
-     AND person.id<>'${SYSTEM_IDENTITY_ID}'),
-  (SELECT person.id FROM corner_brief_revisions brief
-   JOIN identities person ON person.id=brief.approval_basis->>'approvedBy' AND person.kind='human'
-     AND person.id<>'${SYSTEM_IDENTITY_ID}'
-   WHERE brief.corner_id=${cornerId} ORDER BY brief.revision DESC LIMIT 1))`;
-
-
-/**
  * Who a memory write acts for, and the sources it rests on. A person's turn
  * acts for that person: the write stays in their request's Room and cites it.
  * A turn woken by a corner event, a watched corner, or an agent message acts
@@ -337,8 +323,8 @@ export async function memoryWriteAuthority(
   }>(
     `SELECT room.workspace_id,room.direct_participants,$2::uuid root_room_id,
             CASE WHEN person.kind='human' AND person.id<>$4 THEN person.id END person_id,
-            COALESCE(${CORNER_REQUESTER_SQL('room.id')},
-              ${CORNER_REQUESTER_SQL('$2::uuid')}) corner_requester_id
+            COALESCE(${cornerHumanRequesterSql('room.id')},
+              ${cornerHumanRequesterSql('$2::uuid')}) corner_requester_id
      FROM rooms room JOIN identities person ON person.id=$3
      WHERE room.id=$1 AND room.workspace_id=$5`,
     [command.room_id, resolved.source.room_id, resolved.requester.id, SYSTEM_IDENTITY_ID,

@@ -10,7 +10,7 @@ export async function verifiedScheduleCommand(
   if (typeof requestId !== 'string') return undefined;
   const command = await authorizeCommandOutput(db, roomId, agentId, requestId);
   const authority = await resourceReadAuthority(db, command);
-  if (!authority) return undefined;
+  if (!authority || (!authority.source.message_backed && !authority.source.agent_order)) return undefined;
   const human = await db.query(`SELECT 1 FROM identities WHERE id=$1 AND kind='human' AND NOT hidden_from_roster`,
     [authority.requester_identity_id]);
   return human.rowCount ? command : undefined;
