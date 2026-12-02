@@ -156,7 +156,7 @@ const tool = (name: string, description: string, properties: Record<string, obje
 });
 const brief = {
   type: 'object', required: ['spec'], additionalProperties: false, properties: {
-    spec: { type: 'string', minLength: 1, maxLength: 16000, description: 'Markdown: the human intent quoted, user stories, non-goals, risks and references.' },
+    spec: { type: 'string', minLength: 1, maxLength: 16000, description: 'Markdown: plain-English goal, source-cited human decisions, scope, risks and proof.' },
     repositoryWork: { type: 'boolean', description: 'false when no repository files are assigned.' },
     approval: { type: 'object', required: ['sourceMessageId'], properties: { sourceMessageId: { type: 'string' } }, additionalProperties: false },
     attachments: { type: 'array', maxItems: 16, items: { type: 'object', required: ['objectId', 'purpose', 'required'], additionalProperties: false,

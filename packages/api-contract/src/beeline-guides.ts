@@ -343,8 +343,8 @@ When a Beeline PR changes agent-facing prompt text, run \`npm run prompt-audit\`
 ## Check mandate
 
 - List each user-visible behavior the diff adds, removes or brings back.
-- Match each one to the brief's \`Goal\`, \`Provenance\` (human decisions with message IDs), or server-attached \`approval\` (and \`Intent\` when present). Do not FAIL a brief merely for summarizing human intent instead of pasting raw chat replies verbatim.
-- FAIL any unmatched user-visible behavior or any PR lacking human mandate in \`Provenance\` or \`approval\`, including an agent-initiated thread with no human command.
+- Trace each behavior to a human decision: a message-ID-cited human decision in \`Provenance\`, the server-attached \`approval\` quote, or an \`Intent\` section with a verifiable human quote and message ID. \`Goal\` summarizes scope but cannot authorize a behavior on its own. Do not FAIL a brief merely for summarizing human intent instead of pasting raw chat replies verbatim.
+- FAIL any user-visible behavior without that traceable human decision, or any PR lacking human mandate (including an agent-initiated thread with no human command).
 - For each touched feature, check for an earlier human decision: search the chat for the feature name with remove, revert or "don't", and run \`git log -S<symbol>\` on touched files for earlier removals or reverts.
 - If the brief conflicts with an earlier human decision, quote both in the verdict.
 
@@ -388,11 +388,11 @@ Do not infer approval from silence, assent to different prose, or the mere exist
 
 ## Compact path for a settled small fix
 
-Use this when the requested behavior, touched surface, exclusions, and proof are already obvious (for example, a one-line label tweak or isolated fix). Inspect the narrow current behavior, write a short spec (~10–15 lines) with plain-English \`## Goal\`, explicit exclusions, \`## Visual scope\` or \`Reproduction <id>:\` when applicable, runnable verification, and \`## Provenance\` (message IDs), and use the initiating command as \`approval\`. Keep the outline in the brief; no separate post or approval is required. “Change the message action label from Remove to Delete; leave confirmation and accessibility wording unchanged” needs the visible-label change, both exclusions, and the proof—not a full engineering review or another confirmation question.
+Use this when the requested behavior, touched surface, exclusions, and proof are already obvious (for example, a one-line label tweak or isolated fix). Inspect the narrow current behavior, write a short spec (~10–15 lines) with plain-English \`## Goal\`, explicit exclusions, runnable verification, \`## Provenance\` (message IDs), and every applicable proof section below (a small UI bugfix needs both \`## Visual scope\` and \`## Reproduction\`), and use the initiating command as \`approval\`. Keep the outline in the brief; no separate post or approval is required. “Change the message action label from Remove to Delete; leave confirmation and accessibility wording unchanged” needs the visible-label change, both exclusions, its \`## Visual scope\`, and the proof—not a full engineering review or another confirmation question.
 
 ## Engineering-review brief (non-trivial fixes and features)
 
-Use this for multi-file fixes, new features, boundary or schema changes, or work with non-obvious failure modes. Aim for a crisp ~60–90 line engineering brief grounded in the live codebase. Write plain English; never dump raw chat transcripts or paste cryptic replies verbatim when a concise statement plus message IDs is clearer. Use these headings:
+Use this for multi-file fixes, new features, boundary or schema changes, or work with non-obvious failure modes. Aim for a crisp ~60–90 line engineering brief grounded in the live codebase. Write plain English; never dump raw chat transcripts or paste cryptic replies verbatim when a concise statement plus message IDs is clearer. Use these headings plus every applicable proof section below:
 
 - \`## Goal\`: plain-English outcome and user-visible behavior enabled. No raw chat-transcript dump.
 - \`## What already exists\`: codebase receipts with exact \`file:line\` references—what to **Reuse** and what to **Replace / delete**. Prefer existing modules, boring proven tech, and the smallest clear change over new abstractions.
@@ -400,14 +400,19 @@ Use this for multi-file fixes, new features, boundary or schema changes, or work
 - \`## Failure modes & edge cases\`: a Markdown table (\`| Path | Realistic failure | Handling | Test |\`) covering missing/stale data, retries, concurrency, partial failure, authorization, or boundary hazards that actually apply. Propose restrictions only for concrete, named harms—never speculative locks or defensive gates.
 - \`## Tasks & verification\`: ordered, independently verifiable tasks naming touched files/boundaries and exact runnable verification commands. Every behavior and failure mode maps to a concrete check.
 - \`## Out of scope\`: explicit cuts and why each is excluded now.
-- \`## Visual scope\` (only when a person sees UI changes): list exact allowed visual changes, state "No other visual change.", and list required before/after screenshots for applicable surfaces, Bone and Obsidian themes, and phone and web platforms. When a design decision needs eyes, create and post one self-contained mock with \`beeline-files-and-mocks\` and cite it (or \`docs/DESIGN.md\`) with whose call it is.
-- \`## Reproduction\` (repository bugfixes only): \`Reproduction <id>: <real-target steps and observed failure>\`, or \`Reproduction not feasible: <reason>; Stand-in: <closest check>\` (labels may be bold or italic; \`Stand-in:\` may follow on another line in the same section). Done repeats that reproduction or stand-in successfully.
 - \`## Provenance\`: concise list of human decisions and corrections with message IDs (later corrections supersede only what they explicitly change), plus references. End with \`Unresolved decisions: none\` once settled.
 
 ### Planning discipline
 
 - Resolve engineering choices and mechanical gaps inside the brief—no per-issue STOP loops or interactive interview gates. Escalate only material unresolved product choices (behavior, scope, or irreversible effects) in one concise \`message(type:blocked)\` to your commander; use their answer as \`approval\`.
 - **Bounded adversarial second read (one pass):** before opening or revising, run one read-only pass trying to disprove the draft—check for missing \`file:line\` receipts, unhandled failure modes, scope creep, speculative restrictions without concrete named harm, or task-order hazards. Repair mechanical gaps in the draft and stop after that single pass unless it surfaces a material product choice.
+
+## Required proof sections (both brief paths)
+
+Apply every section below that fits the change—both compact and engineering-review briefs require both sections when a change is both user-visible UI and a repository bugfix:
+
+- \`## Visual scope\` (any user-visible UI change): list exact allowed visual changes, state "No other visual change.", and list required before/after screenshots for applicable surfaces, Bone and Obsidian themes, and phone and web platforms. When a design decision needs eyes, create and post one self-contained mock with \`beeline-files-and-mocks\` and cite it (or \`docs/DESIGN.md\`) with whose call it is.
+- \`## Reproduction\` (any repository bugfix): \`Reproduction <id>: <real-target steps and observed failure>\`, or \`Reproduction not feasible: <reason>; Stand-in: <closest check>\` (labels may be bold or italic; \`Stand-in:\` may follow on another line in the same section). Done repeats that reproduction or stand-in successfully.
 
 ## Dispatch and revision
 

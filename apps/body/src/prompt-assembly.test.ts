@@ -976,23 +976,24 @@ describe('backlog tasks in turn context and proactive rules', () => {
 });
 
 describe('engineering-review brief and mandate rules', () => {
-  it('splits compact small fixes from engineering-review briefs without verbatim dumps or STOP loops', () => {
+  it('splits compact small fixes from engineering-review briefs with shared proof rules and no STOP loops', () => {
     const spec = beelineManagedSkills('test', { isReviewer: false }).find((skill) => skill.name === 'beeline-spec')!.content;
     for (const expected of [
       '## Compact path for a settled small fix', '## Engineering-review brief (non-trivial fixes and features)',
-      '`## Goal`', '`## What already exists`', 'file:line', '`## Architecture & data flow`', '2 concrete shapes',
-      '`## Failure modes & edge cases`', '| Path | Realistic failure | Handling | Test |', '`## Tasks & verification`',
-      '`## Out of scope`', '`## Visual scope`', '`## Reproduction`', '`## Provenance`', 'Unresolved decisions: none',
-      'concrete, named harms', 'no per-issue STOP loops', 'Bounded adversarial second read (one pass)',
+      '## Required proof sections (both brief paths)', 'a small UI bugfix needs both `## Visual scope` and `## Reproduction`',
+      '`## Goal`', '`## What already exists`', 'file:line', '`## Architecture & data flow`', '2 concrete shapes', '`## Failure modes & edge cases`',
+      '| Path | Realistic failure | Handling | Test |', '`## Tasks & verification`', '`## Out of scope`', '`## Visual scope`', '`## Reproduction`',
+      '`## Provenance`', 'Unresolved decisions: none', 'concrete, named harms', 'no per-issue STOP loops', 'Bounded adversarial second read (one pass)',
     ]) expect(spec).toContain(expected);
-    for (const retired of ['Never substitute a summary', '## Complex-work planning loop', 'gstack-skill-start'])
-      expect(spec).not.toContain(retired);
+    for (const retired of ['Never substitute a summary', '## Complex-work planning loop', 'gstack-skill-start']) expect(spec).not.toContain(retired);
   });
 
-  it('checks review mandate against Goal, Provenance and server approval without rejecting summaries', () => {
+  it('requires every behavior to trace to a human decision without rejecting plain-English summaries', () => {
     const review = beelineReviewSkillMarkdown('test');
-    for (const expected of ['`Goal`', '`Provenance`', 'server-attached `approval`', 'Do not FAIL a brief merely for summarizing human intent', 'git log -S<symbol>'])
-      expect(review).toContain(expected);
+    for (const expected of [
+      'Trace each behavior to a human decision', '`Goal` summarizes scope but cannot authorize a behavior on its own', 'verifiable human quote and message ID',
+      '`Provenance`', 'server-attached `approval`', 'Do not FAIL a brief merely for summarizing human intent', 'git log -S<symbol>',
+    ]) expect(review).toContain(expected);
     expect(review).not.toContain("whose brief's Intent does not quote a person's message");
   });
 });

@@ -716,9 +716,9 @@ export const CORNER_BRIEF_SPEC_MAX_LENGTH = 16_000;
 
 export type CornerBriefDraft = {
   /**
-   * Agent-written Markdown: the human intent quoted, the user stories it
-   * enables, what is not being done, the risks, and references (a mock
-   * when requested or useful), as headings inside one doc.
+   * Agent-written Markdown: plain-English goal, source-cited human decisions
+   * (message IDs), out of scope, failure modes/verification, and visual or
+   * reproduction proof when applicable (see beeline-spec).
    */
   readonly spec: string;
   /** False when no repository files are assigned or edits/PRs are forbidden; attachments are separate. */
