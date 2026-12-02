@@ -48,7 +48,6 @@ vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   };
 });
 vi.mock('@/buzz/use-new-message-control', () => ({
-  useUnreadLineControl: () => ({ dividerMessageId: null, retire: noop }),
   useNewMessageControl: () => ({
     unreadCount: 0, newestJumpDiscShown: false, hasObservedVisibility: false,
     observeTailPinned: noop, observeVisibleMessages: noop,

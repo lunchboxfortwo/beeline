@@ -52,14 +52,13 @@ describe('Room view socket reads', () => {
     request.mockRejectedValue(new Error('stop after transport'));
     const view = client(), before = { createdAt: 123, id: 'm' };
     await view.history('r', before).catch(() => {});
-    await view.historyAfter('r', 'm').catch(() => {});
     await view.historyAround('r', 'm').catch(() => {});
     await view.agent('w', 'a', 'work-cursor').catch(() => {});
     await view.corners('r', { archived: true, before: 'corner-cursor' }).catch(() => {});
     await view.setAgentVoice('w', 'a', 'voice').catch(() => {});
     await view.markRead('r', 'm').catch(() => {});
     expect(request.mock.calls.map(([op, args]) => [op, args])).toEqual([
-      ['readHistory', { roomId: 'r', before }], ['readHistoryAfter', { roomId: 'r', messageId: 'm' }],
+      ['readHistory', { roomId: 'r', before }],
       ['readHistoryAround', { roomId: 'r', messageId: 'm' }],
       ['readAgent', { workspaceId: 'w', agentId: 'a', workCursor: 'work-cursor' }],
       ['readCorners', { roomId: 'r', archived: true, before: 'corner-cursor' }],

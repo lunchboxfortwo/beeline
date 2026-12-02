@@ -19,6 +19,7 @@ import {
 } from './ChatSurfaceHeader';
 import { ThreadsDropdown, ThreadsDropdownScope } from '@/ui/screens/chat/ThreadsDropdown';
 import { openPlace } from '@/ui/shell/panel';
+import { MessageContextSheet } from './MessageContextSheet';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
 import { ChatComposerPane } from './ChatComposerPane';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
@@ -156,20 +157,16 @@ export function BuzzChatSurface({
                   flatListRef={win.flatListRef}
                   phoneRowKey={win.phoneRowKey}
                   isArchived={room.isArchived}
-                  anchoredSegmentActive={win.anchoredSegmentActive}
                   phoneContentHeightRef={win.phoneContentHeightRef}
                   phoneScrollOffsetRef={win.phoneScrollOffsetRef}
                   observePhoneTailOffset={win.observePhoneTailOffset}
                   transcriptPositions={win.transcriptPositions}
-                  loadNewerTranscriptMessages={win.loadNewerTranscriptMessages}
                   observeVisibleTranscriptMessages={win.observeVisibleTranscriptMessages}
                   allowOlderHistoryRef={room.allowOlderHistoryRef}
                   phoneListHeightRef={win.phoneListHeightRef}
                   phoneUnderfill={win.phoneUnderfill}
-                  detachedFillMeasuredRef={win.detachedFillMeasuredRef}
                   loadOlderTranscriptIfReaderAsked={win.loadOlderTranscriptIfReaderAsked}
                   starPrompt={room.starPrompt}
-                  loadOlderTranscriptMessages={win.loadOlderTranscriptMessages}
                   desktopExperience={room.desktopExperience}
                   turnChromeTopInset={composer.turnChromeTopInset}
                   isCorner={room.isCorner}
@@ -232,7 +229,6 @@ export function BuzzChatSurface({
                       composerAck={win.composerAck}
                       stoppingThisTurn={win.stoppingThisTurn}
                       handleStopTurn={win.handleStopTurn}
-                      settledTurn={win.settledTurn}
                       transcriptHydrationFailed={room.transcriptHydrationFailed}
                       transcriptHydrationError={room.transcriptHydrationError}
                       retryHydration={room.retryHydration}
@@ -306,6 +302,8 @@ export function BuzzChatSurface({
                   )}
                 </KeyboardChatFooter>
               </KeyboardChatBody>
+              {win.messageContext && <MessageContextSheet context={win.messageContext}
+                viewer={room.userPubkey} close={win.closeMessageContext} reply={composer.beginReply} />}
             </ChatLinkProvider>
             {composer.reportToast}
           </YStack>

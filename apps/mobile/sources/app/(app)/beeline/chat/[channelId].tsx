@@ -32,8 +32,8 @@ const RoomSurface = memo(function RoomSurface(props: React.ComponentProps<typeof
   ));
 
 export default function BuzzChat() {
-  const { channelId, attemptId: rawAttemptId, notificationResponseId, notificationMessageId, notificationTarget } =
-    useLocalSearchParams<NotificationAnchor & { channelId: string; attemptId?: string }>();
+  const { channelId, openToken, attemptId: rawAttemptId, notificationResponseId, notificationMessageId, notificationTarget } =
+    useLocalSearchParams<NotificationAnchor & { channelId: string; openToken?: string; attemptId?: string }>();
   const anchor = useMemo(() => ({ notificationResponseId, notificationMessageId, notificationTarget }),
     [notificationResponseId, notificationMessageId, notificationTarget]);
   const decodedId = channelId ? decodeURIComponent(channelId) : '';
@@ -54,6 +54,7 @@ export default function BuzzChat() {
       channelId={sessionChannelId}
       routeChannelId={decodedId}
       attemptId={pendingAttemptId}
+      openToken={openToken}
       anchor={anchor}
     />
   );
@@ -62,11 +63,13 @@ export default function BuzzChat() {
 function RoomVisit({
   channelId: decodedId,
   routeChannelId,
+  openToken,
   attemptId,
   anchor,
 }: {
   channelId: string;
   routeChannelId: string;
+  openToken?: string;
   attemptId?: string;
   anchor: NotificationAnchor;
 }) {
@@ -120,6 +123,8 @@ function RoomVisit({
   const session = useRoomSurfaceSession({
     channelId: decodedId,
     isFocused,
+    openToken,
+    targetMessageId: anchor.notificationMessageId ?? anchor.notificationTarget,
     notificationResponseId: anchor.notificationResponseId,
     bindingsRef,
   });

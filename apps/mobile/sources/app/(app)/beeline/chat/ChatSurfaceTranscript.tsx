@@ -7,11 +7,10 @@ import { isScrollKey, type TranscriptLanding } from '@/buzz/transcript-landing';
 import type { PhoneOpeningLandingMachine } from '@/buzz/phone-transcript-scroll';
 import { StarPromptCard, type useStarPrompt } from '@/components/buzz/StarPromptCard';
 import type { TranscriptScrollController } from '@/buzz/transcript-scroll-controller';
-import type { TranscriptScrubberStore } from '@/buzz/use-transcript-scrubber';
+import type { TranscriptPositions } from '@/buzz/transcript-positions';
 import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
-import { TranscriptScrubber } from '@/components/buzz/TranscriptScrubber';
 import { KeyboardChatControls, DesktopScroll, ListPad } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
@@ -32,20 +31,16 @@ type Props = {
   flatListRef: RefObject<RoomSendListRef | null>;
   phoneRowKey: (rowId: string) => string;
   isArchived: boolean;
-  anchoredSegmentActive: boolean;
   phoneContentHeightRef: RefObject<number>;
   phoneScrollOffsetRef: RefObject<number>;
   observePhoneTailOffset: (tailDistance: number) => void;
-  transcriptPositions: TranscriptScrubberStore;
-  loadNewerTranscriptMessages: () => void;
+  transcriptPositions: TranscriptPositions;
   observeVisibleTranscriptMessages: ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[]; }) => void;
   allowOlderHistoryRef: RefObject<boolean>;
   phoneListHeightRef: RefObject<number>;
   phoneUnderfill: { observeListHeight: (height: number) => void; observeContentHeight: (height: number) => void; };
-  detachedFillMeasuredRef: RefObject<boolean>;
   loadOlderTranscriptIfReaderAsked: () => void;
   starPrompt: ReturnType<typeof useStarPrompt>;
-  loadOlderTranscriptMessages: () => void;
   desktopExperience: boolean;
   turnChromeTopInset: number;
   isCorner: boolean;
@@ -77,20 +72,16 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   flatListRef,
   phoneRowKey,
   isArchived,
-  anchoredSegmentActive,
   phoneContentHeightRef,
   phoneScrollOffsetRef,
   observePhoneTailOffset,
   transcriptPositions,
-  loadNewerTranscriptMessages,
   observeVisibleTranscriptMessages,
   allowOlderHistoryRef,
   phoneListHeightRef,
   phoneUnderfill,
-  detachedFillMeasuredRef,
   loadOlderTranscriptIfReaderAsked,
   starPrompt,
-  loadOlderTranscriptMessages,
   desktopExperience,
   turnChromeTopInset,
   isCorner,
@@ -104,13 +95,12 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   const { native, dismissMode } = chatKeyboardPlatform();
   const pinTailOnLayout = useCallback(
     () =>
-      !anchoredSegmentActive &&
       landing?.kind !== 'message' &&
       scrollController.isPinnedToTail() &&
       !scrollController.isUserDragging() &&
       !scrollController.isLanding() &&
       !scrollController.isHoldingLanding(),
-    [anchoredSegmentActive, landing?.kind, scrollController],
+    [landing?.kind, scrollController],
   );
   // A held landing is put back after each layout pass, so it is observed too.
   const handleLayoutCommitted = useCallback(() => {
@@ -136,20 +126,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
     const t = (e?.touches ?? e?.changedTouches ?? e?.nativeEvent?.touches)?.[0];
     return typeof t?.clientX === 'number' && typeof t?.clientY === 'number' ? t : null;
   };
-  const releaseDesktopScroll = (node: HTMLElement | undefined, forward: boolean) => {
-    scrollController.userScrolled();
-    if (anchoredSegmentActive && forward && node && node.scrollHeight - node.scrollTop - node.clientHeight <= TAIL_PIN_THRESHOLD)
-      loadNewerTranscriptMessages();
-  };
-
   const controls = <>
-    {!desktopTranscript && (
-      <TranscriptScrubber
-        positions={transcriptPositions}
-        loadOlder={loadOlderTranscriptMessages}
-        scrollController={scrollController}
-      />
-    )}
     <RoomUnreadControls
       bottomInset={!desktopExperience && !isArchived ? turnChromeTopInset : undefined}
       corner={isCorner}
@@ -172,19 +149,19 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   {...{
                     onScroll: handleDesktopScroll,
                     // A wheel, touch, or scroll-key input is the reader taking the list.
-                    onWheel: (e: any) => releaseDesktopScroll(e?.currentTarget, e?.deltaY > 0),
+                    onWheel: () => scrollController.userScrolled(),
                     onTouchStart: (e: any) => { touchStartRef.current = touchPoint(e); },
                     onTouchMove: (e: any) => {
                       const s = touchStartRef.current;
                       const p = touchPoint(e);
                       if (s && p && Math.abs(p.clientX - s.clientX) >= Math.abs(p.clientY - s.clientY)) return;
-                      releaseDesktopScroll(e?.currentTarget, Boolean(s && p && p.clientY < s.clientY));
+                      scrollController.userScrolled();
                     },
                     onTouchEnd: clearTouch,
                     onTouchCancel: clearTouch,
                     onKeyDown: (e: any) => {
                       if (isScrollKey(e) && !(e.altKey || e.ctrlKey || e.metaKey))
-                        releaseDesktopScroll(e.currentTarget, !e.shiftKey && /^(ArrowDown|PageDown|End| )$/.test(e.key));
+                        scrollController.userScrolled();
                     },
                   }}
                 >
@@ -229,7 +206,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   // before both empty and filled transcripts).
                   top={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
                   emptyGrow
-                  headAligned={Boolean(leadBlock) || Boolean(anchoredSegmentActive)}
+                  headAligned={Boolean(leadBlock)}
                   preview={sendPreview}
                   pinTailOnLayout={pinTailOnLayout}
                   landing={landing}
@@ -241,8 +218,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   keyExtractor={(item: ChatDisplayMessage) => phoneRowKey(item.id)}
                   keyboardShouldPersistTaps="handled"
                   keyboardDismissMode={dismissMode}
-                  // The transcript scrubber below is this list's scroll bar.
-                  showsVerticalScrollIndicator={false}
+                  showsVerticalScrollIndicator={true}
                   onScroll={(event, meta) => {
                     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
                     phoneScrollOffsetRef.current = contentOffset.y;
@@ -259,15 +235,6 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                       },
                       !native || scrollController.isUserDragging() || scrollController.isLanding(),
                     );
-                    if (
-                      anchoredSegmentActive &&
-                      tailDistance <= TAIL_PIN_THRESHOLD &&
-                      !scrollController.isLanding() &&
-                      // Native can deliver a queued tail offset after landing.
-                      // Keep the target until a reader gesture releases it.
-                      !scrollController.isHoldingLanding()
-                    )
-                      loadNewerTranscriptMessages();
                   }}
                   // One frame, the list's own default. A wider window leaves the
                   // viewability report (which settles the badge and the unread
@@ -330,7 +297,6 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   onContentSizeChange={(_width, height) => {
                     if (phoneContentHeightRef) phoneContentHeightRef.current = height;
                     transcriptPositions.observeContentSize(height);
-                    detachedFillMeasuredRef.current = true;
                     phoneUnderfill.observeContentHeight(height);
                     scrollController.observeLayout();
                   }}

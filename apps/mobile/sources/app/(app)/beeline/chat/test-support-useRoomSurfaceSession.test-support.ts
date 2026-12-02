@@ -473,12 +473,16 @@ export function roomView(id: string, filters: RoomView['watchFilters'] = [{ '#h'
 
 export function Harness({
   channelId,
+  openToken,
+  targetMessageId,
   notificationResponseId,
   isFocused = true,
   capture,
   onResetTranscript,
 }: {
   channelId: string;
+  openToken?: string;
+  targetMessageId?: string;
   notificationResponseId?: string;
   isFocused?: boolean;
   capture(result: UseRoomSurfaceSessionResult): void;
@@ -492,6 +496,8 @@ export function Harness({
   });
   const result = useRoomSurfaceSession({
     channelId,
+    openToken,
+    targetMessageId,
     isFocused,
     ...(notificationResponseId ? { notificationResponseId } : {}),
     bindingsRef,

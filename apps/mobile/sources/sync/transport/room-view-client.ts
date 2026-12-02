@@ -100,9 +100,6 @@ export class RoomViewClient {
   history(roomId: string, before?: { createdAt: number; id: string }): Promise<RoomHistoryView> {
     return stamped(this.checked('readHistory', { roomId, before }, readRoomHistoryView));
   }
-  historyAfter(roomId: string, messageId: string): Promise<RoomHistoryView> {
-    return stamped(this.checked('readHistoryAfter', { roomId, messageId }, readRoomHistoryView));
-  }
   historyAround(roomId: string, messageId: string): Promise<RoomHistoryView> {
     return stamped(this.checked('readHistoryAround', { roomId, messageId }, readRoomHistoryView));
   }

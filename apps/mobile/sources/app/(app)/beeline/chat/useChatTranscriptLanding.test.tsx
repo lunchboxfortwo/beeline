@@ -16,7 +16,7 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
   const request = vi.fn();
   const jump = vi.fn();
   const handled = { current: null };
-  const controller = { request, observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
+  const controller = { request, cancel: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
   const liveDrafts = { subscribeCommit: () => () => {} };
   const noop = () => {};
   const landings: unknown[] = [];
@@ -67,25 +67,23 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
     await act(async () => { renderer = create(<Transcript ready={false} />); });
     // The linked message is not in the window: the landing keeps its id
     // through the anchor read rather than falling back to the newest end.
-    expect(landings.at(-1)).toEqual({ kind: 'message', id: messageId });
+    expect(landings.at(-1)).toBeNull();
     expect(request).not.toHaveBeenCalled();
     await act(async () => renderer.update(<Transcript ready />));
-    expect(request).toHaveBeenCalledExactlyOnceWith({ kind: 'message', messageId, align: 'top', jump: true });
+    expect(request).not.toHaveBeenCalled();
     expect(jump).toHaveBeenCalledExactlyOnceWith(messageId);
     await act(async () => renderer.update(<Transcript ready />));
-    expect(request).toHaveBeenCalledOnce();
+    expect(request).not.toHaveBeenCalled();
     expect(new Set(landings.map((landing) => JSON.stringify(landing)))).toEqual(
-      new Set([JSON.stringify({ kind: 'message', id: messageId })]),
+      new Set([JSON.stringify(null)]),
     );
   } finally { if (renderer) await act(async () => renderer.unmount()); }
 });
 
-it.each([false, true])('lands each new opening boundary once (corner %s)', async isCorner => {
+it.each([false, true])('ignores opening unread boundaries (corner %s)', async isCorner => {
   const roomId = isCorner ? 'warm-thread' : 'warm-chat';
-  const { spendUnreadLine } = await import('@/buzz/unread-line-ticket');
-  spendUnreadLine(roomId, 'previous');
   const request = vi.fn();
-  const controller = { request, observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
+  const controller = { request, cancel: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
   const noop = () => {};
   function Transcript({ boundary }: { boundary: string }) {
     usePhoneTranscriptScroll({
@@ -131,6 +129,6 @@ it.each([false, true])('lands each new opening boundary once (corner %s)', async
   expect(request).not.toHaveBeenCalled();
   await act(async () => renderer.update(<Transcript boundary="next" />));
   await act(async () => renderer.update(<Transcript boundary="next" />));
-  expect(request).toHaveBeenCalledExactlyOnceWith({ kind: 'firstUnread', messageId: 'next' });
+  expect(request).not.toHaveBeenCalled();
   await act(async () => renderer.unmount());
 });

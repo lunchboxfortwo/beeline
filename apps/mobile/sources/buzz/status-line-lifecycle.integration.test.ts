@@ -49,7 +49,6 @@ vi.mock('@/buzz/room-send-frame', () => ({
   useRoomSendFrame: () => ({ frame: { optimistic: [] }, append: () => {}, reconcile: () => {}, remove: () => {}, clear: () => {} }),
 }));
 vi.mock('@/buzz/use-new-message-control', () => ({
-  useUnreadLineControl: () => ({ dividerMessageId: null, retire: () => {} }),
   useNewMessageControl: () => ({ unreadCount: 0, newestJumpDiscShown: false, hasObservedVisibility: false, observeTailPinned: () => {}, observeVisibleMessages: () => {} }),
 }));
 vi.mock('@/buzz/use-room-corners', () => ({ useCornerHeaderItem: () => undefined }));

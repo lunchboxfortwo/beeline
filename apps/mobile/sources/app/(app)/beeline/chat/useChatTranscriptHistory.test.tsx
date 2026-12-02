@@ -35,7 +35,7 @@ vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   return {
     ...actual,
     createTranscriptRowFolder: () => (messages: readonly ChatDisplayMessage[], firstNewMessageId: string | null | undefined) =>
-      actual.createTranscriptRowFolder()(messages, firstNewMessageId),
+      actual.createTranscriptRowFolder()(messages),
     useRoomMessageStore: () => ({
       rows: [],
       status: 'idle',
@@ -75,7 +75,6 @@ vi.mock('@/buzz/room-view-presentation', async (importOriginal) => {
   };
 });
 vi.mock('@/buzz/use-new-message-control', () => ({
-  useUnreadLineControl: () => ({ dividerMessageId: null, retire: fixture.noop }),
   useNewMessageControl: () => ({
     unreadCount: 0,
     newestJumpDiscShown: false,
@@ -216,10 +215,10 @@ it.each([
   expect(retry).not.toHaveBeenCalled();
 });
 
-it('retains loading and confirmed missing-message explanations, with no beginning marker', async () => {
+it('shows only older history loading inside the live transcript', async () => {
   expect((await renderHistory('loading', 'idle')).lines.map((line: any) => line.text)).toEqual(['Loading earlier messages…']);
-  expect((await renderHistory('complete', 'loading')).lines.map((line: any) => line.text)).toEqual(['Loading later messages…']);
-  expect((await renderHistory('idle', 'idle', 'missing')).lines.map((line: any) => line.text)).toEqual(['That message is no longer available']);
+  expect((await renderHistory('complete', 'loading')).lines.map((line: any) => line.text)).toEqual([]);
+  expect((await renderHistory('idle', 'idle', 'missing')).lines.map((line: any) => line.text)).toEqual([]);
 });
 
 it('grows visible window monotonically on live arrivals without popping index 0, compacts 200 -> 60 when idle and pinned, and resets on unmount', async () => {
@@ -332,7 +331,7 @@ it('defers high-water compaction while non-drag momentum is active at the tail a
   await act(async () => { tree.unmount(); });
 });
 
-it('keeps folded pill-group keys stable for the room visit when firstNewMessageId retires', async () => {
+it('folds adjacent system messages across a read boundary', async () => {
   const actual = await vi.importActual<typeof import('@/buzz/room-message-store')>('@/buzz/room-message-store');
   const folder = actual.createTranscriptRowFolder();
   const pill = (id: string, ts: number): ChatDisplayMessage => ({
@@ -340,13 +339,7 @@ it('keeps folded pill-group keys stable for the room visit when firstNewMessageI
   });
   const input = [pill('p1', 1), pill('p2', 2), pill('p3', 3)];
 
-  const withBoundary = folder(input, 'p2');
-  expect(withBoundary.rows.map((r) => r.id)).toEqual(['p1', 'p2']);
-
-  const afterRetire = folder(input, null);
-  expect(afterRetire.rows.map((r) => r.id)).toEqual(['p1', 'p2']);
-
-  const nextVisit = actual.createTranscriptRowFolder()(input, null);
+  const nextVisit = folder(input);
   expect(nextVisit.rows.map((r) => r.id)).toEqual(['p1']);
   expect(nextVisit.rows[0]!.foldedIds).toEqual(['p1', 'p2', 'p3']);
   expect(createTranscriptRowFolder).toBeDefined();

@@ -97,15 +97,11 @@ function desktop() {
     } = useDesktopTranscriptScroll({
       enabled: true,
       decodedId: 'desktop-test',
-      firstUnreadMessageId: firstUnread,
       messageAnchorId: messageAnchor,
       transcriptMessages: messages,
       transcriptMessagesRef: messagesRef,
       foldedMessages: messages,
       transcriptHostIdsRef: { current: new Map() },
-      transcriptJump: null,
-      transcriptNewerStatus: 'idle',
-      anchoredSegmentActive: false,
       newMessageHasObservedVisibility: false,
       roomClient: null,
       cacheViewerPubkey: '',
@@ -113,14 +109,11 @@ function desktop() {
       jumpToTranscriptMessage: noop,
       loadLatestTranscriptMessages: noop,
       loadOlderTranscriptMessages: noop,
-      loadNewerTranscriptMessages: noop,
       liveDraftStore: liveDrafts,
       voiceCallId: null,
       observeTailPinned: noop,
       observeVisibleTranscriptMessages: noop,
       raiseSourceLandingFlash: noop,
-      raiseArrivalFlash: noop,
-      landingFlashesArrival: () => false,
       tailPinThreshold: 32,
       externalController: controller,
       externalScrollNodeRef: viewportRef,
@@ -223,14 +216,11 @@ it('keeps the reading row through an arrival, composer growth and older history'
   expect(chat.toNewest).not.toHaveBeenCalled();
 });
 
-it('yields to an unread landing registered earlier in the same commit', async () => {
+it('opens an unread room at its newest row', async () => {
   const chat = desktop();
   await chat.render({ firstUnread: 'unread' });
-  expect(chat.layoutOffsets.at(-1)).toBe(0);
-  chat.resize('viewport');
-  expect(chat.toNewest).not.toHaveBeenCalled();
-  for (const frame of chat.frames) frame();
-  expect(chat.toRow).toHaveBeenCalledWith(1, 'unread', 'top');
+  expect(chat.toNewest).toHaveBeenCalled();
+  expect(chat.toRow).not.toHaveBeenCalled();
 });
 
 it('leaves an explicit message open alone while the jump is pending', async () => {
@@ -307,7 +297,6 @@ function desktopJumpHarness() {
     const scrollBindings = useDesktopTranscriptScroll({
       enabled: true,
       decodedId: 'desktop-jump-test',
-      firstUnreadMessageId: null,
       messageAnchorId,
       notificationMessageId,
       notificationResponseId,
@@ -315,10 +304,7 @@ function desktopJumpHarness() {
       transcriptMessages: messages,
       transcriptMessagesRef: messagesRef,
       foldedMessages: messages,
-      transcriptHostIdsRef: { current: new Map() },
-      transcriptJump: null,
-      transcriptNewerStatus: 'idle',
-      anchoredSegmentActive,
+      transcriptHostIdsRef: { current: new Map([['folded-child', 'row-22']]) },
       newMessageHasObservedVisibility,
       roomClient: ready ? {} : null,
       cacheViewerPubkey: ready ? 'viewer' : '',
@@ -326,14 +312,11 @@ function desktopJumpHarness() {
       jumpToTranscriptMessage: noop,
       loadLatestTranscriptMessages: noop,
       loadOlderTranscriptMessages: noop,
-      loadNewerTranscriptMessages: loadNewer,
       liveDraftStore: liveDrafts,
       voiceCallId: null,
       observeTailPinned: noop,
       observeVisibleTranscriptMessages: noop,
       raiseSourceLandingFlash,
-      raiseArrivalFlash: noop,
-      landingFlashesArrival: () => false,
       tailPinThreshold: 32,
       externalController: controller,
       externalScrollNodeRef: viewportRef,
@@ -441,9 +424,9 @@ it('keeps a warm scrolled-up in-room message jump on the new target instead of s
 
   await chat.render({
     messages: tailRows,
-    notificationMessageId: 'row-22',
+    notificationMessageId: 'folded-child',
     notificationResponseId: 'message-source:1',
-    messageAnchorId: 'row-22',
+    messageAnchorId: 'folded-child',
     newMessageHasObservedVisibility: true,
     ready: true,
   });
@@ -452,70 +435,12 @@ it('keeps a warm scrolled-up in-room message jump on the new target instead of s
   expect(chat.viewport.scrollTop).toBe(1420);
   chat.resize('content');
   expect(chat.viewport.scrollTop).toBe(1420);
-});
 
-it('holds a detached desktop jump whose newer buffer fits in the viewport until a reader scroll releases it', async () => {
-  const windowRows = Array.from({ length: 24 }, (_, i) => row(`row-${i}`));
-  const chat = desktopJumpHarness();
-  await chat.render({
-    messages: windowRows,
-    notificationMessageId: 'row-22',
-    notificationResponseId: 'message-search:2',
-    messageAnchorId: 'row-22',
-    newMessageHasObservedVisibility: true,
-    ready: true,
-    anchoredSegmentActive: true,
-  });
+  chat.viewport.scrollTop = 400;
+  chat.scroll();
+  await chat.render({ messages: tailRows, notificationMessageId: 'folded-child',
+    notificationResponseId: 'message-source:2', messageAnchorId: 'folded-child',
+    newMessageHasObservedVisibility: true, ready: true });
   await chat.flushFrames();
-  expect(chat.controller.isHoldingLanding()).toBe(true);
   expect(chat.viewport.scrollTop).toBe(1420);
-  // Queued DOM scroll from scrollIntoView lands at maxScrollTop (pinned === true),
-  // but must not page forward while the landing is held.
-  chat.scroll();
-  expect(chat.loadNewer).not.toHaveBeenCalled();
-  // Once the reader scrolls (wheel, touch, or scroll key), the held landing releases.
-  chat.controller.userScrolled();
-  expect(chat.controller.isHoldingLanding()).toBe(false);
-  chat.scroll();
-  expect(chat.loadNewer).toHaveBeenCalledOnce();
-});
-
-it('does not page forward on undersized detached desktop updates while the landing is held without a DOM scroll event', async () => {
-  const shortRows = Array.from({ length: 4 }, (_, i) => row(`row-${i}`));
-  const chat = desktopJumpHarness();
-  await chat.render({
-    messages: shortRows,
-    notificationMessageId: 'row-1',
-    notificationResponseId: 'message-search:3',
-    messageAnchorId: 'row-1',
-    newMessageHasObservedVisibility: true,
-    ready: true,
-    anchoredSegmentActive: true,
-  });
-  await chat.flushFrames();
-  expect(chat.controller.isHoldingLanding()).toBe(true);
-  expect(chat.viewport.scrollHeight).toBeLessThanOrEqual(chat.viewport.clientHeight);
-  // Update the detached transcript without firing any DOM scroll event.
-  await chat.render({
-    messages: [...shortRows, row('row-4')],
-    notificationMessageId: 'row-1',
-    notificationResponseId: 'message-search:3',
-    messageAnchorId: 'row-1',
-    newMessageHasObservedVisibility: true,
-    ready: true,
-    anchoredSegmentActive: true,
-  });
-  expect(chat.loadNewer).not.toHaveBeenCalled();
-  // Once a reader scroll releases the hold, a subsequent undersized commit resumes filling.
-  chat.controller.userScrolled();
-  await chat.render({
-    messages: [...shortRows, row('row-4'), row('row-5')],
-    notificationMessageId: 'row-1',
-    notificationResponseId: 'message-search:3',
-    messageAnchorId: 'row-1',
-    newMessageHasObservedVisibility: true,
-    ready: true,
-    anchoredSegmentActive: true,
-  });
-  expect(chat.loadNewer).toHaveBeenCalledOnce();
 });

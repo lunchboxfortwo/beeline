@@ -141,7 +141,6 @@ function useTestTranscriptRenderer(args: any) {
     continuedIds: args.continuedAttributionIds ?? new Set(),
     precedingMessageById: args.immediatelyPrecedingVisibleMessageById ?? new Map(),
     messageById: args.visibleMessageById ?? new Map(),
-    firstNewMessageId: args.firstNewMessageId ?? null,
     arrivalFlashMessageId: args.arrivalFlashMessageId ?? null,
     sourceLandingFlashMessageId: args.sourceLandingFlashMessageId ?? null,
   });
@@ -366,8 +365,7 @@ it.each([
     messageId: stored.id, authorPubkey: stored.author_id, authorHandle: 'sample.artist', isAgent: true,
     reference: { channelId: stored.room_id, eventId: stored.id, rootId: stored.id },
   }));
-  expect(prefill).toHaveBeenCalledWith(expect.objectContaining({ kind: 'fill', text: '@sample.artist ' }),
-    { handle: 'sample.artist', pubkey: stored.author_id });
+  expect(prefill).not.toHaveBeenCalled();
   expect(focus).toHaveBeenCalledOnce();
   expect(onAnswer).not.toHaveBeenCalled();
 });
@@ -561,7 +559,7 @@ it('renders the morning workflow approval as its question and choices only', () 
     ...row, author: agent, presentation: 'card',
     createdAt: Math.floor(createdAtMs / 1000), createdAtMs,
   })!, owner));
-  const folded = foldTranscriptRows(projected, null);
+  const folded = foldTranscriptRows(projected);
   expect(folded.rows.map(row => row.id)).toEqual([askId]);
   expect(folded.hostIds.get(askId)).toBe(askId);
   function Fixture() {
@@ -619,7 +617,7 @@ it('keeps one line when a workflow run fails or is cancelled, and hides a normal
   });
   const projected = [failed, cancelled, finished].map(row => displayRoomMessage(readRoomViewMessage(row)!, owner));
   expect(projected.map(row => row.workflowRunEnd)).toEqual(['failed', 'abandoned', 'done']);
-  const folded = foldTranscriptRows(projected, null);
+  const folded = foldTranscriptRows(projected);
   const shown = folded.rows.flatMap(row => [row.id, ...(row.pillRun?.map(item => item.id) ?? [])]);
   expect(shown).toContain(failed.id);
   expect(shown).toContain(cancelled.id);
@@ -849,7 +847,7 @@ it('ONE-SHAPE renders the artifact card for a posted file with or without server
   expect(postedAttachmentElement()?.props.visible).toBe(false);
 });
 
-it.each([false, true])('QUOTE-CLAMP: the original stays within two lines while the full reply body reaches the ledger (desktop=%s)', desktopLayout => {
+it.each([false, true])('QUOTE-CLAMP: the original stays within one line while the full reply body reaches the ledger (desktop=%s)', desktopLayout => {
   const props = ordinaryProps();
   const original = Array.from({ length: 8 }, (_, i) => `Original paragraph ${i + 1}. ${'Long quoted text. '.repeat(20)}`).join('\n\n');
   const reply = Array.from({ length: 8 }, (_, i) => `Reply paragraph ${i + 1}. ${'Full reply text. '.repeat(20)}`).join('\n\n');
@@ -858,7 +856,7 @@ it.each([false, true])('QUOTE-CLAMP: the original stays within two lines while t
     message={{ ...props.message, text: reply, replyToId: 'original' }}
     referencedTarget={{ messageId: 'original', authorName: 'Ruby', isAgent: true, preview: original }} />); });
   const quote = renderer.root.findByType('Text');
-  expect(quote.props.numberOfLines).toBe(2);
+  expect(quote.props.numberOfLines).toBe(1);
   expect(quote.props.children).toContain(original);
   expect(renderer.root.findByType('LedgerSteer').props.bodyText).toBe(reply);
 });

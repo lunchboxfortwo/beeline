@@ -188,6 +188,12 @@ export class ReadCursorAdvancer {
     this.publish(target);
   }
 
+  openAt(messageId: string): void {
+    if (this.#suspended) return;
+    this.#pending = messageId;
+    this.flush();
+  }
+
   /** A client becoming available must not shorten an active viewport debounce. */
   retry(): void {
     if (this.#timer === null) this.flush();

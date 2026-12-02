@@ -456,7 +456,7 @@ describe('useRoomSurfaceSession', () => {
   });
 
 
-  it('cancels stale identity work and replaces the whole watch on notification hydration', async () => {
+  it('cancels stale identity work and keeps the live watch across repeated notification taps', async () => {
     let resolveIdentity!: (identity: { publicKey: string; secretKey: Uint8Array }) => void;
     controls.identityPromise = new Promise((resolve) => (resolveIdentity = resolve));
     let renderer!: ReactTestRenderer;
@@ -485,7 +485,6 @@ describe('useRoomSurfaceSession', () => {
       );
     });
     await flushEffects();
-    const firstResponse = controls.responses[0]!;
     await act(async () => {
       renderer.update(
         React.createElement(Harness, {
@@ -496,7 +495,7 @@ describe('useRoomSurfaceSession', () => {
       );
     });
     await flushEffects();
-    expect(controls.responses).toHaveLength(2);
+    expect(controls.responses).toHaveLength(1);
     await act(async () => renderer.unmount());
   });
 

@@ -37,6 +37,8 @@ export function cornerOpenAction(
   return { type: 'open-corner', cornerId };
 }
 
+let roomOpenSequence = 0;
+
 /** Open a top-level Room transcript. */
 export function roomHref(channelId: string, communityId?: string) {
   return { pathname: '/beeline/chat/[channelId]' as const, params: { channelId, ...(communityId ? { communityId } : {}) } };
@@ -58,7 +60,8 @@ export function messageJumpHref(channelId: string, notificationMessageId: string
  * identity reuses that screen; a different channel (or a corner) still stacks.
  */
 export function navigateToRoom(router: Pick<Router, 'navigate'>, channelId: string): void {
-  router.navigate(roomHref(channelId), { dangerouslySingular: true });
+  const href = roomHref(channelId);
+  router.navigate({ ...href, params: { ...href.params, openToken: String(++roomOpenSequence) } }, { dangerouslySingular: true });
 }
 
 /** Resolve or create the Workspace-scoped DM behind a tagged member mention. */

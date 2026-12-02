@@ -1,6 +1,15 @@
 import type { KnownMessageReference } from '@beeline/api-contract/phone';
-import { textTagsAgent } from './composer-prefill';
+import { resolveComposerMentions } from './room-participants';
 import type { ChatDisplayMessage } from './room-view-presentation';
+
+/** Whether the text still carries a live tag for this exact agent. */
+export function textTagsAgent(text: string, handle: string, pubkey: string): boolean {
+  return resolveComposerMentions(
+    text,
+    [],
+    new Map([[handle.replace(/^@/, ''), pubkey]]),
+  ).pubkeys.includes(pubkey);
+}
 
 export type MessageReplyDisplayTarget = {
   messageId: string;
@@ -40,11 +49,7 @@ type PreparedMessageReply = {
   agentPubkey?: string;
 };
 
-/**
- * Preserve the snapshot's parent proof. The composer already shows the agent's
- * handle as typed text; the reply addresses the agent only while that tag is
- * still there, so a person who deletes it sends an untagged reply.
- */
+/** Keep the snapshot parent and address the agent only when the draft tags it. */
 export function prepareMessageReply(
   text: string,
   target: MessageReplyTarget,

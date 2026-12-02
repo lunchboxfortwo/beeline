@@ -35,7 +35,6 @@ import { isAgentTurnActive, mergeAgentPresenceBatch, type RoomAgentPresence } fr
 import { memberPresencesFromRoomView } from '@/buzz/room-live-state';
 import { roomComposerTagHandles } from '@/buzz/composer-tags';
 import { buildChannelReferenceIndex, type ChannelReferenceIndex } from '@/buzz/channel-reference';
-import { formatTerminalTurnOverlay, type TurnVerb } from '@/buzz/turn-clock';
 import type { DesktopWorkPaneContent } from '@/buzz/desktop-workbench-state';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
 import { ROOM_TITLE } from '@/buzz/vocabulary';
@@ -291,9 +290,14 @@ export function buildMessageIndexes(
   }
   const answers = new Map<string, { decision: 'open' | 'cancel' | null; handle: string }>();
   const preceding = new Map<string, ChatDisplayMessage>();
+  let previous: ChatDisplayMessage | undefined;
+  for (const message of combinedMessages) {
+    if (message.isAgentDraft || message.isAgentLiveTurn || message.isAgentActivity) continue;
+    if (previous) preceding.set(message.id, previous);
+    previous = message;
+  }
   for (let i = 0; i < visibleMessages.length; i += 1) {
     const m = visibleMessages[i]!;
-    if (i > 0) preceding.set(m.id, visibleMessages[i - 1]!);
     const id = m.authorIdentity;
     if (id?.kind === 'human' && m.replyToId && !answers.has(m.replyToId)) {
       answers.set(m.replyToId, {
@@ -556,23 +560,4 @@ export function deriveRoomRosterDetails({
     agentPresences,
     speakerRoleByPubkey,
   };
-}
-
-export function findSettledTurnLine(
-  last: { requestId: string; agentPubkey: string; startedAt: number; verb: TurnVerb },
-  agentTurnMarkers: readonly RoomViewAgentTurn[],
-): string | null {
-  const terminal = agentTurnMarkers.find(
-    (t) =>
-      t.requestId === last.requestId &&
-      t.agentPubkey === last.agentPubkey &&
-      t.status !== 'working',
-  );
-  if (!terminal || terminal.status === 'working') return null;
-  return formatTerminalTurnOverlay(
-    terminal.status,
-    last.verb,
-    last.startedAt,
-    terminal.createdAt * 1_000,
-  );
 }
