@@ -563,8 +563,8 @@ export function phoneTranscriptList(
       if (viewport <= 0 || content <= 0 || !isMeasured(rowId)) return false;
       const row = geometry.row(rowId);
       if (!row) return false;
-      if (content <= viewport) return true;
       const offset = getOffsetRef?.().current;
+      if (content <= viewport) return offset === undefined ? true : Math.abs(offset) <= ALIGN_TOLERANCE;
       if (offset === undefined) return null;
       const target = phoneTargetOffset(row, viewport, content, align);
       return Math.abs(target - offset) <= ALIGN_TOLERANCE;
@@ -593,7 +593,7 @@ export function phoneTranscriptList(
       // in one scroll. Unmeasured rows return false so the controller issues a
       // single cancellable estimate scroll via `toEstimatedRow`.
       if (!row || viewport <= 0 || content <= 0 || !isMeasured(rowId)) return false;
-      if (content <= viewport) return 'no-op';
+      if (content <= viewport && offset === undefined) return 'no-op';
       const target = phoneTargetOffset(row, viewport, content, align);
       if (offset !== undefined && Math.abs(target - offset) <= ALIGN_TOLERANCE) return 'no-op';
       list.scrollToOffset({ offset: target, animated: false });

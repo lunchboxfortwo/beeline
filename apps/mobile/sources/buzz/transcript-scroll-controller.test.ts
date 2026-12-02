@@ -276,3 +276,34 @@ it('keeps a held phone landing on its message id when rows are inserted above it
   flush();
   expect(offset.current).toBe(200);
 });
+
+it.each([-528, 348])('re-aligns a displaced short phone transcript back to 0 when content <= viewport (offset %i)', (displacedOffset) => {
+  const offset = { current: displacedOffset };
+  const { adapter, native } = phone(640, 382, offset, {
+    read: { y: 0, height: 272 },
+    unread: { y: 272, height: 110 },
+  });
+  native.scrollToOffset.mockImplementation(({ offset: next }: { offset: number }) => {
+    offset.current = next;
+  });
+  expect(adapter.isRowAligned?.('unread', 'top')).toBe(false);
+
+  const { controller, rows, flush } = transcript(adapter);
+  controller.observeVisibleRows(rows);
+  controller.request({ kind: 'firstUnread', messageId: 'unread' });
+  flush();
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: false });
+  expect(offset.current).toBe(0);
+  expect(controller.isLanding()).toBe(true);
+
+  controller.observeScroll();
+  expect(controller.isLanding()).toBe(false);
+  expect(controller.isHoldingLanding()).toBe(true);
+
+  // A later stray displacement on the held short transcript also snaps back to 0.
+  native.scrollToOffset.mockClear();
+  offset.current = displacedOffset;
+  controller.observeScroll();
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: false });
+  expect(offset.current).toBe(0);
+});
