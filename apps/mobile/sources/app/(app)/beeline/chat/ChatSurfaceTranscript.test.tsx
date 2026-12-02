@@ -7,7 +7,8 @@ import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { useRoomMessageStore } from '@/buzz/room-message-store';
 import { createTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
-import { useChatTranscriptLanding } from './useChatTranscriptLanding';
+import { useDesktopTranscriptScroll } from '@/buzz/desktop-transcript-scroll';
+import { usePhoneTranscriptScroll } from '@/buzz/phone-transcript-scroll';
 
 vi.mock('react-native', () => ({ View: 'View', FlatList: 'FlatList', Platform: { OS: 'android' } }));
 vi.mock('tamagui', () => ({ YStack: 'YStack' }));
@@ -60,36 +61,40 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
     displayed = [...history.rows, ...tail].map(row => ({
       id: row.id, text: row.text, timestamp: row.createdAt, isUser: false,
     }));
-    useChatTranscriptLanding({
-      scrollController: controller,
+    useDesktopTranscriptScroll({
+      enabled: true,
+      externalController: controller,
       observeTailPinned: noop,
-      desktopTranscript: true,
-      restoreDesktopReadingAnchor: noop,
+      observeVisibleTranscriptMessages: noop,
       transcriptMessages: displayed,
+      transcriptMessagesRef: { current: displayed },
       transcriptJump: null,
-      isCorner: false,
       firstUnreadMessageId: 'oldest-unread',
       messageAnchorId: '',
       decodedId: 'room',
       loadLatestTranscriptMessages: noop,
+      loadOlderTranscriptMessages: noop,
+      loadNewerTranscriptMessages: noop,
       liveDraftStore: { subscribeCommit: () => noop },
-      voice: { call: null },
+      voiceCallId: null,
       foldedMessages: displayed,
       notificationResponseId: undefined,
       notificationMessageId: undefined,
       notificationTarget: undefined,
-      handledNotificationAnchorRef: { current: null },
+      externalHandledNotificationAnchorRef: { current: null },
       transcriptHostIdsRef: { current: new Map() },
-      messageJumpCanScrollTo: () => true,
       roomClient: client,
       cacheViewerPubkey: 'reader',
       roomSurface: { room: { id: 'room' } },
       jumpToTranscriptMessage: history.jumpTo,
       anchoredSegmentActive: false,
+      newMessageHasObservedVisibility: false,
       transcriptNewerStatus: 'complete',
-      desktopScrollNodeRef: { current: null },
-      loadNewerTranscriptMessages: noop,
-    } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+      raiseSourceLandingFlash: noop,
+      raiseArrivalFlash: noop,
+      landingFlashesArrival: false,
+      tailPinThreshold: 32,
+    } as unknown as Parameters<typeof useDesktopTranscriptScroll>[0]);
     return null;
   }
   await act(async () => { renderer = create(<ColdOpen />); });
@@ -167,38 +172,43 @@ it('lands an unread open on the boundary row id and suppresses the tail pin on o
 
   function UnreadOpen() {
     const {
-    observePhoneTailOffset, landing,
-  } =
-      useChatTranscriptLanding({
-        scrollController: controller,
-        observeTailPinned: noop,
-        desktopTranscript: false,
-        restoreDesktopReadingAnchor: noop,
-        transcriptMessages: messages,
-        transcriptJump: null,
-        isCorner: false,
-        firstUnreadMessageId: 'unread-1',
-        messageAnchorId: '',
-        decodedId: 'room-unread',
-        loadLatestTranscriptMessages: noop,
-        liveDraftStore: { subscribeCommit: () => noop },
-        voice: { call: null },
-        foldedMessages: messages,
-        notificationResponseId: undefined,
-        notificationMessageId: undefined,
-        notificationTarget: undefined,
-        handledNotificationAnchorRef: { current: null },
-        transcriptHostIdsRef: { current: new Map() },
-        messageJumpCanScrollTo: () => true,
-        roomClient: null,
-        cacheViewerPubkey: 'reader',
-        roomSurface: { room: { id: 'room-unread' } },
-        jumpToTranscriptMessage: noop,
-        anchoredSegmentActive: false,
-        transcriptNewerStatus: 'complete',
-        desktopScrollNodeRef: { current: null },
-        loadNewerTranscriptMessages: noop,
-      } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+      observePhoneTailOffset, landing,
+    } = usePhoneTranscriptScroll({
+      enabled: true,
+      externalController: controller,
+      observeTailPinned: noop,
+      transcriptMessages: messages,
+      transcriptMessagesRef: { current: messages },
+      transcriptJump: null,
+      transcriptHistoryStatus: 'idle',
+      transcriptFillStatus: 'idle',
+      visibleMessageCount: messages.length,
+      firstUnreadMessageId: 'unread-1',
+      messageAnchorId: '',
+      decodedId: 'room-unread',
+      loadLatestTranscriptMessages: noop,
+      loadOlderTranscriptMessages: noop,
+      revealTranscriptThrough: noop,
+      endTranscriptJump: noop,
+      fillTranscript: noop,
+      liveDraftStore: { subscribeCommit: () => noop },
+      voiceCallId: null,
+      foldedMessages: messages,
+      notificationResponseId: undefined,
+      notificationMessageId: undefined,
+      notificationTarget: undefined,
+      externalHandledNotificationAnchorRef: { current: null },
+      transcriptHostIdsRef: { current: new Map() },
+      roomClient: null,
+      cacheViewerPubkey: 'reader',
+      roomSurface: { room: { id: 'room-unread' } },
+      jumpToTranscriptMessage: noop,
+      anchoredSegmentActive: false,
+      raiseSourceLandingFlash: noop,
+      raiseArrivalFlash: noop,
+      tailPinThreshold: 32,
+      firstRenderRows: 16,
+    } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
     landings.push(landing);
     return (
       <ChatSurfaceTranscript
@@ -277,36 +287,42 @@ it('keeps an older notification target after native landing events, with 80 newe
       id: message.id, text: message.text, timestamp: message.createdAt, isUser: false,
     }));
     const handled = React.useRef<string | null>(null);
-    useChatTranscriptLanding({
-      scrollController: controller,
+    usePhoneTranscriptScroll({
+      enabled: true,
+      externalController: controller,
       observeTailPinned: noop,
-      desktopTranscript: false,
-      restoreDesktopReadingAnchor: noop,
       transcriptMessages: displayed.current,
+      transcriptMessagesRef: displayed,
       transcriptJump: history.jump,
-      isCorner: true,
+      transcriptHistoryStatus: 'idle',
+      transcriptFillStatus: 'idle',
+      visibleMessageCount: displayed.current.length,
       firstUnreadMessageId: null,
       messageAnchorId: target.id,
       decodedId: 'corner',
       loadLatestTranscriptMessages: noop,
+      loadOlderTranscriptMessages: noop,
+      revealTranscriptThrough: noop,
+      endTranscriptJump: history.endJump,
+      fillTranscript: noop,
       liveDraftStore: drafts,
-      voice: { call: null },
+      voiceCallId: null,
       foldedMessages: displayed.current,
       notificationResponseId: target.id,
       notificationMessageId: target.id,
       notificationTarget: 'corner',
-      handledNotificationAnchorRef: handled,
+      externalHandledNotificationAnchorRef: handled,
       transcriptHostIdsRef: { current: new Map() },
-      messageJumpCanScrollTo: () => true,
       roomClient: client,
       cacheViewerPubkey: 'viewer',
       roomSurface: surface,
       jumpToTranscriptMessage: history.jumpTo,
       anchoredSegmentActive: !history.attached,
-      transcriptNewerStatus: history.newerStatus,
-      desktopScrollNodeRef: { current: null },
-      loadNewerTranscriptMessages: history.loadNewer,
-    } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+      raiseSourceLandingFlash: noop,
+      raiseArrivalFlash: noop,
+      tailPinThreshold: 32,
+      firstRenderRows: 16,
+    } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
     return <ChatSurfaceTranscript {...{
       desktopTranscript: false, transcriptMessages: displayed.current, anchoredSegmentActive: !history.attached,
       scrollController: controller, starPrompt: { prompt: null },
@@ -377,36 +393,42 @@ it.each(['lands', 'cancelled'])('waits for the complete killed-notification targ
       id: m.id, text: m.text, timestamp: m.createdAt, isUser: false,
     }));
     const handled = React.useRef<string | null>(null);
-    useChatTranscriptLanding({
-      scrollController: controller,
+    usePhoneTranscriptScroll({
+      enabled: true,
+      externalController: controller,
       observeTailPinned: noop,
-      desktopTranscript: false,
-      restoreDesktopReadingAnchor: noop,
       transcriptMessages: rows.current,
+      transcriptMessagesRef: rows,
       transcriptJump: history.jump,
-      isCorner: true,
+      transcriptHistoryStatus: 'idle',
+      transcriptFillStatus: 'idle',
+      visibleMessageCount: rows.current.length,
       firstUnreadMessageId: null,
       messageAnchorId: target.id,
       decodedId: 'corner',
       loadLatestTranscriptMessages: noop,
+      loadOlderTranscriptMessages: noop,
+      revealTranscriptThrough: noop,
+      endTranscriptJump: history.endJump,
+      fillTranscript: noop,
       liveDraftStore: drafts,
-      voice: { call: null },
+      voiceCallId: null,
       foldedMessages: rows.current,
       notificationResponseId: target.id,
       notificationMessageId: target.id,
       notificationTarget: 'corner',
-      handledNotificationAnchorRef: handled,
+      externalHandledNotificationAnchorRef: handled,
       transcriptHostIdsRef: { current: new Map() },
-      messageJumpCanScrollTo: () => true,
       roomClient: client,
       cacheViewerPubkey: 'viewer',
       roomSurface: { room: { id: 'corner' } },
       jumpToTranscriptMessage: history.jumpTo,
       anchoredSegmentActive: !history.attached,
-      transcriptNewerStatus: history.newerStatus,
-      desktopScrollNodeRef: { current: null },
-      loadNewerTranscriptMessages: history.loadNewer,
-    } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+      raiseSourceLandingFlash: noop,
+      raiseArrivalFlash: noop,
+      tailPinThreshold: 32,
+      firstRenderRows: 16,
+    } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
     React.useLayoutEffect(() => controller.observeLayout(), [history.rows]);
     return null;
   }

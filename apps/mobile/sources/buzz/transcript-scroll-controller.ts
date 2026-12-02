@@ -1,5 +1,3 @@
-import { useRef, useState } from 'react';
-
 import { scheduleAnimationFrame } from './host-scheduler';
 
 /**
@@ -488,30 +486,6 @@ export function requestMessageJump(
 ): void {
   controller.request({ kind: 'message', messageId, align: 'top', jump: true });
   read?.(messageId);
-}
-
-/** One controller per transcript surface; option callbacks always read the latest render. */
-export function useTranscriptScrollController<Row extends TranscriptScrollRow>(
-  options: TranscriptScrollControllerOptions<Row>,
-): TranscriptScrollController<Row> {
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
-  const [controller] = useState(() =>
-    createTranscriptScrollController<Row>({
-      list: () => optionsRef.current.list(),
-      rows: () => optionsRef.current.rows(),
-      rowIndex: (destination, rows) => optionsRef.current.rowIndex(destination, rows),
-      canScrollTo: (destination, index) =>
-        optionsRef.current.canScrollTo?.(destination, index) ?? true,
-      onUnreachable: (destination) => optionsRef.current.onUnreachable?.(destination),
-      onScrolled: (destination, rowId) => optionsRef.current.onScrolled?.(destination, rowId),
-      onLanded: (destination, rowId) => optionsRef.current.onLanded?.(destination, rowId),
-      holdsLanding: (destination) => optionsRef.current.holdsLanding?.(destination) ?? false,
-      onCancelled: (destination, reason) => optionsRef.current.onCancelled?.(destination, reason),
-      schedule: (callback) => (optionsRef.current.schedule ?? defaultSchedule)(callback),
-    }),
-  );
-  return controller;
 }
 
 type PhoneList = {

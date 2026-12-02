@@ -60,6 +60,21 @@ vi.mock('@/components/buzz/TranscriptCard', () => ({
   TranscriptCardHandle: 'Text',
 }));
 
+vi.mock('@/components/buzz/RoomReviewerActions', () => ({ RoomReviewerAutoMergeNotice: () => null, RoomReviewerSurfaceNotice: () => null }));
+vi.mock('@/components/buzz/EmptyLedgerState', () => ({ EmptyLedgerState: () => null, cornerNeedsStarter: () => false }));
+vi.mock('expo-clipboard', () => ({ hasImageAsync: vi.fn(), getImageAsync: vi.fn() }));
+vi.mock('expo-document-picker', () => ({ getDocumentAsync: vi.fn() }));
+vi.mock('expo-image-picker', () => ({ launchImageLibraryAsync: vi.fn() }));
+vi.mock('expo-haptics', () => ({ selectionAsync: vi.fn(), notificationAsync: vi.fn(), NotificationFeedbackType: {} }));
+vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
+vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn(), peekBuzzViewerContext: () => null }));
+vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
+vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
+vi.mock('./chat-surface-values', () => ({
+  COMPOSER_MIN_HEIGHT: 26,
+  NO_SELECTED_MENTIONS: new Map(),
+  knownAgentPubkeysFor: (m: ReadonlyMap<string, unknown>) => new Set(m.keys()),
+}));
 import { ChoiceCard, SwipeToReply } from './RoomMessageVariants';
 import { OrdinaryLedgerMessage } from './RoomMessageVariants-ordinary-ledger-message';
 import { ActivityTimeline } from '@/components/buzz/ActivityTimeline';
@@ -70,11 +85,68 @@ import { NewMessageMaterialize } from '@/components/buzz/MonoHull';
 import { TurnSettledLine } from '@/components/buzz/TurnProgressLine';
 import { splitViewerContext } from '@/buzz/viewer-conversation';
 import TranscriptSwipeable from '@/components/buzz/TranscriptSwipeable';
-import { useChatMessageActions } from './useChatMessageActions';
+import { createChatComposerActions, type ChatComposerActionState } from './chat-composer-actions';
 import { readRoomViewMessage } from '@beeline/api-contract/phone';
 import { displayRoomMessage } from '@/buzz/room-view-presentation';
-import { useChatTranscriptRenderer } from './useChatTranscriptRenderer';
+import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
+import {
+  buildMessagePresentation,
+  buildPendingMessageContext,
+  resolvePillIdentityFor,
+} from './ChatTranscriptPresentation';
+import { renderTranscriptMessage } from './ChatTranscriptRow';
 import { foldTranscriptRows } from '@/buzz/room-message-store';
+
+function useTestMessageActions(inputs: any) {
+  const ref = React.useRef<ChatComposerActionState>(null as unknown as ChatComposerActionState);
+  ref.current = {
+    room: { decodedId: inputs.decodedId },
+    win: {
+      agentByPubkey: inputs.agentByPubkey,
+      personProfileByPubkey: inputs.personProfileByPubkey,
+      chronologicalMessagesRef: inputs.chronologicalMessagesRef,
+    },
+    setReplyTarget: inputs.setReplyTarget,
+    applyComposerPrefill: inputs.applyComposerPrefill,
+    inputTextRef: inputs.inputTextRef,
+    composerPrefillRef: inputs.composerPrefillRef,
+    composerInput: { setDismissedMentionKey: inputs.setDismissedMentionKey ?? (() => {}) },
+    focusComposer: inputs.focusComposer,
+  } as unknown as ChatComposerActionState;
+  const [actions] = React.useState(() => createChatComposerActions(ref));
+  return actions;
+}
+
+function useTestTranscriptRenderer(args: any) {
+  const knownAgents = new Set<string>(args.agentByPubkey?.keys?.() ?? []);
+  const resolvePillIdentity = (id: string, name: string, kind?: 'human' | 'agent') =>
+    resolvePillIdentityFor(id, name, kind, args.agentByPubkey ?? new Map(), args.personProfileByPubkey ?? new Map());
+  const failureGroups = messageFailureGroups(args.visibleMessages ?? [], args.outbox?.states);
+  const room = {
+    ...args,
+    roomRepository: args.targetBranch ? { targetBranch: args.targetBranch } : args.roomRepository,
+    outbox: {
+      states: args.outbox?.states ?? new Map(),
+      failedIds: args.failedOutboxIds ?? new Set(),
+      retry: args.outbox?.retry ?? (() => {}),
+      dismiss: args.outbox?.dismiss ?? (() => {}),
+    },
+  };
+  const win = { ...args, visibleMessageById: args.visibleMessageById ?? new Map() };
+  const renderItem = useRoomMessageRenderItem({
+    render: (item, ctx) => renderTranscriptMessage(item, ctx, room, win, { ...args, resolvePillIdentity }),
+    presentationForMessage: (item) =>
+      buildMessagePresentation(item, room, win, failureGroups, args.cornerProposalAction ?? null),
+    pendingContext: (item) => buildPendingMessageContext(item, args.visibleMessages ?? [], knownAgents),
+    continuedIds: args.continuedAttributionIds ?? new Set(),
+    precedingMessageById: args.immediatelyPrecedingVisibleMessageById ?? new Map(),
+    messageById: args.visibleMessageById ?? new Map(),
+    firstNewMessageId: args.firstNewMessageId ?? null,
+    arrivalFlashMessageId: args.arrivalFlashMessageId ?? null,
+    sourceLandingFlashMessageId: args.sourceLandingFlashMessageId ?? null,
+  });
+  return { renderItem };
+}
 
 const MESSAGE_ACTIONS_PARAMS = [
   'agentByPubkey', 'personProfileByPubkey', 'chronologicalMessagesRef', 'decodedId', 'setReplyTarget',
@@ -247,7 +319,7 @@ it.each([
     };
     const {
     beginReply,
-  } = useChatMessageActions(inputs as unknown as Parameters<typeof useChatMessageActions>[0]);
+  } = useTestMessageActions(inputs);
     const args = {
       viewerIsAgent: false, choiceActionId: null, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(),
       roomParticipants: [], decodedId: stored.room_id, cacheViewerPubkey: VIEWER, rowActions: {}, desktopExperience: false,
@@ -257,7 +329,7 @@ it.each([
     };
     const {
     renderItem: render,
-  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
+  } = useTestTranscriptRenderer(args);
     return render({ item: messageRow });
   }
   if (row.choice?.status === 'answered') {
@@ -329,7 +401,7 @@ it.each([
     };
     const {
     renderItem: render,
-  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
+  } = useTestTranscriptRenderer(args);
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
@@ -407,7 +479,7 @@ it.each(cardRendererCases)('wraps the $name renderer once and replies to that ca
     };
     const {
     beginReply,
-  } = useChatMessageActions(inputs as unknown as Parameters<typeof useChatMessageActions>[0]);
+  } = useTestMessageActions(inputs);
     const args = {
       viewerIsAgent: false, choiceActionId: null, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
       decodedId: source.room_id, cacheViewerPubkey: VIEWER, rowActions: {}, desktopExperience: false, handleChoiceAnswer: onAnswer,
@@ -416,7 +488,7 @@ it.each(cardRendererCases)('wraps the $name renderer once and replies to that ca
     };
     const {
     renderItem: render,
-  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
+  } = useTestTranscriptRenderer(args);
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
@@ -502,7 +574,7 @@ it('renders the morning workflow approval as its question and choices only', () 
     };
     const {
     renderItem: render,
-  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
+  } = useTestTranscriptRenderer(args);
     return <>{folded.rows.map(item => <React.Fragment key={item.id}>{render({ item })}</React.Fragment>)}</>;
   }
   act(() => { renderer = create(<Fixture />); });
@@ -808,7 +880,7 @@ it('R1: a reply whose original is not loaded quotes the server preview, not "Mes
     };
     const {
     renderItem: render,
-  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
+  } = useTestTranscriptRenderer(args);
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
@@ -840,7 +912,7 @@ it('removes desktop New thread when an ordinary message Room is archived', () =>
     };
     const {
     renderItem: render,
-  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
+  } = useTestTranscriptRenderer(args);
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture archived={false} />); });

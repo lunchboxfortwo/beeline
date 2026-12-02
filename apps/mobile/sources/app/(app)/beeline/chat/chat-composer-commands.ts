@@ -1,41 +1,37 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AgentComposerCommand } from '@beeline/api-contract/phone';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useState, type SetStateAction } from 'react';
+import type { AgentComposerCommand, RoomView } from '@beeline/api-contract/phone';
 import * as Haptics from 'expo-haptics';
 import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';
-import { MonolithRigTransport } from '@/sync/transport';
-import { mentionedAgentPubkey } from '@/buzz/room-participants';
+import { MonolithRigTransport, type RoomViewClient as RoomClient } from '@/sync/transport';
+import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { mentionedAgentPubkey, type RoomRosterParticipant } from '@/buzz/room-participants';
 import {
+  agentMentionSlashQuery,
   availableAgentMentionCommands,
   availableSlashVerbs,
-  fastModeCommandState,
-  slashVerbQuery,
-  agentMentionSlashQuery,
   FAST_MODE_COMMAND,
+  fastModeCommandState,
   insertAgentSlashCommand,
+  slashVerbQuery,
   type FastModeCommandState,
 } from '@/buzz/slash-verbs';
 import { COMPOSER_MIN_HEIGHT } from './chat-surface-values';
-import type { useChatRoster } from './useChatRoster';
-import type { useChatComposerDraft } from './useChatComposerDraft';
-import type { ComposerRoom } from './ChatComposerPane';
-import type { useChatRoute } from './useChatRoute';
-import type { useChatRoomPresentation } from './useChatRoomPresentation';
-import type { useChatRoomSession } from './useChatRoomSession';
-import type { useChatDesktopLayout } from './useChatDesktopLayout';
-import type { useChatActionState } from './useChatActionState';
-import type { useChatComposerSuggestions } from './useChatComposerSuggestions';
 
-type Props = Pick<ReturnType<typeof useChatRoster>, 'roomParticipants'> &
-  Pick<ReturnType<typeof useChatComposerDraft>, 'replaceInputText' | 'setComposerHeight' | 'setHighlightedSlashVerbIndex'> &
-  { inputText: string; dismissedSlashText: string | null; composerRoom: ComposerRoom | null } &
-  Pick<ReturnType<typeof useChatRoute>, 'decodedId'> &
-  Pick<ReturnType<typeof useChatRoomPresentation>, 'viewerPubkey' | 'viewerIsAgent' | 'canManageWorkspace'> &
-  Pick<ReturnType<typeof useChatRoomSession>, 'roomClient' | 'transport' | 'setSessionTransport'> &
-  Pick<ReturnType<typeof useChatDesktopLayout>, 'activeCommunityId' | 'isCorner'> &
-  Pick<ReturnType<typeof useChatActionState>, 'isDirectMessage' | 'targetBranchActionId' | 'composerFocused'> &
-  Pick<ReturnType<typeof useChatComposerSuggestions>, 'pendingCornerRequest' | 'pendingTargetBranchProposal'>;
+export type InputSelection = { start: number; end: number };
 
-export function useChatComposerCommandController({
+/** The few Room facts the composer reads, so a new message or presence tick
+ * (a new RoomView object) does not re-render it. */
+export type ComposerRoom = {
+  name?: string;
+  hasAgentMembers: boolean;
+  canSend: boolean;
+  repositoryResolution?: RoomView['repositoryResolution'];
+  cornerLocked?: boolean;
+};
+
+/** Pane-local slash-verb and `@agent /command` controller owned 1:1 by `ChatComposerPane`. */
+export function useComposerCommandController({
   roomParticipants,
   inputText,
   decodedId,
@@ -57,24 +53,38 @@ export function useChatComposerCommandController({
   composerFocused,
   dismissedSlashText,
   setHighlightedSlashVerbIndex,
-}: Props) {
-  /** Per-Room+agent command lists (undefined = unresolved, empty = advertises none). */
+}: {
+  roomParticipants: readonly RoomRosterParticipant[];
+  inputText: string;
+  decodedId: string;
+  viewerPubkey: string | undefined;
+  roomClient: RoomClient | null;
+  activeCommunityId: string | null;
+  transport: MonolithRigTransport | null;
+  setSessionTransport: (transport: MonolithRigTransport) => void;
+  replaceInputText: (text: string, selection?: SetStateAction<InputSelection>) => void;
+  setComposerHeight: React.Dispatch<React.SetStateAction<number>>;
+  isCorner: boolean;
+  isDirectMessage: boolean;
+  viewerIsAgent: boolean;
+  composerRoom: ComposerRoom | null;
+  canManageWorkspace: boolean;
+  pendingCornerRequest: ChatDisplayMessage | undefined;
+  pendingTargetBranchProposal: ChatDisplayMessage | undefined;
+  targetBranchActionId: string | null;
+  composerFocused: boolean;
+  dismissedSlashText: string | null;
+  setHighlightedSlashVerbIndex: React.Dispatch<React.SetStateAction<number>>;
+}) {
   const [agentCommandsByScope, setAgentCommandsByScope] = useState<
     Record<string, readonly AgentComposerCommand[]>
   >({});
-
-  /** Per-Room+agent Fast mode toggle (undefined = unread, null = not offered to this viewer). */
   const [agentFastModeByScope, setAgentFastModeByScope] = useState<
     Record<string, FastModeCommandState | null>
   >({});
 
   const currentSlashQuery = useMemo(() => slashVerbQuery(inputText), [inputText]);
-
-  // Mention-scoped palette: `@agent /query` addresses THAT agent's advertised
-  // commands. Mutually exclusive with `currentSlashQuery` by shape — the plain
-  // path requires the WHOLE composer to be one slash token.
   const mentionSlash = useMemo(() => agentMentionSlashQuery(inputText), [inputText]);
-
   const mentionSlashAgentPubkey = useMemo(() => {
     if (!mentionSlash) return null;
     return (
@@ -84,11 +94,9 @@ export function useChatComposerCommandController({
       ) ?? null
     );
   }, [mentionSlash, roomParticipants]);
-
   const mentionAgentCommandScope = mentionSlashAgentPubkey
     ? `${decodedId}:${viewerPubkey}:${mentionSlashAgentPubkey}`
     : null;
-
   const mentionAgentCommands = useMemo(() => {
     if (!mentionSlash || !mentionAgentCommandScope) return [];
     const published = agentCommandsByScope[mentionAgentCommandScope];
@@ -99,19 +107,14 @@ export function useChatComposerCommandController({
     );
   }, [agentCommandsByScope, agentFastModeByScope, mentionAgentCommandScope, mentionSlash]);
 
-  // True only once the read RESOLVED (absent or empty list): an in-flight or
-  // failed read is unknown, never "does not advertise".
   const mentionAgentLacksCommands = Boolean(
     mentionSlash &&
-    mentionSlashAgentPubkey &&
-    mentionAgentCommandScope &&
-    agentCommandsByScope[mentionAgentCommandScope] !== undefined &&
-    (agentCommandsByScope[mentionAgentCommandScope]?.length ?? 0) === 0,
+      mentionSlashAgentPubkey &&
+      mentionAgentCommandScope &&
+      agentCommandsByScope[mentionAgentCommandScope] !== undefined &&
+      (agentCommandsByScope[mentionAgentCommandScope]?.length ?? 0) === 0,
   );
 
-  // Load the addressed agent's published command list on demand — the palette
-  // combines this record with server-authorized Beeline actions. A
-  // failed read stays unknown and never blocks typing.
   useEffect(() => {
     const pubkey = mentionSlashAgentPubkey;
     const scope = mentionAgentCommandScope;
@@ -124,20 +127,14 @@ export function useChatComposerCommandController({
       .agent(activeCommunityId, pubkey)
       .then((detail) => {
         if (!cancelled) {
-          setAgentCommandsByScope((current) => ({
-            ...current,
-            [scope]: detail.commands ?? [],
-          }));
+          setAgentCommandsByScope((current) => ({ ...current, [scope]: detail.commands ?? [] }));
           setAgentFastModeByScope((current) => ({
             ...current,
             [scope]: fastModeCommandState(detail, viewerPubkey),
           }));
         }
       })
-      .catch(() => {
-        // A transport failure is not evidence that no record exists. Keep the
-        // scope unresolved so the palette never makes a false absence claim.
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -152,18 +149,11 @@ export function useChatComposerCommandController({
     viewerPubkey,
   ]);
 
-  // Re-read owner actions each time the palette opens so profile changes
-  // cannot leave an earlier permission or toggle state on screen.
   useEffect(() => {
     if (mentionSlashAgentPubkey) return;
     setAgentFastModeByScope((current) => (Object.keys(current).length ? {} : current));
   }, [mentionSlashAgentPubkey]);
 
-  /**
-   * Insert a selected agent command in place of the typed `/query` token,
-   * KEEPING the @mention that scoped the palette. The trailing space closes
-   * the palette and leaves the composer ready for the command's arguments.
-   */
   const insertAgentCommand = useCallback(
     (name: string) => {
       const next = insertAgentSlashCommand(inputText, name);
@@ -174,18 +164,11 @@ export function useChatComposerCommandController({
     [inputText, replaceInputText, setComposerHeight],
   );
 
-  /**
-   * Fast mode is the owner's toggle, not text: it writes through the same
-   * `updateAgentModelSelection` operation as the profile switch and leaves
-   * the palette open on the new state.
-   */
   const toggleAgentFastMode = useCallback(async () => {
     const pubkey = mentionSlashAgentPubkey;
     const scope = mentionAgentCommandScope;
     const current = scope ? agentFastModeByScope[scope] : null;
-    if (!pubkey || !scope || !current || current.status === 'saving' || !activeCommunityId) {
-      return;
-    }
+    if (!pubkey || !scope || !current || current.status === 'saving' || !activeCommunityId) return;
     const enabled = !current.enabled;
     setAgentFastModeByScope((state) => ({
       ...state,
@@ -233,23 +216,21 @@ export function useChatComposerCommandController({
     () =>
       availableSlashVerbs(
         {
-          canBuild: Boolean(
-            !isCorner && !isDirectMessage && !viewerIsAgent && composerRoom?.canSend,
-          ),
+          canBuild: Boolean(!isCorner && !isDirectMessage && !viewerIsAgent && composerRoom?.canSend),
           canCreatePoll: Boolean(
             !isCorner && !isDirectMessage && !viewerIsAgent && composerRoom?.canSend,
           ),
           canManageSchedules: Boolean(
             !isCorner &&
-            !viewerIsAgent &&
-            (isDirectMessage ? Boolean(composerRoom?.canSend) : canManageWorkspace),
+              !viewerIsAgent &&
+              (isDirectMessage ? Boolean(composerRoom?.canSend) : canManageWorkspace),
           ),
           canRunWorkflows: Boolean(
             !isCorner &&
-            !isDirectMessage &&
-            !viewerIsAgent &&
-            canManageWorkspace &&
-            composerRoom?.repositoryResolution === 'repository',
+              !isDirectMessage &&
+              !viewerIsAgent &&
+              canManageWorkspace &&
+              composerRoom?.repositoryResolution === 'repository',
           ),
           canOpenCorner: Boolean(!isCorner && !viewerIsAgent && pendingCornerRequest),
           canRename: Boolean(!isCorner && !isDirectMessage && !viewerIsAgent && canManageWorkspace),
@@ -259,10 +240,10 @@ export function useChatComposerCommandController({
             (composerRoom?.cornerLocked !== true || canManageWorkspace),
           canChangeTargetBranch: Boolean(
             !isCorner &&
-            !viewerIsAgent &&
-            canManageWorkspace &&
-            pendingTargetBranchProposal &&
-            !targetBranchActionId,
+              !viewerIsAgent &&
+              canManageWorkspace &&
+              pendingTargetBranchProposal &&
+              !targetBranchActionId,
           ),
           canAddAgent: Boolean(!isCorner && !isDirectMessage && !viewerIsAgent),
           canInvitePerson: Boolean(
@@ -289,40 +270,26 @@ export function useChatComposerCommandController({
 
   const slashMenuVisible = Boolean(
     composerFocused &&
-    (currentSlashQuery !== null || (mentionSlash !== null && mentionSlashAgentPubkey !== null)) &&
-    dismissedSlashText !== inputText,
+      (currentSlashQuery !== null || (mentionSlash !== null && mentionSlashAgentPubkey !== null)) &&
+      dismissedSlashText !== inputText,
   );
-
   const paletteItemCount = mentionAgentCommands.length + slashVerbs.length;
 
   useEffect(() => {
     setHighlightedSlashVerbIndex(0);
-  }, [currentSlashQuery, mentionSlash?.query, paletteItemCount]);
+  }, [currentSlashQuery, mentionSlash?.query, paletteItemCount, setHighlightedSlashVerbIndex]);
 
-  return useMemo(
-    () => ({
-      currentSlashQuery,
-      mentionSlash,
-      mentionSlashAgentPubkey,
-      mentionAgentCommands,
-      mentionAgentLacksCommands,
-      slashVerbs,
-      slashMenuVisible,
-      paletteItemCount,
-      selectAgentCommand,
-    }),
-    [
-      currentSlashQuery,
-      mentionSlash,
-      mentionSlashAgentPubkey,
-      mentionAgentCommands,
-      mentionAgentLacksCommands,
-      slashVerbs,
-      slashMenuVisible,
-      paletteItemCount,
-      selectAgentCommand,
-    ],
-  );
+  return {
+    currentSlashQuery,
+    mentionSlash,
+    mentionSlashAgentPubkey,
+    mentionAgentCommands,
+    mentionAgentLacksCommands,
+    slashVerbs,
+    slashMenuVisible,
+    paletteItemCount,
+    selectAgentCommand,
+  };
 }
 
-export type ChatComposerCommandController = ReturnType<typeof useChatComposerCommandController>;
+export type ChatComposerCommandController = ReturnType<typeof useComposerCommandController>;

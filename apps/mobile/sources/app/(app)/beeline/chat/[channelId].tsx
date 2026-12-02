@@ -15,7 +15,7 @@ import {
 import { hydrateRoomVisitFromDisk, prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { RoomPresentationContext } from '@/buzz/room-presentation-context';
 import { RoomOpenTraceOverlay } from '@/components/buzz/RoomOpenTraceOverlay';
-import type { NotificationAnchor } from './useChatRoute';
+import type { NotificationAnchor } from './useChatRoomOwner';
 import { BuzzChatSurface } from './_chat-surface';
 import {
   useRoomSurfaceSession,

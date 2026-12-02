@@ -44,7 +44,7 @@ import {
 import { createTranscriptScrubberStore, SCRUBBER_LINGER_MS } from '@/buzz/use-transcript-scrubber';
 import { TranscriptScrubber } from './TranscriptScrubber';
 import { ChatSurfaceTranscript } from '@/app/(app)/beeline/chat/ChatSurfaceTranscript';
-import { useChatTranscriptLanding } from '@/app/(app)/beeline/chat/useChatTranscriptLanding';
+import { usePhoneTranscriptScroll } from '@/buzz/phone-transcript-scroll';
 import { createLiveDraftDrainStore } from '@/buzz/live-draft-drain';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 
@@ -300,37 +300,43 @@ describe('TranscriptScrubber on the Room transcript', () => {
       const listHeightRef = { current: RAIL };
       function Room() {
         const {
-    observePhoneTailOffset,
-  } = useChatTranscriptLanding({
-    scrollController: controller,
-    observeTailPinned: noop,
-    desktopTranscript: false,
-    restoreDesktopReadingAnchor: noop,
-    transcriptMessages: rows,
-    transcriptJump: null,
-    isCorner: true,
-    firstUnreadMessageId: null,
-    messageAnchorId: '',
-    decodedId: 'room',
-    loadLatestTranscriptMessages: noop,
-    liveDraftStore: drafts,
-    voice: { call: null },
-    foldedMessages: rows,
-    notificationResponseId: undefined,
-    notificationMessageId: undefined,
-    notificationTarget: undefined,
-    handledNotificationAnchorRef: { current: null },
-    transcriptHostIdsRef: { current: new Map() },
-    messageJumpCanScrollTo: () => true,
-    roomClient: null,
-    cacheViewerPubkey: '',
-    roomSurface: null,
-    jumpToTranscriptMessage: noop,
-    anchoredSegmentActive: false,
-    transcriptNewerStatus: 'idle',
-    desktopScrollNodeRef: { current: null },
-    loadNewerTranscriptMessages: noop,
-  } as unknown as Parameters<typeof useChatTranscriptLanding>[0]);
+          observePhoneTailOffset,
+        } = usePhoneTranscriptScroll({
+          enabled: true,
+          externalController: controller,
+          observeTailPinned: noop,
+          transcriptMessages: rows,
+          transcriptMessagesRef: { current: rows },
+          transcriptJump: null,
+          transcriptHistoryStatus: 'idle',
+          transcriptFillStatus: 'idle',
+          visibleMessageCount: rows.length,
+          firstUnreadMessageId: null,
+          messageAnchorId: '',
+          decodedId: 'room',
+          loadLatestTranscriptMessages: noop,
+          loadOlderTranscriptMessages: noop,
+          revealTranscriptThrough: noop,
+          endTranscriptJump: noop,
+          fillTranscript: noop,
+          liveDraftStore: drafts,
+          voiceCallId: null,
+          foldedMessages: rows,
+          notificationResponseId: undefined,
+          notificationMessageId: undefined,
+          notificationTarget: undefined,
+          externalHandledNotificationAnchorRef: { current: null },
+          transcriptHostIdsRef: { current: new Map() },
+          roomClient: null,
+          cacheViewerPubkey: '',
+          roomSurface: null,
+          jumpToTranscriptMessage: noop,
+          anchoredSegmentActive: false,
+          raiseSourceLandingFlash: noop,
+          raiseArrivalFlash: noop,
+          tailPinThreshold: 32,
+          firstRenderRows: 16,
+        } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
         const props = {
           desktopTranscript: false, transcriptMessages: rows, scrollController: controller,
           starPrompt: { prompt: null }, transcriptPositions: positions,
@@ -475,7 +481,7 @@ describe('TranscriptScrubber on the Room transcript', () => {
       resolve(__dirname, '../../app/(app)/beeline/chat/ChatSurfaceTranscript.tsx'),
       'utf8',
     );
-    expect(readFileSync(resolve(__dirname, '../../app/(app)/beeline/chat/useChatRoomPresentation.tsx'), 'utf8')).toContain('positions: transcriptPositions,');
+    expect(readFileSync(resolve(__dirname, '../../app/(app)/beeline/chat/useChatWindowOwner.tsx'), 'utf8')).toContain('transcriptPositions: store.positions,');
     expect(surface).toContain('transcriptPositions.observeScroll(');
     expect(surface).toContain('scrollController.isUserDragging() || scrollController.isLanding()');
     expect(surface).toContain('transcriptPositions.observeContentSize(height);');

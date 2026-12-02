@@ -17,13 +17,69 @@ vi.mock('@/buzz/room-corner-store', () => ({
 }));
 vi.mock('@/ui/screens/thread/ThreadHeader', () => ({ ThreadTitleBlock: 'ThreadTitleBlock' }));
 vi.mock('@/ui/screens/thread/useTitleBlockVisibility', () => ({ useTitleBlockVisibility: () => ({ collapsed: false }) }));
+import React from 'react';
 import { threadActivityLabel } from '@beeline/api-contract/phone';
-import { useChatThreadHeader } from './useChatThreadHeader';
+import { findRoomCornerRow, useRoomCornerRecord } from '@/buzz/room-corner-store';
+import { ThreadTitleBlock } from '@/ui/screens/thread/ThreadHeader';
+import { buildThreadHeaderData, resolveThreadActivity } from './chat-roster';
+
+function useThreadTitleBlock({
+  isCorner,
+  roomSurface,
+  resolvedChannelName,
+  decodedId,
+  parentChannelId,
+  state,
+  objective,
+  isArchived,
+}: {
+  isCorner: boolean;
+  roomSurface: any;
+  resolvedChannelName: string | null;
+  decodedId: string;
+  parentChannelId?: string;
+  state?: any;
+  objective: string;
+  isArchived: boolean;
+  isDesktop: boolean;
+}) {
+  const parentRecord = useRoomCornerRecord(isCorner ? parentChannelId : undefined);
+  const openingSummary = parentRecord?.summary?.openCorners.find((c: any) => c.id === decodedId);
+  const cornerRow = parentRecord ? findRoomCornerRow(parentRecord, decodedId) : undefined;
+  const cachedState = state ?? cornerRow?.state ?? openingSummary?.state;
+  const { activityState, workingAgentName } = resolveThreadActivity({
+    roomSurface,
+    isArchived,
+    cachedState,
+    cachedWorkingAgentName: cornerRow?.workingAgentName ?? openingSummary?.workingAgentName,
+    threadReason: cornerRow?.reason,
+    openingAgentPubkey: undefined,
+    headerReviewerAgentId: parentRecord?.header?.room.reviewerAgentId,
+    conversationIdentities: undefined,
+    agentByPubkey: undefined,
+  });
+  const h = buildThreadHeaderData({
+    isCorner,
+    roomSurface,
+    decodedId,
+    resolvedChannelName,
+    isArchived,
+    cornerObjectiveText: objective,
+    cachedState,
+    threadReason: cornerRow?.reason,
+    parentName: roomSurface?.parent?.name ?? parentRecord?.header?.room.name ?? null,
+    openingName: openingSummary?.name ?? null,
+    recordedWorkItem: null,
+    activityState,
+    workingAgentName,
+  });
+  return { titleBlock: h ? <ThreadTitleBlock h={h} /> : null };
+}
 
 it('OPEN-SHELL-1: shows the list title and state before the thread read, then replaces them with the response', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   function Header({ loaded }: { loaded: boolean }) {
-    const { titleBlock } = useChatThreadHeader({ isCorner: true, roomSurface: null,
+    const { titleBlock } = useThreadTitleBlock({ isCorner: true, roomSurface: null,
       resolvedChannelName: loaded ? 'beeline/server-title' : null,
       decodedId: 'thread', parentChannelId: 'room', state: loaded ? 'review' : undefined,
       objective: '', isArchived: false, isDesktop: false });
@@ -57,7 +113,7 @@ it('thread-working-idle: suppresses stale workingAgentName once roomSurface prov
     latestAgentTurns,
   }) as any;
   function Header({ roomSurface }: { roomSurface: any }) {
-    const { titleBlock } = useChatThreadHeader({
+    const { titleBlock } = useThreadTitleBlock({
       isCorner: true, roomSurface, resolvedChannelName: 'grunt/fix',
       decodedId: 'thread', parentChannelId: 'room', state: 'working',
       objective: '', isArchived: false, isDesktop: false,
@@ -103,7 +159,7 @@ it('thread-working-idle: resolves working and reviewing labels from the live tur
     latestAgentTurns,
   }) as any;
   function Header({ roomSurface, state = 'idle' }: { roomSurface: any; state?: 'idle' | 'review' }) {
-    const { titleBlock } = useChatThreadHeader({
+    const { titleBlock } = useThreadTitleBlock({
       isCorner: true, roomSurface, resolvedChannelName: 'beeline/live-label',
       decodedId: 'thread', parentChannelId: 'room', state,
       objective: '', isArchived: false, isDesktop: false,
@@ -161,7 +217,7 @@ it('thread-working-idle: classifies live turns by turn role and agent ID even wh
     latestAgentTurns,
   }) as any;
   function Header({ roomSurface }: { roomSurface: any }) {
-    const { titleBlock } = useChatThreadHeader({
+    const { titleBlock } = useThreadTitleBlock({
       isCorner: true, roomSurface, resolvedChannelName: 'beeline/shared-name',
       decodedId: 'thread', parentChannelId: 'room', state: 'review',
       objective: '', isArchived: false, isDesktop: false,
