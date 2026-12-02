@@ -129,6 +129,8 @@ export class PlaceSession {
   stale = false;
   /** The model selection this session started with, to spot a newer one. */
   private activeSelection?: string;
+  /** The reviewer role this session started with, to restart on role flips. */
+  private activeReviewer?: boolean;
   private notes: string[] = [];
   /** This session has received the bounded recent window. */
   private windowDelivered = false;
@@ -319,6 +321,32 @@ export class PlaceSession {
   }
 
   private queued?: AgentCommand['modelSelection'];
+  private queuedReviewer?: boolean;
+  private queuedReviewerHandle?: string;
+
+  /**
+   * The queue item carries this agent's authoritative thread role as the server
+   * read it with the item. It outranks lazy configuration reads on corners and
+   * restarts a warm corner session whenever reviewer status flips.
+   */
+  private queuedThreadRole(item: AgentCommand): void {
+    if (!item.parentRoomId && !this.options.parentRoomId) return;
+    const nextReviewer = item.threadRole?.role === 'reviewer';
+    this.queuedReviewer = nextReviewer;
+    this.queuedReviewerHandle = item.threadRole?.reviewerHandle;
+    if (this.activeReviewer !== undefined && this.activeReviewer !== nextReviewer)
+      this.stale = true;
+  }
+
+  private isReviewerFrom(configuration: SessionResources['context']['configuration']): boolean {
+    return this.queuedReviewer ?? configuration?.isReviewer === true;
+  }
+
+  private reviewerHandleFrom(
+    configuration: SessionResources['context']['configuration'],
+  ): string | undefined {
+    return this.queuedReviewerHandle ?? configuration?.reviewerHandle;
+  }
 
   private selectionFrom(configuration: SessionResources['context']['configuration']) {
     const { config } = this.options;
@@ -374,6 +402,7 @@ export class PlaceSession {
     signal.throwIfAborted();
     if (item) {
       this.queuedSelection(item);
+      this.queuedThreadRole(item);
       this.operatorAgent = item.operatorAgent === true;
     }
     try {
@@ -436,6 +465,9 @@ export class PlaceSession {
     const self = roster?.members.find((member) => member.identityId === agent.publicKey);
     const selection = this.selectionFrom(configuration);
     this.activeSelection = JSON.stringify(selection);
+    const isReviewer = this.isReviewerFrom(configuration);
+    const reviewerHandle = this.reviewerHandleFrom(configuration);
+    this.activeReviewer = isReviewer;
     const operatorHome = config.operatorHome ?? homedir();
     const homeOverlay = config.agentHomeRoot
       ? await prepareRoomAgentCredentials({
@@ -443,7 +475,7 @@ export class PlaceSession {
           failClosed: true,
           agentKind: config.agentKind,
           sharedSkills: config.sharedSkills,
-          isReviewer: configuration?.isReviewer === true,
+          isReviewer,
           onDiagnostic: (message) => this.notes.push(message),
           operatorHome: config.operatorHome,
           agentEnv: config.agentEnv,
@@ -540,7 +572,7 @@ export class PlaceSession {
           roomId: parentRoomId ?? placeId,
           workspaceId,
           ...(corner ? { cornerId: placeId, repositoryBacked: true } : {}),
-          reviewer: configuration?.isReviewer === true,
+          reviewer: isReviewer,
           directMessage: repository?.directParticipants?.length === 2,
           nativeIoProven: nativeIo === 'available' || sandboxNativeIo,
           agentCommand: harnessLabel,
@@ -674,8 +706,8 @@ export class PlaceSession {
       ...(!corner && repositoryBacked && repository?.key
         ? { repository: { name: repository.key, branch: targetBranch } }
         : {}),
-      ...(configuration?.reviewerHandle ? { reviewerHandle: configuration.reviewerHandle } : {}),
-      reviewer: configuration?.isReviewer === true,
+      ...(reviewerHandle ? { reviewerHandle } : {}),
+      reviewer: isReviewer,
       ...(sandboxed && !corner && homeOverlay.HOME ? { writableHome: homeOverlay.HOME } : {}),
       ...(shellCapability === 'runs'
         ? { shell: { available: true } as const }
@@ -768,6 +800,7 @@ export class PlaceSession {
       config,
       placeId,
       ...(parentRoomId ? { parentRoomId } : {}),
+      ...(this.queuedReviewer !== undefined ? { isReviewer: this.queuedReviewer } : {}),
       privateHomeRoot: () => this.privateHomeRoot,
       resources: this.resources,
     };

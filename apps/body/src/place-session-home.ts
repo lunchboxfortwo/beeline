@@ -16,6 +16,8 @@ export interface PlaceHomeInput {
   readonly config: BodyConfig;
   readonly placeId: string;
   readonly parentRoomId?: string;
+  /** Authoritative corner reviewer state from the latest queue item, when known. */
+  readonly isReviewer?: boolean;
   /** The session's private home now, when it has one; else the configured agent home is used. */
   readonly privateHomeRoot: () => string | undefined;
   readonly resources: SessionResources;
@@ -35,7 +37,7 @@ export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> 
       sharedSkills: config.sharedSkills,
       agentEnv: config.agentEnv,
       cliProxy: machineCliProxyEndpoint(),
-      isReviewer: configuration?.isReviewer === true,
+      isReviewer: input.isReviewer ?? configuration?.isReviewer === true,
       ...openRouterRoutingInput(
         config,
         { model: configuration?.model ?? config.modelSelection?.model },
