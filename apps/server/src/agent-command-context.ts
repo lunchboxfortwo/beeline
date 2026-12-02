@@ -72,12 +72,13 @@ async function attachQueuedInstitutionalContext(
       }
     }
     await db.query('RELEASE SAVEPOINT queued_institutional_context');
-  } catch {
+  } catch (error) {
     await db.query('ROLLBACK TO SAVEPOINT queued_institutional_context');
     await db.query('RELEASE SAVEPOINT queued_institutional_context');
     text = INSTITUTIONAL_CONTEXT_MISSED_TEXT;
     console.warn(
       '[institutional-memory] queued context did not load; delivering the request with a miss notice',
+      error instanceof Error ? error.message : String(error),
     );
   }
   const message = { ...command.message!, institutionalContext: text };

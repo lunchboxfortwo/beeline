@@ -1,3 +1,4 @@
+import { onTestFinished, vi } from 'vitest';
 import { renderWake, renderMention } from '../../body/src/session-join/bridge.js';
 import { pendingMcpWakes } from './rooms-mcp-agent.js';
 import { itemPrompt } from '../../body/src/place-prompt.js';
@@ -6,17 +7,25 @@ import {
   it,
   H,
   A,
+  B,
+  P,
   R,
   C,
   W,
   daemon,
   db,
   commands,
+  landCorner,
   send,
   rootFixture,
 } from './test-support-agent-command.integration.test-support.js';
-import { queueMessage } from './agent-command.js';
+import { queueMessage, type CommandRow } from './agent-command.js';
+import { OPENROUTER_EMBEDDINGS_URL, pgvectorLiteral } from './institutional-memory-embeddings.js';
+import { getInstitutionalContext } from './institutional-memory-shadow.js';
+import { modelText, personText, SYSTEM_AUTHOR_ID, systemText } from './message-origin.js';
+import { resourceReadAuthority, resourceRequester } from './resource-requester.js';
 import {
+  INSTITUTIONAL_CONTEXT_MISSED_TEXT,
   PERSON_TAG_CONTEXT_CHARS,
   PERSON_TAG_CONTEXT_HEADING,
   PERSON_TAG_CONTEXT_MESSAGES,
@@ -24,6 +33,86 @@ import {
 } from './agent-command-context.js';
 
 const Q = 'e'.repeat(64);
+
+it('Reproduction 1: resolves read authority from a self-rooted human lifecycle report', async () => {
+  await db.query(`INSERT INTO corner_brief_revisions(corner_id,revision,author_id,source_room_id,spec,approval_basis)
+    VALUES($1,1,$2,$3,'Review the change.',jsonb_build_object('approvedBy',$2::text))`, [C, H, R]);
+  const command = (await queueMessage(db, {
+    roomId: C, agentId: B, sourceMessageId: null, reason: 'report',
+    privatePayload: { kind: 'lifecycle', authorId: P, fromRoomId: C, text: personText('Review passed') },
+  }))!;
+  expect(command).toMatchObject({ root_command_id: command.id, root_source_message_id: command.id,
+    parent_command_id: null, source_message_id: null });
+  await expect(resourceReadAuthority(db, command)).resolves.toMatchObject({
+    workspace_id: W, requester_identity_id: P,
+  });
+  await expect(resourceRequester(db, command)).resolves.toBeUndefined();
+  await expect(getInstitutionalContext(db, command, async () => ({ outcome: 'disabled', ms: 0 })))
+    .resolves.toMatchObject({ itemIds: [] });
+
+  const reportsWithoutReadAuthority = [
+    { kind: 'lifecycle' as const, authorId: A, text: modelText('Review passed') },
+    { kind: 'report' as const, authorId: A, text: modelText('Review passed') },
+    { kind: 'report' as const, authorId: P, text: personText('Review passed') },
+  ];
+  for (const privatePayload of reportsWithoutReadAuthority) {
+    const report = (await queueMessage(db, {
+      roomId: C, agentId: B, sourceMessageId: null, reason: 'report',
+      privatePayload: { ...privatePayload, fromRoomId: C },
+    }))!;
+    await expect(resourceReadAuthority(db, report)).resolves.toBeUndefined();
+  }
+});
+
+it.each(['report', 'corner_review_needed', 'corner_closed'] as const)(
+  'Reproduction 1: delivers the thread requester’s memory with a system-authored %s wake',
+  async reason => {
+    const { messageId } = await send('Save review and merge preferences');
+    const vector = [1, ...new Array(1023).fill(0)];
+    await db.query(`INSERT INTO institutional_memory_items
+      (id,workspace_id,kind,subject_identity_id,canonical_key,body,source_room_id,source_message_id,audience_kind,confidence,version,embedding)
+      VALUES (gen_random_uuid(),$1,'human_profile_fact',$4,'review-preference','The requester prefers short review summaries.',$2,$3,'human_profile',1,1,$6::vector),
+        (gen_random_uuid(),$1,'human_profile_fact',$5,'review-preference','The agent owner prefers long review summaries.',$2,$3,'human_profile',1,1,$6::vector)`,
+    [W, R, messageId, P, H, pgvectorLiteral(vector)]);
+    onTestFinished(async () => {
+      await db.query('DELETE FROM institutional_memory_items WHERE source_message_id=$1', [messageId]);
+    });
+    await db.query(`INSERT INTO corner_brief_revisions(corner_id,revision,author_id,source_room_id,spec,approval_basis)
+      VALUES($1,1,$2,$3,'Review the change.',jsonb_build_object('approvedBy',$2::text))`, [C, P, R]);
+
+    vi.stubEnv('OPENROUTER_EMBEDDING_API_KEY', 'test-key');
+    const fetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      String(url) === OPENROUTER_EMBEDDINGS_URL
+        ? Promise.resolve(Response.json({ data: [{ index: 0, embedding: vector }] }))
+        : fetch(url, init));
+    onTestFinished(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+    if (reason === 'report') {
+      const headSha = '1'.repeat(40);
+      await db.query('UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1', [R, A]);
+      await db.query(`UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1`,
+        [C, JSON.stringify({ checks: 'pending', pr: { number: 42, headSha } })]);
+      await daemon.execute('approveCornerMerge', { cornerId: C, headSha }, A);
+    } else if (reason === 'corner_closed') {
+      await landCorner('Review the change');
+    } else {
+      await queueMessage(db, {
+        roomId: C, agentId: B, sourceMessageId: null, reason,
+        privatePayload: { kind: 'lifecycle', authorId: SYSTEM_AUTHOR_ID, fromRoomId: C, text: systemText('Arrange review') },
+      });
+    }
+
+    const wake = (await commands(B, reason === 'corner_closed' ? R : C)).find(item => item.reason === reason)!;
+    const stored = (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [wake.id])).rows[0]!;
+    expect(stored).toMatchObject({ root_command_id: stored.id, root_source_message_id: stored.id,
+      parent_command_id: null, source_message_id: null, private_payload: { kind: 'lifecycle', authorId: SYSTEM_AUTHOR_ID } });
+    const prompt = itemPrompt(wake, { names: new Map(), fresh: true });
+    expect(prompt).not.toContain(INSTITUTIONAL_CONTEXT_MISSED_TEXT);
+    expect(prompt).toContain('The requester prefers short review summaries.');
+    expect(prompt).not.toContain('The agent owner prefers long review summaries.');
+  },
+);
 
 async function queueAgentRequest(text: string) {
   const { messageId } = await send(text);

@@ -1,3 +1,5 @@
+import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
+
 /** Opening orders own corner provenance, including after completion or cancellation.
  * Arguments are trusted SQL corner-id expressions; every order probe uses the
  * partial agent_commands_corner_opening index. Phone corners have no order.
@@ -22,6 +24,18 @@ export function cornerCommissionerSql(cornerId: string): string {
     ) ELSE opening_corner.created_by END
     FROM rooms opening_corner LEFT JOIN LATERAL (${cornerOpeningSql('opening_corner.id')}) opening ON true
     WHERE opening_corner.id=${cornerId} AND opening_corner.parent_id IS NOT NULL)`;
+}
+
+/** The commissioning person, or the person who approved the thread's brief. */
+export function cornerHumanRequesterSql(cornerId: string): string {
+  return `COALESCE(
+    (SELECT person.id FROM identities person
+     WHERE person.id=${cornerCommissionerSql(cornerId)} AND person.kind='human'
+       AND person.id<>'${SYSTEM_IDENTITY_ID}'),
+    (SELECT person.id FROM corner_brief_revisions brief
+     JOIN identities person ON person.id=brief.approval_basis->>'approvedBy' AND person.kind='human'
+       AND person.id<>'${SYSTEM_IDENTITY_ID}'
+     WHERE brief.corner_id=${cornerId} ORDER BY brief.revision DESC LIMIT 1))`;
 }
 
 export function cornerOpenedFromSql(cornerId: string): string {
