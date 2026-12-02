@@ -211,7 +211,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
               "type": "string",
               "minLength": 1,
               "maxLength": 16000,
-              "description": "Markdown: the human intent quoted, the user stories it enables, what you are not doing, the risks, and references (include a mock when requested or useful), as headings in one doc."
+              "description": "Markdown: plain-English goal, source-cited human decisions (message IDs), out of scope, failure modes/verification, and visual or reproduction proof when applicable (beeline-spec)."
             },
             "approval": {
               "type": "object",
@@ -292,7 +292,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
               "type": "string",
               "minLength": 1,
               "maxLength": 16000,
-              "description": "Markdown: the human intent quoted, the user stories it enables, what you are not doing, the risks, and references (include a mock when requested or useful), as headings in one doc."
+              "description": "Markdown: plain-English goal, source-cited human decisions (message IDs), out of scope, failure modes/verification, and visual or reproduction proof when applicable (beeline-spec)."
             },
             "approval": {
               "type": "object",
