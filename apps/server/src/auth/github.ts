@@ -1,3 +1,4 @@
+import { key as githubProviderKey } from '../providers/github.js';
 import { gitHubAppClientInstallationUrl, gitHubAppClientFetchApp, gitHubAppClientAppJwt, gitHubAppClientMintInstallationToken, gitHubAppClientListDispatchableWorkflows, gitHubAppClientFileBlobSha, gitHubAppClientDispatchProductionWorkflow, gitHubAppClientDispatchWorkflow, gitHubAppClientReadPullRequest, gitHubAppClientReadPullRequestFiles, gitHubAppClientReadPullRequestDiscussion, gitHubAppClientReadBranchHead, gitHubAppClientOpenPullRequestsForBranch, gitHubAppClientReadCommitCheckRollup, gitHubAppClientHasUnfinishedChecks, gitHubAppClientMissingRequiredChecks, gitHubAppClientReadRequiredChecks, gitHubAppClientConfirmNoChecks } from './github-installation-url.js';
 import { gitHubAppClientReadJobLog, gitHubAppClientReadRepositoryJson, gitHubAppClientBranchDeletionSafety, gitHubAppClientDeleteBranch, gitHubAppClientReadPullRequestQueue, gitHubAppClientQueueGraphql, gitHubAppClientDequeuePullRequest, gitHubAppClientMergePullRequest, gitHubAppClientClosePullRequest, gitHubAppClientIssuesRequest, gitHubAppClientInstallationAccountId, gitHubAppClientListRepositories, gitHubAppClientCreateRepository, gitHubAppClientBootstrapEmptyRepository, type BootstrapEmptyRepositoryResult, gitHubAppClientUserCanAccessInstallation, gitHubAppClientRepositoryByFullName, gitHubAppClientListUserInstallationIds, gitHubAppClientOrganizationAdmin, gitHubAppClientOrganizationMembership, gitHubAppClientRepositoryStarred, gitHubAppClientStarRepository, gitHubAppClientUserInstallationIds } from './github-read-job-log.js';
 import { ExternalServiceTimeoutError, githubFetch } from './external-fetch.js';
@@ -6,7 +7,7 @@ import { importPKCS8, SignJWT } from 'jose';
 
 const GITHUB_ISSUER = 'https://github.com';
 /** Stable logical audience shared by browser OAuth and monolith phone sign-in. */
-export const GITHUB_IDENTITY_AUDIENCE = 'github';
+export const GITHUB_IDENTITY_AUDIENCE = githubProviderKey;
 const DEFAULT_API = 'https://api.github.com';
 
 /** Only GitHub's unresolved answer should be retried as mergeability unknown. */

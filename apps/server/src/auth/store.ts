@@ -1,3 +1,4 @@
+import type { key as githubProviderKey } from '../providers/github.js';
 import { authStoreMigrate, authStoreCreateFlow, authStoreContinueFlow, authStoreInsertFlow, authStoreConsumeFlow, authStoreIdentityLinkForSubject, authStoreLatestWorkspaceForMember, authStoreCreateAgentConnectDevice, authStoreFindAgentConnectDeviceByUserCode, authStoreFindAgentConnectDevice, authStoreApproveAgentConnectDevice, authStoreConsumeAgentConnectDevice, authStoreCreateTicket, authStoreCreateRecoveryTicket, authStoreCancelRecoveryTicket, authStoreFindTicket, authStoreRecordFailedTicketAttempt, authStoreConsumeTicketForPhone, authStoreConsumeTicketAndLink, authStoreRecoverConsumedTicketLink, authStoreClaimNip98Event } from './store-flows-and-tickets.js';
 import { authStoreLinksForPubkey, authStoreResolveCurrentPubkey, authStoreSameIdentity, authStoreSuccessionPredecessors, authStoreGithubSubjectForPubkey, authStoreCreateGitHubInstallFlow, authStorePeekGitHubInstallFlow, authStoreConsumeGitHubInstallFlow, authStoreSaveGitHubInstallation, authStoreUpsertGitHubInstallation, authStoreGithubActiveInstallationCoversAccount, authStoreGithubInstallationForPubkey, authStoreReplaceGitHubRepositories, authStoreReplaceGitHubInstallationSnapshot, authStoreReplaceGitHubRepositoriesInTransaction, authStoreUpsertGitHubRepository, authStoreApplyGitHubRepositoryChanges, authStoreMarkGitHubInstallationStatus, authStoreGithubRepositoriesForPubkey, authStoreGithubRepositoryAlias, authStoreSaveGitHubRepositoryAlias, authStoreStoredGitHubRepositoryIdForName, authStoreGitHubRepositoryAccessRow, authStoreGithubRepositoryAccess, authStoreRecordGitHubRoomLinkRequest, authStoreActivateGitHubRoomLinks } from './store-links-for-pubkey.js';
 import { authStoreSaveGitHubRepoEvents, authStoreSaveGitHubUserToken, authStoreGithubUserCredential, authStoreGithubUserToken, authStoreMarkGitHubUserTokenStale, authStoreClearGitHubUserTokenStale, authStoreGithubUserTokenStaleAt, authStoreClaimGitHubInstallationReconciliation, authStoreProvisionGitHubIdentity, authStoreManagedIdentity, authStoreAdoptGitHubHandle, authStoreClose } from './store-github-user-tokens.js';
@@ -368,7 +369,7 @@ export interface BindTicket {
 export interface ManagedIdentity {
   handle: string;
   displayName: string;
-  source: 'key' | 'github';
+  source: 'key' | typeof githubProviderKey;
   githubLogin?: string;
   githubRenameAvailable: boolean;
 }
@@ -573,7 +574,7 @@ export function ticketFromRow(row: TicketRow): BindTicket {
 export interface ManagedIdentityRow extends QueryResultRow {
   handle: string;
   display_name: string;
-  source: 'key' | 'github';
+  source: 'key' | typeof githubProviderKey;
   github_login: string | null;
   github_rename_available: boolean;
 }

@@ -8,6 +8,16 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 // Persisted schema values must remain stable across rolling deployments.
 const allowed = [
   {
+    file: 'apps/server/src/auth/store.ts',
+    pattern: /(?:legacy\.audience<>|canonical\.audience=|SET audience=|WHERE issuer='https:\/\/github\.com' AND audience<>)'github'/g,
+    reason: 'Historical identity-link and key-succession audience backfills.',
+  },
+  {
+    file: 'apps/server/src/auth/store.ts',
+    pattern: /CHECK \(source IN \('key', 'github'\)\)/g,
+    reason: 'Persisted managed identity source constraint.',
+  },
+  {
     file: 'apps/server/src/provider-webhooks.ts',
     pattern: /CHECK\(service IN \('linear','stripe'\)\)/g,
     reason: 'Persisted webhook service constraint; no schema change.',

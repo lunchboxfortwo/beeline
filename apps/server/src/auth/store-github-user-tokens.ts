@@ -1,3 +1,4 @@
+import { key as githubProviderKey } from '../providers/github.js';
 import type { QueryResultRow } from 'pg';
 import { AuthStore, GITHUB_REPO_EVENT_RETENTION_MS, ManagedIdentity, ManagedIdentityRow, SqlResult, managedIdentityFromRow } from './store.js';
 
@@ -177,7 +178,7 @@ import { AuthStore, GITHUB_REPO_EVENT_RETENTION_MS, ManagedIdentity, ManagedIden
              github_subject = $3,
              github_login = $4,
              github_rename_available = (handle <> $4),
-             display_name = CASE WHEN source = 'github' THEN $5 ELSE display_name END,
+             display_name = CASE WHEN source = '${githubProviderKey}' THEN $5 ELSE display_name END,
              updated_at = $6
            WHERE community = $1 AND pubkey = $2
            RETURNING handle, display_name, source, github_login, github_rename_available`,
@@ -188,7 +189,7 @@ import { AuthStore, GITHUB_REPO_EVENT_RETENTION_MS, ManagedIdentity, ManagedIden
           `INSERT INTO beeline_identity_handles
             (community, pubkey, handle, display_name, source, github_subject, github_login,
              github_rename_available, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, 'github', $5, $3, FALSE, $6, $6)
+           VALUES ($1, $2, $3, $4, '${githubProviderKey}', $5, $3, FALSE, $6, $6)
            RETURNING handle, display_name, source, github_login, github_rename_available`,
           [community, pubkey, login, displayName, subject, now],
         );
@@ -231,7 +232,7 @@ import { AuthStore, GITHUB_REPO_EVENT_RETENTION_MS, ManagedIdentity, ManagedIden
       const updated = await transaction.query<ManagedIdentityRow>(
         `UPDATE beeline_identity_handles SET
            handle = github_login,
-           source = 'github',
+           source = '${githubProviderKey}',
            display_name = CASE WHEN display_name = handle THEN github_login ELSE display_name END,
            github_rename_available = FALSE,
            updated_at = $3
