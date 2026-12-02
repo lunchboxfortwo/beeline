@@ -157,10 +157,7 @@ function redactPatchText(patchText: string): string {
 type ExtractedFileDiff = {
   path: string;
   status: string;
-  diff?: string;
-  diffTruncated?: boolean;
-  addedLines?: number;
-  removedLines?: number;
+  boundedDiff?: BoundedDiff;
 };
 
 function parseApplyPatchFiles(patchText: string): ExtractedFileDiff[] {
@@ -182,21 +179,11 @@ function parseApplyPatchFiles(patchText: string): ExtractedFileDiff[] {
     }
     if (current) current.diffLines.push(line);
   }
-  return results.map((entry) => {
-    const bounded = boundDiffBody(entry.diffLines.join('\n'), MAX_STEP_OUTPUT_BYTES);
-    return {
-      path: entry.path,
-      status: entry.status,
-      ...(bounded
-        ? {
-            diff: bounded.diff,
-            ...(bounded.truncated ? { diffTruncated: true } : {}),
-            ...(bounded.addedLines !== undefined ? { addedLines: bounded.addedLines } : {}),
-            ...(bounded.removedLines !== undefined ? { removedLines: bounded.removedLines } : {}),
-          }
-        : {}),
-    };
-  });
+  return results.map(({ path, status, diffLines }) => ({
+    path,
+    status,
+    boundedDiff: boundDiffBody(diffLines.join('\n'), MAX_STEP_OUTPUT_BYTES),
+  }));
 }
 
 function collectAcpDiffBlocks(value: unknown, into: ExtractedFileDiff[], depth = 0): void {
@@ -210,18 +197,10 @@ function collectAcpDiffBlocks(value: unknown, into: ExtractedFileDiff[], depth =
     const oldText = typeof rec.oldText === 'string' ? rec.oldText : '';
     const newText = typeof rec.newText === 'string' ? rec.newText : '';
     const status = oldText ? (newText ? 'M' : 'D') : 'A';
-    const bounded = buildUnifiedDiff(oldText, newText);
     into.push({
       path: rec.path,
       status,
-      ...(bounded
-        ? {
-            diff: bounded.diff,
-            ...(bounded.truncated ? { diffTruncated: true } : {}),
-            ...(bounded.addedLines !== undefined ? { addedLines: bounded.addedLines } : {}),
-            ...(bounded.removedLines !== undefined ? { removedLines: bounded.removedLines } : {}),
-          }
-        : {}),
+      boundedDiff: buildUnifiedDiff(oldText, newText),
     });
     return;
   }
@@ -269,10 +248,7 @@ export function extractStepFiles(
     rawPath: unknown,
     opts?: {
       status?: unknown;
-      diff?: string;
-      diffTruncated?: boolean;
-      addedLines?: number;
-      removedLines?: number;
+      boundedDiff?: BoundedDiff;
       line?: number;
       endLine?: number;
     },
@@ -280,6 +256,7 @@ export function extractStepFiles(
     if (typeof rawPath !== 'string') return;
     const path = normalizeFilePath(rawPath);
     if (!path) return;
+    const boundedDiff = opts?.boundedDiff;
     const line = opts?.line;
     const endLine =
       line !== undefined && opts?.endLine !== undefined && opts.endLine >= line
@@ -299,7 +276,7 @@ export function extractStepFiles(
         const pathOnlyKey = `${path}\0\0`;
         if (entries.has(pathOnlyKey)) {
           targetKey = pathOnlyKey;
-        } else if (!opts?.diff && !status) {
+        } else if (!boundedDiff?.diff && !status) {
           return;
         }
       } else if (line !== undefined) {
@@ -315,17 +292,17 @@ export function extractStepFiles(
     const existing = entries.get(targetKey);
     if (!existing && entries.size >= MAX_STEP_FILES) return;
 
-    const diff = opts?.diff ?? existing?.diff;
-    const diffTruncated = opts?.diff !== undefined ? opts.diffTruncated : existing?.diffTruncated;
+    const diff = boundedDiff?.diff ?? existing?.diff;
+    const diffTruncated = boundedDiff ? boundedDiff.truncated : existing?.diffTruncated;
     const addedLines = diffTruncated
       ? undefined
-      : opts?.diff !== undefined
-        ? opts.addedLines
+      : boundedDiff
+        ? boundedDiff.addedLines
         : existing?.addedLines;
     const removedLines = diffTruncated
       ? undefined
-      : opts?.diff !== undefined
-        ? opts.removedLines
+      : boundedDiff
+        ? boundedDiff.removedLines
         : existing?.removedLines;
 
     const next: ActivityFile = {
@@ -344,6 +321,10 @@ export function extractStepFiles(
       list.push(targetKey);
       pathIndex.set(path, list);
     }
+  };
+
+  const upsertEdit = (path: string, boundedDiff: BoundedDiff | undefined): void => {
+    if (boundedDiff) upsert(path, { status: 'M', boundedDiff });
   };
 
   if (Array.isArray(call.locations)) {
@@ -398,16 +379,7 @@ export function extractStepFiles(
     const oldArg = typeof args.old_string === 'string' ? args.old_string : args.oldText;
     const newArg = typeof args.new_string === 'string' ? args.new_string : args.newText;
     if (primaryPath && typeof oldArg === 'string' && typeof newArg === 'string') {
-      const bounded = buildUnifiedDiff(oldArg, newArg);
-      if (bounded) {
-        upsert(primaryPath, {
-          status: 'M',
-          diff: bounded.diff,
-          diffTruncated: bounded.truncated,
-          addedLines: bounded.addedLines,
-          removedLines: bounded.removedLines,
-        });
-      }
+      upsertEdit(primaryPath, buildUnifiedDiff(oldArg, newArg));
     }
     if (primaryPath && Array.isArray(args.edits)) {
       const hunks = args.edits
@@ -420,29 +392,11 @@ export function extractStepFiles(
         })
         .filter((hunk): hunk is string => Boolean(hunk));
       if (hunks.length) {
-        const bounded = boundDiffBody(hunks.join('\n'), MAX_STEP_OUTPUT_BYTES);
-        if (bounded) {
-          upsert(primaryPath, {
-            status: 'M',
-            diff: bounded.diff,
-            diffTruncated: bounded.truncated,
-            addedLines: bounded.addedLines,
-            removedLines: bounded.removedLines,
-          });
-        }
+        upsertEdit(primaryPath, boundDiffBody(hunks.join('\n'), MAX_STEP_OUTPUT_BYTES));
       }
     }
     if (primaryPath && typeof args.Target === 'string' && typeof args.Replacement === 'string') {
-      const bounded = buildUnifiedDiff(args.Target, args.Replacement);
-      if (bounded) {
-        upsert(primaryPath, {
-          status: 'M',
-          diff: bounded.diff,
-          diffTruncated: bounded.truncated,
-          addedLines: bounded.addedLines,
-          removedLines: bounded.removedLines,
-        });
-      }
+      upsertEdit(primaryPath, buildUnifiedDiff(args.Target, args.Replacement));
     }
     // A whole-file write: show the written content when no adapter diff arrived.
     const writeTarget = primaryPath ? normalizeFilePath(primaryPath) : undefined;
@@ -452,15 +406,8 @@ export function extractStepFiles(
       (call.kind === 'edit' || /\bwrite\b/i.test(`${call.name ?? ''} ${call.title ?? ''}`)) &&
       ![...entries.values()].some((file) => file.path === writeTarget && file.diff)
     ) {
-      const bounded = buildUnifiedDiff('', args.content);
-      if (bounded) {
-        upsert(primaryPath, {
-          diff: bounded.diff,
-          diffTruncated: bounded.truncated,
-          addedLines: bounded.addedLines,
-          removedLines: bounded.removedLines,
-        });
-      }
+      const boundedDiff = buildUnifiedDiff('', args.content);
+      if (boundedDiff) upsert(primaryPath, { boundedDiff });
     }
   } else if (typeof call.rawInput === 'string' && call.rawInput.includes('*** ')) {
     for (const entry of parseApplyPatchFiles(call.rawInput)) upsert(entry.path, entry);
