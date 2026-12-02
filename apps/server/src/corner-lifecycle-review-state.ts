@@ -182,9 +182,10 @@ export function cornerMergeability(input: CornerMergeabilityInput) {
   const reasons = [
     input.merged ? 'the pull request is already merged' : '',
     input.archived ? 'the corner is closed' : '',
-    input.mergeability === 'dirty' ? 'the pull request has merge conflicts' : '',
-    input.checks !== 'passed' && !(input.mergeability === 'dirty' && input.checks === 'pending')
-      ? `checks are ${input.checks}${input.failedCheckNames?.length ? ` (${input.failedCheckNames.join(', ')})` : ''}`
+    input.checks !== 'passed'
+      ? input.mergeability === 'dirty' && input.checks === 'pending'
+        ? 'the pull request has merge conflicts'
+        : `checks are ${input.checks}${input.failedCheckNames?.length ? ` (${input.failedCheckNames.join(', ')})` : ''}`
       : '',
     !input.reviewerExists || input.approved ? '' : 'no yes on this head',
     input.held
