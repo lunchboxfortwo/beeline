@@ -123,3 +123,12 @@ The mutation suite plants a second reconnect and timer and requires both to fail
 TYPECHECK runs that suite.
 
 The `code.file-lines` rule caps every tracked `.ts`, `.tsx`, `.js` and `.mjs` file under `apps/`, `packages/`, `packages/scripts/` and `tools/` at 1,000 lines, including tests. Only exact generated paths declared in the rule are exempt. New files must meet the cap when staged; there is no oversized-file allowlist. `--base` rejects relaxing the cap, its scope or its generated exclusions. Split by existing domain boundaries while preserving behavior.
+
+## Module simplicity and coupling ceilings
+
+`packages/scripts/architecture-module-simplicity.mjs` runs inside `packages/scripts/check-architecture.mjs` against all non-test production source files under `apps/`, `packages/`, and `apps/mobile/tools/` (excluding `.d.ts`, test/fixture/build directories, and the `code.file-lines` generated exclusions):
+
+- **600-line ceiling + statement ratchet:** New and `<= 600`-line production modules cannot exceed `600` lines. Legacy modules above `600` lines recorded in `docs/architecture/module-simplicity-baseline.json` cannot grow in line count or total non-block statements above `min(baseline, baseActual)` when `--base` is provided, preventing whitespace or comment shaving from hiding added logic.
+- **Anti-cramming:** Putting two or more non-empty sibling statements on the same line inside a `SourceFile`, `Block`, `CaseClause`, or `DefaultClause` fails (`maxCrammedLines: 0` default; single-line `if (cond) return x;` guards remain allowed).
+- **State and input-coupling caps:** Modules cannot exceed `12` React stateful/effect hook calls (`useState`, `useReducer`, `useEffect`, `useLayoutEffect`), and functions/methods/arrows/components cannot exceed `16` input properties (the maximum across positional parameters, destructured parameter bindings, inline or same-file parameter type properties, and distinct body property accesses/destructurings of a parameter).
+- **One-way baseline ratchet:** `docs/architecture/module-simplicity-baseline.json` records only legacy metrics above the defaults. Shrinking or deleting legacy code passes without editing the baseline; `--base` hard-fails CI if the baseline is deleted, if a new file is added to it, or if any ceiling is raised.
