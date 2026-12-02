@@ -26,21 +26,54 @@ import { isAgentTurnActive } from './agent-presence';
 import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
 import { resetClientState } from '@/sync/client-reset';
 
-vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
+vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} } }));
+vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
+vi.mock('expo-router', () => ({ router: { push: () => {} } }));
+vi.mock('expo-haptics', () => ({ notificationAsync: vi.fn(), NotificationFeedbackType: {} }));
 vi.mock('react-native-keyboard-controller', () => ({
   useKeyboardState: () => 0,
   useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }),
 }));
 vi.mock('react-native-reanimated', () => ({ useAnimatedStyle: (fn: () => unknown) => fn() }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
+vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: () => {} }));
 vi.mock('../app/(app)/beeline/chat/send-confirmation', () => ({
+  useSendConfirmationState: () => ({ pendingAck: null, setPendingAck: () => {}, receivedSteer: null, setReceivedSteer: () => {} }),
   useSendConfirmationReceipts: () => undefined,
 }));
 vi.mock('@/sync/transport/monolith-operation', () => ({
   monolithPhoneOperation: vi.fn(),
   phoneOperationFailureReason: vi.fn(),
 }));
-import { useChatTurnPresentation } from '../app/(app)/beeline/chat/useChatTurnPresentation';
+vi.mock('@/buzz/room-send-frame', () => ({
+  useRoomSendFrame: () => ({ frame: { optimistic: [] }, append: () => {}, reconcile: () => {}, remove: () => {}, clear: () => {} }),
+}));
+vi.mock('@/buzz/use-new-message-control', () => ({
+  useUnreadLineControl: () => ({ dividerMessageId: null, retire: () => {} }),
+  useNewMessageControl: () => ({ unreadCount: 0, newestJumpDiscShown: false, hasObservedVisibility: false, observeTailPinned: () => {}, observeVisibleMessages: () => {} }),
+}));
+vi.mock('@/buzz/use-room-corners', () => ({ useCornerHeaderItem: () => undefined }));
+vi.mock('@/buzz/room-corner-store', () => ({ useRoomCornerRecord: () => null, findRoomCornerRow: () => undefined }));
+vi.mock('@/buzz/work-board-store', () => ({ useRecordedWorkItem: () => null }));
+vi.mock('@/buzz/use-artifact-return', () => ({ useArtifactReturn: () => () => {} }));
+vi.mock('@/buzz/artifact-viewport', () => ({ observeArtifactRows: () => {} }));
+vi.mock('@/ui/shell/panel', () => ({ openPlace: () => {} }));
+vi.mock('@/ui/screens/thread/ThreadHeader', () => ({ ThreadTitleBlock: () => null }));
+vi.mock('@/ui/screens/thread/useTitleBlockVisibility', () => ({
+  useTitleBlockVisibility: () => ({ collapsed: false, expand: () => {}, barRef: { current: null }, onBarLayout: () => {} }),
+}));
+vi.mock('@/components/buzz/Ledger', () => ({ LedgerHistoryLine: () => null }));
+vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({ TranscriptLine: () => null }));
+vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCard: () => null }));
+vi.mock('../app/(app)/beeline/chat/chat-surface-values', () => ({
+  INITIAL_CORNER_MESSAGE_WINDOW: 30,
+  INITIAL_MESSAGE_WINDOW: 30,
+  PHONE_FIRST_RENDER_ROWS: 16,
+  TAIL_PIN_THRESHOLD: 32,
+  knownAgentPubkeysFor: () => new Set(),
+}));
+import { useChatWindowOwner } from '../app/(app)/beeline/chat/useChatWindowOwner';
+import type { ChatRoomOwner } from '../app/(app)/beeline/chat/useChatRoomOwner';
 
 const W = '11111111-1111-4111-8111-111111111111',
   R = '22222222-2222-4222-8222-222222222222';
@@ -166,32 +199,46 @@ it('settles both chat-specific status lines through receipts, reordered live rea
     const no = () => {};
     function Harness() {
       const view = useSyncExternalStore(subscribe, snapshot);
-      const markers = view.latestAgentTurns;
-      const args = {
-        visibleMessages: [],
-        pendingAck: null,
-        agentTurnMarkers: markers,
-        setPendingAck: no,
-        receivedSteer: null,
-        activeAgentTurn: markers.find(isAgentTurnActive),
-        setReceivedSteer: no,
-        isCorner: false,
-        roomSurface: view,
-        viewerPubkey: H,
-        conversationIdentities: new Map(view.members.map((member) => [member.identity.pubkey, member.identity])),
-        agentByPubkey: new Map(),
+      const room = {
         decodedId: R,
-        readRoom: no,
+        isDesktop: false,
         desktopExperience: false,
-        setDesktopDeliveryState: no,
-        agentPresences: {},
-        setPresenceNow: no,
+        isCorner: false,
+        isDirectMessage: false,
+        isReadOnlyDirectMessage: false,
+        isArchived: false,
+        viewerIsAgent: false,
+        viewerPubkey: H,
+        userPubkey: H,
+        cacheViewerPubkey: H,
+        roomSurface: view,
+        roomClient: null,
+        messageRecordScope: null,
+        serverTailRows: [],
+        liveOverlays: [],
+        liveDraftStore: { subscribeCommit: () => no },
+        outbox: { current: () => null },
+        firstUnreadMessageId: null,
+        messageAnchorId: '',
+        resolvedChannelName: view.room.name,
+        parentChannelId: undefined,
+        channelKind: 'room',
+        directMessage: null,
+        directMessageListItem: null,
+        workspaceRoster: null,
+        heartbeatPresences: {},
         presenceNow: 0,
-        residentMessages: [],
-      };
-      const result = useChatTurnPresentation(
-        args as unknown as Parameters<typeof useChatTurnPresentation>[0],
-      );
+        setPresenceNow: no,
+        allowOlderHistoryRef: { current: false },
+        canManageWorkspace: false,
+        voice: { call: null },
+        readRoom: no,
+        advanceReadCursor: no,
+        isFocused: () => true,
+        participantPickerVisible: false,
+      } as unknown as ChatRoomOwner;
+      const bindingsRef = React.useRef({} as any);
+      const result = useChatWindowOwner({ room, bindingsRef });
       return React.createElement(
         'status',
         null,

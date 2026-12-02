@@ -5,7 +5,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 
 vi.mock('./chat-surface-values', () => ({ NO_SELECTED_MENTIONS: new Map(), COMPOSER_MIN_HEIGHT: 26 }));
-vi.mock('react-native', () => ({ TextInput: 'input', Platform: { OS: 'ios' } }));
+vi.mock('react-native', () => ({ TextInput: 'input', Platform: { OS: 'ios' }, AccessibilityInfo: { announceForAccessibility: vi.fn() } }));
+vi.mock('expo-haptics', () => ({ selectionAsync: vi.fn(), notificationAsync: vi.fn(), NotificationFeedbackType: {} }));
+vi.mock('@/buzz/chat-list-store', () => ({ readChatList: vi.fn() }));
+vi.mock('@/buzz/room-store', () => ({ roomMessageRecord: vi.fn() }));
+vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn(), phoneOperationFailureReason: vi.fn() }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn() }));
 vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
@@ -16,7 +20,8 @@ vi.mock('@/buzz/viewer-conversation', () => ({
   removeViewerConversation: vi.fn(),
 }));
 
-import { useChatComposerSend } from './useChatComposerSend';
+import { sendChatMessage } from './chat-send';
+import type { ChatComposerActionState } from './chat-composer-actions';
 import { useSendConfirmationState } from './send-confirmation';
 
 describe('useChatComposerSend zero-stall immediate dispatch', () => {
@@ -66,7 +71,7 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       },
     };
     const no = () => undefined;
-    let send!: ReturnType<typeof useChatComposerSend>['handleSend'];
+    let send!: () => ReturnType<typeof sendChatMessage>;
 
     function Harness() {
       const confirmation = useSendConfirmationState();
@@ -135,7 +140,7 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       replyTargetForMessage: no,
       setCornerProposalAction: no,
     };
-      ({ handleSend: send } = useChatComposerSend(args as unknown as Parameters<typeof useChatComposerSend>[0]));
+      send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as ChatComposerActionState);
       return null;
     }
 

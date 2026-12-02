@@ -232,7 +232,45 @@ vi.mock('@/app/(app)/beeline/chat/RoomMessageVariants', async () => {
     TargetBranchProposalCard: () => null, WritePermissionCard: () => null,
   };
 });
-import { useChatTranscriptRenderer } from '@/app/(app)/beeline/chat/useChatTranscriptRenderer';
+vi.mock('@/components/buzz/RoomReviewerActions', () => ({ RoomReviewerAutoMergeNotice: () => null, RoomReviewerSurfaceNotice: () => null }));
+vi.mock('@/components/buzz/EmptyLedgerState', () => ({ EmptyLedgerState: () => null, cornerNeedsStarter: () => false }));
+import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
+import {
+  buildMessagePresentation,
+  buildPendingMessageContext,
+  renderTranscriptMessage,
+  resolvePillIdentityFor,
+} from '@/app/(app)/beeline/chat/ChatTranscriptRow';
+
+function useTestTranscriptRenderer(args: any) {
+  const knownAgents = new Set<string>(args.agentByPubkey?.keys?.() ?? []);
+  const resolvePillIdentity = (id: string, name: string, kind?: 'human' | 'agent') =>
+    resolvePillIdentityFor(id, name, kind, args.agentByPubkey ?? new Map(), args.personProfileByPubkey ?? new Map());
+  const failureGroups = messageFailureGroups(args.visibleMessages ?? [], args.outbox?.states);
+  const room = {
+    ...args,
+    outbox: {
+      states: args.outbox?.states ?? new Map(),
+      failedIds: args.failedOutboxIds ?? new Set(),
+      retry: args.outbox?.retry ?? (() => {}),
+      dismiss: args.outbox?.dismiss ?? (() => {}),
+    },
+  };
+  const win = { ...args, visibleMessageById: args.visibleMessageById ?? new Map() };
+  const renderItem = useRoomMessageRenderItem({
+    render: (item, ctx) => renderTranscriptMessage(item, ctx, room, win, { ...args, resolvePillIdentity }),
+    presentationForMessage: (item) =>
+      buildMessagePresentation(item, room, win, failureGroups, args.cornerProposalAction ?? null),
+    pendingContext: (item) => buildPendingMessageContext(item, args.visibleMessages ?? [], knownAgents),
+    continuedIds: args.continuedAttributionIds ?? new Set(),
+    precedingMessageById: args.immediatelyPrecedingVisibleMessageById ?? new Map(),
+    messageById: args.visibleMessageById ?? new Map(),
+    firstNewMessageId: args.firstNewMessageId ?? null,
+    arrivalFlashMessageId: args.arrivalFlashMessageId ?? null,
+    sourceLandingFlashMessageId: args.sourceLandingFlashMessageId ?? null,
+  });
+  return { renderItem };
+}
 import { displayRoomMessage } from '@/buzz/room-view-presentation';
 import { foldTranscriptRows } from '@/buzz/room-message-store';
 import { newestVisibleMessageId } from '@/buzz/read-cursor-advance';
@@ -254,7 +292,7 @@ it.each([false, true])('UAR-1 chat renders person-facing report text immediately
   function Harness({ kind }: { kind: 'human' | 'agent' | undefined }) {
     const {
     renderItem: render,
-  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
+  } = useTestTranscriptRenderer(args);
     return render({ item: message(kind) });
   }
   let tree: any;
@@ -328,7 +366,7 @@ function TranscriptFixture({ rows, desktop, openCorner = vi.fn() }: {
   };
   const {
     renderItem: render,
-  } = useChatTranscriptRenderer(args as unknown as Parameters<typeof useChatTranscriptRenderer>[0]);
+  } = useTestTranscriptRenderer(args);
   return <>{(desktop ? rows : [...rows].reverse()).map(row => <React.Fragment key={row.id}>{render({ item: row })}</React.Fragment>)}</>;
 }
 

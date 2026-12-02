@@ -6,6 +6,9 @@ import type {RoomRosterParticipant} from '@/buzz/room-participants';
 import { AGENT_PRESENCE_DORMANT_MS } from '@/buzz/agent-presence';
 import {mergeAgentPresenceBatch,type RoomAgentPresence} from '@/buzz/agent-presence';
 
+vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+vi.mock('react-native-keyboard-controller', () => ({ useKeyboardState: () => false }));
+vi.mock('./ChatSurfaceComposer', () => ({ ChatSurfaceComposer: () => null }));
 vi.mock('@/sync/transport',()=>({MonolithRigTransport:vi.fn()}));
 vi.mock('@/auth/buzz-identity-storage',()=>({loadBuzzIdentity:vi.fn()}));
 vi.mock('expo-haptics',()=>({selectionAsync:vi.fn(),notificationAsync:vi.fn()}));
@@ -28,24 +31,24 @@ vi.mock('./chat-surface-values',()=>({
   CHANNEL_MENTION_OPTION:{pubkey:'@channel',name:'Everyone',handle:'channel',kind:'agent'},
   SYSTEM_MENTION_OPTION:{pubkey:'@system',name:'System',handle:'system',kind:'agent'},
 }));
-import {useComposerMenus} from './useChatComposerSuggestions';
-import {useChatComposerCommandController} from './useChatComposerCommandController';
-import {useChatRoster} from './useChatRoster';
+import { useComposerMenus, useComposerCommandController } from './ChatComposerPane';
+import { deriveRoomRosterDetails, projectRoomRosterInputs } from './chat-roster';
 
 const claude:RoomRosterParticipant={pubkey:'b'.repeat(64),name:'Claude',handle:'claude',kind:'agent'};
 const observedAt=1000,now=observedAt*1000+2*AGENT_PRESENCE_DORMANT_MS;
 let tree:ReturnType<typeof create>;
 let current:ReturnType<typeof useComposerMenus>;
-let commands:ReturnType<typeof useChatComposerCommandController>;
+let commands:ReturnType<typeof useComposerCommandController>;
 const no=()=>undefined;
 function Composer({text='@claude',members=[claude],presences={},roomClient=null}:{text?:string;members?:RoomRosterParticipant[];presences?:Record<string,RoomAgentPresence>;roomClient?:object|null}){
   const room={room:{id:'room',workspaceId:'workspace'},members:members.map(member=>({
     identity:{pubkey:member.pubkey,kind:'agent',name:member.name,handle:member.handle},role:'member'})),
     latestAgentTurns:[],viewer:{permissions:{send:true}}};
+  const projected = projectRoomRosterInputs(room as never, new Map());
   const {
     roomParticipants: participants, describedRoomParticipants: described,
-  }=useChatRoster({
-    roomSurface: room as never, conversationIdentities: new Map(), durableMessages: [], resolvedChannelName: null, userPubkey: 'viewer', workspaceRoster: null, heartbeatPresences: presences,
+  }=deriveRoomRosterDetails({
+    ...projected, roomSurface: room as never, userPubkey: 'viewer', workspaceRoster: null, heartbeatPresences: presences,
   });
   const args={
     inputSelection: {start:text.length,end:text.length},
@@ -67,7 +70,7 @@ function Composer({text='@claude',members=[claude],presences={},roomClient=null}
     roomRepository: null,
   };
   current=useComposerMenus(args as unknown as Parameters<typeof useComposerMenus>[0]);
-  commands=useChatComposerCommandController({
+  commands=useComposerCommandController({
     roomParticipants:participants,inputText:text,decodedId:'room',viewerPubkey:'viewer',roomClient:null,
     activeCommunityId:'workspace',transport:null,setSessionTransport:no,
     replaceInputText:no,setComposerHeight:no,isCorner:false,isDirectMessage:false,

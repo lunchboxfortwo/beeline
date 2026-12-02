@@ -4,6 +4,7 @@ import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room-send-list';
 import { isScrollKey, type TranscriptLanding } from '@/buzz/transcript-landing';
+import type { PhoneOpeningLandingMachine } from '@/buzz/phone-transcript-scroll';
 import { StarPromptCard, type useStarPrompt } from '@/components/buzz/StarPromptCard';
 import type { TranscriptScrollController } from '@/buzz/transcript-scroll-controller';
 import type { TranscriptScrubberStore } from '@/buzz/use-transcript-scrubber';
@@ -51,8 +52,10 @@ type Props = {
   newMessageBadgeCount: number;
   newestJumpDiscShown: boolean;
   landAtNewestMessage: () => void;
-  /** Where the phone list lands on open, by row id (`useChatTranscriptLanding`). */
+  /** Where the phone list lands on open, by row id. */
   landing?: TranscriptLanding | null;
+  /** Shared phone opening-landing state machine from the phone scroll owner. */
+  openingLanding?: PhoneOpeningLandingMachine;
   /** The transcript's first (oldest) block: a thread's title block (header B). */
   leadBlock?: ReactNode;
 };
@@ -95,6 +98,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   newestJumpDiscShown,
   landAtNewestMessage,
   landing = null,
+  openingLanding,
   leadBlock,
 }: Props) {
   const { native, dismissMode } = chatKeyboardPlatform();
@@ -229,6 +233,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   preview={sendPreview}
                   pinTailOnLayout={pinTailOnLayout}
                   landing={landing}
+                  openingLanding={openingLanding}
                   onLayoutCommitted={handleLayoutCommitted}
                   testID="chat-messages"
                   ref={flatListRef}

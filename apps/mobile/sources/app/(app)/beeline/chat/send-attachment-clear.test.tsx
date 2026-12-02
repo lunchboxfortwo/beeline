@@ -6,7 +6,11 @@ import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import type { PickedChatAttachment } from '@/buzz/chat-attachment';
 import type { MessageReplyTarget } from '@/buzz/message-reply';
 vi.mock('./chat-surface-values', () => ({ NO_SELECTED_MENTIONS: new Map(), COMPOSER_MIN_HEIGHT: 26 }));
-vi.mock('react-native', () => ({ TextInput: 'input', Platform: { OS: 'web' } }));
+vi.mock('react-native', () => ({ TextInput: 'input', Platform: { OS: 'web' }, AccessibilityInfo: { announceForAccessibility: vi.fn() } }));
+vi.mock('expo-haptics', () => ({ selectionAsync: vi.fn(), notificationAsync: vi.fn(), NotificationFeedbackType: {} }));
+vi.mock('@/buzz/chat-list-store', () => ({ readChatList: vi.fn() }));
+vi.mock('@/buzz/room-store', () => ({ roomMessageRecord: vi.fn() }));
+vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn(), phoneOperationFailureReason: vi.fn() }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn() }));
 vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
@@ -17,7 +21,8 @@ vi.mock('@/buzz/host-scheduler', () => ({ yieldToNextPaint: async () => undefine
 vi.mock('expo-image-manipulator', () => ({ manipulateAsync: vi.fn(), SaveFormat: {} }));
 vi.mock('expo-file-system/legacy', () => ({ writeAsStringAsync: vi.fn(), EncodingType: {}, cacheDirectory: '' }));
 vi.mock('@/utils/readFileBytes', () => ({ readFileBytes: async () => new Uint8Array([1, 2, 3]) }));
-import { useChatComposerSend } from './useChatComposerSend';
+import { sendChatMessage } from './chat-send';
+import type { ChatComposerActionState } from './chat-composer-actions';
 import { useSendConfirmationState } from './send-confirmation';
 import { TextDraft } from '@/buzz/text-draft-store';
 import { createChatAttachmentUploader } from '@/buzz/chat-attachment';
@@ -39,7 +44,7 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
   const transport = { composeMessage: compose, composeReplyMessage: compose };
   const outbox = { enqueue: vi.fn(options.enqueue ?? (async (_event: unknown, _row: unknown) => undefined)), send: vi.fn(async () => ({})), get: () => undefined };
   const view = {} as {
-    send: ReturnType<typeof useChatComposerSend>['handleSend'];
+    send: () => ReturnType<typeof sendChatMessage>;
     messages: ChatDisplayMessage[];
     attachments: PickedChatAttachment[];
     replyTarget: MessageReplyTarget | null;
@@ -125,7 +130,7 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
       replyTargetForMessage: no,
       setCornerProposalAction: no,
     };
-    view.send = useChatComposerSend(args as unknown as Parameters<typeof useChatComposerSend>[0]).handleSend;
+    view.send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as ChatComposerActionState);
     Object.assign(view, { messages, attachments, replyTarget, input });
     return null;
   }
