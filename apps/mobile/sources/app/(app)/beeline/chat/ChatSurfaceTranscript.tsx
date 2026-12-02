@@ -6,6 +6,7 @@ import { RoomSendList, RoomSendPreview, type RoomSendListRef } from '@/buzz/room
 import { isScrollKey, type TranscriptLanding } from '@/buzz/transcript-landing';
 import type { PhoneOpeningLandingMachine } from '@/buzz/phone-transcript-scroll';
 import { StarPromptCard, type useStarPrompt } from '@/components/buzz/StarPromptCard';
+import { beginDesktopScrollbarDrag } from '@/buzz/transcript-scroll-adapters';
 import type { TranscriptScrollController } from '@/buzz/transcript-scroll-controller';
 import type { TranscriptPositions } from '@/buzz/transcript-positions';
 import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
@@ -149,6 +150,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   ref={setDesktopScrollNode as never}
                   {...{
                     onScroll: handleDesktopScroll,
+                    onMouseDownCapture: (event: React.MouseEvent<HTMLElement>) => beginDesktopScrollbarDrag(event, scrollController),
                     // A wheel, touch, or scroll-key input is the reader taking the list.
                     onWheel: () => scrollController.userScrolled(),
                     onTouchStart: (e: any) => { touchStartRef.current = touchPoint(e); },

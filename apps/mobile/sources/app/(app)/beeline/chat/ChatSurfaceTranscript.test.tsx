@@ -348,6 +348,33 @@ it('releases a held desktop landing on keyboard scroll keys and ignores non-scro
   expect(userScrolled).toHaveBeenCalledTimes(3);
 });
 
+it.each([0, 10])('recognizes only a desktop scrollbar press until mouseup (clientLeft %i)', clientLeft => {
+  const controller = createTranscriptScrollController({
+    list: () => null, rows: () => [], rowIndex: () => -1,
+  });
+  const owner = new EventTarget();
+  const scroller = {
+    clientLeft, clientWidth: 100, scrollHeight: 800, clientHeight: 400,
+    getBoundingClientRect: () => ({ left: 20 }), ownerDocument: { defaultView: owner },
+  };
+  const props = { desktopTranscript: true, transcriptMessages: [], scrollController: controller,
+    starPrompt: { prompt: null } } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+  const press = (x: number) => renderer.root.findByType('DesktopScroll').props.onMouseDownCapture({
+    currentTarget: scroller, target: scroller, button: 0, clientX: x,
+  });
+  const returnToTail = () => {
+    controller.observeTailPinned(false);
+    return controller.observeTailPinned(true);
+  };
+  press(70);
+  expect(returnToTail()).toBe(false);
+  press(clientLeft ? 25 : 125);
+  expect(returnToTail()).toBe(true);
+  owner.dispatchEvent(new Event('mouseup'));
+  expect(returnToTail()).toBe(false);
+});
+
 it('waits for first visibility and counts off-tail arrivals until the newest row is visible', () => {
   const row = (id: string): ChatDisplayMessage => ({ id, timestamp: 1, text: id, isUser: false });
   const old = row('old');
