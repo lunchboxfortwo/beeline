@@ -1,5 +1,6 @@
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { CommandRow } from './agent-command.js';
+import { cornerHumanRequesterSql } from './corner-opening.js';
 import type { SqlDatabase } from './database.js';
 
 type RequesterCommand = Pick<CommandRow, 'root_source_message_id'> & Partial<Pick<CommandRow, 'root_command_id'>>;
@@ -70,12 +71,43 @@ export async function resourceRequester(
   return requester ? { requester, source } : undefined;
 }
 
-/** Institutional reads retain the root's Workspace boundary for private orders too. */
+/** A server-generated lifecycle report can read for its recorded person. */
+async function lifecycleReportSource(
+  db: SqlDatabase, command: RequesterCommand & Pick<CommandRow, 'room_id'>,
+) {
+  if (!command.root_command_id) return undefined;
+  return (await db.query<RequesterSource>(
+    `SELECT author.id author_id,root.room_id,room.workspace_id,
+            COALESCE(root.private_payload->>'text','') text,false agent_order,false message_backed
+     FROM agent_commands root JOIN rooms room ON room.id=root.room_id
+     JOIN rooms execution ON execution.id=$3 AND execution.workspace_id=room.workspace_id
+     JOIN identities author ON author.id=CASE WHEN root.private_payload->>'authorId'=$4 THEN (
+       SELECT ${cornerHumanRequesterSql('origin.id')} FROM rooms origin
+       WHERE origin.id=CASE WHEN root.private_payload->>'fromRoomId'
+         ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+         THEN (root.private_payload->>'fromRoomId')::uuid END
+         AND origin.parent_id IS NOT NULL AND origin.workspace_id=room.workspace_id
+     ) ELSE root.private_payload->>'authorId' END
+       AND author.kind='human' AND author.id<>$4 AND NOT author.hidden_from_roster
+     WHERE root.id=$1 AND root.id=$2 AND root.root_command_id=root.id
+       AND root.root_source_message_id=root.id
+       AND root.source_message_id IS NULL AND root.parent_command_id IS NULL
+       AND root.reason IN ('report','corner_review_needed','corner_closed')
+       AND root.private_payload->>'kind'='lifecycle'`,
+    [command.root_command_id, command.root_source_message_id, command.room_id, SYSTEM_IDENTITY_ID],
+  )).rows[0];
+}
+
+/** Institutional reads retain the root's Workspace boundary. */
 export async function resourceReadAuthority(
   db: SqlDatabase, command: RequesterCommand & Pick<CommandRow, 'room_id'>,
 ) {
   const resolved = await resourceRequester(db, command);
-  if (!resolved || (!resolved.source.message_backed && !resolved.source.agent_order)) return undefined;
+  if (!resolved) {
+    const source = await lifecycleReportSource(db, command);
+    return source && { workspace_id: source.workspace_id, requester_identity_id: source.author_id, source };
+  }
+  if (!resolved.source.message_backed && !resolved.source.agent_order) return undefined;
   const room = (await db.query<{ workspace_id: string }>(
     'SELECT workspace_id FROM rooms WHERE id=$1', [command.room_id],
   )).rows[0];

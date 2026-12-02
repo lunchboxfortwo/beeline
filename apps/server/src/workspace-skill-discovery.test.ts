@@ -111,7 +111,13 @@ describe('saved skill index pushed with queued turns', () => {
   });
 
   it('rolls back a failed snapshot lookup and delivers the existing miss line with the request', async () => {
+    vi.stubEnv('OPENROUTER_EMBEDDING_API_KEY', '');
     const { member } = await scope.connected();
+    const seed = await scope.phone.execute('sendRoomMessage', { roomId: ROOM, text: 'Save an adapter procedure' }, USER);
+    await applySkillRevision(scope.db, { workspaceId: WORKSPACE, sourceRoomId: ROOM,
+      slug: 'snapshot-failure', description: 'Pick an adapter', markdown: 'Check the plug type.',
+      kind: 'procedure', sourceMessageIds: [seed.messageId] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(recall, 'getInstitutionalContext').mockImplementation(async db => {
       await db.query('SELECT 1/0');
       throw new Error('unreachable');
@@ -122,6 +128,9 @@ describe('saved skill index pushed with queued turns', () => {
     expect(command.source.institutionalContext).toBe(queuedContext.INSTITUTIONAL_CONTEXT_MISSED_TEXT);
     expect(itemPrompt(command, { names: new Map() })).toContain(queuedContext.INSTITUTIONAL_CONTEXT_MISSED_TEXT);
     expect((await scope.db.query('SELECT state FROM agent_commands WHERE id=$1', [command.id])).rows[0]?.state).toBe('pending');
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('queued context did not load'), expect.stringContaining('division by zero'),
+    );
   });
 
   it('measures the added snapshot work on twenty queued fixture requests', async () => {
