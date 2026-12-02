@@ -81,7 +81,10 @@ try {
   const outcome = await runner.run({ roomId: 'proof', argv });
   console.log(JSON.stringify(outcome));
   assert.equal(outcome.exitCode, 0, outcome.output);
-  if (native) assert(wrapped.args.includes('--tmp-overlay'));
+  if (native) {
+    assert(wrapped.args.includes('--tmp-overlay'));
+    assert(!wrapped.args.includes(bwrapPath));
+  }
   assert.equal(await readFile(join(scratch, 'ran'), 'utf8'), 'ok');
   assert.equal(await readFile(ambient, 'utf8'), 'synthetic credential');
 } finally {

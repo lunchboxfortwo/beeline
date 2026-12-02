@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { basename, dirname, relative, resolve } from 'node:path';
 import type { SandboxMountPlan } from './bwrap-sandbox.js';
 import { preparePrivateSocketDirectorySync } from './local-socket.js';
+import { onEnd } from './wait.js';
 
 export function normalize(paths: Array<string | undefined>): string[] {
   return [...new Set(paths.flatMap(path => path ? [resolve(path)] : []))].sort();
@@ -48,16 +49,18 @@ exec "$@"`;
 
 const OVERLAY_CAPABILITIES = [
   '--unshare-user', '--uid', '0', '--gid', '0',
-  ...['CAP_SYS_ADMIN', 'CAP_DAC_OVERRIDE', 'CAP_SETFCAP'].flatMap(cap => ['--cap-add', cap]),
+  '--cap-add', 'CAP_SYS_ADMIN',
+  '--cap-add', 'CAP_DAC_OVERRIDE',
+  '--cap-add', 'CAP_SETFCAP',
 ];
 const MOUNTPOINT_NAMESPACE = ['--bind', '/', '/', '--dev-bind', '/dev', '/dev', '--tmpfs', '/dev/shm'];
 const BOOTSTRAP_COMMAND = ['--die-with-parent', '--', 'sh', '-c', MOUNTPOINT_BOOTSTRAP, 'beeline-mountpoints'];
 const MOUNTPOINT_PROBE_PARENT = '/dev/shm/beeline-mountpoint-probe';
-const SCRATCH_MOUNTPOINTS = '/dev/shm/beeline-scratch-mountpoints';
 const maskMountSupport = new Map<string, boolean>();
+let scratchStaging: string | undefined;
 
 function supportsMaskMounts(bwrapPath: string, mode: 'native' | 'outer'): boolean {
-  const key = JSON.stringify([bwrapPath, mode]);
+  const key = mode + bwrapPath;
   const cached = maskMountSupport.get(key);
   if (cached !== undefined) return cached;
   const args = mode === 'native' ? ['--help'] : [
@@ -85,6 +88,7 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
   command: string;
   args?: string[];
 }): WrappedCommand {
+  const { userBus, scratchAlias: plannedScratch } = plan;
   const overlays = plan.overlays ?? [];
   const missingPaths = plan.masks.filter(mask => mask.create).map(mask => mask.path);
   const mountpointParents = missingPaths.map(path => {
@@ -92,7 +96,7 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
     while (!lstatSync(parent, { throwIfNoEntry: false })) parent = dirname(parent);
     return parent;
   });
-  if (plan.scratchAlias) mountpointParents.push(dirname(plan.scratchAlias.path));
+  if (plannedScratch) mountpointParents.push(dirname(plannedScratch.path));
   const parents = normalize(mountpointParents).filter((parent, _index, all) => !all.some(other =>
     other !== parent && parent.startsWith(`${other}/`)));
   // Keep the private root, /tmp and /dev mounts and the session's /proc.
@@ -101,7 +105,7 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
     supportsMaskMounts(bwrapPath, 'native');
   const skipMountpoints = parents.length > 0 && !nativeMaskMounts &&
     !supportsMaskMounts(bwrapPath, 'outer');
-  const scratchAlias = skipMountpoints ? undefined : plan.scratchAlias;
+  const scratchAlias = skipMountpoints ? undefined : plannedScratch;
   let masks = plan.masks;
   if (skipMountpoints) {
     const skipped: string[] = [];
@@ -113,13 +117,13 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
       skipped.push(mask.path);
       return [];
     });
-    if (plan.scratchAlias) skipped.push(plan.scratchAlias.path);
+    if (plannedScratch) skipped.push(plannedScratch.path);
     if (skipped.length) console.warn(`[body] sandbox skipped mountpoints ${JSON.stringify(skipped)}`);
   }
   const scratchParent = scratchAlias && parents.find(parent => scratchAlias.path.startsWith(`${parent}/`));
   const args = [
     // sd_bus rejects peers whose PID cannot be resolved in its namespace.
-    ...(plan.userBus ? [] : ['--unshare-pid']),
+    ...(userBus ? [] : ['--unshare-pid']),
     // Overlay setup needs namespace root. SETFCAP permits remapping that UID
     // in the inner namespace, which drops all capabilities before the command.
     ...(overlays.length ? OVERLAY_CAPABILITIES : []),
@@ -138,7 +142,18 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
   if (nativeMaskMounts) {
     for (const parent of parents) {
       args.push('--overlay-src', parent);
-      if (parent === scratchParent) args.push('--overlay-src', SCRATCH_MOUNTPOINTS);
+      if (parent === scratchParent && scratchAlias) {
+        // A directory in the top layer shadows the host symlink. The sandbox
+        // gets a different /tmp, and only the real scratch bind is writable.
+        if (!scratchStaging) {
+          const staging = mkdtempSync('/tmp/beeline-mountpoints-');
+          onEnd(process, ['exit'], () => rmSync(staging, { recursive: true, force: true }));
+          scratchStaging = staging;
+        }
+        const stage = resolve(scratchStaging, basename(scratchAlias.path));
+        mkdirSync(resolve(stage, relative(parent, scratchAlias.path)), { recursive: true });
+        args.push('--overlay-src', stage);
+      }
       args.push('--tmp-overlay', parent);
     }
   }
@@ -156,10 +171,10 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
   for (const path of hostSocketDirs) args.push('--ro-bind-try', path, path);
   for (const binding of plan.ownerPaths ?? [])
     args.push(binding.writable ? '--bind-try' : '--ro-bind-try', binding.path, binding.path);
-  if (plan.userBus) {
-    args.push('--bind', plan.userBus, plan.userBus,
-      '--setenv', 'XDG_RUNTIME_DIR', plan.userBus,
-      '--setenv', 'DBUS_SESSION_BUS_ADDRESS', `unix:path=${plan.userBus}/bus`);
+  if (userBus) {
+    args.push('--bind', userBus, userBus,
+      '--setenv', 'XDG_RUNTIME_DIR', userBus,
+      '--setenv', 'DBUS_SESSION_BUS_ADDRESS', `unix:path=${userBus}/bus`);
   }
   // Credential masks: applied after the ro-bind they override and before the
   // writable binds a deliberate harness-state bind would win with. A masked
@@ -177,9 +192,8 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
   for (const path of plan.writable) args.push('--bind-try', path, path);
   if (scratchAlias) args.push('--bind', scratchAlias.source, scratchAlias.path);
   for (const path of plan.sealed ?? []) args.push('--ro-bind', path, path);
-  args.push('--chdir', cwd);
   // The sandbox must not outlive the daemon that owns the session.
-  args.push('--die-with-parent');
+  args.push('--chdir', cwd, '--die-with-parent');
   const unprivilegedUser = () => [
     '--unshare-user', '--uid', String(process.getuid!()), '--gid', String(process.getgid!()), '--cap-drop', 'ALL',
   ];
@@ -192,15 +206,6 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
       bwrapPath, ...unprivilegedUser(), '--bind', '/', '/', '--dev-bind', '/dev', '/dev', '--', command, ...commandArgs);
   } else {
     args.push('--', command, ...commandArgs);
-  }
-  if (nativeMaskMounts && scratchAlias && scratchParent) {
-    // Bubblewrap follows symlink destinations. Stage a directory above the
-    // host link in the overlay, then bind the real scratch inode onto it.
-    return { command: bwrapPath, args: [
-      ...MOUNTPOINT_NAMESPACE,
-      '--dir', resolve(SCRATCH_MOUNTPOINTS, relative(scratchParent, scratchAlias.path)),
-      '--die-with-parent', '--', bwrapPath, ...args,
-    ] };
   }
   if (!parents.length || nativeMaskMounts || skipMountpoints) return { command: bwrapPath, args };
   // Writable grants and private state must bind the host inode, rather than

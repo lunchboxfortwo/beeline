@@ -121,6 +121,7 @@ it.each(['native', 'outer', 'fallback'] as const)('builds %s argv with existing 
     expect(argv).toContain(`--bind-try\n${scratch.source}\n${scratch.source}\n`);
     expect(command.args.includes('--tmp-overlay')).toBe(mode === 'native');
     expect(command.args.includes('beeline-mountpoints')).toBe(mode === 'outer');
+    if (mode === 'native') expect(command.args).not.toContain(bwrapPath);
     expect(command.args.includes(scratch.path)).toBe(mode !== 'fallback');
     expect(argv.includes(`--tmpfs\n${missing}\n`)).toBe(mode !== 'fallback');
     if (mode === 'fallback') {
