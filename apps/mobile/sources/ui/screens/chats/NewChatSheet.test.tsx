@@ -118,6 +118,15 @@ it('switches the list header to a search field with Unread and Pinned chips', ()
   expect(search).toEqual(CLOSED_SEARCH);
 });
 
+it('draws the Chats header New chat plus across the same viewBox extents as Search', () => {
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(<ChatListHeader workspaceName="Beeline Work" onNew={vi.fn()} />); });
+
+  const plus = byTestID(tree, 'new-chat').find((node: any) => node.type === 'Svg');
+  expect(plus.props).toMatchObject({ width: 20, height: 20, viewBox: '0 0 24 24', strokeWidth: 1.7 });
+  expect(plus.find((node: any) => node.type === 'Path').props.d).toBe('M3 12h18M12 3v18');
+});
+
 it('shows repository candidate owner photos and favicon fallbacks in New chat', () => {
   const candidates = [
     { key: 'github:1', name: 'Beeline-Work/beeline', avatarUrl: 'https://avatars.githubusercontent.com/u/42', faviconUrl: 'https://github.githubassets.com/favicons/favicon.png' },
