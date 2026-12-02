@@ -6,16 +6,16 @@ import { PGlite, type PGliteInterface, type Transaction } from '@electric-sql/pg
 import { generateKeypair, nip98AuthHeader, signEvent, type Keypair } from '@beeline/nostr';
 import { exportJWK, generateKeyPair, SignJWT, type JWK, type KeyLike } from 'jose';
 import { afterEach, beforeEach, expect } from 'vitest';
-import { OidcClient } from '../../../apps/auth/src/oidc.js';
-import { GitHubAppClient, GitHubOAuthClient, type GitHubOrganizationMembership } from '../../../apps/auth/src/github.js';
-import { OIDC_BIND_KIND, OIDC_BIND_MARKER } from '../../../apps/auth/src/protocol.js';
-import { buildAuthServer, type AuthTenant } from '../../../apps/auth/src/server.js';
+import { OidcClient } from '../../../apps/server/src/auth/oidc.js';
+import { GitHubAppClient, GitHubOAuthClient, type GitHubOrganizationMembership } from '../../../apps/server/src/auth/github.js';
+import { OIDC_BIND_KIND, OIDC_BIND_MARKER } from '../../../apps/server/src/auth/protocol.js';
+import { buildAuthServer, type AuthTenant } from '../../../apps/server/src/auth/server.js';
 import {
   AuthStore,
   type SqlExecutor,
   type SqlResult,
   type TransactionalDatabase,
-} from '../../../apps/auth/src/store.js';
+} from '../../../apps/server/src/auth/store.js';
 import type { QueryResultRow } from 'pg';
 import type { FastifyInstance } from 'fastify';
 
@@ -284,16 +284,7 @@ export const state: {
   githubRepositoryListError: Error | undefined;
   githubInstallationAccess: boolean | Error;
   githubRepositoryLookup: { id: number; fullName: string } | undefined;
-  roomTokenAuthority: NonNullable<
-    Parameters<typeof buildAuthServer>[0]['authorizeGitHubRoomToken']
-  >;
-  roomTokenMint:
-    | {
-        installationId: number;
-        repositoryIds?: readonly number[];
-        permissions?: Readonly<Record<string, string>>;
-      }
-    | undefined;
+  installationLookupToken?: string;
   agentPairingClaim: NonNullable<Parameters<typeof buildAuthServer>[0]['claimAgentPairingCode']>;
   agentConnectRename: NonNullable<Parameters<typeof buildAuthServer>[0]['renameConnectedAgent']>;
   agentConnectFinish: NonNullable<
@@ -314,8 +305,6 @@ export const state: {
   githubRepositoryListError: undefined,
   githubInstallationAccess: true,
   githubRepositoryLookup: undefined,
-  roomTokenAuthority: async () => ({ authorized: false, reason: 'agent_not_room_member' }),
-  roomTokenMint: undefined,
   agentPairingClaim: async () => ({ status: 'not_found' }),
   agentConnectRename: async () => ({ status: 'not_found' }),
   agentConnectFinish: async () => ({ status: 'not_found' }),
@@ -344,11 +333,7 @@ export function useAuthServerFixture(options: {onFunnelAuth?: (input:FunnelAuthO
     state.githubRepositoryListError = undefined;
     state.githubInstallationAccess = true;
     state.githubRepositoryLookup = undefined;
-    state.roomTokenAuthority = async () => ({
-      authorized: false,
-      reason: 'agent_not_room_member',
-    });
-    state.roomTokenMint = undefined;
+    state.installationLookupToken = undefined;
     state.agentPairingClaim = async () => ({ status: 'not_found' });
     state.agentConnectRename = async () => ({ status: 'not_found' });
     state.agentConnectFinish = async () => ({ status: 'not_found' });
@@ -430,7 +415,8 @@ export function useAuthServerFixture(options: {onFunnelAuth?: (input:FunnelAuthO
               },
             }));
           },
-          userCanAccessInstallation: async () => {
+          userCanAccessInstallation: async (token: string) => {
+            state.installationLookupToken = token;
             if (state.githubInstallationAccess instanceof Error)
               throw state.githubInstallationAccess;
             return state.githubInstallationAccess;
@@ -460,21 +446,10 @@ export function useAuthServerFixture(options: {onFunnelAuth?: (input:FunnelAuthO
               },
             ];
           },
-          installationToken: async (
-            installationId: number,
-            options: {
-              repositoryIds?: readonly number[];
-              permissions?: Readonly<Record<string, string>>;
-            } = {},
-          ) => {
-            state.roomTokenMint = { installationId, ...options };
-            return { token: 'room-installation-token', expiresAt: '2030-01-01T00:00:00Z' };
-          },
+
         } as unknown as GitHubAppClient,
-        webhookSecret: 'webhook-secret',
       },
       tenants: [alphaTenant, betaTenant],
-      authorizeGitHubRoomToken: (tenant, input) => state.roomTokenAuthority(tenant, input),
       claimAgentPairingCode: (input) => state.agentPairingClaim(input),
       renameConnectedAgent: (input) => state.agentConnectRename(input),
       finishAgentConnectPairing: (input) => state.agentConnectFinish(input),

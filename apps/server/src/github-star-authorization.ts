@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { GITHUB_IDENTITY_AUDIENCE } from '@beeline/auth/github';
+import { GITHUB_IDENTITY_AUDIENCE } from './auth/github.js';
 import { challenge, hash, type GitHubOperations } from './github-operations.js';
 import { STAR_PROMPT_REPOSITORY } from './github-star-prompt.js';
 import { githubProviderKey } from './providers/index.js';

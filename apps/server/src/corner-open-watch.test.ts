@@ -7,7 +7,7 @@ import { HelperDaemonService as DaemonService } from './test-fixtures/helper-dae
 import { GitHubOperations } from './github-operations.js';
 import { LiveHub } from './live.js';
 import { readAgentCommands } from './agent-command.js';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 
 /**
  * open_thread watches the new corner for `merged` on the opener's behalf, and

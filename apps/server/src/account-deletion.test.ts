@@ -24,7 +24,7 @@ import {
 } from '@beeline/api-contract/system-identity';
 import { REVIEW_WORKSPACE_ID } from './review-proof-fixture.js';
 import { REVIEW_IDENTITY_ID, ReviewAccess } from './review-access.js';
-import { AuthStore, type TransactionalDatabase } from '@beeline/auth/store';
+import { AuthStore, type TransactionalDatabase } from './auth/store.js';
 import type { ComposioApps } from './composio-apps.js';
 
 // sha256('github:owner') — the same derivation TokenAuth.exchangeGitHubOidc

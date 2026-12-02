@@ -8,7 +8,7 @@ import { HelperDaemonService as DaemonService } from './test-fixtures/helper-dae
 import { LiveHub } from './live.js';
 import { PushDeliveryLoop } from './background.js';
 import { GitHubOperations } from './github-operations.js';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { createAgentCommand } from './agent-command.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { ensureSystemIdentity } from './system-line.js';

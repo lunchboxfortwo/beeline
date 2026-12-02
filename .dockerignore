@@ -12,12 +12,6 @@ apps/infra/*
 !apps/site
 apps/site/*
 !apps/site/install.sh
-!apps/auth
-apps/auth/*
-!apps/auth/package.json
-!apps/auth/tsconfig.json
-!apps/auth/src
-!apps/auth/src/**
 !apps/body
 apps/body/*
 !apps/body/package.json

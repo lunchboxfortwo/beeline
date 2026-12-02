@@ -1,4 +1,4 @@
-import { GitHubHttpError, type GitHubAppClient } from '@beeline/auth/github';
+import { GitHubHttpError, type GitHubAppClient } from './auth/github.js';
 import type { SqlDatabase } from './database.js';
 import type { FeedbackPullRequests } from './feedback.js';
 

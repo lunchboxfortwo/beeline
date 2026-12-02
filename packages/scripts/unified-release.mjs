@@ -20,7 +20,6 @@ export const SERVER_CANARY_SAMPLES = SERVER_CANARY_WINDOW_SECONDS / SERVER_CANAR
 // rather than in scattered workflow conditionals.
 export const COMPONENT_PATH_RULES = [
   { prefix: 'apps/server/', components: ['server'] },
-  { prefix: 'apps/auth/', components: ['server'] },
   { prefix: 'apps/body/', components: ['helper'] },
   { prefix: 'packages/usebeeline/', components: ['helper'] },
   // Desktop bundles the Expo web export and its shared packages. Every

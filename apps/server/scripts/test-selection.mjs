@@ -15,6 +15,9 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readsSourceText, serverTestFiles, sourceTextTests } from './source-text-readers.mjs';
+
+export { readsSourceText, serverTestFiles, sourceTextTests };
 
 export const MAP_VERSION = 2;
 // A map older than this, or this many commits behind, is too stale to trust.
@@ -65,93 +68,9 @@ export function scriptsOnlyChange(before, after) {
   }
 }
 
-// ---- Tests that read source code as text -----------------------------------
-
-const readCalls = new Set(['readFileSync', 'readFile', 'readdirSync', 'readdir', 'globSync', 'glob', 'opendirSync', 'opendir']);
-
-function moduleSpecifier(ts, node) {
-  const parent = node.parent;
-  if (!parent) return false;
-  if ((ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node) return true;
-  if (ts.isExternalModuleReference(parent)) return true;
-  if (ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent)) return true;
-  if (ts.isCallExpression(parent) && parent.arguments[0] === node) {
-    const callee = parent.expression.getText();
-    return parent.expression.kind === ts.SyntaxKind.ImportKeyword || /^(?:require|vi\.(?:do)?(?:un)?mock|vi\.importActual|vi\.importMock)$/.test(callee);
-  }
-  return false;
-}
-
-const codePathText = /(?:^|[^\w])(?:[\w.-]*\/)*[\w.-]*\.(?:[cm]?[jt]sx?)$/;
-const codeExtensionText = /^\.(?:[cm]?[jt]sx?)$/;
-const codeExtensionRegExp = /\\\.(?:\[cm\]\?)?(?:\[jt\]|j|t)(?:sx\?|s|sx)?\b/;
-
-function stringText(ts, node) {
-  return ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)
-    ? node.text : undefined;
-}
-
-function insideReadCall(ts, node) {
-  for (let parent = node.parent; parent; parent = parent.parent) {
-    if (ts.isCallExpression(parent)) {
-      const callee = parent.expression;
-      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
-      if (name && readCalls.has(name)) return true;
-    }
-    if (ts.isStatement(parent)) return false;
-  }
-  return false;
-}
-
-// True when a test reads files and either names a code file inside the read,
-// filters a directory by code extension, or parses what it read with the
-// TypeScript compiler: the shapes of every guard that scans source text.
-export function readsSourceText(ts, fileName, text) {
-  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
-  let reads = false;
-  let scansCode = false;
-  const visit = (node) => {
-    if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
-      if (name && readCalls.has(name)) reads = true;
-    }
-    const value = stringText(ts, node);
-    if (value !== undefined && !moduleSpecifier(ts, node)) {
-      if (codeExtensionText.test(value) || (codePathText.test(value) && insideReadCall(ts, node))) scansCode = true;
-    }
-    if (node.kind === ts.SyntaxKind.RegularExpressionLiteral && codeExtensionRegExp.test(node.text)) scansCode = true;
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === 'typescript'
-      && !node.importClause?.isTypeOnly) scansCode = true;
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return reads && scansCode;
-}
-
-export function serverTestFiles(root = repo) {
-  const found = [];
-  const walk = (directory) => {
-    for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
-      const path = `${directory}/${entry.name}`;
-      if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules' && entry.name !== 'dist') walk(path);
-      } else if (testPattern.test(entry.name)) {
-        found.push(path);
-      }
-    }
-  };
-  walk('apps/server/src');
-  return found.sort();
-}
-
-export function sourceTextTests(ts, root = repo) {
-  return serverTestFiles(root).filter((file) => readsSourceText(ts, file, readFileSync(join(root, file), 'utf8')));
-}
-
 // ---- Coverage map ------------------------------------------------------------
 
-// Shared packages and the auth app run from their built output.
+// Map built workspace modules back to their source files.
 export function sourcePath(file, exists = (path) => existsSync(join(repo, path))) {
   const built = file.match(/^((?:packages|apps)\/[^/]+)\/dist\/(.*)\.js$/);
   if (!built) return file;
@@ -671,10 +590,21 @@ function main() {
   }
   if (command === 'check-map') {
     const map = JSON.parse(readFileSync(process.argv[3], 'utf8'));
-    const missing = unscannedSourceReaders(map, sourceTextTests(ts));
+    // A PR can replace a release-time source read with a static import.
+    const missing = unscannedSourceReaders(map, sourceTextTests(ts)).filter(file => {
+      if (!map.commit || !file.startsWith('apps/server/src/') || !testPattern.test(file)) return true;
+      let releasedSource;
+      try {
+        releasedSource = git(['cat-file', 'blob', '--', `${map.commit}:${file}`]);
+      } catch (error) {
+        if (error.status === 128) return true; // The commit or file is unavailable.
+        throw error;
+      }
+      return !readsSourceText(ts, file, releasedSource);
+    });
     if (missing.length) {
       console.error(`These tests read source code as text but the source-text scan missed them:\n${missing.join('\n')}`);
-      console.error('Extend readsSourceText() in apps/server/scripts/test-selection.mjs so it finds them.');
+      console.error('Extend readsSourceText() in apps/server/scripts/source-text-readers.mjs so it finds them.');
       process.exit(1);
     }
     console.log(`source-text scan covers all ${map.sourceReaders.length} tests seen reading source in the full run`);

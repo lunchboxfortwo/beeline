@@ -1,4 +1,5 @@
-import { readFileSync, runInNewContext, transformSync, cornerFeatureBranch, spawn, createServer, createInterface, fileURLToPath, describe, expect, it, vi, assignCornerWorker, recordCornerRun, seedCornerOpening, PhoneService, W, R, C, AUTHOR, H, A, REVIEWER, URL, SHA, db, operations, daemon, app, head, rollupState, rollupContexts, mergeableState, pullBaseSha, mainHead, workflowCount, actionsEnabled, workflowStatus, suiteStatus, suiteRuns, associatedPulls, requiredContexts, protectionForbidden, requests, registrationForbidden, server, gate, graphqlRequests, ownPr, rootFixture, fixtureScope2, type DaemonOperationMap } from './test-support-pr-checks-status.test-support.js';
+import { cornerStatusLine } from './corner-status-line.test-support.js';
+import { cornerFeatureBranch, spawn, createServer, createInterface, fileURLToPath, describe, expect, it, vi, assignCornerWorker, recordCornerRun, seedCornerOpening, PhoneService, W, R, C, AUTHOR, H, A, REVIEWER, URL, SHA, db, operations, daemon, app, head, rollupState, rollupContexts, mergeableState, pullBaseSha, mainHead, workflowCount, actionsEnabled, workflowStatus, suiteStatus, suiteRuns, associatedPulls, requiredContexts, protectionForbidden, requests, registrationForbidden, server, gate, graphqlRequests, ownPr, rootFixture, fixtureScope2, type DaemonOperationMap } from './test-support-pr-checks-status.test-support.js';
 
 
 
@@ -201,12 +202,6 @@ describe('PR-scoped check gate', () => {
       checks: 'pending', checkCount: count + 3, mergeAllowed: false,
       checkStates: { passed: count, pending: 3 },
     });
-    const formatter = transformSync(readFileSync(new globalThis.URL('../../mobile/sources/buzz/corner-status-line.ts', import.meta.url), 'utf8'), {
-      loader: 'ts', format: 'cjs', tsconfigRaw: {},
-    });
-    const module = { exports: {} };
-    runInNewContext(formatter.code, { module, exports: module.exports });
-    const { cornerStatusLine } = module.exports as typeof import('../../mobile/sources/buzz/corner-status-line.js');
     const line = cornerStatusLine({
       checks: 'pending',
       pr: { number: 3958, url: URL, headSha: SHA },

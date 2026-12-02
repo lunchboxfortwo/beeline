@@ -454,6 +454,7 @@ export interface FreeAgentBootstrapGrant {
   agentId: string;
   agentSecretKey: string;
   bodySecretKey: string;
+  body_pubkey: string;
   agentName: string;
   harness: typeof FREE_AGENT_HARNESS;
   model: string;
@@ -737,6 +738,8 @@ export class FreeAgentService {
       ).rows[0];
       if (!row) return undefined;
       const keys = openSecrets<{ agent: string; body: string; modelToken?: string }>(this.config.sealSecret, row.sealed_keys);
+      const bodyKey = createECDH('secp256k1');
+      bodyKey.setPrivateKey(Buffer.from(keys.body, 'hex'));
       const modelToken = keys.modelToken ?? opaque('bfm');
       // Older agents only stored a hash. Adopt a recoverable token at their
       // next bootstrap, when the replacement Machine has no prior token.
@@ -751,6 +754,7 @@ export class FreeAgentService {
         agentId: row.agent_id,
         agentSecretKey: keys.agent,
         bodySecretKey: keys.body,
+        body_pubkey: bodyKey.getPublicKey(undefined, 'compressed').subarray(1).toString('hex'),
         agentName: row.name,
         harness: FREE_AGENT_HARNESS,
         model: freeAgentHarnessModel({ model: row.model ?? this.config.model }),

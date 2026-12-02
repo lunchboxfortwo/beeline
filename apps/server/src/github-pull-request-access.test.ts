@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GitHubAppClient, GitHubHttpError, GitHubOAuthClient } from '@beeline/auth/github';
+import { GitHubAppClient, GitHubHttpError, GitHubOAuthClient } from './auth/github.js';
 import { GitHubOperations } from './github-operations.js';
 import { fixtureScope1, HUMAN, REVIEWER } from './test-support-github-operations.test-support.js';
 import { insertCornerFacts, seedCornerOpening } from './test-support.js';

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { GitHubOperations } from './github-operations.js';
 import { type SqlDatabase } from './database.js';
 import { migratedDatabase } from './test-support.js';

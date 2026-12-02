@@ -29,7 +29,7 @@ import { Button } from '@/components/buzz/Button';
 import { ConversationComposer, type ComposerInputRevision, type DictatedSend } from '@/components/buzz/ConversationComposer';
 import { RoomMemberOption, MessageShortcut, COMPOSER_MAX_HEIGHT, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 import { Motion, T, type MotionStyle } from '@/ui/grammar';
-import type { ChatComposerCommandController } from './useChatComposerCommandController';
+import type { ChatComposerCommandController } from './ChatComposerPane';
 
 type Props = {
   commandController: ChatComposerCommandController;

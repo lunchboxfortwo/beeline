@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AuthStore, type TransactionalDatabase } from '@beeline/auth/store';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import { AuthStore, type TransactionalDatabase } from './auth/store.js';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { migrate } from './database.js';
 import { PgliteDatabase, migratedDatabase } from './test-support.js';
 import { TokenAuth } from './auth.js';

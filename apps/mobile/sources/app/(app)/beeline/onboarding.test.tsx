@@ -51,35 +51,12 @@ vi.mock('expo-secure-store', () => ({
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
-vi.mock('@/buzz/person-name', () => ({
-  clearPersonNameOnboardingPending: vi.fn(async () => undefined),
-  isPersonNameOnboardingPending: vi.fn(async () => false),
-  loadPreferredPersonName: vi.fn(async () => null),
-  markPersonNameOnboardingPending: vi.fn(async () => undefined),
-  publishPreferredPersonName: vi.fn(async () => undefined),
-  resolveOnboardingPersonName: vi.fn(async () => ({
-    needsPrompt: false,
-    name: 'Ada',
-    communityId: 'w1',
-  })),
-  savePreferredPersonName: vi.fn(async () => undefined),
-}));
 vi.mock('@/buzz/runtime-config', () => ({
   getBuzzRuntimeConfig: () => ({ relayUrl: 'https://relay.test' }),
-}));
-vi.mock('@/push/buzz-push-registration', () => ({
-  registerBuzzPushNotifications: vi.fn(async () => undefined),
-}));
-vi.mock('@/sync/transport', () => ({
-  MonolithRigTransport: class {},
 }));
 vi.mock('@/components/buzz/BeelineMark', async () => {
   const ReactModule = await import('react');
   return { BeelineMark: (props: any) => ReactModule.createElement('BeelineMark', props) };
-});
-vi.mock('@/components/buzz/IdentityMark', async () => {
-  const ReactModule = await import('react');
-  return { IdentityMark: (props: any) => ReactModule.createElement('IdentityMark', props) };
 });
 vi.mock('react-native', async () => {
   const ReactModule = await import('react');

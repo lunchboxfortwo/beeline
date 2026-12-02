@@ -24,6 +24,7 @@ import type { ObjectService } from './object-service.js';
 import { clearOwedMention } from './owed-mentions.js';
 import { mcpWakeText } from './rooms-mcp-events.js';
 import { McpToolError,mcpProvenance } from './rooms-mcp-members.js';
+import { readCornerStatusWithVerdict } from './rooms-mcp-agent-status.js';
 
 /**
  * Agent tools a connected AI app does not get, with the plain reason it is
@@ -543,20 +544,7 @@ export class RoomsMcpAgentTools {
         return readAgentMessageResult(await exec('getRoomMessage', {roomId:at, messageId:args.messageId, offset:cursor.offset}) as RoomMessageResult);
       case 'attachment': return this.attachment(at, args, exec);
       case 'brief': return exec('listCornerBriefRevisions', { cornerId: at, limit: args.limit, beforeRevision: cursor.beforeRevision });
-      case 'status': {
-        const status = await exec('getCornerRestoreState', { cornerId: at }) as {
-          lifecycle?: { pr?: { number?: number; mergeability?: string } & Record<string, unknown> } & Record<string, unknown>;
-        } & Record<string, unknown>;
-        const pr = status.lifecycle?.pr?.number;
-        const verdict = pr
-          ? await exec('getPrChecksStatus', { cornerId: at, pullRequest: pr }).catch(() => undefined) as
-              ({ mergeability?: string } & Record<string, unknown>) | undefined
-          : undefined;
-        const lifecycle = status.lifecycle?.pr && verdict?.mergeability
-          ? { ...status.lifecycle, pr: { ...status.lifecycle.pr, mergeability: verdict.mergeability } }
-          : status.lifecycle;
-        return { ...status, ...(lifecycle ? { lifecycle } : {}), ...(verdict ? { verdict } : {}) };
-      }
+      case 'status': return readCornerStatusWithVerdict(at, exec);
       case 'checks': return exec('getPrChecksStatus', { cornerId: at, pullRequest: args.pullRequest });
       case 'pr': return exec('readCornerPullRequest', {
         cornerId: at,

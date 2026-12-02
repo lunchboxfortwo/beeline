@@ -4,11 +4,12 @@
  * job); this is the narrower defense-in-depth convergence for an existing
  * runtime record that predates `writeRuntimeRecord`'s private modes.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { convergeRuntimeRecordFileModes } from './runtime.js';
+import { completeDevicePairing } from './device-pairing.js';
+import { convergeRuntimeRecordFileModes, identityFromKey, readRuntimeRecord } from './runtime.js';
 
 describe('convergeRuntimeRecordFileModes', () => {
   const roots: string[] = [];
@@ -52,4 +53,40 @@ describe('convergeRuntimeRecordFileModes', () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(statSync(directory).mode & 0o777).toBe(0o700);
   });
+});
+
+it.each([false, true])('re-pairs a public-only grant and preserves any stored keypairs (legacy=%s)', async (legacy) => {
+  const root = mkdtempSync(resolve(tmpdir(), 'runtime-pair-'));
+  try {
+    const agentSecret = '01'.repeat(32);
+    const bodySecret = '02'.repeat(32);
+    const agentPubkey = identityFromKey(agentSecret, 'Ada').publicKey;
+    const bodyPubkey = identityFromKey(bodySecret, 'Body').publicKey;
+    const grant = {
+      agentPubkey, bodyPubkey, agentName: 'Ada', harness: 'codex' as const,
+      model: 'fixture', soul: '', workspaceId: 'workspace', workspaceName: 'Workspace',
+      pairedBy: 'a'.repeat(64), monolithBaseUrl: 'https://server.test',
+      daemonExchangeToken: 'bde_' + 'a'.repeat(43),
+    };
+    const options = {
+      supervisorRoot: root,
+      selectedAgent: { kind: 'codex' as const, command: 'fixture', args: [] },
+      localConfig: { agentBinary: 'fixture', mcpBinary: 'fixture', agentEnv: {} },
+      fetchImpl: vi.fn(async () => Response.json({ agentId: agentPubkey, daemonToken: 'bdt_' + 'b'.repeat(43) })),
+      validateSelection: async () => {},
+      launch: vi.fn(async () => 1),
+    };
+    await completeDevicePairing({
+      ...grant, ...(legacy ? { agentSecretKey: agentSecret, bodySecretKey: bodySecret } : {}),
+    }, options);
+    const paired = await completeDevicePairing(grant, options);
+    expect(options.launch).toHaveBeenCalledTimes(2);
+    expect(options.fetchImpl).toHaveBeenCalledTimes(1);
+    const stored = await readRuntimeRecord(paired.configPath);
+    expect(stored.agent.secretKeyHex).toBe(legacy ? agentSecret : undefined);
+    expect(stored.body.secretKeyHex).toBe(legacy ? bodySecret : undefined);
+    expect(stored.transport?.daemonToken).toBe('bdt_' + 'b'.repeat(43));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

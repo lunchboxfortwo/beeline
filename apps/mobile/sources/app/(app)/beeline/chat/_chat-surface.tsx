@@ -1,51 +1,26 @@
-import { useLayoutEffect, useCallback, type MutableRefObject, type Ref } from 'react';
-import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
-import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import { useAnimatedStyle } from 'react-native-reanimated';
+import { useCallback, type MutableRefObject, type Ref } from 'react';
 import { YStack } from 'tamagui';
-import { composerBottomPadding } from '@/buzz/composer-keyboard';
 import { KeyboardChatBody, KeyboardChatFooter, T } from '@/ui/grammar';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
-import { type RoomSurfaceSessionBindings, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
+import {
+  type RoomSurfaceSessionBindings,
+  type UseRoomSurfaceSessionResult,
+} from './useRoomSurfaceSession';
 import { BuzzCommunityShell } from '@/components/buzz/CommunityRail';
 import { RoomActionsBackground } from '@/components/buzz/RoomRepositoryChoice';
-import { RoomReviewerSurfaceNotice, RoomReviewerAutoMergeNotice } from '@/components/buzz/RoomReviewerActions';
 export { ChatOpeningSurface } from '@/components/buzz/ChatOpeningSurface';
-import { useChatRoute, type NotificationAnchor } from './useChatRoute';
-import { useChatScrollState } from './useChatScrollState';
-import { useChatComposerRefs } from './useChatComposerRefs';
-import { useChatRoomSession } from './useChatRoomSession';
-import { useChatComposerDraft } from './useChatComposerDraft';
-import { useChatActionState } from './useChatActionState';
-import { useChatDesktopLayout } from './useChatDesktopLayout';
-import { useChatRoomPresentation } from './useChatRoomPresentation';
-import { useChatTranscriptHistory } from './useChatTranscriptHistory';
-import { useChatRoster } from './useChatRoster';
-import { useChatComposerSuggestions } from './useChatComposerSuggestions';
-import { useChatHeader } from './useChatHeader';
-import { useChatTranscriptProjection } from './useChatTranscriptProjection';
-import { useChatTranscriptWindow } from './useChatTranscriptWindow';
-import { useChatDesktopScroll } from './useChatDesktopScroll';
-import { useChatTranscriptLanding } from './useChatTranscriptLanding';
-import { useChatTurnPresentation } from './useChatTurnPresentation';
-import { useChatMessageActions } from './useChatMessageActions';
-import { useChatComposerSend } from './useChatComposerSend';
-import { useChatComposerAttachments } from './useChatComposerAttachments';
-import { useChatCardActions } from './useChatCardActions';
-import { useChatMembershipActions } from './useChatMembershipActions';
-import { useChatCornerActions } from './useChatCornerActions';
-import { useChatRepositories } from './useChatRepositories';
-import { useChatNavigation } from './useChatNavigation';
-import { useChatComposerCommands } from './useChatComposerCommands';
-import { useChatTranscriptRenderer } from './useChatTranscriptRenderer';
-import { ChatSurfaceErrorHeader, ChatSurfaceHeaderView as ChatSurfaceHeader } from './ChatSurfaceHeader';
-import { useChatThreadHeader } from './useChatThreadHeader';
+import { useChatRoomOwner, type NotificationAnchor } from './useChatRoomOwner';
+import { useChatWindowOwner } from './useChatWindowOwner';
+import { useChatComposerOwner } from './useChatComposerOwner';
+import {
+  ChatSurfaceErrorHeader,
+  ChatSurfaceHeaderView as ChatSurfaceHeader,
+} from './ChatSurfaceHeader';
 import { ThreadsDropdown, ThreadsDropdownScope } from '@/ui/screens/chat/ThreadsDropdown';
 import { openPlace } from '@/ui/shell/panel';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
-import { ChatComposerPane, useChannelRooms, useComposerRoom } from './ChatComposerPane';
-import { useScopedCallbacks } from '@/buzz/use-stable';
+import { ChatComposerPane } from './ChatComposerPane';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
 import { ChatLinkProvider } from '@/components/buzz/ChatLinkProvider';
@@ -61,109 +36,42 @@ export function BuzzChatSurface({
   session: UseRoomSurfaceSessionResult;
   bindingsRef: MutableRefObject<RoomSurfaceSessionBindings>;
 }) {
-  const route = useChatRoute(anchor);
-  const scroll = useChatScrollState({ ...route, readDesktopTranscript: () => projection.desktopTranscript, readTranscriptMessagesRef: () => projection.transcriptMessagesRef, readTranscriptHostIdsRef: () => transcript.transcriptHostIdsRef, readMessageJumpCanScrollTo: () => desktopScroll.messageJumpCanScrollTo, readFoldedMessages: () => transcript.foldedMessages, readRevealTranscriptThrough: () => presentation.revealTranscriptThrough, readTranscriptHistoryStatus: () => presentation.transcriptHistoryStatus, readLoadOlderTranscriptMessages: () => transcript.loadOlderTranscriptMessages, readTranscriptJump: () => presentation.transcriptJump, readEndTranscriptJump: () => presentation.endTranscriptJump, readCaptureDesktopReadingAnchor: () => desktopScroll.captureDesktopReadingAnchor, readRaiseSourceLandingFlash: () => desktopScroll.raiseSourceLandingFlash, readMessageAnchorIdRef: () => desktopScroll.messageAnchorIdRef, readRaiseArrivalFlash: () => desktopScroll.raiseArrivalFlash });
-  const refs = useChatComposerRefs();
-  const room = useChatRoomSession({ ...route, readSetMembershipError: () => actions.setMembershipError, session });
-  const draft = useChatComposerDraft({ ...route, ...refs, ...room });
-  const actions = useChatActionState({ ...route, ...refs, ...room, ...draft });
-  const layout = useChatDesktopLayout({ ...route, ...room, ...actions });
-  const presentation = useChatRoomPresentation({ ...route, ...room, ...actions, ...layout });
-  const transcript = useChatTranscriptHistory({ ...route, ...scroll, ...refs, ...room, ...layout, ...presentation, bindingsRef });
-  const roster = useChatRoster({ ...room, ...layout, ...transcript });
-  const suggestions = useChatComposerSuggestions({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster });
-  const header = useChatHeader({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions });
-  const projection = useChatTranscriptProjection({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...roster, ...suggestions, ...header });
-  const reviewerNoticeEligible = presentation.canManageWorkspace && !layout.isCorner && Boolean(room.roomSurface?.room.reviewerAgentId);
-  const showReviewerNotice = reviewerNoticeEligible && presentation.roomRepository?.allowAutoMerge === true;
-  // An empty ledger is centered in the remaining space. Reserve the warning's
-  // actual wrapped height in eligible empty rooms while settings change.
-  const reserveReviewerNotice = reviewerNoticeEligible && projection.transcriptMessages.length === 0;
-  const emptyLedger = room.roomSurface ? <>
-    {reserveReviewerNotice && !showReviewerNotice ? (
-      <YStack opacity={0} aria-hidden importantForAccessibility="no-hide-descendants" pointerEvents="none">
-        <RoomReviewerAutoMergeNotice visible surface testID="room-reviewer-notice-space" />
-      </YStack>
-    ) : (
-      <RoomReviewerSurfaceNotice
-        allowAutoMerge={presentation.roomRepository?.allowAutoMerge}
-        canManage={presentation.canManageWorkspace}
-        isCorner={layout.isCorner}
-        reviewerAgentId={room.roomSurface.room.reviewerAgentId}
-      />
-    )}
-    {projection.emptyLedger}
-  </> : null;
-  const threadHeader = useChatThreadHeader({
-    sourceMessageId:route.notificationMessageId??route.notificationTarget,
-    isCorner: layout.isCorner, roomSurface: room.roomSurface, resolvedChannelName: layout.resolvedChannelName, decodedId: route.decodedId, parentChannelId: layout.parentChannelId,
-    state: projection.cornerHeaderSource?.state,
-    objective: transcript.cornerObjectiveText, isArchived: layout.isArchived, isDesktop: route.isDesktop, positions: presentation.transcriptPositions,
-    conversationIdentities: transcript.conversationIdentities, agentByPubkey: roster.agentByPubkey,
-  });
-  const viewport = useChatTranscriptWindow({ ...route, ...scroll, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...projection });
-  const desktopScroll = useChatDesktopScroll({ ...route, ...scroll, ...room, ...presentation, ...transcript, ...projection, ...viewport });
-  const lander = useChatTranscriptLanding({ ...route, ...scroll, ...room, ...layout, ...presentation, ...transcript, ...projection, ...viewport, ...desktopScroll });
-  // Must run after useChatTranscriptLanding's layout effects so its requests own the opening layout.
-  useLayoutEffect(desktopScroll.commitDesktopScroll);
-  const turn = useChatTurnPresentation({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...suggestions, ...projection, residentMessages: transcript.combinedMessages });
-  // The composer's foot follows the keyboard on the UI thread: the scroll view
-  // and the footer both subtract the covered safe area from the keyboard lift.
-  const { os, native, interactiveDismiss } = chatKeyboardPlatform();
-  const closedPadding = composerBottomPadding(os, route.insets.bottom, 0);
-  const keyboardOffset = layout.isArchived || suggestions.isReadOnlyDirectMessage ? 0
-    : closedPadding - composerBottomPadding(os, route.insets.bottom, 1);
-  const keyboardOpen = useKeyboardState(state => state.height > 0);
-  const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
-  // A worklet copies what it captures: read the inset into a number first.
-  const insetsBottom = route.insets.bottom;
-  const composerBottomInset = useAnimatedStyle(
-    () => ({ height: !native
-      ? composerBottomPadding('web', insetsBottom, keyboardProgress.value)
-      : closedPadding }),
-    [closedPadding, insetsBottom, native],
+  // Strictly one-way ownership: room -> window -> composer.
+  const room = useChatRoomOwner({ anchor, session });
+  const win = useChatWindowOwner({ room, bindingsRef });
+  const composer = useChatComposerOwner({ room, window: win });
+
+  const openChatInfo = useCallback(
+    () => openPlace({ kind: 'chat-info', roomId: room.decodedId }, room.isDesktop),
+    [room.decodedId, room.isDesktop],
   );
-  const messageActions = useChatMessageActions({ ...route, ...scroll, ...refs, ...room, ...draft, ...layout, ...presentation, ...roster, ...suggestions, ...header, ...viewport });
-  const send = useChatComposerSend({ ...route, ...scroll, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...suggestions, ...projection, ...lander, ...messageActions });
-  const attachments = useChatComposerAttachments({ ...refs, ...draft, ...suggestions });
-  const cards = useChatCardActions({ ...route, ...refs, ...room, ...actions, ...layout, ...presentation, ...header });
-  const membership = useChatMembershipActions({ ...route, ...room, ...actions, ...layout, ...presentation, ...header });
-  const cornerActions = useChatCornerActions({ ...route, ...room, ...actions, ...layout, ...presentation, ...header });
-  const repos = useChatRepositories({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...membership });
-  const nav = useChatNavigation({ ...route, ...refs, ...room, ...draft, ...layout, ...presentation, ...header });
-  const commands = useChatComposerCommands({ ...route, ...refs, ...room, ...draft, ...actions, ...layout, ...presentation, ...suggestions, ...messageActions, ...send, ...cards, ...membership, ...cornerActions, ...nav });
-  const renderer = useChatTranscriptRenderer({ ...route, ...room, ...draft, ...actions, ...layout, ...presentation, ...transcript, ...roster, ...suggestions, ...header, ...projection, ...desktopScroll, ...turn, ...messageActions, ...send, ...cards, ...nav, ...commands });
-
-  // The composer sees only what it reads: stable callbacks, the Room facts it
-  // uses and the Rooms its # menu offers, so a live message does not redraw it.
-  const composerRoom = useComposerRoom(room.roomSurface);
-  const channelRooms = useChannelRooms(presentation.workspaceChats);
-  const composerActions = useScopedCallbacks({
-    runSlashVerb: commands.runSlashVerb, handleSend: send.handleSend, speechHints: roster.speechHints,
-    handleReconnectRoomRepository: repos.handleReconnectRoomRepository, handleAddGitHubAccount: repos.handleAddGitHubAccount,
-    handleAskOwnerGrant: repos.handleAskOwnerGrant, handleCreateGitHubRepository: repos.handleCreateGitHubRepository,
-    handleManageGitHubInstallation: repos.handleManageGitHubInstallation,
-    handleSelectRoomRepoCandidate: repos.handleSelectRoomRepoCandidate,
-  }, route.decodedId);
-
-  const openChatInfo = useCallback(() => openPlace({ kind: 'chat-info', roomId: route.decodedId }, route.isDesktop), [route.decodedId, route.isDesktop]);
-  const openMembers = useCallback(() => openPlace({ kind: 'members', roomId: route.decodedId }, route.isDesktop), [route.decodedId, route.isDesktop]);
+  const openMembers = useCallback(
+    () => openPlace({ kind: 'members', roomId: room.decodedId }, room.isDesktop),
+    [room.decodedId, room.isDesktop],
+  );
   const openDmActions = useCallback(() => {
-    actions.setMembershipError(null);
-    actions.setDmActionsVisible(true);
-  }, [actions.setMembershipError, actions.setDmActionsVisible]);
-  const openCornerActions = useCallback(() => actions.setCornerActionsVisible(true), [actions.setCornerActionsVisible]);
+    room.setMembershipError(null);
+    room.setDmActionsVisible(true);
+  }, [room.setDmActionsVisible, room.setMembershipError]);
+  const openCornerActions = useCallback(
+    () => room.setCornerActionsVisible(true),
+    [room.setCornerActionsVisible],
+  );
   const openLinkedThread = (link: { roomId: string; parentRoomId: string }) =>
-    void presentation.handleOpenChannelReference({ kind: 'corner', channelId: link.roomId, parentChannelId: link.parentRoomId });
+    void room.handleOpenChannelReference({
+      kind: 'corner',
+      channelId: link.roomId,
+      parentChannelId: link.parentRoomId,
+    });
   const openLinkedMessage = (link: { roomId: string; messageId: string; workspaceId: string }) =>
     openChatMessageLink(link, (href) => router.navigate(href as Href));
 
   if (!room.roomSurface && room.transcriptHydrationFailed) {
     return (
       <ChatSurfaceErrorHeader
-        title={header.displayHeaderTitle ?? route.routeChannelTitle ?? ROOM_TITLE}
+        title={win.displayHeaderTitle ?? room.routeChannelTitle ?? ROOM_TITLE}
         showBack
-        handleBack={nav.handleBack}
+        handleBack={room.handleBack}
         error={room.transcriptHydrationError}
       />
     );
@@ -171,222 +79,256 @@ export function BuzzChatSurface({
 
   return (
     <ThreadsDropdownScope>
-    <BuzzCommunityShell
-      communities={presentation.communities}
-      activeCommunityId={layout.activeCommunityId}
-      onSelect={nav.handleCommunitySelect}
-      onAdd={() => router.push('/beeline/community' as Href)}
-    >
-      <ConversationFrame flex={1} minWidth={0} flexDirection="row" position="relative" ref={actions.conversationFrameRef as unknown as Ref<never>}>
-        <YStack flex={1} backgroundColor="canvas">
-          {/* Header. No surface of its own — the chrome sits on the same
-            obsidian as the transcript, parted only by a hairline. */}
-          <ChatSurfaceHeader
-  isCorner={layout.isCorner}
-  isDirectMessage={actions.isDirectMessage}
-  desktop={route.isDesktop}
-  showBack={!route.isDesktop || layout.isCorner}
-  handleBack={nav.handleBack}
-  title={header.displayHeaderTitle ?? (layout.isCorner ? CORNER_TITLE : ROOM_TITLE)}
-  memberCount={roster.roomParticipantTotal}
-  repositoryHomepageIcon={room.roomSurface?.room.homepageIcon}
-  openChatInfo={openChatInfo}
-  openMembers={openMembers}
-  dmPeer={header.dmPeerMark}
-  dmHeaderPresence={header.dmHeaderPresence}
-  openDmActions={!presentation.viewerIsAgent && !layout.isArchived ? openDmActions : undefined}
-  thread={threadHeader.thread}
-  threadCollapsed={!room.roomSurface || threadHeader.collapsed}
-  threadExpanded={threadHeader.expandedBlock}
-  expandThread={threadHeader.expand}
-  openCornerActions={!presentation.viewerIsAgent && !layout.isArchived ? openCornerActions : undefined}
-  threadBarRef={threadHeader.barRef}
-  onThreadBarLayout={threadHeader.onBarLayout}
-/>
+      <BuzzCommunityShell
+        communities={room.communities}
+        activeCommunityId={room.activeCommunityId}
+        onSelect={room.handleCommunitySelect}
+        onAdd={() => router.push('/beeline/community' as Href)}
+      >
+        <ConversationFrame
+          flex={1}
+          minWidth={0}
+          flexDirection="row"
+          position="relative"
+          ref={room.conversationFrameRef as unknown as Ref<never>}
+        >
+          <YStack flex={1} backgroundColor="canvas">
+            {/* Header. No surface of its own — the chrome sits on the same
+              obsidian as the transcript, parted only by a hairline. */}
+            <ChatSurfaceHeader
+              isCorner={room.isCorner}
+              isDirectMessage={room.isDirectMessage}
+              desktop={room.isDesktop}
+              showBack={!room.isDesktop || room.isCorner}
+              handleBack={room.handleBack}
+              title={win.displayHeaderTitle ?? (room.isCorner ? CORNER_TITLE : ROOM_TITLE)}
+              memberCount={win.roomParticipantTotal}
+              repositoryHomepageIcon={room.roomSurface?.room.homepageIcon}
+              openChatInfo={openChatInfo}
+              openMembers={openMembers}
+              dmPeer={win.dmPeerMark}
+              dmHeaderPresence={win.dmHeaderPresence}
+              openDmActions={!room.viewerIsAgent && !room.isArchived ? openDmActions : undefined}
+              thread={win.threadHeader.thread}
+              threadCollapsed={!room.roomSurface || win.threadHeader.collapsed}
+              threadExpanded={win.threadHeader.expandedBlock}
+              expandThread={win.threadHeader.expand}
+              openCornerActions={!room.viewerIsAgent && !room.isArchived ? openCornerActions : undefined}
+              threadBarRef={win.threadHeader.barRef}
+              onThreadBarLayout={win.threadHeader.onBarLayout}
+            />
 
-          {!layout.isCorner && !actions.isDirectMessage && (
-            <YStack paddingTop={route.isDesktop ? '2' : '0'}>
-              <ThreadsDropdown roomId={route.decodedId} chatName={layout.resolvedChannelName} viewer={presentation.viewerPubkey ?? undefined} openThread={nav.openCorner}
-                onNewThread={() => void cornerActions.handleOpenRandomCorner()}
-                newThreadDisabled={presentation.viewerIsAgent || layout.isArchived} />
-            </YStack>
-          )}
-
-          <ChatLinkProvider
-            roomId={route.decodedId}
-            store={sharedChatLinkStore()}
-            roomLinks={room.roomSurface?.chatLinks}
-            onOpenThread={openLinkedThread}
-            onOpenMessage={openLinkedMessage}
-          >
-          <KeyboardChatBody interactiveDismiss={interactiveDismiss}>
-            {/* A corner's title, status, PR, objective and brief are the
-            transcript's first block (header B, `useChatThreadHeader`). */}
-            <ChatSurfaceTranscript
-  keyboardOffset={keyboardOffset}
-  desktopTranscript={projection.desktopTranscript}
-  setDesktopScrollNode={desktopScroll.setDesktopScrollNode}
-  handleDesktopScroll={desktopScroll.handleDesktopScroll}
-  scrollController={scroll.scrollController}
-  setDesktopContentNode={desktopScroll.setDesktopContentNode}
-  transcriptMessages={projection.transcriptMessages}
-  emptyLedger={emptyLedger}
-  transcriptHistoryLine={transcript.transcriptHistoryLine}
-  getDesktopRowRefCallback={desktopScroll.getDesktopRowRefCallback}
-  renderItem={renderer.renderItem}
-  transcriptForwardLine={transcript.transcriptForwardLine}
-  sendPreview={route.sendPreview}
-  flatListRef={scroll.flatListRef}
-  phoneRowKey={scroll.phoneRowKey}
-  isArchived={layout.isArchived}
-  anchoredSegmentActive={transcript.anchoredSegmentActive}
-  phoneContentHeightRef={scroll.phoneContentHeightRef}
-  phoneScrollOffsetRef={scroll.phoneScrollOffsetRef}
-  observePhoneTailOffset={lander.observePhoneTailOffset}
-  transcriptPositions={presentation.transcriptPositions}
-  loadNewerTranscriptMessages={presentation.loadNewerTranscriptMessages}
-  observeVisibleTranscriptMessages={desktopScroll.observeVisibleTranscriptMessages}
-  allowOlderHistoryRef={route.allowOlderHistoryRef}
-  phoneListHeightRef={scroll.phoneListHeightRef}
-  phoneUnderfill={viewport.phoneUnderfill}
-  detachedFillMeasuredRef={viewport.detachedFillMeasuredRef}
-  loadOlderTranscriptIfReaderAsked={transcript.loadOlderTranscriptIfReaderAsked}
-  starPrompt={suggestions.starPrompt}
-  loadOlderTranscriptMessages={transcript.loadOlderTranscriptMessages}
-  desktopExperience={route.desktopExperience}
-  turnChromeTopInset={draft.turnChromeTopInset}
-  isCorner={layout.isCorner}
-  newMessageBadgeCount={viewport.newMessageBadgeCount}
-  newestJumpDiscShown={viewport.newestJumpDiscShown}
-  landAtNewestMessage={lander.landAtNewestMessage}
-  landing={lander.landing}
-  leadBlock={threadHeader.titleBlock}
-/>
-            <KeyboardChatFooter
-              native={native}
-              keyboardOffset={keyboardOffset}
-            >
-            {/* P2: Archived channels are read-only */}
-            {layout.isArchived ? (
-              <>
-                <YStack
-                  paddingHorizontal="4"
-                  paddingTop="4"
-                  paddingBottom={route.readOnlyFooterInset.paddingBottom === undefined ? '2' : 0}
-                  borderTopWidth={1}
-                  borderTopColor="stroke"
-                  backgroundColor="canvas"
-                  alignItems="center"
-                >
-                  <T v={layout.isCorner ? 'code' : 'meta'} color="secondary">
-                    {layout.parentChannelId ? CORNER_TITLE : ROOM_TITLE} archived (read-only)
-                  </T>
-                  {route.readOnlyFooterInset.paddingBottom === undefined ? null : <YStack height={route.readOnlyFooterInset.paddingBottom} />}
-                </YStack>
-                {route.readOnlyFooterInset.marginBottom === undefined ? null : <YStack height={route.readOnlyFooterInset.marginBottom} />}
-              </>
-            ) : (
-              <ChatComposerPane
-  composerInput={draft.composerInput}
-  composerDraft={draft.composerDraft}
-  webScroll={native ? undefined : scroll.scrollController}
-  describedRoomParticipants={roster.describedRoomParticipants}
-  roomParticipants={roster.roomParticipants}
-  parentChannelId={layout.parentChannelId}
-  roomClient={room.roomClient}
-  channelRooms={channelRooms}
-  replaceInputText={draft.replaceInputText}
-  viewerPubkey={presentation.viewerPubkey}
-  viewerIsAgent={presentation.viewerIsAgent}
-  setSessionTransport={room.setSessionTransport}
-  activeCommunityId={layout.activeCommunityId}
-  targetBranchActionId={actions.targetBranchActionId}
-  pendingCornerRequest={suggestions.pendingCornerRequest}
-  pendingTargetBranchProposal={suggestions.pendingTargetBranchProposal}
-  desktopExperience={route.desktopExperience}
-  setTurnChromeTopInset={draft.setTurnChromeTopInset}
-  composerAck={turn.composerAck}
-  stoppingThisTurn={turn.stoppingThisTurn}
-  handleStopTurn={turn.handleStopTurn}
-  settledTurn={turn.settledTurn}
-  transcriptHydrationFailed={room.transcriptHydrationFailed}
-  transcriptHydrationError={room.transcriptHydrationError}
-  retryHydration={room.retryHydration}
-  isReadOnlyDirectMessage={suggestions.isReadOnlyDirectMessage}
-  readOnlyFooterInset={route.readOnlyFooterInset}
-  composerBottomInset={composerBottomInset}
-  agentByPubkey={roster.agentByPubkey}
-  dismissSlashMenu={commands.dismissSlashMenu}
-  runSlashVerb={composerActions.runSlashVerb}
-  keyboardOpen={keyboardOpen}
-  selectMention={attachments.selectMention}
-  personProfileByPubkey={roster.personProfileByPubkey}
-  selectChannel={attachments.selectChannel}
-  cornerOpenRepoPrompt={actions.cornerOpenRepoPrompt}
-  roomRepoAccessIssue={actions.roomRepoAccessIssue}
-  handleReconnectRoomRepository={composerActions.handleReconnectRoomRepository}
-  setCornerOpenRepoPrompt={actions.setCornerOpenRepoPrompt}
-  canManageWorkspace={presentation.canManageWorkspace}
-  decodedId={route.decodedId}
-  roomRepoBusy={draft.roomRepoBusy}
-  roomRepoCandidates={layout.roomRepoCandidates}
-  githubInstallations={layout.githubInstallations}
-  roomRepoError={draft.roomRepoError}
-  roomRepoNotice={draft.roomRepoNotice}
-  ownerGrant={actions.ownerGrant}
-  handleAddGitHubAccount={composerActions.handleAddGitHubAccount}
-  handleAskOwnerGrant={composerActions.handleAskOwnerGrant}
-  handleCreateGitHubRepository={composerActions.handleCreateGitHubRepository}
-  handleManageGitHubInstallation={composerActions.handleManageGitHubInstallation}
-  handleSelectRoomRepoCandidate={composerActions.handleSelectRoomRepoCandidate}
-  desktopDeliveryState={draft.desktopDeliveryState}
-  isDirectMessage={actions.isDirectMessage}
-  composerRoom={composerRoom}
-  isCorner={layout.isCorner}
-  voice={presentation.voice}
-  composerRef={refs.composerRef}
-  replyTarget={draft.replyTarget}
-  setReplyTarget={draft.setReplyTarget}
-  composerTagHandles={roster.composerTagHandles}
-  insertedStarterRef={draft.insertedStarterRef}
-  pendingAttachments={draft.pendingAttachments}
-  pendingAttachmentsRef={draft.pendingAttachmentsRef}
-  attachmentUploader={draft.attachmentUploader}
-  sending={draft.sending}
-  replacePendingAttachments={draft.replacePendingAttachments}
-  transport={room.transport}
-  speechHints={composerActions.speechHints}
-  composerInputRevisionRef={refs.composerInputRevisionRef}
-  composerFocused={actions.composerFocused}
-  chooseAttachment={attachments.chooseAttachment}
-  handleDesktopDrop={nav.handleDesktopDrop}
-  handleDesktopPaste={nav.handleDesktopPaste}
-  inputTextRef={refs.inputTextRef}
-  setInputText={draft.setInputText}
-  setComposerHeight={draft.setComposerHeight}
-  setComposerFocused={actions.setComposerFocused}
-  setHighlightedSlashVerbIndex={draft.setHighlightedSlashVerbIndex}
-  handleSend={composerActions.handleSend}
-  setHighlightedMentionIndex={draft.setHighlightedMentionIndex}
-  setDismissedMentionKey={draft.setDismissedMentionKey}
-  setInputSelection={draft.setInputSelection}
-/>
+            {!room.isCorner && !room.isDirectMessage && (
+              <YStack paddingTop={room.isDesktop ? '2' : '0'}>
+                <ThreadsDropdown
+                  roomId={room.decodedId}
+                  chatName={room.resolvedChannelName}
+                  viewer={room.viewerPubkey ?? undefined}
+                  openThread={room.openCorner}
+                  onNewThread={() => void room.handleOpenRandomCorner()}
+                  newThreadDisabled={room.viewerIsAgent || room.isArchived}
+                />
+              </YStack>
             )}
-            </KeyboardChatFooter>
-          </KeyboardChatBody>
-          </ChatLinkProvider>
-          {draft.reportToast}
-        </YStack>
-        {layout.inspectorRoomId && layout.displayedDesktopWorkPaneContent ? <DesktopRoomInspector
-          roomId={layout.inspectorRoomId} content={layout.displayedDesktopWorkPaneContent} onClose={nav.closeDesktopWorkPane}
-        /> : null}
-      </ConversationFrame>
 
-<ChatSurfaceOverlays
-  {...route} {...room} {...draft} {...actions} {...layout} {...presentation} {...roster} {...suggestions} {...header} {...projection} {...messageActions} {...attachments} {...cards} {...membership} {...cornerActions} {...repos} {...nav} {...commands}
-  showCopyToast={draft.showReportToast}
-/>
-    </BuzzCommunityShell>
+            <ChatLinkProvider
+              roomId={room.decodedId}
+              store={sharedChatLinkStore()}
+              roomLinks={room.roomSurface?.chatLinks}
+              onOpenThread={openLinkedThread}
+              onOpenMessage={openLinkedMessage}
+            >
+              <KeyboardChatBody interactiveDismiss={composer.interactiveDismiss}>
+                <ChatSurfaceTranscript
+                  keyboardOffset={composer.keyboardOffset}
+                  desktopTranscript={win.desktopTranscript}
+                  setDesktopScrollNode={win.setDesktopScrollNode}
+                  handleDesktopScroll={win.handleDesktopScroll}
+                  scrollController={win.scrollController}
+                  setDesktopContentNode={win.setDesktopContentNode}
+                  transcriptMessages={win.transcriptMessages}
+                  emptyLedger={composer.emptyLedger}
+                  transcriptHistoryLine={win.transcriptHistoryLine}
+                  getDesktopRowRefCallback={win.getDesktopRowRefCallback}
+                  renderItem={composer.renderItem}
+                  transcriptForwardLine={win.transcriptForwardLine}
+                  sendPreview={room.sendPreview}
+                  flatListRef={win.flatListRef}
+                  phoneRowKey={win.phoneRowKey}
+                  isArchived={room.isArchived}
+                  anchoredSegmentActive={win.anchoredSegmentActive}
+                  phoneContentHeightRef={win.phoneContentHeightRef}
+                  phoneScrollOffsetRef={win.phoneScrollOffsetRef}
+                  observePhoneTailOffset={win.observePhoneTailOffset}
+                  transcriptPositions={win.transcriptPositions}
+                  loadNewerTranscriptMessages={win.loadNewerTranscriptMessages}
+                  observeVisibleTranscriptMessages={win.observeVisibleTranscriptMessages}
+                  allowOlderHistoryRef={room.allowOlderHistoryRef}
+                  phoneListHeightRef={win.phoneListHeightRef}
+                  phoneUnderfill={win.phoneUnderfill}
+                  detachedFillMeasuredRef={win.detachedFillMeasuredRef}
+                  loadOlderTranscriptIfReaderAsked={win.loadOlderTranscriptIfReaderAsked}
+                  starPrompt={room.starPrompt}
+                  loadOlderTranscriptMessages={win.loadOlderTranscriptMessages}
+                  desktopExperience={room.desktopExperience}
+                  turnChromeTopInset={composer.turnChromeTopInset}
+                  isCorner={room.isCorner}
+                  newMessageBadgeCount={win.newMessageBadgeCount}
+                  newestJumpDiscShown={win.newestJumpDiscShown}
+                  landAtNewestMessage={win.landAtNewestMessage}
+                  landing={win.landing}
+                  openingLanding={win.phoneOpeningLanding}
+                  leadBlock={win.threadHeader.titleBlock}
+                />
+                <KeyboardChatFooter
+                  native={composer.native}
+                  keyboardOffset={composer.keyboardOffset}
+                >
+                  {/* P2: Archived channels are read-only */}
+                  {room.isArchived ? (
+                    <>
+                      <YStack
+                        paddingHorizontal="4"
+                        paddingTop="4"
+                        paddingBottom={
+                          room.readOnlyFooterInset.paddingBottom === undefined ? '2' : 0
+                        }
+                        borderTopWidth={1}
+                        borderTopColor="stroke"
+                        backgroundColor="canvas"
+                        alignItems="center"
+                      >
+                        <T v={room.isCorner ? 'code' : 'meta'} color="secondary">
+                          {room.parentChannelId ? CORNER_TITLE : ROOM_TITLE} archived (read-only)
+                        </T>
+                        {room.readOnlyFooterInset.paddingBottom === undefined ? null : (
+                          <YStack height={room.readOnlyFooterInset.paddingBottom} />
+                        )}
+                      </YStack>
+                      {room.readOnlyFooterInset.marginBottom === undefined ? null : (
+                        <YStack height={room.readOnlyFooterInset.marginBottom} />
+                      )}
+                    </>
+                  ) : (
+                    <ChatComposerPane
+                      composerInput={composer.composerInput}
+                      composerDraft={composer.composerDraft}
+                      webScroll={composer.native ? undefined : win.scrollController}
+                      describedRoomParticipants={win.describedRoomParticipants}
+                      roomParticipants={win.roomParticipants}
+                      parentChannelId={room.parentChannelId}
+                      roomClient={room.roomClient}
+                      channelRooms={composer.channelRooms}
+                      replaceInputText={composer.replaceInputText}
+                      viewerPubkey={room.viewerPubkey}
+                      viewerIsAgent={room.viewerIsAgent}
+                      setSessionTransport={room.setSessionTransport}
+                      activeCommunityId={room.activeCommunityId}
+                      targetBranchActionId={room.targetBranchActionId}
+                      pendingCornerRequest={win.pendingCornerRequest}
+                      pendingTargetBranchProposal={win.pendingTargetBranchProposal}
+                      desktopExperience={room.desktopExperience}
+                      setTurnChromeTopInset={composer.setTurnChromeTopInset}
+                      composerAck={win.composerAck}
+                      stoppingThisTurn={win.stoppingThisTurn}
+                      handleStopTurn={win.handleStopTurn}
+                      settledTurn={win.settledTurn}
+                      transcriptHydrationFailed={room.transcriptHydrationFailed}
+                      transcriptHydrationError={room.transcriptHydrationError}
+                      retryHydration={room.retryHydration}
+                      isReadOnlyDirectMessage={room.isReadOnlyDirectMessage}
+                      readOnlyFooterInset={room.readOnlyFooterInset}
+                      composerBottomInset={composer.composerBottomInset}
+                      agentByPubkey={win.agentByPubkey}
+                      dismissSlashMenu={composer.dismissSlashMenu}
+                      runSlashVerb={composer.composerActions.runSlashVerb}
+                      keyboardOpen={composer.keyboardOpen}
+                      selectMention={composer.selectMention}
+                      personProfileByPubkey={win.personProfileByPubkey}
+                      selectChannel={composer.selectChannel}
+                      cornerOpenRepoPrompt={room.cornerOpenRepoPrompt}
+                      roomRepoAccessIssue={room.roomRepoAccessIssue}
+                      handleReconnectRoomRepository={
+                        composer.composerActions.handleReconnectRoomRepository
+                      }
+                      setCornerOpenRepoPrompt={room.setCornerOpenRepoPrompt}
+                      canManageWorkspace={room.canManageWorkspace}
+                      decodedId={room.decodedId}
+                      roomRepoBusy={room.roomRepoBusy}
+                      roomRepoCandidates={room.roomRepoCandidates}
+                      githubInstallations={room.githubInstallations}
+                      roomRepoError={room.roomRepoError}
+                      roomRepoNotice={room.roomRepoNotice}
+                      ownerGrant={room.ownerGrant}
+                      handleAddGitHubAccount={composer.composerActions.handleAddGitHubAccount}
+                      handleAskOwnerGrant={composer.composerActions.handleAskOwnerGrant}
+                      handleCreateGitHubRepository={
+                        composer.composerActions.handleCreateGitHubRepository
+                      }
+                      handleManageGitHubInstallation={
+                        composer.composerActions.handleManageGitHubInstallation
+                      }
+                      handleSelectRoomRepoCandidate={
+                        composer.composerActions.handleSelectRoomRepoCandidate
+                      }
+                      desktopDeliveryState={composer.desktopDeliveryState}
+                      isDirectMessage={room.isDirectMessage}
+                      composerRoom={composer.composerRoom}
+                      isCorner={room.isCorner}
+                      voice={room.voice}
+                      composerRef={composer.composerRef}
+                      replyTarget={composer.replyTarget}
+                      setReplyTarget={composer.setReplyTarget}
+                      composerTagHandles={win.composerTagHandles}
+                      insertedStarterRef={composer.insertedStarterRef}
+                      pendingAttachments={composer.pendingAttachments}
+                      pendingAttachmentsRef={composer.pendingAttachmentsRef}
+                      attachmentUploader={composer.attachmentUploader}
+                      sending={composer.sending}
+                      replacePendingAttachments={composer.replacePendingAttachments}
+                      transport={room.transport}
+                      speechHints={composer.composerActions.speechHints}
+                      composerInputRevisionRef={composer.composerInputRevisionRef}
+                      composerFocused={composer.composerFocused}
+                      chooseAttachment={composer.chooseAttachment}
+                      handleDesktopDrop={composer.handleDesktopDrop}
+                      handleDesktopPaste={composer.handleDesktopPaste}
+                      inputTextRef={composer.inputTextRef}
+                      setInputText={composer.setInputText}
+                      setComposerHeight={composer.setComposerHeight}
+                      setComposerFocused={composer.setComposerFocused}
+                      setHighlightedSlashVerbIndex={composer.setHighlightedSlashVerbIndex}
+                      handleSend={composer.composerActions.handleSend}
+                      setHighlightedMentionIndex={composer.setHighlightedMentionIndex}
+                      setDismissedMentionKey={composer.setDismissedMentionKey}
+                      setInputSelection={composer.setInputSelection}
+                    />
+                  )}
+                </KeyboardChatFooter>
+              </KeyboardChatBody>
+            </ChatLinkProvider>
+            {composer.reportToast}
+          </YStack>
+          {room.inspectorRoomId && room.displayedDesktopWorkPaneContent ? (
+            <DesktopRoomInspector
+              roomId={room.inspectorRoomId}
+              content={room.displayedDesktopWorkPaneContent}
+              onClose={room.closeDesktopWorkPane}
+            />
+          ) : null}
+        </ConversationFrame>
+
+        <ChatSurfaceOverlays
+          {...room}
+          {...win}
+          {...composer}
+          handleRoomLifecycle={(action) => room.handleRoomLifecycle(action, win.displayRoomName)}
+          confirmForwardToNewCorner={(retry) =>
+            room.confirmForwardToNewCorner(win.displayRoomName, retry)
+          }
+          showCopyToast={composer.showReportToast}
+        />
+      </BuzzCommunityShell>
     </ThreadsDropdownScope>
   );
 }

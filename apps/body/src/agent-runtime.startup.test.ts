@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,12 @@ import { identityFromKey, writeRuntimeRecord, type AgentRuntimeRecord } from './
 
 const observed = vi.hoisted(() => ({ serving: new Set<string>(), wake: () => {} }));
 
+// Keep every test socket inside the fixture's private runtime directory.
+vi.mock('./local-socket.js', async (original) => ({
+  ...(await original<typeof import('./local-socket.js')>()),
+  privateSocketPath: (key: string) =>
+    join(process.env.XDG_RUNTIME_DIR!, createHash('sha256').update(key).digest('hex').slice(0, 16), 'control.sock'),
+}));
 vi.mock('./agent-usage-refresh.js', () => ({
   createUsageRefresh: () => Object.assign(async () => {}, { attach: async () => {} }),
 }));
@@ -100,7 +107,7 @@ it('serves all seventeen agents without starting a harness during an update succ
   for (let index = 1; index <= 17; index++) {
     const secretKeyHex = index.toString(16).padStart(64, '0');
     const identity = identityFromKey(secretKeyHex, `Agent ${index}`);
-    const stored = { name: identity.name, publicKey: identity.publicKey, secretKeyHex };
+    const stored = { name: identity.name, publicKey: identity.publicKey, ...(index % 2 ? {} : { secretKeyHex }) };
     configs.push(await writeRuntimeRecord({
       version: 2, supervisorRoot: root, communityId: 'workspace', agent: stored, body: stored,
       rooms: [], agentKind: 'reference', agentBinary: process.execPath, mcpBinary: process.execPath,

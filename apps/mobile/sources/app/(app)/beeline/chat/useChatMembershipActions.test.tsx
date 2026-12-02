@@ -1,3 +1,4 @@
+import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
@@ -9,25 +10,32 @@ const actions = vi.hoisted(() => ({
   leaveRoom: vi.fn(async () => undefined),
   deleteRoom: vi.fn(async () => undefined),
 }));
+vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('expo-router', () => ({ router: { replace: actions.replace } }));
 vi.mock('expo-haptics', () => ({
   notificationAsync: vi.fn(),
   NotificationFeedbackType: { Success: 'success' },
 }));
+vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn() }));
+vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn() }));
+vi.mock('@/sync/persistence', () => ({ storeTempText: vi.fn() }));
+vi.mock('@/components/buzz/OwnerGrantNeededCard', () => ({ ownerGrantShareMessage: vi.fn() }));
+vi.mock('@/ui/shell/panel', () => ({ openPlace: vi.fn() }));
+vi.mock('expo-web-browser', () => ({ openAuthSessionAsync: vi.fn() }));
+vi.mock('@/auth/github-auth-session', () => ({ githubInstallationRedirectUri: () => '' }));
+vi.mock('@/push/push-room-prefetch', () => ({ prefetchRoomOpen: vi.fn() }));
 vi.mock('@/buzz/chat-list-store', () => ({ readChatList: actions.readChatList }));
 vi.mock('@/modal', () => ({ Modal: { confirm: vi.fn(async () => true) } }));
-import { useChatMembershipActions } from './useChatMembershipActions';
-
-const MEMBERSHIP_PARAMS = [
-  'transport', 'activeCommunityId', 'canManageWorkspace', 'setMembershipError', 'decodedId',
-  'setParticipantPickerVisible', 'setRoomActionsVisible', 'roomLifecycleBusy', 'setRoomLifecycleBusy',
-  'displayRoomName', 'roomSurface', 'readRoom', 'renameBusy', 'setRenameEditing', 'setRenameError',
-  'renameDraft', 'isCorner', 'canRenameTitle', 'setRenameBusy', 'renameTextDraft', 'applyRoomName',
-  'chatListKey',
-] as const;
-function hookArgs(names: readonly string[]): Record<string, unknown> {
-  return Object.fromEntries(names.map((name) => [name, vi.fn()]));
-}
+vi.mock('@/sync/transport/monolith-operation', () => ({
+  monolithPhoneOperation: vi.fn(),
+  phoneOperationFailureReason: vi.fn(),
+}));
+vi.mock('@/buzz/github-access-surface', () => ({
+  readGitHubAccess: vi.fn(),
+  updateGitHubAccess: vi.fn(),
+  writeGitHubAccess: vi.fn(),
+}));
+import { createChatRoomActions, type ChatRoomActionContext } from './chat-room-actions';
 
 it.each(['close', 'leave', 'delete'] as const)(
   'reconciles the list before navigating after %s',
@@ -46,26 +54,35 @@ it.each(['close', 'leave', 'delete'] as const)(
       viewerPubkey: 'viewer',
       workspaceId: 'workspace',
     };
-    let lifecycle!: ReturnType<typeof useChatMembershipActions>['handleRoomLifecycle'];
+    let lifecycle!: (action: 'delete' | 'leave' | 'close', displayRoomName?: string) => Promise<void>;
     function Fixture() {
-      const args = {
-        ...hookArgs(MEMBERSHIP_PARAMS),
+      const ref = React.useRef<ChatRoomActionContext>(null as unknown as ChatRoomActionContext);
+      ref.current = {
         transport: actions,
         activeCommunityId: 'workspace',
         canManageWorkspace: true,
+        setMembershipError: vi.fn(),
         decodedId: 'room',
+        setParticipantPickerVisible: vi.fn(),
+        setRoomActionsVisible: vi.fn(),
         roomLifecycleBusy: false,
-        displayRoomName: 'Room',
+        setRoomLifecycleBusy: vi.fn(),
+        storedRoomName: 'Room',
         roomSurface: null,
+        readRoom: vi.fn(),
         renameBusy: false,
+        setRenameEditing: vi.fn(),
+        setRenameError: vi.fn(),
         renameDraft: '',
         isCorner: false,
         canRenameTitle: true,
+        setRenameBusy: vi.fn(),
+        renameTextDraft: { flush: vi.fn() },
+        applyRoomName: vi.fn(),
         chatListKey: key,
-      };
-      ({ handleRoomLifecycle: lifecycle } = useChatMembershipActions(
-        args as unknown as Parameters<typeof useChatMembershipActions>[0],
-      ));
+      } as unknown as ChatRoomActionContext;
+      const [roomActions] = React.useState(() => createChatRoomActions(ref));
+      lifecycle = roomActions.handleRoomLifecycle;
       return null;
     }
     let tree: any;
@@ -74,7 +91,7 @@ it.each(['close', 'leave', 'delete'] as const)(
     });
     let pending!: Promise<void>;
     await act(async () => {
-      pending = lifecycle(action);
+      pending = lifecycle(action, 'Room');
     });
     expect(actions.readChatList).toHaveBeenCalledExactlyOnceWith(key, true);
     expect(actions.replace).not.toHaveBeenCalled();

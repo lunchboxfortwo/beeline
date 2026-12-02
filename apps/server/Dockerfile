@@ -4,7 +4,6 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/scripts/tsconfig.base.json ./packages/scripts/tsconfig.base.json
 COPY apps/server/package.json apps/server/tsconfig.json ./apps/server/
-COPY apps/auth/package.json apps/auth/tsconfig.json ./apps/auth/
 COPY apps/body/package.json apps/body/tsconfig.json ./apps/body/
 COPY packages/nostr/package.json packages/nostr/tsconfig.json ./packages/nostr/
 COPY packages/api-contract/package.json packages/api-contract/tsconfig.json ./packages/api-contract/
@@ -12,7 +11,6 @@ RUN npm ci --ignore-scripts
 
 COPY apps/server/src ./apps/server/src
 COPY apps/server/assets ./apps/server/assets
-COPY apps/auth/src ./apps/auth/src
 COPY apps/body/src ./apps/body/src
 COPY packages/nostr/src ./packages/nostr/src
 COPY packages/api-contract/src ./packages/api-contract/src
@@ -20,7 +18,6 @@ COPY packages/scripts/clean-dist.mjs ./packages/scripts/clean-dist.mjs
 RUN npm run build -w @beeline/nostr \
   && npm run build -w @beeline/api-contract \
   && npm run build -w @beeline/body \
-  && npm run build -w @beeline/auth \
   && npm run build -w @beeline/server
 
 FROM ghcr.io/lunchboxfortwo/ci-node:22-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392 AS runtime
@@ -33,14 +30,12 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/server/package.json ./apps/server/package.json
-COPY apps/auth/package.json ./apps/auth/package.json
 COPY apps/body/package.json ./apps/body/package.json
 COPY packages/nostr/package.json ./packages/nostr/package.json
 COPY packages/api-contract/package.json ./packages/api-contract/package.json
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=build /app/apps/server/dist ./apps/server/dist
 COPY --from=build /app/apps/server/assets ./apps/server/assets
-COPY --from=build /app/apps/auth/dist ./apps/auth/dist
 COPY --from=build /app/apps/body/dist ./apps/body/dist
 COPY --from=build /app/packages/nostr/dist ./packages/nostr/dist
 COPY --from=build /app/packages/api-contract/dist ./packages/api-contract/dist

@@ -11,7 +11,7 @@ import { PhoneService } from './phone-service.js';
 import { DaemonService } from './daemon-service.js';
 import { LiveHub } from './live.js';
 import { createBeelineServer } from './server.js';
-import { AuthStore, type TransactionalDatabase } from '@beeline/auth/store';
+import { AuthStore, type TransactionalDatabase } from './auth/store.js';
 import { POSTGRES_LIVE_CHANNEL, PostgresLiveListener, type LivePgClient } from './postgres-live.js';
 import { COMMAND_COMPLETION_CHANNEL } from './command-completion.js';
 

@@ -1,4 +1,4 @@
-import type { GitHubCheckRollup } from '@beeline/auth/github';
+import type { GitHubCheckRollup } from './auth/github.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import type { CornerCheckSummary } from './corner-machine.js';
 

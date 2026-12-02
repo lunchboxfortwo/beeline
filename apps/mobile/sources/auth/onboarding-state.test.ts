@@ -15,8 +15,4 @@ describe.each([['google', 'Google'], ['github', 'GitHub']] as const)('%s sign-in
     expect(noticeForAuthError(new OidcBindError(code, code), provider).message)
       .toBe(`Update Beeline, then continue with ${name} again.`);
   });
-  it('names the provider for an account conflict', () => {
-    expect(noticeForAuthError(new OidcBindError('identity_conflict', 'conflict'), provider).message)
-      .toBe(`This ${name} account is linked to another device key. Replace it to continue with a new identity, or import your backed-up key to keep the existing identity.`);
-  });
 });

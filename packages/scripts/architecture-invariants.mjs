@@ -650,6 +650,17 @@ function addsShutdownTimerOwner(was, rule) {
   );
 }
 
+function landsAuthDeadlineOwners(was, rule) {
+  const before = ['apps/server/src/owner-schedule-clock.ts', 'apps/server/src/shutdown.ts'];
+  const after = [...before, 'apps/server/src/auth/completion-wait.ts', 'apps/server/src/auth/external-fetch.ts'];
+  return was.id === 'timers.server-timeout' && was.strict && was.total === 0 &&
+    JSON.stringify(was.owners) === JSON.stringify(before) &&
+    JSON.stringify(rule.owners) === JSON.stringify(after) &&
+    BOUNDARY_KEYS.filter(key => key !== 'owners').every(
+      key => JSON.stringify(rule[key] ?? null) === JSON.stringify(was[key] ?? null),
+    );
+}
+
 /**
  * The owner's D1 decision (2026-11-23) moves the remaining helper waits into
  * named owners in one exact landing: the six wait.ts primitives and the D3
@@ -735,7 +746,7 @@ export function strictRelaxations(root, base, head, ref) {
     const landed = landsHelperWaitOwners(was, rule);
     for (const key of BOUNDARY_KEYS) {
       if (moved && ['owners', 'ownerFunctions'].includes(key)) continue;
-      if (key === 'owners' && addsShutdownTimerOwner(was, rule)) continue;
+      if (key === 'owners' && (addsShutdownTimerOwner(was, rule) || landsAuthDeadlineOwners(was, rule))) continue;
       if (landed && LANDING_KEYS.includes(key)) continue;
       if (
         JSON.stringify(rule[key] ?? null) !== JSON.stringify(was[key] ?? null) &&

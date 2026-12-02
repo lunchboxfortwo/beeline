@@ -1,0 +1,1470 @@
+{
+  "schemaVersion": 1,
+  "defaults": {
+    "maxLines": 600,
+    "maxCrammedLines": 0,
+    "maxHookStateCalls": 12,
+    "maxInputProps": 16
+  },
+  "files": {
+    "apps/body/src/acp-stderr-tail-max-chars.ts": {
+      "maxLines": 917,
+      "maxStatements": 367
+    },
+    "apps/body/src/acp.ts": {
+      "maxLines": 842,
+      "maxStatements": 229,
+      "maxInputProps": 18
+    },
+    "apps/body/src/agent-command.ts": {
+      "maxLines": 968,
+      "maxStatements": 270
+    },
+    "apps/body/src/agent-home-provision-agent-skills-and-mcp.ts": {
+      "maxLines": 759,
+      "maxStatements": 338
+    },
+    "apps/body/src/agent-home.ts": {
+      "maxLines": 619,
+      "maxStatements": 165
+    },
+    "apps/body/src/agent-runner.ts": {
+      "maxLines": 960,
+      "maxStatements": 457
+    },
+    "apps/body/src/agent-runtime.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/body/src/bwrap-sandbox.ts": {
+      "maxLines": 702,
+      "maxStatements": 236
+    },
+    "apps/body/src/codex-prompt-delivery.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/body/src/config.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/body/src/connect-command.ts": {
+      "maxLines": 787,
+      "maxStatements": 226
+    },
+    "apps/body/src/connector-squire.ts": {
+      "maxLines": 654,
+      "maxStatements": 200
+    },
+    "apps/body/src/corner-github-auth.ts": {
+      "maxLines": 658,
+      "maxStatements": 87
+    },
+    "apps/body/src/cursor-acp-bridge.ts": {
+      "maxLines": 787,
+      "maxStatements": 380,
+      "maxInputProps": 17
+    },
+    "apps/body/src/daemon-api-client.ts": {
+      "maxLines": 660,
+      "maxStatements": 205,
+      "maxInputProps": 17
+    },
+    "apps/body/src/grant-runner.ts": {
+      "maxLines": 933,
+      "maxStatements": 363
+    },
+    "apps/body/src/grant-script.ts": {
+      "maxCrammedLines": 3
+    },
+    "apps/body/src/helper-overlay.ts": {
+      "maxCrammedLines": 9
+    },
+    "apps/body/src/helper-storage.ts": {
+      "maxLines": 791,
+      "maxStatements": 376
+    },
+    "apps/body/src/helper-usage-binding.ts": {
+      "maxCrammedLines": 6
+    },
+    "apps/body/src/helper-usage-publisher.ts": {
+      "maxCrammedLines": 10
+    },
+    "apps/body/src/live-link.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/body/src/machine-helper.ts": {
+      "maxLines": 867,
+      "maxStatements": 447
+    },
+    "apps/body/src/minimal-tool-surface-ordinary-tools.ts": {
+      "maxLines": 684,
+      "maxStatements": 7
+    },
+    "apps/body/src/minimal-tool-surface.ts": {
+      "maxLines": 693,
+      "maxStatements": 130,
+      "maxCrammedLines": 2
+    },
+    "apps/body/src/model-config.ts": {
+      "maxLines": 636,
+      "maxStatements": 257
+    },
+    "apps/body/src/openrouter-history.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/body/src/openrouter-routing.ts": {
+      "maxLines": 995,
+      "maxStatements": 266
+    },
+    "apps/body/src/place-session.ts": {
+      "maxLines": 991,
+      "maxStatements": 338
+    },
+    "apps/body/src/prompt-assembly.ts": {
+      "maxLines": 960,
+      "maxStatements": 133,
+      "maxInputProps": 20
+    },
+    "apps/body/src/read-only-mcp-agent-grant-deps.ts": {
+      "maxLines": 681,
+      "maxStatements": 281
+    },
+    "apps/body/src/read-only-mcp-download-attachment.ts": {
+      "maxLines": 675,
+      "maxStatements": 324
+    },
+    "apps/body/src/read-only-mcp-execute-agent-operation.ts": {
+      "maxInputProps": 83
+    },
+    "apps/body/src/read-only-mcp-open-corner.ts": {
+      "maxLines": 722,
+      "maxStatements": 249
+    },
+    "apps/body/src/read-only-mcp-open-poll.ts": {
+      "maxLines": 740,
+      "maxStatements": 339
+    },
+    "apps/body/src/read-only-mcp.ts": {
+      "maxLines": 932,
+      "maxStatements": 422,
+      "maxCrammedLines": 2
+    },
+    "apps/body/src/registry-mcp.ts": {
+      "maxLines": 879,
+      "maxStatements": 359
+    },
+    "apps/body/src/resource-mcp-facade.ts": {
+      "maxLines": 971,
+      "maxStatements": 511
+    },
+    "apps/body/src/room-session.ts": {
+      "maxInputProps": 17
+    },
+    "apps/body/src/room-turn-steps-files.ts": {
+      "maxInputProps": 18
+    },
+    "apps/body/src/room-turn-steps-result.ts": {
+      "maxLines": 833,
+      "maxStatements": 483
+    },
+    "apps/body/src/runtime.ts": {
+      "maxInputProps": 22
+    },
+    "apps/body/src/self-update.ts": {
+      "maxLines": 760,
+      "maxStatements": 295
+    },
+    "apps/body/src/session-join/bridge.ts": {
+      "maxLines": 702,
+      "maxStatements": 362
+    },
+    "apps/body/src/session-join/command.ts": {
+      "maxLines": 854,
+      "maxStatements": 383
+    },
+    "apps/body/src/session-join/store.ts": {
+      "maxInputProps": 21
+    },
+    "apps/body/src/squire-share-renewals.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/body/src/squire-task-relay.ts": {
+      "maxLines": 763,
+      "maxStatements": 428,
+      "maxCrammedLines": 1
+    },
+    "apps/body/src/storage-owners.ts": {
+      "maxLines": 796,
+      "maxStatements": 370
+    },
+    "apps/body/src/turn-stream.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/body/src/wait.ts": {
+      "maxLines": 731,
+      "maxStatements": 335,
+      "maxInputProps": 17
+    },
+    "apps/body/src/warm-node-modules.ts": {
+      "maxLines": 628,
+      "maxStatements": 207
+    },
+    "apps/infra/free-agent/cold-start-proof.mjs": {
+      "maxCrammedLines": 9
+    },
+    "apps/infra/free-agent/compare-harness.mjs": {
+      "maxCrammedLines": 6
+    },
+    "apps/infra/free-agent/compare-machines.mjs": {
+      "maxCrammedLines": 3
+    },
+    "apps/infra/free-agent/prove-workspace.mjs": {
+      "maxCrammedLines": 19
+    },
+    "apps/mobile/public/push-sw.js": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/scripts/measure-chat-jitter-web.mjs": {
+      "maxLines": 655,
+      "maxStatements": 329
+    },
+    "apps/mobile/scripts/release-proof.mjs": {
+      "maxLines": 934,
+      "maxStatements": 558,
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/app/(app)/artifact-viewer.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/ChatSurfaceComposer.tsx": {
+      "maxLines": 630,
+      "maxStatements": 108,
+      "maxInputProps": 82
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/ChatSurfaceHeader.tsx": {
+      "maxInputProps": 20
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/ChatSurfaceOverlays.tsx": {
+      "maxLines": 770,
+      "maxStatements": 129,
+      "maxInputProps": 80
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/ChatSurfaceTranscript.tsx": {
+      "maxInputProps": 39
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/ChatTranscriptPresentation.tsx": {
+      "maxInputProps": 18
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/ChatTranscriptRow.tsx": {
+      "maxInputProps": 34
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/RepositoryOnboardingCard.tsx": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/RoomMessageVariants-ordinary-ledger-message.tsx": {
+      "maxLines": 602,
+      "maxStatements": 133,
+      "maxInputProps": 38
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/chat-composer-commands.ts": {
+      "maxInputProps": 21
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/chat-send.ts": {
+      "maxInputProps": 18
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/useChatComposerOwner.tsx": {
+      "maxHookStateCalls": 26
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/useChatRoomOwner.tsx": {
+      "maxHookStateCalls": 44
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/useChatWindowOwner.tsx": {
+      "maxCrammedLines": 5,
+      "maxHookStateCalls": 17
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/useRoomSurfaceSession.ts": {
+      "maxHookStateCalls": 25
+    },
+    "apps/mobile/sources/app/(app)/beeline/chat/useRoomSurfaceSubscription.tsx": {
+      "maxLines": 860,
+      "maxStatements": 535,
+      "maxInputProps": 35
+    },
+    "apps/mobile/sources/app/(app)/beeline/settings/workbench/app.tsx": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/app/(app)/beeline/settings/workbench/connect-app.tsx": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/app/(app)/beeline/settings/workbench/connect-signin.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/app/(app)/beeline/settings/workbench/connection.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/app/(app)/beeline/settings/workbench/service.tsx": {
+      "maxCrammedLines": 12
+    },
+    "apps/mobile/sources/app/(app)/beeline/useChannelsRouteState.tsx": {
+      "maxCrammedLines": 1,
+      "maxHookStateCalls": 16
+    },
+    "apps/mobile/sources/app/(app)/beeline/useChannelsSubscriptions.tsx": {
+      "maxInputProps": 17
+    },
+    "apps/mobile/sources/app/(app)/beeline/useMembersRouteState.tsx": {
+      "maxHookStateCalls": 15
+    },
+    "apps/mobile/sources/app/(app)/join/[token].tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/app/_layout.tsx": {
+      "maxCrammedLines": 4,
+      "maxHookStateCalls": 18
+    },
+    "apps/mobile/sources/auth/desktop-auth-session.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/auth/github-auth-session.ts": {
+      "maxLines": 948,
+      "maxStatements": 482,
+      "maxCrammedLines": 8
+    },
+    "apps/mobile/sources/auth/google-auth-session.ts": {
+      "maxCrammedLines": 9
+    },
+    "apps/mobile/sources/auth/monolith-session.ts": {
+      "maxLines": 621,
+      "maxStatements": 304
+    },
+    "apps/mobile/sources/auth/session-required.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/buzz/activity-timeline.ts": {
+      "maxLines": 781,
+      "maxStatements": 343
+    },
+    "apps/mobile/sources/buzz/artifact-byte-owner.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/buzz/artifact-byte-store.ts": {
+      "maxCrammedLines": 24
+    },
+    "apps/mobile/sources/buzz/artifact-byte-work.ts": {
+      "maxCrammedLines": 7
+    },
+    "apps/mobile/sources/buzz/artifact-link.ts": {
+      "maxCrammedLines": 5
+    },
+    "apps/mobile/sources/buzz/artifact-viewport.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/buzz/byte-base64.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/buzz/chat-list-store.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/buzz/code-viewer-model.ts": {
+      "maxLines": 997,
+      "maxStatements": 542
+    },
+    "apps/mobile/sources/buzz/company-connection-actions.ts": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/buzz/desktop-transcript-scroll.ts": {
+      "maxInputProps": 35
+    },
+    "apps/mobile/sources/buzz/github-access-surface.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/buzz/immutable-byte-cache.ts": {
+      "maxCrammedLines": 21
+    },
+    "apps/mobile/sources/buzz/ledger-attribution.ts": {
+      "maxInputProps": 21
+    },
+    "apps/mobile/sources/buzz/message-dates.ts": {
+      "maxInputProps": 21
+    },
+    "apps/mobile/sources/buzz/message-outbox-runtime.ts": {
+      "maxCrammedLines": 5
+    },
+    "apps/mobile/sources/buzz/native-crash-reporting.ts": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/buzz/phone-transcript-scroll.ts": {
+      "maxInputProps": 34
+    },
+    "apps/mobile/sources/buzz/pr-lifecycle.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/buzz/room-corner-store.ts": {
+      "maxCrammedLines": 4,
+      "maxInputProps": 18
+    },
+    "apps/mobile/sources/buzz/room-live-state.ts": {
+      "maxLines": 621,
+      "maxStatements": 358
+    },
+    "apps/mobile/sources/buzz/room-message-cell.tsx": {
+      "maxCrammedLines": 1,
+      "maxInputProps": 46
+    },
+    "apps/mobile/sources/buzz/room-message-store.ts": {
+      "maxLines": 807,
+      "maxStatements": 437,
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/buzz/room-send-list.tsx": {
+      "maxLines": 925,
+      "maxStatements": 425,
+      "maxInputProps": 30
+    },
+    "apps/mobile/sources/buzz/room-store.ts": {
+      "maxLines": 715,
+      "maxStatements": 474,
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/buzz/room-view-presentation.ts": {
+      "maxLines": 669,
+      "maxStatements": 159,
+      "maxInputProps": 67
+    },
+    "apps/mobile/sources/buzz/scheduled-work.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/buzz/speech-input.ts": {
+      "maxLines": 715,
+      "maxStatements": 405
+    },
+    "apps/mobile/sources/buzz/surface-storage.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/buzz/tool-call-classify.ts": {
+      "maxLines": 939,
+      "maxStatements": 531
+    },
+    "apps/mobile/sources/buzz/tool-call-row.ts": {
+      "maxLines": 620,
+      "maxStatements": 290
+    },
+    "apps/mobile/sources/buzz/tool-ledger.ts": {
+      "maxLines": 675,
+      "maxStatements": 319,
+      "maxInputProps": 38
+    },
+    "apps/mobile/sources/buzz/tool-output-format.ts": {
+      "maxLines": 961,
+      "maxStatements": 268,
+      "maxInputProps": 24
+    },
+    "apps/mobile/sources/buzz/transcript-card-author.ts": {
+      "maxInputProps": 18
+    },
+    "apps/mobile/sources/buzz/transcript-pills.ts": {
+      "maxInputProps": 37
+    },
+    "apps/mobile/sources/buzz/transcript-scroll-controller.ts": {
+      "maxLines": 653,
+      "maxStatements": 352
+    },
+    "apps/mobile/sources/buzz/transition-work.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/buzz/use-observed-resource.ts": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/buzz/use-room-roster.ts": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/buzz/use-shared-surface.ts": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/buzz/use-untagged-message-hints.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/buzz/use-voice-call.ts": {
+      "maxHookStateCalls": 18
+    },
+    "apps/mobile/sources/buzz/warm-computer-session.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/buzz/workbench-source.ts": {
+      "maxInputProps": 19
+    },
+    "apps/mobile/sources/buzz/workbench-surface.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/buzz/workbench.ts": {
+      "maxLines": 757,
+      "maxStatements": 234,
+      "maxCrammedLines": 1,
+      "maxInputProps": 18
+    },
+    "apps/mobile/sources/components/SidebarView.tsx": {
+      "maxHookStateCalls": 18
+    },
+    "apps/mobile/sources/components/StoreUpdateGate.tsx": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/components/buzz/ActivityTimeline.tsx": {
+      "maxLines": 805,
+      "maxStatements": 192,
+      "maxInputProps": 22
+    },
+    "apps/mobile/sources/components/buzz/ArtifactCard.tsx": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/components/buzz/ArtifactDocumentPreview.tsx": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/components/buzz/ArtifactMedia.tsx": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/components/buzz/ArtifactPdfView.tsx": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/components/buzz/ArtifactViewer.tsx": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/components/buzz/Button.tsx": {
+      "maxInputProps": 33
+    },
+    "apps/mobile/sources/components/buzz/CommunityRail.tsx": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/components/buzz/ComputerSession.tsx": {
+      "maxCrammedLines": 15,
+      "maxHookStateCalls": 26
+    },
+    "apps/mobile/sources/components/buzz/ConversationComposer.tsx": {
+      "maxLines": 695,
+      "maxStatements": 245,
+      "maxInputProps": 37
+    },
+    "apps/mobile/sources/components/buzz/DesktopArtifactPane.tsx": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/components/buzz/HullActionSheet.tsx": {
+      "maxInputProps": 21
+    },
+    "apps/mobile/sources/components/buzz/HullDialog.tsx": {
+      "maxInputProps": 17
+    },
+    "apps/mobile/sources/components/buzz/IndexRow.tsx": {
+      "maxInputProps": 33
+    },
+    "apps/mobile/sources/components/buzz/Ledger-ledger-steer.tsx": {
+      "maxCrammedLines": 1,
+      "maxInputProps": 17
+    },
+    "apps/mobile/sources/components/buzz/Ledger.tsx": {
+      "maxInputProps": 21
+    },
+    "apps/mobile/sources/components/buzz/MemberRosterRow.tsx": {
+      "maxInputProps": 25
+    },
+    "apps/mobile/sources/components/buzz/MonoMarkdown.tsx": {
+      "maxLines": 939,
+      "maxStatements": 332
+    },
+    "apps/mobile/sources/components/buzz/RepoList.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/components/buzz/RepoPicker.tsx": {
+      "maxInputProps": 20
+    },
+    "apps/mobile/sources/components/buzz/RepositoryChoice.tsx": {
+      "maxInputProps": 20
+    },
+    "apps/mobile/sources/components/buzz/RoomRepositoryChoice.tsx": {
+      "maxHookStateCalls": 14,
+      "maxInputProps": 19
+    },
+    "apps/mobile/sources/components/buzz/StarPromptCard.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/components/buzz/ToolCodeSheet.tsx": {
+      "maxInputProps": 25
+    },
+    "apps/mobile/sources/components/buzz/ToolCodeViewer.tsx": {
+      "maxLines": 988,
+      "maxStatements": 137
+    },
+    "apps/mobile/sources/components/buzz/ToolOutputSheet.tsx": {
+      "maxLines": 940,
+      "maxStatements": 106,
+      "maxInputProps": 31
+    },
+    "apps/mobile/sources/components/buzz/TranscriptCard.tsx": {
+      "maxInputProps": 43
+    },
+    "apps/mobile/sources/components/buzz/TurnProgressLine.tsx": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/components/buzz/ViewerConversationDock.tsx": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/components/markdown/parseMath.ts": {
+      "maxLines": 646,
+      "maxStatements": 470,
+      "maxCrammedLines": 10
+    },
+    "apps/mobile/sources/hooks/update-provider.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/hooks/useUpdates.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/modal/components/WebAlertModal.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/push/notification-response.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/sync/transport/live-connection.ts": {
+      "maxLines": 999,
+      "maxStatements": 589
+    },
+    "apps/mobile/sources/track/diagnostics.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/grammar.tsx": {
+      "maxLines": 862,
+      "maxStatements": 248,
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/chat-info/ChatInfoScreen.tsx": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/ui/screens/chat-info/ChatRepositoryEditor.tsx": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/ui/screens/chat/ThreadsDropdown.tsx": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/ui/screens/chats/ChatListHeader.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/chats/NewChatSheet.tsx": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/ui/screens/composer/ComposerChrome.tsx": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/ui/screens/composer/Waveform.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/members/use-room-view.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/onboarding/WorkspaceSetup.tsx": {
+      "maxCrammedLines": 6,
+      "maxHookStateCalls": 19
+    },
+    "apps/mobile/sources/ui/screens/people/AddAgentSheet.tsx": {
+      "maxCrammedLines": 3
+    },
+    "apps/mobile/sources/ui/screens/people/InvitePeopleSheet.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/people/use-workspace-roster.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/profiles/AgentProfileScreen.tsx": {
+      "maxCrammedLines": 2
+    },
+    "apps/mobile/sources/ui/screens/profiles/AgentUsage.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/profiles/AgentVoice.tsx": {
+      "maxCrammedLines": 8
+    },
+    "apps/mobile/sources/ui/screens/profiles/PersonProfileScreen.tsx": {
+      "maxCrammedLines": 6,
+      "maxHookStateCalls": 15
+    },
+    "apps/mobile/sources/ui/screens/profiles/usage-cell.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/profiles/useAgentProfile.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/settings/ChoiceSheet.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/screens/settings/WorkspaceSettings.tsx": {
+      "maxCrammedLines": 11
+    },
+    "apps/mobile/sources/ui/screens/settings/useYouSettings.ts": {
+      "maxCrammedLines": 1,
+      "maxHookStateCalls": 16
+    },
+    "apps/mobile/sources/ui/screens/tags/WorkBoard.tsx": {
+      "maxLines": 762,
+      "maxStatements": 127
+    },
+    "apps/mobile/sources/ui/screens/tags/WorkBoardDrag.tsx": {
+      "maxLines": 725,
+      "maxStatements": 337
+    },
+    "apps/mobile/sources/ui/screens/thread/brief-blocks.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/mobile/sources/ui/screens/viewers/TalkDock.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/shell/TabHeader.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/mobile/sources/ui/shell/WorkspaceTabShell.tsx": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/scripts/coverage-map-artifact.mjs": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/scripts/generate-email-art.mjs": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/scripts/shared-browser-keyboard-stand-in.ts": {
+      "maxCrammedLines": 3
+    },
+    "apps/server/scripts/shared-browser-repro.ts": {
+      "maxCrammedLines": 12
+    },
+    "apps/server/scripts/test-selection.mjs": {
+      "maxLines": 641,
+      "maxStatements": 507,
+      "maxCrammedLines": 6,
+      "maxInputProps": 17
+    },
+    "apps/server/src/agent-command-read-agent-commands.ts": {
+      "maxInputProps": 27
+    },
+    "apps/server/src/agent-command.ts": {
+      "maxLines": 997,
+      "maxStatements": 365,
+      "maxCrammedLines": 2,
+      "maxInputProps": 25
+    },
+    "apps/server/src/agent-schedules.ts": {
+      "maxInputProps": 18
+    },
+    "apps/server/src/agent-subscriptions.ts": {
+      "maxLines": 669,
+      "maxStatements": 262,
+      "maxInputProps": 25
+    },
+    "apps/server/src/app-connections-connect-app.ts": {
+      "maxLines": 684,
+      "maxStatements": 210
+    },
+    "apps/server/src/app-connections.ts": {
+      "maxLines": 639,
+      "maxStatements": 181
+    },
+    "apps/server/src/auth/completion-wait.ts": {
+      "maxCrammedLines": 6
+    },
+    "apps/server/src/auth/external-fetch.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/auth/github-installation-url.ts": {
+      "maxLines": 671,
+      "maxStatements": 309
+    },
+    "apps/server/src/auth/github-read-job-log.ts": {
+      "maxLines": 782,
+      "maxStatements": 353
+    },
+    "apps/server/src/auth/github.ts": {
+      "maxLines": 729,
+      "maxStatements": 371
+    },
+    "apps/server/src/auth/server-context-create-auth-route-context.ts": {
+      "maxLines": 744,
+      "maxStatements": 248
+    },
+    "apps/server/src/auth/server-github-installation-routes.ts": {
+      "maxLines": 620,
+      "maxStatements": 200,
+      "maxInputProps": 19
+    },
+    "apps/server/src/auth/server-oidc-identity-link-routes.ts": {
+      "maxInputProps": 34
+    },
+    "apps/server/src/auth/server-oidc-identity-routes.ts": {
+      "maxLines": 722,
+      "maxStatements": 380,
+      "maxCrammedLines": 2,
+      "maxInputProps": 34
+    },
+    "apps/server/src/auth/store-links-for-pubkey.ts": {
+      "maxLines": 633,
+      "maxStatements": 141
+    },
+    "apps/server/src/auth/store.ts": {
+      "maxLines": 725,
+      "maxStatements": 118,
+      "maxInputProps": 18
+    },
+    "apps/server/src/background-work.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/background.ts": {
+      "maxLines": 802,
+      "maxStatements": 167
+    },
+    "apps/server/src/cdp-client.ts": {
+      "maxLines": 751,
+      "maxStatements": 272
+    },
+    "apps/server/src/command-completion.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/company-logos.ts": {
+      "maxCrammedLines": 8
+    },
+    "apps/server/src/company-mcp-discovery.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/composio-apps.ts": {
+      "maxLines": 721,
+      "maxStatements": 459,
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/computer-session-computer-viewer-html.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/computer-session.ts": {
+      "maxLines": 992,
+      "maxStatements": 535,
+      "maxCrammedLines": 20
+    },
+    "apps/server/src/connector-discovery-cache.ts": {
+      "maxCrammedLines": 3
+    },
+    "apps/server/src/connector-intent-index.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/corner-attention.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/corner-brief.ts": {
+      "maxLines": 672,
+      "maxStatements": 176
+    },
+    "apps/server/src/corner-lifecycle.ts": {
+      "maxLines": 1000,
+      "maxStatements": 318
+    },
+    "apps/server/src/corner-owed.ts": {
+      "maxLines": 662,
+      "maxStatements": 37
+    },
+    "apps/server/src/daemon-live.ts": {
+      "maxLines": 725,
+      "maxStatements": 382,
+      "maxCrammedLines": 6
+    },
+    "apps/server/src/daemon-service.ts": {
+      "maxInputProps": 23
+    },
+    "apps/server/src/daemon/approvals.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/daemon/apps.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/server/src/daemon/connectors.ts": {
+      "maxLines": 754,
+      "maxStatements": 197
+    },
+    "apps/server/src/daemon/corner-writes.ts": {
+      "maxLines": 704,
+      "maxStatements": 244
+    },
+    "apps/server/src/daemon/grants.ts": {
+      "maxLines": 719,
+      "maxStatements": 239
+    },
+    "apps/server/src/daemon/inbox-roster.ts": {
+      "maxInputProps": 20
+    },
+    "apps/server/src/daemon/message-reads.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/daemon/operations.ts": {
+      "maxLines": 940,
+      "maxStatements": 342
+    },
+    "apps/server/src/database-lock-diagnostics.ts": {
+      "maxCrammedLines": 6
+    },
+    "apps/server/src/database-migrate.ts": {
+      "maxLines": 735,
+      "maxStatements": 298,
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/database-schema-agent-grants.ts": {
+      "maxLines": 617,
+      "maxStatements": 2
+    },
+    "apps/server/src/database-schema-corner-facts.ts": {
+      "maxLines": 659,
+      "maxStatements": 2
+    },
+    "apps/server/src/database-schema-institutional-memory-items.ts": {
+      "maxLines": 637,
+      "maxStatements": 2
+    },
+    "apps/server/src/database-schema-workflow-backfills.ts": {
+      "maxLines": 652,
+      "maxStatements": 3
+    },
+    "apps/server/src/database.ts": {
+      "maxLines": 676,
+      "maxStatements": 286
+    },
+    "apps/server/src/email-images.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/feedback-triage-workflow.ts": {
+      "maxLines": 607,
+      "maxStatements": 62
+    },
+    "apps/server/src/feedback.ts": {
+      "maxLines": 651,
+      "maxStatements": 184
+    },
+    "apps/server/src/fly-machines.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/free-agent-model-proxy.ts": {
+      "maxLines": 698,
+      "maxStatements": 466,
+      "maxCrammedLines": 13
+    },
+    "apps/server/src/free-agents.ts": {
+      "maxLines": 798,
+      "maxStatements": 307,
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/github-operations-begin-identity.ts": {
+      "maxLines": 626,
+      "maxStatements": 290,
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/github-operations-read-pr-checks-status.ts": {
+      "maxLines": 693,
+      "maxStatements": 275
+    },
+    "apps/server/src/github-operations.ts": {
+      "maxLines": 973,
+      "maxStatements": 459
+    },
+    "apps/server/src/helper-overlay.ts": {
+      "maxCrammedLines": 16
+    },
+    "apps/server/src/helper-usage-source.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/index.ts": {
+      "maxLines": 678,
+      "maxStatements": 253
+    },
+    "apps/server/src/live.ts": {
+      "maxInputProps": 22
+    },
+    "apps/server/src/luna-backfill.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/machine-connection.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/machine-request-results.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/server/src/markdown-to-speech.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/migration-steps.ts": {
+      "maxCrammedLines": 9
+    },
+    "apps/server/src/migrations/artifact-byte-metadata.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/needs-you.ts": {
+      "maxLines": 836,
+      "maxStatements": 176
+    },
+    "apps/server/src/object-preview-worker.ts": {
+      "maxLines": 798,
+      "maxStatements": 308
+    },
+    "apps/server/src/object-service.ts": {
+      "maxLines": 659,
+      "maxStatements": 213
+    },
+    "apps/server/src/operation-outcomes.ts": {
+      "maxCrammedLines": 3
+    },
+    "apps/server/src/operator-dashboard.ts": {
+      "maxLines": 656,
+      "maxStatements": 112
+    },
+    "apps/server/src/operator-diagnostics.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/operator-finances.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/server/src/owned-model-attempt.ts": {
+      "maxCrammedLines": 6
+    },
+    "apps/server/src/owner-schedule-clock.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/phone-live-output.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/phone-media.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/phone-operations.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/server/src/phone-socket.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/phone/chat-list.ts": {
+      "maxInputProps": 22
+    },
+    "apps/server/src/phone/corner-reads.ts": {
+      "maxLines": 690,
+      "maxStatements": 113,
+      "maxInputProps": 23
+    },
+    "apps/server/src/phone/live-reads.ts": {
+      "maxLines": 820,
+      "maxStatements": 180
+    },
+    "apps/server/src/phone/messages.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/phone/operations.ts": {
+      "maxLines": 859,
+      "maxStatements": 392
+    },
+    "apps/server/src/phone/read-projection.ts": {
+      "maxInputProps": 33
+    },
+    "apps/server/src/phone/room-actions.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/postgres-live.ts": {
+      "maxLines": 793,
+      "maxStatements": 313,
+      "maxCrammedLines": 3,
+      "maxInputProps": 50
+    },
+    "apps/server/src/repository-icons.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/repository-subscription-event.ts": {
+      "maxInputProps": 18
+    },
+    "apps/server/src/room-choice.ts": {
+      "maxLines": 797,
+      "maxStatements": 211,
+      "maxInputProps": 20
+    },
+    "apps/server/src/rooms-mcp-agent.ts": {
+      "maxLines": 811,
+      "maxStatements": 402,
+      "maxInputProps": 41
+    },
+    "apps/server/src/rooms-mcp-logos.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/server/src/rooms-mcp-members.ts": {
+      "maxLines": 668,
+      "maxStatements": 311,
+      "maxCrammedLines": 4
+    },
+    "apps/server/src/rooms-mcp-oauth.ts": {
+      "maxLines": 741,
+      "maxStatements": 515,
+      "maxCrammedLines": 27
+    },
+    "apps/server/src/rooms-mcp-stream.ts": {
+      "maxCrammedLines": 7
+    },
+    "apps/server/src/rooms-mcp.ts": {
+      "maxCrammedLines": 11
+    },
+    "apps/server/src/server-authenticated-routes.ts": {
+      "maxCrammedLines": 10
+    },
+    "apps/server/src/server-live-connection.ts": {
+      "maxLines": 751,
+      "maxStatements": 455,
+      "maxCrammedLines": 3,
+      "maxInputProps": 17
+    },
+    "apps/server/src/server-route.ts": {
+      "maxLines": 849,
+      "maxStatements": 584,
+      "maxCrammedLines": 35,
+      "maxInputProps": 32
+    },
+    "apps/server/src/server.ts": {
+      "maxLines": 818,
+      "maxStatements": 424,
+      "maxCrammedLines": 5,
+      "maxInputProps": 39
+    },
+    "apps/server/src/signin-funnel.ts": {
+      "maxLines": 708,
+      "maxStatements": 227,
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/starter-banter.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/system-line.ts": {
+      "maxLines": 735,
+      "maxStatements": 199,
+      "maxInputProps": 25
+    },
+    "apps/server/src/tray-approval-ask.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/server/src/voice-budget.ts": {
+      "maxCrammedLines": 16
+    },
+    "apps/server/src/voice-providers.ts": {
+      "maxCrammedLines": 10
+    },
+    "apps/server/src/voice-request-assembler.ts": {
+      "maxCrammedLines": 2
+    },
+    "apps/server/src/voice-room-runtime-check-inactivity.ts": {
+      "maxCrammedLines": 25,
+      "maxInputProps": 30
+    },
+    "apps/server/src/voice-room-runtime-close.ts": {
+      "maxCrammedLines": 1
+    },
+    "apps/server/src/voice-room-runtime-refresh-speaking-speed.ts": {
+      "maxCrammedLines": 13
+    },
+    "apps/server/src/voice-room-runtime.ts": {
+      "maxLines": 665,
+      "maxStatements": 498,
+      "maxCrammedLines": 33,
+      "maxInputProps": 40
+    },
+    "apps/server/src/voice-service.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/server/src/voice-speech-prefetch.ts": {
+      "maxCrammedLines": 4
+    },
+    "apps/server/src/voice-tempo.ts": {
+      "maxCrammedLines": 8
+    },
+    "apps/server/src/wallet.ts": {
+      "maxLines": 686,
+      "maxStatements": 201
+    },
+    "apps/server/src/work-board-lifecycle.ts": {
+      "maxLines": 764,
+      "maxStatements": 201
+    },
+    "apps/server/src/work-board.ts": {
+      "maxLines": 974,
+      "maxStatements": 214,
+      "maxInputProps": 17
+    },
+    "apps/server/src/workbench-companies.ts": {
+      "maxCrammedLines": 5
+    },
+    "apps/server/src/workflow-run-views.ts": {
+      "maxLines": 653,
+      "maxStatements": 166,
+      "maxInputProps": 21
+    },
+    "apps/server/src/workflow-runs-repeated-result.ts": {
+      "maxLines": 712,
+      "maxStatements": 228
+    },
+    "apps/site/join/invite.js": {
+      "maxCrammedLines": 1
+    },
+    "apps/site/marketing/boot.mjs": {
+      "maxCrammedLines": 12
+    },
+    "apps/site/marketing/context-art.mjs": {
+      "maxCrammedLines": 6
+    },
+    "apps/site/marketing/demo-source.mjs": {
+      "maxCrammedLines": 53
+    },
+    "apps/site/marketing/demo.js": {
+      "maxCrammedLines": 2
+    },
+    "apps/site/marketing/graph.mjs": {
+      "maxCrammedLines": 18
+    },
+    "apps/site/marketing/story.mjs": {
+      "maxCrammedLines": 1
+    },
+    "apps/site/x-attribution.js": {
+      "maxCrammedLines": 1
+    },
+    "packages/api-contract/src/agent-grants.ts": {
+      "maxLines": 768,
+      "maxStatements": 308,
+      "maxCrammedLines": 3
+    },
+    "packages/api-contract/src/daemon-operations-daemon-operation-map.ts": {
+      "maxLines": 694,
+      "maxStatements": 29
+    },
+    "packages/api-contract/src/daemon-operations-revise-corner-brief-input.ts": {
+      "maxLines": 693,
+      "maxStatements": 56
+    },
+    "packages/api-contract/src/daemon-operations-room-conversation-window.ts": {
+      "maxLines": 768,
+      "maxStatements": 79
+    },
+    "packages/api-contract/src/diagnostics-client.ts": {
+      "maxCrammedLines": 17
+    },
+    "packages/api-contract/src/helper-overlay.ts": {
+      "maxCrammedLines": 1
+    },
+    "packages/api-contract/src/installation-identity.ts": {
+      "maxCrammedLines": 2
+    },
+    "packages/api-contract/src/institutional-memory.ts": {
+      "maxLines": 791,
+      "maxStatements": 172
+    },
+    "packages/api-contract/src/phone-guards-read-choice-card.ts": {
+      "maxLines": 819,
+      "maxStatements": 218
+    },
+    "packages/api-contract/src/phone-guards-read-corner-lifecycle.ts": {
+      "maxLines": 660,
+      "maxStatements": 223
+    },
+    "packages/api-contract/src/phone-guards.ts": {
+      "maxLines": 828,
+      "maxStatements": 300
+    },
+    "packages/api-contract/src/phone-operations.ts": {
+      "maxLines": 892,
+      "maxStatements": 132
+    },
+    "packages/api-contract/src/phone-types-room-live-delta.ts": {
+      "maxLines": 632,
+      "maxStatements": 37
+    },
+    "packages/api-contract/src/phone-types.ts": {
+      "maxLines": 709,
+      "maxStatements": 56
+    },
+    "packages/api-contract/src/system-message-catalog-voice-service.ts": {
+      "maxLines": 608,
+      "maxStatements": 1
+    },
+    "packages/api-contract/src/workbench-display.ts": {
+      "maxInputProps": 18
+    },
+    "packages/scripts/architecture-file-lines.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/architecture-invariants.mjs": {
+      "maxLines": 759,
+      "maxStatements": 443
+    },
+    "packages/scripts/architecture-storage.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/audit-decisions-cleanup.mjs": {
+      "maxCrammedLines": 5
+    },
+    "packages/scripts/check-stone-surfaces.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/scripts/check-walls.mjs": {
+      "maxCrammedLines": 5
+    },
+    "packages/scripts/corner-job.mjs": {
+      "maxCrammedLines": 4
+    },
+    "packages/scripts/desktop-r2.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/discovery-launch.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/discovery-live.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/discovery-score.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/free-agent-docker-machines.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/scripts/ios-store-build.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/latency-rig/capture-arrivals.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/scripts/latency-rig/capture-child.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/latency-rig/commit-range.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/latency-rig/device-clock-reader.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/latency-rig/nightly-compare.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/latency-rig/nightly-history.mjs": {
+      "maxCrammedLines": 3
+    },
+    "packages/scripts/latency-rig/nightly-local.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/scripts/latency-rig/pg-probe.cjs": {
+      "maxCrammedLines": 3
+    },
+    "packages/scripts/latency-rig/proxy.mjs": {
+      "maxCrammedLines": 3
+    },
+    "packages/scripts/latency-rig/route-marks.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/latency-rig/web-capture.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/latency-rig/web-route-capture.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/mobile-ui-policy.mjs": {
+      "maxLines": 635,
+      "maxStatements": 255
+    },
+    "packages/scripts/nightly-checks.mjs": {
+      "maxCrammedLines": 5
+    },
+    "packages/scripts/onboarding-walkthrough.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/scripts/prompt-codex-telemetry.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/scripts/prompt-nightly.mjs": {
+      "maxLines": 863,
+      "maxStatements": 763,
+      "maxCrammedLines": 17,
+      "maxInputProps": 19
+    },
+    "packages/scripts/prompt-pr-replay.mjs": {
+      "maxCrammedLines": 4
+    },
+    "packages/scripts/prompt-replay-stub.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/scripts/prompt-subscription-replay.mjs": {
+      "maxCrammedLines": 13
+    },
+    "packages/scripts/prompt-tuning-report.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/reason-upstream-check.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/release-bookkeeping.mjs": {
+      "maxInputProps": 17
+    },
+    "packages/scripts/release-delivery.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/release-local-actions.mjs": {
+      "maxCrammedLines": 5
+    },
+    "packages/scripts/release-local-check-worker.mjs": {
+      "maxCrammedLines": 3
+    },
+    "packages/scripts/release-local-checks.mjs": {
+      "maxCrammedLines": 6
+    },
+    "packages/scripts/release-local-delivery.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/scripts/release-local-desktop-linux.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/release-local-desktop-worker.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/release-local-desktop.mjs": {
+      "maxCrammedLines": 4
+    },
+    "packages/scripts/release-local-process.mjs": {
+      "maxCrammedLines": 7
+    },
+    "packages/scripts/release-local.mjs": {
+      "maxCrammedLines": 15
+    },
+    "packages/scripts/release-preflight-native.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/release-promote.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/release-steps/free-agent-reply-proof.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/release-test-report.mjs": {
+      "maxCrammedLines": 3
+    },
+    "packages/scripts/release.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/scripts/rollout-schema.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/router-boundaries.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/run-contract-migrations.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/run-workspace-tests.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/store-shipped.mjs": {
+      "maxCrammedLines": 1
+    },
+    "packages/scripts/unified-release.mjs": {
+      "maxLines": 954,
+      "maxStatements": 586
+    },
+    "packages/scripts/workspace-test-selection.mjs": {
+      "maxCrammedLines": 2
+    },
+    "packages/test-helpers/helpers/phone-operation.ts": {
+      "maxCrammedLines": 2
+    }
+  }
+}

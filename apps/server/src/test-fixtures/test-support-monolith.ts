@@ -14,8 +14,8 @@ import { HelperDaemonService as DaemonService } from '.././test-fixtures/helper-
 import { LiveHub } from '.././live.js';
 import { createBeelineServer } from '.././server.js';
 import { GitHubOperations } from '.././github-operations.js';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
-import { AuthStore, type TransactionalDatabase } from '@beeline/auth/store';
+import type { GitHubAppClient, GitHubOAuthClient } from '../auth/github.js';
+import { AuthStore, type TransactionalDatabase } from '../auth/store.js';
 import { createMonolithAuth, type MonolithAuthMount } from '.././monolith-auth.js';
 import { ReviewAccess } from '.././review-access.js';
 import { taggedIdentityIdsSql } from '.././message-mentions.js';

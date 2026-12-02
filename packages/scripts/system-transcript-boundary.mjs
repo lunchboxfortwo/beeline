@@ -7,7 +7,7 @@ const SERVER = 'apps/server/src/';
 const MOBILE = 'apps/mobile/sources/';
 const CHAT = MOBILE + 'app/(app)/beeline/chat/';
 const WRITER = SERVER + 'system-line.ts';
-const RENDERER = CHAT + 'useChatTranscriptRenderer.tsx';
+const RENDERER = CHAT + 'ChatTranscriptRow.tsx';
 const PILLS = MOBILE + 'components/buzz/TranscriptPills.tsx';
 const WORK_SHEET = MOBILE + 'ui/screens/tags/WorkItemDetail.tsx';
 

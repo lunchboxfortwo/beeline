@@ -34,7 +34,7 @@ import { LiveHub } from './live.js';
 import { agentMachineOfflineSql } from './machine-offline.js';
 import { PhoneService } from './phone-service.js';
 import { POSTGRES_LIVE_CHANNEL } from './postgres-live.js';
-import { AuthStore, type TransactionalDatabase } from '@beeline/auth/store';
+import { AuthStore, type TransactionalDatabase } from './auth/store.js';
 import type { GitHubOperations } from './github-operations.js';
 import { ObjectService } from './object-service.js';
 import { PgliteDatabase, MemoryObjectStorage, migratedDatabase } from './test-support.js';
@@ -669,6 +669,8 @@ describe('free starter agents', () => {
     expect(grant).toMatchObject({
       agentId: agent.agent_id,
       agentSecretKey: keys.agent,
+      bodySecretKey: keys.body,
+      body_pubkey: getPublicKey(Buffer.from(keys.body, 'hex')),
       harness: 'pi',
       model: 'beeline/deepseek/deepseek-v4-flash',
       upstreamModel: 'deepseek/deepseek-v4-flash',

@@ -3,7 +3,7 @@ import { insertCornerFacts } from './test-support.js';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { migrate, postgresPoolConfig, PostgresDatabase, type SqlDatabase } from './database.js';
 import { DatabaseLockDiagnostics } from './database-lock-diagnostics.js';
 import { lockAgentPlace } from './agent-place-reset.js';

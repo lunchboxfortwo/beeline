@@ -9,42 +9,236 @@ vi.mock('tamagui', async () =>
 vi.mock('lucide-react-native', async () =>
   (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts(),
 );
-vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+vi.mock('react-native', () => ({
+  Platform: { OS: 'ios' },
+  AccessibilityInfo: { announceForAccessibility: vi.fn() },
+}));
+vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+vi.mock('react-native-keyboard-controller', () => ({
+  useKeyboardState: () => false,
+  useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }),
+}));
+vi.mock('react-native-reanimated', () => ({
+  useAnimatedStyle: (fn: () => unknown) => fn(),
+  Easing: { out: () => () => {}, poly: () => () => {}, linear: () => {} },
+}));
+vi.mock('@/components/buzz/MonoHull', () => ({ NewMessageMaterialize: () => null, PixelLoader: () => null }));
+vi.mock('./RoomMessageVariants', () => ({
+  GitHubEventCard: () => null,
+  DaemonFactCard: () => null,
+  WritePermissionCard: () => null,
+  GrantRequestCard: () => null,
+  GrantRequestPill: () => null,
+  SquireApprovalCard: () => null,
+  AppSignInCard: () => null,
+  ConnectorOfferCard: () => null,
+  WalletCards: () => null,
+  TargetBranchProposalCard: () => null,
+  CornerOpenedMarkers: () => null,
+  SwipeToReply: ({ children }: any) => children,
+}));
+vi.mock('./RoomMessageVariants-ordinary-ledger-message', () => ({ OrdinaryLedgerMessage: () => null }));
+vi.mock('./RepositoryOnboardingCard', () => ({ RepositoryOnboardingCard: () => null }));
+vi.mock('@/buzz/app-sign-in', () => ({ openAppSignIn: vi.fn() }));
+vi.mock('@/components/buzz/TranscriptPills', () => ({ TranscriptPills: () => null, TranscriptSystemBody: () => null }));
+vi.mock('@/components/buzz/VaultSaveCard', () => ({ VaultSaveCard: () => null }));
+vi.mock('@/components/buzz/AgentSignInCard', () => ({ AgentSignInCard: () => null }));
+vi.mock('@/components/buzz/ComputerSession', () => ({ ComputerSessionCard: () => null }));
+vi.mock('@/components/buzz/Ledger', () => ({ LedgerRoomUpdate: () => null }));
+vi.mock('@/components/buzz/TranscriptCard', () => ({ TranscriptCard: () => null }));
+vi.mock('@/components/buzz/AgentApprovalCard', () => ({ AgentCardLine: () => null }));
 vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
+vi.mock('expo-haptics', () => ({ selectionAsync: vi.fn(), notificationAsync: vi.fn(), NotificationFeedbackType: {} }));
+vi.mock('expo-clipboard', () => ({ hasImageAsync: vi.fn(), getImageAsync: vi.fn() }));
+vi.mock('expo-document-picker', () => ({ getDocumentAsync: vi.fn() }));
+vi.mock('expo-image-picker', () => ({ launchImageLibraryAsync: vi.fn() }));
+vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
+vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn(), peekBuzzViewerContext: () => null }));
+vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
+vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
+vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn(), phoneOperationFailureReason: vi.fn() }));
+vi.mock('@/buzz/chat-list-store', () => ({ readChatList: vi.fn() }));
+vi.mock('@/buzz/room-store', () => ({ roomMessageRecord: vi.fn() }));
+vi.mock('@/buzz/chat-attachment', () => ({
+  MAX_MESSAGE_ATTACHMENTS: 10,
+  createChatAttachmentUploader: () => ({ subscribe: () => () => {}, retain: vi.fn(), start: vi.fn(), state: () => undefined, hold: () => () => {}, uploadAll: vi.fn() }),
+  pastedImageAttachment: vi.fn(),
+  pickedPhotoAttachments: vi.fn(),
+}));
+vi.mock('@/buzz/viewer-conversation', () => ({ publishViewerConversation: vi.fn(), removeViewerConversation: vi.fn() }));
+vi.mock('@/ui/screens/chats/use-new-thread', () => ({ useNewThread: () => vi.fn() }));
+vi.mock('@/components/buzz/CopiedToast', () => ({ useCopiedToast: () => ({ showCopied: vi.fn(), toast: null }) }));
+vi.mock('@/components/buzz/RoomReviewerActions', () => ({
+  RoomReviewerAutoMergeNotice: () => null,
+  RoomReviewerSurfaceNotice: () => null,
+}));
+vi.mock('./ChatComposerPane', () => ({
+  createComposerInput: () => {
+    const state = { selection: { start: 0, end: 0 } };
+    return {
+      get: () => state,
+      subscribe: () => () => {},
+      setInputSelection: (u: any) => { state.selection = typeof u === 'function' ? u(state.selection) : u; },
+      setComposerHeight: () => {},
+      setComposerInputRevision: () => {},
+      setHighlightedMentionIndex: () => {},
+      setDismissedMentionKey: () => {},
+      setHighlightedSlashVerbIndex: () => {},
+      setDismissedSlashText: () => {},
+    };
+  },
+  useComposerRoom: () => ({ canSend: true, hasAgentMembers: false }),
+  useChannelRooms: () => [],
+}));
+vi.mock('./ChatSurfaceComposer', () => ({ ChatSurfaceComposer: () => null }));
+vi.mock('./chat-surface-values', () => ({
+  COMPOSER_MIN_HEIGHT: 26,
+  NO_SELECTED_MENTIONS: new Map(),
+  knownAgentPubkeysFor: () => new Set(),
+}));
+
+const draftState = vi.hoisted(() => ({ value: '' }));
+vi.mock('@/buzz/use-text-draft', () => ({
+  useTextDraftHandle: () => {
+    const listeners = new Set<() => void>();
+    const draft = {
+      get value() { return draftState.value; },
+      hasEdits: false,
+      set: (v: string) => { draftState.value = v; listeners.forEach((l) => l()); },
+      subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l); },
+      captureMessage: () => () => true,
+    };
+    const set = (update: string | ((prev: string) => string)) => {
+      draftState.value = typeof update === 'function' ? update(draftState.value) : update;
+      listeners.forEach((l) => l());
+    };
+    return [set, draft];
+  },
+}));
 
 import { EmptyLedgerState } from '@/components/buzz/EmptyLedgerState';
-import { useChatHeader } from './useChatHeader';
+import { useChatComposerOwner } from './useChatComposerOwner';
+import type { ChatRoomOwner } from './useChatRoomOwner';
+import type { ChatWindowOwner } from './useChatWindowOwner';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+function makeOwners({
+  roomSurface,
+  workspaceRoster,
+  connect = vi.fn(),
+  firstRoomAgent,
+}: {
+  roomSurface: any;
+  workspaceRoster: any;
+  connect?: ReturnType<typeof vi.fn>;
+  firstRoomAgent?: { handle: string; pubkey: string };
+}) {
+  const room = {
+    decodedId: 'room-id',
+    userPubkey: 'viewer',
+    cacheViewerPubkey: 'viewer',
+    desktopExperience: false,
+    isDesktop: false,
+    isCorner: false,
+    isDirectMessage: false,
+    isArchived: false,
+    isReadOnlyDirectMessage: false,
+    viewerIsAgent: false,
+    canManageWorkspace: true,
+    activeCommunityId: 'workspace',
+    roomSurface,
+    workspaceRoster,
+    workspaceChats: [],
+    workspaceChatList: null,
+    insets: { top: 0, bottom: 0, left: 0, right: 0 },
+    transport: null,
+    roomClient: null,
+    outbox: { states: new Map(), failedIds: new Set(), dismiss: vi.fn(), retry: vi.fn(), current: () => null },
+    starPrompt: { accept: vi.fn() },
+    hintMessageIds: new Set(),
+    channelReferenceIndex: { rooms: [], corners: [] },
+    channelReferenceKey: '',
+    isFocused: () => false,
+    setAgentConnectVisible: connect,
+    setMembershipError: vi.fn(),
+    setParticipantPickerKind: vi.fn(),
+    openWorkspaceRoster: vi.fn(),
+    setParticipantPickerVisible: vi.fn(),
+    closeDesktopWorkPane: vi.fn(),
+    handleChoiceAnswer: vi.fn(),
+    handleWritePermission: vi.fn(),
+    handleForwardToNewCorner: vi.fn(),
+    handleConfirmTargetBranch: vi.fn(),
+    handleOpenChannelReference: vi.fn(),
+    handleOpenMention: vi.fn(),
+    handleReconnectRoomRepository: vi.fn(),
+    handleAddGitHubAccount: vi.fn(),
+    handleAskOwnerGrant: vi.fn(),
+    handleCreateGitHubRepository: vi.fn(),
+    handleManageGitHubInstallation: vi.fn(),
+    handleSelectRoomRepoCandidate: vi.fn(),
+  } as unknown as ChatRoomOwner;
+
+  const win = {
+    emptyLedgerVariant: 'room',
+    displayRoomName: 'general',
+    roomName: 'general',
+    firstRoomAgent,
+    transcriptMessages: [],
+    visibleMessages: [],
+    anchoredSegmentActive: false,
+    agentByPubkey: new Map(),
+    personProfileByPubkey: new Map(),
+    agentProfileModelByPubkey: new Map(),
+    speakerRoleByPubkey: new Map(),
+    roomParticipants: [],
+    roomAgents: [],
+    participantsHydrated: true,
+    bylineOpeners: new Set(),
+    answerByMessageId: new Map(),
+    visibleMessageById: new Map(),
+    immediatelyPrecedingVisibleMessageById: new Map(),
+    continuedAttributionIds: new Set(),
+    firstNewMessageId: null,
+    arrivalFlashMessageId: null,
+    sourceLandingFlashMessageId: null,
+    composerAck: null,
+    settledTurn: null,
+    speechHints: [],
+    chronologicalMessagesRef: { current: [] },
+    optimisticReactionsRef: { current: {} },
+    setOptimisticReactions: vi.fn(),
+    setOptimisticDeletes: vi.fn(),
+  } as unknown as ChatWindowOwner;
+
+  return { room, window: win };
+}
 
 it.each([0, 1])(
   'shows no empty-chat copy until the roster resolves with %s agents',
   async (agentCount) => {
+    draftState.value = '';
     const connect = vi.fn();
     function Chat({ loaded, roster }: { loaded: boolean; roster: boolean }) {
-      const focus = React.useCallback(() => {}, []);
-      const draft = React.useRef('');
-      const mentions = React.useRef(new Map<string, string>());
       const surface = loaded
-        ? { members: [], messages: [], viewer: { permissions: { send: true } } }
+        ? { room: { id: 'room-id', name: 'general' }, members: [], messages: [], viewer: { permissions: { send: true } } }
         : null;
       const workspace = roster
         ? { agents: Array.from({ length: agentCount }, () => ({})), workspace: { name: 'Team' } }
         : null;
-      const {
-    emptyLedgerVariant: variant, starterPrompts: prompts, starterIntro: intro,
-  } = useChatHeader({
-    parentChannelId: undefined, roomSurface: surface as any, resolvedChannelName: 'general', isCorner: false, channelKind: 'room', decodedId: 'room-id', isDirectMessage: false, userPubkey: 'viewer', directMessage: null, personProfileByPubkey: new Map(), directMessageListItem: null, agentByPubkey: new Map(), presenceNow: 0, workspaceRoster: workspace as any, isReadOnlyDirectMessage: false, focusComposer: focus, inputTextRef: draft, selectedAgentMentionsRef: mentions, selectedMentionsRef: mentions, replaceInputText: () => {}, insertedStarterRef: React.useRef<string | null>(null), activeCommunityId: 'workspace', viewerIsAgent: false, setAgentConnectVisible: connect, canManageWorkspace: true, setMembershipError: () => {}, setParticipantPickerKind: () => {}, openWorkspaceRoster: () => {}, setParticipantPickerVisible: () => {},
-  });
+      const { starterPrompts, starterIntro } = useChatComposerOwner(
+        makeOwners({ roomSurface: surface, workspaceRoster: workspace, connect }),
+      );
       return (
         <EmptyLedgerState
-          variant={variant}
-          onPress={focus}
-          starterPrompts={prompts}
-          starterIntro={intro}
+          variant="room"
+          onPress={() => {}}
+          starterPrompts={starterPrompts}
+          starterIntro={starterIntro}
         />
       );
     }
@@ -88,36 +282,48 @@ it.each([
   ['starter-ask-agent', '@ruby Help me turn this idea into a plan: '],
   ['starter-open-corner', '@ruby Open a thread to '],
 ])('records %s only when its fill succeeds', (testID, expected) => {
-  const draft = { current: '' };
-  const insertedStarterRef = { current: null as string | null };
-  const setText = vi.fn();
-  const setSelection = vi.fn();
+  draftState.value = '';
+  let composer!: ReturnType<typeof useChatComposerOwner>;
   function Header() {
-    const {
-    starterPrompts: prompts,
-  } = useChatHeader({
-    parentChannelId: undefined, roomSurface: { members: [{ identity: { kind: 'agent', handle: 'ruby', pubkey: 'agent-1' } }],
-        viewer: { permissions: { send: true } } } as any, resolvedChannelName: 'general', isCorner: false, channelKind: 'room', decodedId: 'room-id', isDirectMessage: false, userPubkey: 'viewer', directMessage: null, personProfileByPubkey: new Map(), directMessageListItem: null, agentByPubkey: new Map(), presenceNow: 0, workspaceRoster: { agents: [{}], workspace: { name: 'Team' } } as any, isReadOnlyDirectMessage: false, focusComposer: () => {}, inputTextRef: draft, selectedAgentMentionsRef: { current: new Map() }, selectedMentionsRef: { current: new Map() }, replaceInputText: (text, selection) => { draft.current = text; setText(text); setSelection(selection); }, insertedStarterRef, activeCommunityId: 'workspace', viewerIsAgent: false, setAgentConnectVisible: vi.fn(), canManageWorkspace: true, setMembershipError: vi.fn(), setParticipantPickerKind: vi.fn(), openWorkspaceRoster: vi.fn(), setParticipantPickerVisible: vi.fn(),
-  });
-    return <EmptyLedgerState variant="room" starterPrompts={prompts} onPress={() => {}} />;
+    composer = useChatComposerOwner(
+      makeOwners({
+        roomSurface: {
+          room: { id: 'room-id', name: 'general' },
+          members: [{ identity: { kind: 'agent', handle: 'ruby', pubkey: 'agent-1' } }],
+          messages: [],
+          viewer: { permissions: { send: true } },
+        },
+        workspaceRoster: { agents: [{}], workspace: { name: 'Team' } },
+        firstRoomAgent: { handle: 'ruby', pubkey: 'agent-1' },
+      }),
+    );
+    return composer.emptyLedger;
   }
   let tree: ReturnType<typeof create>;
-  act(() => { tree = create(<Header />); });
-  const press = () => tree.root.findAll((node: any) =>
-    node.props.testID === testID && typeof node.props.onPress === 'function')[0].props.onPress();
+  act(() => {
+    tree = create(<Header />);
+  });
+  const press = () =>
+    tree.root
+      .findAll(
+        (node: any) => node.props.testID === testID && typeof node.props.onPress === 'function',
+      )[0]
+      .props.onPress();
   try {
     act(press);
-    expect(draft.current).toBe(expected);
-    expect(setText).toHaveBeenLastCalledWith(expected);
-    expect(insertedStarterRef.current).toBe(expected);
-    expect(setSelection).toHaveBeenLastCalledWith({ start: expected.length, end: expected.length });
-    draft.current = 'my own draft';
-    insertedStarterRef.current = null;
-    setText.mockClear();
+    expect(composer.inputTextRef.current).toBe(expected);
+    expect(composer.insertedStarterRef.current).toBe(expected);
+    expect(composer.composerInput.get().selection).toEqual({
+      start: expected.length,
+      end: expected.length,
+    });
+    act(() => {
+      composer.replaceInputText('my own draft');
+    });
+    expect(composer.insertedStarterRef.current).toBeNull();
     act(press);
-    expect(draft.current).toBe('my own draft');
-    expect(setText).not.toHaveBeenCalled();
-    expect(insertedStarterRef.current).toBeNull();
+    expect(composer.inputTextRef.current).toBe('my own draft');
+    expect(composer.insertedStarterRef.current).toBeNull();
   } finally {
     act(() => tree.unmount());
   }

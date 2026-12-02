@@ -10,7 +10,7 @@ import { AnswerStore } from './answer-store.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { DaemonApiError, type DaemonApiClient, type RoomMembershipChange } from './daemon-api-client.js';
 import { workspaceDependenciesDir } from './dependency-generation.js';
-import { identityFromKey,type AgentRuntimeRecord } from './runtime.js';
+import { type AgentRuntimeRecord } from './runtime.js';
 import { rememberStorageOwner } from './storage-owners.js';
 import { runOwnedFile } from './wait.js';
 
@@ -65,10 +65,10 @@ function deferred<T>() {
 }
 async function fixture(saved?: import('./answer-store.js').StoredAnswer, hosted = false) {
   const root = await mkdtemp(join(tmpdir(), 'queue-runner-')); roots.push(root);
-  const secretKeyHex = '01'.repeat(32);
-  const identity = identityFromKey(secretKeyHex, 'Agent');
-  const agent = { publicKey: identity.publicKey, secretKeyHex, name: identity.name };
-  const runtime = { agent, communityId: 'workspace', rooms: [], supervisorRoot: root } as unknown as AgentRuntimeRecord;
+  const agent = { publicKey: 'ab'.repeat(32), name: 'Agent' };
+  const runtime = { agent, communityId: 'workspace', rooms: [], supervisorRoot: root,
+    transport: { kind: 'monolith', baseUrl: 'https://server.test', daemonToken: 'fixture' },
+  } as AgentRuntimeRecord;
   let changed!: (commands: readonly AgentCommand[], completed: readonly string[], stopped: readonly string[], resets: readonly AgentPlaceReset[]) => void;
   let opened!: () => void;
   let configChanged!: () => void;

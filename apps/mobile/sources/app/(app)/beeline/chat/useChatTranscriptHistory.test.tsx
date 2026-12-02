@@ -9,30 +9,116 @@ import {
   TRANSCRIPT_WINDOW_HIGH_WATER,
 } from '@/buzz/transcript-presentation';
 
-const fixture = vi.hoisted(() => ({ rows: [] as ChatDisplayMessage[], noop: () => {} }));
+const fixture = vi.hoisted(() => ({
+  rows: [] as ChatDisplayMessage[],
+  noop: () => {},
+  storeOverrides: {} as Record<string, unknown>,
+}));
+vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: fixture.noop } }));
+vi.mock('@react-navigation/native', () => ({ useFocusEffect: fixture.noop }));
 vi.mock('expo-router', () => ({ router: { push: fixture.noop } }));
+vi.mock('expo-haptics', () => ({ notificationAsync: vi.fn(), NotificationFeedbackType: {} }));
+vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
+vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: fixture.noop }));
 vi.mock('@/buzz/room-store', () => ({ useRoomMessageRecords: () => [fixture.rows, []] }));
-vi.mock('@/buzz/room-send-frame', () => ({ useRoomSendFrame: () => ({
-  frame: { optimistic: [] }, append: fixture.noop, reconcile: fixture.noop,
-  remove: fixture.noop, clear: fixture.noop,
-}) }));
+vi.mock('@/buzz/room-send-frame', () => ({
+  useRoomSendFrame: () => ({
+    frame: { optimistic: [] },
+    append: fixture.noop,
+    reconcile: fixture.noop,
+    remove: fixture.noop,
+    clear: fixture.noop,
+  }),
+}));
 vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/buzz/room-message-store')>();
   return {
     ...actual,
     createTranscriptRowFolder: () => (messages: readonly ChatDisplayMessage[], firstNewMessageId: string | null | undefined) =>
       actual.createTranscriptRowFolder()(messages, firstNewMessageId),
+    useRoomMessageStore: () => ({
+      rows: [],
+      status: 'idle',
+      newerStatus: 'complete',
+      fillStatus: 'idle',
+      attached: true,
+      jump: null,
+      visibleMessageCount: 30,
+      windowId: 0,
+      positions: {
+        getSnapshot: () => ({}),
+        subscribe: () => fixture.noop,
+        observeScroll: fixture.noop,
+        observeContentSize: fixture.noop,
+        observeVisibleRows: fixture.noop,
+        reset: fixture.noop,
+        dispose: fixture.noop,
+      },
+      loadOlder: fixture.noop,
+      loadNewer: fixture.noop,
+      loadLatest: fixture.noop,
+      fill: fixture.noop,
+      revealThrough: fixture.noop,
+      jumpTo: fixture.noop,
+      endJump: fixture.noop,
+      reset: fixture.noop,
+      compactVisibleCount: fixture.noop,
+      ...fixture.storeOverrides,
+    }),
   };
 });
-vi.mock('@/buzz/use-new-message-control', () => ({ useUnreadLineControl: () => ({ dividerMessageId: null, retire: fixture.noop }) }));
+vi.mock('@/buzz/room-view-presentation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/buzz/room-view-presentation')>();
+  return {
+    ...actual,
+    createRoomMessageProjector: () => ({ project: () => fixture.rows, reset: fixture.noop }),
+  };
+});
+vi.mock('@/buzz/use-new-message-control', () => ({
+  useUnreadLineControl: () => ({ dividerMessageId: null, retire: fixture.noop }),
+  useNewMessageControl: () => ({
+    unreadCount: 0,
+    newestJumpDiscShown: false,
+    hasObservedVisibility: false,
+    observeTailPinned: fixture.noop,
+    observeVisibleMessages: fixture.noop,
+  }),
+}));
+vi.mock('@/buzz/use-room-corners', () => ({ useCornerHeaderItem: () => undefined }));
+vi.mock('@/buzz/room-corner-store', () => ({ useRoomCornerRecord: () => null, findRoomCornerRow: () => undefined }));
+vi.mock('@/buzz/work-board-store', () => ({ useRecordedWorkItem: () => null }));
+vi.mock('@/buzz/use-artifact-return', () => ({ useArtifactReturn: () => fixture.noop }));
+vi.mock('@/buzz/artifact-viewport', () => ({ observeArtifactRows: fixture.noop }));
 vi.mock('@/ui/shell/panel', () => ({ openPlace: fixture.noop }));
-vi.mock('@/components/buzz/Ledger', () => ({ LedgerHistoryLine: (props: any) => React.createElement('HistoryLine', props) }));
-vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({ TranscriptLine: (props: any) => React.createElement('TranscriptLine', props, props.children) }));
-vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCard: (props: any) => React.createElement('WorkflowRunCard', props) }));
+vi.mock('@/ui/screens/thread/ThreadHeader', () => ({ ThreadTitleBlock: () => null }));
+vi.mock('@/ui/screens/thread/useTitleBlockVisibility', () => ({
+  useTitleBlockVisibility: () => ({ collapsed: false, expand: fixture.noop, barRef: { current: null }, onBarLayout: fixture.noop }),
+}));
+vi.mock('@/components/buzz/Ledger', () => ({
+  LedgerHistoryLine: (props: any) => React.createElement('HistoryLine', props),
+}));
+vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({
+  TranscriptLine: (props: any) => React.createElement('TranscriptLine', props, props.children),
+}));
+vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({
+  WorkflowRunCard: (props: any) => React.createElement('WorkflowRunCard', props),
+}));
+vi.mock('./send-confirmation', () => ({
+  useSendConfirmationState: () => ({ pendingAck: null, setPendingAck: fixture.noop, receivedSteer: null, setReceivedSteer: fixture.noop }),
+  useSendConfirmationReceipts: fixture.noop,
+}));
+vi.mock('./stop-agent-turn', () => ({ requestAgentTurnStop: vi.fn() }));
+vi.mock('./chat-surface-values', () => ({
+  INITIAL_CORNER_MESSAGE_WINDOW: 30,
+  INITIAL_MESSAGE_WINDOW: 30,
+  PHONE_FIRST_RENDER_ROWS: 16,
+  TAIL_PIN_THRESHOLD: 32,
+  knownAgentPubkeysFor: () => new Set(),
+}));
 
 import { createTranscriptRowFolder } from '@/buzz/room-message-store';
-import { createTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
-import { useChatTranscriptHistory } from './useChatTranscriptHistory';
+import { useChatWindowOwner } from './useChatWindowOwner';
+import type { ChatRoomOwner } from './useChatRoomOwner';
 
 const msg = (index: number, overrides: Partial<ChatDisplayMessage> = {}): ChatDisplayMessage => ({
   id: `msg-${index}`,
@@ -42,9 +128,60 @@ const msg = (index: number, overrides: Partial<ChatDisplayMessage> = {}): ChatDi
   ...overrides,
 });
 
+function makeRoom(decodedId: string): ChatRoomOwner {
+  return {
+    decodedId,
+    isDesktop: false,
+    desktopExperience: false,
+    isCorner: false,
+    isDirectMessage: false,
+    isReadOnlyDirectMessage: false,
+    isArchived: false,
+    viewerIsAgent: false,
+    viewerPubkey: 'viewer',
+    userPubkey: 'viewer',
+    cacheViewerPubkey: 'viewer',
+    roomSurface: null,
+    roomClient: null,
+    messageRecordScope: null,
+    serverTailRows: fixture.rows,
+    liveOverlays: [],
+    liveDraftStore: { subscribeCommit: () => fixture.noop },
+    outbox: { current: () => null },
+    firstUnreadMessageId: null,
+    messageAnchorId: '',
+    notificationMessageId: undefined,
+    notificationResponseId: undefined,
+    notificationTarget: undefined,
+    resolvedChannelName: 'design',
+    parentChannelId: undefined,
+    channelKind: 'room',
+    cornerTask: undefined,
+    directMessage: null,
+    directMessageListItem: null,
+    workspaceRoster: null,
+    heartbeatPresences: {},
+    presenceNow: 0,
+    setPresenceNow: fixture.noop,
+    allowOlderHistoryRef: { current: true },
+    canManageWorkspace: false,
+    voice: { call: null },
+    readRoom: fixture.noop,
+    advanceReadCursor: fixture.noop,
+    isFocused: () => true,
+    participantPickerVisible: false,
+    setMembershipError: fixture.noop,
+    setParticipantPickerKind: fixture.noop,
+    openWorkspaceRoster: fixture.noop,
+    setParticipantPickerVisible: fixture.noop,
+    setAgentConnectVisible: fixture.noop,
+  } as unknown as ChatRoomOwner;
+}
+
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   fixture.rows = [];
+  fixture.storeOverrides = {};
 });
 
 afterEach(() => {
@@ -53,37 +190,15 @@ afterEach(() => {
 
 async function renderHistory(history: string, newer: string, jump?: string) {
   const retry = vi.fn();
+  fixture.storeOverrides = {
+    status: history,
+    newerStatus: newer,
+    jump: jump ? { messageId: 'older', status: jump } : null,
+    visibleMessageCount: 50,
+  };
   function Transcript() {
-    const args = {
-      messageRecordScope: null,
-      decodedId: 'room',
-      serverTailRows: fixture.rows,
-      serverHistoryRows: fixture.rows,
-      cacheViewerPubkey: 'viewer',
-      roomMessageProjector: { project: () => fixture.rows, reset: fixture.noop },
-      roomSurface: null,
-      liveOverlays: fixture.rows,
-      transcriptWindowIdRef: { current: 0 },
-      transcriptWindowId: 0,
-      historyAttached: true,
-      bindingsRef: { current: {} },
-      resetTranscriptHistory: fixture.noop,
-      outbox: { current: () => null },
-      userPubkey: 'viewer',
-      isCorner: false,
-      firstUnreadMessageId: null,
-      visibleMessageCount: 50,
-      cornerTask: undefined,
-      resolvedChannelName: 'design',
-      loadOlderHistory: fixture.noop,
-      allowOlderHistoryRef: { current: true },
-      isDesktop: false,
-      transcriptJump: jump ? { messageId: 'older', status: jump } : null,
-      scrollController: {},
-      transcriptNewerStatus: newer,
-      transcriptHistoryStatus: history,
-    } as unknown as Parameters<typeof useChatTranscriptHistory>[0];
-    const result = useChatTranscriptHistory(args);
+    const bindingsRef = React.useRef({} as any);
+    const result = useChatWindowOwner({ room: makeRoom('room'), bindingsRef });
     return <>{result.transcriptHistoryLine}{result.transcriptForwardLine}</>;
   }
   let tree: any;
@@ -97,7 +212,8 @@ it.each([
   ['error', 'idle', undefined], ['idle', 'error', undefined], ['idle', 'idle', 'error'],
 ])('never adds failed-read copy or Retry for history=%s newer=%s jump=%s', async (history, newer, jump) => {
   const { lines, retry } = await renderHistory(history!, newer!, jump);
-  expect(lines).toEqual([]); expect(retry).not.toHaveBeenCalled();
+  expect(lines).toEqual([]);
+  expect(retry).not.toHaveBeenCalled();
 });
 
 it('retains loading and confirmed missing-message explanations, with no beginning marker', async () => {
@@ -110,59 +226,25 @@ it('grows visible window monotonically on live arrivals without popping index 0,
   vi.useFakeTimers();
   let rows = Array.from({ length: 40 }, (_, i) => msg(i));
   let latestSlice: ChatDisplayMessage[] = [];
+  let controller!: ReturnType<typeof useChatWindowOwner>['scrollController'];
   const compactVisibleCount = vi.fn();
-  const scrollController = createTranscriptScrollController<ChatDisplayMessage>({
-    list: () => null,
-    rows: () => rows,
-    rowIndex: () => -1,
-    schedule: (cb) => cb(),
-  });
+  fixture.storeOverrides = { visibleMessageCount: 30, compactVisibleCount };
 
-  function LiveTranscript({ roomId = 'room-live', visibleCount = 30, data }: { roomId?: string; visibleCount?: number; data: ChatDisplayMessage[] }) {
+  function LiveTranscript({ roomId = 'room-live', data }: { roomId?: string; data: ChatDisplayMessage[] }) {
     fixture.rows = data;
-    const args = {
-      messageRecordScope: null,
-      decodedId: roomId,
-      serverTailRows: data,
-      serverHistoryRows: [],
-      cacheViewerPubkey: 'viewer',
-      roomMessageProjector: { project: () => data, reset: fixture.noop },
-      roomSurface: null,
-      liveOverlays: [],
-      transcriptWindowIdRef: { current: 0 },
-      transcriptWindowId: 0,
-      historyAttached: true,
-      bindingsRef: { current: {} },
-      resetTranscriptHistory: fixture.noop,
-      outbox: { current: () => null },
-      userPubkey: 'viewer',
-      isCorner: false,
-      firstUnreadMessageId: null,
-      visibleMessageCount: visibleCount,
-      cornerTask: undefined,
-      resolvedChannelName: 'design',
-      loadOlderHistory: fixture.noop,
-      allowOlderHistoryRef: { current: true },
-      isDesktop: false,
-      transcriptJump: null,
-      scrollController: scrollController,
-      transcriptNewerStatus: 'complete',
-      transcriptHistoryStatus: 'idle',
-      compactVisibleCount: compactVisibleCount,
-    } as unknown as Parameters<typeof useChatTranscriptHistory>[0];
-    const result = useChatTranscriptHistory(args);
+    const bindingsRef = React.useRef({} as any);
+    const result = useChatWindowOwner({ room: makeRoom(roomId), bindingsRef });
     latestSlice = result.unprojectedMessages;
+    controller = result.scrollController;
     return null;
   }
 
   let tree: any;
   await act(async () => { tree = create(<LiveTranscript data={rows} />); });
-  // Initial window takes the newest 30 rows: msg-10 .. msg-39.
   expect(latestSlice).toHaveLength(30);
   expect(latestSlice[0]!.id).toBe('msg-10');
   expect(latestSlice.at(-1)!.id).toBe('msg-39');
 
-  // Live arrivals append monotonically: index 0 stays msg-10 (never a 30 -> 30 index shift).
   rows = [...rows, msg(40)];
   await act(async () => { tree.update(<LiveTranscript data={rows} />); });
   expect(latestSlice).toHaveLength(31);
@@ -176,7 +258,8 @@ it('grows visible window monotonically on live arrivals without popping index 0,
   expect(latestSlice.at(-1)!.id).toBe('msg-41');
 
   // Reach the 200-row high-water mark while scrolled up (unpinned): must NOT compact.
-  scrollController.observeTailPinned(false);
+  controller.userScrolled();
+  controller.observeTailPinned(false);
   rows = Array.from({ length: 10 + TRANSCRIPT_WINDOW_HIGH_WATER }, (_, i) => msg(i));
   await act(async () => { tree.update(<LiveTranscript data={rows} />); });
   expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
@@ -186,24 +269,19 @@ it('grows visible window monotonically on live arrivals without popping index 0,
   expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
   expect(compactVisibleCount).not.toHaveBeenCalled();
 
-  // Returning to the tail schedules compaction without a new message, and
-  // starting a drag before the idle window expires cancels that timer.
-  act(() => { scrollController.observeTailPinned(true); });
+  act(() => { controller.observeTailPinned(true); });
   await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS - 200); });
-  act(() => { scrollController.dragStarted(); });
+  act(() => { controller.dragStarted(); });
   await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS + 100); });
   expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
   expect(compactVisibleCount).not.toHaveBeenCalled();
 
-  // Releasing the drag at the tail transitions to idle+pinned and compacts 200 -> 60
-  // with NO extra message arriving.
-  act(() => { scrollController.dragEnded(false); });
+  act(() => { controller.dragEnded(false); });
   await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS); });
   expect(compactVisibleCount).toHaveBeenCalledExactlyOnceWith(TRANSCRIPT_WINDOW_COMPACT_TARGET);
   expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_COMPACT_TARGET);
   expect(latestSlice.at(-1)!.id).toBe(`msg-${10 + TRANSCRIPT_WINDOW_HIGH_WATER - 1}`);
 
-  // Unmounting and remounting resets the monotonic window back to the initial 30-row cap.
   await act(async () => { tree.unmount(); });
   await act(async () => { tree = create(<LiveTranscript data={rows} />); });
   expect(latestSlice).toHaveLength(30);
@@ -214,48 +292,16 @@ it('defers high-water compaction while non-drag momentum is active at the tail a
   vi.useFakeTimers();
   let rows = Array.from({ length: 40 }, (_, i) => msg(i));
   let latestSlice: ChatDisplayMessage[] = [];
+  let controller!: ReturnType<typeof useChatWindowOwner>['scrollController'];
   const compactVisibleCount = vi.fn();
-  const scrollController = createTranscriptScrollController<ChatDisplayMessage>({
-    list: () => null,
-    rows: () => rows,
-    rowIndex: () => -1,
-    schedule: (cb) => cb(),
-  });
+  fixture.storeOverrides = { visibleMessageCount: 30, compactVisibleCount };
 
   function LiveTranscript({ data }: { data: ChatDisplayMessage[] }) {
     fixture.rows = data;
-    const args = {
-      messageRecordScope: null,
-      decodedId: 'room-momentum',
-      serverTailRows: data,
-      serverHistoryRows: [],
-      cacheViewerPubkey: 'viewer',
-      roomMessageProjector: { project: () => data, reset: fixture.noop },
-      roomSurface: null,
-      liveOverlays: [],
-      transcriptWindowIdRef: { current: 0 },
-      transcriptWindowId: 0,
-      historyAttached: true,
-      bindingsRef: { current: {} },
-      resetTranscriptHistory: fixture.noop,
-      outbox: { current: () => null },
-      userPubkey: 'viewer',
-      isCorner: false,
-      firstUnreadMessageId: null,
-      visibleMessageCount: 30,
-      cornerTask: undefined,
-      resolvedChannelName: 'design',
-      loadOlderHistory: fixture.noop,
-      allowOlderHistoryRef: { current: true },
-      isDesktop: false,
-      transcriptJump: null,
-      scrollController: scrollController,
-      transcriptNewerStatus: 'complete',
-      transcriptHistoryStatus: 'idle',
-      compactVisibleCount: compactVisibleCount,
-    } as unknown as Parameters<typeof useChatTranscriptHistory>[0];
-    const result = useChatTranscriptHistory(args);
+    const bindingsRef = React.useRef({} as any);
+    const result = useChatWindowOwner({ room: makeRoom('room-momentum'), bindingsRef });
     latestSlice = result.unprojectedMessages;
+    controller = result.scrollController;
     return null;
   }
 
@@ -263,12 +309,10 @@ it('defers high-water compaction while non-drag momentum is active at the tail a
   await act(async () => { tree = create(<LiveTranscript data={rows} />); });
   expect(latestSlice).toHaveLength(30);
 
-  // Start non-drag momentum while still pinned at the tail, then reach high water
-  // and refresh the effect with another arrival. Compaction must stay deferred.
-  act(() => { scrollController.momentumStarted(); });
-  expect(scrollController.isPinnedToTail()).toBe(true);
-  expect(scrollController.isUserDragging()).toBe(false);
-  expect(scrollController.isIdleAtTail?.()).toBe(false);
+  act(() => { controller.momentumStarted(); });
+  expect(controller.isPinnedToTail()).toBe(true);
+  expect(controller.isUserDragging()).toBe(false);
+  expect(controller.isIdleAtTail?.()).toBe(false);
 
   rows = Array.from({ length: 10 + TRANSCRIPT_WINDOW_HIGH_WATER }, (_, i) => msg(i));
   await act(async () => { tree.update(<LiveTranscript data={rows} />); });
@@ -280,9 +324,8 @@ it('defers high-water compaction while non-drag momentum is active at the tail a
   expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER + 1);
   expect(compactVisibleCount).not.toHaveBeenCalled();
 
-  // Ending momentum with no further messages schedules and completes compaction.
-  act(() => { scrollController.momentumEnded(); });
-  expect(scrollController.isIdleAtTail?.()).toBe(true);
+  act(() => { controller.momentumEnded(); });
+  expect(controller.isIdleAtTail?.()).toBe(true);
   await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS); });
   expect(compactVisibleCount).toHaveBeenCalledExactlyOnceWith(TRANSCRIPT_WINDOW_COMPACT_TARGET);
   expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_COMPACT_TARGET);
@@ -297,15 +340,12 @@ it('keeps folded pill-group keys stable for the room visit when firstNewMessageI
   });
   const input = [pill('p1', 1), pill('p2', 2), pill('p3', 3)];
 
-  // Unread boundary splits at p2: [p1] and [p2+p3 (key p2)].
   const withBoundary = folder(input, 'p2');
   expect(withBoundary.rows.map((r) => r.id)).toEqual(['p1', 'p2']);
 
-  // Retiring firstNewMessageId to null keeps the exact same folded keys on screen.
   const afterRetire = folder(input, null);
   expect(afterRetire.rows.map((r) => r.id)).toEqual(['p1', 'p2']);
 
-  // A fresh room visit creates a new folder and folds all consecutive pills normally.
   const nextVisit = actual.createTranscriptRowFolder()(input, null);
   expect(nextVisit.rows.map((r) => r.id)).toEqual(['p1']);
   expect(nextVisit.rows[0]!.foldedIds).toEqual(['p1', 'p2', 'p3']);

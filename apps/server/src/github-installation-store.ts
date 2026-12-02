@@ -1,4 +1,4 @@
-import type {GitHubAppClient} from '@beeline/auth/github';
+import type {GitHubAppClient} from './auth/github.js';
 import type {SqlDatabase} from './database.js';
 
 export type InstallationSnapshot={

@@ -1,4 +1,4 @@
-import type { GitHubAppClient } from '@beeline/auth/github';
+import type { GitHubAppClient } from './auth/github.js';
 import type { SqlDatabase } from './database.js';
 import { deleteArchivedCornerBranch, type CornerBranchCleanupResult } from './corner-branch-cleanup.js';
 import { workflowBackfillOnce } from './workflow-cleanup.js';

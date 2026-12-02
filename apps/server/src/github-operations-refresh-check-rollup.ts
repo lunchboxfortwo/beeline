@@ -2,7 +2,7 @@ import { githubProviderKey } from './providers/index.js';
 import { storeGitHubInstallations } from './github-installation-store.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { deleteArchivedCornerBranch } from './corner-branch-cleanup.js';
-import { GitHubAppClient, GitHubHttpError, transientGitHubError } from '@beeline/auth/github';
+import { GitHubAppClient, GitHubHttpError, transientGitHubError } from './auth/github.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import type { SqlDatabase } from './database.js';
 import { GITHUB_SUBJECT, systemLine, type SystemPhrase } from './system-line.js';
@@ -489,7 +489,7 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
    * redirect — only the installing admin's browser receives it, bound to
    * this flow's one-time state — is the authority; the listing still refuses
    * when it definitively denies access, and its failures are logged rather
-   * than fatal. Canonical comment: apps/auth/src/server-context.ts.
+   * than fatal. Canonical comment: apps/server/src/auth/server-context.ts.
    */
   export async function gitHubOperationsUserCanAdministerInstallation(ctx: GitHubOperations,
     token: string,

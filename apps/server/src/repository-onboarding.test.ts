@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { GitHubHttpError } from '@beeline/auth/github';
+import { GitHubHttpError } from './auth/github.js';
 import { isValidRepositoryName } from '@beeline/api-contract/phone';
 import type { SqlDatabase } from './database.js';
 import { migrate } from './database.js';

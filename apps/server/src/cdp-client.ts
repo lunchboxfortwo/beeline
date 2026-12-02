@@ -1,4 +1,4 @@
-import { externalFetch } from '@beeline/auth/external-fetch';
+import { externalFetch } from './auth/external-fetch.js';
 /**
  * The Coinbase CDP seam: ONE interface every wallet call goes through, plus
  * the real client over `api.cdp.coinbase.com`.

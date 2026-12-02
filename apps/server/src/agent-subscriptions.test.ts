@@ -15,7 +15,7 @@ import { PER_ITEM_EVENT_KINDS, quoteOutsideData, type SubscriptionFilter } from 
 import { ensureSystemIdentity, systemLine } from './system-line.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { GitHubOperations } from './github-operations.js';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { advanceCorner, createCornerFacts } from './corner-lifecycle.js';
 import { closeCornerState } from './corner-close.js';
 

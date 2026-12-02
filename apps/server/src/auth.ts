@@ -1,4 +1,4 @@
-import { GITHUB_IDENTITY_AUDIENCE } from '@beeline/auth/github';
+import { GITHUB_IDENTITY_AUDIENCE } from './auth/github.js';
 import {
 createDecipheriv,
 createHash,

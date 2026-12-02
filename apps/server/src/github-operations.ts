@@ -6,14 +6,15 @@ import { OwnerScheduleClock } from './owner-schedule-clock.js';
 import { setLiveCornerChecksReader } from './corner-live-checks.js';
 import { CommandRefusalError } from './command-refusal.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { GitHubAppClient, GitHubOAuthClient, githubRetryDelay, transientGitHubError, type BootstrapEmptyRepositoryResult } from '@beeline/auth/github';
+import { GitHubAppClient, GitHubOAuthClient, githubRetryDelay, transientGitHubError, type BootstrapEmptyRepositoryResult } from './auth/github.js';
 import type { CornerLifecycleView, PhoneOperationMap } from '@beeline/api-contract/phone';
 import type { CornerPullRequestResult } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
 import { type SystemPhrase } from './system-line.js';
 import { fireRepositorySubscriptions } from './agent-subscriptions.js';
 import { gitHubOperationsBeginIdentity, gitHubOperationsCompleteIdentity, gitHubOperationsBeginInstallation, gitHubOperationsCompleteInstallation, gitHubOperationsRefresh, gitHubOperationsRepositoryStarred, gitHubOperationsStarRepository, gitHubOperationsCreateRepository, gitHubOperationsBootstrapEmptyRoomRepository, gitHubOperationsRoomAnchorTarget, gitHubOperationsRoomWorkflowTarget, gitHubOperationsAssertCornerReviewerNotAuthor, gitHubOperationsListRoomWorkflows, gitHubOperationsDispatchRoomWorkflow, gitHubOperationsDispatchProductionRelease, gitHubOperationsResolveUnregisteredCornerPullRequest, gitHubOperationsRefreshCornerReviewHead, gitHubOperationsPrChecksStatus } from './github-operations-begin-identity.js';
-import { gitHubOperationsReadPrChecksStatus, gitHubOperationsLandCorner, gitHubOperationsLandCornerOutcome, gitHubOperationsCloseCornerPullRequest, gitHubOperationsRecordClosedCornerPullRequest, gitHubOperationsReadCornerPullRequest, gitHubOperationsRefreshStaleMergeability, gitHubOperationsRunMergeabilityFollowUp } from './github-operations-read-pr-checks-status.js';
+import { gitHubOperationsReadPrChecksStatus, gitHubOperationsLandCorner, gitHubOperationsLandCornerOutcome, gitHubOperationsCloseCornerPullRequest, gitHubOperationsRecordClosedCornerPullRequest, gitHubOperationsReadCornerPullRequest } from './github-operations-read-pr-checks-status.js';
+import { gitHubOperationsRefreshStaleMergeability, MergeabilityFollowUpTracker, type ExpectedMergeabilityTarget, type MergeabilityFollowUpInput } from './github-operations-mergeability.js';
 import { gitHubOperationsReconcileQueuedCorners, gitHubOperationsRecordConfirmedCornerMerge, gitHubOperationsProcessBaseBranchPush, gitHubOperationsProcessRepositoryEvent, gitHubOperationsProcessCornerEvent } from './github-operations-reconcile-queued-corners.js';
 import { gitHubOperationsRefreshCheckRollup, gitHubOperationsLifecycle, gitHubOperationsUpdateLifecycle, gitHubOperationsSystemNote, gitHubOperationsMergeCorner, gitHubOperationsDeleteCornerBranch, gitHubOperationsSyncInstallation, gitHubOperationsListAdministeredInstallations, gitHubOperationsUserCanAdministerInstallation, gitHubOperationsAssertInstallationAccess } from './github-operations-refresh-check-rollup.js';
 import { gitHubOperationsUserCredential, gitHubOperationsRotateUserCredential, gitHubOperationsStoreRepository } from './github-operations-user-credential.js';
@@ -34,7 +35,7 @@ export class GitHubOperations {
 
   readonly #activeCheckRetries = new Map<string, Promise<void>>();
 
-  readonly #mergeabilityFollowUps = new Map<string, { key: string; abort: AbortController; work?: Promise<void> }>();
+  readonly #mergeabilityFollowUps = new MergeabilityFollowUpTracker();
 
   #stoppingChecks = false;
 
@@ -43,43 +44,16 @@ export class GitHubOperations {
   async stopCheckRefreshes(): Promise<void> {
     this.#stoppingChecks = true;
     this.#checkRetryAbort.abort();
-    for (const entry of this.#mergeabilityFollowUps.values()) entry.abort.abort();
-    this.#mergeabilityFollowUps.clear();
+    this.#mergeabilityFollowUps.stopAll();
     await Promise.allSettled(this.#checkWork);
   }
 
-  cancelMergeabilityFollowUp(
-    cornerId: string,
-    expected?: { number: number; headSha: string; baseSha: string | null },
-  ): void {
-    const entry = this.#mergeabilityFollowUps.get(cornerId);
-    if (!entry) return;
-    if (expected && entry.key !== `${expected.number}:${expected.headSha}:${expected.baseSha ?? ''}`) return;
-    this.#mergeabilityFollowUps.delete(cornerId);
-    entry.abort.abort();
+  cancelMergeabilityFollowUp(cornerId: string, expected?: ExpectedMergeabilityTarget): void {
+    this.#mergeabilityFollowUps.cancel(cornerId, expected);
   }
 
-  scheduleMergeabilityFollowUp(input: { cornerId: string; number: number; headSha: string; baseSha: string | null }): void {
-    if (this.#stoppingChecks) return;
-    const key = `${input.number}:${input.headSha}:${input.baseSha ?? ''}`;
-    const existing = this.#mergeabilityFollowUps.get(input.cornerId);
-    if (existing?.key === key) return;
-    existing?.abort.abort();
-    const abort = new AbortController();
-    const onStop = () => abort.abort();
-    this.#checkRetryAbort.signal.addEventListener('abort', onStop, { once: true });
-    const entry: { key: string; abort: AbortController; work?: Promise<void> } = { key, abort };
-    this.#mergeabilityFollowUps.set(input.cornerId, entry);
-    entry.work = this.ownCheckWork(() => gitHubOperationsRunMergeabilityFollowUp(this, input, abort.signal))
-      .catch((error) => {
-        if (!this.#stoppingChecks && !abort.signal.aborted) {
-          console.error(`[server] mergeability follow-up failed for thread ${input.cornerId}:`, error instanceof Error ? error.message : String(error));
-        }
-      })
-      .finally(() => {
-        this.#checkRetryAbort.signal.removeEventListener('abort', onStop);
-        if (this.#mergeabilityFollowUps.get(input.cornerId) === entry) this.#mergeabilityFollowUps.delete(input.cornerId);
-      });
+  scheduleMergeabilityFollowUp(input: MergeabilityFollowUpInput): void {
+    if (!this.#stoppingChecks) this.#mergeabilityFollowUps.schedule(this, input, this.#checkRetryAbort.signal);
   }
 
 
@@ -639,7 +613,7 @@ async listAdministeredInstallations(token: string): Promise<Set<number> | undefi
  * redirect — only the installing admin's browser receives it, bound to
  * this flow's one-time state — is the authority; the listing still refuses
  * when it definitively denies access, and its failures are logged rather
- * than fatal. Canonical comment: apps/auth/src/server-context.ts.
+ * than fatal. Canonical comment: apps/server/src/auth/server-context.ts.
  */
 async userCanAdministerInstallation(token: string, installationId: number, accountType: 'User' | 'Organization'): Promise<boolean | undefined> { return gitHubOperationsUserCanAdministerInstallation(this, token, installationId, accountType); }
 async assertInstallationAccess(viewerId: string, installationId: number, database: SqlDatabase = this.database) { return gitHubOperationsAssertInstallationAccess(this, viewerId, installationId, database); }

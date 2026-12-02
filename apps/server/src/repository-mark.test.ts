@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import sharp from 'sharp';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { migratedDatabase, type PgliteDatabase } from './test-support.js';
 import { repositoryMarkColumnsSql } from './repository-mark.js';
 import { PhoneService } from './phone-service.js';

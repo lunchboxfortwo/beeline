@@ -10,7 +10,7 @@ import { activateDaemonTransport } from './daemon-api-client.js';
 import { runMachineHelper } from './machine-helper.js';
 import {
   defaultSupervisorRoot,
-  identityFromKey,
+  pairingIdentity,
   readRuntimeRecord,
   runtimeConfigPath,
   runtimeDirectory,
@@ -27,8 +27,9 @@ import {
  */
 export interface FreeAgentGrant {
   agentId: string;
-  agentSecretKey: string;
-  bodySecretKey: string;
+  agentSecretKey?: string;
+  bodySecretKey?: string;
+  body_pubkey?: string;
   agentName: string;
   harness: 'pi' | 'opencode';
   model: string;
@@ -124,7 +125,7 @@ export async function fetchFreeAgentGrant(
 async function hasDaemonToken(configPath: string): Promise<boolean> {
   try {
     const transport = (await readRuntimeRecord(configPath)).transport;
-    return Boolean(transport && 'daemonToken' in transport && transport.daemonToken);
+    return Boolean(transport?.daemonToken);
   } catch {
     return false;
   }
@@ -158,8 +159,8 @@ export async function stageFreeAgent(
     modelSelection: { model: grant.model },
     accessPolicy: LEGACY_ACCESS_POLICY,
     mcpBinary: localConfig.mcpBinary,
-    agentIdentity: identityFromKey(grant.agentSecretKey, grant.agentName),
-    bodyIdentity: identityFromKey(grant.bodySecretKey, 'beeline-body'),
+    agentIdentity: pairingIdentity(grant.agentSecretKey, grant.agentId, grant.agentName || 'beeline-agent'),
+    bodyIdentity: pairingIdentity(grant.bodySecretKey, grant.body_pubkey, 'beeline-body'),
     supervisorRoot,
   });
   if (!(await activateDaemonTransport(staged.configPath)))

@@ -4,7 +4,11 @@ import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 vi.mock('./chat-surface-values', () => ({ NO_SELECTED_MENTIONS: new Map(), COMPOSER_MIN_HEIGHT: 26 }));
-vi.mock('react-native', () => ({ TextInput: 'input', Platform: { OS: 'web' } }));
+vi.mock('react-native', () => ({ TextInput: 'input', Platform: { OS: 'web' }, AccessibilityInfo: { announceForAccessibility: vi.fn() } }));
+vi.mock('expo-haptics', () => ({ selectionAsync: vi.fn(), notificationAsync: vi.fn(), NotificationFeedbackType: {} }));
+vi.mock('@/buzz/chat-list-store', () => ({ readChatList: vi.fn() }));
+vi.mock('@/buzz/room-store', () => ({ roomMessageRecord: vi.fn() }));
+vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn(), phoneOperationFailureReason: vi.fn() }));
 vi.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
 // Screens take useFocusEffect from React Navigation; this file's mock above stays its focus wiring.
 vi.mock('@react-navigation/native', async () => ({ useFocusEffect: (await import('expo-router')).useFocusEffect }));
@@ -14,7 +18,7 @@ vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/buzz/viewer-conversation', () => ({ publishViewerConversation: vi.fn(), removeViewerConversation: vi.fn() }));
 vi.mock('@/buzz/host-scheduler', () => ({ yieldToNextPaint: async () => undefined }));
-import { useChatComposerSend } from './useChatComposerSend';
+import { sendChatMessage, type SendChatMessageInput } from './chat-send';
 import { useSendConfirmationState } from './send-confirmation';
 import { selectComposerAckPresentation } from '@/buzz/room-indicators';
 
@@ -32,7 +36,7 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
   const transport = { composeMessage: compose, composeReplyMessage: compose };
   const outbox = { enqueue: vi.fn(async (_event: unknown, _row: unknown) => undefined), send: vi.fn(() => receipt), get: () => true };
   let inputRef!: React.RefObject<string>;
-  let send!: ReturnType<typeof useChatComposerSend>['handleSend'];
+  let send!: () => ReturnType<typeof sendChatMessage>;
   const draft = { value: 'Hello agent', set: (value: string) => { draft.value = value; },
     captureMessage: () => () => { draft.value = ''; return true; } };
   const no = () => undefined;
@@ -110,7 +114,7 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
       replyTargetForMessage: no,
       setCornerProposalAction: no,
     };
-    ({ handleSend: send } = useChatComposerSend(args as unknown as Parameters<typeof useChatComposerSend>[0]));
+    send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as SendChatMessageInput);
     const ack = selectComposerAckPresentation({ isCorner: true, now: Date.now(),
       ...(confirmation.pendingAck ? { pendingAckSentAt: confirmation.pendingAck.sentAt,
         externalHandles: confirmation.pendingAck.externalHandles } : {}) });

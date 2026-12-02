@@ -33,7 +33,7 @@ import { systemLine } from './system-line.js';
 
 import { addressedToPersonSql } from './corner-owed.js';
 
-import { GitHubHttpError, type GitHubAppClient, type GitHubOAuthClient } from '@beeline/auth/github';
+import { GitHubHttpError, type GitHubAppClient, type GitHubOAuthClient } from './auth/github.js';
 
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 
@@ -875,7 +875,7 @@ export { backfillArchivedCornerCleanup } from './corner-cleanup-backfill.js';
 export { deleteArchivedCornerBranch } from './corner-branch-cleanup.js';
 export { systemLine } from './system-line.js';
 export { addressedToPersonSql } from './corner-owed.js';
-export { GitHubHttpError } from '@beeline/auth/github';
+export { GitHubHttpError } from './auth/github.js';
 export { advanceCorner, backfillCornerLifecycleRuns, CORNER_LIFECYCLE_SLUG, cornerMergeGate, confirmCornerMergeAuthority, deleteStoredCornerWorkflows } from './corner-lifecycle.js';
 export { createAgentCommand, queueCornerMergeConflict, reconcileCornerMergeBlockers, CORNER_CHECKS_BLOCKED_CARD_TYPE } from './agent-command.js';
 export { CORNER_LIFECYCLE_CARD_TYPE } from './room-choice.js';
@@ -884,6 +884,6 @@ export { cornerRunStateSql } from './corner-run.js';
 export { getWorkflowRun, liveWorkflowRun, saveWorkflow, startWorkflow } from './workflow-runs.js';
 export type { QueryResultRow } from 'pg';
 export type { QueryResult, SqlDatabase } from './database.js';
-export type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+export type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 export type { AgentCommand } from '@beeline/api-contract/daemon';
 export type { CommandRow } from './agent-command.js';

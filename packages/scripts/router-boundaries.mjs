@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { scanSource, NETWORK_LIBRARIES } from './phone-network-channels.mjs';
 
 export const INVENTORY = 'packages/scripts/network-migration-sites.json';
-const ROOTS = ['apps/server/src', 'apps/body/src', 'apps/auth/src', 'apps/mobile/sources', 'apps/mobile/modules',
+const ROOTS = ['apps/server/src', 'apps/body/src', 'apps/mobile/sources', 'apps/mobile/modules',
   'apps/mobile/index.ts', 'apps/mobile/src-tauri/src', 'packages'];
 const SKIP = new Set(['node_modules', 'dist', 'build', '.git', 'target', 'Pods', '__tests__', 'fixtures']);
 // Tooling and test helpers sit under packages/ but, like scripts/ and tests/ before the move, are not product network paths.

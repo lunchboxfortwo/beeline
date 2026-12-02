@@ -1,21 +1,12 @@
+import { cornerStatusLine } from './corner-status-line.test-support.js';
+import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import { createHash, describe, expect, it, vi, cornerRunStateSql, generateKeyPair, exportPKCS8, GitHubAppClient, GitHubHttpError, GitHubOAuthClient, seedCornerOpening, setCornerOwner, GitHubOperations, readAgentCommands, DaemonService, LiveHub, PhoneService, readRoomView, HUMAN, REVIEWER, fixtureScope1, type SqlDatabase } from './test-support-github-operations.test-support.js';
-import { readFileSync } from 'node:fs';
 import { createAgentCommand } from './agent-command.js';
 import { modelText } from './message-origin.js';
 import { reconcileConfiguredCornerReviewers } from './agent-command-reconcile-configured-corner-reviewers.js';
-import { runInNewContext } from 'node:vm';
-import { transformSync } from 'esbuild';
 
-// Keep the source read in this test so the coverage selector always runs it.
-// Transform explicitly: server CI does not install the mobile Expo tsconfig.
 function checkStatusLine(lifecycle: unknown): string | undefined {
-  const formatter = transformSync(readFileSync(new URL('../../mobile/sources/buzz/corner-status-line.ts', import.meta.url), 'utf8'), {
-    loader: 'ts', format: 'cjs', tsconfigRaw: {},
-  });
-  const module = { exports: {} };
-  runInNewContext(formatter.code, { module, exports: module.exports });
-  return (module.exports as typeof import('../../mobile/sources/buzz/corner-status-line.js'))
-    .cornerStatusLine(lifecycle as import('@beeline/api-contract/phone').CornerLifecycleView, false);
+  return cornerStatusLine(lifecycle as CornerLifecycleView, false);
 }
 
 describe('GitHub phone operations', () => {
