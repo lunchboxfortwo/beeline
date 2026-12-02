@@ -47,10 +47,12 @@ it('the real architecture check rejects every server timer outside the schedule 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-it('permits only the bounded shutdown timer owner migration', () => {
+it('permits the exact shutdown and auth deadline owner migrations', () => {
   const rule = readInvariants(process.cwd()).rules.find(rule => rule.id === 'timers.server-timeout');
   const before = { ...rule, owners: ['apps/server/src/owner-schedule-clock.ts'] };
-  assert.deepEqual(strictRelaxations('', { rules: [before] }, { rules: [rule] }), []);
+  const shutdown = { ...rule, owners: [...before.owners, 'apps/server/src/shutdown.ts'] };
+  assert.deepEqual(strictRelaxations('', { rules: [before] }, { rules: [shutdown] }), []);
+  assert.deepEqual(strictRelaxations('', { rules: [shutdown] }, { rules: [rule] }), []);
   for (const owners of [
     [...rule.owners, 'apps/server/src/background.ts'],
     ['apps/server/src/shutdown.ts'],

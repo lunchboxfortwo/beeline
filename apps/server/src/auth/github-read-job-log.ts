@@ -8,7 +8,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
     if (!Number.isSafeInteger(jobId) || jobId <= 0) throw new Error('invalid GitHub job id');
     const response = await ctx.service.request(
       `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/actions/jobs/${jobId}/logs`,
-      { headers: githubHeaders(accessToken), signal: AbortSignal.timeout(15_000) },
+      { headers: githubHeaders(accessToken) },
     );
     if (!response.ok) throw new GitHubHttpError('GitHub job log', response.status, responseRetryAfter(response));
     return response.text();
@@ -24,7 +24,6 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
       `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/${path}`,
       {
         headers: githubHeaders(accessToken),
-        signal: AbortSignal.timeout(15_000),
       },
     );
     if (!response.ok) {
@@ -65,7 +64,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
   /** Read live repository and branch protection before destructive cleanup. */
   export async function gitHubAppClientBranchDeletionSafety(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, branch: string) {
     const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}`, {
-      headers: githubHeaders(accessToken), signal: AbortSignal.timeout(15_000),
+      headers: githubHeaders(accessToken),
     });
     if (!response.ok) throw new GitHubHttpError('GitHub repository', response.status, responseRetryAfter(response));
     const repository = await response.json() as { default_branch?: unknown };
@@ -111,7 +110,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
       .join('/');
     const response = await ctx.service.request(
       `${ctx.config.apiBaseUrl}/repos/${repositoryPath}/git/refs/heads/${branchPath}`,
-      { method: 'DELETE', headers: githubHeaders(token.token), signal: AbortSignal.timeout(15_000) },
+      { method: 'DELETE', headers: githubHeaders(token.token) },
     );
     // A 404 means GitHub's delete-on-merge setting already removed the ref.
     if (!response.ok && response.status !== 404 && response.status !== 422) {
@@ -141,7 +140,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
   export async function gitHubAppClientQueueGraphql(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, token: string, query: string, variables: Record<string, unknown>, label = 'GitHub merge queue') {
     const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/graphql`, {
       method: 'POST', headers: { ...githubHeaders(token), 'content-type': 'application/json' },
-      signal: AbortSignal.timeout(15_000), body: JSON.stringify({ query, variables }),
+      body: JSON.stringify({ query, variables }),
     });
     const body = await jsonObject(response, label);
     if (Array.isArray(body.errors) && body.errors.length) throw new Error(`${label} returned errors`);
@@ -203,7 +202,6 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
         method: 'PUT',
         headers: { ...githubHeaders(token.token), 'content-type': 'application/json' },
         body: JSON.stringify({ merge_method: 'squash', sha: expectedHeadSha }),
-        signal: AbortSignal.timeout(15_000),
       },
     );
     if (!response.ok) {
@@ -246,7 +244,6 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
         method: 'PATCH',
         headers: { ...githubHeaders(token.token), 'content-type': 'application/json' },
         body: JSON.stringify({ state: 'closed' }),
-        signal: AbortSignal.timeout(15_000),
       },
     );
     if (!response.ok) {
@@ -282,7 +279,6 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
           ...(body ? { 'content-type': 'application/json' } : {}),
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(15_000),
       },
     );
     let parsed: unknown;
@@ -462,7 +458,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
     const readBranch = async (name = branch): Promise<string | undefined> => {
       const response = await ctx.service.request(
         `${ctx.config.apiBaseUrl}/repos/${repoPath}/branches/${encodeURIComponent(name)}`,
-        { headers: githubHeaders(accessToken), signal: AbortSignal.timeout(15_000) },
+        { headers: githubHeaders(accessToken) },
       );
       if (response.status === 404) return undefined;
       const body = await jsonObject(response, 'GitHub branch lookup');
@@ -478,7 +474,6 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
           method: 'POST',
           headers: { ...githubHeaders(accessToken), 'content-type': 'application/json' },
           body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: headSha }),
-          signal: AbortSignal.timeout(15_000),
         },
       );
       if (!refResponse.ok) {
@@ -504,7 +499,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
       const repoBody = await jsonObject(
         await ctx.service.request(
           `${ctx.config.apiBaseUrl}/repos/${repoPath}`,
-          { headers: githubHeaders(accessToken), signal: AbortSignal.timeout(15_000) },
+          { headers: githubHeaders(accessToken) },
         ),
         'GitHub repository',
       );
@@ -527,7 +522,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
       const commit = await jsonObject(
         await ctx.service.request(
           `${ctx.config.apiBaseUrl}/repos/${repoPath}/commits/${encodeURIComponent(soleHeadSha)}`,
-          { headers: githubHeaders(accessToken), signal: AbortSignal.timeout(15_000) },
+          { headers: githubHeaders(accessToken) },
         ),
         'GitHub bootstrap commit verification',
       );
@@ -542,7 +537,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
     const branches = await jsonArray(
       await ctx.service.request(
         `${ctx.config.apiBaseUrl}/repos/${repoPath}/branches?per_page=2`,
-        { headers: githubHeaders(accessToken), signal: AbortSignal.timeout(15_000) },
+        { headers: githubHeaders(accessToken) },
       ),
       'GitHub repository branches',
     );
@@ -570,7 +565,6 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
           message: bootstrapCommitMessage(branch),
           content: Buffer.from(`# ${repoName}\n`).toString('base64'),
         }),
-        signal: AbortSignal.timeout(15_000),
       },
     );
     if (!putResponse.ok) {

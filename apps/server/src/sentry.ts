@@ -1,7 +1,7 @@
 import { WallRefusal } from '@beeline/api-contract/daemon';
 import {postgresErrorContext} from './postgres-error.js';
 import { ExpectedRefusalError } from './command-refusal.js';
-import { GitHubCheckPermissionError, GitHubHttpError, ProductionReleaseBusyError } from '@beeline/auth/github';
+import { GitHubCheckPermissionError, GitHubHttpError, ProductionReleaseBusyError } from './auth/github.js';
 import * as Sentry from '@sentry/node';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { SqlDatabase } from './database.js';

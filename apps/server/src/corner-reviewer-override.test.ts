@@ -1,6 +1,6 @@
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { PgliteDatabase, migratedDatabase, insertCornerFacts, seedCornerOpening } from './test-support.js';
 import { PhoneService } from './phone-service.js';
 import { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';

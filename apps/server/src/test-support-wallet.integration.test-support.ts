@@ -23,11 +23,11 @@ import { LiveHub } from './live.js';
 
 import { createBeelineServer } from './server.js';
 
-import type { GitHubAppClient,GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient,GitHubOAuthClient } from './auth/github.js';
 
 import { GitHubOperations } from './github-operations.js';
 
-import { AuthStore,type TransactionalDatabase } from '@beeline/auth/store';
+import { AuthStore,type TransactionalDatabase } from './auth/store.js';
 
 import { walletSource } from './wallet.js';
 
@@ -240,9 +240,9 @@ fundChain,
 }
 export { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 export { walletExplorerTxUrl } from '@beeline/api-contract/wallet';
-export type { GitHubAppClient,GitHubOAuthClient } from '@beeline/auth/github';
-export { AuthStore } from '@beeline/auth/store';
-export type { TransactionalDatabase } from '@beeline/auth/store';
+export type { GitHubAppClient,GitHubOAuthClient } from './auth/github.js';
+export { AuthStore } from './auth/store.js';
+export type { TransactionalDatabase } from './auth/store.js';
 export { createHash,createHmac,generateKeyPairSync } from 'node:crypto';
 export { AddressInfo } from 'node:net';
 export { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';

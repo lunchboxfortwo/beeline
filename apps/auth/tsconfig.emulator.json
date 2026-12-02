@@ -1,9 +1,0 @@
-{
-  "extends": "../../packages/scripts/tsconfig.base.json",
-  "compilerOptions": {
-    "noEmit": true,
-    "rootDir": "../.."
-  },
-  "include": ["src/**/*.ts", "packages/scripts/**/*.ts"],
-  "exclude": ["src/**/*.test.ts", "dist"]
-}

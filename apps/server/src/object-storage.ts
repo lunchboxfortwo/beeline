@@ -1,4 +1,4 @@
-import { externalFetch } from '@beeline/auth/external-fetch';
+import { externalFetch } from './auth/external-fetch.js';
 /**
  * One module owning every word we say to S3-compatible object storage
  * (production: Fly Tigris, provisioned with `fly storage create`).

@@ -11,8 +11,8 @@ import { DaemonService } from './daemon-service.js';
 import { LiveHub } from './live.js';
 import { createBeelineServer } from './server.js';
 import { GitHubOperations } from './github-operations.js';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
-import { AuthStore, type TransactionalDatabase } from '@beeline/auth/store';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
+import { AuthStore, type TransactionalDatabase } from './auth/store.js';
 import { isRoomView } from '@beeline/api-contract/phone';
 
 const HUMAN = createHash('sha256').update('github:owner').digest('hex');

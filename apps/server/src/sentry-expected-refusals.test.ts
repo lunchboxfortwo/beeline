@@ -1,7 +1,7 @@
 import { wall } from '@beeline/api-contract/daemon';
 import { expect, it, vi } from 'vitest';
 import * as Sentry from '@sentry/node';
-import { ProductionReleaseBusyError } from '@beeline/auth/github';
+import { ProductionReleaseBusyError } from './auth/github.js';
 import { CommandRefusalError, ExpectedRefusalError } from './command-refusal.js';
 import { CornerVerdictRejectedError } from './corner-merge-approval.js';
 import { captureServerError } from './sentry.js';

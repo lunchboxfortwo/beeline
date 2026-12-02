@@ -1,6 +1,5 @@
 import type { FunnelAuthObservation, SigninAttemptObservation } from '@beeline/api-contract/signin-funnel';
 import { type FastifyRequest, type FastifyServerOptions } from 'fastify';
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AuthStore, type ManagedIdentity } from './store.js';
 import { OidcClient } from './oidc.js';
 import { GitHubAppClient, GitHubOAuthClient } from './github.js';
@@ -15,18 +14,6 @@ export const DEFAULT_FLOW_TTL_MS = 15 * 60_000;
 export const DEFAULT_TICKET_TTL_MS = 2 * 60_000;
 
 export const GITHUB_INSTALLATION_RECONCILE_INTERVAL_MS = 5 * 60_000;
-
-/** Repository-activity event types the webhook stores for Room delivery. */
-export const GITHUB_REPO_EVENT_TYPES = new Set(['star', 'issues', 'pull_request']);
-
-/** Max stored events released per room-events read; a longer backlog needs more reads. */
-export const GITHUB_REPO_EVENT_FETCH_LIMIT = 100;
-
-/** Hard ceiling on a room-events long-poll hold. */
-export const GITHUB_REPO_EVENT_MAX_WAIT_MS = 25_000;
-
-/** How long a successful Room authority proof is reused before relay truth re-proves it. */
-export const GITHUB_ROOM_AUTHORITY_CACHE_TTL_MS = 5 * 60_000;
 
 export const FLOW_COOKIE = '__Host-beeline_oidc_flow';
 
@@ -99,12 +86,6 @@ export interface AuthServerOptions {
   github?: {
     oauth: GitHubOAuthClient;
     app: GitHubAppClient;
-    webhookSecret?: string;
-    /**
-     * Optional consumer for the monolith's repository catalog. This runs
-     * only after the auth store has verified and claimed a GitHub delivery.
-     */
-    onWebhook?: (eventType: string, payload: unknown) => Promise<void>;
   };
   /** Complete a monolith-owned installation using its single-use state and existing user grant. */
   completeRepositoryInstallation?: (state: string, installationId?: number, code?: string, callbackUri?: string) => Promise<string>;
@@ -410,40 +391,6 @@ export function requiredQueryString(value: unknown, name: string): string {
 }
 
 
-export function githubRepositoryFromPayload(
-  value: unknown,
-  installationId: number,
-): {
-  id: number;
-  installationId: number;
-  name: string;
-  fullName: string;
-  remote: string;
-  defaultBranch: string;
-} {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new ProtocolError(400, 'invalid_webhook', 'invalid GitHub repository payload');
-  }
-  const repository = value as Record<string, unknown>;
-  const id = repository.id;
-  const name = repository.name;
-  const fullName = repository.full_name;
-  const remote = repository.clone_url;
-  const defaultBranch = repository.default_branch;
-  if (
-    typeof id !== 'number' ||
-    !Number.isSafeInteger(id) ||
-    typeof name !== 'string' ||
-    typeof fullName !== 'string' ||
-    typeof remote !== 'string' ||
-    typeof defaultBranch !== 'string'
-  ) {
-    throw new ProtocolError(400, 'invalid_webhook', 'invalid GitHub repository payload');
-  }
-  return { id, installationId, name, fullName, remote, defaultBranch };
-}
-
-
 /**
  * Whether a user-token listing failure means the STORED OAuth credential was
  * rejected (401/403) rather than GitHub being unreachable — the signal that
@@ -464,18 +411,6 @@ export function githubInstallationId(value: unknown): number {
     throw new ProtocolError(400, 'invalid_webhook', 'invalid GitHub installation payload');
   }
   return id;
-}
-
-
-export function verifyGitHubWebhookSignature(
-  secret: string,
-  rawBody: Buffer,
-  signature: unknown,
-): boolean {
-  if (typeof signature !== 'string' || !/^sha256=[0-9a-f]{64}$/.test(signature)) return false;
-  const expected = Buffer.from(createHmac('sha256', secret).update(rawBody).digest('hex'), 'hex');
-  const actual = Buffer.from(signature.slice(7), 'hex');
-  return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
 

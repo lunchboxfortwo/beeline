@@ -61,7 +61,7 @@ it('R-GH-403: actual PR and discussion rate limits send no Sentry event; plain 4
   try {
     const port = (collector.address() as AddressInfo).port;
     const source = `import { captureServerError, flushServerErrors } from ${JSON.stringify(resolve('src/sentry.ts'))};
-      import { GitHubAppClient } from '@beeline/auth/github';
+      import { GitHubAppClient } from './src/auth/github.ts';
       for (const headers of [
         {'x-ratelimit-remaining':'0','x-ratelimit-reset':String(Math.floor(Date.now()/1000)+600)},
         {'retry-after':'120'}, {}
@@ -112,7 +112,7 @@ it('GH-CHECK-REFUSAL: check refresh preserves permission diagnostics and blocks 
       import { migrate } from './src/database.ts';
       import { GitHubOperations } from './src/github-operations.ts';
       import { captureServerError, flushServerErrors } from './src/sentry.ts';
-      import { GitHubAppClient, GitHubHttpError } from '@beeline/auth/github';
+      import { GitHubAppClient, GitHubHttpError } from './src/auth/github.ts';
       const db = new PgliteDatabase();
       await migrate(db);
       const human = 'a'.repeat(64), head = '1'.repeat(40);

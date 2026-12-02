@@ -66,7 +66,7 @@ analytics service-provider processing.
 ## Verification pointers
 
 - Local secret identity: `apps/mobile/sources/auth/buzz-identity-storage.ts`
-- GitHub identity and encrypted token storage: `apps/auth/src/github-operations.ts`, `apps/auth/src/store.ts`
+- GitHub identity and encrypted token storage: `apps/server/src/github-operations.ts`, `apps/server/src/auth/store.ts`
 - Message/file handling: `apps/mobile/sources/buzz/chat-attachment.ts`
 - Android FCM registration: `apps/mobile/sources/push/buzz-push-registration.ts`, `apps/server/src/firebase-push.ts`
 - Analytics gate and events: `apps/mobile/sources/track/tracking.ts`, `apps/mobile/sources/track/index.ts`

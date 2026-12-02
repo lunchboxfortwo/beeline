@@ -4,7 +4,7 @@
  *
  * Checks one exact commit out into a temporary detached worktree, installs
  * from the committed lockfile, builds every workspace package export the
- * server/body/auth tests consume, then runs the requested
+ * server and body tests consume, then runs the requested
  * non-interactive typechecks and targeted tests and prints a per-step
  * PASS/FAIL summary. The worktree is removed on exit unless `--keep` is
  * passed, in which case the removal command is printed instead.
@@ -38,11 +38,10 @@ const USAGE = `Usage:
   node packages/scripts/review-exact-head.mjs <sha> [--typecheck <pkg> ...] [--keep] [--] [<pkg>:<glob> ...]
 `;
 
-/** Packages whose dist/ exports the server/body/auth tests import. */
+/** Packages whose dist/ exports the server and body tests import. */
 export const REVIEW_BUILD_PACKAGES = [
   '@beeline/nostr',
   '@beeline/api-contract',
-  '@beeline/auth',
   '@beeline/body',
 ];
 

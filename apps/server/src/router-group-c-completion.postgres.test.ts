@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Client, Pool } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthStore, type BindTicket } from '../../auth/src/store.js';
-import { waitForAuthTicket } from '../../auth/src/completion-wait.js';
+import { AuthStore, type BindTicket } from './auth/store.js';
+import { waitForAuthTicket } from './auth/completion-wait.js';
 import { PostgresDatabase, type SqlDatabase } from './database.js';
 import { COMMAND_COMPLETION_CHANNEL, notifyCommandCompletion, subscribeCommandCompletion,
   type CommandCompletionKey } from './command-completion.js';

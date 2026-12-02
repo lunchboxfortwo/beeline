@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { generateKeypair } from '../../nostr/dist/index.js';
-import { AuthStore } from '../../../apps/auth/dist/store.js';
+import { AuthStore } from '../../../apps/server/src/auth/store.ts';
 import { migrate } from '../../../apps/server/src/database.ts';
 import { PgliteDatabase } from '../../../apps/server/src/test-support.ts';
 import { TokenAuth } from '../../../apps/server/src/auth.ts';

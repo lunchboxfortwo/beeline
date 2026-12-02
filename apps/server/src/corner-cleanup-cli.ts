@@ -1,4 +1,4 @@
-import { GitHubAppClient } from '@beeline/auth/github';
+import { GitHubAppClient } from './auth/github.js';
 import { assertSchemaCurrent, PostgresDatabase } from './database.js';
 import { backfillArchivedCornerCleanup } from './corner-cleanup-backfill.js';
 import { cornerFeatureBranchSql } from './corner-branch.js';

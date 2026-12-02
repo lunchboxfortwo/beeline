@@ -151,7 +151,7 @@ export function sourceTextTests(ts, root = repo) {
 
 // ---- Coverage map ------------------------------------------------------------
 
-// Shared packages and the auth app run from their built output.
+// Map built workspace modules back to their source files.
 export function sourcePath(file, exists = (path) => existsSync(join(repo, path))) {
   const built = file.match(/^((?:packages|apps)\/[^/]+)\/dist\/(.*)\.js$/);
   if (!built) return file;

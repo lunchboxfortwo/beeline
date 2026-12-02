@@ -11,7 +11,7 @@ import {
   startCookie,
   state,
   useAuthServerFixture,
-} from '../../../packages/test-helpers/helpers/server.js';
+} from '../../../../packages/test-helpers/helpers/server.js';
 
 const WORKSPACE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
@@ -383,10 +383,9 @@ describe('app-authorized agent connect', () => {
     expect(started.statusCode).toBe(201);
   });
 
-  it('keeps Antigravity off the Room /login list while it connects', () => {
+  it('supports Antigravity for both connect and Room /login', () => {
     expect(AGENT_CONNECT_HARNESSES).toContain('antigravity');
-    expect(AGENT_SIGN_IN_HARNESSES).not.toContain('antigravity');
-    expect([...AGENT_SIGN_IN_HARNESSES]).toEqual(['claude', 'codex', 'grok', 'cursor', 'opencode', 'pi', 'goose']);
+    expect(AGENT_SIGN_IN_HARNESSES).toContain('antigravity');
   });
 
   it('passes the event kinds the CLI subscribed to into the finish call', async () => {

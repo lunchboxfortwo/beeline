@@ -26,11 +26,11 @@ import { LiveHub } from './live.js';
 
 import { createBeelineServer } from './server.js';
 
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 
 import { GitHubOperations } from './github-operations.js';
 
-import { AuthStore, type TransactionalDatabase } from '@beeline/auth/store';
+import { AuthStore, type TransactionalDatabase } from './auth/store.js';
 
 import {
   applyVaultList,
@@ -253,7 +253,7 @@ export { DaemonService } from './daemon-service.js';
 export { LiveHub } from './live.js';
 export { createBeelineServer } from './server.js';
 export { GitHubOperations } from './github-operations.js';
-export { AuthStore } from '@beeline/auth/store';
+export { AuthStore } from './auth/store.js';
 export { applyVaultList } from './workbench.js';
-export type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
-export type { TransactionalDatabase } from '@beeline/auth/store';
+export type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
+export type { TransactionalDatabase } from './auth/store.js';

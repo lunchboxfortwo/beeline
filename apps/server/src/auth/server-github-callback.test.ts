@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
+import { generateKeypair } from '@beeline/nostr';
 import { describe, expect, it, vi } from 'vitest';
-import { app, alphaTenant, database, startCookie, useAuthServerFixture } from '../../../packages/test-helpers/helpers/server.js';
+import { app, alphaTenant, bindGitHubIdentity, database, startCookie, state as fixture, store, useAuthServerFixture } from '../../../../packages/test-helpers/helpers/server.js';
 
 useAuthServerFixture();
 
@@ -63,3 +65,25 @@ describe('GitHub browser callback recovery', () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+it.each(['/auth/github/install/callback', '/auth/github/installed'])(
+  'uses a previously sealed GitHub token when completing %s',
+  async (path) => {
+    const identity = generateKeypair();
+    await bindGitHubIdentity(identity, 'd'.repeat(43));
+    // Fixed ciphertext from the standalone auth format under the fixture client secret.
+    const sealed = 'ERERERERERERERER.BTeuyhi1rdaorPdYIkXQGg.zhurWiCXnqwcZtQusvBtNdo';
+    const now = new Date();
+    await store.saveGitHubUserToken(alphaTenant.community, fixture.githubSubject, sealed, now);
+    const state = 's'.repeat(43);
+    const redirectUri = 'beeline://beeline/github-installation';
+    await store.createGitHubInstallFlow(createHash('sha256').update(state).digest('hex'), {
+      community: alphaTenant.community, pubkey: identity.publicKey, redirectUri,
+      createdAt: now, expiresAt: new Date(now.getTime() + 60_000),
+    });
+    const response = await callback(`${path}?state=${state}&installation_id=77`);
+    expect(response.statusCode).toBe(302);
+    expect(response.headers.location).toBe(`${redirectUri}?installed=1`);
+    expect(fixture.installationLookupToken).toBe('github-user-token');
+  },
+);

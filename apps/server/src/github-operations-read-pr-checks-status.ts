@@ -6,7 +6,7 @@ import { cornerOwnerSql } from './corner-worker.js';
 import { cornerRunOutcomeSql } from './corner-run.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { cornerFeatureBranchSql } from './corner-branch.js';
-import { GitHubAppClient, GitHubHttpError } from '@beeline/auth/github';
+import { GitHubAppClient, GitHubHttpError } from './auth/github.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import type { CornerPullRequestResult } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';

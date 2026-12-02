@@ -7,7 +7,7 @@ import { HelperDaemonService as DaemonService } from './test-fixtures/helper-dae
 import { GitHubOperations } from './github-operations.js';
 import { LiveHub } from './live.js';
 import { readWorkBoard, updateWorkItem } from './work-board.js';
-import type { GitHubAppClient, GitHubOAuthClient } from '@beeline/auth/github';
+import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 
 /**
  * In-place backlog-to-thread promotion: passing a single backlog task UUID to

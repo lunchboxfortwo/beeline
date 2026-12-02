@@ -17,7 +17,7 @@ import type { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GitHubAppClient, type GitHubOAuthClient } from '@beeline/auth/github';
+import { GitHubAppClient, type GitHubOAuthClient } from './auth/github.js';
 
 import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 
@@ -428,7 +428,7 @@ export { createServer } from 'node:http';
 export { createInterface } from 'node:readline';
 export { fileURLToPath } from 'node:url';
 export { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-export { GitHubAppClient } from '@beeline/auth/github';
+export { GitHubAppClient } from './auth/github.js';
 export { PgliteDatabase, migratedDatabase, assignCornerWorker, recordCornerRun, insertCornerFacts, setCornerOwner, seedCornerOpening } from './test-support.js';
 export { GitHubOperations } from './github-operations.js';
 export { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';
@@ -437,5 +437,5 @@ export { PhoneService } from './phone-service.js';
 export { createAgentCommand } from './agent-command.js';
 export { systemLine } from './system-line.js';
 export type { Server } from 'node:http';
-export type { GitHubOAuthClient } from '@beeline/auth/github';
+export type { GitHubOAuthClient } from './auth/github.js';
 export type { DaemonOperationMap } from '@beeline/api-contract/daemon';

@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {Pool} from 'pg';
 import {afterAll,beforeAll,describe,expect,it} from 'vitest';
-import type {GitHubAppClient,GitHubOAuthClient} from '@beeline/auth/github';
+import type {GitHubAppClient,GitHubOAuthClient} from './auth/github.js';
 import {migrate,PostgresDatabase,type SqlDatabase} from './database.js';
 import {GitHubOperations} from './github-operations.js';
 import {concurrentWriters} from './test-fixtures/concurrent-writers.js';
