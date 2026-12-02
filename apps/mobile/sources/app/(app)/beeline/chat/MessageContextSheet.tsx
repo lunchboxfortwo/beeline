@@ -24,7 +24,10 @@ export function MessageContextSheet({ context, viewer, close, reply }: {
   const rows = React.useMemo(() => displayRoomMessages(context.messages ?? [], viewer), [context.messages, viewer]);
   const parent = rows.find(row => row.id === context.messageId);
   const footer = <XStack gap="2">
-    {parent && <Btn label="Reply" onPress={() => { close(); reply(parent); }}>Reply</Btn>}
+    {parent && <Btn label="Reply" onPress={() => {
+      close();
+      reply(parent);
+    }}>Reply</Btn>}
     {!desktop && <Btn label="Close" onPress={close}>Close</Btn>}
   </XStack>;
   return <SheetFrame open title="Message context" testID="message-context" close={close} scrollable footer={footer}>

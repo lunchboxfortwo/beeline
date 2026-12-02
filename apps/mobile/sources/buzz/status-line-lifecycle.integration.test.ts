@@ -67,7 +67,6 @@ vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCar
 vi.mock('../app/(app)/beeline/chat/chat-surface-values', () => ({
   INITIAL_CORNER_MESSAGE_WINDOW: 30,
   INITIAL_MESSAGE_WINDOW: 30,
-  PHONE_FIRST_RENDER_ROWS: 16,
   TAIL_PIN_THRESHOLD: 32,
   knownAgentPubkeysFor: () => new Set(),
 }));

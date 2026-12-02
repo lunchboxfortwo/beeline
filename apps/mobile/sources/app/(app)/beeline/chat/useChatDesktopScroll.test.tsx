@@ -17,7 +17,7 @@ vi.mock('@/buzz/room-message-store', () => ({
     return rows.findIndex((item) => item.id === hostId || item.id === messageId);
   },
 }));
-vi.mock('./chat-surface-values', () => ({ PHONE_FIRST_RENDER_ROWS: 16, TAIL_PIN_THRESHOLD: 32 }));
+vi.mock('./chat-surface-values', () => ({ TAIL_PIN_THRESHOLD: 32 }));
 
 const noop = () => {};
 const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });

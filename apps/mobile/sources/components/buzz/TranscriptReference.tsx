@@ -9,12 +9,12 @@ export function TranscriptReference({ children, viewer = false, onPress, accessi
   children: React.ReactNode; viewer?: boolean; onPress?: () => void;
   accessibilityLabel?: string; testID?: string;
 }) {
-  const preview = <T v="code" color="secondary" numberOfLines={1} flexShrink={1} minWidth={0}>{children}</T>;
-  const contents = viewer ? <XStack alignItems="center" gap="1" minWidth={0}>
-    <Inked color="needsYou" glyph={ConversationGlyph} size={14} />
-    {preview}
-  </XStack> : preview;
-  return onPress ? <YStack accessibilityRole="button" accessibilityLabel={accessibilityLabel}
-    onPress={onPress} cursor="pointer" minWidth={0} marginBottom="1" testID={testID}>{contents}</YStack>
-    : <YStack minWidth={0} marginBottom="1" testID={testID}>{contents}</YStack>;
+  const contents = <T v="code" color="secondary" numberOfLines={1} flexShrink={1} minWidth={0}>{children}</T>;
+  return <YStack minWidth={0} marginBottom="1" testID={testID}
+    {...(onPress && { accessibilityRole: 'button' as const, accessibilityLabel, onPress, cursor: 'pointer' as const })}>
+    {viewer ? <XStack alignItems="center" gap="1" minWidth={0}>
+      <Inked color="needsYou" glyph={ConversationGlyph} size={14} />
+      {contents}
+    </XStack> : contents}
+  </YStack>;
 }

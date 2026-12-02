@@ -91,7 +91,6 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
       transcriptNewerStatus: 'complete',
       raiseSourceLandingFlash: noop,
       raiseArrivalFlash: noop,
-      landingFlashesArrival: false,
       tailPinThreshold: 32,
     } as unknown as Parameters<typeof useDesktopTranscriptScroll>[0]);
     return null;
