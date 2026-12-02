@@ -1,6 +1,8 @@
 import React from 'react';
 import { Input, ToggleGroup, XStack, YStack } from 'tamagui';
-import { ChevronDown, Plus, Search, X } from 'lucide-react-native';
+import { ChevronDown, Search, X } from 'lucide-react-native';
+import Svg, { Path } from 'react-native-svg';
+import { DECORATIVE_GLYPH_PROPS } from '@/components/buzz/decorative-glyph';
 import { Btn, Glyph, HEIGHT, STEP, T } from '@/ui/grammar';
 import type { SearchChip } from './chat-tree-model';
 
@@ -19,6 +21,20 @@ const CHIPS: { value: SearchChip; label: string }[] = [
  * shell reserves this on the frame search opens, before it is measured.
  */
 export const SEARCH_HEADER_HEIGHT = 3 * STEP['2'] + 2 * HEIGHT.control;
+
+/** The plus reaches the same edges of the viewBox as the adjacent Search icon. */
+function NewChatGlyph({ size = 24, color = 'currentColor', strokeWidth = 2 }: {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <Svg {...DECORATIVE_GLYPH_PROPS} width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke={color} strokeWidth={strokeWidth} strokeLinecap="round">
+      <Path d="M3 12h18M12 3v18" />
+    </Svg>
+  );
+}
 
 /** The workspace title is static across tab controls, searches and row updates. */
 const WorkspaceSwitcher=React.memo(function WorkspaceSwitcher({name,open}:{name:string;open?:()=>void}) {
@@ -105,7 +121,7 @@ export function ChatListHeader({ workspaceName, onWorkspace, onNew, search, onSe
       <XStack flex={1} minWidth={0}><WorkspaceSwitcher name={workspaceName} open={onWorkspace?open:undefined} /></XStack>
       <XStack gap="1">
         {search && onSearch ? <Btn kind="icon" label="Search" onPress={() => onSearch({ ...search, open: true })} testID="room-search-open"><Glyph icon={Search} /></Btn> : null}
-        {onNew ? <Btn kind="icon" label="New chat" onPress={onNew} testID="new-chat"><Glyph icon={Plus} /></Btn> : null}
+        {onNew ? <Btn kind="icon" label="New chat" onPress={onNew} testID="new-chat"><Glyph icon={NewChatGlyph} /></Btn> : null}
         {actions}
       </XStack>
     </XStack>

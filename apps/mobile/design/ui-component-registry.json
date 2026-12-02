@@ -685,6 +685,7 @@
     "ui/screens/chats/chat-tree-model.ts": [],
     "ui/screens/chats/ChatListHeader.tsx": [
       "ChatListHeader",
+      "NewChatGlyph",
       "WorkspaceSwitcher"
     ],
     "ui/screens/chats/ChatTree.tsx": [
