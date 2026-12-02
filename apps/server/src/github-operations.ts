@@ -13,7 +13,8 @@ import type { SqlDatabase } from './database.js';
 import { type SystemPhrase } from './system-line.js';
 import { fireRepositorySubscriptions } from './agent-subscriptions.js';
 import { gitHubOperationsBeginIdentity, gitHubOperationsCompleteIdentity, gitHubOperationsBeginInstallation, gitHubOperationsCompleteInstallation, gitHubOperationsRefresh, gitHubOperationsRepositoryStarred, gitHubOperationsStarRepository, gitHubOperationsCreateRepository, gitHubOperationsBootstrapEmptyRoomRepository, gitHubOperationsRoomAnchorTarget, gitHubOperationsRoomWorkflowTarget, gitHubOperationsAssertCornerReviewerNotAuthor, gitHubOperationsListRoomWorkflows, gitHubOperationsDispatchRoomWorkflow, gitHubOperationsDispatchProductionRelease, gitHubOperationsResolveUnregisteredCornerPullRequest, gitHubOperationsRefreshCornerReviewHead, gitHubOperationsPrChecksStatus } from './github-operations-begin-identity.js';
-import { gitHubOperationsReadPrChecksStatus, gitHubOperationsLandCorner, gitHubOperationsLandCornerOutcome, gitHubOperationsCloseCornerPullRequest, gitHubOperationsRecordClosedCornerPullRequest, gitHubOperationsReadCornerPullRequest, gitHubOperationsRefreshStaleMergeability } from './github-operations-read-pr-checks-status.js';
+import { gitHubOperationsReadPrChecksStatus, gitHubOperationsLandCorner, gitHubOperationsLandCornerOutcome, gitHubOperationsCloseCornerPullRequest, gitHubOperationsRecordClosedCornerPullRequest, gitHubOperationsReadCornerPullRequest } from './github-operations-read-pr-checks-status.js';
+import { gitHubOperationsRefreshStaleMergeability, MergeabilityFollowUpTracker, type ExpectedMergeabilityTarget, type MergeabilityFollowUpInput } from './github-operations-mergeability.js';
 import { gitHubOperationsReconcileQueuedCorners, gitHubOperationsRecordConfirmedCornerMerge, gitHubOperationsProcessBaseBranchPush, gitHubOperationsProcessRepositoryEvent, gitHubOperationsProcessCornerEvent } from './github-operations-reconcile-queued-corners.js';
 import { gitHubOperationsRefreshCheckRollup, gitHubOperationsLifecycle, gitHubOperationsUpdateLifecycle, gitHubOperationsSystemNote, gitHubOperationsMergeCorner, gitHubOperationsDeleteCornerBranch, gitHubOperationsSyncInstallation, gitHubOperationsListAdministeredInstallations, gitHubOperationsUserCanAdministerInstallation, gitHubOperationsAssertInstallationAccess } from './github-operations-refresh-check-rollup.js';
 import { gitHubOperationsUserCredential, gitHubOperationsRotateUserCredential, gitHubOperationsStoreRepository } from './github-operations-user-credential.js';
@@ -34,6 +35,8 @@ export class GitHubOperations {
 
   readonly #activeCheckRetries = new Map<string, Promise<void>>();
 
+  readonly #mergeabilityFollowUps = new MergeabilityFollowUpTracker();
+
   #stoppingChecks = false;
 
 
@@ -41,7 +44,16 @@ export class GitHubOperations {
   async stopCheckRefreshes(): Promise<void> {
     this.#stoppingChecks = true;
     this.#checkRetryAbort.abort();
+    this.#mergeabilityFollowUps.stopAll();
     await Promise.allSettled(this.#checkWork);
+  }
+
+  cancelMergeabilityFollowUp(cornerId: string, expected?: ExpectedMergeabilityTarget): void {
+    this.#mergeabilityFollowUps.cancel(cornerId, expected);
+  }
+
+  scheduleMergeabilityFollowUp(input: MergeabilityFollowUpInput): void {
+    if (!this.#stoppingChecks) this.#mergeabilityFollowUps.schedule(this, input, this.#checkRetryAbort.signal);
   }
 
 
@@ -66,6 +78,7 @@ export class GitHubOperations {
     database: SqlDatabase,
     deliveryId?: string,
     claim?: GitHubWebhookClaim,
+    options?: { skipMergeabilityRefresh?: boolean },
   ): Promise<void> {
     claim?.assertActive();
     const headSha = check.headSha;
@@ -79,7 +92,15 @@ export class GitHubOperations {
       }
     }
     try {
-      await this.refreshCheckRollup(target, repository, check, database, claim ? { claim } : undefined);
+      await this.refreshCheckRollup(
+        target,
+        repository,
+        check,
+        database,
+        claim || options?.skipMergeabilityRefresh
+          ? { ...(claim ? { claim } : {}), ...(options?.skipMergeabilityRefresh ? { skipMergeabilityRefresh: true } : {}) }
+          : undefined,
+      );
       claim?.assertActive();
     } catch (error) {
       if (claim?.signal.aborted) {
@@ -522,7 +543,7 @@ async readCornerPullRequest(cornerId: string, options?: { pullRequest?: number |
  * checks previously clean verdicts: checks can finish after the base moves
  * without a pull-request webhook carrying the new conflict.
  */
-async refreshStaleMergeability(cornerId?: string, confirmedPr?: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>, claim?: GitHubWebhookClaim): Promise<void> { return gitHubOperationsRefreshStaleMergeability(this, cornerId, confirmedPr, claim); }
+async refreshStaleMergeability(cornerId?: string, confirmedPr?: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>, claim?: GitHubWebhookClaim, options?: { scheduleFollowUp?: boolean }): Promise<void> { return gitHubOperationsRefreshStaleMergeability(this, cornerId, confirmedPr, claim, options); }
 /** Reconcile committed queue facts against GitHub; never enqueue from a wake. */
 /**
  * Settles merge-queue entries against the live gate. For one corner (a hold,
@@ -547,6 +568,7 @@ async refreshCheckRollup(target: CornerWebhookTarget & {
 }, repository: string, check: NonNullable<ReturnType<typeof checkFact>>, database: SqlDatabase, options?: {
     quiet?: boolean;
     claim?: GitHubWebhookClaim;
+    skipMergeabilityRefresh?: boolean;
     snapshot?: {
         rollup: Awaited<ReturnType<GitHubAppClient['readCommitCheckRollup']>>;
         pr: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>;
@@ -821,7 +843,7 @@ export function challenge(value: string): string {
 
 const WEBHOOK_CHECK_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000] as const;
 
-function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+export function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     const clock = new OwnerScheduleClock(() => {
@@ -835,79 +857,6 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
     signal.addEventListener('abort', onAbort, { once: true });
     clock.arm(ms);
   });
-}
-
-export type ReviewerWakeStatus = 'unconfigured' | 'waiting' | 'dispatched';
-
-
-/** Whether the configured reviewer can be / was woken for this corner's current check state. */
-export function reviewerWakeFromFacts(input: {
-  configuredReviewerId: string | null;
-  reviewerHandle: string | null;
-  /** The live GitHub check verdict for this head, never the stored lifecycle. */
-  checks: string | undefined;
-  /** The live CI gate verdict for this head (equals `checks` when no base-branch rule exists). */
-  gateChecks?: string | undefined;
-  /** A review request was dispatched to the configured reviewer for this head. */
-  reviewWoken: boolean;
-  /** The stored cause recorded on the review wake command, when known. */
-  wakeCause?: string | null;
-}): { status: ReviewerWakeStatus; detail: string } {
-  const label = input.reviewerHandle ? `@${input.reviewerHandle}` : 'the configured reviewer';
-  if (!input.configuredReviewerId) {
-    return {
-      status: 'unconfigured',
-      detail: 'No reviewer is configured for this corner, so no agent is woken for review.',
-    };
-  }
-  if (input.reviewWoken) {
-    const cause = input.wakeCause ?? undefined;
-    const causeClause =
-      cause === 'checks-passed'
-        ? `The checks-passed transition woke ${label}`
-        : cause === 'required-checks-passed'
-          ? `Required checks passing woke ${label}`
-          : cause === 'no-required-checks'
-            ? `Review started for ${label} without waiting on checks (no required checks)`
-            : cause === 'brief-revised'
-              ? `A brief revision woke ${label}`
-              : `A review turn was dispatched to ${label}`;
-    if (cause === 'checks-passed' && input.checks === 'passed') {
-      return {
-        status: 'dispatched',
-        detail: `${causeClause}.`,
-      };
-    }
-    const currentChecks =
-      input.checks === 'passed'
-        ? 'checks are currently passing'
-        : input.checks === 'pending'
-          ? 'checks are currently pending'
-          : input.checks === 'failed'
-            ? 'checks are currently failing'
-            : 'current check state is unknown';
-    return {
-      status: 'dispatched',
-      detail: `${causeClause}; ${currentChecks}.`,
-    };
-  }
-  const waitingChecks = input.gateChecks ?? input.checks;
-  if (waitingChecks === 'pending' || input.checks === 'pending') {
-    return {
-      status: 'waiting',
-      detail: `Checks are still pending, so ${label} has not been woken yet.`,
-    };
-  }
-  if (waitingChecks === 'failed' || input.checks === 'failed') {
-    return {
-      status: 'waiting',
-      detail: `Checks are failing, so ${label} has not been woken yet.`,
-    };
-  }
-  return {
-    status: 'waiting',
-    detail: `A review turn has not been dispatched to ${label} yet.`,
-  };
 }
 
 

@@ -1,4 +1,4 @@
-import { cornerFeatureBranch, describe, expect, it, R, C, AUTHOR, REVIEWER, URL, SHA, db, operations, daemon, head, rollupState, mergeableState, pullBaseSha, mainHead, failMergeabilityRead, workflowCount, registeredCount, onWorkflowRead, gate, graphqlRequests, ownPr, rootFixture, fixtureScope2 } from './test-support-pr-checks-status.test-support.js';
+import { cornerFeatureBranch, describe, expect, it, R, C, A, AUTHOR, REVIEWER, URL, SHA, db, operations, daemon, head, rollupState, mergeableState, pullBaseSha, mainHead, failMergeabilityRead, workflowCount, registeredCount, onWorkflowRead, gate, graphqlRequests, ownPr, rootFixture, fixtureScope2 } from './test-support-pr-checks-status.test-support.js';
 
 describe('zero-check worker completion', () => {
 const scope2 = fixtureScope2();
@@ -131,4 +131,82 @@ it('Reproduction idle-1: a lost completion waits for explicit operator reconcili
   expect(graphqlRequests()).toHaveLength(before+1);
   expect((await rootFixture.db.query(`SELECT lifecycle->>'checks' checks FROM corner_facts WHERE corner_id=$1`,[AUTHOR])).rows[0]?.checks).toBe('passing');
   expect((await rootFixture.daemon.execute('getAgentCommands',{roomId:AUTHOR},REVIEWER)).commands).toHaveLength(1);
+});
+
+it('Reproduction R1: live prChecksStatus on a dirty PR with zero checks records conflict, wakes implementer, and reports conflict status', async () => {
+  await ownPr();
+  await rootFixture.db.query(`UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1`, [R, REVIEWER]);
+  await rootFixture.db.query(
+    `UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1`,
+    [
+      AUTHOR,
+      JSON.stringify({
+        lifecycle: 'in-review',
+        checks: 'unknown',
+        pr: { number: 614, url: URL, headSha: SHA, title: 'Work', targetBranch: 'main', mergeability: 'unknown' },
+      }),
+    ],
+  );
+  rootFixture.rollupState = null;
+  rootFixture.workflowCount = 1;
+  rootFixture.mergeableState = 'dirty';
+  rootFixture.pullBaseSha = rootFixture.mainHead;
+  const pullReadsBefore = rootFixture.requests.filter((url) => url.endsWith('/pulls/614')).length;
+
+  const status = await gate(AUTHOR);
+
+  expect(rootFixture.requests.filter((url) => url.endsWith('/pulls/614'))).toHaveLength(pullReadsBefore + 1);
+  expect(status).toMatchObject({
+    checks: 'pending',
+    checkCount: 0,
+    mergeability: 'dirty',
+    mergeAllowed: false,
+    blockedReason: 'the pull request has merge conflicts; no yes on this head',
+    reviewerWake: {
+      status: 'waiting',
+      detail: 'The pull request has merge conflicts, so @reviewer has not been woken yet.',
+    },
+  });
+  expect(status.blockedReason).not.toContain('checks are pending');
+  const stored = (
+    await rootFixture.db.query<{ mergeability: string }>(
+      `SELECT lifecycle->'pr'->>'mergeability' mergeability FROM corner_facts WHERE corner_id=$1`,
+      [AUTHOR],
+    )
+  ).rows[0]?.mergeability;
+  expect(stored).toBe('dirty');
+  const conflictNotes = (
+    await rootFixture.db.query(
+      `SELECT id FROM messages WHERE room_id=$1 AND card_type='github-corner-note' AND system_event->'object'->>'text'='1 merge conflict'`,
+      [AUTHOR],
+    )
+  ).rows;
+  expect(conflictNotes).toHaveLength(1);
+  const wakes = (
+    await rootFixture.db.query<{ agent_id: string; reason: string }>(
+      `SELECT agent_id,reason FROM agent_commands WHERE room_id=$1 AND reason='corner_merge_conflict'`,
+      [AUTHOR],
+    )
+  ).rows;
+  expect(wakes).toEqual([{ agent_id: A, reason: 'corner_merge_conflict' }]);
+
+  // A repeat live read while still conflicted does not duplicate the note or wake.
+  await gate(AUTHOR);
+  expect(
+    (
+      await rootFixture.db.query(
+        `SELECT 1 FROM messages WHERE room_id=$1 AND card_type='github-corner-note' AND system_event->'object'->>'text'='1 merge conflict'`,
+        [AUTHOR],
+      )
+    ).rowCount,
+  ).toBe(1);
+  expect(
+    (
+      await rootFixture.db.query(
+        `SELECT 1 FROM agent_commands WHERE room_id=$1 AND reason='corner_merge_conflict'`,
+        [AUTHOR],
+      )
+    ).rowCount,
+  ).toBe(1);
+  console.info(`Reproduction R1 (zero-check live read): mergeability=${stored} blockedReason="${status.blockedReason}" reviewerWake="${status.reviewerWake.detail}"`);
 });

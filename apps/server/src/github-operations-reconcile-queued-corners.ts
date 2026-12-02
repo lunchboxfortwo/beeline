@@ -165,7 +165,10 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
         );
         changed = true;
       });
-      if (changed) await ctx.refreshStaleMergeability(row.corner_id, undefined, claim);
+      if (changed) {
+        ctx.cancelMergeabilityFollowUp(row.corner_id);
+        await ctx.refreshStaleMergeability(row.corner_id, undefined, claim, { scheduleFollowUp: true });
+      }
     }
   }
 
@@ -418,11 +421,14 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
             });
           });
           if (differentPr) continue;
-          if (mergeability === 'unknown' || mergeability === 'dirty')
-            await ctx.refreshStaleMergeability(target.corner_id, undefined, claim);
-          if (body.action === 'opened' || body.action === 'synchronize' || body.action === 'reopened')
+          const pokedMergeability = mergeability === 'unknown' || mergeability === 'dirty';
+          const followUpAction = body.action === 'opened' || body.action === 'synchronize' || body.action === 'reopened';
+          if (pokedMergeability)
+            await ctx.refreshStaleMergeability(target.corner_id, undefined, claim, { scheduleFollowUp: followUpAction });
+          if (followUpAction)
             await ctx.refreshWebhookCheckRollup({ ...target, has_pr: true, pr_number: String(number) }, repository,
-              { name: 'Pull request checks', status: 'pending', headSha, url }, database, deliveryId, claim);
+              { name: 'Pull request checks', status: 'pending', headSha, url }, database, deliveryId, claim,
+              pokedMergeability ? { skipMergeabilityRefresh: true } : undefined);
         }
         if (merged && url) {
           await ctx.mergeCorner(
@@ -510,6 +516,7 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
             true,
           );
         });
+        if (head) ctx.cancelMergeabilityFollowUp(target.corner_id);
         if (pushNoteInserted) ctx.onRoomChanged?.(target.corner_id);
         continue;
       }

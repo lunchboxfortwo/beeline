@@ -1,6 +1,5 @@
 import { deleteCornerBranchBestEffort } from './corner-branch-cleanup.js';
 import { closeCornerState } from './corner-close.js';
-import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { cornerObjectiveSql } from './corner-objective.js';
 import { cornerOwnerSql } from './corner-worker.js';
 import { cornerRunOutcomeSql } from './corner-run.js';
@@ -10,16 +9,95 @@ import { GitHubAppClient, GitHubHttpError } from './auth/github.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import type { CornerPullRequestResult } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
-import { GITHUB_SUBJECT, systemLine } from './system-line.js';
 import { moveStoredCornerHead } from './github-operations-begin-identity.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { recordCornerGithubFact, advanceCorner, cornerReviewWokenSql, cornerReviewWakeCauseSql, confirmCornerMergeAuthority, lockCornerLifecycle, lockCornerArchivalAuthority, cornerMergeGate, cornerMergeability } from './corner-lifecycle.js';
-import { queueCornerMergeConflict, reconcileCornerMergeBlockers } from './agent-command.js';
+import { reconcileCornerMergeBlockers } from './agent-command.js';
 import { cachedZeroCheckSource, ciGateChecks, cornerCiGate, storedCornerCiGate, zeroCheckSource } from './corner-ci-gate.js';
-import { GitHubOperations, reviewerWakeFromFacts, Input, LandCornerOutcome, CornerWebhookTarget, record, mergeConflictKey, hash, text } from './github-operations.js';
+import { GitHubOperations, Input, LandCornerOutcome, CornerWebhookTarget, record, text } from './github-operations.js';
 import type { GitHubWebhookClaim } from './github-webhook-claim.js';
 
 
+
+type ReviewerWakeStatus = 'unconfigured' | 'waiting' | 'dispatched';
+
+/** Whether the configured reviewer can be / was woken for this corner's current check state. */
+function reviewerWakeFromFacts(input: {
+  configuredReviewerId: string | null;
+  reviewerHandle: string | null;
+  /** The live GitHub check verdict for this head, never the stored lifecycle. */
+  checks: string | undefined;
+  /** The live CI gate verdict for this head (equals `checks` when no base-branch rule exists). */
+  gateChecks?: string | undefined;
+  /** The live GitHub mergeability verdict for this head, when known. */
+  mergeability?: string | undefined;
+  /** A review request was dispatched to the configured reviewer for this head. */
+  reviewWoken: boolean;
+  /** The stored cause recorded on the review wake command, when known. */
+  wakeCause?: string | null;
+}): { status: ReviewerWakeStatus; detail: string } {
+  const label = input.reviewerHandle ? `@${input.reviewerHandle}` : 'the configured reviewer';
+  if (!input.configuredReviewerId) {
+    return {
+      status: 'unconfigured',
+      detail: 'No reviewer is configured for this corner, so no agent is woken for review.',
+    };
+  }
+  if (input.reviewWoken) {
+    const cause = input.wakeCause ?? undefined;
+    const causeClause =
+      cause === 'checks-passed'
+        ? `The checks-passed transition woke ${label}`
+        : cause === 'required-checks-passed'
+          ? `Required checks passing woke ${label}`
+          : cause === 'no-required-checks'
+            ? `Review started for ${label} without waiting on checks (no required checks)`
+            : cause === 'brief-revised'
+              ? `A brief revision woke ${label}`
+              : `A review turn was dispatched to ${label}`;
+    if (cause === 'checks-passed' && input.checks === 'passed') {
+      return {
+        status: 'dispatched',
+        detail: `${causeClause}.`,
+      };
+    }
+    const currentChecks =
+      input.checks === 'passed'
+        ? 'checks are currently passing'
+        : input.checks === 'pending'
+          ? 'checks are currently pending'
+          : input.checks === 'failed'
+            ? 'checks are currently failing'
+            : 'current check state is unknown';
+    return {
+      status: 'dispatched',
+      detail: `${causeClause}; ${currentChecks}.`,
+    };
+  }
+  if (input.mergeability === 'dirty') {
+    return {
+      status: 'waiting',
+      detail: `The pull request has merge conflicts, so ${label} has not been woken yet.`,
+    };
+  }
+  const waitingChecks = input.gateChecks ?? input.checks;
+  if (waitingChecks === 'pending' || input.checks === 'pending') {
+    return {
+      status: 'waiting',
+      detail: `Checks are still pending, so ${label} has not been woken yet.`,
+    };
+  }
+  if (waitingChecks === 'failed' || input.checks === 'failed') {
+    return {
+      status: 'waiting',
+      detail: `Checks are failing, so ${label} has not been woken yet.`,
+    };
+  }
+  return {
+    status: 'waiting',
+    detail: `A review turn has not been dispatched to ${label} yet.`,
+  };
+}
 
   export async function gitHubOperationsReadPrChecksStatus(ctx: GitHubOperations, input: { cornerId: string; pullRequest?: number | string }, confirmZeroChecks: boolean) {
     const corner = (
@@ -158,6 +236,26 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
       corner.review_woken = refreshedWake?.review_woken ?? false;
       corner.review_wake_cause = refreshedWake?.review_wake_cause ?? null;
     }
+    // Live mergeability updates (including conflicts on zero-check PRs where
+    // GitHub skips pull_request workflows) must persist and queue the conflict
+    // wake directly, because refreshCheckRollup with options.snapshot skips
+    // refreshStaleMergeability.
+    let liveMergeability = pr.mergeability;
+    if (
+      !corner.archived &&
+      !pr.merged &&
+      pr.state !== 'closed' &&
+      corner.author_id &&
+      samePrHead &&
+      pr.mergeability !== 'unknown' &&
+      (mergeabilityChanged || pr.mergeability === 'dirty')
+    ) {
+      await ctx.refreshStaleMergeability(input.cornerId, pr);
+      const updated = await ctx.lifecycle(input.cornerId);
+      if (updated.pr?.number === number && updated.pr.headSha === pr.headSha && updated.pr.mergeability) {
+        liveMergeability = updated.pr.mergeability;
+      }
+    }
     corner.archived = (await ctx.database.query<{ archived: boolean }>(
       `SELECT archived_at IS NOT NULL archived FROM rooms WHERE id=$1`, [input.cornerId],
     )).rows[0]?.archived ?? true;
@@ -174,12 +272,14 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
       reviewerHandle: corner.reviewer_handle,
       checks,
       gateChecks,
+      mergeability: liveMergeability,
       reviewWoken: corner.review_woken,
       wakeCause: corner.review_wake_cause,
     });
     const mergeDecision = cornerMergeability({
       checks: gateChecks,
       failedCheckNames: rollup.required?.length === 0 ? failedNames : undefined,
+      mergeability: liveMergeability,
       approved: gate.approved,
       reviewerExists: gate.reviewerExists,
       held: gate.held,
@@ -215,6 +315,7 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
       },
       pullRequest: pr.url,
       headSha: pr.headSha,
+      mergeability: liveMergeability,
       approved: gate.approved,
       reviewer,
       reviewerExists,
@@ -434,7 +535,10 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
       }
       return true;
     });
-    if (changed) ctx.onRoomChanged?.(cornerId);
+    if (changed) {
+      ctx.cancelMergeabilityFollowUp(cornerId);
+      ctx.onRoomChanged?.(cornerId);
+    }
     if (archived) await deleteCornerBranchBestEffort(cornerId, id => ctx.deleteCornerBranch(id));
     return changed;
   }
@@ -543,151 +647,4 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
       merged: pr.merged,
       ...discussion,
     };
-  }
-
-
-  /** A dirty verdict is already contained when the merge base is the current base tip. */
-  export function headContainsCurrentMain(mergeability: string | undefined, mergeBase: string | undefined, mainHead: string | undefined): boolean {
-    return mergeability === 'dirty' && Boolean(mergeBase && mainHead && mergeBase === mainHead);
-  }
-
-  function comparedMergeBase(compared: unknown): string | undefined {
-    if (!compared || typeof compared !== 'object') return undefined;
-    const base = (compared as { merge_base_commit?: { sha?: unknown } }).merge_base_commit;
-    return typeof base?.sha === 'string' ? base.sha : undefined;
-  }
-
-  /**
-   * Retry GitHub's asynchronous mergeability calculation for open corner PRs,
-   * and re-read a stored 'dirty' PR so a conflict that GitHub has since
-   * cleared stops re-firing the merge-conflict wake. An addressed refresh also
-   * checks previously clean verdicts: checks can finish after the base moves
-   * without a pull-request webhook carrying the new conflict.
-   */
-  export async function gitHubOperationsRefreshStaleMergeability(ctx: GitHubOperations,
-    cornerId?: string,
-    confirmedPr?: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>,
-    claim?: GitHubWebhookClaim,
-  ): Promise<void> {
-    claim?.assertActive();
-    const rows = await ctx.database.query<{
-      corner_id: string;
-      repository: string;
-      repository_id: string;
-      installation_id: string;
-      number: number;
-      head_sha: string;
-      author_id: string;
-      title: string;
-      url: string;
-      base_sha: string | null;
-      target_branch: string;
-    }>(
-      `SELECT fact.corner_id,github.full_name repository,github.repository_id,
-              github.installation_id,(fact.lifecycle->'pr'->>'number')::integer number,
-              fact.lifecycle->'pr'->>'headSha' head_sha,
-              COALESCE(${cornerOwnerSql('corner.id')},corner.created_by) author_id,
-              fact.lifecycle->'pr'->>'title' title,fact.lifecycle->'pr'->>'url' url,
-              fact.lifecycle->'pr'->>'baseSha' base_sha,
-              fact.lifecycle->'pr'->>'targetBranch' target_branch
-       FROM corner_github_cache fact JOIN rooms corner ON corner.id=fact.corner_id
-       JOIN rooms parent ON parent.id=corner.parent_id
-       JOIN github_repositories github ON github.installation_id=parent.github_installation_id
-         AND github.active AND lower(github.full_name)=lower(regexp_replace(regexp_replace(
-           COALESCE(parent.repository_remote,parent.repository_key,''),
-           '^(git://|https://)github.com/','','i'), '\\.git$','','i'))
-       WHERE corner.archived_at IS NULL AND parent.archived_at IS NULL
-         AND COALESCE(${cornerOwnerSql('corner.id')},corner.created_by) IS NOT NULL
-         AND ($1::uuid IS NOT NULL OR fact.lifecycle->'pr'->>'mergeability' IN ('unknown','dirty','draft'))
-         AND fact.lifecycle->'pr'->>'number' ~ '^[0-9]+$'
-         AND fact.lifecycle->'pr'->>'headSha' IS NOT NULL
-         AND ($1::uuid IS NULL OR fact.corner_id=$1)`,
-      [cornerId ?? null],
-    );
-    for (const row of rows.rows) {
-      claim?.assertActive();
-      try {
-        const token = await ctx.app.installationToken(Number(row.installation_id), {
-          repositoryIds: [Number(row.repository_id)],
-        });
-        const pr = cornerId && confirmedPr?.number === row.number
-          ? confirmedPr
-          : await ctx.app.readPullRequest(token.token, row.repository, row.number);
-        claim?.assertActive();
-        if (pr.mergeability === 'unknown') continue;
-        const staleBase = Boolean(
-          row.base_sha &&
-            row.base_sha !== pr.baseSha &&
-            (!pr.baseSha ||
-              (await ctx.app.readBranchHead(token.token, row.repository, row.target_branch)) !==
-                pr.baseSha),
-        );
-        // GitHub can leave a conflicting PR's base sha behind the branch head
-        // indefinitely. A conflict is still reported against the base already
-        // recorded; any other verdict waits for GitHub to reach that base.
-        if (staleBase && pr.mergeability !== 'dirty') continue;
-        const baseSha = staleBase ? row.base_sha! : pr.baseSha;
-        let contained = false;
-        if (pr.mergeability === 'dirty') {
-          try {
-            const branch = row.target_branch || 'main';
-            const mainHead = await ctx.app.readBranchHead(token.token, row.repository, branch);
-            const compared = await ctx.app.readRepositoryJson(token.token, row.repository, `compare/${branch}...${pr.headSha}`);
-            contained = headContainsCurrentMain(pr.mergeability, comparedMergeBase(compared), mainHead);
-          } catch { contained = false; }
-        }
-        claim?.assertActive();
-        await ctx.database.transaction(async (tx) => {
-          // Conflict dispatch advances the lifecycle in this transaction, like
-          // check refresh. Take its lock before retaining the cache row.
-          await lockCornerLifecycle(tx, row.corner_id);
-          if (claim) await claim.assertOwned(tx);
-          const current = (
-            await tx.query<{ lifecycle: CornerLifecycleView }>(
-              `SELECT lifecycle FROM corner_github_cache WHERE corner_id=$1 FOR UPDATE`,
-              [row.corner_id],
-            )
-          ).rows[0]?.lifecycle;
-          if (
-            !current?.pr ||
-            current.pr.number !== row.number ||
-            current.pr.headSha !== pr.headSha ||
-            (current.pr.baseSha ?? null) !== row.base_sha ||
-            (!cornerId && current.pr.mergeability !== 'unknown' && current.pr.mergeability !== 'dirty' && current.pr.mergeability !== 'draft')
-          )
-            return;
-          await ctx.updateLifecycle(
-            row.corner_id,
-            {
-              pr: {
-                ...current.pr,
-                mergeability: contained ? 'clean' : pr.mergeability,
-                ...(baseSha ? { baseSha } : {}),
-              },
-            },
-            tx,
-          );
-          if (pr.mergeability !== 'dirty' || contained) return;
-          const conflictKey = mergeConflictKey(row.number, pr.headSha);
-          const note = await systemLine(tx, {
-            id: hash(`beeline:${row.corner_id}:github:${conflictKey}`),
-            roomId: row.corner_id,
-            authorId: row.author_id,
-            subject: GITHUB_SUBJECT,
-            verb: systemMessage('github-operations.merge-conflict'),
-            object: {
-              text: '1 merge conflict',
-              url: row.url,
-              headSha: pr.headSha,
-            },
-            cardType: 'github-corner-note',
-          });
-          await queueCornerMergeConflict(tx, row.corner_id, note.id);
-          if (note.inserted) ctx.onRoomChanged?.(row.corner_id);
-        });
-      } catch (error) {
-        if (claim?.signal.aborted) throw claim.signal.reason ?? error;
-        console.error(`[server] mergeability refresh failed for thread ${row.corner_id}:`, error);
-      }
-    }
   }

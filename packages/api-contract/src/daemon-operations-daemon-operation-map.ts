@@ -246,6 +246,7 @@ export type DaemonOperationMap = {
       };
       pullRequest: string;
       headSha: string;
+      mergeability?: 'clean' | 'dirty' | 'draft' | 'unknown' | 'other';
       /** A yes said on this exact head: a configured reviewer agent's PASS, or a Workspace owner or admin. */
       approved: boolean;
       /** The parent Room's currently-configured reviewer, as `@handle`, or null when none is configured. */
@@ -300,7 +301,7 @@ export type DaemonOperationMap = {
   /** Current members of a Room the caller is in, or of a corner it reaches. */
   listRoomMembers: Operation<RoomInput, RoomMemberListResult>;
   /** A reachable corner's pull request: changed files, reviews and comments. */
-  readCornerPullRequest: Operation<CornerInput & { readonly pullRequest?: number | string }, CornerPullRequestResult>;
+  readCornerPullRequest: Operation<CornerInput & { readonly pullRequest?: number | string }, import('./daemon-operations.js').CornerPullRequestResult>;
   getCornerCloseRequests: Operation<CornerCursorInput, RoomInboxResult>;
   listUntrackedCorners: Operation<RoomInput, CornerListResult>;
   getRoomRepositoryState: Operation<RoomInput, RoomRepositoryStateResult>;
@@ -648,41 +649,6 @@ export type RoomMemberListResult = {
     readonly role: string;
   })[];
 };
-
-export type CornerPullRequestResult =
-  | {
-      readonly status: 'ok';
-      readonly number: number;
-      readonly url: string;
-      readonly title?: string;
-      readonly headSha: string;
-      readonly merged: boolean;
-      readonly files: readonly {
-        readonly filename: string;
-        readonly status: string;
-        readonly additions: number;
-        readonly deletions: number;
-      }[];
-      readonly reviews: readonly {
-        readonly author: string;
-        readonly state: string;
-        readonly body: string;
-        readonly submittedAt?: string;
-      }[];
-      readonly reviewComments: readonly {
-        readonly author: string;
-        readonly path: string;
-        readonly line?: number;
-        readonly body: string;
-        readonly createdAt?: string;
-      }[];
-      readonly comments: readonly {
-        readonly author: string;
-        readonly body: string;
-        readonly createdAt?: string;
-      }[];
-    }
-  | { readonly status: 'blocked'; readonly blocker: string };
 
 export type IdentityInput = { readonly identityId: string };
 

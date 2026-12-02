@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { headContainsCurrentMain } from './github-operations-read-pr-checks-status.js';
+import { headContainsCurrentMain } from './github-operations-mergeability.js';
 
 it('does not treat a head that already contains current main as a merge conflict', () => {
   const main = 'a'.repeat(40);

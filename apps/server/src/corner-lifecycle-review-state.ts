@@ -166,6 +166,7 @@ export type CornerMergeGate = {
 export type CornerMergeabilityInput = {
   checks: string;
   failedCheckNames?: readonly string[];
+  mergeability?: 'clean' | 'dirty' | 'draft' | 'unknown' | 'other';
   approved: boolean;
   reviewerExists: boolean;
   held: boolean;
@@ -182,7 +183,9 @@ export function cornerMergeability(input: CornerMergeabilityInput) {
     input.merged ? 'the pull request is already merged' : '',
     input.archived ? 'the corner is closed' : '',
     input.checks !== 'passed'
-      ? `checks are ${input.checks}${input.failedCheckNames?.length ? ` (${input.failedCheckNames.join(', ')})` : ''}`
+      ? input.mergeability === 'dirty' && input.checks === 'pending'
+        ? 'the pull request has merge conflicts'
+        : `checks are ${input.checks}${input.failedCheckNames?.length ? ` (${input.failedCheckNames.join(', ')})` : ''}`
       : '',
     !input.reviewerExists || input.approved ? '' : 'no yes on this head',
     input.held

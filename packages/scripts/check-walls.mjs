@@ -32,7 +32,10 @@ export const PATH = [
 export const MERGE_CONDITIONS = [
   { condition: 'input.merged', reason: 'the pull request is already merged' },
   { condition: 'input.archived', reason: 'the corner is closed' },
-  { condition: "input.checks !== 'passed'", reason: 'checks are ', template: true },
+  // Owner-approved (lunchboxfortwo, 2 Dec 2026, conflict-status-wake thread, message c22468d2):
+  // when checks are pending on a dirty PR, report the merge conflict instead of pending checks.
+  { condition: "input.checks !== 'passed'", reason: 'checks are ', template: true,
+    conflictPending: { condition: "input.mergeability === 'dirty' && input.checks === 'pending'", reason: 'the pull request has merge conflicts' } },
   { condition: '!input.reviewerExists || input.approved', reason: 'no yes on this head', inverted: true },
   { condition: 'input.held', reason: 'a hold stands', template: true },
   { condition: 'input.repositoryMatches === false', reason: 'the merge target no longer matches the linked GitHub repository' },
@@ -91,9 +94,14 @@ export function judgeMergeContract(root) {
           }
           const reason = rule.inverted ? element.whenFalse : element.whenTrue;
           const empty = rule.inverted ? element.whenTrue : element.whenFalse;
-          const validReason = rule.template
-            ? ts.isTemplateExpression(reason) && reason.head.text === rule.reason
-            : ts.isStringLiteral(reason) && reason.text === rule.reason;
+          const validTemplate = node => ts.isTemplateExpression(node) && node.head.text === rule.reason;
+          const validReason = rule.conflictPending && ts.isConditionalExpression(reason)
+            ? normalize(reason.condition.getText(tree)) === normalize(rule.conflictPending.condition)
+              && ts.isStringLiteral(reason.whenTrue) && reason.whenTrue.text === rule.conflictPending.reason
+              && validTemplate(reason.whenFalse)
+            : rule.template
+              ? validTemplate(reason)
+              : ts.isStringLiteral(reason) && reason.text === rule.reason;
           if (!validReason || !ts.isStringLiteral(empty) || empty.text !== '')
             errors.push(`${file}: merge refusal ${index + 1} differs from the owner-approved list`);
         });

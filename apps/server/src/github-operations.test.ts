@@ -538,7 +538,7 @@ const scope1 = fixtureScope1();
     expect(await readLine()).toBe('PR #1 · merge conflict');
     // The server reports the conflict; GitHub decides whether the merge is accepted.
     expect(await operations.prChecksStatus({ cornerId: corner })).toMatchObject({
-      checks: 'passed', mergeAllowed: false, blockedReason: 'no yes on this head' });
+      checks: 'passed', mergeability: 'dirty', mergeAllowed: false, blockedReason: 'no yes on this head' });
     app.readPullRequest.mockResolvedValue(clean);
     await operations.refreshStaleMergeability(corner);
     expect(await readLine()).toBe('PR #1 · all 1 test passed');

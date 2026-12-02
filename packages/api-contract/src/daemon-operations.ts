@@ -1,6 +1,6 @@
 import type { ServerEventKind } from './system-events.js';
 import type { RoomScheduleCadence } from './phone-operations.js';
-import { AgentRoomInput, RoomInput, DaemonOperationMap, Operation, AgentInput, AgentConfigurationInput, CornerInput, AgentMemberMetadata, RoomMemberListResult, CornerPullRequestResult, IdentityInput, RequestInput, RoomCursorInput } from './daemon-operations-daemon-operation-map.js';
+import { AgentRoomInput, RoomInput, DaemonOperationMap, Operation, AgentInput, AgentConfigurationInput, CornerInput, AgentMemberMetadata, RoomMemberListResult, IdentityInput, RequestInput, RoomCursorInput } from './daemon-operations-daemon-operation-map.js';
 import { RoomInboxResult, RoomConversationWindow, RoomConversationInput, RoomPrincipalInput, CornerCursorInput, PermissionAuthorityInput, MissionAuthorityInput, WorkScheduleAuthorityInput, TargetAgentAuthorityInput, DaemonBootstrapInput, WorkspaceRosterInput, DaemonBootstrapResult, WorkspaceRosterResult, DaemonAttachment, RoomConversationResult, RoomAuthorityResult, AuthorityDecisionResult, AgentToolMandateResult, CornerListResult, CornerRestoreResult, RoomRepositoryStateResult, RoomGitHubTokenResult, RoomTargetBranchResult, IdentitySuccessionResult, AgentConfigurationResult, RegistryMcpRemote, RegistryMcpPackage, RegistryMcpManifest, RegistryMcpRoute, SearchMcpRegistryInput, SearchMcpRegistryResult, ConnectMcpServerInput, ConnectMcpServerResult, ConnectAppInput, ConnectAppResult, ConnectInput, ConnectorSearchMatch, ConnectResult, AgentPresenceResult, RequestCompletionResult, WriteResult, PostRoomMessageResult, ReactToRoomMessageInput, PostRoomMessageInput, PostAgentAttachmentInput, PostLiveOutputInput, RetractLiveOutputInput, PostTurnReceiptInput, PostAgentActivityInput, PostPermissionRequestInput, PostPermissionExecutionInput, PostAgentToolMandateInput, PostAgentCommandsInput, PostAgentModelCatalogInput, CornerWatchKind, CornerWatchResult, PostCornerRemoteStateInput, PostCornerPlanInput, PostTargetBranchProposalInput, CreateCornerInput, CornerBriefAttachment, CORNER_BRIEF_SPEC_MAX_LENGTH, CornerBriefDraft, CornerBriefApproval, CornerBrief } from './daemon-operations-room-conversation-window.js';
 import { ReviseCornerBriefInput, CornerResult, ChoiceOptionArg, AskRoomChoiceInput, OpenRoomPollInput, AskRoomChoiceResult, RequestAgentGrantInput, RequestAgentGrantResult, AgentGrantListResult, AgentGrantRequestView, AgentGrantRequestListResult, ConsumeAgentGrantInput, AuthorizeSquireCallInput, PostSquireApprovalInput, PostSquireApprovalDecisionInput, PostSquireLoginWallInput, PostSquireLoginWallResult, AuthorizeSquireCallResult, AgentWorkbenchView, OfferConnectorInput, OfferConnectorResult, ConnectorStep, ConnectorStatus, ConnectorBrowserLocation, ConnectorSignIn, VaultConnectionMeta, ConnectionGrant, ConnectionLedgerEntry, ConnectionDetail, ConnectionUsageEventClass, ConnectionUsageRecord, PostConnectionUsageInput, InstallConnectorInput, GetConnectorStatusInput, PostConnectorStatusInput, PostConnectorVaultInput, ConnectionRefInput, ConnectorVaultListResult, ConnectionGrantRevokeResult, ConnectorKind, ConnectorAssignment, ConnectorAssignmentsResult, DaemonActivityItem, DaemonPermissionScope, DaemonAgentToolMandate, DaemonModelConfigOption, DaemonPullRequestFact } from './daemon-operations-revise-corner-brief-input.js';
 import { isAgentCommand } from './daemon-operations-is-agent-command.js';
@@ -223,7 +223,40 @@ export type { AgentConfigurationInput } from './daemon-operations-daemon-operati
 export type { CornerInput } from './daemon-operations-daemon-operation-map.js';
 export type { AgentMemberMetadata } from './daemon-operations-daemon-operation-map.js';
 export type { RoomMemberListResult } from './daemon-operations-daemon-operation-map.js';
-export type { CornerPullRequestResult } from './daemon-operations-daemon-operation-map.js';
+export type CornerPullRequestResult =
+  | {
+      readonly status: 'ok';
+      readonly number: number;
+      readonly url: string;
+      readonly title?: string;
+      readonly headSha: string;
+      readonly merged: boolean;
+      readonly files: readonly {
+        readonly filename: string;
+        readonly status: string;
+        readonly additions: number;
+        readonly deletions: number;
+      }[];
+      readonly reviews: readonly {
+        readonly author: string;
+        readonly state: string;
+        readonly body: string;
+        readonly submittedAt?: string;
+      }[];
+      readonly reviewComments: readonly {
+        readonly author: string;
+        readonly path: string;
+        readonly line?: number;
+        readonly body: string;
+        readonly createdAt?: string;
+      }[];
+      readonly comments: readonly {
+        readonly author: string;
+        readonly body: string;
+        readonly createdAt?: string;
+      }[];
+    }
+  | { readonly status: 'blocked'; readonly blocker: string };
 export type { IdentityInput } from './daemon-operations-daemon-operation-map.js';
 export type { RequestInput } from './daemon-operations-daemon-operation-map.js';
 export type { RoomCursorInput } from './daemon-operations-daemon-operation-map.js';

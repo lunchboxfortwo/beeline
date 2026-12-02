@@ -333,7 +333,7 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
             }
           : { mergeAllowed: false, status: 'unavailable', held: status.held === true, holds: status.holds ?? [] },
         merge: {
-          mergeability: pr?.mergeability ?? 'unknown',
+          mergeability: verdict?.mergeability ?? pr?.mergeability ?? 'unknown',
           ...(pr?.mergedAt ? { mergedAt: pr.mergedAt } : {}),
         },
       });
