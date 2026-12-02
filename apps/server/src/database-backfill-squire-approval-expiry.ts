@@ -3,7 +3,7 @@ import { PER_ITEM_EVENT_KINDS, uniqueAgentHandle } from '@beeline/api-contract/p
 import { perItemMembershipSubscriptionCleanupSql } from './membership-join.js';
 import { TERMINAL_PUSH_CLAIMS_SQL } from './push-claim-cleanup.js';
 import { cornerOwedBackfillSql } from './corner-owed.js';
-import { runMigrationStep } from './migration-steps.js';
+import { type CatalogDatabase, runMigrationStep } from './migration-steps.js';
 import { SqlDatabase, QueryResult } from './database.js';
 import { messageSearchDocumentSql } from './message-search-document-sql.js';
 
@@ -102,17 +102,17 @@ export async function backfillMessageSearchDocuments(
  * first; a valid index is left alone.
  */
 export async function createIndexConcurrently(
-  database: SqlDatabase,
+  database: CatalogDatabase,
   name: string,
   create: string,
 ): Promise<void> {
-  const existing = await database.query<{ valid: boolean }>(
+  const existing = await database.query(
     `SELECT indisvalid valid FROM pg_index
      WHERE indexrelid=to_regclass($1) AND to_regclass($1) IS NOT NULL`,
     [name],
   );
   const state = existing.rows[0];
-  if (state?.valid) return;
+  if (state?.valid === true) return;
   // These indexes also enforce write admission. A failed build must fail
   // the migration before its schema-ready marker can advance.
   if (state) await database.query(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);

@@ -45,6 +45,7 @@ it('reads and clears populated canonical Tray after release migration alone', as
 
 it('R-RELEASE-DDL: deploy builds schema indexes concurrently and validates checks separately', async () => {
   await db.query('DROP INDEX messages_room_page_idx');
+  await db.query('ALTER TABLE memberships DROP CONSTRAINT memberships_invited_by_fkey');
   const query = db.query.bind(db);
   const issued: string[] = [];
   const spy = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {

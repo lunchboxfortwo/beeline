@@ -1,3 +1,5 @@
+import { normalizePredicate, topLevelParts, transformUnquotedSql } from './migration-expressions.js';
+
 /** Split a migration script without breaking SQL strings, comments, or PL/pgSQL
  * dollar-quoted bodies. Each returned statement is one explicit release step. */
 export function splitMigrationStatements(sql: string): string[] {
@@ -121,27 +123,9 @@ export async function logLockHolders(
   }
 }
 
-type CatalogDatabase = {
+export type CatalogDatabase = {
   query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
 };
-
-/** Split at top-level commas, ignoring commas inside parentheses or quotes. */
-function topLevelParts(text: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let quote = '';
-  let start = 0;
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index];
-    if (quote) { if (char === quote) quote = ''; continue; }
-    if (char === "'" || char === '"') quote = char;
-    else if (char === '(') depth++;
-    else if (char === ')') depth--;
-    else if (char === ',' && depth === 0) { parts.push(text.slice(start, index)); start = index + 1; }
-  }
-  parts.push(text.slice(start));
-  return parts;
-}
 
 const IDENT = '([A-Za-z_][A-Za-z0-9_]*)';
 const ADD_COLUMN = new RegExp(`^ALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${IDENT}\\s+(ADD\\s+COLUMN\\s+IF\\s+NOT\\s+EXISTS\\s+[\\s\\S]*)$`, 'i');
@@ -169,6 +153,12 @@ export function satisfiedCheck(statement: string): { relation: string; columns: 
  * is a no-op, but PostgreSQL still queues for the table lock to learn that, which
  * a busy production table can refuse. Reading the catalog takes no table lock. */
 export async function alreadySatisfied(database: CatalogDatabase, statement: string): Promise<boolean> {
+  const replace = stripStatement(statement).match(/^CREATE\s+OR\s+REPLACE\s+(TRIGGER\s+[\s\S]+)$/i);
+  if (replace) {
+    const create = 'CREATE ' + replace[1];
+    const trigger = create.match(CREATE_TRIGGER);
+    return !!trigger && installedTriggerMatches(database, [trigger[1]!, trigger[2]!], create);
+  }
   const check = satisfiedCheck(statement);
   if (!check) return false;
   const { rows } = await database.query(
@@ -180,158 +170,10 @@ export async function alreadySatisfied(database: CatalogDatabase, statement: str
   return rows[0]?.relation === true && rows[0]?.columns === check.columns.length;
 }
 
-const stripStatement = (statement: string) =>
+export const stripStatement = (statement: string) =>
   statement.replace(/^(?:\s*--[^\n]*\n)*/, '').trim().replace(/;\s*$/, '');
 const DROP_TRIGGER = new RegExp(`^DROP\\s+TRIGGER\\s+IF\\s+EXISTS\\s+${IDENT}\\s+ON\\s+(?:ONLY\\s+)?${IDENT}$`, 'i');
 const CREATE_TRIGGER = new RegExp(`^CREATE\\s+(?:CONSTRAINT\\s+)?TRIGGER\\s+${IDENT}\\s[\\s\\S]*?\\bON\\s+${IDENT}\\s`, 'i');
-
-/** Apply a text transformation only outside single-quoted SQL literals. */
-function transformUnquotedSql(sql: string, transform: (chunk: string) => string): string {
-  return sql.replace(/'(?:[^']|'')*'|[^']+/g, (segment) =>
-    segment.startsWith("'") ? segment : transform(segment));
-}
-
-/** True when a character can be part of a SQL identifier or keyword token. */
-const isSqlWordChar = (char: string | undefined) => char !== undefined && /[A-Za-z0-9_$]/.test(char);
-
-/** Split a SQL expression on a top-level keyword outside quotes, parens, and brackets. */
-function splitTopLevelKeyword(text: string, keyword: string): string[] {
-  const parts: string[] = [];
-  const upper = keyword.toUpperCase();
-  let depth = 0;
-  let quote = '';
-  let start = 0;
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index]!;
-    if (quote) {
-      if (char === quote) {
-        if (text[index + 1] === quote) index++;
-        else quote = '';
-      }
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-      continue;
-    }
-    if (char === '(' || char === '[') {
-      depth++;
-      continue;
-    }
-    if (char === ')' || char === ']') {
-      depth--;
-      continue;
-    }
-    if (
-      depth === 0 &&
-      !isSqlWordChar(text[index - 1]) &&
-      !isSqlWordChar(text[index + upper.length]) &&
-      text.slice(index, index + upper.length).toUpperCase() === upper
-    ) {
-      parts.push(text.slice(start, index).trim());
-      start = index + upper.length;
-      index += upper.length - 1;
-    }
-  }
-  parts.push(text.slice(start).trim());
-  return parts;
-}
-
-/** PostgreSQL adds an outer expression pair to a trigger's WHEN clause. */
-function unwrapTriggerCondition(condition: string): string {
-  let text = condition.trim();
-  while (text.startsWith('(') && text.endsWith(')')) {
-    let depth = 0;
-    let quote = '';
-    let wraps = true;
-    for (let index = 0; index < text.length; index++) {
-      const char = text[index]!;
-      if (quote) {
-        if (char === quote) {
-          if (text[index + 1] === quote) index++;
-          else quote = '';
-        }
-      } else if (char === "'" || char === '"') quote = char;
-      else if (char === '(') depth++;
-      else if (char === ')' && --depth === 0 && index !== text.length - 1) { wraps = false; break; }
-    }
-    if (!wraps || depth !== 0 || quote) break;
-    text = text.slice(1, -1).trim();
-  }
-  return text;
-}
-
-/** Extract comma-separated items from a parenthesized or ROW(...) tuple expression. */
-function tupleItems(expr: string): string[] | null {
-  const trimmed = expr.trim().replace(/^ROW\s*(?=\()/i, '');
-  if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return null;
-  const inner = unwrapTriggerCondition(trimmed);
-  if (inner === trimmed) return null;
-  return topLevelParts(inner).map((item) => item.trim());
-}
-
-/** Normalize an atomic predicate from a trigger WHEN clause to match pg_get_triggerdef output. */
-function normalizeAtomicPredicate(raw: string): string {
-  // Strip only PostgreSQL's implicit ::text cast on string literals so explicit
-  // type casts (for example ::numeric vs ::real) still trigger replacement.
-  const uncast = transformUnquotedSql(
-    raw.replace(/'(?:[^']|'')*'(?:::text\b(?!\[\]))?/gi, (match) =>
-      match.endsWith("'") ? match : match.slice(0, match.lastIndexOf("'") + 1)),
-    (chunk) => chunk.replace(/\s+/g, ' '),
-  ).trim();
-  const distinctParts = splitTopLevelKeyword(uncast, 'IS DISTINCT FROM');
-  if (distinctParts.length === 2) {
-    const leftItems = tupleItems(distinctParts[0]!);
-    const rightItems = tupleItems(distinctParts[1]!);
-    if (leftItems && rightItems && leftItems.length > 1 && leftItems.length === rightItems.length) {
-      return leftItems
-        .map((left, index) => normalizeAtomicPredicate(`${left} IS DISTINCT FROM ${rightItems[index]!}`))
-        .join(' OR ');
-    }
-  }
-  const anyArray = uncast.match(/^([\s\S]+?)\s*=\s*ANY\s*\(\s*ARRAY\s*\[([\s\S]*)\]\s*\)$/i);
-  const notAllArray = anyArray ? null : uncast.match(/^([\s\S]+?)\s*<>\s*ALL\s*\(\s*ARRAY\s*\[([\s\S]*)\]\s*\)$/i);
-  const rewritten = anyArray
-    ? `${unwrapTriggerCondition(anyArray[1]!)} IN (${anyArray[2]!.trim()})`
-    : notAllArray
-      ? `${unwrapTriggerCondition(notAllArray[1]!)} NOT IN (${notAllArray[2]!.trim()})`
-      : uncast;
-  return transformUnquotedSql(rewritten, (chunk) =>
-    chunk
-      .replace(/\s*!=\s*/g, ' <> ')
-      .replace(/\s*(<>|<=|>=|(?<![<>!:-])=(?!=))\s*/g, ' $1 ')
-      .replace(/\s*([(),])\s*/g, '$1')
-      .replace(/\s+/g, ' '),
-  ).trim();
-}
-
-/** Normalize a trigger WHEN condition so source SQL and pg_get_triggerdef output compare equal. */
-function normalizeTriggerCondition(raw: string): string {
-  const text = unwrapTriggerCondition(raw);
-  const orParts = splitTopLevelKeyword(text, 'OR');
-  if (orParts.length > 1) {
-    const flattened: string[] = [];
-    for (const part of orParts) {
-      const normalized = normalizeTriggerCondition(part);
-      for (const sub of splitTopLevelKeyword(normalized, 'OR')) flattened.push(sub);
-    }
-    return flattened.join(' OR ');
-  }
-  const andParts = splitTopLevelKeyword(text, 'AND');
-  if (andParts.length > 1) {
-    const flattened: string[] = [];
-    for (const part of andParts) {
-      const normalized = normalizeTriggerCondition(part);
-      if (splitTopLevelKeyword(normalized, 'OR').length > 1) {
-        flattened.push(`(${normalized})`);
-      } else {
-        for (const sub of splitTopLevelKeyword(normalized, 'AND')) flattened.push(sub);
-      }
-    }
-    return flattened.join(' AND ');
-  }
-  return normalizeAtomicPredicate(text);
-}
 
 /** Compare trigger definitions the way pg_get_triggerdef prints them. */
 export function normalizeTriggerDefinition(sql: string): string {
@@ -345,7 +187,7 @@ export function normalizeTriggerDefinition(sql: string): string {
     .replace(/\b(BEFORE|AFTER|INSTEAD\s+OF)\s+((?:INSERT|DELETE|UPDATE|TRUNCATE)\b[\s\S]*?)\s+ON\b/i,
       (_, timing: string, events: string) => `${timing} ${events.split(/\s+OR\s+/i)
         .map(event => event.trim().toLowerCase()).sort().join(' OR ')} ON`)
-    .replace(/\bWHEN\s+([\s\S]*?)\s+EXECUTE\b/i, (_, condition: string) => `WHEN ${normalizeTriggerCondition(condition)} EXECUTE`);
+    .replace(/\bWHEN\s+([\s\S]*?)\s+EXECUTE\b/i, (_, condition: string) => `WHEN ${normalizePredicate(condition)} EXECUTE`);
   return transformUnquotedSql(normalized, (chunk) =>
     chunk
       .replace(/\s+/g, ' ')
@@ -372,6 +214,10 @@ export async function triggerAlreadyCurrent(
 ): Promise<boolean> {
   const pair = triggerPair(drop, create);
   if (!pair) return false;
+  return installedTriggerMatches(database, pair, create);
+}
+
+async function installedTriggerMatches(database: CatalogDatabase, pair: string[], create: string) {
   const { rows } = await database.query(
     `SELECT pg_get_triggerdef(oid) AS definition FROM pg_trigger
       WHERE tgrelid = to_regclass($2) AND tgname = $1 AND NOT tgisinternal`,
@@ -394,12 +240,13 @@ export function normalizeDefault(expr: string): string {
   while (value.startsWith('(') && value.endsWith(')')) value = value.slice(1, -1);
   return value;
 }
-const DROP_RELATION = new RegExp(`^DROP\\s+(?:TABLE|INDEX)\\s+IF\\s+EXISTS\\s+${IDENT}(?:\\s+CASCADE)?$`, 'i');
+const DROP_RELATION = new RegExp(`^DROP\\s+(?:TABLE|INDEX(?:\\s+CONCURRENTLY)?)\\s+IF\\s+EXISTS\\s+${IDENT}(?:\\s+CASCADE)?$`, 'i');
 
 type AlterClause =
   | { kind: 'drop-column'; name: string }
   | { kind: 'drop-constraint'; name: string }
   | { kind: 'not-null'; name: string; notNull: boolean }
+  | { kind: 'drop-default'; name: string }
   | { kind: 'default'; name: string; expr: string };
 
 /** The catalog state that makes an ALTER TABLE / DROP statement a no-op, or null. */
@@ -419,7 +266,9 @@ export function noOpCheck(statement: string):
     const notNull = part.match(NOT_NULL);
     const setDefault = notNull ? null : part.match(SET_DEFAULT);
     if (setDefault) { clauses.push({ kind: 'default', name: setDefault[1]!.toLowerCase(), expr: setDefault[2]! }); continue; }
-    if (column) clauses.push({ kind: 'drop-column', name: column[1]!.toLowerCase() });
+    const dropDefault = /^\s*ALTER\s+COLUMN\s+(\w+)\s+DROP\s+DEFAULT\s*$/i.exec(part);
+    if (dropDefault) clauses.push({ kind: 'drop-default', name: dropDefault[1]!.toLowerCase() });
+    else if (column) clauses.push({ kind: 'drop-column', name: column[1]!.toLowerCase() });
     else if (constraint) clauses.push({ kind: 'drop-constraint', name: constraint[1]!.toLowerCase() });
     else if (notNull) clauses.push({ kind: 'not-null', name: notNull[1]!.toLowerCase(), notNull: notNull[2]!.toUpperCase() === 'SET' });
     else return null;
@@ -431,6 +280,13 @@ export function noOpCheck(statement: string):
  * objects are absent and every column already has the requested nullability.
  * Like the IF NOT EXISTS skips, this reads the catalog without a table lock. */
 export async function alreadyNoOp(database: CatalogDatabase, statement: string): Promise<boolean> {
+  const validate = stripStatement(statement).match(/^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(\w+)\s+VALIDATE\s+CONSTRAINT\s+(\w+)$/i);
+  if (validate) {
+    const { rows } = await database.query(
+      'SELECT convalidated FROM pg_constraint WHERE conrelid=to_regclass($1) AND conname=$2',
+      [validate[1]!.toLowerCase(), validate[2]!.toLowerCase()]);
+    return rows[0]?.convalidated === true;
+  }
   const trigger = stripStatement(statement).match(DROP_TRIGGER);
   if (trigger) {
     const { rows } = await database.query(
@@ -462,8 +318,12 @@ export async function alreadyNoOp(database: CatalogDatabase, statement: string):
       continue;
     }
     const { rows } = await database.query(
-      `SELECT attnotnull FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped`,
+      `SELECT attnotnull, atthasdef FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped`,
       [check.relation, clause.name]);
+    if (clause.kind === 'drop-default') {
+      if (rows[0]?.atthasdef !== false) return false;
+      continue;
+    }
     if (clause.kind === 'not-null' ? rows[0]?.attnotnull !== clause.notNull : rows.length > 0) return false;
   }
   return true;

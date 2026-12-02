@@ -1,18 +1,20 @@
+import { installStatements } from '../migration-ddl.js';
 import type { QueryResultRow } from 'pg';
 import { AuthStore, MIGRATIONS, OidcFlow, SqlExecutor, FlowRow, flowFromRow, IdentityLink, asDate, AgentConnectDevice, AgentConnectDeviceRow, agentConnectDeviceFromRow, BindTicket, TicketRow, ticketFromRow, PhoneTicketExchangeResult, BindResult, RecoverBindResult } from './store.js';
 
 
   export async function authStoreMigrate(ctx: AuthStore): Promise<void> {
-    for (const migration of MIGRATIONS) await ctx.database.query(migration);
-    await ctx.database.query(`CREATE OR REPLACE FUNCTION beeline_auth_ticket_completion() RETURNS trigger AS $$
+    await installStatements(ctx.database, 'auth schema', [...MIGRATIONS,
+      `CREATE OR REPLACE FUNCTION beeline_auth_ticket_completion() RETURNS trigger AS $$
       BEGIN
         PERFORM pg_notify('beeline_command_completion',json_build_object(
           'principal','auth','operation','ticket','commandId',NEW.ticket_hash)::text);
         RETURN NULL;
-      END; $$ LANGUAGE plpgsql`);
-    await ctx.database.query('DROP TRIGGER IF EXISTS beeline_auth_ticket_completion ON beeline_bind_tickets');
-    await ctx.database.query(`CREATE TRIGGER beeline_auth_ticket_completion AFTER INSERT OR UPDATE ON beeline_bind_tickets
-      FOR EACH ROW EXECUTE FUNCTION beeline_auth_ticket_completion()`);
+      END; $$ LANGUAGE plpgsql`,
+      'DROP TRIGGER IF EXISTS beeline_auth_ticket_completion ON beeline_bind_tickets',
+      `CREATE TRIGGER beeline_auth_ticket_completion AFTER INSERT OR UPDATE ON beeline_bind_tickets
+      FOR EACH ROW EXECUTE FUNCTION beeline_auth_ticket_completion()`,
+    ]);
   }
 
 

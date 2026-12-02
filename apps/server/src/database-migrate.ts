@@ -66,7 +66,8 @@ import { cornerWaitingFunctionSql } from './corner-waiting.js';
 import { CORNER_ATTENTION_SCHEMA } from './corner-attention.js';
 import { MESSAGE_ASKS_INDEX_SCHEMA } from './message-asks.js';
 import { cornerFollowsSchemaSql } from './corner-follow.js';
-import { alreadyNoOp, alreadySatisfied, triggerAlreadyCurrent, runMigrationStep, splitMigrationStatements } from './migration-steps.js';
+import { migrationScript } from './migration-ddl.js';
+import { runMigrationStep } from './migration-steps.js';
 import { SqlDatabase, SCHEMA, MESSAGE_CURSOR_MS_SQL } from './database.js';
 import { MEMBERSHIP_ROLE_SCHEMA, retireOrphanRoomMemberships } from './membership-join.js';
 import { createIndexConcurrently, backfillMessageSearchDocuments, backfillSquireApprovalExpiry, compactPushClaims, backfillCornerOwed, backfillPerItemEventSubscriptions, backfillInstitutionalMemoryRollout, backfillConnectorMachineId } from './database-backfill-squire-approval-expiry.js';
@@ -77,44 +78,7 @@ export async function migrate(
   database: SqlDatabase,
   options: { deferData?: boolean } = {},
 ): Promise<void> {
-  const ddl = async (name: string, sql: string, db: SqlDatabase = database) => runMigrationStep(name, async () => {
-    const statement = sql.replace(/^(?:\s*--[^\n]*\n)*/, '').trim();
-    const index = /^CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+ON\b/i.exec(statement);
-    if (index) {
-      await createIndexConcurrently(database, index[2]!, statement.replace(/\bINDEX\b/i, 'INDEX CONCURRENTLY'));
-      return;
-    }
-    // Install CHECK/FK enforcement without scanning the hot table under the
-    // ALTER lock. Validation uses PostgreSQL's weaker online lock separately.
-    const constraint = /^ALTER\s+TABLE\s+(\w+)\s+ADD\s+CONSTRAINT\s+(\w+)\s+(?:CHECK|FOREIGN\s+KEY)\b/i.exec(statement);
-    if (constraint && !/\bNOT\s+VALID\b/i.test(statement)) {
-      await db.query(statement.replace(/;?\s*$/, ' NOT VALID;'));
-      await db.query(`ALTER TABLE ${constraint[1]} VALIDATE CONSTRAINT ${constraint[2]}`);
-      return;
-    }
-    await db.query(sql);
-  });
-  const ddlScript = async (name: string, sql: string, atomic = false) => {
-    const statements = splitMigrationStatements(sql);
-    const isIndex = (statement: string) => /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(statement.replace(/^(?:\s*--[^\n]*\n)*/, '').trim());
-    // Concurrent indexes must finish outside the function/trigger transaction.
-    // A failed replacement must leave every serving source installed.
-    if (atomic) for (const statement of statements.filter(isIndex)) {
-      if (!await alreadySatisfied(database, statement)) await ddl(`${name} index`, statement);
-    }
-    const install = async (db: SqlDatabase) => {
-      for (let index = 0; index < statements.length; index++) {
-        const statement = statements[index]!;
-        if (atomic && isIndex(statement)) continue;
-        if (await alreadySatisfied(db, statement) || await alreadyNoOp(db, statement)) continue;
-        const next = statements[index + 1];
-        if (next && await triggerAlreadyCurrent(db, statement, next)) { index++; continue; }
-        await ddl(`${name} ${index + 1}/${statements.length}`, statement, db);
-      }
-    };
-    if (atomic) await database.transaction(install);
-    else await install(database);
-  };
+  const ddlScript = migrationScript(database);
   // A transaction pooler does not apply the pools' startup `-c jit=off`, so
   // production sessions still JIT-compiled every large read (seconds per read).
   // A database default reaches every new session, pooled or direct; a role
@@ -131,36 +95,28 @@ export async function migrate(
   await ddlScript('Work board', WORK_BOARD_SCHEMA);
   await ddlScript('Rooms MCP OAuth', ROOMS_MCP_SCHEMA);
   await ddlScript('historical storage schema', LEGACY_STORAGE_SCHEMA);
-  await runMigrationStep('webhook retention index', () => createIndexConcurrently(
-    database, 'github_webhook_deliveries_received_idx',
+  await ddlScript('webhook retention index',
     `CREATE INDEX CONCURRENTLY github_webhook_deliveries_received_idx
-     ON github_webhook_deliveries(received_at)`,
-  ));
-  await runMigrationStep('terminal push claim expiry index', () => createIndexConcurrently(
-    database, 'push_delivery_claims_terminal_idx',
+     ON github_webhook_deliveries(received_at)`);
+  await ddlScript('terminal push claim expiry index',
     `CREATE INDEX CONCURRENTLY push_delivery_claims_terminal_idx
      ON push_delivery_claims(completed_at)
-     WHERE status IN ('delivered','suppressed','failed','uncertain')`,
-  ));
-  await runMigrationStep('pending read-clear claim index', () => createIndexConcurrently(
-    database, 'push_delivery_claims_read_clear_idx',
+     WHERE status IN ('delivered','suppressed','failed','uncertain')`);
+  await ddlScript('pending read-clear claim index',
     `CREATE INDEX CONCURRENTLY push_delivery_claims_read_clear_idx
      ON push_delivery_claims(device_token,message_id)
-     WHERE status='delivered' AND read_cleared_at IS NULL`,
-  ));
-  await ddl('wallet delegation',
+     WHERE status='delivered' AND read_cleared_at IS NULL`);
+  await ddlScript('wallet delegation',
     `ALTER TABLE wallet_bindings ADD COLUMN IF NOT EXISTS delegation_standing boolean NOT NULL DEFAULT false`,
   );
   await ddlScript('agent command schema', AGENT_COMMAND_SCHEMA);
   await runMigrationStep('record thread implementers', () => backfillThreadImplementers(database));
   await ddlScript('diagnostic command observations', DIAGNOSTIC_COMMAND_SCHEMA);
-  await ddl('remove pending restart uniqueness', 'DROP INDEX CONCURRENTLY IF EXISTS agent_commands_one_restart');
+  await ddlScript('remove pending restart uniqueness', 'DROP INDEX CONCURRENTLY IF EXISTS agent_commands_one_restart');
   await ddlScript('agent turn ending', AGENT_TURN_END_SCHEMA);
-  await runMigrationStep('completed helper restart markers', () => createIndexConcurrently(
-    database, 'agent_commands_place_resets',
+  await ddlScript('completed helper restart markers',
     `CREATE INDEX CONCURRENTLY agent_commands_place_resets ON agent_commands(agent_id,room_id,inbox_sequence DESC)
-      WHERE action='restart' AND state='complete'`,
-  ));
+      WHERE action='restart' AND state='complete'`);
   await runMigrationStep('complete legacy helper restart requests', () => migratePendingAgentPlaceResets(database));
   await ddlScript('retired stop controls', RETIRED_STOP_CONTROLS);
   // The previous serving/rollback image still owns its notification capture
@@ -182,8 +138,8 @@ export async function migrate(
   await ddlScript('machine Squire source', SQUIRE_MACHINE_SCHEMA);
   await ddlScript('workspace handles', WORKSPACE_HANDLE_SCHEMA);
   await ddlScript('chat message numbers', CHAT_SEQ_SCHEMA);
-  await runMigrationStep('chat message number lookup', () => createIndexConcurrently(database,
-    'messages_author_chat_seq_idx', CHAT_SEQ_INDEX));
+  await ddlScript('chat message number lookup',
+    CHAT_SEQ_INDEX);
   await ddlScript('stable identity handles', IDENTITY_HANDLE_SCHEMA);
   await runMigrationStep('scheduled message author', async () => {
     await database.query(
@@ -193,10 +149,10 @@ export async function migrate(
       [SCHEDULE_SCHEDULER_ID, SCHEDULE_SCHEDULER_NAME, SCHEDULE_SCHEDULER_HANDLE],
     );
   });
-  await runMigrationStep('one pending app sign-in card',()=>createIndexConcurrently(database,
-    'messages_pending_app_sign_in_unique',`CREATE UNIQUE INDEX CONCURRENTLY messages_pending_app_sign_in_unique
+  await ddlScript('one pending app sign-in card',
+    `CREATE UNIQUE INDEX CONCURRENTLY messages_pending_app_sign_in_unique
       ON messages(room_id,(card->>'appId'),(card->>'ownerId')) NULLS NOT DISTINCT
-      WHERE card_type='app-sign-in' AND card->>'status'='pending'`));
+      WHERE card_type='app-sign-in' AND card->>'status'='pending'`);
   await runMigrationStep('one presence per agent', async()=>{
     await database.query(`DELETE FROM live_outputs presence USING (
       SELECT room_id,agent_id,turn_id,row_number() OVER(PARTITION BY agent_id ORDER BY updated_at DESC,room_id,turn_id) position
@@ -206,146 +162,102 @@ export async function migrate(
     await createIndexConcurrently(database,'live_outputs_one_presence',
       `CREATE UNIQUE INDEX CONCURRENTLY live_outputs_one_presence ON live_outputs(agent_id) WHERE kind='presence'`);
   });
-  await runMigrationStep('identity handle lookup',()=>createIndexConcurrently(database,
-    'identities_handle_lookup',`CREATE INDEX CONCURRENTLY identities_handle_lookup ON identities(lower(handle))`));
-  await runMigrationStep('one GitHub account per identity',()=>createIndexConcurrently(database,
-    'identity_github_owner_unique',`CREATE UNIQUE INDEX CONCURRENTLY identity_github_owner_unique
-      ON identity_external_links(identity_id) WHERE provider='github'`));
-  await runMigrationStep('one Google account per identity',()=>createIndexConcurrently(database,
-    'identity_google_owner_unique',`CREATE UNIQUE INDEX CONCURRENTLY identity_google_owner_unique
-      ON identity_external_links(identity_id) WHERE provider='google'`));
-  await runMigrationStep('unique service review reservation', () => createIndexConcurrently(
-    database,'service_review_visits_workspace_run_unique',
+  await ddlScript('identity handle lookup',
+    `CREATE INDEX CONCURRENTLY identities_handle_lookup ON identities(lower(handle))`);
+  await ddlScript('one GitHub account per identity',
+    `CREATE UNIQUE INDEX CONCURRENTLY identity_github_owner_unique
+      ON identity_external_links(identity_id) WHERE provider='github'`);
+  await ddlScript('one Google account per identity',
+    `CREATE UNIQUE INDEX CONCURRENTLY identity_google_owner_unique
+      ON identity_external_links(identity_id) WHERE provider='google'`);
+  await ddlScript('unique service review reservation',
     `CREATE UNIQUE INDEX CONCURRENTLY service_review_visits_workspace_run_unique
-      ON service_review_visits(workspace_id,run_id)`,
-  ));
-  await runMigrationStep('unique open feedback match', () => createIndexConcurrently(
-    database,'feedback_items_open_match_unique',
+      ON service_review_visits(workspace_id,run_id)`);
+  await ddlScript('unique open feedback match',
     `CREATE UNIQUE INDEX CONCURRENTLY feedback_items_open_match_unique
       ON feedback_items(category,summary_key,tool_name) NULLS NOT DISTINCT
-      WHERE source_kind='agent' AND status IN ('new','filed','attached')`,
-  ));
-  await runMigrationStep('retire nonunique feedback match', async () => {
-    await database.query('DROP INDEX CONCURRENTLY IF EXISTS feedback_items_open_match_idx');
-  });
-  await runMigrationStep('unique warning guide start', () => createIndexConcurrently(
-    database, 'free_agent_guide_warning',
+      WHERE source_kind='agent' AND status IN ('new','filed','attached')`);
+  await ddlScript('retire nonunique feedback match',
+    `DROP INDEX CONCURRENTLY IF EXISTS feedback_items_open_match_idx;`);
+  await ddlScript('unique warning guide start',
     `CREATE UNIQUE INDEX CONCURRENTLY free_agent_guide_warning
-     ON free_agent_events(agent_id,(detail->>'warningId')) WHERE kind='guide_started'`,
-  ));
+     ON free_agent_events(agent_id,(detail->>'warningId')) WHERE kind='guide_started'`);
   await ddlScript('retired model credential schema', RETIRED_OWNED_MODEL_CREDENTIAL_SCHEMA);
   await ddlScript('owned model attempts', OWNED_MODEL_ATTEMPT_SCHEMA);
   await ddlScript('starter onboarding schema', STARTER_ONBOARDING_SCHEMA);
-  await runMigrationStep('checkin human history index', () => createIndexConcurrently(
-    database, 'messages_checkin_author_history',
+  await ddlScript('checkin human history index',
     `CREATE INDEX CONCURRENTLY messages_checkin_author_history ON messages(author_id,created_at,id)
-     WHERE presentation='message' AND system_event IS NULL`,
-  ));
+     WHERE presentation='message' AND system_event IS NULL`);
   await ddlScript('next day checkin schema', NEXT_DAY_CHECKIN_SCHEMA);
-  await runMigrationStep('room pending command index', () => createIndexConcurrently(
-    database, 'agent_commands_room_pending_status',
+  await ddlScript('room pending command index',
     `CREATE INDEX CONCURRENTLY agent_commands_room_pending_status
      ON agent_commands(room_id,agent_id,created_at,id)
      WHERE state='pending' AND action='input'
-       AND reason IN ('human_tag','direct_message')`,
-  ));
+       AND reason IN ('human_tag','direct_message')`);
   await ddlScript('agent subscriptions', AGENT_SUBSCRIPTIONS_SCHEMA);
   await ddlScript('subscription webhook calls', SUBSCRIPTION_WEBHOOKS_SCHEMA);
   await ddlScript('provider webhooks', PROVIDER_WEBHOOKS_SCHEMA);
   await ddlScript('sentry wakes', SENTRY_WAKE_SCHEMA);
   await ddlScript('operator System DMs', OPERATOR_SYSTEM_DM_SCHEMA);
   await ddlScript('operator finances snapshots', OPERATOR_FINANCES_SCHEMA);
-  await runMigrationStep('operator model cost history index', () => createIndexConcurrently(
-    database, 'free_agent_events_model_cost_at',
+  await ddlScript('operator model cost history index',
     `CREATE INDEX CONCURRENTLY free_agent_events_model_cost_at ON free_agent_events(at)
-     WHERE kind='model_usage'`,
-  ));
+     WHERE kind='model_usage'`);
   await ddlScript('github star prompt schema', GITHUB_STAR_PROMPT_SCHEMA);
   await ddlScript('mobile store minimum schema', MOBILE_MINIMUM_SCHEMA);
   // Bounded operator history reads use date-leading indexes rather than
   // scanning the message/turn ledgers once for every plotted day.
-  await runMigrationStep('operator message history index', () => createIndexConcurrently(
-    database, 'messages_operator_history_idx',
+  await ddlScript('operator message history index',
     `CREATE INDEX CONCURRENTLY messages_operator_history_idx
-     ON messages(created_at,author_id) WHERE presentation='message' AND deleted_at IS NULL`,
-  ));
+     ON messages(created_at,author_id) WHERE presentation='message' AND deleted_at IS NULL`);
   // Membership attention refreshes ask for this person's last answer in each
   // candidate Room. A date-leading index re-scans history for every item when
   // a newcomer has no answers.
-  await runMigrationStep('corner answer lookup index', () => createIndexConcurrently(
-    database, 'messages_room_author_answer_idx',
+  await ddlScript('corner answer lookup index',
     `CREATE INDEX CONCURRENTLY messages_room_author_answer_idx
      ON messages(room_id,author_id,created_at DESC)
-     WHERE presentation='message' AND deleted_at IS NULL`,
-  ));
+     WHERE presentation='message' AND deleted_at IS NULL`);
   // Chat-list, Room and live turn reads keep each agent's newest turn in a
   // Room. Ranking from index entries reads one heap row per agent, not one
   // per turn the agent ever had there.
-  await runMigrationStep('room agent latest turn index', () =>
-    createIndexConcurrently(
-      database,
-      'agent_turns_room_agent_latest_idx',
-      `CREATE INDEX CONCURRENTLY agent_turns_room_agent_latest_idx
-     ON agent_turns(room_id,agent_id,created_at DESC,request_id DESC) INCLUDE(status)`,
-    ),
-  );
-  await runMigrationStep('operator turn history index', () => createIndexConcurrently(
-    database, 'agent_turns_operator_history_idx',
-    `CREATE INDEX CONCURRENTLY agent_turns_operator_history_idx ON agent_turns(created_at) INCLUDE(status)`,
-  ));
-  await runMigrationStep('operator invited join history index', () => createIndexConcurrently(
-    database, 'memberships_operator_invited_history_idx',
+  await ddlScript('room agent latest turn index',
+    `CREATE INDEX CONCURRENTLY agent_turns_room_agent_latest_idx
+     ON agent_turns(room_id,agent_id,created_at DESC,request_id DESC) INCLUDE(status)`);
+  await ddlScript('operator turn history index',
+    `CREATE INDEX CONCURRENTLY agent_turns_operator_history_idx ON agent_turns(created_at) INCLUDE(status)`);
+  await ddlScript('operator invited join history index',
     `CREATE INDEX CONCURRENTLY memberships_operator_invited_history_idx
-     ON memberships(joined_at,invited_by) WHERE room_id IS NULL AND invited_by IS NOT NULL`,
-  ));
-  await runMigrationStep('operator invite creation index', () => createIndexConcurrently(
-    database, 'invites_operator_created_idx',
+     ON memberships(joined_at,invited_by) WHERE room_id IS NULL AND invited_by IS NOT NULL`);
+  await ddlScript('operator invite creation index',
     `CREATE INDEX CONCURRENTLY invites_operator_created_idx
-     ON invites(created_at,created_by) WHERE created_at IS NOT NULL`,
-  ));
-  await runMigrationStep('operator pairing code creation index', () => createIndexConcurrently(
-    database, 'agent_pairing_codes_operator_created_idx',
+     ON invites(created_at,created_by) WHERE created_at IS NOT NULL`);
+  await ddlScript('operator pairing code creation index',
     `CREATE INDEX CONCURRENTLY agent_pairing_codes_operator_created_idx
-     ON agent_pairing_codes(created_at,created_by) WHERE created_at IS NOT NULL`,
-  ));
-  await runMigrationStep('operator turn token index', () => createIndexConcurrently(
-    database, 'agent_turns_operator_tokens_idx',
+     ON agent_pairing_codes(created_at,created_by) WHERE created_at IS NOT NULL`);
+  await ddlScript('operator turn token index',
     `CREATE INDEX CONCURRENTLY agent_turns_operator_tokens_idx
-     ON agent_turns(created_at,agent_id) INCLUDE (input_tokens,output_tokens)`,
-  ));
-  await runMigrationStep('operator repository link index', () => createIndexConcurrently(
-    database, 'repository_link_successes_operator_linked_idx',
+     ON agent_turns(created_at,agent_id) INCLUDE (input_tokens,output_tokens)`);
+  await ddlScript('operator repository link index',
     `CREATE INDEX CONCURRENTLY repository_link_successes_operator_linked_idx
-     ON repository_link_successes(first_linked_at,identity_id)`,
-  ));
-  await runMigrationStep('operator repository card index', () => createIndexConcurrently(
-    database, 'messages_repository_onboarding_idx',
+     ON repository_link_successes(first_linked_at,identity_id)`);
+  await ddlScript('operator repository card index',
     `CREATE INDEX CONCURRENTLY messages_repository_onboarding_idx
-     ON messages(created_at) WHERE card_type='repository-onboarding' AND deleted_at IS NULL`,
-  ));
-  await runMigrationStep('operator unrevoked daemon token index', () => createIndexConcurrently(
-    database, 'daemon_tokens_unrevoked_created_idx',
+     ON messages(created_at) WHERE card_type='repository-onboarding' AND deleted_at IS NULL`);
+  await ddlScript('operator unrevoked daemon token index',
     `CREATE INDEX CONCURRENTLY daemon_tokens_unrevoked_created_idx
-     ON daemon_tokens(agent_id,created_at) WHERE revoked_at IS NULL`,
-  ));
-  await runMigrationStep('message cursor index', () => createIndexConcurrently(
-    database, 'messages_room_cursor_idx',
+     ON daemon_tokens(agent_id,created_at) WHERE revoked_at IS NULL`);
+  await ddlScript('message cursor index',
     `CREATE INDEX CONCURRENTLY messages_room_cursor_idx ON messages (room_id,
-     (${MESSAGE_CURSOR_MS_SQL}), id)`,
-  ));
-  await runMigrationStep('live activity index', () => createIndexConcurrently(
-    database, 'messages_live_activity_idx',
+     (${MESSAGE_CURSOR_MS_SQL}), id)`);
+  await ddlScript('live activity index',
     `CREATE INDEX CONCURRENTLY messages_live_activity_idx
      ON messages(room_id,author_id,created_at DESC,id DESC)
-     WHERE presentation='activity' AND durable_fact IS NULL`,
-  ));
-  await runMigrationStep('unread cursor index', () => createIndexConcurrently(
-    database, 'messages_unread_cursor_idx',
+     WHERE presentation='activity' AND durable_fact IS NULL`);
+  await ddlScript('unread cursor index',
     `CREATE INDEX CONCURRENTLY messages_unread_cursor_idx
      ON messages(room_id,created_at,id) INCLUDE(author_id)
      WHERE presentation<>'activity' AND card_type IS DISTINCT FROM 'grant-decision'
-       AND card_type IS DISTINCT FROM 'connector-offer-decision'`,
-  ));
+       AND card_type IS DISTINCT FROM 'connector-offer-decision'`);
   // Without this the drained backfill's first probe is a full heap read of the
   // busiest table on EVERY release, including every release that has nothing
   // left to fill. It is not empty once the backfill converges and is not meant
@@ -353,66 +265,42 @@ export async function migrate(
   // which is every pre-window row the backfill deliberately skips below. The
   // drain reads newest-first and stops at the window edge, so those entries are
   // never visited — they are exactly what makes a converged probe free.
-  await runMigrationStep('search backfill index', () => createIndexConcurrently(
-    database,
-    'messages_search_document_backfill_idx',
+  await ddlScript('search backfill index',
     `CREATE INDEX CONCURRENTLY messages_search_document_backfill_idx
      ON messages(created_at DESC)
-     WHERE search_document IS NULL AND presentation='message'`,
-  ));
-  await runMigrationStep('search document index', () => createIndexConcurrently(
-    database,
-    'messages_search_document_idx',
+     WHERE search_document IS NULL AND presentation='message'`);
+  await ddlScript('search document index',
     `CREATE INDEX CONCURRENTLY messages_search_document_idx
      ON messages USING GIN(search_document)
-     WHERE deleted_at IS NULL AND presentation='message'`,
-  ));
-  await runMigrationStep('search stem backfill index', () => createIndexConcurrently(
-    database,
-    'messages_search_stem_document_backfill_idx',
+     WHERE deleted_at IS NULL AND presentation='message'`);
+  await ddlScript('search stem backfill index',
     `CREATE INDEX CONCURRENTLY messages_search_stem_document_backfill_idx
      ON messages(created_at DESC)
-     WHERE search_stem_document IS NULL AND presentation='message'`,
-  ));
-  await runMigrationStep('search stem document index', () => createIndexConcurrently(
-    database,
-    'messages_search_stem_document_idx',
+     WHERE search_stem_document IS NULL AND presentation='message'`);
+  await ddlScript('search stem document index',
     `CREATE INDEX CONCURRENTLY messages_search_stem_document_idx
      ON messages USING GIN(search_stem_document)
-     WHERE deleted_at IS NULL AND presentation='message'`,
-  ));
+     WHERE deleted_at IS NULL AND presentation='message'`);
   // Embedding-cycle scan: cheap once the backfill converges, for the same
   // reason as the search backfill index above (a filled row never re-enters
   // this partial index).
-  await runMigrationStep('institutional memory embedding backfill index', () =>
-    createIndexConcurrently(
-      database,
-      'institutional_memory_items_embedding_backfill_idx',
-      `CREATE INDEX CONCURRENTLY institutional_memory_items_embedding_backfill_idx
+  await ddlScript('institutional memory embedding backfill index',
+    `CREATE INDEX CONCURRENTLY institutional_memory_items_embedding_backfill_idx
        ON institutional_memory_items(updated_at ASC)
-       WHERE state='active' AND deleted_at IS NULL AND embedding IS NULL`,
-    ));
+       WHERE state='active' AND deleted_at IS NULL AND embedding IS NULL`);
   // Exact distance scans stay inside one Workspace's small active set.
-  await runMigrationStep('workspace skill embedding backfill index', () =>
-    createIndexConcurrently(
-      database,
-      'workspace_skills_embedding_backfill_idx',
-      `CREATE INDEX CONCURRENTLY workspace_skills_embedding_backfill_idx
+  await ddlScript('workspace skill embedding backfill index',
+    `CREATE INDEX CONCURRENTLY workspace_skills_embedding_backfill_idx
        ON workspace_skills(updated_at ASC)
-       WHERE state='active' AND embedding IS NULL`,
-    ));
+       WHERE state='active' AND embedding IS NULL`);
   // A corner's run state is its newest handoff card (corner-run.ts).
-  await runMigrationStep('corner run card index', () => createIndexConcurrently(
-    database, 'messages_corner_run_card_idx',
+  await ddlScript('corner run card index',
     `CREATE INDEX CONCURRENTLY messages_corner_run_card_idx
-     ON messages (room_id, ((card->>'seq')::int) DESC) WHERE card_type='corner-workflow-handoff'`,
-  ));
+     ON messages (room_id, ((card->>'seq')::int) DESC) WHERE card_type='corner-workflow-handoff'`);
   // A corner's worker and owner are its assignment commands (corner-worker.ts).
-  await runMigrationStep('corner assignment index', () => createIndexConcurrently(
-    database, 'agent_commands_corner_assignment_idx',
+  await ddlScript('corner assignment index',
     `CREATE INDEX CONCURRENTLY agent_commands_corner_assignment_idx
-     ON agent_commands (room_id, inbox_sequence) WHERE reason IN ('corner_objective','human_tag')`,
-  ));
+     ON agent_commands (room_id, inbox_sequence) WHERE reason IN ('corner_objective','human_tag')`);
   await createIndexConcurrently(
     database, 'messages_corner_fact_idx',
     `CREATE INDEX CONCURRENTLY messages_corner_fact_idx
@@ -420,150 +308,107 @@ export async function migrate(
   );
   // Machine connection changes find their one open notice without scanning
   // transcript history. messages is busy, so this index builds concurrently.
-  await runMigrationStep('machine offline notice index', () => createIndexConcurrently(
-    database, 'messages_machine_offline_open_idx',
+  await ddlScript('machine offline notice index',
     `CREATE INDEX CONCURRENTLY messages_machine_offline_open_idx
      ON messages((card->>'machineId'),(card->>'ownerId'))
-     WHERE card_type='machine-offline' AND card->>'status'='open'`,
-  ));
+     WHERE card_type='machine-offline' AND card->>'status'='open'`);
   // Reviewer recovery reads one successful sign-in without scanning transcript
   // history on each reconciliation. Build outside the busy messages transaction.
-  await runMigrationStep('agent sign-in recovery index', () => createIndexConcurrently(
-    database, 'messages_agent_sign_in_success_idx',
+  await ddlScript('agent sign-in recovery index',
     `CREATE INDEX CONCURRENTLY messages_agent_sign_in_success_idx
      ON messages((card->>'agentId'),created_at DESC,id DESC)
-     WHERE card_type='agent-sign-in' AND card->>'status'='signed-in'`,
-  ));
+     WHERE card_type='agent-sign-in' AND card->>'status'='signed-in'`);
   // The Needs-you tray finds undecided grant cards without reading transcripts.
-  await runMigrationStep('grant request index', () => createIndexConcurrently(
-    database, 'messages_grant_request_idx',
+  await ddlScript('grant request index',
     `CREATE INDEX CONCURRENTLY messages_grant_request_idx
-     ON messages(room_id,created_at DESC) WHERE card_type='grant-request'`,
-  ));
+     ON messages(room_id,created_at DESC) WHERE card_type='grant-request'`);
   // Without this, deleting a message with replies makes Postgres sequentially
   // scan the whole messages table for the FK check on reply_to_message_id,
   // which is what stalled DELETE FROM workspaces past the app pool's
   // statement_timeout (reported as the delete dialog hanging forever).
-  await runMigrationStep('reply-to index', () => createIndexConcurrently(
-    database, 'messages_reply_to_idx',
+  await ddlScript('reply-to index',
     `CREATE INDEX CONCURRENTLY messages_reply_to_idx
-     ON messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL`,
-  ));
+     ON messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL`);
   // Every live-run check reads the start card's saved status through this index.
-  await runMigrationStep('unique live workflow run', () => createIndexConcurrently(
-    database, 'messages_workflow_run_live_unique',
+  await ddlScript('unique live workflow run',
     `CREATE UNIQUE INDEX CONCURRENTLY messages_workflow_run_live_unique
      ON messages(room_id,(card->>'workflowSlug'))
-     WHERE card_type='workflow-handoff' AND id=card->>'runId' AND ${workflowRunIsLiveSql('card')}`,
-  ));
-  await runMigrationStep('workflow run live index', () => createIndexConcurrently(
-    database, 'messages_workflow_run_live_idx',
+     WHERE card_type='workflow-handoff' AND id=card->>'runId' AND ${workflowRunIsLiveSql('card')}`);
+  await ddlScript('workflow run live index',
     `CREATE INDEX CONCURRENTLY messages_workflow_run_live_idx
-     ON messages(room_id) WHERE card_type='workflow-handoff' AND ${workflowRunIsLiveSql('card')}`,
-  ));
+     ON messages(room_id) WHERE card_type='workflow-handoff' AND ${workflowRunIsLiveSql('card')}`);
   // The phone finds each persisted start card, then the latest handoff for
   // that run. Both indexes are built outside the schema transaction because
   // messages is a busy table.
-  await runMigrationStep('workflow run start index', () => createIndexConcurrently(
-    database, 'messages_workflow_run_start_idx',
+  await ddlScript('workflow run start index',
     `CREATE INDEX CONCURRENTLY messages_workflow_run_start_idx
      ON messages(room_id,created_at DESC,id DESC)
-     WHERE card_type='workflow-handoff' AND id=card->>'runId'`,
-  ));
-  await runMigrationStep('workflow run handoff index', () => createIndexConcurrently(
-    database, 'messages_workflow_handoff_run_seq_idx',
+     WHERE card_type='workflow-handoff' AND id=card->>'runId'`);
+  await ddlScript('workflow run handoff index',
     `CREATE INDEX CONCURRENTLY messages_workflow_handoff_run_seq_idx
      ON messages(room_id,(card->>'runId'),((card->>'seq')::int) DESC NULLS LAST)
-     WHERE card_type='workflow-handoff' AND card->>'runId' IS NOT NULL`,
-  ));
+     WHERE card_type='workflow-handoff' AND card->>'runId' IS NOT NULL`);
   // Empty once every start card has its saved status, so each release's check is free.
-  await runMigrationStep('workflow run status backfill index', () => createIndexConcurrently(
-    database, 'messages_workflow_run_status_backfill_idx',
+  await ddlScript('workflow run status backfill index',
     `CREATE INDEX CONCURRENTLY messages_workflow_run_status_backfill_idx
-     ON messages(id) WHERE card_type='workflow-handoff' AND ${workflowRunStatusUnsavedSql('card', 'id')}`,
-  ));
+     ON messages(id) WHERE card_type='workflow-handoff' AND ${workflowRunStatusUnsavedSql('card', 'id')}`);
   // The Task Tray reads sign-in and Trusty Squire approval cards at any age
   // (they leave only when decided or expired), so it reads them through these.
-  await runMigrationStep('needs-you approval index', () => createIndexConcurrently(
-    database, 'messages_needs_you_approval_idx',
+  await ddlScript('needs-you approval index',
     `CREATE INDEX CONCURRENTLY messages_needs_you_approval_idx
      ON messages(room_id)
-     WHERE card_type IN ('agent-sign-in','app-sign-in','squire-approval') AND deleted_at IS NULL`,
-  ));
+     WHERE card_type IN ('agent-sign-in','app-sign-in','squire-approval') AND deleted_at IS NULL`);
   // Index the three deadlines read by DeadlineExpiry.
-  await runMigrationStep('needs-you mark expiry index', () => createIndexConcurrently(
-    database, 'needs_you_marks_open_first_seen_idx',
+  await ddlScript('needs-you mark expiry index',
     `CREATE INDEX CONCURRENTLY needs_you_marks_open_first_seen_idx
-     ON needs_you_marks(first_seen_at) WHERE cleared_at IS NULL`,
-  ));
-  await runMigrationStep('needs-you card expiry index', () => createIndexConcurrently(
-    database, 'messages_needs_you_expiry_idx',
+     ON needs_you_marks(first_seen_at) WHERE cleared_at IS NULL`);
+  await ddlScript('needs-you card expiry index',
     `CREATE INDEX CONCURRENTLY messages_needs_you_expiry_idx
      ON messages(${cardExpiresAtSql()})
-     WHERE ${EXPIRING_CARD_TYPES} AND deleted_at IS NULL`,
-  ));
+     WHERE ${EXPIRING_CARD_TYPES} AND deleted_at IS NULL`);
   // Needs you reads only blocked and needs-decision reports. The broader
   // actionable index stays for rollout and rollback overlap.
-  await runMigrationStep('needs-you report lookback index', () => createIndexConcurrently(
-    database, 'messages_needs_you_report_status_idx',
+  await ddlScript('needs-you report lookback index',
     `CREATE INDEX CONCURRENTLY messages_needs_you_report_status_idx
-     ON messages(created_at) WHERE ${askingMessageSql()}`,
-  ));
-  await runMigrationStep('retire needs-you question-only index', async () => {
-    await database.query('DROP INDEX CONCURRENTLY IF EXISTS messages_needs_you_question_idx');
-    await database.query('DROP INDEX CONCURRENTLY IF EXISTS messages_needs_you_report_idx');
-  });
-  await runMigrationStep('squire decision index', () => createIndexConcurrently(
-    database, 'messages_squire_decision_idx',
+     ON messages(created_at) WHERE ${askingMessageSql()}`);
+  await ddlScript('retire needs-you question-only index',
+    `DROP INDEX CONCURRENTLY IF EXISTS messages_needs_you_question_idx;
+     DROP INDEX CONCURRENTLY IF EXISTS messages_needs_you_report_idx;`);
+  await ddlScript('squire decision index',
     `CREATE INDEX CONCURRENTLY messages_squire_decision_idx
-     ON messages(room_id,(card->>'approvalId')) WHERE card_type='squire-approval-decision'`,
-  ));
+     ON messages(room_id,(card->>'approvalId')) WHERE card_type='squire-approval-decision'`);
   await ddlScript('corner merge holds', CORNER_MERGE_HOLDS_SCHEMA);
   await ddlScript('agent corner holds', AGENT_CORNER_HOLDS_SCHEMA);
-  await runMigrationStep('corner forwarded item index', () => createIndexConcurrently(
-    database, 'messages_source_room_idx',
+  await ddlScript('corner forwarded item index',
     `CREATE INDEX CONCURRENTLY messages_source_room_idx
-     ON messages ((card->>'sourceRoomId')) WHERE card->>'sourceRoomId' IS NOT NULL`,
-  ));
-  await runMigrationStep('corner report message index', () => createIndexConcurrently(
-    database, 'messages_report_request_idx',
+     ON messages ((card->>'sourceRoomId')) WHERE card->>'sourceRoomId' IS NOT NULL`);
+  await ddlScript('corner report message index',
     `CREATE INDEX CONCURRENTLY messages_report_request_idx
-     ON messages (request_id) WHERE request_id IS NOT NULL`,
-  ));
-  await runMigrationStep('corner report origin index', () => createIndexConcurrently(
-    database, 'agent_commands_report_origin_idx',
+     ON messages (request_id) WHERE request_id IS NOT NULL`);
+  await ddlScript('corner report origin index',
     `CREATE INDEX CONCURRENTLY agent_commands_report_origin_idx ON agent_commands
      ((CASE WHEN private_payload->>'originCornerId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-       THEN (private_payload->>'originCornerId')::uuid ELSE room_id END))`,
-  ));
+       THEN (private_payload->>'originCornerId')::uuid ELSE room_id END))`);
   // The idle read counts Beeline's own idle notices for one thread. Without
   // this index it scans every command row on each read.
-  await runMigrationStep('idle notice budget index', () => createIndexConcurrently(
-    database, 'agent_commands_idle_notice_idx',
+  await ddlScript('idle notice budget index',
     `CREATE INDEX CONCURRENTLY agent_commands_idle_notice_idx ON agent_commands
      ((private_payload->>'fromRoomId'),created_at)
      WHERE private_payload->>'authorId'='${SYSTEM_IDENTITY_ID}'
-       AND private_payload->>'kind' IN ('report','message')`,
-  ));
+       AND private_payload->>'kind' IN ('report','message')`);
   await ddlScript('corner person state', CORNER_PERSON_STATE_SCHEMA);
   await ddlScript('corner membership guard', CORNER_MEMBERSHIPS_SCHEMA);
-  await runMigrationStep('corner human report return index', () => createIndexConcurrently(
-    database, 'corner_human_reports_return',
+  await ddlScript('corner human report return index',
     `CREATE INDEX CONCURRENTLY corner_human_reports_return ON messages(room_id,created_at DESC,id DESC)
-     WHERE card->>'reportToId' IS NOT NULL`,
-  ));
-  await runMigrationStep('corner human report worker index', () => createIndexConcurrently(
-    database, 'corner_human_reports_worker',
+     WHERE card->>'reportToId' IS NOT NULL`);
+  await ddlScript('corner human report worker index',
     `CREATE INDEX CONCURRENTLY corner_human_reports_worker ON messages(author_id,created_at DESC,id DESC)
-     WHERE card->>'reportToId' IS NOT NULL`,
-  ));
+     WHERE card->>'reportToId' IS NOT NULL`);
   await ddlScript('corner owed schema', cornerOwedSchemaSql());
   await ddlScript('message question lookups', MESSAGE_ASKS_INDEX_SCHEMA);
-  await runMigrationStep('review repair parent index', () => createIndexConcurrently(
-    database, 'agent_commands_review_repair_parent_v2_idx',
+  await ddlScript('review repair parent index',
     `CREATE INDEX CONCURRENTLY agent_commands_review_repair_parent_v2_idx ON agent_commands(parent_command_id)
-     WHERE reason IN ('order','message','reply') AND parent_command_id IS NOT NULL`,
-  ));
+     WHERE reason IN ('order','message','reply') AND parent_command_id IS NOT NULL`);
   await ddlScript('implementer block columns', 'ALTER TABLE messages ADD COLUMN IF NOT EXISTS ask_closed_reason text;'+IMPLEMENTER_BLOCKS_SCHEMA);
   await ddlScript('corner explicit wait function', cornerWaitingFunctionSql());
   // The idle function is built from the corner idle query. Import it after this
@@ -573,39 +418,27 @@ export async function migrate(
   await ddlScript('corner attention schema', CORNER_ATTENTION_SCHEMA);
   // Idle reads use bounded ordered probes, including a corner with a long
   // execution/transcript history. Build outside busy writer transactions.
-  await runMigrationStep('corner idle turn history index', () => createIndexConcurrently(
-    database, 'agent_turns_idle_latest_v2_idx',
+  await ddlScript('corner idle turn history index',
     `CREATE INDEX CONCURRENTLY IF NOT EXISTS agent_turns_idle_latest_v2_idx
-     ON agent_turns(room_id,ended_at DESC NULLS LAST,created_at DESC) INCLUDE(agent_id,status)`,
-  ));
-  await runMigrationStep('corner working turn index', () => createIndexConcurrently(
-    database, 'agent_turns_working_room_v2_idx',
+     ON agent_turns(room_id,ended_at DESC NULLS LAST,created_at DESC) INCLUDE(agent_id,status)`);
+  await ddlScript('corner working turn index',
     `CREATE INDEX CONCURRENTLY IF NOT EXISTS agent_turns_working_room_v2_idx
-     ON agent_turns(room_id,agent_id,request_id) WHERE status='working'`,
-  ));
-  await runMigrationStep('corner human input history index', () => createIndexConcurrently(
-    database, 'messages_idle_human_history_idx',
+     ON agent_turns(room_id,agent_id,request_id) WHERE status='working'`);
+  await ddlScript('corner human input history index',
     `CREATE INDEX CONCURRENTLY IF NOT EXISTS messages_idle_human_history_idx
      ON messages(room_id,author_id,created_at DESC)
-     WHERE presentation='message' AND system_event IS NULL`,
-  ));
-  await runMigrationStep('corner private report card index', () => createIndexConcurrently(
-    database, 'messages_private_report_card_idx',
+     WHERE presentation='message' AND system_event IS NULL`);
+  await ddlScript('corner private report card index',
     `CREATE INDEX CONCURRENTLY IF NOT EXISTS messages_private_report_card_idx
-     ON messages(id) WHERE card_type='agent-command' AND card->>'kind'='report'`,
-  ));
-  await runMigrationStep('corner human report origin history index', () => createIndexConcurrently(
-    database, 'messages_human_report_origin_idx',
+     ON messages(id) WHERE card_type='agent-command' AND card->>'kind'='report'`);
+  await ddlScript('corner human report origin history index',
     `CREATE INDEX CONCURRENTLY IF NOT EXISTS messages_human_report_origin_idx
      ON messages((card->>'sourceRoomId'),author_id,created_at DESC,id DESC)
-     WHERE card->>'reportToId' IS NOT NULL`,
-  ));
-  await runMigrationStep('corner legacy human report history index', () => createIndexConcurrently(
-    database, 'messages_human_report_legacy_idx',
+     WHERE card->>'reportToId' IS NOT NULL`);
+  await ddlScript('corner legacy human report history index',
     `CREATE INDEX CONCURRENTLY IF NOT EXISTS messages_human_report_legacy_idx
      ON messages(room_id,author_id,created_at DESC,id DESC)
-     WHERE card->>'reportToId' IS NOT NULL AND card->>'sourceRoomId' IS NULL`,
-  ));
+     WHERE card->>'reportToId' IS NOT NULL AND card->>'sourceRoomId' IS NULL`);
   await ddlScript('corner follows schema', cornerFollowsSchemaSql());
   await ddlScript('live notification schema', (await postgresLiveSchema()));
   await ddlScript('sentry eligibility source', SENTRY_WAKE_SOURCE_SCHEMA);
@@ -633,6 +466,7 @@ export async function migrate(
 /** Idempotent data work runs after both schema owners have expanded. Each step
  * commits separately, so retrying a release resumes completed work. */
 export async function migrateData(database: SqlDatabase): Promise<void> {
+  const ddlScript = migrationScript(database);
   const dataStep = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
     let result!: T;
     await runMigrationStep(name, async () => {
@@ -711,18 +545,16 @@ export async function migrateData(database: SqlDatabase): Promise<void> {
     await database.query(`UPDATE institutional_memory_items
       SET body='',deleted_at=COALESCE(deleted_at,now()),state='stale'
       WHERE state<>'active' AND (body<>'' OR deleted_at IS NULL OR state='archived')`);
-    await database.query(`ALTER TABLE institutional_memory_items
-      DROP CONSTRAINT IF EXISTS institutional_memory_items_state_check`);
-    await database.query(`ALTER TABLE institutional_memory_items
-      ADD CONSTRAINT institutional_memory_items_state_check CHECK (state IN ('active','stale','archived')) NOT VALID`);
-    await database.query(`ALTER TABLE institutional_memory_items VALIDATE CONSTRAINT institutional_memory_items_state_check`);
+    await ddlScript('institutional_memory_items states', `
+      ALTER TABLE institutional_memory_items DROP CONSTRAINT IF EXISTS institutional_memory_items_state_check;
+      ALTER TABLE institutional_memory_items ADD CONSTRAINT institutional_memory_items_state_check CHECK (state IN ('active','stale','archived'));
+    `);
     await database.query(`UPDATE workspace_skills SET state='stale'
       WHERE state='archived' AND deleted_at IS NULL`);
-    await database.query(`ALTER TABLE workspace_skills
-      DROP CONSTRAINT IF EXISTS workspace_skills_state_check`);
-    await database.query(`ALTER TABLE workspace_skills
-      ADD CONSTRAINT workspace_skills_state_check CHECK (state IN ('active','stale','archived')) NOT VALID`);
-    await database.query(`ALTER TABLE workspace_skills VALIDATE CONSTRAINT workspace_skills_state_check`);
+    await ddlScript('workspace_skills states', `
+      ALTER TABLE workspace_skills DROP CONSTRAINT IF EXISTS workspace_skills_state_check;
+      ALTER TABLE workspace_skills ADD CONSTRAINT workspace_skills_state_check CHECK (state IN ('active','stale','archived'));
+    `);
     await database.query(`UPDATE institutional_memory_jobs
       SET status='dead',error='curator model jobs removed',updated_at=now()
       WHERE trigger_kind='curator' AND status IN ('pending','retry','claimed')`);
