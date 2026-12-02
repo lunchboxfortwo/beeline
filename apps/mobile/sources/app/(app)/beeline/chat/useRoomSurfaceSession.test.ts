@@ -313,8 +313,19 @@ describe('useRoomSurfaceSession', () => {
     await act(async () => renderer.update(render('ordinary', false)));
     await act(async () => renderer.update(render('ordinary', true)));
     expect(controls.readMarks).toEqual(['durable-tail']);
+    const tail = [{ id: message.id, text: message.text, timestamp: 1, isUser: false }];
+    current.finishTargetJump();
+    current.advanceReadCursor(tail, tail);
+    await new Promise(resolve => setTimeout(resolve, READ_CURSOR_DEBOUNCE_MS + 20));
+    expect(controls.readMarks).toEqual(['durable-tail']);
+    current.advanceReadCursor(tail, tail, true);
+    await vi.waitFor(() => expect(controls.readMarks).toEqual(['durable-tail', 'durable-tail']));
+    const arrival = { ...tail[0]!, id: 'new-arrival' };
+    current.advanceReadCursor([...tail, arrival], [arrival]);
+    await vi.waitFor(() => expect(controls.readMarks.at(-1)).toBe('new-arrival'));
+    await act(async () => { await current.markUnreadFrom(message.id); });
     await act(async () => renderer.update(render('another-open', true)));
-    expect(controls.readMarks).toEqual(['durable-tail', 'durable-tail']);
+    expect(controls.readMarks).toEqual(['durable-tail', 'durable-tail', 'new-arrival', 'durable-tail']);
     await act(async () => renderer.unmount());
   });
 

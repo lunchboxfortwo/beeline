@@ -24,7 +24,7 @@ import { messageBoundaryIds, newestTranscriptRowId } from '@/buzz/room-new-messa
 import { useNewMessageControl } from '@/buzz/use-new-message-control';
 import { observeArtifactRows } from '@/buzz/artifact-viewport';
 import { arrivalFlashTiming } from '@/buzz/room-arrival-flash';
-import { pinnedTailReadReport } from '@/buzz/read-cursor-advance';
+import { newestCountableMessage, pinnedTailReadReport } from '@/buzz/read-cursor-advance';
 import { useArtifactReturn } from '@/buzz/use-artifact-return';
 import { continuedSpeakerIds, ledgerSpeakerKey } from '@/buzz/ledger-attribution';
 import { transcriptBylineOpeners } from '@/buzz/message-dates';
@@ -448,6 +448,15 @@ export function useChatWindowOwner({
     [observeVisibleMessages, advanceReadCursor, decodedId, store.positions],
   );
 
+  const readCaughtUpTail = useCallback(() => {
+    const rows = chronologicalMessagesRef.current;
+    const tail = newestCountableMessage(rows);
+    if (tail) advanceReadCursor(rows, [tail], true);
+  }, [advanceReadCursor]);
+  const observeReaderTail = useCallback((pinned: boolean, caughtUp: boolean) => {
+    observeTailPinned(pinned);
+    if (caughtUp) readCaughtUpTail();
+  }, [observeTailPinned, readCaughtUpTail]);
   const sharedScrollProps = {
     decodedId, messageAnchorId, notificationMessageId, notificationResponseId,
     notificationTarget, transcriptMessages, transcriptMessagesRef, foldedMessages,
@@ -456,7 +465,7 @@ export function useChatWindowOwner({
     cacheViewerPubkey, roomSurface, hydrationFailed: room.transcriptHydrationFailed, jumpToTranscriptMessage: store.jumpTo,
     loadLatestTranscriptMessages: store.loadLatest, loadOlderTranscriptMessages,
     finishTargetJump, endTranscriptJump: store.endJump, fillTranscript: store.fill, liveDraftStore,
-    voiceCallId: room.voice.call?.id ?? null, observeTailPinned, raiseSourceLandingFlash,
+    voiceCallId: room.voice.call?.id ?? null, observeTailPinned: observeReaderTail, raiseSourceLandingFlash,
     tailPinThreshold: TAIL_PIN_THRESHOLD,
   };
   const phoneScroll = usePhoneTranscriptScroll({
@@ -524,7 +533,8 @@ export function useChatWindowOwner({
   const landAtNewestMessage = useCallback(() => {
     closeMessageContext();
     scrollController.request({ kind: 'newest' });
-  }, [closeMessageContext, scrollController]);
+    readCaughtUpTail();
+  }, [closeMessageContext, scrollController, readCaughtUpTail]);
   const landAtOwnSend = useCallback((messageId: string) => {
     closeMessageContext();
     scrollController.request(desktopTranscript ? { kind: 'newest', untilRowId: messageId } : { kind: 'newest' });

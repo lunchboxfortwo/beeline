@@ -314,8 +314,8 @@ export function useDesktopTranscriptScroll(
       const node = event.currentTarget;
       controller.observeScroll();
       const pinned = node.scrollHeight - node.scrollTop - node.clientHeight <= tailPinThreshold;
-      controller.observeTailPinned(pinned);
-      observeTailPinned(pinned);
+      const caughtUp = controller.observeTailPinned(pinned);
+      observeTailPinned(pinned, caughtUp);
       captureReadingAnchor();
       if (
         (!pinned || node.scrollHeight <= node.clientHeight + tailPinThreshold) &&

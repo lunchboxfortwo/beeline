@@ -237,7 +237,7 @@ export type SharedTranscriptScrollOptions = {
   fillTranscript?: (visibleCount: number) => void;
   liveDraftStore: { subscribeCommit(listener: () => void): () => void };
   voiceCallId: string | null;
-  observeTailPinned: (pinned: boolean) => void;
+  observeTailPinned: (pinned: boolean, caughtUp: boolean) => void;
   raiseSourceLandingFlash?: (messageId: string) => void;
   tailPinThreshold: number;
   externalController?: TranscriptScrollController<ChatDisplayMessage>;
@@ -371,8 +371,8 @@ export function usePhoneTranscriptScroll(
   const observePhoneTailOffset = useCallback(
     (tailDistance: number) => {
       const pinned = tailDistance <= tailPinThreshold;
-      controller.observeTailPinned(pinned);
-      observeTailPinned(pinned);
+      const caughtUp = controller.observeTailPinned(pinned);
+      observeTailPinned(pinned, caughtUp);
     },
     [controller, observeTailPinned, tailPinThreshold],
   );

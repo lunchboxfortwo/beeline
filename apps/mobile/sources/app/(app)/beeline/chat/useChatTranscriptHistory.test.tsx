@@ -220,6 +220,36 @@ it('shows only older history loading inside the live transcript', async () => {
   expect((await renderHistory('idle', 'idle', 'missing')).lines.map((line: any) => line.text)).toEqual([]);
 });
 
+it.each(['drag', 'wheel', 'chevron'] as const)('reports the durable tail on intentional catch-up by %s', async input => {
+  const advanceReadCursor = vi.fn();
+  fixture.rows = [msg(1), msg(2), msg(3, { isAgentDraft: true })];
+  let win!: ReturnType<typeof useChatWindowOwner>;
+  function Transcript() {
+    const bindingsRef = React.useRef({} as any);
+    win = useChatWindowOwner({ room: { ...makeRoom('room'), advanceReadCursor, finishTargetJump: fixture.noop }, bindingsRef });
+    return null;
+  }
+  let tree: any;
+  await act(async () => { tree = create(<Transcript />); });
+  try {
+    win.scrollController.userScrolled();
+    win.observePhoneTailOffset(80);
+    win.scrollController.userScrollEnded();
+    win.observePhoneTailOffset(0);
+    win.closeMessageContext();
+    expect(advanceReadCursor).not.toHaveBeenCalled();
+    win.observePhoneTailOffset(80);
+    if (input === 'chevron') win.landAtNewestMessage();
+    else {
+      if (input === 'wheel') win.scrollController.userScrolled();
+      else win.scrollController.dragStarted();
+      win.observePhoneTailOffset(0);
+      win.observePhoneTailOffset(0);
+    }
+    expect(advanceReadCursor).toHaveBeenCalledExactlyOnceWith(expect.any(Array), [expect.objectContaining({ id: 'msg-2' })], true);
+  } finally { act(() => tree.unmount()); }
+});
+
 it('grows visible window monotonically on live arrivals without popping index 0, compacts 200 -> 60 when idle and pinned, and resets on unmount', async () => {
   vi.useFakeTimers();
   let rows = Array.from({ length: 40 }, (_, i) => msg(i));

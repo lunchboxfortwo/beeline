@@ -88,6 +88,7 @@ export interface UseRoomSurfaceSessionResult {
   advanceReadCursor(
     chronological: readonly ChatDisplayMessage[],
     visible: readonly ChatDisplayMessage[],
+    caughtUp?: boolean,
   ): void;
   finishTargetJump(): void;
   /** Move the boundary back so this message, and everything after it, is unread. */
@@ -337,13 +338,7 @@ export function useRoomSurfaceSession({
   useLayoutEffect(() => {
     if (roomClient) readCursorRef.current?.retry();
   }, [roomClient]);
-  // A VISIT begins and ends with focus, not with the Room id. Re-arming on
-  // `channelId` alone left the advancer suspended forever once mark-unread
-  // stopped it: the reader leaves and reopens the same Room, the id never
-  // changes, and the viewport silently stops moving the boundary for good.
-  //
-  // So: arriving re-arms, leaving publishes what was seen. A debounce still
-  // holding a boundary when the visit ends is not less read for it.
+  // Focus refreshes the surface. Only deliberate navigation or catch-up rearms reads.
   useEffect(() => {
     const becameFocused = isFocused && !readVisitFocusRef.current;
     readVisitFocusRef.current = isFocused;
@@ -382,11 +377,11 @@ export function useRoomSurfaceSession({
   }, [channelId, openToken, targetMessageId, targetOpen, isFocused, roomClient, roomSurface]);
 
   const advanceReadCursor = useCallback(
-    (chronological: readonly ChatDisplayMessage[], visible: readonly ChatDisplayMessage[]) => {
+    (chronological: readonly ChatDisplayMessage[], visible: readonly ChatDisplayMessage[], caughtUp = false) => {
       readViewportRef.current = { roomId: channelIdRef.current, viewer: readCursorViewerRef.current, chronological, visible };
       if (!isFocusedRef.current || activeTarget.current.pending) return;
       if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
-      readCursorRef.current?.observe(chronological, visible);
+      readCursorRef.current?.observe(chronological, visible, caughtUp);
     },
     [],
   );

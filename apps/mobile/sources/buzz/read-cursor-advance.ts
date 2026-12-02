@@ -158,7 +158,9 @@ export class ReadCursorAdvancer {
   observe(
     chronological: readonly ChatDisplayMessage[],
     visible: readonly ChatDisplayMessage[],
+    caughtUp = false,
   ): void {
+    if (this.#suspended && caughtUp) this.resume();
     if (this.#suspended) return;
     const candidate = newestVisibleMessageId(chronological, visible);
     if (!candidate || !this.#advances(chronological, candidate)) return;

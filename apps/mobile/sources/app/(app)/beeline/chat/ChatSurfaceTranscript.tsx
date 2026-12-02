@@ -136,7 +136,8 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
     />
   </>;
 
-  return (<YStack flex={1} position="relative">
+  return (<YStack flex={1} position="relative"
+    {...(!native && { onScrollEndCapture: scrollController.userScrollEnded })}>
               {desktopTranscript ? (
                 // A plain scrollable View over real DOM — no FlatList/
                 // VirtualizedList. See `shouldFollowDesktopTail` in
