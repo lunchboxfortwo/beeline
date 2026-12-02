@@ -13,18 +13,17 @@
  * Missing or unusable bubblewrap remains a loudly reported fail-open path.
  */
 import { namesCredentialFile,pathGrantAllowsWrite } from '@beeline/api-contract/agent-grants';
-import { lstatSync,mkdirSync,readdirSync,realpathSync } from 'node:fs';
+import { lstatSync,readdirSync,realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename,dirname,isAbsolute,relative,resolve } from 'node:path';
 import type { SessionMode } from './config.js';
 import { CURSOR_HARNESS_COMMAND } from './cursor-acp-bridge.js';
 import { foreignLoginMaskPaths, type AgentKind } from './agent-command.js';
-import { preparePrivateSocketDirectorySync } from './local-socket.js';
+import { buildBwrapArgv, normalize, type WrappedCommand } from './bwrap-argv.js';
 import { bridgeSocketPath } from './session-join/bridge-socket.js';
 import { stateDir as joinedSessionStateDir } from './session-join/store.js';
 
-
-
+export { buildBwrapArgv };
 
 /** Operator switch, persisted on the runtime record and mirrored onto BodyConfig. */
 export type SandboxPolicy = 'bwrap' | 'off';
@@ -161,7 +160,7 @@ export function credentialMaskPaths(
   requiredPaths: string[] = [],
 ): MaskedPath[] {
   const required = new Set([...requiredPaths.map((path) => resolve(path)), ...REQUIRED_CREDENTIAL_MASK_PATHS.map((path) => resolve(home, path))]);
-  const candidates = [
+  const candidates = new Set([
     ...KNOWN_CREDENTIAL_MASK_PATHS.map((entry) => resolve(home, entry)),
     ...(extraPaths ?? []).map((entry) => resolve(entry)),
     // Include credential-named dotfiles without opening their contents.
@@ -170,12 +169,9 @@ export function credentialMaskPaths(
         namesCredentialFile(['read', resolve(root, name, 'entry')]))
         .map(name => resolve(root, name)); } catch { return []; }
     }),
-  ];
-  const seen = new Set<string>();
+  ]);
   const masks: MaskedPath[] = [];
   for (const path of candidates) {
-    if (seen.has(path)) continue;
-    seen.add(path);
     const info = stat(path);
     if (!info) {
       if (required.has(path)) masks.push({ path, kind: 'dir', create: true });
@@ -379,16 +375,6 @@ function isUnderTmp(path: string): boolean {
 }
 
 
-function normalize(paths: Array<string | undefined>): string[] {
-  const seen = new Set<string>();
-  for (const path of paths) {
-    if (!path) continue;
-    seen.add(resolve(path));
-  }
-  return Array.from(seen).sort();
-}
-
-
 /**
  * The exact mount table for one session. Resolve optional capabilities here;
  * private paths and credentials are applied after the read-only host root.
@@ -426,33 +412,27 @@ export function sandboxMountPlan(spec: SandboxSessionSpec): SandboxMountPlan {
     ...(spec.harnessHomeStateDirs ?? []),
     scratchAlias?.source ?? spec.tmpDir,
   ];
-  const writable = normalize(
-    spec.mode === 'edit'
-      ? [
-          spec.worktreePath,
-          spec.gitCommonDir,
-          // Overlay upper/work must share one writable mount.
-          ...(spec.dependencyLayers ?? []).map(layer => dirname(layer.upper)),
-          ...(spec.additionalWritablePaths ?? []),
-          ...harnessState,
-        ]
-      : // A Room keeps source files read-only. Its explicit capabilities are
-        // limited to harness state, agent-private paths, and release-owned
-        // generated state such as the repository's .codegraph index; callers
-        // must name each path. /tmp remains private.
-        [...(spec.additionalWritablePaths ?? []), ...harnessState],
-  );
+  // A Room keeps source files read-only. Edit sessions also mount their
+  // worktree, Git storage, and one writable parent for each overlay upper/work.
+  const writable = normalize([
+    ...(spec.mode === 'edit' ? [
+      spec.worktreePath,
+      spec.gitCommonDir,
+      ...(spec.dependencyLayers ?? []).map(layer => dirname(layer.upper)),
+    ] : []),
+    ...(spec.additionalWritablePaths ?? []),
+    ...harnessState,
+  ]);
   // Everything this session must still see through the /tmp tmpfs, minus what a
   // writable bind already restores. `tmpDir` is never restored read-only: under
   // /tmp it is already served, writably, by the private tmpfs.
-  const tmpRestores = normalize([
+  const readOnly = normalize([
     spec.cwd,
     spec.worktreePath,
     spec.gitCommonDir,
     ...(spec.harnessStateDirs ?? []),
     ...(spec.harnessHomeStateDirs ?? []),
   ]).filter((path) => isUnderTmp(path) && path !== '/tmp' && !writable.includes(path));
-  const readOnly = tmpRestores;
   const hostSocketDirs = scratchAlias
     ? normalize((spec.hostSocketPaths ?? []).map(path => path && dirname(path)))
       .filter(path => path.startsWith('/var/tmp/'))
@@ -466,72 +446,28 @@ export function sandboxMountPlan(spec: SandboxSessionSpec): SandboxMountPlan {
     : [];
   return {
     ownerPaths,
-    ...(userBus ? { userBus } : {}),
+    userBus,
     readOnly,
-    ...(spec.sealedPaths?.length ? { sealed: spec.sealedPaths } : {}),
+    sealed: spec.sealedPaths,
     writable,
-    ...(scratchAlias ? { scratchAlias } : {}),
-    ...(hostSocketDirs.length ? { hostSocketDirs } : {}),
-    ...(bridgeSockets.length ? { bridgeSockets } : {}),
-    ...(spec.dependencyLayers?.length ? { overlays: spec.dependencyLayers } : {}),
+    scratchAlias,
+    hostSocketDirs,
+    bridgeSockets,
+    overlays: spec.dependencyLayers,
     masks: [...(spec.maskPaths ?? []),
       ...[...new Set(['/run/docker.sock', '/var/run/docker.sock', ...(spec.userRuntimeDir ? [resolve(spec.userRuntimeDir, 'docker.sock')] : [])]
         .filter(path => lstatSync(path, { throwIfNoEntry: false }) &&
           !spec.grantedPaths?.some(grant => resolve(grant.path) === path)).map(path => realpathSync(path)))]
         .map(path => ({ path, kind: 'file' as const }))],
-    ...(spec.devices?.length ? { devices: normalize(spec.devices) } : {}),
+    devices: normalize(spec.devices ?? []),
   };
 }
-
-
-export interface WrappedCommand {
-  command: string;
-  args: string[];
-}
-
-
-/** Mounts each `tree upper work` triple before the unprivileged inner sandbox. */
-const OVERLAY_BOOTSTRAP = [
-  'set -eu',
-  'while [ "$1" != -- ]; do',
-  '  mount -t overlay overlay -o "lowerdir=$1,upperdir=$2,workdir=$3,userxattr" "$1"',
-  '  shift 3',
-  'done',
-  'shift',
-  'exec "$@"',
-].join('\n');
-
-/** Prepare mountpoints on namespace-only copies of their parents. */
-const MOUNTPOINT_BOOTSTRAP = [
-  'set -eu',
-  'scratch_link=$1',
-  'shift',
-  'scratch=/dev/shm/beeline-masks',
-  'mkdir "$scratch"',
-  'i=0',
-  'while [ "$1" != -- ]; do',
-  '  mkdir "$scratch/$i" "$scratch/$i/lower" "$scratch/$i/upper" "$scratch/$i/work"',
-  '  mount --bind "$1" "$scratch/$i/lower"',
-  '  mount -t overlay overlay -o "lowerdir=$scratch/$i/lower,upperdir=$scratch/$i/upper,workdir=$scratch/$i/work,userxattr" "$1"',
-  '  i=$((i + 1))',
-  '  shift',
-  'done',
-  'shift',
-  'while [ "$1" != -- ]; do mkdir -p -- "$1"; shift; done',
-  'shift',
-  'if [ -n "$scratch_link" ]; then',
-  '  if [ -L "$scratch_link" ]; then rm -- "$scratch_link"; fi',
-  '  mkdir -p -- "$scratch_link"',
-  'fi',
-  'exec "$@"',
-].join('\n');
 
 
 /** Whether a native edit reaches a writable host mount in this exact plan. */
 export function sandboxAllowsWrite(plan: SandboxMountPlan, path: string): boolean {
   const covers = (root: string) => path === resolve(root) || path.startsWith(resolve(root) === '/' ? '/' : `${resolve(root)}/`);
   let allowed = false;
-  for (const root of plan.readOnly) if (covers(root)) allowed = false;
   for (const binding of plan.ownerPaths ?? []) if (covers(binding.path)) allowed = binding.writable;
   if (plan.userBus && covers(plan.userBus)) allowed = true;
   for (const mask of plan.masks) if (covers(mask.path)) allowed = false;
@@ -543,160 +479,20 @@ export function sandboxAllowsWrite(plan: SandboxMountPlan, path: string): boolea
 }
 
 
-/**
- * Wrap `command`/`args` so they run under bwrap with `plan`'s mount table.
- *
- * Argument order is load-bearing and asserted by tests: bwrap applies mount
- * operations in the order given, so the root bind must come first and every
- * per-session mount must come after the `/tmp` tmpfs that would shadow it.
- */
-export function buildBwrapArgv(input: {
-  bwrapPath: string;
-  plan: SandboxMountPlan;
-  cwd: string;
-  command: string;
-  args?: string[];
-  nativeMaskMounts?: boolean;
-}): WrappedCommand {
-  const overlays = input.plan.overlays ?? [];
-  const scratchAlias = input.plan.scratchAlias;
-  const missingMasks = input.plan.masks.filter(mask => mask.create);
-  const mountpointParents = missingMasks.map(mask => {
-    let parent = dirname(mask.path);
-    while (!lstatSync(parent, { throwIfNoEntry: false })) parent = dirname(parent);
-    return parent;
-  });
-  // Bubblewrap follows a symlink at a bind destination. Replace the host's
-  // short scratch link with a directory in the private overlay first.
-  if (scratchAlias) mountpointParents.push(dirname(scratchAlias.path));
-  const parents = normalize(mountpointParents).filter((parent, _index, all) => !all.some(other =>
-    other !== parent && parent.startsWith(`${other}/`)));
-  // Keep the private root, /tmp and /dev mounts and the session's /proc.
-  const nativeMaskMounts = input.nativeMaskMounts && !scratchAlias && parents.every(parent =>
-    parent !== '/' && !/^\/(dev|proc|tmp)(\/|$)/.test(parent));
-  const args = [
-    // sd_bus rejects peers whose PID cannot be resolved in its namespace.
-    ...(input.plan.userBus ? [] : ['--unshare-pid']),
-    // Overlay setup needs namespace root. SETFCAP permits remapping that UID
-    // in the inner namespace, which drops all capabilities before the command.
-    ...(overlays.length
-      ? ['--unshare-user', '--uid', '0', '--gid', '0',
-          ...['CAP_SYS_ADMIN', 'CAP_DAC_OVERRIDE', 'CAP_SETFCAP'].flatMap(cap => ['--cap-add', cap])]
-      : []),
-    '--ro-bind',
-    '/',
-    '/',
-    '--dev',
-    '/dev',
-  ];
-  // `--dev-bind-try`: a host without the node still spawns the session.
-  for (const device of new Set(input.plan.devices ?? [])) {
-    args.push('--dev-bind-try', device, device);
-  }
-  args.push('--proc', '/proc', '--tmpfs', '/tmp');
-  for (const path of input.plan.readOnly) args.push('--ro-bind', path, path);
-  if (nativeMaskMounts) {
-    for (const parent of parents) args.push('--overlay-src', parent, '--tmp-overlay', parent);
-  }
-  const bridgeSocketDirs = (input.plan.bridgeSockets ?? []).flatMap(({ path, fallback }) => {
-    const directory = dirname(path);
-    if (!directory.startsWith('/var/tmp/')) return [];
-    // The bridge can start later. Bind the directory now so the socket it
-    // creates on the host appears inside the sandbox on the original inode.
-    try {
-      if (fallback) preparePrivateSocketDirectorySync(path);
-      return [directory];
-    } catch { return []; } // An unavailable optional socket must not prevent sandbox startup.
-  });
-  const hostSocketDirs = normalize([...(input.plan.hostSocketDirs ?? []), ...bridgeSocketDirs]);
-  for (const path of hostSocketDirs) args.push('--ro-bind-try', path, path);
-  for (const binding of input.plan.ownerPaths ?? [])
-    args.push(binding.writable ? '--bind-try' : '--ro-bind-try', binding.path, binding.path);
-  if (input.plan.userBus) {
-    args.push('--bind', input.plan.userBus, input.plan.userBus,
-      '--setenv', 'XDG_RUNTIME_DIR', input.plan.userBus,
-      '--setenv', 'DBUS_SESSION_BUS_ADDRESS', `unix:path=${input.plan.userBus}/bus`);
-  }
-  // Credential masks: applied after the ro-bind they override and before the
-  // writable binds a deliberate harness-state bind would win with. A masked
-  // DIRECTORY becomes an empty writable tmpfs (tools may write into nothing);
-  // a masked FILE becomes /dev/null (readable, empty).
-  for (const mask of input.plan.masks) {
-    if (mask.kind === 'dir') {
-      if (mask.create) args.push('--dir', mask.path);
-      args.push('--tmpfs', mask.path);
-    } else args.push('--ro-bind', '/dev/null', mask.path);
-  }
-  // Only the empty masks and explicit writable binds should remain writable.
-  if (nativeMaskMounts) {
-    for (const parent of parents) args.push('--remount-ro', parent);
-  }
-  // Optional harness roots may be absent.
-  for (const path of input.plan.writable) args.push('--bind-try', path, path);
-  if (scratchAlias) args.push('--bind', scratchAlias.source, scratchAlias.path);
-  for (const path of input.plan.sealed ?? []) args.push('--ro-bind', path, path);
-  args.push('--chdir', input.cwd);
-  // The sandbox must not outlive the daemon that owns the session.
-  args.push('--die-with-parent');
-  if (overlays.length) {
-    for (const layer of overlays) for (const dir of [layer.upper, layer.work]) mkdirSync(dir, { recursive: true, mode: 0o700 });
-    // Rebind the already-private /dev with device access in the inner mount
-    // namespace; an ordinary bind makes child-process stdio fail with EACCES.
-    args.push('--', 'sh', '-c', OVERLAY_BOOTSTRAP, 'beeline-dependency-layers',
-      ...overlays.flatMap(layer => [layer.tree, layer.upper, layer.work]), '--',
-      input.bwrapPath, '--unshare-user', '--uid', String(process.getuid!()), '--gid', String(process.getgid!()),
-      '--cap-drop', 'ALL', '--bind', '/', '/', '--dev-bind', '/dev', '/dev', '--', input.command, ...(input.args ?? []));
-  } else {
-    args.push('--', input.command, ...(input.args ?? []));
-  }
-  if (!parents.length || nativeMaskMounts) return { command: input.bwrapPath, args };
-  // Writable grants and private state must bind the host inode, rather than
-  // writing into the temporary overlay. /dev is replaced by the inner bwrap,
-  // hiding these original-parent aliases before the agent starts.
-  // Read-only restores keep the overlay's namespace-only mask mountpoints.
-  // Helper socket directories must keep their original inodes for connection.
-  for (let i = 0; i < args.length && args[i] !== '--'; i++) {
-    const flag = args[i]!;
-    const source = args[i + 1]!;
-    if (!['--bind', '--bind-try', '--dev-bind-try'].includes(flag) &&
-        !(flag === '--ro-bind-try' && hostSocketDirs.includes(source))) continue;
-    const parentIndex = parents.findIndex(parent => source === parent || source.startsWith(`${parent}/`));
-    if (parentIndex !== -1) args[i + 1] = `/dev/shm/beeline-masks/${parentIndex}/lower${source.slice(parents[parentIndex]!.length)}`;
-    i += 2;
-  }
-  // The inner root bind makes these temporary overlays read-only before any
-  // agent code runs. Lower directories remain live, including native Cursor
-  // logins created after startup; mkdir never touches a host credential path.
-  // Inherit /proc here. --proc adds read-only submounts which become locked
-  // across the inner user namespace; Linux then refuses its fresh PID procfs
-  // as more revealing. The inner sandbox still owns --proc and PID isolation.
-  return { command: input.bwrapPath, args: [
-    '--unshare-user', '--uid', '0', '--gid', '0',
-    ...['CAP_SYS_ADMIN', 'CAP_DAC_OVERRIDE', 'CAP_SETFCAP'].flatMap(cap => ['--cap-add', cap]),
-    '--bind', '/', '/', '--dev-bind', '/dev', '/dev', '--tmpfs', '/dev/shm',
-    '--die-with-parent', '--', 'sh', '-c', MOUNTPOINT_BOOTSTRAP, 'beeline-mountpoints',
-    scratchAlias?.path ?? '', ...parents, '--', ...missingMasks.map(mask => mask.path), '--', input.bwrapPath,
-    ...(overlays.length ? [] : ['--unshare-user', '--uid', String(process.getuid!()), '--gid', String(process.getgid!()), '--cap-drop', 'ALL']),
-    ...args,
-  ] };
-}
-
-
 /** Convenience: plan + argv in one call. Returns the bare command when disabled. */
 export function wrapAgentCommand(input: {
   bwrapPath?: string;
   spec: SandboxSessionSpec;
   command: string;
   args?: string[];
-  nativeMaskMounts?: boolean;
 }): WrappedCommand {
-  if (!input.bwrapPath) return { command: input.command, args: [...(input.args ?? [])] };
+  const { bwrapPath, spec, command, args } = input;
+  if (!bwrapPath) return { command, args: [...(args ?? [])] };
   return buildBwrapArgv({
-    bwrapPath: input.bwrapPath,
-    plan: sandboxMountPlan(input.spec),
-    cwd: input.spec.cwd,
-    command: input.command,
-    args: input.args,
-    nativeMaskMounts: input.nativeMaskMounts,
+    bwrapPath,
+    plan: sandboxMountPlan(spec),
+    cwd: spec.cwd,
+    command,
+    args,
   });
 }
