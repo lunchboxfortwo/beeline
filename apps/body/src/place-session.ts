@@ -15,13 +15,11 @@ import {
 } from './acp.js';
 import { agentCommandCatalogPublisher } from './agent-command-catalog.js';
 import { AntigravityScheduleGuardError } from './antigravity-acp.js';
-import { writePrivateFileAtomically } from './atomic-private-file.js';
 import { deliverAttachments } from './attachment-delivery.js';
 import { agentGitIdentityEnv } from './agent-git-identity.js';
 import {
   harnessLoginWritablePaths,
   harnessStateDirsFromEnv,
-  hostImportedMcpDeclarations,
   prepareRoomAgentCredentials,
 } from './agent-home.js';
 import { machineCliProxy, machineCliProxyEndpoint } from './cliproxy.js';
@@ -42,21 +40,24 @@ import type { DaemonApiClient } from './daemon-api-client.js';
 import type { GrantRunnerEndpoint, GrantRunnerRoom } from './grant-runner.js';
 import { harnessNativeIo, roomShellCapability } from './harness-capabilities.js';
 import { postChangedAgentUsage } from './helper-usage-binding.js';
-import { grantedHostRouteWires, grantedSquireHostRouteNames } from './host-mcp-route.js';
 import { CODE_OWNED_HOST_MCP_NAMES } from './mcp-route-class.js';
 import { agentArgsWithModelSelection } from './model-config.js';
 import { agentOpenRouterKey } from './openrouter-key-usage.js';
 import { installOwnedModelProvider } from './owned-model-install.js';
 import { installPiMcpBridge } from './pi-mcp-bridge.js';
 import {
-  piProvisionedDigest, prepareGitHubLaunchers as installGitHubLaunchers,
-  prepareOptionalHome, refreshFeatureBranch as syncFeatureBranch,
-  refreshPiRuntimeOnWake, type PlaceHomeInput,
+  createPlaceSquireRelay,
+  piProvisionedDigestSync,
+  placeHostRouteWires,
+  prepareGitHubLaunchers as installGitHubLaunchers,
+  prepareOptionalHome,
+  refreshFeatureBranch as syncFeatureBranch,
+  refreshPiRuntimeOnWake,
+  type PlaceHomeInput,
 } from './place-session-home.js';
 import { itemPrompt, memberTasks, memberThreads, offlineBatchPrompt } from './place-prompt.js';
 import type { PromptSurface } from './prompt-assembly.js';
 import { SessionRules, type BriefFreeContext } from './session-rules.js';
-import { resourceCallFacts } from './resource-mcp-facade.js';
 import { roomPermissionDecision, unsandboxedPermissionDecision } from './room-permissions.js';
 import { beelineAgentMcpServer, readOnlyMcpServer } from './room-session.js';
 import { LiveTurnSteps } from './live-turn-steps.js';
@@ -72,7 +73,7 @@ import {
   switchLiveModel,
   type RunningModelReport,
 } from './session-running-model.js';
-import { SquireTaskRelay } from './squire-task-relay.js';
+import type { SquireTaskRelay } from './squire-task-relay.js';
 import { CLIPROXY_SIGNED_OUT } from './turn-failure-reason.js';
 import { AgentTurnStream, durableReplyText } from './turn-stream.js';
 import { WarmTranscript } from './warm-transcript.js';
@@ -190,48 +191,12 @@ export class PlaceSession {
     });
     this.running = new RunningModelReporter(options.api, options.agent.publicKey);
     this.warm = new WarmTranscript({ path: resolve(root, 'agent-home', 'warm-transcript.json') });
-    const api = options.api;
-    const roomId = options.placeId;
-    const logged = (label: string) => (error: unknown) => console.error(`[body] ${label}:`, error);
-    this.squireRelay = new SquireTaskRelay(
-      options.agent.publicKey,
-      roomId,
-      async (call) =>
-        (
-          await api.execute('authorizeResourceCall', {
-            roomId: call.roomId,
-            requestId: call.requestId,
-            target: 'squire',
-            ...resourceCallFacts({ method: 'tools/call', params: { name: call.tool } }),
-          })
-        ).allowed === true,
-      options.config.operatorHome ?? homedir(),
-      undefined,
-      (decision) => {
-        void api
-          .execute('postSquireApprovalDecision', { roomId, ...decision })
-          .catch(logged('Squire approval decision not published'));
-      },
-      (sessionId) => {
-        void api
-          .execute('endComputerSession', { roomId, sessionId })
-          .catch(logged('Squire session end not published'));
-      },
-      async (lease) => (await api.execute('refreshComputerSession', { roomId, ...lease })).live,
-      (url, siteUrl) => {
-        void api
-          .execute('forgetSquireSignIn', { url, ...(siteUrl ? { siteUrl } : {}) })
-          .catch(logged('Squire sign-in removal failed'));
-      },
-      async (service) =>
-        (await api.execute('readAgentWorkbench', { roomId })).apps?.find(
-          (app) =>
-            app.appKey === service.trim().toLowerCase() &&
-            app.transport === 'squire-api' &&
-            app.status === 'connected',
-        )?.connectionReference,
-      () => api.refreshMachineVault(),
-    );
+    this.squireRelay = createPlaceSquireRelay({
+      agentPublicKey: options.agent.publicKey,
+      roomId: options.placeId,
+      api: options.api,
+      operatorHome: options.config.operatorHome,
+    });
   }
 
   /** What run_granted_command needs from this place. */
@@ -377,7 +342,7 @@ export class PlaceSession {
       this.operatorAgent = item.operatorAgent === true;
     }
     try {
-      if (this.alive && !this.stale && (await refreshPiRuntimeOnWake(this.homeInput(), this.piProvisionedDigest, item?.modelSelection?.model))) this.stale = true;
+      await this.refreshPiRuntime(item);
       if (!this.alive || this.stale) await this.startFresh();
       signal.throwIfAborted();
       await this.prepareGitHubLaunchers();
@@ -575,25 +540,16 @@ export class PlaceSession {
     if (codegraph) servers.push(codegraph);
     // Operator-imported host MCP servers join as routes; the resource façade
     // authorizes every call. Squire has its own registry-mcp:squire route.
-    const hostDeclarations = hostImportedMcpDeclarations({
-      operatorHome,
-      agentKind: config.agentKind,
-    });
-    const squireRoutes = grantedSquireHostRouteNames(
-      Object.keys(hostDeclarations),
-      hostDeclarations,
-    );
-    const hostRoutes = Object.keys(hostDeclarations).filter((name) => !squireRoutes.includes(name));
-    if (hostRoutes.length) {
-      const resourceAuth = {
+    servers.push(
+      ...placeHostRouteWires({
+        operatorHome,
+        agentKind: config.agentKind,
         placeId,
-        ...(this.options.resetId ? { resetId: this.options.resetId } : {}),
-        ...(this.options.grantRunnerFile ? { grantRunnerFile: this.options.grantRunnerFile } : {}),
-      };
-      void writePrivateFileAtomically(this.resourceAuthPath, JSON.stringify(resourceAuth))
-        .catch(error => console.warn('[body] resource authorization file could not be written:', error));
-      servers.push(...grantedHostRouteWires(hostRoutes, operatorHome, hostDeclarations, this.resourceAuthPath));
-    }
+        resetId: this.options.resetId,
+        grantRunnerFile: this.options.grantRunnerFile,
+        resourceAuthPath: this.resourceAuthPath,
+      }),
+    );
     const sessionServers = sessionNewMcpServers<McpServerWire>(harnessLabel, servers, []);
     if (agentEnv.BEELINE_FREE_AGENT_MODEL_TOKEN) {
       agentEnv.BEELINE_MODEL_ROOM_ID = placeId;
@@ -604,7 +560,7 @@ export class PlaceSession {
       piHome: agentEnv.PI_CODING_AGENT_DIR,
       servers,
     });
-    this.piProvisionedDigest = await piProvisionedDigest(this.homeInput());
+    this.piProvisionedDigest = piProvisionedDigestSync(this.homeInput());
     const mountedServers = servers.map((server) => server.name);
     const hostServers = [...CODE_OWNED_HOST_MCP_NAMES];
     const plan = sandboxed ? sandboxMountPlan(sandboxSpec) : undefined;
@@ -781,6 +737,23 @@ export class PlaceSession {
     return installGitHubLaunchers(this.homeInput());
   }
 
+  /** Refresh Pi runtime files on a warm idle wake; recycle `pi-acp` if bytes changed. */
+  private async refreshPiRuntime(item?: AgentCommand): Promise<void> {
+    if (!this.alive || this.stale) return;
+    const changed = await refreshPiRuntimeOnWake(
+      this.homeInput(),
+      this.piProvisionedDigest,
+      item?.modelSelection?.model,
+    );
+    if (!changed) return;
+    if (item) {
+      this.queuedSelection(item);
+      this.operatorAgent = item.operatorAgent === true;
+    }
+    await this.startFresh();
+    await this.prepareGitHubLaunchers();
+  }
+
   /**
    * Each queue item names the server's current brief revision. When the cached
    * brief is older, read it before this turn so its rules follow the new brief;
@@ -815,7 +788,7 @@ export class PlaceSession {
     batch: readonly AgentCommand[] = [],
     invocation?: AgentInvocation,
   ): Promise<Answer> {
-    if (this.alive && (await refreshPiRuntimeOnWake(this.homeInput(), this.piProvisionedDigest, item.modelSelection?.model))) { this.stale = true; await this.start(item); }
+    await this.refreshPiRuntime(item);
     // start() ran first; a session that died since fails its prompt.
     const client = this.client!;
     const sessionId = this.sessionId!;

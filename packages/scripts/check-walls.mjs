@@ -210,6 +210,10 @@ const SESSION_OPERATIONS = new Set(['this.repairCredentialLinks', 'this.startFre
   // message 13224922): when the queued turn names a newer brief revision, the
   // brief is read before the prompt so its thread rules apply to that turn.
   'this.readChangedBrief',
+  // Owner-approved (lunchboxfortwo, 2 Dec 2026, #grunt, message e169e799):
+  // refresh Pi extensions, models.json, and settings.json on every warm wake
+  // and recycle an idle pi-acp process only when provisioned bytes changed.
+  'this.refreshPiRuntime',
   // Final history drains the protocol writes already emitted during the session.
   'liveSteps.remaining']);
 

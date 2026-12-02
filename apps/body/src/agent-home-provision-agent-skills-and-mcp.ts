@@ -1,4 +1,4 @@
-import { piRoomSettings } from './pi-retry-settings.js';
+import { provisionPiSettings } from './pi-retry-settings.js';
 /**
  * Per-room-instance harness state directories.
  *
@@ -45,11 +45,11 @@ import { piRoomSettings } from './pi-retry-settings.js';
  * Pi uses `PI_CODING_AGENT_DIR` and the isolated `$HOME`, preventing its
  * otherwise-implicit reads from the operator's `~/.pi` and `~/.agents` trees.
  */
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink } from 'node:fs/promises';
+import { lstat, mkdir, realpath, rename, rm, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
@@ -78,7 +78,6 @@ import {
 } from './agent-home.js';
 import { BEELINE_ONBOARDING_SKILL_NAME, beelineManagedSkills } from './beeline-skill.js';
 import { piCliProxyProviders } from './cliproxy.js';
-import { PI_MCP_BRIDGE_FILENAME } from './pi-mcp-bridge.js';
 import { CODEGRAPH_MCP_SERVER_NAME } from './codegraph.js';
 import { DRAW_AVATAR_SKILL_NAME, drawAvatarSkillMarkdown } from './draw-avatar-skill.js';
 import {
@@ -303,190 +302,6 @@ export async function provisionAgentSkillsAndMcp(
   }
 }
 
-async function provisionPiSettings(root: string, selectedModel?: string): Promise<void> {
-  const settings = piRoomSettings({ model: selectedModel });
-  await writeIsolatedHarnessFile(
-    resolve(root, 'pi', 'settings.json'),
-    `${JSON.stringify(settings, null, 2)}\n`,
-  );
-}
-
-/**
- * Provision the Pi files that `pi-acp` reads at startup (`models.json`,
- * `settings.json`, and user `extensions/`). Shared by cold start and warm wake
- * refreshes so both paths produce identical on-disk state.
- */
-export async function provisionPiRuntimeFiles(input: {
-  root: string;
-  operatorHome: string;
-  failClosed?: boolean;
-  selectedModel?: string;
-  cliProxy?: RoomAgentHomeInput['cliProxy'];
-  agentEnv?: Record<string, string>;
-}): Promise<void> {
-  await provisionPiCustomModelConfig(
-    input.root,
-    input.operatorHome,
-    input.failClosed ?? true,
-    undefined,
-    input.cliProxy,
-    input.agentEnv ?? {},
-  );
-  await provisionPiSettings(input.root, input.selectedModel);
-  // Pi loads extensions when it starts, so they must be in place before ACP.
-  await provisionPiUserExtensions(input.root, input.operatorHome, false);
-}
-
-/**
- * Deterministic SHA-256 digest of the provisioned Pi files that `pi-acp` loads
- * only at startup (`models.json`, `settings.json`, and `extensions/`).
- */
-export async function digestPiProvisionedState(root: string): Promise<string> {
-  const hash = createHash('sha256');
-  const piDir = resolve(root, 'pi');
-  const hashFile = async (label: string, path: string) => {
-    const stats = await lstat(path).catch(() => undefined);
-    if (!stats) {
-      hash.update(`missing:${label}\0`);
-      return;
-    }
-    if (stats.isSymbolicLink() || !stats.isFile()) {
-      hash.update(`other:${label}\0`);
-      return;
-    }
-    const bytes = await readFile(path);
-    hash.update(`file:${label}:${bytes.length}\0`);
-    hash.update(bytes);
-    hash.update('\0');
-  };
-  await hashFile('models.json', resolve(piDir, PI_CUSTOM_MODEL_CONFIG.target));
-  await hashFile('settings.json', resolve(piDir, 'settings.json'));
-
-  const walk = async (dir: string, prefix: string) => {
-    const stats = await lstat(dir).catch(() => undefined);
-    if (!stats || !stats.isDirectory() || stats.isSymbolicLink()) return;
-    const names = (await readdir(dir)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    for (const name of names) {
-      const full = resolve(dir, name);
-      const rel = prefix ? `${prefix}/${name}` : name;
-      const entryStats = await lstat(full).catch(() => undefined);
-      if (!entryStats || entryStats.isSymbolicLink()) {
-        hash.update(`other:extensions/${rel}\0`);
-        continue;
-      }
-      if (entryStats.isDirectory()) {
-        hash.update(`dir:extensions/${rel}\0`);
-        await walk(full, rel);
-      } else if (entryStats.isFile()) {
-        const bytes = await readFile(full);
-        hash.update(`file:extensions/${rel}:${bytes.length}\0`);
-        hash.update(bytes);
-        hash.update('\0');
-      }
-    }
-  };
-  await walk(resolve(piDir, 'extensions'), '');
-  return hash.digest('hex');
-}
-
-/** Extension files Beeline writes itself; a user entry with one of these names is skipped. */
-// A function, not a module-level set: pi-mcp-bridge imports this module back.
-const beelinePiExtensionNames = () =>
-  new Set([PI_MCP_BRIDGE_FILENAME, 'beeline-owned-model.js', 'beeline-turn-budget.js']);
-/** Names this provisioner copied last time, kept outside the extensions folder. */
-const PI_USER_EXTENSION_MANIFEST = 'beeline-user-extensions.json';
-const GRUNT_MANAGED_EXTENSION_NAME = 'grunt-session.js';
-const GRUNT_MANAGED_EXTENSION_HEADER = '// Managed by Grunt:';
-
-async function isManagedGruntExtensionFile(path: string): Promise<boolean> {
-  const stats = await lstat(path).catch(() => undefined);
-  if (!stats || !stats.isFile() || stats.isSymbolicLink()) return false;
-  const body = await readFile(path, 'utf8').catch(() => '');
-  return body.startsWith(GRUNT_MANAGED_EXTENSION_HEADER);
-}
-
-function plainEntryName(name: unknown): name is string {
-  return typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && basename(name) === name;
-}
-
-async function readCopiedPiExtensions(path: string): Promise<string[]> {
-  try {
-    const parsed = JSON.parse(await readFile(path, 'utf8')) as unknown;
-    return Array.isArray(parsed) ? parsed.filter(plainEntryName) : [];
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Copy the user's own Pi extensions (~/.pi/agent/extensions) into the isolated
- * Pi home so their tools load in Beeline chats. Beeline's own extension files
- * win on a name clash, and so does any extension already in the room that this
- * provisioner did not copy. Copies from an earlier activation are removed
- * first, so a deleted user extension stops loading.
- */
-async function provisionPiUserExtensions(
-  root: string,
-  operatorHome: string,
-  failClosed: boolean,
-): Promise<void> {
-  const source = resolve(operatorHome, '.pi', 'agent', 'extensions');
-  const target = resolve(root, 'pi', 'extensions');
-  const manifest = resolve(root, 'pi', PI_USER_EXTENSION_MANIFEST);
-  try {
-    await mkdir(target, { recursive: true, mode: 0o700 });
-    await assertRealContainedDirectory(target, root);
-    for (const name of await readCopiedPiExtensions(manifest))
-      await rm(resolve(target, name), { recursive: true, force: true });
-    const sourceStats = await lstat(source).catch(() => undefined);
-    const entries =
-      sourceStats?.isDirectory() && !sourceStats.isSymbolicLink()
-        ? await readdir(source, { withFileTypes: true })
-        : [];
-    const roomLocal = new Set(await readdir(target));
-    // An unmanifested Grunt-managed `grunt-session.js` in a room must still
-    // receive operator updates instead of staying pinned as room-local forever.
-    if (
-      roomLocal.has(GRUNT_MANAGED_EXTENSION_NAME) &&
-      entries.some((entry) => entry.name === GRUNT_MANAGED_EXTENSION_NAME && entry.isFile()) &&
-      (await isManagedGruntExtensionFile(resolve(target, GRUNT_MANAGED_EXTENSION_NAME)))
-    ) {
-      roomLocal.delete(GRUNT_MANAGED_EXTENSION_NAME);
-    }
-    const reserved = beelinePiExtensionNames();
-    const candidates = entries.filter(
-      (entry) =>
-        (entry.isFile() || entry.isDirectory()) &&
-        !entry.name.startsWith('.') &&
-        !reserved.has(entry.name) &&
-        !roomLocal.has(entry.name),
-    );
-    // Claim every name before copying, so a copy that fails or is cut short
-    // is still pruned and retried on the next start instead of looking room-local.
-    await writeIsolatedHarnessFile(
-      manifest,
-      `${JSON.stringify(candidates.map((entry) => entry.name))}\n`,
-    );
-    const failures: unknown[] = [];
-    for (const entry of candidates) {
-      const from = resolve(source, entry.name);
-      const to = resolve(target, entry.name);
-      try {
-        if (entry.isFile()) await writeIsolatedHarnessFile(to, await readFile(from, 'utf8'));
-        else await copySafeSkillTree(from, to, from);
-      } catch (error) {
-        await rm(to, { recursive: true, force: true });
-        failures.push(error);
-        console.warn(`[body] pi user extension ${entry.name} was not copied:`, error);
-      }
-    }
-    if (failures.length && failClosed) throw failures[0];
-  } catch (error) {
-    if (failClosed) throw error;
-    console.warn('[body] pi user extension provisioning failed:', error);
-  }
-}
-
 export function appliesToHarness(selected: AgentKind | undefined, harness: AgentKind): boolean {
   return !selected || selected === harness;
 }
@@ -567,7 +382,7 @@ export async function applyGrantedHostRoutes(
   }
 }
 
-async function provisionPiCustomModelConfig(
+export async function provisionPiCustomModelConfig(
   root: string,
   operatorHome: string,
   failClosed: boolean,

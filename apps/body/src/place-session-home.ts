@@ -1,19 +1,21 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import type { McpServerWire } from './acp.js';
 import { agentBehavior } from './agent-command.js';
-import {
-  digestPiProvisionedState,
-  provisionPiRuntimeFiles,
-} from './agent-home-provision-agent-skills-and-mcp.js';
-import { prepareRoomAgentHome } from './agent-home.js';
+import { hostImportedMcpDeclarations, prepareRoomAgentHome } from './agent-home.js';
+import { writePrivateFileAtomically } from './atomic-private-file.js';
 import { machineCliProxyEndpoint } from './cliproxy.js';
 import type { BodyConfig } from './config.js';
 import { syncCornerBranch } from './corner-branch-sync.js';
 import { installCornerGitHubWrappers } from './corner-github-auth.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
+import { grantedHostRouteWires, grantedSquireHostRouteNames } from './host-mcp-route.js';
 import { openRouterRoutingInput } from './openrouter-routing.js';
+import { digestPiProvisionedStateSync, provisionPiRuntimeFiles } from './pi-retry-settings.js';
+import { resourceCallFacts } from './resource-mcp-facade.js';
 import type { SessionResources } from './session-resources.js';
+import { SquireTaskRelay } from './squire-task-relay.js';
 import { runOwnedFile } from './wait.js';
 import { githubGitEnv } from './workspace-checkout.js';
 
@@ -56,12 +58,12 @@ export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> 
 }
 
 /** SHA-256 digest of the provisioned Pi startup files (`models.json`, `settings.json`, `extensions/`). */
-export async function piProvisionedDigest(input: PlaceHomeInput): Promise<string | undefined> {
+export function piProvisionedDigestSync(input: PlaceHomeInput): string | undefined {
   const homeRoot = input.privateHomeRoot();
   if (!homeRoot || agentBehavior(input.config.agentKind).hostedModelConfig !== 'model-file') {
     return undefined;
   }
-  return digestPiProvisionedState(homeRoot);
+  return digestPiProvisionedStateSync(homeRoot);
 }
 
 /**
@@ -89,8 +91,90 @@ export async function refreshPiRuntimeOnWake(
     cliProxy: machineCliProxyEndpoint(),
     agentEnv: input.config.agentEnv,
   });
-  const nextDigest = await digestPiProvisionedState(homeRoot);
+  const nextDigest = digestPiProvisionedStateSync(homeRoot);
   return previousDigest !== undefined && nextDigest !== previousDigest;
+}
+
+/** Build operator-imported host MCP route wires and persist their resource auth record. */
+export function placeHostRouteWires(input: {
+  operatorHome: string;
+  agentKind: BodyConfig['agentKind'];
+  placeId: string;
+  resetId?: string;
+  grantRunnerFile?: string;
+  resourceAuthPath: string;
+}): McpServerWire[] {
+  const hostDeclarations = hostImportedMcpDeclarations({
+    operatorHome: input.operatorHome,
+    agentKind: input.agentKind,
+  });
+  const squireRoutes = grantedSquireHostRouteNames(Object.keys(hostDeclarations), hostDeclarations);
+  const hostRoutes = Object.keys(hostDeclarations).filter((name) => !squireRoutes.includes(name));
+  if (!hostRoutes.length) return [];
+  const resourceAuth = {
+    placeId: input.placeId,
+    ...(input.resetId ? { resetId: input.resetId } : {}),
+    ...(input.grantRunnerFile ? { grantRunnerFile: input.grantRunnerFile } : {}),
+  };
+  void writePrivateFileAtomically(input.resourceAuthPath, JSON.stringify(resourceAuth)).catch(
+    (error) => console.warn('[body] resource authorization file could not be written:', error),
+  );
+  return grantedHostRouteWires(
+    hostRoutes,
+    input.operatorHome,
+    hostDeclarations,
+    input.resourceAuthPath,
+  );
+}
+
+/** Wire Squire approval, session lifecycle, and vault lookups for one place. */
+export function createPlaceSquireRelay(input: {
+  agentPublicKey: string;
+  roomId: string;
+  api: DaemonApiClient;
+  operatorHome?: string;
+}): SquireTaskRelay {
+  const { api, roomId } = input;
+  const logged = (label: string) => (error: unknown) => console.error(`[body] ${label}:`, error);
+  return new SquireTaskRelay(
+    input.agentPublicKey,
+    roomId,
+    async (call) =>
+      (
+        await api.execute('authorizeResourceCall', {
+          roomId: call.roomId,
+          requestId: call.requestId,
+          target: 'squire',
+          ...resourceCallFacts({ method: 'tools/call', params: { name: call.tool } }),
+        })
+      ).allowed === true,
+    input.operatorHome ?? homedir(),
+    undefined,
+    (decision) => {
+      void api
+        .execute('postSquireApprovalDecision', { roomId, ...decision })
+        .catch(logged('Squire approval decision not published'));
+    },
+    (sessionId) => {
+      void api
+        .execute('endComputerSession', { roomId, sessionId })
+        .catch(logged('Squire session end not published'));
+    },
+    async (lease) => (await api.execute('refreshComputerSession', { roomId, ...lease })).live,
+    (url, siteUrl) => {
+      void api
+        .execute('forgetSquireSignIn', { url, ...(siteUrl ? { siteUrl } : {}) })
+        .catch(logged('Squire sign-in removal failed'));
+    },
+    async (service) =>
+      (await api.execute('readAgentWorkbench', { roomId })).apps?.find(
+        (app) =>
+          app.appKey === service.trim().toLowerCase() &&
+          app.transport === 'squire-api' &&
+          app.status === 'connected',
+      )?.connectionReference,
+    () => api.refreshMachineVault(),
+  );
 }
 
 const cachedBinaryPaths = new Map<string, Promise<string | undefined>>();
