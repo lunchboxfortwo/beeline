@@ -82,7 +82,7 @@ function tupleItems(expr: string): string[] | null {
   if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return null;
   const inner = unwrapTriggerCondition(trimmed);
   if (inner === trimmed) return null;
-  return topLevelParts(inner).map((item) => item.trim());
+  return topLevelParts(inner);
 }
 
 /** Normalize an atomic predicate from a trigger WHEN clause to match pg_get_triggerdef output. */
@@ -90,8 +90,7 @@ function normalizeAtomicPredicate(raw: string): string {
   // Strip only PostgreSQL's implicit ::text cast on string literals so explicit
   // type casts (for example ::numeric vs ::real) still trigger replacement.
   const uncast = transformUnquotedSql(
-    raw.replace(/'(?:[^']|'')*'(?:::text\b(?!\[\]))?/gi, (match) =>
-      match.endsWith("'") ? match : match.slice(0, match.lastIndexOf("'") + 1)),
+    raw.replace(/('(?:[^']|'')*')(?:::text\b(?!\[\]))?/gi, '$1'),
     (chunk) => chunk.replace(/\s+/g, ' '),
   ).trim();
   const distinctParts = topLevelParts(uncast, 'IS DISTINCT FROM');
@@ -124,26 +123,13 @@ function normalizeAtomicPredicate(raw: string): string {
 export function normalizePredicate(raw: string): string {
   const text = unwrapTriggerCondition(raw);
   const orParts = topLevelParts(text, 'OR');
-  if (orParts.length > 1) {
-    const flattened: string[] = [];
-    for (const part of orParts) {
-      const normalized = normalizePredicate(part);
-      for (const sub of topLevelParts(normalized, 'OR')) flattened.push(sub);
-    }
-    return flattened.join(' OR ');
-  }
+  if (orParts.length > 1) return orParts.map(normalizePredicate).join(' OR ');
   const andParts = topLevelParts(text, 'AND');
   if (andParts.length > 1) {
-    const flattened: string[] = [];
-    for (const part of andParts) {
+    return andParts.map(part => {
       const normalized = normalizePredicate(part);
-      if (topLevelParts(normalized, 'OR').length > 1) {
-        flattened.push(`(${normalized})`);
-      } else {
-        for (const sub of topLevelParts(normalized, 'AND')) flattened.push(sub);
-      }
-    }
-    return flattened.join(' AND ');
+      return topLevelParts(normalized, 'OR').length > 1 ? `(${normalized})` : normalized;
+    }).join(' AND ');
   }
   const negated = /^NOT\s*(\([\s\S]*\))$/i.exec(text);
   if (negated && unwrapTriggerCondition(negated[1]!) !== negated[1])
