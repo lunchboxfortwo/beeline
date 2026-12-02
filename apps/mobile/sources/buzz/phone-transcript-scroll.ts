@@ -133,6 +133,7 @@ export function createPhoneTranscriptScrollMachine(options: {
   rows: () => readonly ChatDisplayMessage[];
   hostIds: () => ReadonlyMap<string, string>;
   canScrollTo?: (destination: TranscriptRowDestination, index: number) => boolean;
+  onInterruptedJump?: () => void;
   onLanded: (destination: TranscriptRowDestination, rowId: string) => void;
 }): PhoneTranscriptScrollMachine {
   const opening = createPhoneOpeningLandingMachine();
@@ -158,6 +159,9 @@ export function createPhoneTranscriptScrollMachine(options: {
         : hostRowIndex(rows, options.hostIds(), destination.messageId),
     canScrollTo: options.canScrollTo,
     onLanded: options.onLanded,
+    onCancelled: (destination, reason) => {
+      if (reason === 'drag' && destination.kind === 'message' && destination.jump) options.onInterruptedJump?.();
+    },
     holdsLanding: (destination) =>
       destination.kind === 'firstUnread' || (destination.kind === 'message' && destination.jump),
   });
@@ -228,6 +232,7 @@ export type SharedTranscriptScrollOptions = {
   jumpToTranscriptMessage: (messageId: string) => void;
   loadLatestTranscriptMessages: () => void;
   loadOlderTranscriptMessages: () => void;
+  finishTargetJump?: () => void;
   endTranscriptJump?: () => void;
   fillTranscript?: (visibleCount: number) => void;
   liveDraftStore: { subscribeCommit(listener: () => void): () => void };
@@ -320,6 +325,8 @@ export function usePhoneTranscriptScroll(
   const internalHandledRef = useRef<string | null>(null);
   const handledNotificationAnchorRef = externalHandledNotificationAnchorRef ?? internalHandledRef;
 
+  const finishTargetRef = useRef(opts.finishTargetJump);
+  finishTargetRef.current = opts.finishTargetJump;
   const flashRef = useRef(raiseSourceLandingFlash);
   flashRef.current = raiseSourceLandingFlash;
 
@@ -331,6 +338,7 @@ export function usePhoneTranscriptScroll(
       contentHeightRef: phoneContentHeightRef,
       rows: () => transcriptMessagesRef.current,
       hostIds: () => transcriptHostIdsRef.current,
+      onInterruptedJump: () => finishTargetRef.current?.(),
       onLanded: (destination, rowId) => {
         if (destination.kind === 'message' && destination.jump) flashRef.current?.(rowId);
       },
@@ -343,8 +351,9 @@ export function usePhoneTranscriptScroll(
     if (!enabled) return null;
     if (!messageAnchorId) return { kind: 'tail' };
     const index = hostRowIndex(transcriptMessages, transcriptHostIdsRef.current, messageAnchorId);
-    return index >= 0 ? { kind: 'message', id: transcriptMessages[index]!.id } : null;
-  }, [enabled, messageAnchorId, transcriptMessages, transcriptHostIdsRef]);
+    if (index >= 0) return { kind: 'message', id: transcriptMessages[index]!.id };
+    return opts.roomSurface?.room.id === decodedId ? { kind: 'tail' } : null;
+  }, [enabled, decodedId, opts.roomSurface?.room.id, messageAnchorId, transcriptMessages, transcriptHostIdsRef]);
 
   const landingRef = useRef<TranscriptLanding | null>(landing);
   landingRef.current = landing;
@@ -355,11 +364,6 @@ export function usePhoneTranscriptScroll(
     if (!externalHandledNotificationAnchorRef) handledNotificationAnchorRef.current = null;
     if (!externalController) internalController.reset(landingRef.current);
   }, [decodedId, enabled, externalController, internalController]);
-
-  const anchorKey = enabled && messageAnchorId ? `${decodedId}:${messageAnchorId}` : null;
-  useLayoutEffect(() => {
-    if (anchorKey) controller.observeTailPinned(false);
-  }, [anchorKey, controller]);
 
   useTranscriptNotificationJump(opts, controller, handledNotificationAnchorRef);
   useTranscriptLiveFollow(opts, controller, Platform.OS === 'android');

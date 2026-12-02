@@ -400,7 +400,16 @@ export function useChatWindowOwner({
   const transcriptHistoryLine = store.status === 'loading' ? <LedgerHistoryLine text="Loading earlier messages…" /> : null;
 
   // Platform scroll & landing state machines (ONE phone, ONE desktop/web).
-  const [sourceLandingFlashMessageId, raiseSourceLandingFlash] = useTransientFlashId();
+  const [sourceLandingFlashMessageId, flashSource] = useTransientFlashId();
+  const { finishTargetJump } = room;
+  const raiseSourceLandingFlash = useCallback((id: string) => {
+    flashSource(id);
+    finishTargetJump();
+  }, [flashSource, finishTargetJump]);
+  const closeMessageContext = useCallback(() => {
+    store.endJump();
+    finishTargetJump();
+  }, [store.endJump, finishTargetJump]);
   const sourceJumpSequenceRef = useRef(0);
   const handleOpenMessageSource = useCallback((roomId: string, messageId: string) => {
     sourceJumpSequenceRef.current += 1;
@@ -446,7 +455,7 @@ export function useChatWindowOwner({
     visibleMessageCount: store.visibleMessageCount, roomClient,
     cacheViewerPubkey, roomSurface, hydrationFailed: room.transcriptHydrationFailed, jumpToTranscriptMessage: store.jumpTo,
     loadLatestTranscriptMessages: store.loadLatest, loadOlderTranscriptMessages,
-    endTranscriptJump: store.endJump, fillTranscript: store.fill, liveDraftStore,
+    finishTargetJump, endTranscriptJump: store.endJump, fillTranscript: store.fill, liveDraftStore,
     voiceCallId: room.voice.call?.id ?? null, observeTailPinned, raiseSourceLandingFlash,
     tailPinThreshold: TAIL_PIN_THRESHOLD,
   };
@@ -512,15 +521,18 @@ export function useChatWindowOwner({
       if (messageId) scrollController.request({ kind: 'message', messageId, align: 'center', jump: false });
     }, [scrollController]),
   });
-  const landAtNewestMessage = useCallback(() => { store.loadLatest(); scrollController.request({ kind: 'newest' }); }, [scrollController, store.loadLatest]);
+  const landAtNewestMessage = useCallback(() => {
+    closeMessageContext();
+    scrollController.request({ kind: 'newest' });
+  }, [closeMessageContext, scrollController]);
   const landAtOwnSend = useCallback((messageId: string) => {
-    store.loadLatest();
+    closeMessageContext();
     scrollController.request(desktopTranscript ? { kind: 'newest', untilRowId: messageId } : { kind: 'newest' });
-  }, [desktopTranscript, scrollController, store.loadLatest]);
+  }, [desktopTranscript, scrollController, closeMessageContext]);
   const dismissComposerKeyboard = useCallback(() => Keyboard.dismiss(), []);
 
   return {
-    messageContext: store.jump, closeMessageContext: store.endJump,
+    messageContext: store.jump, closeMessageContext,
     desktopTranscript, transcriptMessages, visibleMessages, combinedMessages, unprojectedMessages,
     chronologicalMessagesRef, transcriptPositions: store.positions,
     continuedAttributionIds, bylineOpeners, answerByMessageId,

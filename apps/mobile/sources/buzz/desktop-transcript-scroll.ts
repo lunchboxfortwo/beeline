@@ -39,7 +39,7 @@ export function useDesktopTranscriptScroll(
   },
 ) {
   const {
-    enabled, decodedId, messageAnchorId, notificationMessageId,
+    enabled, decodedId, messageAnchorId,
     notificationResponseId, transcriptMessages, transcriptMessagesRef, foldedMessages,
     transcriptHostIdsRef,
     newMessageHasObservedVisibility, roomClient, cacheViewerPubkey, loadOlderTranscriptMessages,
@@ -68,11 +68,11 @@ export function useDesktopTranscriptScroll(
   const intersectingIdsRef = useRef<Set<string>>(new Set());
   const rowRefCallbacksRef = useRef(new Map<string, (node: HTMLElement | null) => void>());
 
-  const notificationId = notificationMessageId?.trim();
+  const notificationId = messageAnchorId.trim();
   const pendingNotificationKey =
     notificationId ? `${notificationResponseId ?? notificationId}:${notificationId}` : null;
 
-  const latest = { raiseSourceLandingFlash, pendingNotificationKey };
+  const latest = { finishTargetJump: opts.finishTargetJump, raiseSourceLandingFlash, pendingNotificationKey };
   const latestRef = useRef(latest);
   latestRef.current = latest;
 
@@ -98,6 +98,9 @@ export function useDesktopTranscriptScroll(
         if (destination.kind === 'message' && destination.jump) {
           latest.raiseSourceLandingFlash?.(rowId);
         }
+      },
+      onCancelled: (destination, reason) => {
+        if (reason === 'drag' && destination.kind === 'message' && destination.jump) latestRef.current.finishTargetJump?.();
       },
       holdsLanding: destination => destination.kind === 'message' && destination.jump,
     });
@@ -156,6 +159,8 @@ export function useDesktopTranscriptScroll(
   ]);
 
   const followTail = useCallback(() => {
+    const key = latestRef.current.pendingNotificationKey;
+    if (key && handledNotificationAnchorRef.current !== key) return false;
     const node = scrollNodeRef.current;
     if (
       !node ||
@@ -262,12 +267,6 @@ export function useDesktopTranscriptScroll(
     if (!enabled) return;
     controller.observeLayout();
   }, [enabled, controller, transcriptMessages]);
-
-  const anchorKey = enabled && messageAnchorId ? `${decodedId}:${messageAnchorId}` : null;
-  useLayoutEffect(() => {
-    if (!anchorKey) return;
-    controller.observeTailPinned(false);
-  }, [anchorKey, controller]);
 
   useTranscriptNotificationJump(opts, controller, handledNotificationAnchorRef);
 

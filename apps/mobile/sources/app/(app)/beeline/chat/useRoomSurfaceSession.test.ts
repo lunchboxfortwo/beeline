@@ -319,6 +319,38 @@ describe('useRoomSurfaceSession', () => {
   });
 
 
+  it('resumes viewport reads after a jump ends and guards a repeated tap on the same target', async () => {
+    const view = roomView('room-a');
+    controls.cached = view;
+    let session!: UseRoomSurfaceSessionResult;
+    const render = (token: string) => React.createElement(Harness, {
+      channelId: 'room-a', targetMessageId: 'original', notificationResponseId: token,
+      capture: value => { session = value; },
+    });
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(render('first')); });
+    await flushEffects();
+    const report = async (id: string) => {
+      const rows = [{ id, text: id, timestamp: 1, isUser: false }];
+      session.advanceReadCursor(rows, rows);
+      await new Promise(resolve => setTimeout(resolve, READ_CURSOR_DEBOUNCE_MS + 20));
+    };
+    await report('unseen');
+    expect(controls.readMarks).toEqual([]);
+    const first = session.finishTargetJump;
+    first();
+    await report('visible');
+    expect(controls.readMarks).toEqual(['visible']);
+    await act(async () => tree.update(render('repeat')));
+    first();
+    await report('unseen-again');
+    expect(controls.readMarks).toEqual(['visible']);
+    session.finishTargetJump();
+    await report('arrival');
+    expect(controls.readMarks).toEqual(['visible', 'arrival']);
+    act(() => tree.unmount());
+  });
+
   it('dismisses an all-read snapshot received while blurred on the next focus', async () => {
     shade.dismissNotificationAsync.mockClear();
     const render = (isFocused: boolean) => React.createElement(Harness, {

@@ -1,3 +1,4 @@
+import { createPhoneOpeningLandingMachine } from '@/buzz/phone-transcript-scroll';
 import { useNewMessageControl } from '@/buzz/use-new-message-control';
 import React from 'react';
 import { Platform } from 'react-native';
@@ -150,6 +151,11 @@ it('keeps phone transcript non-inverted through draft replacement and arrivals, 
   list().props.onLayoutCommitted();
   expect(observeLayout).toHaveBeenCalledTimes(2);
   holding = false;
+  const opening = createPhoneOpeningLandingMachine({ kind: 'message', id: 'history' });
+  act(() => renderer.update(<ChatSurfaceTranscript {...props} landing={{ kind: 'message', id: 'history' }} openingLanding={opening} />));
+  expect(list().props.pinTailOnLayout()).toBe(false);
+  opening.end();
+  expect(list().props.pinTailOnLayout()).toBe(true);
   list().props.onLayoutCommitted();
   expect(observeLayout).toHaveBeenCalledTimes(2);
 });

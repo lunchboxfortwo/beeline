@@ -95,12 +95,12 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   const { native, dismissMode } = chatKeyboardPlatform();
   const pinTailOnLayout = useCallback(
     () =>
-      landing?.kind !== 'message' &&
+      (openingLanding ? openingLanding.activeTarget() : landing)?.kind !== 'message' &&
       scrollController.isPinnedToTail() &&
       !scrollController.isUserDragging() &&
       !scrollController.isLanding() &&
       !scrollController.isHoldingLanding(),
-    [landing?.kind, scrollController],
+    [landing, openingLanding, scrollController],
   );
   // A held landing is put back after each layout pass, so it is observed too.
   const handleLayoutCommitted = useCallback(() => {

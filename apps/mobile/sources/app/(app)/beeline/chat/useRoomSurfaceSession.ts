@@ -89,6 +89,7 @@ export interface UseRoomSurfaceSessionResult {
     chronological: readonly ChatDisplayMessage[],
     visible: readonly ChatDisplayMessage[],
   ): void;
+  finishTargetJump(): void;
   /** Move the boundary back so this message, and everything after it, is unread. */
   markUnreadFrom(messageId: string): Promise<void>;
   /** The viewer's own send moved the server's read mark to this message. */
@@ -288,8 +289,11 @@ export function useRoomSurfaceSession({
   const channelIdRef = useRef(channelId);
   const isFocusedRef = useRef(isFocused);
   const readVisitFocusRef = useRef(isFocused);
-  const targetOpen = useRef(targetMessageId);
-  targetOpen.current = targetMessageId;
+  const targetOpen = useMemo(() => ({ pending: Boolean(targetMessageId) }),
+    [channelId, targetMessageId, notificationResponseId]);
+  const finishTargetJump = useCallback(() => { targetOpen.pending = false; }, [targetOpen]);
+  const activeTarget = useRef(targetOpen);
+  activeTarget.current = targetOpen;
   const openedVisit = useRef<string | null>(null);
   const isCornerRef = useRef(false);
   isFocusedRef.current = isFocused;
@@ -364,8 +368,8 @@ export function useRoomSurfaceSession({
   useEffect(() => {
     const key = JSON.stringify([channelId, openToken]);
     if (targetMessageId) {
+      if (targetOpen.pending) readCursorRef.current?.cancel();
       openedVisit.current = null;
-      readCursorRef.current?.cancel();
       return;
     }
     const newest = roomSurface?.messages.at(-1)?.id;
@@ -375,12 +379,12 @@ export function useRoomSurfaceSession({
     openedVisit.current = key;
     readCursorRef.current?.resume();
     readCursorRef.current?.openAt(newest);
-  }, [channelId, openToken, targetMessageId, isFocused, roomClient, roomSurface]);
+  }, [channelId, openToken, targetMessageId, targetOpen, isFocused, roomClient, roomSurface]);
 
   const advanceReadCursor = useCallback(
     (chronological: readonly ChatDisplayMessage[], visible: readonly ChatDisplayMessage[]) => {
       readViewportRef.current = { roomId: channelIdRef.current, viewer: readCursorViewerRef.current, chronological, visible };
-      if (!isFocusedRef.current || targetOpen.current) return;
+      if (!isFocusedRef.current || activeTarget.current.pending) return;
       if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
       readCursorRef.current?.observe(chronological, visible);
     },
@@ -475,6 +479,7 @@ export function useRoomSurfaceSession({
     applyRoomName,
     applyRoomReviewer,
     advanceReadCursor,
+    finishTargetJump,
     markUnreadFrom,
     acknowledgeReadMark,
     liveOverlays,

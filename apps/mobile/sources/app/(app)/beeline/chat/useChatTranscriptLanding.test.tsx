@@ -65,8 +65,7 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
   let renderer!: ReactTestRenderer;
   try {
     await act(async () => { renderer = create(<Transcript ready={false} />); });
-    // The linked message is not in the window: the landing keeps its id
-    // through the anchor read rather than falling back to the newest end.
+    // Wait for hydration before choosing the underlying live tail.
     expect(landings.at(-1)).toBeNull();
     expect(request).not.toHaveBeenCalled();
     await act(async () => renderer.update(<Transcript ready />));
@@ -75,7 +74,7 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
     await act(async () => renderer.update(<Transcript ready />));
     expect(request).not.toHaveBeenCalled();
     expect(new Set(landings.map((landing) => JSON.stringify(landing)))).toEqual(
-      new Set([JSON.stringify(null)]),
+      new Set([JSON.stringify(null), JSON.stringify({ kind: 'tail' })]),
     );
   } finally { if (renderer) await act(async () => renderer.unmount()); }
 });

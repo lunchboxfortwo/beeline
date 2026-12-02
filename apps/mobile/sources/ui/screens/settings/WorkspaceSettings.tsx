@@ -21,7 +21,7 @@ import { ROOM_LABEL, WORKSPACE_LABEL } from '@/buzz/vocabulary';
 import { CHAT_VISIBILITY_EFFECTS, CHAT_VISIBILITY_LABELS } from '@/buzz/chat-visibility';
 import { MonolithRigTransport } from '@/sync/transport';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
-import { roomHref } from '@/buzz/corner-navigation';
+import { intentionalRoomHref } from '@/buzz/corner-navigation';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { Btn, Copy, Glyph, HEIGHT, Row, Section, SheetFrame, SheetRow, T } from '@/ui/grammar';
 
@@ -155,7 +155,7 @@ export function WorkspaceSettings({ workspaceId }: { workspaceId: string }) {
         void run(`room-${chat.id}`, async () => {
             await monolithPhoneOperation('addRoomMember', { roomId: chat.id, memberId: viewerId });
             if (chatListKey) refreshChatList(chatListKey);
-            router.push(roomHref(chat.id, workspaceId));
+            router.push(intentionalRoomHref(chat.id, workspaceId));
         }, `Could not join ${roomTitle(chat.name) ?? chat.name}.`);
     };
     const deleteWorkspace = () => {
@@ -260,7 +260,7 @@ export function WorkspaceSettings({ workspaceId }: { workspaceId: string }) {
                 {sheetChat ? (
                     <>
                         {sheetChat.joined === false ? <SheetRow icon={null} label={`Join ${ROOM_LABEL.toLowerCase()}`} detail="Adds you as a member and opens it." onPress={() => joinChat(sheetChat)} testID="room-sheet-join" /> : null}
-                        {sheetChat.joined === true ? <SheetRow icon={null} chevron label={`Open ${ROOM_LABEL.toLowerCase()}`} onPress={() => { setSheet(null); router.push(roomHref(sheetChat.id, workspaceId)); }} testID="room-sheet-open" /> : null}
+                        {sheetChat.joined === true ? <SheetRow icon={null} chevron label={`Open ${ROOM_LABEL.toLowerCase()}`} onPress={() => { setSheet(null); router.push(intentionalRoomHref(sheetChat.id, workspaceId)); }} testID="room-sheet-open" /> : null}
                         <SheetRow icon={null} label={`Make ${CHAT_VISIBILITY_LABELS[sheetChat.visibility === 'public' ? 'invite-only' : 'public']}`}
                             detail={CHAT_VISIBILITY_EFFECTS[sheetChat.visibility === 'public' ? 'invite-only' : 'public']}
                             onPress={() => changeChatVisibility(sheetChat)} testID="room-sheet-visibility" />

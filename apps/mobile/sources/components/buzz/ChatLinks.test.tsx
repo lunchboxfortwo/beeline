@@ -150,8 +150,9 @@ it('opens context once, seeds links, and replies to its original room and messag
   const reference = { channelId: 'room-1', eventId: 'old', rootId: 'root' };
   const target: RoomViewMessage = { id: 'old', reference, text: 'Earlier: ¶bbc-118',
     createdAt: 1, presentation: 'message', author: { pubkey: 'agent', kind: 'agent', name: 'Ada' } };
+  const neighbors = Array.from({ length: 30 }, (_, i) => ({ ...target, id: String(i), text: 'Neighbor ' + i }));
   const roomClient = { history: vi.fn(), historyAround: vi.fn(async () => ({
-    roomId: 'room-1', messages: [target], chatLinks: LINKS,
+    roomId: 'room-1', messages: [...neighbors.slice(0, 15), target, ...neighbors.slice(15)], chatLinks: LINKS,
   })) };
   const reply = vi.fn();
   const store = sharedChatLinkStore();
@@ -168,6 +169,8 @@ it('opens context once, seeds links, and replies to its original room and messag
   await act(async () => { await page.jumpTo('old'); });
   expect(roomClient.historyAround).toHaveBeenCalledExactlyOnceWith('room-1', 'old');
   expect(tree.root.findByProps({ testID: 'chat-link-message' })).toBeDefined();
+  expect(tree.root.findByProps({ testID: 'message-context-target' })).toBeDefined();
+  expect(JSON.stringify(tree.toJSON())).not.toContain('Neighbor 14');
   expect(page.rows).toEqual([]);
   act(() => tree.root.findByProps({ label: 'Reply' }).props.onPress());
   expect(reply).toHaveBeenCalledWith(expect.objectContaining({ id: 'old', reference }));

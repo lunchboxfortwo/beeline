@@ -15,7 +15,7 @@ import {
   cornerOpenAction,
   pendingCornerHref,
   resolveMentionDirectMessageAction,
-  roomHref,
+  intentionalRoomHref,
   type ChatStackRoute,
 } from '@/buzz/corner-navigation';
 import {
@@ -105,7 +105,7 @@ export function createChatRoomActions(ref: { current: ChatRoomActionContext }) {
     const routes = (s.navigation.getState()?.routes ?? []) as ChatStackRoute[];
     const action = chatBackAction(routes, s.parentChannelId, s.cornerReturnTarget);
     if (action.type === 'pop') router.dismiss(action.count);
-    else if (action.type === 'open-room') router.replace(roomHref(action.channelId));
+    else if (action.type === 'open-room') router.replace(intentionalRoomHref(action.channelId));
     else if (action.type === 'back') router.back();
     else router.replace('/beeline/channels');
   };
@@ -137,7 +137,7 @@ export function createChatRoomActions(ref: { current: ChatRoomActionContext }) {
       }
       if (!resolved.channelId || resolved.channelId === s.decodedId) return;
       if (resolved.kind === 'corner') s.openDesktopCorner(resolved.parentChannelId, resolved.channelId);
-      else router.push(roomHref(resolved.channelId));
+      else router.push(intentionalRoomHref(resolved.channelId));
     } catch (error) {
       if (isUnavailableChannelReferenceError(error)) {
         Modal.alert('Access denied', `${label} is unavailable or you no longer have access.`);
@@ -186,7 +186,7 @@ export function createChatRoomActions(ref: { current: ChatRoomActionContext }) {
         },
         rollbackCorner: () => {
           if (router.canGoBack()) router.back();
-          else router.replace(roomHref(targetRoomId));
+          else router.replace(intentionalRoomHref(targetRoomId));
         },
       });
     } catch (err) {
@@ -300,7 +300,7 @@ export function createChatRoomActions(ref: { current: ChatRoomActionContext }) {
           participantId,
           s.decodedId,
         );
-        if (action.type === 'open-room') router.push(roomHref(action.channelId));
+        if (action.type === 'open-room') router.push(intentionalRoomHref(action.channelId));
       } catch (reason) {
         Modal.alert('Could not open direct message', appErrorCopy(reason));
       } finally {
