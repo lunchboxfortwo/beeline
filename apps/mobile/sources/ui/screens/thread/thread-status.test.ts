@@ -26,7 +26,7 @@ describe('thread status (header B)', () => {
       .toBe('#4181 · Open · No checks ran');
     expect(threadPrLine(lifecycle({}), false)).toBe('#4181 · Open · No checks ran');
     expect(threadPrLine(lifecycle({ checks: 'pending', checksSummary: { status: 'pending', total: 0, failing: [], checks: [], updatedAt: 1 } }), false))
-      .toBe('#4181 · Open · Checks running');
+      .toBe('#4181 · Open · Waiting on checks');
     expect(threadPrLine(lifecycle({ checksSummary: { status: 'unknown', total: 2, failing: [], checks: [], updatedAt: 1 } }), false))
       .toBe('#4181 · Open · No checks ran');
   });
