@@ -527,3 +527,34 @@ it('releases a held desktop landing on keyboard scroll keys and ignores non-scro
   act(() => scroller.props.onKeyDown({ key: ' ' }));
   expect(userScrolled).toHaveBeenCalledTimes(3);
 });
+
+it('pages newer messages on deliberate downward desktop gestures when an undersized detached viewport has no overflow', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const userScrolled = vi.fn();
+  const loadNewer = vi.fn();
+  const undersized = { scrollTop: 0, scrollHeight: 320, clientHeight: 500 };
+  const props = {
+    desktopTranscript: true,
+    anchoredSegmentActive: true,
+    loadNewerTranscriptMessages: loadNewer,
+    transcriptMessages: [{ id: 'one', text: 'one', timestamp: 1, isUser: false }],
+    getDesktopRowRefCallback: () => undefined,
+    scrollController: { userScrolled },
+    starPrompt: { prompt: null },
+    renderItem: () => null,
+  } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+  const scroller = renderer.root.findByType('DesktopScroll');
+  // Upward or horizontal-only inputs release the hold without paging forward.
+  act(() => scroller.props.onWheel({ currentTarget: undersized, deltaY: -80 }));
+  act(() => scroller.props.onWheel({ currentTarget: undersized, deltaY: 0 }));
+  act(() => scroller.props.onKeyDown({ currentTarget: undersized, key: 'ArrowUp' }));
+  expect(userScrolled).toHaveBeenCalledTimes(3);
+  expect(loadNewer).not.toHaveBeenCalled();
+  // Deliberate downward wheel, key, and touch gestures page forward even with no DOM scroll event.
+  act(() => scroller.props.onWheel({ currentTarget: undersized, deltaY: 80 }));
+  act(() => scroller.props.onKeyDown({ currentTarget: undersized, key: 'PageDown' }));
+  act(() => scroller.props.onTouchMove({ currentTarget: undersized }));
+  expect(userScrolled).toHaveBeenCalledTimes(6);
+  expect(loadNewer).toHaveBeenCalledTimes(3);
+});

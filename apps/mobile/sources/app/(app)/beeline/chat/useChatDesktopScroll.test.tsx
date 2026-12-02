@@ -502,3 +502,43 @@ it('holds a detached desktop jump whose newer buffer fits in the viewport until 
   chat.scroll();
   expect(chat.loadNewer).toHaveBeenCalledOnce();
 });
+
+it('does not page forward on undersized detached desktop updates while the landing is held without a DOM scroll event', async () => {
+  const shortRows = Array.from({ length: 4 }, (_, i) => row(`row-${i}`));
+  const chat = desktopJumpHarness();
+  await chat.render({
+    messages: shortRows,
+    notificationMessageId: 'row-1',
+    notificationResponseId: 'message-search:3',
+    messageAnchorId: 'row-1',
+    newMessageHasObservedVisibility: true,
+    ready: true,
+    anchoredSegmentActive: true,
+  });
+  await chat.flushFrames();
+  expect(chat.controller.isHoldingLanding()).toBe(true);
+  expect(chat.viewport.scrollHeight).toBeLessThanOrEqual(chat.viewport.clientHeight);
+  // Update the detached transcript without firing any DOM scroll event.
+  await chat.render({
+    messages: [...shortRows, row('row-4')],
+    notificationMessageId: 'row-1',
+    notificationResponseId: 'message-search:3',
+    messageAnchorId: 'row-1',
+    newMessageHasObservedVisibility: true,
+    ready: true,
+    anchoredSegmentActive: true,
+  });
+  expect(chat.loadNewer).not.toHaveBeenCalled();
+  // Once a reader scroll releases the hold, a subsequent undersized commit resumes filling.
+  chat.controller.userScrolled();
+  await chat.render({
+    messages: [...shortRows, row('row-4'), row('row-5')],
+    notificationMessageId: 'row-1',
+    notificationResponseId: 'message-search:3',
+    messageAnchorId: 'row-1',
+    newMessageHasObservedVisibility: true,
+    ready: true,
+    anchoredSegmentActive: true,
+  });
+  expect(chat.loadNewer).toHaveBeenCalledOnce();
+});

@@ -27,6 +27,18 @@ type Props = Pick<ReturnType<typeof useChatTranscriptWindow>, 'observeVisibleMes
   Pick<ReturnType<typeof useChatRoomSession>, 'advanceReadCursor' | 'isFocused'> &
   Pick<ReturnType<typeof useChatTranscriptHistory>, 'anchoredSegmentActive' | 'combinedMessages' | 'loadOlderTranscriptMessages'>;
 
+function useTransientFlashId() {
+  const [id, setId] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const raise = useCallback((messageId: string) => {
+    clearTimeout(timer.current);
+    setId(messageId);
+    timer.current = setTimeout(() => setId(null), arrivalFlashTiming(false).totalMs);
+  }, []);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return [id, raise] as const;
+}
+
 export function useChatDesktopScroll({
   desktopScrollNodeRef, desktopRowNodesRef, desktopReadingAnchorRef, scrollController, handledNotificationAnchorRef, messageAnchorId, decodedId, notificationMessageId, notificationResponseId, desktopTranscript, transcriptJump, transcriptPositions, observeVisibleMessages, advanceReadCursor, chronologicalMessagesRef, anchoredSegmentActive, isFocused, newMessageHasObservedVisibility, newestTranscriptMessageId, visibleMessages, transcriptMessagesRef, transcriptMessages, combinedMessages, revealTranscriptThrough, desktopContentObserverRef, desktopContentNodeRef, observeTailPinned, loadNewerTranscriptMessages, loadOlderTranscriptMessages,
 }: Props) {
@@ -75,22 +87,11 @@ export function useChatDesktopScroll({
     captureDesktopReadingAnchor();
   }, [anchorKey, captureDesktopReadingAnchor, scrollController]);
 
-  // The row a completed notification landing is pointing at, for as long as
-  // the pointer plays. Cleared on its own timer, so the next landing on the
-  // same row is a fresh false→true edge and a re-render is not.
-  const [arrivalFlashMessageId, setArrivalFlashMessageId] = useState<string | null>(null);
+  // Completed arrival and settled message-source jump flash ids. Each clears
+  // on its own timer so repeating the same row is a fresh false→true edge.
+  const [arrivalFlashMessageId, raiseArrivalFlash] = useTransientFlashId();
 
-  const arrivalFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // The row a settled message-source jump (a quote reference, a forward
-  // source, a notification target) just centered. Same one-cycle timing as
-  // the arrival pointer above, but its own brass tint — this is a reader
-  // reaching for a specific message, not the passive "you arrived here" mark.
-  const [sourceLandingFlashMessageId, setSourceLandingFlashMessageId] = useState<string | null>(
-    null,
-  );
-
-  const sourceLandingFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [sourceLandingFlashMessageId, raiseSourceLandingFlash] = useTransientFlashId();
 
   const messageAnchorIdRef = useRef(messageAnchorId);
 
@@ -104,36 +105,6 @@ export function useChatDesktopScroll({
       messageJumpHref(roomId, messageId, `message-source:${sourceJumpSequenceRef.current}`),
     );
   }, []);
-
-  const raiseArrivalFlash = useCallback((messageId: string) => {
-    if (arrivalFlashTimerRef.current !== null) clearTimeout(arrivalFlashTimerRef.current);
-    setArrivalFlashMessageId(messageId);
-    arrivalFlashTimerRef.current = setTimeout(() => {
-      arrivalFlashTimerRef.current = null;
-      setArrivalFlashMessageId(null);
-      // The cell reads the system setting itself; this timer only has to
-      // outlast the longer of the two shapes it can take.
-    }, arrivalFlashTiming(false).totalMs);
-  }, []);
-
-  const raiseSourceLandingFlash = useCallback((messageId: string) => {
-    if (sourceLandingFlashTimerRef.current !== null)
-      clearTimeout(sourceLandingFlashTimerRef.current);
-    setSourceLandingFlashMessageId(messageId);
-    sourceLandingFlashTimerRef.current = setTimeout(() => {
-      sourceLandingFlashTimerRef.current = null;
-      setSourceLandingFlashMessageId(null);
-    }, arrivalFlashTiming(false).totalMs);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (arrivalFlashTimerRef.current !== null) clearTimeout(arrivalFlashTimerRef.current);
-      if (sourceLandingFlashTimerRef.current !== null)
-        clearTimeout(sourceLandingFlashTimerRef.current);
-    },
-    [],
-  );
 
   useLayoutEffect(() => {
     scrollController.reset();

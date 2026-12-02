@@ -215,6 +215,7 @@ export function useChatTranscriptLanding({
       !desktopTranscript ||
       !anchoredSegmentActive ||
       scrollController.isLanding() ||
+      scrollController.isHoldingLanding() ||
       transcriptNewerStatus !== 'idle'
     )
       return;

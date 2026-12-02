@@ -124,6 +124,24 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
     [phoneContentHeightRef, phoneListHeightRef],
   );
 
+  const onDesktopScrollGesture = (event?: unknown) => {
+    scrollController.userScrolled();
+    const e = event as { currentTarget?: HTMLElement; deltaY?: number; key?: string } | undefined;
+    const node = e?.currentTarget;
+    const forward =
+      typeof e?.deltaY === 'number'
+        ? e.deltaY > 0
+        : !/^(ArrowUp|PageUp|Home)$/.test(e?.key ?? '');
+    if (
+      anchoredSegmentActive &&
+      forward &&
+      node &&
+      node.scrollHeight - node.scrollTop - node.clientHeight <= TAIL_PIN_THRESHOLD
+    ) {
+      loadNewerTranscriptMessages();
+    }
+  };
+
   const controls = <>
     {!desktopTranscript && (
       <TranscriptScrubber
@@ -154,9 +172,9 @@ export const ChatSurfaceTranscript = React.memo(function ChatSurfaceTranscript({
                   {...{
                     onScroll: handleDesktopScroll,
                     // A wheel, touch, or scroll-key input is the reader taking the list.
-                    onWheel: scrollController.userScrolled,
-                    onTouchMove: scrollController.userScrolled,
-                    onKeyDown: (event: unknown) => isScrollKey(event) && scrollController.userScrolled(),
+                    onWheel: onDesktopScrollGesture,
+                    onTouchMove: onDesktopScrollGesture,
+                    onKeyDown: (event: unknown) => isScrollKey(event) && onDesktopScrollGesture(event),
                   }}
                 >
                   <YStack
