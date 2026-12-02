@@ -67,9 +67,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
     return_room_name: string | null; offline_seconds: number | null; operator_agent:boolean;
     selected_model: string | null; selected_effort: string | null; fast_mode: boolean | null;
     review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
-    thread_role: 'implementer' | 'reviewer' | null; thread_implementer_handle: string | null;
-    thread_reviewer_handle: string | null; review_pr_number: number | null; review_head_sha: string | null;
-    review_brief_revision: number | null }>(
+    thread_role: AgentCommand['threadRole'] | null }>(
     `WITH queued AS MATERIALIZED (
        SELECT * FROM agent_commands WHERE agent_id=$1 AND ($2::text IS NULL OR room_id::text=$2) AND state='pending' AND action<>'restart'
      ), obsolete AS MATERIALIZED (
@@ -119,14 +117,14 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
          NULLIF(item.review_context->>'headSha',''),
          NULLIF(corner_cache.lifecycle->'pr'->>'headSha','')
        ) END observed_head_sha,
-       CASE WHEN item.agent_id=thread.implementer_id THEN 'implementer'
-         WHEN item.agent_id=thread.reviewer_id THEN 'reviewer' END thread_role,
-       beeline_workspace_handle(thread.implementer_id,thread.workspace_id) thread_implementer_handle,
-       beeline_workspace_handle(thread.reviewer_id,thread.workspace_id) thread_reviewer_handle,
-       CASE WHEN item.reason='corner_review_dispatch' THEN (corner_cache.lifecycle->'pr'->>'number')::int END review_pr_number,
-       CASE WHEN item.reason='corner_review_dispatch' THEN NULLIF(corner_cache.lifecycle->'pr'->>'headSha','') END review_head_sha,
-       CASE WHEN item.reason='corner_review_dispatch' THEN
-         (SELECT max(revision)::int FROM corner_brief_revisions WHERE corner_id=item.room_id) END review_brief_revision,
+       CASE WHEN thread.role IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object('role',thread.role,
+         'implementerHandle',beeline_workspace_handle(thread.implementer_id,thread.workspace_id),
+         'reviewerHandle',beeline_workspace_handle(thread.reviewer_id,thread.workspace_id),
+         'review',CASE WHEN thread.role='reviewer' AND item.reason='corner_review_dispatch'
+           AND corner_cache.lifecycle->'pr'->'number' IS NOT NULL AND NULLIF(corner_cache.lifecycle->'pr'->>'headSha','') IS NOT NULL
+           THEN jsonb_build_object('pullRequestNumber',(corner_cache.lifecycle->'pr'->>'number')::int,
+             'headSha',corner_cache.lifecycle->'pr'->>'headSha',
+             'briefRevision',(SELECT max(revision)::int FROM corner_brief_revisions WHERE corner_id=item.room_id)) END)) END thread_role,
        CASE WHEN item.created_at<=connection.connected_at THEN
          EXTRACT(EPOCH FROM connection.connected_at-connection.offline_since)::double precision END offline_seconds
      FROM queued item
@@ -136,11 +134,13 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
      LEFT JOIN agents agent ON agent.agent_id=item.agent_id
      LEFT JOIN corner_github_cache corner_cache ON room.parent_id IS NOT NULL AND corner_cache.corner_id=item.room_id
      LEFT JOIN LATERAL (
-       SELECT ${cornerImplementerSql('fact', 'corner')} implementer_id,
-         COALESCE(fact.reviewer_agent_id,parent.reviewer_agent_id) reviewer_id,corner.workspace_id
-       FROM rooms corner JOIN rooms parent ON parent.id=corner.parent_id
-       LEFT JOIN corner_facts fact ON fact.corner_id=corner.id
-       WHERE corner.id=item.room_id
+       SELECT ids.*,CASE WHEN item.agent_id=ids.implementer_id THEN 'implementer'
+         WHEN item.agent_id=ids.reviewer_id THEN 'reviewer' END role FROM (
+         SELECT ${cornerImplementerSql('fact', 'corner')} implementer_id,
+           COALESCE(fact.reviewer_agent_id,parent.reviewer_agent_id) reviewer_id,corner.workspace_id
+         FROM rooms corner JOIN rooms parent ON parent.id=corner.parent_id
+         LEFT JOIN corner_facts fact ON fact.corner_id=corner.id
+         WHERE corner.id=item.room_id) ids
      ) thread ON room.parent_id IS NOT NULL
      WHERE NOT EXISTS(SELECT 1 FROM retired WHERE retired.id=item.id)
        AND NOT ${connectorHostAcceptedSql('item')}
@@ -279,22 +279,8 @@ async function readBatchedOpenBacklogTasks(
 }
 
 /** This agent's role in the thread and, on a reviewer's review wake, its exact review target. */
-function threadRoleCommand(item: {
-  thread_role: 'implementer' | 'reviewer' | null; thread_implementer_handle: string | null; thread_reviewer_handle: string | null;
-  review_pr_number: number | null; review_head_sha: string | null; review_brief_revision: number | null;
-}): Pick<AgentCommand, 'threadRole'> {
-  if (!item.thread_role) return {};
-  const review = item.thread_role === 'reviewer' && item.review_pr_number && item.review_head_sha
-    ? { pullRequestNumber: item.review_pr_number, headSha: item.review_head_sha,
-        ...(item.review_brief_revision ? { briefRevision: item.review_brief_revision } : {}) }
-    : undefined;
-  return { threadRole: {
-    role: item.thread_role,
-    ...(item.thread_implementer_handle ? { implementerHandle: item.thread_implementer_handle } : {}),
-    ...(item.thread_reviewer_handle ? { reviewerHandle: item.thread_reviewer_handle } : {}),
-    ...(review ? { review } : {}),
-  } };
-}
+const threadRoleCommand = ({ thread_role }: { thread_role: AgentCommand['threadRole'] | null }) =>
+  thread_role ? { threadRole: thread_role } : {};
 
 /** Every current pending item in one agent's queue, in append order.
  * Membership belongs to insertion and publication; accepted requests stay owed. */
