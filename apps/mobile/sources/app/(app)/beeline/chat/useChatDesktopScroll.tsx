@@ -180,20 +180,17 @@ export function useChatDesktopScroll({
   ]));
 
   // Back from the code reader: center the row the reader opened it from.
-  const scrollToArtifactOrigin = useCallback(
-    (index: number) => {
-      const messageId = transcriptMessagesRef.current[index]?.id;
-      if (!messageId) return;
-      scrollController.request({ kind: 'message', messageId, align: 'center', jump: false });
-    },
-    [scrollController],
-  );
-
   const handleOpenCode = useArtifactReturn({
     transcriptMessages,
     residentMessages: combinedMessages,
     onReveal: revealTranscriptThrough,
-    onScroll: scrollToArtifactOrigin,
+    onScroll: useCallback(
+      (index: number) => {
+        const messageId = transcriptMessagesRef.current[index]?.id;
+        if (messageId) scrollController.request({ kind: 'message', messageId, align: 'center', jump: false });
+      },
+      [scrollController],
+    ),
   });
 
   const followDesktopTail = useCallback(() => {
@@ -235,17 +232,14 @@ export function useChatDesktopScroll({
     observer.observe(viewport);
     observer.observe(content);
     desktopContentObserverRef.current = observer;
-  }, [
-    desktopContentNodeRef, desktopContentObserverRef, desktopScrollNodeRef,
-    followDesktopTail, restoreDesktopReadingAnchor,
-  ]);
+  }, [followDesktopTail, restoreDesktopReadingAnchor]);
 
   const setDesktopContentNode = useCallback(
     (node: HTMLElement | null) => {
       desktopContentNodeRef.current = node;
       observeDesktopResize();
     },
-    [desktopContentNodeRef, observeDesktopResize],
+    [observeDesktopResize],
   );
 
   const setDesktopScrollNode = useCallback(
@@ -274,7 +268,7 @@ export function useChatDesktopScroll({
       desktopVisibilityObserverRef.current = observer;
       for (const rowNode of desktopRowNodesRef.current.values()) observer.observe(rowNode);
     },
-    [desktopScrollNodeRef, observeDesktopResize, observeVisibleTranscriptMessages],
+    [observeDesktopResize, observeVisibleTranscriptMessages],
   );
 
   const registerDesktopRowNode = useCallback((id: string, node: HTMLElement | null) => {
@@ -292,18 +286,12 @@ export function useChatDesktopScroll({
   // A stable ref callback per row id, so a re-render that leaves a row's id
   // unchanged does not toggle its DOM node out of and back into the
   // observers above (a fresh inline `ref` closure does that on every commit).
-  const desktopRowRefCallbacksRef = useRef<Map<string, (node: HTMLElement | null) => void>>(
-    new Map(),
-  );
+  const desktopRowRefCallbacksRef = useRef(new Map<string, (node: HTMLElement | null) => void>());
 
   const getDesktopRowRefCallback = useCallback(
     (id: string) => {
-      let callback = desktopRowRefCallbacksRef.current.get(id);
-      if (!callback) {
-        callback = (node) => registerDesktopRowNode(id, node);
-        desktopRowRefCallbacksRef.current.set(id, callback);
-      }
-      return callback;
+      const map = desktopRowRefCallbacksRef.current;
+      return map.get(id) ?? map.set(id, (node) => registerDesktopRowNode(id, node)).get(id)!;
     },
     [registerDesktopRowNode],
   );

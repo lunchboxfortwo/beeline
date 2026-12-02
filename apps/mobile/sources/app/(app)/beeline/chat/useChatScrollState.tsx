@@ -3,7 +3,7 @@ import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { type RoomSendListRef } from '@/buzz/room-send-list';
 import { desktopTranscriptList, phoneTranscriptList, useTranscriptScrollController } from '@/buzz/transcript-scroll-controller';
 import { landingFlashesArrival } from '@/buzz/room-arrival-flash';
-import { hostRowIndex } from '@/buzz/room-message-store';
+import { hostRowIndex, type RoomJump, type TranscriptHistoryStatus } from '@/buzz/room-message-store';
 import { boundaryRowIndex } from '@/buzz/room-new-message-boundary';
 import type { useChatRoute } from './useChatRoute';
 
@@ -15,9 +15,9 @@ type Props = Pick<ReturnType<typeof useChatRoute>, 'sendPreview'> &
   readMessageJumpCanScrollTo: () => (messageId: string, index: number) => boolean;
   readFoldedMessages: () => ChatDisplayMessage[];
   readRevealTranscriptThrough: () => (count: number) => void;
-  readTranscriptHistoryStatus: () => import("@/buzz/room-message-store").TranscriptHistoryStatus;
+  readTranscriptHistoryStatus: () => TranscriptHistoryStatus;
   readLoadOlderTranscriptMessages: () => () => void;
-  readTranscriptJump: () => import("@/buzz/room-message-store").RoomJump | null;
+  readTranscriptJump: () => RoomJump | null;
   readEndTranscriptJump: () => () => void;
   readCaptureDesktopReadingAnchor: () => () => void;
   readRaiseSourceLandingFlash: () => (messageId: string) => void;

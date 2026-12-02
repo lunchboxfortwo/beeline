@@ -528,11 +528,12 @@ it('releases a held desktop landing on keyboard scroll keys and ignores non-scro
   expect(userScrolled).toHaveBeenCalledTimes(3);
 });
 
-it('pages newer messages on deliberate downward desktop gestures when an undersized detached viewport has no overflow', () => {
+it('pages newer messages only on deliberate downward desktop gestures when an undersized detached viewport has no overflow', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const userScrolled = vi.fn();
   const loadNewer = vi.fn();
   const undersized = { scrollTop: 0, scrollHeight: 320, clientHeight: 500 };
+  const touch = (clientX: number, clientY: number) => ({ currentTarget: undersized, touches: [{ clientX, clientY }] });
   const props = {
     desktopTranscript: true,
     anchoredSegmentActive: true,
@@ -545,16 +546,45 @@ it('pages newer messages on deliberate downward desktop gestures when an undersi
   } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   const scroller = renderer.root.findByType('DesktopScroll');
-  // Upward or horizontal-only inputs release the hold without paging forward.
-  act(() => scroller.props.onWheel({ currentTarget: undersized, deltaY: -80 }));
-  act(() => scroller.props.onWheel({ currentTarget: undersized, deltaY: 0 }));
-  act(() => scroller.props.onKeyDown({ currentTarget: undersized, key: 'ArrowUp' }));
-  expect(userScrolled).toHaveBeenCalledTimes(3);
+
+  // Horizontal touch swipes and modifier shortcuts neither release the hold nor page forward.
+  act(() => {
+    scroller.props.onTouchStart(touch(100, 300));
+    scroller.props.onTouchMove(touch(180, 295));
+    scroller.props.onTouchEnd();
+    scroller.props.onKeyDown({ currentTarget: undersized, key: 'ArrowDown', altKey: true });
+    scroller.props.onKeyDown({ currentTarget: undersized, key: 'PageDown', ctrlKey: true });
+    scroller.props.onKeyDown({ currentTarget: undersized, key: ' ', metaKey: true });
+  });
+  expect(userScrolled).not.toHaveBeenCalled();
   expect(loadNewer).not.toHaveBeenCalled();
-  // Deliberate downward wheel, key, and touch gestures page forward even with no DOM scroll event.
-  act(() => scroller.props.onWheel({ currentTarget: undersized, deltaY: 80 }));
-  act(() => scroller.props.onKeyDown({ currentTarget: undersized, key: 'PageDown' }));
-  act(() => scroller.props.onTouchMove({ currentTarget: undersized }));
-  expect(userScrolled).toHaveBeenCalledTimes(6);
-  expect(loadNewer).toHaveBeenCalledTimes(3);
+
+  // Upward/horizontal wheel, downward touch (toward older rows), touch without a start point,
+  // Shift+Space (scrolls up), and upward keys must never page forward.
+  act(() => {
+    scroller.props.onWheel({ currentTarget: undersized, deltaY: -80 });
+    scroller.props.onWheel({ currentTarget: undersized, deltaY: 0 });
+    scroller.props.onTouchStart(touch(100, 300));
+    scroller.props.onTouchMove(touch(102, 380));
+    scroller.props.onTouchEnd();
+    scroller.props.onTouchMove(touch(100, 200));
+    scroller.props.onKeyDown({ currentTarget: undersized, key: ' ', shiftKey: true });
+    scroller.props.onKeyDown({ currentTarget: undersized, key: 'ArrowDown', shiftKey: true });
+    scroller.props.onKeyDown({ currentTarget: undersized, key: 'ArrowUp' });
+  });
+  expect(userScrolled).toHaveBeenCalledTimes(7);
+  expect(loadNewer).not.toHaveBeenCalled();
+
+  // Deliberate downward wheel, unmodified forward keys, and upward touch drag (scrolling newer)
+  // page forward even with no overflow to emit a DOM scroll event.
+  act(() => {
+    scroller.props.onWheel({ currentTarget: undersized, deltaY: 80 });
+    scroller.props.onKeyDown({ currentTarget: undersized, key: 'PageDown' });
+    scroller.props.onKeyDown({ currentTarget: undersized, key: ' ' });
+    scroller.props.onTouchStart(touch(100, 300));
+    scroller.props.onTouchMove(touch(102, 220));
+    scroller.props.onTouchEnd();
+  });
+  expect(userScrolled).toHaveBeenCalledTimes(11);
+  expect(loadNewer).toHaveBeenCalledTimes(4);
 });
