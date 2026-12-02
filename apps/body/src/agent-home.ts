@@ -553,14 +553,7 @@ async function provisionConfiguredRoomAgentCredentials(
     }
   }
   if (agentBehavior(input.agentKind).hostedModelConfig === 'model-file') {
-    await provisionPiRuntimeFiles({
-      root,
-      operatorHome,
-      failClosed: true,
-      selectedModel: input.selectedModel,
-      cliProxy: input.cliProxy,
-      agentEnv: input.agentEnv,
-    });
+    await provisionPiRuntimeFiles({ ...input, root, operatorHome, failClosed: true });
   }
   const env = tmpLinkReady
     ? roomAgentHomeEnv(root)
@@ -580,7 +573,7 @@ async function provisionConfiguredRoomAgentCredentials(
 export async function prepareRoomAgentHome(
   input: RoomAgentHomeInput,
 ): Promise<Record<string, string>> {
-  const env = await prepareRoomAgentCredentials(input, { seedLoginCopies: false });
+  const env = await prepareRoomAgentCredentials({ ...input, openRouterRouting: undefined }, { seedLoginCopies: false });
   if (!env.HOME) return env;
   const root = dirname(env.HOME);
   await retireNativeLogins(root);

@@ -152,6 +152,7 @@ export async function provisionPiRuntimeFiles(input: {
   operatorHome: string;
   failClosed?: boolean;
   selectedModel?: string;
+  openRouterRouting?: RoomAgentHomeInput['openRouterRouting'];
   cliProxy?: RoomAgentHomeInput['cliProxy'];
   agentEnv?: Record<string, string>;
 }): Promise<void> {
@@ -159,7 +160,7 @@ export async function provisionPiRuntimeFiles(input: {
     input.root,
     input.operatorHome,
     input.failClosed ?? true,
-    undefined,
+    input.openRouterRouting,
     input.cliProxy,
     input.agentEnv ?? {},
   );

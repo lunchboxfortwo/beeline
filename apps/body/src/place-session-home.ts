@@ -30,6 +30,11 @@ export interface PlaceHomeInput {
   readonly selectedModel?: () => string | undefined;
 }
 
+/** Build the consistent OpenRouter routing input shared by runtime and optional Pi provisioning. */
+export function placeOpenRouterRouting(config: BodyConfig, model?: string) {
+  return openRouterRoutingInput(config, { model }, undefined, {});
+}
+
 /** Prepare the agent home once optional configuration has loaded. */
 export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> {
   const { config } = input;
@@ -47,12 +52,7 @@ export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> 
       cliProxy: machineCliProxyEndpoint(),
       isReviewer: configuration?.isReviewer === true,
       selectedModel,
-      ...openRouterRoutingInput(
-        config,
-        { model: selectedModel },
-        undefined,
-        {},
-      ),
+      ...placeOpenRouterRouting(config, selectedModel),
     });
   await prepareGitHubLaunchers(input);
 }
@@ -82,12 +82,14 @@ export async function refreshPiRuntimeOnWake(
     return false;
   }
   const configuration = input.resources.context.configuration;
+  const selectedModel =
+    queuedModel ?? input.selectedModel?.() ?? configuration?.model ?? input.config.modelSelection?.model;
   await provisionPiRuntimeFiles({
     root: homeRoot,
     operatorHome: input.config.operatorHome ?? homedir(),
     failClosed: true,
-    selectedModel:
-      queuedModel ?? input.selectedModel?.() ?? configuration?.model ?? input.config.modelSelection?.model,
+    selectedModel,
+    ...placeOpenRouterRouting(input.config, selectedModel),
     cliProxy: machineCliProxyEndpoint(),
     agentEnv: input.config.agentEnv,
   });

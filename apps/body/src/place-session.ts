@@ -49,6 +49,7 @@ import {
   createPlaceSquireRelay,
   piProvisionedDigestSync,
   placeHostRouteWires,
+  placeOpenRouterRouting,
   prepareGitHubLaunchers as installGitHubLaunchers,
   prepareOptionalHome,
   refreshFeatureBranch as syncFeatureBranch,
@@ -415,6 +416,7 @@ export class PlaceSession {
           agentEnv: config.agentEnv,
           cliProxy: machineCliProxyEndpoint(),
           selectedModel: selection.model,
+          ...placeOpenRouterRouting(config, selection.model),
         })
       : {};
     this.privateHomeRoot = homeOverlay.HOME ? dirname(homeOverlay.HOME) : undefined;

@@ -228,3 +228,79 @@ it('keeps maxRetries: 2 for non-Grunt Pi models on cold start and warm wake', as
     await f.session.dispose();
   }
 });
+
+it('preserves cached OpenRouter provider pin, limits, and input modalities across warm Pi wakes', async () => {
+  const f = await fixture();
+  const cacheDir = join(f.config.workspaceRoot!, 'openrouter-routing');
+  const operatorExtensions = join(f.config.operatorHome!, '.pi', 'agent', 'extensions');
+  await mkdir(cacheDir, { recursive: true });
+  await mkdir(operatorExtensions, { recursive: true });
+
+  const cachedPin = {
+    policy: 'cache-sticky-v1',
+    model: 'deepseek/deepseek-v4',
+    fetchedAt: Date.now(),
+    providers: ['deepinfra', 'novita'],
+    bar: 98,
+    input: ['text', 'image'],
+    limits: { contextWindow: 131072, maxTokens: 32768 },
+  };
+  await writeFile(join(cacheDir, 'deepseek_deepseek-v4.json'), JSON.stringify(cachedPin, null, 2));
+  await writeFile(join(operatorExtensions, 'user-helper.js'), 'export default function () {}\n');
+
+  f.config.agentKind = 'pi';
+  f.config.agentBinary = 'pi-acp';
+  f.config.modelSelection = { model: 'openrouter/deepseek/deepseek-v4' };
+  f.config.openRouterRoutingCacheDir = cacheDir;
+  const { clients, spawn } = makePiClients();
+  f.spawn.mockImplementation(spawn);
+
+  const expectedOverride = {
+    compat: {
+      openRouterRouting: {
+        only: ['deepinfra', 'novita'],
+        allow_fallbacks: true,
+        require_parameters: false,
+      },
+    },
+    input: ['text', 'image'],
+    contextWindow: 131072,
+    maxTokens: 32768,
+  };
+
+  try {
+    const piHome = join(f.config.agentHomeRoot!, 'pi');
+    await f.session.start(f.item);
+    const modelsAfterStart = JSON.parse(await readFile(join(piHome, 'models.json'), 'utf8'));
+    expect(modelsAfterStart.providers.openrouter.modelOverrides['deepseek/deepseek-v4']).toEqual(
+      expectedOverride,
+    );
+
+    await f.session.deliver(f.item);
+    // Warm wake with no changes keeps the OpenRouter pin intact and does not restart pi-acp.
+    await f.session.start({ ...f.item, id: 'two', turnRequestId: 'two' });
+    await f.session.deliver({ ...f.item, id: 'two', turnRequestId: 'two' });
+    expect(clients).toHaveLength(1);
+    const modelsAfterWarmWake = JSON.parse(await readFile(join(piHome, 'models.json'), 'utf8'));
+    expect(modelsAfterWarmWake.providers.openrouter.modelOverrides['deepseek/deepseek-v4']).toEqual(
+      expectedOverride,
+    );
+
+    // Updating a user extension recycles pi-acp and still preserves the OpenRouter routing pin.
+    await writeFile(
+      join(operatorExtensions, 'user-helper.js'),
+      '// v2\nexport default function () {}\n',
+    );
+    await f.session.deliver({ ...f.item, id: 'three', turnRequestId: 'three' });
+    expect(clients).toHaveLength(2);
+    expect(clients[1]!.sessionLoad).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'pi-warm-session' }),
+    );
+    const modelsAfterRecycle = JSON.parse(await readFile(join(piHome, 'models.json'), 'utf8'));
+    expect(modelsAfterRecycle.providers.openrouter.modelOverrides['deepseek/deepseek-v4']).toEqual(
+      expectedOverride,
+    );
+  } finally {
+    await f.session.dispose();
+  }
+});
