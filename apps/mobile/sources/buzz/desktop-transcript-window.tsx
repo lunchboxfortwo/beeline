@@ -5,7 +5,8 @@ export type DesktopWindowBindings = {
   list: RefObject<TranscriptScrollList | null>;
   onVisible(ids: readonly string[]): void;
   onOpen(): void;
-  onSize(): void;
+  onSize(force?: boolean): void;
+  onProgrammaticScroll?(target: number): void;
   tailPinThreshold: number;
 };
 export type DesktopWindowProps = {

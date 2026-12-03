@@ -14,6 +14,8 @@ export function useDesktopTranscriptScroll(opts: SharedTranscriptScrollOptions &
   const viewport = useRef<HTMLElement | null>(null);
   const list = useRef<TranscriptScrollList | null>(null);
   const handled = useRef<string | null>(null);
+  const readerScrolled = useRef(false);
+  const peakScrollTop = useRef<number | null>(null);
   const latest = useRef(opts);
   latest.current = opts;
   const [internal] = useState(() => createTranscriptScrollController<ChatDisplayMessage>({
@@ -42,16 +44,26 @@ export function useDesktopTranscriptScroll(opts: SharedTranscriptScrollOptions &
     }) });
   }, []);
   const { history, decodedId, enabled, tailPinThreshold } = opts;
-  const onSize = useCallback(() => {
+  const onProgrammaticScroll = useCallback((target: number) => {
+    const node = viewport.current;
+    const maxScroll = node ? Math.max(0, node.scrollHeight - node.clientHeight) : target;
+    peakScrollTop.current = Math.min(target, maxScroll);
+  }, []);
+  const onSize = useCallback((force = false) => {
+    if (latest.current.notification.messageAnchorId && !handled.current && !latest.current.externalHandledNotificationAnchorRef?.current) return;
     const node = viewport.current;
     if (!node?.clientHeight) return;
-    const overflow = node.scrollHeight - node.clientHeight;
-    if (overflow - node.scrollTop > 1) controller.followNow();
+    const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
+    const prevPeak = peakScrollTop.current;
+    if (!force && prevPeak !== null && node.scrollTop < Math.min(prevPeak, maxScroll) - 1) return;
+    if (force || maxScroll - node.scrollTop > 1) controller.followNow();
   }, [controller]);
   useLayoutEffect(() => {
     if (enabled) {
       internal.reset();
       handled.current = null;
+      readerScrolled.current = false;
+      peakScrollTop.current = null;
     }
   }, [internal, enabled, decodedId]);
   useLayoutEffect(() => {
@@ -63,11 +75,31 @@ export function useDesktopTranscriptScroll(opts: SharedTranscriptScrollOptions &
   }, [controller, enabled, opts.voiceCallId, history.loadLatestTranscriptMessages]);
   const handleScroll = useCallback((event: { currentTarget: HTMLElement }) => {
     const node = event.currentTarget;
-    const pinned = node.scrollHeight - node.clientHeight - node.scrollTop <= tailPinThreshold;
-    latest.current.observeTailPinned(pinned, controller.observeTailPinned(pinned));
-    if (!pinned && node.scrollTop <= tailPinThreshold) latest.current.history.loadOlderTranscriptMessages();
+    const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
+    const scrollTop = node.scrollTop;
+    if (controller.isLanding()) {
+      peakScrollTop.current = scrollTop;
+      return;
+    }
+    const prevPeak = peakScrollTop.current;
+    const effectivePeak = prevPeak === null ? null : Math.min(prevPeak, maxScroll);
+    const movedUp = effectivePeak !== null && scrollTop < effectivePeak - 1;
+    const userScrolling = controller.isUserScrolling();
+    if (userScrolling || movedUp) readerScrolled.current = true;
+    const pinned = maxScroll - scrollTop <= tailPinThreshold;
+    if (pinned || prevPeak === null || scrollTop > prevPeak) {
+      peakScrollTop.current = Math.min(scrollTop, maxScroll);
+    } else if (effectivePeak !== null && effectivePeak < prevPeak) {
+      peakScrollTop.current = effectivePeak;
+    }
+    if (pinned || userScrolling || movedUp || !controller.isPinnedToTail()) {
+      latest.current.observeTailPinned(pinned, controller.observeTailPinned(pinned));
+    }
+    if (!pinned && readerScrolled.current && scrollTop <= tailPinThreshold) {
+      latest.current.history.loadOlderTranscriptMessages();
+    }
   }, [controller, tailPinThreshold]);
-  const windowBindings = useMemo<DesktopWindowBindings>(() => ({ list, onOpen, onVisible, onSize, tailPinThreshold }),
-    [onOpen, onVisible, onSize, tailPinThreshold]);
+  const windowBindings = useMemo<DesktopWindowBindings>(() => ({ list, onOpen, onVisible, onSize, onProgrammaticScroll, tailPinThreshold }),
+    [onOpen, onVisible, onSize, onProgrammaticScroll, tailPinThreshold]);
   return { controller, windowBindings, viewport, handleScroll, followTail: controller.followNow };
 }

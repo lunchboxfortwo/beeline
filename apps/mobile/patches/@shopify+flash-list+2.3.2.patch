@@ -1,32 +1,65 @@
 diff --git a/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts b/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
+index 5e90a5c..72bef5b 100644
 --- a/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
 +++ b/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
-@@ -302,6 +302,9 @@
+@@ -302,6 +302,11 @@ export interface FlashListProps<TItem> extends Omit<ScrollViewProps, "maintainVi
           * When content is added at the bottom, automatically scroll to maintain position if the user is within this threshold of the bottom
           */
          autoscrollToBottomThreshold?: number;
 +        /** Bottom area obscured by the keyboard, in layout points. */
 +        autoscrollBottomInset?: number;
 +        trailingOffset?: number;
++        /** Start at the true content bottom (including last item height and trailingOffset) until the reader drags or jumps. */
++        initialScrollToEnd?: boolean;
          /**
           * Scroll with animation whenever `autoscrollToBottom` is triggered. Default is `true`.
           * Default is true.
 diff --git a/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts b/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts
+index 08b83f3..3dad504 100644
 --- a/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts
 +++ b/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts
-@@ -197,6 +197,8 @@
+@@ -197,6 +197,10 @@ export interface FlashListRef<T> {
       * @returns The pixel offset of the first item
       */
      getFirstItemOffset: () => number;
 +    /** Leading space inserted to bottom-align short content. */
 +    getAdjustmentMargin: () => number;
++    /** Stop settling initial tail landing once the reader acts. */
++    cancelTailLanding?: () => void;
      /**
       * Returns the current viewport dimensions.
       *
 diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js
+index 6799c8a..ec73be4 100644
 --- a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js
 +++ b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js
-@@ -316,9 +316,7 @@
+@@ -59,7 +59,7 @@ const RecyclerViewComponent = (props, ref) => {
+     const refHolder = useMemo(() => new Map(), []);
+     // Initialize core RecyclerView manager and content offset management
+     const { recyclerViewManager, velocityTracker } = useRecyclerViewManager(props);
+-    const { applyOffsetCorrection, computeFirstVisibleIndexForOffsetCorrection, applyInitialScrollIndex, handlerMethods, } = useRecyclerViewController(recyclerViewManager, ref, scrollViewRef, scrollAnchorRef);
++    const { applyOffsetCorrection, computeFirstVisibleIndexForOffsetCorrection, applyInitialScrollIndex, cancelTailLanding, handlerMethods, } = useRecyclerViewController(recyclerViewManager, ref, scrollViewRef, scrollAnchorRef);
+     // Initialize view holder collection ref
+     const viewHolderCollectionRef = useRef(null);
+     // Hook to handle list loading
+@@ -306,6 +306,16 @@ const RecyclerViewComponent = (props, ref) => {
+         }
+         return onScrollHandler;
+     }, [onScrollHandler, scrollY, stickyHeaders, stickyHeaderUseNativeDriver]);
++    const onScrollBeginDragHandler = useCallback((event) => {
++        var _a, _b;
++        cancelTailLanding();
++        (_b = (_a = recyclerViewManager.props).onScrollBeginDrag) === null || _b === void 0 ? void 0 : _b.call(_a, event);
++    }, [cancelTailLanding, recyclerViewManager]);
++    useLayoutEffect(() => {
++        if (recyclerViewManager.isTailLandingActive && recyclerViewManager.getIsFirstLayoutComplete()) {
++            applyInitialScrollIndex();
++        }
++    }, [maintainVisibleContentPosition?.trailingOffset, maintainVisibleContentPosition?.autoscrollBottomInset, applyInitialScrollIndex, recyclerViewManager]);
+     const shouldMaintainVisibleContentPosition = recyclerViewManager.shouldMaintainVisibleContentPosition();
+     const maintainVisibleContentPositionInternal = useMemo(() => {
+         if (shouldMaintainVisibleContentPosition) {
+@@ -316,9 +326,7 @@ const RecyclerViewComponent = (props, ref) => {
          }
          return undefined;
      }, [maintainVisibleContentPosition, shouldMaintainVisibleContentPosition]);
@@ -37,7 +70,13 @@ diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js 
      const viewToMeasureBoundedSize = useMemo(() => {
          return (React.createElement(CompatView, { style: {
                  marginTop: horizontal ? undefined : stickyHeaderOffset,
-@@ -359,20 +357,7 @@
+@@ -354,25 +362,12 @@ const RecyclerViewComponent = (props, ref) => {
+                     recyclerViewContext.layout();
+                 }
+             } },
+-            React.createElement(CompatScrollView, { ...rest, horizontal: horizontal, ref: scrollViewRef, onScroll: animatedEvent, maintainVisibleContentPosition: maintainVisibleContentPositionInternal, removeClippedSubviews: false, refreshControl: refreshControl, ...overrideProps },
++            React.createElement(CompatScrollView, { ...rest, horizontal: horizontal, ref: scrollViewRef, onScroll: animatedEvent, onScrollBeginDrag: onScrollBeginDragHandler, maintainVisibleContentPosition: maintainVisibleContentPositionInternal, removeClippedSubviews: false, refreshControl: refreshControl, ...overrideProps },
+                 scrollAnchor,
                  isHorizontalRTL && viewToMeasureBoundedSize,
                  renderHeader,
                  !isHorizontalRTL && viewToMeasureBoundedSize,
@@ -60,20 +99,62 @@ diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js 
                          parentRecyclerViewContext === null || parentRecyclerViewContext === void 0 ? void 0 : parentRecyclerViewContext.unmarkChildLayoutAsPending(recyclerViewId);
                          onCommitLayoutEffect === null || onCommitLayoutEffect === void 0 ? void 0 : onCommitLayoutEffect();
 diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts
+index b5c9fae..680852e 100644
 --- a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts
 +++ b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts
-@@ -40,6 +40,7 @@
+@@ -19,6 +19,8 @@ export declare class RecyclerViewManager<T> {
+     ignoreScrollEvents: boolean;
+     isFirstPaintOnUiComplete: boolean;
+     isInitialScrollComplete: boolean;
++    isTailLandingActive: boolean;
++    autoscrollGeneration: number;
+     get animationOptimizationsEnabled(): boolean;
+     set animationOptimizationsEnabled(value: boolean);
+     get isOffsetProjectionEnabled(): boolean;
+@@ -40,6 +42,11 @@ export declare class RecyclerViewManager<T> {
      getLayout(index: number): import("./layout-managers/LayoutManager").RVLayout;
      tryGetLayout(index: number): import("./layout-managers/LayoutManager").RVLayout | undefined;
      isInLastRow(index: number): boolean;
 +    getAdjustmentMargin(): number;
++    shouldInitialScrollToEnd(): boolean;
++    invalidateAutoScroll(): void;
++    getTailScrollOffset(): number;
++    syncScrollOffset(offset: number): void;
      getChildContainerDimensions(): RVDimension;
      getRenderStack(): Map<string, {
          itemType: string;
 diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js
+index 1aa651d..3f41321 100644
 --- a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js
 +++ b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js
-@@ -105,6 +105,14 @@
+@@ -38,6 +38,8 @@ export class RecyclerViewManager {
+         this.ignoreScrollEvents = false;
+         this.isFirstPaintOnUiComplete = false;
+         this.isInitialScrollComplete = false;
++        this.isTailLandingActive = false;
++        this.autoscrollGeneration = 0;
+         // updates render stack based on the engaged indices which are sorted. Recycles unused keys.
+         this.updateRenderStack = (engagedIndices) => {
+             this.renderStackManager.sync(this.getDataKey, this.getItemType, engagedIndices, this.getDataLength());
+@@ -50,6 +52,7 @@ export class RecyclerViewManager {
+         this.renderStackManager = new RenderStackManager(props.maxItemsInRecyclePool);
+         this.itemViewabilityManager = new ViewabilityManager(this);
+         this.isInitialScrollComplete = this.getInitialScrollIndex() === undefined;
++        this.isTailLandingActive = this.shouldInitialScrollToEnd();
+         this.checkPropsAndWarn();
+     }
+     get props() {
+@@ -65,6 +68,9 @@ export class RecyclerViewManager {
+             (_a = props.drawDistance) !== null && _a !== void 0 ? _a : this.engagedIndicesTracker.drawDistance;
+         this.initialDrawBatchSize =
+             (_c = (_b = this.propsRef.overrideProps) === null || _b === void 0 ? void 0 : _b.initialDrawBatchSize) !== null && _c !== void 0 ? _c : this.initialDrawBatchSize;
++        if (!this.shouldInitialScrollToEnd()) {
++            this.isTailLandingActive = false;
++        }
+     }
+     /**
+      * Updates the scroll offset and returns the engaged indices if any
+@@ -105,6 +111,36 @@ export class RecyclerViewManager {
          var _a, _b;
          return (_b = (_a = this.layoutManager) === null || _a === void 0 ? void 0 : _a.isInLastRow(index)) !== null && _b !== void 0 ? _b : false;
      }
@@ -84,14 +165,76 @@ diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewMana
 +        return Math.max(0, this.getWindowSize()[axis] - this.getChildContainerDimensions()[axis]
 +            - this.firstItemOffset - (position.trailingOffset ?? 0));
 +    }
++    shouldInitialScrollToEnd() {
++        const position = this.propsRef.maintainVisibleContentPosition;
++        if (!this.getDataLength()) return false;
++        if (position?.initialScrollToEnd !== undefined) return Boolean(position.initialScrollToEnd);
++        return this.propsRef.initialScrollIndex === undefined && Boolean(position?.startRenderingFromBottom);
++    }
++    invalidateAutoScroll() {
++        this.autoscrollGeneration += 1;
++    }
++    getTailScrollOffset() {
++        const horizontal = Boolean(this.propsRef.horizontal);
++        const axis = horizontal ? "width" : "height";
++        const position = this.propsRef.maintainVisibleContentPosition;
++        const windowSize = this.getWindowSize()[axis];
++        const inset = horizontal ? 0 : (position?.autoscrollBottomInset ?? 0);
++        const effectiveWindow = Math.max(0, windowSize - inset);
++        return Math.max(0, this.getChildContainerDimensions()[axis]
++            + this.firstItemOffset + (position?.trailingOffset ?? 0) - effectiveWindow);
++    }
++    syncScrollOffset(offset) {
++        this.engagedIndicesTracker.scrollOffset = Math.max(-this.firstItemOffset, offset - this.firstItemOffset);
++    }
 +
      // Doesn't include header / foot etc
      getChildContainerDimensions() {
          if (!this.layoutManager) {
+@@ -132,7 +168,7 @@ export class RecyclerViewManager {
+             (this.propsRef.horizontal
+                 ? this.getWindowSize().width
+                 : this.getWindowSize().height) +
+-            this.firstItemOffset);
++            this.firstItemOffset + (this.propsRef.maintainVisibleContentPosition?.trailingOffset ?? 0));
+     }
+     // Doesn't include first item offset correction
+     getAbsoluteLastScrollOffset() {
+@@ -294,11 +330,16 @@ export class RecyclerViewManager {
+             // the target item's position. Reading before recompute would capture a
+             // stale offset, causing the wrong items to be rendered.
+             this.layoutManager.recomputeLayouts(0, initialScrollIndex);
+-            const initialItemLayout = this.layoutManager.getLayout(initialScrollIndex);
+-            const initialItemOffset = this.propsRef.horizontal
+-                ? initialItemLayout.x
+-                : initialItemLayout.y;
+-            this.engagedIndicesTracker.scrollOffset = initialItemOffset;
++            if (this.shouldInitialScrollToEnd()) {
++                this.syncScrollOffset(this.getTailScrollOffset());
++            }
++            else {
++                const initialItemLayout = this.layoutManager.getLayout(initialScrollIndex);
++                const initialItemOffset = this.propsRef.horizontal
++                    ? initialItemLayout.x
++                    : initialItemLayout.y;
++                this.engagedIndicesTracker.scrollOffset = initialItemOffset;
++            }
+         }
+         else {
+             const initialItemLayout = this.layoutManager.getLayout(0);
 diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
+index 034920b..34d463c 100644
 --- a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
 +++ b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
-@@ -54,7 +54,7 @@
+@@ -18,6 +18,7 @@ export function useBoundDetection(recyclerViewManager, scrollViewRef) {
+     const pendingStartReached = useRef(false);
+     // Track whether we should auto-scroll to bottom when new content is added
+     const pendingAutoscrollToBottom = useRef(false);
++    const pendingAutoscrollGeneration = useRef(-1);
+     const lastCheckBoundsTime = useRef(Date.now());
+     const { data } = recyclerViewManager.props;
+     const { requestAnimationFrame } = useUnmountAwareAnimationFrame();
+@@ -54,7 +55,7 @@ export function useBoundDetection(recyclerViewManager, scrollViewRef) {
              // Calculate dimensions based on scroll direction
              const visibleLength = isHorizontal ? windowSize.width : windowSize.height;
              const contentLength = (isHorizontal ? contentSize.width : contentSize.height) +
@@ -100,7 +243,7 @@ diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDe
              // Skip bound detection if the window has no measurable size.
              // This can happen when the list is mounted off-screen (e.g., in a
              // background tab) and all measurements come back as 0, which would
-@@ -87,8 +87,10 @@
+@@ -87,11 +88,14 @@ export function useBoundDetection(recyclerViewManager, scrollViewRef) {
              }
              // Handle auto-scrolling to bottom for vertical lists
              if (!isHorizontal && autoscrollToBottomThreshold >= 0) {
@@ -113,57 +256,316 @@ diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDe
                      contentLength - autoscrollToBottomThresholdDistance;
                  if (isNearBottom) {
                      pendingAutoscrollToBottom.current = true;
-@@ -112,6 +114,7 @@
++                    pendingAutoscrollGeneration.current = recyclerViewManager.autoscrollGeneration ?? 0;
+                 }
+                 else {
+                     pendingAutoscrollToBottom.current = false;
+@@ -110,8 +114,14 @@ export function useBoundDetection(recyclerViewManager, scrollViewRef) {
+         }
+         if (pendingAutoscrollToBottom.current) {
              pendingAutoscrollToBottom.current = false;
++            const generation = pendingAutoscrollGeneration.current;
++            if ((recyclerViewManager.autoscrollGeneration ?? 0) !== generation) {
++                return;
++            }
              requestAnimationFrame(() => {
                  var _a, _b, _c;
++                if ((recyclerViewManager.autoscrollGeneration ?? 0) !== generation) return;
 +                if ((recyclerViewManager.props.maintainVisibleContentPosition?.autoscrollToBottomThreshold ?? -1) < 0) return;
                  const shouldAnimate = (_b = (_a = recyclerViewManager.props.maintainVisibleContentPosition) === null || _a === void 0 ? void 0 : _a.animateAutoScrollToBottom) !== null && _b !== void 0 ? _b : true;
                  (_c = scrollViewRef.current) === null || _c === void 0 ? void 0 : _c.scrollToEnd({
                      animated: shouldAnimate && !recyclerViewManager.ignoreScrollEvents,
+diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.d.ts b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.d.ts
+index 62d55cd..55b9699 100644
+--- a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.d.ts
++++ b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.d.ts
+@@ -23,6 +23,7 @@ export declare function useRecyclerViewController<T>(recyclerViewManager: Recycl
+     applyOffsetCorrection: () => void;
+     computeFirstVisibleIndexForOffsetCorrection: () => void;
+     applyInitialScrollIndex: () => void;
++    cancelTailLanding: () => void;
+     handlerMethods: FlashListRef<T>;
+ };
+ //# sourceMappingURL=useRecyclerViewController.d.ts.map
+\ No newline at end of file
 diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js
+index 08724d1..4c6c9ee 100644
 --- a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js
 +++ b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js
-@@ -414,6 +414,7 @@
+@@ -123,6 +123,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+                     };
+                     if (diff !== 0 &&
+                         !pauseOffsetCorrection.current &&
++                        !recyclerViewManager.isTailLandingActive &&
+                         !recyclerViewManager.animationOptimizationsEnabled) {
+                         // console.log("diff", diff, firstVisibleItemKey.current);
+                         if (PlatformConfig.supportsOffsetCorrection) {
+@@ -162,6 +163,39 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+         updateScrollOffsetWithCallback,
+         computeFirstVisibleIndexForOffsetCorrection,
+     ]);
++    const cancelTailLanding = useCallback(() => {
++        recyclerViewManager.invalidateAutoScroll();
++        if (!recyclerViewManager.isTailLandingActive)
++            return;
++        recyclerViewManager.isTailLandingActive = false;
++        recyclerViewManager.isInitialScrollComplete = true;
++        pauseOffsetCorrection.current = false;
++        computeFirstVisibleIndexForOffsetCorrection();
++    }, [computeFirstVisibleIndexForOffsetCorrection, recyclerViewManager]);
++    const scrollToOffsetInternal = useCallback(({ offset, animated, skipFirstItemOffset = true, }) => {
++        const { horizontal } = recyclerViewManager.props;
++        if (scrollViewRef.current) {
++            // Adjust offset for RTL layouts in horizontal mode
++            if (I18nManager.isRTL && horizontal) {
++                // eslint-disable-next-line no-param-reassign
++                offset =
++                    adjustOffsetForRTL(offset, recyclerViewManager.getChildContainerDimensions().width, recyclerViewManager.getWindowSize().width) +
++                        (skipFirstItemOffset
++                            ? recyclerViewManager.firstItemOffset
++                            : -recyclerViewManager.firstItemOffset);
++            }
++            // Calculate the final offset including first item offset if needed
++            const adjustedOffset = offset +
++                (skipFirstItemOffset ? 0 : recyclerViewManager.firstItemOffset);
++            const scrollTo = horizontal
++                ? { x: adjustedOffset, y: 0 }
++                : { x: 0, y: adjustedOffset };
++            scrollViewRef.current.scrollTo({
++                ...scrollTo,
++                animated,
++            });
++        }
++    }, [recyclerViewManager, scrollViewRef]);
+     const handlerMethods = useMemo(() => {
+         return {
+             get props() {
+@@ -171,29 +205,9 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+              * Scrolls the list to a specific offset position.
+              * Handles RTL layouts and first item offset adjustments.
+              */
+-            scrollToOffset: ({ offset, animated, skipFirstItemOffset = true, }) => {
+-                const { horizontal } = recyclerViewManager.props;
+-                if (scrollViewRef.current) {
+-                    // Adjust offset for RTL layouts in horizontal mode
+-                    if (I18nManager.isRTL && horizontal) {
+-                        // eslint-disable-next-line no-param-reassign
+-                        offset =
+-                            adjustOffsetForRTL(offset, recyclerViewManager.getChildContainerDimensions().width, recyclerViewManager.getWindowSize().width) +
+-                                (skipFirstItemOffset
+-                                    ? recyclerViewManager.firstItemOffset
+-                                    : -recyclerViewManager.firstItemOffset);
+-                    }
+-                    // Calculate the final offset including first item offset if needed
+-                    const adjustedOffset = offset +
+-                        (skipFirstItemOffset ? 0 : recyclerViewManager.firstItemOffset);
+-                    const scrollTo = horizontal
+-                        ? { x: adjustedOffset, y: 0 }
+-                        : { x: 0, y: adjustedOffset };
+-                    scrollViewRef.current.scrollTo({
+-                        ...scrollTo,
+-                        animated,
+-                    });
+-                }
++            scrollToOffset: (params) => {
++                cancelTailLanding();
++                scrollToOffsetInternal(params);
+             },
+             clearLayoutCacheOnUpdate: () => {
+                 recyclerViewManager.markLayoutManagerDirty();
+@@ -225,8 +239,11 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+                         });
+                     }
+                 }
++                const generation = recyclerViewManager.autoscrollGeneration;
+                 setTimeout(() => {
+                     var _a;
++                    if (recyclerViewManager.autoscrollGeneration !== generation)
++                        return;
+                     (_a = scrollViewRef.current) === null || _a === void 0 ? void 0 : _a.scrollToEnd({ animated });
+                 }, 0);
+             },
+@@ -250,6 +267,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+                     if (scrollViewRef.current &&
+                         index >= 0 &&
+                         index < recyclerViewManager.getDataLength()) {
++                        cancelTailLanding();
+                         // Pause the scroll offset adjustments
+                         pauseOffsetCorrection.current = true;
+                         recyclerViewManager.setOffsetProjectionEnabled(false);
+@@ -365,14 +383,14 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+                             if (animated) {
+                                 // For animated scrolls, first jump to the start position
+                                 // We don't need to add firstItemOffset here as it's already added
+-                                handlerMethods.scrollToOffset({
++                                scrollToOffsetInternal({
+                                     offset: startScrollOffset,
+                                     animated: false,
+                                     skipFirstItemOffset: true,
+                                 });
+                             }
+                             // Perform the final scroll to the target position
+-                            handlerMethods.scrollToOffset({
++                            scrollToOffsetInternal({
+                                 offset: finalOffset,
+                                 animated,
+                                 skipFirstItemOffset: true,
+@@ -414,6 +432,8 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
                  }
              },
              // Utility methods for measuring header height / top padding
 +            getAdjustmentMargin: () => recyclerViewManager.getAdjustmentMargin(),
++            cancelTailLanding,
              getFirstItemOffset: () => {
                  return recyclerViewManager.firstItemOffset;
              },
+@@ -457,12 +477,38 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+         setTimeout,
+         isUnmounted,
+         updateScrollOffsetWithCallback,
++        cancelTailLanding,
++        scrollToOffsetInternal,
+     ]);
+     const applyInitialScrollIndex = useCallback(() => {
+         var _a, _b, _c;
+         const { horizontal, data, initialScrollIndexParams } = recyclerViewManager.props;
+         const initialScrollIndex = (_a = recyclerViewManager.getInitialScrollIndex()) !== null && _a !== void 0 ? _a : -1;
+         const dataLength = (_b = data === null || data === void 0 ? void 0 : data.length) !== null && _b !== void 0 ? _b : 0;
++        if (recyclerViewManager.isTailLandingActive &&
++            dataLength > 0 &&
++            recyclerViewManager.getIsFirstLayoutComplete()) {
++            if (!recyclerViewManager.isInitialScrollComplete) {
++                setTimeout(() => {
++                    recyclerViewManager.isInitialScrollComplete = true;
++                }, 100);
++            }
++            const scrollToTail = () => {
++                if (isUnmounted.current || !recyclerViewManager.isTailLandingActive || !recyclerViewManager.hasLayout()) {
++                    return;
++                }
++                const offset = recyclerViewManager.getTailScrollOffset();
++                recyclerViewManager.syncScrollOffset(offset);
++                scrollToOffsetInternal({
++                    offset,
++                    animated: false,
++                    skipFirstItemOffset: true,
++                });
++            };
++            scrollToTail();
++            setTimeout(scrollToTail, 0);
++            return;
++        }
+         if (initialScrollIndex >= 0 &&
+             initialScrollIndex < dataLength &&
+             !recyclerViewManager.isInitialScrollComplete &&
+@@ -478,20 +524,20 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+                 ? recyclerViewManager.getLayout(initialScrollIndex).x + additionalOffset
+                 : recyclerViewManager.getLayout(initialScrollIndex).y +
+                     additionalOffset;
+-            handlerMethods.scrollToOffset({
++            scrollToOffsetInternal({
+                 offset,
+                 animated: false,
+                 skipFirstItemOffset: false,
+             });
+             setTimeout(() => {
+-                handlerMethods.scrollToOffset({
++                scrollToOffsetInternal({
+                     offset,
+                     animated: false,
+                     skipFirstItemOffset: false,
+                 });
+             }, 0);
+         }
+-    }, [handlerMethods, recyclerViewManager, setTimeout]);
++    }, [isUnmounted, recyclerViewManager, scrollToOffsetInternal, setTimeout]);
+     // Expose imperative methods through the ref
+     useImperativeHandle(ref, () => {
+         const imperativeApi = { ...scrollViewRef.current, ...handlerMethods };
+@@ -510,6 +556,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+         applyOffsetCorrection,
+         computeFirstVisibleIndexForOffsetCorrection,
+         applyInitialScrollIndex,
++        cancelTailLanding,
+         handlerMethods,
+     };
+ }
 diff --git a/node_modules/@shopify/flash-list/src/FlashListProps.ts b/node_modules/@shopify/flash-list/src/FlashListProps.ts
+index 1dba06c..135e3bc 100644
 --- a/node_modules/@shopify/flash-list/src/FlashListProps.ts
 +++ b/node_modules/@shopify/flash-list/src/FlashListProps.ts
-@@ -397,6 +397,9 @@
+@@ -397,6 +397,11 @@ export interface FlashListProps<TItem>
       * When content is added at the bottom, automatically scroll to maintain position if the user is within this threshold of the bottom
       */
      autoscrollToBottomThreshold?: number;
 +    /** Bottom area obscured by the keyboard, in layout points. */
 +    autoscrollBottomInset?: number;
 +    trailingOffset?: number;
++    /** Start at the true content bottom (including last item height and trailingOffset) until the reader drags or jumps. */
++    initialScrollToEnd?: boolean;
      /**
       * Scroll with animation whenever `autoscrollToBottom` is triggered. Default is `true`.
       * Default is true.
 diff --git a/node_modules/@shopify/flash-list/src/FlashListRef.ts b/node_modules/@shopify/flash-list/src/FlashListRef.ts
+index 07bac2a..2c98deb 100644
 --- a/node_modules/@shopify/flash-list/src/FlashListRef.ts
 +++ b/node_modules/@shopify/flash-list/src/FlashListRef.ts
-@@ -212,6 +212,8 @@
+@@ -212,6 +212,10 @@ export interface FlashListRef<T> {
     * @returns The pixel offset of the first item
     */
    getFirstItemOffset: () => number;
 +  /** Leading space inserted to bottom-align short content. */
 +  getAdjustmentMargin: () => number;
-
++  /** Stop settling initial tail landing once the reader acts. */
++  cancelTailLanding?: () => void;
+ 
    /**
     * Returns the current viewport dimensions.
 diff --git a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx
+index 3c25e7e..447f0f2 100644
 --- a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx
 +++ b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx
-@@ -496,10 +496,6 @@
+@@ -140,6 +140,7 @@ const RecyclerViewComponent = <T,>(
+     applyOffsetCorrection,
+     computeFirstVisibleIndexForOffsetCorrection,
+     applyInitialScrollIndex,
++    cancelTailLanding,
+     handlerMethods,
+   } = useRecyclerViewController(
+     recyclerViewManager,
+@@ -483,6 +484,28 @@ const RecyclerViewComponent = <T,>(
+     return onScrollHandler;
+   }, [onScrollHandler, scrollY, stickyHeaders, stickyHeaderUseNativeDriver]);
+ 
++  const onScrollBeginDragHandler = useCallback(
++    (event: any) => {
++      cancelTailLanding();
++      recyclerViewManager.props.onScrollBeginDrag?.(event);
++    },
++    [cancelTailLanding, recyclerViewManager]
++  );
++
++  useLayoutEffect(() => {
++    if (
++      recyclerViewManager.isTailLandingActive &&
++      recyclerViewManager.getIsFirstLayoutComplete()
++    ) {
++      applyInitialScrollIndex();
++    }
++  }, [
++    maintainVisibleContentPosition?.trailingOffset,
++    maintainVisibleContentPosition?.autoscrollBottomInset,
++    applyInitialScrollIndex,
++    recyclerViewManager,
++  ]);
++
+   const shouldMaintainVisibleContentPosition =
+     recyclerViewManager.shouldMaintainVisibleContentPosition();
+ 
+@@ -496,10 +519,6 @@ const RecyclerViewComponent = <T,>(
      return undefined;
    }, [maintainVisibleContentPosition, shouldMaintainVisibleContentPosition]);
-
+ 
 -  const shouldRenderFromBottom =
 -    recyclerViewManager.getDataLength() > 0 &&
 -    (maintainVisibleContentPosition?.startRenderingFromBottom ?? false);
@@ -171,7 +573,15 @@ diff --git a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx 
    // Create view for measuring bounded size
    const viewToMeasureBoundedSize = useMemo(() => {
      return (
-@@ -587,25 +583,7 @@
+@@ -568,6 +587,7 @@ const RecyclerViewComponent = <T,>(
+           horizontal={horizontal}
+           ref={scrollViewRef}
+           onScroll={animatedEvent}
++          onScrollBeginDrag={onScrollBeginDragHandler}
+           maintainVisibleContentPosition={
+             maintainVisibleContentPositionInternal
+           }
+@@ -587,25 +607,7 @@ const RecyclerViewComponent = <T,>(
              horizontal={horizontal}
              renderStack={recyclerViewManager.getRenderStack()}
              getLayout={(index) => recyclerViewManager.getLayout(index)}
@@ -199,12 +609,40 @@ diff --git a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx 
              onSizeChanged={validateItemSize}
              renderItem={renderItem}
 diff --git a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts
+index 41704d0..e3e087f 100644
 --- a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts
 +++ b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts
-@@ -157,6 +157,14 @@
+@@ -40,6 +40,8 @@ export class RecyclerViewManager<T> {
+   public ignoreScrollEvents = false;
+   public isFirstPaintOnUiComplete = false;
+   public isInitialScrollComplete = false;
++  public isTailLandingActive = false;
++  public autoscrollGeneration = 0;
+ 
+   public get animationOptimizationsEnabled() {
+     return this._animationOptimizationsEnabled;
+@@ -73,6 +75,7 @@ export class RecyclerViewManager<T> {
+     );
+     this.itemViewabilityManager = new ViewabilityManager<T>(this as any);
+     this.isInitialScrollComplete = this.getInitialScrollIndex() === undefined;
++    this.isTailLandingActive = this.shouldInitialScrollToEnd();
+     this.checkPropsAndWarn();
+   }
+ 
+@@ -101,6 +104,9 @@ export class RecyclerViewManager<T> {
+     this.initialDrawBatchSize =
+       this.propsRef.overrideProps?.initialDrawBatchSize ??
+       this.initialDrawBatchSize;
++    if (!this.shouldInitialScrollToEnd()) {
++      this.isTailLandingActive = false;
++    }
+   }
+ 
+   /**
+@@ -157,6 +163,40 @@ export class RecyclerViewManager<T> {
      return this.layoutManager?.isInLastRow(index) ?? false;
    }
-
+ 
 +  getAdjustmentMargin() {
 +    const position = this.props.maintainVisibleContentPosition;
 +    if (!position?.startRenderingFromBottom || !this.getDataLength() || !this.hasLayout()) return 0;
@@ -213,23 +651,91 @@ diff --git a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManag
 +      - this.firstItemOffset - (position.trailingOffset ?? 0));
 +  }
 +
++  shouldInitialScrollToEnd() {
++    const position = this.propsRef.maintainVisibleContentPosition;
++    if (!this.getDataLength()) return false;
++    if (position?.initialScrollToEnd !== undefined) return Boolean(position.initialScrollToEnd);
++    return this.propsRef.initialScrollIndex === undefined && Boolean(position?.startRenderingFromBottom);
++  }
++
++  invalidateAutoScroll() {
++    this.autoscrollGeneration += 1;
++  }
++
++  getTailScrollOffset() {
++    const horizontal = Boolean(this.propsRef.horizontal);
++    const axis = horizontal ? "width" : "height";
++    const position = this.propsRef.maintainVisibleContentPosition;
++    const windowSize = this.getWindowSize()[axis];
++    const inset = horizontal ? 0 : (position?.autoscrollBottomInset ?? 0);
++    const effectiveWindow = Math.max(0, windowSize - inset);
++    return Math.max(0, this.getChildContainerDimensions()[axis]
++      + this.firstItemOffset + (position?.trailingOffset ?? 0) - effectiveWindow);
++  }
++
++  syncScrollOffset(offset: number) {
++    this.engagedIndicesTracker.scrollOffset = Math.max(-this.firstItemOffset, offset - this.firstItemOffset);
++  }
++
    // Doesn't include header / foot etc
    getChildContainerDimensions() {
      if (!this.layoutManager) {
+@@ -190,7 +230,8 @@ export class RecyclerViewManager<T> {
+         (this.propsRef.horizontal
+           ? this.getWindowSize().width
+           : this.getWindowSize().height) +
+-        this.firstItemOffset
++        this.firstItemOffset +
++        (this.propsRef.maintainVisibleContentPosition?.trailingOffset ?? 0)
+     );
+   }
+ 
+@@ -386,12 +427,16 @@ export class RecyclerViewManager<T> {
+       // the target item's position. Reading before recompute would capture a
+       // stale offset, causing the wrong items to be rendered.
+       this.layoutManager.recomputeLayouts(0, initialScrollIndex);
+-      const initialItemLayout =
+-        this.layoutManager.getLayout(initialScrollIndex);
+-      const initialItemOffset = this.propsRef.horizontal
+-        ? initialItemLayout.x
+-        : initialItemLayout.y;
+-      this.engagedIndicesTracker.scrollOffset = initialItemOffset;
++      if (this.shouldInitialScrollToEnd()) {
++        this.syncScrollOffset(this.getTailScrollOffset());
++      } else {
++        const initialItemLayout =
++          this.layoutManager.getLayout(initialScrollIndex);
++        const initialItemOffset = this.propsRef.horizontal
++          ? initialItemLayout.x
++          : initialItemLayout.y;
++        this.engagedIndicesTracker.scrollOffset = initialItemOffset;
++      }
+     } else {
+       const initialItemLayout = this.layoutManager.getLayout(0);
+       const initialItemOffset = this.propsRef.horizontal
 diff --git a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts
+index dd0f21f..92c5b08 100644
 --- a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts
 +++ b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts
-@@ -82,7 +82,7 @@
+@@ -26,6 +26,7 @@ export function useBoundDetection<T>(
+   const pendingStartReached = useRef(false);
+   // Track whether we should auto-scroll to bottom when new content is added
+   const pendingAutoscrollToBottom = useRef(false);
++  const pendingAutoscrollGeneration = useRef(-1);
+ 
+   const lastCheckBoundsTime = useRef(Date.now());
+ 
+@@ -82,7 +83,7 @@ export function useBoundDetection<T>(
        const visibleLength = isHorizontal ? windowSize.width : windowSize.height;
        const contentLength =
          (isHorizontal ? contentSize.width : contentSize.height) +
 -        recyclerViewManager.firstItemOffset;
 +        recyclerViewManager.firstItemOffset + (maintainVisibleContentPosition?.trailingOffset ?? 0);
-
+ 
        // Skip bound detection if the window has no measurable size.
        // This can happen when the list is mounted off-screen (e.g., in a
-@@ -124,11 +124,13 @@
-
+@@ -124,15 +125,19 @@ export function useBoundDetection<T>(
+ 
        // Handle auto-scrolling to bottom for vertical lists
        if (!isHorizontal && autoscrollToBottomThreshold >= 0) {
 +        const effectiveLength = Math.max(0, visibleLength -
@@ -237,29 +743,263 @@ diff --git a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDet
          const autoscrollToBottomThresholdDistance =
 -          autoscrollToBottomThreshold * visibleLength;
 +          autoscrollToBottomThreshold * effectiveLength;
-
+ 
          const isNearBottom =
 -          Math.ceil(lastScrollOffset + visibleLength) >=
 +          Math.ceil(lastScrollOffset + effectiveLength) >=
            contentLength - autoscrollToBottomThresholdDistance;
-
+ 
          if (isNearBottom) {
-@@ -152,6 +154,7 @@
+           pendingAutoscrollToBottom.current = true;
++          pendingAutoscrollGeneration.current =
++            recyclerViewManager.autoscrollGeneration ?? 0;
+         } else {
+           pendingAutoscrollToBottom.current = false;
+         }
+@@ -151,7 +156,13 @@ export function useBoundDetection<T>(
+     }
      if (pendingAutoscrollToBottom.current) {
        pendingAutoscrollToBottom.current = false;
++      const generation = pendingAutoscrollGeneration.current;
++      if ((recyclerViewManager.autoscrollGeneration ?? 0) !== generation) {
++        return;
++      }
        requestAnimationFrame(() => {
++        if ((recyclerViewManager.autoscrollGeneration ?? 0) !== generation) return;
 +        if ((recyclerViewManager.props.maintainVisibleContentPosition?.autoscrollToBottomThreshold ?? -1) < 0) return;
          const shouldAnimate =
            recyclerViewManager.props.maintainVisibleContentPosition
              ?.animateAutoScrollToBottom ?? true;
 diff --git a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx
+index 3689830..e221065 100644
 --- a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx
 +++ b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx
-@@ -527,6 +527,7 @@
+@@ -178,6 +178,7 @@ export function useRecyclerViewController<T>(
+           if (
+             diff !== 0 &&
+             !pauseOffsetCorrection.current &&
++            !recyclerViewManager.isTailLandingActive &&
+             !recyclerViewManager.animationOptimizationsEnabled
+           ) {
+             // console.log("diff", diff, firstVisibleItemKey.current);
+@@ -222,6 +223,53 @@ export function useRecyclerViewController<T>(
+     computeFirstVisibleIndexForOffsetCorrection,
+   ]);
+ 
++  const cancelTailLanding = useCallback(() => {
++    recyclerViewManager.invalidateAutoScroll();
++    if (!recyclerViewManager.isTailLandingActive) return;
++    recyclerViewManager.isTailLandingActive = false;
++    recyclerViewManager.isInitialScrollComplete = true;
++    pauseOffsetCorrection.current = false;
++    computeFirstVisibleIndexForOffsetCorrection();
++  }, [computeFirstVisibleIndexForOffsetCorrection, recyclerViewManager]);
++
++  const scrollToOffsetInternal = useCallback(
++    ({
++      offset,
++      animated,
++      skipFirstItemOffset = true,
++    }: ScrollToOffsetParams) => {
++      const { horizontal } = recyclerViewManager.props;
++      if (scrollViewRef.current) {
++        // Adjust offset for RTL layouts in horizontal mode
++        if (I18nManager.isRTL && horizontal) {
++          // eslint-disable-next-line no-param-reassign
++          offset =
++            adjustOffsetForRTL(
++              offset,
++              recyclerViewManager.getChildContainerDimensions().width,
++              recyclerViewManager.getWindowSize().width
++            ) +
++            (skipFirstItemOffset
++              ? recyclerViewManager.firstItemOffset
++              : -recyclerViewManager.firstItemOffset);
++        }
++
++        // Calculate the final offset including first item offset if needed
++        const adjustedOffset =
++          offset +
++          (skipFirstItemOffset ? 0 : recyclerViewManager.firstItemOffset);
++        const scrollTo = horizontal
++          ? { x: adjustedOffset, y: 0 }
++          : { x: 0, y: adjustedOffset };
++        scrollViewRef.current.scrollTo({
++          ...scrollTo,
++          animated,
++        });
++      }
++    },
++    [recyclerViewManager, scrollViewRef]
++  );
++
+   const handlerMethods: FlashListRef<T> = useMemo(() => {
+     return {
+       get props() {
+@@ -231,39 +279,9 @@ export function useRecyclerViewController<T>(
+        * Scrolls the list to a specific offset position.
+        * Handles RTL layouts and first item offset adjustments.
+        */
+-      scrollToOffset: ({
+-        offset,
+-        animated,
+-        skipFirstItemOffset = true,
+-      }: ScrollToOffsetParams) => {
+-        const { horizontal } = recyclerViewManager.props;
+-        if (scrollViewRef.current) {
+-          // Adjust offset for RTL layouts in horizontal mode
+-          if (I18nManager.isRTL && horizontal) {
+-            // eslint-disable-next-line no-param-reassign
+-            offset =
+-              adjustOffsetForRTL(
+-                offset,
+-                recyclerViewManager.getChildContainerDimensions().width,
+-                recyclerViewManager.getWindowSize().width
+-              ) +
+-              (skipFirstItemOffset
+-                ? recyclerViewManager.firstItemOffset
+-                : -recyclerViewManager.firstItemOffset);
+-          }
+-
+-          // Calculate the final offset including first item offset if needed
+-          const adjustedOffset =
+-            offset +
+-            (skipFirstItemOffset ? 0 : recyclerViewManager.firstItemOffset);
+-          const scrollTo = horizontal
+-            ? { x: adjustedOffset, y: 0 }
+-            : { x: 0, y: adjustedOffset };
+-          scrollViewRef.current.scrollTo({
+-            ...scrollTo,
+-            animated,
+-          });
+-        }
++      scrollToOffset: (params: ScrollToOffsetParams) => {
++        cancelTailLanding();
++        scrollToOffsetInternal(params);
        },
-
+       clearLayoutCacheOnUpdate: () => {
+         recyclerViewManager.markLayoutManagerDirty();
+@@ -297,7 +315,9 @@ export function useRecyclerViewController<T>(
+             });
+           }
+         }
++        const generation = recyclerViewManager.autoscrollGeneration;
+         setTimeout(() => {
++          if (recyclerViewManager.autoscrollGeneration !== generation) return;
+           scrollViewRef.current?.scrollToEnd({ animated });
+         }, 0);
+       },
+@@ -330,6 +350,7 @@ export function useRecyclerViewController<T>(
+             index >= 0 &&
+             index < recyclerViewManager.getDataLength()
+           ) {
++            cancelTailLanding();
+             // Pause the scroll offset adjustments
+             pauseOffsetCorrection.current = true;
+             recyclerViewManager.setOffsetProjectionEnabled(false);
+@@ -466,7 +487,7 @@ export function useRecyclerViewController<T>(
+               if (animated) {
+                 // For animated scrolls, first jump to the start position
+                 // We don't need to add firstItemOffset here as it's already added
+-                handlerMethods.scrollToOffset({
++                scrollToOffsetInternal({
+                   offset: startScrollOffset,
+                   animated: false,
+                   skipFirstItemOffset: true,
+@@ -474,7 +495,7 @@ export function useRecyclerViewController<T>(
+               }
+ 
+               // Perform the final scroll to the target position
+-              handlerMethods.scrollToOffset({
++              scrollToOffsetInternal({
+                 offset: finalOffset,
+                 animated,
+                 skipFirstItemOffset: true,
+@@ -527,6 +548,8 @@ export function useRecyclerViewController<T>(
+       },
+ 
        // Utility methods for measuring header height / top padding
 +      getAdjustmentMargin: () => recyclerViewManager.getAdjustmentMargin(),
++      cancelTailLanding,
        getFirstItemOffset: () => {
          return recyclerViewManager.firstItemOffset;
        },
+@@ -570,6 +593,8 @@ export function useRecyclerViewController<T>(
+     setTimeout,
+     isUnmounted,
+     updateScrollOffsetWithCallback,
++    cancelTailLanding,
++    scrollToOffsetInternal,
+   ]);
+ 
+   const applyInitialScrollIndex = useCallback(() => {
+@@ -579,6 +604,36 @@ export function useRecyclerViewController<T>(
+     const initialScrollIndex =
+       recyclerViewManager.getInitialScrollIndex() ?? -1;
+     const dataLength = data?.length ?? 0;
++    if (
++      recyclerViewManager.isTailLandingActive &&
++      dataLength > 0 &&
++      recyclerViewManager.getIsFirstLayoutComplete()
++    ) {
++      if (!recyclerViewManager.isInitialScrollComplete) {
++        setTimeout(() => {
++          recyclerViewManager.isInitialScrollComplete = true;
++        }, 100);
++      }
++      const scrollToTail = () => {
++        if (
++          isUnmounted.current ||
++          !recyclerViewManager.isTailLandingActive ||
++          !recyclerViewManager.hasLayout()
++        ) {
++          return;
++        }
++        const offset = recyclerViewManager.getTailScrollOffset();
++        recyclerViewManager.syncScrollOffset(offset);
++        scrollToOffsetInternal({
++          offset,
++          animated: false,
++          skipFirstItemOffset: true,
++        });
++      };
++      scrollToTail();
++      setTimeout(scrollToTail, 0);
++      return;
++    }
+     if (
+       initialScrollIndex >= 0 &&
+       initialScrollIndex < dataLength &&
+@@ -598,21 +653,21 @@ export function useRecyclerViewController<T>(
+         ? recyclerViewManager.getLayout(initialScrollIndex).x + additionalOffset
+         : recyclerViewManager.getLayout(initialScrollIndex).y +
+           additionalOffset;
+-      handlerMethods.scrollToOffset({
++      scrollToOffsetInternal({
+         offset,
+         animated: false,
+         skipFirstItemOffset: false,
+       });
+ 
+       setTimeout(() => {
+-        handlerMethods.scrollToOffset({
++        scrollToOffsetInternal({
+           offset,
+           animated: false,
+           skipFirstItemOffset: false,
+         });
+       }, 0);
+     }
+-  }, [handlerMethods, recyclerViewManager, setTimeout]);
++  }, [isUnmounted, recyclerViewManager, scrollToOffsetInternal, setTimeout]);
+ 
+   // Expose imperative methods through the ref
+   useImperativeHandle(
+@@ -637,6 +692,7 @@ export function useRecyclerViewController<T>(
+     applyOffsetCorrection,
+     computeFirstVisibleIndexForOffsetCorrection,
+     applyInitialScrollIndex,
++    cancelTailLanding,
+     handlerMethods,
+   };
+ }
