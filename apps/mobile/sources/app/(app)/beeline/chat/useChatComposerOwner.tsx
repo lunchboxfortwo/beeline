@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from 'react';
 import { Platform, type TextInput } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
@@ -126,15 +126,19 @@ export function useChatComposerOwner({
     },
     [pendingAttemptId, rawSetInputText],
   );
-  const activeComposerDraftRef = useRef(composerDraft);
-  activeComposerDraftRef.current = composerDraft;
-  useEffect(() => {
+  const activeComposerDraftRef = useRef<typeof composerDraft | null>(null);
+  useLayoutEffect(() => {
+    activeComposerDraftRef.current = composerDraft;
     const sync = () => {
       inputTextRef.current = composerDraft.value;
       if (pendingAttemptId) setPendingCornerAttemptDraft(pendingAttemptId, composerDraft.value);
     };
     sync();
-    return composerDraft.subscribe(sync);
+    const unsubscribe = composerDraft.subscribe(sync);
+    return () => {
+      activeComposerDraftRef.current = null;
+      unsubscribe();
+    };
   }, [composerDraft, pendingAttemptId]);
   useEffect(() => {
     if (!pendingAttemptId && carriedPendingDraft && !composerDraft.hasEdits) {
@@ -173,7 +177,13 @@ export function useChatComposerOwner({
     setDesktopDeliveryState((state) => (state === 'delivered' ? null : state));
   }, [desktopExperience, win.composerAck]);
 
-  const [replyTarget, setReplyTarget] = useState<MessageReplyTarget | null>(null);
+  const extras = useSyncExternalStore(composerDraft.subscribe, () => composerDraft.extras, () => composerDraft.extras);
+  const { replyTarget, attachments: pendingAttachments } = extras;
+  const setReplyTarget = useCallback((update: SetStateAction<MessageReplyTarget | null>) => {
+    const current = composerDraft.extras;
+    const next = typeof update === 'function' ? update(current.replyTarget) : update;
+    if (next !== current.replyTarget) composerDraft.setExtras({ ...current, replyTarget: next });
+  }, [composerDraft]);
   const [turnChromeTopInset, setTurnChromeTopInset] = useState(0);
   const [sending, setSending] = useState(false);
   const [cornerProposalAction, setCornerProposalAction] = useState<{
@@ -182,17 +192,18 @@ export function useChatComposerOwner({
   } | null>(null);
 
   // Attachments.
-  const [pendingAttachments, setPendingAttachments] = useState<PickedChatAttachment[]>([]);
-  const pendingAttachmentsRef = useRef<PickedChatAttachment[]>([]);
+  const pendingAttachmentsRef = useRef(pendingAttachments);
+  pendingAttachmentsRef.current = pendingAttachments;
   const replacePendingAttachments = useCallback(
     (
       update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[]),
     ) => {
       const next = typeof update === 'function' ? update(pendingAttachmentsRef.current) : update;
+      if (next.length === pendingAttachmentsRef.current.length && next.every((file, index) => file === pendingAttachmentsRef.current[index])) return;
       pendingAttachmentsRef.current = next;
-      setPendingAttachments(next);
+      composerDraft.setExtras({ ...composerDraft.extras, attachments: next });
     },
-    [],
+    [composerDraft],
   );
   const [attachmentUploader] = useState(createChatAttachmentUploader);
   const [, setAttachmentUploadRevision] = useState(0);

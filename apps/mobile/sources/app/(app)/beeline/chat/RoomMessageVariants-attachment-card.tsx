@@ -452,13 +452,17 @@ export function ViewerContextReference({ context, attachment, roomId, timestamp,
   context: string; attachment?: AttachmentReference; roomId?: string; timestamp: number;
   isDesktop: boolean; testID: string;
 }) {
-  const conversation = useSyncExternalStore(subscribeViewerConversation,
-    () => currentViewerConversation(roomId), () => currentViewerConversation(roomId));
   const browserTitle = context.startsWith('Viewing browser: ')
     ? context.slice('Viewing browser: '.length) : undefined;
-  const browserSession = browserTitle ? [...(conversation?.messages ?? [])].reverse()
-    .find((entry) => entry.createdAt <= timestamp && entry.computerSession?.title === browserTitle)
-    ?.computerSession : undefined;
+  const selectSession = () => {
+    const messages = browserTitle && currentViewerConversation(roomId)?.messages;
+    if (!messages) return undefined;
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const entry = messages[index]!;
+      if (entry.createdAt <= timestamp && entry.computerSession?.title === browserTitle) return entry.computerSession;
+    }
+  };
+  const browserSession = useSyncExternalStore(subscribeViewerConversation, selectSession, selectSession);
   return (
     <TranscriptReference viewer testID={testID}
     accessibilityLabel={browserTitle ? 'Open shared browser' : 'Open viewed artifact'}

@@ -89,6 +89,8 @@ it('retries an unconfirmed native jump after layout and settles the visible targ
   list.toRow.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   controller.request({ kind: 'message', messageId: 'unread', align: 'center', jump: true });
   flush();
+  controller.observeVisibleRows([{ id: 'unread' }]);
+  expect(controller.isLanding()).toBe(true);
   await Promise.resolve();
   controller.observeLayout();
   await Promise.resolve();

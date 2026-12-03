@@ -422,7 +422,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
 
   // A local send is tap feedback; never hide it behind the arrival fade.
   const content = (
-    <NewMessageMaterialize enabled={Boolean(message.isNew) && !message.isUser} messageId={message.id}>
+    <NewMessageMaterialize roomId={codeRoomId} enabled={Boolean(message.isNew) && !message.isUser} messageId={message.id}>
       <>
         {isSelfSteer ? (
           <LedgerSteer
@@ -505,7 +505,6 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
             continued={continuedRun}
             chronological={desktopLayout}
             precededByDayCaption={dayOpener}
-            luminous={isAgent && !announcementFeed}
             typewriter={isAgent && !announcementFeed && Boolean(message.isNew)}
             settleFrom={settleFrom}
             bodyText={renderedBody}

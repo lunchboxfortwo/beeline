@@ -35,7 +35,7 @@ type Setter<T> = React.Dispatch<React.SetStateAction<T>>;
 
 export type SendChatMessageInput = {
   composerDraft: TextDraft<string>;
-  activeComposerDraftRef: React.MutableRefObject<TextDraft<string>>;
+  activeComposerDraftRef: React.MutableRefObject<TextDraft<string> | null>;
   composerRef: React.RefObject<TextInput | null>;
   inputTextRef: React.MutableRefObject<string>;
   composerInputRevisionRef: ComposerInputRevision;
@@ -99,7 +99,7 @@ export function replyTargetForMessage(
     ...(canonicalAuthorHandle ? { authorHandle: canonicalAuthorHandle } : {}),
     ...(message.pubkey ? { authorPubkey: message.pubkey } : {}),
     isAgent,
-    preview: message.text.trim() || attachmentPreview || 'Attachment',
+    preview: (message.text.trim() || attachmentPreview || 'Attachment').replace(/\s+/g, ' ').slice(0, 240),
   };
 }
 

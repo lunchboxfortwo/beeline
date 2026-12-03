@@ -17,6 +17,7 @@ const flashMock = vi.hoisted(() => {
     nativeScrollHost,
     scrollToOffset,
     scrollToIndex: vi.fn(),
+    renders: 0,
     mounts: [] as Array<{ initialScrollIndex: number | undefined; dataLength: number; isInitialScrollComplete: boolean }>,
     layouts: new Map<number, { x: number; y: number; width: number; height: number; isHeightMeasured: boolean }>(),
     firstItemOffset: 16,
@@ -26,8 +27,13 @@ const flashMock = vi.hoisted(() => {
 });
 
 const platform = vi.hoisted(() => ({ OS: 'android' }));
+vi.mock('../app/(app)/beeline/chat/chat-surface-values', () => ({ TAIL_PIN_THRESHOLD: 8 }));
+vi.mock('@/components/buzz/RoomUnreadControls', () => ({ RoomUnreadControls: () => null }));
+vi.mock('@/components/buzz/StarPromptCard', () => ({ StarPromptCard: () => null }));
+vi.mock('@/ui/grammar-overlay', () => ({ KeyboardChatControls: () => null }));
 vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView' }));
 vi.mock('react-native', () => ({
+  Keyboard: { addListener: () => ({ remove() {} }) },
   Platform: platform,
   StyleSheet: {
     flatten: (style: unknown) => {
@@ -42,6 +48,7 @@ vi.mock('react-native', () => ({
 vi.mock('@shopify/flash-list', async () => {
   const ReactMod = await import('react');
   const FlashList = ReactMod.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) => {
+    flashMock.renders++;
     const mountRecordRef = ReactMod.useRef<
       { initialScrollIndex: number | undefined; dataLength: number; isInitialScrollComplete: boolean } | null
     >(null);
@@ -62,6 +69,7 @@ vi.mock('@shopify/flash-list', async () => {
       scrollToIndex: flashMock.scrollToIndex,
       getNativeScrollRef: () => flashMock.nativeScrollHost,
       getLayout: (index: number) => flashMock.layouts.get(index),
+      getAdjustmentMargin: () => 0,
       getFirstItemOffset: () => flashMock.firstItemOffset,
       getWindowSize: () => ({ width: 390, height: flashMock.windowHeight }),
       getChildContainerDimensions: () => ({ width: 390, height: flashMock.childHeight }),
@@ -78,6 +86,9 @@ vi.mock('tamagui', () => ({
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
+import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/RecyclerViewManager';
+import { PHONE_TRANSCRIPT_TAIL_PADDING } from './room-bottom-chrome';
+import { ChatSurfaceTranscript } from '../app/(app)/beeline/chat/ChatSurfaceTranscript';
 import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
 import { useTranscriptRowState } from './transcript-row-identity';
 import { RoomSendList, TranscriptCell } from './room-send-list';
@@ -109,23 +120,45 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('loads older history in a short room only when the reader taps the header', () => {
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('tail')]);
+  const loadEarlier = vi.fn();
+  act(() => { renderer = create(<RoomSendList store={store} loadEarlier={loadEarlier} renderItem={() => null} />); });
+  const list = () => renderer!.root.findByType('flash-list' as never);
+  act(() => list().props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
+  act(() => list().props.onContentSizeChange(390, 230));
+  const button = list().props.ListHeaderComponent.props.children[0];
+  expect(button.props.label).toBe('Load earlier messages');
+  expect(loadEarlier).toHaveBeenCalledTimes(0);
+  act(() => button.props.onPress());
+  expect(loadEarlier).toHaveBeenCalledTimes(1);
+  act(() => list().props.onContentSizeChange(390, 1200));
+  expect(list().props.ListHeaderComponent).toBeUndefined();
+});
+
 it.each([600, 1600])('follows arrivals only within the effective bottom boundary in a %i point host', height => {
   vi.useFakeTimers();
   vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 0));
   vi.stubGlobal('cancelAnimationFrame', clearTimeout);
   const store = createRoomTranscriptStore();
   store.projectTranscriptRows([message('tail')]);
-  const view = (headAligned: boolean) => <RoomSendList store={store} headAligned={headAligned} keyboardPinThreshold={32} renderItem={() => null} />;
+  let held = false;
+  const view = (headAligned: boolean) => <RoomSendList store={store} isLandingHeld={() => held} headAligned={headAligned} keyboardPinThreshold={8} tailPadding={PHONE_TRANSCRIPT_TAIL_PADDING} ListFooterComponent={<footer />} renderItem={() => null} />;
   act(() => { renderer = create(view(false)); });
   const list = () => renderer!.root.findByType('flash-list' as never);
   act(() => list().props.onLayout({ nativeEvent: { layout: { height } } }));
+  const footer = list().props.ListFooterComponent;
+  act(() => footer.props.onLayout?.({ nativeEvent: { layout: { height: 80 } } }));
   const scrollToEnd = vi.fn();
   let offset = 0;
   let checkBounds!: () => void;
+  let rowsHeight = 3000;
   const manager = {
+    getDataLength: () => 1,
     props: list().props, hasLayout: () => true, getIsFirstLayoutComplete: () => true,
     isOffsetProjectionEnabled: true, firstItemOffset: 0, getAbsoluteLastScrollOffset: () => offset,
-    getWindowSize: () => ({ height, width: 390 }), getChildContainerDimensions: () => ({ height: 3000, width: 390 }),
+    getWindowSize: () => ({ height, width: 390 }), getChildContainerDimensions: () => ({ height: rowsHeight, width: 390 }),
   };
   const scroller = { current: { scrollToEnd } };
   function BoundDetection() {
@@ -141,19 +174,54 @@ it.each([600, 1600])('follows arrivals only within the effective bottom boundary
     expect(config.animateAutoScrollToBottom).toBe(false);
     manager.props = { ...manager.props, maintainVisibleContentPosition: config };
     act(() => detector.update(<BoundDetection />));
-    for (const distance of [31, 33, 100]) {
-      offset = 3000 - (height - inset) - distance;
+    for (const distance of [7, 12, 100]) {
+      offset = rowsHeight + 36 + 80 - (height - inset) - distance;
       checkBounds();
       manager.props = { ...manager.props, data: [...manager.props.data, 'arrival'] };
       act(() => detector.update(<BoundDetection />));
       act(() => vi.runAllTimers());
-      expect(scrollToEnd).toHaveBeenCalledTimes(distance <= 32 ? 1 : 0);
+      expect(scrollToEnd).toHaveBeenCalledTimes(distance <= 8 ? 1 : 0);
       scrollToEnd.mockClear();
     }
   }
+  // Taking a landing between the arrival and the queued animation frame cancels follow.
+  offset = rowsHeight + 116 - height;
+  checkBounds();
+  manager.props = { ...manager.props, data: [...manager.props.data, 'while-landing'] };
+  act(() => detector.update(<BoundDetection />));
+  held = true;
+  act(() => vi.runAllTimers());
+  expect(scrollToEnd).not.toHaveBeenCalled();
+  rowsHeight = 200;
+  const margin = RecyclerViewManager.prototype.getAdjustmentMargin.call(manager as never);
+  expect(rowsHeight + margin + 36 + 80).toBe(height);
   act(() => detector.unmount());
   act(() => renderer!.update(view(true)));
   expect(list().props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(false);
+});
+
+it('keeps the transcript subtree stationary through ten interactive keyboard frames', () => {
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('tail')]);
+  const commits = vi.fn();
+  const props = {
+    transcriptStore: store, hasTranscriptMessages: true, renderItem: () => null,
+    starPrompt: {}, scrollController: { isLanding: () => false, isHoldingLanding: () => false },
+    phoneListHeightRef: { current: 0 },
+  } as unknown as React.ComponentProps<typeof ChatSurfaceTranscript>;
+  act(() => { renderer = create(<React.Profiler id="transcript" onRender={commits}>
+    <ChatSurfaceTranscript {...props} />
+  </React.Profiler>); });
+  const list = renderer!.root.findByType('flash-list' as never);
+  act(() => list.props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
+  const renders = flashMock.renders;
+  commits.mockClear();
+  for (let frame = 1; frame <= 10; frame++) {
+    act(() => list.props.onContentInsetChange({ bottom: frame * 25 }));
+  }
+  expect(props.phoneListHeightRef.current).toBe(350);
+  expect(commits).not.toHaveBeenCalled();
+  expect(flashMock.renders).toBe(renders);
 });
 
 it('clips native visibility at the keyboard inset and restores the tail on dismissal', () => {
@@ -170,10 +238,14 @@ it('clips native visibility at the keyboard inset and restores the tail on dismi
   act(() => {
     list.props.onLayout({ nativeEvent: { layout: { height: 600 } } });
     list.props.onViewableItemsChanged({ viewableItems: tokens, changed: tokens });
+    list.props.onScrollBeginDrag({ nativeEvent: {} });
     list.props.onContentInsetChange({ bottom: 250 });
+    for (let y = 0; y < 10; y++) list.props.onScroll({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 600 } } });
+    expect(visible).toHaveBeenCalledTimes(1);
+    list.props.onMomentumScrollEnd({ nativeEvent: {} });
   });
   expect(visible.mock.lastCall?.[0].viewableItems.map((t: any) => t.item.id)).toEqual(['upper']);
-  act(() => list.props.onContentInsetChange({ bottom: 0 }));
+  act(() => { list.props.onContentInsetChange({ bottom: 0 }); list.props.onViewableItemsChanged({ viewableItems: tokens }); });
   expect(visible.mock.lastCall?.[0].viewableItems.map((t: any) => t.item.id)).toEqual(['upper', 'lower']);
 });
 

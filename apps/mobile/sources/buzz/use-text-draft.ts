@@ -43,6 +43,7 @@ export function useTextDraftHandle<T extends string | string[]>(
     // Preserve typing during the first public-identity read, never across accounts.
     if (firstIdentity && old.draft.hasEdits) {
       next.set(old.draft.value);
+      next.setExtras(old.draft.extras);
     }
     if (key) hadIdentity.current = true;
     previous.current = { draft: next, context };

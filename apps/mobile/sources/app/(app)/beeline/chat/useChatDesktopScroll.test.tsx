@@ -116,6 +116,7 @@ function desktop() {
         raiseSourceLandingFlash: noop,
       },
       history: {
+        hasAuthoritativeRead: true,
         roomClient: null,
         cacheViewerPubkey: '',
         roomSurface: null,
@@ -316,11 +317,11 @@ function desktopJumpHarness() {
         messageAnchorId,
         notificationMessageId,
         notificationResponseId,
-        notificationTarget: undefined,
         jumpToTranscriptMessage: noop,
         raiseSourceLandingFlash,
       },
       history: {
+        hasAuthoritativeRead: true,
         roomClient: ready ? {} : null,
         cacheViewerPubkey: ready ? 'viewer' : '',
         roomSurface: ready ? { room: { id: 'desktop-jump-test' } } : null,

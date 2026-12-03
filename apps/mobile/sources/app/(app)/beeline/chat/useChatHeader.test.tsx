@@ -14,7 +14,10 @@ vi.mock('lucide-react-native', async () =>
   (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts(),
 );
 vi.mock('react-native', () => ({
+  Keyboard: { addListener: () => ({ remove() {} }) },
+  StyleSheet: { flatten: (style: unknown) => style },
   Platform: { OS: 'ios' },
+  AppState: { addEventListener: () => ({ remove() {} }) },
   AccessibilityInfo: { announceForAccessibility: vi.fn() },
 }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
@@ -112,24 +115,8 @@ vi.mock('./chat-surface-values', () => ({
   knownAgentPubkeysFor: () => new Set(),
 }));
 
-const draftState = vi.hoisted(() => ({ value: '' }));
-vi.mock('@/buzz/use-text-draft', () => ({
-  useTextDraftHandle: () => {
-    const listeners = new Set<() => void>();
-    const draft = {
-      get value() { return draftState.value; },
-      hasEdits: false,
-      set: (v: string) => { draftState.value = v; listeners.forEach((l) => l()); },
-      subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l); },
-      captureMessage: () => () => true,
-    };
-    const set = (update: string | ((prev: string) => string)) => {
-      draftState.value = typeof update === 'function' ? update(draftState.value) : update;
-      listeners.forEach((l) => l());
-    };
-    return [set, draft];
-  },
-}));
+import { resetClientState } from '@/sync/client-reset';
+import * as DocumentPicker from 'expo-document-picker';
 
 import { EmptyLedgerState } from '@/components/buzz/EmptyLedgerState';
 import { useChatComposerOwner } from './useChatComposerOwner';
@@ -234,7 +221,7 @@ function makeOwners({
 it.each([0, 1])(
   'shows no empty-chat copy until the roster resolves with %s agents',
   async (agentCount) => {
-    draftState.value = '';
+    resetClientState();
     const connect = vi.fn();
     function Chat({ loaded, roster }: { loaded: boolean; roster: boolean }) {
       const surface = loaded
@@ -295,7 +282,7 @@ it.each([
   ['starter-ask-agent', '@ruby Help me turn this idea into a plan: '],
   ['starter-open-corner', '@ruby Open a thread to '],
 ])('records %s only when its fill succeeds', (testID, expected) => {
-  draftState.value = '';
+  resetClientState();
   let composer!: ReturnType<typeof useChatComposerOwner>;
   function Header() {
     composer = useChatComposerOwner(
@@ -370,5 +357,72 @@ it('streams through the composer and native list without rendering a sibling cel
   expect(calls).toEqual(['draft']);
   expect(vi.mocked(renderTranscriptMessage).mock.calls.map(([row]) => row.id)).toEqual(['draft']);
   expect(tree.root.findAllByType('message-row').map((node: any) => node.children[0])).toEqual(['Kept', 'Streamed']);
+  act(() => tree.unmount());
+});
+
+it.each(['restore', 'sent', 'appended', 'replaced'])('reopens a room with its drafted text, reply and picked document (%s)', async mode => {
+  const owners = makeOwners({ roomSurface: null, workspaceRoster: null });
+  let finishEnqueue!: () => void;
+  const enqueue = vi.fn(() => new Promise<void>(resolve => { finishEnqueue = resolve; }));
+  Object.assign(owners.room, {
+    captureUntaggedSend: () => vi.fn(),
+    transport: { composeMessage: async () => ({ id: 'signed', created_at: 1 }) },
+    outbox: { current: () => ({ enqueue, send: async () => null }) },
+  });
+  Object.assign(owners.window, {
+    setPendingAck: vi.fn(), setReceivedSteer: vi.fn(), addMessages: vi.fn(), landAtOwnSend: vi.fn(),
+  });
+  let composer!: ReturnType<typeof useChatComposerOwner>;
+  function Chat({ id }: { id: string }) {
+    composer = useChatComposerOwner({ ...owners, room: { ...owners.room, decodedId: id } });
+    return null;
+  }
+  const reply = { messageId: 'original', authorName: 'Ada', isAgent: false, preview: 'Context' };
+  const file = { name: 'photo.png', uri: 'file:///photo.png', mimeType: 'image/png', size: 120 };
+  vi.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({ canceled: false, assets: [{ ...file, lastModified: 0 }] });
+  let tree!: ReturnType<typeof create>;
+  await act(async () => { tree = create(<Chat key="first" id={`quoted-${mode}`} />); });
+  await act(async () => {
+    composer.setInputText('My reply');
+    composer.setReplyTarget(reply);
+    await composer.pickDocument();
+  });
+  let sending: ReturnType<typeof composer.handleSend>;
+  if (mode !== 'restore') {
+    vi.spyOn(composer.attachmentUploader, 'state').mockReturnValue('uploaded');
+    vi.mocked(composer.attachmentUploader.uploadAll).mockResolvedValue([{ ...file, url: '/photo' }]);
+    await act(async () => { sending = composer.handleSend(); });
+    expect(enqueue).toHaveBeenCalledOnce();
+  }
+  await act(async () => tree.update(<Chat key="away" id="another" />));
+  expect(composer.replyTarget).toBeNull();
+  expect(composer.pendingAttachments).toEqual([]);
+  if (mode === 'restore') resetClientState(); // Reopen from storage, including when the warm cache was evicted.
+  await act(async () => tree.update(<Chat key="return" id={`quoted-${mode}`} />));
+  expect(composer.inputTextRef.current).toBe('My reply');
+  expect(composer.replyTarget).toEqual(reply);
+  expect(composer.pendingAttachments).toEqual([{ ...file, source: 'file' }]);
+  if (mode !== 'restore') {
+    const edited = mode !== 'sent';
+    const nextReply = { ...reply, messageId: 'next' };
+    const nextFile = { ...file, name: 'next.png', uri: 'file:///next.png', source: 'file' as const };
+    if (edited) act(() => {
+      composer.setInputText(mode === 'appended' ? 'My reply next' : 'Replacement');
+      composer.setReplyTarget(nextReply);
+      composer.replacePendingAttachments(current => [...current, nextFile]);
+    });
+    await act(async () => { finishEnqueue(); expect(await sending).toBe(true); });
+    const expectedText = mode === 'appended' ? ' next' : edited ? 'Replacement' : '';
+    const assertDraft = () => {
+      expect(composer.inputTextRef.current).toBe(expectedText);
+      expect(composer.replyTarget).toEqual(edited ? nextReply : null);
+      expect(composer.pendingAttachments).toEqual(edited ? [nextFile] : []);
+    };
+    assertDraft();
+    await act(async () => tree.update(<Chat key="away-again" id="another" />));
+    resetClientState();
+    await act(async () => tree.update(<Chat key="from-storage" id={`quoted-${mode}`} />));
+    assertDraft();
+  }
   act(() => tree.unmount());
 });

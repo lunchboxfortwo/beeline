@@ -8,7 +8,6 @@ vi.mock('react-native', () => ({ Platform: { OS: 'android' }, I18nManager: { isR
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('@/components/buzz/ChoiceVideoPreview', () => ({ ChoiceVideoPreview: vi.fn(() => null) }));
 vi.mock('@/components/buzz/Ledger', () => ({ LedgerUntaggedHint: vi.fn(() => null), LedgerEntry: vi.fn(() => null), LedgerGhostLine: vi.fn(() => null), LedgerSystemLine: vi.fn(() => null), LedgerSteer: vi.fn(() => null) }));
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: vi.fn(() => null) }));
 vi.mock('@/components/buzz/LifecycleCard', () => ({ GitHubEventCard: vi.fn(() => null), DaemonFactCard: vi.fn(() => null) }));
@@ -98,6 +97,7 @@ vi.mock('react-native-gesture-handler', () => ({
     for (const method of ['enabled', 'activeOffsetX', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
       pan[method] = () => pan;
     }
+    pan.failOffsetY = vi.fn(() => pan);
     return pan;
   } },
 }));
@@ -109,6 +109,7 @@ it('leaves native action layers unmounted while the message is at rest', async (
   const props = { renderLeftActions: left, renderRightActions: right };
   let renderer: ReactTestRenderer;
   act(() => { renderer = create(<NativeSwipeable {...props} actionsVisible={false}><Text>Message</Text></NativeSwipeable>); });
+  expect(renderer.root.findByType('GestureDetector').props.gesture.failOffsetY).toHaveBeenCalledWith([-12, 12]);
   expect(left).not.toHaveBeenCalled();
   expect(right).not.toHaveBeenCalled();
   act(() => renderer.update(<NativeSwipeable {...props} actionsVisible><Text>Message</Text></NativeSwipeable>));
