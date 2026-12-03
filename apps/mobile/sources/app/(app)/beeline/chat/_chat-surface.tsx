@@ -21,6 +21,7 @@ import { ThreadsDropdown, ThreadsDropdownScope } from '@/ui/screens/chat/Threads
 import { openPlace } from '@/ui/shell/panel';
 import { MessageContextSheet } from './MessageContextSheet';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
+import { WebComposerMeasured } from '@/buzz/use-web-composer-measurement';
 import { ChatComposerPane } from './ChatComposerPane';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
@@ -143,6 +144,7 @@ export function BuzzChatSurface({
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
                   desktopTranscript={win.desktopTranscript}
+                  followDesktopTail={win.followDesktopTail}
                   setDesktopScrollNode={win.setDesktopScrollNode}
                   handleDesktopScroll={win.handleDesktopScroll}
                   scrollController={win.scrollController}
@@ -153,9 +155,8 @@ export function BuzzChatSurface({
                   getDesktopRowRefCallback={win.getDesktopRowRefCallback}
                   renderItem={composer.renderItem}
                   transcriptForwardLine={win.transcriptForwardLine}
-                  sendPreview={room.sendPreview}
+                  transcriptStore={win.transcriptStore}
                   flatListRef={win.flatListRef}
-                  phoneRowKey={win.phoneRowKey}
                   isArchived={room.isArchived}
                   phoneContentHeightRef={win.phoneContentHeightRef}
                   phoneScrollOffsetRef={win.phoneScrollOffsetRef}
@@ -174,7 +175,6 @@ export function BuzzChatSurface({
                   newestJumpDiscShown={win.newestJumpDiscShown}
                   landAtNewestMessage={win.landAtNewestMessage}
                   landing={win.landing}
-                  openingLanding={win.phoneOpeningLanding}
                   leadBlock={win.threadHeader.titleBlock}
                 />
                 <KeyboardChatFooter
@@ -207,10 +207,10 @@ export function BuzzChatSurface({
                       )}
                     </>
                   ) : (
+                    <WebComposerMeasured.Provider value={win.followDesktopTail}>
                     <ChatComposerPane
                       composerInput={composer.composerInput}
                       composerDraft={composer.composerDraft}
-                      webScroll={composer.native ? undefined : win.scrollController}
                       describedRoomParticipants={win.describedRoomParticipants}
                       roomParticipants={win.roomParticipants}
                       parentChannelId={room.parentChannelId}
@@ -299,6 +299,7 @@ export function BuzzChatSurface({
                       setDismissedMentionKey={composer.setDismissedMentionKey}
                       setInputSelection={composer.setInputSelection}
                     />
+                    </WebComposerMeasured.Provider>
                   )}
                 </KeyboardChatFooter>
               </KeyboardChatBody>

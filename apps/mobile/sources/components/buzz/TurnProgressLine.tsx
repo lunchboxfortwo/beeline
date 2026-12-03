@@ -1,3 +1,4 @@
+import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import React, { useEffect, useState } from 'react';
 import { ListItem, ScrollView, XStack, YStack } from 'tamagui';
 import { AudioLines } from 'lucide-react-native';
@@ -76,8 +77,8 @@ const TurnProgressLineBody = React.memo(function TurnProgressLineBody({
   stopping?: boolean;
   testID?: string;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const [stoppingAgents, setStoppingAgents] = useState<ReadonlySet<string>>(new Set());
+  const [expanded, setExpanded] = useTranscriptRowState(false);
+  const [stoppingAgents, setStoppingAgents] = useTranscriptRowState<ReadonlySet<string>>(new Set());
   const stopAgent = async (agent: ComposerWorkingAgent) => {
     if (!agent.stop || !onStopAgent) return;
     const key = `${agent.pubkey}:${agent.stop.requestId}`;

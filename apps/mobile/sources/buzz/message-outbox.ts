@@ -5,6 +5,7 @@ import { isUnsignedMonolithMessage } from './unsigned-monolith-message';
 export type MessageOutboxRecord = {
   readonly event: NostrEvent;
   readonly row: RoomViewMessage;
+  readonly transcriptKey?: string;
   readonly status: 'pending' | 'failed';
   readonly attempts: number;
   queuedAt: number;
@@ -166,13 +167,14 @@ export class MessageOutbox {
   }
 
   /** Synchronously validate and persist one record to isolated per-message storage. */
-  enqueueSync(event: NostrEvent, row: RoomViewMessage): void {
+  enqueueSync(event: NostrEvent, row: RoomViewMessage, transcriptKey?: string): void {
     if (!this.restored) this.restoreSync();
     validateOutboxEnqueue(event, row);
     if (this.get(event.id)) return;
     const record: MessageOutboxRecord = {
       event,
       row,
+      ...(transcriptKey ? { transcriptKey } : {}),
       status: 'pending',
       attempts: 0,
       queuedAt: this.now(),
@@ -183,8 +185,8 @@ export class MessageOutbox {
     this.publish();
   }
 
-  async enqueue(event: NostrEvent, row: RoomViewMessage): Promise<void> {
-    this.enqueueSync(event, row);
+  async enqueue(event: NostrEvent, row: RoomViewMessage, transcriptKey?: string): Promise<void> {
+    this.enqueueSync(event, row, transcriptKey);
   }
 
   async remove(id: string) {

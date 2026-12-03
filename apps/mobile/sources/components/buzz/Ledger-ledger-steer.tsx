@@ -1,3 +1,4 @@
+import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import { repositorySystemLine } from '@beeline/api-contract/phone';
 import { LedgerDisclosure, LedgerLogGroup } from './LedgerDisclosure';
 import { systemLineText, webhookCallerMessage } from '@/buzz/system-lines';
@@ -174,11 +175,11 @@ export function LedgerSystemLine({
   onOpenBrief?: () => void;
 }) {
   const callerMessage = webhookCallerMessage(event);
-  const [expanded, setExpanded] = useState(false);
-  const [overflows, setOverflows] = useState(false);
+  const [expanded, setExpanded] = useTranscriptRowState(false);
+  const [overflows, setOverflows] = useTranscriptRowState(false);
   const [width, setWidth] = useState<number | null>(null);
-  const [search, setSearch] = useState<SystemLineCutSearch | null>(null);
-  const [cut, setCut] = useState<{ key: string; at: number } | null>(null);
+  const [search, setSearch] = useTranscriptRowState<SystemLineCutSearch | null>(null);
+  const [cut, setCut] = useTranscriptRowState<{ key: string; at: number } | null>(null);
   const measurementRef = useRef<unknown>(null);
   const probeRef = useRef<unknown>(null);
   const repositoryLine = event ? repositorySystemLine(event) : undefined;
@@ -516,7 +517,7 @@ export function LedgerGhostLine({
   body: string;
   testID?: string;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useTranscriptRowState(false);
   return (
     // Tool readouts take the quiet mono treatment — clearly not conversation.
     <LedgerLogGroup width="100%" minWidth={0} testID={testID}>

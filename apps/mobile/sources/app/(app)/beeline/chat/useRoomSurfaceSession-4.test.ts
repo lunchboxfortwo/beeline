@@ -14,7 +14,7 @@ import { type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 it('isolates transcript windows, outbox and late send completion when a route changes Room', async () => {
   let current!: {
     session: UseRoomSurfaceSessionResult;
-    overlay: ReturnType<typeof import('@/buzz/room-send-frame').useRoomSendFrame>;
+    overlay: import('@/buzz/room-transcript-store').RoomTranscriptStore;
     history: ReturnType<typeof useRoomMessageStore>;
   };
   controls.scopeProbe = (session, overlay, history) => {

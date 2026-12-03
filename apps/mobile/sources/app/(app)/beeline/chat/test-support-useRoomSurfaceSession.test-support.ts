@@ -221,16 +221,17 @@ vi.mock('@react-navigation/native', () => ({
 vi.mock('@/components/buzz/RoomOpenTraceOverlay', () => ({ RoomOpenTraceOverlay: () => null }));
 
 vi.mock('./_chat-surface', async () => {
-  const { useRoomSendFrame } = await import('@/buzz/room-send-frame');
+  const { createRoomTranscriptStore } = await import('@/buzz/room-transcript-store');
+  const { useStore } = await import('zustand');
   const { useRoomMessageStore } = await import('@/buzz/room-message-store');
   function ScopeProbe({ session, bindingsRef }: any) {
-    const overlay = useRoomSendFrame([], new Set());
+    const [overlay] = React.useState(createRoomTranscriptStore);
+    const pending = useStore(overlay, state => state.pendingById);
     const history = useRoomMessageStore({
       roomId: controls.routeChannelId,
       tailMessages: session.roomSurface?.messages,
       roomClient: session.roomClient,
       enabled: true,
-      initialVisibleCount: 30,
     });
     bindingsRef.current = {
       resetTranscript: () => {
@@ -245,7 +246,7 @@ vi.mock('./_chat-surface', async () => {
     const rows = [
       ...(session.roomSurface?.messages ?? []),
       ...history.rows,
-      ...overlay.frame.optimistic,
+      ...pending.values(),
     ];
     return React.createElement(
       'room-root',
@@ -688,7 +689,6 @@ export function fixtureScope3() {
         history: async (): Promise<RoomHistoryView> => ({ roomId: 'room-a', messages: [old] }),
       },
       enabled: true,
-      initialVisibleCount: 30,
     });
     // The same groups the chat screen passes: the tail and the history rows.
     const [tailRows, historyRows] = useRoomMessageRecords(session.messageRecordScope, 'room-a', [
@@ -710,7 +710,7 @@ export function fixtureScope3() {
       );
     });
     await flushEffects();
-    await act(async () => current.history.loadOlder(30));
+    await act(async () => current.history.loadOlder());
     await flushEffects();
     expect(current.historyRows.find((message) => message.id === 'old-row')?.text).toBe('before');
     return { current: () => current, renderer };

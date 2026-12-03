@@ -1,9 +1,9 @@
+import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
-import { displayRoomMessage } from '@/buzz/room-view-presentation';
-import { readRoomViewMessage, type PhoneOperationMap } from '@beeline/api-contract/phone';
+import { toolPageLines } from '@/buzz/tool-page-lines';
 import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
 import { T, TypedView } from '@/ui/grammar';
 import type { AgentActivityItem } from '@/sync/transport';
@@ -263,28 +263,9 @@ function ToolLedgerLineRow({
   );
 }
 
-function toolPageLines(
-  page: PhoneOperationMap['readRoomTools']['output'],
-  lookup?: ToolIdentityLookup,
-): ToolLedgerLine[] {
-  if (!Array.isArray(page.messages) || page.messages.length > 50)
-    throw new Error('Tool output did not match the expected format.');
-  const messages = page.messages.map(readRoomViewMessage);
-  if (messages.some((message) => !message))
-    throw new Error('Tool output did not match the expected format.');
-  return toolLedgerLines(
-    buildTurnActivity(
-      messages.flatMap((message) => displayRoomMessage(message!, '').activity ?? []),
-      { settled: true, lookup },
-    ).steps,
-    false,
-    lookup,
-  );
-}
-
 function useToolOutput(lookup?: ToolIdentityLookup) {
-  const [line, setLine] = useState<ToolLedgerLine | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [line, setLine] = useTranscriptRowState<ToolLedgerLine | null>(null);
+  const [error, setError] = useTranscriptRowState<string | null>(null);
   const current = React.useRef(0);
   useEffect(
     () => () => {
@@ -358,7 +339,7 @@ function useToolOutput(lookup?: ToolIdentityLookup) {
         setLine({ ...next, detail: message || undefined, rawOutput: undefined, blocks: undefined });
         setError(message || null);
       });
-  }, [lookup]);
+  }, [lookup, setError, setLine]);
   return {
     line,
     error,
@@ -388,14 +369,14 @@ function ToolRunGroupRow({
   activeLine?: ToolLedgerLine;
   singleLine?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const [expandedFolds, setExpandedFolds] = useState<Record<string, boolean>>({});
-  const [loaded, setLoaded] = useState<ToolLedgerLine[]>([]);
-  const [remoteIndex, setRemoteIndex] = useState(0);
-  const [cursor, setCursor] = useState<string | undefined>();
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const pending = React.useRef(false);
+  const [expanded, setExpanded] = useTranscriptRowState(false);
+  const [expandedFolds, setExpandedFolds] = useTranscriptRowState<Record<string, boolean>>({});
+  const [loaded, setLoaded] = useTranscriptRowState<ToolLedgerLine[]>([]);
+  const [remoteIndex, setRemoteIndex] = useTranscriptRowState(0);
+  const [cursor, setCursor] = useTranscriptRowState<string | undefined>(undefined);
+  const [loading, setLoading] = useTranscriptRowState(false);
+  const [failed, setFailed] = useTranscriptRowState(false);
+  const pending = useMemo(() => ({ current: false }), [run.id]);
   const remote = run.lines.flatMap((line) => (line.toolGroup ? [line.toolGroup] : []));
   const hasRemote = remoteIndex < remote.length;
   const lines = useMemo(
@@ -719,7 +700,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   );
   const { line: sheetLine, error: sheetError, open: openLine, close: closeLine } =
     useToolOutput(lookup);
-  const [liveSheetId, setLiveSheetId] = useState<string>();
+  const [liveSheetId, setLiveSheetId] = useTranscriptRowState<string | undefined>(undefined);
   const liveSheetSaved = liveSheetId ? savedLines.find((line) => line.id === liveSheetId) : undefined;
   useEffect(() => {
     if (!liveSheetSaved) return;

@@ -1,3 +1,4 @@
+import { createRoomTranscriptStore } from '@/buzz/room-transcript-store';
 import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -134,6 +135,7 @@ function useTestTranscriptRenderer(args: any) {
   };
   const win = { ...args, visibleMessageById: args.visibleMessageById ?? new Map() };
   const renderItem = useRoomMessageRenderItem({
+    store: React.useMemo(createRoomTranscriptStore, []),
     render: (item, ctx) => renderTranscriptMessage(item, ctx, room, win, { ...args, resolvePillIdentity }),
     presentationForMessage: (item) =>
       buildMessagePresentation(item, room, win, failureGroups, args.cornerProposalAction ?? null),

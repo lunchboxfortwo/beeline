@@ -1,5 +1,6 @@
+import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import { MemberRosterRow } from './MemberRosterRow';
-import React, { useRef, useState } from 'react';
+import React, { useRef } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
 import type { MessageReactionView, RoomViewIdentity } from '@beeline/api-contract/phone';
 import { EmojiGlyph, T } from '@/ui/grammar';
@@ -59,9 +60,9 @@ export function MessageReactionRoster({
   onReact(): void;
   reaction: MessageReactionView;
 }) {
-  const [sheetVisible, setSheetVisible] = useState(false);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
+  const [sheetVisible, setSheetVisible] = useTranscriptRowState(false);
+  const [hovered, setHovered] = useTranscriptRowState(false);
+  const [focused, setFocused] = useTranscriptRowState(false);
   const suppressPressUntil = useRef(0);
   const reactors = reaction.members ?? [];
   const rosterAvailable = reactors.length > 0;

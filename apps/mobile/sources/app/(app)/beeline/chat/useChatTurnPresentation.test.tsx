@@ -31,9 +31,7 @@ vi.mock('@/sync/transport/monolith-operation', () => ({
   phoneOperationFailureReason: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }));
 vi.mock('@/buzz/room-store', () => ({ useRoomMessageRecords: () => [[], []] }));
-vi.mock('@/buzz/room-send-frame', () => ({
-  useRoomSendFrame: () => ({ frame: { optimistic: [] }, append: noop, reconcile: noop, remove: noop, clear: noop }),
-}));
+
 vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/buzz/room-message-store')>();
   return {

@@ -24,20 +24,9 @@ import { sendChatMessage, type SendChatMessageInput } from './chat-send';
 import { useSendConfirmationState } from './send-confirmation';
 
 describe('useChatComposerSend zero-stall immediate dispatch', () => {
-  it('persists outbox before network send without waiting on sendPreview painted frame', async () => {
+  it('shows the provisional row before signing and persists the outbox before network send', async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const events: string[] = [];
-    const painted = new Promise<void>(() => {
-      // Intentionally never resolves: send must NOT block behind await painted.
-    });
-    const sendPreview = {
-      show: vi.fn(() => {
-        events.push('preview.show');
-        return painted;
-      }),
-      reconcile: vi.fn(),
-      remove: vi.fn(),
-    };
     const transport = {
       composeMessage: vi.fn(async () => {
         events.push('compose');
@@ -99,10 +88,9 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       setDesktopDeliveryState: no,
       roomSurface: null,
       userPubkey: 'viewer',
-      sendPreview: sendPreview,
       scrollController: { request: no },
       landAtOwnSend: no,
-      addMessages: no,
+      addMessages: () => events.push('provisional row'),
       isDirectMessage: false,
       roomRepository: null,
       roomRepositoryResolved: false,
@@ -116,7 +104,7 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       removeOptimistic: no,
       attachmentUploader: { state: () => undefined, hold: () => () => undefined, uploadAll: vi.fn() },
       decodedId: 'room-1',
-      reconcileOptimistic: no,
+      reconcileOptimistic: () => events.push('signed row'),
       activeComposerDraftRef: { current: draft },
       composerInputRevisionRef: { current: 0 },
       composerRef: { current: null },
@@ -152,8 +140,7 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       await act(async () => {
         pending = send();
       });
-      // Even though `painted` never resolved, preview painted, outbox persisted, and network send started!
-      expect(events).toEqual(['preview.show', 'compose', 'outbox.enqueue', 'outbox.send']);
+      expect(events).toEqual(['provisional row', 'compose', 'signed row', 'outbox.enqueue', 'outbox.send']);
       await act(async () => {
         resolveSend({ message: { id: 'signed-fast-1' } as ChatDisplayMessage });
         expect(await pending).toBe(true);

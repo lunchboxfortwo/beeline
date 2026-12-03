@@ -3,11 +3,7 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import {
-  TRANSCRIPT_COMPACT_IDLE_MS,
-  TRANSCRIPT_WINDOW_COMPACT_TARGET,
-  TRANSCRIPT_WINDOW_HIGH_WATER,
-} from '@/buzz/transcript-presentation';
+
 
 const fixture = vi.hoisted(() => ({
   rows: [] as ChatDisplayMessage[],
@@ -21,15 +17,7 @@ vi.mock('expo-haptics', () => ({ notificationAsync: vi.fn(), NotificationFeedbac
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: fixture.noop }));
 vi.mock('@/buzz/room-store', () => ({ useRoomMessageRecords: () => [fixture.rows, []] }));
-vi.mock('@/buzz/room-send-frame', () => ({
-  useRoomSendFrame: () => ({
-    frame: { optimistic: [] },
-    append: fixture.noop,
-    reconcile: fixture.noop,
-    remove: fixture.noop,
-    clear: fixture.noop,
-  }),
-}));
+
 vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/buzz/room-message-store')>();
   return {
@@ -62,7 +50,6 @@ vi.mock('@/buzz/room-message-store', async (importOriginal) => {
       jumpTo: fixture.noop,
       endJump: fixture.noop,
       reset: fixture.noop,
-      compactVisibleCount: fixture.noop,
       ...fixture.storeOverrides,
     }),
   };
@@ -250,18 +237,20 @@ it.each(['drag', 'wheel', 'chevron'] as const)('reports the durable tail on inte
   } finally { act(() => tree.unmount()); }
 });
 
-it('grows visible window monotonically on live arrivals without popping index 0, compacts 200 -> 60 when idle and pinned, and resets on unmount', async () => {
+it('retains loaded history while idle and releases its row store on room leave', async () => {
   vi.useFakeTimers();
   let rows = Array.from({ length: 40 }, (_, i) => msg(i));
   let latestSlice: ChatDisplayMessage[] = [];
+  const mountedSizes: number[] = [];
   let controller!: ReturnType<typeof useChatWindowOwner>['scrollController'];
-  const compactVisibleCount = vi.fn();
-  fixture.storeOverrides = { visibleMessageCount: 30, compactVisibleCount };
+  let projection!: ReturnType<typeof useChatWindowOwner>['transcriptStore'];
 
   function LiveTranscript({ roomId = 'room-live', data }: { roomId?: string; data: ChatDisplayMessage[] }) {
     fixture.rows = data;
     const bindingsRef = React.useRef({} as any);
     const result = useChatWindowOwner({ room: makeRoom(roomId), bindingsRef });
+    projection = result.transcriptStore;
+    mountedSizes.push(projection.getState().orderedIds.length);
     latestSlice = result.unprojectedMessages;
     controller = result.scrollController;
     return null;
@@ -269,95 +258,34 @@ it('grows visible window monotonically on live arrivals without popping index 0,
 
   let tree: any;
   await act(async () => { tree = create(<LiveTranscript data={rows} />); });
-  expect(latestSlice).toHaveLength(30);
-  expect(latestSlice[0]!.id).toBe('msg-10');
+  expect(mountedSizes[0]).toBe(40);
+  expect(latestSlice).toHaveLength(40);
+  expect(latestSlice[0]!.id).toBe('msg-0');
   expect(latestSlice.at(-1)!.id).toBe('msg-39');
 
   rows = [...rows, msg(40)];
   await act(async () => { tree.update(<LiveTranscript data={rows} />); });
-  expect(latestSlice).toHaveLength(31);
-  expect(latestSlice[0]!.id).toBe('msg-10');
+  expect(latestSlice).toHaveLength(41);
+  expect(latestSlice[0]!.id).toBe('msg-0');
   expect(latestSlice.at(-1)!.id).toBe('msg-40');
 
   rows = [...rows, msg(41)];
   await act(async () => { tree.update(<LiveTranscript data={rows} />); });
-  expect(latestSlice).toHaveLength(32);
-  expect(latestSlice[0]!.id).toBe('msg-10');
+  expect(latestSlice).toHaveLength(42);
+  expect(latestSlice[0]!.id).toBe('msg-0');
   expect(latestSlice.at(-1)!.id).toBe('msg-41');
 
-  // Reach the 200-row high-water mark while scrolled up (unpinned): must NOT compact.
-  controller.userScrolled();
-  controller.observeTailPinned(false);
-  rows = Array.from({ length: 10 + TRANSCRIPT_WINDOW_HIGH_WATER }, (_, i) => msg(i));
+  rows = Array.from({ length: 210 }, (_, i) => msg(i));
   await act(async () => { tree.update(<LiveTranscript data={rows} />); });
-  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
-  expect(latestSlice[0]!.id).toBe('msg-10');
-
-  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS + 100); });
-  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
-  expect(compactVisibleCount).not.toHaveBeenCalled();
-
   act(() => { controller.observeTailPinned(true); });
-  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS - 200); });
-  act(() => { controller.dragStarted(); });
-  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS + 100); });
-  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
-  expect(compactVisibleCount).not.toHaveBeenCalled();
-
-  act(() => { controller.dragEnded(false); });
-  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS); });
-  expect(compactVisibleCount).toHaveBeenCalledExactlyOnceWith(TRANSCRIPT_WINDOW_COMPACT_TARGET);
-  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_COMPACT_TARGET);
-  expect(latestSlice.at(-1)!.id).toBe(`msg-${10 + TRANSCRIPT_WINDOW_HIGH_WATER - 1}`);
+  await act(async () => { vi.advanceTimersByTime(5000); });
+  expect(latestSlice).toHaveLength(210);
+  expect(latestSlice[0]!.id).toBe('msg-0');
 
   await act(async () => { tree.unmount(); });
-  await act(async () => { tree = create(<LiveTranscript data={rows} />); });
-  expect(latestSlice).toHaveLength(30);
-  await act(async () => { tree.unmount(); });
-});
-
-it('defers high-water compaction while non-drag momentum is active at the tail and compacts once momentum ends', async () => {
-  vi.useFakeTimers();
-  let rows = Array.from({ length: 40 }, (_, i) => msg(i));
-  let latestSlice: ChatDisplayMessage[] = [];
-  let controller!: ReturnType<typeof useChatWindowOwner>['scrollController'];
-  const compactVisibleCount = vi.fn();
-  fixture.storeOverrides = { visibleMessageCount: 30, compactVisibleCount };
-
-  function LiveTranscript({ data }: { data: ChatDisplayMessage[] }) {
-    fixture.rows = data;
-    const bindingsRef = React.useRef({} as any);
-    const result = useChatWindowOwner({ room: makeRoom('room-momentum'), bindingsRef });
-    latestSlice = result.unprojectedMessages;
-    controller = result.scrollController;
-    return null;
-  }
-
-  let tree: any;
-  await act(async () => { tree = create(<LiveTranscript data={rows} />); });
-  expect(latestSlice).toHaveLength(30);
-
-  act(() => { controller.momentumStarted(); });
-  expect(controller.isPinnedToTail()).toBe(true);
-  expect(controller.isUserDragging()).toBe(false);
-  expect(controller.isIdleAtTail?.()).toBe(false);
-
-  rows = Array.from({ length: 10 + TRANSCRIPT_WINDOW_HIGH_WATER }, (_, i) => msg(i));
-  await act(async () => { tree.update(<LiveTranscript data={rows} />); });
-  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER);
-
-  rows = [...rows, msg(10 + TRANSCRIPT_WINDOW_HIGH_WATER)];
-  await act(async () => { tree.update(<LiveTranscript data={rows} />); });
-  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS + 100); });
-  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_HIGH_WATER + 1);
-  expect(compactVisibleCount).not.toHaveBeenCalled();
-
-  act(() => { controller.momentumEnded(); });
-  expect(controller.isIdleAtTail?.()).toBe(true);
-  await act(async () => { vi.advanceTimersByTime(TRANSCRIPT_COMPACT_IDLE_MS); });
-  expect(compactVisibleCount).toHaveBeenCalledExactlyOnceWith(TRANSCRIPT_WINDOW_COMPACT_TARGET);
-  expect(latestSlice).toHaveLength(TRANSCRIPT_WINDOW_COMPACT_TARGET);
-  await act(async () => { tree.unmount(); });
+  expect(projection.getState().rowsById.size).toBe(0);
+  projection.append([msg(211)]);
+  expect(projection.getState().pendingOutboxIds).toEqual([]);
 });
 
 it('folds adjacent system messages across a read boundary', async () => {

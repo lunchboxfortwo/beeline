@@ -27,7 +27,7 @@ import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import type { ForwardTarget } from '@/buzz/message-forward';
 import type { ComposerInputRevision, DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { useScopedCallbacks } from '@/buzz/use-stable';
+import { sameRecordValueMap, useScopedCallbacks, useStable } from '@/buzz/use-stable';
 import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
 import { roomStarterIntro, roomStarterPrompts } from '@/buzz/starter-prompts';
 import {
@@ -71,7 +71,7 @@ export function useChatComposerOwner({
   const {
     decodedId, activeCommunityId, cacheViewerPubkey, userPubkey, viewerIsAgent,
     canManageWorkspace, isCorner, isDirectMessage, isArchived, desktopExperience, chatListKey,
-    githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox, sendPreview,
+    githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox,
     messageRecordScope, workspaceChatList, roomRepository, roomRepositoryResolved,
     roomRepoAccessIssue, roomRepoCandidates, starPrompt, isFocused,
     captureUntaggedSend, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
@@ -80,7 +80,7 @@ export function useChatComposerOwner({
     handleCloseCorner, handleWritePermission, handleConfirmTargetBranch, handleChoiceAnswer,
   } = room;
   const {
-    desktopTranscript, displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
+    displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
     firstRoomAgent, agentByPubkey, personProfileByPubkey, activeAgentTurn,
     pendingCornerRequest, pendingTargetBranchProposal, scrollController, landAtOwnSend, addMessages,
     reconcileOptimistic, removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
@@ -288,11 +288,11 @@ export function useChatComposerOwner({
       acknowledgeReadMark, activeCommunityId, applyPendingAgentCommands, applyRoomMessageResult,
       captureUntaggedSend, decodedId, desktopExperience, githubScope, isArchived, isCorner,
       isDirectMessage, isFocused, outbox, roomRepoAccessIssue, roomRepoCandidates, roomRepository,
-      roomRepositoryResolved, roomSurface, sendPreview, setCornerOpenRepoPrompt,
+      roomRepositoryResolved, roomSurface, setCornerOpenRepoPrompt,
       setSessionTransport, transport, userPubkey,
     },
     win: {
-      activeAgentTurn, addMessages, desktopTranscript, landAtOwnSend, reconcileOptimistic,
+      activeAgentTurn, addMessages, landAtOwnSend, reconcileOptimistic,
       removeOptimistic, roomAgents, roomParticipants, scrollController, setPendingAck,
       setReceivedSteer,
     },
@@ -458,7 +458,10 @@ export function useChatComposerOwner({
       }),
     [actions, handleReactToMessage, handleReportMessage, openMessageActions, resolvePillIdentity, room, rowActions, win],
   );
-  const failureGroups = useMemo(() => messageFailureGroups(visibleMessages, outbox.states), [outbox.states, visibleMessages]);
+  const failureGroups = useStable(
+    useMemo(() => messageFailureGroups(visibleMessages, outbox.states), [outbox.states, visibleMessages]),
+    sameRecordValueMap,
+  );
   const presentationForMessage = useCallback(
     (item: ChatDisplayMessage) => buildMessagePresentation(item, room, win, failureGroups, cornerProposalAction),
     [cornerProposalAction, failureGroups, room, win],
@@ -468,6 +471,7 @@ export function useChatComposerOwner({
     [knownAgentPubkeys, visibleMessages],
   );
   const renderItem = useRoomMessageRenderItem({
+    store: win.transcriptStore,
     render: renderMessage,
     presentationForMessage,
     pendingContext: pendingMessageContext,

@@ -299,6 +299,7 @@ export function LedgerEntry({
   const body = text ? (
     typeOut ? (
       <TypewriterMarkdown
+        key={itemId}
         markdown={text}
         testID={bodyTestID}
         revealId={itemId}
@@ -343,10 +344,10 @@ export function LedgerEntry({
             onPress={bodyAction.onPress}
             testID={bodyAction.testID}
           >
-            {settleFrom ? <SettleFade provisional={settleFrom}>{body}</SettleFade> : body}
+            {settleFrom ? <SettleFade key={itemId} provisional={settleFrom}>{body}</SettleFade> : body}
           </ContentTarget>
         ) : settleFrom && body ? (
-          <SettleFade provisional={settleFrom}>{body}</SettleFade>
+          <SettleFade key={itemId} provisional={settleFrom}>{body}</SettleFade>
         ) : (
           body
         )}

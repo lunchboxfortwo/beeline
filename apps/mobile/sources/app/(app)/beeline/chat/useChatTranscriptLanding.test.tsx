@@ -2,12 +2,10 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
-vi.mock('@/buzz/room-scroll-follow', () => ({
-  useScrollFollowOnArrival: () => 'hold',
-}));
+
 vi.mock('@/buzz/room-message-store', () => ({ hostRowIndex: () => -1 }));
 vi.mock('./chat-surface-values', () => ({ TAIL_PIN_THRESHOLD: 32 }));
-import { usePhoneTranscriptScroll } from '@/buzz/phone-transcript-scroll';
+import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -16,7 +14,7 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
   const request = vi.fn();
   const jump = vi.fn();
   const handled = { current: null };
-  const controller = { request, cancel: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
+  const controller = { request, cancel: vi.fn(), observeLayout: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
   const liveDrafts = { subscribeCommit: () => () => {} };
   const noop = () => {};
   const landings: unknown[] = [];
@@ -31,33 +29,37 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
       transcriptMessagesRef: { current: [] },
       transcriptJump: null,
       transcriptHistoryStatus: 'idle',
-      transcriptFillStatus: 'idle',
       visibleMessageCount: 0,
       firstUnreadMessageId: null,
-      messageAnchorId: messageId,
       decodedId: roomId,
-      loadLatestTranscriptMessages: noop,
-      loadOlderTranscriptMessages: noop,
       revealTranscriptThrough: noop,
-      endTranscriptJump: noop,
-      fillTranscript: noop,
       liveDraftStore: liveDrafts,
       voiceCallId: null,
       foldedMessages: [],
-      notificationResponseId: undefined,
-      notificationMessageId: messageId,
-      notificationTarget: undefined,
       externalHandledNotificationAnchorRef: handled,
       transcriptHostIdsRef: { current: new Map() },
-      roomClient: {},
-      cacheViewerPubkey: 'viewer',
-      roomSurface: ready ? { room: { id: roomId } } : null,
-      jumpToTranscriptMessage: jump,
       anchoredSegmentActive: false,
-      raiseSourceLandingFlash: noop,
       raiseArrivalFlash: noop,
       tailPinThreshold: 32,
       firstRenderRows: 16,
+      notification: {
+        messageAnchorId: messageId,
+        endTranscriptJump: noop,
+        notificationResponseId: undefined,
+        notificationMessageId: messageId,
+        notificationTarget: undefined,
+        jumpToTranscriptMessage: jump,
+        raiseSourceLandingFlash: noop,
+      },
+      history: {
+        transcriptFillStatus: 'idle',
+        loadLatestTranscriptMessages: noop,
+        loadOlderTranscriptMessages: noop,
+        fillTranscript: noop,
+        roomClient: {},
+        cacheViewerPubkey: 'viewer',
+        roomSurface: ready ? { room: { id: roomId } } : null,
+      },
     } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
     landings.push(landing);
     return null;
@@ -82,7 +84,7 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
 it.each([false, true])('ignores opening unread boundaries (corner %s)', async isCorner => {
   const roomId = isCorner ? 'warm-thread' : 'warm-chat';
   const request = vi.fn();
-  const controller = { request, cancel: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
+  const controller = { request, cancel: vi.fn(), observeLayout: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
   const noop = () => {};
   function Transcript({ boundary }: { boundary: string }) {
     usePhoneTranscriptScroll({
@@ -93,33 +95,37 @@ it.each([false, true])('ignores opening unread boundaries (corner %s)', async is
       transcriptMessagesRef: { current: [] },
       transcriptJump: null,
       transcriptHistoryStatus: 'idle',
-      transcriptFillStatus: 'idle',
       visibleMessageCount: 0,
       firstUnreadMessageId: boundary,
-      messageAnchorId: '',
       decodedId: roomId,
-      loadLatestTranscriptMessages: noop,
-      loadOlderTranscriptMessages: noop,
       revealTranscriptThrough: noop,
-      endTranscriptJump: noop,
-      fillTranscript: noop,
       liveDraftStore: { subscribeCommit: () => noop },
       voiceCallId: null,
       foldedMessages: [],
-      notificationResponseId: undefined,
-      notificationMessageId: undefined,
-      notificationTarget: undefined,
       externalHandledNotificationAnchorRef: { current: null },
       transcriptHostIdsRef: { current: new Map() },
-      roomClient: null,
-      cacheViewerPubkey: '',
-      roomSurface: null,
-      jumpToTranscriptMessage: noop,
       anchoredSegmentActive: false,
-      raiseSourceLandingFlash: noop,
       raiseArrivalFlash: noop,
       tailPinThreshold: 32,
       firstRenderRows: 16,
+      notification: {
+        messageAnchorId: '',
+        endTranscriptJump: noop,
+        notificationResponseId: undefined,
+        notificationMessageId: undefined,
+        notificationTarget: undefined,
+        jumpToTranscriptMessage: noop,
+        raiseSourceLandingFlash: noop,
+      },
+      history: {
+        transcriptFillStatus: 'idle',
+        loadLatestTranscriptMessages: noop,
+        loadOlderTranscriptMessages: noop,
+        fillTranscript: noop,
+        roomClient: null,
+        cacheViewerPubkey: '',
+        roomSurface: null,
+      },
     } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
     return null;
   }

@@ -1,3 +1,4 @@
+import { useWebComposerMeasurement } from '@/buzz/use-web-composer-measurement';
 import { ErrorBanner } from '@/components/buzz/ErrorBanner';
 import type { DictationTiming } from '@/buzz/dictation-timing';
 import * as React from 'react';
@@ -275,40 +276,7 @@ function ConversationComposerContent({
     },
     [inputRef],
   );
-  // Web growth loop (typing reached the wrap point, then "Maximum update depth
-  // exceeded" and the composer's error boundary). With the changing height in
-  // the Unistyles style array, each height change made the textarea render
-  // without its stylesheet rule, in the browser's default font. Where Space
-  // Grotesk wraps the text and the default font does not, RN-web's
-  // content-size reading flipped between two lines and one (40px, 32px), and
-  // every reading resized the composer again. RN-web also measures inside its
-  // ref callback, which re-attaches on every render here, so nothing settled.
-  // On web the height is therefore set on the element, outside Unistyles, and
-  // the content size is read after commit, once that height is in place, and
-  // reported only when it changes.
-  const reportedContentSize = React.useRef<{ height: number; width: number; revision: number } | null>(null);
-  const contentSizeHandler = React.useRef(onContentSizeChange);
-  contentSizeHandler.current = onContentSizeChange;
-  React.useLayoutEffect(() => {
-    if (Platform.OS !== 'web') return;
-    const measuredTextarea = ownInputRef.current as unknown as HTMLTextAreaElement | null;
-    if (!measuredTextarea?.style) return;
-    // scrollHeight includes the assigned height. Read at the one-line minimum
-    // so deleting a wrapped line can shrink in this same layout pass.
-    measuredTextarea.style.maxHeight = `${maxHeight}px`;
-    measuredTextarea.style.height = `${COMPOSER_SINGLE_LINE_INPUT_HEIGHT}px`;
-    const contentHeight = measuredTextarea.scrollHeight;
-    const measuredHeight = Math.min(maxHeight, Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, contentHeight));
-    measuredTextarea.style.height = `${measuredHeight}px`;
-    const contentWidth = measuredTextarea.scrollWidth;
-    const reported = reportedContentSize.current;
-    // The parent resets its height when it consumes a draft.
-    if (reported && reported.revision === inputRevision && reported.height === contentHeight && reported.width === contentWidth) return;
-    reportedContentSize.current = { height: contentHeight, width: contentWidth, revision: inputRevision };
-    contentSizeHandler.current({
-      nativeEvent: { contentSize: { height: contentHeight, width: contentWidth } },
-    } as NativeSyntheticEvent<TextInputContentSizeChangeEventData>);
-  });
+  useWebComposerMeasurement(ownInputRef, COMPOSER_SINGLE_LINE_INPUT_HEIGHT, maxHeight, inputRevision, onContentSizeChange);
   const commitInputChange = (nextValue: string) => {
     if (isInputRevisionCurrent?.(inputRevision) === false) return;
     onChangeText(nextValue);

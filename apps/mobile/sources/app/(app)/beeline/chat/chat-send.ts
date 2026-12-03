@@ -58,12 +58,12 @@ export type SendChatMessageInput = {
     | 'applyRoomMessageResult' | 'captureUntaggedSend' | 'decodedId' | 'desktopExperience'
     | 'githubScope' | 'isArchived' | 'isCorner' | 'isDirectMessage' | 'isFocused' | 'outbox'
     | 'roomRepoAccessIssue' | 'roomRepoCandidates' | 'roomRepository' | 'roomRepositoryResolved'
-    | 'roomSurface' | 'sendPreview' | 'setCornerOpenRepoPrompt' | 'setSessionTransport'
+    | 'roomSurface' | 'setCornerOpenRepoPrompt' | 'setSessionTransport'
     | 'transport' | 'userPubkey'
   >;
   win: Pick<
     ChatWindowOwner,
-    | 'activeAgentTurn' | 'addMessages' | 'desktopTranscript' | 'landAtOwnSend'
+    | 'activeAgentTurn' | 'addMessages' | 'landAtOwnSend'
     | 'reconcileOptimistic' | 'removeOptimistic' | 'roomAgents' | 'roomParticipants'
     | 'scrollController' | 'setPendingAck' | 'setReceivedSteer'
   >;
@@ -155,13 +155,12 @@ export async function sendChatMessage(
     (w.roomAgents.length === 1 && w.roomParticipants.length <= 2);
   let activeOutbox = r.outbox.current();
   s.sendInFlightRef.current = true;
-  const listPreview = !w.desktopTranscript && activePendingAttachments.length === 0;
   const filesReady =
     activePendingAttachments.length > 0 &&
     !viewer?.screenshotBase64 &&
     activePendingAttachments.every((a) => s.attachmentUploader.state(a) === 'uploaded');
   const updateSendStatus = () => confirmation.begin(addressesAgent);
-  if (!listPreview && !filesReady) updateSendStatus();
+  if (!filesReady) updateSendStatus();
 
   const submittedDraft = s.composerDraft.value;
   let composerCleared = false;
@@ -253,15 +252,8 @@ export async function sendChatMessage(
         releaseUploads = s.attachmentUploader.hold(activePendingAttachments);
       }
       clearComposer();
-      if (listPreview) {
-        void r.sendPreview.show(provisional);
-        w.scrollController.request({ kind: 'newest' });
-        updateSendStatus();
-        w.landAtOwnSend(provisionalId);
-      } else {
-        w.addMessages([provisional]);
-        w.landAtOwnSend(provisionalId);
-      }
+      w.addMessages([provisional]);
+      w.landAtOwnSend(provisionalId);
     }
     if (
       !r.isDirectMessage &&
@@ -287,7 +279,6 @@ export async function sendChatMessage(
       confirmation.cancelled();
       restoreComposer(dictated.removeDictation?.(submittedDraft) ?? submittedDraft);
       if (provisionalId) {
-        r.sendPreview.remove(preparedEvent?.id ?? provisionalId);
         w.removeOptimistic(preparedEvent?.id ?? provisionalId);
       }
       return true;
@@ -344,8 +335,7 @@ export async function sendChatMessage(
     if (filesReady) updateSendStatus();
     confirmation.signed(preparedEvent.id, addressesAgent);
     if (provisionalId) {
-      if (listPreview) r.sendPreview.reconcile(provisionalId, preparedEvent.id);
-      else w.reconcileOptimistic(provisionalId, preparedEvent.id);
+      w.reconcileOptimistic(provisionalId, preparedEvent.id);
     }
     const optimistic: ChatDisplayMessage = {
       id: preparedEvent.id,
@@ -384,7 +374,7 @@ export async function sendChatMessage(
       ...(preparedReply?.reference ? { reply: preparedReply.reference } : {}),
       ...(mentionedPubkeys.length ? { mentionPubkeys: mentionedPubkeys } : {}),
       ...(attachments.length ? { attachments } : {}),
-    });
+    }, provisionalId ?? undefined);
     w.landAtOwnSend(optimistic.id);
     if (activePendingAttachments.length) w.addMessages([optimistic]);
     messageCommitted = true;
@@ -402,9 +392,6 @@ export async function sendChatMessage(
     return true;
   } catch (err) {
     console.warn('Send failed:', err);
-    if (listPreview && provisionalId && (!preparedEvent || !activeOutbox?.get(preparedEvent.id))) {
-      r.sendPreview.remove(preparedEvent?.id ?? provisionalId);
-    }
     const inOutbox = Boolean(preparedEvent && activeOutbox?.get(preparedEvent.id));
     const restored = !inOutbox && restoreComposer();
     if (provisionalId && (!preparedEvent || restored)) {

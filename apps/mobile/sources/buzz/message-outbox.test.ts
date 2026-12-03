@@ -38,7 +38,7 @@ it('pending delivery stays pending without inferring failure from elapsed time',
 
 it('one failed replacement delivery becomes a durable failure immediately', async () => {
   const { outbox, send, stored } = setup();
-  await outbox.connectionChanged(true); await outbox.enqueue(event(), row());
+  await outbox.connectionChanged(true); await outbox.enqueue(event(), row(), 'pending:local');
   send.mockRejectedValue(new Error('Connection closed'));
   await outbox.send(event().id);
   expect(outbox.state(event().id)?.kind).toBe('sending');
@@ -46,6 +46,7 @@ it('one failed replacement delivery becomes a durable failure immediately', asyn
   expect(outbox.state(event().id)).toEqual({ kind: 'offline', text: 'Not sent' });
   expect(send).toHaveBeenCalledTimes(2);
   const restored = setup(stored()).outbox; await restored.restore();
+  expect(restored.get(event().id)?.transcriptKey).toBe('pending:local');
   expect(restored.state(event().id)).toEqual({ kind: 'offline', text: 'Not sent' });
   await outbox.connectionChanged(true); expect(send).toHaveBeenCalledTimes(2);
   outbox.dispose(); restored.dispose();

@@ -125,8 +125,8 @@ it('commits paged prose and Markdown labels together without a resolver request'
   let tree: any;
   let load!: () => void;
   function History() {
-    const page = useRoomMessageStore({ roomId: 'room-1', roomClient, enabled: true, tailMessages: tail, initialVisibleCount: 30 });
-    load = () => page.loadOlder(30);
+    const page = useRoomMessageStore({ roomId: 'room-1', roomClient, enabled: true, tailMessages: tail });
+    load = () => page.loadOlder();
     return <ChatLinkProvider roomId="room-1" store={store} onOpenThread={vi.fn()} onOpenMessage={vi.fn()}>
       {[...page.rows, ...tail].map(message => <MonoMarkdown key={message.id} markdown={message.text} textStyle={{}} />)}
     </ChatLinkProvider>;
@@ -159,7 +159,7 @@ it('opens context once, seeds links, and replies to its original room and messag
   store.reset();
   let page!: ReturnType<typeof useRoomMessageStore>;
   function Room() {
-    page = useRoomMessageStore({ roomId: 'room-1', roomClient, enabled: true, initialVisibleCount: 30, tailMessages: undefined });
+    page = useRoomMessageStore({ roomId: 'room-1', roomClient, enabled: true, tailMessages: undefined });
     return <ChatLinkProvider roomId="room-1" store={store} onOpenMessage={vi.fn()} onOpenThread={vi.fn()}>
       {page.jump && <MessageContextSheet context={page.jump} viewer="reader" close={page.endJump} reply={reply} />}
     </ChatLinkProvider>;
@@ -183,7 +183,7 @@ it('ignores late context after close, another tap, or a room switch and distingu
   const client = { history: vi.fn(), historyAround: vi.fn(() => new Promise<RoomHistoryView>(done => { resolve = done; })) };
   let page!: ReturnType<typeof useRoomMessageStore>;
   function Room({ id }: { id: string }) {
-    page = useRoomMessageStore({ roomId: id, roomClient: client, enabled: true, initialVisibleCount: 30, tailMessages: undefined });
+    page = useRoomMessageStore({ roomId: id, roomClient: client, enabled: true, tailMessages: undefined });
     return null;
   }
   let tree: any;
