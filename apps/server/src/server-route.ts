@@ -49,6 +49,14 @@ export async function route(
 ): Promise<void> {
   const url = exactPath(request.url);
   const method = request.method ?? 'GET';
+  if (method === 'GET' && url.pathname === '/robots.txt') {
+    response.writeHead(200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'public, max-age=86400',
+    });
+    response.end('User-agent: *\nAllow: /$\nDisallow: /\n');
+    return;
+  }
   if (await options.roomsMcp?.handle(request, response)) return;
   if (method === 'POST' && url.pathname === '/v1/sentry/webhook') {
     let raw: Buffer;
