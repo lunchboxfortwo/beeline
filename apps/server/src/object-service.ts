@@ -33,7 +33,6 @@ import { RUNNABLE_MIME } from './runnable-artifact.js';
 import { artifactByteMetadata } from './artifact-byte-metadata.js';
 import {
   contentDisposition,
-  mediaLinkKey,
   signMediaLinkToken,
   verifyMediaLinkToken,
 } from './media-link.js';
@@ -548,7 +547,7 @@ export class ObjectService {
    * The `open in browser` link: a short-lived capability URL on OUR origin —
    * `/v1/media/<id>/open?expires=…&token=…` — minted at tap time because a
    * browser has no bearer token for `/v1/media/<id>`. The token is an HMAC
-   * over the object id and expiry (`mediaLinkKey`), so raw storage hosts
+   * over the object id and expiry (see `media-link.ts`), so raw storage hosts
    * never appear in a shareable link; `openMediaLink` redeems it. Only stored
    * objects have a link; a missing or pending id answers undefined.
    */
@@ -579,11 +578,10 @@ export class ObjectService {
       )
     ).rows[0];
     if (!row || row.state !== 'ready') return undefined;
-    const key = mediaLinkKey();
-    if (!key) throw new Error('media link signing key is not configured');
     const expiresIn = MEDIA_LINK_EXPIRY_SECONDS;
     const expires = Math.floor(Date.now() / 1000) + expiresIn;
-    const token = signMediaLinkToken(key, mediaId, expires);
+    const token = signMediaLinkToken(mediaId, expires);
+    if (!token) throw new Error('media link signing key is not configured');
     return {
       url: `${this.publicOrigin}/v1/media/${mediaId}/open?expires=${expires}&token=${token}`,
       expiresIn,
@@ -614,8 +612,7 @@ export class ObjectService {
     ) {
       return { kind: 'invalid' };
     }
-    const key = mediaLinkKey();
-    if (!key || !verifyMediaLinkToken(key, mediaId, expires, token)) return { kind: 'invalid' };
+    if (!verifyMediaLinkToken(mediaId, expires, token)) return { kind: 'invalid' };
     const expired = await this.database.query(`SELECT 1 FROM object_expirations WHERE id=$1`, [
       mediaId,
     ]);

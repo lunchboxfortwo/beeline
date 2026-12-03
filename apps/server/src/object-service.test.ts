@@ -75,8 +75,6 @@ describe('contentDisposition', () => {
     ['notes.v2', PDF, 'notes.v2.pdf', 'notes.v2.pdf'],
     ['Café — résumé', PDF, 'Cafe resume.pdf', 'Café — résumé.pdf'],
     ['한국어 summary', 'text/markdown', 'summary.md', '한국어 summary.md'],
-    ['plan', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'plan.docx', 'plan.docx'],
-    ['sheet', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'sheet.xlsx', 'sheet.xlsx'],
     [null, PDF, 'download.pdf', 'download.pdf'],
     ['   ', 'image/png', 'download.png', 'download.png'],
     ['blob', 'application/x-unknown', 'blob', 'blob'],

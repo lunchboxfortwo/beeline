@@ -19,10 +19,13 @@ export function artifactByteMetadata(bytes: Uint8Array, mimeType: string, title:
 } {
   const detected = mimeType === 'application/octet-stream' ? artifactByteMime(bytes) : undefined;
   if (!detected) return { mimeType, title: title.slice(0, 200) };
-  const extensions = ARTIFACT_EXTENSIONS_BY_MIME[detected] as readonly string[];
-  const name = title.trim();
-  const existing = extensions.find(extension => name.toLowerCase().endsWith(extension));
-  const suffix = existing ? name.slice(-existing.length) : extensions[0]!;
-  const stem = existing ? name.slice(0, -existing.length) : name;
+  const [stem, suffix] = splitTitle(title.trim(), ARTIFACT_EXTENSIONS_BY_MIME[detected]);
   return { mimeType: detected, title: `${stem.slice(0, 200 - suffix.length)}${suffix}` };
+}
+
+/** `[stem, extension]`: the title's own extension when it fits the type, else the type's first one. */
+export function splitTitle(name: string, extensions: readonly string[]): [string, string] {
+  const existing = extensions.find((extension) => name.toLowerCase().endsWith(extension));
+  const stem = name.slice(0, name.length - (existing?.length ?? 0));
+  return [stem, name.slice(stem.length) || (extensions[0] ?? '')];
 }
