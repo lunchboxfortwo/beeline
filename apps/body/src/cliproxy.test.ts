@@ -83,6 +83,7 @@ it('writes private loopback configuration and replaces logins through management
     },
     access: { 'api-keys': [endpoint.key] },
     oauth: { 'auth-dir': join(cliProxyDir(home), 'auth') },
+    requests: { 'passthrough-headers': true },
   });
   expect(config.management['secret-key']).not.toBe(endpoint.key);
   expect(config.management['secret-key'].length).toBeGreaterThan(0);
