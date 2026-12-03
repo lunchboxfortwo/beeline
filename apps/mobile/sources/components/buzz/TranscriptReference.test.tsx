@@ -27,7 +27,9 @@ it.each<TextSize>(['small', 'medium', 'large'])('QUOTE-CLAMP: limits the quoted 
     expect(text.props.children).toBe(longOriginal);
     if (onPress) {
       const link = tree.root.find((node: any) => node.type === 'YStack' && node.props.testID === 'quote');
-      act(() => link.props.onPress());
+      const stopPropagation = vi.fn();
+      act(() => link.props.onPress({ stopPropagation }));
+      expect(stopPropagation).toHaveBeenCalledOnce();
       expect(onPress).toHaveBeenCalledOnce();
     }
     act(() => tree.unmount());

@@ -74,6 +74,7 @@ const TranscriptSwipeable = forwardRef<TranscriptSwipeableMethods, Props>(
       () =>
         Gesture.Pan()
           .enabled(enabled && (left || right))
+          .failOffsetY([-12, 12])
           .activeOffsetX([-dragOffsetFromRightEdge, 10])
           .onStart(() => {
             if (onSwipeableOpenStartDrag) runOnJS(onSwipeableOpenStartDrag)();

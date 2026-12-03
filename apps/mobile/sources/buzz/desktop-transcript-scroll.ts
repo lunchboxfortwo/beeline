@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { ViewToken } from 'react-native';
+
 import {
   createTranscriptScrollController,
   desktopTranscriptList,
@@ -8,7 +9,6 @@ import {
 } from './transcript-navigation';
 import { boundaryRowIndex } from './room-new-message-boundary';
 import { hostRowIndex } from './room-message-store';
-import { useDesktopUnderfillHistory } from './phone-underfill-history';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import {
   useTranscriptNotificationJump,
@@ -41,7 +41,7 @@ export function useDesktopTranscriptScroll(
     externalRowNodesRef, externalReadingAnchorRef, externalHandledNotificationAnchorRef,
   } = opts;
   const { messageAnchorId, notificationResponseId, raiseSourceLandingFlash } = opts.notification;
-  const { roomClient, cacheViewerPubkey, loadOlderTranscriptMessages, fillTranscript, transcriptFillStatus = 'idle', historyRevision = 0 } = opts.history;
+  const { loadOlderTranscriptMessages } = opts.history;
   const internalScrollNodeRef = useRef<HTMLElement | null>(null);
   const internalContentNodeRef = useRef<HTMLElement | null>(null);
   const internalRowNodesRef = useRef<Map<string, HTMLElement>>(new Map());
@@ -272,21 +272,6 @@ export function useDesktopTranscriptScroll(
   useEffect(() => {
     if (enabled && opts.voiceCallId && controller.enterCall()) opts.history.loadLatestTranscriptMessages();
   }, [enabled, opts.voiceCallId, opts.history.loadLatestTranscriptMessages, controller]);
-
-  useDesktopUnderfillHistory({
-    enabled:
-      enabled &&
-      opts.history.roomSurface?.room.id === decodedId &&
-      Boolean(roomClient) &&
-      Boolean(cacheViewerPubkey) &&
-      Boolean(fillTranscript),
-    status: transcriptFillStatus,
-    historyRevision,
-    scrollNode: scrollNodeRef,
-    contentNode: contentNodeRef,
-    threshold: tailPinThreshold,
-    fill: fillTranscript,
-  });
 
   useEffect(
     () => () => {

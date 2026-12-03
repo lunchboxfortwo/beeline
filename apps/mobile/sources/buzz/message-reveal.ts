@@ -1,21 +1,23 @@
-/**
- * Session-scoped registry of transcript messages whose "new arrival" entrance
- * has already played.
- *
- * `isNew` on a `ChatDisplayMessage` is the transient "arrived while you were
- * watching" trigger, but list virtualization can remount a row. This set is
- * the consume-once half: an id animates at most once per app session.
- *
- * Deliberately module-scoped and NEVER persisted: it is the exact opposite of
- * the cached flag — memory of what has been revealed, held only as long as the
- * process lives.
- */
-const revealedMessageIds = new Set<string>();
+import { useEffect, useRef } from 'react';
+import { subscribeClientReset } from '@/sync/client-reset';
 
-export function hasMessageRevealed(messageId: string): boolean {
-  return revealedMessageIds.has(messageId);
-}
+const rooms = new Map<string, Set<string>>();
+subscribeClientReset(() => rooms.clear());
 
-export function markMessageRevealed(messageId: string): void {
-  revealedMessageIds.add(messageId);
+/** Decide once per row identity, including when FlashList recycles its host. */
+export function useMessageReveal(roomId = '', id: string | undefined, enabled: boolean, seen = enabled) {
+  const decision = useRef<{ roomId: string; id?: string; animate: boolean } | null>(null);
+  if (!decision.current || decision.current.id !== id || decision.current.roomId !== roomId) {
+    decision.current = { roomId, id, animate: enabled && (!id || !rooms.get(roomId)?.has(id)) };
+  }
+  useEffect(() => {
+    if (!id || !seen) return;
+    let played = rooms.get(roomId);
+    if (!played) {
+      played = new Set();
+      rooms.set(roomId, played);
+    }
+    played.add(id);
+  }, [roomId, id, seen]);
+  return decision.current.animate;
 }

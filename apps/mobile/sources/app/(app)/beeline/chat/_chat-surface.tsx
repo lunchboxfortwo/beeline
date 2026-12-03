@@ -103,7 +103,7 @@ export function BuzzChatSurface({
           position="relative"
           ref={room.conversationFrameRef as unknown as Ref<never>}
         >
-          <YStack testID={`room-frame-${room.decodedId}`} flex={1} backgroundColor="canvas">
+          <YStack testID={`room-frame-${room.decodedId}`} flex={1} backgroundColor="canvas" overflow="visible">
             {/* Header. No surface of its own — the chrome sits on the same
               obsidian as the transcript, parted only by a hairline. */}
             <ChatSurfaceHeader
@@ -151,7 +151,7 @@ export function BuzzChatSurface({
                   handleDesktopScroll={win.handleDesktopScroll}
                   scrollController={win.scrollController}
                   setDesktopContentNode={win.setDesktopContentNode}
-                  transcriptMessages={win.transcriptMessages}
+                  hasTranscriptMessages={win.transcriptMessages.length > 0}
                   emptyLedger={composer.emptyLedger}
                   transcriptHistoryLine={win.transcriptHistoryLine}
                   getDesktopRowRefCallback={win.getDesktopRowRefCallback}
@@ -167,7 +167,7 @@ export function BuzzChatSurface({
                   observeVisibleTranscriptMessages={win.observeVisibleTranscriptMessages}
                   allowOlderHistoryRef={room.allowOlderHistoryRef}
                   phoneListHeightRef={win.phoneListHeightRef}
-                  phoneUnderfill={win.phoneUnderfill}
+                  loadEarlier={win.loadEarlier}
                   loadOlderTranscriptIfReaderAsked={win.loadOlderTranscriptIfReaderAsked}
                   starPrompt={room.starPrompt}
                   desktopExperience={room.desktopExperience}

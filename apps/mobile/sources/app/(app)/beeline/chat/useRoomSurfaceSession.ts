@@ -103,6 +103,7 @@ export interface UseRoomSurfaceSessionResult {
   setPresenceNow(now: number): void;
   openingReadSettled: boolean;
   updatingCachedRoom: boolean;
+  hasAuthoritativeRead: boolean;
   hydrationFailed: boolean;
   hydrationError: string | null;
   retryHydration(): void;
@@ -487,6 +488,7 @@ export function useRoomSurfaceSession({
     setPresenceNow,
     openingReadSettled,
     updatingCachedRoom: Boolean(selectedRoomSurface && roomTailNeedsCoverage(identityRecordScope, channelId)),
+    hasAuthoritativeRead: readStamp >= 0 || hydrationFailed,
     hydrationFailed,
     hydrationError,
     retryHydration,

@@ -48,7 +48,6 @@ import { buildRoomChannelReferences, resolveDesktopWorkPaneDisplay } from './cha
 export type NotificationAnchor = {
   notificationMessageId?: string;
   notificationResponseId?: string;
-  notificationTarget?: string;
 };
 
 const NO_REPO_CANDIDATES: RepoCandidate[] = [];
@@ -66,7 +65,7 @@ export function useChatRoomOwner({
   anchor: NotificationAnchor;
   session: UseRoomSurfaceSessionResult;
 }) {
-  const { notificationMessageId, notificationResponseId, notificationTarget } = anchor;
+  const { notificationMessageId, notificationResponseId } = anchor;
   const isDesktop = useIsDesktop();
   const { channelId, attemptId: rawAttemptId, openToken, communityId, parent, title, returnTo } =
     useLocalSearchParams<{
@@ -87,7 +86,7 @@ export function useChatRoomOwner({
       ? pendingAttempt.authoritativeCornerId
       : rawDecodedId;
 
-  const messageAnchorId = (notificationMessageId ?? notificationTarget ?? '').trim();
+  const messageAnchorId = (notificationMessageId ?? '').trim();
   const allowOlderHistoryRef = useRef(false);
   useEffect(() => {
     allowOlderHistoryRef.current = false;
@@ -552,7 +551,7 @@ export function useChatRoomOwner({
     ...session, setSessionTransport, transcriptHydrationFailed, transcriptHydrationError,
     decodedId, isDesktop, desktopExperience, insets, readOnlyFooterInset, navigation,
     routeParentChannelId, routeCommunityId, routeChannelTitle, cornerReturnTarget,
-    openToken, messageAnchorId, notificationMessageId, notificationResponseId, notificationTarget,
+    openToken, messageAnchorId, notificationMessageId, notificationResponseId,
     allowOlderHistoryRef, cacheViewerPubkey, isFocused, pushMuted, pushMuteWorking,
     directMessage, isDirectMessage, isReadOnlyDirectMessage, isArchived, surfaceParentId,
     parentChannelId, desktopWorkRoomId, channelKind, isCorner, resolvedChannelName,

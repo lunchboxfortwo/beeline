@@ -48,7 +48,7 @@ export function useNewMessageControl({
   const [hasObservedVisibility, setHasObservedVisibility] = useState(false);
   // Tail position is state so a scroll or Android keyboard resize that leaves
   // the viewable set unchanged still redraws the chevron.
-  const [tailPinned, setTailPinned] = useState(true);
+  const [tailPinned, setTailPinned] = useState<boolean | null>(null);
   const visibleMessagesRef = useRef<readonly ChatDisplayMessage[]>([]);
   const newestMessageIdRef = useRef(newestMessageId);
   newestMessageIdRef.current = newestMessageId;
@@ -59,7 +59,7 @@ export function useNewMessageControl({
     setQueue(EMPTY_NEW_MESSAGE_QUEUE);
     setNewestMessageVisible(false);
     setHasObservedVisibility(false);
-    setTailPinned(true);
+    setTailPinned(null);
     visibleMessagesRef.current = [];
   }, [roomId, enabled]);
 
@@ -130,7 +130,7 @@ export function useNewMessageControl({
       // An inverted list can retain an older viewability report after the
       // keyboard resizes it back to offset zero. The newest row is visible at
       // that position, so neither Room nor corner needs a jump control.
-      !tailPinned,
+      tailPinned !== true,
     badgeCount: enabled ? newMessageBadgeCount(queue, newestMessageVisible) : 0,
     observeVisibleMessages,
     observeTailPinned,

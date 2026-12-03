@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { YStack, type YStackProps } from 'tamagui';
 import {
@@ -12,7 +12,7 @@ import {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { hasMessageRevealed, markMessageRevealed } from '@/buzz/message-reveal';
+import { useMessageReveal } from '@/buzz/message-reveal';
 import { Motion } from '@/ui/grammar';
 
 export const motionTokens = {
@@ -164,7 +164,7 @@ export function HullLivePulse({
 export function NewMessageMaterialize({
   children,
   enabled = true,
-  messageId,
+  messageId, roomId,
 }: {
   children: React.ReactNode;
   enabled?: boolean;
@@ -172,24 +172,9 @@ export function NewMessageMaterialize({
    *  session — never again on re-render, scroll-back remount, or Room re-entry.
    */
   messageId?: string;
+  roomId?: string;
 }) {
-  // Decided ONCE per mounted instance: a re-render while the entrance is
-  // playing (presence tick, roster update) must not flip the wrapper and cut
-  // the animation short. Cross-instance replay (FlatList recycling the row,
-  // navigating back into the Room) is closed by the session reveal registry.
-  const animateRef = useRef<boolean | null>(null);
-  if (animateRef.current === null) {
-    // Reanimated's web entering layout can leave a message wrapper absolutely
-    // positioned after reconciliation, collapsing its transcript row.
-    animateRef.current =
-      Platform.OS !== 'web' && enabled && (messageId === undefined || !hasMessageRevealed(messageId));
-  }
-  const animate = animateRef.current;
-  // Mark after commit, not during render: a render that React discards must
-  // not spend the message's one entrance.
-  useEffect(() => {
-    if (animate && messageId !== undefined) markMessageRevealed(messageId);
-  }, [animate, messageId]);
+  const animate = useMessageReveal(roomId, messageId, Platform.OS !== 'web' && enabled);
   if (!animate) return <>{children}</>;
   return <Motion entering={getNewMessageEntering()}>{children}</Motion>;
 }
