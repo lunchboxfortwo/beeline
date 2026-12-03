@@ -25,7 +25,8 @@ import {
 } from '@/buzz/room-store';
 import { seedOpeningPresences } from '@/buzz/room-live-state';
 import { purgeCutoff, roomStoreKey } from '@/buzz/room-fence';
-import { prepareRoomVisit, reopenIfDismissed } from '@/buzz/room-visit-preparation';
+import { reopenIfDismissed } from '@/buzz/reopen-dismissed-room';
+import { prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { saveActiveCommunityId, saveLastViewedChannel } from '@/buzz/community-storage';
 import { ReadCursorAdvancer } from '@/buzz/read-cursor-advance';
 import { liveDraftRowId } from '@/buzz/draft-settle';
