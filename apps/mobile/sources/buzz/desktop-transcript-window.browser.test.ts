@@ -85,3 +85,60 @@ it.skipIf(!executablePath)('windows both short and long transcripts, anchors pre
     await browser.close();
   }
 }, 30_000);
+
+it.skipIf(!executablePath)('keeps the oldest row in place while older pages land at the top and settle', async () => {
+  const bundle = await build({
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    resolveExtensions: ['.web.ts', '.ts', '.web.tsx', '.tsx', '.web.js', '.js', '.jsx', '.json'],
+    stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+      import React, { useEffect, useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { DesktopTranscriptWindow } from './sources/buzz/desktop-transcript-window';
+      const list = { current: null };
+      const bindings = { list, onOpen: () => list.current.toNewest(), onVisible() {}, onSize() {}, tailPinThreshold: 32 };
+      const ids = Array.from({ length: 1000 }, (_, index) => 'row-' + index);
+      // Mixed heights; some rows grow after they mount, like an image loading.
+      function Row({ id }) {
+        const n = Number(id.slice(4));
+        const [loaded, setLoaded] = useState(false);
+        useEffect(() => { const timer = setTimeout(() => setLoaded(true), 100); return () => clearTimeout(timer); }, []);
+        return <div data-row-id={id} style={{ padding: 12, minHeight: 38 + (n * 37) % 220 + (loaded && n % 5 === 2 ? 120 : 0) }}>{id}</div>;
+      }
+      const root = createRoot(document.querySelector('main'));
+      // While a page loads, the lead block shows a loading line and grows.
+      window.show = (first, loading) => root.render(<DesktopTranscriptWindow ids={ids.slice(first)} bindings={bindings}
+        before={<div style={{ height: loading ? 64 : 40 }}>Thread brief</div>} render={id => <Row id={id} />} />);
+      window.show(900, false);
+    ` },
+  });
+  const browser = await chromium.launch({ executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
+    await page.setContent('<main data-desktop-transcript style="overflow:auto;height:600px;width:100%"></main>');
+    await page.addStyleTag({ path: 'sources/theme.css' });
+    await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
+    await page.locator('[data-row-id]').first().waitFor();
+    const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const show = (first: number, loading: boolean) => page.evaluate(([first, loading]) =>
+      (window as unknown as { show(first: number, loading: boolean): void }).show(first as number, loading as boolean), [first, loading]);
+    const topOf = (id: string) => page.evaluate(id =>
+      document.querySelector(`[data-row-id="${id}"]`)?.getBoundingClientRect().top ?? null, id);
+    for (const first of [800, 700, 600]) {
+      const oldest = `row-${first + 100}`;
+      // The reader reaches the top, which asks for the next older page.
+      await page.evaluate(() => { document.querySelector('main')!.scrollTop = 10; });
+      await frames();
+      await show(first + 100, true);
+      await frames();
+      const before = await topOf(oldest);
+      await show(first, false);
+      await frames();
+      expect(await topOf(oldest)).toBe(before);
+      await page.waitForTimeout(250);
+      await frames();
+      expect(await topOf(oldest)).toBe(before);
+    }
+  } finally {
+    await browser.close();
+  }
+}, 30_000);

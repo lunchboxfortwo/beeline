@@ -30,7 +30,7 @@ export function desktopTranscriptList(virtual: Virtualizer<HTMLElement, Element>
     toNewest: () => virtual.scrollToEnd(),
     toOffset: offset => virtual.scrollToOffset(offset),
     toRow(index, _id, align) {
-      requestedIndex = index + 1;
+      requestedIndex = index;
       virtual.scrollToIndex(requestedIndex, { align: align === 'top' ? 'start' : 'center' });
       return true;
     },
