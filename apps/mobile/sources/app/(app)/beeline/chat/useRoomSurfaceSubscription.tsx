@@ -5,7 +5,7 @@ import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { liveChatList } from '@/buzz/chat-list-store';
 import type { MessageSendState } from '@/buzz/message-outbox';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
-import { useEffect, useRef, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
 import { AppState } from 'react-native';
 import { router } from 'expo-router';
 import { finishRestoredRoom } from '@/navigation/restored-page';
@@ -188,6 +188,7 @@ type Props = {
 export function useRoomSurfaceSubscription({
   targetMessageId, liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
 }: Props) {
+  const [settledRoom, setSettledRoom] = useState<string | null>(null);
   const openingResponse = useRef(notificationResponseId);
   openingResponse.current = notificationResponseId;
   const visitEpochRef = useRef(0);
@@ -195,6 +196,7 @@ export function useRoomSurfaceSubscription({
   useEffect(() => {
     if (!channelId) return;
     if (!sessionActivated) return;
+    setSettledRoom(null);
     const visitEpoch = ++visitEpochRef.current;
     const sessionEpoch = clientResetGeneration();
     isCornerRef.current = false;
@@ -381,7 +383,7 @@ export function useRoomSurfaceSubscription({
       cacheWriteTimer = undefined;
       const view = reconciledViewRef.current;
       if (cancelled || !view || !cacheAddress) return;
-      const persistable = selectRoomViewRecords(messageRecordScopeRef.current, view, { includeDeckPreview: false });
+      const persistable = selectRoomViewRecords(messageRecordScopeRef.current, view);
       void mobileSurfaceCache.persist(cacheAddress, persistable, isRoomView);
     };
     const scheduleCacheWrite = () => {
@@ -623,7 +625,7 @@ export function useRoomSurfaceSubscription({
           return;
         }
         const view = mobileSurfaceCache.peek(address, isRoomView);
-        if (view && !roomTailNeedsCoverage(identityScope(relayUrl, viewerPubkey), channelId) && view !== reconciledViewRef.current) {
+        if (view && view !== reconciledViewRef.current) {
           const previous = reconciledViewRef.current;
           paintView(view, false);
           responseChanged = reconciledViewRef.current !== previous;
@@ -666,7 +668,7 @@ export function useRoomSurfaceSubscription({
         const cached = mobileSurfaceCache.peek(address, isRoomView);
         markRoomOpen('cache-read-end', cached ? 'hit' : 'miss');
         let paintedCache: RoomView | null = null;
-        if (cached && !roomTailNeedsCoverage(scope, channelId) && isCurrentVisit()) {
+        if (cached && isCurrentVisit()) {
           if (cached.coverageWatermark && !readRoomCoverageWatermark(scope, channelId)) {
             recordRoomCoverageWatermark(scope, channelId, cached.coverageWatermark);
           }
@@ -812,6 +814,7 @@ export function useRoomSurfaceSubscription({
             setHydrationFailed(Boolean(copy));
             setHydrationError(copy || null);
           } finally {
+            if (opening && !cancelled) setSettledRoom(channelId);
             activeRead = undefined;
           }
         };
@@ -836,6 +839,7 @@ export function useRoomSurfaceSubscription({
         markRoomOpen('watch-ready');
       } catch (error) {
         if (cancelled) return;
+        setSettledRoom(channelId);
         const copy = appReadErrorCopy(error);
         setHydrationFailed(Boolean(copy));
         setHydrationError(copy || null);
@@ -862,4 +866,5 @@ export function useRoomSurfaceSubscription({
       liveOverlaysRef.current = [];
     };
   }, [applyAgentPresence, bindingsRef, channelId, hydrationAttempt, sessionActivated]);
+  return settledRoom === channelId;
 }

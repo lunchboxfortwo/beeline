@@ -102,6 +102,8 @@ export interface UseRoomSurfaceSessionResult {
   heartbeatPresences: Record<string, RoomAgentPresence>;
   presenceNow: number;
   setPresenceNow(now: number): void;
+  openingReadSettled: boolean;
+  updatingCachedRoom: boolean;
   hydrationFailed: boolean;
   hydrationError: string | null;
   retryHydration(): void;
@@ -129,7 +131,6 @@ export function useRoomSurfaceSession({
     const rawView = mobileSurfaceCache.peek(address, isRoomView);
     if (!rawView) return null;
     const scope = identityScope(viewer.relayUrl, viewer.viewerPubkey);
-    if (roomTailNeedsCoverage(scope, channelId)) return null;
     const stamp = typeof mobileSurfaceCache.stampOf === 'function' ? (mobileSurfaceCache.stampOf(address) ?? 0) : 0;
     const view = projectRoomDeltaJournal(scope, channelId, rawView, stamp);
     return { ...viewer, view, scope };
@@ -443,7 +444,7 @@ export function useRoomSurfaceSession({
   // Focus starts a session once. A covered native-stack route retains its
   // transcript and transport; focus alone never tears them down or rebuilds them.
   const sessionActivated = isFocused || sessionStartedRef.current;
-  useRoomSurfaceSubscription({
+  const openingReadSettled = useRoomSurfaceSubscription({
     targetMessageId, liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
   });
 
@@ -485,6 +486,8 @@ export function useRoomSurfaceSession({
     heartbeatPresences,
     presenceNow,
     setPresenceNow,
+    openingReadSettled,
+    updatingCachedRoom: Boolean(selectedRoomSurface && roomTailNeedsCoverage(identityRecordScope, channelId)),
     hydrationFailed,
     hydrationError,
     retryHydration,

@@ -581,6 +581,11 @@ CREATE TRIGGER messages_bump_coverage_seq BEFORE UPDATE ON messages
 DROP TRIGGER IF EXISTS agent_turns_bump_coverage_seq ON agent_turns;
 CREATE TRIGGER agent_turns_bump_coverage_seq BEFORE UPDATE ON agent_turns
   FOR EACH ROW EXECUTE FUNCTION room_bump_coverage_seq();
+CREATE INDEX IF NOT EXISTS messages_room_conversation_page_idx ON messages(room_id,created_at DESC,id DESC)
+  WHERE presentation<>'activity' OR durable_fact IS NOT NULL OR
+    (COALESCE(turn_id,request_id) IS NOT NULL AND activity @> '[{"kind":"tool"}]'::jsonb);
+CREATE INDEX IF NOT EXISTS messages_activity_turn_page_idx ON messages
+  (room_id,author_id,COALESCE(turn_id,request_id),(durable_fact IS NOT NULL) DESC,created_at DESC,id DESC) WHERE presentation='activity';
 CREATE INDEX IF NOT EXISTS messages_room_coverage_seq_idx ON messages(room_id, coverage_seq);
 CREATE INDEX IF NOT EXISTS messages_room_transcript_idx ON messages(room_id, created_at DESC, id DESC)
   WHERE presentation <> 'activity' OR durable_fact IS NOT NULL;

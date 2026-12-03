@@ -39,7 +39,6 @@ type RoomRecords = {
   corner: boolean;
   latestId?: string;
   mentionsViewer?: true;
-  latestKnownDeckId?: string;
   tailNeedsCoverage: boolean;
   turns: Map<string, { row: RoomViewAgentTurn; stamp: number }>;
   views: Map<string, Set<string>>;
@@ -75,7 +74,6 @@ function clearRoomRecords(key: string, room: RoomRecords): void {
   room.toolIds = [];
   room.latestId = undefined;
   room.mentionsViewer = undefined;
-  room.latestKnownDeckId = undefined;
   room.tailNeedsCoverage = false;
   room.turns.clear();
   room.views.clear();
@@ -261,11 +259,7 @@ function newestPreviewForRoom(key: string, room: RoomRecords | undefined): { mes
 /** Whether the sidebar knows of a newer message that the room's transcript tail has not authoritatively covered. */
 export function roomTailNeedsCoverage(scope: string | null, roomId: string): boolean {
   if (!scope) return false;
-  const room = rooms.get(keyOf(scope, roomId));
-  if (!room) return false;
-  if (room.tailNeedsCoverage) return true;
-  if (room.latestKnownDeckId && room.tailIds.at(-1) !== room.latestKnownDeckId) return true;
-  return false;
+  return rooms.get(keyOf(scope, roomId))?.tailNeedsCoverage ?? false;
 }
 
 /** Store a ChatListView latestMessage or sidebar-preview in the dedicated deck slot without overwriting cached tailIds. */
@@ -350,7 +344,6 @@ export function writeDeckPreview(
       changed = true;
     }
     deckLatestByRoom.set(key, nextEntry);
-    room.latestKnownDeckId = effectiveMessage.id;
     const tailCovers =
       room.tailIds.at(-1) === effectiveMessage.id &&
       !room.incomplete.has(effectiveMessage.id) &&
@@ -475,23 +468,19 @@ export function offerRoomView(
       room.tailNeedsCoverage = false;
       const authoritativeLatest = orderedRows(room, room.tailIds).filter(isPreviewPresentation).at(-1);
       if (authoritativeLatest) {
-        if (!deck || room.tailIds.includes(deck.message.id) || stamp >= deck.stamp) {
-          const nextDeck: DeckLatestEntry = {
-            message: authoritativeLatest,
-            mentionsViewer: viewerMentioned(room.scope, authoritativeLatest),
-            stamp,
-          };
-          if (!deck || !equal(deck.message, nextDeck.message)) changed = true;
-          deckLatestByRoom.set(key, nextDeck);
-          room.latestKnownDeckId = authoritativeLatest.id;
-        }
+        const nextDeck: DeckLatestEntry = {
+          message: authoritativeLatest,
+          mentionsViewer: viewerMentioned(room.scope, authoritativeLatest),
+          stamp,
+        };
+        if (!deck || !equal(deck.message, nextDeck.message)) changed = true;
+        deckLatestByRoom.set(key, nextDeck);
       } else if (deck && stamp >= deck.stamp) {
         deckLatestByRoom.delete(key);
-        room.latestKnownDeckId = undefined;
         changed = true;
       }
     }
-  } else if (room.latestKnownDeckId && room.tailIds.at(-1) !== room.latestKnownDeckId) {
+  } else if (deck && !room.tailIds.includes(deck.message.id) && (!view.messages.length || compareRows(deck.message, view.messages.at(-1)!) > 0)) {
     room.tailNeedsCoverage = true;
   }
 
@@ -506,34 +495,21 @@ export function offerRoomView(
 export function selectRoomViewRecords(
   scope: string | null,
   view: RoomView,
-  options?: { readonly includeDeckPreview?: boolean },
 ): RoomView {
   if (!scope) return view;
-  const key = keyOf(scope, view.room.id);
-  const room = rooms.get(key);
-  const deck = options?.includeDeckPreview === false ? undefined : deckLatestByRoom.get(key);
-  if (!room && !deck) return view;
-  const baseIds = room ? [...new Set([...room.tailIds, ...(room.latestId ? [room.latestId] : [])])] : [];
-  const rows = room ? orderedRows(room, baseIds) : [];
-  if (
-    deck &&
-    isPreviewPresentation(deck.message) &&
-    !rows.some(row => row.id === deck.message.id) &&
-    (rows.length === 0 || compareRows(deck.message, rows.at(-1)!) >= 0)
-  ) {
-    rows.push(deck.message);
-  }
+  const room = rooms.get(keyOf(scope, view.room.id));
+  if (!room) return view;
   const turns = roomTurns(scope, view.room.id);
-  let messages = rows
-    .filter(row => row.presentation !== 'activity' || row.durableFact ||
-      !turns.some(turn => turn.agentPubkey === row.author.pubkey && (turn.status !== 'working' || row.createdAt < turn.createdAt)))
-    .sort(compareRows);
-  const pinnedLatestId = deck && isPreviewPresentation(deck.message) ? deck.message.id : room?.latestId;
-  if (messages.length > ROOM_VIEW_MESSAGE_LIMIT) {
-    const latest = messages.find(row => row.id === pinnedLatestId);
-    messages = latest ? [...messages.filter(row => row !== latest).slice(-(ROOM_VIEW_MESSAGE_LIMIT - 1)), latest].sort(compareRows)
-      : messages.slice(-ROOM_VIEW_MESSAGE_LIMIT);
+  const rows = orderedRows(room, room.tailIds);
+  // Retain the last conversation row while a live turn fills the tail with activity.
+  const latest = !room.tailNeedsCoverage && room.latestId ? room.messages.get(room.latestId) : undefined;
+  if (latest && !room.tailIds.includes(latest.id)) {
+    rows.splice(0, Math.max(0, rows.length - ROOM_VIEW_MESSAGE_LIMIT + 1));
+    rows.unshift(latest);
   }
+  const messages = rows.filter(row =>
+    row.presentation !== 'activity' || row.durableFact || (room.corner && row.activity?.some(item => item.kind === 'tool')) ||
+    !turns.some(turn => turn.agentPubkey === row.author.pubkey && (turn.status !== 'working' || row.createdAt < turn.createdAt)));
   return { ...view, messages, latestAgentTurns: turns,
     ...(room?.corner ? { toolRows: orderedRows(room, room.toolIds) } : {}),
     ...(view.pendingAgentCommands ? { pendingAgentCommands: view.pendingAgentCommands.filter(command =>

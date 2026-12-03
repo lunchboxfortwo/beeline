@@ -2,7 +2,7 @@ import { phoneRoomChatLinks, type ChatLinkRoom } from './chat-links.js';
 import { phoneMessageColumns } from '../message-columns.js';
 import type { MessageSearchView, RoomHistoryOutline, RoomHistoryView } from '@beeline/api-contract/phone';
 import { messageSearchTerms } from '@beeline/api-contract/phone';
-import { visibleMessageSql } from '../read-cursor.js';
+import { transcriptPageRowSql, visibleMessageSql } from '../read-cursor.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { PhoneContext } from './context.js';
 import { MESSAGE_SEARCH_STATEMENT_TIMEOUT, MESSAGE_SEARCH_PAGE, MESSAGE_SEARCH_HEADLINE_OPTIONS, MessageSearchTooBroadError, messageSearchSnippet, reactionIdentitiesSql, replyPreviewSql, reviveDates, projectedMessage, decorateAttachments } from './read-projection.js';
@@ -121,19 +121,27 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
               AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
               AND workspace_member.removed_at IS NULL))
       ), target AS (
-         SELECT created_at,id FROM messages WHERE room_id=$1 AND id=$3
+         SELECT m.created_at,m.id,m.author_id,
+           CASE WHEN m.presentation='activity' AND ${visibleMessageSql('m')}
+             AND (m.durable_fact IS NOT NULL OR ((SELECT root_id FROM authorized)<>$1 AND m.activity @> '[{"kind":"tool"}]'::jsonb))
+             THEN COALESCE(m.turn_id,m.request_id) END activity_turn
+         FROM messages m WHERE m.room_id=$1 AND m.id=$3
+       ), newer_rows AS (
+         SELECT m.id,m.created_at FROM messages m,target
+         WHERE m.room_id=$1 AND (m.created_at,m.id)>=(target.created_at,target.id)
+           AND ${transcriptPageRowSql('m', 'around')}
+         ORDER BY m.created_at,m.id LIMIT 30
+       ), older_rows AS (
+         SELECT m.id,m.created_at FROM messages m,target
+         WHERE m.room_id=$1 AND (m.created_at,m.id)<(target.created_at,target.id)
+           AND ${transcriptPageRowSql('m', 'around')}
+         ORDER BY m.created_at DESC,m.id DESC LIMIT 30
        ), target_rows AS (
-         (SELECT m.id FROM messages m,target
-          WHERE m.room_id=$1 AND (m.created_at,m.id)>=(target.created_at,target.id)
-            AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-            AND ${visibleMessageSql('m')}
-          ORDER BY m.created_at,m.id LIMIT 15)
+         (SELECT id FROM newer_rows ORDER BY created_at,id
+          LIMIT GREATEST(15,30-(SELECT count(*) FROM older_rows)))
          UNION ALL
-         (SELECT m.id FROM messages m,target
-          WHERE m.room_id=$1 AND (m.created_at,m.id)<(target.created_at,target.id)
-            AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-            AND ${visibleMessageSql('m')}
-          ORDER BY m.created_at DESC,m.id DESC LIMIT 15)
+         (SELECT id FROM older_rows ORDER BY created_at DESC,id DESC
+          LIMIT GREATEST(15,30-(SELECT count(*) FROM newer_rows)))
        ), page AS (
        SELECT ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
          i.avatar author_avatar,i.face_id author_face,
@@ -179,8 +187,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
          ${replyPreviewSql('m')} reply_preview,
          '{}'::text[] tagged_ids
        FROM messages m JOIN identities i ON i.id=m.author_id
-       WHERE m.room_id=$1 AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-         AND ${visibleMessageSql('m')}
+       WHERE m.room_id=$1 AND ${transcriptPageRowSql('m')}
          AND (m.created_at,m.id)>(
            SELECT cursor.created_at,cursor.id FROM messages cursor
            WHERE cursor.room_id=$1 AND cursor.id=$3
@@ -230,8 +237,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
           '{}'::text[] tagged_ids
         FROM messages m JOIN identities i ON i.id=m.author_id
         WHERE m.room_id=$1 AND EXISTS(SELECT 1 FROM authorized)
-          AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-          AND ${visibleMessageSql('m')}
+          AND ${transcriptPageRowSql('m')}
           AND ($3::text IS NULL OR (m.created_at,m.id)<(SELECT created_at,id FROM cursor))
         ORDER BY m.created_at DESC,m.id DESC LIMIT 31
       )

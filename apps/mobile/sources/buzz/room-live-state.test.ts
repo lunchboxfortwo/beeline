@@ -89,11 +89,11 @@ it('takes a missed reply and completed turn from readChats into the same records
   cache.publish(listAddress, list, isChatListView, currentSurfaceStamp());
   const painted = selectRoomViewRecords(identityScope(viewer.relayUrl, VIEWER), before);
   const preview = cache.peek(listAddress, isChatListView)!.chats[0]!.latestMessage!;
-  expect(painted.messages.at(-1)).toEqual(preview);
+  expect(painted.messages).toEqual([]);
   expect(roomMessageRecord(identityScope(viewer.relayUrl, VIEWER), ROOM, message.id)).toEqual(preview);
   expect(painted.latestAgentTurns).toEqual([done]);
   expect(painted.pendingAgentCommands).toEqual([]);
-  // Ordinary open read fills the gap, keeping the newest already on screen.
+  // The ordinary open supplies the contiguous interval.
   const human = { ...message, id: 'f'.repeat(64), text: '@niglet help', createdAt: 10,
     author: before.viewer.identity, requestId: undefined };
   cache.publish(address, { ...before, messages: [human, message], latestAgentTurns: [done] }, isRoomView, currentSurfaceStamp());
@@ -142,7 +142,7 @@ it('keeps an actual sidebar preview in the same store and upgrades its missing d
   const readStarted = currentSurfaceStamp();
   publishPhoneLiveEvent({ type: 'sidebar-preview', roomId: ROOM, preview });
   const scope = identityScope(viewer.relayUrl, VIEWER);
-  expect(selectRoomViewRecords(scope, initial()).messages).toEqual([preview]);
+  expect(selectRoomViewRecords(scope, initial()).messages).toEqual([]);
   const complete = { ...preview, text: 'Pairing an agent needs a code from your Beeline app.', requestId: working.requestId };
   const done = { ...working, status: 'complete' as const };
   cache.publish(address, { ...initial(), messages: [complete], latestAgentTurns: [done] }, isRoomView, readStarted);
@@ -206,7 +206,7 @@ it('does not revive Working when an older concurrent list response finishes last
   cache.publish(listAddress, list, isChatListView, 2);
   cache.publish(listAddress, { ...list, chats: [{ ...list.chats[0]!, latestAgentTurns: [working] }] }, isChatListView, 1);
   const room = selectRoomViewRecords(identityScope(viewer.relayUrl, VIEWER), initial());
-  expect(room.messages).toEqual([message]);
+  expect(room.messages).toEqual([]);
   expect(room.latestAgentTurns[0]!.status).toBe('complete');
 });
 

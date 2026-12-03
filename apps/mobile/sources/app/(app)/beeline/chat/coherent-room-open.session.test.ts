@@ -76,12 +76,16 @@ describe('coherent room open session integration', () => {
       monolithUrl: RELAY,
       relayUrl: 'https://usebeeline.app',
     });
+    let deliver!: (view: RoomView) => void;
+    const read = vi.spyOn(roomViewClient, 'readPushedMonolithRoom').mockImplementation(
+      () => new Promise(resolve => { deliver = resolve; }),
+    );
     let firstRender: UseRoomSurfaceSessionResult | undefined;
     let current!: UseRoomSurfaceSessionResult;
     let renderer!: ReactTestRenderer;
     try {
       prefetchRoomOpen(ROOM);
-      expect(controls.roomReads).toBe(1);
+      expect(read).toHaveBeenCalledOnce();
 
       await act(async () => {
         renderer = create(
@@ -96,9 +100,16 @@ describe('coherent room open session integration', () => {
       });
 
       // The preview alone cannot prove the missing interval is empty.
-      expect(firstRender?.roomSurface).toBeNull();
-      expect(current.roomSurface).toBeNull();
+      expect(firstRender?.roomSurface?.messages).toEqual(cached29);
+      expect(current.roomSurface?.messages).toEqual(cached29);
+      expect(current.updatingCachedRoom).toBe(true);
+      await act(async () => deliver({ ...roomView(ROOM), messages: [...cached29, newest30] }));
+      await flushEffects();
+      expect(current.roomSurface?.messages.at(-1)?.id).toBe(newest30.id);
+      expect(current.updatingCachedRoom).toBe(false);
+      expect(current.openingReadSettled).toBe(true);
     } finally {
+      read.mockRestore();
       configSpy.mockRestore();
       if (renderer) await act(async () => renderer.unmount());
     }

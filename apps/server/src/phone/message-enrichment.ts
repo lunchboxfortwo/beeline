@@ -254,17 +254,5 @@ import { projectedMessage, messageOrder } from './read-projection.js';
       ),
     );
     const merged = [...byId.values()].sort(messageOrder);
-    if (!isCorner) return { messages: merged.slice(-ROOM_VIEW_MESSAGE_LIMIT), toolRows: [] };
-    // Every Room response stays inside the shared phone message cap. Settled
-    // corner tool rows are additive and independently bounded.
-    const liveIds = new Set(liveActivity.map((message) => message.id));
-    return {
-      messages: merged
-        .filter(
-          (message) =>
-            message.presentation !== 'activity' || message.durableFact || liveIds.has(message.id),
-        )
-        .slice(-ROOM_VIEW_MESSAGE_LIMIT),
-      toolRows: cornerActivityMessages,
-    };
+    return { messages: merged.slice(-ROOM_VIEW_MESSAGE_LIMIT), toolRows: isCorner ? cornerActivityMessages : [] };
   }

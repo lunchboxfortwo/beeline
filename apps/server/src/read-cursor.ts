@@ -42,6 +42,49 @@ export function visibleMessageSql(alias: string): string {
             AND completed_corner.parent_id=${alias}.room_id))`;
 }
 
+export function visiblePageStatusSql(alias: string): string {
+  return `${alias}.system_transcript->>'visibility' IS DISTINCT FROM 'hidden'
+    AND COALESCE(${alias}.system_event->>'kind','') NOT IN
+      ('computer-session-activity','connector-offer-decided','squire-approval-decided','grant-decided')
+    AND (${alias}.system_event->>'kind' IS DISTINCT FROM 'workflow-handoff'
+      OR ${alias}.card->>'status' IN ('failed','abandoned'))`;
+}
+
+function plainNoticeSql(alias: string): string {
+  return `(${alias}.presentation='system' AND ${alias}.card_type IS NULL
+    AND ${alias}.deleted_at IS NULL AND ${alias}.attachments='[]'::jsonb)`;
+}
+
+/** A representative is selected across the room before applying the page boundary. */
+export function transcriptPageRowSql(alias: string, mode: 'history' | 'around' = 'history',
+  corner = '(SELECT root_id FROM authorized)<>$1'): string {
+  const tool = (row: string) => `(COALESCE(${row}.turn_id,${row}.request_id) IS NOT NULL AND
+    ${row}.activity @> '[{"kind":"tool"}]'::jsonb)`;
+  const activity = `(${alias}.presentation<>'activity' OR ${alias}.durable_fact IS NOT NULL OR ((${corner}) AND ${tool(alias)}))`;
+  // Keep the partial transcript index usable and probe the turn index only for named activity.
+  return `${activity} AND ${visibleMessageSql(alias)} AND ${visiblePageStatusSql(alias)}
+    AND CASE
+      ${mode === 'around' ? `WHEN ${alias}.presentation='activity' AND ${alias}.author_id=target.author_id
+        AND COALESCE(${alias}.turn_id,${alias}.request_id)=target.activity_turn THEN ${alias}.id=target.id` : ''}
+      WHEN ${alias}.presentation='activity' AND COALESCE(${alias}.turn_id,${alias}.request_id) IS NOT NULL THEN
+        ${alias}.id=(SELECT newer.id FROM messages newer
+          WHERE newer.room_id=${alias}.room_id AND newer.author_id=${alias}.author_id
+            AND newer.presentation='activity'
+            AND COALESCE(newer.turn_id,newer.request_id)=COALESCE(${alias}.turn_id,${alias}.request_id)
+            AND (newer.durable_fact IS NOT NULL OR ((${corner}) AND ${tool('newer')}))
+            AND ${visiblePageStatusSql('newer')}
+          ORDER BY (newer.durable_fact IS NOT NULL) DESC,
+            newer.created_at DESC,newer.id DESC LIMIT 1)
+      WHEN ${plainNoticeSql(alias)} ${mode === 'around' ? `AND ${alias}.id<>$3` : ''} THEN
+        NOT COALESCE((SELECT ${plainNoticeSql('following')} FROM messages following
+          WHERE following.room_id=${alias}.room_id
+            AND (following.created_at,following.id)>(${alias}.created_at,${alias}.id)
+            AND (following.presentation<>'activity' OR following.durable_fact IS NOT NULL OR ((${corner}) AND ${tool('following')}))
+            AND ${visiblePageStatusSql('following')}
+          ORDER BY following.created_at,following.id LIMIT 1),false)
+      ELSE true END`;
+}
+
 /** A durable message that can represent activity in the Room list. */
 export function visibleChatMessageSql(alias: string): string {
   return `${alias}.presentation IN ('message','system','card')

@@ -15,7 +15,7 @@ import type { CornerListView, RoomView, RoomViewMessage } from '@beeline/api-con
 import { cornerFactsSql, cornerReviewTurnSql, cornerRowMine, cornerRowState, openCornerFactsSql, roomAttentionActorSql, roomNeedsYouSql, roomWorkingSql } from '../chat-corner-counts.js';
 import { cornerRoomColumnsSql } from '../corner-row-projection.js';
 import { cornerOwedLookupSql } from '../corner-owed.js';
-import { visibleMessageSql, viewerReadCursorSql } from '../read-cursor.js';
+import { transcriptPageRowSql, visiblePageStatusSql, viewerReadCursorSql } from '../read-cursor.js';
 import { mediaIdFromUrl } from '../media-ttl.js';
 import type { PhoneContext } from './context.js';
 import { ArchivedCornerCursor, ARCHIVED_CORNER_PAGE, OPEN_CORNER_PAGE, unix } from './values.js';
@@ -147,6 +147,12 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
   }
 
 
+  function openingActivitySql(alias: string): string {
+    return `CASE WHEN $3 AND ${alias}.presentation='activity' AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(${alias}.activity) item WHERE item->>'kind' IS DISTINCT FROM 'tool'
+    ) THEN ${listToolActivitySql(`${alias}.room_id`, `${alias}.id`, alias)} ELSE ${alias}.activity END`;
+  }
+
   /** Bound each authorized message window before identity/reaction decoration.
    * The author foreign key preserves the original inner-join membership. */
   export async function phoneRoomRows(ctx: PhoneContext, roomId: string, viewerId: string, opening = false): Promise<RoomReadRow | undefined> {
@@ -225,11 +231,11 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            ORDER BY command.agent_id,command.created_at ASC,command.id ASC
            LIMIT ${ROOM_VIEW_AGENT_LIMIT}
          ), projected_turn_rows AS (
-           SELECT agent_id,status,created_at FROM turn_rows
+           SELECT agent_id,request_id,status,created_at FROM turn_rows
            ORDER BY date_trunc('second',created_at) DESC,agent_id ASC
            LIMIT ${ROOM_VIEW_AGENT_LIMIT}
          ), active_turn_rows AS (
-           SELECT agent_id,created_at FROM projected_turn_rows WHERE status='working'
+           SELECT agent_id,request_id,created_at FROM projected_turn_rows WHERE status='working'
          ), transcript_rows AS (
            SELECT ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
              i.avatar author_avatar,i.face_id author_face,
@@ -242,9 +248,8 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
              '{}'::text[] tagged_ids
            FROM authorized_room room
            JOIN LATERAL (
-             SELECT ${messageColumns('m')} FROM messages m WHERE m.room_id=room.id
-               AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-               AND ${visibleMessageSql('m')}
+             SELECT ${messageColumns('m', openingActivitySql('m'))} FROM messages m WHERE m.room_id=room.id
+               AND ${transcriptPageRowSql('m', 'history', 'room.parent_id IS NOT NULL')}
              ORDER BY m.created_at DESC,m.id DESC LIMIT ${ROOM_VIEW_MESSAGE_LIMIT}
            ) m ON true
            JOIN identities i ON i.id=m.author_id
@@ -259,10 +264,16 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
              '{}'::text[] tagged_ids
            FROM authorized_room room
            JOIN LATERAL (
-             SELECT ${messageColumns('m')} FROM messages m JOIN active_turn_rows turn ON turn.agent_id=m.author_id
-               AND m.created_at>=date_trunc('second',turn.created_at)
-             WHERE m.room_id=room.id AND m.presentation='activity' AND m.durable_fact IS NULL
-               ${('')}
+             SELECT ${messageColumns('m', openingActivitySql('m'))} FROM (
+               SELECT DISTINCT ON (m.author_id,active_key) m.*,COALESCE(m.turn_id,m.request_id,turn.request_id) active_key
+               FROM active_turn_rows turn JOIN messages m ON m.room_id=room.id AND turn.agent_id=m.author_id
+                 AND m.created_at>=date_trunc('second',turn.created_at)
+               WHERE m.presentation='activity' AND m.durable_fact IS NULL AND ${visiblePageStatusSql('m')}
+               ORDER BY m.author_id,active_key,m.created_at DESC,m.id DESC
+             ) m
+             WHERE NOT EXISTS (SELECT 1 FROM transcript_rows snapshot
+               WHERE snapshot.presentation='activity' AND snapshot.author_id=m.author_id
+                 AND COALESCE(snapshot.turn_id,snapshot.request_id)=m.active_key)
              ORDER BY m.created_at DESC,m.id DESC LIMIT ${ROOM_VIEW_MESSAGE_LIMIT}
            ) m ON true
            JOIN identities i ON i.id=m.author_id
@@ -273,9 +284,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
              false bookmarked,false feedback_reported,'{}'::text[] tagged_ids
            FROM authorized_room room
            JOIN LATERAL (
-             SELECT ${messageColumns('message', `CASE WHEN $3 AND NOT EXISTS (
-               SELECT 1 FROM jsonb_array_elements(message.activity) item WHERE item->>'kind' IS DISTINCT FROM 'tool'
-             ) THEN ${listToolActivitySql('message.room_id', 'message.id')} ELSE message.activity END`)}
+             SELECT ${messageColumns('message', openingActivitySql('message'))}
              FROM messages message WHERE message.room_id=room.id AND room.parent_id IS NOT NULL
                AND message.presentation='activity' AND message.durable_fact IS NULL AND EXISTS(
                  SELECT 1 FROM jsonb_array_elements(message.activity) item

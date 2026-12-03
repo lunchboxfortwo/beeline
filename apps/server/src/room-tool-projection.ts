@@ -18,7 +18,8 @@ const authorized = `SELECT room.id,room.workspace_id FROM rooms room
   JOIN memberships workspace ON workspace.workspace_id=room.workspace_id AND workspace.room_id IS NULL
     AND workspace.identity_id=$2 AND workspace.removed_at IS NULL WHERE room.id=$1`;
 
-const isTool = `message.presentation='activity' AND message.deleted_at IS NULL AND message.durable_fact IS NULL
+const isTool = `message.presentation='activity' AND message.deleted_at IS NULL
+  AND (message.durable_fact IS NULL OR message.id=$4)
   AND jsonb_typeof(message.activity)='array'
   AND EXISTS(
     SELECT 1 FROM jsonb_array_elements(message.activity) item
@@ -78,7 +79,7 @@ const hasStoredDetailSql = `COALESCE((
   OR jsonb_typeof(item->'requestedBy')='object'
 ), false)`;
 
-export function listToolActivitySql(room: string, anchor: string): string {
+export function listToolActivitySql(room: string, anchor: string, alias = 'message'): string {
   return `(
   SELECT jsonb_agg(
     jsonb_strip_nulls(jsonb_build_object(
@@ -122,7 +123,7 @@ export function listToolActivitySql(room: string, anchor: string): string {
       'toolOutput',CASE WHEN has_detail THEN jsonb_build_object(
         'roomId',${room}::text,
         'anchor',${anchor}::text,
-        'messageId',message.id,
+        'messageId',${alias}.id,
         'itemIndex',item_index,
         'hasDetail',true
       ) ELSE NULL END
@@ -135,7 +136,7 @@ export function listToolActivitySql(room: string, anchor: string): string {
       elem.ord,
       (row_number() OVER (ORDER BY elem.ord) - 1)::integer AS item_index,
       ${hasStoredDetailSql} AS has_detail
-    FROM jsonb_array_elements(message.activity) WITH ORDINALITY AS elem(item, ord)
+    FROM jsonb_array_elements(${alias}.activity) WITH ORDINALITY AS elem(item, ord)
     WHERE jsonb_typeof(elem.item)='object' AND elem.item->>'kind'='tool'
    ) projected
 )`;
