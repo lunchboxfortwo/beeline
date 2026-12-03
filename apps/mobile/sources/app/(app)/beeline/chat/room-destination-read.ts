@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RoomView } from '@beeline/api-contract/phone';
-import { takePrefetchedPushRoom } from '@/push/push-room-prefetch';
+import { takePrefetchedPushRoom, unwrapSharedOpeningReadError } from '@/push/push-room-prefetch';
+import { PhoneSocketError, RoomViewHttpError } from '@/sync/transport/phone-socket-error';
+
+function isRetryableSharedReadError(error: unknown): boolean {
+  if (error instanceof PhoneSocketError) return error.retryable;
+  if (error instanceof RoomViewHttpError) {
+    return error.status >= 500 || error.status === 429 || error.status === 408;
+  }
+  return true;
+}
 
 type RoomDestination = {
   readonly key: string | null;
@@ -196,17 +205,30 @@ export function useRoomDestinationReadState(
           initial: () => Promise<T>;
           fetchFresh: () => Promise<T>;
         }): Promise<T> {
-          let result = await initial();
-          while (
-            options.isCurrentVisit() &&
-            activeTarget &&
-            latestRef.current.key === startedKey &&
-            result.freshNetworkRead !== true &&
-            !roomViewHasMessage(result.view, channelId, activeTarget)
-          ) {
-            result = await fetchFresh();
+          const canRetryForCurrent = () =>
+            Boolean(options.isCurrentVisit() && activeTarget && latestRef.current.key === startedKey);
+          let next = initial;
+          for (;;) {
+            try {
+              const result = await next();
+              if (
+                canRetryForCurrent() &&
+                result.freshNetworkRead !== true &&
+                !roomViewHasMessage(result.view, channelId, activeTarget)
+              ) {
+                next = fetchFresh;
+                continue;
+              }
+              return result;
+            } catch (thrown) {
+              const { shared, error } = unwrapSharedOpeningReadError(thrown);
+              if (shared && canRetryForCurrent() && isRetryableSharedReadError(error)) {
+                next = fetchFresh;
+                continue;
+              }
+              throw error;
+            }
           }
-          return result;
         },
         finishRead: (startedKey: string | null) => coordinator.finishRead(startedKey, options.isCancelled()),
         consumePending: () => coordinator.consumePending({

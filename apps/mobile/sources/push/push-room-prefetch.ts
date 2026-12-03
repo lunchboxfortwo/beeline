@@ -17,6 +17,17 @@ import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 
 type OpeningRead = { view: RoomView; readStamp: number; freshNetworkRead?: boolean };
 
+/** Marks a failure from a coalesced read that started before the caller asked. */
+class SharedOpeningReadError {
+  constructor(readonly cause: unknown) {}
+}
+
+export function unwrapSharedOpeningReadError(error: unknown): { shared: boolean; error: unknown } {
+  return error instanceof SharedOpeningReadError
+    ? { shared: true, error: error.cause }
+    : { shared: false, error };
+}
+
 type PendingRoom = {
   responseId: string;
   target?: string;
@@ -45,24 +56,31 @@ export async function fetchOpeningRoom(
   const scope = identityScope(origin, pubkey);
   const generation = clientResetGeneration();
   let startedNetworkRead = false;
-  const view = await mobileSurfaceCache.fetch(address, isRoomView, () => {
-    startedNetworkRead = true;
-    return request();
-  }, (response, stamp) => {
-    if (response.room.id !== roomId || response.viewer.identity.pubkey !== pubkey)
-      throw new Error('The opening response belongs to another Room or viewer.');
-    const current = peekBuzzViewerContext();
-    if (generation !== clientResetGeneration() || (current &&
-        (current.relayUrl !== origin || current.viewerPubkey !== pubkey)))
-      throw new Error('The opening Room belongs to another session.');
-    if (response.chatLinks) sharedChatLinkStore().seed(roomId, response.chatLinks, stamp);
-    const folded = projectRoomDeltaJournal(scope, roomId, response, stamp);
-    noteAuthoritativeRoomRead(scope, roomId, stamp);
-    if (response.coverageWatermark) recordRoomCoverageWatermark(scope, roomId, response.coverageWatermark);
-    return reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), folded);
-  });
-  if (!view || generation !== clientResetGeneration() || mobileSurfaceCache.isRemoved(address))
-    throw new Error('The opening Room is no longer current.');
+  let view: RoomView | null;
+  try {
+    view = await mobileSurfaceCache.fetch(address, isRoomView, () => {
+      startedNetworkRead = true;
+      return request();
+    }, (response, stamp) => {
+      if (response.room.id !== roomId || response.viewer.identity.pubkey !== pubkey)
+        throw new Error('The opening response belongs to another Room or viewer.');
+      const current = peekBuzzViewerContext();
+      if (generation !== clientResetGeneration() || (current &&
+          (current.relayUrl !== origin || current.viewerPubkey !== pubkey)))
+        throw new Error('The opening Room belongs to another session.');
+      if (response.chatLinks) sharedChatLinkStore().seed(roomId, response.chatLinks, stamp);
+      const folded = projectRoomDeltaJournal(scope, roomId, response, stamp);
+      noteAuthoritativeRoomRead(scope, roomId, stamp);
+      if (response.coverageWatermark) recordRoomCoverageWatermark(scope, roomId, response.coverageWatermark);
+      return reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), folded);
+    });
+  } catch (error) {
+    throw startedNetworkRead ? error : new SharedOpeningReadError(error);
+  }
+  if (!view || generation !== clientResetGeneration() || mobileSurfaceCache.isRemoved(address)) {
+    const stale = new Error('The opening Room is no longer current.');
+    throw startedNetworkRead ? stale : new SharedOpeningReadError(stale);
+  }
   return { view, readStamp: mobileSurfaceCache.stampOf(address) ?? 0, freshNetworkRead: startedNetworkRead };
 }
 
