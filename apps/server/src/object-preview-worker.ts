@@ -4,6 +4,7 @@ import type { LiveHub } from './live.js';
 import type { ObjectStorage } from './object-storage.js';
 import { OwnerScheduleClock } from './owner-schedule-clock.js';
 import { finishLiveClose } from './shutdown.js';
+import { flushPendingMessageBumps } from './message-attachment-media.js';
 import {
   DOCUMENT_PREVIEW_MIME_TYPES,
   isPreviewableMimeType,
@@ -609,9 +610,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         )
       ).rows;
       if (this.#closed) return;
-      this.#refillFailures = 0;
-      const moreWaiting = rows.length > freeSlots;
-      this.#hasDeferred = moreWaiting;
+      this.#hasDeferred = rows.length > freeSlots;
       for (const row of rows.slice(0, freeSlots)) {
         if (this.#activeIds.has(row.id) || this.#queuedIds.has(row.id)) continue;
         if (this.#activeIds.size >= this.#maxConcurrency && this.#queue.length >= this.#maxQueueSize) {
@@ -627,6 +626,15 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
           kind: row.kind,
         });
       }
+      // Flush after #hasDeferred is assigned: a preview whose metadata lands
+      // after this flush's snapshot raises #hasDeferred itself, and nothing
+      // here clears it again.
+      if (!(await flushPendingMessageBumps(this.database, this.live))) {
+        this.#hasDeferred = true;
+        this.#armRetryBackoff();
+      }
+      // Both queries succeeded; a failure in either keeps the backoff growing.
+      this.#refillFailures = 0;
     } catch (error) {
       if (!this.#closed) {
         this.#hasDeferred = true;
@@ -670,24 +678,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         return;
       }
 
-      const outcome: ObjectPreviewOutcome =
-        typeof this.#worker.generateOutcome === 'function'
-          ? await this.#worker.generateOutcome({
-              bytes,
-              mimeType: job.mimeType,
-              title: job.title,
-            })
-          : await this.#worker
-              .generate({
-                bytes,
-                mimeType: job.mimeType,
-                title: job.title,
-              })
-              .then((result) =>
-                result
-                  ? { status: 'ok' as const, result }
-                  : { status: 'invalid-input' as const, error: 'preview decode failed' },
-              );
+      const outcome = await this.#worker.generateOutcome({ bytes, mimeType: job.mimeType, title: job.title });
       if (this.#closed) return;
       if (outcome.status === 'invalid-input') {
         await this.#markTerminalFailure(job.objectId);
@@ -723,35 +714,15 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
              height=COALESCE($3,height),
              thumbhash=COALESCE($4,thumbhash),
              preview_object_id=COALESCE($5::uuid,preview_object_id),
-             preview_failed_at=NULL
+             preview_failed_at=NULL,
+             message_bump_pending_at=now()
          WHERE id=$1::uuid AND state='ready'`,
         [job.objectId, generated.width, generated.height, generated.thumbhash, previewObjectId],
       );
 
-      // Bump referencing non-deleted room messages so live readers and watermark
-      // replay pick up the newly available preview metadata.
-      const bumped = await this.database.query<{ id: string; room_id: string }>(
-        `UPDATE messages
-         SET version=version
-         WHERE deleted_at IS NULL
-           AND jsonb_typeof(attachments)='array'
-           AND EXISTS (
-             SELECT 1 FROM jsonb_array_elements(attachments) a
-             WHERE a->>'url' LIKE '%/v1/media/' || $1
-           )
-         RETURNING id, room_id::text room_id`,
-        [job.objectId],
-      );
-      if (this.live) {
-        for (const row of bumped.rows) {
-          this.live.publish({
-            type: 'invalidate',
-            roomId: row.room_id,
-            reason: 'object-preview',
-            messageId: row.id,
-          });
-        }
-      }
+      // The next durable refill bumps referencing messages (message_bump_pending_at)
+      // so live readers and watermark replay pick up the new preview metadata.
+      this.#hasDeferred = true;
     } catch (error) {
       if (!this.#closed) {
         // Transient DB/storage error: leave `preview_failed_at` unset and retry via backoff.
