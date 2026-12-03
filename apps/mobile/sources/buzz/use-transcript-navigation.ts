@@ -6,6 +6,7 @@ import {
 import { hostRowIndex } from './room-message-store';
 import type { TranscriptLanding } from './transcript-landing';
 import type { ChatDisplayMessage } from './room-view-presentation';
+import { phoneTranscriptList } from './transcript-scroll-adapters';
 import type { RoomSendListRef } from './room-send-list';
 
 export type SharedTranscriptScrollOptions = {
@@ -92,18 +93,7 @@ export function usePhoneTranscriptScroll(
   flashRef.current = raiseSourceLandingFlash;
 
   const [internalController] = useState(() => createTranscriptScrollController<ChatDisplayMessage>({
-    list: () => ({
-      toNewest: () => flatListRef.current?.scrollToEnd({ animated: false }),
-      toOffset: offset => flatListRef.current?.scrollToOffset({ offset, animated: false }),
-      toRow: (index, rowId, align) => {
-        const list = flatListRef.current;
-        if (!list) return false;
-        return list.scrollToIndex({ index, viewPosition: align === 'top' ? 0 : 0.5, animated: false }).then(() => {
-          const { startIndex, endIndex } = list.computeVisibleIndices();
-          return index >= startIndex && index <= endIndex && transcriptMessagesRef.current[index]?.id === rowId;
-        });
-      },
-    }),
+    list: () => phoneTranscriptList(flatListRef.current, index => transcriptMessagesRef.current[index]?.id),
     rows: () => transcriptMessagesRef.current,
     rowIndex: (destination, rows) => hostRowIndex(rows, transcriptHostIdsRef.current, destination.messageId),
     onTailPinnedChange: pinned => pinCallback.current(pinned, false),

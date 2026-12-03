@@ -1,3 +1,4 @@
+import type { RoomSendListRef } from './room-send-list';
 import type { TranscriptScrollList } from './transcript-navigation';
 
 const ALIGN_TOLERANCE = 2;
@@ -13,6 +14,24 @@ type DesktopRowNode = {
   scrollIntoView(options: { block: 'start' | 'center'; behavior: 'instant' }): void;
   getBoundingClientRect?(): { top: number; bottom?: number };
 };
+
+/** The phone controller confirms a jump against the row displayed after FlashList settles. */
+export function phoneTranscriptList(
+  list: RoomSendListRef | null,
+  rowIdAt: (index: number) => string | undefined,
+): TranscriptScrollList {
+  return {
+    toNewest: () => list?.scrollToEnd({ animated: false }),
+    toOffset: offset => list?.scrollToOffset({ offset, animated: false }),
+    toRow(index, rowId, align) {
+      if (!list) return false;
+      return list.scrollToIndex({ index, viewPosition: align === 'top' ? 0 : 0.5, animated: false }).then(() => {
+        const { startIndex, endIndex } = list.computeVisibleIndices();
+        return index >= startIndex && index <= endIndex && rowIdAt(index) === rowId;
+      });
+    },
+  };
+}
 
 /** The browser handles the drag. Its mouse press lands outside the scrollport's content box. */
 export function beginDesktopScrollbarDrag(

@@ -5,7 +5,7 @@ import { loadBuzzViewerPubkey, peekBuzzViewerContext } from '@/auth/buzz-identit
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { readPushedMonolithRoom } from '@/sync/transport/room-view-client';
-import { markRoomOpen } from '@/buzz/room-open-trace';
+import { currentRoomVisit, markRoomOpen } from '@/buzz/room-open-trace';
 import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import { reconcileRoomView } from '@/buzz/room-view-presentation';
 import { identityScope } from '@/buzz/identity-records';
@@ -40,8 +40,9 @@ subscribeClientReset(() => {
 export function prefetchPushRoom(responseId: string, roomId: string, messageId?: string): void {
   const config = getBuzzRuntimeConfig();
   if (pending?.responseId === responseId && pending.roomId === roomId) return;
-  markRoomOpen('prefetch-start');
-  markRoomOpen('prefetch-target', messageId ?? 'unspecified');
+  const visit = currentRoomVisit(roomId);
+  markRoomOpen(visit, 'prefetch-start');
+  markRoomOpen(visit, 'prefetch-target', messageId ?? 'unspecified');
   const generation = clientResetGeneration();
   const warmViewer = peekBuzzViewerContext();
   const hotViewer = warmViewer?.relayUrl === config.monolithUrl ? warmViewer.viewerPubkey : null;
@@ -49,9 +50,9 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
   const read = async (): Promise<OpeningRead> => {
     if (generation !== clientResetGeneration() || config.monolithUrl !== getBuzzRuntimeConfig().monolithUrl)
       throw new Error('The Room open belongs to another account or server.');
-    markRoomOpen('prefetch-network-start');
+    markRoomOpen(visit, 'prefetch-network-start');
     const readStamp = nextSurfaceStamp();
-    return { view: await readPushedMonolithRoom(roomId), readStamp };
+    return { view: await readPushedMonolithRoom(roomId, visit ?? null), readStamp };
   };
   const openCached = async (pubkey: string | null, cached: RoomView | null): Promise<OpeningRead> => {
     const address = pubkey ? surfaceAddress(config.monolithUrl, pubkey, `/room/${roomId}`) : null;
@@ -64,7 +65,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
     const hasAnchor = !messageId || Boolean(cached?.messages.some((message) => message.id === messageId));
     const hasNewest = !newestId || Boolean(cached?.messages.some((message) => message.id === newestId));
     const received = Boolean(cached && !tailNeedsCoverage && hasAnchor && hasNewest);
-    markRoomOpen('prefetch-cache', `${received ? 'received' : 'missing'}:${cached?.messages.at(-1)?.id ?? 'empty'}`);
+    markRoomOpen(visit, 'prefetch-cache', `${received ? 'received' : 'missing'}:${cached?.messages.at(-1)?.id ?? 'empty'}`);
     if (!address) return read();
     // On a RAM miss, kick off disk hydration asynchronously off the tap stack
     // so tap navigation runs with zero synchronous disk reads or JSON parsing.
@@ -107,7 +108,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
         : null;
       return openCached(pubkey, prepared?.view ?? null);
     });
-  void view.then(() => markRoomOpen('prefetch-end'), () => markRoomOpen('prefetch-error'));
+  void view.then(() => markRoomOpen(visit, 'prefetch-end'), () => markRoomOpen(visit, 'prefetch-error'));
   // The route may never mount (for example, if the tap is superseded). Its
   // read must not produce an unhandled rejection in that case.
   void view.catch(() => undefined);

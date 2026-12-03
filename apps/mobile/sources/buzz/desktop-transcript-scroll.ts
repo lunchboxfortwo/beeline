@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { ViewToken } from 'react-native';
+
 import {
   createTranscriptScrollController,
   desktopTranscriptList,
