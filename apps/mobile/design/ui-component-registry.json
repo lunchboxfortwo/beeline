@@ -679,8 +679,6 @@
     ],
     "ui/lower-keyboard.native.ts": [],
     "ui/lower-keyboard.ts": [],
-    "ui/native-chat-footer.android.ts": [],
-    "ui/native-chat-footer.ts": [],
     "ui/overlay-host.ts": [
       "HullFloatingSurface",
       "HullModal"

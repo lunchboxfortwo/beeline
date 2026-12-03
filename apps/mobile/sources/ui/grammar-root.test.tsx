@@ -55,7 +55,7 @@ vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-ho
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 import { KeyboardBody } from './grammar-root';
 import { KeyboardChatBody, KeyboardChatControls, KeyboardChatFooter } from './grammar-overlay';
-import { useAndroidFooterDriver } from './native-chat-footer.android';
+import { useAndroidFooterDriver } from './lower-keyboard.native';
 
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; });
 
@@ -111,7 +111,7 @@ it('renders KeyboardChatBody as a plain stack and keeps NativeChatFooter at rest
 
 it('drives the Android chat footer via RN NativeAnimated and clamps behind the nav bar', () => {
   function Harness({ keyboardOffset }: { keyboardOffset: number }) {
-    const driver = useAndroidFooterDriver(keyboardOffset);
+    const driver = useAndroidFooterDriver(keyboardOffset)!;
     return <driver.View style={driver.style} />;
   }
   keyboard.height.value = -300;

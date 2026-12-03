@@ -1,8 +1,7 @@
 import React, { useEffect } from 'react';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
-import { lowerKeyboard } from '@/ui/lower-keyboard';
-import { useAndroidFooterDriver } from './native-chat-footer';
+import { lowerKeyboard, useAndroidFooterDriver } from '@/ui/lower-keyboard';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

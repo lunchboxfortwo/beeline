@@ -19,7 +19,7 @@ import { type BuiltInSlashVerbId } from '@/buzz/slash-verbs';
 import { type MessageReplyTarget } from '@/buzz/message-reply';
 import { splitComposerTags } from '@/buzz/composer-tags';
 import { isBareStarterTemplate } from '@/buzz/starter-prompts';
-import { mentionKeyboardAction } from '@/buzz/composer-keyboard';
+import { mentionKeyboardAction, useComposerHeightSync } from '@/buzz/composer-keyboard';
 import { TurnProgressLine } from '@/components/buzz/TurnProgressLine';
 import { ChannelSuggestionMenu, MentionSuggestionMenu } from '@/components/buzz/MentionSuggestionMenu';
 import { type RoomRosterParticipant } from '@/buzz/room-participants';
@@ -27,8 +27,7 @@ import { RepoPicker } from '@/components/buzz/RepoPicker';
 import { SlashVerbPicker } from '@/components/buzz/SlashVerbPicker';
 import { Button } from '@/components/buzz/Button';
 import { ConversationComposer, type ComposerInputRevision, type DictatedSend } from '@/components/buzz/ConversationComposer';
-import { RoomMemberOption, MessageShortcut, COMPOSER_MAX_HEIGHT } from './chat-surface-values';
-import { useComposerHeightSync } from './chat-composer-height';
+import { RoomMemberOption, MessageShortcut, COMPOSER_MAX_HEIGHT, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
 import { Motion, T, type MotionStyle } from '@/ui/grammar';
 import type { ChatComposerCommandController } from './ChatComposerPane';
 
@@ -208,6 +207,8 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
     inputTextRef,
     setInputText,
     setComposerHeight,
+    COMPOSER_MIN_HEIGHT,
+    COMPOSER_MAX_HEIGHT,
   );
   const roomName = composerRoom?.name?.trim().replace(/^#+/, '').trim();
   const hasAgentMembers = Boolean(composerRoom?.hasAgentMembers);
