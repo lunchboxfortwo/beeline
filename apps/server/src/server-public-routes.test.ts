@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fixtureScope1 } from './test-support-server.test-support.js';
 
-describe('public robots route', () => {
+describe('public server routes', () => {
   const scope = fixtureScope1();
 
   it.each(['join.usebeeline.app', 'server.usebeeline.app'])(
@@ -17,4 +17,14 @@ describe('public robots route', () => {
       expect(database.query).not.toHaveBeenCalled();
     },
   );
+
+  it('preserves the unauthenticated health probe', async () => {
+    const database = { query: vi.fn(), transaction: vi.fn() };
+    const response = await scope.get('/healthz', database);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({ ok: true });
+    expect(database.query).not.toHaveBeenCalled();
+  });
 });

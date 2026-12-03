@@ -33,6 +33,7 @@ import { serveEmailImage } from "./email-images.js";
 import { ServerOptions, exactPath, bytes, MAX_JSON_BYTES, json, body, appSignInWebOrigin, appSignInReturnCookie, bearerSecretMatches, clientKey, publicJson, funnelRateLimit, signatureMatches } from './server.js';
 import { PhoneHttpOperation, daemonIdentity, refuseDaemon, phoneIdentity } from './server-create-beeline-server.js';
 import { routeAuthenticated } from './server-authenticated-routes.js';
+import { routePublicGet } from './server-public-routes.js';
 import { runClaimedGitHubWebhook } from './github-webhook-claim.js';
 
 
@@ -49,14 +50,6 @@ export async function route(
 ): Promise<void> {
   const url = exactPath(request.url);
   const method = request.method ?? 'GET';
-  if (method === 'GET' && url.pathname === '/robots.txt') {
-    response.writeHead(200, {
-      'content-type': 'text/plain; charset=utf-8',
-      'cache-control': 'public, max-age=86400',
-    });
-    response.end('User-agent: *\nAllow: /$\nDisallow: /\n');
-    return;
-  }
   if (await options.roomsMcp?.handle(request, response)) return;
   if (method === 'POST' && url.pathname === '/v1/sentry/webhook') {
     let raw: Buffer;
@@ -351,10 +344,7 @@ a:focus-visible { outline: 3px solid #c8a8e8; outline-offset: 4px; }
     });
     return;
   }
-  if (method === 'GET' && url.pathname === '/healthz') {
-    json(response, 200, { ok: true });
-    return;
-  }
+  if (method === 'GET' && routePublicGet(url.pathname, response)) return;
   if (method === 'GET' && url.pathname === '/readyz') {
     const ready = options.readiness?.() ?? true;
     json(response, ready ? 200 : 503, { ok: ready });
