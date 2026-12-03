@@ -86,7 +86,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   callbacks.current = { onViewableItemsChanged, onVisibleHeightChange };
 
   const target = landing?.kind === 'message' ? ids.indexOf(store.key(landing.id)) : -1;
-  const bottomAligned = landing !== null && ids.length > 0 && !headAligned && target < 0;
+  const tailLanding = landing !== null && ids.length > 0 && target < 0;
+  const bottomAligned = tailLanding && !headAligned;
   const publishVisible = useCallback(() => {
     if (moving.current || !callbacks.current.onViewableItemsChanged) return;
     const top = offset.current;
@@ -164,6 +165,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     initialScrollIndex={target >= 0 ? target : landing !== null && headAligned && ids.length ? ids.length - 1 : undefined}
     maintainVisibleContentPosition={{
       startRenderingFromBottom: bottomAligned,
+      get initialScrollToEnd() { return tailLanding && !isLandingHeld?.(); },
       trailingOffset,
       get autoscrollToBottomThreshold() {
         if (landing === null || isLandingHeld?.()) return -1;
@@ -228,7 +230,16 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       settle();
     }}
     ListHeaderComponent={showEarlier ? <>
-      <Btn kind="quiet" height={HEIGHT.control} label="Load earlier messages" onPress={loadEarlier} testID="load-earlier-messages">
+      <Btn
+        kind="quiet"
+        height={HEIGHT.control}
+        label="Load earlier messages"
+        onPress={() => {
+          list.current?.cancelTailLanding?.();
+          loadEarlier?.();
+        }}
+        testID="load-earlier-messages"
+      >
         <T v="meta" color="secondary">Load earlier messages</T>
       </Btn>
       {typeof ListHeaderComponent === 'function' ? <ListHeaderComponent /> : ListHeaderComponent}
