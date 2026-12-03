@@ -35,13 +35,14 @@ export function verifyMediaLinkToken(mediaId: string, expires: number, token: st
  */
 export function contentDisposition(title: string | null, mime: string): string {
   const [stem, suffix] = splitTitle(
-    // Control characters (CR/LF included) must never reach the header.
-    (title ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim(),
-    ARTIFACT_EXTENSIONS_BY_MIME[mime as ArtifactMimeType] ?? [],
+    (title ?? '').trim(),
+    // Own entries only: a MIME such as `constructor` must not reach a prototype member.
+    Object.hasOwn(ARTIFACT_EXTENSIONS_BY_MIME, mime) ? ARTIFACT_EXTENSIONS_BY_MIME[mime as ArtifactMimeType] : [],
   );
   const ascii = stem
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
+    // Anything else, control characters included, never reaches the header.
     .replace(/[^A-Za-z0-9._-]+/g, ' ')
     .replace(/^[. ]+| +$/g, '');
   // encodeURIComponent leaves `'()*`, which RFC 5987 does not allow unencoded.

@@ -78,6 +78,8 @@ describe('contentDisposition', () => {
     [null, PDF, 'download.pdf', 'download.pdf'],
     ['   ', 'image/png', 'download.png', 'download.png'],
     ['blob', 'application/x-unknown', 'blob', 'blob'],
+    ['blob', 'constructor', 'blob', 'blob'],
+    ['blob', '__proto__', 'blob', 'blob'],
     ['Game', 'application/vnd.beeline.game+html', 'Game', 'Game'],
   ])('%s (%s) -> %s', (title, mime, ascii, utf8) => {
     expect(parse(contentDisposition(title, mime))).toEqual({ ascii, utf8 });
@@ -87,7 +89,7 @@ describe('contentDisposition', () => {
     const header = contentDisposition('a"b\\c;d\r\nX-Injected: 1', PDF);
     expect(header).not.toMatch(/[\r\n\\]/);
     expect(header.split(';')).toHaveLength(3);
-    expect(parse(header)).toEqual({ ascii: 'a b c d X-Injected 1.pdf', utf8: 'a"b\\c;d  X-Injected: 1.pdf' });
+    expect(parse(header)).toEqual({ ascii: 'a b c d X-Injected 1.pdf', utf8: 'a"b\\c;d\r\nX-Injected: 1.pdf' });
   });
 });
 
@@ -452,6 +454,24 @@ describe('ObjectService', () => {
       await expect(
         service.mediaLink('99999999-9999-4999-8999-999999999999'),
       ).resolves.toBeUndefined();
+    } finally {
+      delete process.env.MEDIA_LINK_SECRET;
+    }
+  });
+
+  it('openMediaLink still redirects when the MIME names a prototype member', async () => {
+    process.env.MEDIA_LINK_SECRET = 'test-link-secret';
+    try {
+      const { objectId } = await service.uploadArtifact(AGENT, Buffer.from(HTML), 'text/html', 'notes');
+      await database.query(`UPDATE objects SET mime='constructor' WHERE id=$1`, [objectId]);
+      const url = new URL((await service.mediaLink(objectId))!.url);
+      await expect(
+        service.openMediaLink(objectId, Number(url.searchParams.get('expires')), url.searchParams.get('token')!),
+      ).resolves.toEqual({ kind: 'redirect', location: 'https://s3/signed-get' });
+      expect(fake.get).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ responseContentDisposition: `inline; filename="notes"; filename*=UTF-8''notes` }),
+      );
     } finally {
       delete process.env.MEDIA_LINK_SECRET;
     }
