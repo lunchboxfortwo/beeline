@@ -20,7 +20,6 @@ CREATE TABLE IF NOT EXISTS identities (
 );
 ALTER TABLE identities ADD COLUMN IF NOT EXISTS hidden_from_roster boolean NOT NULL DEFAULT false;
 ALTER TABLE identities ADD COLUMN IF NOT EXISTS face_id text NULL;
-DROP TRIGGER IF EXISTS beeline_agent_schedule_due ON identities;
 -- Null excludes every identity present at rollout. New humans inherit true;
 -- completion changes it to false and follows the account across devices.
 ALTER TABLE identities ADD COLUMN IF NOT EXISTS welcome_cards_due boolean;
@@ -28,15 +27,17 @@ ALTER TABLE identities ALTER COLUMN welcome_cards_due SET DEFAULT true;
 ALTER TABLE identities ADD COLUMN IF NOT EXISTS time_zone text;
 ALTER TABLE identities ADD COLUMN IF NOT EXISTS speaking_speed double precision NOT NULL DEFAULT 1.15 CHECK (speaking_speed IN (1.15,1.3,1.5));
 ALTER TABLE identities ADD COLUMN IF NOT EXISTS push_level text NOT NULL DEFAULT 'attention';
-ALTER TABLE identities DROP CONSTRAINT IF EXISTS identities_push_level_check;
 -- Record user counts (excluding hidden system identities) and convert once.
 CREATE TABLE IF NOT EXISTS push_level_migration_counts (
   old_level text PRIMARY KEY,
   user_count bigint NOT NULL
 );
+ALTER TABLE identities DROP CONSTRAINT IF EXISTS identities_push_level_check;
+ALTER TABLE identities ADD CONSTRAINT identities_push_level_check CHECK(push_level IN ('off','attention','full')) NOT VALID;
 DO $push_tiers$ BEGIN
-  LOCK TABLE identities IN SHARE ROW EXCLUSIVE MODE;
-  IF NOT EXISTS (SELECT 1 FROM workflow_backfills WHERE name='push-tiers-attention-full') THEN
+  INSERT INTO workflow_backfills(name) VALUES('push-tiers-attention-full') ON CONFLICT DO NOTHING;
+  IF FOUND THEN
+    LOCK TABLE identities IN SHARE ROW EXCLUSIVE MODE;
     INSERT INTO push_level_migration_counts(old_level,user_count)
       SELECT tier, count(person.id) FROM (VALUES ('off'),('direct'),('mine'),('all')) tiers(tier)
       LEFT JOIN identities person ON person.push_level=tier AND person.kind='human'
@@ -46,15 +47,9 @@ DO $push_tiers$ BEGIN
       WHEN 'direct' THEN 'attention' WHEN 'mine' THEN 'attention' WHEN 'all' THEN 'full'
       ELSE push_level END
       WHERE push_level IN ('direct','mine','all');
-    INSERT INTO workflow_backfills(name) VALUES('push-tiers-attention-full');
   END IF;
 END $push_tiers$;
 ALTER TABLE identities ALTER COLUMN push_level SET DEFAULT 'attention';
-DO $$ BEGIN
-  ALTER TABLE identities ADD CONSTRAINT identities_push_level_check
-    CHECK(push_level IN ('off','attention','full')) NOT VALID;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
 ALTER TABLE identities VALIDATE CONSTRAINT identities_push_level_check;
 
 CREATE TABLE IF NOT EXISTS identity_external_links (

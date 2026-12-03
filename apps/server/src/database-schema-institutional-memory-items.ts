@@ -573,7 +573,6 @@ CREATE TABLE IF NOT EXISTS agent_schedules (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-DROP TRIGGER IF EXISTS beeline_agent_schedule_due ON agent_schedules;
 ALTER TABLE workspace_skills ADD COLUMN IF NOT EXISTS creator_agent_id text REFERENCES identities(id);
 ALTER TABLE workspace_skills ADD COLUMN IF NOT EXISTS owner_agent_id text REFERENCES identities(id);
 ALTER TABLE workspace_skills ADD COLUMN IF NOT EXISTS ownership_initialized boolean NOT NULL DEFAULT false;

@@ -532,6 +532,7 @@ export async function retireOrphanRoomMemberships(db: SqlDatabase): Promise<void
 /** Upgrade every legacy role before installing the current role constraint. */
 export const MEMBERSHIP_ROLE_SCHEMA = `
 ALTER TABLE memberships DROP CONSTRAINT IF EXISTS memberships_role_check;
+ALTER TABLE memberships ADD CONSTRAINT memberships_role_check CHECK(role IN ('owner','admin','member')) NOT VALID;
 UPDATE memberships SET role='member' WHERE role='spectator';
-ALTER TABLE memberships ADD CONSTRAINT memberships_role_check CHECK(role IN ('owner','admin','member'));
+ALTER TABLE memberships VALIDATE CONSTRAINT memberships_role_check;
 `;

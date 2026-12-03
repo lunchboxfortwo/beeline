@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { AuthStore } from './auth/store.js';
+import { constraintAlreadyCurrent } from './migration-definitions.js';
 import { Pool } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { migrate, migrateData, MIGRATION_LOCK_TIMEOUT_MS, PostgresDatabase } from './database.js';
 import { alreadyNoOp, alreadySatisfied, normalizeDefault, lockedTables, noOpCheck, logLockHolders, normalizeTriggerDefinition, runMigrationStep, satisfiedCheck, splitMigrationStatements, triggerAlreadyCurrent, triggerPair } from './migration-steps.js';
 import { CORNER_ATTENTION_SCHEMA } from './corner-attention.js';
 import { AGENT_COMMAND_SCHEMA } from './agent-command.js';
+import { installStatements } from './migration-ddl.js';
 import { CHAT_SEQ_INDEX } from './chat-seq.js';
 import { cornerFollowsSchemaSql } from './corner-follow.js';
 import { cornerOwedSchemaSql } from './corner-owed.js';
@@ -83,7 +86,7 @@ describe('release-owned migration steps', () => {
     }
   });
 
-  it.skipIf(!postgresUrl)('bounds an online index wait by statement timeout and keeps the DDL lock budget after failure', async () => {
+  it.skipIf(!postgresUrl)('bounds an online index wait, keeps the DDL lock budget, and repairs the invalid index on retry', async () => {
     const schema = `chat_lookup_budget_${randomUUID().replaceAll('-', '')}`;
     const admin = new Pool({ connectionString: postgresUrl, max: 1 });
     const holder = await admin.connect();
@@ -100,6 +103,11 @@ describe('release-owned migration steps', () => {
       expect((await migration.query('SHOW lock_timeout')).rows).toEqual([{ lock_timeout: '30ms' }]);
       await expect(migration.query('ALTER TABLE messages ADD COLUMN extra text'))
         .rejects.toMatchObject({ code: '55P03' });
+      await holder.query('COMMIT');
+      const validity = "SELECT indisvalid FROM pg_index WHERE indexrelid='messages_author_chat_seq_idx'::regclass";
+      expect((await migration.query(validity)).rows).toEqual([{ indisvalid: false }]);
+      await installStatements(migration, 'retry plain index', [CHAT_SEQ_INDEX.replace('CONCURRENTLY', 'IF NOT EXISTS')]);
+      expect((await migration.query(validity)).rows).toEqual([{ indisvalid: true }]);
     } finally {
       await holder.query('ROLLBACK');
       await migration.close();
@@ -359,7 +367,7 @@ describe('already-satisfied idempotent DDL', () => {
     expect(satisfiedCheck(`-- note\nALTER TABLE t ADD COLUMN IF NOT EXISTS a text DEFAULT 'x,y', ADD COLUMN IF NOT EXISTS b numeric(10,2)`))
       .toEqual({ relation: 't', columns: ['a', 'b'] });
     expect(satisfiedCheck('CREATE TABLE IF NOT EXISTS rooms (id uuid PRIMARY KEY)')).toEqual({ relation: 'rooms', columns: [] });
-    expect(satisfiedCheck('CREATE UNIQUE INDEX IF NOT EXISTS rooms_slug ON rooms(slug)')).toEqual({ relation: 'rooms_slug', columns: [] });
+    expect(satisfiedCheck('CREATE UNIQUE INDEX IF NOT EXISTS rooms_slug ON rooms(slug)')).toBeNull();
     expect(satisfiedCheck('CREATE INDEX CONCURRENTLY IF NOT EXISTS rooms_slug ON rooms(slug)')).toBeNull();
     expect(satisfiedCheck('ALTER TABLE t ADD COLUMN IF NOT EXISTS a text, DROP COLUMN b')).toBeNull();
     expect(satisfiedCheck('ALTER TABLE t ADD COLUMN a text')).toBeNull();
@@ -534,17 +542,14 @@ describe('already-current trigger pairs', () => {
         beeline_sentry_eligibility: expect.any(String),
       });
 
-      const roomsTriggerDdl: string[] = [];
+      await new AuthStore(db).migrate();
+      const releaseDdl: string[] = [];
       const wrap = (target: { query: typeof db.query }) => {
         const original = target.query.bind(target);
         target.query = async (sql, values) => {
           const clean = sql.replace(/^(?:\s*--[^\n]*\n)*/, '').trim();
-          if (
-            /^(?:DROP\s+TRIGGER|CREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER)\b/i.test(clean) &&
-            /\bON\s+(?:ONLY\s+)?(?:public\.)?rooms\b/i.test(clean)
-          ) {
-            roomsTriggerDdl.push(clean);
-          }
+          if (/^(?:ALTER TABLE|LOCK TABLE|DROP (?:INDEX|TRIGGER)|CREATE (?:OR REPLACE |UNIQUE |CONSTRAINT )?(?:INDEX|TRIGGER))\b/i.test(clean))
+            releaseDdl.push(clean);
           return original(sql, values);
         };
       };
@@ -555,8 +560,10 @@ describe('already-current trigger pairs', () => {
         return work(tx);
       });
 
-      await migrate(db);
-      expect(roomsTriggerDdl).toEqual([]);
+      await migrate(db, { deferData: true });
+      await new AuthStore(db).migrate();
+      await migrateData(db);
+      expect(releaseDdl).toEqual([]);
       const afterOids = await roomsTriggerOids();
       expect(afterOids.rooms_refuse_locked_archive).toBe(beforeOids.rooms_refuse_locked_archive);
       expect(afterOids.room_close_needs_you_marks).toBe(beforeOids.room_close_needs_you_marks);
@@ -640,7 +647,7 @@ describe('already-current trigger pairs', () => {
     }
   });
 
-  it.skipIf(!postgresUrl)('skips rooms trigger pairs and retired drops while a concurrent reader holds AccessShareLock on rooms', async () => {
+  it.skipIf(!postgresUrl)('completes release migration while readers and writers hold locks on serving tables', async () => {
     const schema = `rooms_trigger_lock_${randomUUID().replaceAll('-', '')}`;
     const admin = new Pool({ connectionString: postgresUrl, max: 1 });
     const holder = await admin.connect();
@@ -670,12 +677,19 @@ describe('already-current trigger pairs', () => {
     expect(retiredDrop).toBeDefined();
     try {
       await holder.query(`CREATE SCHEMA ${schema}`);
-      await migrate(database, { deferData: true });
+      await migrate(database);
+      await new AuthStore(database).migrate();
       const beforeOids = (await database.query<{ tgname: string; oid: string }>(
         `SELECT tgname, oid::text AS oid FROM pg_trigger
           WHERE tgrelid = 'rooms'::regclass AND NOT tgisinternal ORDER BY tgname`,
       )).rows;
-      await holder.query(`BEGIN; SELECT count(*) FROM ${schema}.rooms`);
+      const tables = ['rooms', 'memberships', 'identities', 'agents', 'agent_turns', 'agent_commands',
+        'beeline_github_installations', 'beeline_bind_tickets'];
+      await holder.query('BEGIN');
+      for (const table of tables) {
+        await holder.query(`SELECT 1 FROM ${schema}.${table} LIMIT 1`);
+        await holder.query(`LOCK TABLE ${schema}.${table} IN ROW EXCLUSIVE MODE`);
+      }
       // Confirm the concurrent AccessShareLock rejects an unskipped DROP TRIGGER with 55P03.
       await expect(checker.query(roomsPairs[0]!.drop)).rejects.toMatchObject({ code: '55P03' });
       await checker.query('BEGIN');
@@ -688,6 +702,11 @@ describe('already-current trigger pairs', () => {
       await checker.query('COMMIT');
       // A full re-migration succeeds while the concurrent reader still holds AccessShareLock on rooms.
       await migrate(database, { deferData: true });
+      await new AuthStore(database).migrate();
+      await migrateData(database);
+      expect((await checker.query(
+        "SELECT conname FROM pg_constraint WHERE connamespace=$1::regnamespace AND contype IN ('f','c') AND NOT convalidated",
+        [schema])).rows).toEqual([]);
       const afterOids = (await database.query<{ tgname: string; oid: string }>(
         `SELECT tgname, oid::text AS oid FROM pg_trigger
           WHERE tgrelid = 'rooms'::regclass AND NOT tgisinternal ORDER BY tgname`,
@@ -744,8 +763,23 @@ describe('already-current column defaults', () => {
   it('normalizes', () => {
     expect(normalizeDefault("'public'::text")).toBe(normalizeDefault("'public'"));
     expect(normalizeDefault('now()')).toBe(normalizeDefault('now()'));
-    expect(normalizeDefault("'{\"type\": \"everyone\"}'::jsonb")).toBe(normalizeDefault(`'{"type":"everyone"}'::jsonb`));
+    expect(normalizeDefault("'Public Room'::text")).not.toBe(normalizeDefault("'publicroom'"));
     expect(normalizeDefault("'live'::text")).not.toBe(normalizeDefault("'public'"));
+  });
+  it('compares JSONB defaults by value while preserving string contents', async () => {
+    const db = new PgliteDatabase();
+    const desired = `ALTER TABLE agents ALTER COLUMN access_policy SET DEFAULT '{"groups":["Room A"],"type":"everyone"}'::jsonb`;
+    try {
+      await db.query('CREATE TABLE agents(access_policy jsonb)');
+      for (const [type, group, current] of [
+        ['everyone', 'Room A', true], ['EVERYONE', 'Room A', false], ['everyone', 'RoomA', false],
+      ] as const) {
+        await db.query(`ALTER TABLE agents ALTER COLUMN access_policy SET DEFAULT '{"groups":["${group}"], "type":"${type}"}'::jsonb`);
+        expect(await alreadyNoOp(db, desired)).toBe(current);
+      }
+    } finally {
+      await db.close();
+    }
   });
   it('skips only identical defaults', async () => {
     const sql = "ALTER TABLE rooms ALTER COLUMN visibility SET DEFAULT 'public';";
@@ -800,3 +834,15 @@ it.skipIf(!postgresUrl)('installs the fresh catalog and repairs archived skills 
     try { await admin.query('DROP DATABASE IF EXISTS ' + name); } finally { await admin.end(); }
   }
 }, 120_000);
+
+it.each([
+  ["CHECK (level IN ('OFF','on'))", "CHECK (level IN ('off','on'))", true],
+  ['CHECK (amount BETWEEN 1 AND 9)', 'CHECK (amount BETWEEN 1 AND 8)', true],
+  ['FOREIGN KEY (owner) REFERENCES people(id)', 'FOREIGN KEY (agent) REFERENCES people(id)', true],
+  ['FOREIGN KEY (owner) REFERENCES people(id) ON DELETE CASCADE', 'FOREIGN KEY (owner) REFERENCES people(id) ON DELETE SET NULL', true],
+  ['CHECK (amount > 1)', 'CHECK (amount > 1)', false],
+] as const)('upgrades installed constraint %s to %s (validated %s)', async (definition, target, convalidated) => {
+  const db = { query: async () => ({ rows: [{ definition, convalidated }] }) };
+  expect(await constraintAlreadyCurrent(db, 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c',
+    'ALTER TABLE t ADD CONSTRAINT c ' + target)).toBe(false);
+});
