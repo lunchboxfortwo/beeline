@@ -43,7 +43,7 @@
       },
       "address": {
        "type": "string",
-       "description": "Defaults to the active review thread. If supplied, use that thread’s id."
+       "description": "Optional active review thread id; omit to approve this review thread. Cross-thread and parent-chat calls are refused."
       },
       "text": {
        "type": "string",

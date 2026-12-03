@@ -3,6 +3,11 @@ import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import type { OpenRouterRouting } from './openrouter-routing.js';
 
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
 export interface OpenRouterModelPin {
   model: string;
   routing: OpenRouterRouting;
@@ -26,28 +31,12 @@ export function withOpenRouterModelRouting(
   value: unknown,
   pin: OpenRouterModelPin | undefined,
 ): Record<string, unknown> {
-  const root =
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? { ...(value as Record<string, unknown>) }
-      : {};
+  const root = { ...asRecord(value) };
   const applyOverride = (provider: Record<string, unknown>): Record<string, unknown> => {
     if (!pin) return provider;
-    const overrides =
-      provider.modelOverrides &&
-      typeof provider.modelOverrides === 'object' &&
-      !Array.isArray(provider.modelOverrides)
-        ? { ...(provider.modelOverrides as Record<string, unknown>) }
-        : {};
-    const existing = overrides[pin.model];
-    const override =
-      existing && typeof existing === 'object' && !Array.isArray(existing)
-        ? { ...(existing as Record<string, unknown>) }
-        : {};
-    const compat =
-      override.compat && typeof override.compat === 'object' && !Array.isArray(override.compat)
-        ? { ...(override.compat as Record<string, unknown>) }
-        : {};
-    override.compat = { ...compat, openRouterRouting: pin.routing };
+    const overrides = { ...asRecord(provider.modelOverrides) };
+    const override = { ...asRecord(overrides[pin.model]) };
+    override.compat = { ...asRecord(override.compat), openRouterRouting: pin.routing };
     if (pin.input) override.input = pin.input;
     if (pin.limits?.contextWindow) override.contextWindow = pin.limits.contextWindow;
     if (pin.limits) override.maxTokens = pin.limits.maxTokens;
@@ -57,9 +46,7 @@ export function withOpenRouterModelRouting(
   if (Array.isArray(root.providers)) {
     if (!pin) return root;
     const providers = root.providers.map((provider) =>
-      provider && typeof provider === 'object'
-        ? { ...(provider as Record<string, unknown>) }
-        : provider,
+      provider && typeof provider === 'object' ? { ...(provider as Record<string, unknown>) } : provider,
     );
     const index = providers.findIndex(
       (provider) => provider && typeof provider === 'object' && provider.name === 'openrouter',
@@ -72,19 +59,8 @@ export function withOpenRouterModelRouting(
     root.providers = providers;
     return root;
   }
-  const providers =
-    root.providers && typeof root.providers === 'object'
-      ? { ...(root.providers as Record<string, unknown>) }
-      : {};
-  if (pin) {
-    const current =
-      providers.openrouter &&
-      typeof providers.openrouter === 'object' &&
-      !Array.isArray(providers.openrouter)
-        ? { ...(providers.openrouter as Record<string, unknown>) }
-        : {};
-    providers.openrouter = applyOverride(current);
-  }
+  const providers = { ...asRecord(root.providers) };
+  if (pin) providers.openrouter = applyOverride({ ...asRecord(providers.openrouter) });
   root.providers = providers;
   return root;
 }
@@ -119,16 +95,15 @@ function pinLimits(
   value: unknown,
   defaultMaxTokens: number,
 ): { contextWindow?: number; maxTokens: number } {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const record = value as { contextWindow?: unknown; maxTokens?: unknown };
-    if (
-      typeof record.contextWindow === 'number' &&
-      record.contextWindow > 0 &&
-      typeof record.maxTokens === 'number' &&
-      record.maxTokens > 0
-    ) {
-      return { contextWindow: record.contextWindow, maxTokens: record.maxTokens };
-    }
+  const record = asRecord(value);
+  if (
+    record &&
+    typeof record.contextWindow === 'number' &&
+    record.contextWindow > 0 &&
+    typeof record.maxTokens === 'number' &&
+    record.maxTokens > 0
+  ) {
+    return { contextWindow: record.contextWindow, maxTokens: record.maxTokens };
   }
   return { maxTokens: defaultMaxTokens };
 }
@@ -154,10 +129,7 @@ export async function readCachedOpenRouterPin(
   const slug = model.replace(/[^A-Za-z0-9._-]+/g, '_');
   const readJson = async (path: string) => {
     try {
-      const parsed = JSON.parse(await readFile(path, 'utf8')) as unknown;
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : undefined;
+      return asRecord(JSON.parse(await readFile(path, 'utf8')));
     } catch {
       return undefined;
     }
@@ -248,29 +220,15 @@ function extractExistingOpenRouterPin(
   model: string,
   defaultMaxTokens: number,
 ): OpenRouterModelPin | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const providers = (value as Record<string, unknown>).providers;
-  const provider = Array.isArray(providers)
-    ? providers.find(
-        (entry): entry is Record<string, unknown> =>
-          Boolean(entry && typeof entry === 'object' && (entry as Record<string, unknown>).name === 'openrouter'),
-      )
-    : providers && typeof providers === 'object'
-      ? (providers as Record<string, unknown>).openrouter
-      : undefined;
-  if (!provider || typeof provider !== 'object' || Array.isArray(provider)) return undefined;
-  const overrides = (provider as Record<string, unknown>).modelOverrides;
-  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) return undefined;
-  const override = (overrides as Record<string, unknown>)[model];
-  if (!override || typeof override !== 'object' || Array.isArray(override)) return undefined;
-  const record = override as Record<string, unknown>;
-  const compat = record.compat;
-  const routing =
-    compat && typeof compat === 'object' && !Array.isArray(compat)
-      ? (compat as Record<string, unknown>).openRouterRouting
-      : undefined;
-  if (!routing || typeof routing !== 'object' || Array.isArray(routing)) return undefined;
-  const r = routing as Record<string, unknown>;
+  const providers = asRecord(value)?.providers;
+  const provider = asRecord(
+    Array.isArray(providers)
+      ? providers.find((entry) => asRecord(entry)?.name === 'openrouter')
+      : asRecord(providers)?.openrouter,
+  );
+  const record = asRecord(asRecord(provider?.modelOverrides)?.[model]);
+  const r = asRecord(asRecord(record?.compat)?.openRouterRouting);
+  if (!record || !r) return undefined;
   const only = stringProviders(r.only);
   if (!only) return undefined;
   const order = stringProviders(r.order);

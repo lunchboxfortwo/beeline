@@ -1,29 +1,189 @@
+import { removeRetiredStarterTurnRule } from '@beeline/api-contract/beeline-guides';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { homedir, hostname } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { McpServerWire } from './acp.js';
 import { agentBehavior } from './agent-command.js';
 import { hostImportedMcpDeclarations, prepareRoomAgentHome } from './agent-home.js';
 import { writePrivateFileAtomically } from './atomic-private-file.js';
+import type { sandboxMountPlan } from './bwrap-sandbox.js';
+import { codegraphMcpServer } from './codegraph.js';
 import { machineCliProxyEndpoint } from './cliproxy.js';
 import type { BodyConfig } from './config.js';
 import { syncCornerBranch } from './corner-branch-sync.js';
 import { installCornerGitHubWrappers } from './corner-github-auth.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
+import type { RoomShellCapability } from './harness-capabilities.js';
 import { grantedHostRouteWires, grantedSquireHostRouteNames } from './host-mcp-route.js';
 import { openRouterRoutingInput } from './openrouter-routing.js';
 import { digestPiProvisionedStateSync, provisionPiRuntimeFiles } from './pi-retry-settings.js';
+import type { PromptSurface } from './prompt-assembly.js';
 import { resourceCallFacts } from './resource-mcp-facade.js';
+import { roomPermissionDecision, unsandboxedPermissionDecision } from './room-permissions.js';
+import { SessionRules } from './session-rules.js';
 import type { SessionResources } from './session-resources.js';
 import { SquireTaskRelay } from './squire-task-relay.js';
 import { runOwnedFile } from './wait.js';
-import { githubGitEnv } from './workspace-checkout.js';
+import { githubGitEnv, roomCheckoutPath } from './workspace-checkout.js';
+
+/** Default feature branch for a corner when restore state has not named one yet. */
+export function cornerFeatureBranch(placeId: string, featureBranch?: string): string {
+  return featureBranch ?? `feature/corner-${placeId.replaceAll('-', '').slice(0, 12)}`;
+}
+
+/** Operator-imported host MCP routes excluding Squire's dedicated route. */
+export function placeHostRouteWires(
+  operatorHome: string,
+  agentKind: BodyConfig['agentKind'],
+  resourceAuthPath: string,
+  auth: { placeId: string; resetId?: string; grantRunnerFile?: string },
+): McpServerWire[] {
+  const declarations = hostImportedMcpDeclarations({ operatorHome, agentKind });
+  const squireRoutes = grantedSquireHostRouteNames(Object.keys(declarations), declarations);
+  const hostRoutes = Object.keys(declarations).filter((name) => !squireRoutes.includes(name));
+  if (!hostRoutes.length) return [];
+  void writePrivateFileAtomically(resourceAuthPath, JSON.stringify(auth))
+    .catch((error) => console.warn('[body] resource authorization file could not be written:', error));
+  return grantedHostRouteWires(hostRoutes, operatorHome, declarations, resourceAuthPath);
+}
+
+/** Build a place's Squire relay bound to its daemon API and operator home. */
+export function createPlaceSquireRelay(
+  api: DaemonApiClient,
+  agentId: string,
+  roomId: string,
+  operatorHome?: string,
+): SquireTaskRelay {
+  const logged = (label: string) => (error: unknown) => console.error(`[body] ${label}:`, error);
+  return new SquireTaskRelay(
+    agentId,
+    roomId,
+    async (call) =>
+      (
+        await api.execute('authorizeResourceCall', {
+          roomId: call.roomId,
+          requestId: call.requestId,
+          target: 'squire',
+          ...resourceCallFacts({ method: 'tools/call', params: { name: call.tool } }),
+        })
+      ).allowed === true,
+    operatorHome ?? homedir(),
+    undefined,
+    (decision) => void api.execute('postSquireApprovalDecision', { roomId, ...decision }).catch(logged('Squire approval decision not published')),
+    (sessionId) => void api.execute('endComputerSession', { roomId, sessionId }).catch(logged('Squire session end not published')),
+    async (lease) => (await api.execute('refreshComputerSession', { roomId, ...lease })).live,
+    (url, siteUrl) => void api.execute('forgetSquireSignIn', { url, ...(siteUrl ? { siteUrl } : {}) }).catch(logged('Squire sign-in removal failed')),
+    async (service) =>
+      (await api.execute('readAgentWorkbench', { roomId })).apps?.find(
+        (app) => app.appKey === service.trim().toLowerCase() && app.transport === 'squire-api' && app.status === 'connected',
+      )?.connectionReference,
+    () => api.refreshMachineVault(),
+  );
+}
+
+/** Build the codegraph MCP wire for a place when available. */
+export function placeCodegraphServer(
+  config: BodyConfig,
+  supervisorRoot: string,
+  placeId: string,
+  folder: string,
+  corner: boolean,
+  repository: SessionResources['context']['repository'],
+) {
+  const codegraphFolder =
+    !corner && repository?.resolution === 'repository' && repository.remote
+      ? roomCheckoutPath({ roomId: placeId, supervisorRoot, remote: repository.remote, targetBranch: repository.targetBranch || 'main' })
+      : folder;
+  const server = codegraphMcpServer(config, codegraphFolder, { readonly: !corner });
+  return server ? [server] : [];
+}
+
+/** Build the ACP permission handler for a place session's sandbox and edit mode. */
+export function placePermissionHandler(
+  editing: boolean,
+  sandboxed: boolean,
+  folder: string,
+  mountedServers: string[],
+  hostServers: string[],
+  attachScratchRoot?: string,
+  plan?: ReturnType<typeof sandboxMountPlan>,
+  sandboxHome?: string,
+) {
+  if (editing) return async () => 'allow' as const;
+  if (sandboxed) {
+    return async (request: Parameters<typeof roomPermissionDecision>[0]) =>
+      roomPermissionDecision(request, {
+        mountedServers,
+        hostServers,
+        shellSandboxed: true,
+        ...(attachScratchRoot ? { attachmentsDir: join(attachScratchRoot, 'attachments') } : {}),
+        ...(plan ? { sandboxPlan: plan } : {}),
+        ...(sandboxHome ? { sandboxHome } : {}),
+      });
+  }
+  return async (request: Parameters<typeof unsandboxedPermissionDecision>[0]) =>
+    unsandboxedPermissionDecision(request, folder, { mountedServers, hostServers });
+}
+
+/** Derive surface, soul, and SessionRules for a started place session. */
+export function placeSessionRules(
+  corner: boolean,
+  sandboxed: boolean,
+  config: BodyConfig,
+  context: SessionResources['context'],
+  agent: { publicKey: string; name: string },
+  command: string,
+  agentEnv: Record<string, string>,
+  featureBranch: string,
+  targetBranch: string,
+  isReviewer: boolean,
+  reviewerHandle: string | undefined,
+  shellCapability: RoomShellCapability,
+  writableHome?: string,
+) {
+  const { configuration, roster, repository, restore } = context;
+  const self = roster?.members.find((member) => member.identityId === agent.publicKey);
+  const repositoryBacked = repository?.resolution === 'repository';
+  const surface: PromptSurface = corner
+    ? repository?.resolution === 'none' ? 'repo-less-corner' : 'code-corner'
+    : repository?.directParticipants?.length === 2 ? 'dm' : 'room';
+  const storedSoul = configuration?.soul ?? self?.soul;
+  const soul = storedSoul && (agentEnv.BEELINE_FREE_AGENT_ID || agentEnv.BEELINE_FREE_AGENT_MODEL_TOKEN)
+    ? { ...storedSoul, instructions: removeRetiredStarterTurnRule(storedSoul.instructions) }
+    : storedSoul;
+  const sessionRules = new SessionRules(
+    {
+      squireAvailable: true,
+      surface,
+      repositoryPending: !repository || repository.resolution === 'unverified',
+      agentName: self?.name ?? agent.name,
+      machineHost: { hostname: hostname() },
+      ...(soul ? { soul } : {}),
+      agentCommand: command,
+      ...(corner && repositoryBacked ? { worktree: { featureBranch, targetBranch } } : {}),
+      ...(!corner && repositoryBacked && repository?.key ? { repository: { name: repository.key, branch: targetBranch } } : {}),
+      ...(reviewerHandle ? { reviewerHandle } : {}),
+      reviewer: isReviewer,
+      ...(sandboxed && !corner && writableHome ? { writableHome } : {}),
+      ...(shellCapability === 'runs'
+        ? { shell: { available: true } as const }
+        : shellCapability === 'refused'
+          ? { shell: { available: false, ...(config.shellUnavailableDetail ? { detail: config.shellUnavailableDetail } : {}) } as const }
+          : {}),
+    },
+    corner && repositoryBacked,
+    restore?.brief,
+  );
+  return { surface, soul, sessionRules };
+}
 
 /** What a place session hands the home and branch helpers. */
 export interface PlaceHomeInput {
   readonly config: BodyConfig;
   readonly placeId: string;
   readonly parentRoomId?: string;
+  /** Authoritative corner reviewer state from the latest queue item, when known. */
+  readonly isReviewer?: boolean;
   /** The session's private home now, when it has one; else the configured agent home is used. */
   readonly privateHomeRoot: () => string | undefined;
   readonly resources: SessionResources;
@@ -50,7 +210,7 @@ export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> 
       sharedSkills: config.sharedSkills,
       agentEnv: config.agentEnv,
       cliProxy: machineCliProxyEndpoint(),
-      isReviewer: configuration?.isReviewer === true,
+      isReviewer: input.isReviewer ?? configuration?.isReviewer === true,
       selectedModel,
       ...placeOpenRouterRouting(config, selectedModel),
     });
@@ -81,9 +241,8 @@ export async function refreshPiRuntimeOnWake(
   if (!homeRoot || agentBehavior(input.config.agentKind).hostedModelConfig !== 'model-file') {
     return false;
   }
-  const configuration = input.resources.context.configuration;
   const selectedModel =
-    queuedModel ?? input.selectedModel?.() ?? configuration?.model ?? input.config.modelSelection?.model;
+    queuedModel ?? input.selectedModel?.() ?? input.resources.context.configuration?.model ?? input.config.modelSelection?.model;
   await provisionPiRuntimeFiles({
     root: homeRoot,
     operatorHome: input.config.operatorHome ?? homedir(),
@@ -95,88 +254,6 @@ export async function refreshPiRuntimeOnWake(
   });
   const nextDigest = digestPiProvisionedStateSync(homeRoot);
   return previousDigest !== undefined && nextDigest !== previousDigest;
-}
-
-/** Build operator-imported host MCP route wires and persist their resource auth record. */
-export function placeHostRouteWires(input: {
-  operatorHome: string;
-  agentKind: BodyConfig['agentKind'];
-  placeId: string;
-  resetId?: string;
-  grantRunnerFile?: string;
-  resourceAuthPath: string;
-}): McpServerWire[] {
-  const hostDeclarations = hostImportedMcpDeclarations({
-    operatorHome: input.operatorHome,
-    agentKind: input.agentKind,
-  });
-  const squireRoutes = grantedSquireHostRouteNames(Object.keys(hostDeclarations), hostDeclarations);
-  const hostRoutes = Object.keys(hostDeclarations).filter((name) => !squireRoutes.includes(name));
-  if (!hostRoutes.length) return [];
-  const resourceAuth = {
-    placeId: input.placeId,
-    ...(input.resetId ? { resetId: input.resetId } : {}),
-    ...(input.grantRunnerFile ? { grantRunnerFile: input.grantRunnerFile } : {}),
-  };
-  void writePrivateFileAtomically(input.resourceAuthPath, JSON.stringify(resourceAuth)).catch(
-    (error) => console.warn('[body] resource authorization file could not be written:', error),
-  );
-  return grantedHostRouteWires(
-    hostRoutes,
-    input.operatorHome,
-    hostDeclarations,
-    input.resourceAuthPath,
-  );
-}
-
-/** Wire Squire approval, session lifecycle, and vault lookups for one place. */
-export function createPlaceSquireRelay(input: {
-  agentPublicKey: string;
-  roomId: string;
-  api: DaemonApiClient;
-  operatorHome?: string;
-}): SquireTaskRelay {
-  const { api, roomId } = input;
-  const logged = (label: string) => (error: unknown) => console.error(`[body] ${label}:`, error);
-  return new SquireTaskRelay(
-    input.agentPublicKey,
-    roomId,
-    async (call) =>
-      (
-        await api.execute('authorizeResourceCall', {
-          roomId: call.roomId,
-          requestId: call.requestId,
-          target: 'squire',
-          ...resourceCallFacts({ method: 'tools/call', params: { name: call.tool } }),
-        })
-      ).allowed === true,
-    input.operatorHome ?? homedir(),
-    undefined,
-    (decision) => {
-      void api
-        .execute('postSquireApprovalDecision', { roomId, ...decision })
-        .catch(logged('Squire approval decision not published'));
-    },
-    (sessionId) => {
-      void api
-        .execute('endComputerSession', { roomId, sessionId })
-        .catch(logged('Squire session end not published'));
-    },
-    async (lease) => (await api.execute('refreshComputerSession', { roomId, ...lease })).live,
-    (url, siteUrl) => {
-      void api
-        .execute('forgetSquireSignIn', { url, ...(siteUrl ? { siteUrl } : {}) })
-        .catch(logged('Squire sign-in removal failed'));
-    },
-    async (service) =>
-      (await api.execute('readAgentWorkbench', { roomId })).apps?.find(
-        (app) =>
-          app.appKey === service.trim().toLowerCase() &&
-          app.transport === 'squire-api' &&
-          app.status === 'connected',
-      )?.connectionReference,
-    () => api.refreshMachineVault(),
-  );
 }
 
 const cachedBinaryPaths = new Map<string, Promise<string | undefined>>();
@@ -211,9 +288,7 @@ export async function prepareGitHubLaunchers(input: PlaceHomeInput): Promise<voi
       cliEntrypoint: process.argv[1]!,
       gitBinary,
       ghBinary,
-      featureBranch:
-        input.resources.context.restore?.featureBranch ??
-        `feature/corner-${placeId.replaceAll('-', '').slice(0, 12)}`,
+      featureBranch: cornerFeatureBranch(placeId, input.resources.context.restore?.featureBranch),
       targetBranch: input.resources.context.repository?.targetBranch || 'main',
       inheritedPath: config.agentEnv.PATH ?? process.env.PATH,
     });
@@ -233,9 +308,7 @@ export async function refreshFeatureBranch(input: {
 }): Promise<string | undefined> {
   const { parentRoomId, placeId, api, folder } = input;
   if (!parentRoomId || !existsSync(resolve(folder, '.git'))) return undefined;
-  const branch =
-    input.resources.context.restore?.featureBranch ??
-    `feature/corner-${placeId.replaceAll('-', '').slice(0, 12)}`;
+  const branch = cornerFeatureBranch(placeId, input.resources.context.restore?.featureBranch);
   try {
     await syncCornerBranch({
       worktreePath: folder,

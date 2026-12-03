@@ -411,7 +411,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
           "pattern": "^[0-9a-fA-F]{40}$",
           "description": "The exact 40-character Git head SHA that passed review."
         },
-        "address": {"type": "string", "description": "Defaults to the active review thread. If supplied, use that thread’s id."},
+        "address": {"type": "string", "description": "Optional active review thread id; omit to approve this review thread. Cross-thread and parent-chat calls are refused."},
         "text": {"type": "string", "description": "Your final PASS verdict and findings as turn text."}
       },
       "required": ["headSha", "text"],
