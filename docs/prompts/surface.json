@@ -323,7 +323,8 @@
          "maxItems": 4,
          "items": {
           "type": "string",
-          "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$"
+          "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$",
+          "description": "1 to 3 words."
          }
         },
         "recommended": {
@@ -3335,7 +3336,8 @@
          "maxItems": 4,
          "items": {
           "type": "string",
-          "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$"
+          "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$",
+          "description": "1 to 3 words."
          }
         },
         "recommended": {
@@ -3350,7 +3352,8 @@
        "maxItems": 4,
        "items": {
         "type": "string",
-        "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$"
+        "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$",
+        "description": "1 to 3 words."
        }
       },
       "question": {
@@ -3847,7 +3850,8 @@
          "maxItems": 4,
          "items": {
           "type": "string",
-          "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$"
+          "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$",
+          "description": "1 to 3 words."
          }
         },
         "recommended": {
@@ -3862,7 +3866,8 @@
        "maxItems": 4,
        "items": {
         "type": "string",
-        "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$"
+        "pattern": "^\\S+(?:[ \\t]+\\S+){0,2}$",
+        "description": "1 to 3 words."
        }
       },
       "question": {

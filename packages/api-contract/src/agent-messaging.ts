@@ -34,6 +34,7 @@ export const ASK_BRIEF_MAX_CHARACTERS = 280;
 const ASK_LIMITS_TEXT = `Character limits: question at most ${ASK_QUESTION_MAX_CHARACTERS} characters, brief at most ${ASK_BRIEF_MAX_CHARACTERS} characters, both counted in characters; an ask over either limit is refused with its counts, so rewrite it shorter.`;
 /** The ask sentence for every message/reply tool description, before anything else about the tool. */
 export const ASK_TOOL_TEXT = `Add ask only when a person must decide: their Needs you card shows only ask.question, ask.brief and the option buttons, with your full text one tap away. ${ASK_LIMITS_TEXT} Use 2–4 option labels of at most 3 words. Supply question, brief and options, or ask, only when real choices help. Answers clear Tasks; close_ask explicitly clears the block.`;
+const ASK_OPTION_LABEL_PATTERN = /^\S+(?:[ \t]+\S+){0,2}$/;
 export const MESSAGE_ASK_SCHEMA = {
   type: 'object', required: ['question', 'options'], additionalProperties: false,
   description: `The person's Needs you card shows only question, brief and the option buttons; the full message text is one tap away. ${ASK_LIMITS_TEXT}`,
@@ -41,7 +42,7 @@ export const MESSAGE_ASK_SCHEMA = {
     question: { type: 'string', minLength: 1, pattern: '^\\S+(?:[ \\t]+\\S+)*$', description: `At most ${ASK_QUESTION_MAX_CHARACTERS} characters: one line ending with ?, the one decision the buttons answer.` },
     brief: { type: 'string', minLength: 1, description: `At most ${ASK_BRIEF_MAX_CHARACTERS} characters and at most 2 sentences: why it matters and what each option means. Plain text.` },
     options: { type: 'array', minItems: 2, maxItems: 4,
-      items: { type: 'string', pattern: '^\\S+(?:[ \\t]+\\S+){0,2}$' } },
+      items: { type: 'string', pattern: ASK_OPTION_LABEL_PATTERN.source, description: '1 to 3 words.' } },
     recommended: { type: 'string', description: 'One of the option labels.' },
   },
 } as const;
@@ -94,11 +95,13 @@ export function validateMessageDigest(ask: MessageDigest, prefix = ''): void {
 
 export function validateMessageAsk(ask: MessageAsk): void {
   validateMessageDigest(ask, 'ask.');
-  const short = (text: unknown, words: number) => typeof text === 'string' &&
-    new RegExp(`^\\S+(?:[ \\t]+\\S+){0,${words - 1}}$`).test(text);
-  if (!Array.isArray(ask.options) || ask.options.length < 2 || ask.options.length > 4 ||
-      ask.options.some(option => !short(option, 3)))
+  if (!Array.isArray(ask.options) || ask.options.length < 2 || ask.options.length > 4)
     throw new Error('Shorten options to 2–4 labels of 3 words or fewer.');
+  for (const label of ask.options) {
+    if (typeof label !== 'string') throw new Error('Each option label must be text of 1 to 3 words.');
+    if (!ASK_OPTION_LABEL_PATTERN.test(label))
+      throw new Error(`Option label ${JSON.stringify(label)} must be 1 to 3 words.`);
+  }
 }
 
 /** Report digests use the same persisted choices as asks, never a text-only card. */

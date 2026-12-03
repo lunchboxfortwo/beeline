@@ -91,7 +91,7 @@ describe('Beeline tool surface across harnesses', () => {
     await expect(callAgentTool('message', {
       type: 'blocked', text: 'Bad options.',
       ask: { question: 'Pick?', options: ['Too many words here', 'No'] },
-    }, 'ask-bad-options')).rejects.toThrow('Shorten options to 2–4 labels of 3 words or fewer');
+    }, 'ask-bad-options')).rejects.toThrow('Option label "Too many words here" must be 1 to 3 words.');
   });
 
   it('names the field and the limit when a value is too long', async () => {
@@ -306,6 +306,8 @@ describe('Beeline tool surface across harnesses', () => {
       }>;
       const tools = responses.find(response => response.id === 1)!.result.tools;
       expect(tools).toEqual(agentToolsFor(true, false, false, false, true, true, true));
+      const message = tools.find(tool => tool.name === 'message');
+      expect(message?.inputSchema).toHaveProperty('properties.ask.properties.options.items.description', '1 to 3 words.');
       expect(tools.every(tool => rootCombinators.every(key => !(key in tool.inputSchema)))).toBe(true);
       expect(tools.filter(tool => 'requestId' in (tool.inputSchema.properties as object)).map(tool => tool.name)).toEqual([]);
       expect(responses.find(response => response.id === 101)!.result.content?.[0]?.text).toMatch(/wake: invalid arguments/);
