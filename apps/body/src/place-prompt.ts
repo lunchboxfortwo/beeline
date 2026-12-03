@@ -1,4 +1,4 @@
-import { agentMessageText, subscriptionActionPrompt, type AgentCommand, type SystemEvent } from '@beeline/api-contract/daemon';
+import { agentMessageText, subscriptionActionPrompt, type AgentCommand, type DaemonOperationMap, type SystemEvent } from '@beeline/api-contract/daemon';
 import { parseGrantDecisionLine } from '@beeline/api-contract/agent-grants';
 import { SCHEDULE_RAN_VERB, SCHEDULE_SCHEDULER_NAME } from '@beeline/api-contract/scheduled-prompts';
 import { existsSync } from 'node:fs';
@@ -42,6 +42,8 @@ export function isScheduledPrompt(item: {
 }
 
 
+type Roster = DaemonOperationMap['getWorkspaceRoster']['output']['members'];
+
 /**
  * Who the harness is told an inbox item is from.
  *
@@ -56,16 +58,20 @@ export function inboxItemAuthorName(
     type: string;
     authorId: string;
     authorHandle?: string;
+    authorName?: string;
     body: string;
     systemEvent?: SystemEvent;
   },
-  names: ReadonlyMap<string, string>,
+  names?: ReadonlyMap<string, string>,
+  roster?: Roster,
 ): string {
   if (isScheduledPrompt(item)) return SCHEDULE_SCHEDULER_NAME;
   const subject = item.systemEvent?.subject;
   if (item.type === 'system' && subject?.name) return subject.name;
-  if (item.type === 'message' && item.authorHandle) return `@${item.authorHandle}`;
-  return names.get(item.authorId) ?? (item.type === 'message' ? 'Someone' : item.authorId.slice(0, 12));
+  const member = roster?.find(member => member.identityId === item.authorId);
+  const handle = item.authorHandle || member?.handle;
+  if (handle) return `@${handle}`;
+  return item.authorName || member?.name || names?.get(item.authorId) || 'Someone';
 }
 
 
@@ -170,7 +176,8 @@ function contextRenderer(agentCommand?: string): (text: string) => string {
  * only new messages and a changed brief or member list).
  */
 function itemPromptContext(item: AgentCommand, options: {
-  names: ReadonlyMap<string, string>;
+  names?: ReadonlyMap<string, string>;
+  roster?: Roster;
   agentCommand?: string;
   /** Setup steps that failed or were skipped when this session started. */
   notes?: readonly string[];
@@ -186,7 +193,7 @@ function itemPromptContext(item: AgentCommand, options: {
   batched?: boolean;
 }): string {
   const source = item.source;
-  const author = inboxItemAuthorName(source, options.names);
+  const author = inboxItemAuthorName(source, options.names, options.roster);
   const body = source.systemEvent && RESUME_KINDS.has(source.systemEvent.kind ?? '')
     ? resumePrompt(source) : inboxItemPromptBody(source);
   const renderContext = contextRenderer(options.agentCommand);
@@ -197,8 +204,8 @@ function itemPromptContext(item: AgentCommand, options: {
     source.type === 'message' && !source.agentAuthor && !source.systemEvent;
   const text = (humanMessage ? body.trim() : renderContext(body.trim())) || '(shared attachments)';
   const from = item.from ?? { agent: source.authorId, place: item.roomId };
-  const place = from.place === item.roomId ? item.roomName ?? options.names.get(item.roomId) ?? item.roomId
-    : (from.place === item.returnRoomId ? item.returnRoomName : undefined) ?? options.names.get(from.place) ?? from.place;
+  const place = from.place === item.roomId ? item.roomName ?? options.names?.get(item.roomId) ?? item.roomId
+    : (from.place === item.returnRoomId ? item.returnRoomName : undefined) ?? options.names?.get(from.place) ?? from.place;
   const context = options.fresh ? source.conversationWindow ?? source.conversationContext : source.conversationContext;
   const wake = source.systemEvent?.kind === 'joined' && !source.attachments?.length && !source.replyToMessageId && !source.systemEvent.subscriptionId
     ? `text: ${text}`
@@ -269,7 +276,7 @@ export function offlineBatchPrompt(items: readonly AgentCommand[], options: Para
   return [
     ...framing.map(renderContext),
     ...visible.map((item, index) => itemPromptContext(item, {
-      names: options.names, agentCommand: options.agentCommand, fresh: index === 0 && options.fresh, batched: true,
+      names: options.names, roster: options.roster, agentCommand: options.agentCommand, fresh: index === 0 && options.fresh, batched: true,
     })),
     ...(asks ? [renderContext(asks)] : []),
   ].join('\n\n');

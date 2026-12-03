@@ -112,6 +112,7 @@ export type RoomInboxResult = {
     readonly cursor?: string;
     readonly authorId: string;
     readonly authorHandle?: string;
+    readonly authorName?: string;
     readonly createdAt: number;
     readonly type: string;
     readonly body: string;

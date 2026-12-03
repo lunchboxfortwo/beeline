@@ -77,7 +77,8 @@ export function agentMessageText(message: {
     ...(message.messageId ? [`messageId: ${message.messageId}`] : []),
     ...(message.commandId ? [`commandId: ${message.commandId}`] : []),
   ];
-  return [`From: ${message.from} in #${message.place}`, ...(ids.length ? ids : [`id: ${message.id}`]),
+  const from = /^(?:[a-f0-9]{12}|[a-f0-9]{64})$/i.test(message.from.trim()) ? 'Someone' : message.from;
+  return [`From: ${from} in #${message.place}`, ...(ids.length ? ids : [`id: ${message.id}`]),
     ...(message.replyNeeded === undefined ? [] : [`Reply needed: ${message.replyNeeded}`]),
     `text: ${message.text}`, ...(message.attachments?.length ? [`attachment: ${message.attachments.join(', ')}`] : []),
     ...(message.replyNeeded ? [`Reply(id: ${message.messageId ?? message.commandId ?? message.id}, text: ...) with your reply`] : [])].join('\n');

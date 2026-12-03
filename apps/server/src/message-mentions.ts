@@ -77,10 +77,9 @@ function codePointAt(text: string, offset: number): string | undefined {
 }
 
 /** Exact @handles written as standalone tokens outside code and quotes. */
-export function typedMentionHandles(message: string): Set<string> {
+function* mentionTokens(message: string) {
   const text = withoutCode(message.replace(FORWARD_CAPTION, ''))
     .replace(DOUBLE_QUOTES, (span) => ' '.repeat(span.length));
-  const handles = new Set<string>();
   for (const match of text.matchAll(MENTION_TOKEN)) {
     const offset = match.index ?? 0;
     const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
@@ -96,46 +95,69 @@ export function typedMentionHandles(message: string): Set<string> {
       (!before || !TOKEN_CHARACTER.test(before)) &&
       (!afterPunctuation || !TOKEN_CHARACTER.test(afterPunctuation))
     )
-      handles.add(match[1] ?? '');
+      yield { handle: match[1]!, start: offset, end: offset + match[0].length };
   }
-  return handles;
 }
 
-/** Remove standalone tags the caller named. Code, quotes, and the forward caption stay. */
-export function stripMentionHandles(message: string, handles: readonly string[]): string {
-  const drop = new Set(handles.map((handle) => handle.toLowerCase()));
-  if (!drop.size) return message;
-  const caption = FORWARD_CAPTION.exec(message);
-  const body = caption ? message.slice(0, caption.index) : message;
-  const scanned = withoutCode(body).replace(DOUBLE_QUOTES, (span) => ' '.repeat(span.length));
-  const cuts: Array<[number, number]> = [];
-  for (const match of scanned.matchAll(new RegExp(MENTION_TOKEN.source, 'gu'))) {
-    const handle = match[1] ?? '';
-    if (!drop.has(handle.toLowerCase())) continue;
-    const offset = match.index ?? 0;
-    const lineStart = scanned.lastIndexOf('\n', offset - 1) + 1;
-    if (/^\s*>/.test(scanned.slice(lineStart, offset))) continue;
-    const before = codePointBefore(scanned, offset);
-    const punctuation = scanned.slice(offset + match[0].length).match(/^[.-]+/u)?.[0];
-    const afterPunctuation = punctuation
-      ? codePointAt(scanned, offset + match[0].length + punctuation.length)
-      : undefined;
-    if (
-      (before && TOKEN_CHARACTER.test(before)) ||
-      (afterPunctuation && TOKEN_CHARACTER.test(afterPunctuation))
-    ) continue;
-    cuts.push([offset, offset + match[0].length]);
-  }
-  if (!cuts.length) return message;
+export function typedMentionHandles(message: string): Set<string> {
+  return new Set(Array.from(mentionTokens(message), token => token.handle));
+}
+
+/** Preserve the source outside replaced tokens, including whitespace inside quotes and code. */
+function replaceMentions(text: string, replacement: (handle: string) => string | undefined): string {
   let result = '';
   let cursor = 0;
-  for (const [start, end] of cuts) {
-    result += body.slice(cursor, start);
+  for (const { handle, start, end } of mentionTokens(text)) {
+    const value = replacement(handle);
+    if (value === undefined) continue;
+    result += text.slice(cursor, start) + value;
     cursor = end;
+    if (!value) {
+      // Remove only the gap left by this token. Preserve paragraph breaks.
+      if (!result || /[ \t]$/.test(result)) {
+        while (text[cursor] === ' ' || text[cursor] === '\t') cursor++;
+      }
+      if (cursor === text.length || /[.,!?]/.test(text[cursor]!)) result = result.replace(/[ \t]+$/, '');
+    }
   }
-  result += body.slice(cursor);
-  result = result.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([.,!?])/g, '$1').trim();
-  return caption ? `${result}${message.slice(caption.index)}` : result;
+  return result + text.slice(cursor);
+}
+
+export function stripMentionHandles(text: string, handles: readonly string[]): string {
+  if (!handles.length) return text;
+  const drop = new Set(handles.map(handle => handle.toLowerCase()));
+  return replaceMentions(text, handle => drop.has(handle.toLowerCase()) ? '' : undefined);
+}
+
+type MentionMember = { id: string; handle: string | null; name: string | null };
+
+export function normalizeAgentIdMentions(text: string, members: readonly MentionMember[]): string {
+  if (!/@[a-f0-9]{12}/i.test(text)) return text;
+  return replaceMentions(text, token => {
+    if (!/^(?:[a-f0-9]{12}|[a-f0-9]{64})$/i.test(token)) return;
+    const key = token.toLowerCase();
+    if (members.some(member => member.handle?.toLowerCase() === key)) return;
+    const candidates = members.filter(member => member.id.toLowerCase().startsWith(key));
+    if (!candidates.length) return;
+    if (candidates.length > 1) return '';
+    const member = candidates[0]!;
+    const handle = member.handle;
+    if (handle && typedMentionHandles('@' + handle).has(handle) && !isChannelMentionToken(handle) && handle.toLowerCase() !== SYSTEM_IDENTITY_HANDLE &&
+        !members.some(other => other.id !== member.id && other.handle?.toLowerCase() === handle.toLowerCase()))
+      return '@' + handle;
+    return member.name?.replaceAll('@', '').trim() ?? '';
+  });
+}
+
+/** Resolve the destination roster for transcript writers without a loaded audience. */
+export async function normalizeAgentTranscriptText(db: Pick<SqlDatabase, 'query'>, roomId: string, authorId: string, text: string) {
+  if (!/@[a-f0-9]{12}/i.test(text)) return text;
+  const members = await db.query<MentionMember>(
+    `SELECT identity.id,identity.name,beeline_workspace_handle(identity.id,member.workspace_id) handle
+     FROM room_access member JOIN identities identity ON identity.id=member.identity_id
+     WHERE member.room_id=$1 AND member.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM identities WHERE id=$2 AND kind='agent')`, [roomId, authorId]);
+  return normalizeAgentIdMentions(text, members.rows);
 }
 
 export interface ResolvedMessageMention {

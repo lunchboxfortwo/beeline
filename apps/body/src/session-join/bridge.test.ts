@@ -188,7 +188,7 @@ mergedDescribe40('member-stream.test.ts', () => {
           runner,
         );
         m40_expect(text).toBe(
-          ['From: Beeline in #room', 'commandId: wake', 'Reply needed: false', 'text: An update'].join(
+          ['From: Someone in #room', 'commandId: wake', 'Reply needed: false', 'text: An update'].join(
             '\n',
           ),
         );

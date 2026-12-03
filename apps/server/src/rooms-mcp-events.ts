@@ -333,6 +333,6 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
 /** list_mentions and legacy webhooks render the same next as the event SQL above. */
 export function mcpWakeText(wake: { id: string; commandId?: string | null; messageId?: string | null; fromName?: string | null; placeName?: string | null; from: { agent: string; place: string };
   reason: string | null; ask: unknown; text: string | null; attachments?: readonly { name?: string }[] }): string {
-  return agentMessageText({ from: wake.fromName ?? wake.from.agent, place: wake.placeName ?? wake.from.place, id: wake.id, commandId: wake.commandId ?? wake.id, messageId: wake.messageId,
+  return agentMessageText({ from: wake.fromName || 'Someone', place: wake.placeName ?? wake.from.place, id: wake.id, commandId: wake.commandId ?? wake.id, messageId: wake.messageId,
     replyNeeded: replyNeeded(wake.reason, wake.ask), text: wake.text ?? '', attachments: wake.attachments?.map(file => file.name ?? 'attachment') });
 }

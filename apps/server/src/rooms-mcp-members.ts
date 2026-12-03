@@ -312,7 +312,7 @@ function wakeBody(row: { member_id: string; room_id: string; command_from:Messag
   const next = mcpWakeText({id:row.command_id!,commandId:row.command_id,messageId:row.source_message_id,fromName:names.from,placeName:names.place,from:row.command_from,
     reason:row.command_reason,ask:row.command_ask,text,attachments:row.command_attachments});
   return { memberId: row.member_id, roomId: row.room_id, address: row.room_id, commandId: row.command_id, messageId:row.source_message_id, id: row.command_id,
-    from:row.command_from,text,attachments:row.command_attachments,next,cursor:null,
+    from:row.command_from,fromName:names.from,placeName:names.place,text,attachments:row.command_attachments,next,cursor:null,
     ...(row.institutional_context ? {institutionalContext:row.institutional_context} : {}),
     instruction:next };
 }
@@ -355,7 +355,7 @@ export async function deliverMcpMemberWebhooks(
          SELECT claimed.call_id,claimed.member_id,claimed.room_id,claimed.message_id,claimed.body,member.owner_id,
            COALESCE(member.callback_url,client.callback_url) callback_url,
            CASE WHEN member.callback_url IS NOT NULL THEN member.callback_secret END callback_secret,
-           message.author_id,beeline_room_handle(author.id,message.room_id) author_handle,author.name author_name,room.name room_name,author.kind author_kind,mention.seq::text cursor,mention.cleared_at IS NOT NULL answered,
+           message.author_id,CASE WHEN author_member.id IS NOT NULL THEN beeline_room_handle(author.id,message.room_id) END author_handle,author.name author_name,room.name room_name,author.kind author_kind,mention.seq::text cursor,mention.cleared_at IS NOT NULL answered,
            message.attachments,COALESCE(command.message->'attachments',command.private_payload->'attachments',source.attachments,'[]'::jsonb) command_attachments,
            COALESCE(${queuedContextSql('command')},queued.context) institutional_context,
            COALESCE(command.message->'route'->'from',command.private_payload->'route'->'from',
@@ -384,6 +384,7 @@ export async function deliverMcpMemberWebhooks(
          LEFT JOIN rooms room ON room.id=claimed.room_id
          LEFT JOIN messages message ON message.id=claimed.message_id AND message.card_type IS DISTINCT FROM 'agent-command'
          LEFT JOIN identities author ON author.id=message.author_id
+         LEFT JOIN memberships author_member ON author_member.room_id=COALESCE(room.parent_id,room.id) AND author_member.identity_id=author.id AND author_member.removed_at IS NULL
          LEFT JOIN rooms_mcp_mentions mention ON mention.member_id=claimed.member_id AND mention.message_id=claimed.message_id
          LEFT JOIN agent_commands command ON message.id IS NULL AND command.id=claimed.message_id AND command.agent_id=claimed.member_id
          LEFT JOIN messages source ON source.id=command.source_message_id
@@ -419,8 +420,10 @@ export async function deliverMcpMemberWebhooks(
     const deliveryStarted=Date.now();
     const place = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.command_from?.place ?? '') ? row.command_from.place : null;
     const names = row.command_id ? (await db.query<{ from: string | null; place: string | null }>(
-      'SELECT (SELECT name FROM identities WHERE id=$1) "from",(SELECT name FROM rooms WHERE id=$2::uuid) place',
-      [row.command_from.agent, place])).rows[0]! : { from: null, place: null };
+      `SELECT COALESCE((SELECT '@' || beeline_workspace_handle($1,member.workspace_id) FROM room_access member
+         WHERE member.room_id=$3 AND member.identity_id=$1 AND member.removed_at IS NULL),
+         (SELECT name FROM identities WHERE id=$1)) "from",(SELECT name FROM rooms WHERE id=$2::uuid) place`,
+      [row.command_from.agent, place, row.room_id])).rows[0]! : { from: null, place: null };
     try {
       if (!row.callback_url) throw new Error('no callback url');
       const response = await transport(row.callback_url, {

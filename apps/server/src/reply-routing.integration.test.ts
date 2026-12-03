@@ -29,7 +29,24 @@ it('sender-tag delivers the current handle and publishes the reply to the sender
     .toEqual([{text:'@lunchboxfortwo — received.',reply_to_message_id:ping.id}]);
   const mentions = await db.query(`SELECT ${taggedIdentityIdsSql('m')} recipients FROM messages m WHERE m.id=$1`, [posted.id]);
   expect(mentions.rows).toEqual([{recipients:[sender]}]);
-  expect(commands[0]!.source.authorHandle).toBe('lunchboxfortwo');
+  expect(commands[0]!.source).toMatchObject({authorHandle:'lunchboxfortwo',authorName:'Tester'});
+});
+
+it('delivers private agent identity and normalizes its visible transcript against current members', async () => {
+  const rival = A.slice(0,12) + 'e'.repeat(52);
+  await db.query("INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Peer','peer')",[rival]);
+  await db.query("INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')",[W,CHAT,rival]);
+  const text = `Hola @${A.slice(0,12)}, cc @${H}.`;
+  const sent = await sendMessage(db,{route:{from:{agent:A,place:CHAT},to:{agent:B,place:CHAT}},text});
+  expect((await db.query('SELECT text FROM messages WHERE id=$1',[sent.id])).rows).toEqual([{text:'Hola, cc @owner.'}]);
+  const read = async () => (await daemon.execute('getAgentCommands',{roomId:CHAT},B)).commands[0]!.source;
+  expect(await read()).toMatchObject({authorId:A,authorHandle:'ruby',authorName:'Ruby',body:'Hola, cc @owner.'});
+  await db.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2',[CHAT,A]);
+  const former = await read();
+  expect(former.authorHandle).toBeUndefined();
+  expect(former.authorName).toBe('Ruby');
+  const human = await queueMessage(db,{kind:'post',roomId:CHAT,authorId:H,text});
+  expect((await db.query('SELECT text FROM messages WHERE id=$1',[human.id])).rows).toEqual([{text}]);
 });
 
 it('routes a connected agent reply by the delivered tag ID with older work in another chat', async () => {

@@ -13,7 +13,7 @@ import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { createHash,randomBytes } from 'node:crypto';
 import { lockTaggedRestartTarget,parseTaggedAgentLifecycleCommand,routeTaggedLifecycleCommand } from './agent-command-create-agent-command.js';
 import { queuedWorkflowWakeDetail,squireDecisionDetail,type WorkflowWakeCard } from './agent-input-context.js';
-import { repairAgentPost, repairSenderAddress } from './agent-post-text.js';
+import { repairAgentPost } from './agent-post-text.js';
 import { subscriptionPromptBody } from './agent-subscriptions.js';
 import { endAgentTurn, failAgentTurn, PERSON_STOP_REASON } from './agent-turn-end.js';
 import { finishPublishedAnswer,holdFinalAfterReply,INVOCATION_REPLIED_SQL,providerFailureNotice } from './answer-activity.js';
@@ -25,7 +25,7 @@ import { cornerOpeningSql } from './corner-opening.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { cornerImplementerSql } from './corner-worker.js';
 import type { SqlDatabase } from './database.js';
-import { hasSystemReportMention,isChannelMentionToken,typedMentionHandles } from './message-mentions.js';
+import { hasSystemReportMention,isChannelMentionToken,normalizeAgentIdMentions,normalizeAgentTranscriptText,typedMentionHandles } from './message-mentions.js';
 import { mcpCommandWakeSql } from './rooms-mcp-events.js';
 import { recordMcpMemberWebhook,queuedMentionKind,recordQueuedMention,noteOfflineConnectors } from './rooms-mcp-members.js';
 import { cleanVoiceReply } from './voice-reply.js';
@@ -531,9 +531,9 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
 async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clearBacklog = false, lockedRestartAgentId?: string): Promise<QueuedPostReceipt> {
   assertMemberTranscript(input.authorId, input.presentation);
   const author = chat.members.find(member => member.id === input.authorId);
+  if (!author) input = { ...input, text: modelText(await normalizeAgentTranscriptText(db, chat.id, input.authorId, input.text)) };
   if (author?.kind === 'agent') {
-    const sender = input.audienceId ?? input.parent?.message?.authorId ?? chat.parent_source?.author_id;
-    input = { ...input, text: modelText(repairSenderAddress(repairAgentPost(input.text).text, sender, chat.members)) };
+    input = { ...input, text: modelText(normalizeAgentIdMentions(repairAgentPost(input.text).text, chat.members)) };
   }
   if (author?.kind === 'agent' && !input.text.trim() && !input.attachments?.length) return {
     id:input.id ?? hash(`empty-reply:${chat.id}:${input.authorId}:${input.requestId ?? ''}`),

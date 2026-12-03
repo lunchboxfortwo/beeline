@@ -138,7 +138,7 @@ export function renderWake(w: Wake, joined: JoinedSession, runner: Runner): stri
     ].join('\n');
   return [
     agentMessageText({
-      from: w.fromName ?? w.from?.agent ?? 'Beeline',
+      from: w.fromName || 'Someone',
       place: w.placeName ?? w.from?.place ?? w.address,
       id: w.id, commandId: w.commandId ?? w.id, messageId: w.messageId,
       replyNeeded: replyNeeded(w.reason, w.ask),

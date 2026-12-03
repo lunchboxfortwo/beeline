@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { agentPostText, repairAgentPost, repairSenderAddress } from './agent-post-text.js';
+import { agentPostText, repairAgentPost } from './agent-post-text.js';
 
 it.each(['think', 'thinking', 'THINK', 'THINKING'])(
   'R-REASONING-POST: removes leading %s while preserving the final reply', (tag) => {
@@ -28,17 +28,5 @@ it('R-REASONING-POST: removes repeated blocks but preserves quoted examples and 
   for (const reply of ['Final **reply**.\n\nUnchanged.', 'Use <think>example</think> in XML.',
     '```xml\n<thinking>example</thinking>\n```', '<thinking-about>Visible XML</thinking-about>']) {
     expect(agentPostText(reply)).toBe(reply);
-  }
-});
-
-it('repairs only the reply salutation and uses a greeting when the address is ambiguous', () => {
-  const key = '34cf4160723a';
-  const sender = { id: key.padEnd(64, 'a'), kind: 'human', handle: 'lunchboxfortwo' };
-  const other = { id: 'b'.repeat(64), kind: 'agent', handle: 'abcdef012345' };
-  const body = [' — prose ', key, ', "@', key, '", `@', key, '` and @abcdef012345'].join('');
-  expect(repairSenderAddress('@' + key + body, sender.id, [sender, other])).toBe('@lunchboxfortwo' + body);
-  expect(repairSenderAddress('@abcdef012345 hello', sender.id, [sender, other])).toBe('@abcdef012345 hello');
-  for (const roster of [[], [sender, { ...other, handle: sender.handle }], [sender, { ...other, handle: key }]]) {
-    expect(repairSenderAddress('@' + key + body, sender.id, roster)).toBe('Hello' + body);
   }
 });
