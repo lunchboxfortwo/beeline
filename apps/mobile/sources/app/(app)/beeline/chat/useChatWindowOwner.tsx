@@ -281,7 +281,6 @@ export function useChatWindowOwner({
   const cornersRecord = useRoomCornerRecord(isCorner ? parentChannelId : undefined);
   const openingCornerRow = cornersRecord ? findRoomCornerRow(cornersRecord, decodedId) : undefined;
   const openingCornerSummary = cornersRecord?.summary?.openCorners.find((c) => c.id === decodedId);
-  const threadVisibility = useTitleBlockVisibility(isCorner, store.positions);
   const cachedThreadState = cornerHeaderSource?.state ?? openingCornerRow?.state ?? openingCornerSummary?.state;
   const threadReason = openingCornerRow?.reason ?? openingCornerSummary?.reason;
   const { activityState, workingAgentName } = useMemo(
@@ -308,15 +307,6 @@ export function useChatWindowOwner({
   const openPr = useMemo(
     () => prUrl ? () => void openExternalUrl(prUrl).catch(() => Modal.alert('Could not open pull request', 'Open the PR from GitHub instead.')) : undefined,
     [prUrl],
-  );
-  const { blockRef, onBlockLayout } = threadVisibility;
-  const threadTitleBlock = useMemo(
-    () => threadHeaderData ? <ThreadTitleBlock h={threadHeaderData} openBrief={openCurrentBrief} openPr={openPr} inset={false} blockRef={blockRef} onBlockLayout={onBlockLayout} /> : null,
-    [blockRef, onBlockLayout, openCurrentBrief, openPr, threadHeaderData],
-  );
-  const threadExpandedBlock = useMemo(
-    () => threadHeaderData && threadVisibility.expanded ? <ThreadTitleBlock h={threadHeaderData} openBrief={openCurrentBrief} openPr={openPr} /> : null,
-    [openCurrentBrief, openPr, threadHeaderData, threadVisibility.expanded],
   );
 
   // Turn confirmation, stop-turn, settled status, and presence aging timer.
@@ -488,6 +478,34 @@ export function useChatWindowOwner({
   });
   const scrollController = desktopTranscript ? desktopScroll.controller : phoneScroll.controller;
   activeControllerRef.current = scrollController;
+
+  const threadLoaded = Boolean(roomSurface && threadHeaderData);
+  const { phoneContentHeightRef, phoneListHeightRef, phoneScrollOffsetRef } = phoneScroll;
+  const canShowInitialPhoneBlock = useCallback(() => {
+    if (scrollController.isUserDragging() || phoneScroll.landing?.kind !== 'tail') return true;
+    // FlashList can report its loaded rows before the initial native offset arrives.
+    const remaining = phoneContentHeightRef.current - phoneListHeightRef.current - phoneScrollOffsetRef.current;
+    return phoneListHeightRef.current > 0 && remaining <= TAIL_PIN_THRESHOLD;
+  }, [phoneContentHeightRef, phoneListHeightRef, phoneScroll.landing, phoneScrollOffsetRef, scrollController]);
+  const threadVisibility = useTitleBlockVisibility(threadLoaded, store.positions, {
+    deferInitialLayout: transcriptMessages.length > 0,
+    canShowInitialBlock: desktopTranscript ? undefined : canShowInitialPhoneBlock,
+    desktopViewport: desktopTranscript ? desktopScroll.viewport : undefined,
+    isWebReaderScrolling: scrollController.isUserScrolling,
+  });
+  const { blockRef, onBlockLayout, onTranscriptLayout, collapsed } = threadVisibility;
+  const threadTitleBlock = useMemo(
+    () => threadLoaded && threadHeaderData ? {
+      content: <ThreadTitleBlock h={threadHeaderData} openBrief={openCurrentBrief} openPr={openPr} inset={false}
+        blockRef={blockRef} onBlockLayout={onBlockLayout} hidden={collapsed} />,
+      onLayout: onTranscriptLayout,
+    } : null,
+    [blockRef, collapsed, onBlockLayout, onTranscriptLayout, openCurrentBrief, openPr, threadHeaderData, threadLoaded],
+  );
+  const threadExpandedBlock = useMemo(
+    () => threadHeaderData && threadVisibility.expanded ? <ThreadTitleBlock h={threadHeaderData} openBrief={openCurrentBrief} openPr={openPr} /> : null,
+    [openCurrentBrief, openPr, threadHeaderData, threadVisibility.expanded],
+  );
 
   const previousOpenToken = useRef(room.openToken);
   useLayoutEffect(() => {

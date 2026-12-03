@@ -212,7 +212,7 @@ it.each(['onWheel', 'onTouchMove'])('pages older history after a narrow web %s g
 });
 
 it('anchors a short thread at the head instead of leaving blank space above them', () => {
-  const props = { desktopTranscript: false, leadBlock: <header>Thread</header>, hasTranscriptMessages: true, scrollController: {}, starPrompt: { prompt: null }, renderItem: () => null } as unknown as Props;
+  const props = { desktopTranscript: false, leadBlock: { content: <header>Thread</header> }, hasTranscriptMessages: true, scrollController: {}, starPrompt: { prompt: null }, renderItem: () => null } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
@@ -220,8 +220,9 @@ it('anchors a short thread at the head instead of leaving blank space above them
 });
 
 it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHeaderComponent across 0 -> 1 -> 2 messages', () => {
+  const onLayout = vi.fn();
   const props = {
-    desktopTranscript: false, leadBlock: <header>Thread</header>, hasTranscriptMessages: false,
+    desktopTranscript: false, leadBlock: { content: <header>Thread</header>, onLayout }, hasTranscriptMessages: false,
     scrollController: {}, starPrompt: { prompt: null },
     emptyLedger: <aside>Start this thread</aside>, renderItem: () => null,
   } as unknown as Props;
@@ -231,16 +232,19 @@ it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHe
   expect(empty.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(empty.headAligned).toBe(true);
   expect(empty.ListHeaderComponent).toBeTruthy();
+  expect(empty.onLoad).toBeUndefined();
   act(() => renderer.update(<ChatSurfaceTranscript {...props} hasTranscriptMessages />));
   const one = renderer.root.findByType('RoomSendList').props;
   expect(one.inverted).toBeUndefined();
   expect(one.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(one.headAligned).toBe(true);
+  expect(one.onLoad).toBe(onLayout);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} hasTranscriptMessages />));
   const two = renderer.root.findByType('RoomSendList').props;
   expect(two.inverted).toBeUndefined();
   expect(two.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(two.headAligned).toBe(true);
+  expect(two.onLoad).toBe(onLayout);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
   expect(renderer.root.findByType('RoomSendList').props.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);

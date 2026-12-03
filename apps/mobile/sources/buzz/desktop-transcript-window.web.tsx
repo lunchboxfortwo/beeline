@@ -7,7 +7,7 @@ export type { DesktopWindowBindings } from './desktop-transcript-window';
 const estimateSize = (index: number) => index === 0 ? 16 : 96;
 
 /** @public Metro selects this implementation for the web transcript. */
-export function DesktopTranscriptWindow({ ids, bindings, before, after, render }: DesktopWindowProps) {
+export function DesktopTranscriptWindow({ ids, bindings, before, after, onLayout, render }: DesktopWindowProps) {
   const node = useRef<HTMLDivElement>(null);
   const getScrollElement = useCallback(() => node.current?.closest<HTMLElement>('[data-desktop-transcript]') ?? null, []);
   const getItemKey = useCallback((index: number) => index === 0 ? 0 : ids[index - 1]!, [ids]);
@@ -33,7 +33,11 @@ export function DesktopTranscriptWindow({ ids, bindings, before, after, render }
     if (start !== undefined && end !== undefined) onVisible(ids.slice(Math.max(0, start - 1), end));
   }, [ids, start, end, onVisible]);
   const height = virtual.getTotalSize();
-  useLayoutEffect(onSize, [onSize, height, virtual.scrollRect?.height]);
+  const laidOut = Boolean(ids.length && start !== undefined);
+  useLayoutEffect(() => {
+    onSize();
+    if (laidOut) onLayout?.();
+  }, [onSize, onLayout, laidOut, height, virtual.scrollRect?.height]);
   return <div ref={setContainer} className="desktop-transcript-window">
     {items.map(item =>
       <div key={item.key} ref={virtual.measureElement} data-index={item.index}>

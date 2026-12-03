@@ -121,7 +121,7 @@ export function BuzzChatSurface({
               dmHeaderPresence={win.dmHeaderPresence}
               openDmActions={!room.viewerIsAgent && !room.isArchived ? openDmActions : undefined}
               thread={win.threadHeader.thread}
-              threadCollapsed={!room.roomSurface || win.threadHeader.collapsed}
+              threadCollapsed={win.threadHeader.collapsed}
               threadExpanded={win.threadHeader.expandedBlock}
               expandThread={win.threadHeader.expand}
               openCornerActions={!room.viewerIsAgent && !room.isArchived ? openCornerActions : undefined}

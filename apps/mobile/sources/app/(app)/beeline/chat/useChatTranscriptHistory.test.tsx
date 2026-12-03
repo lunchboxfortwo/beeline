@@ -3,7 +3,10 @@ import { useStore } from 'zustand';
 // @ts-expect-error No renderer declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Platform } from 'react-native';
+import type { RoomView } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { createTranscriptPositions } from '@/buzz/transcript-positions';
 
 
 const fixture = vi.hoisted(() => ({
@@ -11,6 +14,7 @@ const fixture = vi.hoisted(() => ({
   noop: () => {},
   visits: null as { count: number } | null,
   storeOverrides: {} as Record<string, unknown>,
+  cornerRecord: null as unknown,
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: fixture.noop } }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: fixture.noop }));
@@ -93,14 +97,21 @@ vi.mock('@/buzz/use-new-message-control', () => ({
   }),
 }));
 vi.mock('@/buzz/use-room-corners', () => ({ useCornerHeaderItem: () => undefined }));
-vi.mock('@/buzz/room-corner-store', () => ({ useRoomCornerRecord: () => null, findRoomCornerRow: () => undefined }));
+vi.mock('@/buzz/room-corner-store', () => ({ useRoomCornerRecord: () => fixture.cornerRecord, findRoomCornerRow: () => undefined }));
 vi.mock('@/buzz/work-board-store', () => ({ useRecordedWorkItem: () => null }));
 vi.mock('@/buzz/use-artifact-return', () => ({ useArtifactReturn: () => fixture.noop }));
 vi.mock('@/buzz/artifact-viewport', () => ({ observeArtifactRows: fixture.noop }));
 vi.mock('@/ui/shell/panel', () => ({ openPlace: fixture.noop }));
-vi.mock('@/ui/screens/thread/ThreadHeader', () => ({ ThreadTitleBlock: () => null }));
-vi.mock('@/ui/screens/thread/useTitleBlockVisibility', () => ({
-  useTitleBlockVisibility: () => ({ collapsed: false, expand: fixture.noop, barRef: { current: null }, onBarLayout: fixture.noop }),
+vi.mock('@/components/buzz/RepositoryMark', () => ({ RepositoryMark: () => null }));
+vi.mock('@/ui/screens/tags/WorkAssigneePicker', () => ({ WorkAssigneePicker: () => null, WorkAvatar: () => null }));
+vi.mock('@/ui/screens/tags/use-change-assignee', () => ({ useChangeAssignee: () => null }));
+vi.mock('@/ui/screens/tags/WorkMarks', () => ({ WorkStateMark: 'WorkStateMark' }));
+vi.mock('tamagui', () => ({ ListItem: 'ListItem', YStack: 'YStack', XStack: 'XStack', useThemeName: () => 'dark_brass' }));
+vi.mock('lucide-react-native', () => ({ ArrowLeft: 'ArrowLeft', CornerDownRight: 'CornerDownRight', GitPullRequest: 'GitPullRequest', MoreHorizontal: 'MoreHorizontal', Users: 'Users' }));
+vi.mock('@/ui/grammar', () => ({
+  Btn: 'Btn', Glyph: 'Glyph', T: 'T', SafeTop: 'SafeTop', HEIGHT: { control: 44 },
+  useTextSize: () => 'medium', useStep: () => () => 8, typeStyle: () => ({ lineHeight: 19 }),
+  SheetFrame: 'SheetFrame',
 }));
 vi.mock('@/components/buzz/Ledger', () => ({
   LedgerHistoryLine: (props: any) => React.createElement('HistoryLine', props),
@@ -124,6 +135,7 @@ vi.mock('./chat-surface-values', () => ({
 }));
 
 import { createTranscriptRowFolder } from '@/buzz/room-message-store';
+import { ThreadBar } from '@/ui/screens/thread/ThreadHeader';
 import { useChatWindowOwner } from './useChatWindowOwner';
 import type { ChatRoomOwner } from './useChatRoomOwner';
 
@@ -189,11 +201,144 @@ beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   fixture.rows = [];
   fixture.storeOverrides = {};
+  fixture.cornerRecord = null;
 });
 
 afterEach(() => {
   fixture.visits = null;
   vi.useRealTimers();
+  vi.unstubAllGlobals();
+  Object.assign(Platform, { OS: 'android' });
+});
+
+it.each([
+  ['web', 'empty'], ['web', 'short'], ['web', 'long'], ['web', 'windowed'],
+  ['android', 'empty'], ['android', 'short'], ['android', 'long'],
+] as const)('thread-header-flash: %s opens a fresh %s thread with one visible title', (platform, length) => {
+  const long = length === 'long' || length === 'windowed';
+  Object.assign(Platform, { OS: platform });
+  const events = new Set<(event: Event) => void>();
+  if (platform === 'web') vi.stubGlobal('window', {
+    addEventListener: (_: string, listener: (event: Event) => void) => events.add(listener),
+    removeEventListener: (_: string, listener: (event: Event) => void) => events.delete(listener),
+  });
+  fixture.cornerRecord = { header: { room: { name: 'Design' } }, summary: {
+    openCorners: [{ id: 'thread', name: 'Header flash', state: 'review' }],
+  } };
+  const coldRoom = { ...makeRoom('thread'), isCorner: true, parentChannelId: 'chat', resolvedChannelName: null };
+  const parent = { id: 'chat', name: 'Design', workspaceId: 'workspace', archived: false, createdAt: 0, updatedAt: 0 };
+  const viewer = { kind: 'human', pubkey: 'viewer', name: 'Viewer' } as const;
+  const loadedRoom = { ...coldRoom, roomSurface: {
+    room: { ...parent, id: 'thread', name: 'Header flash', parentId: 'chat' },
+    parent,
+    messages: [], members: [], latestAgentTurns: [], watchFilters: [],
+    viewer: { identity: viewer, role: 'owner', permissions: { send: true, manage: true } },
+    repositoryResolution: 'none',
+  } satisfies RoomView };
+  const positions = createTranscriptPositions();
+  fixture.storeOverrides = { positions };
+  let windowOwner!: ReturnType<typeof useChatWindowOwner>;
+  let header!: ReturnType<typeof useChatWindowOwner>['threadHeader'];
+  let scroll!: ReturnType<typeof useChatWindowOwner>['scrollController'];
+  function OpenThread({ room, headMounted = true }: { room: ChatRoomOwner; headMounted?: boolean }) {
+    const bindingsRef = React.useRef({} as never);
+    windowOwner = useChatWindowOwner({ room, bindingsRef });
+    header = windowOwner.threadHeader;
+    scroll = windowOwner.scrollController;
+    return <>
+      <ThreadBar h={header.thread!} collapsed={header.collapsed} expanded={header.expandedBlock}
+        expand={header.expand} openChat={fixture.noop} barRef={header.barRef} onBarLayout={header.onBarLayout} />
+      {headMounted && header.titleBlock?.content}
+    </>;
+  }
+  const viewport = { scrollTop: 0, getAttribute: () => 'chat-messages' };
+  let blockTop = 66;
+  type ReadFrame = (x: number, y: number, width: number, height: number) => void;
+  let tree!: ReturnType<typeof create>;
+  act(() => {
+    tree = create(<OpenThread room={coldRoom} />, { createNodeMock: ({ props }: { props: { testID: string } }) => {
+      if (props.testID === 'corner-session-header') return {
+        measureInWindow: (read: ReadFrame) => read(0, 0, 390, 50),
+        getBoundingClientRect: () => ({ bottom: 50 }),
+      };
+      return {
+        measureInWindow: (read: ReadFrame) => read(0, blockTop, 390, 80),
+        getBoundingClientRect: () => ({ bottom: blockTop + 80 }),
+        closest: () => viewport,
+      };
+    } });
+  });
+  if (platform === 'web') windowOwner.desktopViewport.current = viewport as unknown as HTMLElement;
+  type HeaderNode = { type: unknown; props: { testID?: string; opacity?: number } };
+  const nodes = (id: string): HeaderNode[] => tree.root.findAll((node: HeaderNode) => typeof node.type === 'string' && node.props.testID === id);
+  const visible = (id: string) => nodes(id).filter(node => node.props.opacity !== 0);
+  expect(nodes('thread-title-block')).toHaveLength(0);
+  expect(visible('thread-bar-title')).toHaveLength(1);
+  expect(header.thread).toMatchObject({ title: 'Header flash', chatTag: '#Design', state: 'review' });
+  act(() => header.expand());
+  expect(nodes('thread-header-overlay')).toHaveLength(0);
+
+  fixture.rows = Array.from({ length: long ? 30 : length === 'short' ? 1 : 0 }, (_, index) => msg(index));
+  act(() => tree.update(<OpenThread room={loadedRoom} headMounted={length !== 'windowed'} />));
+  act(() => header.onBarLayout());
+  if (length !== 'empty') {
+    expect(visible('thread-bar-title')).toHaveLength(1);
+    expect(visible('thread-title-block')).toHaveLength(0);
+    act(() => header.expand());
+    expect(nodes('thread-header-overlay')).toHaveLength(0);
+    if (platform === 'android') {
+      windowOwner.phoneListHeightRef.current = 600;
+      windowOwner.phoneContentHeightRef.current = long ? 1100 : 600;
+      act(() => header.titleBlock?.onLayout());
+      if (long) {
+        // FlashList reports onLoad at the old offset, then emits its landing scroll.
+        expect(visible('thread-bar-title')).toHaveLength(1);
+        expect(visible('thread-title-block')).toHaveLength(0);
+        blockTop -= 500;
+        windowOwner.phoneScrollOffsetRef.current = 500;
+        act(() => positions.observeScroll({
+          contentOffset: { y: 0 }, contentSize: { height: 1100 }, layoutMeasurement: { height: 600 },
+        }, false));
+      }
+    } else {
+      if (long) { blockTop -= 500; viewport.scrollTop = 500; }
+      act(() => header.titleBlock?.onLayout());
+    }
+  }
+  expect(visible('thread-bar-title')).toHaveLength(long ? 1 : 0);
+  expect(visible('thread-title-block')).toHaveLength(long ? 0 : 1);
+  expect(nodes('thread-header-overlay')).toHaveLength(0);
+
+  if (platform === 'web' && long) {
+    const scrollTo = (top: number) => act(() => {
+      viewport.scrollTop = top;
+      for (const listener of events) listener({ target: viewport } as unknown as Event);
+    });
+    scrollTo(600);
+    scrollTo(550); // A hydration correction reverses direction without reader input.
+    expect(nodes('thread-header-overlay')).toHaveLength(0);
+    scroll.userScrolled();
+    scrollTo(500);
+    expect(nodes('thread-header-overlay')).toHaveLength(1);
+    scrollTo(550);
+    expect(nodes('thread-header-overlay')).toHaveLength(0);
+  }
+  if (long) {
+    act(() => header.expand());
+    expect(nodes('thread-header-overlay')).toHaveLength(1);
+    expect(visible('thread-bar-title')).toHaveLength(0);
+    expect(visible('thread-title-block')).toHaveLength(1);
+  }
+  if (length === 'windowed') {
+    viewport.scrollTop = 0;
+    blockTop = 66;
+    act(() => tree.update(<OpenThread room={loadedRoom} />));
+    act(() => header.onBarLayout());
+    expect(visible('thread-bar-title')).toHaveLength(0);
+    expect(nodes('thread-header-overlay')).toHaveLength(0);
+    expect(visible('thread-title-block')).toHaveLength(1);
+  }
+  act(() => tree.unmount());
 });
 
 async function renderHistory(history: string, newer: string, jump?: string) {

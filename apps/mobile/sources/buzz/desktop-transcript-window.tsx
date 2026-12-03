@@ -13,6 +13,7 @@ export type DesktopWindowProps = {
   bindings: DesktopWindowBindings;
   before?: ReactNode;
   after?: ReactNode;
+  onLayout?: () => void;
   render: (id: string) => ReactNode;
 };
 
