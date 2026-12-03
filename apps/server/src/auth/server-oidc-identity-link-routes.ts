@@ -1,3 +1,4 @@
+import type { FastifyRequest } from 'fastify';
 import type { AuthRouteContext } from './server-context.js';
 
 export function registerOidcIdentityLinkRoutes(context: AuthRouteContext): void {
@@ -246,7 +247,7 @@ export function registerOidcIdentityLinkRoutes(context: AuthRouteContext): void 
     });
   });
 
-  app.get<{ Params: { pubkey: string } }>('/auth/oidc/links/:pubkey', async (request, reply) => {
+  async function authenticateIdentityLookup(request: FastifyRequest<{ Params: { pubkey: string } }>) {
     const tenant = tenantFor(request);
     const pubkey = request.params.pubkey;
     if (!/^[0-9a-f]{64}$/.test(pubkey))
@@ -272,6 +273,11 @@ export function registerOidcIdentityLinkRoutes(context: AuthRouteContext): void 
     );
     if (!claimed)
       throw new ProtocolError(401, 'replayed_auth', 'NIP-98 authentication was already used');
+    return { tenant, pubkey };
+  }
+
+  app.get<{ Params: { pubkey: string } }>('/auth/oidc/links/:pubkey', async (request, reply) => {
+    const { tenant, pubkey } = await authenticateIdentityLookup(request);
     const links = await options.store.linksForPubkey(tenant.community, pubkey);
     noStore(reply);
     return reply.send({
@@ -287,31 +293,7 @@ export function registerOidcIdentityLinkRoutes(context: AuthRouteContext): void 
   });
 
   app.get<{ Params: { pubkey: string } }>('/auth/identity/:pubkey', async (request, reply) => {
-    const tenant = tenantFor(request);
-    const pubkey = request.params.pubkey;
-    if (!/^[0-9a-f]{64}$/.test(pubkey))
-      throw new ProtocolError(400, 'invalid_pubkey', 'invalid public key');
-    const auth = verifyNip98Header(
-      request.headers.authorization,
-      publicUrl(tenant, request),
-      'GET',
-      now(),
-    );
-    if (!auth.ok || auth.pubkey !== pubkey) {
-      throw new ProtocolError(
-        401,
-        'unauthorized',
-        auth.ok ? 'NIP-98 signer mismatch' : auth.reason,
-      );
-    }
-    const authNow = now();
-    const claimed = await options.store.claimNip98Event(
-      auth.eventId,
-      new Date(authNow.getTime() + 2 * 60_000),
-      authNow,
-    );
-    if (!claimed)
-      throw new ProtocolError(401, 'replayed_auth', 'NIP-98 authentication was already used');
+    const { tenant, pubkey } = await authenticateIdentityLookup(request);
     const identity = await options.store.managedIdentity(tenant.community, pubkey);
     noStore(reply);
     return reply.send({ identity: identity ? managedIdentityJson(identity) : null });
@@ -371,31 +353,7 @@ export function registerOidcIdentityLinkRoutes(context: AuthRouteContext): void 
   app.get<{ Params: { pubkey: string } }>(
     '/auth/oidc/predecessors/:pubkey',
     async (request, reply) => {
-      const tenant = tenantFor(request);
-      const pubkey = request.params.pubkey;
-      if (!/^[0-9a-f]{64}$/.test(pubkey))
-        throw new ProtocolError(400, 'invalid_pubkey', 'invalid public key');
-      const auth = verifyNip98Header(
-        request.headers.authorization,
-        publicUrl(tenant, request),
-        'GET',
-        now(),
-      );
-      if (!auth.ok || auth.pubkey !== pubkey) {
-        throw new ProtocolError(
-          401,
-          'unauthorized',
-          auth.ok ? 'NIP-98 signer mismatch' : auth.reason,
-        );
-      }
-      const authNow = now();
-      const claimed = await options.store.claimNip98Event(
-        auth.eventId,
-        new Date(authNow.getTime() + 2 * 60_000),
-        authNow,
-      );
-      if (!claimed)
-        throw new ProtocolError(401, 'replayed_auth', 'NIP-98 authentication was already used');
+      const { tenant, pubkey } = await authenticateIdentityLookup(request);
       const predecessors = await options.store.successionPredecessors(tenant.community, pubkey);
       noStore(reply);
       return reply.send({ predecessors });
