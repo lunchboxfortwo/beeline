@@ -67,6 +67,7 @@ import { CORNER_ATTENTION_SCHEMA } from './corner-attention.js';
 import { MESSAGE_ASKS_INDEX_SCHEMA } from './message-asks.js';
 import { cornerFollowsSchemaSql } from './corner-follow.js';
 import { migrationScript } from './migration-ddl.js';
+import { MESSAGE_ATTACHMENT_MEDIA_SCHEMA } from './message-attachment-media.js';
 import { runMigrationStep } from './migration-steps.js';
 import { SqlDatabase, SCHEMA, MESSAGE_CURSOR_MS_SQL } from './database.js';
 import { MEMBERSHIP_ROLE_SCHEMA, retireOrphanRoomMemberships } from './membership-join.js';
@@ -306,6 +307,9 @@ export async function migrate(
     `CREATE INDEX CONCURRENTLY messages_corner_fact_idx
      ON messages ((card->>'cornerId')) WHERE card_type='daemon-fact'`,
   );
+  // A finished preview finds the messages that attach its object by id instead
+  // of scanning every message's attachment URLs (object-preview-worker.ts).
+  await ddlScript('message attachment media index', MESSAGE_ATTACHMENT_MEDIA_SCHEMA);
   // Machine connection changes find their one open notice without scanning
   // transcript history. messages is busy, so this index builds concurrently.
   await ddlScript('machine offline notice index',

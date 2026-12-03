@@ -4,6 +4,7 @@ import type { LiveHub } from './live.js';
 import type { ObjectStorage } from './object-storage.js';
 import { OwnerScheduleClock } from './owner-schedule-clock.js';
 import { finishLiveClose } from './shutdown.js';
+import { bumpMessagesAttachingObject } from './message-attachment-media.js';
 import {
   DOCUMENT_PREVIEW_MIME_TYPES,
   isPreviewableMimeType,
@@ -730,20 +731,9 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
 
       // Bump referencing non-deleted room messages so live readers and watermark
       // replay pick up the newly available preview metadata.
-      const bumped = await this.database.query<{ id: string; room_id: string }>(
-        `UPDATE messages
-         SET version=version
-         WHERE deleted_at IS NULL
-           AND jsonb_typeof(attachments)='array'
-           AND EXISTS (
-             SELECT 1 FROM jsonb_array_elements(attachments) a
-             WHERE a->>'url' LIKE '%/v1/media/' || $1
-           )
-         RETURNING id, room_id::text room_id`,
-        [job.objectId],
-      );
+      const bumped = await bumpMessagesAttachingObject(this.database, job.objectId);
       if (this.live) {
-        for (const row of bumped.rows) {
+        for (const row of bumped) {
           this.live.publish({
             type: 'invalidate',
             roomId: row.room_id,
