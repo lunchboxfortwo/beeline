@@ -1,4 +1,5 @@
-import { normalizePredicate, topLevelParts, transformUnquotedSql } from './migration-expressions.js';
+import { defaultsMatch, normalizePredicate, topLevelParts, transformUnquotedSql } from './migration-expressions.js';
+export { normalizeDefault } from './migration-expressions.js';
 
 /** Split a migration script without breaking SQL strings, comments, or PL/pgSQL
  * dollar-quoted bodies. Each returned statement is one explicit release step. */
@@ -130,14 +131,14 @@ export type CatalogDatabase = {
 const IDENT = '([A-Za-z_][A-Za-z0-9_]*)';
 const ADD_COLUMN = new RegExp(`^ALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${IDENT}\\s+(ADD\\s+COLUMN\\s+IF\\s+NOT\\s+EXISTS\\s+[\\s\\S]*)$`, 'i');
 const COLUMN_CLAUSE = new RegExp(`^\\s*ADD\\s+COLUMN\\s+IF\\s+NOT\\s+EXISTS\\s+${IDENT}\\b`, 'i');
-const CREATE_RELATION = new RegExp(`^CREATE\\s+(?:UNIQUE\\s+)?(?:TABLE|INDEX)\\s+IF\\s+NOT\\s+EXISTS\\s+${IDENT}\\b`, 'i');
+const CREATE_RELATION = new RegExp(`^CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+${IDENT}\\b`, 'i');
 
 /** The catalog objects an idempotent statement would create, or null when the
  * statement is not a plain IF NOT EXISTS create whose effect can be read back. */
 export function satisfiedCheck(statement: string): { relation: string; columns: string[] } | null {
   const sql = statement.replace(/^(?:\s*--[^\n]*\n)*/, '').trim().replace(/;\s*$/, '');
   const create = sql.match(CREATE_RELATION);
-  if (create && !/\bCONCURRENTLY\b/i.test(sql)) return { relation: create[1]!.toLowerCase(), columns: [] };
+  if (create) return { relation: create[1]!.toLowerCase(), columns: [] };
   const alter = sql.match(ADD_COLUMN);
   if (!alter) return null;
   const columns: string[] = [];
@@ -233,13 +234,6 @@ const DROP_CONSTRAINT = new RegExp(`^\\s*DROP\\s+CONSTRAINT\\s+IF\\s+EXISTS\\s+$
 const NOT_NULL = new RegExp(`^\\s*ALTER\\s+COLUMN\\s+${IDENT}\\s+(SET|DROP)\\s+NOT\\s+NULL\\s*$`, 'i');
 const SET_DEFAULT = new RegExp(`^\\s*ALTER\\s+COLUMN\\s+${IDENT}\\s+SET\\s+DEFAULT\\s+([\\s\\S]+?)\\s*$`, 'i');
 
-/** Compare a default the way pg_get_expr prints it: casts, quotes of
- * literals, outer parentheses and whitespace removed. */
-export function normalizeDefault(expr: string): string {
-  let value = expr.trim().toLowerCase().replace(/::[a-z_ ]+(\[\])?/g, '').replace(/\s+/g, '');
-  while (value.startsWith('(') && value.endsWith(')')) value = value.slice(1, -1);
-  return value;
-}
 const DROP_RELATION = new RegExp(`^DROP\\s+(?:TABLE|INDEX(?:\\s+CONCURRENTLY)?)\\s+IF\\s+EXISTS\\s+${IDENT}(?:\\s+CASCADE)?$`, 'i');
 
 type AlterClause =
@@ -313,8 +307,7 @@ export async function alreadyNoOp(database: CatalogDatabase, statement: string):
            ON d.adrelid = a.attrelid AND d.adnum = a.attnum
          WHERE a.attrelid = to_regclass($1) AND a.attname = $2 AND NOT a.attisdropped`,
         [check.relation, clause.name]);
-      const installed = rows[0]?.expr;
-      if (typeof installed !== 'string' || normalizeDefault(installed) !== normalizeDefault(clause.expr)) return false;
+      if (!await defaultsMatch(database, rows[0]?.expr, clause.expr)) return false;
       continue;
     }
     const { rows } = await database.query(

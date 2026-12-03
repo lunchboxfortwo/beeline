@@ -1,3 +1,5 @@
+import type { CatalogDatabase } from './migration-steps.js';
+
 /** Apply a text transformation only outside single-quoted SQL literals. */
 export function transformUnquotedSql(sql: string, transform: (chunk: string) => string): string {
   return sql.replace(/'(?:[^']|'')*'|[^']+/g, (segment) =>
@@ -135,4 +137,23 @@ export function normalizePredicate(raw: string): string {
   if (negated && unwrapTriggerCondition(negated[1]!) !== negated[1])
     return `NOT (${normalizePredicate(negated[1]!)})`;
   return normalizeAtomicPredicate(text);
+}
+
+// pg_get_expr adds these casts to the release's literal text and sequence defaults.
+export function normalizeDefault(expr: string): string {
+  return expr.trim()
+    .replace(/^('(?:[^']|'')*')::text$/i, '$1')
+    .replace(/^nextval\(('(?:[^']|'')*')::regclass\)$/i, 'nextval($1)');
+}
+
+export async function defaultsMatch(database: CatalogDatabase, installed: unknown, desired: string): Promise<boolean> {
+  if (typeof installed !== 'string') return false;
+  if (normalizeDefault(installed) === normalizeDefault(desired)) return true;
+  const jsonLiteral = /^'((?:[^']|'')*)'\s*::\s*jsonb$/i;
+  const left = jsonLiteral.exec(installed.trim());
+  const right = jsonLiteral.exec(desired.trim());
+  if (!left || !right) return false;
+  const { rows } = await database.query('SELECT $1::jsonb = $2::jsonb AS matches',
+    [left[1]!.replaceAll("''", "'"), right[1]!.replaceAll("''", "'")]);
+  return rows[0]?.matches === true;
 }

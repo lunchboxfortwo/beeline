@@ -7,6 +7,7 @@ import { migrate, migrateData, MIGRATION_LOCK_TIMEOUT_MS, PostgresDatabase } fro
 import { alreadyNoOp, alreadySatisfied, normalizeDefault, lockedTables, noOpCheck, logLockHolders, normalizeTriggerDefinition, runMigrationStep, satisfiedCheck, splitMigrationStatements, triggerAlreadyCurrent, triggerPair } from './migration-steps.js';
 import { CORNER_ATTENTION_SCHEMA } from './corner-attention.js';
 import { AGENT_COMMAND_SCHEMA } from './agent-command.js';
+import { installStatements } from './migration-ddl.js';
 import { CHAT_SEQ_INDEX } from './chat-seq.js';
 import { cornerFollowsSchemaSql } from './corner-follow.js';
 import { cornerOwedSchemaSql } from './corner-owed.js';
@@ -85,7 +86,7 @@ describe('release-owned migration steps', () => {
     }
   });
 
-  it.skipIf(!postgresUrl)('bounds an online index wait by statement timeout and keeps the DDL lock budget after failure', async () => {
+  it.skipIf(!postgresUrl)('bounds an online index wait, keeps the DDL lock budget, and repairs the invalid index on retry', async () => {
     const schema = `chat_lookup_budget_${randomUUID().replaceAll('-', '')}`;
     const admin = new Pool({ connectionString: postgresUrl, max: 1 });
     const holder = await admin.connect();
@@ -102,6 +103,11 @@ describe('release-owned migration steps', () => {
       expect((await migration.query('SHOW lock_timeout')).rows).toEqual([{ lock_timeout: '30ms' }]);
       await expect(migration.query('ALTER TABLE messages ADD COLUMN extra text'))
         .rejects.toMatchObject({ code: '55P03' });
+      await holder.query('COMMIT');
+      const validity = "SELECT indisvalid FROM pg_index WHERE indexrelid='messages_author_chat_seq_idx'::regclass";
+      expect((await migration.query(validity)).rows).toEqual([{ indisvalid: false }]);
+      await installStatements(migration, 'retry plain index', [CHAT_SEQ_INDEX.replace('CONCURRENTLY', 'IF NOT EXISTS')]);
+      expect((await migration.query(validity)).rows).toEqual([{ indisvalid: true }]);
     } finally {
       await holder.query('ROLLBACK');
       await migration.close();
@@ -361,7 +367,7 @@ describe('already-satisfied idempotent DDL', () => {
     expect(satisfiedCheck(`-- note\nALTER TABLE t ADD COLUMN IF NOT EXISTS a text DEFAULT 'x,y', ADD COLUMN IF NOT EXISTS b numeric(10,2)`))
       .toEqual({ relation: 't', columns: ['a', 'b'] });
     expect(satisfiedCheck('CREATE TABLE IF NOT EXISTS rooms (id uuid PRIMARY KEY)')).toEqual({ relation: 'rooms', columns: [] });
-    expect(satisfiedCheck('CREATE UNIQUE INDEX IF NOT EXISTS rooms_slug ON rooms(slug)')).toEqual({ relation: 'rooms_slug', columns: [] });
+    expect(satisfiedCheck('CREATE UNIQUE INDEX IF NOT EXISTS rooms_slug ON rooms(slug)')).toBeNull();
     expect(satisfiedCheck('CREATE INDEX CONCURRENTLY IF NOT EXISTS rooms_slug ON rooms(slug)')).toBeNull();
     expect(satisfiedCheck('ALTER TABLE t ADD COLUMN IF NOT EXISTS a text, DROP COLUMN b')).toBeNull();
     expect(satisfiedCheck('ALTER TABLE t ADD COLUMN a text')).toBeNull();
@@ -757,8 +763,23 @@ describe('already-current column defaults', () => {
   it('normalizes', () => {
     expect(normalizeDefault("'public'::text")).toBe(normalizeDefault("'public'"));
     expect(normalizeDefault('now()')).toBe(normalizeDefault('now()'));
-    expect(normalizeDefault("'{\"type\": \"everyone\"}'::jsonb")).toBe(normalizeDefault(`'{"type":"everyone"}'::jsonb`));
+    expect(normalizeDefault("'Public Room'::text")).not.toBe(normalizeDefault("'publicroom'"));
     expect(normalizeDefault("'live'::text")).not.toBe(normalizeDefault("'public'"));
+  });
+  it('compares JSONB defaults by value while preserving string contents', async () => {
+    const db = new PgliteDatabase();
+    const desired = `ALTER TABLE agents ALTER COLUMN access_policy SET DEFAULT '{"groups":["Room A"],"type":"everyone"}'::jsonb`;
+    try {
+      await db.query('CREATE TABLE agents(access_policy jsonb)');
+      for (const [type, group, current] of [
+        ['everyone', 'Room A', true], ['EVERYONE', 'Room A', false], ['everyone', 'RoomA', false],
+      ] as const) {
+        await db.query(`ALTER TABLE agents ALTER COLUMN access_policy SET DEFAULT '{"groups":["${group}"], "type":"${type}"}'::jsonb`);
+        expect(await alreadyNoOp(db, desired)).toBe(current);
+      }
+    } finally {
+      await db.close();
+    }
   });
   it('skips only identical defaults', async () => {
     const sql = "ALTER TABLE rooms ALTER COLUMN visibility SET DEFAULT 'public';";
