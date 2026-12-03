@@ -54,6 +54,12 @@ describe('Beeline tool surface across harnesses', () => {
     const tools = agentToolsFor(true, false, false, false, true, true, true);
     expect(tools.find(tool => tool.name === 'open_thread')?.inputSchema.properties).not.toHaveProperty('reviewer');
     expect(tools.find(tool => tool.name === 'revise_thread')?.inputSchema.properties).toHaveProperty('reviewer');
+    const approveAddress = (tools.find(tool => tool.name === 'approve_merge')?.inputSchema.properties as {
+      address?: { description?: string };
+    })?.address?.description;
+    expect(approveAddress).toBe(
+      'Optional active review thread id; omit to approve this review thread. Cross-thread and parent-chat calls are refused.',
+    );
   });
 
   it.each(invalidInputs)('still rejects invalid %s arguments before any server call', async (name, args) => {

@@ -91,6 +91,17 @@ it.each(['9f797da0-6567-4e16-a818-756e90cf22aa', '#thread-glyph-alignment'])('re
   expect(send).not.toHaveBeenCalled();
 });
 
+it.each([{}, { address: reviewThreadId }])('refuses native approval from a parent chat with %j before a daemon call', async (target) => {
+  vi.stubEnv('BEELINE_DAEMON_ROOM_ID', 'parent');
+  vi.stubEnv('BEELINE_DAEMON_CORNER_ID', '');
+  vi.stubEnv('BEELINE_GRANT_RUNNER_URL', 'http://runner.test');
+  vi.spyOn(sessionTools, 'sessionCommandContext').mockResolvedValue({ roomId: 'parent', requestId: 'room-request' });
+  const send = vi.spyOn(sessionTools, 'sessionToolRequest').mockResolvedValue({ status: 'approved' });
+  await expect(callAgentTool('approve_merge', { ...target, headSha: 'f'.repeat(40), text: 'PASS' }, 'call-approve'))
+    .rejects.toThrow('approve_merge must run inside the target review thread');
+  expect(send).not.toHaveBeenCalled();
+});
+
 it('forwards structured receipts and provenance from openCorner, closeCorner, wake, and listSchedules', async () => {
   vi.spyOn(sessionTools, 'sessionCommandContext').mockResolvedValue({ roomId: 'parent', requestId: 'req-1' });
   for (const [key, value] of Object.entries({

@@ -492,7 +492,7 @@ export class AgentRunner {
       if (endpoint && !this.archived.has(placeId) && !retirement.aborted) {
         const role: HostMcpRole = !item.parentRoomId
           ? 'room'
-          : place.session.resources?.context?.configuration?.isReviewer === true
+          : item.threadRole?.role === 'reviewer'
             ? 'reviewer'
             : 'corner';
         const cap = this.grantRunnerServer.mintCapability({

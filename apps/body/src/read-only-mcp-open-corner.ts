@@ -301,15 +301,13 @@ export async function prChecksStatus(args: JsonObject = {}): Promise<string> {
 
 export async function approveMerge(args: JsonObject = {}): Promise<string> {
   const activeCornerId = process.env.BEELINE_DAEMON_CORNER_ID?.trim();
-  if (activeCornerId && typeof args.cornerId === 'string' &&
-      args.cornerId.replace(/^#/, '').toLowerCase() !== activeCornerId.toLowerCase()) {
-    throw new Error(`Omit address to approve the active thread ${activeCornerId}`);
+  if (!activeCornerId || (typeof args.cornerId === 'string' && args.cornerId.replace(/^#/, '').toLowerCase() !== activeCornerId.toLowerCase())) {
+    throw new Error(activeCornerId ? `Omit address to approve the active thread ${activeCornerId}` : 'approve_merge must run inside the target review thread');
   }
-  const cornerId = activeCornerId || targetCornerId(args);
   const headSha = typeof args.headSha === 'string' ? args.headSha.toLowerCase() : '';
   if (!/^[0-9a-f]{40}$/.test(headSha)) throw new Error('headSha must be a full 40-character SHA');
   if (typeof args.text !== 'string' || !args.text.trim()) throw new Error('reply text is required');
-  return JSON.stringify(await daemonExecute('approveCornerMerge', { cornerId, headSha, text: args.text }));
+  return JSON.stringify(await daemonExecute('approveCornerMerge', { cornerId: activeCornerId, headSha, text: args.text }));
 }
 
 

@@ -13,14 +13,21 @@ import { beelineAgentMcpServer } from './room-session.js';
 import { identityFromKey, type AgentRuntimeRecord } from './runtime.js';
 import { sessionToolRequest } from './session-tool-connection.js';
 
-const mockPlaceDeliver = vi.hoisted(() => ({ fn: vi.fn() }));
+const mockPlaceState = vi.hoisted(() => ({
+  deliver: vi.fn(),
+  configuration: { isReviewer: false } as { isReviewer: boolean } | undefined,
+}));
 vi.mock('./place-session.js', () => ({
   PlaceSession: class {
     alive = false;
     current?: AgentCommand;
     currentInvocation?: { id: string; requestId: string };
     resources = {
-      context: { configuration: { isReviewer: false } },
+      context: {
+        get configuration() {
+          return mockPlaceState.configuration;
+        },
+      },
       refresh: vi.fn(),
       refreshConfiguration: vi.fn(),
       receiveCommand() {},
@@ -32,7 +39,7 @@ vi.mock('./place-session.js', () => ({
     async deliver(item: AgentCommand, _batch: readonly AgentCommand[], invocation: { id: string; requestId: string }) {
       this.current = item;
       this.currentInvocation = invocation;
-      try { return await mockPlaceDeliver.fn(item, invocation); }
+      try { return await mockPlaceState.deliver(item, invocation); }
       finally { this.current = undefined; this.currentInvocation = undefined; }
     }
     async stop() { this.alive = false; }
@@ -48,6 +55,8 @@ const servers: GrantRunnerServer[] = [];
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  mockPlaceState.configuration = { isReviewer: false };
+  mockPlaceState.deliver.mockReset();
   for (const server of servers.splice(0)) await server.close();
   for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
@@ -647,7 +656,7 @@ describe('capability-bound host MCP endpoint', () => {
 
     let releaseTurn!: () => void;
     const turnGate = new Promise<void>((resolve) => { releaseTurn = resolve; });
-    mockPlaceDeliver.fn.mockImplementationOnce(async () => {
+    mockPlaceState.deliver.mockImplementationOnce(async () => {
       await turnGate;
       return { text: 'done', steps: [], toolCalls: [], cleanup: async () => {} };
     });
@@ -748,6 +757,200 @@ describe('capability-bound host MCP endpoint', () => {
         ),
       ).rejects.toThrow('capability expired or revoked');
     });
+
+    abort.abort();
+    await runPromise;
+  });
+
+  it('mints reviewer capability from item.threadRole on cold corner Turn 1 and warm reviewer override', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-runner-reviewer-role-'));
+    tempDirs.push(root);
+    const secretKeyHex = '02'.repeat(32);
+    const identity = identityFromKey(secretKeyHex, 'Crayon');
+    const agent = { publicKey: identity.publicKey, secretKeyHex, name: identity.name };
+    let onQueue!: (commands: readonly AgentCommand[]) => void;
+    const execute = vi.fn(async (op: string) =>
+      op === 'getDaemonBootstrap' ? { storageRooms: [] } : { status: 'approved', id: 'ok', createdAt: 1 },
+    );
+    const daemonApi = {
+      execute,
+      subscribeQueue: vi.fn(),
+      setQueueListener: (fn: (commands: readonly AgentCommand[]) => void) => { onQueue = fn; },
+      setConfigChangedListener: () => {},
+      setRoomsChangedListener: () => {},
+      setCornerCompleteListener: () => {},
+      onLiveOpen: () => () => {},
+      connection: () => ({ baseUrl: 'https://beeline.test', daemonToken: 'secret', agentId: agent.publicKey, helperVersion: 'v1.0.0' }),
+    } as unknown as DaemonApiClient;
+    const runtime = {
+      agent,
+      communityId: 'ws-1',
+      supervisorRoot: root,
+      rooms: [],
+    } as unknown as AgentRuntimeRecord;
+
+    const runner = new AgentRunner(
+      runtime,
+      join(root, 'runtime.json'),
+      { workspaceRoot: root, agentBinary: 'fixture', mcpBinary: 'fixture' } as BodyConfig,
+      { daemonApi },
+    );
+    const abort = new AbortController();
+    const runPromise = runner.run({ signal: abort.signal });
+    const makeCommand = (
+      id: string,
+      roomId: string,
+      threadRole: AgentCommand['threadRole'],
+    ): AgentCommand => ({
+      id,
+      agentId: agent.publicKey,
+      roomId,
+      parentRoomId: 'parent-1',
+      returnRoomId: roomId,
+      createdAt: 1,
+      action: 'input',
+      reason: 'corner_review_dispatch',
+      sourceMessageId: `msg-${id}`,
+      turnRequestId: `req-${id}`,
+      rootCommandId: id,
+      rootSourceMessageId: `msg-${id}`,
+      agentDepth: 0,
+      threadRole,
+      source: { id: `msg-${id}`, authorId: 'h'.repeat(64), body: 'review', attachments: [], createdAt: 1, type: 'message' },
+    });
+
+    const lastInvocationByRoom = new Map<string, string>();
+    const deliverTurn = async (
+      item: AgentCommand,
+      configuration: { isReviewer: boolean } | undefined,
+      check: (capEnv: { BEELINE_GRANT_RUNNER_FILE: string }, invocationId: string) => Promise<void>,
+    ) => {
+      mockPlaceState.configuration = configuration;
+      let releaseTurn!: () => void;
+      const turnGate = new Promise<void>((resolve) => { releaseTurn = resolve; });
+      mockPlaceState.deliver.mockImplementationOnce(async () => {
+        await turnGate;
+        return { text: 'PASS', steps: [], toolCalls: [], cleanup: async () => {} };
+      });
+      const capFile = join(root, 'rooms', item.roomId, 'session-capability.json');
+      const priorInvocationId = lastInvocationByRoom.get(item.roomId);
+      onQueue([item]);
+      let savedCap!: { url: string; token: string; invocationId: string };
+      await vi.waitFor(async () => {
+        savedCap = JSON.parse(await readFile(capFile, 'utf8'));
+        expect(savedCap.invocationId).toBeTruthy();
+        expect(savedCap.invocationId).not.toBe(priorInvocationId);
+      });
+      lastInvocationByRoom.set(item.roomId, savedCap.invocationId);
+      try {
+        await check({ BEELINE_GRANT_RUNNER_FILE: capFile }, savedCap.invocationId);
+      } finally {
+        releaseTurn();
+        await vi.waitFor(async () => {
+          await expect(
+            sessionToolRequest(
+              '/session',
+              { placeId: item.roomId, invocationId: savedCap.invocationId, action: 'operation', operation: 'listRooms', input: {} },
+              undefined,
+              { BEELINE_GRANT_RUNNER_URL: savedCap.url, BEELINE_GRANT_RUNNER_TOKEN: savedCap.token },
+            ),
+          ).rejects.toThrow('capability expired or revoked');
+        });
+      }
+    };
+
+    const headSha = 'a'.repeat(40);
+    // 1. Cold corner Turn 1: configuration is undefined; item.threadRole grants reviewer capability.
+    await deliverTurn(
+      makeCommand('cmd-cold', 'corner-cold', { role: 'reviewer', reviewerHandle: 'crayon' }),
+      undefined,
+      async (capEnv, invocationId) => {
+        await expect(
+          sessionToolRequest('/session', {
+            placeId: 'corner-cold',
+            action: 'operation',
+            operation: 'approveCornerMerge',
+            input: { cornerId: 'corner-cold', headSha, text: 'PASS: cold review' },
+          }, undefined, capEnv),
+        ).resolves.toMatchObject({ status: 'approved' });
+        expect(execute).toHaveBeenLastCalledWith(
+          'approveCornerMerge',
+          expect.objectContaining({
+            cornerId: 'corner-cold',
+            headSha,
+            text: 'PASS: cold review',
+            requestId: 'req-cmd-cold',
+            invocation: { id: invocationId, requestId: 'req-cmd-cold' },
+          }),
+          'cmd-cold',
+        );
+        await expect(
+          sessionToolRequest('/session', {
+            placeId: 'corner-cold',
+            action: 'operation',
+            operation: 'becomeImplementer',
+            input: { cornerId: 'corner-cold' },
+          }, undefined, capEnv),
+        ).rejects.toThrow('operation becomeImplementer is not permitted for capability role reviewer');
+      },
+    );
+
+    // 2. Warm corner Turn 1 as implementer (configuration.isReviewer=false), then Turn 2 after revise_thread override.
+    await deliverTurn(
+      makeCommand('cmd-warm-1', 'corner-warm', { role: 'implementer', reviewerHandle: 'speedy' }),
+      { isReviewer: false },
+      async (capEnv) => {
+        await expect(
+          sessionToolRequest('/session', {
+            placeId: 'corner-warm',
+            action: 'operation',
+            operation: 'approveCornerMerge',
+            input: { cornerId: 'corner-warm', headSha, text: 'PASS' },
+          }, undefined, capEnv),
+        ).rejects.toThrow('operation approveCornerMerge is not permitted for capability role corner');
+      },
+    );
+    await deliverTurn(
+      makeCommand('cmd-warm-2', 'corner-warm', { role: 'reviewer', reviewerHandle: 'crayon' }),
+      { isReviewer: false },
+      async (capEnv, invocationId) => {
+        await expect(
+          sessionToolRequest('/session', {
+            placeId: 'corner-warm',
+            action: 'operation',
+            operation: 'approveCornerMerge',
+            input: { cornerId: 'corner-warm', headSha, text: 'PASS: override review' },
+          }, undefined, capEnv),
+        ).resolves.toMatchObject({ status: 'approved' });
+        expect(execute).toHaveBeenLastCalledWith(
+          'approveCornerMerge',
+          expect.objectContaining({
+            cornerId: 'corner-warm',
+            headSha,
+            text: 'PASS: override review',
+            requestId: 'req-cmd-warm-2',
+            invocation: { id: invocationId, requestId: 'req-cmd-warm-2' },
+          }),
+          'cmd-warm-2',
+        );
+      },
+    );
+
+    // 3. Chat primary reviewer acting as corner implementer (configuration.isReviewer=true, threadRole=implementer) gets role corner.
+    await deliverTurn(
+      makeCommand('cmd-impl', 'corner-warm', { role: 'implementer', reviewerHandle: 'other' }),
+      { isReviewer: true },
+      async (capEnv) => {
+        await expect(
+          sessionToolRequest('/session', {
+            placeId: 'corner-warm',
+            action: 'operation',
+            operation: 'approveCornerMerge',
+            input: { cornerId: 'corner-warm', headSha, text: 'PASS' },
+          }, undefined, capEnv),
+        ).rejects.toThrow('operation approveCornerMerge is not permitted for capability role corner');
+      },
+    );
 
     abort.abort();
     await runPromise;
