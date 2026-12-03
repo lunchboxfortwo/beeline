@@ -15,13 +15,11 @@ import {
 } from './acp.js';
 import { agentCommandCatalogPublisher } from './agent-command-catalog.js';
 import { AntigravityScheduleGuardError } from './antigravity-acp.js';
-import { writePrivateFileAtomically } from './atomic-private-file.js';
 import { deliverAttachments } from './attachment-delivery.js';
 import { agentGitIdentityEnv } from './agent-git-identity.js';
 import {
   harnessLoginWritablePaths,
   harnessStateDirsFromEnv,
-  hostImportedMcpDeclarations,
   prepareRoomAgentCredentials,
 } from './agent-home.js';
 import { machineCliProxy, machineCliProxyEndpoint } from './cliproxy.js';
@@ -42,7 +40,6 @@ import type { DaemonApiClient } from './daemon-api-client.js';
 import type { GrantRunnerEndpoint, GrantRunnerRoom } from './grant-runner.js';
 import { harnessNativeIo, roomShellCapability } from './harness-capabilities.js';
 import { postChangedAgentUsage } from './helper-usage-binding.js';
-import { grantedHostRouteWires, grantedSquireHostRouteNames } from './host-mcp-route.js';
 import { CODE_OWNED_HOST_MCP_NAMES } from './mcp-route-class.js';
 import { agentArgsWithModelSelection } from './model-config.js';
 import { agentOpenRouterKey } from './openrouter-key-usage.js';
@@ -51,6 +48,7 @@ import { installPiMcpBridge } from './pi-mcp-bridge.js';
 import {
   cornerFeatureBranch,
   createPlaceSquireRelay,
+  placeHostRouteWires,
   prepareGitHubLaunchers as installGitHubLaunchers,
   prepareOptionalHome,
   refreshFeatureBranch as syncFeatureBranch,
@@ -293,6 +291,11 @@ export class PlaceSession {
     };
   }
 
+  /** The harness has answered the model setter, applied or refused. */
+  private modelSwitch(switching: Promise<void>): Promise<void> {
+    return switching;
+  }
+
   /** Only the current session's reports reach the server. */
   private reportRunningModel(client: AcpClient, report: RunningModelReport): void {
     if (this.client === client) this.running.report(report);
@@ -343,7 +346,7 @@ export class PlaceSession {
     try {
       if (!this.alive || this.stale) await this.startFresh();
       signal.throwIfAborted();
-      await installGitHubLaunchers(this.homeInput());
+      await this.prepareGitHubLaunchers();
     } catch (error) {
       if (signal.aborted) void this.stop().catch(console.warn);
       throw error;
@@ -536,25 +539,11 @@ export class PlaceSession {
     if (codegraph) servers.push(codegraph);
     // Operator-imported host MCP servers join as routes; the resource façade
     // authorizes every call. Squire has its own registry-mcp:squire route.
-    const hostDeclarations = hostImportedMcpDeclarations({
-      operatorHome,
-      agentKind: config.agentKind,
-    });
-    const squireRoutes = grantedSquireHostRouteNames(
-      Object.keys(hostDeclarations),
-      hostDeclarations,
-    );
-    const hostRoutes = Object.keys(hostDeclarations).filter((name) => !squireRoutes.includes(name));
-    if (hostRoutes.length) {
-      const resourceAuth = {
-        placeId,
-        ...(resetId ? { resetId } : {}),
-        ...(grantRunnerFile ? { grantRunnerFile } : {}),
-      };
-      void writePrivateFileAtomically(this.resourceAuthPath, JSON.stringify(resourceAuth))
-        .catch(error => console.warn('[body] resource authorization file could not be written:', error));
-      servers.push(...grantedHostRouteWires(hostRoutes, operatorHome, hostDeclarations, this.resourceAuthPath));
-    }
+    servers.push(...placeHostRouteWires(operatorHome, config.agentKind, this.resourceAuthPath, {
+      placeId,
+      ...(resetId ? { resetId } : {}),
+      ...(grantRunnerFile ? { grantRunnerFile } : {}),
+    }));
     const sessionServers = sessionNewMcpServers<McpServerWire>(harnessLabel, servers, []);
     if (agentEnv.BEELINE_FREE_AGENT_MODEL_TOKEN) {
       agentEnv.BEELINE_MODEL_ROOM_ID = placeId;
@@ -706,7 +695,7 @@ export class PlaceSession {
       remember: (catalog) => this.resources.rememberModelCatalog(catalog),
       report: (report) => this.reportRunningModel(client, report),
     });
-    if (switching) await switching;
+    if (switching) await this.modelSwitch(switching);
     if (agentOpenRouterKey(config.agentKind, selection.model, config.agentEnv))
       console.log(`[body] place ${placeId} uses an OpenRouter key`);
   }
@@ -735,6 +724,10 @@ export class PlaceSession {
       privateHomeRoot: () => this.privateHomeRoot,
       resources: this.resources,
     };
+  }
+
+  private prepareGitHubLaunchers(): Promise<void> {
+    return installGitHubLaunchers(this.homeInput());
   }
 
   /**
@@ -821,30 +814,28 @@ export class PlaceSession {
         ? offlineBatchPrompt(items, options)
         : itemPrompt(item, options);
     this.notes = [];
-    const stream = this.stream = new AgentTurnStream({
-      api: this.options.api,
-      agentId: this.options.agent.publicKey,
+    const { api, agent, parentRoomId, placeId, resetId } = this.options;
+    const turn = {
+      agentId: agent.publicKey,
       roomId: item.roomId,
       requestId: item.turnRequestId,
-      commandId: item.id,
-      label: `place ${item.roomId}`,
       current: () => !signal.aborted,
       invocation,
-      resetId: this.options.resetId,
+    };
+    const stream = this.stream = new AgentTurnStream({
+      ...turn,
+      api,
+      commandId: item.id,
+      label: `place ${item.roomId}`,
+      resetId,
     });
-    const liveSteps = this.options.parentRoomId || stream.supportsActiveTools
-      ? new LiveTurnSteps(this.options.api, {
-          agentId: this.options.agent.publicKey,
-          roomId: item.roomId,
-          requestId: item.turnRequestId,
-          invocation,
-          current: () => !signal.aborted,
-        })
+    const liveSteps = parentRoomId || stream.supportsActiveTools
+      ? new LiveTurnSteps(api, turn)
       : undefined;
     let result: PromptResult;
     this.current = item;
     this.currentInvocation = invocation;
-    if (item.roomId === this.options.placeId) this.squireRelay.activate(item, item.id);
+    if (item.roomId === placeId) this.squireRelay.activate(item, item.id);
     this.batchedCommands = batch;
     try {
       const answering = client.sessionPrompt(
