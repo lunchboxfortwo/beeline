@@ -383,6 +383,9 @@ jobs:
         image: pgvector/pgvector:pg16
         env:
           POSTGRES_PASSWORD: isolated-proof
+          # Use disk for the large workload fixture and skip crash-durability
+          # flushes while initializing schemas in this disposable cluster.
+          POSTGRES_INITDB_ARGS: "-c fsync=off"
         ports:
           - 5432/tcp
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10

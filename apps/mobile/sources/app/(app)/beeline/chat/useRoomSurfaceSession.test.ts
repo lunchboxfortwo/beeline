@@ -107,6 +107,7 @@ describe('useRoomSurfaceSession', () => {
     );
     controls.hotViewer = true;
     controls.cached = roomView(roomId);
+    const config = vi.spyOn(runtimeConfig, 'getBuzzRuntimeConfig').mockReturnValue({ monolithUrl: 'https://relay.test', relayUrl: 'https://relay.test' });
     const visit = beginRoomVisit(roomId, 'nav-dispatch');
     prefetchPushRoom('late-links', roomId);
     let renderer!: ReactTestRenderer;
@@ -124,6 +125,7 @@ describe('useRoomSurfaceSession', () => {
       expect(store.read(roomId, id)).toBeNull();
       expect(store.read(roomId, other)).toMatchObject({ name: 'Notes' });
     } finally {
+      config.mockRestore();
       read.mockRestore();
       await act(async () => renderer.unmount());
       store.reset();

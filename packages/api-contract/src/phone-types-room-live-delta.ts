@@ -33,6 +33,8 @@ export type RoomLiveDelta =
 
 
 export type RoomView = {
+  /** These optional reads timed out. An omitted field in a completed read is an authoritative clear. */
+  readonly unavailableEnrichment?: readonly ('readCursor' | 'presence' | 'tags')[];
   readonly workItem?: import('./work-board.js').WorkItemView;
   readonly room: RoomViewHeader;
   /** Leaving as the last Workspace manager in this Room deletes it for everyone. */
@@ -54,6 +56,7 @@ export type RoomView = {
   /** Latest corner plan, retained after its live activity rows settle. */
   readonly cornerPlan?: RoomViewActivity['plan'];
   /** The latest durable assignment; older revisions remain server-owned. */
+  readonly hasCornerBrief?: true;
   readonly cornerBrief?: {
     readonly authorHandle?: string;
     readonly revision: number;
@@ -86,13 +89,7 @@ export type RoomView = {
 };
 
 
-export type RoomHistoryView = {
-  readonly chatLinks?: import('./chat-links.js').RoomChatLinks;
-  readonly roomId: string;
-  readonly messages: readonly RoomViewMessage[];
-  readonly nextBefore?: { readonly createdAt: number; readonly id: string };
-};
-
+export type { RoomHistoryView } from './phone-guards-history.js';
 
 /** Longest Room list message search query the server accepts, in UTF-8 bytes. */
 export const MESSAGE_SEARCH_QUERY_MAX_BYTES = 200;

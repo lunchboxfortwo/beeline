@@ -96,12 +96,7 @@ function makeBaseRows(isCorner: boolean): RoomReadRow {
   return {
     starter_onboarding_pending: false,
     coverage: {
-      seq: '42',
-      visible_count: 2,
-      tail_id: 'msg-1',
-      msg_seq_sum: '84',
-      turn_count: 1,
-      turn_seq_sum: '42',
+      seq: '42', admission: '1:2:3',
     },
     room: {
       id: isCorner ? 'corner-1' : 'room-1',
@@ -239,7 +234,10 @@ describe('phoneReadRoom single-pass projection', () => {
   it('projects corner transcript once and preserves enrichment, coverageWatermark, chatLinks, and attachments', async () => {
     const rows = makeBaseRows(true);
     mocks.phoneRoomRows.mockResolvedValue(rows);
-    mocks.phoneCornerRoomEnrichment.mockResolvedValue({
+    const ctx = makeCtx();
+    const { phoneCornerRoomEnrichment } = await vi.importActual<typeof import('./corner-reads.js')>('./corner-reads.js');
+    mocks.phoneCornerRoomEnrichment.mockImplementationOnce(phoneCornerRoomEnrichment);
+    vi.mocked(ctx.enrichmentDatabase.query).mockResolvedValue({ rowCount: 1, rows: [{
       presence: [
         {
           id: AGENT_ID,
@@ -250,51 +248,21 @@ describe('phoneReadRoom single-pass projection', () => {
       tags: [{ id: 'msg-1', tagged_ids: [AGENT_ID] }],
       bookmarks: [{ message_id: 'msg-1' }],
       reports: [{ trigger_message_id: 'msg-1' }],
-      attachmentFacts: {
-        expired: new Set<string>(),
-        artifacts: new Map([
-          [
-            MEDIA_ID,
-            {
-              mimeType: 'image/png',
-              size: 1024,
-              author: 'maya',
-              width: 800,
-              height: 600,
-            },
-          ],
-          [
-            TOOL_MEDIA_ID,
-            {
-              mimeType: 'image/png',
-              size: 50,
-              author: 'crayon',
-              width: 200,
-              height: 100,
-            },
-          ],
-        ]),
-      },
+      expired: [],
+      objects: [
+        { id: MEDIA_ID, mime: 'image/png', size: '1024', author: 'maya', width: 800, height: 600 },
+        { id: TOOL_MEDIA_ID, mime: 'image/png', size: '50', author: 'crayon', width: 200, height: 100 },
+      ],
       allow_auto_merge: true,
-    });
+    }] });
 
-    const view = await phoneReadRoom(makeCtx(), 'corner-1', VIEWER_ID);
+    const view = await phoneReadRoom(ctx, 'corner-1', VIEWER_ID);
 
     expect(view).not.toBeNull();
     // Transcript projected exactly ONCE (not twice!) for corner reads.
     expect(mocks.projectCalls).toBe(1);
     expect(mocks.phoneCornerRoomEnrichment).toHaveBeenCalledTimes(1);
-    // Minimal enrichment inputs exclude deleted rows and normalize relative media URLs.
-    const enrichmentInput = mocks.phoneCornerRoomEnrichment.mock.calls[0]![3] as {
-      messages: Array<{ attachments?: Array<{ url: string }> }>;
-      toolRows: Array<{ attachments?: Array<{ url: string }> }>;
-    };
-    expect(enrichmentInput.messages.flatMap((m) => m.attachments?.map((a) => a.url) ?? [])).toEqual([
-      `${ORIGIN}/v1/media/${MEDIA_ID}`,
-    ]);
-    expect(enrichmentInput.toolRows.flatMap((m) => m.attachments?.map((a) => a.url) ?? [])).toEqual([
-      `${ORIGIN}/v1/media/${TOOL_MEDIA_ID}`,
-    ]);
+    expect(vi.mocked(ctx.enrichmentDatabase.query).mock.calls[0]?.[1]?.[5]).toEqual([MEDIA_ID, TOOL_MEDIA_ID]);
     // Preserves identical RoomView fields: coverageWatermark, chatLinks, enriched tags/bookmarks/reports,
     // presence + delivery, repository allowAutoMerge, toolRows, briefing, workItem.
     expect(view!.coverageWatermark).toBeTruthy();
@@ -346,7 +314,7 @@ describe('phoneReadRoom single-pass projection', () => {
 
     const view = await phoneReadRoom(makeCtx(), 'corner-1', VIEWER_ID);
 
-    expect(view).not.toBeNull();
+    expect(view?.unavailableEnrichment).toEqual(['presence', 'tags']);
     expect(mocks.projectCalls).toBe(1);
     expect(view!.messages.find((m) => m.id === 'msg-1')).toBeDefined();
     expect(view!.coverageWatermark).toBeTruthy();

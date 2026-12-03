@@ -138,6 +138,45 @@ describe('coverageWatermark replay and per-viewer message-delta chatLinks', () =
     });
   }
 
+  it('replays one change with bounded history I/O on the migrated schema', async () => {
+    // Populate older history without running unrelated notification and search triggers.
+    await database.query('ALTER TABLE messages DISABLE TRIGGER USER');
+    await database.query(`INSERT INTO messages(id,room_id,author_id,text)
+      SELECT lpad(to_hex(n),64,'0'),$1,$2,'Older message' FROM generate_series(1,10000) n`,
+      [ROOM_PUBLIC, VIEWER_A]);
+    await database.query('ALTER TABLE messages ENABLE TRIGGER USER');
+    await database.query('INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,$4)',
+      [hexId(10002), ROOM_PUBLIC, VIEWER_A, 'Snapshot boundary']);
+    await database.query('ANALYZE messages');
+    const token = (await phone.liveRoomCoverage(ROOM_PUBLIC, VIEWER_A))!.coverageWatermark;
+    const id = hexId(10001);
+    await database.query('INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,$4)',
+      [id, ROOM_PUBLIC, VIEWER_A, 'Changed']);
+    const queries = vi.spyOn(database, 'query');
+    const replay = await phone.liveRoomCoverage(ROOM_PUBLIC, VIEWER_A, token);
+    const [sql, args] = queries.mock.calls[0]!;
+    queries.mockRestore();
+    expect(replay).toMatchObject({ gap: false, deltas: [{ message: { id } }] });
+    const result = await database.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`, args);
+    const plan = result.rows[0]!['QUERY PLAN'][0].Plan;
+    expect(JSON.stringify(plan)).toContain('messages_room_coverage_seq_idx');
+    expect(plan['Shared Hit Blocks'] + plan['Shared Read Blocks']).toBeLessThan(100);
+  });
+
+  it('requires a snapshot only when a physical delete commits', async () => {
+    const id = hexId(1);
+    await database.query('INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,$4)',
+      [id, ROOM_PUBLIC, VIEWER_A, 'Opening']);
+    const token = (await phone.readRoom(ROOM_PUBLIC, VIEWER_A))!.coverageWatermark!;
+    await expect(database.transaction(async transaction => {
+      await transaction.query('DELETE FROM messages WHERE id=$1', [id]);
+      throw new Error('roll back deletion');
+    })).rejects.toThrow('roll back deletion');
+    expect(await phone.liveRoomCoverage(ROOM_PUBLIC, VIEWER_A, token)).toMatchObject({ gap: false, deltas: [] });
+    await database.query('DELETE FROM messages WHERE id=$1', [id]);
+    expect(await phone.liveRoomCoverage(ROOM_PUBLIC, VIEWER_A, token)).toMatchObject({ gap: true, deltas: [] });
+  });
+
   it('replays missed message-delta and turn-delta in coverage_seq order before subscribed(coverageWatermark)', async () => {
     const initialMsgId = hexId(1);
     await database.query(

@@ -8,7 +8,7 @@ import { cornerImplementerSql } from './corner-worker.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { cornerWaitingReportSql } from './corner-waiting-report.js';
 import { createHash } from 'node:crypto';
-import { threadState,type DerivedCornerState } from '@beeline/api-contract/phone';
+import { threadDisplayState, threadState, type DerivedCornerState } from '@beeline/api-contract/phone';
 import { cornerOwedLookupSql } from './corner-owed.js';
 import { followsCornerSql } from './corner-follow.js';
 import { visibleChatMessageSql } from './read-cursor.js';
@@ -28,7 +28,7 @@ export type CornerStateRow = {
   waiting_person_name?: string | null;
   archived_at: Date | null;
   lifecycle: CornerLifecycleView | null;
-  latest_turn_status: string | null;
+  running_turn_at?: Date | null;
   working_agent_name?: string | null;
   waiting_item_id?: string | null;
   waiting_reason?: CornerStateReason | null;
@@ -38,13 +38,15 @@ export type CornerStateRow = {
   follows_viewer?: boolean | null;
 };
 
-/** The thread's state is its stored machine; a waiting thread names the blocker this viewer reads. */
-export function cornerRowState(row: CornerStateRow): DerivedCornerState {
+/** Phone reads use the running turn for display. Workflow reads use the stored machine. */
+export function cornerRowState(row: CornerStateRow, phoneDisplay = false): DerivedCornerState {
   const machine = row.machine ?? threadState({});
-  if (machine.state !== 'waiting' || !row.waiting_item_id || !row.waiting_reason)
-    return { state: machine.state, ...(machine.state === 'idle' && machine.reason ? { reason: machine.reason } : {}) };
+  const reason = machine.state === 'idle' ? machine.reason : undefined;
+  const state = phoneDisplay ? threadDisplayState(machine.state, Boolean(row.running_turn_at), reason) : machine.state;
+  if (state !== 'waiting' || !row.waiting_item_id || !row.waiting_reason)
+    return reason ? { state, reason } : { state };
   return {
-    state: machine.state,
+    state,
     reason: row.waiting_reason,
     itemId:
       row.waiting_kind === 'report'
@@ -65,9 +67,7 @@ export function cornerRowState(row: CornerStateRow): DerivedCornerState {
 }
 
 /** Mine is followed or owed to this viewer. */
-export function cornerRowMine(
-  row: Pick<CornerStateRow, 'follows_viewer' | 'owed_viewer'>,
-): boolean {
+export function cornerRowMine(row: CornerStateRow): boolean {
   return Boolean(row.follows_viewer || row.owed_viewer);
 }
 
@@ -89,10 +89,9 @@ export function cornerFactsSql(viewerExpr: string): {
       blocker.item_id waiting_item_id,blocker.reason waiting_reason,
       blocker.kind waiting_kind,blocker.person_name waiting_person_name,
       blocker.person_id waiting_person_id,
-      (SELECT identity.name FROM identities identity WHERE identity.id=f.machine->>'agent'
-        AND EXISTS (SELECT 1 FROM agent_turns running
-          WHERE running.room_id=c.id AND running.agent_id=identity.id AND ${workingTurnFreshSql('running')})) working_agent_name,
-      turn.status latest_turn_status,turn.created_at latest_turn_created_at,
+      CASE WHEN COALESCE(f.machine->>'state','idle') IN ('working','idle') OR turn.agent_id=f.machine->>'agent'
+        THEN turn.name END working_agent_name,
+      turn.created_at running_turn_at,
       lm.created_at latest_created_at,
       ${followsCornerSql('c', viewerExpr)} follows_viewer,
       owed.owed_viewer,owed.attention`,
@@ -102,8 +101,13 @@ export function cornerFactsSql(viewerExpr: string): {
     LEFT JOIN LATERAL (SELECT message.id,message.text,message.author_id,message.created_at,message.presentation FROM messages message WHERE message.room_id=c.id
       AND message.presentation IN ('message','system') AND ${visibleChatMessageSql('message')}
       ORDER BY created_at DESC,id DESC LIMIT 1) lm ON true
-    LEFT JOIN LATERAL (SELECT status,created_at FROM agent_turns WHERE room_id=c.id
-      ORDER BY created_at DESC LIMIT 1) turn ON true
+    LEFT JOIN LATERAL (
+      SELECT running.agent_id,running.created_at,identity.name
+      FROM agent_turns running LEFT JOIN identities identity ON identity.id=running.agent_id
+      WHERE running.room_id=c.id AND ${workingTurnFreshSql('running')}
+      ORDER BY (running.agent_id=f.machine->>'agent') DESC NULLS LAST,
+        running.created_at DESC,running.agent_id,running.request_id LIMIT 1
+    ) turn ON true
     ${cornerOwedLookupSql('c', viewerExpr)}`,
     member: `EXISTS (SELECT 1 FROM memberships corner_member WHERE corner_member.room_id=COALESCE(c.parent_id,c.id)
       AND corner_member.identity_id=${viewerExpr} AND corner_member.removed_at IS NULL)`,
@@ -279,7 +283,7 @@ export type ChatCornerSummary = {
 
 /**
  * Count every corner; include every Mine and Needs you corner alongside the newest others.
- * Needs you is per viewer: a corner waiting on someone else reads In progress for this viewer.
+ * Needs you is per viewer. The thread's mark still shows Waiting for everyone.
  */
 export function chatCornerCounts(
   rows: readonly (CornerStateRow & {
@@ -293,7 +297,7 @@ export function chatCornerCounts(
 ): Map<string, ChatCornerSummary> {
   const counts = new Map<string, ChatCornerSummary>();
   for (const row of rows) {
-    const { state, reason, itemId, blocker } = cornerRowState(row);
+    const { state, reason, itemId, blocker } = cornerRowState(row, true);
     if (state === 'archived' || (state === 'idle' && reason === 'backlog')) continue;
     const count = counts.get(row.parent_id) ?? {
       cornerCount: 0,

@@ -21,7 +21,10 @@ Idle; an opening order, if present, supplies its first event. In order, first ma
 - **Idle:** nothing else remains; Backlog idle when parked, else another agent's
   running turn shows Working.
 
-The stored machine names the agent its state is about; rows read that name only while that agent has a running turn.
+Phone rows and headers display Working while an agent turn is running and Idle
+when it ends or while work is queued. Review and Waiting retain their machine
+states. A running reviewer is named during Review. The stored machine continues
+to track queued commands and planned wakes.
 
 Red checks wake the implementer with the recorded failing jobs. Green checks wake
 the independent configured reviewer inside the corner. Review uses the required
@@ -43,8 +46,8 @@ Committed changes to commands, receipts, GitHub facts, waits and holds enter the
 same runtime. Server startup and listener resync replay recorded facts without
 reading GitHub or starting a timer. State and effect receipts commit with their
 commands. A proposed wake that queues no work does not by itself force an unchanged
-machine write. Reads render the stored machine state, without deriving it from
-turns or the GitHub display cache. Waiting has no separately stored reason;
+machine write. Workflow reads use the stored machine state. Phone reads project
+its display state using the running turns. Waiting has no separately stored reason;
 read projections attach the current blocker's reason and identity. Existing hidden lifecycle
 cards remain inert history during the expand release; no new cards are written.
 

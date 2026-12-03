@@ -1,3 +1,4 @@
+import { readRoomHistoryView } from '@beeline/api-contract/phone';
 import { phoneFetch, generateKeyPairSync, CdpWalletClient, WalletTransactionPending, describe, expect, it, vi, walletSource, walletExplorerTxUrl, SYSTEM_IDENTITY_ID, PushDeliveryLoop, postWalletNotice, HUMAN, HELPER, ROOM, WALLET_REQUEST, WORKSPACE, BRIDGE2, fixtureScope1, type WalletNotice, type CdpWalletSourceLike } from './test-support-wallet.integration.test-support.js';
 
 describe('wallet over the fake CDP seam', () => {
@@ -582,7 +583,11 @@ const scope1 = fixtureScope1();
       headers: { authorization: `Bearer ${scope1.accessToken}` },
     });
     expect(history.status).toBe(200);
-    expect(JSON.stringify(await history.json())).toContain(rows[0]!.card.txUrl);
+    const page = readRoomHistoryView(await history.json());
+    for (const row of rows) {
+      const receipt = page?.messages.find(message => message.id === row.id);
+      expect(receipt?.systemEvent?.object?.url).toBe(row.card.txUrl);
+    }
     expect((await scope1.database.query(`SELECT id FROM messages WHERE author_id=$1 AND card_type='wallet-tx'`,
       [SYSTEM_IDENTITY_ID])).rows).toHaveLength(0);
   });

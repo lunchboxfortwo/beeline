@@ -26,7 +26,6 @@ process.on('unhandledRejection', (error) => {
 import { sentryTelegramFromEnv } from './sentry-telegram.js';
 import { randomUUID } from 'node:crypto';
 import {
-  assertSchemaCurrent,
   markSchemaCurrent,
   migrate,
   migrateData,
@@ -135,7 +134,7 @@ async function main() {
   const lockDiagnostics = new DatabaseLockDiagnostics(healthDatabase);
   const database = new PostgresDatabase(connectionString, budget.app, { lockDiagnostics });
   try {
-    await assertSchemaCurrent(database);
+    await database.prepareForServing(budget.app);
   } catch (error) {
     await database.close();
     await healthDatabase.close();

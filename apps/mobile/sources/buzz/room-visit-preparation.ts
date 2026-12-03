@@ -1,6 +1,7 @@
-import { isChatListView, isRoomView, isWorkspaceView, type RoomView } from '@beeline/api-contract/phone';
+import { isChatListView, isRoomView, type RoomView } from '@beeline/api-contract/phone';
 import { clientResetGeneration } from '@/sync/client-reset';
 import { sharedChatLinkStore } from './chat-link-store';
+import { purgeCutoff, roomStoreKey } from './room-fence';
 import { identityScope } from './identity-records';
 import { getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store';
 import {
@@ -91,8 +92,11 @@ export async function hydrateRoomVisitFromDisk(
 ): Promise<PreparedRoomVisit | null> {
   if (!relayOrigin || !viewerPubkey || !roomId) return null;
   const generation = clientResetGeneration();
+  const address = surfaceAddress(relayOrigin, viewerPubkey, `/room/${roomId}`);
+  const key = roomStoreKey(identityScope(relayOrigin, viewerPubkey), roomId);
+  const cutoff = purgeCutoff(key);
   await Promise.resolve();
-  if (generation !== clientResetGeneration()) return null;
+  if (generation !== clientResetGeneration() || mobileSurfaceCache.isRemoved(address) || cutoff !== purgeCutoff(key)) return null;
 
   restorePreparedMessageOutboxSync(relayOrigin, viewerPubkey);
 
@@ -101,30 +105,9 @@ export async function hydrateRoomVisitFromDisk(
     if (storedSummary) seedRoomCornerSummary(roomId, storedSummary);
   }
 
-  const address = surfaceAddress(relayOrigin, viewerPubkey, `/room/${roomId}`);
   const restored = await mobileSurfaceCache.read(address, isRoomView).catch(() => null);
   if (generation !== clientResetGeneration() || !restored) return null;
 
   const prepared = prepareRoomVisit(relayOrigin, viewerPubkey, roomId);
-  const workspaceId = prepared?.view.room.workspaceId;
-  if (workspaceId) {
-    const workspaceAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id', { workspaceId });
-    if (!mobileSurfaceCache.peek(workspaceAddress, isWorkspaceView)) {
-      await mobileSurfaceCache.read(workspaceAddress, isWorkspaceView).catch(() => null);
-    }
-    if (generation !== clientResetGeneration()) return null;
-    if (getRoomCornerSummary(roomId) === undefined) {
-      const chatsAddress = surfaceAddress(relayOrigin, viewerPubkey, '/workspace/:id/chats', { workspaceId });
-      const list = await mobileSurfaceCache.read(chatsAddress, isChatListView).catch(() => null);
-      const chat = list?.chats.find((item) => item.room.id === roomId);
-      if (generation === clientResetGeneration() && chat && chat.cornerCount !== undefined) {
-        seedRoomCornerSummary(roomId, {
-          cornerCount: chat.cornerCount,
-          openCorners: chat.openCorners ?? [],
-        });
-      }
-    }
-  }
-
   return prepared;
 }

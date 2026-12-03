@@ -1,8 +1,9 @@
-import { isRoomView } from '@beeline/api-contract/phone';
-import type { RoomView } from '@beeline/api-contract/phone';
+import { isRoomView, readRoomView } from '@beeline/api-contract/phone';
 import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
+import { purgeCutoff, roomStoreKey } from './room-fence';
+import { identityScope } from './identity-records';
 import { reconcileRoomView } from '@/buzz/room-view-presentation';
 
 /**
@@ -10,21 +11,23 @@ import { reconcileRoomView } from '@/buzz/room-view-presentation';
  * that read for the opening screen, which then paints it at mount instead of
  * reading it again. `stamp` is the surface clock from before the write.
  */
-export function publishOpenedRoom(view: unknown, stamp: number): void {
-  if (!isRoomView(view)) return;
+export function publishOpenedRoom(value: unknown, stamp: number): void {
+  const view = readRoomView(value);
+  if (!view) return;
   const viewer = peekBuzzViewerContext();
   const config = getBuzzRuntimeConfig();
-  if (!viewer || viewer.relayUrl !== config.monolithUrl) return;
+  if (!viewer || viewer.relayUrl !== config.monolithUrl || viewer.viewerPubkey !== view.viewer.identity.pubkey) return;
+  const cutoff = purgeCutoff(roomStoreKey(identityScope(viewer.relayUrl, viewer.viewerPubkey), view.room.id));
+  if (cutoff && stamp <= cutoff) return;
   const address = surfaceAddress(
     config.monolithUrl,
     viewer.viewerPubkey,
-    `/room/${(view as RoomView).room.id}`,
+    `/room/${view.room.id}`,
   );
-  const published = mobileSurfaceCache.publish(
+  mobileSurfaceCache.storeDecoded(
     address,
     reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), view),
     isRoomView,
     stamp,
   );
-  void mobileSurfaceCache.persist(address, published, isRoomView).catch(() => undefined);
 }

@@ -233,8 +233,11 @@ export function resolveThreadActivity({
     return { activityState: undefined, workingAgentName: cachedWorkingAgentName };
   }
   const activeTurns = (roomSurface.latestAgentTurns ?? []).filter(isAgentTurnActive);
-  if (!activeTurns.length || isArchived) {
+  if (isArchived) {
     return { activityState: undefined, workingAgentName: undefined };
+  }
+  if (!activeTurns.length) {
+    return { activityState: threadStateOf({}).state, workingAgentName: undefined };
   }
   const nameOf = (pubkey: string) => {
     const identity =

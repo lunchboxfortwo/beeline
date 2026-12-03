@@ -1,3 +1,4 @@
+import { clientResetGeneration } from '@/sync/client-reset';
 import type {
   AgentMessageWriteResult,
   AttachmentReference,
@@ -275,6 +276,7 @@ export class MonolithRigTransport {
     titleGenerated?: boolean,
     cornerId?: string,
   ) {
+    const generation = clientResetGeneration();
     const stamp = currentSurfaceStamp();
     return this.operation(
       'createHumanCorner',
@@ -288,7 +290,7 @@ export class MonolithRigTransport {
       },
       { timeoutMs: MONOLITH_REQUEST_TIMEOUT_MS },
     ).then((result) => {
-      if (result.roomView) publishOpenedRoom(result.roomView, stamp);
+      if (result.roomView && generation === clientResetGeneration()) publishOpenedRoom(result.roomView, stamp);
       return result.id;
     });
   }

@@ -88,8 +88,21 @@ export class RoomViewClient {
   chats(workspaceId: string): Promise<ChatListView> {
     return this.checked('readChats', { workspaceId }, readChatListView);
   }
-  room(roomId: string, visit: RoomVisit | null = currentRoomVisit(roomId) ?? null): Promise<RoomView> {
-    return stamped(this.checked('readRoom', { roomId }, readRoomView, undefined, visit));
+  private openingContext?: { target: string; page: RoomHistoryView };
+
+  stageOpeningContext(target: string, page: RoomHistoryView) {
+    this.openingContext = { target, page };
+  }
+
+  room(roomId: string, visit: RoomVisit | null = currentRoomVisit(roomId) ?? null, messageId?: string, afterSend?: () => void, opening = false): Promise<RoomView & { openingContext?: RoomHistoryView }> {
+    const args = { roomId, ...(opening ? { opening: true } : {}) };
+    if (!messageId) return stamped(this.checked('readRoom', args, readRoomView, undefined, visit, afterSend));
+    return stamped(this.checked('readRoom', { ...args, messageId }, value => {
+      const view = readRoomView(value);
+      if (!view) return null;
+      const page = readRoomHistoryView((value as { openingContext?: unknown }).openingContext);
+      return page?.roomId === roomId ? { ...view, openingContext: page } : view;
+    }, undefined, visit, afterSend));
   }
   /** `before` is an archived page's `nextArchived` cursor. */
   corners(
@@ -102,6 +115,11 @@ export class RoomViewClient {
     return stamped(this.checked('readHistory', { roomId, before }, readRoomHistoryView));
   }
   historyAround(roomId: string, messageId: string): Promise<RoomHistoryView> {
+    const context = this.openingContext;
+    if (context?.target === messageId && context.page.roomId === roomId) {
+      this.openingContext = undefined;
+      return Promise.resolve(context.page);
+    }
     return stamped(this.checked('readHistoryAround', { roomId, messageId }, readRoomHistoryView));
   }
   searchMessages(
@@ -128,12 +146,13 @@ export class RoomViewClient {
     guard: SurfaceReader<T>,
     signal?: AbortSignal,
     visit?: RoomVisit | null,
+    afterSend?: () => void,
   ): Promise<T> {
     const received: SocketReceipt | undefined = visit ? (at, firstByteAt) => {
       if (firstByteAt !== undefined) markRoomOpen(visit, 'socket-first-byte', undefined, firstByteAt);
       markRoomOpen(visit, 'socket-message-received', undefined, at);
     } : undefined;
-    const value = await this.request(name, input, signal, received);
+    const value = await this.request(name, input, signal, received, afterSend);
     const projected = guard(value);
     if (projected === null) throw new RoomViewHttpError(502, 'invalid_surface_response');
     if (visit) markRoomOpen(visit, 'reply-handled');
@@ -145,10 +164,11 @@ export class RoomViewClient {
     input: PhoneOperationMap[Name]['input'],
     signal?: AbortSignal,
     onReceived?: SocketReceipt,
+    afterSend?: () => void,
   ): Promise<PhoneOperationMap[Name]['output']> {
     try {
       const result = await sharedLiveConnection().request(name, input, {
-        signal, onReceived,
+        signal, onReceived, ...(afterSend ? { afterSend } : {}),
         timeoutMs: MONOLITH_REQUEST_TIMEOUT_MS,
       });
       return result;
@@ -160,6 +180,6 @@ export class RoomViewClient {
 }
 
 /** A push can begin this read before the Room identity/relay setup completes. */
-export function readPushedMonolithRoom(roomId: string, visit?: RoomVisit | null): Promise<RoomView> {
-  return new RoomViewClient().room(roomId, visit);
+export function readPushedMonolithRoom(roomId: string, visit?: RoomVisit | null, messageId?: string, afterSend?: () => void): Promise<RoomView & { openingContext?: RoomHistoryView }> {
+  return new RoomViewClient().room(roomId, visit, messageId, afterSend, true);
 }

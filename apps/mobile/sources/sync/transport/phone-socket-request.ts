@@ -8,6 +8,7 @@ export function wireFirstByte(event: MessageEvent, receivedAt: number): number |
 }
 
 export type RequestOptions = {
+  afterSend?: () => void;
   onReceived?: SocketReceipt;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -19,6 +20,8 @@ export type RequestOptions = {
   recoverSilentSocket?: true;
 };
 export type PendingRequest = {
+  opening: boolean;
+  afterSend?: () => void;
   onReceived?: SocketReceipt;
   operation: string;
   roomId?: string;

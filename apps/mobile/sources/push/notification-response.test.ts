@@ -111,7 +111,7 @@ for (const [wrapper, wrap] of Object.entries(wrappers)) {
       expect(clearLastResponse).not.toHaveBeenCalled();
       early.response = response;
       prefetchLastPushedRoom();
-      expect(early.prefetch).toHaveBeenCalledExactlyOnceWith('delivery-' + messageId, 'room');
+      expect(early.prefetch).toHaveBeenCalledExactlyOnceWith('delivery-' + messageId, 'room', messageId);
       const stop = startNotificationResponseEntries({
         addResponseListener: (callback) => { listener = callback; return { remove: vi.fn() }; },
         getLastResponse: async () => entry === 'cold' ? response : null,

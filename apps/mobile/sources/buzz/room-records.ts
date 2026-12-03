@@ -25,7 +25,6 @@ export type RoomRecords = {
   evicted?: 'deck' | 'all';
   latestId?: string;
   mentionsViewer?: true;
-  latestKnownDeckId?: string;
   tailNeedsCoverage: boolean;
   turns: Map<string, { row: RoomViewAgentTurn; stamp: number }>;
   views: Map<string, MessagePage[]>;
@@ -53,7 +52,6 @@ export function clearRoomRecords(key: string): void {
   room.toolIds = [];
   room.latestId = undefined;
   room.mentionsViewer = undefined;
-  room.latestKnownDeckId = undefined;
   room.tailNeedsCoverage = false;
   room.turns.clear();
   room.turnSnapshot = undefined;

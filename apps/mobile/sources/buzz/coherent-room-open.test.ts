@@ -123,11 +123,7 @@ describe('coherent room open (R1)', () => {
     const restored = await registry.read(roomAddress, isRoomView);
     const projected = selectRoomViewRecords(scope, restored!);
 
-    // Must preserve all 29 cached older messages alongside M30 (never a 1-row island).
-    expect(projected.messages.map((m) => m.id)).toEqual([
-      ...cachedMessages.map((m) => m.id),
-      newest.id,
-    ]);
+    expect(projected.messages.map(row => row.id)).toEqual(cachedMessages.map(row => row.id));
     // Disk restore (stamp = 0) must NOT clear tailNeedsCoverage.
     expect(roomTailNeedsCoverage(scope, ROOM)).toBe(true);
 
@@ -146,9 +142,9 @@ describe('coherent room open (R1)', () => {
     const m31 = makeMessage(31);
     publishPhoneLiveEvent({ type: 'sidebar-preview', roomId: ROOM, preview: m31 });
     const afterPreview = selectRoomViewRecords(scope, restored!);
-    expect(afterPreview.messages).toHaveLength(30);
+    expect(afterPreview.messages).toHaveLength(29);
     expect(afterPreview.messages[0]?.id).toBe(cachedMessages[0]!.id);
-    expect(afterPreview.messages.at(-1)?.id).toBe(m31.id);
+    expect(afterPreview.messages.at(-1)?.id).toBe(cachedMessages.at(-1)!.id);
     expect(roomTailNeedsCoverage(scope, ROOM)).toBe(true);
 
     // Authoritative covering Room read clears tailNeedsCoverage.

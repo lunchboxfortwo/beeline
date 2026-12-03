@@ -3,11 +3,10 @@ import { readMemberDeliveries } from '../rooms-mcp-delivery.js';
 import { phoneIdentity as identity } from '../phone-identity.js';
 import { projectCornerBrief } from '../corner-brief.js';
 import { ROOM_VIEW_MEMBER_LIMIT } from '@beeline/api-contract/phone';
-import type { RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
+import type { RoomView } from '@beeline/api-contract/phone';
 import { collapsePermissionCards } from '../permission-cards.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { PhoneContext } from './context.js';
-import type { MessageRow } from './types.js';
 import { phoneRoomRows, phoneCornerRoomEnrichment } from './corner-reads.js';
 import { phoneProjectAgentTurns, phoneProjectPendingAgentCommands, phoneProjectRoomMessages, phoneAttachmentFacts } from './message-enrichment.js';
 import { phoneProjectMembers } from './roster.js';
@@ -19,29 +18,7 @@ import { sealRoomWatermark } from '../room-watermark.js';
 
 
 
-/** Extract minimal attachment URLs from raw rows for corner enrichment without projecting the transcript twice. */
-function attachmentInputsFromRows(
-  rows: readonly MessageRow[],
-  publicOrigin: string,
-): RoomViewMessage[] {
-  const inputs: RoomViewMessage[] = [];
-  for (const row of rows) {
-    if (row.deleted_at || !Array.isArray(row.attachments) || !row.attachments.length) continue;
-    const attachments: Array<NonNullable<RoomViewMessage['attachments']>[number]> = [];
-    for (const raw of row.attachments) {
-      const candidate = raw as { url?: unknown } | null;
-      if (!candidate || typeof candidate.url !== 'string') continue;
-      attachments.push({
-        ...(candidate as NonNullable<RoomViewMessage['attachments']>[number]),
-        url: candidate.url.startsWith('/') ? `${publicOrigin}${candidate.url}` : candidate.url,
-      });
-    }
-    if (attachments.length) inputs.push({ attachments } as unknown as RoomViewMessage);
-  }
-  return inputs;
-}
-
-  export async function phoneReadRoom(ctx: PhoneContext, roomId: string, viewerId: string): Promise<RoomView | null> {
+  export async function phoneReadRoom(ctx: PhoneContext, roomId: string, viewerId: string, opening = false): Promise<RoomView | null> {
     const readStartedAt = performance.now();
     const spans = new Map<string, number>();
     const measured = async <T>(operation: string, work: Promise<T>): Promise<T> => {
@@ -52,7 +29,7 @@ function attachmentInputsFromRows(
         spans.set(operation, performance.now() - startedAt);
       }
     };
-    const rows = await measured('data', phoneRoomRows(ctx, roomId, viewerId));
+    const rows = await measured('data', phoneRoomRows(ctx, roomId, viewerId, opening));
     if (!rows) return null;
     if ((rows.starter_onboarding_pending)) ctx.starterOnboarding?.open(roomId, viewerId);
     const room = rows.room;
@@ -76,31 +53,20 @@ function attachmentInputsFromRows(
       .filter((member) => member.mcp_client)
       .map((member) => member.id);
     // Overlap corner enrichment, work item read, and MCP member delivery lookup.
+    const deliveries = opening ? undefined : measured('delivery', readMemberDeliveries(ctx.database, mcpMemberIds));
     const [enrichment, workThread, delivery] = corner
       ? await Promise.all([
           measured(
             'enrichment',
-            phoneCornerRoomEnrichment(
-              ctx,
-              room,
-              rows,
-              {
-                messages: attachmentInputsFromRows(
-                  [...rows.transcript, ...rows.activity],
-                  ctx.publicOrigin,
-                ),
-                toolRows: attachmentInputsFromRows(corner.tools ?? [], ctx.publicOrigin),
-              },
-              viewerId,
-            ),
+            phoneCornerRoomEnrichment(ctx, rows, viewerId),
           ),
           readWorkThread(ctx.database, roomId, viewerId, ctx.publicOrigin),
-          measured('delivery', readMemberDeliveries(ctx.database, mcpMemberIds)),
+          deliveries,
         ])
       : [
           undefined,
           undefined,
-          await measured('delivery', readMemberDeliveries(ctx.database, mcpMemberIds)),
+          await deliveries,
         ];
     if (enrichment) {
       const presenceByMember = new Map(enrichment.presence.map((item) => [item.id, item]));
@@ -124,7 +90,7 @@ function attachmentInputsFromRows(
       }
     }
     const allMembers = phoneProjectMembers(ctx, rows.members, roomId).map((member) => {
-      const state = delivery.get(member.identity.pubkey);
+      const state = delivery?.get(member.identity.pubkey);
       return state ? { ...member, delivery: state } : member;
     });
     const messageResult = phoneProjectRoomMessages(
@@ -157,10 +123,13 @@ function attachmentInputsFromRows(
       measured('chat-links', phoneRoomChatLinks(ctx, {
         root_id: room.parent_id ?? roomId,
         workspace_id: room.workspace_id,
-      }, [...toolRows, ...messages], viewerId)),
+      }, [...messages, ...toolRows], viewerId)),
     ]);
     const projectionStartedAt = performance.now();
+    const unavailable = corner && !enrichment ? ['presence', 'tags'] as const : rows.unavailableEnrichment;
     const view: RoomView = {
+      ...(rows.has_corner_brief ? { hasCornerBrief: true } : {}),
+      ...(unavailable?.length ? { unavailableEnrichment: unavailable } : {}),
       room:
         room.parent_id && facts?.objective
           ? { ...paintedRoom, about: facts.objective }
@@ -253,15 +222,7 @@ function attachmentInputsFromRows(
       ...(rows.coverage
         ? {
             coverageWatermark: sealRoomWatermark(
-              {
-                v: 1,
-                seq: Number(rows.coverage.seq),
-                visibleCount: rows.coverage.visible_count,
-                tailId: rows.coverage.tail_id,
-                msgSeqSum: rows.coverage.msg_seq_sum,
-                turnCount: rows.coverage.turn_count,
-                turnSeqSum: rows.coverage.turn_seq_sum,
-              },
+              { v: 2, seq: Number(rows.coverage.seq), admission: rows.coverage.admission },
               roomId,
               viewerId,
             ),

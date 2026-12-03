@@ -125,8 +125,8 @@ describe('one thread state: the corner machine', () => {
     expect(woken.backlog).toBeUndefined();
     await updateWorkItem(db, { roomId: thread, state: 'in-progress' }, person);
     expect(await readers()).toMatchObject({
-      list: { state: 'working', reason: undefined },
-      page: { state: 'working', reason: undefined },
+      list: { state: 'idle', reason: undefined },
+      page: { state: 'idle', reason: undefined },
       board: { state: 'in-progress', idle: false },
     });
     expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND state='pending'`, [thread, agent])).rowCount).toBe(1);
