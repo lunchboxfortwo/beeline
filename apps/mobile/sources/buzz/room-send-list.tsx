@@ -2,9 +2,8 @@ import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, u
 import { Keyboard, Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
-import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
 import { useStore } from 'zustand';
-import { AndroidChatScrollView } from '@/ui/grammar-chat-keyboard';
+import { AndroidChatScrollView, ChatKeyboardScrollView } from '@/ui/grammar-chat-keyboard';
 import { Btn, HEIGHT, T, ContainedList, STEP } from '@/ui/grammar';
 import { scheduleAnimationFrame, cancelScheduledAnimationFrame } from './host-scheduler';
 import type { TranscriptLanding } from './transcript-landing';
@@ -69,7 +68,10 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const [footerHeight, setFooterHeight] = useState(0);
   const trailingOffset = tailPadding + (ListFooterComponent ? footerHeight : 0);
   const hostHeight = useRef(0);
+  const hostWidth = useRef(0);
   const contentHeight = useRef(0);
+  const reflowing = useRef(false);
+  const reflowFrame = useRef<number | false>(false);
   const [short, setShort] = useState(false);
   const showEarlier = Boolean(loadEarlier && short);
   function checkSize() {
@@ -114,9 +116,26 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       if (shown) shown.remove();
       if (hidden) hidden.remove();
       if (settleFrame.current !== false) cancelScheduledAnimationFrame(settleFrame.current);
+      if (reflowFrame.current !== false) cancelScheduledAnimationFrame(reflowFrame.current);
     };
   }, [publishVisible]);
 
+  const scheduleReflowSettle = (frames = 3) => {
+    if (reflowFrame.current !== false) cancelScheduledAnimationFrame(reflowFrame.current);
+    const step = (remaining: number) => {
+      const frame = scheduleAnimationFrame(() => {
+        if (remaining > 1) {
+          step(remaining - 1);
+          return;
+        }
+        reflowFrame.current = false;
+        reflowing.current = false;
+      });
+      reflowFrame.current = frame;
+      if (frame === false) reflowing.current = false;
+    };
+    step(frames);
+  };
   const settle = () => {
     settleFrame.current = false;
     moving.current = false;
@@ -174,27 +193,47 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       animateAutoScrollToBottom: false,
     }}
     {...(Platform.OS !== 'web' && {
-      renderScrollComponent: KeyboardChatScrollView,
+      renderScrollComponent: ChatKeyboardScrollView,
       ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView }),
       keyboardLiftBehavior: 'whenAtEnd',
       inverted: false, offset: keyboardOffset,
       onContentInsetChange: (value: { bottom: number }) => {
+        const changed = Math.abs(inset.current - value.bottom) > 0.5;
         inset.current = value.bottom;
         measure();
+        if (changed && reflowing.current) {
+          onHostShrink?.();
+          scheduleReflowSettle();
+        }
       },
     })}
     onLayout={(event: Parameters<NonNullable<Props['onLayout']>>[0]) => {
-      const height = event.nativeEvent.layout.height;
-      const shrink = hostHeight.current > height;
+      const { width, height } = event.nativeEvent.layout;
+      const prevHeight = hostHeight.current;
+      const prevWidth = hostWidth.current;
+      const widthChanged = typeof width === 'number' && width > 0 && prevWidth > 0 && Math.abs(prevWidth - width) > 1;
+      const heightChanged = prevHeight > 0 && Math.abs(prevHeight - height) > 1;
       hostHeight.current = height;
-      if (shrink) onHostShrink?.();
+      if (typeof width === 'number' && width > 0) hostWidth.current = width;
+      if (widthChanged) {
+        reflowing.current = true;
+        scheduleReflowSettle();
+        onHostShrink?.();
+      } else if (heightChanged) {
+        onHostShrink?.();
+      }
       checkSize();
       measure();
       props.onLayout?.(event);
     }}
     onContentSizeChange={(width: number, height: number) => {
+      const prevContentHeight = contentHeight.current;
       contentHeight.current = height;
       checkSize();
+      if (reflowing.current && Math.abs(prevContentHeight - height) > 1) {
+        onHostShrink?.();
+        scheduleReflowSettle();
+      }
       props.onContentSizeChange?.(width, height);
     }}
     onScroll={(event: ListScrollEvent) => {
@@ -204,11 +243,15 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         measure();
       }
       offset.current = native.contentOffset.y;
+      if (reflowing.current && !moving.current) return;
       const height = Math.max(0, native.layoutMeasurement.height - inset.current);
       onScroll?.(!inset.current ? event : { ...event, nativeEvent: { ...native, layoutMeasurement: { ...native.layoutMeasurement, height } } });
     }}
     onScrollBeginDrag={event => {
       if (settleFrame.current !== false) cancelScheduledAnimationFrame(settleFrame.current);
+      if (reflowFrame.current !== false) cancelScheduledAnimationFrame(reflowFrame.current);
+      reflowFrame.current = false;
+      reflowing.current = false;
       moving.current = true;
       props.onScrollBeginDrag?.(event);
     }}

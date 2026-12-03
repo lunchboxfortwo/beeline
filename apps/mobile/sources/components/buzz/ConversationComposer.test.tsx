@@ -74,8 +74,16 @@ for (const os of ['ios', 'android', 'web'] as const) {
     const capOffset = size * (os === 'web' ? 1 : settings.scale) * 0.004;
     expect(baseline).toBeCloseTo(capOffset + (os === 'web' ? 3 : 0));
     act(() => tree.update(draw('first\nsecond\nthird', 84)));
-    if (os === 'android') expect(input().props.box.height).toBe(84);
+    expect(input().props.box.height).toBeUndefined();
+    if (os === 'android') {
+      expect(input().props.centered).toBe(false);
+      expect(input().props.trimFontPadding).toBe(true);
+    }
     act(() => tree.update(draw('', 26)));
+    if (os === 'android') {
+      expect(input().props.centered).toBe(true);
+      expect(input().props.trimFontPadding).toBe(true);
+    }
     expect(input().props.translateY).toBe(baseline);
     expect(commits).toEqual(['mount', 'update', 'update']);
     act(() => tree.unmount());

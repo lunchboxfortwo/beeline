@@ -278,3 +278,68 @@ it('recycles the row host while clearing its disclosure and ignoring a late upda
   expect(mounts).toBe(1);
   expect(renderer!.root.findByType('disclosure').props.open).toBe(false);
 });
+
+it('follows host width/height rotation reflow without letting transient scrolls unpin, and cancels reflow on user drag', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 16));
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('older'), message('tail')]);
+  const onHostShrink = vi.fn();
+  const onScroll = vi.fn();
+  act(() => {
+    renderer = create(
+      <RoomSendList store={store} onHostShrink={onHostShrink} onScroll={onScroll} renderItem={() => null} />,
+    );
+  });
+  const list = renderer!.root.findByType('flash-list' as never);
+
+  // Initial landscape layout with keyboard inset.
+  act(() => {
+    list.props.onLayout({ nativeEvent: { layout: { width: 815, height: 176 } } });
+    list.props.onContentSizeChange(815, 1100);
+    list.props.onContentInsetChange({ bottom: 240 });
+  });
+  expect(onHostShrink).not.toHaveBeenCalled();
+
+  // Rotate landscape -> portrait: host height grows and width narrows.
+  act(() => {
+    list.props.onLayout({ nativeEvent: { layout: { width: 411, height: 567 } } });
+  });
+  expect(onHostShrink).toHaveBeenCalledTimes(1);
+
+  // Transient scroll fired mid-reflow must not escape and unpin the reader.
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 1100 }, contentSize: { height: 2400 }, layoutMeasurement: { height: 567 } },
+    });
+  });
+  expect(onScroll).not.toHaveBeenCalled();
+
+  // Content reflows taller and inset reconciles while reflowing: both re-trigger follow.
+  act(() => {
+    list.props.onContentSizeChange(411, 2400);
+    list.props.onContentInsetChange({ bottom: 287 });
+  });
+  expect(onHostShrink).toHaveBeenCalledTimes(3);
+
+  // After quiet frames settle, normal scroll events resume.
+  act(() => { vi.runAllTimers(); });
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 2120 }, contentSize: { height: 2400 }, layoutMeasurement: { height: 567 } },
+    });
+  });
+  expect(onScroll).toHaveBeenCalledTimes(1);
+
+  // A user drag cancels an active rotation reflow immediately.
+  onScroll.mockClear();
+  act(() => {
+    list.props.onLayout({ nativeEvent: { layout: { width: 815, height: 176 } } });
+    list.props.onScrollBeginDrag({ nativeEvent: {} });
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 400 }, contentSize: { height: 1100 }, layoutMeasurement: { height: 176 } },
+    });
+  });
+  expect(onScroll).toHaveBeenCalledTimes(1);
+});

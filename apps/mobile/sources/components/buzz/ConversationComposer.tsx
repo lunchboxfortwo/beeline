@@ -255,7 +255,6 @@ function ConversationComposerContent({
   // and cap height 700. Center the caps within the natural line fragment.
   const capOffset = em * (700 - 984 + 292) / 2000;
   const lineHeight = Platform.OS === 'android' ? em * 1.276 : body.lineHeight * fontScale;
-  const inputHeight = Platform.OS === 'android' ? Math.max(height, Math.ceil(lineHeight)) : height;
   const multiline = height > Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, Math.ceil(lineHeight));
   const webLineHeight = 20;
   const extraLeading = Platform.OS === 'web' ? COMPOSER_SINGLE_LINE_INPUT_HEIGHT - webLineHeight
@@ -472,13 +471,14 @@ function ConversationComposerContent({
             // starts the text span mid-line and Android's partial relayout then
             // drops the tag's line from the measured height on alternate keystrokes.
             line={Platform.OS === 'ios' ? 'type' : Platform.OS === 'android' ? 'unset' : webLineHeight}
-            centered={Platform.OS === 'android'}
+            centered={Platform.OS === 'android' && !multiline}
+            trimFontPadding={Platform.OS === 'android'}
             // Web sets the changing height on the element (growth loop note above).
-            // Native layout measures the wrapped placeholder at the actual field width.
+            // Native layout measures wrapped text and placeholders intrinsically at the
+            // field's current width so orientation changes never carry a stale height.
             box={{
               minHeight: COMPOSER_SINGLE_LINE_INPUT_HEIGHT,
               maxHeight: Platform.OS === 'android' ? maxHeight : COMPOSER_MAX_INPUT_HEIGHT,
-              height: Platform.OS === 'android' && value ? inputHeight : undefined,
             }}
             translateY={drawingOffset}
             // The input stays mounted under the listening line; its typed text

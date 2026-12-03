@@ -40,7 +40,7 @@ export { KeyboardBody } from './grammar';
  * face's glyph bounds (a number, web). `centered` drops Android's font padding
  * and centres the line; `hidden` lays it out of sight under another view.
  */
-type NativeTypeProps = { v?: Variant; line?: 'type' | 'unset' | number; color?: ColorToken; centered?: boolean };
+type NativeTypeProps = { v?: Variant; line?: 'type' | 'unset' | number; color?: ColorToken; centered?: boolean; trimFontPadding?: boolean };
 function nativeType({ v = 'body', line = 'type', color = 'ink' }: NativeTypeProps, textSize: TextSize, theme: Record<string, { val: string } | undefined>) {
     const type = typeStyle(v, textSize);
     return {
@@ -50,7 +50,7 @@ function nativeType({ v = 'body', line = 'type', color = 'ink' }: NativeTypeProp
         lineHeight: line === 'type' ? type.lineHeight : line === 'unset' ? undefined : line,
     };
 }
-export function NativeTypeInput({ v, line, color, centered = false, hidden = false, box, translateY = 0, ref, ...rest }:
+export function NativeTypeInput({ v, line, color, centered = false, trimFontPadding = false, hidden = false, box, translateY = 0, ref, ...rest }:
     Omit<Native.TextInputProps, 'style' | 'placeholderTextColor'> & NativeTypeProps & {
         ref?: React.Ref<Native.TextInput>; hidden?: boolean; translateY?: number;
         /** The field's own height bounds in points (it grows with its text). */
@@ -66,6 +66,7 @@ export function NativeTypeInput({ v, line, color, centered = false, hidden = fal
             style={[
                 nativeType({ v, line, color }, textSize, theme),
                 { minWidth: 0, paddingVertical: 0, textAlignVertical: 'top', outlineStyle: 'none', ...box } as unknown as Native.TextStyle,
+                trimFontPadding ? { includeFontPadding: false } : null,
                 centered ? { includeFontPadding: false, textAlignVertical: 'center' } : null,
                 { transform: [{ translateY }] },
                 hidden ? { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 } : null,
