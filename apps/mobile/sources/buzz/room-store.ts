@@ -1,9 +1,9 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { sameElementRefs, useStable } from './use-stable';
 import equal from 'fast-deep-equal';
-import type { ChatListView, RoomView, RoomViewAgentTurn, RoomViewMessage } from '@beeline/api-contract/phone';
+import type { ChatListView, RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
 import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
-import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_MESSAGE_LIMIT, ROOM_VIEW_TOOL_ROW_LIMIT } from '@beeline/api-contract/phone';
+import { ROOM_VIEW_MESSAGE_LIMIT, ROOM_VIEW_TOOL_ROW_LIMIT } from '@beeline/api-contract/phone';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { sharedChatLinkStore } from './chat-link-store';
 import { identityScope, useIdentityRecords } from './identity-records';
@@ -15,11 +15,13 @@ import {
   compareRows, orderedRows, prune, records, selectLatest, releaseEvictedRoom, rooms, surfaceListeners,
 } from './room-records';
 import { applyPageEdits, offerPages, readAt, selectPage, type RoomPageEdits } from './room-message-pages';
+import { emptyTurns, offerRoomTurns, replaceTurns, roomTurns, writeRoomTurn } from './room-turn-records';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 export {
   activeWatermarkScope, advanceRoomEpoch, clearRoomCoverageWatermark, isRoomPurged, readmitRoom,
   readRoomCoverageWatermark, recordRoomCoverageWatermark, roomEpoch, roomStoreKey, setActiveWatermarkScopeReader,
 } from './room-fence';
+export { offerRoomTurns, roomTurns, writeRoomTurn };
 
 /**
  * The one scoped Room store. Every per-Room record is keyed by
@@ -76,75 +78,6 @@ subscribeClientReset(() => {
   // during notification must see every room cleared before the account changes.
   for (const [, room] of previousRooms) notify(room);
 });
-
-/** A Room read replaces only turns it could see; a newer live delta survives it. */
-export function offerRoomTurns(scope: string | null, roomId: string, turns: readonly RoomViewAgentTurn[], stamp: number): void {
-  if (!scope) return;
-  const room = records(keyOf(scope, roomId));
-  if (replaceTurns(room, turns, stamp)) notify(room, false);
-}
-
-function replaceTurns(room: RoomRecords, turns: readonly RoomViewAgentTurn[], stamp: number): boolean {
-  const seen = new Set(turns.map((turn) => turn.agentPubkey));
-  let changed = false;
-  for (const [id, held] of room.turns) {
-    if (!seen.has(id) && held.stamp <= stamp) {
-      room.turns.delete(id);
-      room.turnSnapshot = undefined;
-      room.turnLifecycleSnapshot = undefined;
-      changed = true;
-    }
-  }
-  for (const turn of turns) {
-    const held = room.turns.get(turn.agentPubkey);
-    if (held?.row.version !== undefined && turn.version !== undefined) {
-      if (held.row.version > turn.version) continue;
-    } else if (held && (held.stamp > stamp || (stamp === 0 && held.row.requestId === turn.requestId &&
-      held.row.generationId === turn.generationId && held.row.status !== 'working' && turn.status === 'working'))) continue;
-    if (held && equal(held.row, turn)) {
-      held.stamp = Math.max(held.stamp, stamp);
-    } else {
-      storeTurn(room, turn, stamp);
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-function turnLifecycle({ createdAt: _eventTime, version: _sequence, ...lifecycle }: RoomViewAgentTurn) {
-  return lifecycle;
-}
-
-function storeTurn(room: RoomRecords, turn: RoomViewAgentTurn, stamp: number): void {
-  const previous = room.turns.get(turn.agentPubkey)?.row;
-  // Only a working heartbeat may advance the event time and version without
-  // changing the transcript. Compare every other DTO field, including future ones.
-  if (previous?.status !== 'working' || turn.status !== 'working' ||
-    !equal(turnLifecycle(previous), turnLifecycle(turn))) {
-    room.turnLifecycleSnapshot = undefined;
-  }
-  room.turnSnapshot = undefined;
-  room.turns.set(turn.agentPubkey, { row: turn, stamp });
-}
-
-export function writeRoomTurn(scope: string | null, roomId: string, turn: RoomViewAgentTurn): void {
-  if (!scope || isRoomPurged(keyOf(scope, roomId))) return;
-  const room = records(keyOf(scope, roomId));
-  const held = room.turns.get(turn.agentPubkey)?.row;
-  if (held?.version !== undefined && turn.version !== undefined && held.version > turn.version) return;
-  storeTurn(room, turn, nextSurfaceStamp());
-  notify(room, false);
-}
-
-const emptyTurns: readonly RoomViewAgentTurn[] = [];
-
-export function roomTurns(scope: string | null, roomId: string): readonly RoomViewAgentTurn[] {
-  const room = scope ? rooms.get(keyOf(scope, roomId)) : undefined;
-  if (!room?.turns.size) return emptyTurns;
-  return room.turnSnapshot ??= [...room.turns.values()].map(({ row }) => row)
-    .sort((a, b) => b.createdAt - a.createdAt || a.agentPubkey.localeCompare(b.agentPubkey))
-    .slice(0, ROOM_VIEW_AGENT_LIMIT);
-}
 
 function accept(
   room: RoomRecords, incoming: RoomViewMessage, shared: boolean, complete = true, listCopy = false,
@@ -305,10 +238,11 @@ export function writeDeckPreview(
     deckLatestByRoom.set(key, nextEntry);
     const tailCovers =
       room.tailIds.at(-1) === effectiveMessage.id &&
-      !room.incomplete.has(effectiveMessage.id) &&
-      isComplete;
+      Boolean(held) &&
+      !room.incomplete.has(effectiveMessage.id);
     const tailAhead = Boolean(tailLast && compareRows(tailLast, effectiveMessage) > 0);
     if (!tailCovers && !tailAhead) {
+      if (!room.tailNeedsCoverage) changed = true;
       room.tailNeedsCoverage = true;
     }
     if (held) {
@@ -401,6 +335,7 @@ export function offerRoomView(
   room.tailIds = ids;
 
   const deck = deckLatestByRoom.get(key);
+  const previousTailNeedsCoverage = room.tailNeedsCoverage;
   if (authoritative) {
     const coversDeck = !deck || room.tailIds.includes(deck.message.id) || stamp >= deck.stamp;
     if (coversDeck) {
@@ -422,6 +357,7 @@ export function offerRoomView(
   } else if (deck && !room.tailIds.includes(deck.message.id) && (!view.messages.length || compareRows(deck.message, view.messages.at(-1)!) > 0)) {
     room.tailNeedsCoverage = true;
   }
+  if (room.tailNeedsCoverage !== previousTailNeedsCoverage) changed = true;
 
   const toolIds = [...new Set([...(view.toolRows?.map(row => row.id) ?? []),
     ...room.toolIds.filter(id => (readAt.get(room.messages.get(id)!) ?? 0) > stamp)])];

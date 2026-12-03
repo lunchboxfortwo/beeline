@@ -85,3 +85,184 @@ it.skipIf(!executablePath)('windows both short and long transcripts, anchors pre
     await browser.close();
   }
 }, 30_000);
+
+it.skipIf(!executablePath)('keeps opened chats pinned to the tip through sliding, disjoint, and folded refreshes while preserving scrolled-up anchors (chat-open-tip-1)', async () => {
+  const bundle = await build({
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    resolveExtensions: ['.web.ts', '.ts', '.web.tsx', '.tsx', '.web.js', '.js', '.jsx', '.json'],
+    plugins: [{
+      name: 'stub-native',
+      setup(b) {
+        b.onResolve({ filter: /^(react-native|expo-|@react-navigation\/|tamagui|@shopify\/flash-list|@sentry\/|@\/ui\/grammar|@\/sync\/|@\/track\/)/ }, args => ({
+          path: args.path, namespace: 'stub',
+        }));
+        b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+          contents: "module.exports = new Proxy({ Platform: { OS: 'web' }, useFocusEffect: () => {}, router: {} }, { get: (t, k) => k in t ? t[k] : () => () => {} });",
+          loader: 'js',
+        }));
+      },
+    }],
+    stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+      import React, { useRef, useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { DesktopTranscriptWindow } from './sources/buzz/desktop-transcript-window';
+      import { useDesktopTranscriptScroll } from './sources/buzz/desktop-transcript-scroll';
+
+      type Row = { id: string; text: string; timestamp: number; isUser: boolean; height: number };
+      const makeRows = (start: number, count: number, height: number, prefix = 'm-'): Row[] =>
+        Array.from({ length: count }, (_, i) => ({
+          id: prefix + (start + i), text: prefix + (start + i), timestamp: start + i, isUser: false, height,
+        }));
+
+      function Harness() {
+        const [rows, setRows] = useState<Row[]>(() => makeRows(0, 50, 86));
+        const [beforeHeight, setBeforeHeight] = useState(16);
+        const [loadingEarlier, setLoadingEarlier] = useState(false);
+        const rowsRef = useRef(rows);
+        rowsRef.current = rows;
+        const byId = new Map(rows.map(r => [r.id, r]));
+        const olderCalls = useRef(0);
+        const scroll = useDesktopTranscriptScroll({
+          decodedId: 'room-1', enabled: true, transcriptMessages: rows, transcriptMessagesRef: rowsRef,
+          transcriptHostIdsRef: { current: new Map() }, voiceCallId: null, tailPinThreshold: 32,
+          observeTailPinned() {}, rowForKey: k => byId.get(k), observeVisibleTranscriptMessages() {},
+          notification: { messageAnchorId: '', jumpToTranscriptMessage() {} },
+          history: {
+            hasAuthoritativeRead: true, roomClient: {}, cacheViewerPubkey: 'viewer',
+            roomSurface: { room: { id: 'room-1' } }, loadLatestTranscriptMessages() {},
+            loadOlderTranscriptMessages: () => { olderCalls.current += 1; },
+          },
+        });
+        Object.assign(window, {
+          setRows, setBeforeHeight, setLoadingEarlier,
+          makeRows,
+          growRow: (id: string, height: number) => {
+            const el = document.querySelector('[data-row-id="' + id + '"] > div') as HTMLElement | null;
+            if (el) el.style.height = height + 'px';
+          },
+          setHeaderDomHeight: (height: number) => {
+            const el = document.querySelector('[data-test-header]') as HTMLElement | null;
+            if (el) el.style.height = height + 'px';
+          },
+          getState: () => {
+            const vp = scroll.viewport.current!;
+            return {
+              scrollTop: Math.round(vp.scrollTop),
+              gap: Math.round(vp.scrollHeight - vp.clientHeight - vp.scrollTop),
+              pinned: scroll.controller.isPinnedToTail(),
+              olderCalls: olderCalls.current,
+            };
+          },
+        });
+        return (
+          <main data-desktop-transcript="" ref={scroll.viewport} onScroll={scroll.handleScroll} style={{ overflow: 'auto', overflowAnchor: 'none', height: 600, width: 720 }}>
+            <DesktopTranscriptWindow
+              ids={rows.map(r => r.id)}
+              bindings={scroll.windowBindings}
+              before={<>
+                <div data-test-header="" style={{ height: beforeHeight }} />
+                {loadingEarlier ? <div data-loading-earlier="" style={{ height: 28 }}>Loading earlier messages…</div> : null}
+              </>}
+              render={id => {
+                const r = byId.get(id)!;
+                return <div data-row-id={id} style={{ paddingBottom: 10 }}><div style={{ height: r.height }}>{r.text}</div></div>;
+              }}
+            />
+          </main>
+        );
+      }
+      createRoot(document.getElementById('root')!).render(<Harness />);
+    ` },
+  });
+  const browser = await chromium.launch({ executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    await page.setContent('<div id="root"></div>');
+    await page.addStyleTag({ path: 'sources/theme.css' });
+    await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
+    await page.locator('[data-row-id]').first().waitFor();
+    const state = () => page.evaluate(() => (window as any).getState() as { scrollTop: number; gap: number; pinned: boolean; olderCalls: number });
+    await expect.poll(async () => (await state()).gap).toBeLessThan(2);
+
+    // 1. Overlapping sliding tail (same count 50 -> 50) + async row growth via directDomUpdates
+    await page.evaluate(() => (window as any).setRows((window as any).makeRows(5, 50, 86)));
+    await expect.poll(async () => (await state()).gap).toBeLessThan(2);
+    await page.evaluate(() => { for (let i = 50; i <= 54; i++) (window as any).growRow('m-' + i, 210); });
+    await expect.poll(async () => (await state()).gap).toBeLessThan(2);
+    expect((await state()).pinned).toBe(true);
+    expect((await state()).olderCalls).toBe(0);
+    const newestBox = await page.locator('[data-row-id="m-54"]').boundingBox();
+    const vpBox = await page.locator('main').boundingBox();
+    expect(newestBox!.y + newestBox!.height).toBeLessThanOrEqual(vpBox!.y + vpBox!.height + 2);
+
+    // 2. Disjoint stale cache: short -> tall, then tall -> short
+    await page.evaluate(() => (window as any).setRows((window as any).makeRows(100, 50, 220)));
+    await expect.poll(async () => (await state()).gap).toBeLessThan(2);
+    expect((await state()).pinned).toBe(true);
+    await page.evaluate(() => (window as any).setRows((window as any).makeRows(200, 50, 56)));
+    await expect.poll(async () => (await state()).gap).toBeLessThan(2);
+    expect((await state()).pinned).toBe(true);
+
+    // 3. Folded / fewer rows with new tail key (50 -> 48), plus header grow/shrink while pinned
+    await page.evaluate(() => (window as any).setRows((window as any).makeRows(202, 48, 120)));
+    await expect.poll(async () => (await state()).gap).toBeLessThan(2);
+    expect((await state()).pinned).toBe(true);
+    expect((await state()).olderCalls).toBe(0);
+    await page.evaluate(() => (window as any).setBeforeHeight(116));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect((await state()).gap).toBeLessThan(2);
+    expect((await state()).pinned).toBe(true);
+    await page.evaluate(() => (window as any).setBeforeHeight(16));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect((await state()).gap).toBeLessThan(2);
+    expect((await state()).pinned).toBe(true);
+
+    // 4. Reader scrolls up via overlay scrollbar (scrollTop decreases without wheel/scrollend):
+    //    must unpin, stay anchored when tail slides or header resizes (with overflow-anchor: none),
+    //    and load older history when reaching top.
+    await page.evaluate(() => {
+      const vp = document.querySelector('main')!;
+      vp.scrollTop = Math.max(0, vp.scrollTop - 1500);
+    });
+    await expect.poll(async () => (await state()).pinned).toBe(false);
+    const anchor = page.locator('[data-row-id="m-235"]');
+    const beforeTop = Math.round((await anchor.boundingBox())!.y);
+    await page.evaluate(() => (window as any).setRows((window as any).makeRows(205, 50, 120)));
+    await page.waitForTimeout(80);
+    expect((await state()).pinned).toBe(false);
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+
+    // Header height grow/shrink (both React re-render and async DOM resize) preserves visible row position.
+    await page.evaluate(() => (window as any).setBeforeHeight(116));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+    await page.evaluate(() => (window as any).setHeaderDomHeight(216));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+    await page.evaluate(() => (window as any).setHeaderDomHeight(16));
+    await page.evaluate(() => (window as any).setBeforeHeight(16));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+
+    // Loading-earlier line appearing and disappearing preserves visible row position both mid-list and near top.
+    await page.evaluate(() => (window as any).setLoadingEarlier(true));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+    await page.evaluate(() => (window as any).setLoadingEarlier(false));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+
+    await page.evaluate(() => { document.querySelector('main')!.scrollTop = 16; });
+    await expect.poll(async () => (await state()).olderCalls).toBeGreaterThan(0);
+    const nearTopAnchor = page.locator('[data-row-id="m-206"]');
+    const nearTopBefore = Math.round((await nearTopAnchor.boundingBox())!.y);
+    await page.evaluate(() => (window as any).setLoadingEarlier(true));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await nearTopAnchor.boundingBox())!.y)).toBe(nearTopBefore);
+    await page.evaluate(() => (window as any).setLoadingEarlier(false));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await nearTopAnchor.boundingBox())!.y)).toBe(nearTopBefore);
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
