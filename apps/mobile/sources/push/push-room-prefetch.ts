@@ -15,7 +15,7 @@ import { recordRoomCoverageWatermark } from '@/buzz/room-store';
 import { hydrateRoomVisitFromDisk, prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 
-type OpeningRead = { view: RoomView; readStamp: number };
+type OpeningRead = { view: RoomView; readStamp: number; freshNetworkRead?: boolean };
 
 type PendingRoom = {
   responseId: string;
@@ -44,7 +44,11 @@ export async function fetchOpeningRoom(
   const address = surfaceAddress(origin, pubkey, `/room/${roomId}`);
   const scope = identityScope(origin, pubkey);
   const generation = clientResetGeneration();
-  const view = await mobileSurfaceCache.fetch(address, isRoomView, request, (response, stamp) => {
+  let startedNetworkRead = false;
+  const view = await mobileSurfaceCache.fetch(address, isRoomView, () => {
+    startedNetworkRead = true;
+    return request();
+  }, (response, stamp) => {
     if (response.room.id !== roomId || response.viewer.identity.pubkey !== pubkey)
       throw new Error('The opening response belongs to another Room or viewer.');
     const current = peekBuzzViewerContext();
@@ -59,7 +63,7 @@ export async function fetchOpeningRoom(
   });
   if (!view || generation !== clientResetGeneration() || mobileSurfaceCache.isRemoved(address))
     throw new Error('The opening Room is no longer current.');
-  return { view, readStamp: mobileSurfaceCache.stampOf(address) ?? 0 };
+  return { view, readStamp: mobileSurfaceCache.stampOf(address) ?? 0, freshNetworkRead: startedNetworkRead };
 }
 
 /** Start the push or tap's single Room read immediately without waiting for paint. */
@@ -90,7 +94,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
     if (!address || !pubkey || generation !== clientResetGeneration())
       throw new Error('The opening Room has no current viewer.');
     if (received && cached?.coverageWatermark)
-      return { view: cached, readStamp: mobileSurfaceCache.stampOf(address) ?? 0 };
+      return { view: cached, readStamp: mobileSurfaceCache.stampOf(address) ?? 0, freshNetworkRead: false };
     const hydrate = cached ? undefined : () => {
       if (generation === clientResetGeneration() && !mobileSurfaceCache.isRemoved(address))
         void hydrateRoomVisitFromDisk(config.monolithUrl, pubkey, roomId).catch(() => undefined);

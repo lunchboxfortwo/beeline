@@ -654,10 +654,12 @@ export function useRoomSurfaceSubscription({
             const cleanMatchesTarget = !activeTarget || roomViewHasMessage(cleanOpening, channelId, activeTarget);
             openedFromWatermark = Boolean(opening && cleanOpening && cleanMatchesTarget);
             const held = opening && cleanOpening && cleanMatchesTarget
-              ? { view: cleanOpening, readStamp: mobileSurfaceCache.stampOf(address) ?? 0 }
+              ? { view: cleanOpening, readStamp: mobileSurfaceCache.stampOf(address) ?? 0, freshNetworkRead: false }
               : null;
-            const { view, readStamp: effectiveReadStamp } = await (prefetched ?? held ??
-              fetchOpeningRoom(relayUrl, identity.publicKey, channelId, () => nextRoomClient.room(channelId, visit ?? null, () => { void restore().catch(() => undefined); }, true)));
+            const fetchFresh = () => fetchOpeningRoom(relayUrl, identity.publicKey, channelId, () => nextRoomClient.room(channelId, visit ?? null, () => { void restore().catch(() => undefined); }, true));
+            const { view, readStamp: effectiveReadStamp } = await destinationReads.readForDestination({
+              startedKey, activeTarget, initial: () => prefetched ?? (held ? Promise.resolve(held) : fetchFresh()), fetchFresh,
+            });
             const cutoff = purgeCutoff(roomStoreKey(scope, channelId));
             if (mobileSurfaceCache.isRemoved(address) || (cutoff && effectiveReadStamp <= cutoff)) return;
             logLiveTrace('room-read-end', traces);

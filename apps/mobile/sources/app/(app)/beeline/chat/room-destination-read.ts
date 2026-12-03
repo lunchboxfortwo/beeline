@@ -183,6 +183,31 @@ export function useRoomDestinationReadState(
       };
       return {
         beginRead: (opening: boolean) => coordinator.beginRead(latestRef.current, opening),
+        async readForDestination<
+          T extends { view: RoomView; readStamp: number; freshNetworkRead?: boolean },
+        >({
+          startedKey,
+          activeTarget,
+          initial,
+          fetchFresh,
+        }: {
+          startedKey: string | null;
+          activeTarget: string | undefined;
+          initial: () => Promise<T>;
+          fetchFresh: () => Promise<T>;
+        }): Promise<T> {
+          let result = await initial();
+          while (
+            options.isCurrentVisit() &&
+            activeTarget &&
+            latestRef.current.key === startedKey &&
+            result.freshNetworkRead !== true &&
+            !roomViewHasMessage(result.view, channelId, activeTarget)
+          ) {
+            result = await fetchFresh();
+          }
+          return result;
+        },
         finishRead: (startedKey: string | null) => coordinator.finishRead(startedKey, options.isCancelled()),
         consumePending: () => coordinator.consumePending({
           latest: latestRef.current,

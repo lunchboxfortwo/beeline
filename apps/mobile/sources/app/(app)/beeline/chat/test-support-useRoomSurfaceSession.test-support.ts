@@ -298,6 +298,7 @@ vi.mock('@/buzz/surface-storage', async () => {
   roomSurfaceRecords.subscribe(() => controls.cacheListeners.forEach(listener => listener()));
   const { identityScope } = await import('@/buzz/identity-records');
   let latestStamp = 0;
+  const inFlightFetches = new Map<string, Promise<RoomView>>();
   const cached = () => {
     if (!controls.cached) return null;
     const scope = identityScope('https://relay.test', controls.viewerPubkey ?? 'viewer');
@@ -313,15 +314,27 @@ vi.mock('@/buzz/surface-storage', async () => {
   return ({
   restoreStoredSurface: (path: string) => path.startsWith('/room/') ? controls.cached : null,
   mobileSurfaceCache: {
-    fetch: async (_address: unknown, _guard: unknown, request: () => Promise<RoomView>,
+    fetch: (address: string | { endpoint?: string }, _guard: unknown, request: () => Promise<RoomView>,
       prepare: (view: RoomView, stamp: number) => RoomView) => {
-      const stamp = nextSurfaceStamp();
-      const view = prepare(await request(), stamp);
-      latestStamp = stamp;
-      controls.cached = view;
-      controls.cacheListeners.forEach(listener => listener());
-      return view;
+      const key = typeof address === 'string' ? address : (address.endpoint ?? '');
+      const existing = inFlightFetches.get(key);
+      if (existing) return existing;
+      const pending = (async () => {
+        const stamp = nextSurfaceStamp();
+        const view = prepare(await request(), stamp);
+        latestStamp = stamp;
+        controls.cached = view;
+        controls.cacheListeners.forEach(listener => listener());
+        return view;
+      })();
+      inFlightFetches.set(key, pending);
+      void pending.then(
+        () => { if (inFlightFetches.get(key) === pending) inFlightFetches.delete(key); },
+        () => { if (inFlightFetches.get(key) === pending) inFlightFetches.delete(key); },
+      );
+      return pending;
     },
+    clearInFlight: () => { inFlightFetches.clear(); },
     storeDecoded: (_address: unknown, view: RoomView, _guard: unknown, stamp: number) => {
       controls.cached = view;
       latestStamp = stamp;
@@ -610,6 +623,7 @@ beforeEach(() => {
   controls.interactionTasks.clear();
   controls.surfaceRenders = 0;
   controls.cached = null;
+  (mobileSurfaceCache as unknown as { clearInFlight?: () => void }).clearInFlight?.();
   controls.hotViewer = false;
   controls.cacheListeners.clear();
   controls.viewerRead = null;
