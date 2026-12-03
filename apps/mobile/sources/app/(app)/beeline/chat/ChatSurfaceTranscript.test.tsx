@@ -82,11 +82,9 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
         notificationResponseId: undefined,
         notificationMessageId: undefined,
         notificationTarget: undefined,
-        jumpToTranscriptMessage: history.jumpTo,
         raiseSourceLandingFlash: noop,
       },
       history: {
-        loadLatestTranscriptMessages: noop,
         roomClient: client,
         cacheViewerPubkey: 'reader',
         roomSurface: { room: { id: 'room' } },
@@ -144,15 +142,12 @@ it('opens an unread room at the tail', () => {
       firstRenderRows: 16,
       notification: {
         messageAnchorId: '',
-        endTranscriptJump: noop,
         notificationResponseId: undefined,
         notificationMessageId: undefined,
         notificationTarget: undefined,
-        jumpToTranscriptMessage: noop,
         raiseSourceLandingFlash: noop,
       },
       history: {
-        loadLatestTranscriptMessages: noop,
         roomClient: null,
         cacheViewerPubkey: 'reader',
         roomSurface: { room: { id: 'room-unread' } },

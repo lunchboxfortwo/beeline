@@ -5,7 +5,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { visibleLiveOverlays } from '@beeline/api-contract/helper-overlay';
 import { mobileSurfaceCache } from '@/buzz/surface-storage';
+import * as runtimeConfig from '@/buzz/runtime-config';
+import * as roomViewClient from '@/sync/transport/room-view-client';
 import { RoomViewHttpError } from '@/sync/transport/room-view-client';
+import { prefetchPushRoom } from '@/push/push-room-prefetch';
 import type { NostrEvent } from '@beeline/nostr';
 import type { RoomView } from '@beeline/api-contract/phone';
 import { type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
@@ -570,6 +573,259 @@ describe('useRoomSurfaceSession', () => {
     expect(current.hydrationError).toBe('This request was refused.');
     await act(async () => renderer.unmount());
   });
+
+  it('refreshes a warm room for each new notification target and gates destinationReadSettled until that read settles', async () => {
+    const msg = (id: string, createdAt: number) => ({
+      id,
+      text: `Message ${id}`,
+      createdAt,
+      presentation: 'message' as const,
+      author: { pubkey: 'agent-a', kind: 'agent' as const, name: 'Crayon' },
+    });
+    const m1 = msg('a'.repeat(64), 10);
+    const m2 = msg('b'.repeat(64), 20);
+    const m3 = msg('c'.repeat(64), 30);
+    const m4 = msg('d'.repeat(64), 40);
+    let current!: UseRoomSurfaceSessionResult;
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        React.createElement(Harness, {
+          channelId: 'room-a',
+          capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+        }),
+      );
+    });
+    await flushEffects();
+    await act(async () => controls.responses[0]!.apply({ ...roomView('room-a'), messages: [m1, m2] }));
+    await flushEffects();
+    expect(current.hasAuthoritativeRead).toBe(true);
+    expect(current.openingReadSettled).toBe(true);
+    expect(current.destinationReadSettled).toBe(true);
+    const readsAfterOpen = controls.roomReads;
+
+    // Warm-session notification #1 arrives for brand-new message m3 while room is still mounted & focused.
+    await act(async () => {
+      renderer.update(
+        React.createElement(Harness, {
+          channelId: 'room-a',
+          targetMessageId: m3.id,
+          notificationResponseId: 'tap-1',
+          capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+        }),
+      );
+    });
+    expect(current.destinationReadSettled).toBe(false);
+    expect(controls.roomReads).toBe(readsAfterOpen + 1);
+
+    await act(async () => controls.responses[0]!.apply({ ...roomView('room-a'), messages: [m1, m2, m3] }));
+    await flushEffects();
+    expect(current.destinationReadSettled).toBe(true);
+    expect(current.roomSurface?.messages.map((row) => row.id)).toContain(m3.id);
+
+    // Consecutive warm-session notification #2 arrives for m4 on the same mounted room.
+    await act(async () => {
+      renderer.update(
+        React.createElement(Harness, {
+          channelId: 'room-a',
+          targetMessageId: m4.id,
+          notificationResponseId: 'tap-2',
+          capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+        }),
+      );
+    });
+    expect(current.destinationReadSettled).toBe(false);
+    expect(controls.roomReads).toBe(readsAfterOpen + 2);
+
+    await act(async () => controls.responses[0]!.apply({ ...roomView('room-a'), messages: [m1, m2, m3, m4] }));
+    await flushEffects();
+    expect(current.destinationReadSettled).toBe(true);
+    expect(current.roomSurface?.messages.map((row) => row.id)).toContain(m4.id);
+
+    // Tap targeting a message already in the authoritative room tail needs no duplicate network read.
+    const readsBeforeExisting = controls.roomReads;
+    await act(async () => {
+      renderer.update(
+        React.createElement(Harness, {
+          channelId: 'room-a',
+          targetMessageId: m1.id,
+          notificationResponseId: 'tap-existing',
+          capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+        }),
+      );
+    });
+    await flushEffects();
+    expect(current.destinationReadSettled).toBe(true);
+    expect(controls.roomReads).toBe(readsBeforeExisting);
+
+    // Offline / failed destination read still settles cleanly without deadlocking.
+    const mOffline = 'e'.repeat(64);
+    await act(async () => {
+      renderer.update(
+        React.createElement(Harness, {
+          channelId: 'room-a',
+          targetMessageId: mOffline,
+          notificationResponseId: 'tap-offline',
+          capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+        }),
+      );
+    });
+    expect(current.destinationReadSettled).toBe(false);
+    expect(controls.roomReads).toBe(readsBeforeExisting + 1);
+    await act(async () => controls.responses[0]!.error(new TypeError('Network request failed')));
+    await flushEffects();
+    expect(current.destinationReadSettled).toBe(true);
+
+    await act(async () => renderer.unmount());
+  });
+
+  it('satisfies cold-open notification destination with the single opening read', async () => {
+    const targetId = 'f'.repeat(64);
+    let current!: UseRoomSurfaceSessionResult;
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        React.createElement(Harness, {
+          channelId: 'room-cold',
+          targetMessageId: targetId,
+          notificationResponseId: 'tap-cold',
+          capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+        }),
+      );
+    });
+    await flushEffects();
+    expect(controls.roomReads).toBe(1);
+    expect(current.destinationReadSettled).toBe(false);
+
+    await act(async () =>
+      controls.responses[0]!.apply({
+        ...roomView('room-cold'),
+        messages: [
+          {
+            id: targetId,
+            text: 'Fresh cold message',
+            createdAt: 100,
+            presentation: 'message',
+            author: { pubkey: 'agent-a', kind: 'agent', name: 'Crayon' },
+          },
+        ],
+      }),
+    );
+    await flushEffects();
+    expect(controls.roomReads).toBe(1);
+    expect(current.destinationReadSettled).toBe(true);
+    await act(async () => renderer.unmount());
+  });
+
+  it.each(['resolve', 'reject', 'terminal-reject'] as const)(
+    'requires a fresh read started for the second tap when its coalesced first read ends in %s',
+    async (firstOutcome) => {
+      const msg = (id: string, createdAt: number) => ({
+        id,
+        text: `Message ${id}`,
+        createdAt,
+        presentation: 'message' as const,
+        author: { pubkey: 'agent-a', kind: 'agent' as const, name: 'Crayon' },
+      });
+      const m1 = msg('1'.repeat(64), 10);
+      const m2 = msg('2'.repeat(64), 20);
+      const m3 = msg('3'.repeat(64), 30);
+      const m4 = msg('4'.repeat(64), 40);
+      const configSpy = vi.spyOn(runtimeConfig, 'getBuzzRuntimeConfig').mockReturnValue({
+        monolithUrl: 'https://relay.test',
+        relayUrl: 'https://relay.test',
+      });
+      let resolveFirstPrefetch!: (view: RoomView) => void;
+      let rejectFirstPrefetch!: (error: unknown) => void;
+      const pushedRead = vi.spyOn(roomViewClient, 'readPushedMonolithRoom').mockImplementation(
+        () => new Promise<RoomView>((resolve, reject) => {
+          resolveFirstPrefetch = resolve;
+          rejectFirstPrefetch = reject;
+        }),
+      );
+      controls.hotViewer = true;
+      let current!: UseRoomSurfaceSessionResult;
+      let renderer!: ReactTestRenderer;
+      try {
+        await act(async () => {
+          renderer = create(
+            React.createElement(Harness, {
+              channelId: 'room-a',
+              capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+            }),
+          );
+        });
+        await flushEffects();
+        await act(async () => controls.responses[0]!.apply({ ...roomView('room-a'), messages: [m1, m2] }));
+        await flushEffects();
+        expect(current.destinationReadSettled).toBe(true);
+        const readsBeforeTaps = controls.roomReads;
+
+        // Tap #1 prefetches and holds its network response open while mounted room updates to m3.
+        prefetchPushRoom('tap-1', 'room-a', m3.id);
+        await act(async () => {
+          renderer.update(
+            React.createElement(Harness, {
+              channelId: 'room-a',
+              targetMessageId: m3.id,
+              notificationResponseId: 'tap-1',
+              capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+            }),
+          );
+        });
+        await flushEffects();
+        expect(pushedRead).toHaveBeenCalledTimes(1);
+        expect(current.destinationReadSettled).toBe(false);
+
+        // Tap #2 arrives while Tap #1's read is still held open: mobileSurfaceCache.fetch coalesces
+        // tap-2's prefetch onto Tap #1's in-flight promise.
+        prefetchPushRoom('tap-2', 'room-a', m4.id);
+        await act(async () => {
+          renderer.update(
+            React.createElement(Harness, {
+              channelId: 'room-a',
+              targetMessageId: m4.id,
+              notificationResponseId: 'tap-2',
+              capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+            }),
+          );
+        });
+        await flushEffects();
+        expect(pushedRead).toHaveBeenCalledTimes(1);
+        expect(current.destinationReadSettled).toBe(false);
+
+        // Hold ends for Tap #1 (resolving without m4, rejecting retryably, or refusing terminally).
+        await act(async () => {
+          if (firstOutcome === 'resolve') {
+            resolveFirstPrefetch({ ...roomView('room-a'), messages: [m1, m2, m3] });
+          } else if (firstOutcome === 'reject') {
+            rejectFirstPrefetch(new TypeError('Network request failed'));
+          } else {
+            rejectFirstPrefetch(new RoomViewHttpError(403, 'access_denied'));
+          }
+        });
+        await flushEffects();
+        if (firstOutcome === 'terminal-reject') {
+          expect(controls.roomReads).toBe(readsBeforeTaps);
+          expect(current.destinationReadSettled).toBe(true);
+          expect(current.roomSurface).toBeNull();
+          return;
+        }
+        expect(current.destinationReadSettled).toBe(false);
+        expect(controls.roomReads).toBe(readsBeforeTaps + 1);
+
+        // Fresh read for Tap #2 returns m4 -> settles cleanly with m4 present.
+        await act(async () => controls.responses[0]!.apply({ ...roomView('room-a'), messages: [m1, m2, m3, m4] }));
+        await flushEffects();
+        expect(current.destinationReadSettled).toBe(true);
+        expect(current.roomSurface?.messages.map((row) => row.id)).toContain(m4.id);
+      } finally {
+        configSpy.mockRestore();
+        pushedRead.mockRestore();
+        if (renderer) await act(async () => renderer.unmount());
+      }
+    },
+  );
 });
 describe('Room history follows live row changes', () => {
 const scope3 = fixtureScope3();

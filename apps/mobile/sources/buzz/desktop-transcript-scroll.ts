@@ -43,14 +43,19 @@ export function useDesktopTranscriptScroll(opts: SharedTranscriptScrollOptions &
       return item ? [{ item, key, isViewable: true } as ViewToken<ChatDisplayMessage>] : [];
     }) });
   }, []);
-  const { history, decodedId, enabled, tailPinThreshold } = opts;
+  const { decodedId, enabled, tailPinThreshold } = opts;
   const onProgrammaticScroll = useCallback((target: number) => {
     const node = viewport.current;
     const maxScroll = node ? Math.max(0, node.scrollHeight - node.clientHeight) : target;
     peakScrollTop.current = Math.min(target, maxScroll);
   }, []);
   const onSize = useCallback((force = false) => {
-    if (latest.current.notification.messageAnchorId && !handled.current && !latest.current.externalHandledNotificationAnchorRef?.current) return;
+    const anchor = latest.current.notification.messageAnchorId;
+    if (anchor) {
+      const pendingKey = `${latest.current.notification.notificationResponseId ?? anchor}:${anchor}`;
+      const activeHandled = latest.current.externalHandledNotificationAnchorRef?.current ?? handled.current;
+      if (activeHandled !== pendingKey) return;
+    }
     const node = viewport.current;
     if (!node?.clientHeight) return;
     const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
@@ -71,8 +76,8 @@ export function useDesktopTranscriptScroll(opts: SharedTranscriptScrollOptions &
   }, [controller, enabled, opts.transcriptMessages]);
   useTranscriptNotificationJump(opts, controller, opts.externalHandledNotificationAnchorRef ?? handled);
   useEffect(() => {
-    if (enabled && opts.voiceCallId && controller.enterCall()) history.loadLatestTranscriptMessages();
-  }, [controller, enabled, opts.voiceCallId, history.loadLatestTranscriptMessages]);
+    if (enabled && opts.voiceCallId) controller.enterCall();
+  }, [controller, enabled, opts.voiceCallId]);
   const handleScroll = useCallback((event: { currentTarget: HTMLElement }) => {
     const node = event.currentTarget;
     const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);

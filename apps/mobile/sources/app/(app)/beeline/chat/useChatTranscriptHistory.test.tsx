@@ -53,11 +53,8 @@ vi.mock('@/buzz/room-message-store', async (importOriginal) => {
       },
       loadOlder: fixture.noop,
       loadNewer: fixture.noop,
-      loadLatest: fixture.noop,
       fill: fixture.noop,
       revealThrough: fixture.noop,
-      jumpTo: fixture.noop,
-      endJump: fixture.noop,
       reset: fixture.noop,
       ...fixture.storeOverrides,
     }),
@@ -394,7 +391,6 @@ it.each(['drag', 'wheel', 'chevron'] as const)('reports the durable tail on inte
     win.observePhoneTailOffset(80);
     win.scrollController.userScrollEnded();
     win.observePhoneTailOffset(0);
-    win.closeMessageContext();
     expect(advanceReadCursor).not.toHaveBeenCalled();
     win.observePhoneTailOffset(80);
     if (input === 'chevron') win.landAtNewestMessage();
