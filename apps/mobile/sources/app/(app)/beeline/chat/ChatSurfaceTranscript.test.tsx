@@ -14,14 +14,10 @@ import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
 
 vi.mock('react-native', () => ({ View: 'View', FlatList: 'FlatList', Platform: { OS: 'android' } }));
 vi.mock('tamagui', () => ({ YStack: 'YStack' }));
-vi.mock('@/ui/grammar', async () => {
-  const { createElement } = await import('react');
-  return {
-    KeyboardChatControls: 'KeyboardChatControls',
-    DesktopScroll: 'DesktopScroll',
-    ListPad: ({ list, x: _x, y: _y, emptyGrow: _grow, ...rest }: any) => createElement(list, rest),
-  };
-});
+vi.mock('@/ui/grammar', () => ({
+  KeyboardChatControls: 'KeyboardChatControls',
+  DesktopScroll: 'DesktopScroll',
+}));
 vi.mock('@/buzz/activity-timeline', () => ({ buildTurnActivity: vi.fn() }));
 vi.mock('@/components/buzz/ConversationComposer', () => ({ COMPOSER_MAX_INPUT_HEIGHT: 100, COMPOSER_SINGLE_LINE_INPUT_HEIGHT: 40 }));
 vi.mock('@/buzz/room-send-list', () => ({ RoomSendList: 'RoomSendList' }));
@@ -232,21 +228,21 @@ it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHe
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   const empty = renderer.root.findByType('RoomSendList').props;
   expect(empty.inverted).toBeUndefined();
-  expect(empty.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
+  expect(empty.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(empty.headAligned).toBe(true);
   expect(empty.ListHeaderComponent).toBeTruthy();
   act(() => renderer.update(<ChatSurfaceTranscript {...props} hasTranscriptMessages />));
   const one = renderer.root.findByType('RoomSendList').props;
   expect(one.inverted).toBeUndefined();
-  expect(one.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
+  expect(one.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(one.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} hasTranscriptMessages />));
   const two = renderer.root.findByType('RoomSendList').props;
   expect(two.inverted).toBeUndefined();
-  expect(two.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
+  expect(two.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(two.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
-  expect(renderer.root.findByType('RoomSendList').props.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
+  expect(renderer.root.findByType('RoomSendList').props.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);
 });
 

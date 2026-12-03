@@ -12,7 +12,7 @@ import type { TranscriptPositions } from '@/buzz/transcript-positions';
 import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
-import { KeyboardChatControls, DesktopScroll, ListPad } from '@/ui/grammar';
+import { KeyboardChatControls, DesktopScroll } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
@@ -202,18 +202,10 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   </YStack>
                 </DesktopScroll>
               ) : (
-                <ListPad
-                  list={RoomSendList}
+                <RoomSendList
                   keyboardOffset={keyboardOffset}
                   keyboardPinThreshold={TAIL_PIN_THRESHOLD}
-                  x="4"
-                  y="4"
-                  // Chronological bottom-anchored list (`RoomSendList` maps
-                  // `top` to the visual tail padding at the bottom while
-                  // keeping `y="4"` as the consistent visual head gutter
-                  // before both empty and filled transcripts).
-                  top={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
-                  emptyGrow
+                  tailPadding={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
                   headAligned={Boolean(leadBlock)}
                   store={transcriptStore}
                   landing={landing}

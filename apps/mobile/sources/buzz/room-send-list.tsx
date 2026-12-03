@@ -1,12 +1,12 @@
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Keyboard, View, Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
+import { Keyboard, Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
+import { YStack } from 'tamagui';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
 import { useStore } from 'zustand';
 import { AndroidChatScrollView } from '@/ui/grammar-chat-keyboard';
-import { Btn, HEIGHT, T, ContainedList } from '@/ui/grammar';
+import { Btn, HEIGHT, T, ContainedList, STEP } from '@/ui/grammar';
 import { scheduleAnimationFrame, cancelScheduledAnimationFrame } from './host-scheduler';
-import { normalizeContentContainerStyle } from './room-send-list-layout';
 import type { TranscriptLanding } from './transcript-landing';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
@@ -34,10 +34,11 @@ type RenderItemFn = (info: {
   item: ChatDisplayMessage;
 }) => React.ReactElement | null;
 
-type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableItemsChanged' | 'onScroll'> & {
+type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableItemsChanged' | 'onScroll' | 'contentContainerStyle'> & {
   store: RoomTranscriptStore;
   renderItem: RenderItemFn;
   headAligned?: boolean;
+  tailPadding?: number;
   landing?: TranscriptLanding | null;
   keyboardOffset?: number;
   keyboardPinThreshold?: number;
@@ -60,14 +61,13 @@ export const TranscriptCell = memo(function TranscriptCell({ store, rowId, rende
 
 export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSendList({
   store, renderItem, headAligned = false, keyboardOffset, keyboardPinThreshold = 24,
-  landing, contentContainerStyle, onScroll, onViewableItemsChanged, onVisibleHeightChange,
-  onLayout, onContentSizeChange, loadEarlier, onHostShrink, isLandingHeld, ListFooterComponent, ListHeaderComponent, ...props
+  landing, tailPadding = STEP['4'], onScroll, onViewableItemsChanged, onVisibleHeightChange,
+  loadEarlier, onHostShrink, isLandingHeld, ListFooterComponent, ListHeaderComponent, ...props
 }, ref) {
   const list = useRef<FlashListRef<string>>(null);
   const ids = useStore(store, state => state.orderedIds);
-  const { container, isHeadAligned, tailPad } = normalizeContentContainerStyle(contentContainerStyle, headAligned, !ids.length);
   const [footerHeight, setFooterHeight] = useState(0);
-  const trailingOffset = tailPad + (ListFooterComponent ? footerHeight : 0);
+  const trailingOffset = tailPadding + (ListFooterComponent ? footerHeight : 0);
   const hostHeight = useRef(0);
   const contentHeight = useRef(0);
   const [short, setShort] = useState(false);
@@ -86,7 +86,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   callbacks.current = { onViewableItemsChanged, onVisibleHeightChange };
 
   const target = landing?.kind === 'message' ? ids.indexOf(store.key(landing.id)) : -1;
-  const bottomAligned = landing !== null && ids.length > 0 && !isHeadAligned && target < 0;
+  const bottomAligned = landing !== null && ids.length > 0 && !headAligned && target < 0;
   const publishVisible = useCallback(() => {
     if (moving.current || !callbacks.current.onViewableItemsChanged) return;
     const top = offset.current;
@@ -148,7 +148,12 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     key={ids.length === 0 ? 'empty' : 'transcript'}
     list={FlashList<string>}
     ref={list}
-    container={container}
+    container={{
+      paddingHorizontal: STEP['4'],
+      paddingTop: STEP['4'],
+      paddingBottom: tailPadding,
+      ...(ids.length === 0 && { flexGrow: 1 }),
+    }}
     data={ids}
     keyExtractor={(id: string) => id}
     getItemType={(id: string) => {
@@ -156,7 +161,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       return row ? transcriptItemType(row) : 'prose';
     }}
     renderItem={render}
-    initialScrollIndex={target >= 0 ? target : landing !== null && isHeadAligned && ids.length ? ids.length - 1 : undefined}
+    initialScrollIndex={target >= 0 ? target : landing !== null && headAligned && ids.length ? ids.length - 1 : undefined}
     maintainVisibleContentPosition={{
       startRenderingFromBottom: bottomAligned,
       trailingOffset,
@@ -185,12 +190,12 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       if (shrink) onHostShrink?.();
       checkSize();
       measure();
-      onLayout?.(event);
+      props.onLayout?.(event);
     }}
     onContentSizeChange={(width: number, height: number) => {
       contentHeight.current = height;
       checkSize();
-      onContentSizeChange?.(width, height);
+      props.onContentSizeChange?.(width, height);
     }}
     onScroll={(event: ListScrollEvent) => {
       const native = event.nativeEvent;
@@ -228,9 +233,9 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       </Btn>
       {typeof ListHeaderComponent === 'function' ? <ListHeaderComponent /> : ListHeaderComponent}
     </> : ListHeaderComponent}
-    ListFooterComponent={ListFooterComponent ? <View onLayout={event => setFooterHeight(event.nativeEvent.layout.height)}>
+    ListFooterComponent={ListFooterComponent ? <YStack onLayout={event => setFooterHeight(event.nativeEvent.layout.height)}>
       {typeof ListFooterComponent === 'function' ? <ListFooterComponent /> : ListFooterComponent}
-    </View> : null}
+    </YStack> : null}
     onViewableItemsChanged={viewabilityChanged}
   />;
 });

@@ -144,7 +144,7 @@ it.each([600, 1600])('follows arrivals only within the effective bottom boundary
   const store = createRoomTranscriptStore();
   store.projectTranscriptRows([message('tail')]);
   let held = false;
-  const view = (headAligned: boolean) => <RoomSendList store={store} isLandingHeld={() => held} headAligned={headAligned} keyboardPinThreshold={8} contentContainerStyle={{ paddingTop: PHONE_TRANSCRIPT_TAIL_PADDING }} ListFooterComponent={<footer />} renderItem={() => null} />;
+  const view = (headAligned: boolean) => <RoomSendList store={store} isLandingHeld={() => held} headAligned={headAligned} keyboardPinThreshold={8} tailPadding={PHONE_TRANSCRIPT_TAIL_PADDING} ListFooterComponent={<footer />} renderItem={() => null} />;
   act(() => { renderer = create(view(false)); });
   const list = () => renderer!.root.findByType('flash-list' as never);
   act(() => list().props.onLayout({ nativeEvent: { layout: { height } } }));
