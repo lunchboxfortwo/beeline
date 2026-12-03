@@ -1,14 +1,20 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { sameElementRefs, useStable } from './use-stable';
 import equal from 'fast-deep-equal';
 import type { ChatListView, RoomView, RoomViewAgentTurn, RoomViewMessage } from '@beeline/api-contract/phone';
 import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_MESSAGE_LIMIT, ROOM_VIEW_TOOL_ROW_LIMIT } from '@beeline/api-contract/phone';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { sharedChatLinkStore } from './chat-link-store';
-import { IdentitySelection, identityScope, useIdentityRecords } from './identity-records';
+import { identityScope, useIdentityRecords } from './identity-records';
 import { purgeRoomCornerSummary } from './room-corner-store';
 import { removeStoredRoomCornerSummary, restorePreparedMessageOutboxSync } from './room-corner-storage';
 import { fenceRoom, isRoomPurged, purgeCutoff, readmitRoom, roomStoreKey } from './room-fence';
+import {
+  type DeckLatestEntry, type RoomRecords, clearRoomRecords, deckLatestByRoom, notify,
+  compareRows, orderedRows, prune, records, selectLatest, releaseEvictedRoom, rooms, surfaceListeners,
+} from './room-records';
+import { applyPageEdits, offerPages, readAt, selectPage, type RoomPageEdits } from './room-message-pages';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 export {
   activeWatermarkScope, advanceRoomEpoch, clearRoomCoverageWatermark, isRoomPurged, readmitRoom,
@@ -23,63 +29,14 @@ export {
  * the Room.
  */
 
-type DeckLatestEntry = {
-  message: RoomViewMessage;
-  mentionsViewer?: true;
-  stamp: number;
-};
-
-type RoomRecords = {
-  scope: string;
-  roomId: string;
-  messages: Map<string, RoomViewMessage>;
-  incomplete: Set<string>;
-  tailIds: string[];
-  toolIds: string[];
-  corner: boolean;
-  latestId?: string;
-  mentionsViewer?: true;
-  tailNeedsCoverage: boolean;
-  turns: Map<string, { row: RoomViewAgentTurn; stamp: number }>;
-  views: Map<string, Set<string>>;
-  seenRows: WeakSet<RoomViewMessage>;
-  listeners: Set<() => void>;
-  revision: number;
-};
-
-const rooms = new Map<string, RoomRecords>();
-const deckLatestByRoom = new Map<string, DeckLatestEntry>();
-const surfaceListeners = new Set<(scope: string, roomId: string) => void>();
 /** List delivery metadata contains an id, never another message body. */
 export const indexedPreviewId = Symbol('indexed-preview-id');
 const keyOf = roomStoreKey;
-const readAt = new WeakMap<RoomViewMessage, number>();
-const identityRows = new WeakMap<RoomViewMessage, { scope: string; version: number; row: RoomViewMessage }>();
+
 let nextViewId = 0;
 
 export function stampRoomMessageRows(rows: readonly RoomViewMessage[], stamp: number): void {
   for (const row of rows) readAt.set(row, Math.min(readAt.get(row) ?? stamp, stamp));
-}
-
-function notify(room: RoomRecords): void {
-  room.revision++;
-  for (const listener of [...room.listeners]) listener();
-  for (const listener of surfaceListeners) listener(room.scope, room.roomId);
-}
-
-function clearRoomRecords(key: string, room: RoomRecords): void {
-  room.messages.clear();
-  room.incomplete.clear();
-  room.tailIds = [];
-  room.toolIds = [];
-  room.latestId = undefined;
-  room.mentionsViewer = undefined;
-  room.tailNeedsCoverage = false;
-  room.turns.clear();
-  room.views.clear();
-  room.seenRows = new WeakSet();
-  deckLatestByRoom.delete(key);
-  if (!room.listeners.size) rooms.delete(key);
 }
 
 /**
@@ -99,7 +56,7 @@ export function purgeRoom(address: SurfaceCacheAddress): void {
   const room = rooms.get(key);
   const hadDeck = deckLatestByRoom.delete(key);
   if (room) {
-    clearRoomRecords(key, room);
+    clearRoomRecords(key);
     notify(room);
   } else if (hadDeck) {
     for (const listener of surfaceListeners) listener(scope, roomId);
@@ -114,54 +71,29 @@ export function purgeRoom(address: SurfaceCacheAddress): void {
 subscribeClientReset(() => {
   const previousRooms = [...rooms];
   deckLatestByRoom.clear();
-  for (const [key, room] of previousRooms) clearRoomRecords(key, room);
+  for (const [key] of previousRooms) clearRoomRecords(key);
   // Settings can leave the chat list mounted. A synchronous snapshot read
   // during notification must see every room cleared before the account changes.
   for (const [, room] of previousRooms) notify(room);
 });
 
-function records(key: string): RoomRecords {
-  let room = rooms.get(key);
-  if (!room) {
-    const [scope, roomId] = key.split('\u0000');
-    room = {
-      scope: scope!,
-      roomId: roomId!,
-      messages: new Map(),
-      incomplete: new Set(),
-      tailIds: [],
-      toolIds: [],
-      corner: false,
-      tailNeedsCoverage: false,
-      turns: new Map(),
-      views: new Map(),
-      seenRows: new WeakSet(),
-      listeners: new Set(),
-      revision: 0,
-    };
-    rooms.set(key, room);
-  }
-  return room;
-}
-
-function prune(room: RoomRecords): void {
-  const kept = new Set([...room.tailIds, ...room.toolIds, ...(room.latestId ? [room.latestId] : [])]);
-  for (const ids of room.views.values()) for (const id of ids) kept.add(id);
-  for (const id of room.messages.keys()) {
-    if (kept.has(id)) continue;
-    room.messages.delete(id);
-    room.incomplete.delete(id);
-  }
-}
-
 /** A Room read replaces only turns it could see; a newer live delta survives it. */
 export function offerRoomTurns(scope: string | null, roomId: string, turns: readonly RoomViewAgentTurn[], stamp: number): void {
   if (!scope) return;
   const room = records(keyOf(scope, roomId));
+  if (replaceTurns(room, turns, stamp)) notify(room, false);
+}
+
+function replaceTurns(room: RoomRecords, turns: readonly RoomViewAgentTurn[], stamp: number): boolean {
   const seen = new Set(turns.map((turn) => turn.agentPubkey));
   let changed = false;
   for (const [id, held] of room.turns) {
-    if (!seen.has(id) && held.stamp <= stamp) { room.turns.delete(id); changed = true; }
+    if (!seen.has(id) && held.stamp <= stamp) {
+      room.turns.delete(id);
+      room.turnSnapshot = undefined;
+      room.turnLifecycleSnapshot = undefined;
+      changed = true;
+    }
   }
   for (const turn of turns) {
     const held = room.turns.get(turn.agentPubkey);
@@ -169,10 +101,30 @@ export function offerRoomTurns(scope: string | null, roomId: string, turns: read
       if (held.row.version > turn.version) continue;
     } else if (held && (held.stamp > stamp || (stamp === 0 && held.row.requestId === turn.requestId &&
       held.row.generationId === turn.generationId && held.row.status !== 'working' && turn.status === 'working'))) continue;
-    if (held?.row !== turn) changed = true;
-    room.turns.set(turn.agentPubkey, { row: turn, stamp });
+    if (held && equal(held.row, turn)) {
+      held.stamp = Math.max(held.stamp, stamp);
+    } else {
+      storeTurn(room, turn, stamp);
+      changed = true;
+    }
   }
-  if (changed) notify(room);
+  return changed;
+}
+
+function turnLifecycle({ createdAt: _eventTime, version: _sequence, ...lifecycle }: RoomViewAgentTurn) {
+  return lifecycle;
+}
+
+function storeTurn(room: RoomRecords, turn: RoomViewAgentTurn, stamp: number): void {
+  const previous = room.turns.get(turn.agentPubkey)?.row;
+  // Only a working heartbeat may advance the event time and version without
+  // changing the transcript. Compare every other DTO field, including future ones.
+  if (previous?.status !== 'working' || turn.status !== 'working' ||
+    !equal(turnLifecycle(previous), turnLifecycle(turn))) {
+    room.turnLifecycleSnapshot = undefined;
+  }
+  room.turnSnapshot = undefined;
+  room.turns.set(turn.agentPubkey, { row: turn, stamp });
 }
 
 export function writeRoomTurn(scope: string | null, roomId: string, turn: RoomViewAgentTurn): void {
@@ -180,13 +132,16 @@ export function writeRoomTurn(scope: string | null, roomId: string, turn: RoomVi
   const room = records(keyOf(scope, roomId));
   const held = room.turns.get(turn.agentPubkey)?.row;
   if (held?.version !== undefined && turn.version !== undefined && held.version > turn.version) return;
-  room.turns.set(turn.agentPubkey, { row: turn, stamp: nextSurfaceStamp() });
-  notify(room);
+  storeTurn(room, turn, nextSurfaceStamp());
+  notify(room, false);
 }
+
+const emptyTurns: readonly RoomViewAgentTurn[] = [];
 
 export function roomTurns(scope: string | null, roomId: string): readonly RoomViewAgentTurn[] {
   const room = scope ? rooms.get(keyOf(scope, roomId)) : undefined;
-  return [...(room?.turns.values() ?? [])].map(({ row }) => row)
+  if (!room?.turns.size) return emptyTurns;
+  return room.turnSnapshot ??= [...room.turns.values()].map(({ row }) => row)
     .sort((a, b) => b.createdAt - a.createdAt || a.agentPubkey.localeCompare(b.agentPubkey))
     .slice(0, ROOM_VIEW_AGENT_LIMIT);
 }
@@ -219,6 +174,10 @@ function accept(
   if (held && equal(held, next)) return false;
   if (next !== incoming) readAt.set(next, readAt.get(incoming)!);
   room.messages.set(incoming.id, next);
+  for (const pages of room.views.values()) for (const page of pages) {
+    const index = page.index.get(incoming.id);
+    if (index !== undefined) page.dirty.add(index);
+  }
   return next !== held;
 }
 
@@ -307,7 +266,7 @@ export function writeDeckPreview(
     }
     selectLatest(room, message);
     if (changed) {
-      prune(room);
+      prune(room, [held?.id, roomLatest?.id]);
       notify(room);
     }
     return changed;
@@ -364,7 +323,7 @@ export function writeDeckPreview(
   }
 
   if (changed) {
-    prune(room);
+    prune(room, [held?.id, roomLatest?.id]);
     notify(room);
   }
   return changed;
@@ -375,6 +334,7 @@ export function writeRoomMessage(scope: string | null, roomId: string, message: 
   if (!scope || isRoomPurged(keyOf(scope, roomId))) return;
   const key = keyOf(scope, roomId);
   const room = records(key);
+  const previousLatest = room.latestId;
   if (accept(room, message, true, true)) {
     const tool = room.corner && message.presentation === 'activity' && !message.durableFact &&
       message.activity?.some(item => item.kind === 'tool' || item.kind === 'output');
@@ -406,31 +366,8 @@ export function writeRoomMessage(scope: string | null, roomId: string, message: 
         stamp: readAt.get(stored) ?? nextSurfaceStamp(),
       });
     }
-    prune(room);
+    prune(room, [...ids, previousLatest]);
     notify(room);
-  }
-}
-
-function compareRows(a: RoomViewMessage, b: RoomViewMessage): number {
-  return (a.createdAtMs ?? a.createdAt * 1000) - (b.createdAtMs ?? b.createdAt * 1000) || a.id.localeCompare(b.id);
-}
-
-function orderedRows(room: RoomRecords, ids: readonly string[]): RoomViewMessage[] {
-  return ids.map(id => room.messages.get(id)).filter((row): row is RoomViewMessage => !!row).sort(compareRows);
-}
-
-function selectLatest(room: RoomRecords, message: RoomViewMessage): void {
-  message = room.messages.get(message.id) ?? message;
-  if (message.deleted && room.latestId === message.id) {
-    room.latestId = orderedRows(room, room.tailIds).filter(row => !row.deleted && ['message', 'system', 'card'].includes(row.presentation)).at(-1)?.id;
-  }
-  if (message.deleted || !['message', 'system', 'card'].includes(message.presentation)) return;
-  const held = room.latestId ? room.messages.get(room.latestId) : undefined;
-  if (!held || message.createdAt > held.createdAt ||
-    (message.createdAt === held.createdAt && message.id >= held.id)) {
-    room.latestId = message.id;
-    room.mentionsViewer = message.mentionPubkeys?.includes((JSON.parse(room.scope) as string[])[1]!)
-      ? true : 'mentionsViewer' in message && message.mentionsViewer === true ? true : undefined;
   }
 }
 
@@ -446,6 +383,8 @@ export function offerRoomView(
   const key = keyOf(scope, view.room.id);
   const room = records(key);
   const authoritative = stamp > 0 && options?.authoritative !== false;
+  const oldMembership = [...room.tailIds, ...room.toolIds, room.latestId];
+  room.evicted = undefined;
   room.corner = Boolean(view.parent?.id ?? view.room.parentId);
   stampRoomMessageRows([...view.messages, ...(view.toolRows ?? [])]
     .filter(row => room.messages.get(row.id) !== row), stamp);
@@ -484,12 +423,13 @@ export function offerRoomView(
     room.tailNeedsCoverage = true;
   }
 
-  room.toolIds = [...new Set([...(view.toolRows?.map(row => row.id) ?? []),
+  const toolIds = [...new Set([...(view.toolRows?.map(row => row.id) ?? []),
     ...room.toolIds.filter(id => (readAt.get(room.messages.get(id)!) ?? 0) > stamp)])];
-  room.toolIds = orderedRows(room, room.toolIds).slice(-ROOM_VIEW_TOOL_ROW_LIMIT).map(row => row.id);
-  prune(room);
-  offerRoomTurns(scope, view.room.id, view.latestAgentTurns, stamp);
-  if (changed) notify(room);
+  const boundedTools = orderedRows(room, toolIds).slice(-ROOM_VIEW_TOOL_ROW_LIMIT).map(row => row.id);
+  if (!sameElementRefs(room.toolIds, boundedTools)) changed = true;
+  room.toolIds = boundedTools;
+  prune(room, [...oldMembership, ...view.messages.map(row => row.id), ...toolIds]);
+  if (replaceTurns(room, view.latestAgentTurns, stamp) || changed) notify(room, changed);
 }
 
 export function selectRoomViewRecords(
@@ -542,6 +482,23 @@ export const roomSurfaceRecords = {
     surfaceListeners.add(listener);
     return () => { surfaceListeners.delete(listener); };
   },
+  evict(address: SurfaceCacheAddress, retained: Iterable<readonly [SurfaceCacheAddress, unknown]>) {
+    const roomId = /^\/room\/([^/]+)$/.exec(address.endpoint)?.[1];
+    if (!roomId) return;
+    const key = keyOf(identityScope(address.relayOrigin, address.viewerPubkey), roomId);
+    const room = rooms.get(key);
+    if (!room) return;
+    let deckOwnsRoom = false;
+    for (const [held, metadata] of retained) {
+      if (held.relayOrigin !== address.relayOrigin || held.viewerPubkey !== address.viewerPubkey) continue;
+      if (held.endpoint === address.endpoint) return;
+      if (held.endpoint === '/workspace/:id/chats' && (metadata as ChatListView).chats.some(chat => chat.room.id === roomId)) {
+        deckOwnsRoom = true;
+      }
+    }
+    room.evicted = deckOwnsRoom ? 'deck' : 'all';
+    releaseEvictedRoom(key);
+  },
   purge: purgeRoom,
   matches(address: SurfaceCacheAddress, scope: string, roomId: string) {
     return identityScope(address.relayOrigin, address.viewerPubkey) === scope &&
@@ -587,70 +544,41 @@ export function roomMessageRecord(scope: string | null, roomId: string, id: stri
   return deck?.message.id === id ? deck.message : undefined;
 }
 
-function offer(key: string, viewKey: string, groups: readonly (readonly RoomViewMessage[])[]): boolean {
-  const room = records(key);
-  const previous = room.views.get(viewKey);
-  const next = new Set<string>();
-  let changed = false;
-  for (const rows of groups) for (const row of rows) {
-    next.add(row.id);
-    if (room.seenRows.has(row) && room.messages.has(row.id)) continue;
-    room.seenRows.add(row);
-    if (accept(room, row, false)) changed = true;
-  }
-  room.views.set(viewKey, next);
-  if (previous && [...previous].some((id) => !next.has(id))) prune(room);
-  return changed;
-}
-
 /** Rows not read before `cutoff`; the same array when none were. Local rows carry no read stamp. */
 function readAfter(rows: readonly RoomViewMessage[], cutoff: number): readonly RoomViewMessage[] {
   const kept = rows.filter(row => (readAt.get(row) ?? Infinity) > cutoff);
   return kept.length === rows.length ? rows : kept;
 }
 
-function useRevision(key: string | undefined): number {
-  const subscribe = useCallback((listener: () => void) => {
+function useRoomSubscription(key: string | undefined, viewKey?: string, edits?: React.RefObject<RoomPageEdits | null>) {
+  return useCallback((listener: () => void) => {
     if (!key) return () => undefined;
     const room = records(key);
-    room.listeners.add(listener);
-    return () => { room.listeners.delete(listener); prune(room); };
-  }, [key]);
-  return useSyncExternalStore(subscribe, () => key ? rooms.get(key)?.revision ?? 0 : 0);
+    const onChange = () => {
+      if (viewKey && edits?.current) applyPageEdits(room, viewKey, edits.current);
+      listener();
+    };
+    room.listeners.add(onChange);
+    return () => { room.listeners.delete(onChange); releaseEvictedRoom(key); };
+  }, [key, viewKey, edits]);
 }
 
 export function useRoomTurnRecords(scope: string | null, roomId: string | undefined) {
   const key = scope && roomId ? keyOf(scope, roomId) : undefined;
-  const revision = useRevision(key);
-  return useMemo(() => roomTurns(scope, roomId ?? ''), [key, revision]);
-}
-
-function select(room: RoomRecords | undefined, rows: readonly RoomViewMessage[], scope: string | null, version: number) {
-  if (!room) return rows;
-  let changed = false;
-  const selected = rows.map((row) => {
-    const record = room.messages.get(row.id) ?? row;
-    let result = record;
-    if (scope) {
-      const cached = identityRows.get(record);
-      result = cached?.scope === scope && cached.version === version ? cached.row
-        : new IdentitySelection(scope, readAt.get(record) ?? 0).message(record);
-      if (cached?.scope !== scope || cached.version !== version)
-        identityRows.set(record, { scope, version, row: result });
-    }
-    if (result !== row) changed = true;
-    return result;
+  return useSyncExternalStore(useRoomSubscription(key), () => {
+    const room = key ? rooms.get(key) : undefined;
+    return room ? room.turnLifecycleSnapshot ??= roomTurns(scope, roomId ?? '') : emptyTurns;
   });
-  return changed ? selected : rows;
 }
 
 /** Windows keep their order; all mounted views select content from one id-keyed record. */
 export function useRoomMessageRecords<const Groups extends readonly (readonly RoomViewMessage[])[]>(
-  scope: string | null, roomId: string | undefined, groups: Groups,
+  scope: string | null, roomId: string | undefined, groups: Groups, edits?: React.RefObject<RoomPageEdits | null>,
 ): Groups {
   const [viewKey] = useState(() => `view:${++nextViewId}`);
   const key = scope && roomId ? keyOf(scope, roomId) : undefined;
-  useRevision(key);
+  const revision = useSyncExternalStore(useRoomSubscription(key, viewKey, edits), () => key ? rooms.get(key)?.revision ?? 0 : 0);
+  groups = useStable(groups, sameElementRefs);
   // An account reset retires the rows a window already holds: they stay
   // hidden until the window is given new rows.
   const generation = clientResetGeneration();
@@ -666,26 +594,22 @@ export function useRoomMessageRecords<const Groups extends readonly (readonly Ro
   // that, rows read before the purge (an old page, a late reply) stay out.
   const fenced = held.current.blocked || (key !== undefined && isRoomPurged(key));
   const cutoff = key ? purgeCutoff(key) : 0;
-  const visible = fenced ? groups.map(() => []) : cutoff ? groups.map(rows => readAfter(rows, cutoff)) : groups;
+  const visible = useMemo(() => fenced ? groups.map(() => []) : cutoff ? groups.map(rows => readAfter(rows, cutoff)) : groups, [groups, fenced, cutoff]);
   const identityVersion = useIdentityRecords();
   const room = key ? rooms.get(key) : undefined;
+  const selected = useMemo(() => visible.map((rows, group) => selectPage(room, viewKey, rows, identityVersion, group)),
+    [visible, room, viewKey, identityVersion, revision]);
   // Rows enter the shared records after commit; until then a window shows its own rows.
-  useLayoutEffect(() => { if (key && offer(key, viewKey, visible)) notify(rooms.get(key)!); }, [key, viewKey, visible]);
+  useLayoutEffect(() => { if (key && offerPages(key, viewKey, visible, identityVersion, accept)) notify(rooms.get(key)!); }, [key, viewKey, visible, identityVersion]);
   useLayoutEffect(() => {
     if (!key) return;
-    return () => { const held = rooms.get(key); held?.views.delete(viewKey); if (held) prune(held); };
+    return () => {
+      const room = rooms.get(key);
+      if (!room) return;
+      room.views.delete(viewKey);
+      prune(room);
+      releaseEvictedRoom(key);
+    };
   }, [key, viewKey]);
-  const selected = visible.map((rows) => select(room, rows, scope, identityVersion));
-  const previous = useRef<readonly (readonly RoomViewMessage[])[]>([]);
-  // A canonical edit can replace an input row without replacing that window.
-  // Keep the selected window while its row references are unchanged, so typing
-  // does not refold cards and recreate their neighbouring row context.
-  const stable = selected.map((rows, index) => {
-    const held = previous.current[index];
-    return held && held.length === rows.length && rows.every((row, index) => row === held[index])
-      ? held : rows;
-  });
-  if (stable.length !== previous.current.length || stable.some((rows, index) => rows !== previous.current[index]))
-    previous.current = stable;
-  return previous.current as unknown as Groups;
+  return useStable(selected, sameElementRefs) as unknown as Groups;
 }

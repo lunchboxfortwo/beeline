@@ -626,6 +626,12 @@ describe('RoomMessageCell', () => {
     });
     expect(messageRosterPresentation(kept, hydrated)).toEqual(messageRosterPresentation(kept, cached));
 
+    let textReads = 0;
+    const mentioned = { ...speaker, get text() { textReads++; return 'Hello @ada'; } };
+    expect(messageRosterPresentation(mentioned, cached).mentionHandles).toContain('ada');
+    messageRosterPresentation(mentioned, cached);
+    expect(textReads).toBe(1);
+    expect(messageRosterPresentation(mentioned, hydrated).mentionHandles).toBe('');
     function Harness({ sources }: { sources: RoomRosterSources }) {
       const render: RoomMessageRenderer = (item, context) => {
         counts.set(item.id, (counts.get(item.id) ?? 0) + 1);

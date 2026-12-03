@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { TypedView } from '@/ui/grammar';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
@@ -188,10 +188,7 @@ export function TranscriptPills({
   run: readonly ChatDisplayMessage[];
   resolve: PillIdentityResolver;
 } & PillHandlers) {
-  const items = useMemo(
-    () => pillItems(run, resolve, { renderBody, onOpenIdentity, onOpenUrl, onOpenBrief, onOpenCorner, cornerId }),
-    [run, resolve, renderBody, onOpenIdentity, onOpenUrl, onOpenBrief, onOpenCorner, cornerId],
-  );
+  const items = pillItems(run, resolve, { renderBody, onOpenIdentity, onOpenUrl, onOpenBrief, onOpenCorner, cornerId });
   return (
     // The ledger's bylined entry rhythm: 24 at a speaker change on both sides of the pills.
     <LedgerEntryFrame hasByline testID={`chat-message-${run[0]?.id ?? ''}`}>

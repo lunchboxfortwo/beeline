@@ -7,7 +7,7 @@ import { CHEVRON_ROW_SIZE, ChevronGlyph } from '@/components/buzz/ChevronGlyph';
 import {
   fenceInscription,
   hiddenLineLabel,
-  isLongFence,
+  fencePreview,
   isPlainTextFence,
   PEEK_LINE_COUNT,
 } from '@/buzz/code-fence';
@@ -16,7 +16,6 @@ export {
   fenceInscription,
   formatFenceBytes,
   hiddenLineLabel,
-  isLongFence,
   isPlainTextFence,
   PEEK_LINE_COUNT,
 } from '@/buzz/code-fence';
@@ -46,6 +45,7 @@ export function CodeBlock({
   roomId,
   messageId,
   blockIndex,
+  preview,
   onOpen,
 }: {
   code: string;
@@ -53,20 +53,18 @@ export function CodeBlock({
   roomId?: string;
   messageId?: string;
   blockIndex?: number;
+  preview?: ReturnType<typeof fencePreview>;
   onOpen?: (messageId: string) => void;
 }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lines = useMemo(() => code.split('\n'), [code]);
   const plainText = isPlainTextFence(language);
-  const long = isLongFence(code);
   const routed = Boolean(roomId && messageId && blockIndex !== undefined);
-  const inscription = useMemo(() => fenceInscription(language, code), [language, code]);
-  const peek = useMemo(
-    () => (long && routed ? lines.slice(0, PEEK_LINE_COUNT).join('\n') : code),
-    [code, lines, long, routed],
-  );
-  const hidden = hiddenLineLabel(lines.length);
+  const metrics = useMemo(() => routed ? preview ?? fencePreview(code) : undefined, [preview, routed, code]);
+  const long = metrics && metrics.lines > PEEK_LINE_COUNT;
+  const inscription = long ? fenceInscription(language, code, metrics) : '';
+  const peek = metrics?.peek ?? code;
+  const hidden = long ? hiddenLineLabel(metrics.lines) : '';
   const sheetTitle = (language?.trim() || (plainText ? 'text' : 'code')).toLowerCase();
 
   useEffect(

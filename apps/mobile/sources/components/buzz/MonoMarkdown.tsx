@@ -1,11 +1,10 @@
-import { localizeReportTimes } from '@beeline/api-contract/report-time';
-import { useReaderZone } from '@/buzz/report-time';
+import { useMarkdownBody } from '@/buzz/markdown-body-cache';
 import React, { createContext, useCallback, useContext, useMemo } from 'react';
 import { Platform, type StyleProp, type TextStyle } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { Glyph, Indent, ProseRun, T, typeStyle, useTextSize, type ProseMark } from '@/ui/grammar';
 import { Check } from 'lucide-react-native';
-import { parseMarkdown, type MarkdownSpan } from '@/components/markdown/parseMarkdown';
+import type { MarkdownSpan } from '@/components/markdown/parseMarkdown';
 import { formatMathNodesInline, parseMath, type MathNode } from '@/components/markdown/parseMath';
 import { CodeBlock } from '@/components/buzz/CodeBlock';
 import {
@@ -714,9 +713,8 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
   tail,
   testID,
 }: MonoMarkdownProps) {
-  const zone = useReaderZone();
   const bodyLine = typeStyle('body', useTextSize()).lineHeight;
-  const blocks = useMemo(() => parseMarkdown(document ? markdown : localizeReportTimes(markdown, zone), document), [markdown, document, zone]);
+  const { blocks, fences } = useMarkdownBody(markdown, document);
   // Android starts native text selection under a long-pressed link as well as
   // the link's preview. The row's long press already owns selection there
   // (the message menu's Select), so prose holding a link is not selectable.
@@ -865,11 +863,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
         if (block.type === 'code-block' || block.type === 'mermaid') {
           const code = block.content;
           const language = 'language' in block ? (block.language ?? null) : null;
-          const blockIndex = blocks
-            .slice(0, index)
-            .filter(
-              (candidate) => candidate.type === 'code-block' || candidate.type === 'mermaid',
-            ).length;
+          const fence = fences[index]!;
           return (
             <YStack key={index} marginBottom={last ? 0 : document ? '4' : '2'}>
               <CodeBlock
@@ -877,7 +871,8 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
                 language={language}
                 roomId={codeSource?.roomId}
                 messageId={codeSource?.messageId}
-                blockIndex={blockIndex}
+                blockIndex={fence.index}
+                preview={fence.preview}
                 onOpen={onOpenCode}
               />
             </YStack>

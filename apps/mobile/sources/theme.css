@@ -41,6 +41,16 @@ body {
     outline-offset: 2px !important;
 }
 
+.desktop-transcript-window {
+    flex-shrink: 0;
+    position: relative;
+}
+
+.desktop-transcript-window > [data-index] {
+    position: absolute;
+    width: 100%;
+}
+
 /* Keep the toolbar in its own layout space. Browser hover and keyboard focus
    are the source of visibility, including when the pointer leaves the window. */
 .transcript-pointer-row > .transcript-pointer-actions {

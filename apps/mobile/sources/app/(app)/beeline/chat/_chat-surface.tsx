@@ -146,15 +146,13 @@ export function BuzzChatSurface({
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
                   desktopTranscript={win.desktopTranscript}
-                  followDesktopTail={win.followDesktopTail}
-                  setDesktopScrollNode={win.setDesktopScrollNode}
+                  desktopWindow={win.desktopWindow}
+                  desktopViewport={win.desktopViewport}
                   handleDesktopScroll={win.handleDesktopScroll}
                   scrollController={win.scrollController}
-                  setDesktopContentNode={win.setDesktopContentNode}
                   hasTranscriptMessages={win.transcriptMessages.length > 0}
                   emptyLedger={composer.emptyLedger}
                   transcriptHistoryLine={win.transcriptHistoryLine}
-                  getDesktopRowRefCallback={win.getDesktopRowRefCallback}
                   renderItem={composer.renderItem}
                   transcriptForwardLine={win.transcriptForwardLine}
                   transcriptStore={win.transcriptStore}

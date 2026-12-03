@@ -349,14 +349,14 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
   const [loading, setLoading] = useTranscriptRowState(false);
   const [failed, setFailed] = useTranscriptRowState(false);
   const pending = useMemo(() => ({ current: false }), [run.id]);
-  const remote = run.lines.flatMap((line) => (line.toolGroup ? [line.toolGroup] : []));
+  const remote = useMemo(() => run.lines.flatMap(line => line.toolGroup ? [line.toolGroup] : []), [run.lines]);
   const hasRemote = remoteIndex < remote.length;
   const lines = useMemo(
     () => (remote.length ? [...run.lines.filter((line) => !line.toolGroup), ...loaded] : run.lines),
     [loaded, remote.length, run.lines],
   );
   const remoteUnloaded = remote.length > 0 && loaded.length === 0;
-  const load = () => {
+  const load = React.useCallback(() => {
     const group = remote[remoteIndex];
     if (!group || pending.current) return;
     pending.current = true;
@@ -379,7 +379,7 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
         pending.current = false;
         setLoading(false);
       });
-  };
+  }, [remote, remoteIndex, pending, cursor, lookup, setLoading, setFailed, setLoaded, setCursor, setRemoteIndex]);
   const summaryParts = useMemo(() => {
     const loadedFailed = lines.filter(
       (line) => line.outcome === 'failure' && !line.startupWarning,
@@ -394,7 +394,7 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
   const rowId = React.useContext(TranscriptRowIdentity);
   // Server tool IDs survive the live-to-settled cell handoff. Older rows have only positional IDs.
   const owner = /^[a-f0-9]{64}:/i.test(run.id) ? run.id : rowId ?? run.id;
-  const inspector = useRunInspector(() => {
+  const buildInspector = React.useCallback(() => {
     const leaf = (line: ToolLedgerLine): InspectorItem => ({
       id: line.id, label: line.label,
       row: open => <ToolLedgerLineRow line={line} divider onPress={line.inspectable ? open : undefined}
@@ -436,7 +436,18 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
       {loading ? 'Loading…' : failed ? 'Retry' : `${Math.max(0, run.count - loaded.length)} more`}
     </LedgerDisclosure> : null;
     return { title: `Turn · ${run.count} ${run.count === 1 ? 'step' : 'steps'}`, items, footer };
-  }, `turn:${owner}`);
+  }, [lines, lookup, hasRemote, loading, failed, run.id, run.count, loaded.length, load]);
+  const inspectorRevision = React.useCallback((path: readonly string[]) => {
+    const step = lines.find(line => line.id === path.at(-1));
+    // A detail view shows its step, breadcrumbs and sibling count. Returning
+    // to the list reads the latest builder, including changes to other steps.
+    const visible = step ? lines.map(line => [
+      line.id, line.label, line.origin, line.outcome, line.weight, line.verb, line.kind,
+      line.searchScope, line.subjectMono, line.files?.[0]?.path, line.toolGroup,
+    ]) : lines;
+    return { visible, step, lookup, count: run.count, hasRemote, loading, failed, cursor, remoteIndex, remote };
+  }, [lines, lookup, run.count, hasRemote, loading, failed, cursor, remoteIndex, remote]);
+  const inspector = useRunInspector(buildInspector, `turn:${owner}`, inspectorRevision);
   return <>
     <LedgerLogGroup testID={`tool-run-container-${run.id}`}>
       <LedgerDisclosure expanded={false} accessibilityState={{ expanded: false }} singleLine chevronDirection="right"

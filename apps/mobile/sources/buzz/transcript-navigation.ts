@@ -1,5 +1,4 @@
 import { scheduleAnimationFrame } from './host-scheduler';
-export { desktopTranscriptList } from './transcript-scroll-adapters';
 
 export type TranscriptScrollDestination =
   | { kind: 'newest'; untilRowId?: string }

@@ -1,19 +1,6 @@
+import type { Virtualizer } from '@tanstack/react-virtual';
 import type { RoomSendListRef } from './room-send-list';
 import type { TranscriptScrollList } from './transcript-navigation';
-
-const ALIGN_TOLERANCE = 2;
-
-type DesktopNode = {
-  scrollTop: number;
-  readonly scrollHeight: number;
-  readonly clientHeight?: number;
-  getBoundingClientRect?(): { top: number; bottom: number };
-};
-
-type DesktopRowNode = {
-  scrollIntoView(options: { block: 'start' | 'center'; behavior: 'instant' }): void;
-  getBoundingClientRect?(): { top: number; bottom?: number };
-};
 
 /** The phone controller confirms a jump against the row displayed after FlashList settles. */
 export function phoneTranscriptList(
@@ -29,6 +16,23 @@ export function phoneTranscriptList(
         const { startIndex, endIndex } = list.computeVisibleIndices();
         return index >= startIndex && index <= endIndex && rowIdAt(index) === rowId;
       });
+    },
+  };
+}
+
+export function desktopTranscriptList(virtual: Virtualizer<HTMLElement, Element>): TranscriptScrollList {
+  let requestedIndex = -1;
+  return {
+    isRowAligned(_id, align) {
+      const target = virtual.getOffsetForIndex(requestedIndex, align === 'top' ? 'start' : 'center');
+      return target !== undefined && Math.abs((virtual.scrollElement?.scrollTop ?? 0) - target[0]) < 2;
+    },
+    toNewest: () => virtual.scrollToEnd(),
+    toOffset: offset => virtual.scrollToOffset(offset),
+    toRow(index, _id, align) {
+      requestedIndex = index + 1;
+      virtual.scrollToIndex(requestedIndex, { align: align === 'top' ? 'start' : 'center' });
+      return true;
     },
   };
 }
@@ -52,52 +56,4 @@ export function beginDesktopScrollbarDrag(
   };
   owner.addEventListener('mouseup', finish, { capture: true, signal: listeners.signal });
   owner.addEventListener('blur', finish, { signal: listeners.signal });
-}
-
-/** The desktop transcript: a plain scrollable DOM node with one node per row. */
-export function desktopTranscriptList(
-  getScrollNode: () => DesktopNode | null,
-  getRowNode: (rowId: string) => DesktopRowNode | undefined,
-): TranscriptScrollList {
-  return {
-    isRowAligned(rowId, align) {
-      const node = getScrollNode();
-      const viewport = node?.getBoundingClientRect?.();
-      const row = getRowNode(rowId)?.getBoundingClientRect?.();
-      if (!node || !viewport || !row || viewport.bottom <= viewport.top) return null;
-      const viewportHeight = node.clientHeight ?? viewport.bottom - viewport.top;
-      if (viewportHeight <= 0) return null;
-      if (node.scrollHeight <= viewportHeight) return true;
-      const maxScrollTop = Math.max(0, node.scrollHeight - viewportHeight);
-      const rowContentTop = node.scrollTop + (row.top - viewport.top);
-      let targetScrollTop: number;
-      if (align === 'top') {
-        targetScrollTop = Math.max(0, Math.min(rowContentTop, maxScrollTop));
-      } else {
-        if (row.bottom === undefined) return null;
-        const rowHeight = row.bottom - row.top;
-        targetScrollTop = Math.max(
-          0,
-          Math.min(rowContentTop - (viewportHeight - rowHeight) / 2, maxScrollTop),
-        );
-      }
-      return Math.abs(node.scrollTop - targetScrollTop) <= ALIGN_TOLERANCE;
-    },
-    toNewest() {
-      const node = getScrollNode();
-      if (node) node.scrollTop = node.scrollHeight;
-    },
-    toRow(_index, rowId, align) {
-      const row = getRowNode(rowId);
-      if (!row) return false;
-      const node = getScrollNode();
-      const before = node?.scrollTop;
-      row.scrollIntoView({ block: align === 'top' ? 'start' : 'center', behavior: 'instant' });
-      return node && node.scrollTop === before ? 'no-op' : 'synced';
-    },
-    toOffset(offset) {
-      const node = getScrollNode();
-      if (node) node.scrollTop = offset;
-    },
-  };
 }

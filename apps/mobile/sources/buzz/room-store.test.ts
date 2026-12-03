@@ -5,7 +5,7 @@ import type { ChatListView, RoomView, RoomViewMessage } from '@beeline/api-contr
 import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { resetClientState } from '@/sync/client-reset';
 import { identityScope } from './identity-records';
-import { offerRoomView, purgeRoom, readmitRoom, roomMessageRecord, roomSurfaceRecords, stampRoomMessageRows, useRoomMessageRecords, writeRoomMessage } from './room-store';
+import { roomTurns, writeRoomTurn, offerRoomView, purgeRoom, readmitRoom, roomMessageRecord, roomSurfaceRecords, stampRoomMessageRows, useRoomMessageRecords, useRoomTurnRecords, writeRoomMessage } from './room-store';
 import { nextSurfaceStamp } from './surface-clock';
 
 // A purge clears the shared chat-link store, which reconnects through the live socket.
@@ -147,4 +147,62 @@ it('a mounted history window keeps rows read before a purge out, also after the 
   expect(ids()).toEqual([[fresh.id], []]);
   expect(roomMessageRecord(scope, ROOM, late.id)).toBeUndefined();
   act(() => renderer.unmount());
+});
+
+it('publishes a room response once and keeps its turn snapshot through a history edit', () => {
+  const turn = { agentPubkey: author.pubkey, requestId: ORIGINAL, status: 'working' as const, createdAt: 10 };
+  const view = { ...roomView(reply), latestAgentTurns: [turn] };
+  const listener = vi.fn();
+  const unsubscribe = roomSurfaceRecords.subscribe(listener);
+  try {
+    offerRoomView(scope, view, 1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    const turns = roomTurns(scope, ROOM);
+    writeRoomMessage(scope, ROOM, { ...reply, text: 'Edited' });
+    expect(roomTurns(scope, ROOM)).toBe(turns);
+    writeRoomTurn(scope, ROOM, { ...turn, status: 'complete' });
+    expect(roomTurns(scope, ROOM)[0]?.status).toBe('complete');
+  } finally {
+    unsubscribe();
+  }
+});
+
+it('the sidebar picks the later millisecond when ids sort in the opposite order', () => {
+  const earlier = { ...reply, id: 'f'.repeat(64), createdAtMs: 10001 };
+  const later = { ...reply, id: ORIGINAL, createdAtMs: 10002 };
+  offerRoomView(scope, { ...roomView(later), messages: [earlier, later] }, 0);
+  const list = roomSurfaceRecords.snapshot(listAddress, listView(earlier)) as ChatListView;
+  expect(list.chats[0]?.latestMessage?.id).toBe(later.id);
+});
+
+it('an unrelated render and editing one history message leave other history records unread', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  let reads = 0;
+  const history = Array.from({ length: 600 }, (_, index) => ({
+    ...reply, get id() { reads++; return String(index).padStart(64, '0'); },
+  }));
+  const turn = { agentPubkey: author.pubkey, requestId: ORIGINAL, status: 'working' as const, createdAt: 10 };
+  offerRoomView(scope, { ...roomView(reply), latestAgentTurns: [turn] }, 1);
+  let turns: ReturnType<typeof roomTurns> = [];
+  let rows: readonly RoomViewMessage[] = [];
+  function Window() {
+    [rows] = useRoomMessageRecords(scope, ROOM, [history]);
+    turns = useRoomTurnRecords(scope, ROOM);
+    return null;
+  }
+  let renderer!: ReactTestRenderer;
+  act(() => { renderer = create(React.createElement(Window)); });
+  const originalTurns = turns;
+  const edit = { ...history[300]!, text: 'Edited' };
+  reads = 0;
+  try {
+    act(() => renderer.update(React.createElement(Window)));
+    expect(reads).toBe(0);
+    act(() => writeRoomMessage(scope, ROOM, edit));
+    expect(rows[300]?.text).toBe('Edited');
+    expect(reads).toBeLessThan(5);
+    expect(turns).toBe(originalTurns);
+  } finally {
+    act(() => renderer.unmount());
+  }
 });
