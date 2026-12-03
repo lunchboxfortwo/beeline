@@ -1,3 +1,4 @@
+import type { Virtualizer } from '@tanstack/react-virtual';
 import type { RoomSendListRef } from './room-send-list';
 import type { TranscriptScrollList } from './transcript-navigation';
 
@@ -15,6 +16,23 @@ export function phoneTranscriptList(
         const { startIndex, endIndex } = list.computeVisibleIndices();
         return index >= startIndex && index <= endIndex && rowIdAt(index) === rowId;
       });
+    },
+  };
+}
+
+export function desktopTranscriptList(virtual: Virtualizer<HTMLElement, Element>): TranscriptScrollList {
+  let requestedIndex = -1;
+  return {
+    isRowAligned(_id, align) {
+      const target = virtual.getOffsetForIndex(requestedIndex, align === 'top' ? 'start' : 'center');
+      return target !== undefined && Math.abs((virtual.scrollElement?.scrollTop ?? 0) - target[0]) < 2;
+    },
+    toNewest: () => virtual.scrollToEnd(),
+    toOffset: offset => virtual.scrollToOffset(offset),
+    toRow(index, _id, align) {
+      requestedIndex = index + 1;
+      virtual.scrollToIndex(requestedIndex, { align: align === 'top' ? 'start' : 'center' });
+      return true;
     },
   };
 }

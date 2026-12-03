@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
+import { desktopTranscriptList } from './transcript-scroll-adapters';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { DesktopWindowProps } from './desktop-transcript-window';
 export type { DesktopWindowBindings } from './desktop-transcript-window';
@@ -21,20 +22,7 @@ export function DesktopTranscriptWindow({ ids, bindings, before, after, render }
   }, [virtual]);
   const { list, onOpen, onVisible, onSize } = bindings;
   useLayoutEffect(() => {
-    let requestedIndex = -1;
-    list.current = {
-      isRowAligned(_id, align) {
-        const target = virtual.getOffsetForIndex(requestedIndex, align === 'top' ? 'start' : 'center');
-        return target !== undefined && Math.abs((virtual.scrollElement?.scrollTop ?? 0) - target[0]) < 2;
-      },
-      toNewest: () => virtual.scrollToEnd(),
-      toOffset: offset => virtual.scrollToOffset(offset),
-      toRow(index, _id, align) {
-        requestedIndex = index + 1;
-        virtual.scrollToIndex(requestedIndex, { align: align === 'top' ? 'start' : 'center' });
-        return true;
-      },
-    };
+    list.current = desktopTranscriptList(virtual);
     onOpen();
     return () => { list.current = null; };
   }, [list, virtual, onOpen]);
