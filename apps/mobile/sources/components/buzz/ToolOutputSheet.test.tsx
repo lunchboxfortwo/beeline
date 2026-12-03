@@ -131,7 +131,7 @@ describe('ToolOutputSheet (v3 result-first)', () => {
       { path: 'steps.ts', status: 'M', diff: '@@ -1 +1 @@\n-return;\n+return steps;' },
     ] } },
   ])('gives the embedded $well well its own horizontal scroll and copy control', ({ well, props }) => {
-    const renderer = render(<ToolOutputBody embedded visible onClose={vi.fn()} {...props} />);
+    const renderer = render(<ToolOutputBody embedded onClose={vi.fn()} {...props} />);
     expect(renderer.root.findByProps({ testID: `${well}-well-scroll-x` }).props.horizontal).toBe(true);
     expect(renderer.root.findByProps({ testID: 'tool-output-copy' })).toBeTruthy();
   });

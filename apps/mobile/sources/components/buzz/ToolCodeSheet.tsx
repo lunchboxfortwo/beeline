@@ -47,7 +47,6 @@ export type ToolCodeSheetProps = {
   contentMaxWidth: number;
   roomId?: string;
   agentHandle?: string;
-  visible: boolean;
   onClose: () => void;
   testID: string;
 };
@@ -77,7 +76,6 @@ export function ToolCodeSheet({
   contentMaxWidth,
   roomId,
   agentHandle,
-  visible,
   onClose,
   testID,
 }: ToolCodeSheetProps) {
@@ -305,7 +303,7 @@ export function ToolCodeSheet({
     {navigation}{body}{footer}
   </YStack>;
   return <HullActionSheetModal accessibilityLabel={`Close ${headerFilename}`} contentMaxWidth={contentMaxWidth}
-    scrollBody={false} footer={footer} navigation={navigation} onClose={onClose} testID={testID} visible={visible}>
+    scrollBody={false} footer={footer} navigation={navigation} onClose={onClose} testID={testID} visible>
     {body}
   </HullActionSheetModal>;
 }

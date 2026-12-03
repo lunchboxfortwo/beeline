@@ -335,7 +335,7 @@ function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdent
     return () => { active = false; };
   }, [step.id, ref?.roomId, ref?.anchor, ref?.messageId, ref?.itemIndex]);
   const line = ref ? saved ?? step : step;
-  return <ToolOutputBody embedded visible {...line} detail={line.detail} lookup={lookup}
+  return <ToolOutputBody embedded {...line} detail={line.detail} lookup={lookup}
     subtitle={line.outcome === 'failure' ? line.reason : line.requester}
     title={line.sheetTitle ?? line.label} error={ref ? error : null} onClose={onClose} />;
 }

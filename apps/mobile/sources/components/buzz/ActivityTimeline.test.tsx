@@ -521,7 +521,7 @@ describe('the output sheet', () => {
     expandRun(renderer, 'long');
     act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-long' }).props.onPress());
     const sheet = renderer.root.findByType(ToolOutputBody);
-    expect(sheet.props.visible).toBe(true);
+    expect(renderer.root.findByProps({ testID: 'activity-inspector-modal' }).props.visible).toBe(true);
     expect(sheet.props.title).toBe('npm test');
     const scroll = renderer.root.findByProps({ testID: 'tool-output-scroll' });
     expect(scroll.props.maxHeight).toBeLessThan(844);

@@ -452,6 +452,9 @@
       "ToolOutputSheet",
       "body"
     ],
+    "components/buzz/ToolResultBlock.tsx": [
+      "ToolResultBlock"
+    ],
     "components/buzz/ToolRunInspector.tsx": [
       "ActiveSource",
       "ActivityInspectorScope",
