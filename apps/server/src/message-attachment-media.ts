@@ -2,34 +2,6 @@ import type { SqlDatabase } from './database.js';
 import type { LiveHub } from './live.js';
 
 /**
- * Messages store attachments as URLs only (`<origin>/v1/media/<objectId>` or
- * `/v1/media/<objectId>`). The function pulls the object ids out of those URLs
- * so a GIN index can answer "which messages attach this object" without
- * scanning every message. It matches the same URLs as
- * `url LIKE '%/v1/media/' || objectId` for uuid object ids.
- */
-export const MESSAGE_ATTACHMENT_MEDIA_SCHEMA = `
-CREATE OR REPLACE FUNCTION message_attachment_media_ids(attachments jsonb)
-RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $media_ids$
-  SELECT COALESCE(array_agg(media.id), '{}'::text[])
-  FROM (
-    SELECT substring(item->>'url' FROM '/v1/media/([0-9A-Fa-f-]{36})$') AS id
-    FROM jsonb_array_elements(
-      CASE WHEN jsonb_typeof(attachments)='array' THEN attachments ELSE '[]'::jsonb END
-    ) item
-  ) media
-  WHERE media.id IS NOT NULL
-$media_ids$;
-CREATE INDEX CONCURRENTLY messages_attachment_media_idx
-  ON messages USING GIN (message_attachment_media_ids(attachments))
-  WHERE deleted_at IS NULL;
--- Set with an object's preview metadata; cleared once every message attaching
--- it has been bumped. A constant default adds the column without a rewrite.
-ALTER TABLE objects ADD COLUMN IF NOT EXISTS message_bump_pending boolean NOT NULL DEFAULT false;
-CREATE INDEX CONCURRENTLY objects_message_bump_pending_idx ON objects(id) WHERE message_bump_pending;
-`;
-
-/**
  * Bump the messages of up to 100 objects whose preview metadata is new: raise
  * each live attaching message's `version` and publish an `invalidate`, so live
  * readers and watermark replay pick up the preview. An object's pending flag
@@ -41,7 +13,7 @@ CREATE INDEX CONCURRENTLY objects_message_bump_pending_idx ON objects(id) WHERE 
  * pending for the caller's next pass, across restarts and servers.
  */
 export async function flushPendingMessageBumps(database: SqlDatabase, live?: LiveHub): Promise<boolean> {
-  const { rows } = await database.query<{ remaining: number; id: string | null; room_id: string }>(
+  const { done, bumped } = (await database.query(
     `WITH pending AS MATERIALIZED (
        SELECT id::text id FROM objects WHERE message_bump_pending
        ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
@@ -70,13 +42,10 @@ export async function flushPendingMessageBumps(database: SqlDatabase, live?: Liv
            WHERE c.media @> ARRAY[o.id::text] AND c.id NOT IN (SELECT id FROM bumped))
        RETURNING o.id
      )
-     SELECT CASE WHEN (SELECT count(*) FROM pending) = 100 THEN 1
-       ELSE (SELECT count(*) FROM pending) - (SELECT count(*) FROM cleared) END::int remaining,
-       bumped.*
-     FROM (SELECT) one LEFT JOIN bumped ON true`,
-  );
-  for (const row of rows) {
-    if (row.id) live?.publish({ type: 'invalidate', roomId: row.room_id, reason: 'object-preview', messageId: row.id });
-  }
-  return rows[0]!.remaining === 0;
+     SELECT (SELECT count(*) FROM pending) < 100
+         AND (SELECT count(*) FROM pending) = (SELECT count(*) FROM cleared) done,
+       COALESCE((SELECT json_agg(bumped) FROM bumped), '[]') bumped`,
+  )).rows[0]!;
+  for (const row of bumped) live?.publish({ type: 'invalidate', roomId: row.room_id, reason: 'object-preview', messageId: row.id });
+  return done;
 }

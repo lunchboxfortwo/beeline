@@ -67,7 +67,6 @@ import { CORNER_ATTENTION_SCHEMA } from './corner-attention.js';
 import { MESSAGE_ASKS_INDEX_SCHEMA } from './message-asks.js';
 import { cornerFollowsSchemaSql } from './corner-follow.js';
 import { migrationScript } from './migration-ddl.js';
-import { MESSAGE_ATTACHMENT_MEDIA_SCHEMA } from './message-attachment-media.js';
 import { runMigrationStep } from './migration-steps.js';
 import { SqlDatabase, SCHEMA, MESSAGE_CURSOR_MS_SQL } from './database.js';
 import { MEMBERSHIP_ROLE_SCHEMA, retireOrphanRoomMemberships } from './membership-join.js';
@@ -308,8 +307,29 @@ export async function migrate(
      ON messages ((card->>'cornerId')) WHERE card_type='daemon-fact'`,
   );
   // A finished preview finds the messages that attach its object by id instead
-  // of scanning every message's attachment URLs (object-preview-worker.ts).
-  await ddlScript('message attachment media index', MESSAGE_ATTACHMENT_MEDIA_SCHEMA);
+  // of scanning every message's attachment URLs (message-attachment-media.ts).
+  // Attachments store URLs only (<origin>/v1/media/<objectId> or a relative
+  // /v1/media/<objectId>); the function matches the same URLs as
+  // url LIKE '%/v1/media/' || objectId for uuid object ids.
+  // message_bump_pending is set with an object's preview metadata and cleared
+  // once every attaching message is bumped; its constant default avoids a rewrite.
+  await ddlScript('message attachment media index', `
+CREATE OR REPLACE FUNCTION message_attachment_media_ids(attachments jsonb)
+RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $media_ids$
+  SELECT COALESCE(array_agg(media.id), '{}'::text[])
+  FROM (
+    SELECT substring(item->>'url' FROM '/v1/media/([0-9A-Fa-f-]{36})$') AS id
+    FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(attachments)='array' THEN attachments ELSE '[]'::jsonb END
+    ) item
+  ) media
+  WHERE media.id IS NOT NULL
+$media_ids$;
+CREATE INDEX CONCURRENTLY messages_attachment_media_idx
+  ON messages USING GIN (message_attachment_media_ids(attachments))
+  WHERE deleted_at IS NULL;
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS message_bump_pending boolean NOT NULL DEFAULT false;
+CREATE INDEX CONCURRENTLY objects_message_bump_pending_idx ON objects(id) WHERE message_bump_pending;`);
   // Machine connection changes find their one open notice without scanning
   // transcript history. messages is busy, so this index builds concurrently.
   await ddlScript('machine offline notice index',

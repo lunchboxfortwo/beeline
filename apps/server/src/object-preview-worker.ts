@@ -672,24 +672,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         return;
       }
 
-      const outcome: ObjectPreviewOutcome =
-        typeof this.#worker.generateOutcome === 'function'
-          ? await this.#worker.generateOutcome({
-              bytes,
-              mimeType: job.mimeType,
-              title: job.title,
-            })
-          : await this.#worker
-              .generate({
-                bytes,
-                mimeType: job.mimeType,
-                title: job.title,
-              })
-              .then((result) =>
-                result
-                  ? { status: 'ok' as const, result }
-                  : { status: 'invalid-input' as const, error: 'preview decode failed' },
-              );
+      const outcome = await this.#worker.generateOutcome({ bytes, mimeType: job.mimeType, title: job.title });
       if (this.#closed) return;
       if (outcome.status === 'invalid-input') {
         await this.#markTerminalFailure(job.objectId);

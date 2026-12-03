@@ -394,11 +394,11 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     let maxObservedQueue = 0;
     let boundedScheduler!: ObjectPreviewScheduler;
     const fakeWorker = {
-      generate: vi.fn(async () => {
+      generateOutcome: vi.fn(async () => {
         maxObservedQueue = Math.max(maxObservedQueue, boundedScheduler.queuedCount);
         startedCount += 1;
         if (startedCount === 1) await firstBlocked;
-        return { width: 100, height: 100, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=' };
+        return { status: 'ok', result: { width: 100, height: 100, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=' } };
       }),
       close: vi.fn(async () => undefined),
     } as unknown as ObjectPreviewWorker;
@@ -462,7 +462,7 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     expect(maxObservedQueue).toBeLessThanOrEqual(2);
     expect(boundedScheduler.queuedCount).toBe(0);
     expect(getObjectSpy).toHaveBeenCalledTimes(6);
-    expect(fakeWorker.generate).toHaveBeenCalledTimes(6);
+    expect(fakeWorker.generateOutcome).toHaveBeenCalledTimes(6);
     const stamped = await database.query<{ id: string; thumbhash: string | null }>(
       `SELECT id::text AS id, thumbhash FROM objects WHERE id = ANY($1::uuid[])`,
       [ids],
@@ -699,7 +699,10 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
 
     // After a restart, a new scheduler must NEVER re-attempt the durably failed corrupt object.
     const spyWorker = {
-      generate: vi.fn(async () => ({ width: 32, height: 32, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=' })),
+      generateOutcome: vi.fn(async () => ({
+        status: 'ok',
+        result: { width: 32, height: 32, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=' },
+      })),
       close: vi.fn(async () => undefined),
     } as unknown as ObjectPreviewWorker;
     const secondScheduler = new ObjectPreviewScheduler(
@@ -711,7 +714,7 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     );
     try {
       await secondScheduler.drain();
-      expect(spyWorker.generate).not.toHaveBeenCalled();
+      expect(spyWorker.generateOutcome).not.toHaveBeenCalled();
     } finally {
       await secondScheduler.close();
     }
