@@ -345,13 +345,39 @@ it.each([
   act(() => { renderer!.update(<Harness />); });
   act(() => vi.runAllTimers());
   expect(scrollToEnd).toHaveBeenCalledOnce();
+  scrollToEnd.mockClear();
 
-  // First user drag cancels tail settling so later commits never yank back to bottom.
+  // If an authoritative append queues scrollToEnd and a drag cancels tail settling before
+  // the queued frame runs, the stale bottom-follow frame must not fire.
+  act(() => bounds.checkBounds());
+  manager.updateProps({ ...props, data: [...data, 'm-50', 'm-51'] } as never);
+  act(() => { renderer!.update(<Harness />); });
   act(() => ctrl.cancelTailLanding());
+  act(() => vi.runAllTimers());
+  expect(scrollToEnd).not.toHaveBeenCalled();
+
+  // Later layout commits after drag never yank back to bottom.
   scrolledTo.length = 0;
   manager.modifyChildrenLayout(makeLayouts(1100), data.length);
   act(() => ctrl.applyInitialScrollIndex());
   expect(scrolledTo).toEqual([]);
+
+  // After returning near bottom, another drag starting before a queued follow frame also cancels it.
+  manager.updateScrollOffset(manager.getTailScrollOffset());
+  act(() => bounds.checkBounds());
+  manager.updateProps({ ...props, data: [...data, 'm-50', 'm-51', 'm-52'] } as never);
+  act(() => { renderer!.update(<Harness />); });
+  act(() => ctrl.cancelTailLanding());
+  act(() => vi.runAllTimers());
+  expect(scrollToEnd).not.toHaveBeenCalled();
+
+  // Without an intervening drag, returning near bottom resumes autoscroll on the next arrival.
+  manager.updateScrollOffset(manager.getTailScrollOffset());
+  act(() => bounds.checkBounds());
+  manager.updateProps({ ...props, data: [...data, 'm-50', 'm-51', 'm-52', 'm-53'] } as never);
+  act(() => { renderer!.update(<Harness />); });
+  act(() => vi.runAllTimers());
+  expect(scrollToEnd).toHaveBeenCalledOnce();
 });
 
 it('keeps exact top-of-target initialScrollIndex for message jumps without tail override', () => {

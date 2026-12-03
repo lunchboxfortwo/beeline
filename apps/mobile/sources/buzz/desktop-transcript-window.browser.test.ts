@@ -117,6 +117,7 @@ it.skipIf(!executablePath)('keeps opened chats pinned to the tip through sliding
       function Harness() {
         const [rows, setRows] = useState<Row[]>(() => makeRows(0, 50, 86));
         const [beforeHeight, setBeforeHeight] = useState(16);
+        const [loadingEarlier, setLoadingEarlier] = useState(false);
         const rowsRef = useRef(rows);
         rowsRef.current = rows;
         const byId = new Map(rows.map(r => [r.id, r]));
@@ -133,10 +134,14 @@ it.skipIf(!executablePath)('keeps opened chats pinned to the tip through sliding
           },
         });
         Object.assign(window, {
-          setRows, setBeforeHeight,
+          setRows, setBeforeHeight, setLoadingEarlier,
           makeRows,
           growRow: (id: string, height: number) => {
             const el = document.querySelector('[data-row-id="' + id + '"] > div') as HTMLElement | null;
+            if (el) el.style.height = height + 'px';
+          },
+          setHeaderDomHeight: (height: number) => {
+            const el = document.querySelector('[data-test-header]') as HTMLElement | null;
             if (el) el.style.height = height + 'px';
           },
           getState: () => {
@@ -150,11 +155,14 @@ it.skipIf(!executablePath)('keeps opened chats pinned to the tip through sliding
           },
         });
         return (
-          <main data-desktop-transcript="" ref={scroll.viewport} onScroll={scroll.handleScroll} style={{ overflow: 'auto', height: 600, width: 720 }}>
+          <main data-desktop-transcript="" ref={scroll.viewport} onScroll={scroll.handleScroll} style={{ overflow: 'auto', overflowAnchor: 'none', height: 600, width: 720 }}>
             <DesktopTranscriptWindow
               ids={rows.map(r => r.id)}
               bindings={scroll.windowBindings}
-              before={<div style={{ height: beforeHeight }} />}
+              before={<>
+                <div data-test-header="" style={{ height: beforeHeight }} />
+                {loadingEarlier ? <div data-loading-earlier="" style={{ height: 28 }}>Loading earlier messages…</div> : null}
+              </>}
               render={id => {
                 const r = byId.get(id)!;
                 return <div data-row-id={id} style={{ paddingBottom: 10 }}><div style={{ height: r.height }}>{r.text}</div></div>;
@@ -195,14 +203,23 @@ it.skipIf(!executablePath)('keeps opened chats pinned to the tip through sliding
     await expect.poll(async () => (await state()).gap).toBeLessThan(2);
     expect((await state()).pinned).toBe(true);
 
-    // 3. Folded / fewer rows with new tail key (50 -> 48)
+    // 3. Folded / fewer rows with new tail key (50 -> 48), plus header grow/shrink while pinned
     await page.evaluate(() => (window as any).setRows((window as any).makeRows(202, 48, 120)));
     await expect.poll(async () => (await state()).gap).toBeLessThan(2);
     expect((await state()).pinned).toBe(true);
     expect((await state()).olderCalls).toBe(0);
+    await page.evaluate(() => (window as any).setBeforeHeight(116));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect((await state()).gap).toBeLessThan(2);
+    expect((await state()).pinned).toBe(true);
+    await page.evaluate(() => (window as any).setBeforeHeight(16));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect((await state()).gap).toBeLessThan(2);
+    expect((await state()).pinned).toBe(true);
 
     // 4. Reader scrolls up via overlay scrollbar (scrollTop decreases without wheel/scrollend):
-    //    must unpin, stay anchored when tail slides, and load older history when reaching top.
+    //    must unpin, stay anchored when tail slides or header resizes (with overflow-anchor: none),
+    //    and load older history when reaching top.
     await page.evaluate(() => {
       const vp = document.querySelector('main')!;
       vp.scrollTop = Math.max(0, vp.scrollTop - 1500);
@@ -215,8 +232,36 @@ it.skipIf(!executablePath)('keeps opened chats pinned to the tip through sliding
     expect((await state()).pinned).toBe(false);
     expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
 
-    await page.evaluate(() => { document.querySelector('main')!.scrollTop = 0; });
+    // Header height grow/shrink (both React re-render and async DOM resize) preserves visible row position.
+    await page.evaluate(() => (window as any).setBeforeHeight(116));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+    await page.evaluate(() => (window as any).setHeaderDomHeight(216));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+    await page.evaluate(() => (window as any).setHeaderDomHeight(16));
+    await page.evaluate(() => (window as any).setBeforeHeight(16));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+
+    // Loading-earlier line appearing and disappearing preserves visible row position both mid-list and near top.
+    await page.evaluate(() => (window as any).setLoadingEarlier(true));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+    await page.evaluate(() => (window as any).setLoadingEarlier(false));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await anchor.boundingBox())!.y)).toBe(beforeTop);
+
+    await page.evaluate(() => { document.querySelector('main')!.scrollTop = 16; });
     await expect.poll(async () => (await state()).olderCalls).toBeGreaterThan(0);
+    const nearTopAnchor = page.locator('[data-row-id="m-206"]');
+    const nearTopBefore = Math.round((await nearTopAnchor.boundingBox())!.y);
+    await page.evaluate(() => (window as any).setLoadingEarlier(true));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await nearTopAnchor.boundingBox())!.y)).toBe(nearTopBefore);
+    await page.evaluate(() => (window as any).setLoadingEarlier(false));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(Math.round((await nearTopAnchor.boundingBox())!.y)).toBe(nearTopBefore);
   } finally {
     await browser.close();
   }

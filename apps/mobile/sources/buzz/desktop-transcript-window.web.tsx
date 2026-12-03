@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { desktopTranscriptList } from './transcript-scroll-adapters';
+import { adjustDesktopScrollForHeaderResize, desktopTranscriptList } from './transcript-scroll-adapters';
 import { elementScroll, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
 import type { DesktopWindowProps } from './desktop-transcript-window';
 export type { DesktopWindowBindings } from './desktop-transcript-window';
@@ -11,6 +11,8 @@ export function DesktopTranscriptWindow({ ids, bindings, before, after, onLayout
   const node = useRef<HTMLDivElement>(null);
   const beforeNode = useRef<HTMLDivElement>(null);
   const afterNode = useRef<HTMLDivElement>(null);
+  const beforeHeight = useRef<number | null>(null);
+  const lastScrollTop = useRef(0);
   const [scrollMargin, setScrollMargin] = useState(0);
   const getScrollElement = useCallback(() => node.current?.closest<HTMLElement>('[data-desktop-transcript]') ?? null, []);
   const getItemKey = useCallback((index: number) => ids[index]!, [ids]);
@@ -20,7 +22,9 @@ export function DesktopTranscriptWindow({ ids, bindings, before, after, onLayout
     options: { adjustments?: number; behavior?: 'auto' | 'smooth' | 'instant' },
     instance: Virtualizer<HTMLElement, Element>,
   ) => {
-    onProgrammaticScroll?.(Math.max(0, offset + (options.adjustments ?? 0)));
+    const target = Math.max(0, offset + (options.adjustments ?? 0));
+    lastScrollTop.current = target;
+    onProgrammaticScroll?.(target);
     elementScroll(offset, options, instance);
   }, [onProgrammaticScroll]);
   const virtual = useVirtualizer({
@@ -42,22 +46,56 @@ export function DesktopTranscriptWindow({ ids, bindings, before, after, onLayout
     }
     setScrollMargin(prev => prev === next ? prev : next);
   }, []);
-  useLayoutEffect(() => {
+  const syncBeforeHeight = useCallback(() => {
+    const beforeEl = beforeNode.current;
+    const next = beforeEl?.offsetHeight ?? 0;
+    const prev = beforeHeight.current;
+    beforeHeight.current = next;
+    let needsSize = false;
+    if (prev !== null && next !== prev) {
+      const scroller = getScrollElement();
+      const adjusted = adjustDesktopScrollForHeaderResize(scroller, virtual, next - prev, lastScrollTop.current, onProgrammaticScroll);
+      if (scroller) lastScrollTop.current = scroller.scrollTop;
+      if (!adjusted) needsSize = true;
+    }
     syncScrollMargin();
-  }, [syncScrollMargin, before, ids.length, virtual.scrollRect?.height]);
+    return needsSize;
+  }, [getScrollElement, virtual, onProgrammaticScroll, syncScrollMargin]);
+  useLayoutEffect(() => {
+    if (syncBeforeHeight()) onSize();
+  }, [syncBeforeHeight, onSize, before, ids.length, virtual.scrollRect?.height]);
+  useLayoutEffect(() => {
+    const scroller = getScrollElement();
+    if (!scroller) return;
+    lastScrollTop.current = scroller.scrollTop;
+    const rememberScroll = () => {
+      if ((beforeNode.current?.offsetHeight ?? 0) === beforeHeight.current) {
+        lastScrollTop.current = scroller.scrollTop;
+      }
+    };
+    scroller.addEventListener('scroll', rememberScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', rememberScroll);
+  }, [getScrollElement]);
   useLayoutEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
     const beforeEl = beforeNode.current;
     const afterEl = afterNode.current;
     if (!beforeEl && !afterEl) return;
-    const observer = new ResizeObserver(() => {
-      syncScrollMargin();
-      onSize();
+    const observer = new ResizeObserver(entries => {
+      let afterChanged = false;
+      for (const entry of entries) {
+        if (entry.target === beforeEl) {
+          if (syncBeforeHeight()) afterChanged = true;
+        } else if (entry.target === afterEl) {
+          afterChanged = true;
+        }
+      }
+      if (afterChanged) onSize();
     });
     if (beforeEl) observer.observe(beforeEl);
     if (afterEl) observer.observe(afterEl);
     return () => observer.disconnect();
-  }, [syncScrollMargin, onSize, Boolean(before), Boolean(after)]);
+  }, [syncBeforeHeight, onSize, Boolean(after)]);
   useLayoutEffect(() => {
     list.current = desktopTranscriptList(virtual);
     onOpen();
@@ -80,7 +118,7 @@ export function DesktopTranscriptWindow({ ids, bindings, before, after, onLayout
     if (laidOut) onLayout?.();
   }, [onSize, onLayout, laidOut, height, virtual.scrollRect?.height, scrollMargin, ids.length, lastId]);
   return <>
-    {before ? <div ref={beforeNode} className="desktop-transcript-slot">{before}</div> : null}
+    <div ref={beforeNode} className="desktop-transcript-slot">{before}</div>
     <div ref={setContainer} className="desktop-transcript-window">
       {items.map(item =>
         <div key={item.key} ref={virtual.measureElement} data-index={item.index}>
