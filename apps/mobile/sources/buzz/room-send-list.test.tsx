@@ -33,7 +33,9 @@ vi.mock('@/components/buzz/StarPromptCard', () => ({ StarPromptCard: () => null 
 vi.mock('@/ui/grammar-overlay', () => ({ KeyboardChatControls: () => null }));
 vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView' }));
 vi.mock('react-native', () => ({
+  I18nManager: { isRTL: false },
   Keyboard: { addListener: () => ({ remove() {} }) },
+  PixelRatio: { getPixelSizeForLayoutSize: (size: number) => Math.round(size * 2) },
   Platform: platform,
   StyleSheet: {
     flatten: (style: unknown) => {
@@ -87,6 +89,7 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
 import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/RecyclerViewManager';
+import { useRecyclerViewController } from '@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController';
 import { PHONE_TRANSCRIPT_TAIL_PADDING } from './room-bottom-chrome';
 import { ChatSurfaceTranscript } from '../app/(app)/beeline/chat/ChatSurfaceTranscript';
 import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
@@ -277,4 +280,116 @@ it('recycles the row host while clearing its disclosure and ignoring a late upda
   act(() => previous(true));
   expect(mounts).toBe(1);
   expect(renderer!.root.findByType('disclosure').props.open).toBe(false);
+});
+
+it.each([
+  { name: 'chat', headAligned: false, initialScrollIndex: undefined },
+  { name: 'long thread', headAligned: true, initialScrollIndex: 49 },
+])('lands $name at true bottom through tall last row measurement and keeps autoscroll pinned until drag (chat-open-tip-2)', ({ headAligned, initialScrollIndex }) => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 0));
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  const data = Array.from({ length: 50 }, (_, i) => `m-${i}`);
+  const props = {
+    data, horizontal: false, keyExtractor: (id: string) => id,
+    initialScrollIndex,
+    maintainVisibleContentPosition: {
+      startRenderingFromBottom: !headAligned,
+      initialScrollToEnd: true,
+      trailingOffset: 36,
+      autoscrollToBottomThreshold: 32 / 600,
+      animateAutoScrollToBottom: false,
+    },
+  };
+  const manager = new RecyclerViewManager(props as never);
+  manager.updateLayoutParams({ width: 390, height: 600 }, 16);
+  const makeLayouts = (lastHeight: number) => data.map((_, index) => ({
+    index, dimensions: { width: 390, height: index === 49 ? lastHeight : 80 },
+  }));
+  manager.modifyChildrenLayout(makeLayouts(760), data.length);
+  (manager as any).isFirstLayoutComplete = true;
+
+  const scrolledTo: number[] = [];
+  const scrollToEnd = vi.fn();
+  const scrollViewRef = {
+    current: {
+      scrollTo: ({ y }: { y: number }) => {
+        scrolledTo.push(y);
+        manager.updateScrollOffset(y);
+      },
+      scrollToEnd,
+    },
+  };
+  const scrollAnchorRef = { current: { scrollBy: vi.fn() } };
+  let ctrl!: ReturnType<typeof useRecyclerViewController<string>>;
+  let bounds!: ReturnType<typeof useBoundDetection<string>>;
+  function Harness() {
+    ctrl = useRecyclerViewController(manager as never, { current: null } as never, scrollViewRef as never, scrollAnchorRef as never);
+    bounds = useBoundDetection(manager as never, scrollViewRef as never);
+    return null;
+  }
+  act(() => { renderer = create(<Harness />); });
+  act(() => { ctrl.applyInitialScrollIndex(); bounds.checkBounds(); });
+  act(() => vi.advanceTimersByTime(150));
+  // 49 * 80 + 760 + 16 (firstItemOffset) + 36 (trailingOffset) - 600 = 4132 (NOT layout(49).y = 3920 + 16)
+  expect(scrolledTo.at(-1)).toBe(4132);
+
+  // Even past 100ms, further opening measurement growth keeps settling to true bottom before first user drag.
+  manager.modifyChildrenLayout(makeLayouts(960), data.length);
+  act(() => { ctrl.applyInitialScrollIndex(); bounds.checkBounds(); });
+  act(() => vi.runAllTimers());
+  expect(scrolledTo.at(-1)).toBe(4332);
+
+  // Subsequent authoritative append sees isNearBottom === true and calls scrollToEnd.
+  manager.updateProps({ ...props, data: [...data, 'm-50'] } as never);
+  act(() => { renderer!.update(<Harness />); });
+  act(() => vi.runAllTimers());
+  expect(scrollToEnd).toHaveBeenCalledOnce();
+
+  // First user drag cancels tail settling so later commits never yank back to bottom.
+  act(() => ctrl.cancelTailLanding());
+  scrolledTo.length = 0;
+  manager.modifyChildrenLayout(makeLayouts(1100), data.length);
+  act(() => ctrl.applyInitialScrollIndex());
+  expect(scrolledTo).toEqual([]);
+});
+
+it('keeps exact top-of-target initialScrollIndex for message jumps without tail override', () => {
+  vi.useFakeTimers();
+  const data = Array.from({ length: 50 }, (_, i) => `m-${i}`);
+  const props = {
+    data, horizontal: false, keyExtractor: (id: string) => id,
+    initialScrollIndex: 20,
+    maintainVisibleContentPosition: {
+      startRenderingFromBottom: false,
+      initialScrollToEnd: false,
+      trailingOffset: 36,
+    },
+  };
+  const manager = new RecyclerViewManager(props as never);
+  manager.updateLayoutParams({ width: 390, height: 600 }, 16);
+  manager.modifyChildrenLayout(data.map((_, index) => ({ index, dimensions: { width: 390, height: 80 } })), data.length);
+  (manager as any).isFirstLayoutComplete = true;
+  const scrolledTo: number[] = [];
+  const scrollViewRef = { current: { scrollTo: ({ y }: { y: number }) => scrolledTo.push(y) } };
+  let ctrl!: ReturnType<typeof useRecyclerViewController<string>>;
+  function Harness() {
+    ctrl = useRecyclerViewController(manager as never, { current: null } as never, scrollViewRef as never, { current: { scrollBy: vi.fn() } } as never);
+    return null;
+  }
+  act(() => { renderer = create(<Harness />); });
+  act(() => ctrl.applyInitialScrollIndex());
+  // Index 20 top = 20 * 80 = 1600 + 16 (firstItemOffset) = 1616
+  expect(scrolledTo).toEqual([1616]);
+});
+
+it('sets initialScrollToEnd on RoomSendList for chat/thread tails and disables it for message jumps', () => {
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('a'), message('b')]);
+  act(() => { renderer = create(<RoomSendList store={store} landing={{ kind: 'tail' }} renderItem={() => null} />); });
+  expect(renderer!.root.findByType('flash-list' as never).props.maintainVisibleContentPosition.initialScrollToEnd).toBe(true);
+  act(() => { renderer!.update(<RoomSendList store={store} headAligned landing={{ kind: 'tail' }} renderItem={() => null} />); });
+  expect(renderer!.root.findByType('flash-list' as never).props.maintainVisibleContentPosition.initialScrollToEnd).toBe(true);
+  act(() => { renderer!.update(<RoomSendList store={store} landing={{ kind: 'message', id: 'a' }} renderItem={() => null} />); });
+  expect(renderer!.root.findByType('flash-list' as never).props.maintainVisibleContentPosition.initialScrollToEnd).toBe(false);
 });
