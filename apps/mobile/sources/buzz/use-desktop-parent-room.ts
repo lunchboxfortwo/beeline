@@ -1,25 +1,15 @@
-import { useEffect, useState } from 'react';
-import type { RoomView } from '@beeline/api-contract/phone';
+import { useMemo } from 'react';
+import { isRoomView } from '@beeline/api-contract/phone';
+import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
+import { useSurfaceSnapshot } from './use-shared-surface';
+import { surfaceAddress } from './surface-storage';
 
-type ParentReader = { room(id: string): Promise<RoomView> };
-
-/** Corner navigation needs no parent transcript until the second pane opens. */
-export function useDesktopParentRoom(
-  needed: boolean,
-  parentId: string | undefined,
-  client: ParentReader | null,
-): RoomView | null {
-  const [answer, setAnswer] = useState<{ id: string; room: RoomView } | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    if (!needed || !parentId || !client) {
-      setAnswer(null);
-      return;
-    }
-    void client.room(parentId).then(room => {
-      if (!cancelled) setAnswer({ id: parentId, room });
-    }).catch(() => { if (!cancelled) setAnswer(null); });
-    return () => { cancelled = true; };
-  }, [needed, parentId, client]);
-  return needed && answer && answer.id === parentId ? answer.room : null;
+/** The pane already owns the opened session. Pick up newer card state from its parent when held. */
+export function useDesktopParentRoom(needed: boolean, parentId: string | undefined) {
+  const viewer = peekBuzzViewerContext();
+  const origin = viewer?.relayUrl;
+  const pubkey = viewer?.viewerPubkey;
+  const address = useMemo(() => needed && parentId && origin && pubkey
+    ? surfaceAddress(origin, pubkey, `/room/${parentId}`) : null, [needed, parentId, origin, pubkey]);
+  return useSurfaceSnapshot(address, isRoomView);
 }

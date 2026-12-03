@@ -81,24 +81,7 @@ export const MAX_LIVE_WAITING_TASKS = 512;
 export const MAX_LIVE_OUTBOUND_BUFFERED_BYTES = 16 * 1024 * 1024;
 
 
-/** Rows one socket remembers for `admitRow`; rows with a read in flight stay. */
-export const SENT_ROW_LIMIT = 256;
-
-
-/** A message's version, or the live epoch and sequence a corner status was read for. */
-export type RowOrder = { version: number };
-
-
-export type SentRow = { order?: RowOrder; fingerprint?: string; reads: number };
-
-
-
-/** Whether `next` is not newer than the frame already sent; unordered frames always are newer. */
-export function rowOrderIsNotNewer(next: RowOrder | undefined, sent: RowOrder | undefined): boolean {
-  if (!next || !sent) return false;
-  return next.version <= sent.version;
-}
-
+export { SENT_ROW_LIMIT, rowOrderIsNotNewer, type SentRow, type RowOrder } from './phone-live-output.js';
 
 export const LIVE_PING_FRAME = JSON.stringify({ type: 'ping' });
 

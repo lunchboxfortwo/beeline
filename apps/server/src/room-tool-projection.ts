@@ -18,7 +18,8 @@ const authorized = `SELECT room.id,room.workspace_id FROM rooms room
   JOIN memberships workspace ON workspace.workspace_id=room.workspace_id AND workspace.room_id IS NULL
     AND workspace.identity_id=$2 AND workspace.removed_at IS NULL WHERE room.id=$1`;
 
-const isTool = `message.presentation='activity' AND message.deleted_at IS NULL AND message.durable_fact IS NULL
+const isTool = `message.presentation='activity' AND message.deleted_at IS NULL
+  AND (message.durable_fact IS NULL OR message.id=$4)
   AND jsonb_typeof(message.activity)='array'
   AND EXISTS(
     SELECT 1 FROM jsonb_array_elements(message.activity) item
@@ -78,7 +79,8 @@ const hasStoredDetailSql = `COALESCE((
   OR jsonb_typeof(item->'requestedBy')='object'
 ), false)`;
 
-const listActivitySql = `(
+export function listToolActivitySql(room: string, anchor: string, alias = 'message'): string {
+  return `(
   SELECT jsonb_agg(
     jsonb_strip_nulls(jsonb_build_object(
       'kind','tool',
@@ -119,9 +121,9 @@ const listActivitySql = `(
       ) ELSE NULL END,
       'hasDetail',has_detail,
       'toolOutput',CASE WHEN has_detail THEN jsonb_build_object(
-        'roomId',$1::text,
-        'anchor',$2::text,
-        'messageId',message.id,
+        'roomId',${room}::text,
+        'anchor',${anchor}::text,
+        'messageId',${alias}.id,
         'itemIndex',item_index,
         'hasDetail',true
       ) ELSE NULL END
@@ -134,10 +136,11 @@ const listActivitySql = `(
       elem.ord,
       (row_number() OVER (ORDER BY elem.ord) - 1)::integer AS item_index,
       ${hasStoredDetailSql} AS has_detail
-    FROM jsonb_array_elements(message.activity) WITH ORDINALITY AS elem(item, ord)
+    FROM jsonb_array_elements(${alias}.activity) WITH ORDINALITY AS elem(item, ord)
     WHERE jsonb_typeof(elem.item)='object' AND elem.item->>'kind'='tool'
-  ) projected
+   ) projected
 )`;
+}
 
 const fullActivitySql = `(
   SELECT jsonb_agg(elem.item ORDER BY elem.ord)
@@ -163,7 +166,7 @@ export async function readRoomTools(
       SELECT id,created_at,author_id,request_id,turn_id FROM messages WHERE id=$2 AND room_id=$1 AND presentation='activity' AND deleted_at IS NULL
     ), cursor AS (SELECT created_at,id FROM messages WHERE id=$3 AND room_id=$1), page AS (
       SELECT message.id,message.author_id,message.created_at,message.request_id,
-        ${full ? fullActivitySql : listActivitySql} activity
+        ${full ? fullActivitySql : listToolActivitySql('$1', '$2')} activity
       FROM messages message JOIN anchor ON message.author_id=anchor.author_id
         AND message.request_id IS NOT DISTINCT FROM anchor.request_id AND message.turn_id IS NOT DISTINCT FROM anchor.turn_id
       WHERE message.room_id=$1 AND ${isTool}
@@ -193,4 +196,10 @@ export async function readRoomTools(
     };
     return result;
   });
+}
+
+export function openingActivitySql(alias: string): string {
+  return `CASE WHEN $3 AND ${alias}.presentation='activity' AND NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(${alias}.activity) item WHERE item->>'kind' IS DISTINCT FROM 'tool'
+  ) THEN ${listToolActivitySql(`${alias}.room_id`, `${alias}.id`, alias)} ELSE ${alias}.activity END`;
 }

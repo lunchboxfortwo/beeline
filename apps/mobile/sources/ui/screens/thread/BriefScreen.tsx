@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
 import { isRoomView } from '@beeline/api-contract/phone';
 import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
-import type { Identity } from '@/auth/buzz-identity-storage';
 import type { RoomView } from '@beeline/api-contract/phone';
 import { getEffectiveRelayUrl, loadBuzzIdentity } from '@/auth/buzz-identity-storage';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
@@ -33,9 +32,12 @@ function useBriefRoomView(roomId: string) {
             const next = surfaceAddress(relay, identity.publicKey, `/room/${roomId}`);
             setAddress(next);
             const held = await mobileSurfaceCache.read(next, isRoomView);
-            if (held || cancelled) return;
-            await mobileSurfaceCache.fetch(next, isRoomView, () =>
-                new RoomViewClient({ baseUrl: relay, identity: identity as Identity }).room(roomId));
+            if (cancelled || (held && (!held.hasCornerBrief || held.cornerBrief))) return;
+            const read = () => new RoomViewClient({ baseUrl: relay, identity }).room(roomId);
+            const result = await mobileSurfaceCache.fetch(next, isRoomView, read);
+            // A concurrent opening request can supply only the availability flag.
+            if (!cancelled && result?.hasCornerBrief && !result.cornerBrief)
+                await mobileSurfaceCache.fetch(next, isRoomView, read);
         }).catch((reason) => { if (!cancelled) setError(appReadErrorCopy(reason)); });
         return () => { cancelled = true; };
     }, [roomId]);
@@ -112,7 +114,7 @@ export function BriefScreen({ roomId, close }: { roomId: string; close: () => vo
         <Screen title={brief ? `Brief · revision ${brief.revision}` : 'Brief'} back={close} testID="brief">
             {brief ? <BriefBody brief={brief} />
                 : error ? <Copy quiet>{error}</Copy>
-                    : view ? <Copy quiet>This thread has no brief yet</Copy>
+                    : view && !view.hasCornerBrief ? <Copy quiet>This thread has no brief yet</Copy>
                         : <Spinner size="small" />}
         </Screen>
     );

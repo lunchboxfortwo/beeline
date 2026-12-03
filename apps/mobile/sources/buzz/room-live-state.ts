@@ -393,7 +393,7 @@ function compactEvictedEntry(
       }
       const hot = cache.peek(entry.address, isRoomView);
       const persistable = hot
-        ? selectRoomViewRecords(entry.scope, applyJournalMetadata(hot, entry, 0), { includeDeckPreview: false })
+        ? selectRoomViewRecords(entry.scope, applyJournalMetadata(hot, entry, 0))
         : base
           ? applyJournalEntryToView(base, entry, 0)
           : null;
@@ -460,7 +460,7 @@ export function flushRoomDeltaJournal(cache: Cache | null = activeFlushCache): P
     }
     const versionAtStart = entry.version;
     const folded = applyJournalMetadata(room, entry, 0);
-    const persistable = selectRoomViewRecords(entry.scope, folded, { includeDeckPreview: false });
+    const persistable = selectRoomViewRecords(entry.scope, folded);
     pending.push(
       cache.persist(entry.address, persistable, isRoomView).then(
         () => {

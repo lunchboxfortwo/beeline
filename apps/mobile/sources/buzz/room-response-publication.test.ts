@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { SurfaceResponseCache } from '@/buzz/surface-registry';
 import { isRoomView, type RoomView } from '@beeline/api-contract/phone';
-import { SurfaceRegistry } from './surface-registry';
+import { SurfaceRegistry, surfaceCacheKey } from './surface-registry';
 
 it('publishes a completed Room read before native interactions release disk persistence', async () => {
   const writes: Array<() => Promise<void>> = [];
@@ -16,11 +16,30 @@ it('publishes a completed Room read before native interactions release disk pers
       role: 'owner', permissions: { send: true, manage: true } }, watchFilters: [] } as RoomView;
   const paint = vi.fn();
   cache.subscribe(address, paint);
-  const persisted = cache.write(address, view, isRoomView);
-  expect(cache.peek(address, isRoomView)).toBe(view);
+  const guard = vi.fn(isRoomView);
+  const persisted = cache.write(address, view, guard);
+  expect(cache.peek(address, guard)).toBe(view);
+  expect(guard).toHaveBeenCalledOnce();
   expect(paint).toHaveBeenCalledOnce();
   expect(saved.size).toBe(0);
   await writes.shift()!();
   await persisted;
   expect(saved.size).toBe(1);
+});
+
+it.each(['remove', 'cross-tab removal', 'account reset'])('discards a pending Room read across %s and readmission', async boundary => {
+  const storage = { get: async () => null, set: vi.fn(), remove: vi.fn() };
+  const cache = new SurfaceRegistry(new SurfaceResponseCache(storage), value => value);
+  const address = { relayOrigin: 'https://relay.test', viewerPubkey: 'viewer', endpoint: '/room/a' };
+  const guard = (value: unknown): value is string => typeof value === 'string';
+  let reply!: (value: string) => void;
+  const pending = cache.fetch(address, guard, () => new Promise(resolve => { reply = resolve; }));
+  if (boundary === 'remove') await cache.remove(address);
+  else if (boundary === 'cross-tab removal') cache.adoptStored(surfaceCacheKey(address), undefined);
+  else cache.clear();
+  await cache.fetch(address, guard, async () => 'readmitted');
+  reply('before removal');
+  expect(await pending).toBeNull();
+  expect(cache.peek(address, guard)).toBe('readmitted');
+  expect(storage.set).toHaveBeenCalledTimes(1);
 });

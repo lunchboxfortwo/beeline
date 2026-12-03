@@ -20,6 +20,7 @@ import {
 import { ThreadsDropdown, ThreadsDropdownScope } from '@/ui/screens/chat/ThreadsDropdown';
 import { openPlace } from '@/ui/shell/panel';
 import { MessageContextSheet } from './MessageContextSheet';
+import { LedgerHistoryLine } from '@/components/buzz/Ledger';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
 import { WebComposerMeasured } from '@/buzz/use-web-composer-measurement';
 import { ChatComposerPane } from './ChatComposerPane';
@@ -178,6 +179,11 @@ export function BuzzChatSurface({
                   landing={win.landing}
                   leadBlock={win.threadHeader.titleBlock}
                 />
+                {session.updatingCachedRoom && (
+                  <YStack position="absolute" top={0} alignSelf="center" pointerEvents="none">
+                    <LedgerHistoryLine text="Updating conversation…" />
+                  </YStack>
+                )}
                 <KeyboardChatFooter
                   native={composer.native}
                   keyboardOffset={composer.keyboardOffset}

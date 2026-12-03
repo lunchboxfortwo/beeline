@@ -5,14 +5,12 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ParamListBase } from '@react-navigation/native';
 import { roomTransitionWork } from '@/buzz/room-transition-work';
 import { useLocalSearchParams } from 'expo-router';
-import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { beginRoomVisit } from '@/buzz/room-open-trace';
 import {
   claimVisiblePendingCornerAttempt,
   parsePendingCornerAttemptId,
   usePendingCornerAttempt,
 } from '@/buzz/pending-corner-attempt';
-import { hydrateRoomVisitFromDisk, prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { RoomPresentationContext } from '@/buzz/room-presentation-context';
 import { RoomOpenTraceOverlay } from '@/components/buzz/RoomOpenTraceOverlay';
 import type { NotificationAnchor } from './useChatRoomOwner';
@@ -110,13 +108,6 @@ function RoomVisit({
 
   useLayoutEffect(() => {
     if (!isFocused || !decodedId) return;
-    const viewer = peekBuzzViewerContext();
-    if (viewer) {
-      const prepared = prepareRoomVisit(viewer.relayUrl, viewer.viewerPubkey, decodedId);
-      if (!prepared) {
-        void hydrateRoomVisitFromDisk(viewer.relayUrl, viewer.viewerPubkey, decodedId);
-      }
-    }
     beginRoomVisit(decodedId, 'route-mount');
   }, [decodedId, isFocused]);
 

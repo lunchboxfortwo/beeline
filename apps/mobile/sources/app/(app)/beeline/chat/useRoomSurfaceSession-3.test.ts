@@ -522,6 +522,8 @@ describe('useRoomSurfaceSession', () => {
     expect(current.hydrationFailed).toBe(false);
     expect(current.hydrationError).toBeNull();
 
+    expect(current.openingReadSettled).toBe(true);
+
     // The connection owner invalidates on network-online; no Retry tap.
     controls.roomError = null;
     controls.roomResponse = roomView('room-a');
@@ -533,6 +535,12 @@ describe('useRoomSurfaceSession', () => {
     expect(controls.roomReads).toBeGreaterThan(1);
     expect(current.roomSurface?.room.id).toBe('room-a');
     expect(current.hydrationFailed).toBe(false);
+    controls.cached = null;
+    controls.roomResponse = null;
+    await act(async () => renderer.update(React.createElement(Harness, {
+      channelId: 'room-b', capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+    })));
+    expect(current.openingReadSettled).toBe(false);
     await act(async () => renderer.unmount());
   });
 

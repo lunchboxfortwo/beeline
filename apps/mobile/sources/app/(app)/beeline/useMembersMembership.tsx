@@ -16,9 +16,13 @@ export function useAgentProfileMessage(
   return async (pubkey: string) => {
     if (!identity || !workspaceId || pubkey === identity.publicKey || messagingRef.current) return;
     messagingRef.current = true;
-    prefetchDirectMessageOpen(workspaceId, pubkey);
     setError(null);
     try {
+      const known = prefetchDirectMessageOpen(workspaceId, pubkey);
+      if (known) {
+        navigateToRoom(router, known);
+        return;
+      }
       const room = await new MonolithRigTransport(identity).resolveDirectMessage(workspaceId, pubkey);
       prefetchRoomOpen(room.channelId);
       navigateToRoom(router, room.channelId);
