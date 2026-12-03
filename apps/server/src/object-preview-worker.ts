@@ -731,17 +731,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
 
       // Bump referencing non-deleted room messages so live readers and watermark
       // replay pick up the newly available preview metadata.
-      const bumped = await bumpMessagesAttachingObject(this.database, job.objectId);
-      if (this.live) {
-        for (const row of bumped) {
-          this.live.publish({
-            type: 'invalidate',
-            roomId: row.room_id,
-            reason: 'object-preview',
-            messageId: row.id,
-          });
-        }
-      }
+      await bumpMessagesAttachingObject(this.database, job.objectId, this.live);
     } catch (error) {
       if (!this.#closed) {
         // Transient DB/storage error: leave `preview_failed_at` unset and retry via backoff.

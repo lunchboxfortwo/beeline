@@ -3,7 +3,6 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { migrate, PostgresDatabase } from './database.js';
 import { LiveHub, type LiveEvent } from './live.js';
-import { bumpMessagesAttachingObject } from './message-attachment-media.js';
 import { ObjectPreviewScheduler, type ObjectPreviewWorker } from './object-preview-worker.js';
 import type { ObjectStorage } from './object-storage.js';
 
@@ -95,8 +94,11 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
 
   it('finds referencing messages through the index, not a messages scan', async () => {
     const { rows } = await first.query<{ 'QUERY PLAN': string }>(
-      `EXPLAIN SELECT id FROM messages
-       WHERE deleted_at IS NULL AND message_attachment_media_ids(attachments) @> ARRAY[$1::text]`,
+      `EXPLAIN UPDATE messages m SET version=m.version
+       FROM (SELECT id FROM messages
+             WHERE deleted_at IS NULL AND message_attachment_media_ids(attachments) @> ARRAY[$1::text]
+             ORDER BY id FOR UPDATE SKIP LOCKED) locked
+       WHERE m.id=locked.id`,
       [objectA],
     );
     const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
@@ -165,20 +167,4 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
     );
     expect(thumbhashes.rows.map((row) => row.thumbhash)).toEqual(['AAAA', 'AAAA']);
   }, 30_000);
-
-  it('bumps a message skipped once when its holder finishes before the retry', async () => {
-    const before = await versions();
-    const held = await blocker.connect();
-    await held.query('BEGIN');
-    await held.query(`SELECT id FROM messages WHERE id='m-b' FOR UPDATE`);
-    const bump = bumpMessagesAttachingObject(first, objectB, 200);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await held.query('COMMIT');
-    held.release();
-    const bumped = (await bump).map((row) => row.id).sort();
-    expect(bumped).toEqual(['m-b', 'm-shared']);
-    const after = await versions();
-    expect(after['m-b']).toBe(before['m-b']! + 1);
-    expect(after['m-shared']).toBe(before['m-shared']! + 1);
-  });
 });

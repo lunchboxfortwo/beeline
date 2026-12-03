@@ -1,4 +1,5 @@
 import type { SqlDatabase } from './database.js';
+import type { LiveHub } from './live.js';
 
 /**
  * Messages store attachments as URLs only (`<origin>/v1/media/<objectId>` or
@@ -24,54 +25,36 @@ CREATE INDEX CONCURRENTLY messages_attachment_media_idx
   WHERE deleted_at IS NULL;
 `;
 
-export type BumpedMessage = { id: string; room_id: string };
-
-/** How long to wait before the single retry of rows another writer held. */
-const LOCKED_RETRY_MS = 100;
-
 /**
- * Raise `version` on every live message that attaches `objectId`, so live
- * readers and watermark replay pick up new preview metadata.
+ * Raise `version` on every live message that attaches `objectId` and publish
+ * an `invalidate` for each, so live readers and watermark replay pick up new
+ * preview metadata.
  *
- * Rows are locked by primary key in id order with SKIP LOCKED, so two preview
- * workers never wait on each other. A row skipped twice is being updated by
- * another writer; its update raises `version` through the messages trigger
- * after this object's metadata has committed.
+ * Rows are locked by primary key in id order with SKIP LOCKED, so preview
+ * workers never wait on each other. A skipped row's holder commits after this
+ * object's metadata did, and its update raises `version` through the messages
+ * trigger.
  */
 export async function bumpMessagesAttachingObject(
   database: SqlDatabase,
   objectId: string,
-  retryDelayMs = LOCKED_RETRY_MS,
-): Promise<BumpedMessage[]> {
-  const candidates = (
-    await database.query<{ id: string }>(
-      `SELECT id FROM messages
+  live?: LiveHub,
+): Promise<void> {
+  const { rows } = await database.query<{ id: string; room_id: string }>(
+    `UPDATE messages m
+     SET version=m.version
+     FROM (
+       SELECT id FROM messages
        WHERE deleted_at IS NULL
-         AND message_attachment_media_ids(attachments) @> ARRAY[$1::text]`,
-      [objectId],
-    )
-  ).rows.map((row) => row.id);
-  if (candidates.length === 0) return [];
-  const bumpLocked = async (ids: readonly string[]) =>
-    (
-      await database.query<BumpedMessage>(
-        `UPDATE messages m
-         SET version=m.version
-         FROM (
-           SELECT id FROM messages
-           WHERE id = ANY($1::text[]) AND deleted_at IS NULL
-           ORDER BY id
-           FOR UPDATE SKIP LOCKED
-         ) locked
-         WHERE m.id=locked.id
-         RETURNING m.id, m.room_id::text room_id`,
-        [ids],
-      )
-    ).rows;
-  const bumped = await bumpLocked(candidates);
-  if (bumped.length === candidates.length) return bumped;
-  const done = new Set(bumped.map((row) => row.id));
-  const skipped = candidates.filter((id) => !done.has(id));
-  await new Promise<void>((resolve) => setTimeout(resolve, retryDelayMs));
-  return [...bumped, ...(await bumpLocked(skipped))];
+         AND message_attachment_media_ids(attachments) @> ARRAY[$1::text]
+       ORDER BY id
+       FOR UPDATE SKIP LOCKED
+     ) locked
+     WHERE m.id=locked.id
+     RETURNING m.id, m.room_id::text room_id`,
+    [objectId],
+  );
+  for (const row of rows) {
+    live?.publish({ type: 'invalidate', roomId: row.room_id, reason: 'object-preview', messageId: row.id });
+  }
 }
