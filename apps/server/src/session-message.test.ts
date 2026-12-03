@@ -400,7 +400,7 @@ describe('session-message blocked commander fallback and structured ask', () => 
         },
         RUBY,
       ),
-    ).rejects.toThrow('Shorten options to 2–4 labels of 3 words or fewer');
+    ).rejects.toThrow('Option label "Too many words here" must be 1 to 3 words.');
 
     // corner_review_dispatch rejects ask while preserving plain blocked to implementer
     const review = (await createAgentCommand(db, {
