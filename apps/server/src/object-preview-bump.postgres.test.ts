@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
 import { flushPendingMessageBumps } from './message-attachment-media.js';
@@ -24,7 +24,14 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
   };
   const first = new PostgresDatabase('', 1, { pool: new Pool(config) });
   const second = new PostgresDatabase('', 1, { pool: new Pool(config) });
-  const blocker = new Pool({ connectionString: isolated.toString(), max: 1 });
+  // A plain client with no timeouts, closed explicitly before the database is
+  // dropped so no half-closed connection sees the drop's termination.
+  const direct = async () => {
+    const client = new Client({ connectionString: isolated.toString() });
+    client.on('error', () => undefined);
+    await client.connect();
+    return client;
+  };
   const workspace = '11111111-1111-4111-8111-111111111111';
   const room = '22222222-2222-4222-8222-222222222222';
   const owner = 'ab'.repeat(32);
@@ -65,20 +72,21 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
     await insertMessage('m-open-link', [{ url: `https://beeline.example/v1/media/${objectA}/open?token=x` }]);
     await insertMessage('m-scalar', { url: `/v1/media/${objectA}` });
     // Unrelated history so the planner has a real table to choose a plan for.
-    await blocker.query(
+    const seeder = await direct();
+    await seeder.query(
       `INSERT INTO messages(id,room_id,author_id,text,attachments)
        SELECT 'filler-' || n, $1, $2, '',
               jsonb_build_array(jsonb_build_object('url','https://beeline.example/v1/media/' || gen_random_uuid()))
        FROM generate_series(1,2000) n`,
       [room, owner],
     );
-    await blocker.query('ANALYZE messages');
+    await seeder.query('ANALYZE messages');
+    await seeder.end();
   }, 120_000);
 
   afterAll(async () => {
     await first.close();
     await second.close();
-    await blocker.end();
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
     await admin.end();
   });
@@ -147,7 +155,7 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
     const warn = vi.spyOn(console, 'warn');
     const before = await versions();
 
-    const held = await blocker.connect();
+    const held = await direct();
     await held.query('BEGIN');
     await held.query(lock);
     const options = { recoverOnStart: false, retryBaseMs: 10, retryMaxMs: 10 };
@@ -173,7 +181,7 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
       await drained;
     } finally {
       await held.query('ROLLBACK').catch(() => undefined);
-      held.release();
+      await held.end();
       await one.close();
       await two.close();
       stopLive();
