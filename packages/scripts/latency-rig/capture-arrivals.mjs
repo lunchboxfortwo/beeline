@@ -50,6 +50,7 @@ try {
   clockReader = createDeviceClockReader(device);
   const fixture = (await db.query(`SELECT r.id, r.workspace_id FROM rooms r JOIN workspaces w ON w.id=r.workspace_id
     WHERE w.name='Latency Rig 200' AND r.name='Rig room 001' AND r.parent_id IS NULL`)).rows[0];
+  if (process.env.LATENCY_RIG_ROOM_ID && process.env.LATENCY_RIG_ROOM_ID !== fixture?.id) throw new Error('Requested Room differs from the seeded fixture');
   if (!fixture) throw new Error('Run seed-local.mjs first');
   const author = createHash('sha256').update('beeline-latency-rig:agent').digest('hex');
   // Keep the first open as an informational probe, outside the warm gate.
@@ -87,7 +88,7 @@ try {
       targetId: latest?.id, startMs: firstOpenStart, endMs: firstOpenEnd,
     }]);
     await writeFile(`${output}/first-open.json`, JSON.stringify({ ...probe,
-      durationMs: probe.paintMs - probe.startMs, informational: true, samples: 1 }, null, 2));
+      durationMs: probe.appliedMs - probe.startMs, informational: true, samples: 1 }, null, 2));
   } catch (error) {
     await writeFile(`${output}/first-open.json`, JSON.stringify({ informational: true,
       measured: false, reason: error.message }, null, 2));
@@ -106,14 +107,14 @@ try {
   stopCapture = captureTeardown(capture);
   await pause(100);
   const entry = process.env.LATENCY_RIG_ENTRY;
-  if (entry && !['room-list', 'push', 'timed-taps', ...taps].includes(entry)) throw new Error('LATENCY_RIG_ENTRY must be room-list, push, or a timed tap action');
+  if (entry && !['room-list', 'push', 'timed-taps', 'warm', ...taps].includes(entry)) throw new Error('LATENCY_RIG_ENTRY must be room-list, push, or a timed tap action');
   const scenarios = [...cases];
-  if (process.env.LATENCY_RIG_NIGHTLY === '1') scenarios.push(
+  if (entry === 'warm' || process.env.LATENCY_RIG_NIGHTLY === '1') scenarios.push(
     { name: 'warm', entry: 'room-list', unseen: 0 },
     { name: 'send-text', entry: 'send-text', unseen: 0 });
   if (process.env.LATENCY_RIG_NIGHTLY === '1' || smoke || entry === 'timed-taps' || taps.includes(entry))
     scenarios.push(...taps.map(name => ({ name, entry: name, unseen: 0 })));
-  for (const scenario of scenarios.filter((item) => !entry || (entry === 'timed-taps' ? taps.includes(item.entry) : item.entry === entry))) {
+  for (const scenario of scenarios.filter((item) => !entry || item.name === entry || (entry === 'timed-taps' ? taps.includes(item.entry) : item.entry === entry))) {
     // Existing watch/covering reads are setup, not part of the send interaction.
     if (scenario.entry === 'send-text') await pause(10000);
     let sendComposer;
@@ -129,6 +130,7 @@ try {
           [targetId, fixture.id, author, `Rig ${targetId.slice(0, 16)}`]);
       }
       await pause(300);
+      let expectedTitle = 'Rig room 001';
       let point;
       if (taps.includes(scenario.entry)) {
         // Setup is outside the timer. Each result must be absent before arming.
@@ -174,7 +176,8 @@ try {
             const cornerId = rowNode?.match(/resource-id="room-corner-([a-f0-9-]{36})"/)?.[1];
             const row = rowNode?.match(/content-desc="([^"]+)"/)?.[1];
             if (!cornerId || !row) throw new Error('No visible seeded corner row');
-            const corner = (await db.query('SELECT id FROM rooms WHERE id=$1 AND parent_id=$2', [cornerId, fixture.id])).rows[0];
+            const corner = (await db.query('SELECT id,name FROM rooms WHERE id=$1 AND parent_id=$2', [cornerId, fixture.id])).rows[0];
+            if (corner) expectedTitle = corner.name;
             if (!corner) throw new Error('Visible corner is outside the fixture Room');
             targetId = randomBytes(32).toString('hex');
             await db.query('INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,$4)',
@@ -217,7 +220,7 @@ try {
       const clockBefore = await calibrateDeviceClock(readDeviceMs);
       const armedAtMs = clockBefore.deviceMs;
       adb('shell', 'am', 'broadcast', '-a', 'app.usebeeline.LATENCY_RIG_EXPECT', '-n', 'app.usebeeline/.LatencyRigReceiver',
-        '--es', 'needle', targetId.slice(0, 16), '--es', 'case', scenario.name, '--es', 'entry', scenario.entry);
+        '--es', 'needle', targetId.slice(0, 16), '--es', 'case', scenario.name, '--es', 'entry', scenario.entry, '--es', 'title', JSON.stringify(expectedTitle));
       await writeFile(`${output}/pending-attempt.json`, JSON.stringify({ name: scenario.name, unseen: scenario.unseen, targetId }, null, 2));
       const deadline = Date.now() + 5000;
       if (point) tap(point);

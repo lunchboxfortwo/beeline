@@ -48,6 +48,7 @@ test('route captures stay isolated and a failed checkpoint preserves earlier evi
               assert.ok(!url.startsWith('/review/'), 'samples restore the saved reviewer session');
               visits.push(url);
             },
+            waitForFunction: async () => {},
             waitForURL: async () => {},
             locator: () => target,
             getByText: () => target,
@@ -174,6 +175,7 @@ test('a warm page that misses its fixture is recorded and the sweep continues', 
               assert.ok(!url.startsWith('/review/'), 'samples restore the saved reviewer session');
               visits.push(url);
             },
+            waitForFunction: async () => {},
             waitForURL: async () => {},
             locator: () => target,
             getByText: () => target,

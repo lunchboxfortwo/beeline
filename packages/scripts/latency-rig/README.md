@@ -38,7 +38,7 @@ four configured RTT profiles, with the limits of that comparison.
   hashes; arguments, results, authentication frames and raw IDs are never
   logged by this instrumentation. Byte totals still come from the raw WS
   records once, without counting the logical spans again.
-- `room-marks.mjs` extracts the existing release Room first-frame marker from
+- `room-marks.mjs` extracts committed Room frames from the Android fixture probe from
   `adb logcat -v epoch`. `join.mjs` correlates device marks, proxy spans, and SQL
   spans for serial actions. The proxy adds an internal trace header to its
   local backend request; the SQL preload consumes it without echoing it in
@@ -148,6 +148,12 @@ attribute concurrent actions.
 
 ## Calibration and limits
 
+For a per-device Room verdict, run `analyze.mjs --room-open-matrix --check --input samples.ndjson` on joined device samples. It requires (20) samples per cohort for retained focus, RAM hit, disk-only hit, cold and rapid revisit. Keep device and platform runs separate. A missing cohort fails completeness. Evidence must come from the corresponding cache setup. A generic warm visit cannot distinguish RAM and disk. The cold budget is p95 under (150 ms). Warm samples require next-frame completion and zero full reads throughout the sample window.
+
+Room reads on WebSocket record entry to the message callback before parsing and a separate mark after the typed reply passes validation. WebSocket exposes whole messages. Network first-byte time is unavailable from this callback. The JS readiness mark is diagnostic only.
+
+Historical HTTP captures used the following timing contract.
+
 The release Room GET now returns its server processing time in `Server-Timing`.
 The phone uses the winning request's native resource entry for request start,
 response-header arrival and response completion, and separately records when
@@ -182,7 +188,7 @@ RTT. Do not label an x86 emulator equivalent to an A15 phone based on the CPU
 quota alone. Cross-check Hermes startup, JS execution, rendering and scrolling
 against a physical A15-class Android before publishing a device verdict.
 
-Room has an in-app release first-frame marker. Some other routes now have
+Room has a visit-scoped JS readiness marker and a separate Android fixture frame-commit probe. Some other routes now have
 content-ready marks; others have only frame candidates, and tap feedback has
 only frame candidates. Each candidate needs a visible-state probe before it
 can be called the first meaningful frame. `uiautomator` visibility alone is
@@ -776,12 +782,11 @@ configuration for comparisons. Reload with browser caching disabled after changi
 exports and verify the `browser.scripts` bundle names in each report.
 
 The driver starts before the row click. Completion requires the entire seeded
-answer text, a visible hit-tested answer and composer, no visible loading/error
+answer text, a visible destination title, hit-tested answer and enabled composer (or explicit archived footer), no visible loading/error
 surface, and nonempty laid-out visible message bodies; it rechecks on the next
 animation frame. The large newest answer fills this fixture's visible transcript.
 Hidden, occluded, offscreen or incomplete Rooms cannot complete the sample.
-This is a browser frame proxy, not physical scanout. The alternate Room receives
-a fixed setup wait outside the timed interval.
+This is a browser frame proxy, not physical scanout. The driver waits for the alternate Room title before each sample.
 
 The original evidence ZIP and its capture conditions are unavailable. The
 unchanged seed and committed driver reconstruct the baseline at `594e3bca`;

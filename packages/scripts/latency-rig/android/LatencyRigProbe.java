@@ -20,15 +20,16 @@ public final class LatencyRigProbe {
     if (enabled && pending != null) pending.profiled = true;
   }
   private static final class Pending {
-    final String needle, name, entry;
+    final String needle, name, entry, title;
+    int frames, blank, wrongRoom, staleTail, missingTarget, disabledInput;
     long startNanos, startMs;
     boolean submitted, profiled;
-    Pending(String n, String c, String e) { needle=n; name=c; entry=e; }
+    Pending(String n, String c, String e, String title) { needle=n; name=c; entry=e; this.title=title; }
   }
-  public static synchronized void expect(String needle, String name, String entry) {
+  public static synchronized void expect(String needle, String name, String entry, String title) {
     if (needle == null || !needle.matches("[a-f0-9]{16}") || name == null ||
         !("room-list".equals(entry) || "push".equals(entry) || "send-text".equals(entry) || "key".equals(entry) || isTap(entry))) throw new IllegalArgumentException("Invalid fixture probe");
-    pending = new Pending(needle, name, entry);
+    pending = new Pending(needle, name, entry, title);
   }
   public static synchronized void begin(String entry) {
     Pending p = pending;
@@ -47,14 +48,23 @@ public final class LatencyRigProbe {
   private static synchronized void observe(View view) {
     Pending p = pending;
     if (p == null || p.startNanos == 0 || p.submitted || !view.isHardwareAccelerated()) return;
+    p.frames++;
     if (!complete(view, p)) return;
     p.submitted = true;
     view.getViewTreeObserver().registerFrameCommitCallback(() -> {
       long paintMs = p.startMs + (SystemClock.elapsedRealtimeNanos() - p.startNanos) / 1000000;
       try {
         JSONObject mark = new JSONObject();
-        mark.put("probe", "native-frame-commit-v1"); mark.put("case", p.name); mark.put("needle", p.needle);
+        mark.put("probe", "native-frame-commit-v2"); mark.put("case", p.name); mark.put("needle", p.needle);
         mark.put("startMs", p.startMs); mark.put("paintMs", paintMs); mark.put("profiled", p.profiled);
+        mark.put("framesToResult", Math.max(p.frames, (int)Math.ceil((paintMs - p.startMs) * view.getDisplay().getRefreshRate() / 1000.0)));
+        JSONObject counts = new JSONObject();
+        counts.put("blank", p.blank);
+        counts.put("wrongRoom", p.wrongRoom);
+        counts.put("staleTail", p.staleTail);
+        counts.put("missingTarget", p.missingTarget);
+        counts.put("disabledInput", p.disabledInput);
+        mark.put("frameCounts", counts);
         Log.w("LATENCY_NATIVE", "LATENCY_VISIBLE " + mark.toString());
       } catch (Exception error) { throw new RuntimeException(error); }
       synchronized (LatencyRigProbe.class) { if (pending == p) pending = null; }
@@ -71,6 +81,20 @@ public final class LatencyRigProbe {
     if ("switch-tabs".equals(p.entry))
       return visibleText(view, "No pinned conversations yet.", false);
     View room = roomScreen(view);
+    if ("room-list".equals(p.entry) || "push".equals(p.entry) || "open-corner".equals(p.entry)) {
+      boolean header = room != null && (taggedText(room, "chat-title", p.title) || taggedText(room, "thread-title", p.title) || taggedText(room, "thread-bar-name", p.title));
+      int top = room == null ? Integer.MAX_VALUE : composerTop(room);
+      boolean archived = room != null && (taggedText(room, "room-read-only", "Chat archived (read-only)")
+          || taggedText(room, "room-read-only", "Thread archived (read-only)"));
+      boolean target = room != null && visibleRow(room, p.needle, top, true);
+      boolean rows = room != null && taggedText(room, "chat-message-text-", null);
+      if (!header) p.wrongRoom++;
+      if (!rows) p.blank++;
+      if (!target) p.missingTarget++;
+      if (rows && !target) p.staleTail++;
+      if (top == Integer.MAX_VALUE && !archived) p.disabledInput++;
+      return header && target && (top != Integer.MAX_VALUE || archived);
+    }
     if (room == null) return false;
     if ("open-composer".equals(p.entry)) return focusedComposer(room);
     int top = composerTop(room);
@@ -80,6 +104,22 @@ public final class LatencyRigProbe {
     // Corner completion requires its unique fixture message inside the destination
     // Screen, not the corner title or the parent Room's list preview.
     return "key".equals(p.entry) ? visibleComposer(room, p.needle) : visibleRow(room, p.needle, top);
+  }
+  private static boolean taggedText(View view, String prefix, String expected) {
+    if (!view.isShown() || view.getAlpha() < 0.9f) return false;
+    Object tag = view.getTag(com.facebook.react.R.id.react_test_id);
+    if (tag instanceof String && (expected == null ? ((String)tag).startsWith(prefix) : tag.equals(prefix))) {
+      String text = view instanceof TextView ? ((TextView)view).getText().toString() : String.valueOf(view.getContentDescription());
+      Rect bounds = new Rect();
+      if (!text.isEmpty() && (expected == null || text.equals(expected) || text.equals("#" + expected))
+          && view.getGlobalVisibleRect(bounds) && bounds.height() >= (view instanceof TextView ? ((TextView)view).getLineHeight() : 1)) return true;
+    }
+    if (view instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup)view;
+      for (int i=0; i<group.getChildCount(); i++)
+        if (taggedText(group.getChildAt(i), prefix, expected)) return true;
+    }
+    return false;
   }
   private static boolean visibleReaction(View view, String needle) {
     Object tag = view.getTag(com.facebook.react.R.id.react_test_id);
@@ -122,13 +162,9 @@ public final class LatencyRigProbe {
     return false;
   }
   private static View roomScreen(View view) {
-    if (view.isShown() && view.getAlpha() >= 0.9f && "Message".contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription())) {
-      View parent = view;
-      while (parent.getParent() instanceof View) {
-        parent = (View)parent.getParent();
-        if (parent instanceof com.swmansion.rnscreens.Screen) return parent;
-      }
-    }
+    Object tag = view.getTag(com.facebook.react.R.id.react_test_id);
+    if (!view.isShown() || view.getAlpha() < 0.9f) return null;
+    if (tag instanceof String && ((String)tag).startsWith("room-frame-") && view.getGlobalVisibleRect(new Rect())) return view;
     if (view instanceof ViewGroup) {
       ViewGroup group = (ViewGroup)view;
       for (int i=0; i<group.getChildCount(); i++) {
@@ -152,7 +188,7 @@ public final class LatencyRigProbe {
     return false;
   }
   private static int composerTop(View view) {
-    if (view.isShown() && view.getAlpha() >= 0.9f && "Message".contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription())) {
+    if (view instanceof EditText && view.isEnabled() && ((EditText)view).getKeyListener() != null && view.isShown() && view.getAlpha() >= 0.9f && "Message".contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription())) {
       Rect bounds = new Rect();
       if (view.getGlobalVisibleRect(bounds)) return bounds.top;
     }
@@ -164,14 +200,20 @@ public final class LatencyRigProbe {
     return top;
   }
   private static boolean visibleRow(View view, String needle, int composerTop) {
+    return visibleRow(view, needle, composerTop, false);
+  }
+  private static boolean visibleRow(View view, String needle, int composerTop, boolean requireId) {
     if (!view.isShown() || view.getAlpha() < 0.9f) return false;
-    if (view instanceof TextView && ((TextView)view).getText().toString().contains(needle)) {
+    Object tag = view.getTag(com.facebook.react.R.id.react_test_id);
+    if (view instanceof TextView && ((TextView)view).length() > 0 &&
+        (requireId ? tag instanceof String && ((String)tag).startsWith("chat-message-text-" + needle)
+          : ((TextView)view).getText().toString().contains(needle))) {
       Rect bounds = new Rect();
       if (view.getGlobalVisibleRect(bounds) && Math.min(bounds.bottom, composerTop)-bounds.top >= ((TextView)view).getLineHeight()) return true;
     }
     if (view instanceof ViewGroup) {
       ViewGroup group = (ViewGroup)view;
-      for (int i=0; i<group.getChildCount(); i++) if (visibleRow(group.getChildAt(i), needle, composerTop)) return true;
+      for (int i=0; i<group.getChildCount(); i++) if (visibleRow(group.getChildAt(i), needle, composerTop, requireId)) return true;
     }
     return false;
   }

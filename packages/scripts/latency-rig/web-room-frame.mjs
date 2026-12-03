@@ -1,5 +1,5 @@
 // Browser-only completion for the deterministic busy Room fixture.
-export function completeRoomFrame(document, largeId) {
+export function completeRoomFrame(document, largeId, inspect = false, title = 'Rig room 001', text = 'streamed answer '.repeat(640).trimEnd()) {
   const visible = (element) => {
     if (!element) return false;
     const rect = element.getBoundingClientRect();
@@ -14,11 +14,24 @@ export function completeRoomFrame(document, largeId) {
     const hit = document.elementFromPoint(x, y);
     return hit === element || element.contains(hit);
   };
-  const answer = [...document.querySelectorAll(`[data-testid="chat-message-text-${largeId}"]`)].find(visible);
-  const composer = [...document.querySelectorAll('[data-testid="chat-input"]')].find(visible);
-  if (!answer || !composer || answer.textContent !== 'streamed answer '.repeat(640).trimEnd()) return false;
-  // The answer is the newest and fills the viewport in this fixture. All visible
-  // message bodies must have text and layout, with no loading/error placeholder.
-  if ([...document.querySelectorAll('[data-testid="room-surface-loader"], [data-testid="room-hydration-error"]')].some(visible)) return false;
-  return [...document.querySelectorAll('[data-testid^="chat-message-text-"]')].filter(visible).every(e => e.textContent.length > 0);
+  const targetSelector = `[data-testid="chat-message-text-${largeId}"]`;
+  const target = [...document.querySelectorAll(targetSelector)].find(visible);
+  const scope = target?.closest('[data-testid^="room-frame-"]') ?? document;
+  const shown = selector => [...scope.querySelectorAll(selector)].filter(visible);
+  const header = shown('[data-testid="chat-title"], [data-testid="thread-title"], [data-testid="thread-bar-name"]');
+  const bodies = shown('[data-testid^="chat-message-text-"]');
+  const inputs = shown('[data-testid="chat-input"]');
+  const readOnly = shown('[data-testid="room-read-only"]').length > 0;
+  const enabled = inputs.some(input => (input.matches('input, textarea') || input.isContentEditable) && !input.disabled && !input.readOnly &&
+    !input.closest(':disabled, [aria-disabled="true"], [aria-readonly="true"], [inert]'));
+  const failures = {
+    blank: !bodies.length || bodies.some(body => !body.textContent.trim()) ||
+      shown('[data-testid="room-surface-loader"], [data-testid="room-hydration-error"]').length > 0,
+    wrongRoom: !header.some(node => node.textContent.trim().replace(/^#/, '') === title ||
+      node.getAttribute('aria-label') === title),
+    staleTail: bodies.length > 0 && target?.textContent !== text,
+    missingTarget: !target,
+    disabledInput: !enabled && !readOnly,
+  };
+  return inspect ? failures : !Object.values(failures).some(Boolean);
 }

@@ -5,6 +5,9 @@ import { pathToFileURL } from 'node:url';
 import { validateArrivalCases } from './room-arrivals.mjs';
 import { MAX_CLOCK_UNCERTAINTY_MS } from './device-clock.mjs';
 
+const roomRoute = '/beeline/chat/[channelId]';
+const warmCohorts = new Set(['warm', 'retained-focus', 'ram-hit', 'disk-only-hit', 'rapid-revisit']);
+const frameKinds = ['blank', 'wrongRoom', 'staleTail', 'missingTarget', 'disabledInput'];
 const TIMED_TAPS = Object.freeze(['react-message', 'open-corner', 'switch-tabs', 'open-composer']);
 const OPTIONAL_OPERATIONS = new Set(['readStarPrompt', 'readWorkspaces', 'readWorkspace', 'readChats', 'markRead', 'reportPageLoad']);
 
@@ -43,6 +46,14 @@ function validateSpan(span, label) {
   return { ...span, startMs, endMs };
 }
 
+function roomFrameEvidence(sample, requests) {
+  return {
+    framesToResult: sample.framesToResult,
+    frameCounts: sample.frameCounts,
+    fullReads: requests.filter(span => /(?:^|[./])readRoom$|^\/v1\/phone\/rooms\/[^/]+(?:\/read)?$/.test(span.operation ?? '')).length,
+  };
+}
+
 export function summarizeSample(sample) {
   if (!sample || !['route', 'tap'].includes(sample.kind) ||
       typeof sample.name !== 'string' || !sample.name ||
@@ -78,6 +89,7 @@ export function summarizeSample(sample) {
   const sqlByOperation = Object.groupBy(sql, (span) => span.operation ?? 'unknown');
   return {
     kind: sample.kind, name: sample.name, variant: sample.variant,
+    ...roomFrameEvidence(sample, requests),
     fixture: sample.fixture ?? '',
     clockCalibrated, clockUncertaintyMs, timedOut: sample.timedOut === true,
     paintMs: paintMs - startMs,
@@ -130,11 +142,17 @@ export function summarize(samples, routes = [], interactions = [], arrivalCases 
     const budget = first.kind === 'route' ? routeBudget.get(first.name) : undefined;
     const arrival = arrivalCases.find((item) => first.kind === 'route' && first.name === '/beeline/chat/[channelId]' && first.variant === item.name);
     const tapContract = first.kind === 'tap' && TIMED_TAPS.includes(first.name);
+    const roomOpen = first.kind === 'route' && first.name === roomRoute;
+    const warm = roomOpen && warmCohorts.has(first.variant);
+    const budgetMs = roomOpen && first.variant === 'cold' ? 150 : arrival?.budgetMs ?? BUDGET_MS[first.kind];
+    const frameCounts = roomOpen && items.every(item => frameKinds.every(key => Number.isInteger(item.frameCounts?.[key]) && item.frameCounts[key] >= 0))
+      ? Object.fromEntries(frameKinds.map(key => [key, items.reduce((sum, item) => sum + item.frameCounts[key], 0)]))
+      : null;
     const writesExpected = first.name === 'react-message' ? 1 : 0;
     const maxRequests = tapContract ? (first.name === 'open-corner' ? 1 : writesExpected) : arrival ? 1 : first.kind === 'route'
-      ? (first.variant === 'warm' ? 0 : budget?.coldHttpMax ?? 1) : 1;
+      ? (warm || first.variant === 'warm' ? 0 : budget?.coldHttpMax ?? 1) : 1;
     const maxDepth = arrival ? 1 : first.kind === 'route'
-      ? (first.variant === 'warm' ? 0 : budget?.coldDepthMax ?? 1) : 1;
+      ? (warm || first.variant === 'warm' ? 0 : budget?.coldDepthMax ?? 1) : 1;
     const maxObserved = (key) => Math.max(...items.map((item) => item[key]));
     const p95 = percentile(items.map((item) => item.paintMs), .95);
     return {
@@ -158,9 +176,11 @@ export function summarize(samples, routes = [], interactions = [], arrivalCases 
       maxWsBytes: maxObserved('wsBytes'),
       maxSqlStatements: maxObserved('sqlStatements'), maxSqlDepth: maxObserved('sqlDepth'),
       maxSqlPoolWaitMs: maxObserved('sqlPoolWaitMs'),
-      budgetMs: arrival?.budgetMs ?? BUDGET_MS[first.kind], timingPercentile: tapContract ? 'p50' : 'p95', maxRequests, maxDepth,
-      timingPass: !items.some((item) => item.timedOut) && (tapContract ? percentile(items.map(item => item.paintMs), .5) : p95) < (arrival?.budgetMs ?? BUDGET_MS[first.kind]),
-      requestPass: items.every((item) => item.clockCalibrated) && maxObserved('prepaintRequestCount') <= maxRequests &&
+      frameCounts, maxFullReads: maxObserved('fullReads'), nextFrame: warm,
+      budgetMs, timingPercentile: tapContract ? 'p50' : 'p95', maxRequests, maxDepth,
+      timingPass: !items.some((item) => item.timedOut) && (!roomOpen || frameCounts !== null) &&
+        (warm ? items.every(item => item.framesToResult === 1) : (tapContract ? percentile(items.map(item => item.paintMs), .5) : p95) < budgetMs),
+      requestPass: (!warm || maxObserved('fullReads') === 0) && items.every((item) => item.clockCalibrated) && maxObserved('prepaintRequestCount') <= maxRequests &&
         maxObserved('unsettledRequestCount') === 0 && maxObserved('failedRequestCount') === 0 &&
         (!['/beeline/chat/[channelId]', 'open-corner'].includes(first.name) || maxObserved('prepaintOptionalCount') === 0) &&
         maxObserved('prepaintRequestDepth') <= maxDepth &&
@@ -210,8 +230,11 @@ export function markdown(report, metadata = {}) {
     '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|',
   ];
   for (const row of report.rows) lines.push(
-    `| ${row.kind} | ${row.name} | ${row.variant} | ${row.samples} | ${ms(row.p50Ms)} | ${ms(row.p95Ms)} | ${ms(row.p99Ms)} | <${row.budgetMs} ms ${row.timingPercentile ?? 'p95'} | ${row.maxPrepaintRequestCount ?? row.maxPrepaintHttpCount}/${row.maxPrepaintRequestDepth ?? row.maxPrepaintHttpDepth} (≤${row.maxRequests}/≤${row.maxDepth}) | ${row.maxWsFrames}/${row.maxWsMessages} | ${row.maxHttpBytes + row.maxWsBytes} | ${row.maxSqlStatements}/${row.maxSqlDepth}/${row.maxSqlPoolWaitMs} ms | ${row.timingPass && row.requestPass ? 'PASS' : 'FAIL'} |`,
+    `| ${row.kind} | ${row.name} | ${row.variant} | ${row.samples} | ${ms(row.p50Ms)} | ${ms(row.p95Ms)} | ${ms(row.p99Ms)} | ${row.nextFrame ? 'next frame' : `<${row.budgetMs} ms ${row.timingPercentile ?? 'p95'}`} | ${row.maxPrepaintRequestCount ?? row.maxPrepaintHttpCount}/${row.maxPrepaintRequestDepth ?? row.maxPrepaintHttpDepth} (≤${row.maxRequests}/≤${row.maxDepth}) | ${row.maxWsFrames}/${row.maxWsMessages} | ${row.maxHttpBytes + row.maxWsBytes} | ${row.maxSqlStatements}/${row.maxSqlDepth}/${row.maxSqlPoolWaitMs} ms | ${row.timingPass && row.requestPass ? 'PASS' : 'FAIL'} |`,
   );
+  for (const row of report.rows.filter(row => row.name === roomRoute)) {
+    lines.push('', `${row.variant} frame counts: ${row.frameCounts ? frameKinds.map(key => key + '=' + row.frameCounts[key]).join(', ') : 'unmeasured'}. Maximum full reads: ${row.maxFullReads}.`);
+  }
   const censored = report.rows.filter((row) => row.timedOutSamples > 0);
   if (censored.length) lines.push('',
     'Timeout values are five-second censoring caps, not observed paint times. Any timeout fails the verdict.',
@@ -261,7 +284,12 @@ async function main() {
         (sample.variant === 'warm' || arrivalCases.some((item) => item.name === sample.variant))) ||
       (sample.kind === 'tap' && interactions.includes(sample.name)));
   }
-  const report = summarize(samples, routes, interactions, arrivalCases, args.includes('--nightly') ? 20 : 1);
+  if (args.includes('--room-open-matrix')) {
+    const variants = ['cold', ...[...warmCohorts].filter(name => name !== 'warm')];
+    routes = [{ ...routes.find(route => route.path === roomRoute), path: roomRoute, variants }];
+    samples = samples.filter(sample => sample.kind === 'route' && sample.name === roomRoute && variants.includes(sample.variant));
+  }
+  const report = summarize(samples, routes, interactions, arrivalCases, args.includes('--nightly') || args.includes('--room-open-matrix') ? 20 : 1);
   const output = markdown(report, {
     commit: option('--commit') ?? 'unknown',
     device: option('--device') ?? 'unknown',

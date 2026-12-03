@@ -21,7 +21,7 @@ export async function phoneReadHost() {
     'buzz/room-corner-store': `export const acceptCornerStatusFrame=()=>true,noteCornerLaneReleased=()=>{},
       noteCornerLaneSubscribed=()=>{},noteCornerSocketDropped=()=>{},noteRoomCornersChanged=()=>{};`,
     'buzz/room-draw-barrier': `export const waitForRoomDraw=()=>undefined;`,
-    'buzz/room-open-trace': `export const markRoomOpen=()=>{};`,
+    'buzz/room-open-trace': `export const markRoomOpen=()=>{}; export const currentRoomVisit=()=>undefined;`,
   };
   const outfile = path.join(directory, 'phone.mjs');
   try {
