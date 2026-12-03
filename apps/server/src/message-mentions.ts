@@ -1,3 +1,4 @@
+import { RESERVED_HANDLES } from '@beeline/api-contract/phone';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { SYSTEM_IDENTITY_HANDLE } from '@beeline/api-contract/system-identity';
 import type { SqlDatabase } from './database.js';
@@ -129,7 +130,7 @@ export function normalizeAgentIdMentions(text: string, members: readonly Mention
     if (candidates.length > 1) return '';
     const member = candidates[0]!;
     const handle = member.handle;
-    if (handle && typedMentionHandles('@' + handle).has(handle) && !isChannelMentionToken(handle) && handle.toLowerCase() !== SYSTEM_IDENTITY_HANDLE &&
+    if (handle && typedMentionHandles('@' + handle).has(handle) && !RESERVED_HANDLES.has(handle.toLowerCase()) &&
         !members.some(other => other.id !== member.id && other.handle?.toLowerCase() === handle.toLowerCase()))
       return '@' + handle;
     return member.name?.replaceAll('@', '').trim() ?? '';

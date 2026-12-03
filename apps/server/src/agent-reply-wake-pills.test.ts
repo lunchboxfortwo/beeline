@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { readRoomView } from '@beeline/api-contract/phone';
 import { queueMessage } from './agent-command.js';
 import { readAgentCommands } from './agent-command-read-agent-commands.js';
+import { taggedIdentityIdsSql } from './message-mentions.js';
 import { modelText } from './message-origin.js';
 import { PhoneService } from './phone-service.js';
 import { RoomsMcpAgentTools } from './rooms-mcp-agent.js';
@@ -89,19 +90,21 @@ describe('unified agent reply wakes, loop guard, and counterparty pills', () => 
     const inv = { id: crypto.randomUUID(), requestId: task.id };
     await daemon.execute('startAgentTurn', { roomId: CHAT, requestId: task.id, invocationId: inv.id }, B);
     const final = await daemon.execute('postRoomMessage', {
-      roomId: CHAT, requestId: task.id, text: 'Logs are clean.', harnessEnded: true, invocation: inv,
+      roomId: CHAT, requestId: task.id, text: `Logs are clean, @${A.slice(0, 12)}.`, harnessEnded: true, invocation: inv,
     }, B);
 
     const wakes = (await readAgentCommands(db, A, CHAT)).commands;
     expect(wakes).toHaveLength(1);
-    expect(wakes[0]).toMatchObject({ reason: 'reply', roomId: CHAT, source: { body: 'Logs are clean.' } });
+    expect(wakes[0]).toMatchObject({ reason: 'reply', roomId: CHAT, source: { body: 'Logs are clean, @ruby.' } });
 
     const phone = new PhoneService(db, 'http://local.test');
     const chatView = readRoomView(await phone.readRoom(CHAT, H))!;
     const msg = chatView.messages.find((row) => row.id === final.id)!;
+    expect((await db.query(`SELECT m.text, ${taggedIdentityIdsSql('m')} recipients FROM messages m WHERE m.id=$1`, [final.id])).rows)
+      .toEqual([{ text: 'Logs are clean, @ruby.', recipients: [A] }]);
     expect(msg.agentCommand).toEqual({
       kind: 'reply',
-      text: 'Logs are clean.',
+      text: 'Logs are clean, @ruby.',
       recipient: { id: A, name: 'Ruby', handle: 'ruby', kind: 'agent' },
     });
     expect(chatView.viewer.readCursor?.unreadCount).toBe(0);
@@ -220,7 +223,7 @@ describe('unified agent reply wakes, loop guard, and counterparty pills', () => 
     const invTag = { id: crypto.randomUUID(), requestId: taggedTask.id };
     await daemon.execute('startAgentTurn', { roomId: THREAD, requestId: taggedTask.id, invocationId: invTag.id }, B);
     const taggedReply = await daemon.execute('postRoomMessage', {
-      roomId: THREAD, requestId: taggedTask.id, text: '@owner Ready for your sign-off.', harnessEnded: true, invocation: invTag,
+      roomId: THREAD, requestId: taggedTask.id, text: `@${H.slice(0, 12)} Ready for your sign-off.`, harnessEnded: true, invocation: invTag,
     }, B);
     expect((await readAgentCommands(db, A, CHAT)).commands).toHaveLength(1);
     expect(readRoomView(await phone.readRoom(THREAD, H))!.messages.find((row) => row.id === taggedReply.id)?.agentCommand).toBeUndefined();

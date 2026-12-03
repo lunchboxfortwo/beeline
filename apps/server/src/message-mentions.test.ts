@@ -100,7 +100,7 @@ it('normalizes only live ID tokens, preserving existing handles and punctuation'
   expect(normalizeAgentIdMentions(`Hi @${key}, cc @${other.id}`,[member, other])).toBe('Hi, cc @peer');
   expect(normalizeAgentIdMentions(`cc @${key} and @deadbeef1234`,[member, { ...other, handle: key.toUpperCase() }]))
     .toBe(`cc @${key} and @deadbeef1234`);
-  for (const handle of [null, 'channel', 'SYSTEM', 'Peer']) {
+  for (const handle of [null, 'channel', 'SYSTEM', 'Review', 'play-review', 'scheduler', 'Peer']) {
     expect(normalizeAgentIdMentions(`Hi @${member.id}.`,[{ ...member, handle }, other])).toBe('Hi Ruby.');
   }
   expect(normalizeAgentIdMentions(`Hi @${key} there`,[{ ...member, name: '', handle: null }])).toBe('Hi there');

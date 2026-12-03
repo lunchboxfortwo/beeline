@@ -304,6 +304,8 @@ it('delivers an 18-hour offline backlog as one prompt without requiring steering
       ...f.item.source,
       id: `tag-source-${n}`,
       authorId: `asker-${n}`,
+      authorHandle: n === 1 ? 'asker-1' : undefined,
+      authorName: n === 2 ? 'Former member' : undefined,
       body: `question ${n}`,
     },
   }));
@@ -327,13 +329,15 @@ it('delivers an 18-hour offline backlog as one prompt without requiring steering
   expect(prompt).toContain(
     '> You were offline for 18 h. These arrived while you were away and may be outdated.',
   );
-  for (let n = 1; n <= 3; n++)
+  for (const [index, author] of ['@asker-1', 'Former member', 'Asker'].entries()) {
+    const n = index + 1;
     expect(prompt).toMatch(
       new RegExp(
-        `^From: @asker-${n} in #.+\\nid: tag-source-${n}\\ntext: question ${n}$`,
+        `^From: ${author} in #.+\\nid: tag-source-${n}\\ntext: question ${n}$`,
         'm',
       ),
     );
+  }
   expect(prompt.match(/scheduled run/g)).toHaveLength(1);
   expect(prompt).toContain('scheduled run 24');
   expect(prompt).toContain('Follow the newest instructions when earlier discussion has moved on.');

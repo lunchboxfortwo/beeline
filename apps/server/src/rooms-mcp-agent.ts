@@ -1,10 +1,10 @@
-import { InvalidMessagePageError, normalizeMessagePage, readAgentMessagePage, readAgentMessageResult, type MessagePageCursor, type MessagePageLimits, type RoomAttachmentResult, type RoomMessageResult } from '@beeline/api-contract/daemon';
+import { InvalidMessagePageError, normalizeMessagePage, readAgentMessagePage, readAgentMessageResult, type MessageAddress,type MessageAsk,type MessagePageCursor, type MessagePageLimits, type RoomAttachmentResult, type RoomMessageResult } from '@beeline/api-contract/daemon';
 import { Check, Errors } from 'typebox/value';
 import type { TSchema } from 'typebox';
 import { normalizePlaceAddresses } from './daemon/place-address.js';
 import { commandAddress } from './commander.js';
 import { assertCanSendNewMessage,messageAsk,sendMessage,replyToMessage,validateAskInput } from './agent-messaging.js';
-import type { MessageAddress,MessageAsk } from '@beeline/api-contract/daemon';
+import { SYSTEM_IDENTITY_ID, SYSTEM_IDENTITY_NAME } from '@beeline/api-contract/system-identity';
 import { beginAgentInvocation } from './agent-invocation.js';
 import { queuedContextText } from './agent-command-context.js';
 import { deliveredMessageRoute } from './message-route.js';
@@ -789,7 +789,7 @@ export async function pendingMcpWakes(db: SqlDatabase, member: string, options: 
   const {rows} = await readAgentQueueRows(db,member,options);
   const wakes = await Promise.all(rows.filter(item=>item.reason!=='mcp_call').map(async item=>{
     const route = await deliveredMessageRoute(db,item);
-    return {fromName:item.sender_handle ? `@${item.sender_handle}` : item.sender_name, id:item.id, commandId:item.id, messageId:item.delivered_message_id, address:item.room_id,reason:item.reason,
+    return {fromName:route.from.agent === SYSTEM_IDENTITY_ID ? SYSTEM_IDENTITY_NAME : item.sender_handle ? `@${item.sender_handle}` : item.sender_name, id:item.id, commandId:item.id, messageId:item.delivered_message_id, address:item.room_id,reason:item.reason,
       ...(item.private_payload ? {kind:item.private_payload.kind} : {}),from:route.from,
       text:queuedWakeBody(item,item.message?.body ?? item.private_payload?.text ?? item.reason),createdAt:item.created_at,
       ...(item.message?.institutionalContext || item.message?.conversationContext || item.message?.openAsksChanged ? {institutionalContext:queuedContextText(item.message)} : {}),

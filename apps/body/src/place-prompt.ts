@@ -59,10 +59,9 @@ export function inboxItemAuthorName(
   if (isScheduledPrompt(item)) return SCHEDULE_SCHEDULER_NAME;
   const subject = item.systemEvent?.subject;
   if (item.type === 'system' && subject?.name) return subject.name;
-  const member = roster?.find(member => member.identityId === item.authorId);
-  const handle = item.authorHandle || member?.handle;
-  if (handle) return `@${handle}`;
-  return item.authorName || member?.name || names?.get(item.authorId) || 'Someone';
+  if (item.authorHandle) return `@${item.authorHandle}`;
+  return item.authorName || roster?.find(member => member.identityId === item.authorId)?.name ||
+    names?.get(item.authorId) || 'Someone';
 }
 
 
