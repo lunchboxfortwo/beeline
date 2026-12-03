@@ -11,7 +11,7 @@ vi.mock('react-native', () => ({ View: 'View', Text: 'Text', Pressable: 'Pressab
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('@/ui/grammar', () => ({
-  T: 'Text', Copy: 'Text', TypedView: 'View', Inked: 'Pressable', Btn: 'Button', Glyph: 'Glyph',
+  SheetFrame: 'SheetFrame', SheetRow: 'SheetRow', T: 'Text', Copy: 'Text', TypedView: 'View', Inked: 'Pressable', Btn: 'Button', Glyph: 'Glyph',
   HEIGHT: { control: 44, row: 44 }, STEP: { '2': 8 },
 }));
 vi.mock('react-native-unistyles', () => ({
@@ -550,13 +550,13 @@ it.each([false, true])('stacks consecutive membership system notices into one pi
   expect(item.run.map((entry: { id: string }) => entry.id)).toEqual([removed.id, joined.id]);
   expect(runCountLabel(item.run)).toBe('2 messages');
   expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === `system-line-${removed.id}`)).toHaveLength(0);
-  act(() => pills[0].findByType('Button').props.onPress());
+  act(() => pills[0].findByProps({ testID: 'run-pill' }).props.onPress());
   const lines = tree.root.findAll((node: any) => typeof node.type === 'string' && String(node.props.testID).startsWith('system-line-'));
   expect(lines.map((node: any) => [node.props.testID, node.props.children])).toEqual([
     [`system-line-${removed.id}`, '@lunchboxfortwo removed @emberus'],
     [`system-line-${joined.id}`, '@crayon joined · invited by @lunchboxfortwo'],
   ]);
-  act(() => pills[0].findByType('Button').props.onPress());
+  act(() => pills[0].findByProps({ testID: 'run-pill' }).props.onPress());
   expect(tree.root.findAll((node: any) => typeof node.type === 'string' && String(node.props.testID).startsWith('system-line-'))).toHaveLength(0);
   act(() => tree.unmount());
 });

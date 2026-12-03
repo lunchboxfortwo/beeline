@@ -4,10 +4,13 @@
   "components": {
     "components/buzz/ActivityTimeline.tsx": [
       "ActivityTimeline",
+      "StepOutput",
       "ToolLedgerLineRow",
-      "ToolReadFoldRow",
       "ToolRunGroupRow",
-      "TurnStepsLine"
+      "TurnStepsLine",
+      "footer",
+      "inspector",
+      "leaf"
     ],
     "components/buzz/AgentApprovalCard.tsx": [
       "AgentApprovalCard",
@@ -426,7 +429,10 @@
       "SurfaceGlyphLoader"
     ],
     "components/buzz/ToolCodeSheet.tsx": [
-      "ToolCodeSheet"
+      "ToolCodeSheet",
+      "body",
+      "footer",
+      "navigation"
     ],
     "components/buzz/ToolCodeViewer.tsx": [
       "CodeArgumentsPanel",
@@ -442,7 +448,18 @@
     ],
     "components/buzz/ToolOutputSheet.tsx": [
       "TOOL_OUTPUT_SHEET_MAX_WIDTH",
-      "ToolOutputSheet"
+      "ToolOutputBody",
+      "ToolOutputSheet",
+      "body"
+    ],
+    "components/buzz/ToolRunInspector.tsx": [
+      "ActiveSource",
+      "ActivityInspectorScope",
+      "CloseActivityInspector",
+      "DesktopActivityOpener",
+      "ToolRunInspector",
+      "content",
+      "useRunInspector"
     ],
     "components/buzz/TranscriptActionLead.tsx": [
       "TranscriptActionLead"
@@ -962,6 +979,7 @@
       "EventLine",
       "EventPair",
       "Face",
+      "FoldedRun",
       "Mark",
       "MessageEntry",
       "Pair",
@@ -969,6 +987,8 @@
       "Ring",
       "RunList",
       "copy",
+      "inspector",
+      "items",
       "mark"
     ],
     "ui/screens/transcript/TranscriptLine.tsx": [

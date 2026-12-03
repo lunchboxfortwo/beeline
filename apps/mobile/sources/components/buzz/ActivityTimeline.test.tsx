@@ -63,6 +63,7 @@ vi.mock('expo-clipboard', () => ({
 import * as Clipboard from 'expo-clipboard';
 import { brass } from '@beeline/design-tokens';
 import { ActivityTimeline, TurnStepsLine } from './ActivityTimeline';
+import { ToolOutputBody } from './ToolOutputSheet';
 import { foldSettledActivityRuns } from '@/buzz/room-view-presentation';
 
 const originalConsoleError = console.error;
@@ -133,27 +134,16 @@ describe('one-line tool ledger', () => {
     expect(renderedText(renderer)).not.toContain('FAILED');
   });
 
-  it('keeps the steps disclosure borderless with down-closed / up-open chevron and flush-left rows', () => {
+  it('keeps the one-line trigger mounted while the sheet lists the steps', () => {
     const renderer = render(<TurnStepsLine items={TOOLS} />);
     const [row] = hostNodes(renderer, /^tool-run-group-read$/);
     expect(row.props.minHeight).toBeGreaterThanOrEqual(44);
-    expect(row.props.borderTopWidth ?? 0).toBe(0);
-    const closedChevron = renderer.root.findByProps({ testID: 'tool-run-group-read' }).findAll(
-      (node: any) => node.props?.direction === 'down' || node.props?.direction === 'up',
-    )[0];
-    expect(closedChevron.props.direction).toBe('down');
     expandRun(renderer, 'read');
-    const openChevron = renderer.root.findByProps({ testID: 'tool-run-group-read' }).findAll(
-      (node: any) => node.props?.direction === 'down' || node.props?.direction === 'up',
-    )[0];
-    expect(openChevron.props.direction).toBe('up');
-    const list = renderer.root.findByProps({ testID: 'tool-run-list-read' });
-    expect(list.props.borderLeftWidth).toBeUndefined();
-    expect(list.props.marginLeft).toBeUndefined();
-    expect(list.props.paddingLeft).toBeUndefined();
-    expect(hostNodes(renderer, /^tool-ledger-line-/)).toHaveLength(2);
-    expandRun(renderer, 'read');
-    expect(hostNodes(renderer, /^tool-ledger-line-/)).toHaveLength(0);
+    expect(hostNodes(renderer, /^tool-run-group-read$/)[0]).toBe(row);
+    expect(row.findAllByProps({ numberOfLines: 1 }).length).toBeGreaterThan(0);
+    const container = renderer.root.findByProps({ testID: 'tool-run-container-read' });
+    expect(container.findAllByProps({ testID: 'tool-ledger-line-failure' })).toHaveLength(0);
+    expect(renderer.root.findByProps({ testID: 'activity-inspector-list' }).findByProps({ testID: 'tool-ledger-line-failure' })).toBeTruthy();
   });
 
   it('a failed step carries its distilled reason inline, a success stays quiet', () => {
@@ -257,7 +247,7 @@ describe('one-line tool ledger', () => {
     expect(trigger.props.accessibilityLabel).toBe('Running command, open output');
     expect(renderedText(liveRow)).toContain('Running command');
     act(() => trigger.props.onPress());
-    expect(liveRow.root.findByType('HullActionSheetModal').props.visible).toBe(true);
+    expect(liveRow.root.findByProps({ testID: 'activity-inspector-modal' }).props.visible).toBe(true);
   });
 
   it('omits chevron and onPress on zero-detail & path-only rows while inspectable rows remain 44pt buttons', () => {
@@ -333,7 +323,7 @@ describe('grouping consecutive steps', () => {
     expect(hostNodes(renderer, /^tool-ledger-line-/)).toHaveLength(0);
     expect(hostNodes(renderer, /^tool-run-group-/)).toHaveLength(1);
     expect(renderer.root.findByProps({ testID: 'tool-run-group-a' }).props.accessibilityLabel).toBe(
-      'Ran command, expandable',
+      'Ran command, open steps',
     );
   });
 
@@ -353,7 +343,7 @@ describe('grouping consecutive steps', () => {
     );
     expect(hostNodes(renderer, /^tool-ledger-line-/)).toHaveLength(0);
     const group = renderer.root.findByProps({ testID: 'tool-run-group-a' });
-    expect(group.props.accessibilityLabel).toBe('Ran command · 4 failed, expandable');
+    expect(group.props.accessibilityLabel).toBe('Ran command · 4 failed, open steps');
     expect(group.props.accessibilityState).toEqual({ expanded: false });
     expect(renderedText(renderer)).toContain('4 failed');
     const failNode = renderer.root.findAllByType('Text').find((node: any) => node.props.children === '4 failed');
@@ -369,7 +359,7 @@ describe('grouping consecutive steps', () => {
     ).toBeTruthy();
   });
 
-  it('a group expands in place into all flat ledger lines, uses scroll box past 5 rows, and collapses again', () => {
+  it('the inspector scrolls long lists and closes back to the disclosure', () => {
     const renderer = render(
       <ActivityTimeline active={false} items={[call('a'), call('b'), call('c'), call('d')]} />,
     );
@@ -378,8 +368,8 @@ describe('grouping consecutive steps', () => {
     expect(renderer.root.findAllByProps({ testID: 'tool-run-scroll-a' })).toHaveLength(0);
     expect(
       renderer.root.findByProps({ testID: 'tool-run-group-a' }).props.accessibilityState,
-    ).toEqual({ expanded: true });
-    act(() => renderer.root.findByProps({ testID: 'tool-run-group-a' }).props.onPress());
+    ).toEqual({ expanded: false });
+    act(() => renderer.root.findByProps({ testID: 'activity-inspector-modal' }).props.onRequestClose());
     expect(hostNodes(renderer, /^tool-ledger-line-/)).toHaveLength(0);
 
     const longRenderer = render(
@@ -389,7 +379,7 @@ describe('grouping consecutive steps', () => {
       />,
     );
     act(() => longRenderer.root.findByProps({ testID: 'tool-run-group-a' }).props.onPress());
-    expect(longRenderer.root.findByProps({ testID: 'tool-run-scroll-a' }).props.nestedScrollEnabled).toBe(true);
+    expect(longRenderer.root.findByProps({ testID: 'activity-inspector-list' }).props.nestedScrollEnabled).toBe(true);
     expect(hostNodes(longRenderer, /^tool-ledger-line-/)).toHaveLength(6);
   });
 
@@ -407,7 +397,7 @@ describe('grouping consecutive steps', () => {
       />,
     );
     expect(renderer.root.findByProps({ testID: 'tool-run-group-a' }).props.accessibilityLabel).toBe(
-      'Ran command, expandable',
+      'Ran command, open steps',
     );
   });
 });
@@ -433,7 +423,7 @@ describe('a reply’s steps line', () => {
   it('summarizes mixed tools and notes without step or note counts', () => {
     const renderer = render(<TurnStepsLine items={STEPS} />);
     const group = renderer.root.findByProps({ testID: 'tool-run-group-n1' });
-    expect(group.props.accessibilityLabel).toBe('Ran command, expandable');
+    expect(group.props.accessibilityLabel).toBe('Ran command, open steps');
     expect(group.props.accessibilityLabel).not.toMatch(/\d+\s+steps/);
     expect(hostNodes(renderer, /^tool-ledger-line-/)).toHaveLength(0);
   });
@@ -470,7 +460,7 @@ describe('a reply’s steps line', () => {
     );
     expect(
       renderer.root.findByProps({ testID: 'tool-run-group-n1' }).props.accessibilityLabel,
-    ).toBe('Checked tools, expandable');
+    ).toBe('Checked tools, open steps');
     expandRun(renderer, 'n1');
     expect(
       renderer.root
@@ -483,7 +473,7 @@ describe('a reply’s steps line', () => {
     const renderer = render(<TurnStepsLine items={[note('n1', 'Checked.')]} />);
     expect(
       renderer.root.findByProps({ testID: 'tool-run-group-n1' }).props.accessibilityLabel,
-    ).toBe('Note, expandable');
+    ).toBe('Note, open steps');
   });
 
   it('a reply with no steps renders nothing', () => {
@@ -506,7 +496,7 @@ describe('the output sheet', () => {
       }]} />);
       expandRun(renderer, 'empty');
       act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-empty' }).props.onPress());
-      expect(renderer.root.findByProps({ testID: 'tool-output-sheet' }).props.subtitle).toBe(status === 'failed' ? output : "at lunchbox's request");
+      expect(renderer.root.findByType(ToolOutputBody).props.subtitle).toBe(status === 'failed' ? output : "at lunchbox's request");
       expect(renderer.root.findAllByProps({ testID: 'tool-output-copy' })).toHaveLength(0);
       expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toBe(output ?? 'Completed');
     },
@@ -530,7 +520,7 @@ describe('the output sheet', () => {
     );
     expandRun(renderer, 'long');
     act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-long' }).props.onPress());
-    const sheet = renderer.root.findByProps({ testID: 'tool-output-sheet' });
+    const sheet = renderer.root.findByType(ToolOutputBody);
     expect(sheet.props.visible).toBe(true);
     expect(sheet.props.title).toBe('npm test');
     const scroll = renderer.root.findByProps({ testID: 'tool-output-scroll' });
@@ -540,8 +530,8 @@ describe('the output sheet', () => {
     const text = renderedText(renderer);
     for (const line of ['line 1', 'line 7', 'line 9']) expect(text).toContain(line);
     expect(hostNodes(renderer, /^corner-tool-row-more-/)).toHaveLength(0);
-    act(() => sheet.props.onClose());
-    expect(renderer.root.findByProps({ testID: 'tool-output-sheet' }).props.visible).toBe(false);
+    act(() => renderer.root.findByProps({ testID: 'activity-inspector-modal' }).props.onRequestClose());
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-sheet' })).toHaveLength(0);
   });
 
   it('the sheet body is selectable, and copy hands the raw detail to the clipboard', async () => {
@@ -577,7 +567,7 @@ describe('the output sheet', () => {
     const renderer = render(<ActivityTimeline items={TOOLS} />);
     expandRun(renderer, 'read');
     act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-failure' }).props.onPress());
-    const sheet = renderer.root.findByProps({ testID: 'tool-output-sheet' });
+    const sheet = renderer.root.findByType(ToolOutputBody);
     expect(sheet.props.subtitle).toBe('command not found: pnpm');
     expect(renderedText(renderer)).toContain('sh: 1: pnpm: not found');
   });
@@ -824,7 +814,7 @@ describe('folded historical transcripts', () => {
     expect(hostNodes(renderer, /^tool-ledger-line-/)).toHaveLength(0);
     expect(
       renderer.root.findByProps({ testID: 'tool-run-group-tool-1' }).props.accessibilityLabel,
-    ).toBe('Checked files, expandable');
+    ).toBe('Checked files, open steps');
 
     expandRun(renderer, 'tool-1');
     const readFold = renderer.root.findByProps({ testID: 'tool-read-fold-read-fold-tool-1' });
@@ -872,7 +862,7 @@ describe('folded historical transcripts', () => {
       hostNodes(renderer, /^tool-run-group-/).map(
         (node: { props: { accessibilityLabel?: string } }) => node.props.accessibilityLabel,
       ),
-    ).toEqual(['Checked files, expandable']);
+    ).toEqual(['Checked files, open steps']);
   });
 
   it('drops thinking-only rows while retaining summary tool lines', () => {
@@ -915,7 +905,7 @@ describe('folded historical transcripts', () => {
     expect(hostNodes(renderer, /^tool-run-group-/)).toHaveLength(1);
     expect(
       renderer.root.findByProps({ testID: 'tool-run-group-anonymous-0' }).props.accessibilityLabel,
-    ).toBe('Ran command · 4 failed, expandable');
+    ).toBe('Ran command · 4 failed, open steps');
   });
 });
 
@@ -965,13 +955,13 @@ it.each([ActivityTimeline, TurnStepsLine].flatMap(Component => [
   toolReader.mockResolvedValueOnce({roomId,messages:[message],next:'tool-anchor'});
   const renderer=render(<Component items={[{kind:'tool',id:'aggregate',title:'200 steps',toolGroup:{roomId,anchor,count:200}}]}/>);
   expect(toolReader).not.toHaveBeenCalled();
-  expect(renderer.root.findByProps({testID:'tool-run-group-aggregate'}).props.accessibilityLabel).toBe('Steps, expandable');
+  expect(renderer.root.findByProps({testID:'tool-run-group-aggregate'}).props.accessibilityLabel).toBe('Steps, open steps');
   await act(async()=>expandRun(renderer,'aggregate'));
   expect(toolReader).toHaveBeenCalledTimes(1);expect(toolReader.mock.calls[0][0]).toMatchObject({roomId,anchor});
   toolReader.mockResolvedValueOnce({roomId,messages:[{...message,activity:[{kind:'tool',title:'Synthetic tool',status,output}]}]});
   await act(async()=>renderer.root.findByProps({testID:`tool-ledger-line-${anchor}:0`}).props.onPress());
   expect(toolReader).toHaveBeenCalledTimes(2);expect(toolReader.mock.calls[1][0]).toEqual({roomId,anchor,messageId:anchor});
-  expect(renderer.root.findByType('HullActionSheetModal').props.subtitle).toBe(status === 'failed' ? output : undefined);
+  expect(renderer.root.findByType(ToolOutputBody).props.subtitle).toBe(status === 'failed' ? output : undefined);
   expect(renderer.root.findByProps({testID:'tool-output-text'}).props.children).toContain(output);
   if (output === 'Output hidden: contains a secret.') {
     expect(renderer.root.findAllByProps({testID:'tool-output-copy'})).toHaveLength(0);
@@ -992,7 +982,7 @@ it.each([ActivityTimeline, TurnStepsLine])('shows a requested failed tool reason
     .findByProps({ testID: 'tool-ledger-line-requested-failure' })
     .findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0];
   act(() => rowPress.props.onPress());
-  expect(renderer.root.findByType('HullActionSheetModal').props.subtitle).toBe('command not found: pnpm');
+  expect(renderer.root.findByType(ToolOutputBody).props.subtitle).toBe('command not found: pnpm');
   expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toContain('pnpm: not found');
   expect(renderer.root.findAllByProps({ testID: 'tool-output-command' })).toHaveLength(0);
   act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());

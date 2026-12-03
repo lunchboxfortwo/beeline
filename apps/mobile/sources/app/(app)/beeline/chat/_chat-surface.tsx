@@ -23,6 +23,7 @@ import { MessageContextSheet } from './MessageContextSheet';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
 import { WebComposerMeasured } from '@/buzz/use-web-composer-measurement';
 import { ChatComposerPane } from './ChatComposerPane';
+import { ActivityInspectorScope, type ActivitySelection } from '@/components/buzz/ToolRunInspector';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
 import { ChatLinkProvider } from '@/components/buzz/ChatLinkProvider';
@@ -42,6 +43,10 @@ export function BuzzChatSurface({
   const room = useChatRoomOwner({ anchor, session });
   const win = useChatWindowOwner({ room, bindingsRef });
   const composer = useChatComposerOwner({ room, window: win });
+
+  const openActivity = useCallback((selection: ActivitySelection) => room.desktopExperience &&
+    room.commitDesktopWorkPane({ type: 'open-activity', selection }).placement === 'pane',
+    [room.desktopExperience, room.commitDesktopWorkPane]);
 
   const openChatInfo = useCallback(
     () => openPlace({ kind: 'chat-info', roomId: room.decodedId }, room.isDesktop),
@@ -87,6 +92,9 @@ export function BuzzChatSurface({
         onSelect={room.handleCommunitySelect}
         onAdd={() => router.push('/beeline/community' as Href)}
       >
+        <ChatLinkProvider roomId={room.decodedId} store={sharedChatLinkStore()} roomLinks={room.roomSurface?.chatLinks}
+          onOpenThread={openLinkedThread} onOpenMessage={openLinkedMessage}>
+          <ActivityInspectorScope openDesktop={openActivity}>
         <ConversationFrame
           flex={1}
           minWidth={0}
@@ -133,13 +141,6 @@ export function BuzzChatSurface({
               </YStack>
             )}
 
-            <ChatLinkProvider
-              roomId={room.decodedId}
-              store={sharedChatLinkStore()}
-              roomLinks={room.roomSurface?.chatLinks}
-              onOpenThread={openLinkedThread}
-              onOpenMessage={openLinkedMessage}
-            >
               <KeyboardChatBody interactiveDismiss={composer.interactiveDismiss}>
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
@@ -305,7 +306,6 @@ export function BuzzChatSurface({
               </KeyboardChatBody>
               {win.messageContext && <MessageContextSheet context={win.messageContext}
                 viewer={room.userPubkey} close={win.closeMessageContext} reply={composer.beginReply} />}
-            </ChatLinkProvider>
             {composer.reportToast}
           </YStack>
           {room.inspectorRoomId && room.displayedDesktopWorkPaneContent ? (
@@ -316,6 +316,8 @@ export function BuzzChatSurface({
             />
           ) : null}
         </ConversationFrame>
+          </ActivityInspectorScope>
+        </ChatLinkProvider>
 
         <ChatSurfaceOverlays
           {...room}

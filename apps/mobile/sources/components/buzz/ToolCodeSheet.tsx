@@ -24,6 +24,7 @@ import {
 } from './ToolCodeViewer';
 
 export type ToolCodeSheetProps = {
+  embedded?: boolean;
   codeBlock?: SheetCodeBlock;
   diffFiles?: readonly SheetDiffFile[];
   subtitle?: string;
@@ -53,6 +54,7 @@ export type ToolCodeSheetProps = {
 
 /** Edge-to-edge code-read and Option A diff sheet shell with Copy, Expand, and compact footer. */
 export function ToolCodeSheet({
+  embedded = false,
   codeBlock,
   diffFiles,
   subtitle,
@@ -178,134 +180,132 @@ export function ToolCodeSheet({
     Math.round(windowHeight * (rawExpanded ? 0.48 : 0.62)) - insets.bottom,
   );
 
-  return (
-    <HullActionSheetModal
-      accessibilityLabel={`Close ${headerFilename}`}
-      contentMaxWidth={contentMaxWidth}
-      scrollBody={false}
-      footer={
-        <YStack flexShrink={0}>
-          {codeBlock ? (
-            <CodeRangeBar
-              startLine={codeBlock.lines[0]?.line}
-              endLine={codeBlock.lines.at(-1)?.line}
-              lineCount={codeBlock.lines.length}
-              truncated={codeBlock.truncated}
-            />
-          ) : null}
-          {codeBlock && hasDisclosure && rawExpanded ? (
-            <CodeArgumentsPanel rows={codeArgsRows} command={shownCommand} />
-          ) : null}
-          {diffFiles && hasDisclosure && rawExpanded ? (
-            <ScrollView
-              nestedScrollEnabled
-              maxHeight={Math.min(200, Math.round(windowHeight * 0.28))}
-              backgroundColor="codeGutter"
-              borderBottomWidth={1}
-              borderColor="stroke"
-              testID="tool-output-raw-panel"
-            >
-              <YStack gap="2" paddingHorizontal="4" paddingVertical="2">
-                {shownCommand ? (
-                  <YStack gap="0.5" testID="tool-output-command">
-                    <T v="meta" color="secondary">Command</T>
-                    <T v="code" color="ink" userSelect="text">{shownCommand}</T>
-                  </YStack>
-                ) : null}
-                {shownInput ? (
-                  <YStack gap="0.5" testID="tool-output-input">
-                    <T v="meta" color="secondary">Arguments</T>
-                    <T v="code" color="ink" userSelect="text">{shownInput}</T>
-                  </YStack>
-                ) : null}
-                {showRawOutputInZone2 ? (
-                  <YStack gap="0.5" testID="tool-output-raw-output">
-                    <T v="meta" color="secondary">Raw patch</T>
-                    <T v="code" color="ink" userSelect="text">{rawZone2Output}</T>
-                  </YStack>
-                ) : null}
-              </YStack>
-            </ScrollView>
-          ) : null}
-          <CodeSheetFooter
-            rawLabel={rawLabel}
-            hasDisclosure={hasDisclosure}
-            expanded={rawExpanded}
-            onToggleDisclosure={onToggleRaw}
-            inscription={footerInscription}
-          />
-        </YStack>
-      }
-      navigation={
-        <CodeSheetHeader
-          filename={headerFilename}
-          subtitle={headerSubtitle}
-          addedCount={totalAdded}
-          removedCount={totalRemoved}
-          copied={copied}
-          copyLabel={diffFiles ? 'Copy patch' : 'Copy clean code'}
-          canCopy={canCopy}
-          desktop={isDesktop}
-          onCopy={onCopy}
-          onExpand={() => void openFullScreen()}
+  const footer = (
+    <YStack flexShrink={0}>
+      {codeBlock ? (
+        <CodeRangeBar
+          startLine={codeBlock.lines[0]?.line}
+          endLine={codeBlock.lines.at(-1)?.line}
+          lineCount={codeBlock.lines.length}
+          truncated={codeBlock.truncated}
         />
-      }
-      onClose={onClose}
-      testID={testID}
-      visible={visible}
-    >
-      <ScrollView
-        nestedScrollEnabled
-        flexGrow={0}
-        flexShrink={1}
-        maxHeight={wellMaxHeight}
-        testID="tool-output-scroll"
-      >
-        {showStatusOrBadges ? (
-          <XStack
-            flexWrap="wrap"
-            alignItems="center"
-            justifyContent="flex-start"
-            gap="2"
-            paddingHorizontal="4"
-            paddingBottom="2"
-          >
-            {statusTone === 'danger' && statusLine ? (
-              <T v="metaStrong" color="ink" testID="tool-output-status">
-                {statusLine}
-              </T>
-            ) : null}
-            {badges.map((badge, index) => (
-              <YStack
-                key={`${badge.label}-${index}`}
-                paddingHorizontal="2"
-                paddingVertical="0.5"
-                borderRadius="sm"
-                borderWidth={1}
-                borderColor={badge.tone === 'danger' ? 'ink' : 'strongStroke'}
-                backgroundColor="raised"
-                testID={index === 0 ? 'tool-output-badge' : `tool-output-badge-${index}`}
-              >
-                <T
-                  v={badge.tone === 'danger' ? 'metaStrong' : 'code'}
-                  color={badge.tone === 'danger' ? 'ink' : 'secondary'}
-                >
-                  {badge.label}
-                </T>
+      ) : null}
+      {codeBlock && hasDisclosure && rawExpanded ? (
+        <CodeArgumentsPanel rows={codeArgsRows} command={shownCommand} />
+      ) : null}
+      {diffFiles && hasDisclosure && rawExpanded ? (
+        <ScrollView
+          nestedScrollEnabled
+          maxHeight={Math.min(200, Math.round(windowHeight * 0.28))}
+          backgroundColor="codeGutter"
+          borderBottomWidth={1}
+          borderColor="stroke"
+          testID="tool-output-raw-panel"
+        >
+          <YStack gap="2" paddingHorizontal="4" paddingVertical="2">
+            {shownCommand ? (
+              <YStack gap="0.5" testID="tool-output-command">
+                <T v="meta" color="secondary">Command</T>
+                <T v="code" color="ink" userSelect="text">{shownCommand}</T>
               </YStack>
-            ))}
-          </XStack>
-        ) : null}
-        {codeBlock ? (
-          <ToolCodeWell block={codeBlock} wrap />
-        ) : diffFiles ? (
-          <ToolDiffWell
-            files={diffFiles}
-            wrap
-            showFileHeaders={diffFiles.length > 1}
-          />
-        ) : null}
-      </ScrollView>
-    </HullActionSheetModal>
+            ) : null}
+            {shownInput ? (
+              <YStack gap="0.5" testID="tool-output-input">
+                <T v="meta" color="secondary">Arguments</T>
+                <T v="code" color="ink" userSelect="text">{shownInput}</T>
+              </YStack>
+            ) : null}
+            {showRawOutputInZone2 ? (
+              <YStack gap="0.5" testID="tool-output-raw-output">
+                <T v="meta" color="secondary">Raw patch</T>
+                <T v="code" color="ink" userSelect="text">{rawZone2Output}</T>
+              </YStack>
+            ) : null}
+          </YStack>
+        </ScrollView>
+      ) : null}
+      <CodeSheetFooter
+        rawLabel={rawLabel}
+        hasDisclosure={hasDisclosure}
+        expanded={rawExpanded}
+        onToggleDisclosure={onToggleRaw}
+        inscription={footerInscription}
+      />
+    </YStack>
   );
+  const navigation = (
+    <CodeSheetHeader
+      filename={headerFilename}
+      subtitle={headerSubtitle}
+      addedCount={totalAdded}
+      removedCount={totalRemoved}
+      copied={copied}
+      copyLabel={diffFiles ? 'Copy patch' : 'Copy clean code'}
+      canCopy={canCopy}
+      desktop={isDesktop}
+      onCopy={onCopy}
+      onExpand={() => void openFullScreen()}
+    />
+  );
+  const body = (
+    <ScrollView
+      nestedScrollEnabled
+      flexGrow={0}
+      flexShrink={1}
+      maxHeight={wellMaxHeight}
+      testID="tool-output-scroll"
+    >
+      {showStatusOrBadges ? (
+        <XStack
+          flexWrap="wrap"
+          alignItems="center"
+          justifyContent="flex-start"
+          gap="2"
+          paddingHorizontal="4"
+          paddingBottom="2"
+        >
+          {statusTone === 'danger' && statusLine ? (
+            <T v="metaStrong" color="ink" testID="tool-output-status">
+              {statusLine}
+            </T>
+          ) : null}
+          {badges.map((badge, index) => (
+            <YStack
+              key={`${badge.label}-${index}`}
+              paddingHorizontal="2"
+              paddingVertical="0.5"
+              borderRadius="sm"
+              borderWidth={1}
+              borderColor={badge.tone === 'danger' ? 'ink' : 'strongStroke'}
+              backgroundColor="raised"
+              testID={index === 0 ? 'tool-output-badge' : `tool-output-badge-${index}`}
+            >
+              <T
+                v={badge.tone === 'danger' ? 'metaStrong' : 'code'}
+                color={badge.tone === 'danger' ? 'ink' : 'secondary'}
+              >
+                {badge.label}
+              </T>
+            </YStack>
+          ))}
+        </XStack>
+      ) : null}
+      {codeBlock ? (
+        <ToolCodeWell block={codeBlock} wrap={!embedded} />
+      ) : diffFiles ? (
+        <ToolDiffWell
+          files={diffFiles}
+          wrap={!embedded}
+          showFileHeaders={diffFiles.length > 1}
+        />
+      ) : null}
+    </ScrollView>
+  );
+  if (embedded) return <YStack minWidth={0} minHeight={0} flexShrink={1} testID={testID}>
+    {navigation}{body}{footer}
+  </YStack>;
+  return <HullActionSheetModal accessibilityLabel={`Close ${headerFilename}`} contentMaxWidth={contentMaxWidth}
+    scrollBody={false} footer={footer} navigation={navigation} onClose={onClose} testID={testID} visible={visible}>
+    {body}
+  </HullActionSheetModal>;
 }

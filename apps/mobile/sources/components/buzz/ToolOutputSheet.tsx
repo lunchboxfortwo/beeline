@@ -100,7 +100,11 @@ function formatToolInput(input: string | null | undefined): string | undefined {
  * - Zone 2: collapsible invocation/raw data, NEVER duplicating plain mono text already shown
  *   in Zone 1, with honest Copy labeling (`Copy excerpt` / `Copy command` / `Copy JSON`).
  */
-export function ToolOutputSheet({
+export function ToolOutputSheet(props: ToolOutputSheetProps) {
+  return props.visible ? <ToolOutputBody {...props} /> : null;
+}
+
+export function ToolOutputBody({
   title,
   subtitle,
   searchScope,
@@ -131,12 +135,13 @@ export function ToolOutputSheet({
   agentHandle,
   visible,
   onClose,
+  embedded = false,
   testID = 'tool-output-sheet',
-}: ToolOutputSheetProps) {
+}: ToolOutputSheetProps & { embedded?: boolean }) {
   const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [copied, setCopied] = useState(false);
-  const [rawExpanded, setRawExpanded] = useState(false);
+
   const [showAllCards, setShowAllCards] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -196,11 +201,7 @@ export function ToolOutputSheet({
     ],
   );
 
-  useEffect(() => {
-    setRawExpanded(Boolean(presentation.autoExpandZone2));
-    setShowAllCards(false);
-    setCopied(false);
-  }, [visible, title, detail, rawOutput, presentation.autoExpandZone2]);
+  const [rawExpanded, setRawExpanded] = useState(Boolean(presentation.autoExpandZone2));
 
   useEffect(
     () => () => {
@@ -266,6 +267,7 @@ export function ToolOutputSheet({
   if (singleCodeBlock || singleDiffFiles) {
     return (
       <ToolCodeSheet
+        embedded={embedded}
         codeBlock={singleCodeBlock}
         diffFiles={singleDiffFiles}
         subtitle={presentation.subtitle}
@@ -295,16 +297,8 @@ export function ToolOutputSheet({
     );
   }
 
-  return (
-    <HullActionSheetModal
-      contentMaxWidth={TOOL_OUTPUT_SHEET_MAX_WIDTH}
-      onClose={onClose}
-      subtitle={presentation.subtitle}
-      testID={testID}
-      title={presentation.title}
-      wrapTitle
-      visible={visible}
-    >
+  const body = (
+    <>
       <ScrollView
         nestedScrollEnabled
         flexGrow={0}
@@ -418,11 +412,11 @@ export function ToolOutputSheet({
                   }
 
                   if (block.kind === 'code') {
-                    return <ToolCodeWell block={block} wrap />;
+                    return <ToolCodeWell block={block} wrap={!embedded} />;
                   }
 
                   if (block.kind === 'diff') {
-                    return <ToolDiffWell files={block.files} wrap showFileHeaders />;
+                    return <ToolDiffWell files={block.files} wrap={!embedded} showFileHeaders />;
                   }
 
                   if (block.kind === 'matches') {
@@ -935,6 +929,14 @@ export function ToolOutputSheet({
           ) : null}
         </XStack>
       ) : null}
-    </HullActionSheetModal>
+    </>
   );
+  if (embedded) return <YStack minHeight={0} flexShrink={1} testID={testID}>
+    {presentation.subtitle ? <T v="meta" color="secondary">{presentation.subtitle}</T> : null}
+    {body}
+  </YStack>;
+  return <HullActionSheetModal contentMaxWidth={TOOL_OUTPUT_SHEET_MAX_WIDTH} onClose={onClose}
+    subtitle={presentation.subtitle} testID={testID} title={presentation.title} wrapTitle visible={visible}>
+    {body}
+  </HullActionSheetModal>;
 }

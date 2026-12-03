@@ -245,7 +245,7 @@ export function useChatRoomOwner({
     parentChannelId ? desktopParentRoom : roomSurface,
   );
   const inspectorRoomId =
-    desktopExperience && !isDirectMessage && desktopWorkPaneContent ? desktopWorkRoomId : null;
+    desktopExperience && (!isDirectMessage || desktopWorkPaneContent?.kind === 'activity') && desktopWorkPaneContent ? desktopWorkRoomId : null;
 
   const readPickerRoster = useCallback(
     (workspaceId: string) => roomClient!.workspace(workspaceId),
@@ -572,7 +572,7 @@ export function useChatRoomOwner({
     createPollBusy, permissionActionId, grantActionId, connectorOfferActionId,
     setConnectorOfferActionId, appSignInActionId, setAppSignInActionId, choiceActionId,
     targetBranchActionId, setTargetBranchActionId, targetBranchNotice, roomRepoBusy, roomRepoError,
-    roomRepoNotice, openDesktopCorner, closeDesktopWorkPane, roomRepoOptions,
+    roomRepoNotice, openDesktopCorner, closeDesktopWorkPane, commitDesktopWorkPane, roomRepoOptions,
     handleAddGitHubAccount, handleManageGitHubInstallation, handleSelectRoomRepoCandidate,
     ...actions, ...repoActions, ...cardActions,
   };

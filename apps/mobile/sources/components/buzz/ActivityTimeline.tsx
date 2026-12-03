@@ -1,10 +1,10 @@
-import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
+import { TranscriptRowIdentity, useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { toolPageLines } from '@/buzz/tool-page-lines';
 import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
-import React, { useCallback, useEffect, useMemo } from 'react';
-import { ScrollView, XStack, YStack } from 'tamagui';
+import React, { useEffect, useMemo } from 'react';
+import { XStack, YStack } from 'tamagui';
 import { T, TypedView } from '@/ui/grammar';
 import type { AgentActivityItem } from '@/sync/transport';
 import { buildTurnActivity } from '@/buzz/activity-timeline';
@@ -18,16 +18,14 @@ import {
   type ToolLedgerLine,
   type ToolLedgerRun,
 } from '@/buzz/tool-ledger';
-import { ToolOutputSheet } from './ToolOutputSheet';
+import { CloseActivityInspector, useRunInspector, type InspectorItem } from './ToolRunInspector';
+import { ToolOutputBody } from './ToolOutputSheet';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
 import { type LedgerBylineMark } from './Ledger';
 import { MonoMarkdown } from './MonoMarkdown';
 import { StreamingProse } from './StreamingProse';
 import { LedgerDisclosure, LedgerLogGroup } from './LedgerDisclosure';
 import { TranscriptNavigationRow } from './IndexRow';
-
-/** Bounded flat-list viewport height (~5 single-item rows) when a turn has >5 rows. */
-const FLAT_LEDGER_SCROLL_MAX_HEIGHT = 240;
 
 type ActivityTimelineProps = {
   active?: boolean;
@@ -263,24 +261,19 @@ function ToolLedgerLineRow({
   );
 }
 
-function useToolOutput(lookup?: ToolIdentityLookup) {
-  const [line, setLine] = useTranscriptRowState<ToolLedgerLine | null>(null);
-  const [error, setError] = useTranscriptRowState<string | null>(null);
-  const current = React.useRef(0);
-  useEffect(
-    () => () => {
-      current.current++;
-    },
-    [],
-  );
-  const open = useCallback((next: ToolLedgerLine) => {
-    const generation = ++current.current;
+function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdentityLookup }) {
+  const onClose = React.useContext(CloseActivityInspector);
+  const [saved, setSaved] = React.useState<ToolLedgerLine | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const latest = React.useRef({ step, lookup });
+  latest.current = { step, lookup };
+  const ref = step.toolOutput;
+  useEffect(() => {
+    const next = latest.current.step;
+    if (!next.toolOutput) return;
+    let active = true;
+    setSaved({ ...next, detail: 'Loading…', rawOutput: 'Loading…' });
     setError(null);
-    if (!next.toolOutput) {
-      setLine(next);
-      return;
-    }
-    setLine({ ...next, detail: 'Loading…', rawOutput: 'Loading…' });
     const targetRef = {
       roomId: next.toolOutput.roomId,
       anchor: next.toolOutput.anchor,
@@ -289,8 +282,8 @@ function useToolOutput(lookup?: ToolIdentityLookup) {
     const request = monolithPhoneOperation('readRoomTools', targetRef);
     void request
       .then((page) => {
-        if (generation !== current.current) return;
-        const fetched = toolPageLines(page, lookup);
+        if (!active) return;
+        const fetched = toolPageLines(page, latest.current.lookup);
         const itemIndex = next.toolOutput?.itemIndex;
         const full =
           (itemIndex !== undefined
@@ -299,11 +292,11 @@ function useToolOutput(lookup?: ToolIdentityLookup) {
             : undefined) ?? fetched.find((item) => item.id === next.id);
         if (!full) {
           const missing = 'This step’s saved detail is no longer available.';
-          setLine({ ...next, detail: undefined, rawOutput: undefined, blocks: undefined });
+          setSaved({ ...next, detail: undefined, rawOutput: undefined, blocks: undefined });
           setError(missing);
           return;
         }
-        setLine({
+        setSaved({
           ...next,
           label: full.label ?? next.label,
           sheetTitle: full.sheetTitle ?? next.sheetTitle,
@@ -334,43 +327,22 @@ function useToolOutput(lookup?: ToolIdentityLookup) {
         });
       })
       .catch((cause) => {
-        if (generation !== current.current) return;
+        if (!active) return;
         const message = appReadErrorCopy(cause);
-        setLine({ ...next, detail: message || undefined, rawOutput: undefined, blocks: undefined });
+        setSaved({ ...next, detail: message || undefined, rawOutput: undefined, blocks: undefined });
         setError(message || null);
       });
-  }, [lookup, setError, setLine]);
-  return {
-    line,
-    error,
-    open,
-    close: () => {
-      current.current++;
-      setLine(null);
-    },
-  };
+    return () => { active = false; };
+  }, [step.id, ref?.roomId, ref?.anchor, ref?.messageId, ref?.itemIndex]);
+  const line = ref ? saved ?? step : step;
+  return <ToolOutputBody embedded visible {...line} detail={line.detail} lookup={lookup}
+    subtitle={line.outcome === 'failure' ? line.reason : line.requester}
+    title={line.sheetTitle ?? line.label} error={ref ? error : null} onClose={onClose} />;
 }
 
-/**
- * One quiet outcome-focused disclosure — `Edited ChevronGlyph.tsx · ran tests ⌄` —
- * that opens flush on the message text edge into 1px hairline-separated rows
- * with consecutive read-only checks folded into an expandable `Checked` row.
- */
-function ToolRunGroupRow({
-  run,
-  lookup,
-  onPressLine,
-  activeLine,
-  singleLine,
-}: {
-  run: Extract<ToolLedgerRun, { kind: 'group' }>;
-  lookup?: ToolIdentityLookup;
-  onPressLine?: (line: ToolLedgerLine) => void;
-  activeLine?: ToolLedgerLine;
-  singleLine?: boolean;
+function ToolRunGroupRow({ run, lookup, activeLine }: {
+  run: ToolLedgerRun; lookup?: ToolIdentityLookup; activeLine?: ToolLedgerLine;
 }) {
-  const [expanded, setExpanded] = useTranscriptRowState(false);
-  const [expandedFolds, setExpandedFolds] = useTranscriptRowState<Record<string, boolean>>({});
   const [loaded, setLoaded] = useTranscriptRowState<ToolLedgerLine[]>([]);
   const [remoteIndex, setRemoteIndex] = useTranscriptRowState(0);
   const [cursor, setCursor] = useTranscriptRowState<string | undefined>(undefined);
@@ -384,11 +356,6 @@ function ToolRunGroupRow({
     [loaded, remote.length, run.lines],
   );
   const remoteUnloaded = remote.length > 0 && loaded.length === 0;
-  const displayItems = useMemo(() => foldConsecutiveReadLines(lines), [lines]);
-  const visibleRowCount = displayItems.reduce(
-    (sum, item) => sum + (item.kind === 'read-fold' && expandedFolds[item.id] ? 1 + item.lines.length : 1),
-    0,
-  );
   const load = () => {
     const group = remote[remoteIndex];
     if (!group || pending.current) return;
@@ -424,186 +391,67 @@ function ToolRunGroupRow({
     });
   }, [hasRemote, lines, remoteUnloaded, run.failed, run.lines]);
   const summary = summaryParts.map((part) => part.text).join(' · ');
-  const pressHandler = (item: ToolLedgerLine) =>
-    item.inspectable ? () => onPressLine?.(item) : undefined;
-
-  return (
+  const rowId = React.useContext(TranscriptRowIdentity);
+  // Server tool IDs survive the live-to-settled cell handoff. Older rows have only positional IDs.
+  const owner = /^[a-f0-9]{64}:/i.test(run.id) ? run.id : rowId ?? run.id;
+  const inspector = useRunInspector(() => {
+    const leaf = (line: ToolLedgerLine): InspectorItem => ({
+      id: line.id, label: line.label,
+      row: open => <ToolLedgerLineRow line={line} divider onPress={line.inspectable ? open : undefined}
+        testID={`tool-ledger-line-${line.id}`} />,
+      body: <StepOutput step={line} lookup={lookup} />,
+    });
+    const items: InspectorItem[] = [];
+    // Keep a delegated session together even when its calls interleave with the main agent.
+    const agents = new Map<string, InspectorItem>();
+    for (let i = 0; i < lines.length;) {
+      const line = lines[i]!;
+      if (line.origin) {
+        const id = `subagent-${line.origin.sessionId ?? line.origin.label ?? line.id}`;
+        let agent = agents.get(id);
+        if (!agent) {
+          agent = { id, label: originCopy(line.origin)!, children: [] };
+          agents.set(id, agent);
+          items.push(agent);
+        }
+        agent.children!.push(leaf(line));
+        i++;
+        continue;
+      }
+      let end = i + 1;
+      while (end < lines.length && !lines[end]!.origin) end++;
+      for (const item of foldConsecutiveReadLines(lines.slice(i, end))) {
+        if (item.kind === 'line') items.push(leaf(item.line));
+        else {
+          const label = `Checked ${[item.lead, item.detail].filter(Boolean).join(' · ')}`;
+          items.push({ id: item.id, label, children: item.lines.map(leaf),
+            row: open => <TranscriptNavigationRow singleDestination quietChevron testID={`tool-read-fold-${item.id}`}
+              trailing={{ accessibilityLabel: label, onPress: open }}><T v="meta">{label}</T></TranscriptNavigationRow> });
+        }
+      }
+      i = end;
+    }
+    const footer = hasRemote ? <LedgerDisclosure expanded={false} accessibilityState={{ expanded: false }}
+      accessibilityLabel="Load more steps" onPress={load} rowTestID={`tool-run-more-${run.id}`}>
+      {loading ? 'Loading…' : failed ? 'Retry' : `${Math.max(0, run.count - loaded.length)} more`}
+    </LedgerDisclosure> : null;
+    return { title: `Turn · ${run.count} ${run.count === 1 ? 'step' : 'steps'}`, items, footer };
+  }, `turn:${owner}`);
+  return <>
     <LedgerLogGroup testID={`tool-run-container-${run.id}`}>
-      <LedgerDisclosure
-        expanded={expanded}
-        onPress={() => {
-          if (activeLine) {
-            onPressLine?.(activeLine);
-            return;
-          }
-          if (!expanded && remote.length && !loaded.length) {
-            load();
-          }
-          setExpanded((value) => !value);
-        }}
-        accessibilityLabel={activeLine ? `${activeLine.label}, open output` : `${summary}, expandable`}
-        accessibilityState={{ expanded }}
-        rowTestID={`tool-run-group-${run.id}`}
-        singleLine={singleLine}
-        chevronDirection={activeLine ? 'right' : undefined}
-      >
-        {activeLine?.label ?? summaryParts.map((part, index) => (
-          <React.Fragment key={`${part.text}-${index}`}>
-            {index > 0 ? ' · ' : null}
-            {part.emphasis === 'strong' ? (
-              <T v="metaStrong" color="ink">
-                {part.text}
-              </T>
-            ) : (
-              part.text
-            )}
-          </React.Fragment>
-        ))}
+      <LedgerDisclosure expanded={false} accessibilityState={{ expanded: false }} singleLine chevronDirection="right"
+        accessibilityLabel={activeLine ? `${activeLine.label}, open output` : `${summary}, open steps`}
+        rowTestID={`tool-run-group-${run.id}`} onPress={() => {
+          if (remoteUnloaded) load();
+          inspector.open(activeLine ? [activeLine.id] : []);
+        }}>
+        {activeLine?.label ?? summaryParts.map((part, index) => <React.Fragment key={index}>
+          {index > 0 ? ' · ' : null}{part.emphasis === 'strong' ? <T v="metaStrong" color="ink">{part.text}</T> : part.text}
+        </React.Fragment>)}
       </LedgerDisclosure>
-      {expanded ? (
-        <YStack marginTop="1" width="100%" minWidth={0} testID={`tool-run-list-${run.id}`}>
-          {visibleRowCount > 5 ? (
-            <ScrollView
-              nestedScrollEnabled
-              maxHeight={FLAT_LEDGER_SCROLL_MAX_HEIGHT}
-              testID={`tool-run-scroll-${run.id}`}
-            >
-              {displayItems.map((item, index) =>
-                item.kind === 'line' ? (
-                  <ToolLedgerLineRow
-                    key={item.line.id}
-                    line={item.line}
-                    divider={index > 0}
-                    onPress={pressHandler(item.line)}
-                    testID={`tool-ledger-line-${item.line.id}`}
-                  />
-                ) : (
-                  <ToolReadFoldRow
-                    key={item.id}
-                    fold={item}
-                    divider={index > 0}
-                    expanded={Boolean(expandedFolds[item.id])}
-                    onToggle={() =>
-                      setExpandedFolds((previous) => ({ ...previous, [item.id]: !previous[item.id] }))
-                    }
-                    onPressLine={onPressLine}
-                  />
-                ),
-              )}
-            </ScrollView>
-          ) : (
-            displayItems.map((item, index) =>
-              item.kind === 'line' ? (
-                <ToolLedgerLineRow
-                  key={item.line.id}
-                  line={item.line}
-                  divider={index > 0}
-                  onPress={pressHandler(item.line)}
-                  testID={`tool-ledger-line-${item.line.id}`}
-                />
-              ) : (
-                <ToolReadFoldRow
-                  key={item.id}
-                  fold={item}
-                  divider={index > 0}
-                  expanded={Boolean(expandedFolds[item.id])}
-                  onToggle={() =>
-                    setExpandedFolds((previous) => ({ ...previous, [item.id]: !previous[item.id] }))
-                  }
-                  onPressLine={onPressLine}
-                />
-              ),
-            )
-          )}
-          {hasRemote ? (
-            <LedgerDisclosure
-              expanded={false}
-              accessibilityState={{ expanded: false }}
-              accessibilityLabel={`${Math.max(0, run.count - loaded.length)} more steps`}
-              onPress={load}
-              rowTestID={`tool-run-more-${run.id}`}
-            >
-              {loading ? 'Loading…' : failed ? 'Retry' : `${Math.max(0, run.count - loaded.length)} more`}
-            </LedgerDisclosure>
-          ) : null}
-        </YStack>
-      ) : null}
     </LedgerLogGroup>
-  );
-}
-
-function ToolReadFoldRow({
-  fold,
-  divider,
-  expanded,
-  onToggle,
-  onPressLine,
-}: {
-  fold: Extract<ReturnType<typeof foldConsecutiveReadLines>[number], { kind: 'read-fold' }>;
-  divider: boolean;
-  expanded: boolean;
-  onToggle: () => void;
-  onPressLine?: (line: ToolLedgerLine) => void;
-}) {
-  const foldText = fold.detail ? `${fold.lead} · ${fold.detail}` : fold.lead;
-  return (
-    <>
-      <TranscriptNavigationRow
-        testID={`tool-read-fold-${fold.id}`}
-        singleDestination
-        divider={divider}
-        dividerWidth={1}
-        quietChevron
-        chevronDirection={expanded ? 'up' : 'down'}
-        trailing={{
-          onPress: onToggle,
-          accessibilityLabel: `Checked ${foldText}, expandable`,
-          accessibilityRole: 'button',
-          accessibilityState: { expanded },
-          accessibilityHint: 'Shows each checked item',
-        }}
-      >
-        <XStack alignItems="flex-start" gap="2" width="100%" minWidth={0}>
-          <T
-            v="meta"
-            color="secondary"
-            minWidth={VERB_COLUMN_MIN_WIDTH}
-            flexShrink={0}
-            numberOfLines={1}
-          >
-            Checked
-          </T>
-          <T
-            v="meta"
-            color="secondary"
-            ellipsizeMode="tail"
-            numberOfLines={2}
-            flex={1}
-            minWidth={48}
-          >
-            {foldText}
-          </T>
-        </XStack>
-      </TranscriptNavigationRow>
-      {expanded
-        ? fold.lines.map((child) => (
-            <ToolLedgerLineRow
-              key={child.id}
-              line={child}
-              divider
-              onPress={child.inspectable ? () => onPressLine?.(child) : undefined}
-              testID={`tool-ledger-line-${child.id}`}
-            />
-          ))
-        : null}
-    </>
-  );
-}
-
-function sheetSubtitleFor(line: ToolLedgerLine | null): string | undefined {
-  if (!line) return undefined;
-  if (line.outcome === 'failure') return line.reason;
-  return line.requester;
+    {inspector.sheet}
+  </>;
 }
 
 /**
@@ -626,51 +474,18 @@ export const TurnStepsLine = React.memo(function TurnStepsLine({
       ),
     [items, lookup],
   );
-  const { line: sheetLine, error: sheetError, open: openLine, close: closeLine } =
-    useToolOutput(lookup);
   if (!runs.length) return null;
   return (
     <YStack testID={testID}>
       {runs.map((run) => (
-        <ToolRunGroupRow key={run.id} lookup={lookup} onPressLine={openLine} run={run} />
+        <ToolRunGroupRow key={run.kind} lookup={lookup} run={run} />
       ))}
-      <ToolOutputSheet
-        searchScope={sheetLine?.searchScope}
-        command={sheetLine?.command}
-        input={sheetLine?.input}
-        summary={sheetLine?.summary}
-        receipt={sheetLine?.receipt}
-        detail={sheetLine?.detail}
-        rawOutput={sheetLine?.rawOutput}
-        blocks={sheetLine?.blocks}
-        files={sheetLine?.files}
-        plan={sheetLine?.plan}
-        outcome={sheetLine?.outcome}
-        exitCode={sheetLine?.exitCode}
-        signal={sheetLine?.signal}
-        outputTruncated={sheetLine?.outputTruncated}
-        omittedCount={sheetLine?.omittedCount}
-        sanitized={sheetLine?.sanitized}
-        terminalOnly={sheetLine?.terminalOnly}
-        outputHidden={sheetLine?.outputHidden}
-        requester={sheetLine?.requester}
-        fileChange={sheetLine?.fileChange}
-        commandMissing={sheetLine?.commandMissing}
-        lookup={lookup}
-        error={sheetError}
-        onClose={closeLine}
-        subtitle={sheetSubtitleFor(sheetLine)}
-        title={sheetLine?.sheetTitle ?? sheetLine?.label ?? 'Output'}
-        visible={Boolean(sheetLine)}
-      />
     </YStack>
   );
 });
 
 /**
- * The live conversational turn: agent prose, and beneath it the flat tool
- * ledger — one collapsed step-count disclosure per agent turn, expanding to
- * one flat row per step.
+ * The live turn keeps one tool summary beneath its prose as output arrives.
  */
 export const ActivityTimeline = React.memo(function ActivityTimeline({
   active = false,
@@ -698,20 +513,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     () => groupToolLedgerRuns(pendingLine ? [...savedLines, pendingLine] : savedLines),
     [pendingLine, savedLines],
   );
-  const { line: sheetLine, error: sheetError, open: openLine, close: closeLine } =
-    useToolOutput(lookup);
-  const [liveSheetId, setLiveSheetId] = useTranscriptRowState<string | undefined>(undefined);
-  const liveSheetSaved = liveSheetId ? savedLines.find((line) => line.id === liveSheetId) : undefined;
-  useEffect(() => {
-    if (!liveSheetSaved) return;
-    setLiveSheetId(undefined);
-    openLine(liveSheetSaved);
-  }, [liveSheetSaved, openLine]);
-  const displayedSheet = liveSheetId && liveLine?.id === liveSheetId ? liveLine : sheetLine;
-  const inspectLine = (line: ToolLedgerLine) => {
-    setLiveSheetId(pendingLine?.id === line.id ? line.id : undefined);
-    openLine(line);
-  };
   if (!turn.narration.length && !runs.length && !messageDraft && !messageDraftKey) return null;
 
   return (
@@ -730,10 +531,8 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
           <ToolRunGroupRow
             key={run.kind}
             lookup={lookup}
-            onPressLine={inspectLine}
             run={run}
             activeLine={pendingLine?.outcome === 'running' ? pendingLine : undefined}
-            singleLine={active}
           />
         ))}
         {messageDraft || messageDraftKey ? (
@@ -748,39 +547,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
           </YStack>
         ) : null}
       </TranscriptLine>
-      <ToolOutputSheet
-        searchScope={displayedSheet?.searchScope}
-        command={displayedSheet?.command}
-        input={displayedSheet?.input}
-        summary={displayedSheet?.summary}
-        receipt={displayedSheet?.receipt}
-        detail={displayedSheet?.detail}
-        rawOutput={displayedSheet?.rawOutput}
-        blocks={displayedSheet?.blocks}
-        files={displayedSheet?.files}
-        plan={displayedSheet?.plan}
-        outcome={displayedSheet?.outcome}
-        exitCode={displayedSheet?.exitCode}
-        signal={displayedSheet?.signal}
-        outputTruncated={displayedSheet?.outputTruncated}
-        omittedCount={displayedSheet?.omittedCount}
-        sanitized={displayedSheet?.sanitized}
-        terminalOnly={displayedSheet?.terminalOnly}
-        outputHidden={displayedSheet?.outputHidden}
-        requester={displayedSheet?.requester}
-        fileChange={displayedSheet?.fileChange}
-        commandMissing={displayedSheet?.commandMissing}
-        lookup={lookup}
-        agentHandle={handle}
-        error={sheetError}
-        onClose={() => {
-          setLiveSheetId(undefined);
-          closeLine();
-        }}
-        subtitle={sheetSubtitleFor(displayedSheet)}
-        title={displayedSheet?.sheetTitle ?? displayedSheet?.label ?? 'Output'}
-        visible={Boolean(displayedSheet)}
-      />
     </YStack>
   );
 });

@@ -68,6 +68,7 @@ vi.mock('expo-clipboard', () => ({
 }));
 
 import { ActivityTimeline, TurnStepsLine } from './ActivityTimeline';
+import { ActivityInspectorScope } from './ToolRunInspector';
 import { LedgerDisclosure } from './LedgerDisclosure';
 
 const originalConsoleError = console.error;
@@ -116,6 +117,45 @@ it('keeps a single disclosure mounted and updates the open sheet from running to
   expect(renderer.root.findByType(LedgerDisclosure)).toBe(disclosure);
   expect(disclosure.props.expanded).toBe(false);
   expect(JSON.stringify(renderer.toJSON())).toContain('Build passed.');
+});
+
+it('holds phone output open while the live cell is replaced by the settled message', () => {
+  const id = 'b'.repeat(64);
+  const scope = (child: React.ReactNode) => <ActivityInspectorScope openDesktop={() => false}>{child}</ActivityInspectorScope>;
+  const renderer = render(scope(<ActivityTimeline active items={[]} activeTool={{ id, kind: 'command', command: 'npm test' }} />));
+  act(() => renderer.root.findByType(LedgerDisclosure).props.onPress());
+  const scroll = renderer.root.findByProps({ testID: 'tool-output-scroll' });
+  act(() => renderer.update(scope(<TurnStepsLine items={[{ kind: 'tool', id: id + ':0', title: 'Bash',
+    command: 'npm test', status: 'completed', output: 'Tests passed.' }]} />)));
+  expect(renderer.root.findByProps({ testID: 'tool-output-scroll' })).toBe(scroll);
+  expect(renderedText(renderer)).toContain('Tests passed.');
+});
+
+it('steps within one subagent, falls back through surviving ancestors and pops phone Back before closing', () => {
+  const step = (id: string) => ({ kind: 'tool' as const, title: 'Bash', id, command: id, output: id,
+    status: 'completed', toolKind: 'execute', origin: { kind: 'subagent' as const, sessionId: 'child', label: 'Researcher' } });
+  const first = step('first'), second = step('second');
+  const main = { ...step('main'), origin: undefined };
+  const renderer = render(<ActivityTimeline items={[main, first, second]} />);
+  const press = (label: string) => act(() => renderer.root.findByProps({ label }).props.onPress());
+  const back = () => act(() => renderer.root.findByProps({ testID: 'activity-inspector-modal' }).props.onRequestClose());
+  expandRun(renderer, 'main');
+  press('subagent · Researcher');
+  act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-first' }).props.onPress());
+  press('Next sibling');
+  expect(renderer.root.findByProps({ label: 'Next sibling' }).props.disabled).toBe(true);
+  expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toContain('second');
+  press('Previous sibling');
+  back();
+  expect(renderer.root.findByProps({ testID: 'tool-ledger-line-second' })).toBeTruthy();
+  act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-second' }).props.onPress());
+  act(() => renderer.update(<ActivityTimeline items={[main, first]} />));
+  expect(renderer.root.findAllByProps({ testID: 'tool-output-sheet' })).toHaveLength(0);
+  expect(renderer.root.findByProps({ testID: 'tool-ledger-line-first' })).toBeTruthy();
+  act(() => renderer.update(<ActivityTimeline items={[main]} />));
+  expect(renderer.root.findByProps({ testID: 'tool-ledger-line-main' })).toBeTruthy();
+  back();
+  expect(renderer.root.findAllByProps({ testID: 'activity-inspector' })).toHaveLength(0);
 });
 
 it.each([
@@ -178,6 +218,7 @@ describe('universal ACP twin-item fetch & missing-item handling', () => {
     expect(twin0.findAll((n: any) => n.props?.direction === 'right')).toHaveLength(0);
 
     // Twin #1 (diff) shows subagent origin + exact +6 -3 + chevron
+    act(() => renderer.root.findByProps({ label: 'subagent · researcher' }).props.onPress());
     const twin1 = renderer.root.findByProps({ testID: `tool-ledger-line-${anchor}:1` });
     expect(renderedText(renderer)).toContain('subagent · researcher');
     expect(renderedText(renderer)).toContain('+6');
@@ -213,7 +254,8 @@ describe('universal ACP twin-item fetch & missing-item handling', () => {
 
     // Missing-item response -> shows honest missing error instead of wrong sibling
     toolReader.mockResolvedValueOnce({ roomId, messages: [] });
-    await act(async () => twin1Press.props.onPress());
+    act(() => renderer.root.findByProps({ testID: 'activity-inspector-modal' }).props.onRequestClose());
+    await act(async () => renderer.root.findByProps({ testID: `tool-ledger-line-${anchor}:1` }).props.onPress());
     expect(renderedText(renderer)).toContain('no longer available');
 
     await act(async () => renderer.unmount());
@@ -361,14 +403,14 @@ describe('universal ACP twin-item fetch & missing-item handling', () => {
 
     // Before fetch: unloaded remote placeholder shows honest Steps + recorded failure.
     expect(renderer.root.findByProps({ testID: 'tool-run-group-agg-fail' }).props.accessibilityLabel).toBe(
-      'Steps · 1 failed, expandable',
+      'Steps · 1 failed, open steps',
     );
 
     // After page 1 loads 2 passing reads with more pages remaining: recorded failure stays visible
     // and consecutive loaded reads fold into one Checked row.
     await act(async () => expandRun(renderer, 'agg-fail'));
     expect(renderer.root.findByProps({ testID: 'tool-run-group-agg-fail' }).props.accessibilityLabel).toBe(
-      'Checked files · 1 failed, expandable',
+      'Checked files · 1 failed, open steps',
     );
     expect(
       renderer.root.findByProps({ testID: `tool-read-fold-read-fold-${anchor}:0` }),
@@ -379,7 +421,7 @@ describe('universal ACP twin-item fetch & missing-item handling', () => {
       renderer.root.findByProps({ testID: 'tool-run-more-agg-fail' }).props.onPress(),
     );
     expect(renderer.root.findByProps({ testID: 'tool-run-group-agg-fail' }).props.accessibilityLabel).toBe(
-      'Ran tests · 1 failed, expandable',
+      'Ran tests · 1 failed, open steps',
     );
 
     await act(async () => renderer.unmount());

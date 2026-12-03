@@ -57,7 +57,7 @@ vi.mock('expo-clipboard', () => ({
 import * as Clipboard from 'expo-clipboard';
 import { Modal } from '@/modal/ModalManager';
 import { FullScreenCodeReader } from './FullScreenCodeReader';
-import { ToolOutputSheet } from './ToolOutputSheet';
+import { ToolOutputBody, ToolOutputSheet } from './ToolOutputSheet';
 
 const originalConsoleError = console.error;
 beforeAll(() => {
@@ -123,6 +123,29 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
     expect(renderer.root.findByProps({ testID: 'tool-output-raw-panel' })).toBeTruthy();
     expect(renderer.root.findByProps({ testID: 'tool-output-command' })).toBeTruthy();
+  });
+
+  it.each([
+    { well: 'code', props: { title: 'Read steps.ts:1-2', detail: '1: const steps = [];\n2: export { steps };' } },
+    { well: 'diff', props: { title: 'Edited steps.ts', detail: '', files: [
+      { path: 'steps.ts', status: 'M', diff: '@@ -1 +1 @@\n-return;\n+return steps;' },
+    ] } },
+  ])('gives the embedded $well well its own horizontal scroll and copy control', ({ well, props }) => {
+    const renderer = render(<ToolOutputBody embedded visible onClose={vi.fn()} {...props} />);
+    expect(renderer.root.findByProps({ testID: `${well}-well-scroll-x` }).props.horizontal).toBe(true);
+    expect(renderer.root.findByProps({ testID: 'tool-output-copy' })).toBeTruthy();
+  });
+
+  it('keeps the raw disclosure and scroll host while more output arrives', () => {
+    const output = (detail: string) => <ToolOutputSheet visible onClose={vi.fn()} title="Running tests"
+      command="npm test" detail={detail} rawOutput={detail} />;
+    const renderer = render(output('Starting'));
+    act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+    const scroll = renderer.root.findByProps({ testID: 'tool-output-scroll' });
+    act(() => renderer.update(output('Starting\nPassed')));
+    expect(renderer.root.findByProps({ testID: 'tool-output-scroll' })).toBe(scroll);
+    expect(renderer.root.findByProps({ testID: 'tool-output-command' })).toBeTruthy();
+    expect(treeText(renderer)).toContain('Passed');
   });
 
   it('renders 32263.jpg empty tools JSON as an empty-banner with query chips and humanized Squire title', () => {
