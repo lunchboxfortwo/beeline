@@ -248,7 +248,7 @@ it.each([
     return <>
       <ThreadBar h={header.thread!} collapsed={header.collapsed} expanded={header.expandedBlock}
         expand={header.expand} openChat={fixture.noop} barRef={header.barRef} onBarLayout={header.onBarLayout} />
-      {headMounted && header.titleBlock}
+      {headMounted && header.titleBlock?.content}
     </>;
   }
   const viewport = { scrollTop: 0, getAttribute: () => 'chat-messages' };
@@ -289,7 +289,7 @@ it.each([
     if (platform === 'android') {
       windowOwner.phoneListHeightRef.current = 600;
       windowOwner.phoneContentHeightRef.current = long ? 1100 : 600;
-      act(() => header.onTranscriptLayout?.());
+      act(() => header.titleBlock?.onLayout());
       if (long) {
         // FlashList reports onLoad at the old offset, then emits its landing scroll.
         expect(visible('thread-bar-title')).toHaveLength(1);
@@ -302,7 +302,7 @@ it.each([
       }
     } else {
       if (long) { blockTop -= 500; viewport.scrollTop = 500; }
-      act(() => header.onTranscriptLayout?.());
+      act(() => header.titleBlock?.onLayout());
     }
   }
   expect(visible('thread-bar-title')).toHaveLength(long ? 1 : 0);

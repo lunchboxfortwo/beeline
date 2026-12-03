@@ -50,8 +50,7 @@ type Props = {
   /** Where the phone list lands on open, by row id. */
   landing?: TranscriptLanding | null;
   /** The transcript's first (oldest) block: a thread's title block (header B). */
-  leadBlock?: ReactNode;
-  onLeadBlockLayout?: () => void;
+  leadBlock?: { content: ReactNode; onLayout?: () => void } | null;
 };
 
 const DesktopRow = memo(function DesktopRow({ transcriptStore, rowId, renderItem }:
@@ -65,11 +64,11 @@ const DesktopRow = memo(function DesktopRow({ transcriptStore, rowId, renderItem
   );
 });
 
-function DesktopRows({ desktopWindow, onLeadBlockLayout, before, after, ...props }: Pick<Props,
-  'transcriptStore' | 'renderItem' | 'desktopWindow' | 'onLeadBlockLayout'> & { before: ReactNode; after: ReactNode }) {
+function DesktopRows({ desktopWindow, onLayout, before, after, ...props }: Pick<Props,
+  'transcriptStore' | 'renderItem' | 'desktopWindow'> & { before: ReactNode; after: ReactNode; onLayout?: () => void }) {
   const ids = useStore(props.transcriptStore, state => state.orderedIds);
   return <DesktopTranscriptWindow ids={ids} bindings={desktopWindow} before={before} after={after}
-    onLayout={onLeadBlockLayout}
+    onLayout={onLayout}
     render={id => <DesktopRow key={id} rowId={id} {...props} />} />;
 }
 
@@ -106,7 +105,6 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   landAtNewestMessage,
   landing = null,
   leadBlock,
-  onLeadBlockLayout,
 }: Props) {
   const { native, dismissMode } = chatKeyboardPlatform();
   const tailDistanceFromEvent = useCallback(
@@ -189,12 +187,12 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                     flexGrow={1}
                     justifyContent={leadBlock ? "flex-start" : "flex-end"}
                   >
-                    {!hasTranscriptMessages && leadBlock}
+                    {!hasTranscriptMessages && leadBlock?.content}
                     {emptyLedger}
                     {hasTranscriptMessages && (
                       <DesktopRows desktopWindow={desktopWindow} transcriptStore={transcriptStore}
-                        renderItem={renderItem} onLeadBlockLayout={onLeadBlockLayout}
-                        before={<YStack paddingTop="4">{leadBlock}{transcriptHistoryLine}</YStack>}
+                        renderItem={renderItem} onLayout={leadBlock?.onLayout}
+                        before={<YStack paddingTop="4">{leadBlock?.content}{transcriptHistoryLine}</YStack>}
                         after={<YStack paddingBottom="4">{desktopExperience ? transcriptForwardLine : footer}</YStack>} />
                     )}
                   </YStack>
@@ -205,7 +203,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   keyboardPinThreshold={TAIL_PIN_THRESHOLD}
                   tailPadding={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
                   headAligned={Boolean(leadBlock)}
-                  onLoad={hasTranscriptMessages ? onLeadBlockLayout : undefined}
+                  onLoad={hasTranscriptMessages ? leadBlock?.onLayout : undefined}
                   store={transcriptStore}
                   landing={landing}
                   onHostShrink={scrollController.followNow}
@@ -303,7 +301,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   ListHeaderComponent={
                     leadBlock || transcriptHistoryLine || (hasTranscriptMessages && emptyLedger) ? (
                       <>
-                        {leadBlock}
+                        {leadBlock?.content}
                         {transcriptHistoryLine}
                         {hasTranscriptMessages && emptyLedger}
                       </>

@@ -493,13 +493,14 @@ export function useChatWindowOwner({
     desktopViewport: desktopTranscript ? desktopScroll.viewport : undefined,
     isWebReaderScrolling: scrollController.isUserScrolling,
   });
-  const { blockRef, onBlockLayout, collapsed } = threadVisibility;
+  const { blockRef, onBlockLayout, onTranscriptLayout, collapsed } = threadVisibility;
   const threadTitleBlock = useMemo(
-    () => threadLoaded && threadHeaderData ? (
-      <ThreadTitleBlock h={threadHeaderData} openBrief={openCurrentBrief} openPr={openPr} inset={false}
-        blockRef={blockRef} onBlockLayout={onBlockLayout} hidden={collapsed} />
-    ) : null,
-    [blockRef, collapsed, onBlockLayout, openCurrentBrief, openPr, threadHeaderData, threadLoaded],
+    () => threadLoaded && threadHeaderData ? {
+      content: <ThreadTitleBlock h={threadHeaderData} openBrief={openCurrentBrief} openPr={openPr} inset={false}
+        blockRef={blockRef} onBlockLayout={onBlockLayout} hidden={collapsed} />,
+      onLayout: onTranscriptLayout,
+    } : null,
+    [blockRef, collapsed, onBlockLayout, onTranscriptLayout, openCurrentBrief, openPr, threadHeaderData, threadLoaded],
   );
   const threadExpandedBlock = useMemo(
     () => threadHeaderData && threadVisibility.expanded ? <ThreadTitleBlock h={threadHeaderData} openBrief={openCurrentBrief} openPr={openPr} /> : null,
@@ -561,7 +562,6 @@ export function useChatWindowOwner({
       thread: threadHeaderData, collapsed: threadVisibility.collapsed, expandedBlock: threadExpandedBlock,
       expand: threadVisibility.expand, barRef: threadVisibility.barRef,
       onBarLayout: threadVisibility.onBarLayout, titleBlock: threadTitleBlock,
-      onTranscriptLayout: threadLoaded ? threadVisibility.onTranscriptLayout : undefined,
     },
     setPendingAck, setReceivedSteer, activeAgentTurn, composerAck, stoppingThisTurn,
     handleStopTurn, scrollController,

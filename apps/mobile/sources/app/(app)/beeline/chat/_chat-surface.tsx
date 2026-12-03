@@ -176,7 +176,6 @@ export function BuzzChatSurface({
                   landAtNewestMessage={win.landAtNewestMessage}
                   landing={win.landing}
                   leadBlock={win.threadHeader.titleBlock}
-                  onLeadBlockLayout={win.threadHeader.onTranscriptLayout}
                 />
                 {session.updatingCachedRoom && (
                   <YStack position="absolute" top={0} alignSelf="center" pointerEvents="none">
