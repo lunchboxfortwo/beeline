@@ -9,8 +9,10 @@ import {
   monolithSession,
 } from '@/auth/monolith-session';
 import { PhoneSocketError, PhoneSocketDisconnectedError } from './phone-socket-error';
+import { subscribeNetworkOnline } from './subscribe-network-online';
+export { subscribeNetworkOnline };
 import { useSyncExternalStore } from 'react';
-import { AppState, NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { identityScope } from '@/buzz/identity-records';
 import {
@@ -115,26 +117,6 @@ const isOpen = (socket: WebSocket | undefined): socket is WebSocket & { readySta
 const OUTAGE_RECONNECT_MS = 5_000;
 /** Bound for the one-shot zero-DB ping check after an explicit silent timeout. */
 const LIVENESS_PING_TIMEOUT_MS = 2_500;
-
-/** The production native/browser host supplies online events without probes. */
-export function subscribeNetworkOnline(online: () => void): () => void {
-  if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined') window.addEventListener('online', online);
-    return () => {
-      if (typeof window !== 'undefined') window.removeEventListener('online', online);
-    };
-  }
-  if (!NativeModules.RNCNetInfo) return () => {};
-  // Consume the OS event directly. NetInfo's JS reachability fallback
-  // starts HTTP probes and timers, which must not own socket recovery.
-  const network = new NativeEventEmitter(NativeModules.RNCNetInfo).addListener(
-    'netInfo.networkStatusDidChange',
-    (state: { isConnected: boolean; isInternetReachable?: boolean }) => {
-      if (state.isConnected && state.isInternetReachable !== false) online();
-    },
-  );
-  return () => network.remove();
-}
 
 /** The only phone socket. Screens call request; push listeners call their same read. */
 export class LiveConnection {

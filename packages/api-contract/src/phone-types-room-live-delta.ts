@@ -89,13 +89,7 @@ export type RoomView = {
 };
 
 
-export type RoomHistoryView = {
-  readonly chatLinks?: import('./chat-links.js').RoomChatLinks;
-  readonly roomId: string;
-  readonly messages: readonly RoomViewMessage[];
-  readonly nextBefore?: { readonly createdAt: number; readonly id: string; readonly micros?: number };
-};
-
+export type { RoomHistoryView } from './phone-guards-history.js';
 
 /** Longest Room list message search query the server accepts, in UTF-8 bytes. */
 export const MESSAGE_SEARCH_QUERY_MAX_BYTES = 200;

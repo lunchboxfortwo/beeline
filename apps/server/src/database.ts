@@ -3,12 +3,14 @@ import { noticeAdvisoryLockKey, statementAdvisoryLockKey } from './database-advi
 import { DIAGNOSTICS_SCHEMA } from './diagnostics-schema.js';
 import { postgresCallSite, recordPostgresStatementError } from './postgres-error.js';
 export { messageSearchDocumentSql, MESSAGE_SEARCH_DOCUMENT_MAX_BYTES } from './message-search-document-sql.js';
+import { ROOM_COVERAGE_SCHEMA } from './database-schema-room-coverage.js';
 import { DATABASE_SCHEMA_WORKFLOW_BACKFILLS } from './database-schema-workflow-backfills.js';
 import { DATABASE_SCHEMA_INSTITUTIONAL_MEMORY_ITEMS } from './database-schema-institutional-memory-items.js';
 import { DATABASE_SCHEMA_CORNER_FACTS } from './database-schema-corner-facts.js';
 import { DATABASE_SCHEMA_AGENT_GRANTS } from './database-schema-agent-grants.js';
 import { DATABASE_SCHEMA_TABLES } from './database-schema-tables.js';
-import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg';
+import { postgresPoolConfig } from './postgres-pool-config.js';
+import { Pool, type PoolClient, type QueryResultRow } from 'pg';
 import { createHash } from 'node:crypto';
 import { queryFingerprint, QueryProfiler } from './query-profile.js';
 import { DatabaseBackgroundWork } from './database-background-work.js';
@@ -20,97 +22,10 @@ import { backfillSquireApprovalExpiry, keywordsFromBody, MESSAGE_SEARCH_BACKFILL
 
 
 
-export const SCHEMA = DATABASE_SCHEMA_WORKFLOW_BACKFILLS + DATABASE_SCHEMA_INSTITUTIONAL_MEMORY_ITEMS + DATABASE_SCHEMA_CORNER_FACTS + DATABASE_SCHEMA_AGENT_GRANTS + DATABASE_SCHEMA_TABLES + DIAGNOSTICS_SCHEMA;
+export const SCHEMA = DATABASE_SCHEMA_WORKFLOW_BACKFILLS + ROOM_COVERAGE_SCHEMA + DATABASE_SCHEMA_INSTITUTIONAL_MEMORY_ITEMS + DATABASE_SCHEMA_CORNER_FACTS + DATABASE_SCHEMA_AGENT_GRANTS + DATABASE_SCHEMA_TABLES + DIAGNOSTICS_SCHEMA;
 
 
-export const JOB_STATEMENT_TIMEOUT_MS = 2_000;
-
-export const JOB_LOCK_TIMEOUT_MS = 500;
-
-export const APP_STATEMENT_TIMEOUT_MS = 5_000;
-
-export const APP_POOL_WAIT_TIMEOUT_MS = 2_000;
-
-export const ENRICHMENT_STATEMENT_TIMEOUT_MS = 750;
-
-export const ENRICHMENT_POOL_WAIT_TIMEOUT_MS = 500;
-
-export const HEALTH_STATEMENT_TIMEOUT_MS = 2_000;
-
-export const HEALTH_POOL_WAIT_TIMEOUT_MS = 1_000;
-
-export const MIGRATION_LOCK_TIMEOUT_MS = 1_000;
-
-export const MIGRATION_STATEMENT_TIMEOUT_MS = 10 * 60_000;
-
-export const APP_DATABASE_NAME = 'beeline_app';
-
-export const ENRICHMENT_DATABASE_NAME = 'beeline_enrichment';
-
-export const LONG_RUNNING_DATABASE_NAME = 'beeline_long_running';
-
-export const DIAGNOSTICS_DATABASE_NAME = 'beeline_diagnostics';
-
-export const MIGRATION_DATABASE_NAME = 'beeline_migration';
-
-
-export function postgresPoolConfig(
-  connectionString: string,
-  maximumConnections: number,
-  mode: 'app' | 'enrichment' | 'long-running' | 'diagnostics' | 'migration' = 'app',
-): PoolConfig {
-  return {
-    connectionString,
-    max: maximumConnections,
-    // These latency-sensitive connections should not compile each complex read.
-    options: '-c jit=off',
-    // Half-open TCP connections (peer/NAT dropped without FIN/RST) never emit
-    // an error on their own; keepalive probes eventually fail and surface the
-    // dead connection so the pool can reclaim it instead of wedging.
-    keepAlive: true,
-    keepAliveInitialDelayMillis: 10_000,
-    // Keep idle connections. pg-pool otherwise closes them after 10 s, so each
-    // burst opened new Neon backends that had to sign in, load catalog caches
-    // and plan every large read again while the database CPU was busiest.
-    idleTimeoutMillis: 0,
-    application_name:
-      mode === 'enrichment'
-        ? ENRICHMENT_DATABASE_NAME
-        : mode === 'long-running'
-          ? LONG_RUNNING_DATABASE_NAME
-          : mode === 'diagnostics'
-            ? DIAGNOSTICS_DATABASE_NAME
-            : mode === 'migration'
-              ? MIGRATION_DATABASE_NAME
-            : APP_DATABASE_NAME,
-    ...(mode === 'app'
-      ? {
-          statement_timeout: APP_STATEMENT_TIMEOUT_MS,
-          connectionTimeoutMillis: APP_POOL_WAIT_TIMEOUT_MS,
-        }
-      : mode === 'enrichment'
-        ? {
-            statement_timeout: ENRICHMENT_STATEMENT_TIMEOUT_MS,
-            connectionTimeoutMillis: ENRICHMENT_POOL_WAIT_TIMEOUT_MS,
-          }
-        : mode === 'diagnostics'
-          ? {
-              statement_timeout: HEALTH_STATEMENT_TIMEOUT_MS,
-              connectionTimeoutMillis: HEALTH_POOL_WAIT_TIMEOUT_MS,
-            }
-          : mode === 'migration'
-            ? {
-                connectionTimeoutMillis: APP_POOL_WAIT_TIMEOUT_MS,
-                options: `-c jit=off -c lock_timeout=${MIGRATION_LOCK_TIMEOUT_MS}ms -c statement_timeout=${MIGRATION_STATEMENT_TIMEOUT_MS}ms`,
-              }
-            : {
-              statement_timeout: JOB_STATEMENT_TIMEOUT_MS,
-              options: `-c jit=off -c lock_timeout=${JOB_LOCK_TIMEOUT_MS}ms`,
-              connectionTimeoutMillis: APP_POOL_WAIT_TIMEOUT_MS,
-            }),
-  };
-}
-
+export * from './postgres-pool-config.js';
 
 export const TRANSIENT_CONNECTION_CODES = ['57P01', '57P03', '53300', '08006', '08003', '08000', 'ETIMEDOUT', 'EAI_AGAIN'] as const;
 
@@ -214,50 +129,8 @@ export const MESSAGE_CURSOR_MS_SQL =
   "floor(extract(epoch FROM (created_at AT TIME ZONE 'UTC'))*1000)::bigint";
 
 
-// Bump only after every server and auth migration required by that image has
-// completed. Machine boot reads this marker; it never mutates the schema.
-export const REQUIRED_SCHEMA_VERSION = 56;
-
-
-export async function markSchemaCurrent(database: SqlDatabase): Promise<void> {
-  await database.query(`
-    CREATE TABLE IF NOT EXISTS beeline_schema_state (
-      singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-      version integer NOT NULL,
-      migrated_at timestamptz NOT NULL DEFAULT now()
-    );
-    INSERT INTO beeline_schema_state(singleton, version, migrated_at)
-    VALUES (true, ${REQUIRED_SCHEMA_VERSION}, now())
-    ON CONFLICT (singleton) DO UPDATE
-      SET version=EXCLUDED.version, migrated_at=EXCLUDED.migrated_at;
-  `);
-}
-
-
-export async function assertSchemaCurrent(database: SqlDatabase): Promise<void> {
-  let result: QueryResult<{ version: number }>;
-  try {
-    result = await database.query<{ version: number }>(
-      `SELECT version FROM beeline_schema_state WHERE singleton=true`,
-    );
-  } catch (error) {
-    // Unavailability is not a schema mismatch and grants no timed observation.
-    if (isTransientDatabaseConnectionError(error)) throw error;
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `database schema is not ready for this server image (${detail}); run the release migration step`,
-      { cause: error },
-    );
-  }
-  const version = result.rows[0]?.version;
-  if (version !== REQUIRED_SCHEMA_VERSION) {
-    throw new Error(
-      `database schema is not ready for this server image (expected schema version ${REQUIRED_SCHEMA_VERSION}, found ${version ?? 'no marker'}); run the release migration step`,
-    );
-  }
-
-}
-
+export { markSchemaCurrent, assertSchemaCurrent, REQUIRED_SCHEMA_VERSION } from './database-schema-version.js';
+import { assertSchemaCurrent } from './database-schema-version.js';
 
 /** Include final SQL so optional filters and inherited-membership rewrites cannot
  * bind a different statement to a name already parsed on this connection. */
@@ -394,6 +267,11 @@ export class PostgresDatabase implements ClosableDatabase {
       idle: this.#pool.idleCount,
       waiting: this.#pool.waitingCount,
     };
+  }
+
+  async prepareForServing(size: number): Promise<void> {
+    await assertSchemaCurrent(this);
+    await this.warmPool(size);
   }
 
   async warmPool(size: number): Promise<void> {

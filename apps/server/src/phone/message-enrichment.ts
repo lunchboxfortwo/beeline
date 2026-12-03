@@ -88,16 +88,22 @@ import { projectedMessage, messageOrder } from './read-projection.js';
   }
 
 
+  export function messageMediaIds(rows: readonly Pick<MessageRow, 'attachments' | 'deleted_at'>[]): string[] {
+    const mediaIds = new Set<string>();
+    for (const row of rows) {
+      if (row.deleted_at || !Array.isArray(row.attachments)) continue;
+      for (const attachment of row.attachments) {
+        const url = (attachment as { url?: unknown } | null)?.url;
+        const id = typeof url === 'string' ? mediaIdFromUrl(url) : null;
+        if (id) mediaIds.add(id);
+      }
+    }
+    return [...mediaIds];
+  }
+
   /** One optional history decoration query for tags, bookmark/report flags and media facts. */
   export async function phoneEnrichHistoryRows(ctx: PhoneContext, rows: MessageRow[], viewerId: string): Promise<AttachmentFacts> {
     if (!rows.length) return { expired: new Set(), artifacts: new Map() };
-    const mediaIds = new Set<string>();
-    for (const row of rows) for (const attachment of
-      (Array.isArray(row.attachments) ? row.attachments : [])) {
-      const url = (attachment as { url?: unknown } | null)?.url;
-      const id = typeof url === 'string' ? mediaIdFromUrl(url) : null;
-      if (id) mediaIds.add(id);
-    }
     const result = await phoneOptionalEnrichment(ctx, 'history-decoration',
       ctx.enrichmentDatabase.query<{
         decorations: Array<{ id: string; tagged_ids: string[];
@@ -126,7 +132,7 @@ import { projectedMessage, messageOrder } from './read-projection.js';
             JOIN identities author ON author.id=object.owner_id
             LEFT JOIN objects preview ON preview.id=object.preview_object_id
             WHERE object.state='ready' AND object.id=ANY($3::uuid[])),'[]'::jsonb) artifacts`,
-        [rows.map((row) => row.id),viewerId,[...mediaIds]],
+        [rows.map((row) => row.id), viewerId, messageMediaIds(rows)],
       ),
     );
     const data = result?.rows[0];

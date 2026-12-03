@@ -2,10 +2,9 @@ import {
   LIVE_TRACE_STORAGE_KEY,
   logLiveTrace,
   queueNewestFrameMark,
-  useRoomSurfaceSubscription,
   type ReceivedLiveTrace,
-  type RoomSurfaceSessionBindings,
-} from './useRoomSurfaceSubscription';
+} from './room-live-trace';
+import { useRoomSurfaceSubscription, type RoomSurfaceSessionBindings } from './useRoomSurfaceSubscription';
 import type { MessageSendState } from '@/buzz/message-outbox';
 
 import { appErrorCopy } from '@/buzz/app-error-copy';
@@ -445,7 +444,7 @@ export function useRoomSurfaceSession({
   // transcript and transport; focus alone never tears them down or rebuilds them.
   const sessionActivated = isFocused || sessionStartedRef.current;
   const openingReadSettled = useRoomSurfaceSubscription({
-    targetMessageId, liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
+    destination: { targetMessageId, notificationResponseId }, liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
   });
 
 

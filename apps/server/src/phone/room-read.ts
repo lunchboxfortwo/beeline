@@ -3,11 +3,10 @@ import { readMemberDeliveries } from '../rooms-mcp-delivery.js';
 import { phoneIdentity as identity } from '../phone-identity.js';
 import { projectCornerBrief } from '../corner-brief.js';
 import { ROOM_VIEW_MEMBER_LIMIT } from '@beeline/api-contract/phone';
-import type { RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
+import type { RoomView } from '@beeline/api-contract/phone';
 import { collapsePermissionCards } from '../permission-cards.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { PhoneContext } from './context.js';
-import type { MessageRow } from './types.js';
 import { phoneRoomRows, phoneCornerRoomEnrichment } from './corner-reads.js';
 import { phoneProjectAgentTurns, phoneProjectPendingAgentCommands, phoneProjectRoomMessages, phoneAttachmentFacts } from './message-enrichment.js';
 import { phoneProjectMembers } from './roster.js';
@@ -18,28 +17,6 @@ import { unix, roomFilters, SLOW_ROOM_READ_MS, messageId } from './values.js';
 import { sealRoomWatermark } from '../room-watermark.js';
 
 
-
-/** Extract minimal attachment URLs from raw rows for corner enrichment without projecting the transcript twice. */
-function attachmentInputsFromRows(
-  rows: readonly MessageRow[],
-  publicOrigin: string,
-): RoomViewMessage[] {
-  const inputs: RoomViewMessage[] = [];
-  for (const row of rows) {
-    if (row.deleted_at || !Array.isArray(row.attachments) || !row.attachments.length) continue;
-    const attachments: Array<NonNullable<RoomViewMessage['attachments']>[number]> = [];
-    for (const raw of row.attachments) {
-      const candidate = raw as { url?: unknown } | null;
-      if (!candidate || typeof candidate.url !== 'string') continue;
-      attachments.push({
-        ...(candidate as NonNullable<RoomViewMessage['attachments']>[number]),
-        url: candidate.url.startsWith('/') ? `${publicOrigin}${candidate.url}` : candidate.url,
-      });
-    }
-    if (attachments.length) inputs.push({ attachments } as unknown as RoomViewMessage);
-  }
-  return inputs;
-}
 
   export async function phoneReadRoom(ctx: PhoneContext, roomId: string, viewerId: string, opening = false): Promise<RoomView | null> {
     const readStartedAt = performance.now();
@@ -81,19 +58,7 @@ function attachmentInputsFromRows(
       ? await Promise.all([
           measured(
             'enrichment',
-            phoneCornerRoomEnrichment(
-              ctx,
-              room,
-              rows,
-              {
-                messages: attachmentInputsFromRows(
-                  [...rows.transcript, ...rows.activity],
-                  ctx.publicOrigin,
-                ),
-                toolRows: attachmentInputsFromRows(corner.tools ?? [], ctx.publicOrigin),
-              },
-              viewerId,
-            ),
+            phoneCornerRoomEnrichment(ctx, rows, viewerId),
           ),
           readWorkThread(ctx.database, roomId, viewerId, ctx.publicOrigin),
           deliveries,
@@ -158,7 +123,7 @@ function attachmentInputsFromRows(
       measured('chat-links', phoneRoomChatLinks(ctx, {
         root_id: room.parent_id ?? roomId,
         workspace_id: room.workspace_id,
-      }, messages, viewerId)),
+      }, [...messages, ...toolRows], viewerId)),
     ]);
     const projectionStartedAt = performance.now();
     const unavailable = corner && !enrichment ? ['presence', 'tags'] as const : rows.unavailableEnrichment;

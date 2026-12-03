@@ -1023,7 +1023,10 @@
           "version": "Database write sequence orders committed turn projections across live delivery and covering reads; arrival order cannot recover it.",
           "coverage_seq": "Lock-free global write sequence shared with messages for deterministic room subscribe catch-up replay; row timestamps cannot detect concurrent edits.",
           "initial_coverage_seq": "Preserves the first row revision for servers that still verify legacy coverage watermarks.",
-          "prev_coverage_seq": "Preserves the previous row revision for servers that still verify legacy coverage watermarks.",
+          "prev_coverage_seq": {
+            "reason": "Prior servers still read the previous row revision during rollout.",
+            "drop": "Remove after the last server using legacy coverage watermarks drains."
+          },
           "ended_at": "when a turn ended; set by the turn's own status change, so idle timing never reads a mutable corner span",
           "startup_outcome": {
             "reason": "Retained without runtime use until the previous server drains during this rolling release.",
@@ -2064,7 +2067,10 @@
           "version": "existing before the registry; weekly audit reviews",
           "coverage_seq": "Lock-free global write sequence shared with agent_turns for deterministic room subscribe catch-up replay; row timestamps cannot detect concurrent edits.",
           "initial_coverage_seq": "Preserves the first row revision for servers that still verify legacy coverage watermarks.",
-          "prev_coverage_seq": "Preserves the previous row revision for servers that still verify legacy coverage watermarks.",
+          "prev_coverage_seq": {
+            "reason": "Prior servers still read the previous row revision during rollout.",
+            "drop": "Remove after the last server using legacy coverage watermarks drains."
+          },
           "search_document": "existing before the registry; weekly audit reviews",
           "search_stem_document": "existing before the registry; weekly audit reviews",
           "event_cause_id": "existing before the registry; weekly audit reviews",

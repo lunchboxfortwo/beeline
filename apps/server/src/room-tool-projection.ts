@@ -197,3 +197,9 @@ export async function readRoomTools(
     return result;
   });
 }
+
+export function openingActivitySql(alias: string): string {
+  return `CASE WHEN $3 AND ${alias}.presentation='activity' AND NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(${alias}.activity) item WHERE item->>'kind' IS DISTINCT FROM 'tool'
+  ) THEN ${listToolActivitySql(`${alias}.room_id`, `${alias}.id`, alias)} ELSE ${alias}.activity END`;
+}

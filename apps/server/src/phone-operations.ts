@@ -84,6 +84,15 @@ export function createPhoneOperationDispatcher(
 ) {
   const ledger = new RouterCommandLedger(options.database);
   const diagnosticsDb = options.databasePools?.diagnostics ?? options.database;
+  const readRoom = async (input: Record<string, unknown>, viewerId: string) => {
+    const room = uuid(input, 'roomId');
+    if (input.messageId === undefined) return found(await options.phone.readRoom(room, viewerId, input.opening === true));
+    const target = messageId(input);
+    const [view, context] = await Promise.all([
+      options.phone.readRoom(room, viewerId, input.opening === true), options.phone.readHistoryAround(room, viewerId, target),
+    ]);
+    return { ...found(view), openingContext: found(context) };
+  };
   const execute = async (name: string, input: Record<string, unknown>, viewerId: string,
     familyId?: string): Promise<unknown> => {
     const phone = options.phone;
@@ -147,15 +156,7 @@ export function createPhoneOperationDispatcher(
         return readRoomTools(options.database,{roomId:uuid(input,'roomId'),anchor,...(before?{before}:{}),...(target?{messageId:target}:{})},viewerId);
       }
       // Older clients receive the full Room unless they request the opening projection.
-      case 'readRoom': {
-        const room = uuid(input, 'roomId');
-        if (input.messageId === undefined) return found(await phone.readRoom(room, viewerId, input.opening === true));
-        const target = messageId(input);
-        const [view, context] = await Promise.all([
-          phone.readRoom(room, viewerId, input.opening === true), phone.readHistoryAround(room, viewerId, target),
-        ]);
-        return { ...found(view), openingContext: found(context) };
-      }
+      case 'readRoom': return readRoom(input, viewerId);
       case 'readHistory':
       case 'readHistoryAfter':
       case 'readHistoryAround': {

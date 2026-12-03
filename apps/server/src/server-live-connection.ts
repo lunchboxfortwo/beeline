@@ -5,14 +5,14 @@ import type { LiveEvent, LiveTrace } from "./live.js";
 import { type PhoneSubscribeFrame, type PhoneSubscribedFrame, type RoomLiveDelta, type MessageBookmarkView, offscreenMessageFits, projectSidebarPreview, readSidebarPreview } from "@beeline/api-contract/phone";
 import { PhoneViewing } from "./phone-viewing.js";
 import type { IncomingMessage } from "node:http";
-import { phoneLiveOutput } from "./phone-live-output.js";
+import { liveRowDelivery, phoneLiveOutput } from "./phone-live-output.js";
 import { machineConnectionOutput, enableMachineTcpKeepalive, serveMachineSocket, serveAgentSocket } from "./machine-connection.js";
 import { randomUUID, createHash } from "node:crypto";
 import { HelperOverlayViewer, fenceHelperOverlayEnqueue, helperOverlayEnabled } from "./helper-overlay.js";
 import { phoneSocketRequests } from "./phone-socket.js";
 import { fenceCommandReceiptEnqueue } from "./router-command-coverage.js";
 import { recordOperatorFunctionEvent } from "./operator-dashboard.js";
-import { ServerOptions, MAX_LIVE_OUTBOUND_BUFFERED_BYTES, SentRow, RowOrder, rowOrderIsNotNewer, SENT_ROW_LIMIT, LIVE_PING_FRAME, LIVE_PONG_FRAME, ROOM_ID_PATTERN, isRetryableLiveError } from './server.js';
+import { ServerOptions, MAX_LIVE_OUTBOUND_BUFFERED_BYTES, LIVE_PING_FRAME, LIVE_PONG_FRAME, ROOM_ID_PATTERN, isRetryableLiveError } from './server.js';
 import { requestErrorStatus } from './server-request-error-status.js';
 
 
@@ -187,32 +187,7 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
         if (client.readyState === client.OPEN)
           sendLive(JSON.stringify({ type: 'invalidate', roomId: '', reason: 'reconnect' }));
       });
-      // Keep in-flight rows while ordering and deduplicating delivered projections.
-      const sentRows = new Map<string, SentRow>();
-      const beginRowRead = (key: string) => {
-        const row = sentRows.get(key) ?? { reads: 0 };
-        row.reads += 1;
-        sentRows.set(key, row);
-      };
-      const endRowRead = (key: string) => {
-        const row = sentRows.get(key);
-        if (!row) return;
-        row.reads -= 1;
-        if (!row.reads && row.fingerprint === undefined) sentRows.delete(key);
-      };
-      const admitRow = (key: string, order: RowOrder | undefined, fingerprint: string) => {
-        const sent = sentRows.get(key) ?? { reads: 0 };
-        if (rowOrderIsNotNewer(order, sent.order)) return false;
-        // An unchanged projection is not sent, but its order still advances,
-        // so an older frame with other content cannot follow it.
-        sentRows.delete(key);
-        sentRows.set(key, { order: order ?? sent.order, fingerprint, reads: sent.reads });
-        for (const [candidate, row] of sentRows) {
-          if (sentRows.size <= SENT_ROW_LIMIT) break;
-          if (!row.reads) sentRows.delete(candidate);
-        }
-        return sent.fingerprint !== fingerprint;
-      };
+      const { sentRows, beginRowRead, endRowRead, admitRow } = liveRowDelivery();
       const sendDraft = (event: Extract<LiveEvent, { type: 'draft' | 'thought' }>): boolean =>
         sendLive(JSON.stringify(event));
       const enqueueHelperOverlay=(raw:LiveEvent):boolean=>{
@@ -293,22 +268,16 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
           sendLive('{"type":"sync-ok"}');
           return;
         }
+        let message: unknown;
         try {
-          const parsed = JSON.parse(raw.toString());
-          if (handlePhoneRequest(parsed)) return;
+          message = JSON.parse(raw.toString());
+          if (handlePhoneRequest(message)) return;
         } catch {
           ctx.liveErrors.invalid++;
           return;
         }
         const processMessage = async () => {
           if (client.readyState !== client.OPEN) return;
-          let message: unknown;
-          try {
-            message = JSON.parse(raw.toString());
-          } catch {
-            ctx.liveErrors.invalid++;
-            return;
-          }
           if (!message || typeof message !== 'object') return;
           const item = message as Record<string, unknown>;
           // Installed phones still send sync before selecting ordinary reads.
@@ -403,6 +372,16 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
               // first; replacing it with the older row would show the reader the
               // answer going backwards.
               const streamed = new Set<string>();
+              const projectDelta = (delta: RoomLiveDelta, rowKey: string, reason: string) => {
+                const version = delta.type === 'message-delta' ? delta.version : delta.turn.version;
+                const order = version === undefined ? undefined : { version };
+                const fingerprint = createHash('sha256').update(JSON.stringify(delta)).digest('hex');
+                if (!admitRow(rowKey, order, fingerprint)) return null;
+                if (!previewRooms.has(roomId) || viewedRooms.has(roomId) ||
+                    delta.type !== 'message-delta' || offscreenMessageFits(delta)) return delta;
+                const preview = delta.message.voiceCall ? null : projectSidebarPreview(delta, principal.identityId);
+                return preview && readSidebarPreview(preview) ? preview : { type: 'invalidate', roomId, reason };
+              };
               const forwardEvent = (event: LiveEvent) => {
                   const sendFrame = (payload: Record<string, unknown>) => sendLive(JSON.stringify(payload));
                   if (
@@ -509,24 +488,19 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
                     ? `${roomId}:message:${target.messageId}`
                     : `${roomId}:turn:${target.agentId}`;
                   beginRowRead(rowKey);
-                  const pendingDelta = (async () => committedRow?.type === 'message'
-                    ? ctx.options.phone.projectCommittedLiveDelta(
-                      roomId, committedRow, principal.identityId)
-                    : ctx.readLiveRowForViewer(event, roomId, principal.identityId, target))().then(
-                    (delta) => ({ delta }) as const,
-                    (error: unknown) => ({ error }) as const,
-                  );
-                  return pendingDelta
-                    .then(async (result) => {
+                  const pendingDelta = async () => committedRow?.type === 'message'
+                    ? ctx.options.phone.projectCommittedLiveDelta(roomId, committedRow, principal.identityId)
+                    : ctx.readLiveRowForViewer(event, roomId, principal.identityId, target);
+                  return pendingDelta()
+                    .then(async delta => {
                       if (client.readyState !== client.OPEN) return;
-                      if ('error' in result) throw result.error;
-                      if (!result.delta) {
+                      if (!delta) {
                         sendFrame(fallback);
                         return;
                       }
                       let workflowRuns;
-                      if (result.delta.type === 'message-delta' &&
-                          result.delta.message.systemEvent?.kind === 'workflow-handoff' &&
+                      if (delta.type === 'message-delta' &&
+                          delta.message.systemEvent?.kind === 'workflow-handoff' &&
                           typeof ctx.options.phone.liveWorkflowRuns === 'function') {
                         try {
                           workflowRuns = (await ctx.options.phone.liveWorkflowRuns(
@@ -537,39 +511,24 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
                         }
                       }
                       let starPrompt;
-                      if (result.delta.type === 'message-delta' &&
+                      if (delta.type === 'message-delta' &&
                           typeof ctx.options.phone.liveStarPrompt === 'function') {
-                        const message = result.delta.message;
+                        const message = delta.message;
                         if (message.author.kind === 'agent' && message.presentation === 'message') {
                           try { starPrompt = await ctx.options.phone.liveStarPrompt(principal.identityId); }
                           catch { /* Keep the committed message available when optional eligibility fails. */ }
                         }
                       }
-                      const publicDelta = { ...result.delta,
+                      const publicDelta = { ...delta,
                         ...(workflowRuns ? { workflowRuns } : {}),
                         ...(starPrompt ? { starPrompt: starPrompt.prompt } : {}) };
-                      // Never roll a row back after a newer projection.
-                      if (!admitRow(rowKey,
-                        publicDelta.type === 'message-delta' && publicDelta.version !== undefined
-                          ? { version: publicDelta.version }
-                          : publicDelta.type === 'turn-delta' && publicDelta.turn.version !== undefined
-                            ? { version: publicDelta.turn.version } : undefined,
-                        createHash('sha256').update(JSON.stringify(publicDelta)).digest('hex')))
-                        return;
+                      const wireDelta = projectDelta(publicDelta, rowKey, event.reason);
+                      if (!wireDelta) return;
                       rememberPaintTrace(wireTrace, target.type);
-                      const sidebarOnly = previewRooms.has(roomId) && !viewedRooms.has(roomId);
-                      // Voice cards change a separate list mark; retain its covering read.
-                      let wireDelta: object = publicDelta;
-                      if (sidebarOnly && publicDelta.type === 'message-delta' &&
-                          !offscreenMessageFits(publicDelta)) {
-                        const preview = publicDelta.message.voiceCall ? null
-                          : projectSidebarPreview(publicDelta, principal.identityId);
-                        wireDelta = preview && readSidebarPreview(preview) ? preview : wireEvent;
-                      }
                       sendFrame({ ...wireDelta,
                         ...(wireTrace ? { trace: wireTrace } : {}) });
-                      if (result.delta.type === 'message-delta') {
-                        const message = result.delta.message;
+                      if (delta.type === 'message-delta') {
+                        const message = delta.message;
                         if (message.author.pubkey === principal.identityId ||
                             message.presentation === 'card' || message.presentation === 'system' ||
                             event.needsYouCandidate) sendNeedsYouDelta(event, roomId);
@@ -624,26 +583,8 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
                       const rowKey = delta.type === 'message-delta'
                         ? `${roomId}:message:${delta.message.id}`
                         : `${roomId}:turn:${delta.turn.agentPubkey}`;
-                      const order =
-                        delta.type === 'message-delta' && delta.version !== undefined
-                          ? { version: delta.version }
-                          : delta.type === 'turn-delta' && delta.turn.version !== undefined
-                            ? { version: delta.turn.version }
-                            : undefined;
-                      if (!admitRow(rowKey, order,
-                        createHash('sha256').update(JSON.stringify(delta)).digest('hex')))
-                        continue;
-                      const sidebarOnly = previewRooms.has(roomId) && !viewedRooms.has(roomId);
-                      let wireDelta: object = delta;
-                      if (sidebarOnly && delta.type === 'message-delta' &&
-                          !offscreenMessageFits(delta)) {
-                        const preview = delta.message.voiceCall ? null
-                          : projectSidebarPreview(delta, principal.identityId);
-                        wireDelta = preview && readSidebarPreview(preview)
-                          ? preview
-                          : { type: 'invalidate', roomId, reason: 'watermark-gap' };
-                      }
-                      sendLive(JSON.stringify(wireDelta));
+                      const wireDelta = projectDelta(delta, rowKey, 'watermark-gap');
+                      if (wireDelta) sendLive(JSON.stringify(wireDelta));
                     }
                   }
                 } catch (error) {

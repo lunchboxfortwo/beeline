@@ -110,6 +110,16 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
   }
 
 
+  async function projectHistoryPage(ctx: PhoneContext, roomId: string, viewerId: string, loaded: ChatLinkRoom, rows: MessageRow[]) {
+    const attachmentFacts = await ctx.enrichHistoryRows(rows, viewerId);
+    const messages = rows.map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
+    const [appMessages, chatLinks] = await Promise.all([
+      ctx.decorateMessageCards(roomId, messages, viewerId),
+      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
+    ]);
+    return { roomId, ...(chatLinks ? { chatLinks } : {}), messages: decorateAttachments(appMessages, attachmentFacts) };
+  }
+
   export async function phoneReadHistoryAround(ctx: PhoneContext, roomId: string, viewerId: string, targetId: string): Promise<RoomHistoryView | null> {
     const result = await ctx.database.query<ChatLinkRoom & { rows: MessageRow[] }>(
       `WITH authorized AS (
@@ -158,14 +168,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
     );
     const loaded = result.rows[0];
     if (!loaded) return null;
-    const rows = loaded.rows.map((row) => reviveDates(row, ['created_at','deleted_at']));
-    const attachmentFacts = await ctx.enrichHistoryRows(rows, viewerId);
-    const messages = rows.map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
-    const [appMessages, chatLinks] = await Promise.all([
-      ctx.decorateMessageCards(roomId, messages, viewerId),
-      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
-    ]);
-    return { roomId, ...(chatLinks ? { chatLinks } : {}), messages: decorateAttachments(appMessages, attachmentFacts) };
+    return projectHistoryPage(ctx, roomId, viewerId, loaded, loaded.rows.map(row => reviveDates(row, ['created_at','deleted_at'])));
   }
 
 
@@ -202,14 +205,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
     );
     const loaded = result.rows[0];
     if (!loaded || !loaded.cursor_exists) return null;
-    const rows = loaded.rows.map((row) => reviveDates(row, ['created_at','deleted_at']));
-    const attachmentFacts = await ctx.enrichHistoryRows(rows, viewerId);
-    const messages = rows.map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
-    const [appMessages, chatLinks] = await Promise.all([
-      ctx.decorateMessageCards(roomId, messages, viewerId),
-      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
-    ]);
-    return { roomId, ...(chatLinks ? { chatLinks } : {}), messages: decorateAttachments(appMessages, attachmentFacts) };
+    return projectHistoryPage(ctx, roomId, viewerId, loaded, loaded.rows.map(row => reviveDates(row, ['created_at','deleted_at'])));
   }
 
 
@@ -249,19 +245,9 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
     if (!loaded) return null;
     const rows = loaded.rows.map((row) => reviveDates(row, ['created_at','deleted_at']));
     const page = rows.slice(0, 30);
-    const attachmentFacts = await ctx.enrichHistoryRows(page, viewerId);
     const tail = page.at(-1);
-    const messages = page
-      .reverse()
-      .map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
-    const [appMessages, chatLinks] = await Promise.all([
-      ctx.decorateMessageCards(roomId, messages, viewerId),
-      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
-    ]);
     return {
-      roomId,
-      ...(chatLinks ? { chatLinks } : {}),
-      messages: decorateAttachments(appMessages, attachmentFacts),
+      ...await projectHistoryPage(ctx, roomId, viewerId, loaded, page.reverse()),
       ...(rows.length > 30 && tail
         ? { nextBefore: { createdAt: unix(tail.created_at), id: tail.id, micros: tail.micros } }
         : {}),

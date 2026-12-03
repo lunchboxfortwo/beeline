@@ -1,4 +1,4 @@
-import { listToolActivitySql } from '../room-tool-projection.js';
+import { openingActivitySql } from '../room-tool-projection.js';
 import { repositoryMarkColumnsSql } from '../repository-mark.js';
 import { memberPresenceSql } from '../member-presence.js';
 import { messageColumns, phoneMessageColumns } from '../message-columns.js';
@@ -11,17 +11,16 @@ import { cornerCommissionerSql } from '../corner-opening.js';
 import { cornerOwnerSql } from '../corner-worker.js';
 import { turnRootMessageSql } from '../agent-command.js';
 import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_BRIEFING_LIMIT, ROOM_VIEW_MEMBER_LIMIT, ROOM_VIEW_MESSAGE_LIMIT, ROOM_VIEW_TOOL_ROW_LIMIT } from '@beeline/api-contract/phone';
-import type { CornerListView, RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
+import type { CornerListView, RoomView } from '@beeline/api-contract/phone';
 import { cornerFactsSql, cornerReviewTurnSql, cornerRowMine, cornerRowState, openCornerFactsSql, roomAttentionActorSql, roomNeedsYouSql, roomWorkingSql } from '../chat-corner-counts.js';
 import { cornerRoomColumnsSql } from '../corner-row-projection.js';
 import { cornerOwedLookupSql } from '../corner-owed.js';
 import { transcriptPageRowSql, visiblePageStatusSql, viewerReadCursorSql } from '../read-cursor.js';
-import { mediaIdFromUrl } from '../media-ttl.js';
 import type { PhoneContext } from './context.js';
 import { ArchivedCornerCursor, ARCHIVED_CORNER_PAGE, OPEN_CORNER_PAGE, unix } from './values.js';
-import { deckCornerSummary, DeckCornerFacts, RoomRow, CornerRow, RoomReadRow, MemberRow, AttachmentFacts, RoomReadEnrichment, mcpClientIdentitySql } from './types.js';
-import { reviveDates, roomHeader, reactionIdentitiesSql, replyPreviewSql, projectedMessage } from './read-projection.js';
-import { artifactFacts } from './message-enrichment.js';
+import { deckCornerSummary, DeckCornerFacts, RoomRow, CornerRow, RoomReadRow, MemberRow, RoomReadEnrichment, mcpClientIdentitySql } from './types.js';
+import { reviveDates, roomHeader, reactionIdentitiesSql, replyPreviewSql } from './read-projection.js';
+import { artifactFacts, messageMediaIds } from './message-enrichment.js';
 import { phoneOptionalEnrichment } from './optional-enrichment.js';
 
 
@@ -147,12 +146,6 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
   }
 
 
-  function openingActivitySql(alias: string): string {
-    return `CASE WHEN $3 AND ${alias}.presentation='activity' AND NOT EXISTS (
-      SELECT 1 FROM jsonb_array_elements(${alias}.activity) item WHERE item->>'kind' IS DISTINCT FROM 'tool'
-    ) THEN ${listToolActivitySql(`${alias}.room_id`, `${alias}.id`, alias)} ELSE ${alias}.activity END`;
-  }
-
   /** Bound each authorized message window before identity/reaction decoration.
    * The author foreign key preserves the original inner-join membership. */
   export async function phoneRoomRows(ctx: PhoneContext, roomId: string, viewerId: string, opening = false): Promise<RoomReadRow | undefined> {
@@ -175,14 +168,14 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
                WHERE other_room.room_id=COALESCE(room.parent_id,room.id) AND other_room.removed_at IS NULL
                  AND other_room.identity_id<>$2
              )) leave_deletes_room,
-             ${('NULL::jsonb')} read_cursor
+             NULL::jsonb read_cursor
            FROM rooms room
            JOIN memberships membership ON membership.room_id=COALESCE(room.parent_id,room.id)
              AND membership.identity_id=$2 AND membership.removed_at IS NULL
            JOIN memberships workspace_member ON workspace_member.workspace_id=room.workspace_id
              AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
              AND workspace_member.removed_at IS NULL
-           WHERE room.id=$1 ${('')}
+           WHERE room.id=$1
          ), member_rows AS (
            SELECT i.id,i.kind,i.name,beeline_room_handle(i.id,$1) handle,i.avatar,i.face_id,
              agent.selected_model,agent.model_catalog,agent.running_model,
@@ -305,7 +298,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            ) m ON true
            JOIN identities i ON i.id=m.author_id
          )
-         ${('')}
+
          SELECT
            EXISTS(SELECT 1 FROM starter_onboarding_runs onboarding
              WHERE onboarding.room_id=authorized_room.id AND onboarding.user_id=$2
@@ -347,30 +340,20 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
                ORDER BY corner_tool_rows.created_at DESC,corner_tool_rows.id DESC)
                FROM corner_tool_rows),'[]'::jsonb)
            ) END corner
-           ${('')}
-         FROM authorized_room ${('')}`,
+
+         FROM authorized_room`,
         [roomId, viewerId, opening], 'phone-room-0',
       )
     ).rows[0];
     if (!row) return undefined;
 
-    if ((row.corner)) {
-      reviveDates(row.room, ['archived_at', 'repository_updated_at', 'created_at', 'updated_at']);
-      if (row.corner?.parent)
-        reviveDates(row.corner.parent, [
-          'archived_at',
-          'repository_updated_at',
-          'created_at',
-          'updated_at',
-        ]);
-      for (const turn of row.turns) reviveDates(turn, ['started_at', 'created_at']);
-      for (const message of [
-        ...row.transcript,
-        ...row.activity,
-        ...(row.corner?.briefing??[]),
-        ...(row.corner?.tools??[]),
-      ])
-        reviveDates(message, ['created_at']);
+    const roomDates = ['archived_at', 'repository_updated_at', 'created_at', 'updated_at'] as const;
+    reviveDates(row.room, roomDates);
+    for (const turn of row.turns) reviveDates(turn, ['started_at', 'created_at']);
+    for (const message of [...row.transcript, ...row.activity]) reviveDates(message, ['created_at']);
+    if (row.corner) {
+      if (row.corner.parent) reviveDates(row.corner.parent, roomDates);
+      for (const message of [...row.corner.briefing, ...row.corner.tools]) reviveDates(message, ['created_at']);
       return row;
     }
     const repositoryId = row.room.repository_key?.match(/^github:(\d+)$/)?.[1];
@@ -436,36 +419,17 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
     }
     const tagsByMessage = new Map(tags?.rows.map((item) => [item.id, item.tagged_ids]) ?? []);
     for (const message of row.transcript) message.tagged_ids = tagsByMessage.get(message.id) ?? [];
-    reviveDates(row.room, ['archived_at', 'repository_updated_at', 'created_at', 'updated_at']);
     for (const member of row.members) reviveDates(member, ['presence_updated_at']);
-    for (const turn of row.turns) reviveDates(turn, ['started_at', 'created_at']);
-    for (const message of [...row.transcript, ...row.activity])
-      reviveDates(message, ['created_at']);
     return row;
   }
 
 
   /** One independently failing statement for facts that do not authorize a corner read. */
   export async function phoneCornerRoomEnrichment(ctx: PhoneContext,
-    room: RoomReadRow['room'],
     rows: RoomReadRow,
-    messageResult: { messages: RoomViewMessage[]; toolRows: RoomViewMessage[] },
     viewerId: string,
-  ): Promise<
-    | {
-        presence: Array<{
-          id: string;
-          presence_body: MemberRow['presence_body'];
-          presence_updated_at: Date | null;
-        }>;
-        tags: Array<{ id: string; tagged_ids: string[] }>;
-        bookmarks: Array<{ message_id: string }>;
-        reports: Array<{ trigger_message_id: string }>;
-        attachmentFacts: AttachmentFacts;
-        allow_auto_merge: boolean | null;
-      }
-    | undefined
-  > {
+  ) {
+    const { room } = rows;
     const messageIds = [
       ...new Set([...rows.transcript, ...rows.corner!.briefing].map((message) => message.id)),
     ];
@@ -474,34 +438,11 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
         [...rows.transcript, ...rows.activity, ...rows.corner!.tools].map((message) => message.id),
       ),
     ];
-    const mediaIds = new Set<string>();
-    for (const message of [
-      ...messageResult.messages,
-      ...messageResult.toolRows,
-      ...rows.corner!.briefing.map((row) => projectedMessage(row, ctx.publicOrigin)),
-    ]) {
-      for (const attachment of message.attachments ?? []) {
-        const id = mediaIdFromUrl(attachment.url);
-        if (id) mediaIds.add(id);
-      }
-    }
     const repositoryId =
       (rows.corner?.parent ?? room).repository_key?.match(/^github:(\d+)$/)?.[1] ?? null;
     const result = await phoneOptionalEnrichment(ctx,
       'corner-room',
-      ctx.enrichmentDatabase.query<{
-        presence: Array<{
-          id: string;
-          presence_body: MemberRow['presence_body'];
-          presence_updated_at: Date | null;
-        }>;
-        tags: Array<{ id: string; tagged_ids: string[] }>;
-        bookmarks: Array<{ message_id: string }>;
-        reports: Array<{ trigger_message_id: string }>;
-        expired: Array<{ id: string }>;
-        objects: RoomReadEnrichment['objects'];
-        allow_auto_merge: boolean | null;
-      }>(
+      ctx.enrichmentDatabase.query<RoomReadEnrichment>(
         `SELECT
            COALESCE((SELECT jsonb_agg(jsonb_build_object('id',member.identity_id,
              'presence_body',presence.body,'presence_updated_at',presence.updated_at))
@@ -539,7 +480,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
           rows.members.map((member) => member.id),
           messageIds,
           visibleIds,
-          [...mediaIds],
+          messageMediaIds([...rows.transcript, ...rows.activity, ...rows.corner!.tools, ...rows.corner!.briefing]),
           repositoryId,
         ], 'phone-room-enrichment-0',
       ),
