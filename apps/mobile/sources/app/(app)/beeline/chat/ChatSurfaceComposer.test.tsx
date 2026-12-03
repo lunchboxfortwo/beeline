@@ -12,11 +12,11 @@ vi.mock('@/ui/grammar', () => ({ T: 'T', Motion: 'Motion' }));
 vi.mock('./chat-surface-values', () => ({ COMPOSER_MIN_HEIGHT: 26, COMPOSER_MAX_HEIGHT: 120 }));
 vi.mock('@/components/buzz/TurnProgressLine', () => ({ TurnSettledLine: () => null, TurnProgressLine: (props: any) => React.createElement('TurnProgressLine', props) }));
 vi.mock('@/components/buzz/MentionSuggestionMenu', () => ({
-  ChannelSuggestionMenu: () => null,
+  ChannelSuggestionMenu: (props: any) => React.createElement('ChannelMenu', props),
   MentionSuggestionMenu: (props: any) => React.createElement('MentionMenu', props),
 }));
 vi.mock('@/components/buzz/RepoPicker', () => ({ RepoPicker: () => null }));
-vi.mock('@/components/buzz/SlashVerbPicker', () => ({ SlashVerbPicker: () => null }));
+vi.mock('@/components/buzz/SlashVerbPicker', () => ({ SlashVerbPicker: (props: any) => React.createElement('SlashMenu', props) }));
 vi.mock('@/components/buzz/IndexRow', () => ({ IndexRow: () => null }));
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: () => null }));
 vi.mock('@/components/buzz/Button', () => ({ Button: () => null }));
@@ -283,4 +283,50 @@ it.each([false, true])('reserves the same fixed-height in-flow status row across
   // Read-only direct messages omit the status band.
   act(() => renderer!.update(<ChatSurfaceComposer {...props} isReadOnlyDirectMessage readOnlyFooterInset={{ paddingBottom: 8 }} />));
   expect(renderer!.root.findAllByProps({ testID: 'turn-status-band' })).toHaveLength(0);
+});
+
+it.each([
+  { desktopExperience: false, menu: 'mention' },
+  { desktopExperience: false, menu: 'channel' },
+  { desktopExperience: false, menu: 'slash' },
+  { desktopExperience: true, menu: 'mention' },
+] as const)('keeps $menu suggestion menu directly above the composer without inserting the status band between them (desktop=$desktopExperience)', ({ desktopExperience, menu }) => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const props = {
+    commandController: {
+      slashMenuVisible: menu === 'slash',
+      slashVerbs: [],
+      mentionAgentCommands: [],
+    },
+    desktopExperience,
+    mentionMenuVisible: menu === 'mention',
+    mentionSuggestions: { matches: [], overflow: 0 },
+    channelMenuVisible: menu === 'channel',
+    channelSuggestions: { matches: [], overflow: 0 },
+    personProfileByPubkey: new Map(),
+    agentByPubkey: new Map(),
+    pendingAttachments: [],
+    pendingAttachmentsRef: { current: [] },
+    composerTagHandles: new Set(),
+    insertedStarterRef: { current: null },
+    voice: {},
+    composerRoom: { hasAgentMembers: true, canSend: true },
+    composerInputRevisionRef: { current: 0 },
+    composerHeight: 26,
+    setComposerHeight: () => undefined,
+    inputText: menu === 'mention' ? '@' : menu === 'channel' ? '#' : '/',
+    inputTextRef: { current: '' },
+    setInputText: () => undefined,
+  } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceComposer {...props} />); });
+  const composer = renderer!.root.findByType('Composer');
+  const row = composer.parent!.parent!;
+  const children = row.children.filter((c: any) => typeof c === 'object' && c !== null) as any[];
+  const bandIndex = children.findIndex((c) => c.props?.testID === 'turn-status-band');
+  const menuTag = menu === 'mention' ? 'MentionMenu' : menu === 'channel' ? 'ChannelMenu' : 'SlashMenu';
+  const menuIndex = children.findIndex((c) => c.children?.[0]?.type === menuTag || c.type === menuTag);
+  const composerIndex = children.findIndex((c) => c.children?.[0]?.type === 'Composer' || c.type === 'Composer');
+  expect(bandIndex).toBe(0);
+  expect(menuIndex).toBeGreaterThan(bandIndex);
+  expect(composerIndex).toBe(menuIndex + 1);
 });

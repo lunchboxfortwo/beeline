@@ -282,6 +282,47 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                     borderTopColor="canvas"
                     backgroundColor="canvas"
                   >
+                    <XStack
+                      alignItems="center"
+                      height={TURN_LINE_BOX_HEIGHT}
+                      flexShrink={0}
+                      overflow="visible"
+                      accessibilityLiveRegion="polite"
+                      testID="turn-status-band"
+                    >
+                      {desktopExperience && desktopDeliveryState === 'sending' ? (
+                        <T v="code" color="secondary" paddingHorizontal="4">SENDING…</T>
+                      ) : null}
+                      <YStack flex={1} minWidth={0} justifyContent="center">
+                      {composerAck ? (
+                        <TurnProgressLine
+                          inset={false}
+                          agents={composerAck.agents}
+                          onStopAgent={handleStopTurn}
+                          label={speakingName ? `${speakingName} speaking` : composerAck.label}
+                          speaking={!!speakingName}
+                          live={composerAck.live}
+                          startedAt={composerAck.startedAt}
+                          received={composerAck.received}
+                          stopping={stoppingThisTurn}
+                          onStop={
+                            composerAck.stop
+                              ? () => void handleStopTurn(composerAck.stop!)
+                              : undefined
+                          }
+                          testID="turn-progress-line"
+                        />
+                      ) : speakingName ? (
+                        <TurnProgressLine inset={false} label={`${speakingName} speaking`} speaking testID="turn-speaking-line" />
+                      ) : desktopExperience && desktopDeliveryState && desktopDeliveryState !== 'sending' ? (
+                        <T v="code" color={desktopDeliveryState === 'failed' ? 'removed' : 'secondary'} paddingHorizontal="4">
+                          {desktopDeliveryState === 'delivered'
+                            ? 'DELIVERED'
+                            : 'Message failed · retry from the message'}
+                        </T>
+                      ) : null}
+                      </YStack>
+                    </XStack>
                     {slashMenuVisible &&
                       (() => {
                         const mentionAgent = mentionSlashAgentPubkey
@@ -385,47 +426,6 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                         />
                       </YStack>
                     ))}
-                    <XStack
-                      alignItems="center"
-                      height={TURN_LINE_BOX_HEIGHT}
-                      flexShrink={0}
-                      overflow="visible"
-                      accessibilityLiveRegion="polite"
-                      testID="turn-status-band"
-                    >
-                      {desktopExperience && desktopDeliveryState === 'sending' ? (
-                        <T v="code" color="secondary" paddingHorizontal="4">SENDING…</T>
-                      ) : null}
-                      <YStack flex={1} minWidth={0} justifyContent="center">
-                      {composerAck ? (
-                        <TurnProgressLine
-                          inset={false}
-                          agents={composerAck.agents}
-                          onStopAgent={handleStopTurn}
-                          label={speakingName ? `${speakingName} speaking` : composerAck.label}
-                          speaking={!!speakingName}
-                          live={composerAck.live}
-                          startedAt={composerAck.startedAt}
-                          received={composerAck.received}
-                          stopping={stoppingThisTurn}
-                          onStop={
-                            composerAck.stop
-                              ? () => void handleStopTurn(composerAck.stop!)
-                              : undefined
-                          }
-                          testID="turn-progress-line"
-                        />
-                      ) : speakingName ? (
-                        <TurnProgressLine inset={false} label={`${speakingName} speaking`} speaking testID="turn-speaking-line" />
-                      ) : desktopExperience && desktopDeliveryState && desktopDeliveryState !== 'sending' ? (
-                        <T v="code" color={desktopDeliveryState === 'failed' ? 'removed' : 'secondary'} paddingHorizontal="4">
-                          {desktopDeliveryState === 'delivered'
-                            ? 'DELIVERED'
-                            : 'Message failed · retry from the message'}
-                        </T>
-                      ) : null}
-                      </YStack>
-                    </XStack>
                     <ConversationComposer
                       isDirectMessage={isDirectMessage}
                       placeholder={composerPlaceholder}
