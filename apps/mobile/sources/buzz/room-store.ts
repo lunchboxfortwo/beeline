@@ -305,10 +305,11 @@ export function writeDeckPreview(
     deckLatestByRoom.set(key, nextEntry);
     const tailCovers =
       room.tailIds.at(-1) === effectiveMessage.id &&
-      !room.incomplete.has(effectiveMessage.id) &&
-      isComplete;
+      Boolean(held) &&
+      !room.incomplete.has(effectiveMessage.id);
     const tailAhead = Boolean(tailLast && compareRows(tailLast, effectiveMessage) > 0);
     if (!tailCovers && !tailAhead) {
+      if (!room.tailNeedsCoverage) changed = true;
       room.tailNeedsCoverage = true;
     }
     if (held) {
@@ -401,6 +402,7 @@ export function offerRoomView(
   room.tailIds = ids;
 
   const deck = deckLatestByRoom.get(key);
+  const previousTailNeedsCoverage = room.tailNeedsCoverage;
   if (authoritative) {
     const coversDeck = !deck || room.tailIds.includes(deck.message.id) || stamp >= deck.stamp;
     if (coversDeck) {
@@ -422,6 +424,7 @@ export function offerRoomView(
   } else if (deck && !room.tailIds.includes(deck.message.id) && (!view.messages.length || compareRows(deck.message, view.messages.at(-1)!) > 0)) {
     room.tailNeedsCoverage = true;
   }
+  if (room.tailNeedsCoverage !== previousTailNeedsCoverage) changed = true;
 
   const toolIds = [...new Set([...(view.toolRows?.map(row => row.id) ?? []),
     ...room.toolIds.filter(id => (readAt.get(room.messages.get(id)!) ?? 0) > stamp)])];
