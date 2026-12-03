@@ -43,15 +43,6 @@ export function fenceInscription(language: string | null, code: string, metrics 
   return `${lang} · ${lineLabel} · ${formatFenceBytes(metrics.bytes)}`;
 }
 
-export function isLongFence(code: string): boolean {
-  let at = -1;
-  for (let line = 0; line < PEEK_LINE_COUNT; line++) {
-    at = code.indexOf('\n', at + 1);
-    if (at === -1) return false;
-  }
-  return true;
-}
-
 export function hiddenLineLabel(lineCount: number): string {
   const hidden = Math.max(0, lineCount - PEEK_LINE_COUNT);
   return hidden === 1 ? '1 more line' : `${hidden} more lines`;

@@ -5,6 +5,7 @@ export type { DesktopWindowBindings } from './desktop-transcript-window';
 
 const estimateSize = (index: number) => index === 0 ? 16 : 96;
 
+/** @public Metro selects this implementation for the web transcript. */
 export function DesktopTranscriptWindow({ ids, bindings, before, after, render }: DesktopWindowProps) {
   const node = useRef<HTMLDivElement>(null);
   const getScrollElement = useCallback(() => node.current?.closest<HTMLElement>('[data-desktop-transcript]') ?? null, []);

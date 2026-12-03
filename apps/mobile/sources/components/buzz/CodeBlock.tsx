@@ -16,7 +16,6 @@ export {
   fenceInscription,
   formatFenceBytes,
   hiddenLineLabel,
-  isLongFence,
   isPlainTextFence,
   PEEK_LINE_COUNT,
 } from '@/buzz/code-fence';
