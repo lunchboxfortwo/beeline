@@ -1,4 +1,5 @@
 /** Document loads through explicit content plus two frames; one fresh context per document sample. */
+import { completeRoomFrame } from './web-room-frame.mjs';
 import { writeFile, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { routeFixture, waitForRouteContent } from './web-route-fixtures.mjs';
@@ -150,6 +151,7 @@ export async function captureRoutes({
                 await session.detach();
               }
               const before = await readWebResources(context, page);
+              if (config.roomFrame) await page.addInitScript({ content: `window.__completeRoomFrame = ${completeRoomFrame}` });
               await page.addInitScript(armTapTiming, {
                 ...config,
                 scope: 'body',
@@ -160,6 +162,7 @@ export async function captureRoutes({
               const started = performance.now();
               await page.goto(config.url, { waitUntil: 'commit' });
               await waitForRouteContent(page, config);
+              if (config.roomFrame) await page.waitForFunction(() => Number.isFinite(window.__latencyTapTiming?.durationMs));
               const timing = await page.evaluate(async () => {
                 await new Promise((resolve) =>
                   requestAnimationFrame(() => requestAnimationFrame(resolve)),

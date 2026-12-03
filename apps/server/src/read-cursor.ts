@@ -42,27 +42,27 @@ export function visibleMessageSql(alias: string): string {
             AND completed_corner.parent_id=${alias}.room_id))`;
 }
 
-export function visiblePageStatusSql(alias: string): string {
+export function visiblePageStatusSql(alias: string, includeWorkflow = false): string {
   return `${alias}.system_transcript->>'visibility' IS DISTINCT FROM 'hidden'
     AND COALESCE(${alias}.system_event->>'kind','') NOT IN
       ('computer-session-activity','connector-offer-decided','squire-approval-decided','grant-decided')
-    AND (${alias}.system_event->>'kind' IS DISTINCT FROM 'workflow-handoff'
-      OR ${alias}.card->>'status' IN ('failed','abandoned'))`;
+    ${includeWorkflow ? '' : `AND (${alias}.system_event->>'kind' IS DISTINCT FROM 'workflow-handoff'
+      OR ${alias}.card->>'status' IN ('failed','abandoned'))`}`;
 }
 
 function plainNoticeSql(alias: string): string {
-  return `(${alias}.presentation='system' AND ${alias}.card_type IS NULL
+  return `(${alias}.presentation='system' AND ${alias}.card_type IS NULL AND ${alias}.card IS NULL AND ${alias}.system_event IS NULL
     AND ${alias}.deleted_at IS NULL AND ${alias}.attachments='[]'::jsonb)`;
 }
 
 /** A representative is selected across the room before applying the page boundary. */
-export function transcriptPageRowSql(alias: string, mode: 'history' | 'around' = 'history',
+export function transcriptPageRowSql(alias: string, mode: 'history' | 'around' | 'full' = 'history',
   corner = '(SELECT root_id FROM authorized)<>$1'): string {
   const tool = (row: string) => `(COALESCE(${row}.turn_id,${row}.request_id) IS NOT NULL AND
     ${row}.activity @> '[{"kind":"tool"}]'::jsonb)`;
   const activity = `(${alias}.presentation<>'activity' OR ${alias}.durable_fact IS NOT NULL OR ((${corner}) AND ${tool(alias)}))`;
   // Keep the partial transcript index usable and probe the turn index only for named activity.
-  return `${activity} AND ${visibleMessageSql(alias)} AND ${visiblePageStatusSql(alias)}
+  return `${activity} AND ${visibleMessageSql(alias)} AND ${visiblePageStatusSql(alias, mode === 'full')}
     AND CASE
       ${mode === 'around' ? `WHEN ${alias}.presentation='activity' AND ${alias}.author_id=target.author_id
         AND COALESCE(${alias}.turn_id,${alias}.request_id)=target.activity_turn THEN ${alias}.id=target.id` : ''}
@@ -80,7 +80,7 @@ export function transcriptPageRowSql(alias: string, mode: 'history' | 'around' =
           WHERE following.room_id=${alias}.room_id
             AND (following.created_at,following.id)>(${alias}.created_at,${alias}.id)
             AND (following.presentation<>'activity' OR following.durable_fact IS NOT NULL OR ((${corner}) AND ${tool('following')}))
-            AND ${visiblePageStatusSql('following')}
+            AND ${visiblePageStatusSql('following', mode === 'full')}
           ORDER BY following.created_at,following.id LIMIT 1),false)
       ELSE true END`;
 }

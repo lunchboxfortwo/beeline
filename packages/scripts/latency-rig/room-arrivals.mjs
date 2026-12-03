@@ -23,11 +23,11 @@ export function extractArrivalMoments(logcat, attempts) {
     if (!attempt.targetId || !Number.isFinite(attempt.startMs) ||
         !Number.isFinite(attempt.endMs) || attempt.endMs <= attempt.startMs)
       throw new Error('arrival attempt requires target id and bounded action timestamps');
-    const frame = marks.find((mark) => mark.phase === 'newest-frame' &&
+    const frame = marks.find((mark) => mark.phase === 'newest-js' &&
       mark.detail === attempt.targetId && mark.epochMs >= attempt.startMs && mark.epochMs <= attempt.endMs);
-    if (!frame) throw new Error(`target message never painted: ${attempt.name}/${attempt.targetId}`);
+    if (!frame) throw new Error(`target message never applied: ${attempt.name}/${attempt.targetId}`);
     moments.push({ kind: 'route', name: '/beeline/chat/[channelId]', variant: attempt.name,
-      startMs: attempt.startMs, paintMs: frame.epochMs, endMs: attempt.endMs });
+      startMs: attempt.startMs, appliedMs: frame.epochMs, endMs: attempt.endMs });
   }
   return moments;
 }
@@ -38,11 +38,11 @@ export function nativeArrivalMoment(output, name) {
   if (!match) throw new Error(`Newest message never became visible: ${name}`);
   const mark = JSON.parse(match[1]);
   if (mark.profiled) throw new Error('Profiled samples cannot establish a latency verdict');
-  if (mark.probe !== 'native-frame-commit-v1' || mark.case !== name || !Number.isFinite(mark.startMs) || !Number.isFinite(mark.paintMs) || mark.paintMs < mark.startMs)
+  if (mark.probe !== 'native-frame-commit-v3' || mark.case !== name || !Number.isFinite(mark.startMs) || !Number.isFinite(mark.paintMs) || mark.paintMs < mark.startMs)
     throw new Error('Invalid native visibility timestamps');
   const tap = ['send-text', 'react-message', 'open-corner', 'switch-tabs', 'open-composer'].includes(name);
   return { kind: tap ? 'tap' : 'route', name: tap ? name : '/beeline/chat/[channelId]', variant: tap ? 'warm' : name,
-    startMs: mark.startMs, paintMs: mark.paintMs };
+    framesToResult: mark.framesToResult, frameCounts: mark.frameCounts, startMs: mark.startMs, paintMs: mark.paintMs };
 }
 
 /** Repeated warm opens reuse a target; only this arm's case may finish it. */

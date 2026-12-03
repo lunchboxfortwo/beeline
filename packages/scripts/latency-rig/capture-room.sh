@@ -42,21 +42,11 @@ scratch="$(mktemp -d "${LATENCY_RIG_SCRATCH_ROOT:-${TMPDIR:-/tmp}}/beeline-room-
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-adb -s "$device" logcat -c
-for (( sample=1; sample<=count; sample++ )); do
-  adb -s "$device" shell am start -W -a android.intent.action.VIEW \
-    -d 'beeline://beeline/channels' app.usebeeline/.MainActivity >/dev/null
-  sleep 1
-  adb -s "$device" shell am start -W -a android.intent.action.VIEW \
-    -d "beeline://beeline/chat/$room_id" app.usebeeline/.MainActivity >/dev/null
-  sleep 2
-done
-adb -s "$device" logcat -d -v epoch >"$scratch/logcat.txt"
-node "$repo_dir/packages/scripts/latency-rig/room-marks.mjs" \
-  "$scratch/logcat.txt" "$scratch/moments.ndjson" warm
-actual="$(wc -l <"$scratch/moments.ndjson")"
+LATENCY_RIG_DEVICE="$device" LATENCY_RIG_ROOM_ID="$room_id" LATENCY_RIG_ENTRY=warm LATENCY_RIG_ROOM_SAMPLES="$count" \
+  node "$repo_dir/packages/scripts/latency-rig/capture-arrivals.mjs" "$scratch"
+actual="$(node -e 'const attempts = require(process.argv[1]); console.log(attempts.filter(item => !item.timedOut).length)' "$scratch/attempts.json")"
 if (( actual < minimum )); then
-  echo "Only $actual of $count requested Room marks were captured (minimum $minimum)" >&2
+  echo "Only $actual of $count requested Room frames were captured (minimum $minimum)" >&2
   exit 1
 fi
 node "$repo_dir/packages/scripts/latency-rig/join.mjs" \

@@ -5,7 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ParamListBase } from '@react-navigation/native';
 import { roomTransitionWork } from '@/buzz/room-transition-work';
 import { useLocalSearchParams } from 'expo-router';
-import { markRoomOpen } from '@/buzz/room-open-trace';
+import { beginRoomVisit } from '@/buzz/room-open-trace';
 import {
   claimVisiblePendingCornerAttempt,
   parsePendingCornerAttemptId,
@@ -108,7 +108,7 @@ function RoomVisit({
 
   useLayoutEffect(() => {
     if (!isFocused || !decodedId) return;
-    markRoomOpen('route-mount', decodedId);
+    beginRoomVisit(decodedId, 'route-mount');
   }, [decodedId, isFocused]);
 
   const session = useRoomSurfaceSession({

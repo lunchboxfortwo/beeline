@@ -4,6 +4,7 @@ import { SurfaceRegistry } from '@/buzz/surface-registry';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import * as transport from '@/sync/transport/room-view-client';
+import { beginRoomVisit } from '@/buzz/room-open-trace';
 import { roomTransitionWork } from '@/buzz/room-transition-work';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -107,6 +108,7 @@ describe('useRoomSurfaceSession', () => {
     controls.hotViewer = true;
     controls.cached = roomView(roomId);
     const config = vi.spyOn(runtimeConfig, 'getBuzzRuntimeConfig').mockReturnValue({ monolithUrl: 'https://relay.test', relayUrl: 'https://relay.test' });
+    const visit = beginRoomVisit(roomId, 'nav-dispatch');
     prefetchPushRoom('late-links', roomId);
     let renderer!: ReactTestRenderer;
     try {
@@ -114,7 +116,7 @@ describe('useRoomSurfaceSession', () => {
         channelId: roomId, notificationResponseId: 'late-links', capture: () => {},
       })); });
       await flushEffects();
-      expect(read).toHaveBeenCalledWith(roomId);
+      expect(read).toHaveBeenCalledExactlyOnceWith(roomId, visit);
       store.seed(roomId, { [id]: null }, nextSurfaceStamp());
       await act(async () => { finish({ ...roomView(roomId), chatLinks: {
         [id]: { ...target, key: id }, [other]: { ...target, key: other },

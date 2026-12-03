@@ -242,7 +242,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            FROM authorized_room room
            JOIN LATERAL (
              SELECT ${messageColumns('m', openingActivitySql('m'))} FROM messages m WHERE m.room_id=room.id
-               AND ${transcriptPageRowSql('m', 'history', 'room.parent_id IS NOT NULL')}
+               AND ${transcriptPageRowSql('m', opening ? 'history' : 'full', 'room.parent_id IS NOT NULL')}
              ORDER BY m.created_at DESC,m.id DESC LIMIT ${ROOM_VIEW_MESSAGE_LIMIT}
            ) m ON true
            JOIN identities i ON i.id=m.author_id

@@ -670,7 +670,7 @@ export function useRoomMessageRecords<const Groups extends readonly (readonly Ro
   const identityVersion = useIdentityRecords();
   const room = key ? rooms.get(key) : undefined;
   // Rows enter the shared records after commit; until then a window shows its own rows.
-  useLayoutEffect(() => { if (key && offer(key, viewKey, visible)) notify(rooms.get(key)!); });
+  useLayoutEffect(() => { if (key && offer(key, viewKey, visible)) notify(rooms.get(key)!); }, [key, viewKey, visible]);
   useLayoutEffect(() => {
     if (!key) return;
     return () => { const held = rooms.get(key); held?.views.delete(viewKey); if (held) prune(held); };

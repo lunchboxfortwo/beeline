@@ -214,32 +214,28 @@ describe('useRoomSurfaceSession', () => {
   );
 
 
-  it('paints cached newest row before authorization occupies the session', async () => {
-    const { queued, receivers } = stubFrameScheduler();
+  it('renders the cached newest row while authorization and frame callbacks are pending', async () => {
+    stubFrameScheduler();
     let resolveAuth!: (identity: { publicKey: string; secretKey: Uint8Array }) => void;
     controls.identityPromise = new Promise((resolve) => {
       resolveAuth = resolve;
     });
-    controls.cached = roomView('room-a');
-    let current!: UseRoomSurfaceSessionResult;
+    controls.cached = {
+      ...roomView('room-a'),
+      messages: [{ id: 'cached', text: 'Cached newest row', createdAt: 10,
+        author: { pubkey: 'author', kind: 'human', name: 'Author' }, presentation: 'message' }],
+    };
     let renderer!: ReactTestRenderer;
     await act(async () => {
       renderer = create(
         React.createElement(Harness, {
           channelId: 'room-a',
-          capture: (result: UseRoomSurfaceSessionResult) => (current = result),
+          capture: () => {},
         }),
       );
     });
     await flushMicrotasks();
-    expect(current.roomSurface?.room.id).toBe('room-a');
-    expect(controls.transportCount).toBe(0);
-
-    await act(async () => {
-      queued.splice(0).forEach((callback) => callback(0));
-      queued.splice(0).forEach((callback) => callback(0));
-    });
-    await flushMicrotasks();
+    expect(renderer.root.findAllByType('message-row').at(-1)?.props.children).toBe('Cached newest row');
     expect(controls.transportCount).toBe(0);
 
     await act(async () => {
@@ -247,8 +243,6 @@ describe('useRoomSurfaceSession', () => {
     });
     await flushMicrotasks();
     expect(controls.transportCount).toBe(1);
-    expect(receivers.length).toBeGreaterThan(0);
-    expect(receivers.every((receiver) => receiver === globalThis)).toBe(true);
     await act(async () => renderer.unmount());
   });
 

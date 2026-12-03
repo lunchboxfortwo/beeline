@@ -1,7 +1,6 @@
+import { markRoomOpen, type RoomVisit } from '@/buzz/room-open-trace';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { LiveWireTrace } from '@/sync/transport/phone-live-events';
-import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
-import { markRoomOpen } from '@/buzz/room-open-trace';
 
 export type ReceivedLiveTrace = LiveWireTrace & {
   reason: string;
@@ -37,16 +36,6 @@ export function logLiveTrace(phase: string, traces: readonly ReceivedLiveTrace[]
     .catch(() => undefined);
 }
 
-export function queueNewestFrameMark(detail?: string, roomId?: string): void {
-  if (
-    !scheduleAnimationFrame(() => {
-      scheduleAnimationFrame(() => markRoomOpen('newest-frame', detail, roomId));
-    })
-  ) {
-    markRoomOpen('newest-js', detail);
-  }
-}
-
 export function logLivePaintAck(event: {
   id: string;
   databaseAt: number;
@@ -68,4 +57,9 @@ export function logLivePaintAck(event: {
   liveTraceWrite = liveTraceWrite
     .then(() => AsyncStorage.setItem(LIVE_TRACE_STORAGE_KEY, snapshot))
     .catch(() => undefined);
+}
+
+export function markRoomRowsReady(visit: RoomVisit | undefined, phase: 'fresh-apply' | 'cache-apply', newest?: string) {
+  markRoomOpen(visit, phase, newest);
+  markRoomOpen(visit, 'newest-js', newest);
 }

@@ -4,9 +4,10 @@ export function tapFeedback(name, fixture, token) {
   const room = `/beeline/chat/${fixture.roomId}`;
   switch (name) {
     case 'open-room':
-      return { path: room, selector: input, text: fixture.text };
+      return { path: room, roomFrame: { title: 'web-open-room', id: fixture.messageId, text: fixture.text } };
     case 'open-corner':
       return {
+        roomFrame: { title: 'web-open-corner-corner', id: fixture.cornerMessageId, text: fixture.text },
         path: `/beeline/chat/${fixture.cornerId}`,
         selector: input,
         required: '[data-testid="thread-title-block"]',
@@ -164,8 +165,31 @@ export function armTapTiming(config) {
       }),
     );
   };
+  function observeRoom() {
+    if (timing.startMs === null) return requestAnimationFrame(observeRoom);
+    const { title, id, text } = config.roomFrame;
+    const failures = window.__completeRoomFrame(document, id, true, title, text);
+    if (config.path && location.pathname !== config.path) failures.wrongRoom = true;
+    timing.frameCounts ??= {};
+    timing.observedFrames = (timing.observedFrames ?? 0) + 1;
+    for (const [key, failed] of Object.entries(failures))
+      timing.frameCounts[key] = (timing.frameCounts[key] ?? 0) + Number(failed);
+    if (Object.values(failures).some(Boolean)) timing.domMs = null;
+    else if (timing.domMs != null) {
+      timing.frameMs = performance.now();
+      timing.durationMs = timing.frameMs - timing.startMs;
+      if (send && WebSocket.prototype.send === observeSend) WebSocket.prototype.send = send;
+      for (const socket of sockets) socket.removeEventListener('message', receive);
+      return;
+    } else {
+      timing.domMs = performance.now();
+      timing.framesToResult = timing.observedFrames;
+    }
+    requestAnimationFrame(observeRoom);
+  }
   const observer = new MutationObserver(check);
-  observer.observe(document, {
+  if (config.roomFrame) requestAnimationFrame(observeRoom);
+  else observer.observe(document, {
     subtree: true,
     childList: true,
     characterData: true,
