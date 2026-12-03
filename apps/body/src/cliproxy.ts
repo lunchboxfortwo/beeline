@@ -1,4 +1,3 @@
-import { runOwnedFile } from './wait.js';
 /**
  * The machine's one CLIProxyAPI child: the sole owner of every proxied
  * provider login (Claude, ChatGPT/Codex, xAI), and the routes that point
@@ -29,7 +28,7 @@ import { parse } from 'yaml';
 import { agentBehavior, type AgentKind } from './agent-command.js';
 import { readJsonObject, writePrivateFileAtomically } from './atomic-private-file.js';
 import { downloadBytes } from './update-download.js';
-import { answer, ask, listen, onEnd, runOwned } from './wait.js';
+import { answer, ask, listen, onEnd, runOwned, runOwnedFile } from './wait.js';
 
 const RELEASES = 'https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/latest';
 const BINARY = 'cli-proxy-api';
@@ -54,7 +53,8 @@ export async function installLatestCliProxy(
   ) as { tag_name?: string; assets?: { name: string; browser_download_url: string }[] };
   const version = release.tag_name?.replace(/^v/, '');
   if (!version) throw new Error('CLIProxyAPI latest release has no version');
-  const target = join(bin, version, BINARY);
+  const installDir = join(bin, version);
+  const target = join(installDir, BINARY);
   if (!existsSync(target)) {
     const name = `CLIProxyAPI_${version}_${process.platform === 'darwin' ? 'darwin' : 'linux'}_${process.arch === 'arm64' ? 'aarch64' : 'amd64'}.tar.gz`;
     const download = (file: string) => {
@@ -62,7 +62,7 @@ export async function installLatestCliProxy(
       if (!url) throw new Error(`CLIProxyAPI ${version} has no ${file}`);
       return downloadBytes(url, fetchImpl);
     };
-    const archive = Buffer.from(await download(name));
+    const archive = await download(name);
     const digest = createHash('sha256').update(archive).digest('hex');
     if (
       !Buffer.from(await download('checksums.txt'))
@@ -71,20 +71,21 @@ export async function installLatestCliProxy(
         .some((line) => line.trim() === `${digest}  ${name}`)
     )
       throw new Error(`CLIProxyAPI ${name} does not match its release checksum`);
-    await mkdir(join(bin, version), { recursive: true, mode: 0o700 });
-    await writeFile(join(bin, version, name), archive, { mode: 0o600 });
+    const archivePath = join(installDir, name);
+    await mkdir(installDir, { recursive: true, mode: 0o700 });
+    await writeFile(archivePath, archive, { mode: 0o600 });
     try {
       const tar = await runOwned({
         step: 'CLIProxyAPI unpack',
         file: 'tar',
-        args: ['-xzf', join(bin, version, name), '-C', join(bin, version), BINARY],
+        args: ['-xzf', archivePath, '-C', installDir, BINARY],
       });
       if (tar.code !== 0)
         throw new Error(
           `CLIProxyAPI unpack failed (${tar.signal ?? `exit ${tar.code}`}): ${tar.stderr.trim()}`,
         );
     } finally {
-      await rm(join(bin, version, name), { force: true });
+      await rm(archivePath, { force: true });
     }
   }
   await writePrivateFileAtomically(join(bin, 'current'), `${version}\n`);
