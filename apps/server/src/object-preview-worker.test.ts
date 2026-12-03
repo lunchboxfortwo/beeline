@@ -636,6 +636,43 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     }
   }, 15_000);
 
+  it('backs off exponentially across consecutive message bump query failures', async () => {
+    await scheduler.close();
+    // Fail the first three bump flushes, recording when each one ran.
+    const flushTimes: number[] = [];
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const flakyDb = {
+      query: (sql: string, params?: unknown[]) => {
+        if (sql.includes('WITH pending')) {
+          flushTimes.push(performance.now());
+          if (flushTimes.length <= 3) return Promise.reject(new Error('transient bump db error'));
+        }
+        return database.query(sql, params);
+      },
+      transaction: database.transaction.bind(database),
+    };
+    const flakyScheduler = new ObjectPreviewScheduler(
+      flakyDb,
+      storage.asStorage(),
+      objects,
+      live,
+      undefined,
+      { retryBaseMs: 40, retryMaxMs: 1_000 },
+    );
+    try {
+      await flakyScheduler.drain();
+      expect(flushTimes).toHaveLength(4);
+      const gaps = flushTimes.slice(1).map((time, index) => time - flushTimes[index]!);
+      // 40, 80, 160 ms: each failure doubles the wait instead of restarting it.
+      expect(gaps[0]).toBeGreaterThanOrEqual(35);
+      expect(gaps[1]).toBeGreaterThanOrEqual(75);
+      expect(gaps[2]).toBeGreaterThanOrEqual(155);
+    } finally {
+      warnSpy.mockRestore();
+      await flakyScheduler.close();
+    }
+  }, 15_000);
+
   it('records terminal decode failures durably so corrupt uploads never re-enter recovery or starve newer uploads', async () => {
     await scheduler.close();
 

@@ -610,7 +610,6 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         )
       ).rows;
       if (this.#closed) return;
-      this.#refillFailures = 0;
       this.#hasDeferred = rows.length > freeSlots;
       for (const row of rows.slice(0, freeSlots)) {
         if (this.#activeIds.has(row.id) || this.#queuedIds.has(row.id)) continue;
@@ -634,6 +633,8 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         this.#hasDeferred = true;
         this.#armRetryBackoff();
       }
+      // Both queries succeeded; a failure in either keeps the backoff growing.
+      this.#refillFailures = 0;
     } catch (error) {
       if (!this.#closed) {
         this.#hasDeferred = true;
