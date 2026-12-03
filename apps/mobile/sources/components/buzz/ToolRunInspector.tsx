@@ -1,3 +1,4 @@
+import equal from 'fast-deep-equal';
 import React, { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ScrollView, XStack, YStack } from 'tamagui';
 import { Btn, SheetFrame, SheetRow, T } from '@/ui/grammar';
@@ -17,19 +18,38 @@ type InspectorList = {
   footer?: React.ReactNode;
 };
 
+type InspectorRevision = (path: readonly string[]) => unknown;
+
 function activitySource(id: string, initial: () => InspectorList) {
   let build = initial;
+  let revision: InspectorRevision | undefined;
+  let currentRevision: unknown;
+  let path: readonly string[] = [];
   let value: InspectorList | undefined;
   const listeners = new Set<() => void>();
   return {
     id,
-    read: () => value ??= build(),
+    read() {
+      if (!value) {
+        value = build();
+        currentRevision = revision?.(path);
+      }
+      return value;
+    },
+    focus(next: readonly string[]) {
+      path = next;
+      value = undefined;
+      listeners.forEach(listener => listener());
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    update(next: () => InspectorList) {
+    update(next: () => InspectorList, nextRevision?: InspectorRevision) {
+      if (build === next && revision === nextRevision) return;
       build = next;
+      revision = nextRevision;
+      if (value && listeners.size && revision && equal(currentRevision, revision(path))) return;
       value = undefined;
       listeners.forEach(listener => listener());
     },
@@ -61,20 +81,21 @@ export function ActivityInspectorScope({ openDesktop, children }: {
 }
 
 /** Publish updates to the selected run without putting a changing row in the desktop layout state. */
-export function useRunInspector(build: () => InspectorList, id: string) {
+export function useRunInspector(build: () => InspectorList, id: string, revision?: InspectorRevision) {
   const rowId = useContext(TranscriptRowIdentity);
   const active = useContext(ActiveSource);
   const source = useMemo(
     () => active?.current?.id === id ? active.current : activitySource(id, build),
     [active, id, rowId],
   );
-  useLayoutEffect(() => { source.update(build); }, [build, source]);
+  useLayoutEffect(() => { source.update(build, revision); }, [build, revision, source]);
   const openDesktop = useContext(DesktopActivityOpener);
   const [sheet, setSheet] = useTranscriptRowState<ActivitySelection | null>(null);
   return {
     opened: sheet?.source === source,
     close: () => setSheet(null),
     open(path: string[] = []) {
+      source.focus(path);
       const selection = { source, path };
       if (!openDesktop(selection)) setSheet(selection);
     },
@@ -88,12 +109,12 @@ export function ToolRunInspector({ selection, phone, onClose }: {
   selection: ActivitySelection; phone?: boolean; onClose: () => void;
 }) {
   const list = useSyncExternalStore(selection.source.subscribe, selection.source.read);
-  const [path, setPath] = useState(selection.path);
-  const [previous, setPrevious] = useState(selection);
-  if (previous !== selection) {
-    setPrevious(selection);
-    setPath(selection.path);
-  }
+  const [navigation, navigate] = useState({ selection, path: selection.path });
+  const path = selection === navigation.selection ? navigation.path : selection.path;
+  const setPath = (path: string[]) => {
+    selection.source.focus(path);
+    navigate({ selection, path });
+  };
   const crumbs: InspectorItem[] = [];
   let items = list.items;
   let siblings = items;
@@ -104,9 +125,9 @@ export function ToolRunInspector({ selection, phone, onClose }: {
     siblings = items;
     items = item.children ?? [];
   }
-  if (previous === selection && crumbs.length < path.length) setPath(path.slice(0, crumbs.length));
+  const visiblePath = crumbs.map(item => item.id);
   const current = crumbs.at(-1);
-  const parent = path.slice(0, -1);
+  const parent = visiblePath.slice(0, -1);
   const back = current ? () => setPath(parent) : onClose;
   const index = current ? siblings.indexOf(current) : -1;
   const title = current?.label ?? list.title;
@@ -130,7 +151,7 @@ export function ToolRunInspector({ selection, phone, onClose }: {
     {current?.body ? <CloseActivityInspector.Provider key={`${selection.source.id}/${current.id}`} value={onClose}>{current.body}</CloseActivityInspector.Provider> :
       <ScrollView key={current?.id ?? 'root'} nestedScrollEnabled flexShrink={1} testID="activity-inspector-list">
         {!current && list.root ? list.root(id => setPath([id])) : items.map(item => {
-          const open = () => setPath([...path, item.id]);
+          const open = () => setPath([...visiblePath, item.id]);
           return <React.Fragment key={item.id}>{item.row ? item.row(open) :
             <SheetRow label={item.label} onPress={open} chevron />}</React.Fragment>;
         })}

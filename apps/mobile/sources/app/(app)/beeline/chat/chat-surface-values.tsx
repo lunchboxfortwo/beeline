@@ -90,9 +90,12 @@ export function rosterAgent(
   const avatar = presentation.agentAvatar ?? fromMap?.avatar;
   const face = presentation.agentFace ?? fromMap?.face;
   const handle = presentation.agentHandle ?? fromMap?.handle;
+  const displayName = presentation.agentName ?? fromMap?.displayName ?? '';
+  if (fromMap && fromMap.displayName === displayName && fromMap.avatar === avatar &&
+      fromMap.face === face && fromMap.handle === handle) return fromMap;
   return {
     pubkey,
-    displayName: presentation.agentName ?? fromMap?.displayName ?? '',
+    displayName,
     ...(avatar ? { avatar } : {}),
     ...(face ? { face } : {}),
     ...(handle ? { handle } : {}),

@@ -25,7 +25,7 @@ beforeEach(() => { fixture.width = 1280; fixture.stored = undefined; fixture.act
 afterEach(async () => { if (tree) await act(async () => tree.unmount()); });
 describe('artifact/browser-only desktop pane', () => {
   it('opens activity with a resizable document well at its initial share', async () => {
-    const selection = { path: [], source: { id: 'run', read: vi.fn(), subscribe: vi.fn(), update: vi.fn() } };
+    const selection = { path: [], source: { id: 'run', focus: vi.fn(), read: vi.fn(), subscribe: vi.fn(), update: vi.fn() } };
     await render({ kind: 'activity', selection });
     expect(tree.root.findByType('ToolRunInspector').props.selection).toBe(selection);
     expect(pane().props.width).toBe(fixture.width * 0.55);

@@ -6,8 +6,18 @@ export function isPlainTextFence(language: string | null) {
   return !normalized || PLAIN_TEXT_LANGUAGES.has(normalized);
 }
 
-export function fenceByteLength(code: string): number {
-  return new TextEncoder().encode(code).length;
+export function fenceByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) {
+      bytes += 4;
+      i += 1;
+    } else bytes += 3;
+  }
+  return bytes;
 }
 
 export function formatFenceBytes(bytes: number): string {
@@ -17,15 +27,20 @@ export function formatFenceBytes(bytes: number): string {
   return `${Math.round(kb)} KB`;
 }
 
-export function fenceInscription(language: string | null, code: string): string {
-  const lines = code.split('\n').length;
-  const lang = (language?.trim() || 'text').toLowerCase();
-  const lineLabel = lines === 1 ? '1 line' : `${lines} lines`;
-  return `${lang} · ${lineLabel} · ${formatFenceBytes(fenceByteLength(code))}`;
+export function fencePreview(code: string) {
+  let lines = 1;
+  let end = code.length;
+  for (let at = code.indexOf('\n'); at !== -1; at = code.indexOf('\n', at + 1)) {
+    if (lines === PEEK_LINE_COUNT) end = at;
+    lines++;
+  }
+  return { lines, peek: code.slice(0, end), bytes: fenceByteLength(code) };
 }
 
-export function isLongFence(code: string): boolean {
-  return code.split('\n').length > PEEK_LINE_COUNT;
+export function fenceInscription(language: string | null, code: string, metrics = fencePreview(code)): string {
+  const lang = (language?.trim() || 'text').toLowerCase();
+  const lineLabel = metrics.lines === 1 ? '1 line' : `${metrics.lines} lines`;
+  return `${lang} · ${lineLabel} · ${formatFenceBytes(metrics.bytes)}`;
 }
 
 export function hiddenLineLabel(lineCount: number): string {

@@ -14,8 +14,10 @@ import {
 import { cornerObjectiveItems } from '@/buzz/corner-context';
 import { useStore } from 'zustand';
 import { createRoomTranscriptStore, displayOutboxMessages } from '@/buzz/room-transcript-store';
-import { liveDraftMessages, projectActiveTurnStream } from '@/buzz/live-turn-stream';
+import { draftReceiptsFor, indexDraftReceipts, liveDraftMessages, projectActiveTurnStream, sameDraftSlots, sameStreamTurns } from '@/buzz/live-turn-stream';
 import { createTranscriptRowFolder, useRoomMessageStore } from '@/buzz/room-message-store';
+import { useTranscriptContentEdits } from '@/buzz/transcript-content-edits';
+import type { RoomPageEdits } from '@/buzz/room-message-pages';
 import { useRoomMessageRecords } from '@/buzz/room-store';
 import { rendersTranscriptRow } from '@/buzz/transcript-presentation';
 import { EMPTY_TRANSCRIPT_ARRIVAL_STATE, observeTranscriptArrivals } from '@/buzz/transcript-motion';
@@ -72,6 +74,8 @@ function useTransientFlashId() {
   return [id, raise] as const;
 }
 
+const noLiveMessages: ChatDisplayMessage[] = [];
+
 /**
  * Unidirectional owner 2/3: transcript store, folding, monotonic window,
  * optimistic row state, roster/header/thread-header derivation, turn status,
@@ -98,13 +102,18 @@ export function useChatWindowOwner({
     roomClient,
     enabled: Boolean(cacheViewerPubkey),
   });
+  const contentEdits = useRef<RoomPageEdits | null>(null);
   const [tailRows, historyRows] = useRoomMessageRecords(room.messageRecordScope, decodedId, [
     room.serverTailRows, store.rows,
-  ]);
-  const liveMessages = useMemo<ChatDisplayMessage[]>(
-    () => roomSurface ? liveDraftMessages(room.liveOverlays, [...tailRows, ...historyRows], roomSurface.latestAgentTurns) : [],
-    [historyRows, room.liveOverlays, roomSurface, tailRows],
+  ], contentEdits);
+  const receipts = useMemo(() => indexDraftReceipts([tailRows, historyRows]), [tailRows, historyRows]);
+  const hydrated = Boolean(roomSurface);
+  const turns = roomSurface?.latestAgentTurns;
+  const currentDrafts = useMemo<ChatDisplayMessage[]>(
+    () => turns && room.liveOverlays?.length ? liveDraftMessages(room.liveOverlays, draftReceiptsFor(room.liveOverlays, receipts), turns) : noLiveMessages,
+    [receipts, room.liveOverlays, turns],
   );
+  const liveMessages = useStable(currentDrafts, sameDraftSlots);
   const scope = useMemo(() => ({ store: createRoomTranscriptStore(), mounted: false }), [
     room.messageRecordScope, cacheViewerPubkey, decodedId,
   ]);
@@ -145,9 +154,9 @@ export function useChatWindowOwner({
   const transcriptArrivalStateRef = useRef(EMPTY_TRANSCRIPT_ARRIVAL_STATE);
   const transcriptArrivalObservation = useMemo(
     () => observeTranscriptArrivals(transcriptArrivalStateRef.current, {
-      surfaceId: decodedId, hydrated: Boolean(roomSurface), ids: arrivalMessages.flatMap(messageBoundaryIds),
+      surfaceId: decodedId, hydrated, ids: arrivalMessages.flatMap(messageBoundaryIds),
     }),
-    [arrivalMessages, decodedId, roomSurface],
+    [arrivalMessages, decodedId, hydrated],
   );
   useEffect(() => { transcriptArrivalStateRef.current = transcriptArrivalObservation.state; }, [transcriptArrivalObservation.state]);
 
@@ -175,16 +184,15 @@ export function useChatWindowOwner({
     ), [room.workspaceRoster, roomSurface?.members]),
     sameMessageRefMap,
   );
-  const speechMessageText = useStable(durableMessages.filter((m) => !m.isSystemNotice && !m.deleted).map((m) => m.text), sameElementRefs);
   const speechHints = useCallback(
     () => buildSpeechLexicon({
       roomName: resolvedChannelName, parentRoomName: roomSurface?.parent?.name,
       repositoryName: roomSurface?.repository?.name,
       memberNames: selectedMembers.map((m) => m.identity.displayName),
       memberHandles: selectedMembers.map((m) => m.identity.handle),
-      messages: speechMessageText,
+      messages: durableMessages.filter(message => !message.isSystemNotice && !message.deleted).map(message => message.text),
     }),
-    [resolvedChannelName, roomSurface?.parent?.name, roomSurface?.repository?.name, selectedMembers, speechMessageText],
+    [resolvedChannelName, roomSurface?.parent?.name, roomSurface?.repository?.name, selectedMembers, durableMessages],
   );
   const memberManagement = roomMemberManagementState({
     isDirectMessage, participantsHydrated, pickerRequested: room.participantPickerVisible,
@@ -198,15 +206,16 @@ export function useChatWindowOwner({
   const agentTurnMarkers = useMemo(() => roomSurface?.latestAgentTurns ?? [], [roomSurface?.latestAgentTurns]);
   const activeAgentTurns = useStable(useMemo(() => agentTurnMarkers.filter(isAgentTurnActive), [agentTurnMarkers]), sameElementRefs);
   const activeAgentTurn = activeAgentTurns[0];
+  const streamTurns = useStable(activeAgentTurns, sameStreamTurns);
 
   const visibleMessages = useMemo(
-    () => projectActiveTurnStream(unprojectedMessages, activeAgentTurns, isArchived).map((message) => {
+    () => projectActiveTurnStream(unprojectedMessages, streamTurns, isArchived).map((message) => {
       const id = message.relayId ?? message.id;
       if (optimisticDeletes[id]) return { ...message, text: 'Deleting message…', deleted: true, isSystemNotice: true, systemEvent: undefined };
       const reactions = optimisticReactions[id];
       return reactions ? { ...message, reactions } : message;
     }),
-    [activeAgentTurns, optimisticDeletes, optimisticReactions, isArchived, unprojectedMessages],
+    [streamTurns, optimisticDeletes, optimisticReactions, isArchived, unprojectedMessages],
   );
   const transcriptMessages = visibleMessages;
   const transcriptMessagesRef = useRef(transcriptMessages);
@@ -214,11 +223,12 @@ export function useChatWindowOwner({
   const chronologicalMessagesRef = useRef(visibleMessages);
   chronologicalMessagesRef.current = visibleMessages;
 
+  const knownAgents = useStable(useMemo(() => knownAgentPubkeysFor(roster.agentByPubkey), [roster.agentByPubkey]), sameStringSet);
   const continuedAttributionIds = useStable(
     useMemo(() => new Set(continuedSpeakerIds(visibleMessages.map((m) => ({
-      id: m.id, speaker: ledgerSpeakerKey(m, knownAgentPubkeysFor(roster.agentByPubkey)),
+      id: m.id, speaker: ledgerSpeakerKey(m, knownAgents),
       isMachine: m.isAgentActivity, hasReplyReference: Boolean(m.replyToId),
-    })))), [roster.agentByPubkey, visibleMessages]),
+    })))), [knownAgents, visibleMessages]),
     sameStringSet,
   );
   // An agent reply first shown at a page seam keeps its reference when the
@@ -231,9 +241,13 @@ export function useChatWindowOwner({
     for (const id of seamReplies) indexes.preceding.delete(id);
     return indexes;
   }, [combinedMessages, visibleMessages, seamReplies, store.status]);
-  const visibleMessageById = useStable(rawIndexes.byId, sameMessageRefMap);
-  const answerByMessageId = useStable(rawIndexes.answers, sameRecordValueMap);
-  const immediatelyPrecedingVisibleMessageById = useStable(rawIndexes.preceding, sameMessageRefMap);
+  const visibleMessageById = rawIndexes.byId;
+  const answerByMessageId = rawIndexes.answers;
+  const immediatelyPrecedingVisibleMessageById = rawIndexes.preceding;
+  const contentLists = useMemo(() => [durableRows, durableMessages, combinedMessages, foldedMessages, unprojectedMessages, visibleMessages],
+    [durableRows, durableMessages, combinedMessages, foldedMessages, unprojectedMessages, visibleMessages]);
+  useTranscriptContentEdits(contentEdits, transcriptStore, cacheViewerPubkey, contentLists, liveMessages, currentDrafts,
+    rawIndexes);
   const bylineOpeners = useStable(useMemo(() => transcriptBylineOpeners(visibleMessages), [visibleMessages]), sameStringSet);
   const { pendingCornerRequest, pendingTargetBranchProposal } = useMemo(
     () => derivePendingRequests(combinedMessages, roomRepository),
@@ -247,8 +261,8 @@ export function useChatWindowOwner({
   );
   const cornerHeaderSource = useCornerHeaderItem(isCorner ? (parentChannelId ?? undefined) : undefined, decodedId, isArchived, roomClient);
   const cornerAgentPubkey = useMemo(
-    () => resolveCornerViewAgentPubkey(unprojectedMessages, (pk) => roster.agentByPubkey.has(pk), roomSurface?.cornerOpenerAgentId),
-    [roster.agentByPubkey, roomSurface?.cornerOpenerAgentId, unprojectedMessages],
+    () => resolveCornerViewAgentPubkey(unprojectedMessages, (pk) => knownAgents.has(pk), roomSurface?.cornerOpenerAgentId),
+    [knownAgents, roomSurface?.cornerOpenerAgentId, unprojectedMessages],
   );
   const cornerOwnerDisplay = cornerAgentPubkey
     ? resolvePendingAgentDisplay(cornerAgentPubkey, roster.agentByPubkey.get(cornerAgentPubkey), participantsHydrated)
@@ -459,7 +473,7 @@ export function useChatWindowOwner({
   });
   const desktopScroll = useDesktopTranscriptScroll({
     ...sharedScrollProps, enabled: desktopTranscript,
-    newMessageHasObservedVisibility,
+    rowForKey: key => transcriptStore.getState().rowsById.get(key),
     observeVisibleTranscriptMessages,
   });
   const scrollController = desktopTranscript ? desktopScroll.controller : phoneScroll.controller;
@@ -476,6 +490,7 @@ export function useChatWindowOwner({
   const threadVisibility = useTitleBlockVisibility(threadLoaded, store.positions, {
     deferInitialLayout: transcriptMessages.length > 0,
     canShowInitialBlock: desktopTranscript ? undefined : canShowInitialPhoneBlock,
+    desktopViewport: desktopTranscript ? desktopScroll.viewport : undefined,
     isWebReaderScrolling: scrollController.isUserScrolling,
   });
   const { blockRef, onBlockLayout, collapsed } = threadVisibility;
@@ -560,9 +575,8 @@ export function useChatWindowOwner({
       ? store.retryOlder : undefined,
     newMessageBadgeCount, newestJumpDiscShown,
     followDesktopTail: desktopTranscript ? desktopScroll.followTail : undefined,
-    setDesktopScrollNode: desktopScroll.setScrollNode,
-    setDesktopContentNode: desktopScroll.setContentNode,
-    getDesktopRowRefCallback: desktopScroll.getRowRefCallback,
+    desktopWindow: desktopScroll.windowBindings,
+    desktopViewport: desktopScroll.viewport,
     handleDesktopScroll: desktopScroll.handleScroll,
     observeVisibleTranscriptMessages, handleOpenCode, handleOpenMessageSource,
     sourceLandingFlashMessageId, landAtNewestMessage, landAtOwnSend,

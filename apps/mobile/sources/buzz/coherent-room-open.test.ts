@@ -174,7 +174,7 @@ describe('coherent room open (R1)', () => {
     for (let i = 0; i < roomIds.length; i++) {
       const id = roomIds[i]!;
       const addr = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${id}` };
-      await registry.write(addr, makeRoomView([makeMessage(1, i + 1)], id), isRoomView, nextSurfaceStamp());
+      await registry.write(addr, makeRoomView([makeMessage(0, i + 1), makeMessage(1, i + 1)], id), isRoomView, nextSurfaceStamp());
     }
     setSpy.mockClear();
 
@@ -182,6 +182,7 @@ describe('coherent room open (R1)', () => {
     const evictedRoomId = roomIds[0]!;
     const evictedAddress = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: `/room/${evictedRoomId}` };
     expect(registry.peek(evictedAddress, isRoomView)).toBeNull();
+    expect(roomMessageRecord(scope, evictedRoomId, makeMessage(0, 1).id)).toBeUndefined();
 
     stops.push(observeRoomLiveState(registry, () => viewer));
 
@@ -218,7 +219,7 @@ describe('coherent room open (R1)', () => {
     // Folding the evicted room restores messages, turns, readCursor, and pendingAgentCommands in one pass.
     const restoredEvicted = await registry.read(evictedAddress, isRoomView);
     const folded = foldRoomDeltaJournal(scope, evictedRoomId, restoredEvicted!, 0);
-    expect(folded.messages.map((m) => m.id)).toEqual([makeMessage(1, 1).id, makeMessage(2, 1).id]);
+    expect(folded.messages.map((m) => m.id)).toEqual([makeMessage(0, 1).id, makeMessage(1, 1).id, makeMessage(2, 1).id]);
     expect(folded.latestAgentTurns[0]?.status).toBe('working');
     expect(folded.viewer.readCursor).toEqual(burstCursor);
     expect(folded.pendingAgentCommands).toEqual(burstCommands);

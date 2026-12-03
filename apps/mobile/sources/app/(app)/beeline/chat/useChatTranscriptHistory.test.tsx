@@ -1,4 +1,5 @@
 import React from 'react';
+import { useStore } from 'zustand';
 // @ts-expect-error No renderer declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -11,6 +12,7 @@ import { createTranscriptPositions } from '@/buzz/transcript-positions';
 const fixture = vi.hoisted(() => ({
   rows: [] as ChatDisplayMessage[],
   noop: () => {},
+  visits: null as { count: number } | null,
   storeOverrides: {} as Record<string, unknown>,
   cornerRecord: null as unknown,
 }));
@@ -20,14 +22,17 @@ vi.mock('expo-router', () => ({ router: { push: fixture.noop } }));
 vi.mock('expo-haptics', () => ({ notificationAsync: vi.fn(), NotificationFeedbackType: {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: fixture.noop }));
-vi.mock('@/buzz/room-store', () => ({ useRoomMessageRecords: () => [fixture.rows, []] }));
+vi.mock('@/sync/transport/live-connection', () => ({ sharedLiveConnection: () => ({ subscribeConnected: () => () => {} }) }));
+vi.mock('@/buzz/room-store', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/buzz/room-store')>();
+  return { ...actual, useRoomMessageRecords: (...args: Parameters<typeof actual.useRoomMessageRecords>) =>
+    fixture.visits ? actual.useRoomMessageRecords(...args) : [fixture.rows, []] };
+});
 
 vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/buzz/room-message-store')>();
   return {
     ...actual,
-    createTranscriptRowFolder: () => (messages: readonly ChatDisplayMessage[], firstNewMessageId: string | null | undefined) =>
-      actual.createTranscriptRowFolder()(messages),
     useRoomMessageStore: () => ({
       rows: [],
       status: 'idle',
@@ -62,7 +67,24 @@ vi.mock('@/buzz/room-view-presentation', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/buzz/room-view-presentation')>();
   return {
     ...actual,
-    createRoomMessageProjector: () => ({ project: () => fixture.rows, reset: fixture.noop }),
+    createRoomMessageProjector: () => {
+      if (!fixture.visits) return { project: () => fixture.rows, reset: fixture.noop };
+      const projector = actual.createRoomMessageProjector();
+      return { ...projector, project(...args: Parameters<typeof projector.project>) {
+        const rows = projector.project(...args);
+        for (const row of rows) {
+          const id = row.id;
+          Object.defineProperty(row, 'id', {
+            configurable: true,
+            get() {
+              if (fixture.visits) fixture.visits.count++;
+              return id;
+            },
+          });
+        }
+        return rows;
+      } };
+    },
   };
 });
 vi.mock('@/buzz/use-new-message-control', () => ({
@@ -183,15 +205,17 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  fixture.visits = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
   Object.assign(Platform, { OS: 'android' });
 });
 
 it.each([
-  ['web', 'empty'], ['web', 'short'], ['web', 'long'],
+  ['web', 'empty'], ['web', 'short'], ['web', 'long'], ['web', 'windowed'],
   ['android', 'empty'], ['android', 'short'], ['android', 'long'],
 ] as const)('thread-header-flash: %s opens a fresh %s thread with one visible title', (platform, length) => {
+  const long = length === 'long' || length === 'windowed';
   Object.assign(Platform, { OS: platform });
   const events = new Set<(event: Event) => void>();
   if (platform === 'web') vi.stubGlobal('window', {
@@ -216,7 +240,7 @@ it.each([
   let windowOwner!: ReturnType<typeof useChatWindowOwner>;
   let header!: ReturnType<typeof useChatWindowOwner>['threadHeader'];
   let scroll!: ReturnType<typeof useChatWindowOwner>['scrollController'];
-  function OpenThread({ room }: { room: ChatRoomOwner }) {
+  function OpenThread({ room, headMounted = true }: { room: ChatRoomOwner; headMounted?: boolean }) {
     const bindingsRef = React.useRef({} as never);
     windowOwner = useChatWindowOwner({ room, bindingsRef });
     header = windowOwner.threadHeader;
@@ -224,7 +248,7 @@ it.each([
     return <>
       <ThreadBar h={header.thread!} collapsed={header.collapsed} expanded={header.expandedBlock}
         expand={header.expand} openChat={fixture.noop} barRef={header.barRef} onBarLayout={header.onBarLayout} />
-      {header.titleBlock}
+      {headMounted && header.titleBlock}
     </>;
   }
   const viewport = { scrollTop: 0, getAttribute: () => 'chat-messages' };
@@ -244,6 +268,7 @@ it.each([
       };
     } });
   });
+  if (platform === 'web') windowOwner.desktopViewport.current = viewport as unknown as HTMLElement;
   type HeaderNode = { type: unknown; props: { testID?: string; opacity?: number } };
   const nodes = (id: string): HeaderNode[] => tree.root.findAll((node: HeaderNode) => typeof node.type === 'string' && node.props.testID === id);
   const visible = (id: string) => nodes(id).filter(node => node.props.opacity !== 0);
@@ -253,8 +278,8 @@ it.each([
   act(() => header.expand());
   expect(nodes('thread-header-overlay')).toHaveLength(0);
 
-  fixture.rows = Array.from({ length: length === 'long' ? 30 : length === 'short' ? 1 : 0 }, (_, index) => msg(index));
-  act(() => tree.update(<OpenThread room={loadedRoom} />));
+  fixture.rows = Array.from({ length: long ? 30 : length === 'short' ? 1 : 0 }, (_, index) => msg(index));
+  act(() => tree.update(<OpenThread room={loadedRoom} headMounted={length !== 'windowed'} />));
   act(() => header.onBarLayout());
   if (length !== 'empty') {
     expect(visible('thread-bar-title')).toHaveLength(1);
@@ -263,9 +288,9 @@ it.each([
     expect(nodes('thread-header-overlay')).toHaveLength(0);
     if (platform === 'android') {
       windowOwner.phoneListHeightRef.current = 600;
-      windowOwner.phoneContentHeightRef.current = length === 'long' ? 1100 : 600;
+      windowOwner.phoneContentHeightRef.current = long ? 1100 : 600;
       act(() => header.onTranscriptLayout?.());
-      if (length === 'long') {
+      if (long) {
         // FlashList reports onLoad at the old offset, then emits its landing scroll.
         expect(visible('thread-bar-title')).toHaveLength(1);
         expect(visible('thread-title-block')).toHaveLength(0);
@@ -276,15 +301,15 @@ it.each([
         }, false));
       }
     } else {
-      if (length === 'long') { blockTop -= 500; viewport.scrollTop = 500; }
+      if (long) { blockTop -= 500; viewport.scrollTop = 500; }
       act(() => header.onTranscriptLayout?.());
     }
   }
-  expect(visible('thread-bar-title')).toHaveLength(length === 'long' ? 1 : 0);
-  expect(visible('thread-title-block')).toHaveLength(length === 'long' ? 0 : 1);
+  expect(visible('thread-bar-title')).toHaveLength(long ? 1 : 0);
+  expect(visible('thread-title-block')).toHaveLength(long ? 0 : 1);
   expect(nodes('thread-header-overlay')).toHaveLength(0);
 
-  if (platform === 'web' && length === 'long') {
+  if (platform === 'web' && long) {
     const scrollTo = (top: number) => act(() => {
       viewport.scrollTop = top;
       for (const listener of events) listener({ target: viewport } as unknown as Event);
@@ -298,10 +323,19 @@ it.each([
     scrollTo(550);
     expect(nodes('thread-header-overlay')).toHaveLength(0);
   }
-  if (length === 'long') {
+  if (long) {
     act(() => header.expand());
     expect(nodes('thread-header-overlay')).toHaveLength(1);
     expect(visible('thread-bar-title')).toHaveLength(0);
+    expect(visible('thread-title-block')).toHaveLength(1);
+  }
+  if (length === 'windowed') {
+    viewport.scrollTop = 0;
+    blockTop = 66;
+    act(() => tree.update(<OpenThread room={loadedRoom} />));
+    act(() => header.onBarLayout());
+    expect(visible('thread-bar-title')).toHaveLength(0);
+    expect(nodes('thread-header-overlay')).toHaveLength(0);
     expect(visible('thread-title-block')).toHaveLength(1);
   }
   act(() => tree.unmount());
@@ -433,5 +467,97 @@ it('folds adjacent system messages across a read boundary', async () => {
   const nextVisit = folder(input);
   expect(nextVisit.rows.map((r) => r.id)).toEqual(['p1']);
   expect(nextVisit.rows[0]!.foldedIds).toEqual(['p1', 'p2', 'p3']);
+  expect(actual.createTranscriptRowFolder()(input)).toBe(nextVisit);
+  const separator = msg(4);
+  const rows = [...input, separator, pill('p5', 5), pill('p6', 6)];
+  const before = folder(rows);
+  const edited = [...rows.slice(0, -1), pill('changed', 7)];
+  const after = folder(edited);
+  expect(after).toEqual(actual.foldTranscriptRows(edited));
+  expect(after.rows[0]).toBe(before.rows[0]);
   expect(createTranscriptRowFolder).toBeDefined();
+});
+
+it.each([32, 4096])('edits a history row and advances a live tool without walking history (%i rows)', async count => {
+  const { roomTurns, useRoomTurnRecords, writeRoomMessage, writeRoomTurn } = await import('@/buzz/room-store');
+  const scope = JSON.stringify(['relay', 'viewer']);
+  const id = 'edit-' + count;
+  const author = { pubkey: 'person', kind: 'human' as const, name: 'Person' };
+  const history = Array.from({ length: count }, (_, index) => ({
+    id: String(index), text: 'before', createdAt: index, author, presentation: 'message' as const,
+    ...(index === count / 2 ? { reply: { channelId: id, eventId: '0', rootId: '0' } } : {}),
+  }));
+  fixture.visits = { count: 0 };
+  fixture.storeOverrides = { rows: history };
+  const turn = { agentPubkey: 'agent', requestId: 'turn', status: 'working' as const, startedAt: count, createdAt: count };
+  const draft = { kind: 'draft' as const, key: 'draft', stableId: 'draft', agentPubkey: 'agent', requestId: 'turn',
+    closed: false, createdAt: count, activeTool: { kind: 'read' as const, id: 'a', progress: 1 } };
+  let room: ChatRoomOwner = { ...makeRoom(id), messageRecordScope: scope, serverTailRows: history.slice(-1), liveOverlays: [draft],
+    roomSurface: { room: { id }, messages: [], members: [], latestAgentTurns: [turn], pendingAgentCommands: [],
+      viewer: { permissions: { send: true } } } as unknown as ChatRoomOwner['roomSurface'] };
+  writeRoomTurn(scope, id, turn);
+  let win!: ReturnType<typeof useChatWindowOwner>;
+  let turns!: ReturnType<typeof useRoomTurnRecords>;
+  function Chat() {
+    turns = useRoomTurnRecords(scope, id);
+    win = useChatWindowOwner({ room, bindingsRef: React.useRef({} as any) });
+    return <Output store={win.transcriptStore} />;
+  }
+  function Output({ store }: { store: typeof win.transcriptStore }) {
+    const text = useStore(store, state => state.rowsById.get(String(count / 2))?.text);
+    const progress = useStore(store, state => state.rowsById.get('active-turn-stream:agent:turn')?.activeTool?.progress);
+    return <span>{text} {progress}</span>;
+  }
+  let tree: any;
+  await act(async () => { tree = create(<Chat />); });
+  try {
+    const turnSnapshot = turns;
+    const ids = win.transcriptStore.getState().orderedIds;
+    const index = count / 2;
+    const original = history[index]!;
+    fixture.visits.count = 0;
+    await act(async () => writeRoomMessage(scope, id, { ...original, text: 'go' }));
+    expect(win.transcriptMessages[index]?.text).toBe('go');
+    expect(win.visibleMessageById.get(original.id)?.text).toBe('go');
+    expect(win.answerByMessageId.get('0')?.decision).toBe('open');
+    expect(win.immediatelyPrecedingVisibleMessageById.get(String(index + 1))?.text).toBe('go');
+    expect(win.transcriptStore.getState().rowsById.get(original.id)?.text).toBe('go');
+    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
+    expect(turns).toBe(turnSnapshot);
+    expect(tree.root.findByType('span').children.join('')).toBe('go 1');
+    expect(fixture.visits.count).toBeLessThanOrEqual(16);
+    fixture.visits.count = 0;
+    room = { ...room, liveOverlays: [{ ...draft, activeTool: { ...draft.activeTool, progress: 2 } }] };
+    await act(async () => tree.update(<Chat />));
+    expect(tree.root.findByType('span').children.join('')).toBe('go 2');
+    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
+    expect(turns).toBe(turnSnapshot);
+    expect(fixture.visits.count).toBeLessThanOrEqual(16);
+    const tail = { ...history[count - 1]!, text: 'tail edit' };
+    fixture.visits.count = 0;
+    await act(async () => {
+      writeRoomMessage(scope, id, tail);
+      room = { ...room, serverTailRows: [tail] };
+      tree.update(<Chat />);
+    });
+    expect(win.visibleMessageById.get(tail.id)?.text).toBe('tail edit');
+    expect(turns).toBe(turnSnapshot);
+    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
+    expect(fixture.visits.count).toBeLessThanOrEqual(16);
+    const heartbeat = { ...turn, createdAt: count + 1, version: 2 };
+    fixture.visits.count = 0;
+    await act(async () => {
+      writeRoomTurn(scope, id, heartbeat);
+      room = { ...room, roomSurface: { ...room.roomSurface!, latestAgentTurns: [heartbeat] } };
+      tree.update(<Chat />);
+    });
+    expect(roomTurns(scope, id)[0]).toMatchObject(heartbeat);
+    expect(turns).toBe(turnSnapshot);
+    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
+    expect(fixture.visits.count).toBeLessThanOrEqual(16);
+    const complete = { ...heartbeat, status: 'complete' as const, version: 3 };
+    await act(async () => writeRoomTurn(scope, id, complete));
+    expect(turns).not.toBe(turnSnapshot);
+    expect(turns[0]).toMatchObject(complete);
+  } finally { act(() => tree.unmount()); }
 });

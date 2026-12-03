@@ -8,8 +8,8 @@
       "ToolLedgerLineRow",
       "ToolRunGroupRow",
       "TurnStepsLine",
+      "buildInspector",
       "footer",
-      "inspector",
       "leaf"
     ],
     "components/buzz/AgentApprovalCard.tsx": [

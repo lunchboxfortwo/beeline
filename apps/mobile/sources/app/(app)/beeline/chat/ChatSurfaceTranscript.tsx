@@ -1,5 +1,6 @@
+import { DesktopTranscriptWindow, type DesktopWindowBindings } from '@/buzz/desktop-transcript-window';
 import { useStore } from 'zustand';
-import { memo, useCallback, useLayoutEffect, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import type { ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -18,15 +19,13 @@ import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 type Props = {
   keyboardOffset?: number;
   desktopTranscript: boolean;
-  followDesktopTail?: () => void;
-  setDesktopScrollNode: (node: HTMLElement | null) => void;
+  desktopWindow: DesktopWindowBindings;
+  desktopViewport: RefObject<HTMLElement | null>;
   handleDesktopScroll: (event: { currentTarget: HTMLElement; }) => void;
   scrollController: TranscriptScrollController<ChatDisplayMessage>;
-  setDesktopContentNode: (node: HTMLElement | null) => void;
   hasTranscriptMessages: boolean;
   emptyLedger: ReactElement | null;
   transcriptHistoryLine: ReactNode;
-  getDesktopRowRefCallback: (id: string) => (node: HTMLElement | null) => void;
   renderItem: ({ item }: { item: ChatDisplayMessage }) => ReactElement;
   transcriptForwardLine: ReactNode;
   transcriptStore: import('@/buzz/room-transcript-store').RoomTranscriptStore;
@@ -55,40 +54,35 @@ type Props = {
   onLeadBlockLayout?: () => void;
 };
 
-const DesktopRow = memo(function DesktopRow({ transcriptStore, rowId, renderItem, getDesktopRowRefCallback }:
-  Pick<Props, 'transcriptStore' | 'renderItem' | 'getDesktopRowRefCallback'> & { rowId: string }) {
+const DesktopRow = memo(function DesktopRow({ transcriptStore, rowId, renderItem }:
+  Pick<Props, 'transcriptStore' | 'renderItem'> & { rowId: string }) {
   const row = useStore(transcriptStore, state => state.rowsById.get(rowId));
   if (!row) return null;
   return (
-    <YStack data-row-id={row.id} ref={getDesktopRowRefCallback(row.id) as never}>
+    <YStack data-row-id={rowId}>
       {renderItem({ item: row })}
     </YStack>
   );
 });
 
-function DesktopRows({ followDesktopTail, onLeadBlockLayout, ...props }:
-  Pick<Props, 'transcriptStore' | 'renderItem' | 'getDesktopRowRefCallback' | 'followDesktopTail' | 'onLeadBlockLayout'>) {
+function DesktopRows({ desktopWindow, onLeadBlockLayout, before, after, ...props }: Pick<Props,
+  'transcriptStore' | 'renderItem' | 'desktopWindow' | 'onLeadBlockLayout'> & { before: ReactNode; after: ReactNode }) {
   const ids = useStore(props.transcriptStore, state => state.orderedIds);
-  useLayoutEffect(() => {
-    if (!ids.length) return;
-    followDesktopTail?.();
-    onLeadBlockLayout?.();
-  }, [ids, followDesktopTail, onLeadBlockLayout]);
-  return ids.map(id => <DesktopRow key={id} rowId={id} {...props} />);
+  return <DesktopTranscriptWindow ids={ids} bindings={desktopWindow} before={before} after={after}
+    onLayout={onLeadBlockLayout}
+    render={id => <DesktopRow key={id} rowId={id} {...props} />} />;
 }
 
 export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   keyboardOffset,
   desktopTranscript,
-  followDesktopTail,
-  setDesktopScrollNode,
+  desktopWindow,
+  desktopViewport,
   handleDesktopScroll,
   scrollController,
-  setDesktopContentNode,
   hasTranscriptMessages,
   emptyLedger,
   transcriptHistoryLine,
-  getDesktopRowRefCallback,
   renderItem,
   transcriptForwardLine,
   transcriptStore,
@@ -162,10 +156,10 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   return (<YStack flex={1} position="relative"
     {...(!native && { onScrollEndCapture: scrollController.userScrollEnded })}>
               {desktopTranscript ? (
-                // Keep selectable DOM rows mounted across desktop transcript updates.
                 <DesktopScroll
+                  data-desktop-transcript=""
                   testID="chat-messages"
-                  ref={setDesktopScrollNode as never}
+                  ref={desktopViewport as never}
                   {...{
                     onScroll: handleDesktopScroll,
                     onMouseDownCapture: (event: React.MouseEvent<HTMLElement>) => beginDesktopScrollbarDrag(event, scrollController),
@@ -187,22 +181,21 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   }}
                 >
                   <YStack
-                    ref={setDesktopContentNode as never}
-                    padding="4"
+                    paddingHorizontal="4"
+                    paddingVertical={hasTranscriptMessages ? 0 : "4"}
                     width="100%"
                     maxWidth={720}
                     alignSelf="center"
                     flexGrow={1}
                     justifyContent={leadBlock ? "flex-start" : "flex-end"}
                   >
-                    {leadBlock}
+                    {!hasTranscriptMessages && leadBlock}
                     {emptyLedger}
                     {hasTranscriptMessages && (
-                      <>
-                        {transcriptHistoryLine}
-                        <DesktopRows followDesktopTail={followDesktopTail} onLeadBlockLayout={onLeadBlockLayout} transcriptStore={transcriptStore} renderItem={renderItem} getDesktopRowRefCallback={getDesktopRowRefCallback} />
-                        {desktopExperience ? transcriptForwardLine : footer}
-                      </>
+                      <DesktopRows desktopWindow={desktopWindow} transcriptStore={transcriptStore}
+                        renderItem={renderItem} onLeadBlockLayout={onLeadBlockLayout}
+                        before={<YStack paddingTop="4">{leadBlock}{transcriptHistoryLine}</YStack>}
+                        after={<YStack paddingBottom="4">{desktopExperience ? transcriptForwardLine : footer}</YStack>} />
                     )}
                   </YStack>
                 </DesktopScroll>

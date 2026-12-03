@@ -292,6 +292,7 @@ export function buildMessageIndexes(
     if (m.relayId) byId.set(m.relayId, m);
   }
   const answers = new Map<string, { decision: 'open' | 'cancel' | null; handle: string }>();
+  const answerSources = new Map<string, string>();
   const preceding = new Map<string, ChatDisplayMessage>();
   let previous: ChatDisplayMessage | undefined;
   for (const message of combinedMessages) {
@@ -303,13 +304,14 @@ export function buildMessageIndexes(
     const m = visibleMessages[i]!;
     const id = m.authorIdentity;
     if (id?.kind === 'human' && m.replyToId && !answers.has(m.replyToId)) {
+      answerSources.set(m.replyToId, m.id);
       answers.set(m.replyToId, {
         decision: cornerProposalDecision(m.text),
         handle: (id.handle || id.name).replace(/^@/, ''),
       });
     }
   }
-  return { byId, answers, preceding };
+  return { byId, answers, answerSources, preceding };
 }
 
 export function derivePendingRequests(

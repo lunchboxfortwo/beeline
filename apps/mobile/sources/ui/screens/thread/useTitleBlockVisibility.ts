@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Platform, type View } from 'react-native';
 
 /** The phone transcript's position store: an inverted list, so offset 0 is the newest message. */
@@ -35,10 +35,12 @@ export function headerRevealAfterScroll(revealed: boolean, from: number | null, 
 export function useTitleBlockVisibility(enabled: boolean, positions?: TranscriptPositions, {
     deferInitialLayout = false,
     canShowInitialBlock,
+    desktopViewport,
     isWebReaderScrolling,
 }: {
     deferInitialLayout?: boolean;
     canShowInitialBlock?: () => boolean;
+    desktopViewport?: RefObject<HTMLElement | null>;
     isWebReaderScrolling?: () => boolean;
 } = {}) {
     const blockRef = useRef<View | null>(null);
@@ -87,11 +89,16 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
         const block = blockRef.current;
         const webBlock = block as unknown as HTMLElement | null;
         const webBar = bar as unknown as HTMLElement | null;
-        const viewport = Platform.OS === 'web' && webBlock?.closest?.<HTMLElement>('[data-testid="chat-messages"]');
-        if (viewport && webBlock && webBar?.getBoundingClientRect) {
+        const viewport = Platform.OS === 'web' && (desktopViewport?.current ?? webBlock?.closest?.<HTMLElement>('[data-testid="chat-messages"]'));
+        if (viewport && webBar?.getBoundingClientRect) {
+            if (turn.current === null) turn.current = -viewport.scrollTop;
+            // The virtual window can land at the tail without mounting its first item.
+            if (!webBlock) {
+                if (hasTranscriptLayout.current) setAway(true);
+                return;
+            }
             const gap = webBlock.getBoundingClientRect().bottom - webBar.getBoundingClientRect().bottom;
             collapseAt.current = viewport.scrollTop + gap;
-            if (turn.current === null) turn.current = -viewport.scrollTop;
             setAway(gap <= 0);
             return;
         }
@@ -108,7 +115,7 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
                 setAway(gap <= 0);
             });
         });
-    }, [canShowInitialBlock, deferInitialLayout, enabled, positions, setAway]);
+    }, [canShowInitialBlock, deferInitialLayout, desktopViewport, enabled, positions, setAway]);
 
     const onTranscriptLayout = useCallback(() => {
         if (!enabled) return;
@@ -153,11 +160,11 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
         }
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
             const onWindowScroll = (event: Event) => {
-                // The desktop transcript is a plain scroll view with the newest
-                // message at its foot; it does not feed the position store.
                 const node = event.target as HTMLElement | null;
-                if (collapseAt.current !== null && !positions?.getSnapshot().metrics && node?.getAttribute?.('data-testid') === 'chat-messages') {
-                    setAway(node.scrollTop >= collapseAt.current);
+                if (node?.getAttribute?.('data-testid') === 'chat-messages' &&
+                    (!desktopViewport || desktopViewport.current === node) && !positions?.getSnapshot().metrics &&
+                    (collapseAt.current !== null || (desktopViewport && hasTranscriptLayout.current))) {
+                    setAway(collapseAt.current === null || node.scrollTop >= collapseAt.current);
                     // Landing and anchor corrections move the viewport without a reader gesture.
                     if (isWebReaderScrolling?.() === false) turn.current = -node.scrollTop;
                     else observeDistance(-node.scrollTop);
@@ -167,11 +174,11 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
             stops.push(() => window.removeEventListener('scroll', onWindowScroll, true));
         }
         return () => stops.forEach((stop) => stop());
-    }, [enabled, isWebReaderScrolling, measure, observeDistance, positions, setAway]);
+    }, [desktopViewport, enabled, isWebReaderScrolling, measure, observeDistance, positions, setAway]);
 
     const expand = useCallback(() => {
-        if (enabled && collapseAt.current !== null) reveal(true);
-    }, [enabled, reveal]);
+        if (enabled && (collapseAt.current !== null || (desktopViewport && hasTranscriptLayout.current))) reveal(true);
+    }, [desktopViewport, enabled, reveal]);
 
     return {
         blockRef, barRef, onBlockLayout: measure, onBarLayout: measure, onTranscriptLayout, expand,

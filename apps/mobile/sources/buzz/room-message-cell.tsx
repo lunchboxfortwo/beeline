@@ -273,15 +273,19 @@ function cardAgentPubkey(item: ChatDisplayMessage): string | undefined {
   );
 }
 
+const mentionKeys = new WeakMap<ChatDisplayMessage, { participants: RoomRosterSources['participants']; key: string }>();
+
 /** Handles this row's text, mentions, or command recipient actually resolve. */
 function mentionHandleKey(
   item: ChatDisplayMessage,
   participants: readonly { pubkey: string; handle: string }[],
 ): string {
+  const cached = mentionKeys.get(item);
+  if (cached?.participants === participants) return cached.key;
   const wanted = new Set(item.mentionPubkeys ?? []);
   if (item.agentCommand?.recipient.id) wanted.add(item.agentCommand.recipient.id);
   const text = item.text.toLocaleLowerCase();
-  return participants
+  const key = participants
     .filter(
       (participant) =>
         wanted.has(participant.pubkey) ||
@@ -291,6 +295,8 @@ function mentionHandleKey(
     .map((participant) => `${participant.pubkey}\0${participant.handle}`)
     .sort()
     .join('\n');
+  mentionKeys.set(item, { participants, key });
+  return key;
 }
 
 /**

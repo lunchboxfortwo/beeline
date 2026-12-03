@@ -475,7 +475,16 @@ export function useChatComposerOwner({
   );
   const presentationForMessage = useCallback(
     (item: ChatDisplayMessage) => buildMessagePresentation(item, room, win, failureGroups, cornerProposalAction),
-    [cornerProposalAction, failureGroups, room, win],
+    // Only fields consumed by buildMessagePresentation invalidate mounted cells.
+    [cornerProposalAction, failureGroups, room.roomRepository?.targetBranch, room.outbox.failedIds, room.outbox.states,
+      room.isDesktop, room.isArchived, room.isDirectMessage, room.isCorner,
+      room.isReadOnlyDirectMessage, room.viewerIsAgent, room.canManageWorkspace, room.hintMessageIds,
+      room.permissionActionId, room.grantActionId, room.choiceActionId, room.connectorOfferActionId,
+      room.appSignInActionId, room.targetBranchActionId, room.targetBranchNotice, room.channelReferenceKey,
+      win.bylineOpeners, win.answerByMessageId, win.participantsHydrated, win.personProfileByPubkey,
+      win.agentByPubkey, win.agentProfileModelByPubkey, win.speakerRoleByPubkey, win.roomParticipants,
+      win.visibleMessageById,
+    ],
   );
   const pendingMessageContext = useCallback(
     (item: ChatDisplayMessage) => buildPendingMessageContext(item, visibleMessages, knownAgentPubkeys),
