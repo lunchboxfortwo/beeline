@@ -12,7 +12,7 @@ export function textTagsAgent(text: string, handle: string, pubkey: string): boo
 }
 
 /**
- * The `@handle ` a reply to an agent writes into the composer. It stays
+ * The `@handle ` a reply writes into the composer. It stays
  * "untouched" while the composer text equals exactly what was written; only an
  * untouched prefill may be replaced, so typed text is never overwritten.
  */
@@ -27,9 +27,9 @@ export type ReplyPrefillPlan =
   | { readonly kind: 'fill'; readonly text: string; readonly prefill: ReplyPrefill | null };
 
 /**
- * Start a reply to an agent with its handle. An empty composer or an untouched
+ * Start a reply with the author's handle. An empty composer or an untouched
  * prefill becomes `@handle `; a started draft keeps every word and gains the
- * handle in front, unless it already tags that agent.
+ * handle in front, unless it already tags that author.
  */
 export function planReplyPrefill(input: {
   readonly draft: string;

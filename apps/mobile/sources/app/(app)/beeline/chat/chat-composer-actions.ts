@@ -20,6 +20,7 @@ import {
   type ReplyPrefill,
   type ReplyPrefillPlan,
 } from '@/buzz/message-reply';
+import { fallbackMemberHandle } from '@/buzz/member-display';
 import { planComposerFill, type ComposerMention } from '@/buzz/composer-fill';
 import { focusComposerSelection } from '@/buzz/composer-selection';
 import {
@@ -78,7 +79,10 @@ export type ChatComposerActionState = {
   openNewThread: (roomId: string) => Promise<unknown>;
   focusComposer: () => void;
   replaceInputText: (text: string, selection?: React.SetStateAction<InputSelection>) => void;
-  applyComposerPrefill: (plan: ReplyPrefillPlan, agent: { handle: string; pubkey: string }) => void;
+  applyComposerPrefill: (
+    plan: ReplyPrefillPlan,
+    author: { handle: string; pubkey: string; isAgent: boolean },
+  ) => void;
   replacePendingAttachments: ReplacePendingAttachments;
   handleSend: (shortcut?: MessageShortcut, dictated?: DictatedSend) => Promise<boolean | undefined>;
   setReplyTarget: Setter<MessageReplyTarget | null>;
@@ -376,7 +380,14 @@ export function createChatComposerActions(ref: React.MutableRefObject<ChatCompos
       );
       if (!target) return;
       s.setReplyTarget(target);
-      if (target.isAgent && target.authorHandle && target.authorPubkey) {
+      // Tag the author so the reply notifies them. Skip your own messages and
+      // authors with no real handle (the fallback name is not a member tag).
+      if (
+        !message.isUser &&
+        target.authorHandle &&
+        target.authorPubkey &&
+        target.authorHandle !== fallbackMemberHandle(target.authorPubkey)
+      ) {
         s.applyComposerPrefill(
           planReplyPrefill({
             draft: s.inputTextRef.current,
@@ -385,7 +396,7 @@ export function createChatComposerActions(ref: React.MutableRefObject<ChatCompos
             pubkey: target.authorPubkey,
             sourceMessageId: target.messageId,
           }),
-          { handle: target.authorHandle, pubkey: target.authorPubkey },
+          { handle: target.authorHandle, pubkey: target.authorPubkey, isAgent: target.isAgent },
         );
       }
       s.composerInput.setDismissedMentionKey(null);

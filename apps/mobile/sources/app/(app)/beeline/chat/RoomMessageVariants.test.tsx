@@ -368,35 +368,38 @@ it.each([
     reference: { channelId: stored.room_id, eventId: stored.id, rootId: stored.id },
   }));
   expect(prefill).toHaveBeenCalledWith(expect.objectContaining({ kind: 'fill', text: '@sample.artist ' }),
-    { handle: 'sample.artist', pubkey: stored.author_id });
+    { handle: 'sample.artist', pubkey: stored.author_id, isAgent: true });
   expect(focus).toHaveBeenCalledOnce();
   expect(onAnswer).not.toHaveBeenCalled();
 });
-it('swipe-reply to an agent tags it, swaps the tag for another agent, and keeps a typed draft', () => {
-  const agents = [
+it('swipe-reply tags an agent or a person, swaps the tag, keeps a typed draft, and skips your own message', () => {
+  const authors = [
     syntheticImageChoice.card.agent,
     { ...syntheticImageChoice.card.agent, pubkey: 'd'.repeat(64), name: 'Other Agent', handle: 'other.agent' },
+    { pubkey: 'c'.repeat(64), kind: 'human', name: 'Sample Person', handle: 'sample.person' },
+    { pubkey: VIEWER, kind: 'human', name: 'Viewer', handle: 'viewer' },
   ];
-  const rows = agents.map((author, index) => {
-    const id = (index ? 'f' : 'e').repeat(64);
+  const rows = authors.map((author, index) => {
+    const id = String(index + 1).repeat(64);
     return displayRoomMessage(readRoomViewMessage({
-      id, text: `Agent message ${index}`, createdAt: 1 + index, presentation: 'message', author,
+      id, text: `Message ${index}`, createdAt: 1 + index, presentation: 'message', author,
       reference: { channelId: syntheticImageChoice.room_id, eventId: id, rootId: id },
     })!, VIEWER);
   });
   const inputTextRef = { current: '' };
   const composerPrefillRef = { current: null as ReplyPrefill | null };
+  const installReply = vi.fn();
   // Mirrors the composer owner: a fill writes the text and remembers the prefill.
   const applyComposerPrefill = (plan: ReplyPrefillPlan) => {
     if (plan.kind === 'keep') return;
     composerPrefillRef.current = plan.prefill;
     inputTextRef.current = plan.text;
   };
-  function Fixture() {
+  function Fixture({ row }: { row: ChatDisplayMessage }) {
     const inputs = {
       ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((key) => [key, vi.fn()])),
       agentByPubkey: new Map(), personProfileByPubkey: new Map(), chronologicalMessagesRef: { current: rows },
-      decodedId: syntheticImageChoice.room_id, setReplyTarget: vi.fn(), applyComposerPrefill, inputTextRef, composerPrefillRef,
+      decodedId: syntheticImageChoice.room_id, setReplyTarget: installReply, applyComposerPrefill, inputTextRef, composerPrefillRef,
     };
     const { beginReply } = useTestMessageActions(inputs);
     const args = {
@@ -406,23 +409,33 @@ it('swipe-reply to an agent tags it, swaps the tag for another agent, and keeps 
       outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(), visibleMessages: rows,
     };
     const { renderItem: render } = useTestTranscriptRenderer(args);
-    return <>{rows.map(row => <React.Fragment key={row.id}>{render({ item: row })}</React.Fragment>)}</>;
+    return render({ item: row });
   }
   vi.stubGlobal('requestAnimationFrame', () => 0);
-  act(() => { renderer = create(<Fixture />); });
+  act(() => { renderer = create(<Fixture row={rows[0]!} />); });
   const swipeOn = (index: number) => {
-    const swipe = vi.mocked(TranscriptSwipeable).mock.calls.map(call => call[0]).filter(props => props.enabled).at(index - rows.length)!;
+    act(() => renderer.update(<Fixture row={rows[index]!} />));
+    const swipe = vi.mocked(TranscriptSwipeable).mock.calls.at(-1)![0];
+    expect(swipe.enabled).toBe(true);
     act(() => swipe.onSwipeableWillOpen!('left'));
   };
   swipeOn(0);
   expect(inputTextRef.current).toBe('@sample.artist ');
   swipeOn(1);
   expect(inputTextRef.current).toBe('@other.agent ');
+  swipeOn(2);
+  expect(inputTextRef.current).toBe('@sample.person ');
   inputTextRef.current = 'typed words';
   swipeOn(0);
   expect(inputTextRef.current).toBe('@sample.artist typed words');
   swipeOn(0);
   expect(inputTextRef.current).toBe('@sample.artist typed words');
+  inputTextRef.current = '';
+  composerPrefillRef.current = null;
+  installReply.mockClear();
+  swipeOn(3);
+  expect(installReply).toHaveBeenCalledWith(expect.objectContaining({ authorPubkey: VIEWER }));
+  expect(inputTextRef.current).toBe('');
 });
 it.each([
   { kind: 'attachment', allowed: true },

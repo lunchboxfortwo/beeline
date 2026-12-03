@@ -248,15 +248,15 @@ export function useChatComposerOwner({
     scheduleAnimationFrame(() => focusComposerSelection(composerRef.current, selection, Platform.OS));
   }, [composerMounted, decodedId]);
 
-  // Reply prefill: a reply to an agent starts the composer with its tag.
+  // Reply prefill: a reply starts the composer with the author's tag.
   const composerPrefillRef = useRef<ReplyPrefill | null>(null);
   const applyComposerPrefill = useCallback(
-    (plan: ReplyPrefillPlan, agent: { handle: string; pubkey: string }) => {
+    (plan: ReplyPrefillPlan, author: { handle: string; pubkey: string; isAgent: boolean }) => {
       if (plan.kind === 'keep') return;
       composerPrefillRef.current = plan.prefill;
-      const handle = agent.handle.replace(/^@/, '');
-      selectedAgentMentionsRef.current.set(handle, agent.pubkey);
-      selectedMentionsRef.current.set(handle, agent.pubkey);
+      const handle = author.handle.replace(/^@/, '');
+      if (author.isAgent) selectedAgentMentionsRef.current.set(handle, author.pubkey);
+      selectedMentionsRef.current.set(handle, author.pubkey);
       replaceInputText(plan.text, { start: plan.text.length, end: plan.text.length });
     },
     [replaceInputText],
