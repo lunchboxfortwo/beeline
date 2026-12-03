@@ -13,7 +13,13 @@ import {
   pickedPhotoAttachments,
   type PickedChatAttachment,
 } from '@/buzz/chat-attachment';
-import { beginReplyTarget, type MessageReplyTarget } from '@/buzz/message-reply';
+import {
+  beginReplyTarget,
+  planReplyPrefill,
+  type MessageReplyTarget,
+  type ReplyPrefill,
+  type ReplyPrefillPlan,
+} from '@/buzz/message-reply';
 import { planComposerFill, type ComposerMention } from '@/buzz/composer-fill';
 import { focusComposerSelection } from '@/buzz/composer-selection';
 import {
@@ -67,10 +73,12 @@ export type ChatComposerActionState = {
   selectedMentionsRef: React.MutableRefObject<Map<string, string>>;
   sendInFlightRef: React.MutableRefObject<boolean>;
   pendingAttachmentsLength: number;
+  composerPrefillRef: React.MutableRefObject<ReplyPrefill | null>;
   sending: boolean;
   openNewThread: (roomId: string) => Promise<unknown>;
   focusComposer: () => void;
   replaceInputText: (text: string, selection?: React.SetStateAction<InputSelection>) => void;
+  applyComposerPrefill: (plan: ReplyPrefillPlan, agent: { handle: string; pubkey: string }) => void;
   replacePendingAttachments: ReplacePendingAttachments;
   handleSend: (shortcut?: MessageShortcut, dictated?: DictatedSend) => Promise<boolean | undefined>;
   setReplyTarget: Setter<MessageReplyTarget | null>;
@@ -368,6 +376,18 @@ export function createChatComposerActions(ref: React.MutableRefObject<ChatCompos
       );
       if (!target) return;
       s.setReplyTarget(target);
+      if (target.isAgent && target.authorHandle && target.authorPubkey) {
+        s.applyComposerPrefill(
+          planReplyPrefill({
+            draft: s.inputTextRef.current,
+            prefill: s.composerPrefillRef.current,
+            handle: target.authorHandle,
+            pubkey: target.authorPubkey,
+            sourceMessageId: target.messageId,
+          }),
+          { handle: target.authorHandle, pubkey: target.authorPubkey },
+        );
+      }
       s.composerInput.setDismissedMentionKey(null);
       void Haptics.selectionAsync();
       s.focusComposer();

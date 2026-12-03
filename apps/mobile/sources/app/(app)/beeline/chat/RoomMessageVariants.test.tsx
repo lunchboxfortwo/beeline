@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ChoiceCardView } from '@beeline/api-contract/phone';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import type { ReplyPrefill, ReplyPrefillPlan } from '@/buzz/message-reply';
 import { TranscriptCardChoicePlate } from '@/components/buzz/ChoicePlate';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' }));
@@ -366,9 +367,62 @@ it.each([
     messageId: stored.id, authorPubkey: stored.author_id, authorHandle: 'sample.artist', isAgent: true,
     reference: { channelId: stored.room_id, eventId: stored.id, rootId: stored.id },
   }));
-  expect(prefill).not.toHaveBeenCalled();
+  expect(prefill).toHaveBeenCalledWith(expect.objectContaining({ kind: 'fill', text: '@sample.artist ' }),
+    { handle: 'sample.artist', pubkey: stored.author_id });
   expect(focus).toHaveBeenCalledOnce();
   expect(onAnswer).not.toHaveBeenCalled();
+});
+it('swipe-reply to an agent tags it, swaps the tag for another agent, and keeps a typed draft', () => {
+  const agents = [
+    syntheticImageChoice.card.agent,
+    { ...syntheticImageChoice.card.agent, pubkey: 'd'.repeat(64), name: 'Other Agent', handle: 'other.agent' },
+  ];
+  const rows = agents.map((author, index) => {
+    const id = (index ? 'f' : 'e').repeat(64);
+    return displayRoomMessage(readRoomViewMessage({
+      id, text: `Agent message ${index}`, createdAt: 1 + index, presentation: 'message', author,
+      reference: { channelId: syntheticImageChoice.room_id, eventId: id, rootId: id },
+    })!, VIEWER);
+  });
+  const inputTextRef = { current: '' };
+  const composerPrefillRef = { current: null as ReplyPrefill | null };
+  // Mirrors the composer owner: a fill writes the text and remembers the prefill.
+  const applyComposerPrefill = (plan: ReplyPrefillPlan) => {
+    if (plan.kind === 'keep') return;
+    composerPrefillRef.current = plan.prefill;
+    inputTextRef.current = plan.text;
+  };
+  function Fixture() {
+    const inputs = {
+      ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((key) => [key, vi.fn()])),
+      agentByPubkey: new Map(), personProfileByPubkey: new Map(), chronologicalMessagesRef: { current: rows },
+      decodedId: syntheticImageChoice.room_id, setReplyTarget: vi.fn(), applyComposerPrefill, inputTextRef, composerPrefillRef,
+    };
+    const { beginReply } = useTestMessageActions(inputs);
+    const args = {
+      viewerIsAgent: false, choiceActionId: null, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
+      decodedId: syntheticImageChoice.room_id, cacheViewerPubkey: VIEWER, rowActions: {}, desktopExperience: false, handleChoiceAnswer: onAnswer,
+      beginReply, isDesktop: false, bylineOpeners: new Set(), hintMessageIds: new Set(), failedOutboxIds: new Set(),
+      outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(), visibleMessages: rows,
+    };
+    const { renderItem: render } = useTestTranscriptRenderer(args);
+    return <>{rows.map(row => <React.Fragment key={row.id}>{render({ item: row })}</React.Fragment>)}</>;
+  }
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  act(() => { renderer = create(<Fixture />); });
+  const swipeOn = (index: number) => {
+    const swipe = vi.mocked(TranscriptSwipeable).mock.calls.map(call => call[0]).filter(props => props.enabled).at(index - rows.length)!;
+    act(() => swipe.onSwipeableWillOpen!('left'));
+  };
+  swipeOn(0);
+  expect(inputTextRef.current).toBe('@sample.artist ');
+  swipeOn(1);
+  expect(inputTextRef.current).toBe('@other.agent ');
+  inputTextRef.current = 'typed words';
+  swipeOn(0);
+  expect(inputTextRef.current).toBe('@sample.artist typed words');
+  swipeOn(0);
+  expect(inputTextRef.current).toBe('@sample.artist typed words');
 });
 it.each([
   { kind: 'attachment', allowed: true },
