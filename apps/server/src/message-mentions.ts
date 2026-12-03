@@ -1,3 +1,4 @@
+import { maskCode } from './agent-post-text.js';
 import { RESERVED_HANDLES } from '@beeline/api-contract/phone';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { SYSTEM_IDENTITY_HANDLE } from '@beeline/api-contract/system-identity';
@@ -30,18 +31,9 @@ export function isChannelMentionToken(handle: string): boolean {
 
 /** Whether the text addresses the whole Room via a live `@channel` token. */
 export function hasChannelMention(text: string): boolean {
-  for (const handle of typedMentionHandles(text)) if (isChannelMentionToken(handle)) return true;
-  return false;
+  return [...typedMentionHandles(text)].some(isChannelMentionToken);
 }
 
-/**
- * Code is quoted machine text, not an address: a handle inside a fenced block
- * or an inline code span is never a tag. An unclosed fence runs to the end of
- * the message, as the client renders it; a lone backtick closes nothing, so
- * it hides nothing.
- */
-const FENCED_CODE = /```[\s\S]*?(?:```|$)/g;
-const INLINE_CODE = /`[^`\n]*`/g;
 // Only matching double quotes on one line suppress a tag; unmatched quotes hide nothing.
 const DOUBLE_QUOTES = /"[^"\n]*"|“[^”\n]*”/g;
 /** Non-code chunks cannot cross a fence opener; each match retains its original newlines. */
@@ -55,21 +47,12 @@ const INLINE_CODE_SQL = "'`[^`\\n]*`'";
  * (`recordSystemReportMention`, `feedback.ts`).
  */
 export function hasSystemReportMention(text: string): boolean {
-  for (const handle of typedMentionHandles(text))
-    if (handle.toLowerCase() === SYSTEM_IDENTITY_HANDLE) return true;
-  return false;
-}
-
-/** Code blanked rather than cut, so quoted-line detection still reads each line from its own start. */
-function withoutCode(text: string): string {
-  return text
-    .replace(FENCED_CODE, (block) => block.replace(/[^\n]/g, ' '))
-    .replace(INLINE_CODE, (span) => ' '.repeat(span.length));
+  return [...typedMentionHandles(text)].some(handle => handle.toLowerCase() === SYSTEM_IDENTITY_HANDLE);
 }
 
 /** Exact @handles written as standalone tokens outside code and quotes. */
 function* mentionTokens(message: string) {
-  const text = withoutCode(message.replace(FORWARD_CAPTION, ''))
+  const text = maskCode(message.replace(FORWARD_CAPTION, ''))
     .replace(DOUBLE_QUOTES, (span) => ' '.repeat(span.length));
   for (const match of text.matchAll(MENTION_TOKEN)) {
     const offset = match.index;
@@ -164,18 +147,14 @@ export async function resolveCurrentMemberMentions(
   text: string,
   authorId?: string,
 ): Promise<ResolvedMessageMention[]> {
-    database = new CornerAccessDatabase(database);
+  database = new CornerAccessDatabase(database);
   const typedHandles = typedMentionHandles(text);
   if (!typedHandles.size) return [];
-  const members = await database.query<{
-    id: string;
-    kind: 'human' | 'agent';
-    handle: string;
-    mcp_callback_url: string | null;
-    mcp_member: boolean;
-  }>(
-    `SELECT identity.id,identity.kind,beeline_workspace_handle(identity.id,membership.workspace_id) handle,COALESCE(member.callback_url,client.callback_url) mcp_callback_url,
-       member.member_id IS NOT NULL mcp_member
+  const members = await database.query<{ member: ResolvedMessageMention }>(
+    `SELECT jsonb_strip_nulls(jsonb_build_object(
+       'id',identity.id,'kind',identity.kind,'handle',beeline_workspace_handle(identity.id,membership.workspace_id),
+       'mcpMember',CASE WHEN member.member_id IS NOT NULL THEN true END,
+       'mcpCallbackUrl',NULLIF(COALESCE(member.callback_url,client.callback_url),''))) member
      FROM memberships membership
      JOIN identities identity ON identity.id=membership.identity_id
      LEFT JOIN rooms_mcp_members member ON member.member_id=identity.id
@@ -184,24 +163,13 @@ export async function resolveCurrentMemberMentions(
        AND identity.handle IS NOT NULL AND btrim(identity.handle)<>''`,
     [roomId],
   );
-  const byHandle = new Map<string, ResolvedMessageMention[]>();
-  for (const member of members.rows) {
+  const byHandle = new Map<string, ResolvedMessageMention | null>();
+  for (const { member } of members.rows) {
     if (member.id === authorId) continue;
     const handle = member.handle.trim().replace(/^@/, '');
-    const candidates = byHandle.get(handle) ?? [];
-    candidates.push({
-      id: member.id,
-      kind: member.kind,
-      handle,
-      ...(member.mcp_member ? { mcpMember: true } : {}),
-      ...(member.mcp_callback_url ? { mcpCallbackUrl: member.mcp_callback_url } : {}),
-    });
-    byHandle.set(handle, candidates);
+    byHandle.set(handle, byHandle.has(handle) ? null : { ...member, handle });
   }
-  const resolved = [...typedHandles].flatMap((handle) => {
-    const candidates = byHandle.get(handle);
-    return candidates?.length === 1 ? candidates : [];
-  });
+  const resolved = [...typedHandles].map(handle => byHandle.get(handle)).filter(member => !!member);
   if (![...typedHandles].some(isChannelMentionToken)) return resolved;
   const seen = new Set(resolved.map((member) => member.id));
   for (const member of await resolveChannelMentionMembers(database, roomId, authorId)) {
@@ -222,7 +190,6 @@ async function resolveChannelMentionMembers(
   roomId: string,
   authorId?: string,
 ): Promise<ResolvedMessageMention[]> {
-    database = new CornerAccessDatabase(database);
   const members = await database.query<{ id: string; handle: string }>(
     `SELECT identity.id,identity.handle
      FROM rooms room

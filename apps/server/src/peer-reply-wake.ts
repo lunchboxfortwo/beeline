@@ -1,3 +1,4 @@
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { createHash } from 'node:crypto';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { AgentCommandInput, CommandRow, PrivateCommandPayload } from './agent-command.js';
@@ -22,21 +23,9 @@ export type PeerReplyWakeOutput =
     }
   | { kind: 'failed'; outputId: string; text: Composed<'system'> };
 
-export type PeerReplyCard = {
-  kind: 'reply';
-  text: string;
-  recipient: {
-    id: string;
-    name: string;
-    handle?: string;
-    kind: 'agent';
-  };
-  placeName?: string;
-};
-
 type PeerReplyPlan = {
   wake: AgentCommandInput & { audienceId: string; allowArchivedOrigin: true };
-  pillCard?: PeerReplyCard;
+  pillCard?: RoomViewMessage['agentCommand'];
 };
 
 /**
@@ -47,7 +36,7 @@ type PeerReplyPlan = {
 export async function peerReplyBatchFlags(
   db: SqlDatabase,
   items: readonly CommandRow[],
-): Promise<{ suppressCrossRoom: boolean; allowPill: boolean }> {
+) {
   if (items.length <= 1) return { suppressCrossRoom: false, allowPill: true };
   const routes = await Promise.all(items.map((item) => recordedMessageRoute(db, item)));
   const returnRooms = new Set(
@@ -198,7 +187,7 @@ async function planPeerReplyWake(
       ...(attachments?.length ? { attachments: [...attachments] } : {}),
     },
   };
-  const pillCard: PeerReplyCard | undefined =
+  const pillCard: RoomViewMessage['agentCommand'] =
     answer &&
     answer.allowPill !== false &&
     !tagsHuman &&
