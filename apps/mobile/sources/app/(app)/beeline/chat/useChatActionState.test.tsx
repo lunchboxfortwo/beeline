@@ -92,12 +92,7 @@ vi.mock('@/buzz/room-repo-replacement', () => ({
     createRepository: vi.fn(),
   }),
 }));
-vi.mock('@/buzz/room-send-list', () => ({
-  RoomSendPreview: class {
-    activate() {}
-    dispose() {}
-  },
-}));
+
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
 vi.mock('@/utils/isDesktopShell', () => ({ isDesktopShell: () => false }));
 

@@ -916,9 +916,9 @@ function roomSandboxCommand(
       // The Room keeps every writable surface its session already had: the
       // scratch and the agent-home overlay. Only the repository copy and the
       // live host become read-only.
-      ...(policy.harnessStateDirs ? { harnessStateDirs: policy.harnessStateDirs } : {}),
-      ...(policy.scratch ? { tmpDir: policy.scratch } : {}),
-      ...(policy.maskPaths ? { maskPaths: policy.maskPaths } : {}),
+      harnessStateDirs: policy.harnessStateDirs,
+      tmpDir: policy.scratch,
+      maskPaths: policy.maskPaths,
     },
     command: '/bin/sh',
     args: ['-c', SANDBOX_STARTED_SCRIPT, 'beeline-grant-sandbox', sandboxMarker, ...argv],

@@ -3,6 +3,7 @@ import * as React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ active: true, width: 1280, stored: undefined as number | undefined, save: vi.fn(), pan: null as any }));
+vi.mock('./buzz/ToolRunInspector', () => ({ ToolRunInspector: 'ToolRunInspector' }));
 vi.mock('@/ui/grammar-root', () => ({ PaneResizer: 'PaneResizer' }));
 vi.mock('tamagui', async () => { const R = await import('react'); return { YStack: (p: any) => R.createElement('YStack', p, p.children) }; });
 vi.mock('react-native', () => ({ Platform: { OS: 'web' }, PanResponder: { create: (handlers: any) => { fixture.pan = handlers; return { panHandlers: handlers }; } } }));
@@ -23,6 +24,12 @@ const pane = () => tree.root.findByProps({ testID: 'desktop-inspector' });
 beforeEach(() => { fixture.width = 1280; fixture.stored = undefined; fixture.active = true; fixture.save.mockClear(); });
 afterEach(async () => { if (tree) await act(async () => tree.unmount()); });
 describe('artifact/browser-only desktop pane', () => {
+  it('opens activity with a resizable document well at its initial share', async () => {
+    const selection = { path: [], source: { id: 'run', read: vi.fn(), subscribe: vi.fn(), update: vi.fn() } };
+    await render({ kind: 'activity', selection });
+    expect(tree.root.findByType('ToolRunInspector').props.selection).toBe(selection);
+    expect(pane().props.width).toBe(fixture.width * 0.55);
+  });
   it('renders an artifact with the original metadata and close action', async () => {
     const close = vi.fn();
     await act(async () => { tree = create(<DesktopRoomInspector roomId={roomId} content={artifact} onClose={close} />); });

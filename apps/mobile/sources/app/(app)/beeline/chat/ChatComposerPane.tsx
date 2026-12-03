@@ -1,7 +1,6 @@
 import React, {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,12 +8,8 @@ import React, {
   type SetStateAction,
 } from 'react';
 import type { ChatListItem, RoomView } from '@beeline/api-contract/phone';
-import { useKeyboardState } from 'react-native-keyboard-controller';
 import type { RoomViewClient as RoomClient } from '@/sync/transport';
-import { useScrollFollowOnLayoutChange } from '@/buzz/room-scroll-follow';
 import type { TextDraft } from '@/buzz/text-draft-store';
-import type { TranscriptScrollController } from '@/buzz/transcript-scroll-controller';
-import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import {
   activeChannelAtCursor,
   channelSuggestionCandidates,
@@ -78,8 +73,6 @@ type Props = Omit<ComposerProps, FromInput> &
   CommandInputs & {
     composerInput: ComposerInput;
     composerDraft: TextDraft<string>;
-    /** Web follows the tail as the composer and keyboard footprint shrink. */
-    webScroll?: TranscriptScrollController<ChatDisplayMessage>;
   };
 
 /**
@@ -91,7 +84,6 @@ type Props = Omit<ComposerProps, FromInput> &
 export const ChatComposerPane = React.memo(function ChatComposerPane({
   composerInput,
   composerDraft,
-  webScroll,
   ...props
 }: Props) {
   const input = useComposerInput(composerInput, composerDraft);
@@ -127,14 +119,6 @@ export const ChatComposerPane = React.memo(function ChatComposerPane({
     void handleSend();
   }, [handleSend, highlighted, mentionAgentCommands, runSlashVerb, selectAgentCommand, slashVerbs]);
   return (
-    <>
-      {webScroll ? (
-        <WebComposerFollow
-          composerHeight={input.height}
-          turnVisible={Boolean(props.composerAck)}
-          scroll={webScroll}
-        />
-      ) : null}
       <ChatSurfaceComposer
         {...props}
         {...menus}
@@ -146,31 +130,8 @@ export const ChatComposerPane = React.memo(function ChatComposerPane({
         highlightedSlashVerbIndex={highlighted}
         selectHighlightedPaletteItem={selectHighlightedPaletteItem}
       />
-    </>
   );
 });
-
-function WebComposerFollow({
-  composerHeight,
-  turnVisible,
-  scroll,
-}: {
-  composerHeight: number;
-  turnVisible: boolean;
-  scroll: TranscriptScrollController<ChatDisplayMessage>;
-}) {
-  const footprint = composerHeight + useKeyboardState((state) => state.height);
-  const decision = useScrollFollowOnLayoutChange({
-    footprint,
-    layoutKey: turnVisible ? 'turn' : 'no-turn',
-    isPinnedToTail: scroll.isPinnedToTail(),
-    isUserDragging: scroll.isUserDragging(),
-  });
-  useLayoutEffect(() => {
-    if (decision === 'scroll') scroll.follow();
-  }, [decision, footprint, turnVisible, scroll]);
-  return null;
-}
 
 /** The `@` and `#` menus at the caret. Runs inside the composer, which owns the text. */
 export function useComposerMenus({

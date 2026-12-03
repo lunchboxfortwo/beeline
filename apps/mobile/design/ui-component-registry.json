@@ -4,10 +4,13 @@
   "components": {
     "components/buzz/ActivityTimeline.tsx": [
       "ActivityTimeline",
+      "StepOutput",
       "ToolLedgerLineRow",
-      "ToolReadFoldRow",
       "ToolRunGroupRow",
-      "TurnStepsLine"
+      "TurnStepsLine",
+      "footer",
+      "inspector",
+      "leaf"
     ],
     "components/buzz/AgentApprovalCard.tsx": [
       "AgentApprovalCard",
@@ -426,7 +429,10 @@
       "SurfaceGlyphLoader"
     ],
     "components/buzz/ToolCodeSheet.tsx": [
-      "ToolCodeSheet"
+      "ToolCodeSheet",
+      "body",
+      "footer",
+      "navigation"
     ],
     "components/buzz/ToolCodeViewer.tsx": [
       "CodeArgumentsPanel",
@@ -442,7 +448,21 @@
     ],
     "components/buzz/ToolOutputSheet.tsx": [
       "TOOL_OUTPUT_SHEET_MAX_WIDTH",
-      "ToolOutputSheet"
+      "ToolOutputBody",
+      "ToolOutputSheet",
+      "body"
+    ],
+    "components/buzz/ToolResultBlock.tsx": [
+      "ToolResultBlock"
+    ],
+    "components/buzz/ToolRunInspector.tsx": [
+      "ActiveSource",
+      "ActivityInspectorScope",
+      "CloseActivityInspector",
+      "DesktopActivityOpener",
+      "ToolRunInspector",
+      "content",
+      "useRunInspector"
     ],
     "components/buzz/TranscriptActionLead.tsx": [
       "TranscriptActionLead"
@@ -461,11 +481,7 @@
       "pillItem"
     ],
     "components/buzz/TranscriptReference.tsx": [
-      "TranscriptReference",
-      "contents"
-    ],
-    "components/buzz/TranscriptScrubber.tsx": [
-      "TranscriptScrubber"
+      "TranscriptReference"
     ],
     "components/buzz/TranscriptSwipeable.tsx": [
       "SwipePanels",
@@ -623,7 +639,6 @@
       "KeyboardChatBody",
       "KeyboardChatControls",
       "KeyboardChatFooter",
-      "ListPad",
       "Motion",
       "MotionLayer",
       "OverlaySheet",
@@ -966,6 +981,7 @@
       "EventLine",
       "EventPair",
       "Face",
+      "FoldedRun",
       "Mark",
       "MessageEntry",
       "Pair",
@@ -973,6 +989,8 @@
       "Ring",
       "RunList",
       "copy",
+      "inspector",
+      "items",
       "mark"
     ],
     "ui/screens/transcript/TranscriptLine.tsx": [
@@ -982,8 +1000,7 @@
     ],
     "ui/screens/transcript/TranscriptMarkers.tsx": [
       "DayCaption",
-      "HistoryLine",
-      "NewMessagesRule"
+      "HistoryLine"
     ],
     "ui/screens/viewers/BrowserChrome.tsx": [
       "BrowserCard",

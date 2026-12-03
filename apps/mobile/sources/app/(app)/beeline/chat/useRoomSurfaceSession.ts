@@ -1,11 +1,10 @@
+import { currentRoomVisit, markRoomOpen } from '@/buzz/room-open-trace';
 import {
   LIVE_TRACE_STORAGE_KEY,
   logLiveTrace,
-  queueNewestFrameMark,
-  useRoomSurfaceSubscription,
   type ReceivedLiveTrace,
-  type RoomSurfaceSessionBindings,
-} from './useRoomSurfaceSubscription';
+} from './room-live-trace';
+import { useRoomSurfaceSubscription, type RoomSurfaceSessionBindings } from './useRoomSurfaceSubscription';
 import type { MessageSendState } from '@/buzz/message-outbox';
 
 import { appErrorCopy } from '@/buzz/app-error-copy';
@@ -21,7 +20,6 @@ import type { LiveOverlay } from '@beeline/api-contract/helper-overlay';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
 
 import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
-import { issueUnreadLine, spendUnreadLine, unreadLineSpent } from '@/buzz/unread-line-ticket';
 import {
   reconcileRoomView,
   reconcileRoomMessageDelta,
@@ -36,6 +34,7 @@ import {
 import { createRoomOutbox } from '@/buzz/message-outbox-storage';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { peekPreparedRoomOutbox } from '@/buzz/room-corner-storage';
+import { roomTailNeedsCoverage } from '@/buzz/room-store';
 import { projectRoomDeltaJournal, seedOpeningPresences } from '@/buzz/room-live-state';
 import { IdentitySelection, identityScope, useIdentityRecords } from '@/buzz/identity-records';
 import { MonolithRigTransport } from '@/sync/transport';
@@ -59,6 +58,8 @@ export interface RoomSurfaceOutboxHandle {
 interface UseRoomSurfaceSessionOptions {
   channelId: string;
   notificationResponseId?: string;
+  targetMessageId?: string;
+  openToken?: string;
   isFocused?: boolean;
   bindingsRef: MutableRefObject<RoomSurfaceSessionBindings>;
 }
@@ -77,8 +78,6 @@ export interface UseRoomSurfaceSessionResult {
   applyPendingAgentCommands(commands: NonNullable<RoomView['pendingAgentCommands']>): void;
   applyRoomName(name: string, expected?: string): void;
   applyRoomReviewer(reviewerAgentId: string | undefined): void;
-  /** Exact server-owned unread boundary captured before this visit advances the read mark. */
-  firstUnreadMessageId: string | null;
   /**
    * Report what the transcript's viewport can currently see. The boundary it
    * publishes is debounced, so this is safe to call on every viewability pass.
@@ -89,7 +88,9 @@ export interface UseRoomSurfaceSessionResult {
   advanceReadCursor(
     chronological: readonly ChatDisplayMessage[],
     visible: readonly ChatDisplayMessage[],
+    caughtUp?: boolean,
   ): void;
+  finishTargetJump(): void;
   /** Move the boundary back so this message, and everything after it, is unread. */
   markUnreadFrom(messageId: string): Promise<void>;
   /** The viewer's own send moved the server's read mark to this message. */
@@ -100,6 +101,9 @@ export interface UseRoomSurfaceSessionResult {
   heartbeatPresences: Record<string, RoomAgentPresence>;
   presenceNow: number;
   setPresenceNow(now: number): void;
+  openingReadSettled: boolean;
+  updatingCachedRoom: boolean;
+  hasAuthoritativeRead: boolean;
   hydrationFailed: boolean;
   hydrationError: string | null;
   retryHydration(): void;
@@ -111,6 +115,8 @@ export interface UseRoomSurfaceSessionResult {
 export function useRoomSurfaceSession({
   channelId,
   notificationResponseId,
+  targetMessageId,
+  openToken,
   isFocused = true,
   bindingsRef,
 }: UseRoomSurfaceSessionOptions): UseRoomSurfaceSessionResult {
@@ -135,7 +141,7 @@ export function useRoomSurfaceSession({
     return peekPreparedRoomOutbox(viewer.relayUrl, viewer.viewerPubkey, channelId);
   });
   useEffect(() => {
-    if (openingCache) queueNewestFrameMark(openingCache.view.messages.at(-1)?.id, channelId);
+    if (openingCache) markRoomOpen(currentRoomVisit(channelId), 'newest-js', openingCache.view.messages.at(-1)?.id);
   }, [openingCache]);
   const [transport, setTransport] = useState<MonolithRigTransport | null>(null);
   const [roomClient, setRoomClient] = useState<RoomViewClient | null>(null);
@@ -237,7 +243,6 @@ export function useRoomSurfaceSession({
       return next;
     });
   }, []);
-  const [firstUnreadMessageId, setFirstUnreadMessageId] = useState<string | null>(openingCache?.view.viewer.readCursor?.firstUnreadMessageId ?? null);
   const [liveOverlays, setLiveOverlays] = useState<readonly LiveOverlay[]>([]);
   const [userPubkey, setUserPubkey] = useState(openingCache?.viewerPubkey ?? openingViewer?.viewerPubkey ?? '');
   const [heartbeatPresences, setAgentPresences] = useState<Record<string, RoomAgentPresence>>(() =>
@@ -288,6 +293,12 @@ export function useRoomSurfaceSession({
   const channelIdRef = useRef(channelId);
   const isFocusedRef = useRef(isFocused);
   const readVisitFocusRef = useRef(isFocused);
+  const targetOpen = useMemo(() => ({ pending: Boolean(targetMessageId) }),
+    [channelId, targetMessageId, notificationResponseId]);
+  const finishTargetJump = useCallback(() => { targetOpen.pending = false; }, [targetOpen]);
+  const activeTarget = useRef(targetOpen);
+  activeTarget.current = targetOpen;
+  const openedVisit = useRef<string | null>(null);
   const isCornerRef = useRef(false);
   isFocusedRef.current = isFocused;
   // One advancer per visit. It debounces the viewport's reports and writes the
@@ -330,28 +341,16 @@ export function useRoomSurfaceSession({
   useLayoutEffect(() => {
     if (roomClient) readCursorRef.current?.retry();
   }, [roomClient]);
-  // A VISIT begins and ends with focus, not with the Room id. Re-arming on
-  // `channelId` alone left the advancer suspended forever once mark-unread
-  // stopped it: the reader leaves and reopens the same Room, the id never
-  // changes, and the viewport silently stops moving the boundary for good.
-  //
-  // So: arriving re-arms, leaving publishes what was seen. A debounce still
-  // holding a boundary when the visit ends is not less read for it.
+  // Focus refreshes the surface. Only deliberate navigation or catch-up rearms reads.
   useEffect(() => {
     const becameFocused = isFocused && !readVisitFocusRef.current;
     readVisitFocusRef.current = isFocused;
     liveDraftDrainStore.setActive(isFocused);
     if (isFocused) {
       void outboxRef.current?.acknowledgeFailures();
-      readCursorRef.current?.resume();
-      const viewport = readViewportRef.current;
-      if (viewport?.roomId === channelId && viewport.viewer === readCursorViewerRef.current) {
-        if (AppState.currentState === 'active')
-          readCursorRef.current?.observe(viewport.chronological, viewport.visible);
-      }
       const view = reconciledViewRef.current;
       if (becameFocused && view?.room.id === channelId)
-        queueNewestFrameMark(view.messages.at(-1)?.id, channelId);
+        markRoomOpen(currentRoomVisit(channelId), 'newest-js', view.messages.at(-1)?.id);
       void readRoomRef.current?.(becameFocused);
       return;
     }
@@ -364,12 +363,28 @@ export function useRoomSurfaceSession({
     return () => subscription.remove();
   }, []);
 
+  useEffect(() => {
+    const key = JSON.stringify([channelId, openToken]);
+    if (targetMessageId) {
+      if (targetOpen.pending) readCursorRef.current?.cancel();
+      openedVisit.current = null;
+      return;
+    }
+    const newest = roomSurface?.messages.at(-1)?.id;
+    if (!isFocused || !roomClient || roomSurface?.room.id !== channelId || !newest ||
+      AppState.currentState === 'background' || AppState.currentState === 'inactive' ||
+      openedVisit.current === key) return;
+    openedVisit.current = key;
+    readCursorRef.current?.resume();
+    readCursorRef.current?.openAt(newest);
+  }, [channelId, openToken, targetMessageId, targetOpen, isFocused, roomClient, roomSurface]);
+
   const advanceReadCursor = useCallback(
-    (chronological: readonly ChatDisplayMessage[], visible: readonly ChatDisplayMessage[]) => {
+    (chronological: readonly ChatDisplayMessage[], visible: readonly ChatDisplayMessage[], caughtUp = false) => {
       readViewportRef.current = { roomId: channelIdRef.current, viewer: readCursorViewerRef.current, chronological, visible };
-      if (!isFocusedRef.current) return;
+      if (!isFocusedRef.current || activeTarget.current.pending) return;
       if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
-      readCursorRef.current?.observe(chronological, visible);
+      readCursorRef.current?.observe(chronological, visible, caughtUp);
     },
     [],
   );
@@ -378,26 +393,18 @@ export function useRoomSurfaceSession({
     if (isCornerRef.current) return;
     // The reader has said this message is unread. Stop the viewport from
     // reading it again on the very next report, then move the server boundary.
+    openedVisit.current = JSON.stringify([channelId, openToken]);
     readCursorRef.current?.suspend();
-    const previousMessageId = firstUnreadMessageId;
-    const lineWasSpent = unreadLineSpent(channelIdRef.current, previousMessageId);
-    // Naming a row is asking for the line back, so it gets a ticket even if
-    // this visit already spent one (`buzz/unread-line-ticket.ts`). Issued
-    // before the boundary moves, because the boundary is what the control
-    // re-reads the ledger on.
-    issueUnreadLine(channelIdRef.current);
-    setFirstUnreadMessageId(messageId);
     try {
       await roomClientRef.current?.markUnread(channelIdRef.current, messageId);
     } catch (error) {
-      setFirstUnreadMessageId(previousMessageId);
-      if (lineWasSpent && previousMessageId) spendUnreadLine(channelIdRef.current, previousMessageId);
       readCursorRef.current?.resume();
       throw error;
     }
-  }, [firstUnreadMessageId]);
+  }, [channelId, openToken]);
 
   const acknowledgeReadMark = useCallback((messageId: string) => {
+    readCursorRef.current?.resume();
     readCursorRef.current?.acknowledge(messageId);
   }, []);
 
@@ -437,8 +444,8 @@ export function useRoomSurfaceSession({
   // Focus starts a session once. A covered native-stack route retains its
   // transcript and transport; focus alone never tears them down or rebuilds them.
   const sessionActivated = isFocused || sessionStartedRef.current;
-  useRoomSurfaceSubscription({
-    liveDraftDrainStore, channelId, sessionActivated, isCornerRef, setFirstUnreadMessageId, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
+  const openingReadSettled = useRoomSurfaceSubscription({
+    destination: { targetMessageId, notificationResponseId }, liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
   });
 
 
@@ -469,8 +476,8 @@ export function useRoomSurfaceSession({
     applyPendingAgentCommands,
     applyRoomName,
     applyRoomReviewer,
-    firstUnreadMessageId,
     advanceReadCursor,
+    finishTargetJump,
     markUnreadFrom,
     acknowledgeReadMark,
     liveOverlays,
@@ -479,6 +486,9 @@ export function useRoomSurfaceSession({
     heartbeatPresences,
     presenceNow,
     setPresenceNow,
+    openingReadSettled,
+    updatingCachedRoom: Boolean(selectedRoomSurface && roomTailNeedsCoverage(identityRecordScope, channelId)),
+    hasAuthoritativeRead: readStamp >= 0 || hydrationFailed,
     hydrationFailed,
     hydrationError,
     retryHydration,

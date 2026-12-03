@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, type ReactNode } from 'react';
+import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
+import React, { createContext, useContext, type ReactNode } from 'react';
 import { Card, Input, ListItem, Separator, XStack, YStack } from 'tamagui';
 import { Check, ChevronDown, ChevronRight, ExternalLink, X } from 'lucide-react-native';
 import { Btn, Copy, Glyph, HEIGHT, T, Spinner, typeStyle, useTextSize } from '@/ui/grammar';
@@ -160,8 +161,8 @@ export function TranscriptCard({
 }: TranscriptCardProps) {
   // In the transcript the author's face is in the speaker gutter, not in the frame.
   const identity = useContext(transcriptCardInGutter) ? undefined : ownIdentity;
-  const [codeOpen, setCodeOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [codeOpen, setCodeOpen] = useTranscriptRowState(false);
+  const [detailsOpen, setDetailsOpen] = useTranscriptRowState(false);
   const hasDetails = Boolean(body) || facts.length > 0 || code !== undefined;
   const foldInHeader = foldDetails && tier === 'record' && hasDetails;
   const headerPress = foldInHeader ? () => setDetailsOpen((open) => !open) : onHeaderPress;

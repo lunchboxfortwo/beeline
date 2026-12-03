@@ -244,7 +244,7 @@ it('routes saved #beeline/<place> links to threads, chats, and room ids when tap
         await vi.waitFor(() => {
             expect(work.navigate).toHaveBeenCalledWith({
                 pathname: '/beeline/chat/[channelId]',
-                params: { channelId: 'chat-general', communityId: 'ws' },
+                params: { channelId: 'chat-general', communityId: 'ws', openToken: expect.any(String) },
             });
         });
 
@@ -255,7 +255,7 @@ it('routes saved #beeline/<place> links to threads, chats, and room ids when tap
         await vi.waitFor(() => {
             expect(work.navigate).toHaveBeenCalledWith({
                 pathname: '/beeline/chat/[channelId]',
-                params: { channelId: roomUuid, communityId: 'ws' },
+                params: { channelId: roomUuid, communityId: 'ws', openToken: expect.any(String) },
             });
         });
         expect(work.openExternalUrl).not.toHaveBeenCalled();
@@ -409,7 +409,7 @@ it('reads activity as system lines and bylined notes, attachments as plain rows,
         expect(close).toHaveBeenCalled();
         await vi.waitFor(() => expect(work.navigate).toHaveBeenCalledWith({
             pathname: '/beeline/chat/[channelId]',
-            params: { channelId: 'chat-1', communityId: 'ws' },
+            params: { channelId: 'chat-1', communityId: 'ws', openToken: expect.any(String) },
         }));
     } finally { act(() => tree.unmount()); }
 });

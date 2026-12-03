@@ -1,5 +1,8 @@
 import type { MessageSendState } from './message-outbox';
 import React from 'react';
+import { useStore } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
+import type { RoomTranscriptStore } from './room-transcript-store';
 import { YStack } from 'tamagui';
 import {
   useAnimatedStyle,
@@ -15,7 +18,6 @@ import { messageContainsBoundary } from './room-new-message-boundary';
 import { arrivalFlashTiming } from './room-arrival-flash';
 import { ledgerDayCaption } from './message-dates';
 import { withLedgerDayCaption } from '@/components/buzz/Ledger';
-import { NewMessagesRule } from '@/ui/screens/transcript/TranscriptMarkers';
 
 export type RoomMessagePresentation = {
   /** Width-class changes must cross the memo boundary to repaint row controls. */
@@ -354,16 +356,17 @@ export type RoomMessageRenderer = (
 
 
 export function useRoomMessageRenderItem({
+  store,
   render,
   continuedIds,
   precedingMessageById,
   messageById,
-  firstNewMessageId,
   arrivalFlashMessageId = null,
   sourceLandingFlashMessageId = null,
   presentationForMessage,
   pendingContext,
 }: {
+  store: RoomTranscriptStore;
   render: RoomMessageRenderer;
   pendingContext?: (
     item: ChatDisplayMessage,
@@ -371,7 +374,6 @@ export function useRoomMessageRenderItem({
   continuedIds: ReadonlySet<string>;
   precedingMessageById: ReadonlyMap<string, ChatDisplayMessage>;
   messageById: ReadonlyMap<string, ChatDisplayMessage>;
-  firstNewMessageId?: string | null;
   /** The row a completed notification landing just put on screen, or null. */
   arrivalFlashMessageId?: string | null;
   /** The row a settled quote/forward/notification message-source jump just centered, or null. */
@@ -387,32 +389,23 @@ export function useRoomMessageRenderItem({
     (item, context) => renderRef.current(item, context),
     [],
   );
-  return React.useCallback(
-    ({ item }: { item: ChatDisplayMessage }) => {
+  const cellProps = React.useCallback(
+    (item: ChatDisplayMessage) => {
       const pending = !messageById.has(item.id) ? pendingContext?.(item) : undefined;
-      return (
-        <RoomMessageCell
-          {...presentationForMessage?.(item)}
-          item={item}
-          render={stableRender}
-          startsNewMessages={messageContainsBoundary(item, firstNewMessageId)}
-          continued={
-            !messageContainsBoundary(item, firstNewMessageId) &&
-            (continuedIds.has(item.id) || Boolean(pending?.continued))
-          }
-          immediatelyPrecedingMessage={
-            precedingMessageById.get(item.id) ?? pending?.immediatelyPrecedingMessage
-          }
-          referencedMessage={item.replyToId ? messageById.get(item.replyToId) : undefined}
-          arrivalFlashing={messageContainsBoundary(item, arrivalFlashMessageId)}
-          landingMessageId={messageContainsBoundary(item, sourceLandingFlashMessageId) ? sourceLandingFlashMessageId! : undefined}
-        />
-      );
+      return {
+        ...presentationForMessage?.(item),
+        item,
+        render: stableRender,
+        continued: continuedIds.has(item.id) || Boolean(pending?.continued),
+        immediatelyPrecedingMessage: precedingMessageById.get(item.id) ?? pending?.immediatelyPrecedingMessage,
+        referencedMessage: item.replyToId ? messageById.get(item.replyToId) : undefined,
+        arrivalFlashing: messageContainsBoundary(item, arrivalFlashMessageId),
+        landingMessageId: messageContainsBoundary(item, sourceLandingFlashMessageId) ? sourceLandingFlashMessageId! : undefined,
+      };
     },
     [
       arrivalFlashMessageId,
       continuedIds,
-      firstNewMessageId,
       messageById,
       precedingMessageById,
       presentationForMessage,
@@ -421,6 +414,24 @@ export function useRoomMessageRenderItem({
       sourceLandingFlashMessageId,
     ],
   );
+  // A newly mounted or recycled row needs the current render's inputs. Existing
+  // rows check their own presentation when the owner's layout effect publishes it.
+  const latest = React.useRef(cellProps);
+  latest.current = cellProps;
+  React.useLayoutEffect(() => {
+    store.setState(state => ({ presentationRevision: state.presentationRevision + 1 }));
+  }, [store, cellProps]);
+  return React.useCallback(({ item }: { item: ChatDisplayMessage }) =>
+    <SubscribedMessageCell store={store} item={item} latest={latest} />, [store]);
+}
+
+function SubscribedMessageCell({ store, item, latest }: {
+  store: RoomTranscriptStore;
+  item: ChatDisplayMessage;
+  latest: React.RefObject<(item: ChatDisplayMessage) => React.ComponentProps<typeof RoomMessageCell>>;
+}) {
+  const props = useStore(store, useShallow(() => latest.current(item)));
+  return <RoomMessageCell {...props} />;
 }
 
 /** Keep an unchanged FlatList row mounted when a live insertion updates its parent list. */
@@ -430,7 +441,6 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
   continued,
   immediatelyPrecedingMessage,
   referencedMessage,
-  startsNewMessages = false,
   arrivalFlashing = false,
   landingMessageId,
   sourceLandingFlashing = Boolean(landingMessageId),
@@ -446,17 +456,16 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
   continued: boolean;
   immediatelyPrecedingMessage?: ChatDisplayMessage;
   referencedMessage?: ChatDisplayMessage;
-  startsNewMessages?: boolean;
   arrivalFlashing?: boolean;
   landingMessageId?: string;
   sourceLandingFlashing?: boolean;
 }) {
   return withLedgerDayCaption(
     <ArrivalFlashGround
+      messageId={item.id}
       flashing={arrivalFlashing || sourceLandingFlashing}
       tint={sourceLandingFlashing ? 'brass' : 'pointer'}
     >
-      {startsNewMessages && <NewMessagesRule />}
       {render(item, {
         landingMessageId,
         continued,
@@ -485,17 +494,19 @@ type FlashTint = 'pointer' | 'brass';
  * would remount the message under it every time a pointer started or ended.
  */
 function ArrivalFlashGround({
+  messageId,
   children,
   flashing,
   tint = 'pointer',
 }: {
   children: React.ReactNode;
+  messageId: string;
   flashing: boolean;
   tint?: FlashTint;
 }) {
   return (
     <YStack>
-      {flashing ? <ArrivalFlashFill tint={tint} /> : null}
+      {flashing ? <ArrivalFlashFill key={messageId} tint={tint} /> : null}
       {children}
     </YStack>
   );

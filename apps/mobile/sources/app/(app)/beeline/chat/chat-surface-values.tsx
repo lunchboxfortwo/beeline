@@ -57,21 +57,6 @@ export const COMPOSER_MAX_HEIGHT = COMPOSER_MAX_INPUT_HEIGHT;
 // or content height minus viewport height on the ordinary desktop list.
 export const TAIL_PIN_THRESHOLD = 8;
 
-// Keep earlier phone rows in the initial, retained FlatList window. Two
-// short rows can leave earlier messages blank while arrivals move the batched
-// window. Source landings also use this immediately available row budget.
-export const PHONE_FIRST_RENDER_ROWS = 10;
-
-// Open on the tail of a long transcript instead of the full history, then
-// page older messages in as the reader scrolls up.
-export const INITIAL_MESSAGE_WINDOW = 30;
-
-// A corner's opening/progress prose is its audit trail. The cold tail already
-// reads this many records; reveal that complete bounded page when its parent
-// relation resolves instead of silently starting a reader 30 rows mid-story.
-export const INITIAL_CORNER_MESSAGE_WINDOW = 200;
-
-
 /**
  * The voice a transcript entry belongs to, or `null` for anything that is not
  * one, is decided by THE shared projection helper (`buzz/ledger-attribution.ts`

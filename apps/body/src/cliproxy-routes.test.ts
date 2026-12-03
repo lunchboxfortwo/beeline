@@ -35,7 +35,10 @@ it('points each proxied harness at the machine proxy with only the local key', a
     _meta: {
       gateway: {
         baseUrl: `${proxy.url}/v1`,
-        headers: { Authorization: `Bearer ${proxy.key}` },
+        headers: {
+          Authorization: `Bearer ${proxy.key}`,
+          'x-openai-actor-authorization': 'cli-proxy',
+        },
         providerName: 'Beeline',
       },
     },

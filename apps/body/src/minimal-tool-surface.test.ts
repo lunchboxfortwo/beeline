@@ -54,6 +54,12 @@ describe('Beeline tool surface across harnesses', () => {
     const tools = agentToolsFor(true, false, false, false, true, true, true);
     expect(tools.find(tool => tool.name === 'open_thread')?.inputSchema.properties).not.toHaveProperty('reviewer');
     expect(tools.find(tool => tool.name === 'revise_thread')?.inputSchema.properties).toHaveProperty('reviewer');
+    const approveAddress = (tools.find(tool => tool.name === 'approve_merge')?.inputSchema.properties as {
+      address?: { description?: string };
+    })?.address?.description;
+    expect(approveAddress).toBe(
+      'Optional active review thread id; omit to approve this review thread. Cross-thread and parent-chat calls are refused.',
+    );
   });
 
   it.each(invalidInputs)('still rejects invalid %s arguments before any server call', async (name, args) => {
@@ -257,7 +263,8 @@ describe('Beeline tool surface across harnesses', () => {
       drawAvatarSkillMarkdown('test'), ...beelineManagedSkills('test', { isReviewer: true }).map(skill => skill.content), JSON.stringify(tools),
       ...PROMPT_SURFACES.map(surface => assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand: 'claude-agent-acp' }).systemPrompt),
     ].join('\n');
-    for (const stale of ['get_avatar', 'start_workflow', 'request_grant(action:', 'open_thread(chat', 'report_feedback(category:bug']) expect(surface).not.toContain(stale);
+    for (const stale of ['get_avatar', 'start_workflow', 'request_grant(action:', 'open_thread(chat', 'report_feedback(category:bug', 'the human intent quoted']) expect(surface).not.toContain(stale);
+    expect(surface).toContain('source-cited human decisions (message IDs)');
     expect(surface).toContain('app_tool(app:"beeline:avatar", tool:"read", args:{})');
     expect(surface).toContain('request_grant(mode:"request", kind, target, action, purpose, reason)');
   });

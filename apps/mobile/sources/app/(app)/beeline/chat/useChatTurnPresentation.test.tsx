@@ -31,9 +31,7 @@ vi.mock('@/sync/transport/monolith-operation', () => ({
   phoneOperationFailureReason: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }));
 vi.mock('@/buzz/room-store', () => ({ useRoomMessageRecords: () => [[], []] }));
-vi.mock('@/buzz/room-send-frame', () => ({
-  useRoomSendFrame: () => ({ frame: { optimistic: [] }, append: noop, reconcile: noop, remove: noop, clear: noop }),
-}));
+
 vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/buzz/room-message-store')>();
   return {
@@ -48,7 +46,6 @@ vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   };
 });
 vi.mock('@/buzz/use-new-message-control', () => ({
-  useUnreadLineControl: () => ({ dividerMessageId: null, retire: noop }),
   useNewMessageControl: () => ({
     unreadCount: 0, newestJumpDiscShown: false, hasObservedVisibility: false,
     observeTailPinned: noop, observeVisibleMessages: noop,
@@ -70,7 +67,6 @@ vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCar
 vi.mock('./chat-surface-values', () => ({
   INITIAL_CORNER_MESSAGE_WINDOW: 30,
   INITIAL_MESSAGE_WINDOW: 30,
-  PHONE_FIRST_RENDER_ROWS: 16,
   TAIL_PIN_THRESHOLD: 32,
   knownAgentPubkeysFor: () => new Set(),
 }));

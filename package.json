@@ -33,6 +33,7 @@
     "feedback:group": "node packages/scripts/feedback-signals.mjs",
     "test:feedback-signals": "node --test packages/scripts/feedback-signals.test.mjs",
     "prove:command-once": "node --import tsx packages/scripts/prove-command-once.mjs",
+    "prove:restricted-ubuntu-sandbox": "node packages/scripts/prove-restricted-ubuntu-sandbox.mjs",
     "prove:onboarding": "node packages/scripts/onboarding-walkthrough.mjs",
     "prove:agent-invitation-picker": "node --import tsx packages/scripts/prove-agent-invitation-picker.mjs",
     "prove:session-join-help": "node packages/scripts/prove-session-join-help.mjs",

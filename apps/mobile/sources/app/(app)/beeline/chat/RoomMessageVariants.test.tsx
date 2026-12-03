@@ -1,3 +1,4 @@
+import { createRoomTranscriptStore } from '@/buzz/room-transcript-store';
 import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -11,7 +12,6 @@ vi.mock('react-native', () => ({ Platform: { OS: 'web' }, Pressable: 'Pressable'
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('@/components/buzz/ChoiceVideoPreview', () => ({ ChoiceVideoPreview: vi.fn(() => null) }));
 vi.mock('@/components/buzz/Ledger', () => ({ LedgerEntryFrame: ({ children }: any) => children, LedgerUntaggedHint: vi.fn(() => null), LedgerEntry: vi.fn(() => null), LedgerGhostLine: vi.fn(() => null), LedgerSystemLine: vi.fn(() => null), LedgerRoomUpdate: vi.fn(() => null), LedgerSteer: vi.fn(() => null) }));
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: vi.fn(() => null) }));
 vi.mock('@/components/buzz/LifecycleCard', () => ({ GitHubEventCard: vi.fn(() => null), DaemonFactCard: vi.fn(() => null) }));
@@ -134,6 +134,7 @@ function useTestTranscriptRenderer(args: any) {
   };
   const win = { ...args, visibleMessageById: args.visibleMessageById ?? new Map() };
   const renderItem = useRoomMessageRenderItem({
+    store: React.useMemo(createRoomTranscriptStore, []),
     render: (item, ctx) => renderTranscriptMessage(item, ctx, room, win, { ...args, resolvePillIdentity }),
     presentationForMessage: (item) =>
       buildMessagePresentation(item, room, win, failureGroups, args.cornerProposalAction ?? null),
@@ -141,7 +142,6 @@ function useTestTranscriptRenderer(args: any) {
     continuedIds: args.continuedAttributionIds ?? new Set(),
     precedingMessageById: args.immediatelyPrecedingVisibleMessageById ?? new Map(),
     messageById: args.visibleMessageById ?? new Map(),
-    firstNewMessageId: args.firstNewMessageId ?? null,
     arrivalFlashMessageId: args.arrivalFlashMessageId ?? null,
     sourceLandingFlashMessageId: args.sourceLandingFlashMessageId ?? null,
   });
@@ -366,8 +366,7 @@ it.each([
     messageId: stored.id, authorPubkey: stored.author_id, authorHandle: 'sample.artist', isAgent: true,
     reference: { channelId: stored.room_id, eventId: stored.id, rootId: stored.id },
   }));
-  expect(prefill).toHaveBeenCalledWith(expect.objectContaining({ kind: 'fill', text: '@sample.artist ' }),
-    { handle: 'sample.artist', pubkey: stored.author_id });
+  expect(prefill).not.toHaveBeenCalled();
   expect(focus).toHaveBeenCalledOnce();
   expect(onAnswer).not.toHaveBeenCalled();
 });
@@ -561,7 +560,7 @@ it('renders the morning workflow approval as its question and choices only', () 
     ...row, author: agent, presentation: 'card',
     createdAt: Math.floor(createdAtMs / 1000), createdAtMs,
   })!, owner));
-  const folded = foldTranscriptRows(projected, null);
+  const folded = foldTranscriptRows(projected);
   expect(folded.rows.map(row => row.id)).toEqual([askId]);
   expect(folded.hostIds.get(askId)).toBe(askId);
   function Fixture() {
@@ -619,7 +618,7 @@ it('keeps one line when a workflow run fails or is cancelled, and hides a normal
   });
   const projected = [failed, cancelled, finished].map(row => displayRoomMessage(readRoomViewMessage(row)!, owner));
   expect(projected.map(row => row.workflowRunEnd)).toEqual(['failed', 'abandoned', 'done']);
-  const folded = foldTranscriptRows(projected, null);
+  const folded = foldTranscriptRows(projected);
   const shown = folded.rows.flatMap(row => [row.id, ...(row.pillRun?.map(item => item.id) ?? [])]);
   expect(shown).toContain(failed.id);
   expect(shown).toContain(cancelled.id);
@@ -849,7 +848,7 @@ it('ONE-SHAPE renders the artifact card for a posted file with or without server
   expect(postedAttachmentElement()?.props.visible).toBe(false);
 });
 
-it.each([false, true])('QUOTE-CLAMP: the original stays within two lines while the full reply body reaches the ledger (desktop=%s)', desktopLayout => {
+it.each([false, true])('QUOTE-CLAMP: the original stays within one line while the full reply body reaches the ledger (desktop=%s)', desktopLayout => {
   const props = ordinaryProps();
   const original = Array.from({ length: 8 }, (_, i) => `Original paragraph ${i + 1}. ${'Long quoted text. '.repeat(20)}`).join('\n\n');
   const reply = Array.from({ length: 8 }, (_, i) => `Reply paragraph ${i + 1}. ${'Full reply text. '.repeat(20)}`).join('\n\n');
@@ -858,7 +857,7 @@ it.each([false, true])('QUOTE-CLAMP: the original stays within two lines while t
     message={{ ...props.message, text: reply, replyToId: 'original' }}
     referencedTarget={{ messageId: 'original', authorName: 'Ruby', isAgent: true, preview: original }} />); });
   const quote = renderer.root.findByType('Text');
-  expect(quote.props.numberOfLines).toBe(2);
+  expect(quote.props.numberOfLines).toBe(1);
   expect(quote.props.children).toContain(original);
   expect(renderer.root.findByType('LedgerSteer').props.bodyText).toBe(reply);
 });

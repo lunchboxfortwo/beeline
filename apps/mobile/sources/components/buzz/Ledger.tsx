@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { YStack } from 'tamagui';
 import { ContentTarget } from './IndexRow';
 import { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
-import { hasMessageRevealed, markMessageRevealed } from '@/buzz/message-reveal';
+import { useMessageReveal } from '@/buzz/message-reveal';
 import { TranscriptLine, type TranscriptSender } from '@/ui/screens/transcript/TranscriptLine';
 import { MonoMarkdown } from './MonoMarkdown';
 import { Motion, TypedView } from '@/ui/grammar';
@@ -159,26 +159,9 @@ function TypewriterMarkdown({
   onOpenCode?: (messageId: string) => void;
 }) {
   const reducedMotion = useReducedMotion();
-  // Decided ONCE per mounted instance (same contract as `NewMessageMaterialize`):
-  // a re-render while the reveal is running — presence tick, roster update —
-  // must not flip the gate and cut the animation short. Cross-instance replay
-  // (FlatList recycling the row, re-entering the Room) is closed by the shared
-  // session reveal registry below.
-  const animateRef = useRef<boolean | null>(null);
-  if (animateRef.current === null) {
-    animateRef.current =
-      !reducedMotion && (revealId === undefined || !hasMessageRevealed(revealId));
-  }
-  const animate = animateRef.current;
+  const animate = useMessageReveal(codeRoomId, revealId, !reducedMotion, true);
   const opacity = useSharedValue(animate ? 0 : 1);
   const revealStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
-
-  // Mark after commit, not during render: a render React discards must not
-  // spend the message's one reveal. Reduced motion shows everything at once,
-  // but the reveal still counts — the message was seen.
-  useEffect(() => {
-    if (revealId !== undefined) markMessageRevealed(revealId);
-  }, [revealId]);
 
   useEffect(() => {
     if (!animate) return;
@@ -277,7 +260,6 @@ export function LedgerEntry({
   continued = false,
   chronological = false,
   precededByDayCaption = false,
-  luminous: _luminous = false,
   replyReference,
   bodyAction,
   attachments,
@@ -291,7 +273,7 @@ export function LedgerEntry({
   onChannelReference,
   codeRoomId,
   onOpenCode,
-}: Omit<LedgerBodyProps, 'marginalia'> & { luminous?: boolean }) {
+}: Omit<LedgerBodyProps, 'marginalia'>) {
   const text = bodyText ?? '';
   // A settling reply was already typed out, live, in front of the reader. It
   // cross-fades; it never re-types itself.
@@ -299,6 +281,7 @@ export function LedgerEntry({
   const body = text ? (
     typeOut ? (
       <TypewriterMarkdown
+        key={itemId}
         markdown={text}
         testID={bodyTestID}
         revealId={itemId}
@@ -343,10 +326,10 @@ export function LedgerEntry({
             onPress={bodyAction.onPress}
             testID={bodyAction.testID}
           >
-            {settleFrom ? <SettleFade provisional={settleFrom}>{body}</SettleFade> : body}
+            {settleFrom ? <SettleFade key={itemId} provisional={settleFrom}>{body}</SettleFade> : body}
           </ContentTarget>
         ) : settleFrom && body ? (
-          <SettleFade provisional={settleFrom}>{body}</SettleFade>
+          <SettleFade key={itemId} provisional={settleFrom}>{body}</SettleFade>
         ) : (
           body
         )}

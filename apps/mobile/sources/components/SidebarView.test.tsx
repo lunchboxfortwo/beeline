@@ -683,7 +683,7 @@ describe('desktop Workspace navigation', () => {
   it('opens a Room on a row click', () => {
     act(() => control('room-room-a').props.onPress());
     expect(routerNavigate).toHaveBeenCalledWith(
-      { pathname: '/beeline/chat/[channelId]', params: { channelId: 'room-a' } },
+      { pathname: '/beeline/chat/[channelId]', params: { channelId: 'room-a', openToken: expect.any(String) } },
       { dangerouslySingular: true },
     );
     expect(routerPush).not.toHaveBeenCalled();
@@ -695,7 +695,7 @@ describe('desktop Workspace navigation', () => {
     await act(async () => join.props.onPress());
     expect(operation).toHaveBeenCalledWith('addRoomMember', { roomId: 'launch-room', memberId: 'viewer' });
     expect(routerNavigate).toHaveBeenCalledWith(
-      { pathname: '/beeline/chat/[channelId]', params: { channelId: 'launch-room' } },
+      { pathname: '/beeline/chat/[channelId]', params: { channelId: 'launch-room', openToken: expect.any(String) } },
       { dangerouslySingular: true },
     );
   });

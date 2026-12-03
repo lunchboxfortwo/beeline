@@ -1,3 +1,4 @@
+import { parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
 import type { DiagnosticStep } from '@beeline/api-contract/diagnostics';
 import {
   PHONE_READ_OPERATIONS,
@@ -9,8 +10,10 @@ import {
   monolithSession,
 } from '@/auth/monolith-session';
 import { PhoneSocketError, PhoneSocketDisconnectedError } from './phone-socket-error';
+import { subscribeNetworkOnline } from './subscribe-network-online';
+export { subscribeNetworkOnline };
 import { useSyncExternalStore } from 'react';
-import { AppState, NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { identityScope } from '@/buzz/identity-records';
 import {
@@ -31,26 +34,6 @@ type SurfaceFilters = readonly {
 const TELEMETRY_OPERATIONS: readonly string[] = ['reportDiagnostics', 'reportSigninFunnel'];
 type SurfaceListener = (event: MonolithSurfaceEvent) => void;
 type Registration = { roomIds: ReadonlySet<string>; listener: SurfaceListener; closed: boolean };
-type RequestOptions = {
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  /** Internal confirming read: the one replacement must never retry itself. */
-  reconnectAttempt?: true;
-  /** Durable sends have their own one-replay budget on this same connection. */
-  reconnectOwnedByOutbox?: true;
-  /** Verify a silent open socket with one zero-DB ping after a timeout and replace if dead. */
-  recoverSilentSocket?: true;
-};
-type PendingRequest = {
-  operation: string;
-  roomId?: string;
-  frame: string;
-  socket?: WebSocket;
-  generation?: number;
-  onSent?: (socket: WebSocket, generation: number, activityAtSend: number) => void;
-  resolve(value: unknown): void;
-  reject(reason: unknown, transportFailed?: boolean): void;
-};
 function takeLaunch(): Window['__beelineLaunchLive'] {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return undefined;
   const launch = window.__beelineLaunchLive;
@@ -112,26 +95,6 @@ const isOpen = (socket: WebSocket | undefined): socket is WebSocket & { readySta
 const OUTAGE_RECONNECT_MS = 5_000;
 /** Bound for the one-shot zero-DB ping check after an explicit silent timeout. */
 const LIVENESS_PING_TIMEOUT_MS = 2_500;
-
-/** The production native/browser host supplies online events without probes. */
-export function subscribeNetworkOnline(online: () => void): () => void {
-  if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined') window.addEventListener('online', online);
-    return () => {
-      if (typeof window !== 'undefined') window.removeEventListener('online', online);
-    };
-  }
-  if (!NativeModules.RNCNetInfo) return () => {};
-  // Consume the OS event directly. NetInfo's JS reachability fallback
-  // starts HTTP probes and timers, which must not own socket recovery.
-  const network = new NativeEventEmitter(NativeModules.RNCNetInfo).addListener(
-    'netInfo.networkStatusDidChange',
-    (state: { isConnected: boolean; isInternetReachable?: boolean }) => {
-      if (state.isConnected && state.isInternetReachable !== false) online();
-    },
-  );
-  return () => network.remove();
-}
 
 /** The only phone socket. Screens call request; push listeners call their same read. */
 export class LiveConnection {
@@ -246,10 +209,7 @@ export class LiveConnection {
     const session = failureSession;
     let failed: boolean | undefined;
     const observed = !TELEMETRY_OPERATIONS.includes(operation);
-    const requestRoomId =
-      args && typeof args === 'object' && 'roomId' in args && typeof args.roomId === 'string'
-        ? args.roomId
-        : undefined;
+    const roomId = requestRoomId(args);
     const activeSilentReplacement =
       observed &&
       options.reconnectAttempt !== true &&
@@ -263,7 +223,7 @@ export class LiveConnection {
       activeSilentReplacement &&
       !activeSilentReplacement.claimed &&
       (activeSilentReplacement.roomId === undefined ||
-        (operation === 'readRoom' && requestRoomId === activeSilentReplacement.roomId)),
+        (operation === 'readRoom' && roomId === activeSilentReplacement.roomId)),
     );
     if (confirmingSilentReplacement && activeSilentReplacement) {
       activeSilentReplacement.claimed = true;
@@ -314,7 +274,7 @@ export class LiveConnection {
             sent.activityAtSend,
             current,
             options.signal,
-            requestRoomId,
+            roomId,
           );
           throw error;
         }
@@ -359,7 +319,7 @@ export class LiveConnection {
           failed === false &&
           generation === expectedReplacementGeneration
         ) {
-          this.refreshRoom(undefined, activeSilentReplacement?.roomId ?? requestRoomId);
+          this.refreshRoom(undefined, activeSilentReplacement?.roomId ?? roomId);
         }
       }
       this.reconnectAfterOutage();
@@ -447,11 +407,10 @@ export class LiveConnection {
         return true;
       };
       const request: PendingRequest = {
+        opening: operation === 'readRoom' && Boolean(args && typeof args === 'object' && 'opening' in args && args.opening),
+        afterSend: options.afterSend,
         operation,
-        roomId:
-          args && typeof args === 'object' && 'roomId' in args && typeof (args as { roomId?: unknown }).roomId === 'string'
-            ? (args as { roomId: string }).roomId
-            : undefined,
+        roomId: requestRoomId(args),
         frame: JSON.stringify({
           t: 'req',
           id,
@@ -459,6 +418,7 @@ export class LiveConnection {
           args,
           ...(diagnostic ? { diagnostic } : {}),
         }),
+        onReceived: options.onReceived,
         onSent,
         resolve: (value) => {
           if (!finish()) return;
@@ -519,13 +479,26 @@ export class LiveConnection {
     return error;
   }
   private sendPending(socket: WebSocket): void {
-    for (const request of this.requests.values()) {
+    const requests = [...this.requests.values()].filter(request => !request.socket);
+    // Move a visit ahead of queued reads, preserving every write boundary.
+    let firstRead = 0;
+    for (let index = 0; index < requests.length; index++) {
+      const request = requests[index]!;
+      if (request.opening) {
+        requests.splice(index, 1);
+        requests.splice(firstRead++, 0, request);
+      } else if (!(PHONE_READ_OPERATIONS as readonly string[]).includes(request.operation)) {
+        firstRead = index + 1;
+      }
+    }
+    for (const request of requests) {
       if (request.socket) continue;
       request.socket = socket;
       request.generation = this.socketGeneration;
       request.onSent?.(socket, this.socketGeneration, this.socketActivity);
       try {
         socket.send(request.frame);
+        request.afterSend?.();
       } catch {
         this.socketFailed(socket);
         return;
@@ -562,9 +535,9 @@ export class LiveConnection {
         const opened = () => {
           if (this.socket !== socket) return;
           this.connecting = undefined;
+          this.sendPending(socket);
           this.sendSubscribe([...this.roomReferences.keys()]);
           for (const roomId of this.viewing.keys()) this.sendViewing(roomId, true);
-          this.sendPending(socket);
           this.publishConnected();
           resolve();
         };
@@ -573,17 +546,16 @@ export class LiveConnection {
           this.socketActivity++;
           this.lastSocketActivityAt = Date.now();
           if (this.livenessCheck?.socket === socket) this.livenessCheck.finish('alive');
-          let frame: unknown;
-          try {
-            frame = JSON.parse(String(event.data));
-          } catch {
-            return;
-          }
+          const receivedAt = performance.now();
+          const frame = parseLiveFrame(event);
           if (!frame || typeof frame !== 'object') return;
           const reply = frame as Record<string, unknown>;
           if (reply.t === 'res' && typeof reply.id === 'string') {
             const pending = this.requests.get(reply.id);
-            if (pending && pending.socket === socket) this.settle(pending, reply, token);
+            if (pending && pending.socket === socket) {
+              pending.onReceived?.(receivedAt, wireFirstByte(event, receivedAt));
+              this.settle(pending, reply, token);
+            }
             return;
           }
           this.dispatch(frame as LiveWireEvent | { type: 'pong' }, socket);
@@ -615,7 +587,7 @@ export class LiveConnection {
 
   private settle(pending: PendingRequest, reply: Record<string, unknown>, token: string): void {
     if (reply.ok === true) {
-      if (pending.operation === 'readRoom' && pending.roomId && reply.result && typeof reply.result === 'object') {
+      if (!pending.opening && pending.operation === 'readRoom' && pending.roomId && reply.result && typeof reply.result === 'object') {
         const watermark = (reply.result as { coverageWatermark?: unknown }).coverageWatermark;
         if (typeof watermark === 'string' && watermark && watermark.length <= 512) {
           this.recordWatermark(pending.roomId, watermark);

@@ -200,14 +200,14 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
   }, [draftKey, liveDraftDrainStore, message.agentMessageDraft, message.agentMessageDraftKey, message.pubkey]);
   // Spent once per settled reply, and decided once per mounted row: a
   // re-render mid-transition must not restart or cancel the dissolve.
-  const settleRef = useRef<string | undefined>(undefined);
-  if (settleRef.current === undefined) {
-    settleRef.current =
+  const settleRef = useRef<{ id: string; text?: string } | null>(null);
+  if (settleRef.current?.id !== message.id) {
+    settleRef.current = { id: message.id, text:
       isAgent && message.requestId && message.pubkey && !message.isAgentActivity
-        ? (liveDraftDrainStore.takeProvisionalDraft(provisionalDraftKey(message.pubkey, message.requestId)) ?? '')
-        : '';
+        ? liveDraftDrainStore.takeProvisionalDraft(provisionalDraftKey(message.pubkey, message.requestId))
+        : undefined };
   }
-  const settleFrom = settleRef.current || undefined;
+  const settleFrom = settleRef.current.text || undefined;
   const taggedMentionPubkeys = useMemo(
     () => new Set(message.mentionPubkeys ?? []),
     [message.mentionPubkeys],
@@ -422,7 +422,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
 
   // A local send is tap feedback; never hide it behind the arrival fade.
   const content = (
-    <NewMessageMaterialize enabled={Boolean(message.isNew) && !message.isUser} messageId={message.id}>
+    <NewMessageMaterialize roomId={codeRoomId} enabled={Boolean(message.isNew) && !message.isUser} messageId={message.id}>
       <>
         {isSelfSteer ? (
           <LedgerSteer
@@ -505,7 +505,6 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
             continued={continuedRun}
             chronological={desktopLayout}
             precededByDayCaption={dayOpener}
-            luminous={isAgent && !announcementFeed}
             typewriter={isAgent && !announcementFeed && Boolean(message.isNew)}
             settleFrom={settleFrom}
             bodyText={renderedBody}

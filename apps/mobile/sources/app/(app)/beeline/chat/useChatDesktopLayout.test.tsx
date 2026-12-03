@@ -2,9 +2,9 @@ import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { WorkspaceView } from '@beeline/api-contract/phone';
+import { isRoomView, type RoomView, type WorkspaceView } from '@beeline/api-contract/phone';
 
-const viewer = vi.hoisted(() => ({ relayUrl: 'https://local.invalid' }));
+const viewer = vi.hoisted(() => ({ relayUrl: 'https://local.invalid', viewerPubkey: 'a'.repeat(64) }));
 const params = vi.hoisted(() => ({
   value: { channelId: 'room', title: 'Room' as string | undefined, parent: undefined as string | undefined, communityId: undefined as string | undefined },
 }));
@@ -98,12 +98,7 @@ vi.mock('@/buzz/use-text-draft', () => ({ useTextDraft: () => ['', vi.fn(), {}] 
 vi.mock('@/buzz/room-repo-replacement', () => ({
   useRoomRepoReplacementGuard: () => ({ openCornerCount: 0, selectCandidate: vi.fn(), createRepository: vi.fn() }),
 }));
-vi.mock('@/buzz/room-send-list', () => ({
-  RoomSendPreview: class {
-    activate() {}
-    dispose() {}
-  },
-}));
+
 vi.mock('@/push/push-room-prefetch', () => ({ prefetchRoomOpen: vi.fn() }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn() }));
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => desktopFlag.value }));
@@ -243,8 +238,7 @@ it.each([
 it('places the browser in the thread immediately and refreshes it when the parent arrives', async () => {
   desktopFlag.value = true;
   params.value = { channelId: 'thread', title: undefined, parent: 'parent', communityId: undefined };
-  let resolveParent!: (value: unknown) => void;
-  const client = { room: () => new Promise((resolve) => { resolveParent = resolve; }) };
+  const client = { room: vi.fn() };
   const content = { kind: 'computer', session: { id: 'session', access: 'selected', status: 'opening' } } as any;
   const frames: unknown[] = [];
   desktopLayout.content = content;
@@ -260,12 +254,18 @@ it('places the browser in the thread immediately and refreshes it when the paren
     tree = create(<Chat />);
   });
   expect(frames[0]).toEqual(['parent', content]);
-  await act(async () =>
-    resolveParent({ messages: [{ computerSession: { id: 'session', status: 'ready' } }] }),
-  );
+  expect(client.room).not.toHaveBeenCalled();
+  const { mobileSurfaceCache, surfaceAddress } = await import('@/buzz/surface-storage');
+  const parent = {
+    room: { id: workspaceId, name: 'Parent', archived: false, createdAt: 1, updatedAt: 1 },
+    repositoryResolution: 'none', viewer: workspace.viewer, members: [], latestAgentTurns: [], watchFilters: [],
+    messages: [{ id: 'a'.repeat(64), text: '', createdAt: 1, presentation: 'card', author: identity,
+      computerSession: { id: 'session', status: 'live', title: 'Session', url: 'https://local.invalid' } }],
+  } as RoomView;
+  await act(async () => { mobileSurfaceCache.publish(surfaceAddress(viewer.relayUrl, viewerPubkey, '/room/parent'), parent, isRoomView); });
   expect(frames.at(-1)).toEqual([
     'parent',
-    { kind: 'computer', session: { id: 'session', status: 'ready', access: 'selected' } },
+    { kind: 'computer', session: { id: 'session', status: 'live', access: 'selected', title: 'Session', url: 'https://local.invalid' } },
   ]);
   await act(async () => tree.unmount());
 });

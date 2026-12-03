@@ -13,7 +13,7 @@ const row = (
   archived_at: null,
   machine,
   lifecycle: { lifecycle: 'open', checks: 'unknown', ...lifecycle } as CornerLifecycleView,
-  latest_turn_status: machine.state === 'working' ? 'working' : null,
+  running_turn_at: machine.state === 'working' ? new Date() : null,
 });
 const working: CornerMachine = { state: 'working' };
 const waiting: CornerMachine = { state: 'waiting' };
@@ -295,8 +295,13 @@ describe('chat corner counts', () => {
   });
 });
 
-it('carries the running session name into the thread list after a reply changes workflow state', () => {
-  const counts = chatCornerCounts([{ ...row(), working_agent_name: 'Ruby' }], 'viewer');
-  expect(counts.get('room')?.openCorners[0]?.workingAgentName).toBe('Ruby');
-  expect(chatCornerCounts([row()], 'viewer').get('room')?.openCorners[0]?.workingAgentName).toBeUndefined();
+it.each([false, true])('projects a working machine when running is %s', (running) => {
+  const counts = chatCornerCounts([{
+    ...row({}, working),
+    running_turn_at: running ? new Date() : null,
+    working_agent_name: running ? 'Ruby' : null,
+  }], 'viewer');
+  const corner = counts.get('room')?.openCorners[0];
+  expect(corner?.state).toBe(running ? 'working' : 'idle');
+  expect(corner?.workingAgentName).toBe(running ? 'Ruby' : undefined);
 });

@@ -28,7 +28,7 @@ class Socket {
   sent: string[] = [];
   autoPong = true;
   onopen?: () => void;
-  onmessage?: (event: { data: string }) => void;
+  onmessage?: (event: { data: string; wireFirstByteAt?: number }) => void;
   onclose?: () => void;
   onerror?: () => void;
   constructor(readonly url: string, readonly protocols: string[]) { Socket.instances.push(this); }
@@ -52,6 +52,35 @@ function setup(authorization = vi.fn(async () => 'fixture-access')) {
   return {connection,authorization,invalidate,changeIdentity:()=>changed()};
 }
 const tick = () => vi.advanceTimersByTimeAsync(0);
+
+it('sends the tapped Room before pending background reads on a cold socket', async () => {
+  const { connection } = setup();
+  const deck = connection.request('readWorkspaces', {});
+  const room = connection.request('readRoom', { roomId: 'selected', opening: true });
+  const socket = await open();
+  expect(socket.requests().map(request => request.op)).toEqual(['readRoom', 'readWorkspaces']);
+  socket.reply({}, 0);
+  socket.reply([], 1);
+  await Promise.all([deck, room]);
+});
+
+it('matches native receipt timing to the request id when replies arrive out of order', async () => {
+  const { connection } = setup();
+  const earlier = vi.fn();
+  const later = vi.fn();
+  const first = connection.request('readRoom', { roomId: 'first' }, { onReceived: earlier });
+  const second = connection.request('readRoom', { roomId: 'second' }, { onReceived: later });
+  const socket = await open();
+  const [a, b] = socket.requests();
+  const firstByte = performance.now();
+  socket.onmessage?.({ data: JSON.stringify({ t: 'res', id: b.id, ok: true, result: {} }), wireFirstByteAt: firstByte });
+  await second;
+  expect(later).toHaveBeenCalledExactlyOnceWith(expect.any(Number), firstByte);
+  expect(earlier).not.toHaveBeenCalled();
+  socket.emit({ t: 'res', id: a.id, ok: true, result: {}, wireFirstByteAt: firstByte });
+  await first;
+  expect(earlier).toHaveBeenCalledExactlyOnceWith(expect.any(Number), undefined);
+});
 
 it('does not attribute an old account request outcome to the next account',async()=>{
   let changed=()=>{};

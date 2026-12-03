@@ -1,46 +1,33 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { ViewToken } from 'react-native';
+
 import {
   createTranscriptScrollController,
   desktopTranscriptList,
   type TranscriptRowDestination,
   type TranscriptScrollController,
-  type TranscriptScrollDestination,
-} from './transcript-scroll-controller';
-import { shouldFollowDesktopTail } from './room-scroll-follow';
+} from './transcript-navigation';
 import { boundaryRowIndex } from './room-new-message-boundary';
-import { hostRowIndex, type TranscriptHistoryStatus } from './room-message-store';
-import { unreadLineSpent } from './unread-line-ticket';
-import { useDesktopUnderfillHistory } from './phone-underfill-history';
-import { visibleTranscriptWindow } from './transcript-presentation';
+import { hostRowIndex } from './room-message-store';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import {
-  useTranscriptLiveFollow,
   useTranscriptNotificationJump,
   type SharedTranscriptScrollOptions,
-} from './phone-transcript-scroll';
+} from './use-transcript-navigation';
 
 export type DesktopReadingAnchor = { id: string; offset: number };
-
-const desktopCanScrollTo = () => true;
 
 /**
  * The ONE deterministic desktop/web transcript scroll & landing state machine.
  * Owns DOM scroll/content/row nodes, ResizeObserver, IntersectionObserver,
- * reading-anchor capture/restore, held landings, and detached paging guards.
+ * reading-anchor capture/restore, and held landings.
  */
 export function useDesktopTranscriptScroll(
   opts: SharedTranscriptScrollOptions & {
-    transcriptNewerStatus: TranscriptHistoryStatus;
     newMessageHasObservedVisibility: boolean;
-    loadNewerTranscriptMessages: () => void;
     observeVisibleTranscriptMessages: (info: {
       viewableItems: ViewToken<ChatDisplayMessage>[];
     }) => void;
-    landingFlashesArrival?: (params: {
-      landedBoundaryId: string;
-      messageAnchorId: string;
-    }) => boolean;
     externalScrollNodeRef?: { current: HTMLElement | null };
     externalContentNodeRef?: { current: HTMLElement | null };
     externalRowNodesRef?: { current: Map<string, HTMLElement> };
@@ -48,17 +35,13 @@ export function useDesktopTranscriptScroll(
   },
 ) {
   const {
-    enabled, decodedId, firstUnreadMessageId, messageAnchorId, notificationMessageId,
-    notificationResponseId, transcriptMessages, transcriptMessagesRef, foldedMessages,
-    transcriptHostIdsRef, transcriptJump, transcriptNewerStatus, anchoredSegmentActive,
-    newMessageHasObservedVisibility, roomClient, cacheViewerPubkey, loadOlderTranscriptMessages,
-    loadNewerTranscriptMessages, revealTranscriptThrough, endTranscriptJump, fillTranscript,
-    transcriptFillStatus = 'idle', visibleMessageCount = 0, observeTailPinned,
-    observeVisibleTranscriptMessages, raiseSourceLandingFlash, raiseArrivalFlash,
-    landingFlashesArrival, tailPinThreshold, externalController, externalScrollNodeRef,
-    externalContentNodeRef, externalRowNodesRef, externalReadingAnchorRef,
-    externalHandledNotificationAnchorRef,
+    enabled, decodedId, transcriptMessages, transcriptMessagesRef, transcriptHostIdsRef,
+    newMessageHasObservedVisibility, observeTailPinned, observeVisibleTranscriptMessages,
+    tailPinThreshold, externalController, externalScrollNodeRef, externalContentNodeRef,
+    externalRowNodesRef, externalReadingAnchorRef, externalHandledNotificationAnchorRef,
   } = opts;
+  const { messageAnchorId, notificationResponseId, raiseSourceLandingFlash } = opts.notification;
+  const { loadOlderTranscriptMessages } = opts.history;
   const internalScrollNodeRef = useRef<HTMLElement | null>(null);
   const internalContentNodeRef = useRef<HTMLElement | null>(null);
   const internalRowNodesRef = useRef<Map<string, HTMLElement>>(new Map());
@@ -77,15 +60,11 @@ export function useDesktopTranscriptScroll(
   const intersectingIdsRef = useRef<Set<string>>(new Set());
   const rowRefCallbacksRef = useRef(new Map<string, (node: HTMLElement | null) => void>());
 
-  const notificationId = notificationMessageId?.trim();
+  const notificationId = messageAnchorId.trim();
   const pendingNotificationKey =
     notificationId ? `${notificationResponseId ?? notificationId}:${notificationId}` : null;
 
-  const latest = {
-    foldedMessages, transcriptJump, revealTranscriptThrough, endTranscriptJump,
-    raiseSourceLandingFlash, raiseArrivalFlash, landingFlashesArrival,
-    messageAnchorId, pendingNotificationKey,
-  };
+  const latest = { finishTargetJump: opts.notification.finishTargetJump, raiseSourceLandingFlash, pendingNotificationKey };
   const latestRef = useRef(latest);
   latestRef.current = latest;
 
@@ -104,58 +83,18 @@ export function useDesktopTranscriptScroll(
         destination.kind === 'firstUnread'
           ? boundaryRowIndex(rows, destination.messageId)
           : hostRowIndex(rows, transcriptHostIdsRef.current, destination.messageId),
-      onUnreachable: (destination) => {
-        const latest = latestRef.current;
-        if (destination.kind === 'firstUnread') {
-          const residentIndex = boundaryRowIndex(latest.foldedMessages, destination.messageId);
-          if (residentIndex >= 0) {
-            const count = latest.foldedMessages.length;
-            latest.revealTranscriptThrough?.(Math.min(count, count - residentIndex + 1));
-          }
-          return;
-        }
-        if (
-          destination.jump &&
-          latest.transcriptJump?.messageId === destination.messageId &&
-          latest.transcriptJump.status === 'missing'
-        ) {
-          internalControllerRef.current?.cancel();
-        }
-      },
-      onScrolled: (destination) => {
-        readingAnchorRef.current = null;
-        if (destination.kind === 'message' && destination.jump) {
-          latestRef.current.endTranscriptJump?.();
-        }
-      },
+      onScrolled: () => { readingAnchorRef.current = null; },
       onLanded: (destination, rowId) => {
         captureAnchorRef.current();
         const latest = latestRef.current;
         if (destination.kind === 'message' && destination.jump) {
           latest.raiseSourceLandingFlash?.(rowId);
         }
-        if (
-          destination.kind === 'firstUnread' &&
-          latest.landingFlashesArrival?.({
-            landedBoundaryId: destination.messageId,
-            messageAnchorId: latest.messageAnchorId,
-          })
-        ) {
-          latest.raiseArrivalFlash?.(destination.messageId);
-        }
       },
-      holdsLanding: (destination) =>
-        destination.kind === 'firstUnread' || (destination.kind === 'message' && destination.jump),
-      onCancelled: (destination: TranscriptScrollDestination) => {
-        const latest = latestRef.current;
-        if (
-          destination.kind === 'message' &&
-          destination.jump &&
-          latest.transcriptJump?.messageId === destination.messageId
-        ) {
-          latest.endTranscriptJump?.();
-        }
+      onCancelled: (destination, reason) => {
+        if (reason === 'drag' && destination.kind === 'message' && destination.jump) latestRef.current.finishTargetJump?.();
       },
+      holdsLanding: destination => destination.kind === 'message' && destination.jump,
     });
   }
 
@@ -212,14 +151,13 @@ export function useDesktopTranscriptScroll(
   ]);
 
   const followTail = useCallback(() => {
+    const key = latestRef.current.pendingNotificationKey;
+    if (key && handledNotificationAnchorRef.current !== key) return false;
     const node = scrollNodeRef.current;
     if (
       !node ||
-      !shouldFollowDesktopTail({
-        isPinnedToTail: controller.isPinnedToTail(),
-        isUserDragging: controller.isUserDragging(),
-        hasLandingAnchor: controller.isLanding() || controller.isHoldingLanding(),
-      })
+      !controller.isPinnedToTail() || controller.isUserDragging() ||
+      controller.isLanding() || controller.isHoldingLanding()
     ) {
       return false;
     }
@@ -317,34 +255,9 @@ export function useDesktopTranscriptScroll(
   useLayoutEffect(() => {
     if (!enabled) return;
     controller.observeLayout();
-  }, [enabled, controller, transcriptJump, transcriptMessages]);
+  }, [enabled, controller, transcriptMessages]);
 
-  // Step 2: Register opening unread boundary or notification/search message jump.
-  const openingBoundary = useMemo(
-    () => (unreadLineSpent(decodedId, firstUnreadMessageId) ? null : firstUnreadMessageId),
-    [decodedId, firstUnreadMessageId],
-  );
-  const residentBoundary = useMemo(
-    () => Boolean(openingBoundary && boundaryRowIndex(foldedMessages, openingBoundary) >= 0),
-    [openingBoundary, foldedMessages],
-  );
-  const anchorKey = enabled && messageAnchorId ? `${decodedId}:${messageAnchorId}` : null;
-  const boundaryKey =
-    enabled && residentBoundary && firstUnreadMessageId && !messageAnchorId
-      ? `${decodedId}:${firstUnreadMessageId}`
-      : null;
-
-  useLayoutEffect(() => {
-    if (!anchorKey) return;
-    controller.observeTailPinned(false);
-  }, [anchorKey, controller]);
-
-  useLayoutEffect(() => {
-    if (!boundaryKey || !firstUnreadMessageId) return;
-    controller.request({ kind: 'firstUnread', messageId: firstUnreadMessageId });
-  }, [boundaryKey, firstUnreadMessageId, controller]);
-
-  useTranscriptNotificationJump(opts, controller, handledNotificationAnchorRef, desktopCanScrollTo);
+  useTranscriptNotificationJump(opts, controller, handledNotificationAnchorRef);
 
   // Step 3: Commit desktop scroll synchronously AFTER opening requests have claimed priority.
   useLayoutEffect(() => {
@@ -356,53 +269,9 @@ export function useDesktopTranscriptScroll(
     }
   });
 
-  useTranscriptLiveFollow(opts, controller, false);
-
-  // Undersized detached viewport forward paging — strictly gated while landing is active or held.
   useEffect(() => {
-    if (
-      !enabled ||
-      !anchoredSegmentActive ||
-      controller.isLanding() ||
-      controller.isHoldingLanding() ||
-      transcriptNewerStatus !== 'idle'
-    ) {
-      return;
-    }
-    const node = scrollNodeRef.current;
-    if (node && node.scrollHeight <= node.clientHeight + tailPinThreshold) {
-      loadNewerTranscriptMessages();
-    }
-  }, [
-    enabled,
-    anchoredSegmentActive,
-    controller,
-    transcriptNewerStatus,
-    transcriptMessages,
-    loadNewerTranscriptMessages,
-    scrollNodeRef,
-    tailPinThreshold,
-  ]);
-
-  const fillShortTranscript = useCallback(() => {
-    fillTranscript?.(visibleTranscriptWindow(foldedMessages, Number.MAX_SAFE_INTEGER).length);
-  }, [fillTranscript, foldedMessages]);
-
-  useDesktopUnderfillHistory({
-    enabled:
-      enabled &&
-      !anchoredSegmentActive &&
-      transcriptMessages.length > 0 &&
-      Boolean(roomClient) &&
-      Boolean(cacheViewerPubkey) &&
-      Boolean(fillTranscript),
-    status: transcriptFillStatus,
-    historyRevision: visibleMessageCount,
-    scrollNode: scrollNodeRef,
-    contentNode: contentNodeRef,
-    threshold: tailPinThreshold,
-    fill: fillShortTranscript,
-  });
+    if (enabled && opts.voiceCallId && controller.enterCall()) opts.history.loadLatestTranscriptMessages();
+  }, [enabled, opts.voiceCallId, opts.history.loadLatestTranscriptMessages, controller]);
 
   useEffect(
     () => () => {
@@ -415,19 +284,10 @@ export function useDesktopTranscriptScroll(
   const handleScroll = useCallback(
     (event: { currentTarget: HTMLElement }) => {
       const node = event.currentTarget;
-      controller.observeScroll();
       const pinned = node.scrollHeight - node.scrollTop - node.clientHeight <= tailPinThreshold;
-      controller.observeTailPinned(pinned);
-      observeTailPinned(pinned);
+      const caughtUp = controller.observeTailPinned(pinned);
+      observeTailPinned(pinned, caughtUp);
       captureReadingAnchor();
-      if (
-        anchoredSegmentActive &&
-        pinned &&
-        !controller.isLanding() &&
-        !controller.isHoldingLanding()
-      ) {
-        loadNewerTranscriptMessages();
-      }
       if (
         (!pinned || node.scrollHeight <= node.clientHeight + tailPinThreshold) &&
         node.scrollTop <= tailPinThreshold
@@ -436,10 +296,8 @@ export function useDesktopTranscriptScroll(
       }
     },
     [
-      anchoredSegmentActive,
       captureReadingAnchor,
       controller,
-      loadNewerTranscriptMessages,
       loadOlderTranscriptMessages,
       observeTailPinned,
       tailPinThreshold,
@@ -448,6 +306,7 @@ export function useDesktopTranscriptScroll(
 
   return {
     controller,
+    followTail,
     captureReadingAnchor,
     setScrollNode,
     setContentNode,

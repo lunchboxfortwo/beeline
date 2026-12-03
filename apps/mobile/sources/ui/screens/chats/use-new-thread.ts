@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { router } from 'expo-router';
-import { pendingCornerHref, roomHref } from '@/buzz/corner-navigation';
+import { pendingCornerHref, intentionalRoomHref } from '@/buzz/corner-navigation';
 import { cornerOpenTappedAgain } from '@/buzz/corner-open-status';
 import { stageCornerComposerDraft } from '@/buzz/message-corner-forward';
 import type { CornerOpenAttempt } from '@/buzz/open-random-corner';
@@ -46,7 +46,7 @@ export function useNewThread(
         },
         rollbackCorner: () => {
           if (router.canGoBack()) router.back();
-          else router.replace(roomHref(roomId));
+          else router.replace(intentionalRoomHref(roomId));
         },
         retry: (failed) => void open(roomId, failed),
       });

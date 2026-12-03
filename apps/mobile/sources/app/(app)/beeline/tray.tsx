@@ -66,7 +66,7 @@ export default function TrayScreen() {
         const target = item.ask ?? item.source ?? item;
         if (target.messageId) {
           const responseId = `work:${target.messageId}`;
-          prefetchPushRoom(responseId, target.roomId);
+          prefetchPushRoom(responseId, target.roomId, target.messageId);
           router.push(messageJumpHref(target.roomId, target.messageId, responseId, workspaceId));
         } else navigateToRoom(router, target.roomId);
       },

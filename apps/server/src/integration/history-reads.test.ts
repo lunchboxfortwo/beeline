@@ -481,6 +481,49 @@ const fixture = monolithFixture();
   });
 
 
+  it.each([null, 'action'])('budgets a busy turn once on opening and history pages (durable fact %s)', async fact => {
+    const corner = '44444444-4444-4444-8444-444444444444';
+    await fixture.database.query('INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,$4)',
+      [corner, WORKSPACE, ROOM, 'Busy thread']);
+    await fixture.database.query(`INSERT INTO messages(id,room_id,author_id,text,created_at)
+      SELECT lpad(to_hex(n),64,'0'),$1,$2,'Message '||n,to_timestamp(1700000000+n)
+      FROM generate_series(1,25) n`, [corner, HUMAN]);
+    await fixture.database.query(`INSERT INTO messages(id,room_id,author_id,text,created_at,presentation,request_id,durable_fact,activity)
+      SELECT lpad(to_hex(n),64,'0'),$1,$2,'Tool',to_timestamp(1700000000+n),'activity','busy',$3,
+        '[{"kind":"tool","title":"Read","status":"completed"}]'::jsonb
+      FROM generate_series(26,65) n`, [corner, AGENT, fact]);
+    await fixture.database.query(`INSERT INTO messages(id,room_id,author_id,text,created_at,presentation,system_transcript)
+      SELECT lpad(to_hex(n),64,'0'),$1,$2,'Status',to_timestamp(1700000000+n),'system',
+        jsonb_build_object('origin','system','visibility',CASE WHEN n%2=0 THEN 'hidden' ELSE 'notice' END)
+      FROM generate_series(66,105) n`, [corner, AGENT]);
+    const ids = Array.from({length: 25}, (_, i) => (i+1).toString(16).padStart(64,'0'));
+    const summary = (65).toString(16).padStart(64,'0');
+    const notice = (105).toString(16).padStart(64,'0');
+    for (const view of [await fixture.phone.readRoom(corner, HUMAN, true), await fixture.phone.readHistory(corner, HUMAN)]) {
+      expect(view?.messages.map(row => row.id)).toEqual([...ids, summary, notice]);
+    }
+    const around = await fixture.phone.readHistoryAround(corner, HUMAN, ids[0]!);
+    expect(around?.messages.map(row => row.id)).toEqual([...ids, summary, notice]);
+    const olderTool = (39).toString(16).padStart(64,'0');
+    const target = await fixture.phone.readHistoryAround(corner, HUMAN, olderTool);
+    expect(target?.messages.filter(row => row.presentation === 'activity').map(row => row.id)).toEqual([olderTool]);
+    const before = { createdAt: 1700000065, id: summary };
+    expect((await fixture.phone.readHistory(corner, HUMAN, before))?.messages.map(row => row.id)).toEqual(ids);
+    // Put an earlier member of the same turn beyond the actual nextBefore boundary.
+    await fixture.database.query(`INSERT INTO messages(id,room_id,author_id,text,created_at)
+      SELECT lpad(to_hex(n),64,'0'),$1,$2,'Earlier',to_timestamp(1600000000+n)
+      FROM generate_series(201,210) n`, [corner, HUMAN]);
+    await fixture.database.query(`INSERT INTO messages(id,room_id,author_id,text,created_at,presentation,request_id,durable_fact,activity)
+      VALUES(lpad('ff',64,'0'),$1,$2,'Earlier tool',to_timestamp(1600000203),'activity','busy',$3,
+        '[{"kind":"tool","title":"Read"}]'::jsonb)`, [corner, AGENT, fact]);
+    const first = (await fixture.phone.readHistory(corner, HUMAN))!;
+    expect(first.nextBefore).toBeDefined();
+    const second = (await fixture.phone.readHistory(corner, HUMAN, first.nextBefore))!;
+    const earlier = Array.from({ length: 10 }, (_, i) => (201+i).toString(16).padStart(64,'0'));
+    expect([...second.messages, ...first.messages].map(row => row.id)).toEqual([...earlier, ...ids, summary, notice]);
+    expect(second.nextBefore).toBeUndefined();
+  });
+
   it('keeps a Room view valid when live activity joins a full transcript', async () => {
     await fixture.database.query(
       `INSERT INTO messages(id,room_id,author_id,text,created_at)
@@ -499,6 +542,10 @@ const fixture = monolithFixture();
         })
       ).status,
     ).toBe(200);
+    // Legacy live rows can omit both turn keys. The working turn supplies their grouping key.
+    await fixture.database.query(`INSERT INTO messages(id,room_id,author_id,text,presentation,activity)
+      SELECT lpad(to_hex(n),64,'0'),$1,$2,'','activity','[{"kind":"tool","title":"Read"}]'::jsonb
+      FROM generate_series(101,140) n`, [ROOM, AGENT]);
     expect(
       (
         await fixture.daemonOperation('postAgentActivity', {
@@ -513,6 +560,7 @@ const fixture = monolithFixture();
     const roomView = (await (await fixture.request(`/v1/phone/rooms/${ROOM}`)).json()) as RoomView;
     expect(isRoomView(roomView)).toBe(true);
     expect(roomView.messages).toHaveLength(ROOM_VIEW_MESSAGE_LIMIT);
+    expect(roomView.messages.filter(row => row.presentation === 'activity')).toHaveLength(1);
     expect(roomView.messages).toContainEqual(
       expect.objectContaining({
         author: expect.objectContaining({ pubkey: AGENT }),
@@ -521,6 +569,14 @@ const fixture = monolithFixture();
       }),
     );
     expect(roomView.messages.map((message) => message.id)).not.toContain('0'.repeat(63) + '1');
+
+    await fixture.database.query(`INSERT INTO messages(id,room_id,author_id,text,presentation,request_id,durable_fact)
+      VALUES(lpad('aa',64,'0'),$1,$2,'Turn summary','activity',$3,'action')`, [ROOM, AGENT, requestId]);
+    await fixture.database.query(`INSERT INTO messages(id,room_id,author_id,text,presentation,activity)
+      VALUES(lpad('ab',64,'0'),$1,$2,'','activity','[{"kind":"tool","title":"Read"}]'::jsonb)`, [ROOM, AGENT]);
+    const settled = await fixture.phone.readRoom(ROOM, HUMAN, true);
+    expect(settled?.messages.filter(row => row.presentation === 'activity').map(row => row.id))
+      .toEqual(['aa'.padStart(64,'0')]);
   });
 
 
@@ -557,11 +613,13 @@ const fixture = monolithFixture();
     expect(firstPage.nextBefore).toEqual({
       createdAt: firstPage.messages[0]!.createdAt,
       id: firstPage.messages[0]!.id,
+      micros: firstPage.messages[0]!.createdAtMs! * 1000,
     });
 
+    await fixture.database.query('DELETE FROM messages WHERE id=$1', [firstPage.nextBefore!.id]);
     const oldestPage = (await (
       await fixture.request(
-        `/v1/phone/rooms/${cornerId}/history?before=${firstPage.nextBefore!.createdAt},${firstPage.nextBefore!.id}`,
+        `/v1/phone/rooms/${cornerId}/history?before=${firstPage.nextBefore!.createdAt},${firstPage.nextBefore!.id},${firstPage.nextBefore!.micros}`,
       )
     ).json()) as RoomHistoryView;
     expect(oldestPage.messages.map((message) => message.id)).toEqual(
@@ -718,7 +776,7 @@ const fixture = monolithFixture();
   });
 
 
-  it('restarts history from the current tail when a cached cursor was deleted', async () => {
+  it('continues before the saved time when a legacy cursor row was deleted', async () => {
     const created = await fixture.daemonOperation('createCorner', {
       roomId: ROOM,
       requestId: 'deleted-history-cursor',
@@ -732,8 +790,9 @@ const fixture = monolithFixture();
     await fixture.database.query(
       `INSERT INTO messages(id,room_id,author_id,text,created_at)
        VALUES($1,$3,$4,'Earlier row','2040-01-01T00:00:00Z'),
-             ($2,$3,$4,'Cached boundary','2040-01-02T00:00:00Z')`,
-      [earlierId, deletedId, cornerId, HUMAN],
+             ($2,$3,$4,'Cached boundary','2040-01-02T00:00:00Z'),
+             ($5,$3,$4,'Newer row','2040-01-04T00:00:00Z')`,
+      [earlierId, deletedId, cornerId, HUMAN, 'c'.repeat(64)],
     );
     await fixture.database.query(`DELETE FROM messages WHERE id=$1`, [deletedId]);
 
@@ -741,5 +800,6 @@ const fixture = monolithFixture();
       await fixture.request(`/v1/phone/rooms/${cornerId}/history?before=2209075200,${deletedId}`)
     ).json()) as RoomHistoryView;
     expect(page.messages.map((message) => message.id)).toContain(earlierId);
+    expect(page.messages.map((message) => message.id)).not.toContain('c'.repeat(64));
   });
 });

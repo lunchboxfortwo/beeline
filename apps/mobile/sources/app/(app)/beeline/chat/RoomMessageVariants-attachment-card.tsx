@@ -1,5 +1,6 @@
+import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import type { MessageSendState } from '@/buzz/message-outbox';
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Platform, type View } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
@@ -114,7 +115,7 @@ export function SwipeToReply({
 }) {
   const web = Platform.OS === 'web';
   const swipeableRef = useRef<SwipeableMethods | null>(null);
-  const [swipeShown, setSwipeShown] = useState(false);
+  const [swipeShown, setSwipeShown] = useTranscriptRowState(false);
   const showSwipe = useCallback(() => setSwipeShown(true), []);
   const hideSwipe = useCallback(() => setSwipeShown(false), []);
   useEffect(() => setSwipeShown(false), [messageId]);
@@ -126,12 +127,12 @@ export function SwipeToReply({
     if (direction === 'left') onReply?.();
     else onSwipeThread?.();
   };
-  const [desktopActionsVisible, setDesktopActionsVisible] = useState(false);
-  const [desktopRowHovered, setDesktopRowHovered] = useState(false);
-  const [reactionPickerVisible, setReactionPickerVisible] = useState(false);
+  const [desktopActionsVisible, setDesktopActionsVisible] = useTranscriptRowState(false);
+  const [desktopRowHovered, setDesktopRowHovered] = useTranscriptRowState(false);
+  const [reactionPickerVisible, setReactionPickerVisible] = useTranscriptRowState(false);
   const actionsRef = useRef<View>(null);
   const pickerRef = useRef<View>(null);
-  const [pickerPosition, setPickerPosition] = useState<{ top: number; left: number } | null>(null);
+  const [pickerPosition, setPickerPosition] = useTranscriptRowState<{ top: number; left: number } | null>(null);
   useEffect(() => setReactionPickerVisible(false), [messageId, isDesktop]);
   useLayoutEffect(() => {
     if (!isDesktop || !reactionPickerVisible || !web) {
@@ -451,13 +452,17 @@ export function ViewerContextReference({ context, attachment, roomId, timestamp,
   context: string; attachment?: AttachmentReference; roomId?: string; timestamp: number;
   isDesktop: boolean; testID: string;
 }) {
-  const conversation = useSyncExternalStore(subscribeViewerConversation,
-    () => currentViewerConversation(roomId), () => currentViewerConversation(roomId));
   const browserTitle = context.startsWith('Viewing browser: ')
     ? context.slice('Viewing browser: '.length) : undefined;
-  const browserSession = browserTitle ? [...(conversation?.messages ?? [])].reverse()
-    .find((entry) => entry.createdAt <= timestamp && entry.computerSession?.title === browserTitle)
-    ?.computerSession : undefined;
+  const selectSession = () => {
+    const messages = browserTitle && currentViewerConversation(roomId)?.messages;
+    if (!messages) return undefined;
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const entry = messages[index]!;
+      if (entry.createdAt <= timestamp && entry.computerSession?.title === browserTitle) return entry.computerSession;
+    }
+  };
+  const browserSession = useSyncExternalStore(subscribeViewerConversation, selectSession, selectSession);
   return (
     <TranscriptReference viewer testID={testID}
     accessibilityLabel={browserTitle ? 'Open shared browser' : 'Open viewed artifact'}

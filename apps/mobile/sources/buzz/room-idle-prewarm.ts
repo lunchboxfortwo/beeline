@@ -26,7 +26,11 @@ type QueuedRoom = {
 };
 
 function defaultScheduleIdle(work: () => void): () => void {
-  const timer = setTimeout(work, 0);
+  if (typeof requestIdleCallback === 'function') {
+    const idle = requestIdleCallback(work);
+    return () => cancelIdleCallback(idle);
+  }
+  const timer = setTimeout(work, 16);
   return () => clearTimeout(timer);
 }
 
@@ -42,7 +46,7 @@ export function observeIdleRoomPrewarm(
   options?: IdlePrewarmOptions,
 ): () => void {
   const scheduleIdle = options?.scheduleIdle ?? defaultScheduleIdle;
-  const maxRooms = options?.maxRooms ?? MAX_WARM_INACTIVE_ROOMS;
+  const maxRooms = options?.maxRooms ?? 8;
   const queue: QueuedRoom[] = [];
   const queuedKeys = new Set<string>();
   const warmedWorkspaces = new Set<string>();
@@ -131,9 +135,11 @@ export function observeIdleRoomPrewarm(
 
     // Prioritize visible sidebar chats first, then their active open threads.
     for (const item of list.chats) {
+      if (candidateIds.length >= maxRooms) break;
       addCandidate(item.room?.id);
     }
     for (const item of list.chats) {
+      if (candidateIds.length >= maxRooms) break;
       const corners = item.openCorners ?? options?.openCornersFor?.(item.room.id);
       if (!corners) continue;
       for (const corner of corners) {

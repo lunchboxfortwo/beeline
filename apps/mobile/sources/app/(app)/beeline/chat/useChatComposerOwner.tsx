@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from 'react';
 import { Platform, type TextInput } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
@@ -18,12 +18,6 @@ import {
 import { desktopDraftKey } from '@/buzz/desktop-workbench-state';
 import { createChatAttachmentUploader, type PickedChatAttachment } from '@/buzz/chat-attachment';
 import type { MessageReplyTarget } from '@/buzz/message-reply';
-import {
-  answerPrefillCandidate,
-  planAnswerPrefill,
-  type ComposerPrefill,
-  type ComposerPrefillPlan,
-} from '@/buzz/composer-prefill';
 import { focusComposerSelection } from '@/buzz/composer-selection';
 import { subscribeCornerComposerDraft, takeCornerComposerDraft } from '@/buzz/message-corner-forward';
 import { activeMentionAtCursor } from '@/buzz/room-participants';
@@ -33,7 +27,7 @@ import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import type { ForwardTarget } from '@/buzz/message-forward';
 import type { ComposerInputRevision, DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { useScopedCallbacks } from '@/buzz/use-stable';
+import { sameRecordValueMap, useScopedCallbacks, useStable } from '@/buzz/use-stable';
 import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
 import { roomStarterIntro, roomStarterPrompts } from '@/buzz/starter-prompts';
 import {
@@ -77,7 +71,7 @@ export function useChatComposerOwner({
   const {
     decodedId, activeCommunityId, cacheViewerPubkey, userPubkey, viewerIsAgent,
     canManageWorkspace, isCorner, isDirectMessage, isArchived, desktopExperience, chatListKey,
-    githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox, sendPreview,
+    githubScope, roomSurface, roomClient, transport, setSessionTransport, outbox,
     messageRecordScope, workspaceChatList, roomRepository, roomRepositoryResolved,
     roomRepoAccessIssue, roomRepoCandidates, starPrompt, isFocused,
     captureUntaggedSend, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
@@ -86,7 +80,7 @@ export function useChatComposerOwner({
     handleCloseCorner, handleWritePermission, handleConfirmTargetBranch, handleChoiceAnswer,
   } = room;
   const {
-    desktopTranscript, displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
+    displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
     firstRoomAgent, agentByPubkey, personProfileByPubkey, activeAgentTurn,
     pendingCornerRequest, pendingTargetBranchProposal, scrollController, landAtOwnSend, addMessages,
     reconcileOptimistic, removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
@@ -132,15 +126,19 @@ export function useChatComposerOwner({
     },
     [pendingAttemptId, rawSetInputText],
   );
-  const activeComposerDraftRef = useRef(composerDraft);
-  activeComposerDraftRef.current = composerDraft;
-  useEffect(() => {
+  const activeComposerDraftRef = useRef<typeof composerDraft | null>(null);
+  useLayoutEffect(() => {
+    activeComposerDraftRef.current = composerDraft;
     const sync = () => {
       inputTextRef.current = composerDraft.value;
       if (pendingAttemptId) setPendingCornerAttemptDraft(pendingAttemptId, composerDraft.value);
     };
     sync();
-    return composerDraft.subscribe(sync);
+    const unsubscribe = composerDraft.subscribe(sync);
+    return () => {
+      activeComposerDraftRef.current = null;
+      unsubscribe();
+    };
   }, [composerDraft, pendingAttemptId]);
   useEffect(() => {
     if (!pendingAttemptId && carriedPendingDraft && !composerDraft.hasEdits) {
@@ -175,11 +173,17 @@ export function useChatComposerOwner({
   >(null);
   useEffect(() => setDesktopDeliveryState(null), [decodedId, userPubkey]);
   useEffect(() => {
-    if (!desktopExperience || (!win.composerAck && !win.settledTurn)) return;
+    if (!desktopExperience || !win.composerAck) return;
     setDesktopDeliveryState((state) => (state === 'delivered' ? null : state));
-  }, [desktopExperience, win.composerAck, win.settledTurn]);
+  }, [desktopExperience, win.composerAck]);
 
-  const [replyTarget, setReplyTarget] = useState<MessageReplyTarget | null>(null);
+  const extras = useSyncExternalStore(composerDraft.subscribe, () => composerDraft.extras, () => composerDraft.extras);
+  const { replyTarget, attachments: pendingAttachments } = extras;
+  const setReplyTarget = useCallback((update: SetStateAction<MessageReplyTarget | null>) => {
+    const current = composerDraft.extras;
+    const next = typeof update === 'function' ? update(current.replyTarget) : update;
+    if (next !== current.replyTarget) composerDraft.setExtras({ ...current, replyTarget: next });
+  }, [composerDraft]);
   const [turnChromeTopInset, setTurnChromeTopInset] = useState(0);
   const [sending, setSending] = useState(false);
   const [cornerProposalAction, setCornerProposalAction] = useState<{
@@ -188,17 +192,18 @@ export function useChatComposerOwner({
   } | null>(null);
 
   // Attachments.
-  const [pendingAttachments, setPendingAttachments] = useState<PickedChatAttachment[]>([]);
-  const pendingAttachmentsRef = useRef<PickedChatAttachment[]>([]);
+  const pendingAttachmentsRef = useRef(pendingAttachments);
+  pendingAttachmentsRef.current = pendingAttachments;
   const replacePendingAttachments = useCallback(
     (
       update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[]),
     ) => {
       const next = typeof update === 'function' ? update(pendingAttachmentsRef.current) : update;
+      if (next.length === pendingAttachmentsRef.current.length && next.every((file, index) => file === pendingAttachmentsRef.current[index])) return;
       pendingAttachmentsRef.current = next;
-      setPendingAttachments(next);
+      composerDraft.setExtras({ ...composerDraft.extras, attachments: next });
     },
-    [],
+    [composerDraft],
   );
   const [attachmentUploader] = useState(createChatAttachmentUploader);
   const [, setAttachmentUploadRevision] = useState(0);
@@ -216,7 +221,7 @@ export function useChatComposerOwner({
   }, [attachmentUploader, pendingAttachments, transport]);
   const [attachmentPickerVisible, setAttachmentPickerVisible] = useState(false);
 
-  // Staged corner forward draft & answer prefill.
+  // Staged corner forward draft.
   const stagedComposerFocusRef = useRef<{ start: number; end: number } | null>(null);
   useEffect(() => {
     const consume = () => {
@@ -242,55 +247,6 @@ export function useChatComposerOwner({
     stagedComposerFocusRef.current = null;
     scheduleAnimationFrame(() => focusComposerSelection(composerRef.current, selection, Platform.OS));
   }, [composerMounted, decodedId]);
-
-  const composerPrefillRef = useRef<ComposerPrefill | null>(null);
-  const offeredPrefillsRef = useRef(new Set<string>());
-  const answerPrefill = useMemo(
-    () =>
-      viewerIsAgent || win.anchoredSegmentActive
-        ? undefined
-        : answerPrefillCandidate(
-            visibleMessages,
-            userPubkey,
-            (m) => m.authorIdentity?.handle ?? (m.pubkey ? agentByPubkey.get(m.pubkey)?.handle : undefined),
-            isDirectMessage
-              ? undefined
-              : {
-                  roomId: decodedId,
-                  agents: roomSurface?.members.filter((m) => m.identity.kind === 'agent').map((m) => m.identity) ?? [],
-                  viewerIsAgent,
-                  humanCount: roomSurface?.members.filter((m) => m.identity.kind === 'human').length ?? 0,
-                },
-          ),
-    [decodedId, isDirectMessage, roomSurface?.members, userPubkey, viewerIsAgent, agentByPubkey, win.anchoredSegmentActive, visibleMessages],
-  );
-  const answerPrefillRef = useRef(answerPrefill);
-  answerPrefillRef.current = answerPrefill;
-  const applyComposerPrefill = useCallback(
-    (plan: ComposerPrefillPlan, agent?: { handle: string; pubkey: string }) => {
-      if (plan.kind === 'keep') return;
-      const text = plan.kind === 'fill' ? plan.text : '';
-      composerPrefillRef.current = plan.kind === 'fill' ? plan.prefill : null;
-      if (plan.kind === 'fill' && agent) {
-        const handle = agent.handle.replace(/^@/, '');
-        selectedAgentMentionsRef.current.set(handle, agent.pubkey);
-        selectedMentionsRef.current.set(handle, agent.pubkey);
-      }
-      replaceInputText(text, { start: text.length, end: text.length });
-    },
-    [replaceInputText],
-  );
-  useEffect(() => {
-    const candidate = answerPrefillRef.current;
-    const plan = planAnswerPrefill({
-      draft: inputTextRef.current,
-      prefill: composerPrefillRef.current,
-      candidate,
-      offered: offeredPrefillsRef.current,
-    });
-    if (plan.kind === 'fill' && candidate) offeredPrefillsRef.current.add(candidate.sourceMessageId);
-    applyComposerPrefill(plan, candidate);
-  }, [answerPrefill?.sourceMessageId, applyComposerPrefill]);
 
   // Keyboard lift & desktop shortcuts.
   const { os, native, interactiveDismiss } = chatKeyboardPlatform();
@@ -343,11 +299,11 @@ export function useChatComposerOwner({
       acknowledgeReadMark, activeCommunityId, applyPendingAgentCommands, applyRoomMessageResult,
       captureUntaggedSend, decodedId, desktopExperience, githubScope, isArchived, isCorner,
       isDirectMessage, isFocused, outbox, roomRepoAccessIssue, roomRepoCandidates, roomRepository,
-      roomRepositoryResolved, roomSurface, sendPreview, setCornerOpenRepoPrompt,
+      roomRepositoryResolved, roomSurface, setCornerOpenRepoPrompt,
       setSessionTransport, transport, userPubkey,
     },
     win: {
-      activeAgentTurn, addMessages, desktopTranscript, landAtOwnSend, reconcileOptimistic,
+      activeAgentTurn, addMessages, landAtOwnSend, reconcileOptimistic,
       removeOptimistic, roomAgents, roomParticipants, scrollController, setPendingAck,
       setReceivedSteer,
     },
@@ -371,8 +327,8 @@ export function useChatComposerOwner({
       pendingCornerRequest, pendingTargetBranchProposal,
     },
     composerRef, inputTextRef, composerInput, selectedAgentMentionsRef, selectedMentionsRef,
-    sendInFlightRef, pendingAttachmentsLength: pendingAttachments.length, composerPrefillRef,
-    sending, openNewThread, focusComposer, replaceInputText, applyComposerPrefill,
+    sendInFlightRef, pendingAttachmentsLength: pendingAttachments.length,
+    sending, openNewThread, focusComposer, replaceInputText,
     replacePendingAttachments, handleSend, setReplyTarget, setAttachmentPickerVisible,
     setCornerProposalAction,
   };
@@ -513,7 +469,10 @@ export function useChatComposerOwner({
       }),
     [actions, handleReactToMessage, handleReportMessage, openMessageActions, resolvePillIdentity, room, rowActions, win],
   );
-  const failureGroups = useMemo(() => messageFailureGroups(visibleMessages, outbox.states), [outbox.states, visibleMessages]);
+  const failureGroups = useStable(
+    useMemo(() => messageFailureGroups(visibleMessages, outbox.states), [outbox.states, visibleMessages]),
+    sameRecordValueMap,
+  );
   const presentationForMessage = useCallback(
     (item: ChatDisplayMessage) => buildMessagePresentation(item, room, win, failureGroups, cornerProposalAction),
     [cornerProposalAction, failureGroups, room, win],
@@ -523,14 +482,13 @@ export function useChatComposerOwner({
     [knownAgentPubkeys, visibleMessages],
   );
   const renderItem = useRoomMessageRenderItem({
+    store: win.transcriptStore,
     render: renderMessage,
     presentationForMessage,
     pendingContext: pendingMessageContext,
     continuedIds: win.continuedAttributionIds,
     precedingMessageById: win.immediatelyPrecedingVisibleMessageById,
     messageById: win.visibleMessageById,
-    firstNewMessageId: win.firstNewMessageId,
-    arrivalFlashMessageId: win.arrivalFlashMessageId,
     sourceLandingFlashMessageId: win.sourceLandingFlashMessageId,
   });
 

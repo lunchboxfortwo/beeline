@@ -1,4 +1,4 @@
-import React, { forwardRef, useCallback, useImperativeHandle, useMemo } from 'react';
+import React, { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useMemo } from 'react';
 import { I18nManager } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -49,6 +49,7 @@ const TranscriptSwipeable = forwardRef<TranscriptSwipeableMethods, Props>(
     ref,
   ) {
     const offset = useSharedValue(0);
+    useLayoutEffect(() => { offset.value = 0; }, [offset, testID]);
     const left = Boolean(renderLeftActions);
     const right = Boolean(renderRightActions);
     const close = useCallback(() => {
@@ -73,6 +74,7 @@ const TranscriptSwipeable = forwardRef<TranscriptSwipeableMethods, Props>(
       () =>
         Gesture.Pan()
           .enabled(enabled && (left || right))
+          .failOffsetY([-12, 12])
           .activeOffsetX([-dragOffsetFromRightEdge, 10])
           .onStart(() => {
             if (onSwipeableOpenStartDrag) runOnJS(onSwipeableOpenStartDrag)();

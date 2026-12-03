@@ -17,7 +17,6 @@ import { testTmpDir } from '../../../packages/test-helpers/helpers/helper.js';
 
 const exec = promisify(execFile);
 const host = vi.hoisted(() => ({
-  restrictUserNamespaces: false,
   onReadFile: undefined as ((path: unknown) => Promise<void> | void) | undefined,
 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -25,8 +24,6 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...fs,
     readFile: (async (...args: Parameters<typeof fs.readFile>) => {
-      if (host.restrictUserNamespaces && args[0] === '/proc/sys/kernel/apparmor_restrict_unprivileged_userns')
-        return '1\n';
       const content = await fs.readFile(...args);
       await host.onReadFile?.(args[0]);
       return content;
@@ -35,7 +32,6 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 const roots: string[] = [];
 afterEach(async () => {
-  host.restrictUserNamespaces = false;
   host.onReadFile = undefined;
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -430,19 +426,34 @@ it.skipIf(!nativeOverlaySupported)('prepares pnpm with masks and read-only host 
   expect(existsSync(join(hostDir, 'beeline'))).toBe(false);
 });
 
-it('names the AppArmor restriction and fix when bubblewrap cannot set up the masks', async () => {
-  const f = await fixture({}, {}, 'pnpm');
+it('prepares a workspace with existing masks when legacy bubblewrap cannot mount new ones', async () => {
+  const f = await fixture({ build: 'node build.mjs' }, {}, 'pnpm');
   await denyChildMount(f.root);
-  const run = wait.runOwnedFile;
-  vi.spyOn(wait, 'runOwnedFile').mockImplementation((file, args, options) =>
-    file === 'bwrap' && args[0] === '--help'
-      ? Promise.resolve({ stdout: 'bubblewrap without native overlays', stderr: '' })
-      : run(file, args, options));
-  host.restrictUserNamespaces = true;
+  const legacyBwrap = join(f.root, 'bin', 'legacy-bwrap');
+  await writeFile(legacyBwrap, [
+    '#!/bin/sh',
+    'if [ "$1" = "--help" ]; then echo "legacy bubblewrap"; exit 0; fi',
+    'exec bwrap "$@"',
+  ].join('\n'), { mode: 0o755 });
+  f.config.bwrapPath = legacyBwrap;
+  const ambient = join(f.root, 'ambient-file');
+  const missing = join(f.config.operatorHome!, '.config', 'beeline');
+  await writeFile(ambient, 'synthetic credential');
+  f.config.sandboxMaskPaths = [ambient];
+  await writeFile(join(f.source, 'build.mjs'), `
+    import assert from 'node:assert/strict';
+    import { existsSync, lstatSync, writeFileSync } from 'node:fs';
+    assert.equal(lstatSync(${JSON.stringify(ambient)}).isCharacterDevice(), true);
+    assert.equal(existsSync(${JSON.stringify(missing)}), false);
+    writeFileSync('built.txt', 'masked and ready');
+  `);
+  await commit(f.source, 'fallback-masks');
 
-  await expect(f.prepare('room')).rejects.toThrow(
-    /AppArmor restricts unprivileged user namespaces\. Ask the host owner to update bubblewrap and its AppArmor profile/,
-  );
+  const ready = await f.prepare('room');
+  const path = ready.slice('Checkout ready at '.length).split(' on ')[0]!;
+  expect(ready).toContain('Checkout ready at ');
+  expect(await readFile(join(path, 'built.txt'), 'utf8')).toBe('masked and ready');
+  expect(await readFile(ambient, 'utf8')).toBe('synthetic credential');
 });
 
 it('prepare says the checkout is not ready when no OS sandbox can run its scripts', async () => {

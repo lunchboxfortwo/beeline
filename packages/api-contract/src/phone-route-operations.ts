@@ -13,8 +13,8 @@ export type PhoneRouteOperationMap = {
   readAgent: { input: { workspaceId: string; agentId: string; workCursor?: string }; output: AgentDetailView };
   resolveMessageLink: { input: { messageId: string }; output: { roomId: string; messageId: string; workspaceId: string } };
   searchMessages: { input: { workspaceId: string; query: string; before?: string }; output: MessageSearchView };
-  readRoom: { input: { roomId: string }; output: RoomView };
-  readHistory: { input: { roomId: string; before?: { createdAt: number; id: string } }; output: RoomHistoryView };
+  readRoom: { input: { roomId: string; messageId?: string; opening?: boolean }; output: RoomView & { openingContext?: RoomHistoryView } };
+  readHistory: { input: { roomId: string; before?: { createdAt: number; id: string; micros?: number } }; output: RoomHistoryView };
   readHistoryAfter: { input: { roomId: string; messageId: string }; output: RoomHistoryView };
   readHistoryAround: { input: { roomId: string; messageId: string }; output: RoomHistoryView };
   readHistoryOutline: { input: { roomId: string; timeZone: string }; output: RoomHistoryOutline };

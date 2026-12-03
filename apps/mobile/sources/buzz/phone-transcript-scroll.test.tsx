@@ -1,3 +1,4 @@
+import { createRoomTranscriptStore } from './room-transcript-store';
 import { afterEach, expect, it, vi } from 'vitest';
 import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
@@ -9,6 +10,7 @@ const flashMock = vi.hoisted(() => {
   return {
     scrollToOffset,
     scrollToIndex: vi.fn(),
+    scrollToEnd: vi.fn(),
     layouts: new Map<number, { x: number; y: number; width: number; height: number; isHeightMeasured: boolean }>(),
     firstItemOffset: 16,
     windowHeight: 600,
@@ -18,6 +20,7 @@ const flashMock = vi.hoisted(() => {
 
 vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView' }));
 vi.mock('react-native', () => ({
+  Keyboard: { addListener: () => ({ remove() {} }) },
   Platform: { OS: 'android' },
   StyleSheet: {
     flatten: (style: unknown) =>
@@ -29,10 +32,12 @@ vi.mock('@shopify/flash-list', async () => {
   const ReactMod = await import('react');
   const FlashList = ReactMod.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) => {
     ReactMod.useImperativeHandle(ref, () => ({
+      scrollToEnd: flashMock.scrollToEnd,
       scrollToOffset: flashMock.scrollToOffset,
       scrollToIndex: flashMock.scrollToIndex,
       getNativeScrollRef: () => ({ scrollTo: vi.fn() }),
       getLayout: (index: number) => flashMock.layouts.get(index),
+      getAdjustmentMargin: () => 0,
       getFirstItemOffset: () => flashMock.firstItemOffset,
       getWindowSize: () => ({ width: 390, height: flashMock.windowHeight }),
       getChildContainerDimensions: () => ({ width: 390, height: flashMock.childHeight }),
@@ -47,8 +52,8 @@ vi.mock('tamagui', () => ({
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
-import { RoomSendList, RoomSendPreview } from './room-send-list';
-import { usePhoneTranscriptScroll } from './phone-transcript-scroll';
+import { RoomSendList } from './room-send-list';
+import { usePhoneTranscriptScroll } from './use-transcript-navigation';
 
 const msg = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: true });
 
@@ -75,47 +80,46 @@ it('preserves the opening landing target across mount reset on a cached phone op
     y += height;
   }
   flashMock.childHeight = y;
-  const preview = new RoomSendPreview();
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows(rows);
   const noop = () => {};
   const hostIdsRef = { current: new Map<string, string>() };
   const rowsRef = { current: rows };
   let renders = 0;
   let phone!: ReturnType<typeof usePhoneTranscriptScroll>;
 
-  function CachedPhoneOpen({ firstUnreadMessageId }: { firstUnreadMessageId: string | null }) {
+  function CachedPhoneOpen({ firstUnreadMessageId, messages = rows }: { firstUnreadMessageId: string | null; messages?: typeof rows }) {
+    rowsRef.current = messages;
     renders += 1;
     const roomId = firstUnreadMessageId ? 'room-cached-unread' : 'room-cached-read';
     phone = usePhoneTranscriptScroll({
       enabled: true,
       decodedId: roomId,
-      firstUnreadMessageId,
-      messageAnchorId: '',
-      transcriptMessages: rows,
+      transcriptMessages: messages,
       transcriptMessagesRef: rowsRef,
-      foldedMessages: rows,
       transcriptHostIdsRef: hostIdsRef,
-      transcriptJump: null,
-      transcriptHistoryStatus: 'idle',
-      anchoredSegmentActive: false,
-      roomClient: null,
-      cacheViewerPubkey: 'reader',
-      roomSurface: { room: { id: roomId } },
-      jumpToTranscriptMessage: noop,
-      loadLatestTranscriptMessages: noop,
-      loadOlderTranscriptMessages: noop,
-      liveDraftStore: { subscribeCommit: () => noop },
       voiceCallId: null,
       observeTailPinned: noop,
       tailPinThreshold: 32,
-      firstRenderRows: 16,
+      notification: {
+        messageAnchorId: '',
+        jumpToTranscriptMessage: noop,
+      },
+      history: {
+        hasAuthoritativeRead: true,
+        roomClient: null,
+        cacheViewerPubkey: 'reader',
+        roomSurface: { room: { id: roomId } },
+        loadLatestTranscriptMessages: noop,
+        loadOlderTranscriptMessages: noop,
+      },
     });
     return (
       <RoomSendList
         ref={phone.flatListRef}
-        preview={preview}
-        data={rows}
+        store={store}
         landing={phone.landing}
-        openingLanding={phone.opening}
+        onHostShrink={phone.controller.followNow}
         renderItem={() => null}
       />
     );
@@ -126,36 +130,27 @@ it('preserves the opening landing target across mount reset on a cached phone op
     renderer = create(<CachedPhoneOpen firstUnreadMessageId="unread-1" />);
   });
   expect(renders).toBe(1);
-  expect(phone.opening!.activeTarget()).toEqual({ kind: 'message', id: 'unread-1' });
-  const list = () => renderer!.root.findByType('flash-list' as never);
-  flashMock.scrollToOffset.mockClear();
-  act(() => {
-    list().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
-    list().props.onContentSizeChange(390, 1816);
-  });
-  expect(renders).toBe(1);
-  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
-    offset: 816,
-    animated: false,
-    skipFirstItemOffset: true,
-  });
+  const list = renderer!.root.findByType('flash-list' as never);
+  expect(list.props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(true);
+  act(() => list.props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
+  expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
+  flashMock.scrollToEnd.mockClear();
+  act(() => list.props.onLayout({ nativeEvent: { layout: { height: 520 } } }));
+  expect(flashMock.scrollToEnd).toHaveBeenCalledOnce();
+  act(() => phone.observePhoneTailOffset(100));
+  act(() => list.props.onLayout({ nativeEvent: { layout: { height: 450 } } }));
+  expect(flashMock.scrollToEnd).toHaveBeenCalledOnce();
+  act(() => list.props.onContentInsetChange({ bottom: 180 }));
+  void phone.flatListRef.current!.scrollToIndex({ index: 2, viewPosition: 0.5 });
+  expect(flashMock.scrollToIndex).toHaveBeenCalledWith({ index: 2, viewPosition: 0.5, viewOffset: 90 });
+  flashMock.scrollToEnd.mockClear();
 
-  // Switching to a cached read room after the user ended the previous landing re-arms tail hold.
-  phone.opening!.end();
-  flashMock.scrollToOffset.mockClear();
+  phone.controller.request({ kind: 'newest', untilRowId: 'sending' });
+  const next = [...rows, msg('sending')];
   act(() => {
-    renderer!.update(<CachedPhoneOpen firstUnreadMessageId={null} />);
+    store.projectTranscriptRows(next);
+    renderer!.update(<CachedPhoneOpen firstUnreadMessageId="unread-1" messages={next} />);
   });
-  expect(renders).toBe(2);
-  expect(phone.opening!.activeTarget()).toEqual({ kind: 'tail' });
-  act(() => {
-    list().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
-    list().props.onContentSizeChange(390, 1816);
-  });
-  expect(renders).toBe(2);
-  expect(flashMock.scrollToOffset).toHaveBeenLastCalledWith({
-    offset: 1216,
-    animated: false,
-    skipFirstItemOffset: true,
-  });
+  expect(flashMock.scrollToEnd).toHaveBeenCalled();
+  expect(phone.controller.active()).toBeNull();
 });

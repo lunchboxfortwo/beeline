@@ -1,10 +1,10 @@
 import React from 'react';
 import { ListItem, YStack } from 'tamagui';
 import { CornerDownRight } from 'lucide-react-native';
-import { threadWorkMark, type CornerBlocker, type CornerState, type CornerStateReason } from '@beeline/api-contract/phone';
+import type { CornerBlocker, CornerState, CornerStateReason } from '@beeline/api-contract/phone';
 import { Copy, Glyph, HEIGHT, MARK, typeStyle, useTextSize } from '@/ui/grammar';
 import { WorkStateMark } from '@/ui/screens/tags/WorkMarks';
-import { threadListLabel } from './thread-status';
+import { threadListLabel, threadListMark } from './thread-status';
 
 /**
  * One thread in a chat's thread list: ↳, the title and its state line, then its state mark
@@ -18,8 +18,9 @@ export function ThreadLine({ title, state, blocker, reason, workingAgentName, vi
     viewer?: string;
     onPress: () => void; testID?: string;
 }) {
-    const { word, you: brass } = threadListLabel({ state, blocker, reason, workingAgentName }, viewer);
-    const mark = threadWorkMark({ state, reason });
+    const thread = { state, blocker, reason, workingAgentName };
+    const { word, you: brass } = threadListLabel(thread, viewer);
+    const mark = threadListMark(thread);
     const line = typeStyle('body', useTextSize()).lineHeight;
     return (
         <ListItem

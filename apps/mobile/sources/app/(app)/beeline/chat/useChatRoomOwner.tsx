@@ -11,8 +11,7 @@ import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { setArtifactViewportActive } from '@/buzz/artifact-viewport';
 import { pushOpenBuzzChannelId, releaseOpenBuzzChannelId } from '@/buzz/open-room-tracker';
 import { parsePendingCornerAttemptId, usePendingCornerAttempt } from '@/buzz/pending-corner-attempt';
-import { markRoomOpen } from '@/buzz/room-open-trace';
-import { RoomSendPreview } from '@/buzz/room-send-list';
+import { currentRoomVisit, markRoomOpen } from '@/buzz/room-open-trace';
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import { useDesktopParentRoom } from '@/buzz/use-desktop-parent-room';
 import { subscribeDesktopWorkCorner } from '@/buzz/desktop-work-pane';
@@ -49,7 +48,6 @@ import { buildRoomChannelReferences, resolveDesktopWorkPaneDisplay } from './cha
 export type NotificationAnchor = {
   notificationMessageId?: string;
   notificationResponseId?: string;
-  notificationTarget?: string;
 };
 
 const NO_REPO_CANDIDATES: RepoCandidate[] = [];
@@ -67,12 +65,13 @@ export function useChatRoomOwner({
   anchor: NotificationAnchor;
   session: UseRoomSurfaceSessionResult;
 }) {
-  const { notificationMessageId, notificationResponseId, notificationTarget } = anchor;
+  const { notificationMessageId, notificationResponseId } = anchor;
   const isDesktop = useIsDesktop();
-  const { channelId, attemptId: rawAttemptId, communityId, parent, title, returnTo } =
+  const { channelId, attemptId: rawAttemptId, openToken, communityId, parent, title, returnTo } =
     useLocalSearchParams<{
       channelId: string;
       attemptId?: string;
+      openToken?: string;
       communityId?: string;
       parent?: string;
       title?: string;
@@ -87,17 +86,11 @@ export function useChatRoomOwner({
       ? pendingAttempt.authoritativeCornerId
       : rawDecodedId;
 
-  const sendPreview = useMemo(() => new RoomSendPreview(), [pendingAttemptId ?? decodedId]);
-  useEffect(() => {
-    sendPreview.activate();
-    return () => sendPreview.dispose();
-  }, [sendPreview]);
-
-  const messageAnchorId = (notificationMessageId ?? notificationTarget ?? '').trim();
+  const messageAnchorId = (notificationMessageId ?? '').trim();
   const allowOlderHistoryRef = useRef(false);
   useEffect(() => {
-    allowOlderHistoryRef.current = Boolean(messageAnchorId);
-  }, [decodedId, messageAnchorId]);
+    allowOlderHistoryRef.current = false;
+  }, [decodedId]);
 
   const desktopExperience = isDesktop || isDesktopShell();
   const routeParentChannelId = parent?.trim() || undefined;
@@ -118,7 +111,7 @@ export function useChatRoomOwner({
   const {
     transport, adoptTransport: setSessionTransport, roomClient, roomSurface,
     messageRecordScope, applyRoomRepositoryResult, clearRoomRepository, applyRoomMessageResult,
-    applyPendingAgentCommands, applyRoomName, applyRoomReviewer, firstUnreadMessageId,
+    applyPendingAgentCommands, applyRoomName, applyRoomReviewer,
     advanceReadCursor, acknowledgeReadMark, liveOverlays, liveDraftStore, userPubkey,
     heartbeatPresences, presenceNow, setPresenceNow, hydrationFailed: transcriptHydrationFailed,
     hydrationError: transcriptHydrationError, retryHydration, readRoom, outbox,
@@ -208,7 +201,7 @@ export function useChatRoomOwner({
     [liveDraftStore, navigation],
   );
   useLayoutEffect(() => {
-    if (roomSurface) markRoomOpen('layout-chrome', roomSurface.messages.at(-1)?.id);
+    if (roomSurface) markRoomOpen(currentRoomVisit(roomSurface.room.id), 'layout-chrome', roomSurface.messages.at(-1)?.id);
   }, [roomSurface]);
   const hasRoomSurface = roomSurface !== null;
   const viewerPushMuted = roomSurface?.viewer.pushMuted === true;
@@ -238,23 +231,20 @@ export function useChatRoomOwner({
   const storedRoomName = resolvedChannelName?.trim() || ROOM_TITLE;
   const activeCommunityId = roomSurface?.room.workspaceId ?? routeCommunityId ?? null;
 
-  useEffect(() => {
-    if (!desktopExperience && firstUnreadMessageId) allowOlderHistoryRef.current = true;
-  }, [firstUnreadMessageId, desktopExperience]);
 
   const { content: focusedDesktopWorkPaneContent, select: commitDesktopWorkPane } =
     useDesktopLayout();
   const desktopWorkPaneContent = isFocused() ? focusedDesktopWorkPaneContent : null;
   const needsDesktopParentRoom =
     desktopExperience && !isDirectMessage && desktopWorkPaneContent?.kind === 'computer';
-  const desktopParentRoom = useDesktopParentRoom(needsDesktopParentRoom, parentChannelId, roomClient);
+  const desktopParentRoom = useDesktopParentRoom(needsDesktopParentRoom, parentChannelId);
   const displayedDesktopWorkPaneContent = resolveDesktopWorkPaneDisplay(
     desktopWorkPaneContent,
     roomSurface,
     parentChannelId ? desktopParentRoom : roomSurface,
   );
   const inspectorRoomId =
-    desktopExperience && !isDirectMessage && desktopWorkPaneContent ? desktopWorkRoomId : null;
+    desktopExperience && (!isDirectMessage || desktopWorkPaneContent?.kind === 'activity') && desktopWorkPaneContent ? desktopWorkRoomId : null;
 
   const readPickerRoster = useCallback(
     (workspaceId: string) => roomClient!.workspace(workspaceId),
@@ -561,8 +551,8 @@ export function useChatRoomOwner({
     ...session, setSessionTransport, transcriptHydrationFailed, transcriptHydrationError,
     decodedId, isDesktop, desktopExperience, insets, readOnlyFooterInset, navigation,
     routeParentChannelId, routeCommunityId, routeChannelTitle, cornerReturnTarget,
-    messageAnchorId, notificationMessageId, notificationResponseId, notificationTarget,
-    sendPreview, allowOlderHistoryRef, cacheViewerPubkey, isFocused, pushMuted, pushMuteWorking,
+    openToken, messageAnchorId, notificationMessageId, notificationResponseId,
+    allowOlderHistoryRef, cacheViewerPubkey, isFocused, pushMuted, pushMuteWorking,
     directMessage, isDirectMessage, isReadOnlyDirectMessage, isArchived, surfaceParentId,
     parentChannelId, desktopWorkRoomId, channelKind, isCorner, resolvedChannelName,
     storedRoomName, activeCommunityId, viewerIsAgent, viewerPubkey, canManageWorkspace,
@@ -581,7 +571,7 @@ export function useChatRoomOwner({
     createPollBusy, permissionActionId, grantActionId, connectorOfferActionId,
     setConnectorOfferActionId, appSignInActionId, setAppSignInActionId, choiceActionId,
     targetBranchActionId, setTargetBranchActionId, targetBranchNotice, roomRepoBusy, roomRepoError,
-    roomRepoNotice, openDesktopCorner, closeDesktopWorkPane, roomRepoOptions,
+    roomRepoNotice, openDesktopCorner, closeDesktopWorkPane, commitDesktopWorkPane, roomRepoOptions,
     handleAddGitHubAccount, handleManageGitHubInstallation, handleSelectRoomRepoCandidate,
     ...actions, ...repoActions, ...cardActions,
   };

@@ -32,3 +32,52 @@ export function phoneLiveOutput(client: WebSocket, maximumBufferedBytes: number,
     return true;
   };
 }
+
+/** Rows one socket remembers for `admitRow`; rows with a read in flight stay. */
+export const SENT_ROW_LIMIT = 256;
+
+
+/** A message's version, or the live epoch and sequence a corner status was read for. */
+export type RowOrder = { version: number };
+
+
+export type SentRow = { order?: RowOrder; fingerprint?: string; reads: number };
+
+
+
+/** Whether `next` is not newer than the frame already sent; unordered frames always are newer. */
+export function rowOrderIsNotNewer(next: RowOrder | undefined, sent: RowOrder | undefined): boolean {
+  if (!next || !sent) return false;
+  return next.version <= sent.version;
+}
+
+
+export function liveRowDelivery() {
+  // Keep in-flight rows while ordering and deduplicating delivered projections.
+  const sentRows = new Map<string, SentRow>();
+  const beginRowRead = (key: string) => {
+    const row = sentRows.get(key) ?? { reads: 0 };
+    row.reads += 1;
+    sentRows.set(key, row);
+  };
+  const endRowRead = (key: string) => {
+    const row = sentRows.get(key);
+    if (!row) return;
+    row.reads -= 1;
+    if (!row.reads && row.fingerprint === undefined) sentRows.delete(key);
+  };
+  const admitRow = (key: string, order: RowOrder | undefined, fingerprint: string) => {
+    const sent = sentRows.get(key) ?? { reads: 0 };
+    if (rowOrderIsNotNewer(order, sent.order)) return false;
+    // An unchanged projection is not sent, but its order still advances,
+    // so an older frame with other content cannot follow it.
+    sentRows.delete(key);
+    sentRows.set(key, { order: order ?? sent.order, fingerprint, reads: sent.reads });
+    for (const [candidate, row] of sentRows) {
+      if (sentRows.size <= SENT_ROW_LIMIT) break;
+      if (!row.reads) sentRows.delete(candidate);
+    }
+    return sent.fingerprint !== fingerprint;
+  };
+  return { sentRows, beginRowRead, endRowRead, admitRow };
+}

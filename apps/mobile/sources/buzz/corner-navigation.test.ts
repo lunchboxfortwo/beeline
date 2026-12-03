@@ -157,7 +157,11 @@ describe('corner hrefs', () => {
   it('reuses an existing Room copy instead of pushing a second one', () => {
     const navigate = vi.fn();
     navigateToRoom({ navigate }, 'room-1');
-    expect(navigate).toHaveBeenCalledWith(roomHref('room-1'), { dangerouslySingular: true });
+    const first = navigate.mock.lastCall![0];
+    expect(first.params.channelId).toBe('room-1');
+    navigateToRoom({ navigate }, 'room-1');
+    expect(navigate.mock.lastCall![0].params.openToken).not.toBe(first.params.openToken);
+    expect(navigate.mock.lastCall![1]).toEqual({ dangerouslySingular: true });
   });
 });
 

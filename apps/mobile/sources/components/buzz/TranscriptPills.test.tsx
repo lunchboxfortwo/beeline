@@ -1,3 +1,4 @@
+import { createRoomTranscriptStore } from '@/buzz/room-transcript-store';
 import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
@@ -10,7 +11,7 @@ vi.mock('react-native', () => ({ View: 'View', Text: 'Text', Pressable: 'Pressab
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('@/ui/grammar', () => ({
-  T: 'Text', Copy: 'Text', TypedView: 'View', Inked: 'Pressable', Btn: 'Button', Glyph: 'Glyph',
+  SheetFrame: 'SheetFrame', SheetRow: 'SheetRow', T: 'Text', Copy: 'Text', TypedView: 'View', Inked: 'Pressable', Btn: 'Button', Glyph: 'Glyph',
   HEIGHT: { control: 44, row: 44 }, STEP: { '2': 8 },
 }));
 vi.mock('react-native-unistyles', () => ({
@@ -258,6 +259,7 @@ function useTestTranscriptRenderer(args: any) {
   };
   const win = { ...args, visibleMessageById: args.visibleMessageById ?? new Map() };
   const renderItem = useRoomMessageRenderItem({
+    store: React.useMemo(createRoomTranscriptStore, []),
     render: (item, ctx) => renderTranscriptMessage(item, ctx, room, win, { ...args, resolvePillIdentity }),
     presentationForMessage: (item) =>
       buildMessagePresentation(item, room, win, failureGroups, args.cornerProposalAction ?? null),
@@ -265,7 +267,6 @@ function useTestTranscriptRenderer(args: any) {
     continuedIds: args.continuedAttributionIds ?? new Set(),
     precedingMessageById: args.immediatelyPrecedingVisibleMessageById ?? new Map(),
     messageById: args.visibleMessageById ?? new Map(),
-    firstNewMessageId: args.firstNewMessageId ?? null,
     arrivalFlashMessageId: args.arrivalFlashMessageId ?? null,
     sourceLandingFlashMessageId: args.sourceLandingFlashMessageId ?? null,
   });
@@ -413,7 +414,7 @@ it.each(systemCases.flatMap(entry => [false, true].map(desktop => ({ ...entry, d
       const members = [display(1), display(2)];
       const input = position === 'lone' ? [target] : position === 'first' ? [target, ...members]
         : position === 'middle' ? [members[0]!, target, members[1]!] : [...members, target];
-      const folded = foldTranscriptRows(input, noticeId);
+      const folded = foldTranscriptRows(input);
       expect(folded.hostIds.get(noticeId)).toBe(noticeId);
       let tree: any;
       act(() => { tree = create(<TranscriptFixture rows={folded.rows} desktop={desktop} />); });
@@ -440,7 +441,7 @@ it.each(systemCases.flatMap(entry => [false, true].map(desktop => ({ ...entry, d
   },
 );
 
-it.each([false, true])('preserves unread run boundaries, jumps and hidden records (desktop=%s)', desktop => {
+it.each([false, true])('resolves folded jumps across read boundaries and excludes hidden records (desktop=%s)', desktop => {
   const stop = display(3, {
     presentation: 'system', text: 'Ada stopped Agent', systemEvent: {
       kind: 'turn-cancelled', subject: { kind: 'person', id: person.pubkey, name: person.name },
@@ -453,23 +454,23 @@ it.each([false, true])('preserves unread run boundaries, jumps and hidden record
   } });
   const active = display(6, { presentation: 'card', voiceCall: voice, text: 'Active call' });
   const later = display(8, systemCases.at(-1)!.patch);
-  const folded = foldTranscriptRows([stop, lifecycle, hidden, active, later], later.id);
-  expect(folded.rows.map(row => row.id)).toEqual([stop.id, later.id]);
+  const folded = foldTranscriptRows([stop, lifecycle, hidden, active, later]);
+  expect(folded.rows.map(row => row.id)).toEqual([stop.id]);
   expect(folded.hostIds.get(lifecycle.id)).toBe(stop.id);
   expect(folded.hostIds.has(hidden.id)).toBe(false);
   expect(folded.hostIds.has(active.id)).toBe(false);
   let tree: any;
   act(() => { tree = create(<TranscriptFixture rows={folded.rows} desktop={desktop} />); });
   const pills = tree.root.findAllByType(PillRow);
-  expect(pills).toHaveLength(2);
+  expect(pills).toHaveLength(1);
   const mixed = pills.find((pill: any) => pill.props.items[0].id === stop.id);
-  expect(mixed.props.items[0].run.map((entry: { id: string }) => entry.id)).toEqual([stop.id, lifecycle.id]);
+  expect(mixed.props.items[0].run.map((entry: { id: string }) => entry.id)).toEqual([stop.id, lifecycle.id, later.id]);
   act(() => mixed.findByType('Button').props.onPress());
   const ids = tree.root.findAllByType('Text').map((node: any) => node.props.testID);
   expect(ids).toContain(`system-line-${stop.id}`);
   expect(ids).toContain(`pill-event-text-${lifecycle.id}`);
   expect(ids).not.toContain(`system-line-${hidden.id}`);
-  expect(ids).not.toContain(`pill-event-text-${later.id}`);
+  expect(ids).toContain(`pill-event-text-${later.id}`);
   act(() => tree.unmount());
 });
 
@@ -479,7 +480,7 @@ it('keeps a thread opening inline and unpilled at its source message and opens t
   const marker = display(3, { presentation: 'card', systemTranscript: card,
     daemonFact: { type: 'corner-open', cornerId, name: 'sample-thread', objective: '', sourceMessageId: source.id },
   });
-  const folded = foldTranscriptRows([source, display(2), marker], null);
+  const folded = foldTranscriptRows([source, display(2), marker]);
   expect(folded.hostIds.get(marker.id)).toBe(marker.id);
   expect(folded.rows.map(row => row.id)).toEqual([source.id, marker.id, idFor(2)]);
   expect(newestVisibleMessageId(folded.rows, [folded.rows[2]!])).toBe(marker.id);
@@ -507,7 +508,7 @@ it('keeps an anchored thread opening inline and separate from a following PR ope
     systemEvent: { subject: { kind: 'github', name: 'GitHub' }, verb: 'opened pull request',
       object: { text: 'Fix labels', url: 'https://github.com/example/example/pull/7' } },
   });
-  const folded = foldTranscriptRows([source, marker, backlog, opened], null);
+  const folded = foldTranscriptRows([source, marker, backlog, opened]);
   expect(folded.rows.map(row => row.id)).toEqual([source.id, marker.id, backlog.id, opened.id]);
   let tree: any;
   act(() => { tree = create(<TranscriptFixture rows={folded.rows} desktop={false} />); });
@@ -535,7 +536,7 @@ it.each([false, true])('stacks consecutive membership system notices into one pi
     systemTranscript: notice,
     text: '@crayon joined · invited by @lunchboxfortwo',
   });
-  const folded = foldTranscriptRows([removed, joined], null);
+  const folded = foldTranscriptRows([removed, joined]);
   expect(folded.rows).toHaveLength(1);
   expect(folded.rows[0]!.foldedIds).toEqual([removed.id, joined.id]);
   expect(folded.hostIds.get(removed.id)).toBe(removed.id);
@@ -549,13 +550,13 @@ it.each([false, true])('stacks consecutive membership system notices into one pi
   expect(item.run.map((entry: { id: string }) => entry.id)).toEqual([removed.id, joined.id]);
   expect(runCountLabel(item.run)).toBe('2 messages');
   expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === `system-line-${removed.id}`)).toHaveLength(0);
-  act(() => pills[0].findByType('Button').props.onPress());
+  act(() => pills[0].findByProps({ testID: 'run-pill' }).props.onPress());
   const lines = tree.root.findAll((node: any) => typeof node.type === 'string' && String(node.props.testID).startsWith('system-line-'));
   expect(lines.map((node: any) => [node.props.testID, node.props.children])).toEqual([
     [`system-line-${removed.id}`, '@lunchboxfortwo removed @emberus'],
     [`system-line-${joined.id}`, '@crayon joined · invited by @lunchboxfortwo'],
   ]);
-  act(() => pills[0].findByType('Button').props.onPress());
+  act(() => pills[0].findByProps({ testID: 'run-pill' }).props.onPress());
   expect(tree.root.findAll((node: any) => typeof node.type === 'string' && String(node.props.testID).startsWith('system-line-'))).toHaveLength(0);
   act(() => tree.unmount());
 });

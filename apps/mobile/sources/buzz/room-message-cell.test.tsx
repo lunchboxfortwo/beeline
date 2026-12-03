@@ -1,3 +1,4 @@
+import { createRoomTranscriptStore } from '@/buzz/room-transcript-store';
 import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -59,6 +60,7 @@ describe('RoomMessageCell', () => {
     const render = vi.fn<RoomMessageRenderer>((item) => React.createElement('message-row', { id: item.id }));
     function Harness({ rows }: { rows: ChatDisplayMessage[] }) {
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render, continuedIds: new Set(),
         precedingMessageById: new Map(), messageById: new Map(),
       });
@@ -87,6 +89,7 @@ describe('RoomMessageCell', () => {
     );
     function Harness({ rows, hint }: { rows: ChatDisplayMessage[]; hint?: string }) {
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         continuedIds: new Set(),
         precedingMessageById: new Map(rows.slice(1).map((row, index) => [row.id, rows[index]!])),
@@ -251,6 +254,7 @@ describe('RoomMessageCell', () => {
       precedingMessageById: ReadonlyMap<string, ChatDisplayMessage>;
     }) {
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         continuedIds: new Set(),
         precedingMessageById,
@@ -320,7 +324,7 @@ describe('RoomMessageCell', () => {
     expect(renderer.root.findByType('message-row' as any).props.id).toBe('later');
   });
 
-  it('places the first-new divider on the exact boundary row', () => {
+  it('shows a boundary row without an unread divider', () => {
     const message: ChatDisplayMessage = {
       id: 'host',
       text: 'New fact',
@@ -337,7 +341,6 @@ describe('RoomMessageCell', () => {
           item: message,
           render,
           continued: false,
-          startsNewMessages: true,
         }),
       );
     });
@@ -347,7 +350,7 @@ describe('RoomMessageCell', () => {
         (node: { type: unknown; props: Record<string, unknown> }) =>
           node.type === 'new-messages-rule' && node.props.testID === 'new-messages-divider',
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(renderer.root.findByType('message-row' as any).props.id).toBe('host');
   });
 
@@ -366,6 +369,7 @@ describe('RoomMessageCell', () => {
         });
       };
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         continuedIds: new Set(),
         precedingMessageById: new Map(rows.slice(1).map((row, index) => [row.id, rows[index]!])),
@@ -501,6 +505,7 @@ describe('RoomMessageCell', () => {
         viewerIsAgent: false,
       };
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render: paint,
         presentationForMessage: (item) => liveCardPresentation(item, inputs),
         continuedIds: new Set(),
@@ -633,6 +638,7 @@ describe('RoomMessageCell', () => {
         });
       };
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         presentationForMessage: (item) => messageRosterPresentation(item, sources),
         continuedIds: new Set(),
@@ -729,6 +735,7 @@ describe('RoomMessageCell', () => {
         });
       };
       const renderItem = useRoomMessageRenderItem({
+        store: React.useMemo(createRoomTranscriptStore, []),
         render,
         presentationForMessage: (item) => archiveActionPresentation(item, inputs),
         continuedIds: new Set(),

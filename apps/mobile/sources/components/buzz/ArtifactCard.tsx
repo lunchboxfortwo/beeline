@@ -1,8 +1,9 @@
+import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import { IndexRow } from './IndexRow';
 import { ArtifactCardFrame, ArtifactFileRow } from '@/ui/screens/transcript/cards/ArtifactCardFrame';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { ChevronLeft, ChevronRight, FileText, Image as ImageIcon } from 'lucide-react-native';
@@ -202,8 +203,8 @@ function ArtifactPreviewBody({
 function ArtifactStackCard({ files, authorHandle, isDesktop, visible }: {
   files: readonly AttachmentReference[]; authorHandle?: string; isDesktop: boolean; visible: boolean;
 }) {
-  const [index, setIndex] = useState(0);
-  const [expanded, setExpanded] = useState(false);
+  const [index, setIndex] = useTranscriptRowState(0);
+  const [expanded, setExpanded] = useTranscriptRowState(false);
   useEffect(() => {
     setIndex((current) => Math.min(current, files.length - 1));
   }, [files.length]);
@@ -391,8 +392,8 @@ export function ArtifactMarkdownPreview({ attachment }: { attachment: Attachment
   const reread = useArtifactPreviewRecovery();
   const attachmentRef = useRef(attachment);
   attachmentRef.current = attachment;
-  const [markdown, setMarkdown] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [markdown, setMarkdown] = useTranscriptRowState<string | null>(null);
+  const [failed, setFailed] = useTranscriptRowState(false);
   useEffect(() => {
     let live = true;
     const controller = new AbortController();

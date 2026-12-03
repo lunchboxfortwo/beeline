@@ -13,7 +13,9 @@ async function readLandingRoute() {
   const room = /^\/beeline\/chat\/([^/]+)\/?$/.exec(pathname);
   if (room) {
     const roomId = decodeURIComponent(room[1]!);
-    prefetchPushRoom(searchParams.get('notificationResponseId') ?? `room-open:${roomId}`, roomId);
+    const target = searchParams.get('notificationMessageId');
+    if (target) prefetchPushRoom(searchParams.get('notificationResponseId') ?? `room-open:${roomId}`, roomId, target);
+    else prefetchPushRoom(searchParams.get('notificationResponseId') ?? `room-open:${roomId}`, roomId);
   } else if (pathname === '/' || pathname.replace(/\/$/, '') === '/beeline/channels') {
     const viewerPubkey = await loadBuzzViewerPubkey();
     if (!viewerPubkey) return;

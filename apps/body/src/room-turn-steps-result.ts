@@ -2,8 +2,10 @@ import type { ActivityResultBlock, DaemonOperationMap } from '@beeline/api-contr
 import type { ToolCallEntry } from './acp.js';
 import { redactToolDetail } from './turn-failure-reason.js';
 import {
+  asRecord,
   buildUnifiedDiff,
   normalizeFilePath,
+  oneLine,
   stripRecognizedDisplayPrefix,
 } from './room-turn-steps-files.js';
 
@@ -40,16 +42,6 @@ const EXECUTION_META_KEYS = new Set([
   'structuredContent',
   'content',
 ]);
-
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, ' ').trim();
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
 
 function estimateBase64Bytes(base64: string): number {
   const clean = base64.replace(/\s+/g, '');

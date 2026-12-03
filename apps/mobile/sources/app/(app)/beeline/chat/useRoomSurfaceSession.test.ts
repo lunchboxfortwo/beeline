@@ -4,6 +4,7 @@ import { SurfaceRegistry } from '@/buzz/surface-registry';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import * as transport from '@/sync/transport/room-view-client';
+import { beginRoomVisit } from '@/buzz/room-open-trace';
 import { roomTransitionWork } from '@/buzz/room-transition-work';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -106,6 +107,8 @@ describe('useRoomSurfaceSession', () => {
     );
     controls.hotViewer = true;
     controls.cached = roomView(roomId);
+    const config = vi.spyOn(runtimeConfig, 'getBuzzRuntimeConfig').mockReturnValue({ monolithUrl: 'https://relay.test', relayUrl: 'https://relay.test' });
+    const visit = beginRoomVisit(roomId, 'nav-dispatch');
     prefetchPushRoom('late-links', roomId);
     let renderer!: ReactTestRenderer;
     try {
@@ -113,7 +116,7 @@ describe('useRoomSurfaceSession', () => {
         channelId: roomId, notificationResponseId: 'late-links', capture: () => {},
       })); });
       await flushEffects();
-      expect(read).toHaveBeenCalledWith(roomId);
+      expect(read).toHaveBeenCalledExactlyOnceWith(roomId, visit);
       store.seed(roomId, { [id]: null }, nextSurfaceStamp());
       await act(async () => { finish({ ...roomView(roomId), chatLinks: {
         [id]: { ...target, key: id }, [other]: { ...target, key: other },
@@ -122,6 +125,7 @@ describe('useRoomSurfaceSession', () => {
       expect(store.read(roomId, id)).toBeNull();
       expect(store.read(roomId, other)).toMatchObject({ name: 'Notes' });
     } finally {
+      config.mockRestore();
       read.mockRestore();
       await act(async () => renderer.unmount());
       store.reset();
@@ -293,65 +297,74 @@ describe('useRoomSurfaceSession', () => {
   });
 
 
-  it('re-arms viewport advancement on a fresh visit to the same Room', async () => {
-    // mark-unread suspends the advancer so the viewport cannot immediately
-    // read back what the reader just declared unread. Re-arming keyed on
-    // `channelId` alone made that suspension permanent for a reader who
-    // reopened the SAME Room — the id never changed, so nothing resumed and
-    // their read mark stopped moving for good (review 2026-09-22).
-    const rows = ['m1', 'm2', 'm3'].map(
-      (id) => ({ id, text: id, isUser: false, timestamp: 0 }) as ChatDisplayMessage,
-    );
-    controls.cached = roomView('room-a');
+  it('reads the durable tail on an intentional open and preserves Mark unread through incidental focus', async () => {
+    const room = roomView('room-a');
+    const message = { id: 'durable-tail', text: 'Latest', createdAt: 1, author: room.viewer.identity, presentation: 'message' as const };
+    controls.cached = { ...room, messages: [message] };
     let current!: UseRoomSurfaceSessionResult;
+    const render = (openToken: string, isFocused: boolean, targetMessageId?: string) =>
+      React.createElement(Harness, { channelId: 'room-a', openToken, isFocused, targetMessageId,
+        capture: result => { current = result; } });
     let renderer!: ReactTestRenderer;
-    const render = (isFocused: boolean) =>
-      React.createElement(Harness, {
-        channelId: 'room-a',
-        isFocused,
-        capture: (result: UseRoomSurfaceSessionResult) => (current = result),
-      });
-    await act(async () => {
-      renderer = create(render(true));
-    });
+    await act(async () => { renderer = create(render('initial', false)); });
     await flushEffects();
-
-    // The viewport reaches m1 and settles.
-    await act(async () => {
-      current.advanceReadCursor(rows, [rows[0]!]);
-      await new Promise((resolve) => setTimeout(resolve, READ_CURSOR_DEBOUNCE_MS + 20));
-    });
-    expect(controls.readMarks).toEqual(['m1']);
-
-    // The reader marks m2 unread. The viewport must not read it straight back.
-    await act(async () => {
-      await current.markUnreadFrom('m2');
-    });
-    await act(async () => {
-      current.advanceReadCursor(rows, [rows[2]!]);
-      await new Promise((resolve) => setTimeout(resolve, READ_CURSOR_DEBOUNCE_MS + 20));
-    });
-    expect(controls.readMarks).toEqual(['m1']);
-
-    // They leave and come back to the same Room. Same channelId throughout.
-    await act(async () => {
-      renderer.update(render(false));
-    });
-    await flushEffects();
-    await act(async () => {
-      renderer.update(render(true));
-    });
-    await flushEffects();
-
-    // A fresh visit reads again.
-    await act(async () => {
-      current.advanceReadCursor(rows, [rows[2]!]);
-      await new Promise((resolve) => setTimeout(resolve, READ_CURSOR_DEBOUNCE_MS + 20));
-    });
-    expect(controls.readMarks).toEqual(['m1', 'm3']);
+    expect(controls.readMarks).toEqual([]);
+    await act(async () => renderer.update(render('initial', true, 'old-message')));
+    expect(controls.readMarks).toEqual([]);
+    await act(async () => renderer.update(render('ordinary', true)));
+    expect(controls.readMarks).toEqual(['durable-tail']);
+    await act(async () => { await current.markUnreadFrom('durable-tail'); });
+    await act(async () => renderer.update(render('ordinary', false)));
+    await act(async () => renderer.update(render('ordinary', true)));
+    expect(controls.readMarks).toEqual(['durable-tail']);
+    const tail = [{ id: message.id, text: message.text, timestamp: 1, isUser: false }];
+    current.finishTargetJump();
+    current.advanceReadCursor(tail, tail);
+    await new Promise(resolve => setTimeout(resolve, READ_CURSOR_DEBOUNCE_MS + 20));
+    expect(controls.readMarks).toEqual(['durable-tail']);
+    current.advanceReadCursor(tail, tail, true);
+    await vi.waitFor(() => expect(controls.readMarks).toEqual(['durable-tail', 'durable-tail']));
+    const arrival = { ...tail[0]!, id: 'new-arrival' };
+    current.advanceReadCursor([...tail, arrival], [arrival]);
+    await vi.waitFor(() => expect(controls.readMarks.at(-1)).toBe('new-arrival'));
+    await act(async () => { await current.markUnreadFrom(message.id); });
+    await act(async () => renderer.update(render('another-open', true)));
+    expect(controls.readMarks).toEqual(['durable-tail', 'durable-tail', 'new-arrival', 'durable-tail']);
     await act(async () => renderer.unmount());
   });
 
+
+  it('resumes viewport reads after a jump ends and guards a repeated tap on the same target', async () => {
+    const view = roomView('room-a');
+    controls.cached = view;
+    let session!: UseRoomSurfaceSessionResult;
+    const render = (token: string) => React.createElement(Harness, {
+      channelId: 'room-a', targetMessageId: 'original', notificationResponseId: token,
+      capture: value => { session = value; },
+    });
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(render('first')); });
+    await flushEffects();
+    const report = async (id: string) => {
+      const rows = [{ id, text: id, timestamp: 1, isUser: false }];
+      session.advanceReadCursor(rows, rows);
+      await new Promise(resolve => setTimeout(resolve, READ_CURSOR_DEBOUNCE_MS + 20));
+    };
+    await report('unseen');
+    expect(controls.readMarks).toEqual([]);
+    const first = session.finishTargetJump;
+    first();
+    await report('visible');
+    expect(controls.readMarks).toEqual(['visible']);
+    await act(async () => tree.update(render('repeat')));
+    first();
+    await report('unseen-again');
+    expect(controls.readMarks).toEqual(['visible']);
+    session.finishTargetJump();
+    await report('arrival');
+    expect(controls.readMarks).toEqual(['visible', 'arrival']);
+    act(() => tree.unmount());
+  });
 
   it('dismisses an all-read snapshot received while blurred on the next focus', async () => {
     shade.dismissNotificationAsync.mockClear();
@@ -372,47 +385,6 @@ describe('useRoomSurfaceSession', () => {
       await vi.waitFor(() => expect(shade.dismissNotificationAsync).toHaveBeenCalledExactlyOnceWith('read-alert'));
     } finally { await act(async () => renderer.unmount()); }
   });
-
-  it('keeps the first unread boundary from the opening read for the whole visit', async () => {
-    controls.cached = roomView('room-a');
-    let current!: UseRoomSurfaceSessionResult;
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        React.createElement(Harness, {
-          channelId: 'room-a',
-          capture: (result: UseRoomSurfaceSessionResult) => (current = result),
-        }),
-      );
-    });
-    await flushEffects();
-
-    const opening = roomView('room-a');
-    await act(async () => {
-      controls.responses[0]!.apply({
-        ...opening,
-        viewer: {
-          ...opening.viewer,
-          readCursor: { messageId: 'read', firstUnreadMessageId: 'first-new' },
-        },
-      });
-    });
-    expect(current.firstUnreadMessageId).toBe('first-new');
-
-    await act(async () => {
-      controls.responses[0]!.apply({
-        ...opening,
-        viewer: {
-          ...opening.viewer,
-          readCursor: { messageId: 'latest', firstUnreadMessageId: null },
-        },
-      });
-    });
-    expect(current.firstUnreadMessageId).toBe('first-new');
-
-    await act(async () => renderer.unmount());
-  });
-
 
   it('captures and advances unread state for a corner', async () => {
     const corner = {
@@ -440,7 +412,6 @@ describe('useRoomSurfaceSession', () => {
     });
     await flushEffects();
     await act(async () => controls.responses[0]!.apply(corner));
-    expect(current.firstUnreadMessageId).toBe('first-new');
     const rows: ChatDisplayMessage[] = [
       { id: 'first-new', text: 'new', isUser: false, timestamp: 1 },
     ];
@@ -459,7 +430,6 @@ describe('useRoomSurfaceSession', () => {
       ...corner,
       viewer: { ...corner.viewer, readCursor: { ...corner.viewer.readCursor, messageId: 'first-new', firstUnreadMessageId: 'next-visit' } },
     }));
-    expect(current.firstUnreadMessageId).toBe('next-visit');
     await act(async () => renderer.unmount());
   });
 

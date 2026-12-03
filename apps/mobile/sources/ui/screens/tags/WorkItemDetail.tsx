@@ -20,7 +20,7 @@ import { RoomListSectionHeader } from '@/components/buzz/RoomListSectionHeader';
 import { compactRelativeTime } from '@/buzz/relative-time';
 import { mediaIdFromUrl } from '@/buzz/artifact';
 import { beelineUrlHref } from '@/buzz/beeline-url';
-import { cornerHref, roomHref } from '@/buzz/corner-navigation';
+import { cornerHref, intentionalRoomHref } from '@/buzz/corner-navigation';
 import { messageLinkId, openChatMessageLink, openMessageLink } from '@/buzz/message-link';
 import { loadWorkBoard } from '@/buzz/work-board-store';
 import {
@@ -106,7 +106,7 @@ function openAttachment(
     void (async () => {
       const { router } = await import('expo-router');
       if (ROOM_ID.test(place)) {
-        router.navigate(roomHref(place, workspaceId));
+        router.navigate(intentionalRoomHref(place, workspaceId));
         return;
       }
       const [{ loadBuzzIdentity, getEffectiveRelayUrl }, { RoomViewClient }] = await Promise.all([
@@ -126,7 +126,7 @@ function openAttachment(
       const chat = list.chats.find(
         (entry) => entry.room.name.toLowerCase() === place.toLowerCase(),
       );
-      if (chat) router.navigate(roomHref(chat.room.id, workspaceId));
+      if (chat) router.navigate(intentionalRoomHref(chat.room.id, workspaceId));
     })().catch(() => undefined);
   } else if (/^(?:https?|beeline):/i.test(url)) {
     const href = beelineUrlHref(url);
@@ -292,7 +292,7 @@ export function WorkItemDetail({
       strong={item.state === 'needs-you'}
       mark={<WorkStateMark state={item.state} idle={item.idle} />}
       chatTag={chatLabel(item)}
-      onOpenChat={item.chatId ? () => navigate(roomHref(item.chatId, workspaceId)) : undefined}
+      onOpenChat={item.chatId ? () => navigate(intentionalRoomHref(item.chatId, workspaceId)) : undefined}
       assignee={item.assignee ?? null}
       onAssignee={canAssign ? () => setPickingAssignee((current) => !current) : undefined}
       testID="work"

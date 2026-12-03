@@ -165,7 +165,6 @@ export type CornerRow = RoomHeaderRow & OpenCornerFactsRow & {
   agent_name: string | null;
   agent_handle: string | null;
   agent_avatar: string | null;
-  latest_turn_created_at: Date | null;
   /** The corner's latest brief revision; null when it has no brief. */
   brief_revision: number | null;
 };
@@ -211,16 +210,15 @@ export interface RoomReadEnrichment {
 
 export interface RoomCoverageSnapshot {
   seq: string;
-  visible_count: number;
-  tail_id: string | null;
-  msg_seq_sum: string;
-  turn_count: number;
-  turn_seq_sum: string;
+  admission: string;
+
 }
 
 export interface RoomReadRow {
   starter_onboarding_pending: boolean;
+  has_corner_brief?: boolean;
   coverage?: RoomCoverageSnapshot;
+  unavailableEnrichment?: RoomView['unavailableEnrichment'];
   room: RoomRow & {
     viewer_push_muted: boolean;
     workspace_role: 'owner' | 'admin' | 'member';

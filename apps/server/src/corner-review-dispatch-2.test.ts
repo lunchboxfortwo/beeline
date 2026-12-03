@@ -3,9 +3,41 @@ import { legacyReviewMessage } from './test-fixtures/queued-turn.test-support.js
 import { commanderReportAddress } from './commander.js';
 import { cornerReviewWokenSql,noteReviewDispatchFailure } from './corner-lifecycle-review-state.js';
 import { queueReviewerCommand } from './corner-lifecycle.js';
-import { A,advanceCorner,assignCornerWorker,B,C,claim,commands,createAgentCommand,DaemonService,describe,expect,greenHead,H,it,LiveHub,PushDeliveryLoop,R,reconcileConfiguredCornerReviewers,result,REVIEWER_DISPATCH_REASONS,reviewerDispatchCarriesHead,rootFixture,routeSystemCommand,systemLine,vi } from './test-support-corner-review-dispatch.test-support.js';
+import { A,advanceCorner,itemPrompt,assignCornerWorker,B,C,claim,commands,createAgentCommand,DaemonService,describe,expect,greenHead,H,it,LiveHub,PushDeliveryLoop,R,reconcileConfiguredCornerReviewers,result,REVIEWER_DISPATCH_REASONS,reviewerDispatchCarriesHead,rootFixture,routeSystemCommand,systemLine,vi } from './test-support-corner-review-dispatch.test-support.js';
 
 describe('corner message attribution', () => {
+  it('Reproduction 375: a green head delivers the reviewer its role and exact review target', async () => {
+    // 2 Dec: PR #375 went green and the reviewer wake carried only the checks
+    // rollup, so the reviewer posted a status note and recorded no verdict.
+    await rootFixture.phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
+    await rootFixture.db.query(`INSERT INTO messages(id,room_id,author_id,presentation,text) VALUES
+      ('brief-375',$1,$2,'message','Approved scope')`, [R,H]);
+    await rootFixture.db.query(`INSERT INTO corner_brief_revisions(corner_id,revision,content,spec,author_id,
+      source_room_id,source_message_id,approval_basis) VALUES
+      ($1,1,'Scope','Scope',$2,$3,'brief-375',jsonb_build_object('sourceMessageId','brief-375'))`, [C,H,R]);
+    const headSha = '6cbb377'.padEnd(40, '0');
+    await greenHead(375, headSha);
+    const [review] = await commands(B, C);
+    expect(review?.reason).toBe('corner_review_dispatch');
+    const prompt = itemPrompt(review!, { names: new Map() });
+    console.info(`Reproduction 375: reviewer target present=${prompt.includes(`Review PR 375 at ${headSha}`)}`);
+    expect(prompt).toContain('In this thread you are the reviewer; @hoots is the implementer.');
+    expect(prompt).toContain(`Review PR 375 at ${headSha} against brief revision 1 with beeline-review.`);
+    expect(prompt).toContain('approve_merge');
+    expect(prompt).not.toContain('This is a checks turn');
+    expect(prompt).not.toContain('no action is needed');
+
+    const order = await createAgentCommand(rootFixture.db, {
+      roomId: C, agentId: A, sourceMessageId: null, reason: 'order',
+      privatePayload: { kind: 'order', authorId: H, fromRoomId: R, text: 'Keep going' },
+    });
+    const work = (await commands(A, C)).find(command => command.id === order!.id)!;
+    const implementer = itemPrompt(work, { names: new Map() });
+    expect(implementer).toContain('In this thread you are the implementer; @goosy is the reviewer.');
+    expect(implementer).not.toContain('Review PR');
+  });
+
+
   it('keeps automatic review errors out of a human commander’s conversation', async () => {
     const opened = await rootFixture.phone.execute('createHumanCorner', { roomId: R, title: 'human-work' }, H);
     expect(await commanderReportAddress(rootFixture.db, opened.id)).toMatchObject({ recipient: H, returnRoom: R });

@@ -31,25 +31,3 @@ export function arrivalFlashTiming(reduceMotion: boolean): ArrivalFlashTiming {
   const fadeMs = reduceMotion ? 0 : ARRIVAL_FLASH_FADE_MS;
   return { holdMs: ARRIVAL_FLASH_HOLD_MS, fadeMs, totalMs: ARRIVAL_FLASH_HOLD_MS + fadeMs };
 }
-
-/**
- * Only the explicit jump flashes.
- *
- * A landing completes for two quite different reasons: the reader followed a
- * notification to one named message, or the Room simply opened on its unread
- * cursor. Flashing the second would put a highlight on every Room open, which
- * is wallpaper — and the NEW MESSAGES divider already says where the unread
- * run starts.
- */
-export function landingFlashesArrival({
-  landedBoundaryId,
-  messageAnchorId,
-}: {
-  landedBoundaryId: string | null;
-  /** The notification's target row (`notificationMessageId ?? notificationTarget`). */
-  messageAnchorId: string | null;
-}): boolean {
-  return (
-    landedBoundaryId !== null && messageAnchorId !== null && landedBoundaryId === messageAnchorId
-  );
-}

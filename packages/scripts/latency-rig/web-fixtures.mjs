@@ -59,6 +59,7 @@ export function fixture(name) {
     workspaceId: workspace,
     roomId: uuid(`room:${name}`),
     cornerId: uuid(`corner:${name}`),
+    cornerMessageId: hash(`corner-message:${name}`),
     messageId: hash(`message:${name}`),
     text: `Latency fixture ${name}`,
     grantId: uuid(`grant:${name}`),

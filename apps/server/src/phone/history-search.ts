@@ -2,7 +2,7 @@ import { phoneRoomChatLinks, type ChatLinkRoom } from './chat-links.js';
 import { phoneMessageColumns } from '../message-columns.js';
 import type { MessageSearchView, RoomHistoryOutline, RoomHistoryView } from '@beeline/api-contract/phone';
 import { messageSearchTerms } from '@beeline/api-contract/phone';
-import { visibleMessageSql } from '../read-cursor.js';
+import { transcriptPageRowSql, visibleMessageSql } from '../read-cursor.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { PhoneContext } from './context.js';
 import { MESSAGE_SEARCH_STATEMENT_TIMEOUT, MESSAGE_SEARCH_PAGE, MESSAGE_SEARCH_HEADLINE_OPTIONS, MessageSearchTooBroadError, messageSearchSnippet, reactionIdentitiesSql, replyPreviewSql, reviveDates, projectedMessage, decorateAttachments } from './read-projection.js';
@@ -110,6 +110,16 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
   }
 
 
+  async function projectHistoryPage(ctx: PhoneContext, roomId: string, viewerId: string, loaded: ChatLinkRoom, rows: MessageRow[]) {
+    const attachmentFacts = await ctx.enrichHistoryRows(rows, viewerId);
+    const messages = rows.map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
+    const [appMessages, chatLinks] = await Promise.all([
+      ctx.decorateMessageCards(roomId, messages, viewerId),
+      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
+    ]);
+    return { roomId, ...(chatLinks ? { chatLinks } : {}), messages: decorateAttachments(appMessages, attachmentFacts) };
+  }
+
   export async function phoneReadHistoryAround(ctx: PhoneContext, roomId: string, viewerId: string, targetId: string): Promise<RoomHistoryView | null> {
     const result = await ctx.database.query<ChatLinkRoom & { rows: MessageRow[] }>(
       `WITH authorized AS (
@@ -121,19 +131,27 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
               AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
               AND workspace_member.removed_at IS NULL))
       ), target AS (
-         SELECT created_at,id FROM messages WHERE room_id=$1 AND id=$3
+         SELECT m.created_at,m.id,m.author_id,
+           CASE WHEN m.presentation='activity' AND ${visibleMessageSql('m')}
+             AND (m.durable_fact IS NOT NULL OR ((SELECT root_id FROM authorized)<>$1 AND m.activity @> '[{"kind":"tool"}]'::jsonb))
+             THEN COALESCE(m.turn_id,m.request_id) END activity_turn
+         FROM messages m WHERE m.room_id=$1 AND m.id=$3
+       ), newer_rows AS (
+         SELECT m.id,m.created_at FROM messages m,target
+         WHERE m.room_id=$1 AND (m.created_at,m.id)>=(target.created_at,target.id)
+           AND ${transcriptPageRowSql('m', 'around')}
+         ORDER BY m.created_at,m.id LIMIT 30
+       ), older_rows AS (
+         SELECT m.id,m.created_at FROM messages m,target
+         WHERE m.room_id=$1 AND (m.created_at,m.id)<(target.created_at,target.id)
+           AND ${transcriptPageRowSql('m', 'around')}
+         ORDER BY m.created_at DESC,m.id DESC LIMIT 30
        ), target_rows AS (
-         (SELECT m.id FROM messages m,target
-          WHERE m.room_id=$1 AND (m.created_at,m.id)>=(target.created_at,target.id)
-            AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-            AND ${visibleMessageSql('m')}
-          ORDER BY m.created_at,m.id LIMIT 15)
+         (SELECT id FROM newer_rows ORDER BY created_at,id
+          LIMIT GREATEST(15,30-(SELECT count(*) FROM older_rows)))
          UNION ALL
-         (SELECT m.id FROM messages m,target
-          WHERE m.room_id=$1 AND (m.created_at,m.id)<(target.created_at,target.id)
-            AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-            AND ${visibleMessageSql('m')}
-          ORDER BY m.created_at DESC,m.id DESC LIMIT 15)
+         (SELECT id FROM older_rows ORDER BY created_at DESC,id DESC
+          LIMIT GREATEST(15,30-(SELECT count(*) FROM newer_rows)))
        ), page AS (
        SELECT ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
          i.avatar author_avatar,i.face_id author_face,
@@ -150,14 +168,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
     );
     const loaded = result.rows[0];
     if (!loaded) return null;
-    const rows = loaded.rows.map((row) => reviveDates(row, ['created_at','deleted_at']));
-    const attachmentFacts = await ctx.enrichHistoryRows(rows, viewerId);
-    const messages = rows.map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
-    const [appMessages, chatLinks] = await Promise.all([
-      ctx.decorateMessageCards(roomId, messages, viewerId),
-      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
-    ]);
-    return { roomId, ...(chatLinks ? { chatLinks } : {}), messages: decorateAttachments(appMessages, attachmentFacts) };
+    return projectHistoryPage(ctx, roomId, viewerId, loaded, loaded.rows.map(row => reviveDates(row, ['created_at','deleted_at'])));
   }
 
 
@@ -179,8 +190,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
          ${replyPreviewSql('m')} reply_preview,
          '{}'::text[] tagged_ids
        FROM messages m JOIN identities i ON i.id=m.author_id
-       WHERE m.room_id=$1 AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-         AND ${visibleMessageSql('m')}
+       WHERE m.room_id=$1 AND ${transcriptPageRowSql('m')}
          AND (m.created_at,m.id)>(
            SELECT cursor.created_at,cursor.id FROM messages cursor
            WHERE cursor.room_id=$1 AND cursor.id=$3
@@ -195,19 +205,12 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
     );
     const loaded = result.rows[0];
     if (!loaded || !loaded.cursor_exists) return null;
-    const rows = loaded.rows.map((row) => reviveDates(row, ['created_at','deleted_at']));
-    const attachmentFacts = await ctx.enrichHistoryRows(rows, viewerId);
-    const messages = rows.map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
-    const [appMessages, chatLinks] = await Promise.all([
-      ctx.decorateMessageCards(roomId, messages, viewerId),
-      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
-    ]);
-    return { roomId, ...(chatLinks ? { chatLinks } : {}), messages: decorateAttachments(appMessages, attachmentFacts) };
+    return projectHistoryPage(ctx, roomId, viewerId, loaded, loaded.rows.map(row => reviveDates(row, ['created_at','deleted_at'])));
   }
 
 
-  export async function phoneReadHistory(ctx: PhoneContext, roomId: string, viewerId: string, before?: { createdAt: number; id: string }): Promise<RoomHistoryView | null> {
-    const result = await ctx.database.query<ChatLinkRoom & { rows: MessageRow[] }>(
+  export async function phoneReadHistory(ctx: PhoneContext, roomId: string, viewerId: string, before?: { createdAt: number; id: string; micros?: number }): Promise<RoomHistoryView | null> {
+    const result = await ctx.database.query<ChatLinkRoom & { rows: (MessageRow & { micros: number })[] }>(
       `WITH authorized AS (
         SELECT COALESCE(room.parent_id,room.id) root_id,room.workspace_id FROM rooms room
         JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
@@ -218,44 +221,35 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
               AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
               AND workspace_member.removed_at IS NULL))
       ), cursor AS (
-        SELECT created_at,id FROM messages WHERE room_id=$1 AND id=$3
+        SELECT COALESCE(
+          CASE WHEN $6::bigint IS NULL THEN (SELECT created_at FROM messages WHERE room_id=$1 AND id=$3) END,
+          to_timestamp(COALESCE($6::double precision / 1000000,$5::double precision))
+        ) created_at, $3::text id
       ), page AS (
-        SELECT ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
+        SELECT (extract(epoch FROM m.created_at)*1000000)::bigint micros, ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
           i.avatar author_avatar,i.face_id author_face,
           ${reactionIdentitiesSql('m')} reaction_identities,
          ${replyPreviewSql('m')} reply_preview,
           '{}'::text[] tagged_ids
         FROM messages m JOIN identities i ON i.id=m.author_id
         WHERE m.room_id=$1 AND EXISTS(SELECT 1 FROM authorized)
-          AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-          AND ${visibleMessageSql('m')}
-          AND ($3::text IS NULL OR NOT EXISTS(SELECT 1 FROM cursor)
-            OR (m.created_at,m.id)<(SELECT created_at,id FROM cursor))
+          AND ${transcriptPageRowSql('m')}
+          AND ($3::text IS NULL OR (m.created_at,m.id)<(SELECT created_at,id FROM cursor))
         ORDER BY m.created_at DESC,m.id DESC LIMIT 31
       )
       SELECT authorized.*,COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY page.created_at DESC,page.id DESC)
         FROM page),'[]'::jsonb) rows FROM authorized`,
-      [roomId,viewerId,before?.id ?? null,SYSTEM_IDENTITY_ID],
+      [roomId,viewerId,before?.id ?? null,SYSTEM_IDENTITY_ID,before?.createdAt ?? null,before?.micros ?? null],
     );
     const loaded = result.rows[0];
     if (!loaded) return null;
     const rows = loaded.rows.map((row) => reviveDates(row, ['created_at','deleted_at']));
     const page = rows.slice(0, 30);
-    const attachmentFacts = await ctx.enrichHistoryRows(page, viewerId);
     const tail = page.at(-1);
-    const messages = page
-      .reverse()
-      .map((row) => projectedMessage(row, ctx.publicOrigin, viewerId));
-    const [appMessages, chatLinks] = await Promise.all([
-      ctx.decorateMessageCards(roomId, messages, viewerId),
-      phoneRoomChatLinks(ctx, loaded, messages, viewerId),
-    ]);
     return {
-      roomId,
-      ...(chatLinks ? { chatLinks } : {}),
-      messages: decorateAttachments(appMessages, attachmentFacts),
+      ...await projectHistoryPage(ctx, roomId, viewerId, loaded, page.reverse()),
       ...(rows.length > 30 && tail
-        ? { nextBefore: { createdAt: unix(tail.created_at), id: tail.id } }
+        ? { nextBefore: { createdAt: unix(tail.created_at), id: tail.id, micros: tail.micros } }
         : {}),
     };
   }

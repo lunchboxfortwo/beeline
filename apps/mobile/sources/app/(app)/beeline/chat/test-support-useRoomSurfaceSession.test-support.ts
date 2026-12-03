@@ -1,3 +1,4 @@
+import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import * as React from 'react';
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 
@@ -221,16 +222,17 @@ vi.mock('@react-navigation/native', () => ({
 vi.mock('@/components/buzz/RoomOpenTraceOverlay', () => ({ RoomOpenTraceOverlay: () => null }));
 
 vi.mock('./_chat-surface', async () => {
-  const { useRoomSendFrame } = await import('@/buzz/room-send-frame');
+  const { createRoomTranscriptStore } = await import('@/buzz/room-transcript-store');
+  const { useStore } = await import('zustand');
   const { useRoomMessageStore } = await import('@/buzz/room-message-store');
   function ScopeProbe({ session, bindingsRef }: any) {
-    const overlay = useRoomSendFrame([], new Set());
+    const [overlay] = React.useState(createRoomTranscriptStore);
+    const pending = useStore(overlay, state => state.pendingById);
     const history = useRoomMessageStore({
       roomId: controls.routeChannelId,
       tailMessages: session.roomSurface?.messages,
       roomClient: session.roomClient,
       enabled: true,
-      initialVisibleCount: 30,
     });
     bindingsRef.current = {
       resetTranscript: () => {
@@ -245,7 +247,7 @@ vi.mock('./_chat-surface', async () => {
     const rows = [
       ...(session.roomSurface?.messages ?? []),
       ...history.rows,
-      ...overlay.frame.optimistic,
+      ...pending.values(),
     ];
     return React.createElement(
       'room-root',
@@ -295,6 +297,7 @@ vi.mock('@/buzz/surface-storage', async () => {
   let installing = false;
   roomSurfaceRecords.subscribe(() => controls.cacheListeners.forEach(listener => listener()));
   const { identityScope } = await import('@/buzz/identity-records');
+  let latestStamp = 0;
   const cached = () => {
     if (!controls.cached) return null;
     const scope = identityScope('https://relay.test', controls.viewerPubkey ?? 'viewer');
@@ -310,6 +313,22 @@ vi.mock('@/buzz/surface-storage', async () => {
   return ({
   restoreStoredSurface: (path: string) => path.startsWith('/room/') ? controls.cached : null,
   mobileSurfaceCache: {
+    fetch: async (_address: unknown, _guard: unknown, request: () => Promise<RoomView>,
+      prepare: (view: RoomView, stamp: number) => RoomView) => {
+      const stamp = nextSurfaceStamp();
+      const view = prepare(await request(), stamp);
+      latestStamp = stamp;
+      controls.cached = view;
+      controls.cacheListeners.forEach(listener => listener());
+      return view;
+    },
+    storeDecoded: (_address: unknown, view: RoomView, _guard: unknown, stamp: number) => {
+      controls.cached = view;
+      latestStamp = stamp;
+      controls.cacheListeners.forEach(listener => listener());
+    },
+    isRemoved: () => false,
+    stampOf: () => latestStamp,
     peek: vi.fn((path: string | { endpoint: string }) => ((typeof path === 'string' ? path : path.endpoint).startsWith('/room/') ? cached() : null)),
     read: vi.fn(async () => cached()),
     write: vi.fn(async (_address: unknown, view: RoomView) => {
@@ -429,7 +448,8 @@ vi.mock('@/sync/transport/room-view-client', async () => {
           },
         });
       }
-      async room() {
+      async room(_roomId: string, _target?: string, afterSend?: () => void) {
+        afterSend?.();
         controls.roomReads += 1;
         if (controls.roomError) throw controls.roomError;
         if (controls.roomResponse) return controls.roomResponse;
@@ -473,12 +493,16 @@ export function roomView(id: string, filters: RoomView['watchFilters'] = [{ '#h'
 
 export function Harness({
   channelId,
+  openToken,
+  targetMessageId,
   notificationResponseId,
   isFocused = true,
   capture,
   onResetTranscript,
 }: {
   channelId: string;
+  openToken?: string;
+  targetMessageId?: string;
   notificationResponseId?: string;
   isFocused?: boolean;
   capture(result: UseRoomSurfaceSessionResult): void;
@@ -492,6 +516,8 @@ export function Harness({
   });
   const result = useRoomSurfaceSession({
     channelId,
+    openToken,
+    targetMessageId,
     isFocused,
     ...(notificationResponseId ? { notificationResponseId } : {}),
     bindingsRef,
@@ -513,19 +539,18 @@ export function Harness({
 
 export function stubFrameScheduler(): {
   queued: FrameRequestCallback[];
-  receivers: unknown[];
 } {
   const queued: FrameRequestCallback[] = [];
-  const receivers: unknown[] = [];
+  let handle = 0;
   vi.stubGlobal(
     'requestAnimationFrame',
     function requestAnimationFrame(this: unknown, callback: FrameRequestCallback) {
-      receivers.push(this);
+      expect(this).toBe(globalThis);
       queued.push(callback);
-      return receivers.length;
+      return ++handle;
     },
   );
-  return { queued, receivers };
+  return { queued };
 }
 
 
@@ -682,7 +707,6 @@ export function fixtureScope3() {
         history: async (): Promise<RoomHistoryView> => ({ roomId: 'room-a', messages: [old] }),
       },
       enabled: true,
-      initialVisibleCount: 30,
     });
     // The same groups the chat screen passes: the tail and the history rows.
     const [tailRows, historyRows] = useRoomMessageRecords(session.messageRecordScope, 'room-a', [
@@ -704,7 +728,7 @@ export function fixtureScope3() {
       );
     });
     await flushEffects();
-    await act(async () => current.history.loadOlder(30));
+    await act(async () => current.history.loadOlder());
     await flushEffects();
     expect(current.historyRows.find((message) => message.id === 'old-row')?.text).toBe('before');
     return { current: () => current, renderer };

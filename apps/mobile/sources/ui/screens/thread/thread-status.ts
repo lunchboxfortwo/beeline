@@ -1,4 +1,4 @@
-import { threadActivityLabel, threadWorkState, type CornerBlocker, type CornerLifecycleView, type CornerState, type CornerStateReason } from '@beeline/api-contract/phone';
+import { threadActivityLabel, threadDisplayState, threadWorkMark, threadWorkState, type CornerBlocker, type CornerLifecycleView, type CornerState, type CornerStateReason } from '@beeline/api-contract/phone';
 
 /** The facts a list line reads: the server's state and, while waiting, its blocker. */
 export type ThreadWaitFacts = { readonly workingAgentName?: string; readonly state: CornerState; readonly blocker?: CornerBlocker; readonly reason?: CornerStateReason };
@@ -6,19 +6,28 @@ export type ThreadWaitFacts = { readonly workingAgentName?: string; readonly sta
 /**
  * A thread line's second line in lists, per viewer: "waiting on you" (`you`,
  * drawn semibold) for the person the thread waits on, "waiting on Claude"
- * for everyone else, then "review", "in progress", "backlog", "idle", "done"; one corner state drives both.
+ * for everyone else, plus the activity, review, idle, backlog and done labels.
  */
 export function threadListLabel(thread: ThreadWaitFacts, viewer: string | undefined): { word: string; you: boolean } {
-  if (threadActivityLabel(thread)) return { word: threadActivityLabel(thread)!, you: false };
+  const state = threadListState(thread);
+  const activity = threadActivityLabel({ state, workingAgentName: thread.workingAgentName });
+  if (activity) return { word: activity, you: false };
   const work = threadWorkState(thread, viewer);
   if (work === 'needs-you') return { word: 'waiting on you', you: true };
   if (work === 'backlog' || work === 'done') return { word: work, you: false };
-  if (thread.state === 'working') return { word: 'in progress', you: false };
-  if (thread.state !== 'waiting') return { word: thread.state, you: false };
+  if (state !== 'waiting') return { word: state, you: false };
   const name = thread.blocker?.personName?.trim();
   if (name) return { word: `waiting on ${name}`, you: false };
   if (thread.blocker?.kind === 'ci') return { word: 'waiting on checks', you: false };
   return { word: thread.reason === 'approve' ? 'waiting on approval' : 'waiting on a reply', you: false };
+}
+
+function threadListState(thread: ThreadWaitFacts): CornerState {
+  return threadDisplayState(thread.state, Boolean(thread.workingAgentName), thread.reason);
+}
+
+export function threadListMark(thread: ThreadWaitFacts) {
+  return threadWorkMark({ state: threadListState(thread), reason: thread.reason });
 }
 
 /**
@@ -54,7 +63,7 @@ function checksText(lifecycle: CornerLifecycleView): string {
     case 'passing':
       return 'Checks passed';
     case 'pending': {
-      if (total === 0) return 'Checks running';
+      if (total === 0) return 'Waiting on checks';
       const passed = checks.filter((check) => check.status === 'passed' || check.conclusion === 'skipped').length;
       return `${passed} of ${total} ${plural(total, 'check')} passed · running`;
     }

@@ -4,7 +4,7 @@ import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 import { Platform } from 'react-native';
-import { createTranscriptScrubberStore } from '@/buzz/use-transcript-scrubber';
+import { createTranscriptPositions } from '@/buzz/transcript-positions';
 import { HEADER_SCROLL_THRESHOLD, headerRevealAfterScroll, useTitleBlockVisibility } from './useTitleBlockVisibility';
 
 it('follows direction anywhere, including a scroll up close to the newest message', () => {
@@ -47,11 +47,14 @@ function mount(positions?: Parameters<typeof useTitleBlockVisibility>[1], geomet
   // The real title block stays at the oldest end of the transcript.
   const block: Frame = (cb) => cb(0, geometry ? geometry.block(current.expanded) : top, 390, 120);
   const header: Frame = (cb) => cb(0, 0, 390, geometry ? geometry.header(current.expanded) : 50);
-  current.blockRef.current = { measureInWindow: block } as never;
-  current.barRef.current = { measureInWindow: header } as never;
+  const measureBlock = vi.fn(block);
+  const measureBar = vi.fn(header);
+  current.blockRef.current = { measureInWindow: measureBlock } as never;
+  current.barRef.current = { measureInWindow: measureBar } as never;
   act(() => current.onBarLayout());
   return {
     get current() { return current; },
+    get measurements() { return measureBlock.mock.calls.length + measureBar.mock.calls.length; },
     get renders() { return renders; },
     showTop() { top = 50; act(() => current.onBlockLayout()); },
     unmount() { act(() => tree.unmount()); },
@@ -60,11 +63,12 @@ function mount(positions?: Parameters<typeof useTitleBlockVisibility>[1], geomet
 
 it.each(['android', 'web'] as const)('%s inverted list: reverses in mid-transcript, ignores anchoring, and never renders for unchanged scroll frames', (platform) => {
   Platform.OS = platform;
-  const positions = createTranscriptScrubberStore();
+  const positions = createTranscriptPositions();
   const header = mount(positions);
   const scroll = (offset: number, reader = true) => act(() => positions.observeScroll({
     contentOffset: { y: offset }, contentSize: { height: 4000 }, layoutMeasurement: { height: 600 },
   }, reader));
+  const layoutMeasurements = header.measurements;
   scroll(400);
   expect(header.current.expanded).toBe(false);
   scroll(410);
@@ -85,6 +89,7 @@ it.each(['android', 'web'] as const)('%s inverted list: reverses in mid-transcri
   expect(header.current.expanded).toBe(true);
   scroll(200, false);
   expect(header.current.expanded).toBe(true);
+  expect(header.measurements).toBe(layoutMeasurements);
   header.showTop();
   expect(header.current.collapsed).toBe(false);
   expect(header.current.expanded).toBe(false); // The original title block is visible instead.
@@ -93,12 +98,11 @@ it.each(['android', 'web'] as const)('%s inverted list: reverses in mid-transcri
   scroll(220);
   expect(header.renders).toBe(topRenders);
   header.unmount();
-  positions.dispose();
 });
 
 it.each(['android', 'web'] as const)('%s: one slow scroll changes the header once each way, though the full header moves the block and the viewport', (platform) => {
   Platform.OS = platform;
-  const positions = createTranscriptScrubberStore();
+  const positions = createTranscriptPositions();
   const full = 120; // The full header's height under the bar.
   let reader = 0; // How far the reader has scrolled toward older messages.
   // The block sits just above the bar's bottom edge. The full header grows
@@ -136,12 +140,11 @@ it.each(['android', 'web'] as const)('%s: one slow scroll changes the header onc
   expect(header.current.expanded).toBe(false);
   expect(changes).toEqual({ expanded: 2, collapsed: 0 });
   header.unmount();
-  positions.dispose();
 });
 
 it.each(['android', 'web'] as const)('%s: a full header that re-pins the list to its newest message does not read as a scroll back', (platform) => {
   Platform.OS = platform;
-  const positions = createTranscriptScrubberStore();
+  const positions = createTranscriptPositions();
   let reader = 0; // How far the reader has scrolled from the newest message.
   const header = mount(positions, { block: () => -5000, header: (expanded) => 50 + (expanded ? 72 : 0) });
   let shown = header.current.expanded;
@@ -167,12 +170,11 @@ it.each(['android', 'web'] as const)('%s: a full header that re-pins the list to
   expect(header.current.expanded).toBe(true);
   expect(changes).toBe(1);
   header.unmount();
-  positions.dispose();
 });
 
 it.each(['android', 'web'] as const)('%s: sustained subpixel scrolling adds up and changes the header each way', (platform) => {
   Platform.OS = platform;
-  const positions = createTranscriptScrubberStore();
+  const positions = createTranscriptPositions();
   const header = mount(positions);
   let offset = 400;
   const scroll = () => act(() => positions.observeScroll({
@@ -185,12 +187,11 @@ it.each(['android', 'web'] as const)('%s: sustained subpixel scrolling adds up a
   for (let step = 0; step < 40; step++) { offset -= 0.5; scroll(); }
   expect(header.current.expanded).toBe(false);
   header.unmount();
-  positions.dispose();
 });
 
 it.each(['android', 'web'] as const)('%s: an older page landing, and the offset correction after it, do not read as a scroll back', (platform) => {
   Platform.OS = platform;
-  const positions = createTranscriptScrubberStore();
+  const positions = createTranscriptPositions();
   const header = mount(positions);
   let content = 9400;
   let offset = 8400;
@@ -209,7 +210,6 @@ it.each(['android', 'web'] as const)('%s: an older page landing, and the offset 
   scroll();
   expect(header.current.expanded).toBe(true);
   header.unmount();
-  positions.dispose();
 });
 
 it('web: captured transcript scrolls reverse immediately, taps expand, and listeners clean up', () => {

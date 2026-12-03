@@ -689,28 +689,6 @@ export const ContainedList = React.forwardRef(function ContainedList<P extends {
 }) as <P extends { contentContainerStyle?: unknown }>(props: ContainedListProps<P> & { ref?: React.Ref<any> }) => React.ReactElement | null;
 
 /**
- * A list (FlatList, or a wrapper that forwards its props) with its content
- * padded on the grammar's steps: `x`/`y` pad the content; `top` replaces the
- * top pad with a measured inset in points (the bottom-anchored transcript's
- * visual tail); `emptyGrow` lets an empty list's content fill it through the
- * wrapper's `emptyContentContainerStyle`. `headAligned` aligns a short
- * thread's oldest block with the top of its viewport. `<ListPad list={FlatList} x="4" … />`.
- */
-export function ListPad<P extends object>({ list: List, x = '0', y = '0', top, emptyGrow = false, headAligned = false, ...rest }: {
-    list: React.ComponentType<P>; x?: Step; y?: Step; top?: number; emptyGrow?: boolean; headAligned?: boolean;
-} & Omit<P, 'contentContainerStyle' | 'emptyContentContainerStyle'>) {
-    const content = React.useMemo(
-        () => ({ paddingHorizontal: STEP[x], paddingVertical: STEP[y], ...(top === undefined ? null : { paddingTop: top }), ...(headAligned ? { flexGrow: 1, justifyContent: 'flex-end' as const } : null) }),
-        [x, y, top, headAligned],
-    );
-    const pad = { contentContainerStyle: content, ...(emptyGrow ? { emptyContentContainerStyle: LIST_GROW } : null) };
-    return <List {...(rest as unknown as P)} {...pad} />;
-}
-/** The native transcript scroll host shares the available height with its parent. */
-
-const LIST_GROW = { flexGrow: 1 } as const;
-
-/**
  * A view that sizes only through a `style` object (an image or media view
  * owned by another module): draws `view` filling the Tamagui frame it sits
  * in. `<YStack width={44} height={44}><Filled view={ArtifactImage} … /></YStack>`.

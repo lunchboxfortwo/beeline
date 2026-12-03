@@ -78,7 +78,7 @@ it('keeps the bar slim, and gives it the title with a work-state glyph once the 
   expect(byTestID(tree, 'thread-bar-title')).toHaveLength(0);
   act(() => byTestID(tree, 'corner-actions-menu')[0].props.onPress());
   expect(openActions).toHaveBeenCalledTimes(1);
-  act(() => tree.update(<ThreadBar h={{ ...reconnect, state: 'working' }} collapsed back={back} openChat={openChat} openActions={openActions} />));
+  act(() => tree.update(<ThreadBar h={{ ...reconnect, state: 'working', workingAgentName: 'Ruby' }} collapsed back={back} openChat={openChat} openActions={openActions} />));
   const title = byTestID(tree, 'thread-bar-title')[0];
   expect(title.findByType('T').props.children).toBe('Reconnect keeps place');
   expect(title.findByType('Glyph').props.icon).toBe('CornerDownRight');
@@ -102,7 +102,9 @@ it('expands the full header from a tap on the slim bar, and shows it under the b
   act(() => byTestID(tree, 'thread-bar-title')[0].props.onPress());
   expect(expand).toHaveBeenCalledTimes(1);
   act(() => tree.update(<ThreadBar h={reconnect} collapsed openChat={vi.fn()} expand={expand} expanded={<ThreadTitleBlock h={reconnect} />} />));
-  expect(byTestID(tree, 'thread-bar-title')).toHaveLength(0);
+  act(() => byTestID(tree, 'corner-session-header')[0].props.onLayout({ nativeEvent: { layout: { y: 12, height: 48 } } }));
+  expect(byTestID(tree, 'thread-header-overlay')[0].props).toMatchObject({ position: 'absolute', top: 60 });
+  expect(byTestID(tree, 'thread-bar-title')[0].props.opacity).toBe(0);
   expect(byTestID(tree, 'thread-title')[0].findByType('T').props.children).toBe('Reconnect keeps place');
   act(() => tree.unmount());
 });
@@ -124,7 +126,7 @@ for (const theme of ['light_stone', 'dark_stone']) {
     ])(`keeps the chat image in the collapsed ${state} bar under ${theme}: %j`, (image) => {
       appearance.name = theme;
       let tree: any;
-      act(() => { tree = create(<ThreadBar h={{ ...reconnect, ...image, state }} collapsed back={() => {}} openChat={() => {}} />); });
+      act(() => { tree = create(<ThreadBar h={{ ...reconnect, ...image, state, workingAgentName: state === 'working' ? 'Ruby' : undefined }} collapsed back={() => {}} openChat={() => {}} />); });
       expect(tree.root.findByType('RepositoryMark').props).toMatchObject({
         homepageIconUrl: image.repositoryHomepageIcon, size: 28,
       });
@@ -161,7 +163,8 @@ it('shows only a title-row assignee and opens the picker in a sheet',async()=>{
 for (const [state, glyph, idle] of [['waiting', 'needs-you', false], ['working', 'in-progress', false], ['idle', 'in-progress', true], ['review', 'in-review', false], ['archived', 'done', false]] as const) {
   it(`maps ${state} through the shared state graph in both headers`, () => {
     let tree: any;
-    act(() => { tree = create(<><ThreadTitleBlock h={{...reconnect,state}}/><ThreadBar h={{...reconnect,state}} collapsed openChat={() => undefined}/></>); });
+    const h = { ...reconnect, state, workingAgentName: state === 'working' ? 'Ruby' : undefined };
+    act(() => { tree = create(<><ThreadTitleBlock h={h}/><ThreadBar h={h} collapsed openChat={() => undefined}/></>); });
     expect(tree.root.findAllByType('WorkStateMark').map((node:any) => node.props)).toEqual([{state:glyph,idle},{state:glyph,idle}]);
     expect(byTestID(tree,'thread-title')[0].findByType('T').props.regular).toBe(state !== 'waiting');
     expect(byTestID(tree,'thread-objective')[0].props.v).toBe('meta');
@@ -252,7 +255,7 @@ it.each([
   ['archived', undefined, { state: 'done', idle: false }],
 ] as const)('draws %s (reason %s) from the machine in both headers over a planted stored Done', (state, reason, mark) => {
   const assignee = { pubkey: 'agent', kind: 'agent' as const, name: 'Agent' };
-  const h: ThreadHeaderData = { ...reconnect, state, ...(reason ? { reason } : {}),
+  const h: ThreadHeaderData = { ...reconnect, state, workingAgentName: state === 'working' ? 'Ruby' : undefined, ...(reason ? { reason } : {}),
     workItem: { id: 'thread', roomId: 'thread', chatId: 'chat', chatName: 'beeline', threadName: 'task', title: 'task',
       state: 'done', assignee, openedBy: assignee, createdAt: 1, updatedAt: 1 } };
   let tree: any;
@@ -265,15 +268,15 @@ it('says who the state names: the implementer working, the reviewer reviewing', 
   let tree: any;
   act(() => { tree = create(<ThreadBar h={{ ...reconnect, state: 'working', workingAgentName: 'Ruby' }} collapsed back={() => {}} openChat={() => {}} />); });
   expect(tree.root.findByProps({ testID: 'thread-header-working' }).props.children).toBe('Ruby is working');
-  // In-progress lifecycle without a running turn omits "<agent> is working".
   act(() => tree.update(<ThreadBar h={{ ...reconnect, state: 'working' }} collapsed back={() => {}} openChat={() => {}} />));
   expect(tree.root.findAllByProps({ testID: 'thread-header-working' })).toHaveLength(0);
+  expect(byTestID(tree, 'thread-header-idle')[0].props.children).toBe('idle');
+  expect(tree.root.findByType('WorkStateMark').props).toMatchObject({ state: 'in-progress', idle: true });
   act(() => tree.update(<ThreadBar h={{ ...reconnect, workingAgentName: 'Speedy' }} collapsed back={() => {}} openChat={() => {}} />));
   expect(tree.root.findByProps({ testID: 'thread-header-working' }).props.children).toBe('Speedy is reviewing');
-  // Live activityState can show working/reviewing without changing the server-driven lifecycle mark.
   act(() => tree.update(<ThreadBar h={{ ...reconnect, state: 'idle', activityState: 'working', workingAgentName: 'Crayon' }} collapsed back={() => {}} openChat={() => {}} />));
   expect(tree.root.findByProps({ testID: 'thread-header-working' }).props.children).toBe('Crayon is working');
-  expect(tree.root.findByType('WorkStateMark').props).toMatchObject({ state: 'in-progress', idle: true });
+  expect(tree.root.findByType('WorkStateMark').props).toMatchObject({ state: 'in-progress', idle: false });
   act(() => tree.update(<ThreadBar h={reconnect} collapsed back={() => {}} openChat={() => {}} />));
   expect(tree.root.findAllByProps({ testID: 'thread-header-working' })).toHaveLength(0);
   act(() => tree.unmount());

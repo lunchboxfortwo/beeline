@@ -1,6 +1,6 @@
 import type { RoomHistoryView, RoomViewMessage } from '@beeline/api-contract/phone';
 
-export type RoomHistoryCursor = { readonly createdAt: number; readonly id: string };
+export type RoomHistoryCursor = { readonly createdAt: number; readonly id: string; readonly micros?: number };
 
 export type RoomHistoryCursorState = {
   readonly roomId: string;

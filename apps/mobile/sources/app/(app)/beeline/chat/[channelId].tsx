@@ -5,14 +5,12 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ParamListBase } from '@react-navigation/native';
 import { roomTransitionWork } from '@/buzz/room-transition-work';
 import { useLocalSearchParams } from 'expo-router';
-import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
-import { markRoomOpen } from '@/buzz/room-open-trace';
+import { beginRoomVisit } from '@/buzz/room-open-trace';
 import {
   claimVisiblePendingCornerAttempt,
   parsePendingCornerAttemptId,
   usePendingCornerAttempt,
 } from '@/buzz/pending-corner-attempt';
-import { hydrateRoomVisitFromDisk, prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { RoomPresentationContext } from '@/buzz/room-presentation-context';
 import { RoomOpenTraceOverlay } from '@/components/buzz/RoomOpenTraceOverlay';
 import type { NotificationAnchor } from './useChatRoomOwner';
@@ -32,10 +30,10 @@ const RoomSurface = memo(function RoomSurface(props: React.ComponentProps<typeof
   ));
 
 export default function BuzzChat() {
-  const { channelId, attemptId: rawAttemptId, notificationResponseId, notificationMessageId, notificationTarget } =
-    useLocalSearchParams<NotificationAnchor & { channelId: string; attemptId?: string }>();
-  const anchor = useMemo(() => ({ notificationResponseId, notificationMessageId, notificationTarget }),
-    [notificationResponseId, notificationMessageId, notificationTarget]);
+  const { channelId, openToken, attemptId: rawAttemptId, notificationResponseId, notificationMessageId } =
+    useLocalSearchParams<NotificationAnchor & { channelId: string; openToken?: string; attemptId?: string }>();
+  const anchor = useMemo(() => ({ notificationResponseId, notificationMessageId }),
+    [notificationResponseId, notificationMessageId]);
   const decodedId = channelId ? decodeURIComponent(channelId) : '';
   const pendingAttemptId = rawAttemptId?.trim() || parsePendingCornerAttemptId(decodedId);
   const pendingAttempt = usePendingCornerAttempt(pendingAttemptId);
@@ -54,6 +52,7 @@ export default function BuzzChat() {
       channelId={sessionChannelId}
       routeChannelId={decodedId}
       attemptId={pendingAttemptId}
+      openToken={openToken}
       anchor={anchor}
     />
   );
@@ -62,11 +61,13 @@ export default function BuzzChat() {
 function RoomVisit({
   channelId: decodedId,
   routeChannelId,
+  openToken,
   attemptId,
   anchor,
 }: {
   channelId: string;
   routeChannelId: string;
+  openToken?: string;
   attemptId?: string;
   anchor: NotificationAnchor;
 }) {
@@ -107,19 +108,14 @@ function RoomVisit({
 
   useLayoutEffect(() => {
     if (!isFocused || !decodedId) return;
-    const viewer = peekBuzzViewerContext();
-    if (viewer) {
-      const prepared = prepareRoomVisit(viewer.relayUrl, viewer.viewerPubkey, decodedId);
-      if (!prepared) {
-        void hydrateRoomVisitFromDisk(viewer.relayUrl, viewer.viewerPubkey, decodedId);
-      }
-    }
-    markRoomOpen('route-mount', decodedId);
+    beginRoomVisit(decodedId, 'route-mount');
   }, [decodedId, isFocused]);
 
   const session = useRoomSurfaceSession({
     channelId: decodedId,
     isFocused,
+    openToken,
+    targetMessageId: anchor.notificationMessageId,
     notificationResponseId: anchor.notificationResponseId,
     bindingsRef,
   });

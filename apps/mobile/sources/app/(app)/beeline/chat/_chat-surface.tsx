@@ -19,8 +19,12 @@ import {
 } from './ChatSurfaceHeader';
 import { ThreadsDropdown, ThreadsDropdownScope } from '@/ui/screens/chat/ThreadsDropdown';
 import { openPlace } from '@/ui/shell/panel';
+import { MessageContextSheet } from './MessageContextSheet';
+import { LedgerHistoryLine } from '@/components/buzz/Ledger';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
+import { WebComposerMeasured } from '@/buzz/use-web-composer-measurement';
 import { ChatComposerPane } from './ChatComposerPane';
+import { ActivityInspectorScope, type ActivitySelection } from '@/components/buzz/ToolRunInspector';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
 import { ChatLinkProvider } from '@/components/buzz/ChatLinkProvider';
@@ -40,6 +44,10 @@ export function BuzzChatSurface({
   const room = useChatRoomOwner({ anchor, session });
   const win = useChatWindowOwner({ room, bindingsRef });
   const composer = useChatComposerOwner({ room, window: win });
+
+  const openActivity = useCallback((selection: ActivitySelection) => room.desktopExperience &&
+    room.commitDesktopWorkPane({ type: 'open-activity', selection }).placement === 'pane',
+    [room.desktopExperience, room.commitDesktopWorkPane]);
 
   const openChatInfo = useCallback(
     () => openPlace({ kind: 'chat-info', roomId: room.decodedId }, room.isDesktop),
@@ -85,6 +93,9 @@ export function BuzzChatSurface({
         onSelect={room.handleCommunitySelect}
         onAdd={() => router.push('/beeline/community' as Href)}
       >
+        <ChatLinkProvider roomId={room.decodedId} store={sharedChatLinkStore()} roomLinks={room.roomSurface?.chatLinks}
+          onOpenThread={openLinkedThread} onOpenMessage={openLinkedMessage}>
+          <ActivityInspectorScope openDesktop={openActivity}>
         <ConversationFrame
           flex={1}
           minWidth={0}
@@ -92,7 +103,7 @@ export function BuzzChatSurface({
           position="relative"
           ref={room.conversationFrameRef as unknown as Ref<never>}
         >
-          <YStack flex={1} backgroundColor="canvas">
+          <YStack testID={`room-frame-${room.decodedId}`} flex={1} backgroundColor="canvas" overflow="visible">
             {/* Header. No surface of its own — the chrome sits on the same
               obsidian as the transcript, parted only by a hairline. */}
             <ChatSurfaceHeader
@@ -131,45 +142,34 @@ export function BuzzChatSurface({
               </YStack>
             )}
 
-            <ChatLinkProvider
-              roomId={room.decodedId}
-              store={sharedChatLinkStore()}
-              roomLinks={room.roomSurface?.chatLinks}
-              onOpenThread={openLinkedThread}
-              onOpenMessage={openLinkedMessage}
-            >
               <KeyboardChatBody interactiveDismiss={composer.interactiveDismiss}>
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
                   desktopTranscript={win.desktopTranscript}
+                  followDesktopTail={win.followDesktopTail}
                   setDesktopScrollNode={win.setDesktopScrollNode}
                   handleDesktopScroll={win.handleDesktopScroll}
                   scrollController={win.scrollController}
                   setDesktopContentNode={win.setDesktopContentNode}
-                  transcriptMessages={win.transcriptMessages}
+                  hasTranscriptMessages={win.transcriptMessages.length > 0}
                   emptyLedger={composer.emptyLedger}
                   transcriptHistoryLine={win.transcriptHistoryLine}
                   getDesktopRowRefCallback={win.getDesktopRowRefCallback}
                   renderItem={composer.renderItem}
                   transcriptForwardLine={win.transcriptForwardLine}
-                  sendPreview={room.sendPreview}
+                  transcriptStore={win.transcriptStore}
                   flatListRef={win.flatListRef}
-                  phoneRowKey={win.phoneRowKey}
                   isArchived={room.isArchived}
-                  anchoredSegmentActive={win.anchoredSegmentActive}
                   phoneContentHeightRef={win.phoneContentHeightRef}
                   phoneScrollOffsetRef={win.phoneScrollOffsetRef}
                   observePhoneTailOffset={win.observePhoneTailOffset}
                   transcriptPositions={win.transcriptPositions}
-                  loadNewerTranscriptMessages={win.loadNewerTranscriptMessages}
                   observeVisibleTranscriptMessages={win.observeVisibleTranscriptMessages}
                   allowOlderHistoryRef={room.allowOlderHistoryRef}
                   phoneListHeightRef={win.phoneListHeightRef}
-                  phoneUnderfill={win.phoneUnderfill}
-                  detachedFillMeasuredRef={win.detachedFillMeasuredRef}
+                  loadEarlier={win.loadEarlier}
                   loadOlderTranscriptIfReaderAsked={win.loadOlderTranscriptIfReaderAsked}
                   starPrompt={room.starPrompt}
-                  loadOlderTranscriptMessages={win.loadOlderTranscriptMessages}
                   desktopExperience={room.desktopExperience}
                   turnChromeTopInset={composer.turnChromeTopInset}
                   isCorner={room.isCorner}
@@ -177,9 +177,13 @@ export function BuzzChatSurface({
                   newestJumpDiscShown={win.newestJumpDiscShown}
                   landAtNewestMessage={win.landAtNewestMessage}
                   landing={win.landing}
-                  openingLanding={win.phoneOpeningLanding}
                   leadBlock={win.threadHeader.titleBlock}
                 />
+                {session.updatingCachedRoom && (
+                  <YStack position="absolute" top={0} alignSelf="center" pointerEvents="none">
+                    <LedgerHistoryLine text="Updating conversation…" />
+                  </YStack>
+                )}
                 <KeyboardChatFooter
                   native={composer.native}
                   keyboardOffset={composer.keyboardOffset}
@@ -198,7 +202,7 @@ export function BuzzChatSurface({
                         backgroundColor="canvas"
                         alignItems="center"
                       >
-                        <T v={room.isCorner ? 'code' : 'meta'} color="secondary">
+                        <T testID="room-read-only" v={room.isCorner ? 'code' : 'meta'} color="secondary">
                           {room.parentChannelId ? CORNER_TITLE : ROOM_TITLE} archived (read-only)
                         </T>
                         {room.readOnlyFooterInset.paddingBottom === undefined ? null : (
@@ -210,10 +214,10 @@ export function BuzzChatSurface({
                       )}
                     </>
                   ) : (
+                    <WebComposerMeasured.Provider value={win.followDesktopTail}>
                     <ChatComposerPane
                       composerInput={composer.composerInput}
                       composerDraft={composer.composerDraft}
-                      webScroll={composer.native ? undefined : win.scrollController}
                       describedRoomParticipants={win.describedRoomParticipants}
                       roomParticipants={win.roomParticipants}
                       parentChannelId={room.parentChannelId}
@@ -232,7 +236,6 @@ export function BuzzChatSurface({
                       composerAck={win.composerAck}
                       stoppingThisTurn={win.stoppingThisTurn}
                       handleStopTurn={win.handleStopTurn}
-                      settledTurn={win.settledTurn}
                       transcriptHydrationFailed={room.transcriptHydrationFailed}
                       transcriptHydrationError={room.transcriptHydrationError}
                       retryHydration={room.retryHydration}
@@ -303,10 +306,12 @@ export function BuzzChatSurface({
                       setDismissedMentionKey={composer.setDismissedMentionKey}
                       setInputSelection={composer.setInputSelection}
                     />
+                    </WebComposerMeasured.Provider>
                   )}
                 </KeyboardChatFooter>
               </KeyboardChatBody>
-            </ChatLinkProvider>
+              {win.messageContext && <MessageContextSheet context={win.messageContext}
+                viewer={room.userPubkey} close={win.closeMessageContext} reply={composer.beginReply} />}
             {composer.reportToast}
           </YStack>
           {room.inspectorRoomId && room.displayedDesktopWorkPaneContent ? (
@@ -317,6 +322,8 @@ export function BuzzChatSurface({
             />
           ) : null}
         </ConversationFrame>
+          </ActivityInspectorScope>
+        </ChatLinkProvider>
 
         <ChatSurfaceOverlays
           {...room}
