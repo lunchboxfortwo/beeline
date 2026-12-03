@@ -498,8 +498,10 @@ const scope1 = fixtureScope1();
       received.push({ url: target, event: new Webhook(signing).verify(init.body, init.headers) as { name?: string; data?: { text?: string } } });
       return new Response(null, { status: 204 });
     };
+    await scope1.db.query("UPDATE workspace_handles SET handle='renamed-sender' WHERE identity_id=$1 AND workspace_id=$2",[AGENT,WORKSPACE]);
     expect(await deliverMcpMemberWebhooks(scope1.db, transport)).toBe(1);
     expect(received.map(item => item.url)).toEqual([url]);
+    expect(received[0]!.event.data).toMatchObject({next:expect.stringContaining('From: @renamed-sender in #Demo')});
     expect(received[0]!.event.data!.text).toBe(text);
     expect(await deliverMcpMemberWebhooks(scope1.db, transport)).toBe(0);
     const opened = await scope1.daemon.execute('createCorner', {

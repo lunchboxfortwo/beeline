@@ -495,7 +495,7 @@ const scope1 = fixtureScope1();
     });
     // Agent-command transcript cards deliver command wakes, rather than tagged-message payloads.
     const instruction = [
-      'From: Demo Agent in #Demo', `commandId: ${result.id}`, 'Reply needed: true',
+      'From: @demo-agent in #Demo', `commandId: ${result.id}`, 'Reply needed: true',
       'text: the work is finished', `Reply(id: ${result.id}, text: ...) with your reply`,
     ].join('\n');
     expect(posts.filter(post => post.body.memberId === member)).toEqual(callback === 'none' ? [] : [

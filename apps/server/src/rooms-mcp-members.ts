@@ -1,15 +1,13 @@
 import { mcpWebhookNeedsSecret } from './rooms-mcp-join-policy.js';
-import { agentMessageText } from '@beeline/api-contract/daemon';
+import { agentMessageText, type DaemonAttachment } from '@beeline/api-contract/daemon';
 import { queuedContextSql } from './agent-command-context.js';
-import { legacyMessageBody } from './messaging-cutover.js';
 import { deliveredTranscriptIdSql } from './message-route.js';
 import { agentHandleFromName } from '@beeline/api-contract/phone';
-import { typedMentionHandles } from './message-mentions.js';
+import { currentRoomHandleSql, typedMentionHandles } from './message-mentions.js';
 import { createHash,randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { Agent,request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
-import type { DaemonAttachment,MessageAddress } from '@beeline/api-contract/daemon';
 import { type CommandRow } from './agent-command.js';
 import { publicMcpAddress } from './company-mcp-discovery.js';
 import type { SqlDatabase } from './database.js';
@@ -24,7 +22,7 @@ restoreInvitedWorkspaceMembership,
 import { mentionRouting, publicMentionCommandSql, recordOwedMention } from './owed-mentions.js';
 import { notifyMcpWebhook } from './postgres-live.js';
 import { connectorHostAcceptedSql,connectorDeliveryChanged,markConnectorsOffline,noteConnectorPresence,readMemberDeliveries } from './rooms-mcp-delivery.js';
-import { deliverMcpEvents,mcpWakeText,queueMcpMentionEvents } from './rooms-mcp-events.js';
+import { deliverMcpEvents,wakeBody,type WebhookCommand,queueMcpMentionEvents } from './rooms-mcp-events.js';
 import { fetchMcpLogo,mcpClientName,mcpMemberAvatar } from './rooms-mcp-logos.js';
 
 /** The identity id a connection's member always has, derived from its grant. */
@@ -301,21 +299,12 @@ export async function recordMcpMemberWebhook(
   return { callId: id, memberId, roomId, messageId };
 }
 
-/**
- * An order, report, lifecycle or scheduled wake has no Room message to reply
- * to: its outbox row names the command. The body is the MCP Events `wake`
- * payload (`rooms-mcp-events.ts`), so a webhook, an event and list_mentions agree.
- */
-function wakeBody(row: { member_id: string; room_id: string; command_from:MessageAddress; command_id: string | null; source_message_id: string | null; command_reason: string | null; command_ask: unknown; command_text: string | null; command_attachments: DaemonAttachment[]; body: string; institutional_context: string | null },
-  names: { from: string | null; place: string | null }) {
-  const text = legacyMessageBody({reason:row.command_reason ?? ''},row.command_text ?? row.body,row.command_from.agent);
-  const next = mcpWakeText({id:row.command_id!,commandId:row.command_id,messageId:row.source_message_id,fromName:names.from,placeName:names.place,from:row.command_from,
-    reason:row.command_reason,ask:row.command_ask,text,attachments:row.command_attachments});
-  return { memberId: row.member_id, roomId: row.room_id, address: row.room_id, commandId: row.command_id, messageId:row.source_message_id, id: row.command_id,
-    from:row.command_from,text,attachments:row.command_attachments,next,cursor:null,
-    ...(row.institutional_context ? {institutionalContext:row.institutional_context} : {}),
-    instruction:next };
-}
+type WebhookRow = WebhookCommand & {
+  call_id: string; message_id: string; owner_id: string | null; callback_url: string | null; callback_secret: string | null;
+  deliverable: boolean; answered: boolean; author_id: string | null; author_handle: string | null; author_name: string | null;
+  author_kind: string | null; cursor: string | null; room_name: string | null; probe: object | null;
+  delivery_generation: string | null; attachments: DaemonAttachment[]; mention_command_id: string | null;
+};
 
 /**
  * Best-effort delivery. Each pending delivery is claimed atomically immediately
@@ -344,18 +333,12 @@ export async function deliverMcpMemberWebhooks(
       const commands = (await tx.query<{ state: string }>(`SELECT command.state FROM agent_commands command WHERE command.agent_id=$1
         AND (command.id=$2 OR command.source_message_id=$2 AND ${publicMentionCommandSql('command')})
         ORDER BY command.id FOR UPDATE`, [candidate.member_id,candidate.message_id])).rows;
-      const claimed = await tx.query<{
-        call_id: string; member_id: string; room_id: string; message_id: string;
-        body: string; owner_id: string | null; callback_url: string | null; callback_secret: string | null; deliverable: boolean; answered: boolean;
-        author_id: string | null; author_handle: string | null; author_name: string | null; author_kind: string | null; cursor: string | null;
-        command_from:MessageAddress; room_name: string | null; command_id: string | null; source_message_id: string | null; command_reason: string | null; command_ask: unknown; command_text: string | null; probe: object | null; delivery_generation:string|null;
-        attachments: DaemonAttachment[]; command_attachments: DaemonAttachment[]; mention_command_id: string | null; institutional_context: string | null;
-      }>(
+      const claimed = await tx.query<WebhookRow>(
         `WITH claimed AS (SELECT * FROM rooms_mcp_webhook_outbox WHERE call_id=$1)
          SELECT claimed.call_id,claimed.member_id,claimed.room_id,claimed.message_id,claimed.body,member.owner_id,
            COALESCE(member.callback_url,client.callback_url) callback_url,
            CASE WHEN member.callback_url IS NOT NULL THEN member.callback_secret END callback_secret,
-           message.author_id,beeline_room_handle(author.id,message.room_id) author_handle,author.name author_name,room.name room_name,author.kind author_kind,mention.seq::text cursor,mention.cleared_at IS NOT NULL answered,
+           message.author_id,${currentRoomHandleSql('author.id','message.room_id')} author_handle,author.name author_name,room.name room_name,author.kind author_kind,mention.seq::text cursor,mention.cleared_at IS NOT NULL answered,
            message.attachments,COALESCE(command.message->'attachments',command.private_payload->'attachments',source.attachments,'[]'::jsonb) command_attachments,
            COALESCE(${queuedContextSql('command')},queued.context) institutional_context,
            COALESCE(command.message->'route'->'from',command.private_payload->'route'->'from',
@@ -419,8 +402,8 @@ export async function deliverMcpMemberWebhooks(
     const deliveryStarted=Date.now();
     const place = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.command_from?.place ?? '') ? row.command_from.place : null;
     const names = row.command_id ? (await db.query<{ from: string | null; place: string | null }>(
-      'SELECT (SELECT name FROM identities WHERE id=$1) "from",(SELECT name FROM rooms WHERE id=$2::uuid) place',
-      [row.command_from.agent, place])).rows[0]! : { from: null, place: null };
+      `SELECT COALESCE('@' || ${currentRoomHandleSql('$1','$3')},(SELECT name FROM identities WHERE id=$1)) "from",(SELECT name FROM rooms WHERE id=$2::uuid) place`,
+      [row.command_from.agent, place, row.room_id])).rows[0]! : { from: null, place: null };
     try {
       if (!row.callback_url) throw new Error('no callback url');
       const response = await transport(row.callback_url, {
@@ -430,7 +413,7 @@ export async function deliverMcpMemberWebhooks(
           ...(row.mention_command_id ? {commandId:row.mention_command_id} : {}),
           author: row.author_id ? { id: row.author_id, handle: row.author_handle, name: row.author_name } : null,
           text: row.body, ...(row.institutional_context ? {institutionalContext:row.institutional_context} : {}), attachments: row.attachments, cursor: row.cursor,
-          instruction: agentMessageText({from:row.author_name ?? row.author_handle ?? 'Someone',place:row.room_name ?? row.room_id,id:row.message_id,messageId:row.message_id,commandId:row.mention_command_id,replyNeeded:true,
+          instruction: agentMessageText({from:row.author_handle ? `@${row.author_handle}` : row.author_name ?? 'Someone',place:row.room_name ?? row.room_id,id:row.message_id,messageId:row.message_id,commandId:row.mention_command_id,replyNeeded:true,
             text:row.body,attachments:(row.attachments ?? []).map(file=>file.name ?? 'attachment')}) })),
       });
       accepted = response.ok;

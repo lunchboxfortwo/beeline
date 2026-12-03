@@ -14,6 +14,7 @@ import { currentIdleReportSql } from './corner-idle.js';
 import { cornerObjectiveSql } from './corner-objective.js';
 import { cornerImplementerSql, cornerOwnerSql } from './corner-worker.js';
 import type { SqlDatabase } from './database.js';
+import { currentRoomHandleSql } from './message-mentions.js';
 import { deliveredTranscriptIdSql } from './message-route.js';
 import { savedScheduleCommand } from './scheduled-command-authority.js';
 import { readAgentPlaceResets } from './agent-place-reset.js';
@@ -34,6 +35,8 @@ const AUTHORITATIVE_FETCH_EVENTS = new Set([
   'review-requested',
   'pr-ready',
 ]);
+
+type QueueSource = CommandRow & Record<'sender_handle' | 'sender_name', string | null>;
 
 type ReviewRollup = Pick<CornerLifecycleView, 'checks' | 'checksSummary'>;
 
@@ -63,7 +66,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
       AND EXISTS(SELECT 1 FROM rooms_mcp_mentions mention
         WHERE mention.member_id=item.agent_id AND mention.room_id=item.room_id
           AND mention.message_id=item.source_message_id))` : '';
-  return db.query<CommandRow & { parent_room_id: string | null; room_name: string | null;
+  return db.query<QueueSource & { parent_room_id: string | null; room_name: string | null;
     return_room_name: string | null; offline_seconds: number | null; operator_agent:boolean;
     selected_model: string | null; selected_effort: string | null; fast_mode: boolean | null;
     review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
@@ -106,6 +109,8 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
          beeline_finish_agent_command(obsolete.id,obsolete.outcome,obsolete.reason,obsolete.result_id) ended ON true
      ) SELECT item.*,${deliveredTranscriptIdSql('item')} delivered_message_id,
        room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,
+       ${currentRoomHandleSql('sender.id','item.room_id')} sender_handle,
+       sender.name sender_name,
        agent.owner_id='${OPERATOR_OWNER_ID}' operator_agent,
        agent.selected_model,agent.selected_effort,agent.fast_mode,
        CASE WHEN item.reason='corner_review_dispatch' AND corner_cache.corner_id IS NOT NULL
@@ -129,6 +134,8 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
          EXTRACT(EPOCH FROM connection.connected_at-connection.offline_since)::double precision END offline_seconds
      FROM queued item
      LEFT JOIN rooms room ON room.id=item.room_id
+     LEFT JOIN identities sender ON sender.id=COALESCE(item.private_payload->>'authorId',item.message->>'authorId')
+       AND sender.id<>'${SYSTEM_IDENTITY_ID}'
      LEFT JOIN rooms return_room ON return_room.id=COALESCE(item.return_room_id,item.room_id)
      LEFT JOIN agent_connections connection ON connection.agent_id=item.agent_id
      LEFT JOIN agents agent ON agent.agent_id=item.agent_id
@@ -282,6 +289,19 @@ async function readBatchedOpenBacklogTasks(
 const threadRoleCommand = ({ thread_role }: { thread_role: AgentCommand['threadRole'] | null }) =>
   thread_role ? { threadRole: thread_role } : {};
 
+function commandSource(
+  { message, private_payload: payload, source_message_id, id, reason, sender_handle, sender_name }: QueueSource,
+  createdAt: number,
+): AgentCommand['source'] {
+  const source = message ?? {
+    createdAt,
+    id: source_message_id ?? id, authorId: payload?.authorId ?? SYSTEM_IDENTITY_ID,
+    body: payload?.text ?? reason,
+    attachments: payload?.attachments ?? [], type: payload ? 'private' : 'system',
+  };
+  return { ...source, authorHandle: sender_handle ?? undefined, authorName: sender_name ?? undefined };
+}
+
 /** Every current pending item in one agent's queue, in append order.
  * Membership belongs to insertion and publication; accepted requests stay owed. */
 export async function readAgentCommands(
@@ -301,12 +321,7 @@ export async function readAgentCommands(
     ...(resets.length ? { resets } : {}),
     commands: rows.rows.map(item => {
       const createdAt = Math.floor(new Date(item.created_at).getTime() / 1000);
-      const source: AgentCommand['source'] = item.message ?? {
-        createdAt,
-        id: item.source_message_id ?? item.id, authorId: item.private_payload?.authorId ?? SYSTEM_IDENTITY_ID,
-        body: item.private_payload?.text ?? item.reason,
-        attachments: item.private_payload?.attachments ?? [], type: item.private_payload ? 'private' : 'system',
-      };
+      const source = commandSource(item, createdAt);
       // The reply lookup uses the saved ask ID while the prompt shows the occurrence.
       const promptId = item.wake_context?.scheduleReplyFrom ? item.source_message_id ?? source.id : source.id;
       const blockGuidance = 'If you cannot resolve this block, escalate with message(type:blocked).';

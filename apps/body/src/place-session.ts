@@ -135,7 +135,6 @@ export class PlaceSession {
   private windowDelivered = false;
   private turnPrefix = '';
   private surface: PromptSurface = 'room';
-  private names = new Map<string, string>();
   private readonly warm: WarmTranscript;
   private readonly squireRelay: SquireTaskRelay;
   /** The item being answered, for run_granted_command. */
@@ -399,7 +398,6 @@ export class PlaceSession {
       }).catch(error => console.warn('[body] thread storage ownership not recorded:', error));
     }
     const { configuration, roster, repository, restore } = this.resources.context;
-    this.names = new Map((roster?.members ?? []).map((member) => [member.identityId, member.name]));
     const self = roster?.members.find((member) => member.identityId === agent.publicKey);
     const selection = this.selectionFrom(configuration);
     this.activeSelection = JSON.stringify(selection);
@@ -800,7 +798,7 @@ export class PlaceSession {
       ? delivery.select([{ id: 'turn.session', text: this.turnPrefix }])[0]?.text
       : client.supportsStructuredSystemPrompt ? '' : this.turnPrefix;
     const options = {
-      names: this.names,
+      roster: this.resources.context.roster?.members,
       agentCommand: client.agentLabel,
       notes: this.notes,
       turnPrefix: [prefix, rules?.text].filter(Boolean).join('\n\n'),

@@ -143,6 +143,7 @@ export async function renderAuditPrompts() {
       action: 'input', reason: situation.reason, ask: situation.ask, rootCommandId: id, rootSourceMessageId: 'a'.repeat(64),
       agentDepth: situation.author === 'owner' ? 0 : 1, createdAt: 0,
       source: { id: 'a'.repeat(64), type: situation.author === 'system' ? 'system' : 'message', authorId: situation.author,
+        authorHandle: situation.author === 'system' ? undefined : situation.author,
         body: situation.text, createdAt: 0, attachments: [], conversationContext: context } };
     const session = source.assembly.assembleSessionPrompt({
       ...saved.session, surface: saved.place, agentName: 'Jellybean', agentCommand: 'claude-agent-acp',
@@ -152,7 +153,7 @@ export async function renderAuditPrompts() {
       id: command.sourceMessageId, commandId:command.id, room_id: situation.place, room_name: command.roomName,
       author_handle: situation.author, author_name: names.get(situation.author), text: situation.text,
       institutionalContext: context, attachments: [], created_at: joined.joinedAt, deliveryCursor: '1', truncated: false };
-    const named = { fromName: names.get(situation.author) ?? null, placeName: situation.from === thread ? 'widget' : 'Inventory' };
+    const named = { fromName: situation.author === 'system' ? 'System' : `@${situation.author}`, placeName: situation.from === thread ? 'widget' : 'Inventory' };
     const next = mcpWakeText({ id, from: command.from!, ...named, reason: situation.reason, ask: situation.ask, text: situation.text });
     const wake = { id, commandId:id, messageId:null, address: situation.place, from: command.from!, ...named, reason: situation.reason,
       ...(situation.kind ? { kind: situation.kind } : {}), ...(situation.ask ? { ask: situation.ask } : {}),

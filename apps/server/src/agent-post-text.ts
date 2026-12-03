@@ -3,8 +3,8 @@ export type AgentPostRepair = { text: string; removed: string[] };
 const FENCED_CODE = /```[\s\S]*?(?:```|$)/g;
 const INLINE_CODE = /`[^`\n]*`/g;
 
-/** Code blanked in place so a tag inside an example is not treated as this reply's reasoning. */
-function maskCode(text: string): string {
+/** Blank code examples while preserving offsets and line breaks for both scanners. */
+export function maskCode(text: string): string {
   return text
     .replace(FENCED_CODE, (block) => block.replace(/[^\n]/g, ' '))
     .replace(INLINE_CODE, (span) => ' '.repeat(span.length));

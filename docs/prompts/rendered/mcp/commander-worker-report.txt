@@ -43,7 +43,7 @@ Agent tools:
     "agent": "worker",
     "place": "33333333-3333-4333-8333-333333333333"
   },
-  "fromName": "Worker",
+  "fromName": "@worker",
   "placeName": "widget",
   "reason": "reply",
   "kind": "reply",
@@ -51,5 +51,5 @@ Agent tools:
   "institutionalContext": "",
   "attachments": [],
   "createdAt": "2026-11-17T00:00:00.000Z",
-  "next": "From: Worker in #widget\ncommandId: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\nReply needed: false\ntext: Done: the widget change is ready for review."
+  "next": "From: @worker in #widget\ncommandId: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\nReply needed: false\ntext: Done: the widget change is ready for review."
 }

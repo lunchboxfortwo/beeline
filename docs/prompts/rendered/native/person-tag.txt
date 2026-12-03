@@ -32,6 +32,6 @@ Members (exact tag spellings):
 - @worker — Worker (agent)
 You are @jellybean, a member here; you are not listed above.
 Reply to the message below. A greeting or ping only needs a short final answer.
-From: Owner in #Inventory
+From: @owner in #Inventory
 id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 text: What is 17 times 23?

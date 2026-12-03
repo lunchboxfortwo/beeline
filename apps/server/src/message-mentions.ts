@@ -1,9 +1,11 @@
+import { maskCode } from './agent-post-text.js';
+import { RESERVED_HANDLES } from '@beeline/api-contract/phone';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { SYSTEM_IDENTITY_HANDLE } from '@beeline/api-contract/system-identity';
 import type { SqlDatabase } from './database.js';
 
-const MENTION_TOKEN = /@([\p{L}\p{M}\p{N}_]+(?:[.-][\p{L}\p{M}\p{N}_]+)*)/gu;
-const TOKEN_CHARACTER = /[\p{L}\p{M}\p{N}_.-]/u;
+const MENTION_TOKEN = /(?<![\p{L}\p{M}\p{N}_.-])@([\p{L}\p{M}\p{N}_]+(?:[.-][\p{L}\p{M}\p{N}_]+)*)(?![.-]*[\p{L}\p{M}\p{N}_])/gu;
+
 /**
  * The attribution line a forward ends with (`FORWARDED FROM #room · @author`).
  * It credits the original author; it does not address them, so its handle is
@@ -29,18 +31,9 @@ export function isChannelMentionToken(handle: string): boolean {
 
 /** Whether the text addresses the whole Room via a live `@channel` token. */
 export function hasChannelMention(text: string): boolean {
-  for (const handle of typedMentionHandles(text)) if (isChannelMentionToken(handle)) return true;
-  return false;
+  return [...typedMentionHandles(text)].some(isChannelMentionToken);
 }
 
-/**
- * Code is quoted machine text, not an address: a handle inside a fenced block
- * or an inline code span is never a tag. An unclosed fence runs to the end of
- * the message, as the client renders it; a lone backtick closes nothing, so
- * it hides nothing.
- */
-const FENCED_CODE = /```[\s\S]*?(?:```|$)/g;
-const INLINE_CODE = /`[^`\n]*`/g;
 // Only matching double quotes on one line suppress a tag; unmatched quotes hide nothing.
 const DOUBLE_QUOTES = /"[^"\n]*"|“[^”\n]*”/g;
 /** Non-code chunks cannot cross a fence opener; each match retains its original newlines. */
@@ -54,88 +47,88 @@ const INLINE_CODE_SQL = "'`[^`\\n]*`'";
  * (`recordSystemReportMention`, `feedback.ts`).
  */
 export function hasSystemReportMention(text: string): boolean {
-  for (const handle of typedMentionHandles(text))
-    if (handle.toLowerCase() === SYSTEM_IDENTITY_HANDLE) return true;
-  return false;
-}
-
-/** Code blanked rather than cut, so quoted-line detection still reads each line from its own start. */
-function withoutCode(text: string): string {
-  return text
-    .replace(FENCED_CODE, (block) => block.replace(/[^\n]/g, ' '))
-    .replace(INLINE_CODE, (span) => ' '.repeat(span.length));
-}
-
-function codePointBefore(text: string, offset: number): string | undefined {
-  if (offset <= 0) return undefined;
-  const prefix = text.slice(0, offset);
-  return [...prefix].at(-1);
-}
-
-function codePointAt(text: string, offset: number): string | undefined {
-  return [...text.slice(offset)][0];
+  return [...typedMentionHandles(text)].some(handle => handle.toLowerCase() === SYSTEM_IDENTITY_HANDLE);
 }
 
 /** Exact @handles written as standalone tokens outside code and quotes. */
-export function typedMentionHandles(message: string): Set<string> {
-  const text = withoutCode(message.replace(FORWARD_CAPTION, ''))
+function* mentionTokens(message: string) {
+  const text = maskCode(message.replace(FORWARD_CAPTION, ''))
     .replace(DOUBLE_QUOTES, (span) => ' '.repeat(span.length));
-  const handles = new Set<string>();
   for (const match of text.matchAll(MENTION_TOKEN)) {
-    const offset = match.index ?? 0;
+    const offset = match.index;
     const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
     // Quoted transcript is attribution, not a fresh address. Forwarded and
     // manually quoted messages must never wake the people or agents they quote.
     if (/^\s*>/.test(text.slice(lineStart, offset))) continue;
-    const before = codePointBefore(text, offset);
-    const punctuation = text.slice(offset + match[0].length).match(/^[.-]+/u)?.[0];
-    const afterPunctuation = punctuation
-      ? codePointAt(text, offset + match[0].length + punctuation.length)
-      : undefined;
-    if (
-      (!before || !TOKEN_CHARACTER.test(before)) &&
-      (!afterPunctuation || !TOKEN_CHARACTER.test(afterPunctuation))
-    )
-      handles.add(match[1] ?? '');
+    yield { handle: match[1]!, start: offset, end: offset + match[0].length };
   }
-  return handles;
 }
 
-/** Remove standalone tags the caller named. Code, quotes, and the forward caption stay. */
-export function stripMentionHandles(message: string, handles: readonly string[]): string {
-  const drop = new Set(handles.map((handle) => handle.toLowerCase()));
-  if (!drop.size) return message;
-  const caption = FORWARD_CAPTION.exec(message);
-  const body = caption ? message.slice(0, caption.index) : message;
-  const scanned = withoutCode(body).replace(DOUBLE_QUOTES, (span) => ' '.repeat(span.length));
-  const cuts: Array<[number, number]> = [];
-  for (const match of scanned.matchAll(new RegExp(MENTION_TOKEN.source, 'gu'))) {
-    const handle = match[1] ?? '';
-    if (!drop.has(handle.toLowerCase())) continue;
-    const offset = match.index ?? 0;
-    const lineStart = scanned.lastIndexOf('\n', offset - 1) + 1;
-    if (/^\s*>/.test(scanned.slice(lineStart, offset))) continue;
-    const before = codePointBefore(scanned, offset);
-    const punctuation = scanned.slice(offset + match[0].length).match(/^[.-]+/u)?.[0];
-    const afterPunctuation = punctuation
-      ? codePointAt(scanned, offset + match[0].length + punctuation.length)
-      : undefined;
-    if (
-      (before && TOKEN_CHARACTER.test(before)) ||
-      (afterPunctuation && TOKEN_CHARACTER.test(afterPunctuation))
-    ) continue;
-    cuts.push([offset, offset + match[0].length]);
-  }
-  if (!cuts.length) return message;
+export function typedMentionHandles(message: string): Set<string> {
+  return new Set(Array.from(mentionTokens(message), token => token.handle));
+}
+
+/** Preserve the source outside replaced tokens, including whitespace inside quotes and code. */
+function replaceMentions(text: string, replacement: (handle: string) => string | undefined): string {
   let result = '';
   let cursor = 0;
-  for (const [start, end] of cuts) {
-    result += body.slice(cursor, start);
+  for (const { handle, start, end } of mentionTokens(text)) {
+    const value = replacement(handle);
+    if (value === undefined) continue;
+    result += text.slice(cursor, start) + value;
     cursor = end;
+    if (!value) {
+      // Remove only the gap left by this token. Preserve paragraph breaks.
+      if (!result || /[ \t]$/.test(result)) {
+        while (text[cursor] === ' ' || text[cursor] === '\t') cursor++;
+      }
+      if (cursor === text.length || /[.,!?]/.test(text[cursor]!)) result = result.replace(/[ \t]+$/, '');
+    }
   }
-  result += body.slice(cursor);
-  result = result.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([.,!?])/g, '$1').trim();
-  return caption ? `${result}${message.slice(caption.index)}` : result;
+  return result + text.slice(cursor);
+}
+
+export function stripMentionHandles(text: string, handles: readonly string[]): string {
+  if (!handles.length) return text;
+  const drop = new Set(handles.map(handle => handle.toLowerCase()));
+  return replaceMentions(text, handle => drop.has(handle.toLowerCase()) ? '' : undefined);
+}
+
+export function currentRoomHandleSql(identity: string, room: string): string {
+  return `(SELECT beeline_workspace_handle(current_member.identity_id,current_member.workspace_id)
+    FROM room_access current_member WHERE current_member.room_id=${room}
+      AND current_member.identity_id=${identity} AND current_member.removed_at IS NULL)`;
+}
+
+type MentionMember = { id: string; handle: string | null; name: string | null };
+
+export function normalizeAgentIdMentions(text: string, members: readonly MentionMember[]): string {
+  if (!/@[a-f0-9]{12}/i.test(text)) return text;
+  return replaceMentions(text, token => {
+    if (!/^(?:[a-f0-9]{12}|[a-f0-9]{64})$/i.test(token)) return;
+    const key = token.toLowerCase();
+    if (members.some(member => member.handle?.toLowerCase() === key)) return;
+    const candidates = members.filter(member => member.id.slice(0, key.length === 12 ? 12 : undefined).toLowerCase() === key);
+    if (!candidates.length) return;
+    if (candidates.length > 1) return '';
+    const member = candidates[0]!;
+    const handle = member.handle;
+    if (handle && typedMentionHandles('@' + handle).has(handle) && !RESERVED_HANDLES.has(handle.toLowerCase()) &&
+        !members.some(other => other.id !== member.id && other.handle?.toLowerCase() === handle.toLowerCase()))
+      return '@' + handle;
+    return member.name?.replaceAll('@', '').trim() ?? '';
+  });
+}
+
+/** Resolve the destination roster for transcript writers without a loaded audience. */
+export async function normalizeAgentTranscriptText(db: Pick<SqlDatabase, 'query'>, roomId: string, authorId: string, text: string) {
+  if (!/@[a-f0-9]{12}/i.test(text)) return text;
+  const members = await db.query<MentionMember>(
+    `SELECT identity.id,identity.name,beeline_workspace_handle(identity.id,member.workspace_id) handle
+     FROM room_access member JOIN identities identity ON identity.id=member.identity_id
+     WHERE member.room_id=$1 AND member.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM identities WHERE id=$2 AND kind='agent')`, [roomId, authorId]);
+  return normalizeAgentIdMentions(text, members.rows);
 }
 
 export interface ResolvedMessageMention {
@@ -154,18 +147,14 @@ export async function resolveCurrentMemberMentions(
   text: string,
   authorId?: string,
 ): Promise<ResolvedMessageMention[]> {
-    database = new CornerAccessDatabase(database);
+  database = new CornerAccessDatabase(database);
   const typedHandles = typedMentionHandles(text);
   if (!typedHandles.size) return [];
-  const members = await database.query<{
-    id: string;
-    kind: 'human' | 'agent';
-    handle: string;
-    mcp_callback_url: string | null;
-    mcp_member: boolean;
-  }>(
-    `SELECT identity.id,identity.kind,beeline_workspace_handle(identity.id,membership.workspace_id) handle,COALESCE(member.callback_url,client.callback_url) mcp_callback_url,
-       member.member_id IS NOT NULL mcp_member
+  const members = await database.query<{ member: ResolvedMessageMention }>(
+    `SELECT jsonb_strip_nulls(jsonb_build_object(
+       'id',identity.id,'kind',identity.kind,'handle',beeline_workspace_handle(identity.id,membership.workspace_id),
+       'mcpMember',CASE WHEN member.member_id IS NOT NULL THEN true END,
+       'mcpCallbackUrl',NULLIF(COALESCE(member.callback_url,client.callback_url),''))) member
      FROM memberships membership
      JOIN identities identity ON identity.id=membership.identity_id
      LEFT JOIN rooms_mcp_members member ON member.member_id=identity.id
@@ -174,24 +163,13 @@ export async function resolveCurrentMemberMentions(
        AND identity.handle IS NOT NULL AND btrim(identity.handle)<>''`,
     [roomId],
   );
-  const byHandle = new Map<string, ResolvedMessageMention[]>();
-  for (const member of members.rows) {
+  const byHandle = new Map<string, ResolvedMessageMention | null>();
+  for (const { member } of members.rows) {
     if (member.id === authorId) continue;
     const handle = member.handle.trim().replace(/^@/, '');
-    const candidates = byHandle.get(handle) ?? [];
-    candidates.push({
-      id: member.id,
-      kind: member.kind,
-      handle,
-      ...(member.mcp_member ? { mcpMember: true } : {}),
-      ...(member.mcp_callback_url ? { mcpCallbackUrl: member.mcp_callback_url } : {}),
-    });
-    byHandle.set(handle, candidates);
+    byHandle.set(handle, byHandle.has(handle) ? null : { ...member, handle });
   }
-  const resolved = [...typedHandles].flatMap((handle) => {
-    const candidates = byHandle.get(handle);
-    return candidates?.length === 1 ? candidates : [];
-  });
+  const resolved = [...typedHandles].map(handle => byHandle.get(handle)).filter(member => !!member);
   if (![...typedHandles].some(isChannelMentionToken)) return resolved;
   const seen = new Set(resolved.map((member) => member.id));
   for (const member of await resolveChannelMentionMembers(database, roomId, authorId)) {
@@ -212,7 +190,6 @@ async function resolveChannelMentionMembers(
   roomId: string,
   authorId?: string,
 ): Promise<ResolvedMessageMention[]> {
-    database = new CornerAccessDatabase(database);
   const members = await database.query<{ id: string; handle: string }>(
     `SELECT identity.id,identity.handle
      FROM rooms room
