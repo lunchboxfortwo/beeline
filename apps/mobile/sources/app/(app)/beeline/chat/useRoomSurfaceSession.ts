@@ -1,7 +1,7 @@
+import { currentRoomVisit, markRoomOpen } from '@/buzz/room-open-trace';
 import {
   LIVE_TRACE_STORAGE_KEY,
   logLiveTrace,
-  queueNewestFrameMark,
   useRoomSurfaceSubscription,
   type ReceivedLiveTrace,
   type RoomSurfaceSessionBindings,
@@ -101,6 +101,8 @@ export interface UseRoomSurfaceSessionResult {
   heartbeatPresences: Record<string, RoomAgentPresence>;
   presenceNow: number;
   setPresenceNow(now: number): void;
+  openingReadSettled?: boolean;
+  hasAuthoritativeRead: boolean;
   hydrationFailed: boolean;
   hydrationError: string | null;
   retryHydration(): void;
@@ -138,7 +140,7 @@ export function useRoomSurfaceSession({
     return peekPreparedRoomOutbox(viewer.relayUrl, viewer.viewerPubkey, channelId);
   });
   useEffect(() => {
-    if (openingCache) queueNewestFrameMark(openingCache.view.messages.at(-1)?.id, channelId);
+    if (openingCache) markRoomOpen(currentRoomVisit(channelId), 'newest-js', openingCache.view.messages.at(-1)?.id);
   }, [openingCache]);
   const [transport, setTransport] = useState<MonolithRigTransport | null>(null);
   const [roomClient, setRoomClient] = useState<RoomViewClient | null>(null);
@@ -347,7 +349,7 @@ export function useRoomSurfaceSession({
       void outboxRef.current?.acknowledgeFailures();
       const view = reconciledViewRef.current;
       if (becameFocused && view?.room.id === channelId)
-        queueNewestFrameMark(view.messages.at(-1)?.id, channelId);
+        markRoomOpen(currentRoomVisit(channelId), 'newest-js', view.messages.at(-1)?.id);
       void readRoomRef.current?.(becameFocused);
       return;
     }
@@ -483,6 +485,7 @@ export function useRoomSurfaceSession({
     heartbeatPresences,
     presenceNow,
     setPresenceNow,
+    hasAuthoritativeRead: readStamp >= 0 || hydrationFailed,
     hydrationFailed,
     hydrationError,
     retryHydration,

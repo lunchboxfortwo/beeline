@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Paired, local-only browser captures; missing data never becomes a fast sample. */
+import { completeRoomFrame } from './web-room-frame.mjs';
 import { createHash } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -315,6 +316,7 @@ async function main() {
                   (record.uploadPreparationMs ??= []).push(prepared.uploadMs);
                 const before = await readWebResources(context, page);
                 const feedback = tapFeedback(name, f, `rig-${name}-${capture}-${sample}`);
+                if (feedback?.roomFrame) await page.evaluate(`window.__completeRoomFrame = ${completeRoomFrame}; void 0`);
                 if (feedback) await page.evaluate(armTapTiming, feedback);
                 if (name === 'forward-message')
                   await page.evaluate(armForwardTiming, { messageText: f.text });

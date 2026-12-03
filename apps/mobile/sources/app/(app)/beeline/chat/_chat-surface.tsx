@@ -102,7 +102,7 @@ export function BuzzChatSurface({
           position="relative"
           ref={room.conversationFrameRef as unknown as Ref<never>}
         >
-          <YStack flex={1} backgroundColor="canvas">
+          <YStack testID={`room-frame-${room.decodedId}`} flex={1} backgroundColor="canvas" overflow="visible">
             {/* Header. No surface of its own — the chrome sits on the same
               obsidian as the transcript, parted only by a hairline. */}
             <ChatSurfaceHeader
@@ -149,7 +149,7 @@ export function BuzzChatSurface({
                   desktopViewport={win.desktopViewport}
                   handleDesktopScroll={win.handleDesktopScroll}
                   scrollController={win.scrollController}
-                  transcriptMessages={win.transcriptMessages}
+                  hasTranscriptMessages={win.transcriptMessages.length > 0}
                   emptyLedger={composer.emptyLedger}
                   transcriptHistoryLine={win.transcriptHistoryLine}
                   renderItem={composer.renderItem}
@@ -164,7 +164,7 @@ export function BuzzChatSurface({
                   observeVisibleTranscriptMessages={win.observeVisibleTranscriptMessages}
                   allowOlderHistoryRef={room.allowOlderHistoryRef}
                   phoneListHeightRef={win.phoneListHeightRef}
-                  phoneUnderfill={win.phoneUnderfill}
+                  loadEarlier={win.loadEarlier}
                   loadOlderTranscriptIfReaderAsked={win.loadOlderTranscriptIfReaderAsked}
                   starPrompt={room.starPrompt}
                   desktopExperience={room.desktopExperience}
@@ -194,7 +194,7 @@ export function BuzzChatSurface({
                         backgroundColor="canvas"
                         alignItems="center"
                       >
-                        <T v={room.isCorner ? 'code' : 'meta'} color="secondary">
+                        <T testID="room-read-only" v={room.isCorner ? 'code' : 'meta'} color="secondary">
                           {room.parentChannelId ? CORNER_TITLE : ROOM_TITLE} archived (read-only)
                         </T>
                         {room.readOnlyFooterInset.paddingBottom === undefined ? null : (

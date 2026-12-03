@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measureModuleSimplicity } from './architecture-module-simplicity-metrics.mjs';
+import { checkChatScroll } from "./architecture-chat-scroll.mjs";
 
 export const MODULE_SIMPLICITY_BASELINE_PATH = 'docs/architecture/module-simplicity-baseline.json';
 
@@ -277,6 +278,7 @@ export function checkModuleSimplicity(root, base) {
       if (error.code === 'ENOENT') continue;
       throw error;
     }
+    errors.push(...checkChatScroll(file, source));
     const current = measureModuleSimplicity(file, source);
     if (
       current.lines <= d.maxLines &&

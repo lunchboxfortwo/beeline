@@ -1,36 +1,233 @@
-diff --git a/node_modules/@shopify/flash-list/src/FlashListProps.ts b/node_modules/@shopify/flash-list/src/FlashListProps.ts
---- a/node_modules/@shopify/flash-list/src/FlashListProps.ts
-+++ b/node_modules/@shopify/flash-list/src/FlashListProps.ts
-@@ -397,6 +397,8 @@
-      * When content is added at the bottom, automatically scroll to maintain position if the user is within this threshold of the bottom
-      */
-     autoscrollToBottomThreshold?: number;
-+    /** Bottom area obscured by the keyboard, in layout points. */
-+    autoscrollBottomInset?: number;
-     /**
-      * Scroll with animation whenever `autoscrollToBottom` is triggered. Default is `true`.
-      * Default is true.
 diff --git a/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts b/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
 --- a/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
 +++ b/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
-@@ -302,6 +302,8 @@
+@@ -302,6 +302,9 @@
           * When content is added at the bottom, automatically scroll to maintain position if the user is within this threshold of the bottom
           */
          autoscrollToBottomThreshold?: number;
 +        /** Bottom area obscured by the keyboard, in layout points. */
 +        autoscrollBottomInset?: number;
++        trailingOffset?: number;
          /**
           * Scroll with animation whenever `autoscrollToBottom` is triggered. Default is `true`.
           * Default is true.
+diff --git a/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts b/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts
+--- a/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts
++++ b/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts
+@@ -197,6 +197,8 @@
+      * @returns The pixel offset of the first item
+      */
+     getFirstItemOffset: () => number;
++    /** Leading space inserted to bottom-align short content. */
++    getAdjustmentMargin: () => number;
+     /**
+      * Returns the current viewport dimensions.
+      *
+diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js
+--- a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js
++++ b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js
+@@ -316,9 +316,7 @@
+         }
+         return undefined;
+     }, [maintainVisibleContentPosition, shouldMaintainVisibleContentPosition]);
+-    const shouldRenderFromBottom = recyclerViewManager.getDataLength() > 0 &&
+-        ((_e = maintainVisibleContentPosition === null || maintainVisibleContentPosition === void 0 ? void 0 : maintainVisibleContentPosition.startRenderingFromBottom) !== null && _e !== void 0 ? _e : false);
+-    // Create view for measuring bounded size
++      // Create view for measuring bounded size
+     const viewToMeasureBoundedSize = useMemo(() => {
+         return (React.createElement(CompatView, { style: {
+                 marginTop: horizontal ? undefined : stickyHeaderOffset,
+@@ -359,20 +357,7 @@
+                 isHorizontalRTL && viewToMeasureBoundedSize,
+                 renderHeader,
+                 !isHorizontalRTL && viewToMeasureBoundedSize,
+-                React.createElement(ViewHolderCollection, { viewHolderCollectionRef: viewHolderCollectionRef, data: data, horizontal: horizontal, renderStack: recyclerViewManager.getRenderStack(), getLayout: (index) => recyclerViewManager.getLayout(index), getAdjustmentMargin: () => {
+-                        if (!shouldRenderFromBottom || !recyclerViewManager.hasLayout()) {
+-                            return 0;
+-                        }
+-                        const windowSize = horizontal
+-                            ? recyclerViewManager.getWindowSize().width
+-                            : recyclerViewManager.getWindowSize().height;
+-                        const childContainerSize = horizontal
+-                            ? recyclerViewManager.getChildContainerDimensions().width
+-                            : recyclerViewManager.getChildContainerDimensions().height;
+-                        return Math.max(0, windowSize -
+-                            childContainerSize -
+-                            recyclerViewManager.firstItemOffset);
+-                    }, refHolder: refHolder, onSizeChanged: validateItemSize, renderItem: renderItem, extraData: extraData, onCommitLayoutEffect: () => {
++                React.createElement(ViewHolderCollection, { viewHolderCollectionRef: viewHolderCollectionRef, data: data, horizontal: horizontal, renderStack: recyclerViewManager.getRenderStack(), getLayout: (index) => recyclerViewManager.getLayout(index), getAdjustmentMargin: () => recyclerViewManager.getAdjustmentMargin(), refHolder: refHolder, onSizeChanged: validateItemSize, renderItem: renderItem, extraData: extraData, onCommitLayoutEffect: () => {
+                         applyInitialScrollIndex();
+                         parentRecyclerViewContext === null || parentRecyclerViewContext === void 0 ? void 0 : parentRecyclerViewContext.unmarkChildLayoutAsPending(recyclerViewId);
+                         onCommitLayoutEffect === null || onCommitLayoutEffect === void 0 ? void 0 : onCommitLayoutEffect();
+diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts
+--- a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts
++++ b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts
+@@ -40,6 +40,7 @@
+     getLayout(index: number): import("./layout-managers/LayoutManager").RVLayout;
+     tryGetLayout(index: number): import("./layout-managers/LayoutManager").RVLayout | undefined;
+     isInLastRow(index: number): boolean;
++    getAdjustmentMargin(): number;
+     getChildContainerDimensions(): RVDimension;
+     getRenderStack(): Map<string, {
+         itemType: string;
+diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js
+--- a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js
++++ b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js
+@@ -105,6 +105,14 @@
+         var _a, _b;
+         return (_b = (_a = this.layoutManager) === null || _a === void 0 ? void 0 : _a.isInLastRow(index)) !== null && _b !== void 0 ? _b : false;
+     }
++    getAdjustmentMargin() {
++        const position = this.props.maintainVisibleContentPosition;
++        if (!position?.startRenderingFromBottom || !this.getDataLength() || !this.hasLayout()) return 0;
++        const axis = this.props.horizontal ? "width" : "height";
++        return Math.max(0, this.getWindowSize()[axis] - this.getChildContainerDimensions()[axis]
++            - this.firstItemOffset - (position.trailingOffset ?? 0));
++    }
++
+     // Doesn't include header / foot etc
+     getChildContainerDimensions() {
+         if (!this.layoutManager) {
+diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
+--- a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
++++ b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
+@@ -54,7 +54,7 @@
+             // Calculate dimensions based on scroll direction
+             const visibleLength = isHorizontal ? windowSize.width : windowSize.height;
+             const contentLength = (isHorizontal ? contentSize.width : contentSize.height) +
+-                recyclerViewManager.firstItemOffset;
++                recyclerViewManager.firstItemOffset + (maintainVisibleContentPosition?.trailingOffset ?? 0);
+             // Skip bound detection if the window has no measurable size.
+             // This can happen when the list is mounted off-screen (e.g., in a
+             // background tab) and all measurements come back as 0, which would
+@@ -87,8 +87,10 @@
+             }
+             // Handle auto-scrolling to bottom for vertical lists
+             if (!isHorizontal && autoscrollToBottomThreshold >= 0) {
+-                const autoscrollToBottomThresholdDistance = autoscrollToBottomThreshold * visibleLength;
+-                const isNearBottom = Math.ceil(lastScrollOffset + visibleLength) >=
++                const effectiveLength = Math.max(0, visibleLength -
++                  (maintainVisibleContentPosition?.autoscrollBottomInset ?? 0));
++                const autoscrollToBottomThresholdDistance = autoscrollToBottomThreshold * effectiveLength;
++                const isNearBottom = Math.ceil(lastScrollOffset + effectiveLength) >=
+                     contentLength - autoscrollToBottomThresholdDistance;
+                 if (isNearBottom) {
+                     pendingAutoscrollToBottom.current = true;
+@@ -112,6 +114,7 @@
+             pendingAutoscrollToBottom.current = false;
+             requestAnimationFrame(() => {
+                 var _a, _b, _c;
++                if ((recyclerViewManager.props.maintainVisibleContentPosition?.autoscrollToBottomThreshold ?? -1) < 0) return;
+                 const shouldAnimate = (_b = (_a = recyclerViewManager.props.maintainVisibleContentPosition) === null || _a === void 0 ? void 0 : _a.animateAutoScrollToBottom) !== null && _b !== void 0 ? _b : true;
+                 (_c = scrollViewRef.current) === null || _c === void 0 ? void 0 : _c.scrollToEnd({
+                     animated: shouldAnimate && !recyclerViewManager.ignoreScrollEvents,
+diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js
+--- a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js
++++ b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js
+@@ -414,6 +414,7 @@
+                 }
+             },
+             // Utility methods for measuring header height / top padding
++            getAdjustmentMargin: () => recyclerViewManager.getAdjustmentMargin(),
+             getFirstItemOffset: () => {
+                 return recyclerViewManager.firstItemOffset;
+             },
+diff --git a/node_modules/@shopify/flash-list/src/FlashListProps.ts b/node_modules/@shopify/flash-list/src/FlashListProps.ts
+--- a/node_modules/@shopify/flash-list/src/FlashListProps.ts
++++ b/node_modules/@shopify/flash-list/src/FlashListProps.ts
+@@ -397,6 +397,9 @@
+      * When content is added at the bottom, automatically scroll to maintain position if the user is within this threshold of the bottom
+      */
+     autoscrollToBottomThreshold?: number;
++    /** Bottom area obscured by the keyboard, in layout points. */
++    autoscrollBottomInset?: number;
++    trailingOffset?: number;
+     /**
+      * Scroll with animation whenever `autoscrollToBottom` is triggered. Default is `true`.
+      * Default is true.
+diff --git a/node_modules/@shopify/flash-list/src/FlashListRef.ts b/node_modules/@shopify/flash-list/src/FlashListRef.ts
+--- a/node_modules/@shopify/flash-list/src/FlashListRef.ts
++++ b/node_modules/@shopify/flash-list/src/FlashListRef.ts
+@@ -212,6 +212,8 @@
+    * @returns The pixel offset of the first item
+    */
+   getFirstItemOffset: () => number;
++  /** Leading space inserted to bottom-align short content. */
++  getAdjustmentMargin: () => number;
+
+   /**
+    * Returns the current viewport dimensions.
+diff --git a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx
+--- a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx
++++ b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx
+@@ -496,10 +496,6 @@
+     return undefined;
+   }, [maintainVisibleContentPosition, shouldMaintainVisibleContentPosition]);
+
+-  const shouldRenderFromBottom =
+-    recyclerViewManager.getDataLength() > 0 &&
+-    (maintainVisibleContentPosition?.startRenderingFromBottom ?? false);
+-
+   // Create view for measuring bounded size
+   const viewToMeasureBoundedSize = useMemo(() => {
+     return (
+@@ -587,25 +583,7 @@
+             horizontal={horizontal}
+             renderStack={recyclerViewManager.getRenderStack()}
+             getLayout={(index) => recyclerViewManager.getLayout(index)}
+-            getAdjustmentMargin={() => {
+-              if (!shouldRenderFromBottom || !recyclerViewManager.hasLayout()) {
+-                return 0;
+-              }
+-
+-              const windowSize = horizontal
+-                ? recyclerViewManager.getWindowSize().width
+-                : recyclerViewManager.getWindowSize().height;
+-              const childContainerSize = horizontal
+-                ? recyclerViewManager.getChildContainerDimensions().width
+-                : recyclerViewManager.getChildContainerDimensions().height;
+-
+-              return Math.max(
+-                0,
+-                windowSize -
+-                  childContainerSize -
+-                  recyclerViewManager.firstItemOffset
+-              );
+-            }}
++            getAdjustmentMargin={() => recyclerViewManager.getAdjustmentMargin()}
+             refHolder={refHolder}
+             onSizeChanged={validateItemSize}
+             renderItem={renderItem}
+diff --git a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts
+--- a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts
++++ b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts
+@@ -157,6 +157,14 @@
+     return this.layoutManager?.isInLastRow(index) ?? false;
+   }
+
++  getAdjustmentMargin() {
++    const position = this.props.maintainVisibleContentPosition;
++    if (!position?.startRenderingFromBottom || !this.getDataLength() || !this.hasLayout()) return 0;
++    const axis = this.props.horizontal ? "width" : "height";
++    return Math.max(0, this.getWindowSize()[axis] - this.getChildContainerDimensions()[axis]
++      - this.firstItemOffset - (position.trailingOffset ?? 0));
++  }
++
+   // Doesn't include header / foot etc
+   getChildContainerDimensions() {
+     if (!this.layoutManager) {
 diff --git a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts
 --- a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts
 +++ b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDetection.ts
-@@ -1,4 +1,4 @@
--import { useCallback, useEffect, useMemo, useRef } from "react";
-+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+@@ -82,7 +82,7 @@
+       const visibleLength = isHorizontal ? windowSize.width : windowSize.height;
+       const contentLength =
+         (isHorizontal ? contentSize.width : contentSize.height) +
+-        recyclerViewManager.firstItemOffset;
++        recyclerViewManager.firstItemOffset + (maintainVisibleContentPosition?.trailingOffset ?? 0);
 
- import { RecyclerViewManager } from "../RecyclerViewManager";
- import { CompatScroller } from "../components/CompatScroller";
+       // Skip bound detection if the window has no measurable size.
+       // This can happen when the list is mounted off-screen (e.g., in a
 @@ -124,11 +124,13 @@
 
        // Handle auto-scrolling to bottom for vertical lists
@@ -47,57 +244,22 @@ diff --git a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useBoundDet
            contentLength - autoscrollToBottomThresholdDistance;
 
          if (isNearBottom) {
-@@ -139,6 +141,15 @@
-       }
-     }
-   }, [recyclerViewManager]);
-+
-+  const bottomInset = recyclerViewManager.props.maintainVisibleContentPosition?.autoscrollBottomInset ?? 0;
-+  const lastBottomInset = useRef(bottomInset);
-+  useLayoutEffect(() => {
-+    if (bottomInset !== lastBottomInset.current) {
-+      lastBottomInset.current = bottomInset;
-+      checkBounds();
-+    }
-+  }, [bottomInset, checkBounds]);
+@@ -152,6 +154,7 @@
+     if (pendingAutoscrollToBottom.current) {
+       pendingAutoscrollToBottom.current = false;
+       requestAnimationFrame(() => {
++        if ((recyclerViewManager.props.maintainVisibleContentPosition?.autoscrollToBottomThreshold ?? -1) < 0) return;
+         const shouldAnimate =
+           recyclerViewManager.props.maintainVisibleContentPosition
+             ?.animateAutoScrollToBottom ?? true;
+diff --git a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx
+--- a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx
++++ b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx
+@@ -527,6 +527,7 @@
+       },
 
-   const runAutoScrollToBottomCheck = useCallback(() => {
-     // Suppress MVCP autoscroll while a programmatic scrollToIndex is in
-diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
---- a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
-+++ b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js
-@@ -1,4 +1,4 @@
--import { useCallback, useEffect, useMemo, useRef } from "react";
-+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
- import { useUnmountAwareAnimationFrame } from "./useUnmountAwareCallbacks";
- /**
-  * Hook to detect when the scroll position reaches near the start or end of the list
-@@ -87,8 +87,10 @@
-             }
-             // Handle auto-scrolling to bottom for vertical lists
-             if (!isHorizontal && autoscrollToBottomThreshold >= 0) {
--                const autoscrollToBottomThresholdDistance = autoscrollToBottomThreshold * visibleLength;
--                const isNearBottom = Math.ceil(lastScrollOffset + visibleLength) >=
-+                const effectiveLength = Math.max(0, visibleLength -
-+                  (maintainVisibleContentPosition?.autoscrollBottomInset ?? 0));
-+                const autoscrollToBottomThresholdDistance = autoscrollToBottomThreshold * effectiveLength;
-+                const isNearBottom = Math.ceil(lastScrollOffset + effectiveLength) >=
-                     contentLength - autoscrollToBottomThresholdDistance;
-                 if (isNearBottom) {
-                     pendingAutoscrollToBottom.current = true;
-@@ -99,6 +101,15 @@
-             }
-         }
-     }, [recyclerViewManager]);
-+    const bottomInset = recyclerViewManager.props.maintainVisibleContentPosition?.autoscrollBottomInset ?? 0;
-+    const lastBottomInset = useRef(bottomInset);
-+    useLayoutEffect(() => {
-+      if (bottomInset !== lastBottomInset.current) {
-+        lastBottomInset.current = bottomInset;
-+        checkBounds();
-+      }
-+    }, [bottomInset, checkBounds]);
-+
-     const runAutoScrollToBottomCheck = useCallback(() => {
-         // Suppress MVCP autoscroll while a programmatic scrollToIndex is in
-         // flight. FlashList disables offset projection at the start of
+       // Utility methods for measuring header height / top padding
++      getAdjustmentMargin: () => recyclerViewManager.getAdjustmentMargin(),
+       getFirstItemOffset: () => {
+         return recyclerViewManager.firstItemOffset;
+       },

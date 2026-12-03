@@ -30,7 +30,8 @@ import {
 } from '@beeline/api-contract/phone';
 import type { Identity } from '@/auth/buzz-identity-storage';
 import { MONOLITH_REQUEST_TIMEOUT_MS } from '@/auth/monolith-session';
-import { markRoomOpen } from '@/buzz/room-open-trace';
+import { currentRoomVisit, markRoomOpen, type RoomVisit } from '@/buzz/room-open-trace';
+import type { SocketReceipt } from './phone-socket-request';
 import { sharedLiveConnection } from './live-connection';
 import { PhoneSocketError, RoomViewHttpError } from './phone-socket-error';
 export { RoomViewHttpError };
@@ -87,8 +88,8 @@ export class RoomViewClient {
   chats(workspaceId: string): Promise<ChatListView> {
     return this.checked('readChats', { workspaceId }, readChatListView);
   }
-  room(roomId: string): Promise<RoomView> {
-    return stamped(this.checked('readRoom', { roomId }, readRoomView));
+  room(roomId: string, visit: RoomVisit | null = currentRoomVisit(roomId) ?? null): Promise<RoomView> {
+    return stamped(this.checked('readRoom', { roomId }, readRoomView, undefined, visit));
   }
   /** `before` is an archived page's `nextArchived` cursor. */
   corners(
@@ -126,11 +127,16 @@ export class RoomViewClient {
     input: PhoneOperationMap[Name]['input'],
     guard: SurfaceReader<T>,
     signal?: AbortSignal,
+    visit?: RoomVisit | null,
   ): Promise<T> {
-    const value = await this.request(name, input, signal);
-    if (name === 'readRoom') markRoomOpen('wire-body');
+    const received: SocketReceipt | undefined = visit ? (at, firstByteAt) => {
+      if (firstByteAt !== undefined) markRoomOpen(visit, 'socket-first-byte', undefined, firstByteAt);
+      markRoomOpen(visit, 'socket-message-received', undefined, at);
+    } : undefined;
+    const value = await this.request(name, input, signal, received);
     const projected = guard(value);
     if (projected === null) throw new RoomViewHttpError(502, 'invalid_surface_response');
+    if (visit) markRoomOpen(visit, 'reply-handled');
     return projected;
   }
 
@@ -138,13 +144,13 @@ export class RoomViewClient {
     name: Name,
     input: PhoneOperationMap[Name]['input'],
     signal?: AbortSignal,
+    onReceived?: SocketReceipt,
   ): Promise<PhoneOperationMap[Name]['output']> {
     try {
       const result = await sharedLiveConnection().request(name, input, {
-        signal,
+        signal, onReceived,
         timeoutMs: MONOLITH_REQUEST_TIMEOUT_MS,
       });
-      if (name === 'readRoom') markRoomOpen('wire-headers');
       return result;
     } catch (error) {
       if (error instanceof PhoneSocketError) throw new RoomViewHttpError(error.status, error.code);
@@ -154,6 +160,6 @@ export class RoomViewClient {
 }
 
 /** A push can begin this read before the Room identity/relay setup completes. */
-export function readPushedMonolithRoom(roomId: string): Promise<RoomView> {
-  return new RoomViewClient().room(roomId);
+export function readPushedMonolithRoom(roomId: string, visit?: RoomVisit | null): Promise<RoomView> {
+  return new RoomViewClient().room(roomId, visit);
 }

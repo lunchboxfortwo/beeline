@@ -4,12 +4,36 @@ vi.mock('./live-connection', () => ({ sharedLiveConnection: () => ({ request }) 
 vi.mock('@/auth/monolith-session', () => ({ MONOLITH_REQUEST_TIMEOUT_MS: 15_000,
   MonolithRequestTimeoutError: class extends Error {} }));
 import { MonolithRequestTimeoutError } from '@/auth/monolith-session';
+import * as trace from '@/buzz/room-open-trace';
+import { wireFirstByte } from './phone-socket-request';
 import { RoomViewClient } from './room-view-client';
 import { PhoneSocketError } from './phone-socket-error';
 const fixture = { workspaces: [], viewer: { pubkey: 'a'.repeat(64), kind: 'human', name: 'Owner' }, truncated: false, watchFilters: [] };
 const client = () => new RoomViewClient({ baseUrl: 'https://legacy.example', identity: { publicKey: 'a'.repeat(64), secretKey: new Uint8Array(32) } });
 beforeEach(() => { request.mockReset(); });
 describe('Room view socket reads', () => {
+  it.each([true, false])('keeps wire, delivery and validated reply clocks separate (native timing %s)', async native => {
+    const roomId = '11111111-1111-4111-8111-111111111111';
+    const visit = trace.beginRoomVisit(roomId, 'nav-dispatch');
+    const mark = vi.spyOn(trace, 'markRoomOpen');
+    const receivedAt = performance.now();
+    const event = new MessageEvent('message');
+    if (native) Object.assign(event, { wireFirstByteAt: receivedAt - 1 });
+    try {
+      request.mockImplementationOnce(async (_op, _args, options) => {
+        options.onReceived(receivedAt, wireFirstByte(event, receivedAt));
+        return { room: { id: roomId, name: 'Fixture' }, messages: [] };
+      });
+      await client().room(roomId, visit);
+      expect(mark.mock.calls).toEqual([
+        ...(native ? [[visit, 'socket-first-byte', undefined, receivedAt - 1]] : []),
+        [visit, 'socket-message-received', undefined, receivedAt],
+        [visit, 'reply-handled'],
+      ]);
+    } finally {
+      mark.mockRestore();
+    }
+  });
   it('validates the DTO returned on the socket', async () => {
     request.mockResolvedValueOnce(fixture);
     await expect(client().workspaces()).resolves.toEqual(fixture);

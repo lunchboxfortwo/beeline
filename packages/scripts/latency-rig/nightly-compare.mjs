@@ -29,7 +29,8 @@ export function compareNightly(current) {
     const key = `${row.kind}/${row.name}/${row.variant}`;
     if (!Number.isFinite(row.samples) || row.samples < 20 || !Number.isFinite(row.p95Ms) || row.p95Ms < 0 || row.timedOutSamples > 0)
       capture.failures.push(`${key}: fewer than 20 completed valid samples or timed out`);
-    const budgetPass = Number.isFinite(row.budgetMs) && row.budgetMs === (row.kind === 'route' ? 450 : row.kind === 'tap' ? 150 : -1) &&
+    const coldRoom = row.name === '/beeline/chat/[channelId]' && row.variant === 'cold';
+    const budgetPass = Number.isFinite(row.budgetMs) && row.budgetMs === (row.kind === 'route' && !coldRoom ? 450 : coldRoom ? 150 : row.kind === 'tap' ? 150 : -1) &&
       row.p95Ms < row.budgetMs && row.timingPass === true;
     budget.rows.push({ key, p95Ms: row.p95Ms, budgetMs: row.budgetMs, pass: budgetPass });
     if (!budgetPass) budget.failures.push(`${key}: budget exceeded (${row.p95Ms} ms; budget <${row.budgetMs} ms)`);

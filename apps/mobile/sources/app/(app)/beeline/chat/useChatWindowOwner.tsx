@@ -1,3 +1,4 @@
+import { ROOM_VIEW_MESSAGE_LIMIT } from '@beeline/api-contract/phone';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Platform, type ViewToken } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -89,7 +90,7 @@ export function useChatWindowOwner({
     decodedId, isCorner, isArchived, isDirectMessage, isDesktop,
     roomSurface, roomClient, cacheViewerPubkey, userPubkey, viewerPubkey, parentChannelId,
     roomRepository, outbox, readRoom, resolvedChannelName,
-    messageAnchorId, notificationMessageId, notificationResponseId, notificationTarget,
+    messageAnchorId, notificationMessageId, notificationResponseId,
     advanceReadCursor, isFocused,
   } = room;
   const desktopTranscript = Platform.OS === 'web';
@@ -267,7 +268,7 @@ export function useChatWindowOwner({
     [hasCornerBrief, decodedId, isDesktop],
   );
 
-  const recordedWorkItem = useRecordedWorkItem(roomSurface?.room.workspaceId, notificationMessageId ?? notificationTarget);
+  const recordedWorkItem = useRecordedWorkItem(roomSurface?.room.workspaceId, notificationMessageId);
   const cornersRecord = useRoomCornerRecord(isCorner ? parentChannelId : undefined);
   const openingCornerRow = cornersRecord ? findRoomCornerRow(cornersRecord, decodedId) : undefined;
   const openingCornerSummary = cornersRecord?.summary?.openCorners.find((c) => c.id === decodedId);
@@ -453,22 +454,19 @@ export function useChatWindowOwner({
       messageAnchorId,
       notificationMessageId,
       notificationResponseId,
-      notificationTarget,
-      hydrationFailed: room.transcriptHydrationFailed,
       jumpToTranscriptMessage: store.jumpTo,
       finishTargetJump,
       endTranscriptJump: store.endJump,
       raiseSourceLandingFlash,
     },
     history: {
-      transcriptFillStatus: store.fillStatus,
-      historyRevision: store.pageRevision,
+      hasAuthoritativeRead: room.hasAuthoritativeRead,
+      openingReadSettled: room.openingReadSettled,
       roomClient,
       cacheViewerPubkey,
       roomSurface,
       loadLatestTranscriptMessages: store.loadLatest,
       loadOlderTranscriptMessages,
-      fillTranscript: store.fill,
     },
   };
   const phoneScroll = usePhoneTranscriptScroll({
@@ -545,7 +543,9 @@ export function useChatWindowOwner({
     phoneContentHeightRef: phoneScroll.phoneContentHeightRef,
     phoneScrollOffsetRef: phoneScroll.phoneScrollOffsetRef,
     phoneListHeightRef: phoneScroll.phoneListHeightRef,
-    phoneUnderfill: phoneScroll.phoneUnderfill,
+    loadEarlier: roomClient && store.status !== 'complete' && store.status !== 'loading' &&
+      (store.rows.length > 0 || (roomSurface?.messages.length ?? 0) >= ROOM_VIEW_MESSAGE_LIMIT)
+      ? store.retryOlder : undefined,
     newMessageBadgeCount, newestJumpDiscShown,
     followDesktopTail: desktopTranscript ? desktopScroll.followTail : undefined,
     desktopWindow: desktopScroll.windowBindings,

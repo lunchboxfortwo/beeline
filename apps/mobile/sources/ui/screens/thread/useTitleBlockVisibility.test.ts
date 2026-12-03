@@ -47,11 +47,14 @@ function mount(positions?: Parameters<typeof useTitleBlockVisibility>[1], geomet
   // The real title block stays at the oldest end of the transcript.
   const block: Frame = (cb) => cb(0, geometry ? geometry.block(current.expanded) : top, 390, 120);
   const header: Frame = (cb) => cb(0, 0, 390, geometry ? geometry.header(current.expanded) : 50);
-  current.blockRef.current = { measureInWindow: block } as never;
-  current.barRef.current = { measureInWindow: header } as never;
+  const measureBlock = vi.fn(block);
+  const measureBar = vi.fn(header);
+  current.blockRef.current = { measureInWindow: measureBlock } as never;
+  current.barRef.current = { measureInWindow: measureBar } as never;
   act(() => current.onBarLayout());
   return {
     get current() { return current; },
+    get measurements() { return measureBlock.mock.calls.length + measureBar.mock.calls.length; },
     get renders() { return renders; },
     showTop() { top = 50; act(() => current.onBlockLayout()); },
     unmount() { act(() => tree.unmount()); },
@@ -65,6 +68,7 @@ it.each(['android', 'web'] as const)('%s inverted list: reverses in mid-transcri
   const scroll = (offset: number, reader = true) => act(() => positions.observeScroll({
     contentOffset: { y: offset }, contentSize: { height: 4000 }, layoutMeasurement: { height: 600 },
   }, reader));
+  const layoutMeasurements = header.measurements;
   scroll(400);
   expect(header.current.expanded).toBe(false);
   scroll(410);
@@ -85,6 +89,7 @@ it.each(['android', 'web'] as const)('%s inverted list: reverses in mid-transcri
   expect(header.current.expanded).toBe(true);
   scroll(200, false);
   expect(header.current.expanded).toBe(true);
+  expect(header.measurements).toBe(layoutMeasurements);
   header.showTop();
   expect(header.current.collapsed).toBe(false);
   expect(header.current.expanded).toBe(false); // The original title block is visible instead.

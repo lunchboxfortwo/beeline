@@ -42,6 +42,8 @@ export type TranscriptScrollControllerOptions<Row extends TranscriptScrollRow> =
   canScrollTo?(destination: TranscriptRowDestination, index: number): boolean;
   /** A row request cannot scroll yet: the feature reveals or fetches its row. */
   onUnreachable?(destination: TranscriptRowDestination): void;
+  /** Programmatic requests can change the pin before the first scroll frame. */
+  onTailPinnedChange?(pinned: boolean): void;
   /** First successful scroll of a row request. */
   onScrolled?(destination: TranscriptRowDestination, rowId: string): void;
   /** A visibility or alignment report confirms the row; the request is done. */
@@ -101,6 +103,12 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
   let pending: TranscriptScrollDestination | null = null;
   let requestedRow: string | null = null;
   let pinned = true;
+  let settling = false;
+  const setPinned = (next: boolean) => {
+    if (next === pinned) return;
+    pinned = next;
+    options.onTailPinnedChange?.(next);
+  };
   let dragging = false;
   let wheel = false;
   let held = false;
@@ -109,11 +117,13 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     if (pending) options.onCancelled?.(pending, reason);
     pending = null;
     requestedRow = null;
+    settling = false;
     held = false;
   };
   const land = (destination: TranscriptRowDestination, rowId: string) => {
     pending = null;
     requestedRow = null;
+    settling = false;
     held = Boolean(options.holdsLanding?.(destination));
     options.onLanded?.(destination, rowId);
   };
@@ -143,8 +153,10 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
       requestedRow = row.id;
       options.onScrolled?.(target, row.id);
       if (typeof result === 'object') {
+        settling = true;
         void result.then(visible => {
           if (pending !== target || requestedRow !== row.id) return;
+          settling = false;
           if (visible) land(target, row.id);
           else requestedRow = null;
         }).catch(() => { if (pending === target) cancel('cancelled'); });
@@ -153,7 +165,7 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
   };
   const request = (target: TranscriptScrollDestination) => {
     cancel('replaced');
-    pinned = target.kind === 'newest';
+    setPinned(target.kind === 'newest');
     pending = target;
     if (target.kind === 'offset') perform();
     else schedule(() => { if (target === pending) perform(); });
@@ -168,14 +180,14 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     },
     reset() {
       cancel('cancelled');
-      pinned = true;
+      setPinned(true);
       dragging = false;
       wheel = false;
     },
     cancel: () => cancel('cancelled'),
     observeLayout: perform,
     observeVisibleRows(rows) {
-      if (pending && (pending.kind === 'message' || pending.kind === 'firstUnread') &&
+      if (!settling && pending && (pending.kind === 'message' || pending.kind === 'firstUnread') &&
           requestedRow && rows.some(row => row.id === requestedRow)) land(pending, requestedRow);
     },
     observeTailPinned(next) {

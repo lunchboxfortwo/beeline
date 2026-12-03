@@ -102,7 +102,9 @@ it('expands the full header from a tap on the slim bar, and shows it under the b
   act(() => byTestID(tree, 'thread-bar-title')[0].props.onPress());
   expect(expand).toHaveBeenCalledTimes(1);
   act(() => tree.update(<ThreadBar h={reconnect} collapsed openChat={vi.fn()} expand={expand} expanded={<ThreadTitleBlock h={reconnect} />} />));
-  expect(byTestID(tree, 'thread-bar-title')).toHaveLength(0);
+  act(() => byTestID(tree, 'corner-session-header')[0].props.onLayout({ nativeEvent: { layout: { y: 12, height: 48 } } }));
+  expect(byTestID(tree, 'thread-header-overlay')[0].props).toMatchObject({ position: 'absolute', top: 60 });
+  expect(byTestID(tree, 'thread-bar-title')[0].props.opacity).toBe(0);
   expect(byTestID(tree, 'thread-title')[0].findByType('T').props.children).toBe('Reconnect keeps place');
   act(() => tree.unmount());
 });

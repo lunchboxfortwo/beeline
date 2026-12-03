@@ -25,7 +25,7 @@ export const routeFixtures = {
   '/beeline/browser-share': text('This shared browser link is invalid.', { state: 'invalid-link' }),
   '/beeline/channels': deck,
   '/beeline/chat-info': content(id('chat-kind'), { params: { roomId: room.roomId } }),
-  '/beeline/chat/[channelId]': text(room.text),
+  '/beeline/chat/[channelId]': text(room.text, { roomFrame: { title: 'web-open-room', id: room.messageId, text: room.text } }),
   '/beeline/community': content(id('choice-join-input'), { params: { mode: 'join' } }),
   '/beeline/create-workspace': content(id('create-workspace-name')),
   '/beeline/github-callback': { ...deck, state: 'callback-redirect' },

@@ -518,3 +518,20 @@ describe('architecture-module-simplicity', () => {
     }
   });
 });
+
+it('fails the CI architecture command for competing chat layout and scroll owners', () => {
+  const root = createFixtureRepo({ files: {}, baselineFiles: {} });
+  try {
+    writeRel(root, 'apps/mobile/sources/buzz/room-example.ts', [
+      'useLayoutEffect(update)',
+      'for (const row of rowNodesRef.current.values()) row.getBoundingClientRect()',
+      'node.scrollTop = 0',
+    ].join('\n'));
+    const result = runCheckArch(root, 'HEAD');
+    assert.equal(result.status, 1);
+    for (const rule of ['layout effect without dependencies', 'row measurement loop', 'imperative scroll'])
+      assert.ok(result.stderr.includes(rule), result.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

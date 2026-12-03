@@ -13,7 +13,7 @@ import type { TranscriptPositions } from '@/buzz/transcript-positions';
 import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
-import { KeyboardChatControls, DesktopScroll, ListPad } from '@/ui/grammar';
+import { KeyboardChatControls, DesktopScroll } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
@@ -23,7 +23,7 @@ type Props = {
   desktopViewport: RefObject<HTMLElement | null>;
   handleDesktopScroll: (event: { currentTarget: HTMLElement; }) => void;
   scrollController: TranscriptScrollController<ChatDisplayMessage>;
-  transcriptMessages: ChatDisplayMessage[];
+  hasTranscriptMessages: boolean;
   emptyLedger: ReactElement | null;
   transcriptHistoryLine: ReactNode;
   renderItem: ({ item }: { item: ChatDisplayMessage }) => ReactElement;
@@ -38,7 +38,7 @@ type Props = {
   observeVisibleTranscriptMessages: ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[]; }) => void;
   allowOlderHistoryRef: RefObject<boolean>;
   phoneListHeightRef: RefObject<number>;
-  phoneUnderfill: { observeListHeight: (height: number) => void; observeContentHeight: (height: number) => void; };
+  loadEarlier?: () => void;
   loadOlderTranscriptIfReaderAsked: () => void;
   starPrompt: ReturnType<typeof useStarPrompt>;
   desktopExperience: boolean;
@@ -78,7 +78,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   desktopViewport,
   handleDesktopScroll,
   scrollController,
-  transcriptMessages,
+  hasTranscriptMessages,
   emptyLedger,
   transcriptHistoryLine,
   renderItem,
@@ -93,7 +93,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   observeVisibleTranscriptMessages,
   allowOlderHistoryRef,
   phoneListHeightRef,
-  phoneUnderfill,
+  loadEarlier,
   loadOlderTranscriptIfReaderAsked,
   starPrompt,
   desktopExperience,
@@ -179,16 +179,16 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                 >
                   <YStack
                     paddingHorizontal="4"
-                    paddingVertical={transcriptMessages.length ? 0 : "4"}
+                    paddingVertical={hasTranscriptMessages ? 0 : "4"}
                     width="100%"
                     maxWidth={720}
                     alignSelf="center"
                     flexGrow={1}
                     justifyContent={leadBlock ? "flex-start" : "flex-end"}
                   >
-                    {!transcriptMessages.length && leadBlock}
+                    {!hasTranscriptMessages && leadBlock}
                     {emptyLedger}
-                    {transcriptMessages.length > 0 && (
+                    {hasTranscriptMessages && (
                       <DesktopRows desktopWindow={desktopWindow} transcriptStore={transcriptStore}
                         renderItem={renderItem} before={<YStack paddingTop="4">{leadBlock}{transcriptHistoryLine}</YStack>}
                         after={<YStack paddingBottom="4">{desktopExperience ? transcriptForwardLine : footer}</YStack>} />
@@ -196,21 +196,16 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   </YStack>
                 </DesktopScroll>
               ) : (
-                <ListPad
-                  list={RoomSendList}
+                <RoomSendList
                   keyboardOffset={keyboardOffset}
                   keyboardPinThreshold={TAIL_PIN_THRESHOLD}
-                  x="4"
-                  y="4"
-                  // Chronological bottom-anchored list (`RoomSendList` maps
-                  // `top` to the visual tail padding at the bottom while
-                  // keeping `y="4"` as the consistent visual head gutter
-                  // before both empty and filled transcripts).
-                  top={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
-                  emptyGrow
+                  tailPadding={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
                   headAligned={Boolean(leadBlock)}
                   store={transcriptStore}
                   landing={landing}
+                  onHostShrink={scrollController.followNow}
+                  isLandingHeld={() => scrollController.isLanding() || scrollController.isHoldingLanding()}
+                  loadEarlier={loadEarlier}
                   testID="chat-messages"
                   ref={flatListRef}
                   keyboardShouldPersistTaps="handled"
@@ -223,7 +218,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                       phoneContentHeightRef.current = contentSize.height;
                     }
                     const tailDistance = tailDistanceFromEvent(event.nativeEvent);
-                    observePhoneTailOffset(tailDistance);
+                    if (!scrollController.isUserDragging()) observePhoneTailOffset(tailDistance);
                     transcriptPositions.observeScroll(
                       {
                         ...event.nativeEvent,
@@ -285,7 +280,6 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                     : {})}
                   onVisibleHeightChange={(height: number) => {
                     phoneListHeightRef.current = height;
-                    phoneUnderfill.observeListHeight(height);
                   }}
                   onLayout={() => {
                     if (scrollController.isLanding() || scrollController.isHoldingLanding()) scrollController.observeLayout();
@@ -293,7 +287,6 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   onContentSizeChange={(_width, height) => {
                     if (phoneContentHeightRef) phoneContentHeightRef.current = height;
                     transcriptPositions.observeContentSize(height);
-                    phoneUnderfill.observeContentHeight(height);
                     scrollController.observeLayout();
                   }}
                   renderItem={renderItem}
@@ -303,10 +296,11 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   // Visual head slot (rendered at the top of the chronological FlashList
                   // across both empty and populated states so `leadBlock` never remounts).
                   ListHeaderComponent={
-                    leadBlock || transcriptHistoryLine || (transcriptMessages.length > 0 && emptyLedger) ? (
+                    leadBlock || transcriptHistoryLine || (hasTranscriptMessages && emptyLedger) ? (
                       <>
-                        {!transcriptMessages.length && leadBlock}
-                        {transcriptMessages.length > 0 && emptyLedger}
+                        {leadBlock}
+                        {transcriptHistoryLine}
+                        {hasTranscriptMessages && emptyLedger}
                       </>
                     ) : null
                   }

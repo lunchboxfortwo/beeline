@@ -47,15 +47,7 @@ export function useDesktopTranscriptScroll(opts: SharedTranscriptScrollOptions &
     if (!node?.clientHeight) return;
     const overflow = node.scrollHeight - node.clientHeight;
     if (overflow - node.scrollTop > 1) controller.followNow();
-    const { history, decodedId } = latest.current;
-    if (overflow <= tailPinThreshold && history.roomSurface?.room.id === decodedId &&
-        history.roomClient && history.cacheViewerPubkey && (history.transcriptFillStatus ?? 'idle') === 'idle') {
-      history.fillTranscript?.();
-    }
-  }, [controller, tailPinThreshold]);
-  useEffect(() => { if (enabled) onSize(); },
-    [enabled, onSize, history.roomSurface?.room.id, history.cacheViewerPubkey, history.roomClient,
-      history.transcriptFillStatus, history.historyRevision]);
+  }, [controller]);
   useLayoutEffect(() => {
     if (enabled) {
       internal.reset();

@@ -5,8 +5,10 @@
 - Network: 100 ms configured RTT, 0 ms jitter, 10 Mbps, local HTTP
 - Samples: 20
 
+**Historical measurement.** This capture used a JavaScript frame marker. Destination header, target row, enabled input and next-frame presentation were unverified.
+
 Room-only steady-state capture, 20 warm opens after local sign-in. Local HTTP excludes TLS and this emulator has no A15 CPU calibration. The route/tap launch baseline remains incomplete.
 
 | Kind | Screen or action | Variant | n | p50 | p95 | p99 | Budget | Prepaint HTTP max/depth | WS frames/messages | Payload bytes max | SQL max/depth/wait | Result |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| route | /beeline/chat/[channelId] | warm | 20 | 88 ms | 115 ms | 143 ms | <450 ms | 0/0 (≤0/≤0) | 0/0 | 0 | 0/0/0 ms | PASS |
+| route | /beeline/chat/[channelId] | warm | 20 | 88 ms | 115 ms | 143 ms | <450 ms | 0/0 (≤0/≤0) | 0/0 | 0 | 0/0/0 ms | UNVERIFIED |

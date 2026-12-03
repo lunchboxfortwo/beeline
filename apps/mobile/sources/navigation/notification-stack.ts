@@ -1,5 +1,4 @@
 import type { NotificationNavigator, NotificationStackRoute } from '@/utils/notificationRouting';
-import { markRoomOpen } from '@/buzz/room-open-trace';
 
 /**
  * Replace the app stack with a notification's fixed ancestry in one reset.
@@ -93,7 +92,6 @@ export function createNotificationNavigator(ref: NotificationNavigationRef): Not
   return {
     openStack(routes) {
       const stack = findStackFor(ref.getRootState(), routes[0]!.name);
-      markRoomOpen('push-stack-before', stack?.routes.map((route) => route.name).join(','));
       if (stack) {
         const retained = keepMountedInPlace(routes, stack.routes);
         // The exact ancestry is already on screen. Use the same native push

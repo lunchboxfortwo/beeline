@@ -101,10 +101,9 @@ it.each([
         raiseSourceLandingFlash: noop,
       },
       history: {
-        transcriptFillStatus: 'idle',
+        hasAuthoritativeRead: true,
         loadLatestTranscriptMessages: noop,
         loadOlderTranscriptMessages: noop,
-        fillTranscript: noop,
         roomClient: client,
         cacheViewerPubkey: 'viewer',
         roomSurface: { room: { id: destination.roomId } },

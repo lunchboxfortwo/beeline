@@ -25,7 +25,7 @@ it.each([false, true])('lands a notification on the folded host and flashes it a
       voiceCallId: null, tailPinThreshold: 32, observeTailPinned: noop,
       rowForKey: () => row, observeVisibleTranscriptMessages: info => controller.observeVisibleRows(info.viewableItems.map(t => t.item)),
       notification: { messageAnchorId: target, notificationMessageId: target, jumpToTranscriptMessage: noop, raiseSourceLandingFlash: flash },
-      history: { roomClient: {}, cacheViewerPubkey: 'viewer', roomSurface: ready ? { room: { id: 'room' } } : null,
+      history: { hasAuthoritativeRead: ready, roomClient: {}, cacheViewerPubkey: 'viewer', roomSurface: ready ? { room: { id: 'room' } } : null,
         loadLatestTranscriptMessages: noop, loadOlderTranscriptMessages: noop },
     });
     windowBindings.list.current = { toRow, toNewest: noop, toOffset: noop };

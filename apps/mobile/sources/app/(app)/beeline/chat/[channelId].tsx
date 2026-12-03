@@ -6,7 +6,7 @@ import type { ParamListBase } from '@react-navigation/native';
 import { roomTransitionWork } from '@/buzz/room-transition-work';
 import { useLocalSearchParams } from 'expo-router';
 import { peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
-import { markRoomOpen } from '@/buzz/room-open-trace';
+import { beginRoomVisit } from '@/buzz/room-open-trace';
 import {
   claimVisiblePendingCornerAttempt,
   parsePendingCornerAttemptId,
@@ -32,10 +32,10 @@ const RoomSurface = memo(function RoomSurface(props: React.ComponentProps<typeof
   ));
 
 export default function BuzzChat() {
-  const { channelId, openToken, attemptId: rawAttemptId, notificationResponseId, notificationMessageId, notificationTarget } =
+  const { channelId, openToken, attemptId: rawAttemptId, notificationResponseId, notificationMessageId } =
     useLocalSearchParams<NotificationAnchor & { channelId: string; openToken?: string; attemptId?: string }>();
-  const anchor = useMemo(() => ({ notificationResponseId, notificationMessageId, notificationTarget }),
-    [notificationResponseId, notificationMessageId, notificationTarget]);
+  const anchor = useMemo(() => ({ notificationResponseId, notificationMessageId }),
+    [notificationResponseId, notificationMessageId]);
   const decodedId = channelId ? decodeURIComponent(channelId) : '';
   const pendingAttemptId = rawAttemptId?.trim() || parsePendingCornerAttemptId(decodedId);
   const pendingAttempt = usePendingCornerAttempt(pendingAttemptId);
@@ -117,14 +117,14 @@ function RoomVisit({
         void hydrateRoomVisitFromDisk(viewer.relayUrl, viewer.viewerPubkey, decodedId);
       }
     }
-    markRoomOpen('route-mount', decodedId);
+    beginRoomVisit(decodedId, 'route-mount');
   }, [decodedId, isFocused]);
 
   const session = useRoomSurfaceSession({
     channelId: decodedId,
     isFocused,
     openToken,
-    targetMessageId: anchor.notificationMessageId ?? anchor.notificationTarget,
+    targetMessageId: anchor.notificationMessageId,
     notificationResponseId: anchor.notificationResponseId,
     bindingsRef,
   });

@@ -57,14 +57,18 @@ export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, open
     expand?: () => void; openActions?: () => void; safeTop?: boolean;
     barRef?: React.Ref<View>; onBarLayout?: () => void;
 }) {
+    const [overlayTop, setOverlayTop] = useState(0);
     const lineHeight = typeStyle('meta', useTextSize()).lineHeight;
     const vSlop = Math.max(0, (HEIGHT.control - lineHeight) / 2);
     const chatSlop = { top: vSlop, bottom: vSlop, left: 0, right: 0 };
     const activity = threadActivityLabel({ state: h.activityState ?? h.state, workingAgentName: h.workingAgentName });
     return (
-        // The title block counts as away once it is under this whole header,
-        // the full header included, so revealing it cannot bring the block back.
-        <YStack ref={barRef as never} onLayout={onBarLayout}
+        <>
+        <YStack ref={barRef as never} onLayout={event => {
+            const { y, height } = event.nativeEvent.layout;
+            setOverlayTop(y + height);
+            onBarLayout?.();
+        }}
             backgroundColor="raised" borderBottomWidth={1} borderColor="stroke" testID="corner-session-header">
             <YStack>
                 {safeTop ? <SafeTop fill="raised" /> : null}
@@ -82,8 +86,10 @@ export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, open
                                     <T v="meta" color="secondary" flexShrink={1}>{h.chatTag}</T>
                                 </XStack>
                             ) : null}
-                            {collapsed && !expanded ? (
-                                <ListItem padding="0" minHeight={0} gap="2" alignItems="flex-start"
+                            {collapsed ? (
+                                <ListItem opacity={expanded ? 0 : 1} pointerEvents={expanded ? 'none' : 'auto'}
+                                    accessibilityElementsHidden={Boolean(expanded)} importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'}
+                                    padding="0" minHeight={0} gap="2" alignItems="flex-start"
                                     backgroundColor="transparent" justifyContent="flex-start" onPress={expand}
                                     aria-label={h.title} accessibilityRole={expand ? 'button' : 'text'} testID="thread-bar-title">
                                     <YStack height={lineHeight} alignSelf="flex-start" justifyContent="center" testID="thread-bar-arrow-box"><Glyph icon={CornerDownRight} size={16} alignTo="meta" /></YStack>
@@ -100,8 +106,10 @@ export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, open
                     ) : null}
                 </XStack>
             </YStack>
-            {expanded}
         </YStack>
+        {expanded ? <YStack position="absolute" top={overlayTop} left={0} right={0} zIndex={1}
+                backgroundColor="raised" testID="thread-header-overlay">{expanded}</YStack> : null}
+        </>
     );
 }
 
