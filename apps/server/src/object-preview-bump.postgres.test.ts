@@ -111,10 +111,10 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
       },
     } as unknown as SqlDatabase;
     await expect(flushPendingMessageBumps(capture)).rejects.toThrow('captured');
-    await first.query(`UPDATE objects SET message_bump_pending=true WHERE id=$1`, [objectA]);
+    await first.query(`UPDATE objects SET message_bump_pending_at=now() WHERE id=$1`, [objectA]);
     await first.query('ANALYZE objects');
     const { rows } = await first.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${bumpSql}`);
-    await first.query(`UPDATE objects SET message_bump_pending=false`);
+    await first.query(`UPDATE objects SET message_bump_pending_at=NULL`);
     const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
     expect(plan).toContain('messages_attachment_media_idx');
     expect(plan).not.toMatch(/Seq Scan on messages/);
@@ -139,7 +139,7 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
       end: 'COMMIT',
     },
   ])('two preview completions never wait on $held and bump every message once it is released', async ({ lock, end }) => {
-    await first.query(`UPDATE objects SET thumbhash=NULL, message_bump_pending=false`);
+    await first.query(`UPDATE objects SET thumbhash=NULL, message_bump_pending_at=NULL WHERE id = ANY($1::uuid[])`, [[objectA, objectB]]);
     const storage = { getObject: async () => new Uint8Array([1, 2, 3]) } as unknown as ObjectStorage;
     const worker = {
       generateOutcome: async () => ({
@@ -175,7 +175,7 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
       }
       await new Promise((resolve) => setTimeout(resolve, 500));
       pendingWhileHeld = (
-        await first.query<{ n: number }>(`SELECT count(*)::int n FROM objects WHERE message_bump_pending`)
+        await first.query<{ n: number }>(`SELECT count(*)::int n FROM objects WHERE message_bump_pending_at IS NOT NULL`)
       ).rows[0]!.n;
       await held.query(end);
       await drained;
@@ -203,13 +203,130 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
       .filter((event) => event.type === 'invalidate')
       .map((event) => (event as { messageId?: string }).messageId);
     expect([...new Set(invalidated)].sort()).toEqual(['m-a-relative', 'm-b', 'm-shared']);
-    const stored = await first.query<{ thumbhash: string | null; message_bump_pending: boolean }>(
-      `SELECT thumbhash, message_bump_pending FROM objects WHERE id = ANY($1::uuid[])`,
+    const stored = await first.query<{ thumbhash: string | null; pending: boolean }>(
+      `SELECT thumbhash, message_bump_pending_at IS NOT NULL pending FROM objects WHERE id = ANY($1::uuid[])`,
       [[objectA, objectB]],
     );
     expect(stored.rows).toEqual([
-      { thumbhash: 'AAAA', message_bump_pending: false },
-      { thumbhash: 'AAAA', message_bump_pending: false },
+      { thumbhash: 'AAAA', pending: false },
+      { thumbhash: 'AAAA', pending: false },
     ]);
   }, 30_000);
+
+  const previewHarness = () => {
+    const storage = { getObject: async () => new Uint8Array([1, 2, 3]) } as unknown as ObjectStorage;
+    const worker = {
+      generateOutcome: async () => ({ status: 'ok' as const, result: { width: 4, height: 3, thumbhash: 'AAAA' } }),
+      close: async () => {},
+    } as unknown as ObjectPreviewWorker;
+    return { storage, worker, objects: { storePreviewObject: async () => null } };
+  };
+  const invalidations = (events: LiveEvent[]) =>
+    events.filter((event) => event.type === 'invalidate').map((event) => (event as { messageId?: string }).messageId);
+
+  it('keeps a preview finished during a refill pending until its messages are bumped', async () => {
+    await first.query(`UPDATE objects SET thumbhash=NULL, message_bump_pending_at=NULL WHERE id = ANY($1::uuid[])`, [[objectA, objectB]]);
+    const { storage, worker, objects } = previewHarness();
+    const live = new LiveHub();
+    const events: LiveEvent[] = [];
+    const stopLive = live.subscribe(room, (event) => events.push(event));
+    // Pause the first durable refill right after its bump flush returns.
+    let paused!: () => void;
+    const reached = new Promise<void>((resolve) => { paused = resolve; });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let gated = false;
+    const database = {
+      query: async (sql: string, values?: unknown[]) => {
+        const result = await first.query(sql, values);
+        if (!gated && sql.includes('WITH pending')) {
+          gated = true;
+          paused();
+          await gate;
+        }
+        return result;
+      },
+    } as unknown as SqlDatabase;
+    const options = { recoverOnStart: false, retryBaseMs: 10, retryMaxMs: 10 };
+    const scheduler = new ObjectPreviewScheduler(database, storage, objects, live, worker, options);
+    try {
+      scheduler.schedule({ objectId: objectA, ownerId: owner, mimeType: 'image/png', title: 'a', kind: 'media' });
+      await reached;
+      // Object B's preview finishes while the refill is paused past its flush.
+      scheduler.schedule({ objectId: objectB, ownerId: owner, mimeType: 'image/png', title: 'b', kind: 'media' });
+      for (let tries = 0; tries < 200; tries += 1) {
+        const stored = await first.query<{ n: number }>(
+          `SELECT count(*)::int n FROM objects WHERE id=$1 AND thumbhash IS NOT NULL`, [objectB]);
+        if (stored.rows[0]!.n === 1) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      await scheduler.drain();
+    } finally {
+      release();
+      await scheduler.close();
+      stopLive();
+    }
+    expect(new Set(invalidations(events))).toEqual(new Set(['m-shared', 'm-a-relative', 'm-b']));
+    const pending = await first.query(`SELECT id FROM objects WHERE message_bump_pending_at IS NOT NULL`);
+    expect(pending.rows).toEqual([]);
+  }, 30_000);
+
+  it('does not report done while a pending object is locked, and bumps it once released', async () => {
+    await first.query(`UPDATE objects SET message_bump_pending_at=now() WHERE id=$1`, [objectA]);
+    const before = await versions();
+    const held = await direct();
+    try {
+      await held.query('BEGIN');
+      await held.query(`SELECT id FROM objects WHERE id=$1 FOR UPDATE`, [objectA]);
+      expect(await flushPendingMessageBumps(first)).toBe(false);
+      expect((await versions())['m-a-relative']).toBe(before['m-a-relative']);
+      await held.query('ROLLBACK');
+    } finally {
+      await held.end();
+    }
+    expect(await flushPendingMessageBumps(first)).toBe(true);
+    expect((await versions())['m-a-relative']).toBe(before['m-a-relative']! + 1);
+    const pending = await first.query(`SELECT id FROM objects WHERE message_bump_pending_at IS NOT NULL`);
+    expect(pending.rows).toEqual([]);
+  });
+
+  it('moves past a full batch blocked by one room so a free room is bumped while the lock is held', async () => {
+    const blockedRoom = '33333333-3333-4333-8333-333333333333';
+    await first.query(`INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'blocked')`, [blockedRoom, workspace]);
+    // A full batch of older pending objects, each attached in the blocked room.
+    await first.query(
+      `WITH made AS (
+         INSERT INTO objects(id,owner_id,kind,key,mime,title,size,sha256,state,expires_at,thumbhash,message_bump_pending_at)
+         SELECT gen_random_uuid(), $1, 'media', 'blocked-' || n, 'image/png', 'b.png', 10,
+                md5(n::text) || md5(n::text), 'ready', now()+interval '1 day', 'AAAA', now()-interval '1 hour'
+         FROM generate_series(1,100) n
+         RETURNING id)
+       INSERT INTO messages(id,room_id,author_id,text,attachments)
+       SELECT 'blocked-' || id, $2, $1, '', jsonb_build_array(jsonb_build_object('url','/v1/media/' || id))
+       FROM made`,
+      [owner, blockedRoom],
+    );
+    await first.query(`UPDATE objects SET message_bump_pending_at=now() WHERE id=$1`, [objectB]);
+    const live = new LiveHub();
+    const events: LiveEvent[] = [];
+    const stopLive = live.subscribe(room, (event) => events.push(event));
+    const held = await direct();
+    try {
+      await held.query('BEGIN');
+      await held.query(`SELECT room_id FROM room_coverage WHERE room_id=$1 FOR UPDATE`, [blockedRoom]);
+      expect(await flushPendingMessageBumps(first, live)).toBe(false);
+      expect(invalidations(events)).toEqual([]);
+      expect(await flushPendingMessageBumps(first, live)).toBe(false);
+      expect(new Set(invalidations(events))).toEqual(new Set(['m-shared', 'm-b']));
+      await held.query('COMMIT');
+    } finally {
+      await held.end();
+      stopLive();
+    }
+    expect(await flushPendingMessageBumps(first)).toBe(true);
+    const pending = await first.query(`SELECT id FROM objects WHERE message_bump_pending_at IS NOT NULL`);
+    expect(pending.rows).toEqual([]);
+  });
 });

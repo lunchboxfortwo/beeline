@@ -2139,7 +2139,7 @@
           "thumbhash": "Compact base64 ThumbHash placeholder derived asynchronously from uploaded bytes so clients paint blurred previews before image download.",
           "preview_object_id": "Reference to a bounded preview object generated asynchronously for oversized rasters or documents so transcripts avoid full downloads.",
           "preview_failed_at": "Timestamp recorded on terminal preview decode failure so corrupt uploads never re-enter durable preview recovery or starve newer uploads.",
-          "message_bump_pending": "Set with new preview metadata and cleared once every attaching message is bumped; lock-skipped bumps must survive rollbacks, retries and restarts, which no message or object field records."
+          "message_bump_pending_at": "Set with new preview metadata, moved later after an unfinished pass so blocked rooms do not starve others, and cleared once every attaching message is bumped; lock-skipped bumps must survive rollbacks, retries and restarts, which no message or object field records."
         }
       },
       "operator_finance_snapshots": {

@@ -587,7 +587,6 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     if (freeSlots <= 0) return;
     const excludedIds = [...this.#activeIds, ...this.#queuedIds];
     try {
-      const bumped = await flushPendingMessageBumps(this.database, this.live);
       const rows = (
         await this.database.query<{
           id: string;
@@ -612,8 +611,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
       ).rows;
       if (this.#closed) return;
       this.#refillFailures = 0;
-      this.#hasDeferred = rows.length > freeSlots || !bumped;
-      if (!bumped) this.#armRetryBackoff();
+      this.#hasDeferred = rows.length > freeSlots;
       for (const row of rows.slice(0, freeSlots)) {
         if (this.#activeIds.has(row.id) || this.#queuedIds.has(row.id)) continue;
         if (this.#activeIds.size >= this.#maxConcurrency && this.#queue.length >= this.#maxQueueSize) {
@@ -628,6 +626,13 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
           title: row.title ?? 'upload',
           kind: row.kind,
         });
+      }
+      // Flush after #hasDeferred is assigned: a preview whose metadata lands
+      // after this flush's snapshot raises #hasDeferred itself, and nothing
+      // here clears it again.
+      if (!(await flushPendingMessageBumps(this.database, this.live))) {
+        this.#hasDeferred = true;
+        this.#armRetryBackoff();
       }
     } catch (error) {
       if (!this.#closed) {
@@ -709,12 +714,12 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
              thumbhash=COALESCE($4,thumbhash),
              preview_object_id=COALESCE($5::uuid,preview_object_id),
              preview_failed_at=NULL,
-             message_bump_pending=true
+             message_bump_pending_at=now()
          WHERE id=$1::uuid AND state='ready'`,
         [job.objectId, generated.width, generated.height, generated.thumbhash, previewObjectId],
       );
 
-      // The next durable refill bumps referencing messages (message_bump_pending)
+      // The next durable refill bumps referencing messages (message_bump_pending_at)
       // so live readers and watermark replay pick up the new preview metadata.
       this.#hasDeferred = true;
     } catch (error) {
