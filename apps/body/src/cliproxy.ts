@@ -139,6 +139,7 @@ export class CliProxy {
         `management: { allow-remote: false, secret-key: ${JSON.stringify(this.#managementKey)}, disable-control-panel: true }`,
         `access: { api-keys: [${JSON.stringify(this.endpoint.key)}] }`,
         `oauth: { auth-dir: ${JSON.stringify(join(dir, 'auth'))} }`,
+        'requests: { passthrough-headers: true }',
         '',
       ].join('\n'),
     );
@@ -378,14 +379,18 @@ export async function cliProxyHarnessEnv(input: {
         CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1',
       };
     case 'codex-env':
-      // codex-acp's own gateway sign-in: routing to the proxy, no OpenAI login.
+      // Codex uses the actor header to expose its built-in image tool.
+      // CLIProxy authenticates the request with the local inference key.
       return {
         DEFAULT_AUTH_REQUEST: JSON.stringify({
           methodId: 'gateway',
           _meta: {
             gateway: {
               baseUrl: `${proxy.url}/v1`,
-              headers: { Authorization: `Bearer ${proxy.key}` },
+              headers: {
+                Authorization: `Bearer ${proxy.key}`,
+                'x-openai-actor-authorization': 'cli-proxy',
+              },
               providerName: 'Beeline',
             },
           },
