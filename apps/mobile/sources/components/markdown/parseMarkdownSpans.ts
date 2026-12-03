@@ -4,11 +4,13 @@ import { formatInlineMath } from "./parseMath";
 // Streaming text may end in the middle of a construct. Match only completed
 // delimiters so a later chunk can turn the original plain text into Markdown
 // instead of permanently consuming its opening syntax.
+// Emphasis matches complete backticked HTTP(S) URLs atomically before looking
+// for closing `*`/`**` so URLs containing asterisks are never truncated.
 // Bare URLs stop before backticks and completed Markdown spans (links,
 // emphasis) so adjacent constructs or trailing backticks are never absorbed
 // into a URL, while complete inline math `\( ... \)` takes precedence over
 // emphasis without crossing code spans, links, URLs, or another `\(`.
-const pattern = /(\*\*(.*?)\*\*)|((?<!\*)\*(?!\*)(.*?)\*(?!\*))|(\[([^\]]+)\]\(([^)]+)\))|(`(.*?)`)|(https?:\/\/(?:(?!\[[^\]]+\]\([^)]+\)|\*\*[^\n]*?\*\*|(?<!\*)\*(?!\*)[^\n]*?\*(?!\*))[^\s<`])+|(?<![A-Za-z0-9_/#])#beeline\/[^\s/()<>]+\/[0-9a-f]{64}(?![A-Za-z0-9_/-]))|((?<!\\)\\\(((?:(?!`|\[[^\]]+\]\([^)]+\)|https?:\/\/|#beeline\/|(?<!\\)\\\()[^\n])+?)\\\))/g;
+const pattern = /(\*\*((?:`[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s<>`]+`|(?!`[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s<>`]+`).)*?)\*\*)|((?<!\*)\*(?!\*)((?:`[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s<>`]+`|(?!`[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s<>`]+`).)*?)\*(?!\*))|(\[([^\]]+)\]\(([^)]+)\))|(`(.*?)`)|(https?:\/\/(?:(?!\[[^\]]+\]\([^)]+\)|\*\*[^\n]*?\*\*|(?<!\*)\*(?!\*)[^\n]*?\*(?!\*))[^\s<`])+|(?<![A-Za-z0-9_/#])#beeline\/[^\s/()<>]+\/[0-9a-f]{64}(?![A-Za-z0-9_/-]))|((?<!\\)\\\(((?:(?!`|\[[^\]]+\]\([^)]+\)|https?:\/\/|#beeline\/|(?<!\\)\\\()[^\n])+?)\\\))/g;
 
 const inlineMathPattern = /(?<!\\)\\\(((?:(?!`|(?<!\\)\\\()[^\n])+?)\\\)/g;
 const inlineCodePattern = /`([^`\n]*)`/g;
@@ -38,11 +40,17 @@ function pushFormattedText(spans: MarkdownSpan[], text: string, styles: Markdown
     inlineCodePattern.lastIndex = 0;
 
     while ((match = inlineCodePattern.exec(text)) !== null) {
+        const codeText = match[1] ?? '';
+        const url = inlineCodeUrl(codeText);
+        // Only linkify complete HTTP(S) URLs inside emphasis; leave non-URL
+        // backtick text untouched so ordinary emphasis rendering does not change.
+        if (!url) continue;
         const before = text.slice(lastIndex, match.index);
         if (before) {
             pushTextWithAutoLinks(spans, before, styles);
         }
-        pushInlineCodeSpan(spans, match[1] ?? '', styles);
+        const codeStyles: MarkdownSpan['styles'] = styles.includes('code') ? styles : [...styles, 'code'];
+        spans.push({ styles: codeStyles, text: codeText, url });
         lastIndex = inlineCodePattern.lastIndex;
     }
 

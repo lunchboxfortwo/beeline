@@ -217,8 +217,8 @@ it('R1: opens clean URLs without trailing backticks for inline code and bold-cod
     const { openExternalUrl } = await import('@/utils/open-external-url');
     vi.mocked(openExternalUrl).mockClear();
     const markdown = [
-        '**`https://cuneiform.goodser.ai`**',
-        'Go poke at `https://cuneiform.goodser.ai` and `https://a.com/x?y=1#z` or `const x = 1`.',
+        '**`https://cuneiform.goodser.ai`** and **`https://example.com/a**b`**',
+        'Go poke at `https://cuneiform.goodser.ai` and `https://a.com/x?y=1#z` or `const x = 1` and **`const y = 2`**.',
         'Also [label](https://a.com) and https://b.com.',
     ].join('\n');
     let tree: any;
@@ -228,16 +228,19 @@ it('R1: opens clean URLs without trailing backticks for inline code and bold-cod
         const linkTexts = links.map((node: any) => node.props.children);
         expect(linkTexts).toEqual([
             'https://cuneiform.goodser.ai',
+            'https://example.com/a**b',
             'https://cuneiform.goodser.ai',
             'https://a.com/x?y=1#z',
             'label',
             'https://b.com',
         ]);
+        expect(collectText(tree.toJSON())).toContain('`const y = 2`');
         for (const link of links) {
             await act(async () => { link.props.onPress(); });
         }
         expect(vi.mocked(openExternalUrl).mock.calls.map(([url]) => url)).toEqual([
             'https://cuneiform.goodser.ai',
+            'https://example.com/a**b',
             'https://cuneiform.goodser.ai',
             'https://a.com/x?y=1#z',
             'https://a.com',

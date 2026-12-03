@@ -28,6 +28,31 @@ describe('parseMarkdownSpans URL and inline code boundaries', () => {
         url: 'https://cuneiform.goodser.ai',
       },
     ]);
+
+    expect(parseMarkdownSpans('**`https://example.com/a**b`**', false)).toEqual([
+      {
+        styles: ['bold', 'code'],
+        text: 'https://example.com/a**b',
+        url: 'https://example.com/a**b',
+      },
+    ]);
+
+    expect(parseMarkdownSpans('*`https://example.com/a*b`*', false)).toEqual([
+      {
+        styles: ['italic', 'code'],
+        text: 'https://example.com/a*b',
+        url: 'https://example.com/a*b',
+      },
+    ]);
+
+    expect(parseMarkdownSpans('**`https://example.com/a**b`', false)).toEqual([
+      { styles: [], text: '**', url: null },
+      {
+        styles: ['code'],
+        text: 'https://example.com/a**b',
+        url: 'https://example.com/a**b',
+      },
+    ]);
   });
 
   it('preserves RFC-3986 path, query, and hash inside backticked URLs and never absorbs stray backticks', () => {
@@ -79,7 +104,11 @@ describe('parseMarkdownSpans URL and inline code boundaries', () => {
     ]);
 
     expect(parseMarkdownSpans('**`const x = 1`**', false)).toEqual([
-      { styles: ['bold', 'code'], text: 'const x = 1', url: null },
+      { styles: ['bold'], text: '`const x = 1`', url: null },
+    ]);
+
+    expect(parseMarkdownSpans('*`const x = 1`*', false)).toEqual([
+      { styles: ['italic'], text: '`const x = 1`', url: null },
     ]);
 
     expect(parseMarkdownSpans('`curl https://example.com` and `https://`', false)).toEqual([
