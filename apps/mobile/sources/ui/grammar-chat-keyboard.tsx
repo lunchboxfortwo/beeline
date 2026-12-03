@@ -19,15 +19,14 @@ import { transcriptKeyboardDismissMode } from '@/buzz/composer-keyboard';
 
 const ChatKeyboardInsetContext = createContext<SharedValue<number> | null>(null);
 
-/** The Android gesture area handles dismissal itself on API 30 and later. */
+/** Each platform owns keyboard dismissal natively: iOS tracks drags, Android drops on drag. */
 export function chatKeyboardPlatform() {
     const os = Platform.OS;
-    const interactiveDismiss = os === 'android' && Number(Platform.Version) >= 30;
     return {
         os,
         native: os !== 'web',
-        interactiveDismiss,
-        dismissMode: interactiveDismiss ? 'none' as const : transcriptKeyboardDismissMode(os),
+        interactiveDismiss: false,
+        dismissMode: transcriptKeyboardDismissMode(os),
     };
 }
 

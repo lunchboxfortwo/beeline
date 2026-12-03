@@ -3,7 +3,7 @@ import * as React from 'react';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const keyboard = vi.hoisted(() => ({ height: { value: 0 } }));
+const keyboard = vi.hoisted(() => ({ height: { value: 0 }, progress: { value: 0 } }));
 vi.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => keyboard }));
 vi.mock('react-native-reanimated', async () => {
   const ReactModule = await import('react');
@@ -22,6 +22,7 @@ vi.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: () => n
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 import { KeyboardBody } from './grammar-root';
+import { KeyboardChatBody, KeyboardChatControls, KeyboardChatFooter } from './grammar-overlay';
 
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; });
 
@@ -41,4 +42,28 @@ it('pads its bottom by the live keyboard height, and by nothing once it is close
   expect(bodyPadding()).toBe(300);
   keyboard.height.value = 0;
   expect(Math.abs(bodyPadding())).toBe(0);
+});
+
+it('renders KeyboardChatBody as a plain stack and keeps NativeChatFooter at rest when closed', () => {
+  let body: any;
+  act(() => { body = create(<KeyboardChatBody interactiveDismiss>{null}</KeyboardChatBody>); });
+  expect(body.root.findByType('YStack' as any).props.nativeID).toBe('chat-keyboard-body');
+
+  keyboard.height.value = -300;
+  keyboard.progress.value = 1;
+  let footer: any;
+  act(() => { footer = create(<KeyboardChatFooter native keyboardOffset={48}>{null}</KeyboardChatFooter>); });
+  expect(Object.assign({}, ...footer.root.findByType('AnimatedView' as any).props.style).transform)
+    .toEqual([{ translateY: -252 }]);
+
+  // Closed keyboard (height = 0) never carries a leftover offset even if progress is non-zero.
+  keyboard.height.value = 0;
+  keyboard.progress.value = 0.5;
+  act(() => { footer.update(<KeyboardChatFooter native keyboardOffset={48}>{null}</KeyboardChatFooter>); });
+  expect(Object.assign({}, ...footer.root.findByType('AnimatedView' as any).props.style).transform)
+    .toEqual([{ translateY: 0 }]);
+
+  let controls: any;
+  act(() => { controls = create(<KeyboardChatControls keyboardOffset={48}>{null}</KeyboardChatControls>); });
+  expect(Object.assign({}, ...controls.root.findByType('AnimatedView' as any).props.style).bottom).toBe(0);
 });

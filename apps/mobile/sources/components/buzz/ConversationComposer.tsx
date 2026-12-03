@@ -255,7 +255,7 @@ function ConversationComposerContent({
   // and cap height 700. Center the caps within the natural line fragment.
   const capOffset = em * (700 - 984 + 292) / 2000;
   const lineHeight = Platform.OS === 'android' ? em * 1.276 : body.lineHeight * fontScale;
-  const multiline = height > Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, Math.ceil(lineHeight));
+  const multiline = Boolean(value) && height > Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, Math.ceil(lineHeight));
   const webLineHeight = 20;
   const extraLeading = Platform.OS === 'web' ? COMPOSER_SINGLE_LINE_INPUT_HEIGHT - webLineHeight
     : Platform.OS === 'ios' && !multiline ? Math.max(0, COMPOSER_SINGLE_LINE_INPUT_HEIGHT - lineHeight) : 0;
@@ -531,7 +531,7 @@ function ConversationComposerContent({
             // sets IME_FLAG_NO_FULLSCREEN; it is a no-op on the other platforms.
             disableFullscreenUI
             returnKeyType="default"
-            scrollEnabled={height >= maxHeight}
+            scrollEnabled={Boolean(value) && height >= maxHeight}
             submitBehavior="newline"
             testID={`${testIDPrefix}-input`}
             accessibilityLabel="Message"

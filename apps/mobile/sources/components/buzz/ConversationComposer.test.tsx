@@ -79,11 +79,12 @@ for (const os of ['ios', 'android', 'web'] as const) {
       expect(input().props.centered).toBe(false);
       expect(input().props.trimFontPadding).toBe(true);
     }
-    act(() => tree.update(draw('', 26)));
+    act(() => tree.update(draw('', 84)));
     if (os === 'android') {
       expect(input().props.centered).toBe(true);
       expect(input().props.trimFontPadding).toBe(true);
     }
+    expect(input().props.scrollEnabled).toBe(false);
     expect(input().props.translateY).toBe(baseline);
     expect(commits).toEqual(['mount', 'update', 'update']);
     act(() => tree.unmount());

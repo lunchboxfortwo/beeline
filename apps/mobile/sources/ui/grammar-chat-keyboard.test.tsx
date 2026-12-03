@@ -49,7 +49,8 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('react-native', () => ({ Platform: { OS: 'android', Version: 36 } }));
+const platform = vi.hoisted(() => ({ OS: 'android' as string, Version: 36 as number | string }));
+vi.mock('react-native', () => ({ Platform: platform }));
 vi.mock('react-native-keyboard-controller', () => ({
   KeyboardChatScrollView: React.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) =>
     React.createElement('KeyboardChatScrollView', { ...props, ref })),
@@ -109,7 +110,7 @@ vi.mock('react-native-reanimated', async () => {
   };
 });
 
-import { AndroidChatScrollView, ChatKeyboardScrollView } from './grammar-chat-keyboard';
+import { AndroidChatScrollView, ChatKeyboardScrollView, chatKeyboardPlatform } from './grammar-chat-keyboard';
 
 let renderer: ReactTestRenderer | undefined;
 afterEach(() => {
@@ -188,4 +189,34 @@ it('clamps AndroidChatScrollView overscroll on viewport growth while keyboard st
   });
   mocks.flushReactions();
   expect(mocks.scrollTo).not.toHaveBeenCalled();
+});
+
+it('leaves keyboard dismissal to each platform natively without hijacking Android IME gestures', () => {
+  platform.OS = 'android';
+  platform.Version = 36;
+  expect(chatKeyboardPlatform()).toEqual({
+    os: 'android',
+    native: true,
+    interactiveDismiss: false,
+    dismissMode: 'on-drag',
+  });
+
+  platform.OS = 'ios';
+  expect(chatKeyboardPlatform()).toEqual({
+    os: 'ios',
+    native: true,
+    interactiveDismiss: false,
+    dismissMode: 'interactive',
+  });
+
+  platform.OS = 'web';
+  expect(chatKeyboardPlatform()).toEqual({
+    os: 'web',
+    native: false,
+    interactiveDismiss: false,
+    dismissMode: 'on-drag',
+  });
+
+  platform.OS = 'android';
+  platform.Version = 36;
 });

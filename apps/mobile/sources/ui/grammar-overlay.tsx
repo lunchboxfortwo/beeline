@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { KeyboardGestureArea, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
@@ -27,10 +27,7 @@ export function KeyboardBody({ children }: { children?: React.ReactNode }) {
 }
 const KEYBOARD_BODY = { flex: 1 } as const;
 
-export function KeyboardChatBody({ interactiveDismiss, children }: { interactiveDismiss: boolean; children: React.ReactNode }) {
-    if (interactiveDismiss) {
-        return <KeyboardGestureArea nativeID="chat-keyboard-body" interpolator="linear" style={KEYBOARD_BODY}>{children}</KeyboardGestureArea>;
-    }
+export function KeyboardChatBody({ children }: { interactiveDismiss?: boolean; children: React.ReactNode }) {
     return <YStack nativeID="chat-keyboard-body" flex={1}>{children}</YStack>;
 }
 
@@ -46,8 +43,8 @@ function NativeChatFooter({ keyboardOffset = 0, children }: ChatFooterProps) {
     // A transform keeps the footer's layout, and so the transcript's height,
     // fixed while the keyboard moves; the transcript pads itself by the same lift.
     const translate = useAnimatedStyle(() => ({
-        transform: [{ translateY: height.value + keyboardOffset * (progress?.value ?? 0) }],
-    }));
+        transform: [{ translateY: height.value >= 0 ? 0 : height.value + keyboardOffset * (progress?.value ?? 0) }],
+    }), [keyboardOffset]);
     return (
         <Animated.View nativeID="chat-keyboard-footer" collapsable={false} style={[CHAT_FOOTER, translate]}>
             {children}
@@ -59,7 +56,9 @@ const CHAT_FOOTER = { flexShrink: 0 } as const;
 /** Floating transcript controls ride above the keyboard with the footer. */
 export function KeyboardChatControls({ keyboardOffset = 0, children }: ChatFooterProps) {
     const { height, progress } = useReanimatedKeyboardAnimation();
-    const bounds = useAnimatedStyle(() => ({ bottom: -height.value - keyboardOffset * (progress?.value ?? 0) }));
+    const bounds = useAnimatedStyle(() => ({
+        bottom: height.value >= 0 ? 0 : -height.value - keyboardOffset * (progress?.value ?? 0),
+    }), [keyboardOffset]);
     return <Animated.View pointerEvents="box-none" style={[CHAT_LAYER, bounds]}>{children}</Animated.View>;
 }
 const CHAT_LAYER = { position: 'absolute', top: 0, left: 0, right: 0 } as const;
