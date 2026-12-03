@@ -127,8 +127,9 @@ it('thread-working-idle: suppresses stale workingAgentName once roomSurface prov
   const labelOf = (h: any) => threadActivityLabel({ state: h.activityState ?? h.state, workingAgentName: h.workingAgentName });
   // Once roomSurface loads with no active turn, suppress the stale workingAgentName.
   act(() => tree.update(<Header roomSurface={surface([{ agentPubkey: 'grunt', requestId: 'r1', status: 'complete', createdAt: 100 }])} />));
-  expect(tree.root.findByType('ThreadTitleBlock').props.h.state).toBe('working');
-  expect(tree.root.findByType('ThreadTitleBlock').props.h.workingAgentName).toBeUndefined();
+  expect(tree.root.findByType('ThreadTitleBlock').props.h).toMatchObject({
+    state: 'working', activityState: 'idle', workingAgentName: undefined,
+  });
   expect(labelOf(tree.root.findByType('ThreadTitleBlock').props.h)).toBeUndefined();
   // When a live turn runs for a different agent, resolve from the active turn instead of the stale cached name.
   act(() => tree.update(<Header roomSurface={surface([{ agentPubkey: 'ruby', requestId: 'r2', status: 'working', createdAt: 200 }])} />));
@@ -173,7 +174,7 @@ it('thread-working-idle: resolves working and reviewing labels from the live tur
   expect(tree.root.findByType('ThreadTitleBlock').props.h.state).toBe('idle');
   expect(labelOf(tree.root.findByType('ThreadTitleBlock').props.h)).toBeUndefined();
 
-  // Implementer turn starts without refreshing the cached list row: mark stays server idle, label shows "<agent> is working".
+  // The live turn supplies the Working status before the cached list row refreshes.
   act(() => tree.update(<Header roomSurface={surface([{ agentPubkey: 'crayon', requestId: 'r1', status: 'working', createdAt: 100 }], 'speedy')} />));
   expect(tree.root.findByType('ThreadTitleBlock').props.h).toMatchObject({ state: 'idle', activityState: 'working', workingAgentName: 'Crayon' });
   expect(labelOf(tree.root.findByType('ThreadTitleBlock').props.h)).toBe('Crayon is working');

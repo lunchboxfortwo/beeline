@@ -368,7 +368,8 @@ it('expands and collapses only threads waiting on the viewer and marks hidden wa
     blocker: ON_VIEWER,
   }));
   const other = [
-    { id: 'in-progress', name: 'in-progress', state: 'working' },
+    { id: 'queued', name: 'Queued', state: 'working' },
+    { id: 'running', name: 'Running', state: 'working', workingAgentName: 'Ruby' },
     { id: 'in-review', name: 'in-review', state: 'review' },
     { id: 'backlog', name: 'backlog', state: 'idle', reason: 'backlog' },
     { id: 'idle', name: 'idle', state: 'idle' },
@@ -406,6 +407,9 @@ it('expands and collapses only threads waiting on the viewer and marks hidden wa
   expect(more.props['aria-label']).toBe('Show 2 more threads');
   act(() => more.props.onPress());
   expect(ids()).toEqual(blocked.map((corner) => corner.id));
+  expect(rows().map((row: any) => row.props['aria-label'])).toEqual(
+    blocked.map((corner) => `Thread ${corner.name}, waiting on you`),
+  );
   expect(statusMarks()).toHaveLength(0);
   expect(controls('more')).toHaveLength(0);
   const less = byTestID(tree, `less-${ROOM}`);

@@ -42,20 +42,45 @@ vi.mock('tamagui', async () => {
       },
     }),
   });
-  return { Collapsible, ScrollView: 'ScrollView', Separator: 'Separator', XStack: 'XStack', YStack };
+  return { Collapsible, ListItem: 'ListItem', ScrollView: 'ScrollView', Separator: 'Separator', XStack: 'XStack', YStack };
 });
 vi.mock('lucide-react-native', () => ({ ChevronDown: 'ChevronDown', ChevronUp: 'ChevronUp', CornerDownRight: 'CornerDownRight' }));
 vi.mock('@/components/buzz/HullDialog', () => ({ HullDialog: 'HullDialog' }));
-vi.mock('@/ui/grammar', () => ({ Btn: 'Btn', Copy: 'Copy', Glyph: 'Glyph', HEIGHT: { control: 44 } }));
-vi.mock('@/ui/screens/thread/ThreadLine', () => ({ ThreadLine: 'ThreadLine' }));
+vi.mock('@/ui/grammar', () => ({
+  Btn: 'Btn', Copy: 'Copy', Glyph: 'Glyph', HEIGHT: { control: 44 }, MARK: 18,
+  typeStyle: () => ({ lineHeight: 20 }), useTextSize: () => 'medium',
+}));
+vi.mock('@/ui/screens/tags/WorkMarks', () => ({ WorkStateMark: 'WorkStateMark' }));
 vi.mock('@/buzz/room-corner-store', () => ({ useRoomCornerSummary: () => fixture.summary }));
 vi.mock('@/buzz/use-room-corners', () => ({ useRoomCorners: () => fixture.corners }));
 import { ThreadsDropdown, ThreadsDropdownScope } from './ThreadsDropdown';
+import { ThreadLine } from '@/ui/screens/thread/ThreadLine';
 import { openPlace } from '@/ui/shell/panel';
 
 const byTestID = (tree: any, testID: string) => tree.root.findAll((node: any) => node.props.testID === testID && typeof node.type === 'string');
 
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; fixture.platform = 'web'; });
+
+it('switches the same row between the idle ring and a named running turn', () => {
+  const idle = { id: 'a', name: 'Thread', state: 'working' };
+  fixture.summary = { cornerCount: 1, openCorners: [idle] };
+  fixture.corners = { openRows: [], record: {} };
+  const dropdown = <ThreadsDropdown roomId="r" chatName="beeline" openThread={vi.fn()} onNewThread={vi.fn()} />;
+  let tree: any;
+  act(() => { tree = create(<ThreadsDropdownScope>{dropdown}</ThreadsDropdownScope>); });
+  act(() => byTestID(tree, 'threads-dropdown-trigger')[0].props.onPress());
+  const checkRow = (word: string, idleMark: boolean) => {
+    const [row] = byTestID(tree, 'thread-row-a');
+    expect(row.props['aria-label']).toBe(`Thread Thread, ${word}`);
+    expect(row.findAllByType('Copy').map((node: any) => node.props.children)).toEqual(['Thread', word]);
+    expect(row.findByType('WorkStateMark').props).toEqual({ state: 'in-progress', idle: idleMark });
+  };
+  checkRow('idle', true);
+  fixture.summary = { cornerCount: 1, openCorners: [{ ...idle, workingAgentName: 'Ruby' }] };
+  act(() => tree.update(<ThreadsDropdownScope>{React.cloneElement(dropdown)}</ThreadsDropdownScope>));
+  checkRow('Ruby is working', false);
+  act(() => tree.unmount());
+});
 
 it.each([false, true])('closes the expanded list when Chat info opens (desktop: %s)', (desktop) => {
   fixture.summary = { cornerCount: 1, openCorners: [] };
@@ -178,7 +203,7 @@ it('names the active count, then lists every thread inside a list capped at 45% 
   // With the composer's keyboard up, the first tap on a thread opens it
   // instead of only lowering the keyboard.
   expect(list[0].props.keyboardShouldPersistTaps).toBe('handled');
-  const lines = tree.root.findAllByType('ThreadLine');
+  const lines = tree.root.findAllByType(ThreadLine);
   for (const line of lines) {
     expect(line.props.avatarUrl).toBeUndefined();
     expect(line.props.faviconUrl).toBeUndefined();
@@ -251,9 +276,9 @@ it('keeps the machine Backlog reason when full thread rows replace the summary',
   let tree: any;
   act(() => { tree = create(element()); });
   act(() => byTestID(tree, 'threads-dropdown-trigger')[0].props.onPress());
-  expect(tree.root.findByType('ThreadLine').props).toMatchObject({ state: 'idle', reason: 'backlog' });
+  expect(tree.root.findByType(ThreadLine).props).toMatchObject({ state: 'idle', reason: 'backlog' });
   fixture.corners = { openRows: [{ corner: { id: 'a', name: 'one' }, state: 'idle', reason: 'backlog' }], record: {} };
   act(() => tree.update(element()));
-  expect(tree.root.findByType('ThreadLine').props).toMatchObject({ state: 'idle', reason: 'backlog' });
+  expect(tree.root.findByType(ThreadLine).props).toMatchObject({ state: 'idle', reason: 'backlog' });
   act(() => tree.unmount());
 });

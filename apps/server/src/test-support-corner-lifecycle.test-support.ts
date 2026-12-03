@@ -425,8 +425,8 @@ export const SHA = '7'.repeat(40);
 // These fixtures leave the opening worker command queued through the PR stages.
 export const BADGES = ['working', 'working', 'working', 'working', 'archived'];
 
-/** The phone badge at a freshly opened implement and closed. */
-export const OPEN_CLOSE_BADGES = ['working', 'archived'];
+/** The phone badge when an opening command is queued, then after closure. */
+export const OPEN_CLOSE_BADGES = ['idle', 'archived'];
 
 export const branchOf = (cornerId: string) => `feature/corner-${cornerId.replaceAll('-', '').slice(0, 12)}`;
 

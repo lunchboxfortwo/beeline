@@ -89,7 +89,7 @@ const scope2 = fixtureScope2(_name, stored);
     expect(await currentState(cornerId)).toBe('archived');
     expect(await projected(cornerId)).toBe('archived');
     badges.push(await scope2.badge(cornerId, true));
-    expect(badges).toEqual(['working', 'idle', 'review', 'idle', 'archived']);
+    expect(badges).toEqual(['idle', 'idle', 'review', 'idle', 'archived']);
     // The cards name no workflow and no version.
     for (const card of await cards(cornerId)) {
       expect(card).not.toHaveProperty('workflowSlug');
