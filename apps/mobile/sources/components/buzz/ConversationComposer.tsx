@@ -427,7 +427,7 @@ function ConversationComposerContent({
       <ComposerFrame focused={focused} pill={viewerPill}>
       {(reply || attachments.length > 0) && (
         <ComposerAdjuncts testID={`${testIDPrefix}-composer-adjuncts`}>
-          {reply && <ComposerReply handle={reply.handle} preview={reply.preview} onCancel={onCancelReply} />}
+          {reply && <ComposerReply handle={reply.handle} preview={reply.preview} onCancel={onCancelReply} trailingGap={attachments.length === 0} />}
           {attachments.length > 0 && <ScrollView horizontal keyboardShouldPersistTaps="handled" keyboardDismissMode="none" showsHorizontalScrollIndicator={false} testID={`${testIDPrefix}-attachment-scroll`}>
           <XStack gap="2" paddingHorizontal="2" paddingVertical="2" testID={`${testIDPrefix}-attachment-row`}>
           {attachments.map((attachment, index) => (
