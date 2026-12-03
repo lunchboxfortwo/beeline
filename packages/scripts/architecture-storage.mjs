@@ -67,8 +67,7 @@ function splitDdl(text) {
 }
 
 /** Writer and reader evidence for every registered column. */
-function columnEvidence(root, storage) {
-  const tables = storage.tables ?? {};
+function columnEvidence(sourceFiles, tables) {
   const evidence = new Map();
   const partitions = new Map();
   const at = (table, column) => {
@@ -76,7 +75,7 @@ function columnEvidence(root, storage) {
     if (!evidence.has(key)) evidence.set(key, { writes: 0, defaults: 0, mentions: 0 });
     return evidence.get(key);
   };
-  for (const { text } of sources(root, storage.scope)) {
+  for (const { text } of sourceFiles) {
     for (const match of text.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+PARTITION\s+OF\s+(\w+)/gi))
       partitions.set(match[1],match[2]);
     const { definitions, rest } = splitDdl(text);
@@ -127,10 +126,10 @@ function columnEvidence(root, storage) {
 }
 
 /** Registered columns with no writer, or with no mention beyond their writes. */
-function unusedColumns(root, storage) {
-  const evidence = columnEvidence(root, storage);
+function unusedColumns(sourceFiles, tables) {
+  const evidence = columnEvidence(sourceFiles, tables);
   const unused = [];
-  for (const [table, entry] of Object.entries(storage.tables ?? {}))
+  for (const [table, entry] of Object.entries(tables))
     for (const [column, definition] of Object.entries(entry.columns)) {
       if (scheduledDrop(entry) || scheduledDrop(definition)) continue;
       const seen = evidence.get(`${table}.${column}`) ?? { writes: 0, defaults: 0, mentions: 0 };
@@ -142,10 +141,10 @@ function unusedColumns(root, storage) {
 }
 
 /** Every jsonb key read in SQL, keyed `column.key`, with its sites. */
-function jsonbKeyReads(root, storage) {
+function jsonbKeyReads(sourceFiles, storage) {
   const columns = new Set(Object.keys(storage.jsonb ?? {}));
   const reads = new Map();
-  for (const { file, text } of sources(root, storage.scope))
+  for (const { file, text } of sourceFiles)
     for (const match of text.matchAll(/(?<![\w.])(\w+)\s*(?:->>|->|\?)\s*'([A-Za-z_][\w-]*)'/g)) {
       if (!columns.has(match[1])) continue;
       const key = `${match[1]}.${match[2]}`;
@@ -180,12 +179,13 @@ export function judgeStorage(root, storage) {
     errors.push(`[storage] ${bootstrap - storage.bootstrapTotal} new registry entr(y/ies) use the bootstrap reason. Give each new table, column or jsonb key its own one-line reason it cannot be derived, or derive it instead of storing it.`);
   else if (bootstrap < storage.bootstrapTotal)
     errors.push(`[storage] Lower "bootstrapTotal" from ${storage.bootstrapTotal} to ${bootstrap} in docs/architecture/invariants.json; tightening needs no review.`);
-  for (const [key, sites] of jsonbKeyReads(root, storage)) {
+  const sourceFiles = sources(root, storage.scope);
+  for (const [key, sites] of jsonbKeyReads(sourceFiles, storage)) {
     const [column, name] = key.split('.');
     if (!(name in storage.jsonb[column]))
       errors.push(`[storage] jsonb key ${key} is read at ${sites.join(', ')} but not registered. Add "${name}" under storage.jsonb.${column} with a one-line reason it cannot be derived, or derive it instead of storing it.`);
   }
-  const unused = unusedColumns(root, storage);
+  const unused = unusedColumns(sourceFiles, storage.tables ?? {});
   if (unused.length > storage.unusedTotal)
     errors.push([
       `[storage] ${unused.length} registered column(s) lack a writer or a reader in non-test code; at most ${storage.unusedTotal} are allowed:`,
