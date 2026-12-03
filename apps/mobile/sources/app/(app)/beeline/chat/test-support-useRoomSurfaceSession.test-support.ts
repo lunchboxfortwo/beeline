@@ -520,19 +520,18 @@ export function Harness({
 
 export function stubFrameScheduler(): {
   queued: FrameRequestCallback[];
-  receivers: unknown[];
 } {
   const queued: FrameRequestCallback[] = [];
-  const receivers: unknown[] = [];
+  let handle = 0;
   vi.stubGlobal(
     'requestAnimationFrame',
     function requestAnimationFrame(this: unknown, callback: FrameRequestCallback) {
-      receivers.push(this);
+      expect(this).toBe(globalThis);
       queued.push(callback);
-      return receivers.length;
+      return ++handle;
     },
   );
-  return { queued, receivers };
+  return { queued };
 }
 
 
