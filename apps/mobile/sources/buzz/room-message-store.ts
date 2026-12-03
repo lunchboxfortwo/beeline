@@ -1,6 +1,6 @@
 import { nextSurfaceStamp } from './surface-clock';
 import { sharedChatLinkStore } from './chat-link-store';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RoomHistoryView, RoomViewMessage } from '@beeline/api-contract/phone';
 import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import { anchorCornerMarkers } from '@/buzz/corner-markers';
@@ -155,24 +155,24 @@ export function useRoomMessageStore({
     enabledRef.current = enabled;
   }, [tailMessages, roomClient, enabled]);
 
+  const previousTail = previousTailRef.current;
+  const displaced = useMemo(() => tailMessages && previousTail?.roomId === roomId && previousTail.rows !== tailMessages
+    ? displacedTailRows(previousTail.rows, tailMessages) : undefined, [previousTail, roomId, tailMessages]);
+  // Publish a sliding tail and its displaced history together so anchors never see a missing row.
+  const historyRows = useMemo(() => displaced === null ? [] :
+    displaced?.length ? mergeSortedRows(olderRows, displaced) : olderRows, [olderRows, displaced]);
+
   useLayoutEffect(() => {
-    const previousTail = previousTailRef.current;
-    if (tailMessages) previousTailRef.current = { roomId, rows: tailMessages };
-    if (tailMessages && previousTail?.roomId === roomId && previousTail.rows !== tailMessages) {
-      // The phone paints a cached tail, then a fresh one (and live reads keep
-      // replacing it). The rows a replaced tail held must stay reachable.
-      const displaced = displacedTailRows(previousTail.rows, tailMessages);
+    if (previousTailRef.current?.rows !== tailMessages || previousTailRef.current?.roomId !== roomId) {
+      if (tailMessages) previousTailRef.current = { roomId, rows: tailMessages };
       if (displaced === null) {
-        // Nothing joins the two tails: page from the fresh tail, not the old one.
-        requestVersionRef.current += 1;
+        requestVersionRef.current++;
         loadingRef.current = false;
         cursorRef.current = null;
         completedTailIdRef.current = null;
         updateStatus('idle');
-        setOlder([]);
-      } else if (displaced.length) {
-        setOlder((current) => mergeSortedRows(current, displaced));
       }
+      if (historyRows !== olderRows) setOlder(historyRows);
     }
     cursorRef.current = retainRoomHistoryCursor(cursorRef.current, roomId, tailMessages);
     if (
@@ -182,7 +182,7 @@ export function useRoomMessageStore({
       cursorRef.current = retainRoomHistoryCursor(null, roomId, tailMessages);
       updateStatus('idle');
     }
-  }, [roomId, tailMessages, setOlder, updateStatus, statusRef]);
+  }, [roomId, tailMessages, displaced, historyRows, olderRows, setOlder, updateStatus, statusRef]);
 
   const requestOlderAttached = useCallback(
     (retry: boolean) => {
@@ -247,7 +247,7 @@ export function useRoomMessageStore({
   const fill = loadOlder;
 
   return {
-    rows: olderRows,
+    rows: historyRows,
     positions,
     jump: jump?.roomId === roomId ? jump : null,
     status,

@@ -160,6 +160,7 @@ export function useDesktopTranscriptScroll(
     scrollNodeRef,
   ]);
 
+  const lastPinnedOffset = useRef<number | null>(null);
   const followTail = useCallback(() => {
     const key = latestRef.current.pendingNotificationKey;
     if (key && handledNotificationAnchorRef.current !== key) return false;
@@ -174,6 +175,7 @@ export function useDesktopTranscriptScroll(
     if (node.scrollHeight - node.scrollTop - node.clientHeight > 1) {
       controller.followNow();
     }
+    lastPinnedOffset.current = node.scrollTop;
     return true;
   }, [controller, scrollNodeRef]);
 
@@ -237,13 +239,16 @@ export function useDesktopTranscriptScroll(
       if (node) {
         rowNodesRef.current.set(id, node);
         visibilityObserverRef.current?.observe(node);
+        // The row store can mount a new tail after the room owner committed.
+        const newest = transcriptMessagesRef.current.at(-1)?.id;
+        if (newest && id === (latestRef.current.rowKey?.(newest) ?? newest)) followTail();
       } else {
         rowRefCallbacksRef.current.delete(id);
         rowNodesRef.current.delete(id);
         intersectingIdsRef.current.delete(id);
       }
     },
-    [rowNodesRef],
+    [followTail, rowNodesRef, transcriptMessagesRef],
   );
 
   const getRowRefCallback = useCallback(
@@ -258,6 +263,7 @@ export function useDesktopTranscriptScroll(
   useLayoutEffect(() => {
     if (!enabled) return;
     if (!externalController) controller.reset();
+    lastPinnedOffset.current = null;
     rowRefCallbacksRef.current.clear();
     intersectingIdsRef.current.clear();
     readingAnchorRef.current = null;
@@ -312,6 +318,10 @@ export function useDesktopTranscriptScroll(
   const handleScroll = useCallback(
     (event: { currentTarget: HTMLElement }) => {
       const node = event.currentTarget;
+      // A queued scroll event can arrive after rows grow at the same offset.
+      // ResizeObserver will follow that growth while the reader stays pinned.
+      if (node.scrollTop === lastPinnedOffset.current && controller.isPinnedToTail() &&
+          !controller.isUserDragging() && node.scrollHeight - node.scrollTop - node.clientHeight > tailPinThreshold) return;
       const pinned = node.scrollHeight - node.scrollTop - node.clientHeight <= tailPinThreshold;
       const caughtUp = controller.observeTailPinned(pinned);
       observeTailPinned(pinned, caughtUp);

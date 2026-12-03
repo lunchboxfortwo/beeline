@@ -11,10 +11,12 @@ const executablePath = [process.env.CHROME, chromium.executablePath(), '/usr/bin
 it.skipIf(!executablePath)('keeps a native selection through scrolling and inspector resize, then releases its rows', async () => {
   const bundle = await build({
     write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    // Metro tries each source extension with and without the platform suffix.
+    resolveExtensions: ['.web.ts', '.ts', '.web.tsx', '.tsx', '.web.js', '.js', '.jsx', '.json'],
     stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
       import React from 'react';
       import { createRoot } from 'react-dom/client';
-      import { DesktopTranscriptWindow } from './sources/buzz/desktop-transcript-window.web';
+      import { DesktopTranscriptWindow } from './sources/buzz/desktop-transcript-window';
       const viewport = document.querySelector('main');
       const bindings = { viewport: { current: viewport }, reveal: { current: null } };
       const ids = Array.from({ length: 1000 }, (_, index) => 'row-' + index);

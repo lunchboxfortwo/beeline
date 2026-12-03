@@ -212,6 +212,16 @@ it('repins after the composer measures without changing its final height', async
   expect(chat.viewport.scrollTop).toBe(1044);
 });
 
+it('stays at the tail when a queued scroll event sees newly grown content', async () => {
+  const chat = desktop();
+  await chat.render();
+  const offset = chat.viewport.scrollTop;
+  chat.viewport.scrollHeight += 119;
+  chat.scroll();
+  chat.resize('content');
+  expect(chat.viewport.scrollTop).toBe(offset + 119);
+});
+
 it('keeps the reading row through an arrival, composer growth and older history', async () => {
   const chat = desktop();
   const history = [...openingRows, ...Array.from({ length: 500 }, (_, i) => row(`offscreen-${i}`))];
