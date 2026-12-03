@@ -78,9 +78,15 @@ it('keeps uploading thumbnails at 48px, dimmed, with a named remove control', ()
   expect(remove).toHaveBeenCalledOnce();
 });
 
-it('the quote reply is closed off by a 1 px stroke hairline', () => {
+it('the quote reply is closed off by a 1 px stroke hairline with steady-state clearance below it only when controls follow', () => {
   act(() => { tree = create(<ComposerReply handle="ruby" preview="Agreed. Reopen goes away everywhere." onCancel={() => undefined} />); });
   const banner = tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'reply-composer-banner');
   expect(banner.props.borderBottomWidth).toBe(1);
   expect(banner.props.borderColor).toBe('stroke');
+  expect(banner.props.marginBottom).toBe('1');
+  act(() => { tree.update(<ComposerReply handle="ruby" preview="Agreed. Reopen goes away everywhere." onCancel={() => undefined} trailingGap={false} />); });
+  const flushBanner = tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'reply-composer-banner');
+  expect(flushBanner.props.borderBottomWidth).toBe(1);
+  expect(flushBanner.props.borderColor).toBe('stroke');
+  expect(flushBanner.props.marginBottom).toBeUndefined();
 });

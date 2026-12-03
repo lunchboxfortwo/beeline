@@ -3,8 +3,9 @@ import * as React from 'react';
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 
-// A quote reply is closed off by a 1 px stroke hairline, and staged file
-// thumbnails keep 8 px above and below them, with or without a reply.
+// A quote reply is closed off by a 1 px stroke hairline (with 4 px clearance
+// when controls follow directly), and staged file thumbnails keep 8 px above
+// and below them, with or without a reply.
 vi.mock('react-native-worklets', () => ({ runOnUISync: (fn: Function, ...args: unknown[]) => fn(...args) }));
 vi.mock('react-native-reanimated', () => ({ useAnimatedRef: () => () => null, useEvent: () => ({}), useSharedValue: () => ({ value: -1 }) }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} }, Linking: {} }));
@@ -27,8 +28,8 @@ import { ConversationComposer } from './ConversationComposer';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** The app's space scale: step "2" is 8 px (the web proof measures it: evidence/artifact-viewer-glyphs/gaps.mjs). */
-const px = (value: unknown) => value === '2' ? 8 : typeof value === 'number' ? value : 0;
+/** The app's space scale: step "1" is 4 px and step "2" is 8 px. */
+const px = (value: unknown) => value === '1' ? 4 : value === '2' ? 8 : typeof value === 'number' ? value : 0;
 const top = (node: any) => px(node.props.paddingTop ?? node.props.paddingVertical);
 const bottom = (node: any) => px(node.props.paddingBottom ?? node.props.paddingVertical);
 const files = [{ uri: 'file:///cover.png', name: 'cover.png', mimeType: 'image/png', sizeLabel: '18 KB', uploadState: 'uploaded' as const }];
@@ -50,9 +51,11 @@ const hairline = (node: any) => {
   expect(node.props.borderColor).toBe('stroke');
 };
 
-it('reply only: a 1 px hairline under the reply', () => {
+it('reply only: a 1 px hairline under the reply with 4 px clearance to the controls', () => {
   const { banner, row, tree } = render(true, false);
   hairline(banner);
+  expect(banner.props.marginBottom).toBe('1');
+  expect(px(banner.props.marginBottom)).toBe(4);
   expect(row).toBeUndefined();
   act(() => tree.unmount());
 });
@@ -65,9 +68,11 @@ it('files only: 8 px above and below the thumbnails', () => {
   act(() => tree.unmount());
 });
 
-it('reply and files: the hairline, then 8 px above and below the thumbnails', () => {
+it('reply and files: the hairline sits flush on the tray, keeping 8 px above and below the thumbnails', () => {
   const { banner, row, tree } = render(true, true);
   hairline(banner);
+  expect(banner.props.marginBottom).toBeUndefined();
+  expect(px(banner.props.marginBottom) + top(row)).toBe(8);
   expect(top(row)).toBe(8);
   expect(bottom(row)).toBe(8);
   act(() => tree.unmount());

@@ -116,10 +116,10 @@ export function ComposerAdjuncts({ testID, children }: { testID: string; childre
     return <YStack testID={testID}>{children}</YStack>;
 }
 
-export function ComposerReply({ handle, preview, onCancel }: { handle: string; preview: string; onCancel?: () => void }) {
+export function ComposerReply({ handle, preview, onCancel, trailingGap = true }: { handle: string; preview: string; onCancel?: () => void; trailingGap?: boolean }) {
     const zone = useReaderZone();
     return (
-        <XStack gap="2" alignItems="center" paddingLeft="2" borderBottomWidth={1} borderColor="stroke" testID="reply-composer-banner">
+        <XStack gap="2" alignItems="center" paddingLeft="2" marginBottom={trailingGap ? '1' : undefined} borderBottomWidth={1} borderColor="stroke" testID="reply-composer-banner">
             <Glyph icon={CornerUpLeft} size={16} />
             <T flex={1} minWidth={0} v="meta" color="secondary" numberOfLines={1}>
                 <T v="metaStrong" color="needsYou">@{handle}</T> {localizeReportTimes(preview, zone)}
