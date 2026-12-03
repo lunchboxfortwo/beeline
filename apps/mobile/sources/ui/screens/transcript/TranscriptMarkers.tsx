@@ -11,15 +11,6 @@ export function DayCaption({ label }: { label: string }) {
     );
 }
 
-/** Paging state inside the transcript: one quiet centred line. */
-export function HistoryLine({ text }: { text: string }) {
-    return (
-        <YStack paddingVertical="3" alignItems="center" testID="transcript-history-status">
-            <Copy small quiet>{text}</Copy>
-        </YStack>
-    );
-}
-
 /**
  * Older-history paging state, floated over the top of the transcript. The pill
  * is opaque so its text never lies on message text, and it stays out of the

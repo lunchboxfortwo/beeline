@@ -377,7 +377,7 @@ export function webFitsTwoLines(element: HTMLElement): boolean | null {
 }
 export { LedgerSteer } from './Ledger-ledger-steer';
 export { LedgerRoomUpdate } from './Ledger-ledger-steer';
-export { LedgerHistoryLine, LedgerHistoryPill } from './Ledger-ledger-steer';
+export { LedgerHistoryPill } from './Ledger-ledger-steer';
 export { LedgerSystemLine } from './Ledger-ledger-steer';
 export { LedgerDayCaption } from './Ledger-ledger-steer';
 export { withLedgerDayCaption } from './Ledger-ledger-steer';

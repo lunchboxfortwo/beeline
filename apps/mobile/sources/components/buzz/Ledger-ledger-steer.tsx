@@ -11,7 +11,7 @@ import { ContentTarget } from './IndexRow';
 import type { SystemEvent, SystemSubject } from '@beeline/api-contract/phone';
 import { LedgerBodyProps, LedgerEntryFrame, SystemLineCutSearch, webFitsTwoLines, startCutSearch, closedCutLength } from './Ledger';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
-import { DayCaption, HistoryLine, HistoryPill } from '@/ui/screens/transcript/TranscriptMarkers';
+import { DayCaption, HistoryPill } from '@/ui/screens/transcript/TranscriptMarkers';
 
 
 
@@ -137,12 +137,6 @@ export function LedgerRoomUpdate({
       </T>
     </XStack>
   );
-}
-
-
-/** Paging state belongs inside the transcript as one quiet line, never a card. */
-export function LedgerHistoryLine({ text }: { text: string }) {
-  return <HistoryLine text={text} />;
 }
 
 /** Older-history loading floats over the transcript top in an opaque pill. */
