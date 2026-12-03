@@ -480,24 +480,24 @@ it('Reproduction HEADER-STATE-5: a queued reviewer stays review until that comma
   await db.query(`UPDATE agent_commands SET state='complete',completed_at=now() WHERE id='queued-review'`);
   expect(await state()).toBe('idle');
 });
-it('Reproduction R1: a worker order waiting on an offline helper stays working', async () => {
+it('Reproduction R1: a worker order waiting on an offline helper retains its working lifecycle', async () => {
   await wake(WORKER, 'queued-implementer');
   await db.query("UPDATE agent_turns SET created_at=now()-interval '31 seconds' WHERE room_id=$1", [C]);
   await db.query(`DELETE FROM agent_turns WHERE room_id=$1`, [C]);
   expect(await state()).toBe('working');
   const restore = await daemon.execute('getCornerRestoreState', { cornerId: C }, WORKER);
   expect(restore).toMatchObject({ state: 'working', activity: 'running' });
-  expect((await phone.readCorners(ROOM, HUMAN))!.corners[0]).toMatchObject({ state: 'working' });
+  expect((await phone.readCorners(ROOM, HUMAN))!.corners[0]).toMatchObject({ state: 'idle' });
   expect(
     (await phone.readChats(WS, HUMAN))!.chats.find((chat) => chat.room.id === ROOM)?.openCorners?.[0],
-  ).toMatchObject({ state: 'working' });
+  ).toMatchObject({ state: 'idle' });
   await db.query(`INSERT INTO live_server_instances(instance_id) VALUES('r1-online') ON CONFLICT DO NOTHING`);
   await db.query(`INSERT INTO agent_connections(agent_id,epoch,connection_id,instance_id)
     VALUES($1,1,'r1-online','r1-online')`, [WORKER]);
   expect(await daemon.execute('getCornerRestoreState', { cornerId: C }, WORKER)).toMatchObject({
     state: 'working', activity: 'running',
   });
-  expect((await phone.readCorners(ROOM, HUMAN))!.corners[0]).toMatchObject({ state: 'working' });
+  expect((await phone.readCorners(ROOM, HUMAN))!.corners[0]).toMatchObject({ state: 'idle' });
   const behind = '44444444-4444-4444-8444-444444444444';
   await db.query(
     `INSERT INTO rooms(id,workspace_id,name,created_by) VALUES($1,$2,'codex-dot-connect',$3)`,
@@ -512,11 +512,11 @@ it('Reproduction R1: a worker order waiting on an offline helper stays working',
     state: 'working', activity: 'running',
   });
   expect((await phone.readCorners(ROOM, HUMAN))!.corners[0]).toMatchObject({
-    state: 'working',
+    state: 'idle',
   });
   expect(
     (await phone.readChats(WS, HUMAN))!.chats.find((chat) => chat.room.id === ROOM)?.openCorners?.[0],
-  ).toMatchObject({ state: 'working' });
+  ).toMatchObject({ state: 'idle' });
   await db.query(`DELETE FROM agent_turns WHERE room_id=$1`, [behind]);
   await db.query(
     `UPDATE agent_commands SET created_at=now()-interval '1 day' WHERE id='queued-implementer'`,
@@ -531,36 +531,36 @@ it('Reproduction R1: a worker order waiting on an offline helper stays working',
   expect(await state()).toBe('idle');
 });
 
-it('Reproduction <thread-working-idle>: workingAgentName is populated only while the named agent has a running turn', async () => {
+it('Reproduction thread-idle-not-in-progress: phone rows switch between idle and a named running agent', async () => {
   const command = (await wake(WORKER, 'queued-no-turn'))!;
-  await db.query(`DELETE FROM agent_turns WHERE room_id=$1`, [C]);
   expect(await state()).toBe('working');
-  // Queued command with no active turn keeps lifecycle working without naming an active worker.
-  const idleRow = (await phone.readCorners(ROOM, HUMAN))!.corners[0]!;
-  const idleChat = (await phone.readChats(WS, HUMAN))!.chats.find((chat) => chat.room.id === ROOM)?.openCorners?.[0];
-  expect(idleRow.state).toBe('working');
-  expect(idleRow.workingAgentName).toBeUndefined();
-  expect(idleChat?.state).toBe('working');
-  expect(idleChat?.workingAgentName).toBeUndefined();
+  const projected = async () => {
+    const row = (await phone.readCorners(ROOM, HUMAN))!.corners[0]!;
+    const chat = (await phone.readChats(WS, HUMAN))!.chats.find((chat) => chat.room.id === ROOM)!;
+    const deck = (await phone.liveChatCornerStatus(ROOM, HUMAN))!;
+    return {
+      badge: deck.agentState,
+      rows: [row, chat.openCorners![0]!, deck.openCorners[0]!, deck.corners[0]!].map((corner) =>
+        [corner.state, threadActivityLabel(corner)]),
+    };
+  };
+  const idle = { badge: null, rows: Array.from({ length: 4 }, () => ['idle', undefined]) };
+  expect(await projected()).toEqual(idle);
 
-  // Starting an actual turn names the worker on both thread and chat list reads.
   await startQueuedCommand(daemon, { roomId: C, commandId: command.id }, WORKER);
-  expect(await state()).toBe('working');
-  const activeRow = (await phone.readCorners(ROOM, HUMAN))!.corners[0]!;
-  const activeChat = (await phone.readChats(WS, HUMAN))!.chats.find((chat) => chat.room.id === ROOM)?.openCorners?.[0];
-  expect(activeRow).toMatchObject({ state: 'working', workingAgentName: 'Worker' });
-  expect(activeChat).toMatchObject({ state: 'working', workingAgentName: 'Worker' });
+  // A newer completed turn cannot hide the active worker.
+  await db.query(`INSERT INTO agent_turns(room_id,request_id,agent_id,status,created_at)
+    VALUES($1,'newer-peer-turn',$2,'complete',now()+interval '1 second')`, [C, COMMANDER]);
+  expect(await projected()).toEqual({
+    badge: 'working', rows: Array.from({ length: 4 }, () => ['working', 'Worker is working']),
+  });
 
-  // Interrupting the turn while the command stays pending clears workingAgentName immediately.
   await db.query(`UPDATE agent_turns SET status='cancelled' WHERE room_id=$1 AND agent_id=$2`, [C, WORKER]);
   expect(await state()).toBe('working');
-  expect((await phone.readCorners(ROOM, HUMAN))!.corners[0]!.workingAgentName).toBeUndefined();
-  expect((await phone.readChats(WS, HUMAN))!.chats.find((chat) => chat.room.id === ROOM)?.openCorners?.[0]?.workingAgentName).toBeUndefined();
+  expect(await projected()).toEqual(idle);
 
-  // Completing the command returns the thread to idle.
   await db.query(`UPDATE agent_commands SET state='complete',completed_at=now() WHERE id=$1`, [command.id]);
   expect(await state()).toBe('idle');
-  expect((await phone.readCorners(ROOM, HUMAN))!.corners[0]!.workingAgentName).toBeUndefined();
 });
 
 it('WORKER-BLOCK: the addressee’s threaded answer retains the block until explicit closure', async () => {
@@ -665,7 +665,7 @@ it('startup and listener recovery do not invalidate parent lists for unchanged c
 });
 
 
-it('Reproduction SENTRY-4B: a committed command during refresh completion reaches the phone badge', async () => {
+it('Reproduction SENTRY-4B: a committed command during refresh completion reaches the lifecycle', async () => {
   let release!: () => void, entered!: () => void;
   const held = new Promise<void>(resolve => { entered = resolve; });
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -685,6 +685,6 @@ it('Reproduction SENTRY-4B: a committed command during refresh completion reache
     await wake(WORKER, 'committed-during-refresh-completion');
     const second = runtime.refresh(C);
     release(); await Promise.all([first, second]);
-    expect((await phone.readCorners(ROOM, HUMAN))!.corners.find(corner => corner.corner.id === C)?.state).toBe('working');
+    expect((await daemon.execute('getCornerRestoreState', { cornerId: C }, WORKER)).state).toBe('working');
   } finally { release(); observe.mockRestore(); await runtime.stop(); }
 });
