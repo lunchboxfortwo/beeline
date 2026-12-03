@@ -31,6 +31,7 @@ export type RoomRecords = {
   seenRows: WeakSet<RoomViewMessage>;
   listeners: Set<() => void>;
   revision: number;
+  turnLifecycleSnapshot?: readonly RoomViewAgentTurn[];
   turnSnapshot?: readonly RoomViewAgentTurn[];
 };
 
@@ -55,6 +56,7 @@ export function clearRoomRecords(key: string): void {
   room.tailNeedsCoverage = false;
   room.turns.clear();
   room.turnSnapshot = undefined;
+  room.turnLifecycleSnapshot = undefined;
   room.views.clear();
   room.seenRows = new WeakSet();
   deckLatestByRoom.delete(key);

@@ -88,7 +88,12 @@ function replaceTurns(room: RoomRecords, turns: readonly RoomViewAgentTurn[], st
   const seen = new Set(turns.map((turn) => turn.agentPubkey));
   let changed = false;
   for (const [id, held] of room.turns) {
-    if (!seen.has(id) && held.stamp <= stamp) { room.turns.delete(id); changed = true; }
+    if (!seen.has(id) && held.stamp <= stamp) {
+      room.turns.delete(id);
+      room.turnSnapshot = undefined;
+      room.turnLifecycleSnapshot = undefined;
+      changed = true;
+    }
   }
   for (const turn of turns) {
     const held = room.turns.get(turn.agentPubkey);
@@ -99,12 +104,27 @@ function replaceTurns(room: RoomRecords, turns: readonly RoomViewAgentTurn[], st
     if (held && equal(held.row, turn)) {
       held.stamp = Math.max(held.stamp, stamp);
     } else {
-      room.turns.set(turn.agentPubkey, { row: turn, stamp });
+      storeTurn(room, turn, stamp);
       changed = true;
     }
   }
-  if (changed) room.turnSnapshot = undefined;
   return changed;
+}
+
+function turnLifecycle({ createdAt: _eventTime, version: _sequence, ...lifecycle }: RoomViewAgentTurn) {
+  return lifecycle;
+}
+
+function storeTurn(room: RoomRecords, turn: RoomViewAgentTurn, stamp: number): void {
+  const previous = room.turns.get(turn.agentPubkey)?.row;
+  // Only a working heartbeat may advance the event time and version without
+  // changing the transcript. Compare every other DTO field, including future ones.
+  if (previous?.status !== 'working' || turn.status !== 'working' ||
+    !equal(turnLifecycle(previous), turnLifecycle(turn))) {
+    room.turnLifecycleSnapshot = undefined;
+  }
+  room.turnSnapshot = undefined;
+  room.turns.set(turn.agentPubkey, { row: turn, stamp });
 }
 
 export function writeRoomTurn(scope: string | null, roomId: string, turn: RoomViewAgentTurn): void {
@@ -112,8 +132,7 @@ export function writeRoomTurn(scope: string | null, roomId: string, turn: RoomVi
   const room = records(keyOf(scope, roomId));
   const held = room.turns.get(turn.agentPubkey)?.row;
   if (held?.version !== undefined && turn.version !== undefined && held.version > turn.version) return;
-  room.turns.set(turn.agentPubkey, { row: turn, stamp: nextSurfaceStamp() });
-  room.turnSnapshot = undefined;
+  storeTurn(room, turn, nextSurfaceStamp());
   notify(room, false);
 }
 
@@ -546,7 +565,10 @@ function useRoomSubscription(key: string | undefined, viewKey?: string, edits?: 
 
 export function useRoomTurnRecords(scope: string | null, roomId: string | undefined) {
   const key = scope && roomId ? keyOf(scope, roomId) : undefined;
-  return useSyncExternalStore(useRoomSubscription(key), () => roomTurns(scope, roomId ?? ''));
+  return useSyncExternalStore(useRoomSubscription(key), () => {
+    const room = key ? rooms.get(key) : undefined;
+    return room ? room.turnLifecycleSnapshot ??= roomTurns(scope, roomId ?? '') : emptyTurns;
+  });
 }
 
 /** Windows keep their order; all mounted views select content from one id-keyed record. */

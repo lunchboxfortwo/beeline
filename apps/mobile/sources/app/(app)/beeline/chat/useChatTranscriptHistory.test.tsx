@@ -334,7 +334,7 @@ it('folds adjacent system messages across a read boundary', async () => {
 });
 
 it.each([32, 4096])('edits a history row and advances a live tool without walking history (%i rows)', async count => {
-  const { useRoomTurnRecords, writeRoomMessage, writeRoomTurn } = await import('@/buzz/room-store');
+  const { roomTurns, useRoomTurnRecords, writeRoomMessage, writeRoomTurn } = await import('@/buzz/room-store');
   const scope = JSON.stringify(['relay', 'viewer']);
   const id = 'edit-' + count;
   const author = { pubkey: 'person', kind: 'human' as const, name: 'Person' };
@@ -396,6 +396,7 @@ it.each([32, 4096])('edits a history row and advances a live tool without walkin
       tree.update(<Chat />);
     });
     expect(win.visibleMessageById.get(tail.id)?.text).toBe('tail edit');
+    expect(turns).toBe(turnSnapshot);
     expect(win.transcriptStore.getState().orderedIds).toBe(ids);
     expect(fixture.visits.count).toBeLessThanOrEqual(16);
     const heartbeat = { ...turn, createdAt: count + 1, version: 2 };
@@ -405,8 +406,13 @@ it.each([32, 4096])('edits a history row and advances a live tool without walkin
       room = { ...room, roomSurface: { ...room.roomSurface!, latestAgentTurns: [heartbeat] } };
       tree.update(<Chat />);
     });
-    expect(turns[0]).toMatchObject(heartbeat);
+    expect(roomTurns(scope, id)[0]).toMatchObject(heartbeat);
+    expect(turns).toBe(turnSnapshot);
     expect(win.transcriptStore.getState().orderedIds).toBe(ids);
     expect(fixture.visits.count).toBeLessThanOrEqual(16);
+    const complete = { ...heartbeat, status: 'complete' as const, version: 3 };
+    await act(async () => writeRoomTurn(scope, id, complete));
+    expect(turns).not.toBe(turnSnapshot);
+    expect(turns[0]).toMatchObject(complete);
   } finally { act(() => tree.unmount()); }
 });
