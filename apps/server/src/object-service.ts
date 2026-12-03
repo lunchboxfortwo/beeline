@@ -21,6 +21,7 @@ import type {
   FinalizeUploadResult,
 } from '@beeline/api-contract/daemon';
 import {
+  ARTIFACT_EXTENSIONS_BY_MIME,
   ARTIFACT_MAXIMUM_BYTES,
   ARTIFACT_MIME_TYPES,
   type ArtifactMimeType,
@@ -34,6 +35,52 @@ import { artifactByteMetadata } from './artifact-byte-metadata.js';
 import type { ObjectPreviewTrigger } from './object-preview-worker.js';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+
+/** Office types are not artifact types, but agents attach them as media. */
+const EXTRA_EXTENSIONS_BY_MIME: Readonly<Record<string, readonly string[]>> = {
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+};
+
+function extensionsForMime(mime: string): readonly string[] {
+  return (
+    (ARTIFACT_EXTENSIONS_BY_MIME as Readonly<Record<string, readonly string[]>>)[mime] ??
+    EXTRA_EXTENSIONS_BY_MIME[mime] ??
+    []
+  );
+}
+
+/** RFC 5987 value encoding: encodeURIComponent leaves `'()*` and `!`, which are not attr-chars. */
+function encodeRfc5987(value: string): string {
+  return encodeURIComponent(value).replace(
+    /['()*!]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+/**
+ * The `Content-Disposition` for opening an object. A header value must be
+ * plain ASCII, so `filename=` carries a safe ASCII name and `filename*` carries
+ * the real UTF-8 title. When the title has no extension for its type, the
+ * first known extension is added so the saved file opens on the device.
+ */
+export function contentDisposition(title: string | null, mime: string): string {
+  // Drop control characters (CR/LF included) so nothing can break the header.
+  const name = (title ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  const extensions = extensionsForMime(mime);
+  const existing = extensions.find((extension) => name.toLowerCase().endsWith(extension));
+  const stem = existing ? name.slice(0, -existing.length) : name;
+  const suffix = existing ? name.slice(-existing.length) : (extensions[0] ?? '');
+  const asciiStem = stem
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9 ._-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.\s]+/, '');
+  const fullName = stem.trim() ? `${stem}${suffix}` : `download${suffix}`;
+  return `inline; filename="${asciiStem || 'download'}${suffix}"; filename*=UTF-8''${encodeRfc5987(fullName)}`;
+}
 
 /** Upload shape (a) — the mime types an artifact may carry. */
 export function isArtifactMimeType(mime: string): mime is ArtifactMimeType {
@@ -651,7 +698,7 @@ export class ObjectService {
     if (row.state !== 'ready') return { kind: 'pending' };
     const location = await this.#requireStorage().presignGet(row.key, {
       expiresIn: MEDIA_LINK_EXPIRY_SECONDS,
-      responseContentDisposition: `inline; filename="${(row.title ?? 'download').replaceAll('"', '')}"`,
+      responseContentDisposition: contentDisposition(row.title, row.mime),
       responseContentType: row.mime === RUNNABLE_MIME ? 'text/plain' : row.mime,
     });
     return { kind: 'redirect', location };
