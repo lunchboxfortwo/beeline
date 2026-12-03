@@ -183,7 +183,9 @@ export async function searchInstitutionalHistory(
            AND NOT ${unreadablePrivateHandoffSql('message', '$4', 'false')}
          ORDER BY message.created_at DESC,message.id DESC LIMIT $6
        ), perfect_page AS MATERIALIZED (
-         SELECT count(*)=$6 complete FROM perfect_matches
+         -- With a single search term every match already has maximum coverage.
+         SELECT (SELECT exact_count+stem_count FROM search_query)<=1 OR count(*)=$6 complete
+         FROM perfect_matches
        ), candidates AS MATERIALIZED (
          SELECT message.id,message.room_id,message.created_at,
                 CASE WHEN search_query.exact_count>0 THEN message.search_document END search_document,
