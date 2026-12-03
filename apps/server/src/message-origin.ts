@@ -1,6 +1,7 @@
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { SCHEDULE_SCHEDULER_ID } from '@beeline/api-contract/scheduled-prompts';
 import type { SqlDatabase } from './database.js';
+import { normalizeAgentTranscriptText } from './message-mentions.js';
 import { CommandRefusalError } from './command-refusal.js';
 
 declare const composedBy: unique symbol;
@@ -83,7 +84,7 @@ export async function insertMemberMessage(db: Pick<SqlDatabase, 'query'>, row: {
     `INSERT INTO messages(id,room_id,author_id,text,card,attachments,created_at)
      VALUES($1,$2,$3,$4,$5::jsonb,COALESCE($6::jsonb,'[]'::jsonb),clock_timestamp())
      ${row.ignoreExisting ? 'ON CONFLICT(id) DO NOTHING' : ''}`,
-    [row.id, row.roomId, row.authorId, row.text,
+    [row.id, row.roomId, row.authorId, await normalizeAgentTranscriptText(db, row.roomId, row.authorId, row.text),
       row.card === undefined ? null : JSON.stringify(row.card),
       row.attachments === undefined ? null : JSON.stringify(row.attachments)],
   );

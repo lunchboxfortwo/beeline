@@ -1,3 +1,4 @@
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { createHash } from 'node:crypto';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { AgentCommandInput, CommandRow, PrivateCommandPayload } from './agent-command.js';
@@ -22,21 +23,9 @@ export type PeerReplyWakeOutput =
     }
   | { kind: 'failed'; outputId: string; text: Composed<'system'> };
 
-export type PeerReplyCard = {
-  kind: 'reply';
-  text: string;
-  recipient: {
-    id: string;
-    name: string;
-    handle?: string;
-    kind: 'agent';
-  };
-  placeName?: string;
-};
-
-export type PeerReplyPlan = {
+type PeerReplyPlan = {
   wake: AgentCommandInput & { audienceId: string; allowArchivedOrigin: true };
-  pillCard?: PeerReplyCard;
+  pillCard?: RoomViewMessage['agentCommand'];
 };
 
 /**
@@ -47,27 +36,17 @@ export type PeerReplyPlan = {
 export async function peerReplyBatchFlags(
   db: SqlDatabase,
   items: readonly CommandRow[],
-): Promise<{ suppressCrossRoom: boolean; allowPill: boolean }> {
+) {
   if (items.length <= 1) return { suppressCrossRoom: false, allowPill: true };
   const routes = await Promise.all(items.map((item) => recordedMessageRoute(db, item)));
   const returnRooms = new Set(
     items.map((item, index) => routes[index]!.from.place || item.return_room_id || item.room_id),
   );
-  const senderIds = [...new Set(routes.map((route) => route.from.agent).filter((id): id is string => Boolean(id)))];
-  const agentSenders = senderIds.length
-    ? new Set(
-        (await db.query<{ id: string }>(
-          "SELECT id FROM identities WHERE id=ANY($1::text[]) AND kind='agent'",
-          [senderIds],
-        )).rows.map((row) => row.id),
-      )
-    : new Set<string>();
-  const hasNonAgent = routes.some((route) => !route.from.agent || !agentSenders.has(route.from.agent));
-  const allFromSameAgent = !hasNonAgent && senderIds.length === 1 && returnRooms.size === 1;
-  return {
-    suppressCrossRoom: returnRooms.size > 1,
-    allowPill: allFromSameAgent,
-  };
+  const sender = routes[0]!.from.agent;
+  const suppressCrossRoom = returnRooms.size > 1;
+  const allowPill = !suppressCrossRoom && routes.every(route => route.from.agent === sender) &&
+    Boolean((await db.query("SELECT 1 FROM identities WHERE id=$1 AND kind='agent'", [sender])).rowCount);
+  return { suppressCrossRoom, allowPill };
 }
 
 /**
@@ -78,11 +57,12 @@ export async function peerReplyBatchFlags(
  * reply back to that sender. Failures can also wake senders of legacy orders
  * and repository thread assignments.
  */
-export async function planPeerReplyWake(
+async function planPeerReplyWake(
   db: SqlDatabase,
   item: CommandRow,
   output: PeerReplyWakeOutput,
 ): Promise<PeerReplyPlan | undefined> {
+  const answer = output.kind === 'answer' ? output : undefined;
   const payload = item.private_payload;
   const isCornerObjective = item.reason === 'corner_objective';
   const isMessageRequest = (item.reason === 'message' || isCornerObjective) && payload?.kind === 'message';
@@ -106,25 +86,17 @@ export async function planPeerReplyWake(
   ) {
     return undefined;
   }
-  if (output.kind === 'answer' && output.suppressCrossRoom && sender.place !== item.room_id) {
+  if (answer?.suppressCrossRoom && sender.place !== item.room_id) {
     return undefined;
   }
-  const handles = output.kind === 'answer' ? [...typedMentionHandles(output.text)] : [];
-  const channelTag = handles.some(isChannelMentionToken);
-  const lowerHandles = handles.map((handle) => handle.toLowerCase());
-  const batchIds = [
-    ...new Set([item.id, ...(output.kind === 'answer' ? (output.batchCommandIds ?? []) : [])]),
-  ];
-  const invocationId = output.kind === 'answer' ? (output.invocationId ?? null) : null;
+  const handles = [...typedMentionHandles(answer?.text ?? '')].map(handle => handle.toLowerCase());
   const eligible = (await db.query<{
-    ok: boolean;
     sender_name: string | null;
     sender_handle: string | null;
     destination_name: string | null;
     human_tagged: boolean;
   }>(
-    `SELECT true ok,
-       NULLIF(sender.name,'') sender_name,
+    `SELECT NULLIF(sender.name,'') sender_name,
        beeline_room_handle(sender.id,origin.id) sender_handle,
        CASE WHEN destination.id<>origin.id THEN NULLIF(destination.name,'') END destination_name,
        EXISTS(
@@ -181,25 +153,19 @@ export async function planPeerReplyWake(
            )
        )
      LIMIT 1`,
-    [item.room_id, sender.place, sender.agent, batchIds, item.id, invocationId,
-      isCornerObjective && output.kind === 'answer', lowerHandles],
+    [item.room_id, sender.place, sender.agent, [item.id, ...(answer?.batchCommandIds ?? [])], item.id, answer?.invocationId ?? null,
+      isCornerObjective && Boolean(answer), handles],
   )).rows[0];
   if (!eligible) return undefined;
-  const tagsHuman = channelTag || Boolean(eligible.human_tagged);
-  if (output.kind === 'answer' && payload?.reportStatus === 'blocked' && tagsHuman) {
+  const tagsHuman = eligible.human_tagged || handles.some(isChannelMentionToken);
+  if (answer && payload?.reportStatus === 'blocked' && tagsHuman) {
     return undefined;
   }
   if (output.kind === 'failed') await ensureSystemIdentity(db);
-  const from = {
-    agent: output.kind === 'failed' ? SYSTEM_AUTHOR_ID : item.agent_id,
-    place: item.room_id,
-  };
   const voice = output.kind === 'failed'
     ? { authorId: SYSTEM_AUTHOR_ID, text: output.text }
     : { authorId: item.agent_id, text: modelText(output.text || '(shared attachments)') };
-  const attachments = output.kind === 'answer' && output.attachments?.length
-    ? [...output.attachments]
-    : undefined;
+  const attachments = answer?.attachments;
   const wake: PeerReplyPlan['wake'] = {
     id: createHash('sha256')
       .update(`peer-reply:${sender.place}:${sender.agent}:${output.outputId}`)
@@ -214,16 +180,16 @@ export async function planPeerReplyWake(
     privatePayload: {
       kind: 'reply',
       ...voice,
-      route: { from, to: sender },
+      route: { from: { agent: voice.authorId, place: item.room_id }, to: sender },
       inReplyTo: item.id,
       fromRoomId: item.room_id,
-      returnIdentityId: from.agent,
-      ...(attachments ? { attachments } : {}),
+      returnIdentityId: voice.authorId,
+      ...(attachments?.length ? { attachments: [...attachments] } : {}),
     },
   };
-  const pillCard: PeerReplyCard | undefined =
-    output.kind === 'answer' &&
-    output.allowPill !== false &&
+  const pillCard: RoomViewMessage['agentCommand'] =
+    answer &&
+    answer.allowPill !== false &&
     !tagsHuman &&
     !attachments?.length &&
     Boolean(output.text.trim())
@@ -239,7 +205,27 @@ export async function planPeerReplyWake(
           ...(eligible.destination_name ? { placeName: eligible.destination_name } : {}),
         }
       : undefined;
-  return { wake, ...(pillCard ? { pillCard } : {}) };
+  return { wake, pillCard };
+}
+
+/** Plan the card from the exact text being inserted. Batched turns share the stored reply. */
+export function peerReplyPublication(db: SqlDatabase, item: CommandRow, output: PeerReplyWakeOutput, allowCard: boolean) {
+  let plan: PeerReplyPlan | undefined;
+  return {
+    async card(text: string, outputId: string) {
+      if (output.kind === 'answer') output = { ...output, text };
+      plan = await planPeerReplyWake(db, item, { ...output, outputId });
+      return allowCard ? plan?.pillCard : undefined;
+    },
+    async wake(outputId?: string) {
+      if (!outputId) return plan?.wake;
+      if (output.kind === 'answer') {
+        const { rows } = await db.query<{ text: string }>('SELECT text FROM messages WHERE id=$1', [outputId]);
+        output = { ...output, text: rows[0]!.text };
+      }
+      return peerReplyWakeInput(db, item, { ...output, outputId });
+    },
+  };
 }
 
 /**
@@ -250,6 +236,6 @@ export async function peerReplyWakeInput(
   db: SqlDatabase,
   item: CommandRow,
   output: PeerReplyWakeOutput,
-): Promise<(AgentCommandInput & { audienceId: string; allowArchivedOrigin: true }) | undefined> {
+) {
   return (await planPeerReplyWake(db, item, output))?.wake;
 }

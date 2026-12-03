@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasChannelMention, hasSystemReportMention, isChannelMentionToken, stripMentionHandles, typedMentionHandles } from './message-mentions.js';
+import { normalizeAgentIdMentions, hasChannelMention, hasSystemReportMention, isChannelMentionToken, stripMentionHandles, typedMentionHandles } from './message-mentions.js';
 
 describe('typedMentionHandles', () => {
   it('does not turn forwarded quote text into a fresh mention', () => {
@@ -87,4 +87,21 @@ it('drops the active tag and keeps the same handle inside straight or curly quot
     .toBe('Here is the exact quote: "@captain approved it".');
   expect(stripMentionHandles('@captain Here is the exact quote: “@captain approved it”.', ['captain']))
     .toBe('Here is the exact quote: “@captain approved it”.');
+});
+
+it('normalizes only live ID tokens, preserving existing handles and punctuation', () => {
+  const key = 'abcdef012345';
+  const member = { id: key.padEnd(64,'0'), name: 'Ruby', handle: 'ruby' };
+  const examples = ['`@' + key + '`', '"@' + key + '"', '> @' + key, '```\n@' + key + '\n```',
+    'FORWARDED FROM #chat · @' + key].join('\n\n');
+  expect(normalizeAgentIdMentions(`Bonjour @${key}, cc @${member.id}.\n\n${examples}`, [member]))
+    .toBe(`Bonjour @ruby, cc @ruby.\n\n${examples}`);
+  const other = { id: key.padEnd(64,'1'), name: 'Peer', handle: 'peer' };
+  expect(normalizeAgentIdMentions(`Hi @${key}, cc @${other.id}`,[member, other])).toBe('Hi, cc @peer');
+  expect(normalizeAgentIdMentions(`cc @${key} and @deadbeef1234`,[member, { ...other, handle: key.toUpperCase() }]))
+    .toBe(`cc @${key} and @deadbeef1234`);
+  for (const handle of [null, 'channel', 'SYSTEM', 'Review', 'play-review', 'scheduler', 'Peer']) {
+    expect(normalizeAgentIdMentions(`Hi @${member.id}.`,[{ ...member, handle }, other])).toBe('Hi Ruby.');
+  }
+  expect(normalizeAgentIdMentions(`Hi @${key} there`,[{ ...member, name: '', handle: null }])).toBe('Hi there');
 });

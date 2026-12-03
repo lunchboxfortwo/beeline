@@ -177,7 +177,7 @@ const scope16 = fixtureScope16();
     const text = m23_renderMention({ id: scope16.routing.messageId, room_id: scope16.routing.roomId, memberId: scope16.routing.memberId,
       room_name: scope16.routing.roomName, author_name: scope16.routing.fromName, author_handle: scope16.routing.fromHandle, text: 'x'.repeat(30000) });
     m23_expect(text).toBe([
-      'From: Ruby in #Design',
+      'From: @ruby_2 in #Design',
       'messageId: message-id',
       'Reply needed: true',
       'text: ' + 'x'.repeat(30000),

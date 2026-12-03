@@ -1,4 +1,4 @@
-import { agentMessageText, subscriptionActionPrompt, type AgentCommand, type SystemEvent } from '@beeline/api-contract/daemon';
+import { agentMessageText, subscriptionActionPrompt, type AgentCommand, type DaemonOperationMap, type SystemEvent } from '@beeline/api-contract/daemon';
 import { parseGrantDecisionLine } from '@beeline/api-contract/agent-grants';
 import { SCHEDULE_RAN_VERB, SCHEDULE_SCHEDULER_NAME } from '@beeline/api-contract/scheduled-prompts';
 import { existsSync } from 'node:fs';
@@ -7,6 +7,8 @@ import { escapeAntigravitySlashCommands, isAntigravityAcpHarness } from './antig
 import { attachmentMarkerLines } from './attachment-delivery.js';
 import { threadRolePrompt } from './thread-role-prompt.js';
 import { renderMemberTasks, renderMemberThreads, type OpenCornerRow, type OpenTaskRow, type PromptSurface } from './prompt-assembly.js';
+
+type PromptItem = Pick<AgentCommand['source'], 'type' | 'body' | 'systemEvent'>;
 
 /**
  * Whether this principal may start a turn. Agents are server-validated Room members
@@ -28,11 +30,7 @@ import { renderMemberTasks, renderMemberThreads, type OpenCornerRow, type OpenTa
  *  item exists BECAUSE the server routed it to this agent, so the item IS the
  *  address; asking the line to name the reader again only invites the two to
  *  disagree. */
-export function isScheduledPrompt(item: {
-  type: string;
-  body: string;
-  systemEvent?: SystemEvent;
-}): boolean {
+export function isScheduledPrompt(item: PromptItem): boolean {
   if (item.type !== 'system') return false;
   if (item.systemEvent?.kind) return item.systemEvent.kind === 'schedule-ran';
   // One release of fallback: a line written before the server stamped kinds
@@ -41,6 +39,8 @@ export function isScheduledPrompt(item: {
   return item.systemEvent?.verb === SCHEDULE_RAN_VERB;
 }
 
+
+type Roster = DaemonOperationMap['getWorkspaceRoster']['output']['members'];
 
 /**
  * Who the harness is told an inbox item is from.
@@ -52,18 +52,16 @@ export function isScheduledPrompt(item: {
  * out addressed to a truncated public key instead of a name.
  */
 export function inboxItemAuthorName(
-  item: {
-    type: string;
-    authorId: string;
-    body: string;
-    systemEvent?: SystemEvent;
-  },
-  names: ReadonlyMap<string, string>,
+  item: PromptItem & Pick<AgentCommand['source'], 'authorId' | 'authorHandle' | 'authorName'>,
+  names?: ReadonlyMap<string, string>,
+  roster?: Roster,
 ): string {
   if (isScheduledPrompt(item)) return SCHEDULE_SCHEDULER_NAME;
   const subject = item.systemEvent?.subject;
   if (item.type === 'system' && subject?.name) return subject.name;
-  return names.get(item.authorId) ?? item.authorId.slice(0, 12);
+  if (item.authorHandle) return `@${item.authorHandle}`;
+  return item.authorName || roster?.find(member => member.identityId === item.authorId)?.name ||
+    names?.get(item.authorId) || 'Someone';
 }
 
 
@@ -71,11 +69,7 @@ export function inboxItemAuthorName(
  *  itself (the event's consequence), otherwise the row's text. An event line's
  *  own sentence already carries the fact — `Ada joined Beeline Welcome` names
  *  the newcomer — so it is shown as written rather than restated. */
-export function inboxItemPromptBody(item: {
-  type: string;
-  body: string;
-  systemEvent?: SystemEvent;
-}): string {
+export function inboxItemPromptBody(item: PromptItem): string {
   if (item.systemEvent?.kind === 'subscription-fired') return subscriptionActionPrompt(item.systemEvent);
   return isScheduledPrompt(item) ? (item.systemEvent?.consequence ?? item.body) : item.body;
 }
@@ -168,7 +162,8 @@ function contextRenderer(agentCommand?: string): (text: string) => string {
  * only new messages and a changed brief or member list).
  */
 function itemPromptContext(item: AgentCommand, options: {
-  names: ReadonlyMap<string, string>;
+  names?: ReadonlyMap<string, string>;
+  roster?: Roster;
   agentCommand?: string;
   /** Setup steps that failed or were skipped when this session started. */
   notes?: readonly string[];
@@ -184,7 +179,7 @@ function itemPromptContext(item: AgentCommand, options: {
   batched?: boolean;
 }): string {
   const source = item.source;
-  const author = inboxItemAuthorName(source, options.names);
+  const author = inboxItemAuthorName(source, options.names, options.roster);
   const body = source.systemEvent && RESUME_KINDS.has(source.systemEvent.kind ?? '')
     ? resumePrompt(source) : inboxItemPromptBody(source);
   const renderContext = contextRenderer(options.agentCommand);
@@ -195,8 +190,8 @@ function itemPromptContext(item: AgentCommand, options: {
     source.type === 'message' && !source.agentAuthor && !source.systemEvent;
   const text = (humanMessage ? body.trim() : renderContext(body.trim())) || '(shared attachments)';
   const from = item.from ?? { agent: source.authorId, place: item.roomId };
-  const place = from.place === item.roomId ? item.roomName ?? options.names.get(item.roomId) ?? item.roomId
-    : (from.place === item.returnRoomId ? item.returnRoomName : undefined) ?? options.names.get(from.place) ?? from.place;
+  const place = from.place === item.roomId ? item.roomName ?? options.names?.get(item.roomId) ?? item.roomId
+    : (from.place === item.returnRoomId ? item.returnRoomName : undefined) ?? options.names?.get(from.place) ?? from.place;
   const context = options.fresh ? source.conversationWindow ?? source.conversationContext : source.conversationContext;
   const wake = source.systemEvent?.kind === 'joined' && !source.attachments?.length && !source.replyToMessageId && !source.systemEvent.subscriptionId
     ? `text: ${text}`
@@ -267,7 +262,7 @@ export function offlineBatchPrompt(items: readonly AgentCommand[], options: Para
   return [
     ...framing.map(renderContext),
     ...visible.map((item, index) => itemPromptContext(item, {
-      names: options.names, agentCommand: options.agentCommand, fresh: index === 0 && options.fresh, batched: true,
+      names: options.names, roster: options.roster, agentCommand: options.agentCommand, fresh: index === 0 && options.fresh, batched: true,
     })),
     ...(asks ? [renderContext(asks)] : []),
   ].join('\n\n');

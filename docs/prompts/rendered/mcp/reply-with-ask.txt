@@ -43,7 +43,7 @@ Agent tools:
     "agent": "ruby",
     "place": "33333333-3333-4333-8333-333333333333"
   },
-  "fromName": "Ruby",
+  "fromName": "@ruby",
   "placeName": "widget",
   "reason": "reply",
   "kind": "reply",
@@ -58,5 +58,5 @@ Agent tools:
   "institutionalContext": "",
   "attachments": [],
   "createdAt": "2026-11-17T00:00:00.000Z",
-  "next": "From: Ruby in #widget\ncommandId: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\nReply needed: true\ntext: The count is 12 widgets. Should I use the small batch? Options: Small batch; Full batch.\nReply(id: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, text: ...) with your reply"
+  "next": "From: @ruby in #widget\ncommandId: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\nReply needed: true\ntext: The count is 12 widgets. Should I use the small batch? Options: Small batch; Full batch.\nReply(id: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, text: ...) with your reply"
 }
