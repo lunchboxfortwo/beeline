@@ -6,7 +6,7 @@ import { TurnProgressLine, TurnSettledLine } from './TurnProgressLine';
 vi.mock('tamagui', () => ({ XStack: 'XStack', YStack: 'YStack', ListItem: 'ListItem', ScrollView: 'ScrollView' }));
 vi.mock('@/ui/grammar', () => ({ useStep: () => () => 8, T: (props: any) => React.createElement('T', props), Spinner: 'Spinner', Glyph: 'Glyph' }));
 vi.mock('lucide-react-native', () => ({ AudioLines: 'AudioLines' }));
-vi.mock('./TurnLineFrame', () => ({ TurnLineBar: (props: any) => React.createElement('Bar', props), TurnBandSlot: 'Slot' }));
+vi.mock('./TurnLineFrame', () => ({ TurnLineBar: (props: any) => React.createElement('Bar', props) }));
 
 vi.mock('./IdentityMark', () => ({ IdentityMark: 'IdentityMark' }));
 vi.mock('./Button', () => ({ Button: 'Button' }));

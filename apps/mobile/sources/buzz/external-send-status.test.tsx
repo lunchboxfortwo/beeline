@@ -12,7 +12,7 @@ vi.mock('react-native', () => ({ Text: 'Text', View: 'View' }));
 vi.mock('tamagui', () => ({ XStack: 'XStack', YStack: 'YStack' }));
 vi.mock('@/ui/grammar', () => ({ T: 'Text', Spinner: 'Spinner', Glyph: 'Glyph' }));
 vi.mock('lucide-react-native', () => ({ AudioLines: 'AudioLines' }));
-vi.mock('@/components/buzz/TurnLineFrame', () => ({ TurnLineBar: 'Bar', TurnBandSlot: 'Slot' }));
+vi.mock('@/components/buzz/TurnLineFrame', () => ({ TurnLineBar: 'Bar' }));
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: 'IdentityMark' }));
 const current = vi.hoisted(() => ({ theme: 'obsidian' as 'obsidian' | 'bone' }));
 import { TurnProgressLine } from '@/components/buzz/TurnProgressLine';

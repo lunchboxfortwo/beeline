@@ -38,8 +38,6 @@ export const DESIGN_ALLOWLIST: Readonly<Record<DesignRule, Readonly<Record<strin
     'ui/screens/viewers/BrowserChrome.tsx': 'Captain explicitly requires the pre-4234 browser card preview height of 218px (brief revision 3).',
     'components/buzz/SettingsRow.tsx':
       'Owner-approved subtitle row metrics: 14 above and below, 2 between title and subtitle, so two lines of text clear both hairlines.',
-    'buzz/room-bottom-chrome.ts':
-      'The status canvas covers the remaining 9px of the existing 42px ink-and-air budget; this paint extent preserves the label position and seals scrolled text out of the band.',
   },
   radius: {},
   shadow: {

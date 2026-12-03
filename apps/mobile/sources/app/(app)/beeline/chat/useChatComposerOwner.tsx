@@ -184,7 +184,6 @@ export function useChatComposerOwner({
     const next = typeof update === 'function' ? update(current.replyTarget) : update;
     if (next !== current.replyTarget) composerDraft.setExtras({ ...current, replyTarget: next });
   }, [composerDraft]);
-  const [turnChromeTopInset, setTurnChromeTopInset] = useState(0);
   const [sending, setSending] = useState(false);
   const [cornerProposalAction, setCornerProposalAction] = useState<{
     messageId: string;
@@ -523,7 +522,7 @@ export function useChatComposerOwner({
     composerInput, composerDraft, setInputText, replaceInputText, insertedStarterRef,
     setInputSelection, setComposerHeight, setHighlightedMentionIndex, setDismissedMentionKey,
     setHighlightedSlashVerbIndex, desktopDeliveryState, replyTarget, setReplyTarget,
-    turnChromeTopInset, setTurnChromeTopInset, sending, pendingAttachments, pendingAttachmentsRef,
+    sending, pendingAttachments, pendingAttachmentsRef,
     replacePendingAttachments, attachmentUploader, attachmentPickerVisible,
     setAttachmentPickerVisible, native, interactiveDismiss, keyboardOffset, keyboardOpen,
     composerBottomInset, messageActionsTarget, setMessageActionsTarget, reportToast,

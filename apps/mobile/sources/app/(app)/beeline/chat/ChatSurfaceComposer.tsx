@@ -9,7 +9,6 @@ import { type ChannelSuggestion } from '@/buzz/channel-suggestions';
 import { CORNER_LABEL, ROOM_LABEL } from '@/buzz/vocabulary';
 import { type ComposerAckPresentation } from '@/buzz/room-indicators';
 import { TURN_LINE_BOX_HEIGHT } from '@/buzz/room-bottom-chrome';
-import { TurnBandSlot } from '@/components/buzz/TurnProgressLine';
 import { desktopComposerKeyAction } from '@/buzz/desktop-workbench-state';
 import { resolveAgentDisplayIdentity } from '@/buzz/agent-display';
 import { type RepoCandidate } from '@/buzz/room-repo-picker';
@@ -34,7 +33,6 @@ import type { ChatComposerCommandController } from './ChatComposerPane';
 type Props = {
   commandController: ChatComposerCommandController;
   desktopExperience: boolean;
-  setTurnChromeTopInset: React.Dispatch<React.SetStateAction<number>>;
   composerAck: ComposerAckPresentation | null;
   stoppingThisTurn: boolean;
   handleStopTurn: (stop: { agentPubkey: string; requestId: string; }) => Promise<boolean>;
@@ -119,7 +117,6 @@ type Props = {
 export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
   commandController,
   desktopExperience,
-  setTurnChromeTopInset,
   composerAck,
   stoppingThisTurn,
   handleStopTurn,
@@ -225,8 +222,8 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
   const speakingName = callVoice?.call && callVoice.speaker
     ? callVoice.agents.find(agent => agent.pubkey === callVoice.speaker)?.name ?? 'Agent' : null;
   const mentionPlace = isCorner ? 'this thread' : !isDirectMessage && roomName ? `#${roomName}` : undefined;
-  // Keep the hanging line and every gap around the field above the scrolling
-  // transcript, on the same opaque canvas (`buzz/room-bottom-chrome.ts`).
+  // Keep the in-flow status band and every gap around the field above the
+  // scrolling transcript, on the same opaque canvas (`buzz/room-bottom-chrome.ts`).
   // On the phone, a tall @, # or / list can need more height than the keyboard
   // leaves. The chrome and the composer row may shrink (React Native items do
   // not by default); only the list's scroll inside them gives up height, so the
@@ -249,34 +246,6 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                 alignSelf={desktopExperience ? 'center' : undefined}
                 testID="room-bottom-chrome"
               >
-                {/* Phone turn chrome overlays the fixed transcript tail.
-                Its canvas fits below the whole newest row, including reactions;
-                the label balances against the composer's field border rather
-                than the stack edge. Desktop reserves a row below. */}
-                {!desktopExperience && (
-                  <TurnBandSlot testID="hanging-turn-chrome" onTopInset={setTurnChromeTopInset}>
-                    {composerAck ? (
-                      <TurnProgressLine
-                        agents={composerAck.agents}
-                        onStopAgent={handleStopTurn}
-                        label={speakingName ? `${speakingName} speaking` : composerAck.label}
-                        speaking={!!speakingName}
-                        live={composerAck.live}
-                        startedAt={composerAck.startedAt}
-                        received={composerAck.received}
-                        stopping={stoppingThisTurn}
-                        onStop={
-                          composerAck.stop
-                            ? () => void handleStopTurn(composerAck.stop!)
-                            : undefined
-                        }
-                        testID="turn-progress-line"
-                      />
-                    ) : speakingName ? (
-                      <TurnProgressLine label={`${speakingName} speaking`} speaking testID="turn-speaking-line" />
-                    ) : null}
-                  </TurnBandSlot>
-                )}
                 {/* No pinned corner line lives here. A Room holds many corners at
                 once, so one line above the composer could only ever name one of
                 them, and it sat between the reader and the field they were
@@ -416,48 +385,47 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                         />
                       </YStack>
                     ))}
-                    {desktopExperience ? (
-                      <XStack
-                        alignItems="center"
-                        height={TURN_LINE_BOX_HEIGHT}
-                        flexShrink={0}
-                        accessibilityLiveRegion="polite"
-                        testID="desktop-message-status"
-                      >
-                        {desktopDeliveryState === 'sending' ? (
-                          <T v="code" color="secondary" paddingHorizontal="4">SENDING…</T>
-                        ) : null}
-                        <YStack flex={1} minWidth={0} justifyContent="center">
-                        {composerAck ? (
-                          <TurnProgressLine
-                            inset={false}
-                            agents={composerAck.agents}
-                            onStopAgent={handleStopTurn}
-                            label={speakingName ? `${speakingName} speaking` : composerAck.label}
-                            speaking={!!speakingName}
-                            live={composerAck.live}
-                            startedAt={composerAck.startedAt}
-                            received={composerAck.received}
-                            stopping={stoppingThisTurn}
-                            onStop={
-                              composerAck.stop
-                                ? () => void handleStopTurn(composerAck.stop!)
-                                : undefined
-                            }
-                            testID="turn-progress-line"
-                          />
-                        ) : speakingName ? (
-                          <TurnProgressLine inset={false} label={`${speakingName} speaking`} speaking testID="turn-speaking-line" />
-                        ) : desktopDeliveryState && desktopDeliveryState !== 'sending' ? (
-                          <T v="code" color={desktopDeliveryState === 'failed' ? 'removed' : 'secondary'} paddingHorizontal="4">
-                            {desktopDeliveryState === 'delivered'
-                              ? 'DELIVERED'
-                              : 'Message failed · retry from the message'}
-                          </T>
-                        ) : null}
-                        </YStack>
-                      </XStack>
-                    ) : null}
+                    <XStack
+                      alignItems="center"
+                      height={TURN_LINE_BOX_HEIGHT}
+                      flexShrink={0}
+                      overflow="visible"
+                      accessibilityLiveRegion="polite"
+                      testID="turn-status-band"
+                    >
+                      {desktopExperience && desktopDeliveryState === 'sending' ? (
+                        <T v="code" color="secondary" paddingHorizontal="4">SENDING…</T>
+                      ) : null}
+                      <YStack flex={1} minWidth={0} justifyContent="center">
+                      {composerAck ? (
+                        <TurnProgressLine
+                          inset={false}
+                          agents={composerAck.agents}
+                          onStopAgent={handleStopTurn}
+                          label={speakingName ? `${speakingName} speaking` : composerAck.label}
+                          speaking={!!speakingName}
+                          live={composerAck.live}
+                          startedAt={composerAck.startedAt}
+                          received={composerAck.received}
+                          stopping={stoppingThisTurn}
+                          onStop={
+                            composerAck.stop
+                              ? () => void handleStopTurn(composerAck.stop!)
+                              : undefined
+                          }
+                          testID="turn-progress-line"
+                        />
+                      ) : speakingName ? (
+                        <TurnProgressLine inset={false} label={`${speakingName} speaking`} speaking testID="turn-speaking-line" />
+                      ) : desktopExperience && desktopDeliveryState && desktopDeliveryState !== 'sending' ? (
+                        <T v="code" color={desktopDeliveryState === 'failed' ? 'removed' : 'secondary'} paddingHorizontal="4">
+                          {desktopDeliveryState === 'delivered'
+                            ? 'DELIVERED'
+                            : 'Message failed · retry from the message'}
+                        </T>
+                      ) : null}
+                      </YStack>
+                    </XStack>
                     <ConversationComposer
                       isDirectMessage={isDirectMessage}
                       placeholder={composerPlaceholder}

@@ -489,12 +489,9 @@
       "default"
     ],
     "components/buzz/TurnLineFrame.tsx": [
-      "COVERAGE",
-      "TurnBandSlot",
       "TurnLineBar"
     ],
     "components/buzz/TurnProgressLine.tsx": [
-      "TurnBandSlot",
       "TurnProgressLine",
       "TurnProgressLineBody",
       "TurnSettledLine",

@@ -10,7 +10,7 @@ vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('tamagui', () => ({ XStack: 'XStack', YStack: 'YStack' }));
 vi.mock('@/ui/grammar', () => ({ T: 'T', Motion: 'Motion' }));
 vi.mock('./chat-surface-values', () => ({ COMPOSER_MIN_HEIGHT: 26, COMPOSER_MAX_HEIGHT: 120 }));
-vi.mock('@/components/buzz/TurnProgressLine', () => ({ TurnBandSlot: () => null, TurnSettledLine: () => null, TurnProgressLine: () => null }));
+vi.mock('@/components/buzz/TurnProgressLine', () => ({ TurnSettledLine: () => null, TurnProgressLine: (props: any) => React.createElement('TurnProgressLine', props) }));
 vi.mock('@/components/buzz/MentionSuggestionMenu', () => ({
   ChannelSuggestionMenu: () => null,
   MentionSuggestionMenu: (props: any) => React.createElement('MentionMenu', props),
@@ -253,26 +253,34 @@ it.each([
   expect(renderer!.root.findByType('MentionMenu').props.place).toBe(expectedPlace);
 });
 
-it('reserves the same desktop row for delivery, working and settled status', () => {
+it.each([false, true])('reserves the same fixed-height in-flow status row across idle, delivery, working, speaking, and settled states (desktop=%s)', (desktopExperience) => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const props = {
-    commandController: {}, desktopExperience: true, pendingAttachments: [],
+    commandController: {}, desktopExperience, pendingAttachments: [],
     pendingAttachmentsRef: { current: [] }, composerTagHandles: new Set(), insertedStarterRef: { current: null },
-    voice: {}, composerRoom: { hasAgentMembers: false, canSend: true }, composerInputRevisionRef: { current: 0 },
+    voice: {}, composerRoom: { hasAgentMembers: true, canSend: true }, composerInputRevisionRef: { current: 0 },
     composerHeight: 26, setComposerHeight: () => undefined, inputText: '', inputTextRef: { current: '' },
   } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceComposer {...props} />); });
-  const slot = () => renderer!.root.findByProps({ testID: 'desktop-message-status' });
+  const slot = () => renderer!.root.findByProps({ testID: 'turn-status-band' });
   const height = slot().props.height;
   expect(height).toBeGreaterThan(0);
+  expect(slot().props.overflow).toBe('visible');
   for (const status of [
     { desktopDeliveryState: 'sending' },
     { desktopDeliveryState: 'delivered' },
     { composerAck: { label: 'working', live: true } },
-    { settledTurn: { line: 'finished' } },
+    { composerAck: { label: 'finished', live: false } },
     {},
   ] as Partial<Props>[]) {
     act(() => renderer!.update(<ChatSurfaceComposer {...props} {...status} />));
     expect(slot().props.height).toBe(height);
     expect(slot().props.flexShrink).toBe(0);
+    if (status.composerAck) {
+      expect(renderer!.root.findByType('TurnProgressLine').props.inset).toBe(false);
+    }
   }
+  // Read-only direct messages omit the status band.
+  act(() => renderer!.update(<ChatSurfaceComposer {...props} isReadOnlyDirectMessage readOnlyFooterInset={{ paddingBottom: 8 }} />));
+  expect(renderer!.root.findAllByProps({ testID: 'turn-status-band' })).toHaveLength(0);
 });

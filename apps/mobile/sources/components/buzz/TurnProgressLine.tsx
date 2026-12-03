@@ -8,9 +8,7 @@ import { Button } from './Button';
 import type { ComposerWorkingAgent } from '@/buzz/room-indicators';
 import { TURN_LINE_ROW_MIN_HEIGHT } from '@/buzz/room-bottom-chrome';
 import { SPINNER_STEP_MS, elapsedSeconds, formatWorkingCounter } from '@/buzz/turn-clock';
-import { TurnBandSlot, TurnLineBar } from './TurnLineFrame';
-
-export { TurnBandSlot };
+import { TurnLineBar } from './TurnLineFrame';
 
 /** The stop word sits in the row's own height; hit slop makes up the 44pt target. */
 export const STOP_HIT_SLOP = (44 - TURN_LINE_ROW_MIN_HEIGHT) / 2;

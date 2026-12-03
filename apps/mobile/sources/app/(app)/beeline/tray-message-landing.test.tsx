@@ -14,7 +14,7 @@ vi.mock('react-native-gesture-handler', async () => (await import('@/ui/screens/
 vi.mock('@/buzz/activity-timeline', () => ({ buildTurnActivity: vi.fn() }));
 vi.mock('@/components/buzz/ConversationComposer', () => ({ COMPOSER_MAX_INPUT_HEIGHT: 100, COMPOSER_SINGLE_LINE_INPUT_HEIGHT: 40 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
-vi.mock('@/buzz/room-bottom-chrome', () => ({ PHONE_TRANSCRIPT_TAIL_PADDING: 40 }));
+vi.mock('@/buzz/room-bottom-chrome', () => ({ TRANSCRIPT_TAIL_PADDING: 8 }));
 
 it.each([
   { label: 'routed request', source: { roomId: 'origin', messageId: 'earlier-request', label: '#beeline' } },

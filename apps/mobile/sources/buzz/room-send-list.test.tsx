@@ -90,7 +90,7 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 
 import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/RecyclerViewManager';
 import { useRecyclerViewController } from '@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController';
-import { PHONE_TRANSCRIPT_TAIL_PADDING } from './room-bottom-chrome';
+import { TRANSCRIPT_TAIL_PADDING } from './room-bottom-chrome';
 import { ChatSurfaceTranscript } from '../app/(app)/beeline/chat/ChatSurfaceTranscript';
 import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
 import { useTranscriptRowState } from './transcript-row-identity';
@@ -147,7 +147,7 @@ it.each([600, 1600])('follows arrivals only within the effective bottom boundary
   const store = createRoomTranscriptStore();
   store.projectTranscriptRows([message('tail')]);
   let held = false;
-  const view = (headAligned: boolean) => <RoomSendList store={store} isLandingHeld={() => held} headAligned={headAligned} keyboardPinThreshold={8} tailPadding={PHONE_TRANSCRIPT_TAIL_PADDING} ListFooterComponent={<footer />} renderItem={() => null} />;
+  const view = (headAligned: boolean) => <RoomSendList store={store} isLandingHeld={() => held} headAligned={headAligned} keyboardPinThreshold={8} tailPadding={TRANSCRIPT_TAIL_PADDING} ListFooterComponent={<footer />} renderItem={() => null} />;
   act(() => { renderer = create(view(false)); });
   const list = () => renderer!.root.findByType('flash-list' as never);
   act(() => list().props.onLayout({ nativeEvent: { layout: { height } } }));
@@ -178,7 +178,7 @@ it.each([600, 1600])('follows arrivals only within the effective bottom boundary
     manager.props = { ...manager.props, maintainVisibleContentPosition: config };
     act(() => detector.update(<BoundDetection />));
     for (const distance of [7, 12, 100]) {
-      offset = rowsHeight + 36 + 80 - (height - inset) - distance;
+      offset = rowsHeight + TRANSCRIPT_TAIL_PADDING + 80 - (height - inset) - distance;
       checkBounds();
       manager.props = { ...manager.props, data: [...manager.props.data, 'arrival'] };
       act(() => detector.update(<BoundDetection />));
@@ -188,7 +188,7 @@ it.each([600, 1600])('follows arrivals only within the effective bottom boundary
     }
   }
   // Taking a landing between the arrival and the queued animation frame cancels follow.
-  offset = rowsHeight + 116 - height;
+  offset = rowsHeight + TRANSCRIPT_TAIL_PADDING + 80 - height;
   checkBounds();
   manager.props = { ...manager.props, data: [...manager.props.data, 'while-landing'] };
   act(() => detector.update(<BoundDetection />));
@@ -197,7 +197,7 @@ it.each([600, 1600])('follows arrivals only within the effective bottom boundary
   expect(scrollToEnd).not.toHaveBeenCalled();
   rowsHeight = 200;
   const margin = RecyclerViewManager.prototype.getAdjustmentMargin.call(manager as never);
-  expect(rowsHeight + margin + 36 + 80).toBe(height);
+  expect(rowsHeight + margin + TRANSCRIPT_TAIL_PADDING + 80).toBe(height);
   act(() => detector.unmount());
   act(() => renderer!.update(view(true)));
   expect(list().props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(false);
@@ -418,4 +418,163 @@ it('sets initialScrollToEnd on RoomSendList for chat/thread tails and disables i
   expect(renderer!.root.findByType('flash-list' as never).props.maintainVisibleContentPosition.initialScrollToEnd).toBe(true);
   act(() => { renderer!.update(<RoomSendList store={store} landing={{ kind: 'message', id: 'a' }} renderItem={() => null} />); });
   expect(renderer!.root.findByType('flash-list' as never).props.maintainVisibleContentPosition.initialScrollToEnd).toBe(false);
+});
+
+it('keeps FlashList unrendered and prop objects stable when unread controls update', () => {
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('tail')]);
+  const baseProps = {
+    desktopTranscript: false,
+    desktopExperience: false,
+    isArchived: false,
+    transcriptStore: store,
+    hasTranscriptMessages: true,
+    renderItem: () => null,
+    starPrompt: {},
+    scrollController: { isLanding: () => false, isHoldingLanding: () => false },
+    phoneListHeightRef: { current: 0 },
+    newMessageBadgeCount: 0,
+    newestJumpDiscShown: false,
+  } as unknown as React.ComponentProps<typeof ChatSurfaceTranscript>;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...baseProps} />); });
+  const initialList = renderer!.root.findByType('flash-list' as never);
+  const initialContainer = initialList.props.contentContainerStyle;
+  const initialMvcp = initialList.props.maintainVisibleContentPosition;
+  const rendersBefore = flashMock.renders;
+
+  act(() => { renderer!.update(<ChatSurfaceTranscript {...baseProps} newMessageBadgeCount={3} newestJumpDiscShown />); });
+  act(() => { renderer!.update(<ChatSurfaceTranscript {...baseProps} newMessageBadgeCount={0} newestJumpDiscShown={false} />); });
+
+  const afterList = renderer!.root.findByType('flash-list' as never);
+  expect(flashMock.renders).toBe(rendersBefore);
+  expect(afterList.props.contentContainerStyle).toBe(initialContainer);
+  expect(afterList.props.maintainVisibleContentPosition).toBe(initialMvcp);
+});
+
+it.each([
+  { name: 'normal newest message', lastHeight: 80 },
+  { name: 'tall newest message exceeding effective viewport', lastHeight: 420 },
+])('scrollToEnd lands at the true bottom with keyboard inset for a $name without dipping short', async ({ lastHeight }) => {
+  vi.useFakeTimers();
+  const data = Array.from({ length: 50 }, (_, i) => `m-${i}`);
+  const inset = 300;
+  const props = {
+    data, horizontal: false, keyExtractor: (id: string) => id,
+    maintainVisibleContentPosition: {
+      startRenderingFromBottom: true,
+      initialScrollToEnd: false,
+      trailingOffset: TRANSCRIPT_TAIL_PADDING,
+      autoscrollBottomInset: inset,
+      animateAutoScrollToBottom: false,
+    },
+  };
+  const manager = new RecyclerViewManager(props as never);
+  manager.updateLayoutParams({ width: 390, height: 600 }, 16);
+  const layouts = data.map((_, index) => ({
+    index, dimensions: { width: 390, height: index === 49 ? lastHeight : 80 },
+  }));
+  manager.modifyChildrenLayout(layouts, data.length);
+  (manager as any).isFirstLayoutComplete = true;
+  // Scroll up into history so lastIndex (49) is not in engagedIndices.
+  manager.updateScrollOffset(0);
+  expect(manager.getEngagedIndices().includes(49)).toBe(false);
+
+  const expectedBottom = 49 * 80 + lastHeight + 16 + TRANSCRIPT_TAIL_PADDING - (600 - inset);
+  expect(manager.getMaxScrollOffset()).toBe(expectedBottom);
+  expect(manager.getTailScrollOffset()).toBe(expectedBottom);
+
+  const scrolledTo: number[] = [];
+  const scrollToEnd = vi.fn();
+  const scrollViewRef = {
+    current: {
+      scrollTo: ({ y }: { y: number }) => {
+        scrolledTo.push(y);
+        manager.updateScrollOffset(y);
+      },
+      scrollToEnd,
+    },
+  };
+  let ctrl!: ReturnType<typeof useRecyclerViewController<string>>;
+  function Harness() {
+    ctrl = useRecyclerViewController(manager as never, { current: null } as never, scrollViewRef as never, { current: { scrollBy: vi.fn() } } as never);
+    React.useLayoutEffect(() => { ctrl.applyOffsetCorrection(); });
+    return null;
+  }
+  act(() => { renderer = create(<Harness />); });
+  let done!: Promise<void>;
+  act(() => { done = Promise.resolve(ctrl.handlerMethods.scrollToEnd({ animated: false })); });
+  await act(async () => {
+    await vi.runAllTimersAsync();
+    await done;
+  });
+  // Before the deferred native scrollToEnd runs, scrollToIndex must land at the exact bottom
+  // including autoscrollBottomInset and trailingOffset (never short by inset).
+  expect(scrolledTo.at(-1)).toBe(expectedBottom);
+  expect(scrollToEnd).toHaveBeenCalledOnce();
+});
+
+it('accounts for getAdjustmentMargin in short chats when the keyboard opens and when scrolled up', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 0));
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  const data = ['m-0', 'm-1'];
+  let inset = 300;
+  const props = {
+    data, horizontal: false, keyExtractor: (id: string) => id,
+    maintainVisibleContentPosition: {
+      startRenderingFromBottom: true,
+      initialScrollToEnd: true,
+      trailingOffset: TRANSCRIPT_TAIL_PADDING,
+      autoscrollToBottomThreshold: 24 / 300,
+      get autoscrollBottomInset() { return inset; },
+      animateAutoScrollToBottom: false,
+    },
+  };
+  const manager = new RecyclerViewManager(props as never);
+  manager.updateLayoutParams({ width: 390, height: 600 }, 16);
+  manager.modifyChildrenLayout(
+    [{ index: 0, dimensions: { width: 390, height: 75 } }, { index: 1, dimensions: { width: 390, height: 75 } }],
+    data.length,
+  );
+  (manager as any).isFirstLayoutComplete = true;
+
+  // 600 - 150 - 16 - TRANSCRIPT_TAIL_PADDING (8) = 426 adjustment margin; total content height = 600.
+  expect(manager.getAdjustmentMargin()).toBe(600 - 150 - 16 - TRANSCRIPT_TAIL_PADDING);
+  expect(manager.getTailScrollOffset()).toBe(300);
+  expect(manager.getMaxScrollOffset()).toBe(300);
+
+  const scrolledTo: number[] = [];
+  const scrollToEnd = vi.fn();
+  const scrollViewRef = {
+    current: {
+      scrollTo: ({ y }: { y: number }) => {
+        scrolledTo.push(y);
+        manager.updateScrollOffset(y);
+      },
+      scrollToEnd,
+    },
+  };
+  let ctrl!: ReturnType<typeof useRecyclerViewController<string>>;
+  let bounds!: ReturnType<typeof useBoundDetection<string>>;
+  function Harness() {
+    ctrl = useRecyclerViewController(manager as never, { current: null } as never, scrollViewRef as never, { current: { scrollBy: vi.fn() } } as never);
+    bounds = useBoundDetection(manager as never, scrollViewRef as never);
+    return null;
+  }
+  act(() => { renderer = create(<Harness />); });
+  act(() => { ctrl.applyInitialScrollIndex(); bounds.checkBounds(); });
+  act(() => vi.runAllTimers());
+  // Short chat with 300pt keyboard inset must stay scrolled to 300 (never slammed back to 0).
+  expect(scrolledTo.at(-1)).toBe(300);
+
+  // Scrolled up to offset 0 while keyboard is open (300pt away from tail) must not autoscroll.
+  act(() => { ctrl.cancelTailLanding(); manager.updateScrollOffset(0); bounds.checkBounds(); });
+  manager.updateProps({ ...props, data: [...data, 'm-2'] } as never);
+  act(() => { renderer!.update(<Harness />); });
+  act(() => vi.runAllTimers());
+  expect(scrollToEnd).not.toHaveBeenCalled();
+
+  // Keyboard closes: tail offset returns cleanly to 0.
+  inset = 0;
+  expect(manager.getTailScrollOffset()).toBe(0);
 });
