@@ -533,8 +533,7 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
   /**
    * Seal the Room's current viewer-scoped coverage watermark and, when a
    * `sinceWatermark` is presented, replay committed message/turn changes in
-   * `(token.seq .. currentSeq]` if the token verifies, pre-seq visibility
-   * matches (no out-of-order MVCC commit), and at most 50 rows changed.
+   * the indexed range when admission still matches and the saved sequence is above the replay floor.
    */
   export async function phoneLiveRoomCoverage(
     ctx: PhoneContext,
@@ -548,254 +547,44 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
         ? openRoomWatermark(sinceWatermark, roomId, viewerId)
         : null;
 
-    if (!token) {
-      const row = (
-        await ctx.database.query<{
-          seq: string;
-          visible_count: number;
-          tail_id: string | null;
-          msg_seq_sum: string;
-          turn_count: number;
-          turn_seq_sum: string;
-        }>(
-          `WITH authorized AS (
-             SELECT room.id FROM rooms room
-             JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
-               AND room_member.identity_id=$2 AND room_member.removed_at IS NULL
-             JOIN memberships workspace_member ON workspace_member.workspace_id=room.workspace_id
-               AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
-               AND workspace_member.removed_at IS NULL
-             WHERE room.id=$1
-           ), msg_cov AS (
-             SELECT count(*)::integer AS visible_count,
-                    COALESCE(SUM(m.coverage_seq), 0)::text AS msg_seq_sum
-             FROM messages m
-             WHERE EXISTS(SELECT 1 FROM authorized)
-               AND m.room_id=$1
-               AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-               AND ${visibleMessageSql('m')}
-           ), turn_cov AS (
-             SELECT count(*)::integer AS turn_count,
-                    COALESCE(SUM(t.coverage_seq), 0)::text AS turn_seq_sum
-             FROM agent_turns t
-             WHERE EXISTS(SELECT 1 FROM authorized)
-               AND t.room_id=$1
-           )
-           SELECT
-             GREATEST(
-               COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=$1), 0),
-               COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=$1), 0)
-             )::text AS seq,
-             msg_cov.visible_count,
-             msg_cov.msg_seq_sum,
-             (SELECT m.id FROM messages m
-              WHERE m.room_id=$1
-                AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-                AND ${visibleMessageSql('m')}
-              ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS tail_id,
-             turn_cov.turn_count,
-             turn_cov.turn_seq_sum
-           FROM authorized, msg_cov, turn_cov`,
-          [roomId, viewerId],
-        )
-      ).rows[0];
-      if (!row) return null;
-      const coverageWatermark = sealRoomWatermark(
-        {
-          v: 1,
-          seq: Number(row.seq),
-          visibleCount: row.visible_count,
-          tailId: row.tail_id,
-          msgSeqSum: row.msg_seq_sum,
-          turnCount: row.turn_count,
-          turnSeqSum: row.turn_seq_sum,
-        },
-        roomId,
-        viewerId,
-      );
-      return { coverageWatermark, gap: wantsReplay, deltas: [] };
-    }
-
-    const row = (
-      await ctx.database.query<{
-        seq: string;
-        visible_count: number;
-        tail_id: string | null;
-        msg_seq_sum: string;
-        turn_count: number;
-        turn_seq_sum: string;
-        pre_visible_count: number;
-        pre_tail_id: string | null;
-        reconstructed_msg_seq_sum: string;
-        multi_edited_pre_messages: number;
-        pre_turn_count: number;
-        reconstructed_turn_seq_sum: string;
-        multi_edited_pre_turns: number;
-        changed: Array<{
-          kind: 'message' | 'turn';
-          coverage_seq: string;
-          message_id: string | null;
-          agent_id: string | null;
-          request_id: string | null;
-        }>;
-      }>(
-        `WITH authorized AS (
-           SELECT room.id FROM rooms room
-           JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
-             AND room_member.identity_id=$2 AND room_member.removed_at IS NULL
-           JOIN memberships workspace_member ON workspace_member.workspace_id=room.workspace_id
-             AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
-             AND workspace_member.removed_at IS NULL
-           WHERE room.id=$1
-         ), current_seq AS (
-           SELECT GREATEST(
-             COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=$1), 0),
-             COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=$1), 0)
-           ) AS seq
-         ), msg_cov AS (
-           SELECT
-             count(*)::integer AS visible_count,
-             COALESCE(SUM(m.coverage_seq), 0)::text AS msg_seq_sum,
-             count(*) FILTER (
-               WHERE COALESCE(m.initial_coverage_seq, m.coverage_seq) <= $3::bigint
-             )::integer AS pre_visible_count,
-             COALESCE(SUM(
-               CASE
-                 WHEN m.coverage_seq <= $3::bigint THEN m.coverage_seq
-                 WHEN m.initial_coverage_seq IS NOT NULL
-                   AND m.initial_coverage_seq <= $3::bigint
-                   AND m.prev_coverage_seq IS NOT NULL
-                   AND m.prev_coverage_seq <= $3::bigint THEN m.prev_coverage_seq
-                 ELSE 0
-               END
-             ), 0)::text AS reconstructed_msg_seq_sum,
-             count(*) FILTER (
-               WHERE m.initial_coverage_seq IS NOT NULL
-                 AND m.initial_coverage_seq <= $3::bigint
-                 AND m.coverage_seq > $3::bigint
-                 AND (m.prev_coverage_seq IS NULL OR m.prev_coverage_seq > $3::bigint)
-             )::integer AS multi_edited_pre_messages
-           FROM messages m
-           WHERE EXISTS(SELECT 1 FROM authorized)
-             AND m.room_id=$1
-             AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-             AND ${visibleMessageSql('m')}
-         ), turn_cov AS (
-           SELECT
-             count(*)::integer AS turn_count,
-             COALESCE(SUM(t.coverage_seq), 0)::text AS turn_seq_sum,
-             count(*) FILTER (
-               WHERE COALESCE(t.initial_coverage_seq, t.coverage_seq) <= $3::bigint
-             )::integer AS pre_turn_count,
-             COALESCE(SUM(
-               CASE
-                 WHEN t.coverage_seq <= $3::bigint THEN t.coverage_seq
-                 WHEN t.initial_coverage_seq IS NOT NULL
-                   AND t.initial_coverage_seq <= $3::bigint
-                   AND t.prev_coverage_seq IS NOT NULL
-                   AND t.prev_coverage_seq <= $3::bigint THEN t.prev_coverage_seq
-                 ELSE 0
-               END
-             ), 0)::text AS reconstructed_turn_seq_sum,
-             count(*) FILTER (
-               WHERE t.initial_coverage_seq IS NOT NULL
-                 AND t.initial_coverage_seq <= $3::bigint
-                 AND t.coverage_seq > $3::bigint
-                 AND (t.prev_coverage_seq IS NULL OR t.prev_coverage_seq > $3::bigint)
-             )::integer AS multi_edited_pre_turns
-           FROM agent_turns t
-           WHERE EXISTS(SELECT 1 FROM authorized)
-             AND t.room_id=$1
-         ), changed AS (
-           SELECT kind, coverage_seq, message_id, agent_id, request_id
-           FROM (
-             (SELECT 'message'::text AS kind, m.coverage_seq, m.id AS message_id,
-                     NULL::text AS agent_id, NULL::text AS request_id
-              FROM messages m, current_seq cs
-              WHERE EXISTS(SELECT 1 FROM authorized)
-                AND m.room_id=$1 AND m.coverage_seq > $3::bigint AND m.coverage_seq <= cs.seq
-              ORDER BY m.coverage_seq ASC
-              LIMIT ${WATERMARK_REPLAY_LIMIT + 1})
+    const since = token?.v === 2 ? token.seq : null;
+    const row = (await ctx.database.query<{
+      seq: string;
+      replay_floor: string;
+      admission: string;
+      changed: Array<{ kind: 'message' | 'turn'; message_id: string | null;
+        agent_id: string | null; request_id: string | null }>;
+    }>(
+      `SELECT COALESCE(c.seq,0)::text seq, COALESCE(c.replay_floor,0)::text replay_floor,
+         concat_ws(':',room.xmin,rm.id,rm.generation,rm.role,wm.id,wm.generation,wm.role) admission,
+         CASE WHEN $3::bigint BETWEEN COALESCE(c.replay_floor,0) AND COALESCE(c.seq,0)-1 THEN (
+           SELECT jsonb_agg(to_jsonb(changed) ORDER BY changed.coverage_seq) FROM (
+             (SELECT 'message' kind,coverage_seq,id message_id,NULL::text agent_id,NULL::text request_id
+              FROM messages WHERE room_id=room.id AND coverage_seq>$3 ORDER BY coverage_seq LIMIT ${WATERMARK_REPLAY_LIMIT + 1})
              UNION ALL
-             (SELECT 'turn'::text AS kind, t.coverage_seq, NULL::text AS message_id,
-                     t.agent_id, t.request_id
-              FROM agent_turns t, current_seq cs
-              WHERE EXISTS(SELECT 1 FROM authorized)
-                AND t.room_id=$1 AND t.coverage_seq > $3::bigint AND t.coverage_seq <= cs.seq
-              ORDER BY t.coverage_seq ASC
-              LIMIT ${WATERMARK_REPLAY_LIMIT + 1})
-           ) combined
-           ORDER BY combined.coverage_seq ASC
-           LIMIT ${WATERMARK_REPLAY_LIMIT + 1}
-         )
-         SELECT
-           cs.seq::text AS seq,
-           msg_cov.visible_count,
-           msg_cov.msg_seq_sum,
-           (SELECT m.id FROM messages m
-            WHERE m.room_id=$1
-              AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-              AND ${visibleMessageSql('m')}
-            ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS tail_id,
-           turn_cov.turn_count,
-           turn_cov.turn_seq_sum,
-           msg_cov.pre_visible_count,
-           (SELECT m.id FROM messages m
-            WHERE m.room_id=$1
-              AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-              AND ${visibleMessageSql('m')}
-              AND COALESCE(m.initial_coverage_seq, m.coverage_seq) <= $3::bigint
-            ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS pre_tail_id,
-           msg_cov.reconstructed_msg_seq_sum,
-           msg_cov.multi_edited_pre_messages,
-           turn_cov.pre_turn_count,
-           turn_cov.reconstructed_turn_seq_sum,
-           turn_cov.multi_edited_pre_turns,
-           COALESCE((SELECT jsonb_agg(jsonb_build_object(
-             'kind', c.kind,
-             'coverage_seq', c.coverage_seq::text,
-             'message_id', c.message_id,
-             'agent_id', c.agent_id,
-             'request_id', c.request_id
-           ) ORDER BY c.coverage_seq ASC) FROM changed c), '[]'::jsonb) AS changed
-         FROM authorized, current_seq cs, msg_cov, turn_cov`,
-        [roomId, viewerId, String(token.seq)],
-      )
-    ).rows[0];
+             (SELECT 'turn',coverage_seq,NULL,agent_id,request_id FROM agent_turns
+              WHERE room_id=room.id AND coverage_seq>$3 ORDER BY coverage_seq LIMIT ${WATERMARK_REPLAY_LIMIT + 1})
+           ) changed
+         ) END changed
+       FROM rooms room
+       JOIN memberships rm ON rm.room_id=COALESCE(room.parent_id,room.id)
+         AND rm.identity_id=$2 AND rm.removed_at IS NULL
+       JOIN memberships wm ON wm.workspace_id=room.workspace_id AND wm.room_id IS NULL
+         AND wm.identity_id=$2 AND wm.removed_at IS NULL
+       LEFT JOIN room_coverage c ON c.room_id=room.id WHERE room.id=$1
+         AND (room.parent_id IS NULL OR EXISTS (
+           SELECT 1 FROM memberships direct WHERE direct.room_id=room.id
+             AND direct.identity_id=$2 AND direct.removed_at IS NULL))`,
+      [roomId, viewerId, since],
+    )).rows[0];
     if (!row) return null;
-    const currentSeq = Number(row.seq);
-    const coverageWatermark = sealRoomWatermark(
-      {
-        v: 1,
-        seq: currentSeq,
-        visibleCount: row.visible_count,
-        tailId: row.tail_id,
-        msgSeqSum: row.msg_seq_sum,
-        turnCount: row.turn_count,
-        turnSeqSum: row.turn_seq_sum,
-      },
-      roomId,
-      viewerId,
-    );
-    const messagePreMismatch =
-      row.pre_visible_count !== token.visibleCount ||
-      row.pre_tail_id !== token.tailId ||
-      row.multi_edited_pre_messages > 0 ||
-      row.reconstructed_msg_seq_sum !== token.msgSeqSum;
-    const turnPreMismatch =
-      row.pre_turn_count !== token.turnCount ||
-      row.multi_edited_pre_turns > 0 ||
-      row.reconstructed_turn_seq_sum !== token.turnSeqSum;
-    if (
-      token.seq > currentSeq ||
-      messagePreMismatch ||
-      turnPreMismatch ||
-      row.changed.length > WATERMARK_REPLAY_LIMIT
-    ) {
-      return { coverageWatermark, gap: true, deltas: [] };
-    }
+    const seq = Number(row.seq);
+    const coverageWatermark = sealRoomWatermark({ v: 2, seq, admission: row.admission }, roomId, viewerId);
+    const changed = row.changed ?? [];
+    if (token?.v !== 2 || token.admission !== row.admission || since === null || since > seq || since < Number(row.replay_floor) || changed.length > WATERMARK_REPLAY_LIMIT)
+      return { coverageWatermark, gap: wantsReplay, deltas: [] };
     const deltas: RoomLiveDelta[] = [];
-    for (const entry of row.changed) {
+    for (const entry of changed) {
       const target =
         entry.kind === 'message' && entry.message_id
           ? ({ type: 'message' as const, messageId: entry.message_id })
@@ -804,7 +593,8 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
             : null;
       if (!target) continue;
       const delta = await phoneReadLiveDelta(ctx, roomId, viewerId, target);
-      if (delta) deltas.push(delta);
+      if (!delta) return { coverageWatermark, gap: true, deltas: [] };
+      deltas.push(delta);
     }
     return { coverageWatermark, gap: false, deltas };
   }

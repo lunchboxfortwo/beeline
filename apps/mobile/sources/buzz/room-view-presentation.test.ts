@@ -40,6 +40,20 @@ describe('Room view presentation', () => {
     watchFilters: [{ '#h': ['room'] }],
   });
 
+  it('preserves timed-out room enrichment until an authoritative clear arrives', () => {
+    const room = emptyRoom();
+    const author = room.viewer.identity;
+    const row = { id: 'message', author, text: 'Hello', createdAt: 1, presentation: 'message' as const };
+    const member = { identity: author, role: 'owner' as const };
+    const plain = { ...room, messages: [row], members: [member] };
+    const warm = { ...plain, messages: [{ ...row, mentionPubkeys: [author.pubkey] }],
+      members: [{ ...member, presence: { status: 'online' as const, observedAt: 1 } }],
+      viewer: { ...room.viewer, readCursor: { messageId: null, firstUnreadMessageId: row.id } } };
+    const afterTimeout = reconcileRoomView(warm, { ...plain, unavailableEnrichment: ['presence', 'readCursor', 'tags'] });
+    expect(afterTimeout).toMatchObject(warm);
+    expect(reconcileRoomView(afterTimeout, plain)).toEqual(plain);
+  });
+
   it('preserves the server warning card through transcript projection', () => {
     expect(displayRoomMessage({
       id: 'away', text: 'Return within 1 day', createdAt: 1, presentation: 'card', awayWarning: true,

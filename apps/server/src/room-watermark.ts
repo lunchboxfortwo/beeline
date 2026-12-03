@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 
-export interface RoomWatermarkPayload {
+interface LegacyWatermark {
   readonly v: 1;
   readonly seq: number;
   readonly visibleCount: number;
@@ -9,6 +9,8 @@ export interface RoomWatermarkPayload {
   readonly turnCount: number;
   readonly turnSeqSum: string;
 }
+
+type RoomWatermarkPayload = LegacyWatermark | { readonly v: 2; readonly seq: number; readonly admission: string };
 
 const IV_BYTES = 12;
 const AUTH_TAG_BYTES = 16;
@@ -40,15 +42,7 @@ export function sealRoomWatermark(
   const key = watermarkKey(env);
   const associatedData = aad(roomId, viewerId);
   const plaintext = Buffer.from(
-    JSON.stringify({
-      v: 1,
-      seq: payload.seq,
-      visibleCount: payload.visibleCount,
-      tailId: payload.tailId,
-      msgSeqSum: payload.msgSeqSum,
-      turnCount: payload.turnCount,
-      turnSeqSum: payload.turnSeqSum,
-    }),
+    JSON.stringify(payload),
     'utf8',
   );
   // Derive a synthetic IV from key + AAD + plaintext so identical snapshots
@@ -96,6 +90,8 @@ export function openRoomWatermark(
     const parsed: unknown = JSON.parse(plaintext);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     const item = parsed as Record<string, unknown>;
+    if (item.v === 2 && typeof item.admission === 'string' && typeof item.seq === 'number' && Number.isSafeInteger(item.seq) && item.seq >= 0)
+      return { v: 2, seq: item.seq, admission: item.admission };
     if (
       item.v !== 1 ||
       typeof item.seq !== 'number' ||

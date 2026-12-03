@@ -254,7 +254,8 @@ class ChatListStore {
       (live.type === 'invalidate' && live.deliveryId)
     )
       return;
-    if (live.type === 'subscribed') return;
+    if (live.type === 'subscribed' || live.type === 'trace-painted') return;
+    if (live.type === 'invalidate' && ['postgres:live_outputs', 'postgres:agent_schedules'].includes(live.reason)) return;
     this.requestRead();
   }
   private close(persist = true): void {

@@ -1,3 +1,4 @@
+import { listToolActivitySql } from '../room-tool-projection.js';
 import { repositoryMarkColumnsSql } from '../repository-mark.js';
 import { memberPresenceSql } from '../member-presence.js';
 import { messageColumns, phoneMessageColumns } from '../message-columns.js';
@@ -148,12 +149,12 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
 
   /** Bound each authorized message window before identity/reaction decoration.
    * The author foreign key preserves the original inner-join membership. */
-  export async function phoneRoomRows(ctx: PhoneContext, roomId: string, viewerId: string): Promise<RoomReadRow | undefined> {
+  export async function phoneRoomRows(ctx: PhoneContext, roomId: string, viewerId: string, opening = false): Promise<RoomReadRow | undefined> {
 
     const row = (
       await ctx.database.query<RoomReadRow>(
         `WITH authorized_room AS (
-           SELECT room.*,${repositoryMarkColumnsSql('room')},
+           SELECT room.*,concat_ws(':',room.xmin,membership.id,membership.generation,membership.role,workspace_member.id,workspace_member.generation,workspace_member.role) admission,${repositoryMarkColumnsSql('room')},
              CASE WHEN room.parent_id IS NULL THEN membership.push_muted ELSE COALESCE(
                (SELECT state.push_muted FROM corner_person_state state
                 WHERE state.corner_id=room.id AND state.identity_id=$2),false) END viewer_push_muted,
@@ -191,7 +192,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            JOIN identities i ON i.id=roster_member.identity_id
            LEFT JOIN agents agent ON agent.agent_id=i.id
            WHERE roster_member.removed_at IS NULL AND i.hidden_from_roster=false
-           ORDER BY (i.id<>$2),i.id LIMIT (SELECT CASE WHEN parent_id IS NULL THEN 2147483647
+           ORDER BY (i.id<>$2),i.id LIMIT (SELECT CASE WHEN parent_id IS NULL AND NOT $3 THEN NULL
              ELSE ${ROOM_VIEW_MEMBER_LIMIT} END FROM authorized_room)
          ), turn_rows AS (
            SELECT turn.request_id,turn.agent_id,turn.status,turn.started_at,turn.created_at,turn.version,
@@ -272,12 +273,14 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
              false bookmarked,false feedback_reported,'{}'::text[] tagged_ids
            FROM authorized_room room
            JOIN LATERAL (
-             SELECT ${messageColumns('m')} FROM messages m WHERE m.room_id=room.id
-               AND room.parent_id IS NOT NULL ${('')} AND m.presentation='activity'
-               AND m.durable_fact IS NULL AND EXISTS(
-                 SELECT 1 FROM jsonb_array_elements(m.activity) item
+             SELECT ${messageColumns('message', `CASE WHEN $3 AND NOT EXISTS (
+               SELECT 1 FROM jsonb_array_elements(message.activity) item WHERE item->>'kind' IS DISTINCT FROM 'tool'
+             ) THEN ${listToolActivitySql('message.room_id', 'message.id')} ELSE message.activity END`)}
+             FROM messages message WHERE message.room_id=room.id AND room.parent_id IS NOT NULL
+               AND message.presentation='activity' AND message.durable_fact IS NULL AND EXISTS(
+                 SELECT 1 FROM jsonb_array_elements(message.activity) item
                  WHERE item->>'kind' IN ('tool','output'))
-             ORDER BY m.created_at DESC,m.id DESC LIMIT ${ROOM_VIEW_TOOL_ROW_LIMIT}
+             ORDER BY message.created_at DESC,message.id DESC LIMIT ${ROOM_VIEW_TOOL_ROW_LIMIT}
            ) m ON true
            JOIN identities i ON i.id=m.author_id
          ), corner_briefing_rows AS (
@@ -298,30 +301,9 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            EXISTS(SELECT 1 FROM starter_onboarding_runs onboarding
              WHERE onboarding.room_id=authorized_room.id AND onboarding.user_id=$2
                AND onboarding.status<>'complete') starter_onboarding_pending,
-           (SELECT jsonb_build_object(
-              'seq', GREATEST(
-                COALESCE((SELECT MAX(m.coverage_seq) FROM messages m WHERE m.room_id=authorized_room.id), 0),
-                COALESCE((SELECT MAX(t.coverage_seq) FROM agent_turns t WHERE t.room_id=authorized_room.id), 0)
-              )::text,
-              'visible_count', msg_cov.visible_count,
-              'msg_seq_sum', msg_cov.msg_seq_sum,
-              'tail_id', (SELECT t.id FROM transcript_rows t
-                ORDER BY t.created_at DESC,t.id DESC LIMIT 1),
-              'turn_count', turn_cov.turn_count,
-              'turn_seq_sum', turn_cov.turn_seq_sum
-            )
-            FROM (
-              SELECT count(*)::integer visible_count, COALESCE(SUM(m.coverage_seq), 0)::text msg_seq_sum
-              FROM messages m
-              WHERE m.room_id=authorized_room.id
-                AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
-                AND ${visibleMessageSql('m')}
-            ) msg_cov,
-            (
-              SELECT count(*)::integer turn_count, COALESCE(SUM(t.coverage_seq), 0)::text turn_seq_sum
-              FROM agent_turns t
-              WHERE t.room_id=authorized_room.id
-            ) turn_cov) coverage,
+           ($3 AND EXISTS(SELECT 1 FROM corner_brief_revisions brief WHERE brief.corner_id=authorized_room.id)) has_corner_brief,
+           jsonb_build_object('seq',COALESCE((SELECT seq FROM room_coverage
+             WHERE room_id=authorized_room.id),0)::text,'admission',authorized_room.admission) coverage,
            (to_jsonb(authorized_room) - 'github_installation_id')
              || jsonb_build_object(
                'github_installation_id',authorized_room.github_installation_id::text
@@ -347,7 +329,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
                FROM corner_brief_revisions brief
                LEFT JOIN identities approver ON approver.id=brief.approval_basis->>'approvedBy'
                LEFT JOIN identities brief_author ON brief_author.id=brief.author_id
-               WHERE brief.corner_id=authorized_room.id
+               WHERE NOT $3 AND brief.corner_id=authorized_room.id
                ORDER BY brief.revision DESC LIMIT 1),
              'briefing',COALESCE((SELECT jsonb_agg(to_jsonb(corner_briefing_rows)
                ORDER BY corner_briefing_rows.created_at DESC,corner_briefing_rows.id ASC)
@@ -358,7 +340,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            ) END corner
            ${('')}
          FROM authorized_room ${('')}`,
-        ([roomId, viewerId]), 'phone-room-0',
+        [roomId, viewerId, opening], 'phone-room-0',
       )
     ).rows[0];
     if (!row) return undefined;
@@ -406,18 +388,18 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            LEFT JOIN LATERAL(
              ${memberPresenceSql('member.identity_id')}
            ) presence ON true
-           WHERE member.room_id=$1 AND member.removed_at IS NULL`,
-          [roomId], 'phone-room-2',
+           WHERE member.room_id=$1 AND member.removed_at IS NULL AND member.identity_id=ANY($2::text[])`,
+          [roomId,row.members.map(member => member.id)], 'phone-room-2',
         ),
       ),
-      ctx.optionalEnrichment(
+      row.transcript.length ? ctx.optionalEnrichment(
         'message-tags',
         ctx.enrichmentDatabase.query<{ id: string; tagged_ids: string[] }>(
           `SELECT m.id,${roomMessageTagsSql('m')} tagged_ids
            FROM messages m WHERE m.id=ANY($1::text[])`,
           [row.transcript.map((message) => message.id)], 'phone-room-3',
         ),
-      ),
+      ) : { rows: [] },
       repositoryId
         ? ctx.optionalEnrichment(
             'repository-auto-merge',
@@ -430,6 +412,11 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
           )
         : Promise.resolve(undefined),
     ]);
+    row.unavailableEnrichment = [
+      ...(!cursor ? ['readCursor' as const] : []),
+      ...(!presence ? ['presence' as const] : []),
+      ...(!tags ? ['tags' as const] : []),
+    ];
     row.allow_auto_merge = autoMerge;
     row.room.read_cursor = cursor?.rows[0]?.read_cursor ?? null;
     const presenceByMember = new Map(presence?.rows.map((item) => [item.id, item]) ?? []);

@@ -348,6 +348,9 @@ describe('SOCKET-OPS-1 phone request/reply', () => {
   it('returns the same authenticated operation result over HTTP and socket, with no read invalidations', async () => {
     const socket = await open();
     const publish = vi.spyOn(live, 'publish');
+    expect(await request(socket, 'readRoom', { roomId: ROOM, messageId: MESSAGE })).toMatchObject({
+      ok: true, result: { room: { id: ROOM }, openingContext: { roomId: ROOM, messages: expect.arrayContaining([expect.objectContaining({ id: MESSAGE })]) } },
+    });
     for (const [op, args, path] of [
       ['readWorkspaces', {}, '/v1/phone/workspaces'],
       ['readWorkspace', { workspaceId: WORKSPACE }, `/v1/phone/workspaces/${WORKSPACE}`],

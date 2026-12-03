@@ -16,7 +16,7 @@ export function prefetchLastPushedRoom(): void {
       responseId && target?.target === 'message' && target.workspaceId &&
       target.roomId === target.channelId && !target.cornerId
     ) {
-      prefetchPushRoom(responseId, target.channelId);
+      prefetchPushRoom(responseId, target.channelId, target.messageId);
     }
   } catch {
     // Native response replay still runs from the root layout if the sync

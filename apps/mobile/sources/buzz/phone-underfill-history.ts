@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
+import { yieldToNextPaint } from './host-scheduler';
 import type { TranscriptHistoryStatus } from './room-message-store';
 
 /**
@@ -50,8 +51,9 @@ export function usePhoneUnderfillHistory({
   statusRef.current = status;
   fillRef.current = fill;
 
+  const painted = useRef(false);
   const check = useCallback(() => {
-    if (!enabledRef.current || statusRef.current !== 'idle') return;
+    if (!painted.current || !enabledRef.current || statusRef.current !== 'idle') return;
     if (
       !phoneTranscriptUnderfilled({
         contentHeight: contentHeightRef.current,
@@ -62,6 +64,14 @@ export function usePhoneUnderfillHistory({
       return;
     fillRef.current?.();
   }, [threshold]);
+
+  useEffect(() => {
+    let mounted = true;
+    void yieldToNextPaint().then(() => {
+      if (mounted) { painted.current = true; check(); }
+    });
+    return () => { mounted = false; painted.current = false; };
+  }, [check]);
 
   // A page that lands (status back to idle) or a revealed window that folds
   // into the same rows may not change the content height; re-check anyway.
@@ -104,11 +114,16 @@ export function useDesktopUnderfillHistory({ enabled, status, historyRevision, s
     const check = () => {
       if (phoneTranscriptUnderfilled({ contentHeight: node.scrollHeight, listHeight: node.clientHeight, threshold })) fill?.();
     };
-    check();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(check);
-    observer.observe(node);
-    observer.observe(content);
-    return () => observer.disconnect();
+    let cancelled = false;
+    let observer: ResizeObserver | undefined;
+    void yieldToNextPaint().then(() => {
+      if (cancelled) return;
+      check();
+      if (typeof ResizeObserver === 'undefined') return;
+      observer = new ResizeObserver(check);
+      observer.observe(node);
+      observer.observe(content);
+    });
+    return () => { cancelled = true; observer?.disconnect(); };
   }, [enabled, status, historyRevision, scrollNode, contentNode, threshold, fill]);
 }

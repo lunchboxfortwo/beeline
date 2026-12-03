@@ -211,16 +211,15 @@ export interface RoomReadEnrichment {
 
 export interface RoomCoverageSnapshot {
   seq: string;
-  visible_count: number;
-  tail_id: string | null;
-  msg_seq_sum: string;
-  turn_count: number;
-  turn_seq_sum: string;
+  admission: string;
+
 }
 
 export interface RoomReadRow {
   starter_onboarding_pending: boolean;
+  has_corner_brief?: boolean;
   coverage?: RoomCoverageSnapshot;
+  unavailableEnrichment?: RoomView['unavailableEnrichment'];
   room: RoomRow & {
     viewer_push_muted: boolean;
     workspace_role: 'owner' | 'admin' | 'member';

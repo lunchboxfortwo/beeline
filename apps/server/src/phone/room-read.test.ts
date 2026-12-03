@@ -96,12 +96,7 @@ function makeBaseRows(isCorner: boolean): RoomReadRow {
   return {
     starter_onboarding_pending: false,
     coverage: {
-      seq: '42',
-      visible_count: 2,
-      tail_id: 'msg-1',
-      msg_seq_sum: '84',
-      turn_count: 1,
-      turn_seq_sum: '42',
+      seq: '42', admission: '1:2:3',
     },
     room: {
       id: isCorner ? 'corner-1' : 'room-1',
@@ -346,7 +341,7 @@ describe('phoneReadRoom single-pass projection', () => {
 
     const view = await phoneReadRoom(makeCtx(), 'corner-1', VIEWER_ID);
 
-    expect(view).not.toBeNull();
+    expect(view?.unavailableEnrichment).toEqual(['presence', 'tags']);
     expect(mocks.projectCalls).toBe(1);
     expect(view!.messages.find((m) => m.id === 'msg-1')).toBeDefined();
     expect(view!.coverageWatermark).toBeTruthy();

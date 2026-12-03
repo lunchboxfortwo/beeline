@@ -376,7 +376,8 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
                 ? [subscribeFrame.roomId]
                 : [];
             if (requestedRoomIds.length === 0) return;
-            const readableRooms = await ctx.options.phone.canReadRooms(
+            const hasCoverage = typeof ctx.options.phone.liveRoomCoverage === 'function';
+            const readableRooms = hasCoverage ? undefined : await ctx.options.phone.canReadRooms(
               requestedRoomIds,
               principal.identityId,
             );
@@ -387,7 +388,13 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
                 ? (subscribeFrame.sinceWatermarks as Record<string, unknown>)
                 : undefined;
             for (const roomId of requestedRoomIds) {
-              if (!readableRooms.has(roomId)) continue;
+              if (readableRooms && !readableRooms.has(roomId)) {
+                releases.get(roomId)?.();
+                releases.delete(roomId);
+                if (sinceWatermarks && Object.hasOwn(sinceWatermarks, roomId))
+                  sendLive(JSON.stringify({ type: 'invalidate', roomId, reason: 'room-access' }));
+                continue;
+              }
               const newSubscription = !releases.has(roomId);
               releases.get(roomId)?.();
               if (item.sidebarPreviews === true) previewRooms.add(roomId);
@@ -580,14 +587,21 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
                     })
                     .finally(() => endRowRead(rowKey));
               };
-              releases.set(roomId, ctx.options.live.subscribe(roomId, forwardEvent));
+              // Subscribe before taking the snapshot. Until admission completes, retain only
+              // whether a frame arrived. No event contents cross the authorization boundary.
+              let admitted = !hasCoverage;
+              let changedDuringAdmission = false;
+              releases.set(roomId, ctx.options.live.subscribe(roomId, event => {
+                if (admitted) return forwardEvent(event);
+                changedDuringAdmission = true;
+              }));
               const replayRequested =
                 item.roomStateProjections === true &&
                 sinceWatermarks !== undefined &&
                 Object.prototype.hasOwnProperty.call(sinceWatermarks, roomId) &&
                 sinceWatermarks[roomId] !== undefined;
               let coverageWatermark: string | undefined;
-              if (typeof ctx.options.phone.liveRoomCoverage === 'function') {
+              if (hasCoverage) {
                 try {
                   const catchup = await ctx.options.phone.liveRoomCoverage(
                     roomId,
@@ -597,11 +611,13 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
                   if (!catchup) {
                     releases.get(roomId)?.();
                     releases.delete(roomId);
+                    if (replayRequested) sendLive(JSON.stringify({ type: 'invalidate', roomId, reason: 'room-access' }));
                     continue;
                   }
                   if (client.readyState !== client.OPEN) return;
+                  admitted = true;
                   coverageWatermark = catchup.coverageWatermark;
-                  if (catchup.gap) {
+                  if (catchup.gap || changedDuringAdmission) {
                     sendLive(JSON.stringify({ type: 'invalidate', roomId, reason: 'watermark-gap' }));
                   } else {
                     for (const delta of catchup.deltas) {
@@ -635,9 +651,11 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
                     '[live] coverage watermark catch-up failed',
                     error instanceof Error ? error.message : String(error),
                   );
-                  if (replayRequested && client.readyState === client.OPEN) {
-                    sendLive(JSON.stringify({ type: 'invalidate', roomId, reason: 'watermark-gap' }));
-                  }
+                  releases.get(roomId)?.();
+                  releases.delete(roomId);
+                  if (client.readyState === client.OPEN)
+                    client.close(1013, 'Room authorization temporarily unavailable');
+                  continue;
                 }
               } else if (replayRequested && client.readyState === client.OPEN) {
                 sendLive(JSON.stringify({ type: 'invalidate', roomId, reason: 'watermark-gap' }));

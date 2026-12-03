@@ -225,11 +225,11 @@ export async function routeAuthenticated(request: IncomingMessage, response: Ser
     }
     if (method === 'GET' && action === 'history') {
       const query = Object.fromEntries(url.searchParams);
-      const parsed = query.before?.match(/^(\d+),([0-9a-f]{64})$/);
+      const parsed = query.before?.match(/^(\d+),([0-9a-f]{64})(?:,(\d+))?$/);
       const name = query.after !== undefined ? 'readHistoryAfter' : query.around !== undefined ? 'readHistoryAround' : 'readHistory';
       await operation(name, { roomId,
         ...(name !== 'readHistory' ? { messageId: query.after ?? query.around } :
-          parsed ? { before: { createdAt: Number(parsed[1]), id: parsed[2] } } : {}),
+          parsed ? { before: { createdAt: Number(parsed[1]), id: parsed[2], ...(parsed[3] ? { micros: Number(parsed[3]) } : {}) } } : {}),
       }, result => compact ? compactRoomHistoryView(result as RoomHistoryView) : result); return;
     }
     if (method === 'GET' && action === 'outline') {

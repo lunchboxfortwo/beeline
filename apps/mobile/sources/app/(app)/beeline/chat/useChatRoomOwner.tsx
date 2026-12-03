@@ -238,7 +238,7 @@ export function useChatRoomOwner({
   const desktopWorkPaneContent = isFocused() ? focusedDesktopWorkPaneContent : null;
   const needsDesktopParentRoom =
     desktopExperience && !isDirectMessage && desktopWorkPaneContent?.kind === 'computer';
-  const desktopParentRoom = useDesktopParentRoom(needsDesktopParentRoom, parentChannelId, roomClient);
+  const desktopParentRoom = useDesktopParentRoom(needsDesktopParentRoom, parentChannelId);
   const displayedDesktopWorkPaneContent = resolveDesktopWorkPaneDisplay(
     desktopWorkPaneContent,
     roomSurface,

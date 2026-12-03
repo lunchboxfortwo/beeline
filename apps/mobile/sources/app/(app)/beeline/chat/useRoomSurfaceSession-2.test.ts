@@ -3,6 +3,8 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import * as runtime from '@/buzz/runtime-config';
+import { publishOpenedRoom } from '@/buzz/opened-room-cache';
 import { prefetchPushRoom } from '@/push/push-room-prefetch';
 import { mobileSurfaceCache } from '@/buzz/surface-storage';
 import { loadBuzzIdentity, loadBuzzViewerPubkey } from '@/auth/buzz-identity-storage';
@@ -109,7 +111,7 @@ describe('useRoomSurfaceSession', () => {
   });
 
 
-  it('paints a missing-row publish after disk read while identity and then outbox remain pending', async () => {
+  it('paints new rows from RAM and starts the socket read while outbox restoration is pending', async () => {
     controls.hotViewer = true;
     controls.cached = roomView('room-a');
     let resolveIdentity!: (identity: { publicKey: string; secretKey: Uint8Array }) => void;
@@ -133,7 +135,7 @@ describe('useRoomSurfaceSession', () => {
       queued.splice(0).forEach((frame) => frame(0));
     });
     await flushMicrotasks();
-    expect(mobileSurfaceCache.read).toHaveBeenCalled();
+    expect(mobileSurfaceCache.read).not.toHaveBeenCalled();
     expect(loadBuzzIdentity).toHaveBeenCalled();
     const publish = async (text: string) => {
       await act(async () => {
@@ -162,7 +164,7 @@ describe('useRoomSurfaceSession', () => {
       await flushMicrotasks();
       expect(controls.transportCount).toBe(1);
       await publish('Reply while outbox restore is pending');
-      expect(controls.roomReads).toBe(0);
+      expect(controls.roomReads).toBe(1);
     } finally {
       await act(async () => renderer.unmount());
     }
@@ -760,8 +762,36 @@ describe('useRoomSurfaceSession', () => {
   });
 
 
+  it.each(['cached', 'created'])('opens and refocuses a %s Room without a full read', async entry => {
+    const roomId = '11111111-1111-4111-8111-111111111111';
+    controls.viewerPubkey = 'a'.repeat(64);
+    const room = roomView(roomId);
+    const view = { ...room, viewer: { ...room.viewer, identity: { ...room.viewer.identity, pubkey: controls.viewerPubkey } },
+      coverageWatermark: 'current' };
+    if (entry === 'created') {
+      controls.hotViewer = true;
+      const config = vi.spyOn(runtime, 'getBuzzRuntimeConfig').mockReturnValue({
+        ...runtime.getBuzzRuntimeConfig(), monolithUrl: 'https://relay.test',
+      });
+      try { publishOpenedRoom(view, 1); } finally { config.mockRestore(); }
+    } else controls.cached = view;
+    let session!: UseRoomSurfaceSessionResult;
+    let renderer!: ReactTestRenderer;
+    const render = (isFocused: boolean) => React.createElement(Harness, {
+      channelId: roomId, isFocused, capture: value => { session = value; },
+    });
+    await act(async () => { renderer = create(render(true)); });
+    await flushEffects();
+    expect(session.roomSurface?.room.id).toBe(roomId);
+    await act(async () => renderer.update(render(false)));
+    await act(async () => renderer.update(render(true)));
+    expect(controls.roomReads).toBe(0);
+    expect(controls.subscriptions).toHaveLength(1);
+    await act(async () => renderer.unmount());
+  });
+
   it('uses one opening read, then one covering read per reconnect admission', async () => {
-    controls.cached = roomView('room-a');
+    controls.roomResponse = controls.cached = roomView('room-a');
     let renderer!: ReactTestRenderer;
     await act(async () => {
       renderer = create(

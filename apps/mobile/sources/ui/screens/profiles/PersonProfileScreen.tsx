@@ -152,14 +152,14 @@ function PersonProfile({ workspaceId, memberId, close }: { workspaceId: string; 
     }, [dirty, busy, close]);
 
     const message = () => {
-      if (!dirty && !mutation.current) prefetchDirectMessageOpen(workspaceId, memberId);
       void perform(async () => {
         if (!(await confirmDiscard())) return;
         setEditing(false);
-        const room = await monolithPhoneOperation('resolveDirectMessage', { workspaceId, participantId: memberId });
+        const known = prefetchDirectMessageOpen(workspaceId, memberId);
+        const room = known ? { id: known } : await monolithPhoneOperation('resolveDirectMessage', { workspaceId, participantId: memberId });
         if (!live.current) return;
         allowNavigation.current = true;
-        prefetchRoomOpen(room.id);
+        if (!known) prefetchRoomOpen(room.id);
         navigateToRoom(router, room.id);
       });
     };

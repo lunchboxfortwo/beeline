@@ -1,3 +1,4 @@
+import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import * as React from 'react';
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 
@@ -296,6 +297,7 @@ vi.mock('@/buzz/surface-storage', async () => {
   let installing = false;
   roomSurfaceRecords.subscribe(() => controls.cacheListeners.forEach(listener => listener()));
   const { identityScope } = await import('@/buzz/identity-records');
+  let latestStamp = 0;
   const cached = () => {
     if (!controls.cached) return null;
     const scope = identityScope('https://relay.test', controls.viewerPubkey ?? 'viewer');
@@ -311,6 +313,22 @@ vi.mock('@/buzz/surface-storage', async () => {
   return ({
   restoreStoredSurface: (path: string) => path.startsWith('/room/') ? controls.cached : null,
   mobileSurfaceCache: {
+    fetch: async (_address: unknown, _guard: unknown, request: () => Promise<RoomView>,
+      prepare: (view: RoomView, stamp: number) => RoomView) => {
+      const stamp = nextSurfaceStamp();
+      const view = prepare(await request(), stamp);
+      latestStamp = stamp;
+      controls.cached = view;
+      controls.cacheListeners.forEach(listener => listener());
+      return view;
+    },
+    storeDecoded: (_address: unknown, view: RoomView, _guard: unknown, stamp: number) => {
+      controls.cached = view;
+      latestStamp = stamp;
+      controls.cacheListeners.forEach(listener => listener());
+    },
+    isRemoved: () => false,
+    stampOf: () => latestStamp,
     peek: vi.fn((path: string | { endpoint: string }) => ((typeof path === 'string' ? path : path.endpoint).startsWith('/room/') ? cached() : null)),
     read: vi.fn(async () => cached()),
     write: vi.fn(async (_address: unknown, view: RoomView) => {
@@ -430,7 +448,8 @@ vi.mock('@/sync/transport/room-view-client', async () => {
           },
         });
       }
-      async room() {
+      async room(_roomId: string, _target?: string, afterSend?: () => void) {
+        afterSend?.();
         controls.roomReads += 1;
         if (controls.roomError) throw controls.roomError;
         if (controls.roomResponse) return controls.roomResponse;

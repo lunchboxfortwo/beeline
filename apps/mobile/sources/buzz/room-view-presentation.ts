@@ -66,7 +66,26 @@ function shareResponseArrayByKey<T>(
 }
 
 export function reconcileRoomView(previous: RoomView | null, next: RoomView): RoomView {
-  if (!previous) return next;
+  if (!previous || previous.room.id !== next.room.id || previous.viewer.identity.pubkey !== next.viewer.identity.pubkey) return next;
+  const missing = next.unavailableEnrichment;
+  if (missing?.length) {
+    if (missing.includes('readCursor') && previous.viewer.readCursor)
+      next = { ...next, viewer: { ...next.viewer, readCursor: previous.viewer.readCursor } };
+    if (missing.includes('presence')) {
+      const held = new Map(previous.members.map(member => [member.identity.pubkey, member.presence]));
+      next = { ...next, members: next.members.map(member => {
+        const presence = held.get(member.identity.pubkey);
+        return presence ? { ...member, presence } : member;
+      }) };
+    }
+    if (missing.includes('tags')) {
+      const held = new Map(previous.messages.map(message => [message.id, message.mentionPubkeys]));
+      next = { ...next, messages: next.messages.map(message => {
+        const mentionPubkeys = held.get(message.id);
+        return !message.deleted && mentionPubkeys ? { ...message, mentionPubkeys } : message;
+      }) };
+    }
+  }
   const messages = shareResponseArrayByKey(
     previous.messages,
     next.messages,

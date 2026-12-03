@@ -1,24 +1,25 @@
 import { isRoomView, isChatListView } from '@beeline/api-contract/phone';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
-import type { RoomView } from '@beeline/api-contract/phone';
+import type { RoomHistoryView, RoomView } from '@beeline/api-contract/phone';
 import { loadBuzzViewerPubkey, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { readPushedMonolithRoom } from '@/sync/transport/room-view-client';
 import { markRoomOpen } from '@/buzz/room-open-trace';
-import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import { reconcileRoomView } from '@/buzz/room-view-presentation';
 import { identityScope } from '@/buzz/identity-records';
-import { roomTailNeedsCoverage, selectRoomViewRecords } from '@/buzz/room-store';
+import { purgeCutoff, roomStoreKey } from '@/buzz/room-fence';
+import { roomTailNeedsCoverage } from '@/buzz/room-store';
 import { noteAuthoritativeRoomRead, projectRoomDeltaJournal } from '@/buzz/room-live-state';
 import { recordRoomCoverageWatermark } from '@/buzz/room-store';
 import { hydrateRoomVisitFromDisk, prepareRoomVisit } from '@/buzz/room-visit-preparation';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 
-type OpeningRead = { view: RoomView; readStamp: number };
+type OpeningRead = { view: RoomView; readStamp: number; context?: { target: string; page: RoomHistoryView } };
 
 type PendingRoom = {
   responseId: string;
+  target?: string;
   roomId: string;
   /** The server and account the read was sent for. */
   origin: string;
@@ -36,62 +37,68 @@ subscribeClientReset(() => {
   pending = null;
 });
 
+/** Room reads share the registry flight and publish only after its revision check. */
+export async function fetchOpeningRoom(
+  origin: string, pubkey: string, roomId: string, request: () => Promise<RoomView & { openingContext?: RoomHistoryView }>, target?: string,
+): Promise<OpeningRead> {
+  const address = surfaceAddress(origin, pubkey, `/room/${roomId}`);
+  const scope = identityScope(origin, pubkey);
+  const generation = clientResetGeneration();
+  let context: OpeningRead['context'];
+  const view = await mobileSurfaceCache.fetch(address, isRoomView, request, (answer, stamp) => {
+    const { openingContext, ...response } = answer as RoomView & { openingContext?: RoomHistoryView };
+    if (response.room.id !== roomId || response.viewer.identity.pubkey !== pubkey)
+      throw new Error('The opening response belongs to another Room or viewer.');
+    if (openingContext && target) context = { target, page: openingContext };
+    const current = peekBuzzViewerContext();
+    if (generation !== clientResetGeneration() || (current &&
+        (current.relayUrl !== origin || current.viewerPubkey !== pubkey)))
+      throw new Error('The opening Room belongs to another session.');
+    if (response.chatLinks) sharedChatLinkStore().seed(roomId, response.chatLinks, stamp);
+    const folded = projectRoomDeltaJournal(scope, roomId, response, stamp);
+    noteAuthoritativeRoomRead(scope, roomId, stamp);
+    if (response.coverageWatermark) recordRoomCoverageWatermark(scope, roomId, response.coverageWatermark);
+    return reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), folded);
+  });
+  if (!view || generation !== clientResetGeneration() || mobileSurfaceCache.isRemoved(address))
+    throw new Error('The opening Room is no longer current.');
+  return { view, readStamp: mobileSurfaceCache.stampOf(address) ?? 0, context };
+}
+
 /** Start the push or tap's single Room read immediately without waiting for paint. */
 export function prefetchPushRoom(responseId: string, roomId: string, messageId?: string): void {
+  if (messageId && !/^[a-f0-9]{64}$/.test(messageId)) messageId = undefined;
   const config = getBuzzRuntimeConfig();
-  if (pending?.responseId === responseId && pending.roomId === roomId) return;
+  if (pending?.responseId === responseId && pending.roomId === roomId && pending.target === messageId &&
+      Date.now() - pending.startedAt <= MAX_PREFETCH_AGE_MS) return;
   markRoomOpen('prefetch-start');
   markRoomOpen('prefetch-target', messageId ?? 'unspecified');
   const generation = clientResetGeneration();
   const warmViewer = peekBuzzViewerContext();
   const hotViewer = warmViewer?.relayUrl === config.monolithUrl ? warmViewer.viewerPubkey : null;
   const viewer = hotViewer ? Promise.resolve(hotViewer) : loadBuzzViewerPubkey().catch(() => null);
-  const read = async (): Promise<OpeningRead> => {
-    if (generation !== clientResetGeneration() || config.monolithUrl !== getBuzzRuntimeConfig().monolithUrl)
-      throw new Error('The Room open belongs to another account or server.');
-    markRoomOpen('prefetch-network-start');
-    const readStamp = nextSurfaceStamp();
-    return { view: await readPushedMonolithRoom(roomId), readStamp };
-  };
   const openCached = async (pubkey: string | null, cached: RoomView | null): Promise<OpeningRead> => {
     const address = pubkey ? surfaceAddress(config.monolithUrl, pubkey, `/room/${roomId}`) : null;
     const scope = pubkey ? identityScope(config.monolithUrl, pubkey) : null;
     const list = pubkey && cached?.room.workspaceId ? mobileSurfaceCache.peek(surfaceAddress(
       config.monolithUrl, pubkey, '/workspace/:id/chats', { workspaceId: cached.room.workspaceId },
     ), isChatListView) : null;
-    const newestId = messageId ?? list?.chats.find((chat) => chat.room.id === roomId)?.latestMessage?.id;
+    const newestId = list?.chats.find((chat) => chat.room.id === roomId)?.latestMessage?.id;
     const tailNeedsCoverage = roomTailNeedsCoverage(scope, roomId);
     const hasAnchor = !messageId || Boolean(cached?.messages.some((message) => message.id === messageId));
     const hasNewest = !newestId || Boolean(cached?.messages.some((message) => message.id === newestId));
     const received = Boolean(cached && !tailNeedsCoverage && hasAnchor && hasNewest);
     markRoomOpen('prefetch-cache', `${received ? 'received' : 'missing'}:${cached?.messages.at(-1)?.id ?? 'empty'}`);
-    if (!address) return read();
-    // On a RAM miss, kick off disk hydration asynchronously off the tap stack
-    // so tap navigation runs with zero synchronous disk reads or JSON parsing.
-    if (!cached && pubkey) {
-      void hydrateRoomVisitFromDisk(config.monolithUrl, pubkey, roomId);
-    }
-    // Start the covering Room read immediately on tap; publish its authorized
-    // response if it finishes before route setup adopts this flight.
-    const { view, readStamp } = await read();
-    if (generation !== clientResetGeneration() ||
-        config.monolithUrl !== getBuzzRuntimeConfig().monolithUrl ||
-        pubkey !== await loadBuzzViewerPubkey())
-      throw new Error('The opening Room was read for another account or server.');
-    if (view.chatLinks) sharedChatLinkStore().seed(roomId, view.chatLinks, readStamp);
-    const foldedView = projectRoomDeltaJournal(scope, roomId, view, readStamp);
-    noteAuthoritativeRoomRead(scope, roomId, readStamp);
-    if (view.coverageWatermark) recordRoomCoverageWatermark(scope, roomId, view.coverageWatermark);
-    const response = mobileSurfaceCache.publish(
-      address,
-      reconcileRoomView(mobileSurfaceCache.peek(address, isRoomView), foldedView),
-      isRoomView,
-      readStamp,
-      { authoritative: true },
-    );
-    const persistable = selectRoomViewRecords(scope, response, { includeDeckPreview: false });
-    void mobileSurfaceCache.persist(address, persistable, isRoomView).catch(() => undefined);
-    return { view: response, readStamp };
+    if (!address || !pubkey || generation !== clientResetGeneration())
+      throw new Error('The opening Room has no current viewer.');
+    if (received && cached?.coverageWatermark)
+      return { view: cached, readStamp: mobileSurfaceCache.stampOf(address) ?? 0 };
+    const hydrate = cached ? undefined : () => {
+      if (generation === clientResetGeneration() && !mobileSurfaceCache.isRemoved(address))
+        void hydrateRoomVisitFromDisk(config.monolithUrl, pubkey, roomId).catch(() => undefined);
+    };
+    return fetchOpeningRoom(config.monolithUrl, pubkey, roomId, () => messageId || hydrate
+      ? readPushedMonolithRoom(roomId, messageId, hydrate) : readPushedMonolithRoom(roomId), messageId);
   };
   const hotPrepared = hotViewer ? prepareRoomVisit(config.monolithUrl, hotViewer, roomId) : null;
   const hotCache = hotPrepared?.view ?? null;
@@ -100,18 +107,16 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
   // hydration off the tap stack without reading or parsing disk before navigate.
   const view = hotViewer
     ? openCached(hotViewer, hotCache)
-    : viewer.then(async (pubkey) => {
+    : viewer.then((pubkey) => {
       const prepared = pubkey
-        ? (prepareRoomVisit(config.monolithUrl, pubkey, roomId) ??
-          await hydrateRoomVisitFromDisk(config.monolithUrl, pubkey, roomId))
+        ? prepareRoomVisit(config.monolithUrl, pubkey, roomId)
         : null;
       return openCached(pubkey, prepared?.view ?? null);
     });
   void view.then(() => markRoomOpen('prefetch-end'), () => markRoomOpen('prefetch-error'));
   // The route may never mount (for example, if the tap is superseded). Its
   // read must not produce an unhandled rejection in that case.
-  void view.catch(() => undefined);
-  pending = { responseId, roomId, origin: config.monolithUrl, viewer, generation, startedAt: Date.now(), view };
+  pending = { responseId, target: messageId, roomId, origin: config.monolithUrl, viewer, generation, startedAt: Date.now(), view };
 }
 
 /**
@@ -126,8 +131,12 @@ export function takePrefetchedPushRoom(responseId: string, roomId: string): Prom
   if (current.generation !== clientResetGeneration() ||
       current.origin !== getBuzzRuntimeConfig().monolithUrl) return null;
   return Promise.all([current.view, current.viewer, loadBuzzViewerPubkey()]).then(([view, started, viewer]) => {
-    if (started !== viewer || current.generation !== clientResetGeneration())
+    if (!started || started !== viewer || current.generation !== clientResetGeneration())
       throw new Error('The pushed Room was read for another account.');
+    const address = surfaceAddress(current.origin, started, `/room/${roomId}`);
+    const cutoff = purgeCutoff(roomStoreKey(identityScope(current.origin, started), roomId));
+    if (mobileSurfaceCache.isRemoved(address) || (cutoff && cutoff >= view.readStamp))
+      throw new Error('The pushed Room is no longer current.');
     return view;
   });
 }
@@ -137,14 +146,15 @@ export function prefetchRoomOpen(roomId: string): void {
   prefetchPushRoom(`room-open:${roomId}`, roomId);
 }
 
-/** An existing server-indexed DM can start its read before profile rendering
- * or the canonical resolution write. Resolution still owns navigation. */
-export function prefetchDirectMessageOpen(workspaceId: string, participantId: string): void {
+/** An authorized chat list supplies the existing DM destination. */
+export function prefetchDirectMessageOpen(workspaceId: string, participantId: string): string | undefined {
   const viewer = peekBuzzViewerContext();
   if (!viewer || viewer.relayUrl !== getBuzzRuntimeConfig().monolithUrl) return;
   const list = mobileSurfaceCache.peek(surfaceAddress(
     viewer.relayUrl, viewer.viewerPubkey, '/workspace/:id/chats', { workspaceId },
   ), isChatListView);
   const room = list?.chats.find(chat => chat.directMessage?.peer.pubkey === participantId);
-  if (room) prefetchRoomOpen(room.room.id);
+  if (!room || mobileSurfaceCache.isRemoved(surfaceAddress(viewer.relayUrl, viewer.viewerPubkey, `/room/${room.room.id}`))) return;
+  prefetchRoomOpen(room.room.id);
+  return room.room.id;
 }

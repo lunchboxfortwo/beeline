@@ -315,6 +315,9 @@ export function readRoomView(value: unknown): RoomView | null {
   const viewer = readViewer(item.viewer);
   return {
     room,
+    ...(Array.isArray(item.unavailableEnrichment) ? { unavailableEnrichment: item.unavailableEnrichment.filter(
+      (key): key is 'readCursor' | 'presence' | 'tags' => key === 'readCursor' || key === 'presence' || key === 'tags',
+    ) } : {}),
     ...field('workItem',readWorkItem(item.workItem)),
     messages,
     ...field('chatLinks', readRoomChatLinks(item.chatLinks)),
@@ -342,6 +345,7 @@ export function readRoomView(value: unknown): RoomView | null {
     ...field('cornerOpenerAgentId', hex64(item.cornerOpenerAgentId) ? item.cornerOpenerAgentId : undefined),
     ...field('briefing', readList(item.briefing, readRoomViewMessage, ROOM_VIEW_BRIEFING_LIMIT)),
     ...field('cornerPlan', readPlan(item.cornerPlan)),
+    ...(item.hasCornerBrief === true ? { hasCornerBrief: true as const } : {}),
     ...field('cornerBrief', readCornerBrief(item.cornerBrief)),
     ...field('repository', readRepository(item.repository)),
     ...field('cornerLifecycle', readCornerLifecycle(item.cornerLifecycle)),
@@ -374,7 +378,7 @@ export function readRoomHistoryView(value: unknown): RoomHistoryView | null {
     return null;
   const nextBefore =
     before && integer(before.createdAt) && hex64(before.id)
-      ? { createdAt: before.createdAt, id: before.id }
+      ? { createdAt: before.createdAt, id: before.id, ...field('micros', integer(before.micros) ? before.micros : undefined) }
       : undefined;
   return { roomId: item.roomId, messages, ...field('chatLinks', readRoomChatLinks(item.chatLinks)), ...field('nextBefore', nextBefore) };
 }

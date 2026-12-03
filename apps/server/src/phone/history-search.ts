@@ -206,8 +206,8 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
   }
 
 
-  export async function phoneReadHistory(ctx: PhoneContext, roomId: string, viewerId: string, before?: { createdAt: number; id: string }): Promise<RoomHistoryView | null> {
-    const result = await ctx.database.query<ChatLinkRoom & { rows: MessageRow[] }>(
+  export async function phoneReadHistory(ctx: PhoneContext, roomId: string, viewerId: string, before?: { createdAt: number; id: string; micros?: number }): Promise<RoomHistoryView | null> {
+    const result = await ctx.database.query<ChatLinkRoom & { rows: (MessageRow & { micros: number })[] }>(
       `WITH authorized AS (
         SELECT COALESCE(room.parent_id,room.id) root_id,room.workspace_id FROM rooms room
         JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
@@ -218,9 +218,12 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
               AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
               AND workspace_member.removed_at IS NULL))
       ), cursor AS (
-        SELECT created_at,id FROM messages WHERE room_id=$1 AND id=$3
+        SELECT COALESCE(
+          CASE WHEN $6::bigint IS NULL THEN (SELECT created_at FROM messages WHERE room_id=$1 AND id=$3) END,
+          to_timestamp(COALESCE($6::double precision / 1000000,$5::double precision))
+        ) created_at, $3::text id
       ), page AS (
-        SELECT ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
+        SELECT (extract(epoch FROM m.created_at)*1000000)::bigint micros, ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
           i.avatar author_avatar,i.face_id author_face,
           ${reactionIdentitiesSql('m')} reaction_identities,
          ${replyPreviewSql('m')} reply_preview,
@@ -229,13 +232,12 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
         WHERE m.room_id=$1 AND EXISTS(SELECT 1 FROM authorized)
           AND (m.presentation<>'activity' OR m.durable_fact IS NOT NULL)
           AND ${visibleMessageSql('m')}
-          AND ($3::text IS NULL OR NOT EXISTS(SELECT 1 FROM cursor)
-            OR (m.created_at,m.id)<(SELECT created_at,id FROM cursor))
+          AND ($3::text IS NULL OR (m.created_at,m.id)<(SELECT created_at,id FROM cursor))
         ORDER BY m.created_at DESC,m.id DESC LIMIT 31
       )
       SELECT authorized.*,COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY page.created_at DESC,page.id DESC)
         FROM page),'[]'::jsonb) rows FROM authorized`,
-      [roomId,viewerId,before?.id ?? null,SYSTEM_IDENTITY_ID],
+      [roomId,viewerId,before?.id ?? null,SYSTEM_IDENTITY_ID,before?.createdAt ?? null,before?.micros ?? null],
     );
     const loaded = result.rows[0];
     if (!loaded) return null;
@@ -255,7 +257,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
       ...(chatLinks ? { chatLinks } : {}),
       messages: decorateAttachments(appMessages, attachmentFacts),
       ...(rows.length > 30 && tail
-        ? { nextBefore: { createdAt: unix(tail.created_at), id: tail.id } }
+        ? { nextBefore: { createdAt: unix(tail.created_at), id: tail.id, micros: tail.micros } }
         : {}),
     };
   }

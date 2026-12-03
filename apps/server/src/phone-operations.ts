@@ -146,21 +146,29 @@ export function createPhoneOperationDispatcher(
         if([anchor,before,target].some(value=>value!==undefined&&(!value.length||value.length>128)))refuse(400,'invalid_tool_target');
         return readRoomTools(options.database,{roomId:uuid(input,'roomId'),anchor,...(before?{before}:{}),...(target?{messageId:target}:{})},viewerId);
       }
-      // Released wire clients retain full tool rows here; negotiated Room
-      // snapshots use the separate projection in PhoneService.buildRouterValue.
-      case 'readRoom': return found(await phone.readRoom(uuid(input, 'roomId'), viewerId));
+      // Older clients receive the full Room unless they request the opening projection.
+      case 'readRoom': {
+        const room = uuid(input, 'roomId');
+        if (input.messageId === undefined) return found(await phone.readRoom(room, viewerId, input.opening === true));
+        const target = messageId(input);
+        const [view, context] = await Promise.all([
+          phone.readRoom(room, viewerId, input.opening === true), phone.readHistoryAround(room, viewerId, target),
+        ]);
+        return { ...found(view), openingContext: found(context) };
+      }
       case 'readHistory':
       case 'readHistoryAfter':
       case 'readHistoryAround': {
         const room = uuid(input, 'roomId');
         if (name === 'readHistoryAfter') return found(await phone.readHistoryAfter(room, viewerId, messageId(input)));
         if (name === 'readHistoryAround') return found(await phone.readHistoryAround(room, viewerId, messageId(input)));
-        const before = input.before as { createdAt?: unknown; id?: unknown } | undefined;
+        const before = input.before as { createdAt?: unknown; id?: unknown; micros?: unknown } | undefined;
         if (before !== undefined && (!before || typeof before !== 'object' ||
           typeof before.createdAt !== 'number' || !Number.isSafeInteger(before.createdAt) ||
+          (before.micros !== undefined && (typeof before.micros !== 'number' || !Number.isSafeInteger(before.micros) || Math.floor(before.micros / 1e6) !== before.createdAt)) ||
           before.createdAt < 0 || typeof before.id !== 'string' || !/^[0-9a-f]{64}$/.test(before.id)))
           refuse(400, 'invalid_cursor');
-        return found(await phone.readHistory(room, viewerId, before as { createdAt: number; id: string } | undefined));
+        return found(await phone.readHistory(room, viewerId, before as { createdAt: number; id: string; micros?: number } | undefined));
       }
       case 'readHistoryOutline': {
         const timeZone = required(input, 'timeZone');

@@ -1,3 +1,4 @@
+import { isRoomView, readRoomView } from '@beeline/api-contract/phone';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 
 const CONTRACT_VERSION = 'room-surfaces-1';
@@ -38,14 +39,15 @@ export class SurfaceResponseCache {
     try {
       const parsed = JSON.parse(value) as unknown;
       const normalized = this.normalize(parsed);
-      if (!guard(normalized)) {
+      const decoded = decodeStored(normalized, guard);
+      if (decoded === null) {
         await this.storage.remove(surfaceCacheKey(address));
         return null;
       }
       if (normalized !== parsed) {
         await this.storage.set(surfaceCacheKey(address), JSON.stringify(normalized));
       }
-      return normalized;
+      return decoded;
     } catch {
       await this.storage.remove(surfaceCacheKey(address));
       return null;
@@ -59,7 +61,11 @@ export class SurfaceResponseCache {
   ): Promise<void> {
     const normalized = this.normalize(value);
     if (!guard(normalized)) throw new Error('refusing to cache an invalid surface response');
-    await this.storage.set(surfaceCacheKey(address), JSON.stringify(normalized));
+    await this.writeValidated(address, normalized);
+  }
+
+  writeValidated(address: SurfaceCacheAddress, value: unknown): Promise<void> {
+    return this.storage.set(surfaceCacheKey(address), JSON.stringify(value));
   }
 
   async remove(address: SurfaceCacheAddress): Promise<void> {
@@ -68,6 +74,10 @@ export class SurfaceResponseCache {
 }
 
 type Guard<T> = (value: unknown) => value is T;
+function decodeStored<T>(value: unknown, guard: Guard<T>): T | null {
+  if (guard === isRoomView) return readRoomView(value) as T | null;
+  return guard(value) ? value : null;
+}
 /** The projection a surface reads, selected from the stored value and the time it was stored. */
 type Select = (address: SurfaceCacheAddress, value: unknown, stamp: number) => unknown;
 type Observer = (address: SurfaceCacheAddress, value: unknown, stamp: number) => void;
@@ -100,7 +110,7 @@ type Records = {
 
 /** Validated projections shared by mounted routes and restored from durable storage on a miss. */
 export class SurfaceRegistry {
-  private readonly values = new Map<string, unknown>();
+  private readonly values = new Map<string, { value: unknown; guard?: Guard<unknown> }>();
   private readonly addresses = new Map<string, SurfaceCacheAddress>();
   private readonly removedKeys = new Set<string>();
   private readonly reads = new Map<string, Promise<unknown | null>>();
@@ -150,20 +160,24 @@ export class SurfaceRegistry {
     if (this.epoch !== epoch || this.removedKeys.has(key) || (this.revisions.get(key) ?? 0) !== revision) {
       return null;
     }
-    return guard(value) ? value : null;
+    return value;
   }
 
   peek<T>(address: SurfaceCacheAddress, guard: Guard<T>): T | null {
     const key = surfaceCacheKey(address);
-    const value = this.values.get(key);
-    if (value === undefined) return null;
-    if (guard(value)) {
-      this.values.delete(key);
-      this.values.set(key, value);
-      return this.projection(key, address, value) as T;
+    const entry = this.values.get(key);
+    if (!entry) return null;
+    if (!entry.guard) {
+      const decoded = decodeStored(entry.value, guard);
+      if (decoded === null) return null;
+      this.remember(key, address, decoded, nextSurfaceStamp(), guard);
+      return this.peek(address, guard);
     }
+    if (entry.guard !== guard && !guard(entry.value)) return null;
+    entry.guard = guard;
     this.values.delete(key);
-    return null;
+    this.values.set(key, entry);
+    return this.projection(key, address, entry.value) as T;
   }
 
   /** Restore the same scoped response synchronously before a navigation
@@ -175,9 +189,9 @@ export class SurfaceRegistry {
     const key = surfaceCacheKey(address);
     if (this.removedKeys.has(key) || this.revisions.has(key)) return null;
     try {
-      const value = this.normalize(read(key));
-      if (!guard(value)) return null;
-      this.remember(key, address, value, 0);
+      const value = decodeStored(this.normalize(read(key)), guard);
+      if (value === null) return null;
+      this.remember(key, address, value, 0, guard);
       this.notify(key);
       return this.peek(address, guard);
     } catch {
@@ -223,11 +237,12 @@ export class SurfaceRegistry {
     address: SurfaceCacheAddress,
     value: unknown,
     stamp: number,
+    guard?: Guard<unknown>,
     options?: StoreOptions,
   ): void {
     value = this.records?.store(address, value, stamp, options) ?? value;
     this.values.delete(key);
-    this.values.set(key, value);
+    this.values.set(key, { value, guard });
     this.addresses.set(key, address);
     if (!options?.metadataOnly || !this.stamps.has(key)) this.stamps.set(key, stamp);
     this.selected.delete(key);
@@ -264,6 +279,7 @@ export class SurfaceRegistry {
     const revision = this.revisions.get(key) ?? 0;
     const epoch = this.epoch;
     let pending = this.reads.get(key);
+    const joined = Boolean(pending);
     if (!pending) {
       pending = this.durable.read(address, guard);
       this.reads.set(key, pending);
@@ -278,8 +294,8 @@ export class SurfaceRegistry {
     const current = this.peek(address, guard);
     if (current) return current;
     if (this.epoch !== epoch || (this.revisions.get(key) ?? 0) !== revision) return null;
-    if (!guard(value)) return null;
-    this.remember(key, address, value, 0);
+    if (value === null || (joined && !guard(value))) return null;
+    this.remember(key, address, value, 0, guard);
     this.notify(key);
     return this.peek(address, guard);
   }
@@ -288,17 +304,21 @@ export class SurfaceRegistry {
     // Publication owns the response now. Only serialization waits for native
     // interactions; a suspended transition must never retain an older Room.
     const normalized = this.publish(address, value, guard, stamp, options);
-    return this.persist(address, normalized, guard);
+    return this.deferPersistence(address, () => this.durable.writeValidated(address, normalized));
   }
 
   persist<T>(address: SurfaceCacheAddress, value: T, guard: Guard<T>): Promise<void> {
+    return this.deferPersistence(address, () => this.durable.write(address, value, guard));
+  }
+
+  private deferPersistence(address: SurfaceCacheAddress, save: () => Promise<void>): Promise<void> {
     const epoch = this.epoch;
     const key = surfaceCacheKey(address);
     if (this.removedKeys.has(key)) return Promise.resolve();
     const revision = this.revisions.get(key) ?? 0;
     return this.deferWrite(key, async () => {
       if (epoch === this.epoch && !this.removedKeys.has(key) && revision === (this.revisions.get(key) ?? 0)) {
-        await this.durable.write(address, value, guard);
+        await save();
       }
     });
   }
@@ -317,10 +337,22 @@ export class SurfaceRegistry {
   ): T {
     const normalized = this.normalize(value);
     if (!guard(normalized)) throw new Error('refusing to cache an invalid surface response');
+    return this.publishValidated(address, normalized, guard, stamp, options);
+  }
+
+  /** Publish a projection already decoded at ingress, without blocking the visit on storage. */
+  storeDecoded<T>(address: SurfaceCacheAddress, value: T, guard: Guard<T>, stamp: number): void {
+    const accepted = this.publishValidated(address, value, guard, stamp, { authoritative: true });
+    void this.deferPersistence(address, () => this.durable.writeValidated(address, accepted)).catch(() => undefined);
+  }
+
+  private publishValidated<T>(address: SurfaceCacheAddress, normalized: T, guard: Guard<T>, stamp: number, options?: StoreOptions): T {
     const key = surfaceCacheKey(address);
+    if (options?.metadataOnly && this.removedKeys.has(key)) return normalized;
     this.removedKeys.delete(key);
-    this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
-    this.remember(key, address, normalized, stamp, options);
+    // Opening reads fold the newer metadata journal into the network answer.
+    if (!options?.metadataOnly) this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
+    this.remember(key, address, normalized, stamp, guard, options);
     this.notify(key);
     return normalized;
   }
@@ -331,7 +363,10 @@ export class SurfaceRegistry {
    * Resolves null when a publish or removal overtook the response and no
    * current value is held: the caller must not paint.
    */
-  fetch<T>(address: SurfaceCacheAddress, guard: Guard<T>, request: () => Promise<T>): Promise<T | null> {
+  fetch<T>(
+    address: SurfaceCacheAddress, guard: Guard<T>, request: () => Promise<T>,
+    prepare?: (value: T, stamp: number) => T,
+  ): Promise<T | null> {
     const key = surfaceCacheKey(address);
     const existing = this.fetches.get(key);
     if (existing) return existing as Promise<T | null>;
@@ -339,16 +374,26 @@ export class SurfaceRegistry {
     const revision = this.revisions.get(key) ?? 0;
     // Observers order this answer by when it was asked: a write to another
     // entry (an agent receipt, a removal) stored meanwhile stays newer.
-    const stamp = currentSurfaceStamp();
+    const stamp = prepare ? nextSurfaceStamp() : currentSurfaceStamp();
     const pending = request().then(async (value): Promise<T | null> => {
       // A live publish or removal after the request started is newer than this response.
-      if (this.epoch !== epoch || (this.revisions.get(key) ?? 0) !== revision) {
+      if (this.epoch !== epoch || this.fetches.get(key) !== pending) return null;
+      if ((this.revisions.get(key) ?? 0) !== revision) {
         return this.peek(address, guard);
       }
       // Navigation consumes the published answer, never the interaction-
       // deferred disk write. A fresh deck needs it to select its Workspace.
-      void this.write(address, value, guard, stamp).catch(() => undefined);
+      if (prepare) {
+        // This reader decoded the network response before applying local records.
+        this.storeDecoded(address, prepare(value, stamp), guard, stamp);
+      } else {
+        void this.write(address, value, guard, stamp).catch(() => undefined);
+      }
       return this.peek(address, guard);
+    }, error => {
+      if (this.epoch !== epoch || this.fetches.get(key) !== pending) return null;
+      if ((this.revisions.get(key) ?? 0) !== revision) return this.peek(address, guard);
+      throw error;
     });
     this.fetches.set(key, pending);
     void pending.then(() => {
@@ -406,6 +451,13 @@ export class SurfaceRegistry {
 
   async remove(address: SurfaceCacheAddress): Promise<void> {
     const key = surfaceCacheKey(address);
+    this.removeLocal(key, address);
+    await this.durable.remove(address);
+  }
+
+  private removeLocal(key: string, address: SurfaceCacheAddress): void {
+    this.fetches.delete(key);
+    this.reads.delete(key);
     this.removedKeys.add(key);
     this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
     this.values.delete(key);
@@ -414,7 +466,6 @@ export class SurfaceRegistry {
     this.selected.delete(key);
     this.records?.purge?.(address);
     this.notify(key);
-    await this.durable.remove(address);
   }
 
   /**
@@ -422,19 +473,25 @@ export class SurfaceRegistry {
    * projection. A copy this tab holds or watches takes the stored value.
    */
   adoptStored(key: string, value: unknown): void {
+    if (this.removedKeys.has(key) || !(this.values.has(key) || this.listeners.has(key) || this.reads.has(key) || this.fetches.has(key))) return;
+    const parts = JSON.parse(key) as [string, string, string, string, [string, string | number][]];
+    const address = { relayOrigin: parts[1], viewerPubkey: parts[2], endpoint: parts[3],
+      params: Object.fromEntries(parts[4]) };
+    if (value === undefined) {
+      this.removeLocal(key, address);
+      return;
+    }
     if (!this.values.has(key) && !this.listeners.has(key)) return;
     this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
-    if (value === undefined) {
-      this.values.delete(key);
-      this.addresses.delete(key);
-      this.stamps.delete(key);
-      this.selected.delete(key);
+    const guard = this.values.get(key)?.guard;
+    const normalized = this.normalize(value);
+    if (!guard) {
+      this.values.set(key, { value: normalized });
+      this.addresses.set(key, address);
     } else {
-      const parts = JSON.parse(key) as [string, string, string, string, [string, string | number][]];
-      const address = { relayOrigin: parts[1], viewerPubkey: parts[2], endpoint: parts[3],
-        params: Object.fromEntries(parts[4]) };
-      this.removedKeys.delete(key);
-      this.remember(key, address, this.normalize(value), nextSurfaceStamp());
+      const decoded = decodeStored(normalized, guard);
+      if (decoded === null) return;
+      this.remember(key, address, decoded, nextSurfaceStamp(), guard);
     }
     this.notify(key);
   }
@@ -443,6 +500,8 @@ export class SurfaceRegistry {
   clear(): void {
     this.epoch += 1;
     const keys = [...this.values.keys()];
+    this.fetches.clear();
+    this.reads.clear();
     this.values.clear();
     this.addresses.clear();
     this.removedKeys.clear();

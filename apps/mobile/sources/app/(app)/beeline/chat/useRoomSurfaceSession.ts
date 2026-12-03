@@ -35,6 +35,7 @@ import {
 import { createRoomOutbox } from '@/buzz/message-outbox-storage';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { peekPreparedRoomOutbox } from '@/buzz/room-corner-storage';
+import { roomTailNeedsCoverage } from '@/buzz/room-store';
 import { projectRoomDeltaJournal, seedOpeningPresences } from '@/buzz/room-live-state';
 import { IdentitySelection, identityScope, useIdentityRecords } from '@/buzz/identity-records';
 import { MonolithRigTransport } from '@/sync/transport';
@@ -128,6 +129,7 @@ export function useRoomSurfaceSession({
     const rawView = mobileSurfaceCache.peek(address, isRoomView);
     if (!rawView) return null;
     const scope = identityScope(viewer.relayUrl, viewer.viewerPubkey);
+    if (roomTailNeedsCoverage(scope, channelId)) return null;
     const stamp = typeof mobileSurfaceCache.stampOf === 'function' ? (mobileSurfaceCache.stampOf(address) ?? 0) : 0;
     const view = projectRoomDeltaJournal(scope, channelId, rawView, stamp);
     return { ...viewer, view, scope };
@@ -442,7 +444,7 @@ export function useRoomSurfaceSession({
   // transcript and transport; focus alone never tears them down or rebuilds them.
   const sessionActivated = isFocused || sessionStartedRef.current;
   useRoomSurfaceSubscription({
-    liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
+    targetMessageId, liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, notificationResponseId, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
   });
 
 

@@ -256,7 +256,7 @@ export function useChatWindowOwner({
     () => cornerObjectiveItems({ ...(room.cornerTask ? { task: room.cornerTask } : {}), ...(resolvedChannelName ? { cornerName: resolvedChannelName } : {}) }).join(' '),
     [room.cornerTask, resolvedChannelName],
   );
-  const hasCornerBrief = Boolean(roomSurface?.cornerBrief);
+  const hasCornerBrief = Boolean(roomSurface?.hasCornerBrief || roomSurface?.cornerBrief);
   const openCurrentBrief = useMemo(
     () => (hasCornerBrief ? () => openPlace({ kind: 'brief', roomId: decodedId }, isDesktop) : undefined),
     [hasCornerBrief, decodedId, isDesktop],

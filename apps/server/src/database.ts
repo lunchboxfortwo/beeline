@@ -216,7 +216,7 @@ export const MESSAGE_CURSOR_MS_SQL =
 
 // Bump only after every server and auth migration required by that image has
 // completed. Machine boot reads this marker; it never mutates the schema.
-export const REQUIRED_SCHEMA_VERSION = 55;
+export const REQUIRED_SCHEMA_VERSION = 56;
 
 
 export async function markSchemaCurrent(database: SqlDatabase): Promise<void> {
@@ -396,6 +396,36 @@ export class PostgresDatabase implements ClosableDatabase {
     };
   }
 
+  async warmPool(size: number): Promise<void> {
+    const releases: Array<() => void> = [];
+    try {
+      // Hold warmed connections until the batch settles so pg cannot hand
+      // the same healthy connection to two warmups.
+      const results = await Promise.allSettled(
+        Array.from({ length: size }, async () => {
+          const { client, release } = await this.#connectCheckedOut();
+          releases.push(release);
+          if (await this.#backendPids.get(client)) return;
+          const pid = await this.#readBackendPid(client).catch((error: unknown) => {
+            release(error instanceof Error ? error : new Error('pool warmup query failed'));
+            throw error;
+          });
+          this.#backendPids.set(client, Promise.resolve(pid));
+        }),
+      );
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) console.warn('[startup] application pool warmup incomplete; continuing', failed.reason);
+    } finally {
+      for (const release of releases) release();
+    }
+  }
+
+  async #readBackendPid(client: PoolClient): Promise<number | undefined> {
+    // Neon supplies a proxy cancellation PID in BackendKeyData, even on its
+    // direct endpoint. Only pg_backend_pid() names the pg_stat_activity row.
+    return (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid;
+  }
+
   #checkoutFailed(error: unknown, waiters: number): void {
     this.#telemetry.checkoutFailures++;
     if (error instanceof Error && /timeout exceeded when trying to connect|Connection terminated due to connection timeout/i.test(error.message)) {
@@ -422,8 +452,7 @@ export class PostgresDatabase implements ClosableDatabase {
         // direct endpoint. Only pg_backend_pid() names the pg_stat_activity row.
         let identity = this.#backendPids.get(client);
         if (!identity) {
-          identity = client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
-            .then(result => result.rows[0]?.pid, () => undefined);
+          identity = this.#readBackendPid(client).catch(() => undefined);
           this.#backendPids.set(client, identity);
         }
         result = await this.#lockDiagnostics.statement(await identity, sql, work);

@@ -32,6 +32,7 @@ const TELEMETRY_OPERATIONS: readonly string[] = ['reportDiagnostics', 'reportSig
 type SurfaceListener = (event: MonolithSurfaceEvent) => void;
 type Registration = { roomIds: ReadonlySet<string>; listener: SurfaceListener; closed: boolean };
 type RequestOptions = {
+  afterSend?: () => void;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Internal confirming read: the one replacement must never retry itself. */
@@ -42,6 +43,8 @@ type RequestOptions = {
   recoverSilentSocket?: true;
 };
 type PendingRequest = {
+  opening: boolean;
+  afterSend?: () => void;
   operation: string;
   roomId?: string;
   frame: string;
@@ -447,6 +450,8 @@ export class LiveConnection {
         return true;
       };
       const request: PendingRequest = {
+        opening: operation === 'readRoom' && Boolean(args && typeof args === 'object' && 'opening' in args && args.opening),
+        afterSend: options.afterSend,
         operation,
         roomId:
           args && typeof args === 'object' && 'roomId' in args && typeof (args as { roomId?: unknown }).roomId === 'string'
@@ -519,13 +524,26 @@ export class LiveConnection {
     return error;
   }
   private sendPending(socket: WebSocket): void {
-    for (const request of this.requests.values()) {
+    const requests = [...this.requests.values()].filter(request => !request.socket);
+    // Move a visit ahead of queued reads, preserving every write boundary.
+    let firstRead = 0;
+    for (let index = 0; index < requests.length; index++) {
+      const request = requests[index]!;
+      if (request.opening) {
+        requests.splice(index, 1);
+        requests.splice(firstRead++, 0, request);
+      } else if (!(PHONE_READ_OPERATIONS as readonly string[]).includes(request.operation)) {
+        firstRead = index + 1;
+      }
+    }
+    for (const request of requests) {
       if (request.socket) continue;
       request.socket = socket;
       request.generation = this.socketGeneration;
       request.onSent?.(socket, this.socketGeneration, this.socketActivity);
       try {
         socket.send(request.frame);
+        request.afterSend?.();
       } catch {
         this.socketFailed(socket);
         return;
@@ -562,9 +580,9 @@ export class LiveConnection {
         const opened = () => {
           if (this.socket !== socket) return;
           this.connecting = undefined;
+          this.sendPending(socket);
           this.sendSubscribe([...this.roomReferences.keys()]);
           for (const roomId of this.viewing.keys()) this.sendViewing(roomId, true);
-          this.sendPending(socket);
           this.publishConnected();
           resolve();
         };
@@ -615,7 +633,7 @@ export class LiveConnection {
 
   private settle(pending: PendingRequest, reply: Record<string, unknown>, token: string): void {
     if (reply.ok === true) {
-      if (pending.operation === 'readRoom' && pending.roomId && reply.result && typeof reply.result === 'object') {
+      if (!pending.opening && pending.operation === 'readRoom' && pending.roomId && reply.result && typeof reply.result === 'object') {
         const watermark = (reply.result as { coverageWatermark?: unknown }).coverageWatermark;
         if (typeof watermark === 'string' && watermark && watermark.length <= 512) {
           this.recordWatermark(pending.roomId, watermark);

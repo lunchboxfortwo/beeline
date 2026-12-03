@@ -39,7 +39,7 @@ function msg(index: number): RoomViewMessage {
 }
 
 describe('coherent room open session integration', () => {
-  it('R1: prefetchRoomOpen fires read() immediately on tap when sidebar trails cached M1..M29 and Frame 1 renders all 29 older rows + M30', async () => {
+  it('R1: a deck preview beyond the cached tail waits for a covering read', async () => {
     const scope = identityScope(RELAY, VIEWER);
     const cached29 = Array.from({ length: 29 }, (_, idx) => msg(idx + 1));
     const newest30 = msg(30);
@@ -95,17 +95,9 @@ describe('coherent room open session integration', () => {
         );
       });
 
-      // Frame 1 paints all 29 saved older messages together with M30 AND cached agent presence.
-      expect(firstRender?.roomSurface?.messages.map((m) => m.id)).toEqual([
-        ...cached29.map((m) => m.id),
-        newest30.id,
-      ]);
-      expect(firstRender?.heartbeatPresences[AGENT]).toEqual({
-        agentPubkey: AGENT,
-        status: 'online',
-        observedAt: 1_500,
-      });
-      expect(current.roomSurface?.messages).toHaveLength(30);
+      // The preview alone cannot prove the missing interval is empty.
+      expect(firstRender?.roomSurface).toBeNull();
+      expect(current.roomSurface).toBeNull();
     } finally {
       configSpy.mockRestore();
       if (renderer) await act(async () => renderer.unmount());
@@ -176,7 +168,7 @@ describe('coherent room open session integration', () => {
     await act(async () => renderer.unmount());
   });
 
-  it('preserves per-flight commandsDuringRead and cursorDuringRead across concurrent room reads and ignores out-of-order stale reads', async () => {
+  it('coalesces overlapping room reads and preserves commands and cursor delivered during the shared read', async () => {
     controls.cached = roomView(ROOM);
     let current!: UseRoomSurfaceSessionResult;
     let renderer!: ReactTestRenderer;
@@ -195,7 +187,7 @@ describe('coherent room open session integration', () => {
     await act(async () => {
       void current.readRoom();
     });
-    expect(controls.roomReads).toBe(2);
+    expect(controls.roomReads).toBe(1);
 
     // Live frames arrive while both reads are in flight.
     const liveCommands = [{ agentPubkey: AGENT, requestId: 'cmd-in-flight', createdAt: 1_200 }];
@@ -209,17 +201,11 @@ describe('coherent room open session integration', () => {
       });
     });
 
-    // Resolving read #2 applies the live commands & cursor.
+    // The shared read applies both live updates.
     const newerView = { ...roomView(ROOM), messages: [msg(2)] };
     await act(async () => controls.responses[0]!.apply(newerView));
     expect(current.roomSurface?.pendingAgentCommands).toEqual(liveCommands);
     expect(current.roomSurface?.viewer.readCursor).toEqual(liveCursor);
-    expect(current.roomSurface?.messages.map((m) => m.id)).toEqual(['msg-02']);
-
-    // Stale read #1 completing after read #2 must NOT overwrite read #2's newer view.
-    const staleView = { ...roomView(ROOM), messages: [msg(1)], pendingAgentCommands: [] };
-    await act(async () => controls.responses[0]!.apply(staleView));
-    expect(current.roomSurface?.pendingAgentCommands).toEqual(liveCommands);
     expect(current.roomSurface?.messages.map((m) => m.id)).toEqual(['msg-02']);
 
     await act(async () => renderer.unmount());

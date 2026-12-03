@@ -8,8 +8,8 @@ const columns = [
   'event_root_cause_id','event_depth','agent_model','source_client','chat_seq',
 ] as const;
 
-export function messageColumns(alias: string): string {
-  return columns.map(column => `${alias}.${column}`).join(',');
+export function messageColumns(alias: string, activity?: string): string {
+  return columns.map(column => column === 'activity' && activity ? `${activity} AS activity` : `${alias}.${column}`).join(',');
 }
 
 /** Resolve the pinned gate for old expiry rows when projecting them to the phone. */

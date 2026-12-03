@@ -557,11 +557,13 @@ const fixture = monolithFixture();
     expect(firstPage.nextBefore).toEqual({
       createdAt: firstPage.messages[0]!.createdAt,
       id: firstPage.messages[0]!.id,
+      micros: firstPage.messages[0]!.createdAtMs! * 1000,
     });
 
+    await fixture.database.query('DELETE FROM messages WHERE id=$1', [firstPage.nextBefore!.id]);
     const oldestPage = (await (
       await fixture.request(
-        `/v1/phone/rooms/${cornerId}/history?before=${firstPage.nextBefore!.createdAt},${firstPage.nextBefore!.id}`,
+        `/v1/phone/rooms/${cornerId}/history?before=${firstPage.nextBefore!.createdAt},${firstPage.nextBefore!.id},${firstPage.nextBefore!.micros}`,
       )
     ).json()) as RoomHistoryView;
     expect(oldestPage.messages.map((message) => message.id)).toEqual(
@@ -718,7 +720,7 @@ const fixture = monolithFixture();
   });
 
 
-  it('restarts history from the current tail when a cached cursor was deleted', async () => {
+  it('continues before the saved time when a legacy cursor row was deleted', async () => {
     const created = await fixture.daemonOperation('createCorner', {
       roomId: ROOM,
       requestId: 'deleted-history-cursor',
@@ -732,8 +734,9 @@ const fixture = monolithFixture();
     await fixture.database.query(
       `INSERT INTO messages(id,room_id,author_id,text,created_at)
        VALUES($1,$3,$4,'Earlier row','2040-01-01T00:00:00Z'),
-             ($2,$3,$4,'Cached boundary','2040-01-02T00:00:00Z')`,
-      [earlierId, deletedId, cornerId, HUMAN],
+             ($2,$3,$4,'Cached boundary','2040-01-02T00:00:00Z'),
+             ($5,$3,$4,'Newer row','2040-01-04T00:00:00Z')`,
+      [earlierId, deletedId, cornerId, HUMAN, 'c'.repeat(64)],
     );
     await fixture.database.query(`DELETE FROM messages WHERE id=$1`, [deletedId]);
 
@@ -741,5 +744,6 @@ const fixture = monolithFixture();
       await fixture.request(`/v1/phone/rooms/${cornerId}/history?before=2209075200,${deletedId}`)
     ).json()) as RoomHistoryView;
     expect(page.messages.map((message) => message.id)).toContain(earlierId);
+    expect(page.messages.map((message) => message.id)).not.toContain('c'.repeat(64));
   });
 });
