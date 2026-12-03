@@ -419,7 +419,7 @@ describe('PillRow', () => {
             expect(shown()).toEqual(['pill-event-e1', 'pill-event-e2', 'pill-event-e3', 'pill-event-e4', 'pill-event-e5', 'pill-event-e6', 'pill-event-e7']);
         });
 
-        it('omits the duplicate GitHub heading when opening a single-source GitHub event run', () => {
+        it('opens a single-source GitHub group and returns from its event through the group to the run', () => {
             let tree: any;
             const ghRun: PillItem = {
                 id: 'm217', system: false, from: github, time: '19:33', body: null,
@@ -441,6 +441,17 @@ describe('PillRow', () => {
             expect(strings(open)).not.toContain('· 19:33');
             expect(open.findAll((node: any) => typeof node.type === 'string' && /^pill-event-m\d+$/.test(node.props.testID ?? ''))
                 .map((node: any) => node.props.testID)).toEqual(['pill-event-m217', 'pill-event-m214', 'pill-event-m218']);
+            const button = (label: string) => tree.root.find((node: any) =>
+                typeof node.type === 'string' && node.props.accessibilityRole === 'button' && node.props['aria-label'] === label);
+            const browse = 'Browse GitHub events';
+            const eventLabel = ghRun.run![0]!.event!.spoken;
+            act(() => button(browse).props.onPress());
+            act(() => button(eventLabel).props.onPress());
+            expect(tree.root.findByProps({ testID: 'activity-inspector' }).findByProps({ testID: 'pill-event-m217' })).toBeTruthy();
+            act(() => tree.root.findByProps({ label: 'Back' }).props.onPress());
+            expect(button(eventLabel)).toBeTruthy();
+            act(() => tree.root.findByProps({ label: 'Back' }).props.onPress());
+            expect(button(browse)).toBeTruthy();
         });
 
         it('omits the duplicate Beeline heading when opening a single-source Beeline event run', () => {

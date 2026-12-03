@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ScrollView, XStack, YStack, useThemeName } from 'tamagui';
 import { ArrowRight, CircleCheck, CircleDot, CircleX, CornerDownRight, GitMerge, GitPullRequest, GitPullRequestClosed } from 'lucide-react-native';
-import { Btn, Copy, Glyph, HEIGHT, T } from '@/ui/grammar';
+import { Btn, Copy, Glyph, HEIGHT, SheetRow, T } from '@/ui/grammar';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { GitHubMark } from '@/components/buzz/GitHubMark';
 import { TranscriptNavigationRow } from '@/components/buzz/IndexRow';
@@ -319,7 +319,7 @@ function EventGroup({ events, targetId, showHeading = true, navigate }: { naviga
                     <Face face={SOURCE_FACES[first.event.source]} />
                     <Copy small quiet>{`· ${first.time}`}</Copy>
                 </XStack>
-            ) : null}
+            ) : <SheetRow label={`Browse ${source} events`} onPress={navigate} chevron />}
             <YStack minWidth={0}>
                 {shown.map((entry) => <EventLine key={entry.id} id={entry.id} event={entry.event} />)}
                 {shown.length < events.length ? (
