@@ -194,7 +194,7 @@ it('routes web.usebeeline.app links in-app via expo-router instead of openExtern
     let tree: any;
     act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />); });
     try {
-        const links = tree.root.findAll((node: any) => node.props.accessibilityRole === 'link' && typeof node.props.onPress === 'function');
+        const links = tree.root.findAll((node: any) => node.type === 'Text' && node.props.accessibilityRole === 'link' && typeof node.props.onPress === 'function');
         const byText = (label: string) => links.find((node: any) => node.props.children === label)!;
         await act(async () => { byText('Thread').props.onPress(); });
         await vi.waitFor(() => {
@@ -210,6 +210,39 @@ it('routes web.usebeeline.app links in-app via expo-router instead of openExtern
 
         await act(async () => { byText('Privacy').props.onPress(); });
         expect(openExternalUrl).toHaveBeenCalledWith('https://usebeeline.app/privacy');
+    } finally { act(() => tree.unmount()); }
+});
+
+it('R1: opens clean URLs without trailing backticks for inline code and bold-code links while keeping plain code unlinked', async () => {
+    const { openExternalUrl } = await import('@/utils/open-external-url');
+    vi.mocked(openExternalUrl).mockClear();
+    const markdown = [
+        '**`https://cuneiform.goodser.ai`**',
+        'Go poke at `https://cuneiform.goodser.ai` and `https://a.com/x?y=1#z` or `const x = 1`.',
+        'Also [label](https://a.com) and https://b.com.',
+    ].join('\n');
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />); });
+    try {
+        const links = tree.root.findAll((node: any) => node.type === 'Text' && node.props.accessibilityRole === 'link' && typeof node.props.onPress === 'function');
+        const linkTexts = links.map((node: any) => node.props.children);
+        expect(linkTexts).toEqual([
+            'https://cuneiform.goodser.ai',
+            'https://cuneiform.goodser.ai',
+            'https://a.com/x?y=1#z',
+            'label',
+            'https://b.com',
+        ]);
+        for (const link of links) {
+            await act(async () => { link.props.onPress(); });
+        }
+        expect(vi.mocked(openExternalUrl).mock.calls.map(([url]) => url)).toEqual([
+            'https://cuneiform.goodser.ai',
+            'https://cuneiform.goodser.ai',
+            'https://a.com/x?y=1#z',
+            'https://a.com',
+            'https://b.com',
+        ]);
     } finally { act(() => tree.unmount()); }
 });
 

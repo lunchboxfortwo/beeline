@@ -4,13 +4,52 @@ import { formatInlineMath } from "./parseMath";
 // Streaming text may end in the middle of a construct. Match only completed
 // delimiters so a later chunk can turn the original plain text into Markdown
 // instead of permanently consuming its opening syntax.
-// Bare URLs stop before completed Markdown spans (backtick code, links,
-// emphasis) so adjacent constructs are never absorbed into a URL, while
-// complete inline math `\( ... \)` takes precedence over emphasis without
-// crossing code spans, links, URLs, or another `\(`.
-const pattern = /(\*\*(.*?)\*\*)|((?<!\*)\*(?!\*)(.*?)\*(?!\*))|(\[([^\]]+)\]\(([^)]+)\))|(`(.*?)`)|(https?:\/\/(?:(?!`[^`\n]*`|\[[^\]]+\]\([^)]+\)|\*\*[^\n]*?\*\*|(?<!\*)\*(?!\*)[^\n]*?\*(?!\*))[^\s<])+|(?<![A-Za-z0-9_/#])#beeline\/[^\s/()<>]+\/[0-9a-f]{64}(?![A-Za-z0-9_/-]))|((?<!\\)\\\(((?:(?!`|\[[^\]]+\]\([^)]+\)|https?:\/\/|#beeline\/|(?<!\\)\\\()[^\n])+?)\\\))/g;
+// Bare URLs stop before backticks and completed Markdown spans (links,
+// emphasis) so adjacent constructs or trailing backticks are never absorbed
+// into a URL, while complete inline math `\( ... \)` takes precedence over
+// emphasis without crossing code spans, links, URLs, or another `\(`.
+const pattern = /(\*\*(.*?)\*\*)|((?<!\*)\*(?!\*)(.*?)\*(?!\*))|(\[([^\]]+)\]\(([^)]+)\))|(`(.*?)`)|(https?:\/\/(?:(?!\[[^\]]+\]\([^)]+\)|\*\*[^\n]*?\*\*|(?<!\*)\*(?!\*)[^\n]*?\*(?!\*))[^\s<`])+|(?<![A-Za-z0-9_/#])#beeline\/[^\s/()<>]+\/[0-9a-f]{64}(?![A-Za-z0-9_/-]))|((?<!\\)\\\(((?:(?!`|\[[^\]]+\]\([^)]+\)|https?:\/\/|#beeline\/|(?<!\\)\\\()[^\n])+?)\\\))/g;
 
 const inlineMathPattern = /(?<!\\)\\\(((?:(?!`|(?<!\\)\\\()[^\n])+?)\\\)/g;
+const inlineCodePattern = /`([^`\n]*)`/g;
+const inlineCodeUrlPattern = /^https?:\/\/[^\s<>`]+$/i;
+
+function inlineCodeUrl(text: string): string | null {
+    if (!inlineCodeUrlPattern.test(text)) return null;
+    try {
+        const parsed = new URL(text);
+        if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.length > 0) {
+            return text;
+        }
+    } catch {
+        return null;
+    }
+    return null;
+}
+
+function pushInlineCodeSpan(spans: MarkdownSpan[], codeText: string, styles: MarkdownSpan['styles']) {
+    const codeStyles: MarkdownSpan['styles'] = styles.includes('code') ? styles : [...styles, 'code'];
+    spans.push({ styles: codeStyles, text: codeText, url: inlineCodeUrl(codeText) });
+}
+
+function pushFormattedText(spans: MarkdownSpan[], text: string, styles: MarkdownSpan['styles']) {
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    inlineCodePattern.lastIndex = 0;
+
+    while ((match = inlineCodePattern.exec(text)) !== null) {
+        const before = text.slice(lastIndex, match.index);
+        if (before) {
+            pushTextWithAutoLinks(spans, before, styles);
+        }
+        pushInlineCodeSpan(spans, match[1] ?? '', styles);
+        lastIndex = inlineCodePattern.lastIndex;
+    }
+
+    if (lastIndex < text.length) {
+        pushTextWithAutoLinks(spans, text.slice(lastIndex), styles);
+    }
+}
 
 function pushTextWithInlineMath(spans: MarkdownSpan[], text: string, styles: MarkdownSpan['styles']) {
     let lastIndex = 0;
@@ -37,7 +76,7 @@ function pushTextWithInlineMath(spans: MarkdownSpan[], text: string, styles: Mar
 }
 
 export function pushTextWithAutoLinks(spans: MarkdownSpan[], text: string, styles: MarkdownSpan['styles']) {
-    const urlPattern = /https?:\/\/[^\s<]+|(?<![A-Za-z0-9_/#])#beeline\/[^\s/()<>]+\/[0-9a-f]{64}(?![A-Za-z0-9_/-])/g;
+    const urlPattern = /https?:\/\/[^\s<`]+|(?<![A-Za-z0-9_/#])#beeline\/[^\s/()<>]+\/[0-9a-f]{64}(?![A-Za-z0-9_/-])/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -84,18 +123,10 @@ export function parseMarkdownSpans(markdown: string, header: boolean) {
 
         if (match[1]) {
             // Bold
-            if (header) {
-                pushTextWithAutoLinks(spans, match[2], []);
-            } else {
-                pushTextWithAutoLinks(spans, match[2], ['bold']);
-            }
+            pushFormattedText(spans, match[2], header ? [] : ['bold']);
         } else if (match[3]) {
             // Italic
-            if (header) {
-                pushTextWithAutoLinks(spans, match[4], []);
-            } else {
-                pushTextWithAutoLinks(spans, match[4], ['italic']);
-            }
+            pushFormattedText(spans, match[4], header ? [] : ['italic']);
         } else if (match[5]) {
             // Link - handle incomplete links (no URL part)
             if (match[7]) {
@@ -106,7 +137,7 @@ export function parseMarkdownSpans(markdown: string, header: boolean) {
             }
         } else if (match[8]) {
             // Inline code
-            spans.push({ styles: ['code'], text: match[9], url: null });
+            pushInlineCodeSpan(spans, match[9], []);
         } else if (match[10]) {
             // Bare autolink: preserve exact URL and trailing punctuation handling
             pushTextWithAutoLinks(spans, match[10], []);
