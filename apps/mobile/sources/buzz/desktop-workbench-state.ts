@@ -1,3 +1,4 @@
+import type { ActivitySelection } from '@/components/buzz/ToolRunInspector';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { DesktopArtifactSelection } from '@/buzz/desktop-artifact-pane';
 import type { ComputerSessionView } from './computer-session';
@@ -24,6 +25,7 @@ export type DesktopViewerLayout = 'document' | 'image';
 
 /** The second pane holds one thing at a time, or nothing. */
 export type DesktopWorkPaneContent =
+  | { kind: 'activity'; selection: ActivitySelection }
   | { kind: 'artifact'; artifact: DesktopArtifactSelection }
   | { kind: 'computer'; session: ComputerSessionView };
 
@@ -38,6 +40,7 @@ export type DesktopWorkPaneEvent =
   | { type: 'resize'; width: number }
   | { type: 'close' }
   | { type: 'open-corner'; cornerId: string; primary: DesktopWorkPanePrimary }
+  | { type: 'open-activity'; selection: ActivitySelection }
   | { type: 'open-artifact'; artifact: DesktopArtifactSelection; primary: DesktopWorkPanePrimary }
   | { type: 'open-computer'; session: ComputerSessionView; primary: DesktopWorkPanePrimary };
 
@@ -92,6 +95,9 @@ export function transitionDesktopWorkPane(
       return { state: { ...state, content: null } };
     case 'open-corner':
       return { state, placement: 'primary' };
+    case 'open-activity':
+      if (state.widthMode === 'narrow') return { state, placement: 'primary' };
+      return { state: { ...state, content: { kind: 'activity', selection: event.selection } }, placement: 'pane' };
     case 'open-artifact':
       if (state.widthMode === 'narrow' || event.primary === 'direct-message')
         return { state, placement: 'primary' };
