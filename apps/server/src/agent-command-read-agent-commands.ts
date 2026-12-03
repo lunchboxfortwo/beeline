@@ -64,7 +64,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
         WHERE mention.member_id=item.agent_id AND mention.room_id=item.room_id
           AND mention.message_id=item.source_message_id))` : '';
   return db.query<CommandRow & { parent_room_id: string | null; room_name: string | null;
-    return_room_name: string | null; offline_seconds: number | null; operator_agent:boolean;
+    sender_handle: string | null; return_room_name: string | null; offline_seconds: number | null; operator_agent:boolean;
     selected_model: string | null; selected_effort: string | null; fast_mode: boolean | null;
     review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
     thread_role: AgentCommand['threadRole'] | null }>(
@@ -106,6 +106,11 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
          beeline_finish_agent_command(obsolete.id,obsolete.outcome,obsolete.reason,obsolete.result_id) ended ON true
      ) SELECT item.*,${deliveredTranscriptIdSql('item')} delivered_message_id,
        room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,
+       (SELECT beeline_workspace_handle(sender.id,member.workspace_id)
+        FROM memberships member JOIN identities sender ON sender.id=member.identity_id
+        WHERE member.room_id=COALESCE(room.parent_id,room.id) AND member.removed_at IS NULL
+          AND sender.id=item.message->>'authorId' AND sender.kind='human'
+          AND item.message->>'type'='message') sender_handle,
        agent.owner_id='${OPERATOR_OWNER_ID}' operator_agent,
        agent.selected_model,agent.selected_effort,agent.fast_mode,
        CASE WHEN item.reason='corner_review_dispatch' AND corner_cache.corner_id IS NOT NULL
@@ -348,7 +353,7 @@ export async function readAgentCommands(
         ...(item.parent_command_id ? {parentCommandId:item.parent_command_id} : {}),
         agentDepth: item.agent_depth, ...(source.type === 'private' ? {private:true} : {}),
         ...(source.systemEvent?.scheduleId ? {scheduleId:source.systemEvent.scheduleId} : {}),
-        source: { ...source, ...wakeContext, id: promptId, createdAt, body: queuedWakeBody(item, source.body) + (item.review_rollup ? '' : checkFailureLogBody(source.systemEvent ?? null)) + reportedHeadBody(source.systemEvent ?? null) },
+        source: { ...source, ...(item.sender_handle ? { authorHandle: item.sender_handle } : {}), ...wakeContext, id: promptId, createdAt, body: queuedWakeBody(item, source.body) + (item.review_rollup ? '' : checkFailureLogBody(source.systemEvent ?? null)) + reportedHeadBody(source.systemEvent ?? null) },
       };
     }),
   };

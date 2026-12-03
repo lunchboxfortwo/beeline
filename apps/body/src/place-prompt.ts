@@ -55,6 +55,7 @@ export function inboxItemAuthorName(
   item: {
     type: string;
     authorId: string;
+    authorHandle?: string;
     body: string;
     systemEvent?: SystemEvent;
   },
@@ -63,7 +64,8 @@ export function inboxItemAuthorName(
   if (isScheduledPrompt(item)) return SCHEDULE_SCHEDULER_NAME;
   const subject = item.systemEvent?.subject;
   if (item.type === 'system' && subject?.name) return subject.name;
-  return names.get(item.authorId) ?? item.authorId.slice(0, 12);
+  if (item.type === 'message' && item.authorHandle) return `@${item.authorHandle}`;
+  return names.get(item.authorId) ?? (item.type === 'message' ? 'Someone' : item.authorId.slice(0, 12));
 }
 
 

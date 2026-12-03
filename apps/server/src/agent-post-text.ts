@@ -57,3 +57,17 @@ export function repairAgentPost(input: string): AgentPostRepair {
 export function agentPostText(input: string): string {
   return repairAgentPost(input).text;
 }
+
+/** Normalize a leading address copied from this reply's own command. */
+export function repairSenderAddress(text: string, senderId: string | undefined,
+  members: readonly { id: string; kind: string; handle: string | null }[]): string {
+  const address = /^@([a-f0-9]{64}|[a-f0-9]{12})(?=$|[\s,:;!?]|\.(?=$|\s))/i.exec(text);
+  if (!address || !senderId?.startsWith(address[1]!.toLowerCase())) return text;
+  const token = address[1]!;
+  const sender = members.find(member => member.id === senderId);
+  if (sender && sender.kind !== 'human') return text;
+  const handle = sender?.handle;
+  const safeHandle = handle && !['channel', 'system'].includes(handle.toLowerCase()) &&
+    !members.some(member => member.id !== senderId && (member.handle === handle || member.handle === token));
+  return (safeHandle ? `@${handle}` : 'Hello') + text.slice(address[0].length);
+}

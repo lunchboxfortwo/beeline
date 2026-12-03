@@ -1,10 +1,11 @@
 import { afterEach, expect, it } from 'vitest';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
+import { taggedIdentityIdsSql } from './message-mentions.js';
 import { queueMessage } from './agent-command.js';
 import { RoomsMcpAgentTools } from './rooms-mcp-agent.js';
 import { sendMessage,replyToMessage } from './agent-messaging.js';
 import { expectThreadRouting } from './reply-routing-invariants.test-support.js';
-import { A,B,C,H,CHAT,THREAD,OTHER,db,daemon } from './messaging.test-support.js';
+import { A,B,C,H,W,CHAT,THREAD,OTHER,db,daemon } from './messaging.test-support.js';
 
 afterEach(() => expectThreadRouting(db));
 
@@ -14,6 +15,22 @@ const task = (agent:string, place:string, source=CHAT) => sendMessage(db,{
 const output = (roomId:string,requestId:string,text:string) =>
   daemon.execute('postRoomMessage',{roomId,requestId,text,harnessEnded:true},B);
 const report = (roomId:string,id:string,text:string) => replyToMessage(db,B,{roomId,id,text});
+
+it('sender-tag delivers the current handle and publishes the reply to the sender', async () => {
+  const sender = '34cf4160723acd12d205dfbe292614bfec9489b78812d1cd9846c00346903334';
+  await db.query("INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Tester','tester')", [sender]);
+  await db.query("INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')", [W,CHAT,sender]);
+  const ping = await queueMessage(db,{kind:'post',roomId:CHAT,authorId:sender,text:'@jellybean testing'});
+  await db.query("UPDATE identities SET handle='lunchboxfortwo' WHERE id=$1", [sender]);
+  const { commands } = await daemon.execute('getAgentCommands',{roomId:CHAT},B);
+  expect(commands.map(command => command.sourceMessageId)).toEqual([ping.id]);
+  const posted = await output(CHAT,commands[0]!.id,'@34cf4160723a — received.');
+  expect((await db.query('SELECT text,reply_to_message_id FROM messages WHERE id=$1',[posted.id])).rows)
+    .toEqual([{text:'@lunchboxfortwo — received.',reply_to_message_id:ping.id}]);
+  const mentions = await db.query(`SELECT ${taggedIdentityIdsSql('m')} recipients FROM messages m WHERE m.id=$1`, [posted.id]);
+  expect(mentions.rows).toEqual([{recipients:[sender]}]);
+  expect(commands[0]!.source.authorHandle).toBe('lunchboxfortwo');
+});
 
 it('routes a connected agent reply by the delivered tag ID with older work in another chat', async () => {
   const local = await task(H,CHAT);

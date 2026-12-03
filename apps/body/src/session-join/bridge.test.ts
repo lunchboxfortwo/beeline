@@ -129,6 +129,8 @@ mergedDescribe40('member-stream.test.ts', () => {
       },
     );
     m40_it('renders a mention in the one message format with no fabricated handle', () => {
+      m40_expect(m40_renderMention({ id: 'message', room_id: 'room', author_name: 'Jane',
+        author_handle: 'jane-doe', text: 'Hello' })).toContain('From: @jane-doe in #room');
       m40_expect(
         m40_renderMention({
           id: 'message',

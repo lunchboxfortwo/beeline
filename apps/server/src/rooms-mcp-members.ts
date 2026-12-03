@@ -430,7 +430,7 @@ export async function deliverMcpMemberWebhooks(
           ...(row.mention_command_id ? {commandId:row.mention_command_id} : {}),
           author: row.author_id ? { id: row.author_id, handle: row.author_handle, name: row.author_name } : null,
           text: row.body, ...(row.institutional_context ? {institutionalContext:row.institutional_context} : {}), attachments: row.attachments, cursor: row.cursor,
-          instruction: agentMessageText({from:row.author_name ?? row.author_handle ?? 'Someone',place:row.room_name ?? row.room_id,id:row.message_id,messageId:row.message_id,commandId:row.mention_command_id,replyNeeded:true,
+          instruction: agentMessageText({from:row.author_handle ? `@${row.author_handle}` : row.author_name ?? 'Someone',place:row.room_name ?? row.room_id,id:row.message_id,messageId:row.message_id,commandId:row.mention_command_id,replyNeeded:true,
             text:row.body,attachments:(row.attachments ?? []).map(file=>file.name ?? 'attachment')}) })),
       });
       accepted = response.ok;

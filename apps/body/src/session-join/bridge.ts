@@ -106,7 +106,7 @@ export function renderAttachments(attachments: readonly DaemonAttachment[] = [])
 export function renderMention(m: Mention): string {
   return [
     agentMessageText({
-      from: m.author_name ?? (m.author_handle ? `@${m.author_handle}` : 'Someone'),
+      from: m.author_handle ? `@${m.author_handle}` : m.author_name ?? 'Someone',
       place: m.room_name ?? m.room_id,
       id: m.id, messageId: m.messageId ?? m.id, commandId: m.commandId,
       replyNeeded: true,

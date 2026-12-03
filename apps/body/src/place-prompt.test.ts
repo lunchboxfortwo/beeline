@@ -155,11 +155,11 @@ m22_describe('an event line that woke a subscriber', () => {
     // author id finds nothing — and a greeting addressed to a truncated public
     // key is not a greeting.
     m22_expect(m22_inboxItemAuthorName(line(), new Map())).toBe('Ada');
-    // An ordinary message still reads its author from the roster, and falls
-    // back to the short key when even that is unknown.
+    // The delivered handle takes precedence over a cached display name.
     const message = line({ type: 'message', systemEvent: undefined, body: 'hello' });
     m22_expect(m22_inboxItemAuthorName(message, new Map([[NEWCOMER, 'Ada']]))).toBe('Ada');
-    m22_expect(m22_inboxItemAuthorName(message, new Map())).toBe(NEWCOMER.slice(0, 12));
+    m22_expect(m22_inboxItemAuthorName({ ...message, authorHandle: 'ada' }, new Map([[NEWCOMER, 'Old name']]))).toBe('@ada');
+    m22_expect(m22_inboxItemAuthorName(message, new Map())).toBe('Someone');
   });
 
   m22_it('prompts an agent-emitted event with the whole sentence, so the reader sees WHO said it', () => {
