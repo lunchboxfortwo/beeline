@@ -1,3 +1,4 @@
+import { ROOM_VIEW_MESSAGE_LIMIT } from '@beeline/api-contract/phone';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Platform, type ViewToken } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -455,14 +456,12 @@ export function useChatWindowOwner({
     },
     history: {
       hasAuthoritativeRead: room.hasAuthoritativeRead,
-      transcriptFillStatus: store.fillStatus,
-      historyRevision: store.pageRevision,
+      openingReadSettled: room.openingReadSettled,
       roomClient,
       cacheViewerPubkey,
       roomSurface,
       loadLatestTranscriptMessages: store.loadLatest,
       loadOlderTranscriptMessages,
-      fillTranscript: store.fill,
     },
   };
   const phoneScroll = usePhoneTranscriptScroll({
@@ -539,7 +538,9 @@ export function useChatWindowOwner({
     phoneContentHeightRef: phoneScroll.phoneContentHeightRef,
     phoneScrollOffsetRef: phoneScroll.phoneScrollOffsetRef,
     phoneListHeightRef: phoneScroll.phoneListHeightRef,
-    phoneUnderfill: phoneScroll.phoneUnderfill,
+    loadEarlier: roomClient && store.status !== 'complete' && store.status !== 'loading' &&
+      (store.rows.length > 0 || (roomSurface?.messages.length ?? 0) >= ROOM_VIEW_MESSAGE_LIMIT)
+      ? store.retryOlder : undefined,
     newMessageBadgeCount, newestJumpDiscShown,
     followDesktopTail: desktopTranscript ? desktopScroll.followTail : undefined,
     setDesktopScrollNode: desktopScroll.setScrollNode,

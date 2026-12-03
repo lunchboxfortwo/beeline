@@ -1,5 +1,4 @@
 import { createRoomTranscriptStore } from '@/buzz/room-transcript-store';
-import { usePhoneUnderfillHistory } from '@/buzz/phone-underfill-history';
 import { useNewMessageControl } from '@/buzz/use-new-message-control';
 import React from 'react';
 import { Platform } from 'react-native';
@@ -157,9 +156,7 @@ it('opens an unread room at the tail', () => {
         raiseSourceLandingFlash: noop,
       },
       history: {
-        transcriptFillStatus: 'idle',
         loadLatestTranscriptMessages: noop,
-        fillTranscript: noop,
         roomClient: null,
         cacheViewerPubkey: 'reader',
         roomSurface: { room: { id: 'room-unread' } },
@@ -328,29 +325,4 @@ it('waits for first visibility and counts off-tail arrivals until the newest row
   act(() => { control.observeVisibleMessages([latest]); control.observeTailPinned(true); });
   expect(control.discVisible).toBe(false);
   expect(control.badgeCount).toBe(0);
-});
-
-it('continues an underfilled history walk through a zero-height page and stops at a repeated cursor', async () => {
-  const tail: RoomViewMessage[] = [{
-    id: 'tail', createdAt: 3, author: { pubkey: 'r', kind: 'human', name: 'Reader' },
-    text: 'tail', presentation: 'message',
-  }];
-  const before = { createdAt: 2, id: 'older' };
-  const history = vi.fn(async () => ({ roomId: 'room', messages: tail, nextBefore: before }));
-  let measured!: ReturnType<typeof usePhoneUnderfillHistory>;
-  function Room() {
-    const page = useRoomMessageStore({ roomId: 'room', tailMessages: tail, roomClient: { history }, enabled: true });
-    measured = usePhoneUnderfillHistory({
-      enabled: true, status: page.fillStatus, historyRevision: page.pageRevision, threshold: 8, fill: page.fill,
-    });
-    return null;
-  }
-  await act(async () => { renderer = create(<Room />); });
-  await act(async () => {
-    measured.observeListHeight(600);
-    measured.observeContentHeight(0);
-  });
-  expect(history.mock.calls).toEqual([['room', { createdAt: 3, id: 'tail' }], ['room', before]]);
-  await act(async () => measured.observeListHeight(800));
-  expect(history).toHaveBeenCalledTimes(2);
 });

@@ -101,6 +101,7 @@ export interface UseRoomSurfaceSessionResult {
   heartbeatPresences: Record<string, RoomAgentPresence>;
   presenceNow: number;
   setPresenceNow(now: number): void;
+  openingReadSettled?: boolean;
   hasAuthoritativeRead: boolean;
   hydrationFailed: boolean;
   hydrationError: string | null;

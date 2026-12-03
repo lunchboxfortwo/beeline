@@ -10,7 +10,7 @@ import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-it.each(['room', 'corner', 'corner-only'])('lands a canonical %s message URL without a push response id after its Room read', async (roomId) => {
+it.each(['room', 'corner', 'corner-only', 'silent-failure'])('lands a canonical %s message URL without a push response id after its Room read', async (roomId) => {
   const messageId = roomId === 'corner-only' ? undefined : '0123456789abcdef'.repeat(4);
   const route = notificationStackRoutes({ type: 'channel-activity', target: 'corner', workspaceId: 'workspace', roomId: 'room', channelId: roomId, messageId }, 'tap').at(-1)!.params;
   const request = vi.fn();
@@ -54,13 +54,12 @@ it.each(['room', 'corner', 'corner-only'])('lands a canonical %s message URL wit
         raiseSourceLandingFlash: noop,
       },
       history: {
-        transcriptFillStatus: 'idle',
         loadLatestTranscriptMessages: noop,
         loadOlderTranscriptMessages: noop,
-        fillTranscript: noop,
         roomClient: {},
         cacheViewerPubkey: 'viewer',
-        hasAuthoritativeRead: ready,
+        hasAuthoritativeRead: ready && roomId !== 'silent-failure',
+        openingReadSettled: roomId === 'silent-failure' && ready,
         roomSurface: { room: { id: roomId } },
       },
     } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
@@ -123,10 +122,8 @@ it.each([false, true])('ignores opening unread boundaries (corner %s)', async is
         raiseSourceLandingFlash: noop,
       },
       history: {
-        transcriptFillStatus: 'idle',
         loadLatestTranscriptMessages: noop,
         loadOlderTranscriptMessages: noop,
-        fillTranscript: noop,
         roomClient: null,
         cacheViewerPubkey: '',
         roomSurface: null,

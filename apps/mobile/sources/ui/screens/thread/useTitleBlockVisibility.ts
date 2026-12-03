@@ -114,14 +114,15 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
         }
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
             const onWindowScroll = (event: Event) => {
-                measure();
                 // The desktop transcript is a plain scroll view with the newest
                 // message at its foot; it does not feed the position store.
                 const node = event.target as HTMLElement | null;
-                if (!positions?.getSnapshot().metrics && node?.getAttribute?.('data-testid') === 'chat-messages')
+                if (!positions?.getSnapshot().metrics && node?.getAttribute?.('data-testid') === 'chat-messages') {
+                    if (collapseAt.current !== null) setAway(node.scrollTop >= collapseAt.current);
                     // Only the offset carries direction. Revealing the header
                     // resizes the viewport; history arrivals change content height.
                     observeDistance(-node.scrollTop);
+                }
             };
             window.addEventListener('scroll', onWindowScroll, true);
             stops.push(() => window.removeEventListener('scroll', onWindowScroll, true));

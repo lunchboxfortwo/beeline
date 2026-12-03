@@ -33,6 +33,7 @@ vi.mock('@/components/buzz/StarPromptCard', () => ({ StarPromptCard: () => null 
 vi.mock('@/ui/grammar-overlay', () => ({ KeyboardChatControls: () => null }));
 vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView' }));
 vi.mock('react-native', () => ({
+  Keyboard: { addListener: () => ({ remove() {} }) },
   Platform: platform,
   StyleSheet: {
     flatten: (style: unknown) => {
@@ -86,7 +87,6 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
 import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/RecyclerViewManager';
-import { phoneTranscriptUnderfilled } from './phone-underfill-history';
 import { PHONE_TRANSCRIPT_TAIL_PADDING } from './room-bottom-chrome';
 import { ChatSurfaceTranscript } from '../app/(app)/beeline/chat/ChatSurfaceTranscript';
 import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
@@ -118,6 +118,23 @@ afterEach(() => {
   flashMock.childHeight = 1744;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('loads older history in a short room only when the reader taps the header', () => {
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('tail')]);
+  const loadEarlier = vi.fn();
+  act(() => { renderer = create(<RoomSendList store={store} loadEarlier={loadEarlier} renderItem={() => null} />); });
+  const list = () => renderer!.root.findByType('flash-list' as never);
+  act(() => list().props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
+  act(() => list().props.onContentSizeChange(390, 230));
+  const button = list().props.ListHeaderComponent.props.children[0];
+  expect(button.props.label).toBe('Load earlier messages');
+  expect(loadEarlier).toHaveBeenCalledTimes(0);
+  act(() => button.props.onPress());
+  expect(loadEarlier).toHaveBeenCalledTimes(1);
+  act(() => list().props.onContentSizeChange(390, 1200));
+  expect(list().props.ListHeaderComponent).toBeUndefined();
 });
 
 it.each([600, 1600])('follows arrivals only within the effective bottom boundary in a %i point host', height => {
@@ -178,7 +195,6 @@ it.each([600, 1600])('follows arrivals only within the effective bottom boundary
   rowsHeight = 200;
   const margin = RecyclerViewManager.prototype.getAdjustmentMargin.call(manager as never);
   expect(rowsHeight + margin + 36 + 80).toBe(height);
-  expect(phoneTranscriptUnderfilled({ contentHeight: rowsHeight + 116, listHeight: height, threshold: 8 })).toBe(true);
   act(() => detector.unmount());
   act(() => renderer!.update(view(true)));
   expect(list().props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(false);
@@ -191,7 +207,7 @@ it('keeps the transcript subtree stationary through ten interactive keyboard fra
   const props = {
     transcriptStore: store, hasTranscriptMessages: true, renderItem: () => null,
     starPrompt: {}, scrollController: { isLanding: () => false, isHoldingLanding: () => false },
-    phoneListHeightRef: { current: 0 }, phoneUnderfill: { observeListHeight: vi.fn() },
+    phoneListHeightRef: { current: 0 },
   } as unknown as React.ComponentProps<typeof ChatSurfaceTranscript>;
   act(() => { renderer = create(<React.Profiler id="transcript" onRender={commits}>
     <ChatSurfaceTranscript {...props} />
@@ -222,10 +238,14 @@ it('clips native visibility at the keyboard inset and restores the tail on dismi
   act(() => {
     list.props.onLayout({ nativeEvent: { layout: { height: 600 } } });
     list.props.onViewableItemsChanged({ viewableItems: tokens, changed: tokens });
+    list.props.onScrollBeginDrag({ nativeEvent: {} });
     list.props.onContentInsetChange({ bottom: 250 });
+    for (let y = 0; y < 10; y++) list.props.onScroll({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 600 } } });
+    expect(visible).toHaveBeenCalledTimes(1);
+    list.props.onMomentumScrollEnd({ nativeEvent: {} });
   });
   expect(visible.mock.lastCall?.[0].viewableItems.map((t: any) => t.item.id)).toEqual(['upper']);
-  act(() => list.props.onContentInsetChange({ bottom: 0 }));
+  act(() => { list.props.onContentInsetChange({ bottom: 0 }); list.props.onViewableItemsChanged({ viewableItems: tokens }); });
   expect(visible.mock.lastCall?.[0].viewableItems.map((t: any) => t.item.id)).toEqual(['upper', 'lower']);
 });
 

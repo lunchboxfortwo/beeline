@@ -20,6 +20,7 @@ const flashMock = vi.hoisted(() => {
 
 vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView' }));
 vi.mock('react-native', () => ({
+  Keyboard: { addListener: () => ({ remove() {} }) },
   Platform: { OS: 'android' },
   StyleSheet: {
     flatten: (style: unknown) =>

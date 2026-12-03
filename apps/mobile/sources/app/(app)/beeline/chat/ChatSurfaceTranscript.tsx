@@ -39,7 +39,7 @@ type Props = {
   observeVisibleTranscriptMessages: ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[]; }) => void;
   allowOlderHistoryRef: RefObject<boolean>;
   phoneListHeightRef: RefObject<number>;
-  phoneUnderfill: { observeListHeight: (height: number) => void; observeContentHeight: (height: number) => void; };
+  loadEarlier?: () => void;
   loadOlderTranscriptIfReaderAsked: () => void;
   starPrompt: ReturnType<typeof useStarPrompt>;
   desktopExperience: boolean;
@@ -97,7 +97,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   observeVisibleTranscriptMessages,
   allowOlderHistoryRef,
   phoneListHeightRef,
-  phoneUnderfill,
+  loadEarlier,
   loadOlderTranscriptIfReaderAsked,
   starPrompt,
   desktopExperience,
@@ -219,7 +219,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   landing={landing}
                   onHostShrink={scrollController.followNow}
                   isLandingHeld={() => scrollController.isLanding() || scrollController.isHoldingLanding()}
-                  onIntrinsicHeightChange={phoneUnderfill?.observeContentHeight}
+                  loadEarlier={loadEarlier}
                   testID="chat-messages"
                   ref={flatListRef}
                   keyboardShouldPersistTaps="handled"
@@ -232,7 +232,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                       phoneContentHeightRef.current = contentSize.height;
                     }
                     const tailDistance = tailDistanceFromEvent(event.nativeEvent);
-                    observePhoneTailOffset(tailDistance);
+                    if (!scrollController.isUserDragging()) observePhoneTailOffset(tailDistance);
                     transcriptPositions.observeScroll(
                       {
                         ...event.nativeEvent,
@@ -295,8 +295,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   onVisibleHeightChange={(height: number) => {
                     phoneListHeightRef.current = height;
                   }}
-                  onLayout={(event) => {
-                    phoneUnderfill.observeListHeight(event.nativeEvent.layout.height);
+                  onLayout={() => {
                     if (scrollController.isLanding() || scrollController.isHoldingLanding()) scrollController.observeLayout();
                   }}
                   onContentSizeChange={(_width, height) => {

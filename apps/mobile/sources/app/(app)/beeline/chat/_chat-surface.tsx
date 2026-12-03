@@ -102,7 +102,7 @@ export function BuzzChatSurface({
           position="relative"
           ref={room.conversationFrameRef as unknown as Ref<never>}
         >
-          <YStack flex={1} backgroundColor="canvas">
+          <YStack flex={1} backgroundColor="canvas" overflow="visible">
             {/* Header. No surface of its own — the chrome sits on the same
               obsidian as the transcript, parted only by a hairline. */}
             <ChatSurfaceHeader
@@ -166,7 +166,7 @@ export function BuzzChatSurface({
                   observeVisibleTranscriptMessages={win.observeVisibleTranscriptMessages}
                   allowOlderHistoryRef={room.allowOlderHistoryRef}
                   phoneListHeightRef={win.phoneListHeightRef}
-                  phoneUnderfill={win.phoneUnderfill}
+                  loadEarlier={win.loadEarlier}
                   loadOlderTranscriptIfReaderAsked={win.loadOlderTranscriptIfReaderAsked}
                   starPrompt={room.starPrompt}
                   desktopExperience={room.desktopExperience}

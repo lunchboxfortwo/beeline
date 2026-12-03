@@ -3,8 +3,7 @@ import {
   createTranscriptScrollController,
   type TranscriptScrollController,
 } from './transcript-navigation';
-import { hostRowIndex, type TranscriptHistoryStatus } from './room-message-store';
-import { usePhoneUnderfillHistory } from './phone-underfill-history';
+import { hostRowIndex } from './room-message-store';
 import type { TranscriptLanding } from './transcript-landing';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomSendListRef } from './room-send-list';
@@ -21,14 +20,12 @@ export type SharedTranscriptScrollOptions = {
   };
   history: {
     hasAuthoritativeRead: boolean;
-    transcriptFillStatus?: TranscriptHistoryStatus;
-    historyRevision?: number;
+    openingReadSettled?: boolean;
     roomClient: unknown;
     cacheViewerPubkey: string;
     roomSurface: { room: { id: string } } | null;
     loadLatestTranscriptMessages: () => void;
     loadOlderTranscriptMessages: () => void;
-    fillTranscript?: () => void;
   };
   enabled: boolean;
   decodedId: string;
@@ -41,6 +38,10 @@ export type SharedTranscriptScrollOptions = {
   externalController?: TranscriptScrollController<ChatDisplayMessage>;
   externalHandledNotificationAnchorRef?: { current: string | null };
 };
+
+function openingReady(history: SharedTranscriptScrollOptions['history']) {
+  return history.hasAuthoritativeRead || Boolean(history.openingReadSettled);
+}
 
 export function useTranscriptNotificationJump(
   opts: SharedTranscriptScrollOptions,
@@ -55,7 +56,7 @@ export function useTranscriptNotificationJump(
     if (handledRef.current === key) return;
     if (!opts.history.cacheViewerPubkey || opts.history.roomSurface?.room.id !== opts.decodedId) return;
     const index = hostRowIndex(opts.transcriptMessages, opts.transcriptHostIdsRef.current, messageId);
-    if (index < 0 && !opts.history.hasAuthoritativeRead) return;
+    if (index < 0 && !openingReady(opts.history)) return;
     handledRef.current = key;
     controller.cancel();
     opts.notification.endTranscriptJump?.();
@@ -64,7 +65,7 @@ export function useTranscriptNotificationJump(
   }, [
     opts.enabled, opts.history.cacheViewerPubkey, opts.decodedId, handledRef, opts.notification.jumpToTranscriptMessage,
     opts.notification.notificationMessageId, opts.notification.notificationResponseId, opts.notification.endTranscriptJump,
-    opts.history.roomSurface, opts.history.hasAuthoritativeRead, controller, opts.transcriptHostIdsRef, opts.transcriptMessages,
+    opts.history.roomSurface, opts.history.hasAuthoritativeRead, opts.history.openingReadSettled, controller, opts.transcriptHostIdsRef, opts.transcriptMessages,
   ]);
 }
 
@@ -76,7 +77,6 @@ export function usePhoneTranscriptScroll(
     observeTailPinned, tailPinThreshold, externalController, externalHandledNotificationAnchorRef,
   } = opts;
   const { messageAnchorId, raiseSourceLandingFlash } = opts.notification;
-  const { transcriptFillStatus = 'idle', historyRevision = 0, roomClient, cacheViewerPubkey, fillTranscript } = opts.history;
   const flatListRef = useRef<RoomSendListRef>(null);
   const phoneContentHeightRef = useRef(0);
   const phoneScrollOffsetRef = useRef(0);
@@ -121,7 +121,7 @@ export function usePhoneTranscriptScroll(
     const index = hostRowIndex(transcriptMessages, transcriptHostIdsRef.current, messageAnchorId);
     return transcriptMessages[index]?.id;
   }, [enabled, messageAnchorId, transcriptMessages, transcriptHostIdsRef]);
-  const canLandAtTail = !messageAnchorId || (opts.history.hasAuthoritativeRead && opts.history.roomSurface?.room.id === decodedId);
+  const canLandAtTail = !messageAnchorId || (openingReady(opts.history) && opts.history.roomSurface?.room.id === decodedId);
   const landing = useMemo<TranscriptLanding | null>(() => {
     if (!enabled) return null;
     if (targetRow) return { kind: 'message', id: targetRow };
@@ -152,14 +152,6 @@ export function usePhoneTranscriptScroll(
     [controller, observeTailPinned, tailPinThreshold],
   );
 
-  const phoneUnderfill = usePhoneUnderfillHistory({
-    enabled:
-      enabled && opts.history.roomSurface?.room.id === decodedId && Boolean(roomClient) && Boolean(cacheViewerPubkey),
-    status: transcriptFillStatus,
-    historyRevision,
-    threshold: tailPinThreshold,
-    fill: fillTranscript,
-  });
   return {
     controller,
     landing,
@@ -168,6 +160,5 @@ export function usePhoneTranscriptScroll(
     phoneContentHeightRef,
     phoneScrollOffsetRef,
     phoneListHeightRef,
-    phoneUnderfill,
   };
 }

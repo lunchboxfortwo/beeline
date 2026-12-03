@@ -102,10 +102,8 @@ it.each([
       },
       history: {
         hasAuthoritativeRead: true,
-        transcriptFillStatus: 'idle',
         loadLatestTranscriptMessages: noop,
         loadOlderTranscriptMessages: noop,
-        fillTranscript: noop,
         roomClient: client,
         cacheViewerPubkey: 'viewer',
         roomSurface: { room: { id: destination.roomId } },
