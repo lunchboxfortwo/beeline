@@ -10,7 +10,7 @@ type MessagePage = {
   rows: readonly RoomViewMessage[];
   index: Map<string, number>;
   dirty: Set<number>;
-  selected?: readonly RoomViewMessage[];
+  selected?: RoomViewMessage[];
   identityVersion?: number;
 };
 

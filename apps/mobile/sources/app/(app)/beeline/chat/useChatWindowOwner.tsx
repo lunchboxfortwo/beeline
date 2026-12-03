@@ -14,8 +14,10 @@ import {
 import { cornerObjectiveItems } from '@/buzz/corner-context';
 import { useStore } from 'zustand';
 import { createRoomTranscriptStore, displayOutboxMessages } from '@/buzz/room-transcript-store';
-import { liveDraftMessages, projectActiveTurnStream } from '@/buzz/live-turn-stream';
+import { draftReceiptsFor, indexDraftReceipts, liveDraftMessages, projectActiveTurnStream, sameDraftSlots, sameStreamTurns } from '@/buzz/live-turn-stream';
 import { createTranscriptRowFolder, useRoomMessageStore } from '@/buzz/room-message-store';
+import { useTranscriptContentEdits } from '@/buzz/transcript-content-edits';
+import type { RoomPageEdits } from '@/buzz/room-message-pages';
 import { useRoomMessageRecords } from '@/buzz/room-store';
 import { rendersTranscriptRow } from '@/buzz/transcript-presentation';
 import { EMPTY_TRANSCRIPT_ARRIVAL_STATE, observeTranscriptArrivals } from '@/buzz/transcript-motion';
@@ -100,16 +102,18 @@ export function useChatWindowOwner({
     roomClient,
     enabled: Boolean(cacheViewerPubkey),
   });
+  const contentEdits = useRef<RoomPageEdits | null>(null);
   const [tailRows, historyRows] = useRoomMessageRecords(room.messageRecordScope, decodedId, [
     room.serverTailRows, store.rows,
-  ]);
-  const durableReceipts = useMemo(() => [...tailRows, ...historyRows], [tailRows, historyRows]);
+  ], contentEdits);
+  const receipts = useMemo(() => indexDraftReceipts([tailRows, historyRows]), [tailRows, historyRows]);
   const hydrated = Boolean(roomSurface);
   const turns = roomSurface?.latestAgentTurns;
-  const liveMessages = useMemo<ChatDisplayMessage[]>(
-    () => turns && room.liveOverlays?.length ? liveDraftMessages(room.liveOverlays, durableReceipts, turns) : noLiveMessages,
-    [durableReceipts, room.liveOverlays, turns],
+  const currentDrafts = useMemo<ChatDisplayMessage[]>(
+    () => turns && room.liveOverlays?.length ? liveDraftMessages(room.liveOverlays, draftReceiptsFor(room.liveOverlays, receipts), turns) : noLiveMessages,
+    [receipts, room.liveOverlays, turns],
   );
+  const liveMessages = useStable(currentDrafts, sameDraftSlots);
   const scope = useMemo(() => ({ store: createRoomTranscriptStore(), mounted: false }), [
     room.messageRecordScope, cacheViewerPubkey, decodedId,
   ]);
@@ -202,15 +206,16 @@ export function useChatWindowOwner({
   const agentTurnMarkers = useMemo(() => roomSurface?.latestAgentTurns ?? [], [roomSurface?.latestAgentTurns]);
   const activeAgentTurns = useStable(useMemo(() => agentTurnMarkers.filter(isAgentTurnActive), [agentTurnMarkers]), sameElementRefs);
   const activeAgentTurn = activeAgentTurns[0];
+  const streamTurns = useStable(activeAgentTurns, sameStreamTurns);
 
   const visibleMessages = useMemo(
-    () => projectActiveTurnStream(unprojectedMessages, activeAgentTurns, isArchived).map((message) => {
+    () => projectActiveTurnStream(unprojectedMessages, streamTurns, isArchived).map((message) => {
       const id = message.relayId ?? message.id;
       if (optimisticDeletes[id]) return { ...message, text: 'Deleting message…', deleted: true, isSystemNotice: true, systemEvent: undefined };
       const reactions = optimisticReactions[id];
       return reactions ? { ...message, reactions } : message;
     }),
-    [activeAgentTurns, optimisticDeletes, optimisticReactions, isArchived, unprojectedMessages],
+    [streamTurns, optimisticDeletes, optimisticReactions, isArchived, unprojectedMessages],
   );
   const transcriptMessages = visibleMessages;
   const transcriptMessagesRef = useRef(transcriptMessages);
@@ -218,7 +223,7 @@ export function useChatWindowOwner({
   const chronologicalMessagesRef = useRef(visibleMessages);
   chronologicalMessagesRef.current = visibleMessages;
 
-  const knownAgents = useMemo(() => knownAgentPubkeysFor(roster.agentByPubkey), [roster.agentByPubkey]);
+  const knownAgents = useStable(useMemo(() => knownAgentPubkeysFor(roster.agentByPubkey), [roster.agentByPubkey]), sameStringSet);
   const continuedAttributionIds = useStable(
     useMemo(() => new Set(continuedSpeakerIds(visibleMessages.map((m) => ({
       id: m.id, speaker: ledgerSpeakerKey(m, knownAgents),
@@ -236,9 +241,13 @@ export function useChatWindowOwner({
     for (const id of seamReplies) indexes.preceding.delete(id);
     return indexes;
   }, [combinedMessages, visibleMessages, seamReplies, store.status]);
-  const visibleMessageById = useStable(rawIndexes.byId, sameMessageRefMap);
-  const answerByMessageId = useStable(rawIndexes.answers, sameRecordValueMap);
-  const immediatelyPrecedingVisibleMessageById = useStable(rawIndexes.preceding, sameMessageRefMap);
+  const visibleMessageById = rawIndexes.byId;
+  const answerByMessageId = rawIndexes.answers;
+  const immediatelyPrecedingVisibleMessageById = rawIndexes.preceding;
+  const contentLists = useMemo(() => [durableRows, durableMessages, combinedMessages, foldedMessages, unprojectedMessages, visibleMessages],
+    [durableRows, durableMessages, combinedMessages, foldedMessages, unprojectedMessages, visibleMessages]);
+  useTranscriptContentEdits(contentEdits, transcriptStore, cacheViewerPubkey, contentLists, liveMessages, currentDrafts,
+    rawIndexes);
   const bylineOpeners = useStable(useMemo(() => transcriptBylineOpeners(visibleMessages), [visibleMessages]), sameStringSet);
   const { pendingCornerRequest, pendingTargetBranchProposal } = useMemo(
     () => derivePendingRequests(combinedMessages, roomRepository),
@@ -252,8 +261,8 @@ export function useChatWindowOwner({
   );
   const cornerHeaderSource = useCornerHeaderItem(isCorner ? (parentChannelId ?? undefined) : undefined, decodedId, isArchived, roomClient);
   const cornerAgentPubkey = useMemo(
-    () => resolveCornerViewAgentPubkey(unprojectedMessages, (pk) => roster.agentByPubkey.has(pk), roomSurface?.cornerOpenerAgentId),
-    [roster.agentByPubkey, roomSurface?.cornerOpenerAgentId, unprojectedMessages],
+    () => resolveCornerViewAgentPubkey(unprojectedMessages, (pk) => knownAgents.has(pk), roomSurface?.cornerOpenerAgentId),
+    [knownAgents, roomSurface?.cornerOpenerAgentId, unprojectedMessages],
   );
   const cornerOwnerDisplay = cornerAgentPubkey
     ? resolvePendingAgentDisplay(cornerAgentPubkey, roster.agentByPubkey.get(cornerAgentPubkey), participantsHydrated)

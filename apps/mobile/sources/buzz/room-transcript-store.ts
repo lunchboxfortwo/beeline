@@ -12,11 +12,11 @@ export function displayOutboxMessages(records: readonly { row: RoomViewMessage; 
 type State = {
   presentationRevision: number;
   durableMessages: ChatDisplayMessage[];
-  rawMessagesById: ReadonlyMap<string, RoomViewMessage>;
+  rawMessagesById: Map<string, RoomViewMessage>;
   pendingOutboxIds: readonly string[];
   pendingById: ReadonlyMap<string, ChatDisplayMessage>;
   orderedIds: readonly string[];
-  rowsById: ReadonlyMap<string, ChatDisplayMessage>;
+  rowsById: Map<string, ChatDisplayMessage>;
 };
 
 const empty = (): State => ({
@@ -110,13 +110,19 @@ export function createRoomTranscriptStore() {
     });
   }
 
+  function publishEditedRows(rows: readonly ChatDisplayMessage[]) {
+    const state = store.getState();
+    for (const row of rows) state.rowsById.set(key(row.id), row);
+    store.setState({ presentationRevision: state.presentationRevision + 1 });
+  }
+
   function clear() {
     keys.clear();
     projector.reset();
     store.setState(empty());
   }
   return {
-    ...store, append, reconcile, remove, prepareMessages, projectTranscriptRows, clear, key,
+    ...store, append, reconcile, remove, prepareMessages, publishEditedRows, projectTranscriptRows, clear, key,
     activate() { active = true; },
     dispose() {
       active = false;

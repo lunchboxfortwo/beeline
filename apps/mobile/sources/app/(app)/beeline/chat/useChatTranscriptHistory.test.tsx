@@ -1,4 +1,5 @@
 import React from 'react';
+import { useStore } from 'zustand';
 // @ts-expect-error No renderer declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 const fixture = vi.hoisted(() => ({
   rows: [] as ChatDisplayMessage[],
   noop: () => {},
+  visits: null as { count: number } | null,
   storeOverrides: {} as Record<string, unknown>,
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: fixture.noop } }));
@@ -16,14 +18,17 @@ vi.mock('expo-router', () => ({ router: { push: fixture.noop } }));
 vi.mock('expo-haptics', () => ({ notificationAsync: vi.fn(), NotificationFeedbackType: {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: fixture.noop }));
-vi.mock('@/buzz/room-store', () => ({ useRoomMessageRecords: () => [fixture.rows, []] }));
+vi.mock('@/sync/transport/live-connection', () => ({ sharedLiveConnection: () => ({ subscribeConnected: () => () => {} }) }));
+vi.mock('@/buzz/room-store', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/buzz/room-store')>();
+  return { ...actual, useRoomMessageRecords: (...args: Parameters<typeof actual.useRoomMessageRecords>) =>
+    fixture.visits ? actual.useRoomMessageRecords(...args) : [fixture.rows, []] };
+});
 
 vi.mock('@/buzz/room-message-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/buzz/room-message-store')>();
   return {
     ...actual,
-    createTranscriptRowFolder: () => (messages: readonly ChatDisplayMessage[], firstNewMessageId: string | null | undefined) =>
-      actual.createTranscriptRowFolder()(messages),
     useRoomMessageStore: () => ({
       rows: [],
       status: 'idle',
@@ -58,7 +63,24 @@ vi.mock('@/buzz/room-view-presentation', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/buzz/room-view-presentation')>();
   return {
     ...actual,
-    createRoomMessageProjector: () => ({ project: () => fixture.rows, reset: fixture.noop }),
+    createRoomMessageProjector: () => {
+      if (!fixture.visits) return { project: () => fixture.rows, reset: fixture.noop };
+      const projector = actual.createRoomMessageProjector();
+      return { ...projector, project(...args: Parameters<typeof projector.project>) {
+        const rows = projector.project(...args);
+        for (const row of rows) {
+          const id = row.id;
+          Object.defineProperty(row, 'id', {
+            configurable: true,
+            get() {
+              if (fixture.visits) fixture.visits.count++;
+              return id;
+            },
+          });
+        }
+        return rows;
+      } };
+    },
   };
 });
 vi.mock('@/buzz/use-new-message-control', () => ({
@@ -170,6 +192,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  fixture.visits = null;
   vi.useRealTimers();
 });
 
@@ -308,4 +331,82 @@ it('folds adjacent system messages across a read boundary', async () => {
   expect(after).toEqual(actual.foldTranscriptRows(edited));
   expect(after.rows[0]).toBe(before.rows[0]);
   expect(createTranscriptRowFolder).toBeDefined();
+});
+
+it.each([32, 4096])('edits a history row and advances a live tool without walking history (%i rows)', async count => {
+  const { useRoomTurnRecords, writeRoomMessage, writeRoomTurn } = await import('@/buzz/room-store');
+  const scope = JSON.stringify(['relay', 'viewer']);
+  const id = 'edit-' + count;
+  const author = { pubkey: 'person', kind: 'human' as const, name: 'Person' };
+  const history = Array.from({ length: count }, (_, index) => ({
+    id: String(index), text: 'before', createdAt: index, author, presentation: 'message' as const,
+    ...(index === count / 2 ? { reply: { channelId: id, eventId: '0', rootId: '0' } } : {}),
+  }));
+  fixture.visits = { count: 0 };
+  fixture.storeOverrides = { rows: history };
+  const turn = { agentPubkey: 'agent', requestId: 'turn', status: 'working' as const, startedAt: count, createdAt: count };
+  const draft = { kind: 'draft' as const, key: 'draft', stableId: 'draft', agentPubkey: 'agent', requestId: 'turn',
+    closed: false, createdAt: count, activeTool: { kind: 'read' as const, id: 'a', progress: 1 } };
+  let room: ChatRoomOwner = { ...makeRoom(id), messageRecordScope: scope, serverTailRows: history.slice(-1), liveOverlays: [draft],
+    roomSurface: { room: { id }, messages: [], members: [], latestAgentTurns: [turn], pendingAgentCommands: [],
+      viewer: { permissions: { send: true } } } as unknown as ChatRoomOwner['roomSurface'] };
+  writeRoomTurn(scope, id, turn);
+  let win!: ReturnType<typeof useChatWindowOwner>;
+  let turns!: ReturnType<typeof useRoomTurnRecords>;
+  function Chat() {
+    turns = useRoomTurnRecords(scope, id);
+    win = useChatWindowOwner({ room, bindingsRef: React.useRef({} as any) });
+    return <Output store={win.transcriptStore} />;
+  }
+  function Output({ store }: { store: typeof win.transcriptStore }) {
+    const text = useStore(store, state => state.rowsById.get(String(count / 2))?.text);
+    const progress = useStore(store, state => state.rowsById.get('active-turn-stream:agent:turn')?.activeTool?.progress);
+    return <span>{text} {progress}</span>;
+  }
+  let tree: any;
+  await act(async () => { tree = create(<Chat />); });
+  try {
+    const turnSnapshot = turns;
+    const ids = win.transcriptStore.getState().orderedIds;
+    const index = count / 2;
+    const original = history[index]!;
+    fixture.visits.count = 0;
+    await act(async () => writeRoomMessage(scope, id, { ...original, text: 'go' }));
+    expect(win.transcriptMessages[index]?.text).toBe('go');
+    expect(win.visibleMessageById.get(original.id)?.text).toBe('go');
+    expect(win.answerByMessageId.get('0')?.decision).toBe('open');
+    expect(win.immediatelyPrecedingVisibleMessageById.get(String(index + 1))?.text).toBe('go');
+    expect(win.transcriptStore.getState().rowsById.get(original.id)?.text).toBe('go');
+    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
+    expect(turns).toBe(turnSnapshot);
+    expect(tree.root.findByType('span').children.join('')).toBe('go 1');
+    expect(fixture.visits.count).toBeLessThanOrEqual(16);
+    fixture.visits.count = 0;
+    room = { ...room, liveOverlays: [{ ...draft, activeTool: { ...draft.activeTool, progress: 2 } }] };
+    await act(async () => tree.update(<Chat />));
+    expect(tree.root.findByType('span').children.join('')).toBe('go 2');
+    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
+    expect(turns).toBe(turnSnapshot);
+    expect(fixture.visits.count).toBeLessThanOrEqual(16);
+    const tail = { ...history[count - 1]!, text: 'tail edit' };
+    fixture.visits.count = 0;
+    await act(async () => {
+      writeRoomMessage(scope, id, tail);
+      room = { ...room, serverTailRows: [tail] };
+      tree.update(<Chat />);
+    });
+    expect(win.visibleMessageById.get(tail.id)?.text).toBe('tail edit');
+    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
+    expect(fixture.visits.count).toBeLessThanOrEqual(16);
+    const heartbeat = { ...turn, createdAt: count + 1, version: 2 };
+    fixture.visits.count = 0;
+    await act(async () => {
+      writeRoomTurn(scope, id, heartbeat);
+      room = { ...room, roomSurface: { ...room.roomSurface!, latestAgentTurns: [heartbeat] } };
+      tree.update(<Chat />);
+    });
+    expect(turns[0]).toMatchObject(heartbeat);
+    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
+    expect(fixture.visits.count).toBeLessThanOrEqual(16);
+  } finally { act(() => tree.unmount()); }
 });

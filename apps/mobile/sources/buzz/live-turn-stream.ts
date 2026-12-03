@@ -56,6 +56,39 @@ export function liveDraftMessages(
   });
 }
 
+/** Only rows which can close a live draft participate in overlay selection. */
+export function indexDraftReceipts(pages: readonly (readonly RoomViewMessage[])[]) {
+  const receipts = new Map<string, RoomViewMessage>();
+  for (const page of pages) for (const row of page) {
+    if (row.presentation === 'message' && row.requestId) receipts.set(liveDraftRowId(row.author.pubkey, row.requestId), row);
+  }
+  return receipts;
+}
+
+export function draftReceiptsFor(overlays: readonly LiveOverlay[], index: ReadonlyMap<string, RoomViewMessage>) {
+  return overlays.flatMap(overlay => {
+    const row = overlay.kind === 'draft' && index.get(liveDraftRowId(overlay.agentPubkey, overlay.requestId));
+    return row ? [row] : [];
+  });
+}
+
+export function sameDraftSlots(previous: ChatDisplayMessage[], next: ChatDisplayMessage[]) {
+  return previous.length === next.length && previous.every((row, i) => {
+    const other = next[i]!;
+    return row.id === other.id && row.timestamp === other.timestamp && row.isAgentLiveTurn === other.isAgentLiveTurn &&
+      row.agentMessageDraftKey === other.agentMessageDraftKey && Boolean(row.agentMessageDraftKey || row.activeTool) ===
+      Boolean(other.agentMessageDraftKey || other.activeTool);
+  });
+}
+
+export function sameStreamTurns(previous: readonly RoomViewAgentTurn[], next: readonly RoomViewAgentTurn[]) {
+  return previous.length === next.length && previous.every((turn, i) => {
+    const other = next[i]!;
+    return turn.agentPubkey === other.agentPubkey && turn.requestId === other.requestId &&
+      (turn.startedAt ?? turn.createdAt) === (other.startedAt ?? other.createdAt);
+  });
+}
+
 function belongsToActiveTurn(message: ChatDisplayMessage, turn: RoomViewAgentTurn): boolean {
   if (message.pubkey !== turn.agentPubkey) return false;
 
@@ -70,7 +103,7 @@ function belongsToActiveTurn(message: ChatDisplayMessage, turn: RoomViewAgentTur
   if (message.id === liveDraftRowId(turn.agentPubkey, turn.requestId)) return true;
   if (message.isAgentActivity && !message.isAgentLiveTurn && message.requestId)
     return message.requestId === turn.requestId;
-  if (message.timestamp < turn.createdAt) return false;
+  if (message.timestamp < (turn.startedAt ?? turn.createdAt)) return false;
   if (message.isAgentLiveTurn && message.agentThought) return true;
   return Boolean(message.isAgentActivity && !message.isAgentLiveTurn);
 }
