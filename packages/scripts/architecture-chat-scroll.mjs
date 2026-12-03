@@ -21,15 +21,38 @@ function property(node) {
   if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
 }
 
-function referencesRows(node) {
-  return ts.isIdentifier(node) && node.text === 'rowNodesRef' || ts.forEachChild(node, referencesRows);
-}
-
 export function checkChatScroll(file, source) {
   if (!file.startsWith(buzz) && !file.startsWith(chat)) return [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const errors = [];
   const hooks = new Set(['useLayoutEffect']);
+  // Resolve collection aliases by lexical binding, including nested scopes.
+  let checker;
+  function collectionAlias(node, seen = new Set()) {
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node))
+      return collectionAlias(node.expression, seen);
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'current')
+      return collectionAlias(node.expression, seen);
+    if (ts.isCallExpression(node) && ['values', 'entries', 'keys'].includes(property(node.expression)))
+      return collectionAlias(node.expression.expression, seen);
+    if (!ts.isIdentifier(node)) return false;
+    if (node.text === 'rowNodesRef') return true;
+    if (!source.includes('rowNodesRef')) return false;
+    if (!checker) {
+      const options = { noLib: true, noResolve: true };
+      const host = ts.createCompilerHost(options);
+      host.getSourceFile = name => name === file ? tree : undefined;
+      checker = ts.createProgram([file], options, host).getTypeChecker();
+    }
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer || seen.has(declaration))
+      return false;
+    seen.add(declaration);
+    return collectionAlias(declaration.initializer, seen);
+  }
+  function referencesRows(node) {
+    return collectionAlias(node) || ts.forEachChild(node, referencesRows);
+  }
   function report(node, rule) {
     const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
     if (!file.startsWith(buzz) || !legacy.has(file.slice(buzz.length) + ':' + line + ':' + rule))
@@ -51,6 +74,10 @@ export function checkChatScroll(file, source) {
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
         node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && property(node.left) === 'scrollTop' && !adapters.has(file))
+      report(node, 'imperative scroll');
+    if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+        [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator) &&
+        property(node.operand) === 'scrollTop' && !adapters.has(file))
       report(node, 'imperative scroll');
     ts.forEachChild(node, child => visit(child, measuringRows));
   }

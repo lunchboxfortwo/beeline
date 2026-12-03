@@ -38,7 +38,7 @@ export function nativeArrivalMoment(output, name) {
   if (!match) throw new Error(`Newest message never became visible: ${name}`);
   const mark = JSON.parse(match[1]);
   if (mark.profiled) throw new Error('Profiled samples cannot establish a latency verdict');
-  if (mark.probe !== 'native-frame-commit-v2' || mark.case !== name || !Number.isFinite(mark.startMs) || !Number.isFinite(mark.paintMs) || mark.paintMs < mark.startMs)
+  if (mark.probe !== 'native-frame-commit-v3' || mark.case !== name || !Number.isFinite(mark.startMs) || !Number.isFinite(mark.paintMs) || mark.paintMs < mark.startMs)
     throw new Error('Invalid native visibility timestamps');
   const tap = ['send-text', 'react-message', 'open-corner', 'switch-tabs', 'open-composer'].includes(name);
   return { kind: tap ? 'tap' : 'route', name: tap ? name : '/beeline/chat/[channelId]', variant: tap ? 'warm' : name,

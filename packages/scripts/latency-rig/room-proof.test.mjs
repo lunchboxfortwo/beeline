@@ -22,12 +22,12 @@ test('cold deadline is strict and warm counts include reads after paint', () => 
 
 test('a native commit must match the armed target and visit window', async () => {
   const { findNativeArrival, nativeArrivalMoment } = await import('./room-arrivals.mjs');
-  const mark = { ...base, probe: 'native-frame-commit-v2', case: 'ram-hit', needle: 'abc' };
+  const mark = { ...base, probe: 'native-frame-commit-v3', case: 'ram-hit', needle: 'abc' };
   const stale = 'LATENCY_VISIBLE ' + JSON.stringify(mark);
   const fresh = 'LATENCY_VISIBLE ' + JSON.stringify({ ...mark, startMs: 100, paintMs: 112 });
   const log = [stale, fresh].join('\n');
   assert.equal(findNativeArrival(log, 'ram-hit', 'abc', 99), fresh);
   assert.equal(findNativeArrival(log, 'ram-hit', 'other', 99), '');
   assert.deepEqual(nativeArrivalMoment(fresh, 'ram-hit').frameCounts, base.frameCounts);
-  assert.throws(() => nativeArrivalMoment(fresh.replace('commit-v2', 'commit-v1'), 'ram-hit'));
+  assert.throws(() => nativeArrivalMoment(fresh.replace('commit-v3', 'commit-v2'), 'ram-hit'));
 });

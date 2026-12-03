@@ -29,7 +29,7 @@ export function completeRoomFrame(document, largeId, inspect = false, title = 'R
       shown('[data-testid="room-surface-loader"], [data-testid="room-hydration-error"]').length > 0,
     wrongRoom: !header.some(node => node.textContent.trim().replace(/^#/, '') === title ||
       node.getAttribute('aria-label') === title),
-    staleTail: bodies.length > 0 && target?.textContent !== text,
+    staleTail: Boolean(target) && target.textContent !== text,
     missingTarget: !target,
     disabledInput: !enabled && !readOnly,
   };

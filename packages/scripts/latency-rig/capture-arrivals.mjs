@@ -216,11 +216,21 @@ try {
         const roomPoint = requireRoomList(xml);
         if (scenario.entry === 'room-list') point = roomPoint;
       }
+      const roomProof = ['room-list', 'push', 'open-corner'].includes(scenario.entry);
+      const revisionArgs = [];
+      if (roomProof) {
+        const result = await db.query('SELECT text FROM messages WHERE id=$1', [targetId]);
+        const text = result.rows[0]?.text;
+        if (!text?.trimEnd()) throw new Error('Room proof requires a nonempty target message');
+        // The renderer omits trailing whitespace from the plain-text fixture.
+        const revision = createHash('sha256').update(text.trimEnd()).digest('base64');
+        revisionArgs.push('--es', 'revision', revision);
+      }
       const readDeviceMs = () => clockReader.read();
       const clockBefore = await calibrateDeviceClock(readDeviceMs);
       const armedAtMs = clockBefore.deviceMs;
       adb('shell', 'am', 'broadcast', '-a', 'app.usebeeline.LATENCY_RIG_EXPECT', '-n', 'app.usebeeline/.LatencyRigReceiver',
-        '--es', 'needle', targetId.slice(0, 16), '--es', 'case', scenario.name, '--es', 'entry', scenario.entry, '--es', 'title', JSON.stringify(expectedTitle));
+        '--es', 'targetId', targetId, ...revisionArgs, '--es', 'case', scenario.name, '--es', 'entry', scenario.entry, '--es', 'title', JSON.stringify(expectedTitle));
       await writeFile(`${output}/pending-attempt.json`, JSON.stringify({ name: scenario.name, unseen: scenario.unseen, targetId }, null, 2));
       const deadline = Date.now() + 5000;
       if (point) tap(point);

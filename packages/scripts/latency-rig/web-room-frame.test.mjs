@@ -55,6 +55,16 @@ test('Chrome rejects a disabled composer and accepts an explicitly archived Room
     await page.locator('textarea').evaluate(input => input.outerHTML = '<footer data-testid="room-read-only">Room archived (read-only)</footer>');
     await page.locator('footer').scrollIntoViewIfNeeded();
     assert.equal(await check(), true);
+    const target = page.getByTestId('chat-message-text-large');
+    const inspect = () => page.evaluate(`(${completeRoomFrame})(document, "large", true)`);
+    await target.evaluate(row => row.textContent = 'partial');
+    assert.deepEqual(await inspect(), { blank: false, wrongRoom: false, staleTail: true, missingTarget: false, disabledInput: false });
+    await target.evaluate(row => row.dataset.testid = 'chat-message-text-other');
+    assert.deepEqual(await inspect(), { blank: false, wrongRoom: false, staleTail: false, missingTarget: true, disabledInput: false });
+    await page.getByTestId('chat-message-text-other').evaluate(row => {
+      row.dataset.testid = 'chat-message-text-large';
+      row.textContent = 'streamed answer '.repeat(640).trimEnd();
+    });
     await page.locator('h1').evaluate(title => title.textContent = 'Rig room 002');
     assert.equal(await check(), false);
   } finally {
