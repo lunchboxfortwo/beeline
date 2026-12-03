@@ -1,11 +1,15 @@
 import { readWorkItem } from './work-board.js';
 import { readRoomChatLinks } from './chat-links.js';
 import { isAgentAccessPolicy } from './agent-access.js';
-import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_BRIEFING_LIMIT, ROOM_VIEW_CHAT_LIMIT, ROOM_VIEW_MEMBER_LIMIT, ROOM_VIEW_MESSAGE_LIMIT, ROOM_VIEW_TOOL_ROW_LIMIT, ROOM_VIEW_WORKSPACE_LIMIT, WORKSPACE_MEMBER_PAGE_SIZE, type AgentAccessView, type AgentComposerCommand, type AgentModelConfigOption, type AgentModelSelection, type AgentYoloView, type ChatListUnavailable, type ChatListView, type CornerLifecycleView, type CornerListItem, type CornerListView, type RoomRepositoryResolution, type RoomRepositoryView, type RoomView, type WorkspaceListView, type WorkspaceManagedRoomView, type WorkspaceMemberListView, type WorkspaceView } from './phone-types.js';
+import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_BRIEFING_LIMIT, ROOM_VIEW_CHAT_LIMIT, ROOM_VIEW_MEMBER_LIMIT, ROOM_VIEW_MESSAGE_LIMIT, ROOM_VIEW_TOOL_ROW_LIMIT, ROOM_VIEW_WORKSPACE_LIMIT, WORKSPACE_MEMBER_PAGE_SIZE, type AgentAccessView, type AgentComposerCommand, type AgentModelConfigOption, type AgentModelSelection, type AgentYoloView, type ChatListUnavailable, type ChatListView, type CornerLifecycleView, type CornerListItem, type CornerListView, type RoomRepositoryView, type RoomView, type WorkspaceListView, type WorkspaceManagedRoomView, type WorkspaceMemberListView, type WorkspaceView } from './phone-types.js';
 import { record, oneOf, integer, readList, githubUrl, nonempty, SHA1, field, readHeader, readIdentity, readIdentityOnly, hex64, uuid, requireList, httpUrl, readNewestList, readViewer, readMember, readWatchFilters, readPlan, readWorkspaceAgent, readWorkspaceMemberGrantView, readCoverageWatermark } from './phone-guards.js';
 import { readCheck, readCornerBlocker, readLatest, readScopedMessage, readAgentTurn, readPendingAgentCommand, readRoomViewMessage, readWorkspace, readChat, readCornerSummary } from './phone-guards-read-choice-card.js';
 
 
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
 
 function readCornerLifecycle(value: unknown): CornerLifecycleView | null {
   const item = record(value);
@@ -45,9 +49,9 @@ function readCornerLifecycle(value: unknown): CornerLifecycleView | null {
           targetBranch: pr.targetBranch,
           headSha: pr.headSha,
           ...field('mergeability', oneOf(pr.mergeability, ['clean', 'dirty', 'draft', 'unknown', 'other'])),
-          ...field('baseSha', typeof pr.baseSha === 'string' ? pr.baseSha : undefined),
-          ...field('mergedAt', typeof pr.mergedAt === 'string' ? pr.mergedAt : undefined),
-          ...field('mergedBy', typeof pr.mergedBy === 'string' ? pr.mergedBy : undefined),
+          ...field('baseSha', optionalString(pr.baseSha)),
+          ...field('mergedAt', optionalString(pr.mergedAt)),
+          ...field('mergedBy', optionalString(pr.mergedBy)),
         }
       : undefined;
   return {
@@ -57,9 +61,9 @@ function readCornerLifecycle(value: unknown): CornerLifecycleView | null {
       ? { headSha: mergeQueue.headSha,
           ...field('combinedSha', typeof mergeQueue.combinedSha === 'string' && SHA1.test(mergeQueue.combinedSha)
             ? mergeQueue.combinedSha : undefined) } : undefined),
-    ...field('branch', typeof item.branch === 'string' ? item.branch : undefined),
+    ...field('branch', optionalString(item.branch)),
     ...field('outcome', oneOf(item.outcome, ['landed', 'abandoned'])),
-    ...field('reason', typeof item.reason === 'string' ? item.reason : undefined),
+    ...field('reason', optionalString(item.reason)),
     ...field('checksSummary', projectedSummary),
     ...field('pr', projectedPr),
   };
@@ -73,22 +77,13 @@ function readCorner(value: unknown): CornerListItem | null {
     lifecycle: 'unknown' as const,
     checks: 'unknown' as const,
   };
-  if (
-    !item ||
-    !corner ||
-    (item.state !== 'working' &&
-      item.state !== 'waiting' &&
-      item.state !== 'idle' &&
-      item.state !== 'review' &&
-      item.state !== 'archived')
-  ) {
-    return null;
-  }
+  const state = oneOf(item?.state, ['working', 'waiting', 'idle', 'review', 'archived']);
+  if (!item || !corner || !state) return null;
   const initiator = readIdentity(item.initiator);
   return {
     corner,
     lifecycle,
-    state: item.state,
+    state,
     ...field('workingAgentName', nonempty(item.workingAgentName) ? item.workingAgentName : undefined),
     ...field('stateAt', integer(item.stateAt) ? item.stateAt : undefined),
     ...field('closedAt', integer(item.closedAt) ? item.closedAt : undefined),
@@ -139,11 +134,6 @@ function readRepository(value: unknown): RoomRepositoryView | null {
 }
 
 
-function readRepositoryResolution(value: unknown): RoomRepositoryResolution | undefined {
-  return value === 'repository' || value === 'none' || value === 'unverified' ? value : undefined;
-}
-
-
 function readDirectMessage(
   value: unknown,
   viewerPubkey: string,
@@ -163,8 +153,8 @@ export function readModelSelection(value: unknown): AgentModelSelection | undefi
   const item = record(value);
   if (!item) return undefined;
   return {
-    ...field('model', typeof item.model === 'string' ? item.model : undefined),
-    ...field('effort', typeof item.effort === 'string' ? item.effort : undefined),
+    ...field('model', optionalString(item.model)),
+    ...field('effort', optionalString(item.effort)),
   };
 }
 
@@ -177,10 +167,10 @@ export function readModelOption(value: unknown): AgentModelConfigOption | null {
     if (!option || !nonempty(option.id)) return null;
     return {
       id: option.id,
-      ...field('name', typeof option.name === 'string' ? option.name : undefined),
+      ...field('name', optionalString(option.name)),
       ...field(
         'description',
-        typeof option.description === 'string' ? option.description : undefined,
+        optionalString(option.description),
       ),
     };
   });
@@ -189,7 +179,7 @@ export function readModelOption(value: unknown): AgentModelConfigOption | null {
     id: item.id,
     category: item.category,
     options,
-    ...field('currentValue', typeof item.currentValue === 'string' ? item.currentValue : undefined),
+    ...field('currentValue', optionalString(item.currentValue)),
   };
 }
 
@@ -234,7 +224,7 @@ export function readAgentAccess(value: unknown): AgentAccessView | null {
         ? {
             id: owner.id,
             name: owner.name,
-            ...field('handle', typeof owner.handle === 'string' ? owner.handle : undefined),
+            ...field('handle', optionalString(owner.handle)),
           }
         : undefined,
     ),
@@ -281,7 +271,7 @@ function readCornerBrief(value: unknown): NonNullable<RoomView['cornerBrief']> |
   if (!attachments) return null;
   const approval = record(item.approval);
   return {
-    ...field('authorHandle', typeof item.authorHandle === 'string' ? item.authorHandle : undefined),
+    ...field('authorHandle', optionalString(item.authorHandle)),
     revision: item.revision,
     spec: item.spec,
     attachments,
@@ -330,7 +320,7 @@ export function readRoomView(value: unknown): RoomView | null {
     pendingAgentCommands:
       readList(item.pendingAgentCommands, readPendingAgentCommand, ROOM_VIEW_AGENT_LIMIT) ?? [],
     viewer,
-    repositoryResolution: readRepositoryResolution(item.repositoryResolution) ?? 'unverified',
+    repositoryResolution: oneOf(item.repositoryResolution, ['repository', 'none', 'unverified']) ?? 'unverified',
     watchFilters: readWatchFilters(item.watchFilters),
     ...field(
       'toolRows',
@@ -415,7 +405,7 @@ export function readWorkspaceView(value: unknown): WorkspaceView | null {
     workspace: {
       ...workspace,
       createdAt: integer(rawWorkspace?.createdAt) ? Number(rawWorkspace.createdAt) : 0,
-      ...field('about', typeof rawWorkspace?.about === 'string' ? rawWorkspace.about : undefined),
+      ...field('about', optionalString(rawWorkspace?.about)),
     },
     members: readList(item.members, readMember, WORKSPACE_MEMBER_PAGE_SIZE) ?? [],
     agents: readList(item.agents, readWorkspaceAgent, WORKSPACE_MEMBER_PAGE_SIZE) ?? [],
