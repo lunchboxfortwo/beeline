@@ -143,6 +143,7 @@ export function pushUnreadCountSql(viewer: string): string {
     LEFT JOIN room_read_marks mark ON mark.room_id=access.room_id AND mark.identity_id=access.identity_id
     JOIN messages message ON message.room_id=access.room_id
     WHERE access.identity_id=${viewer} AND access.removed_at IS NULL
+      AND message.created_at >= COALESCE(mark.message_created_at,'-infinity'::timestamptz)
       AND (message.created_at,message.id)>(COALESCE(mark.message_created_at,'-infinity'::timestamptz),COALESCE(mark.message_id,''))
       AND ${unreadMessageSql('message', viewer)})`;
 }

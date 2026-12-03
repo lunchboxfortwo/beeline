@@ -6,6 +6,7 @@ import { Pool } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { migrate, PostgresDatabase, postgresPoolConfig, type SqlDatabase } from './database.js';
 import { PushDeliveryLoop } from './background.js';
+import { PhoneService } from './phone-service.js';
 import { pushUnreadCount } from './push-outbox.js';
 import { messageSearchDocumentSql } from './message-search-document-sql.js';
 import { PgliteDatabase } from './test-support.js';
@@ -121,6 +122,75 @@ it('never retries an abandoned claim when a server restarts', async () => {
 const postgresUrl = process.env.BEELINE_PUSH_TEST_POSTGRES_URL;
 if (postgresUrl && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(postgresUrl).hostname))
   throw new Error('push proofs require isolated loopback PostgreSQL');
+
+it.skipIf(!postgresUrl)('uses the read timestamp in the Room index when clearing the iOS badge', async () => {
+  const schema = `push_badge_${randomUUID().replaceAll('-', '')}`;
+  const admin = new Pool({ connectionString: postgresUrl, max: 1 });
+  await admin.query(`CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public`);
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const db = new PostgresDatabase('', 1, { mode: 'migration', pool: new Pool({
+    connectionString: postgresUrl, max: 1, options: `-c search_path=${schema},public -c jit=off`,
+  }) });
+  const archived = '33333333-3333-4333-8333-333333333333';
+  try {
+    await setup(db);
+    await db.query(`INSERT INTO memberships(workspace_id,identity_id,role) VALUES($1,$2,'owner')`, [workspace, person]);
+    await db.query(`INSERT INTO rooms(id,workspace_id,parent_id,name,archived_at)
+      VALUES($1,$2,$3,'Archived',now())`, [archived, workspace, room]);
+    await db.query(`INSERT INTO push_devices(token,identity_id,platform,environment,registered_at)
+      VALUES('ios-device',$1,'ios','physical',now()-interval '1 day')`, [person]);
+    // Old history predates push registration. Seed it without running write-time fanout.
+    await db.query(`ALTER TABLE messages DISABLE TRIGGER USER`);
+    await db.query(`INSERT INTO messages(id,room_id,author_id,text,created_at)
+      SELECT 'history-'||n,$1,$2,'Old history',now()-interval '2 days'
+      FROM generate_series(1,100000) n`, [room, author]);
+    await db.query(`INSERT INTO messages(id,room_id,author_id,text,created_at) VALUES
+      ('a',$1,$3,'Earlier tie',now()-interval '1 minute'),
+      ('b',$1,$3,'Read cursor',now()-interval '1 minute'),
+      ('c',$1,$3,'Later tie',now()-interval '1 minute'),
+      ('d',$1,$3,'Still unread',now()),
+      ('archived',$2,$3,'Archived notification',now()-interval '2 minutes')`, [room, archived, author]);
+    await db.query(`ALTER TABLE messages ENABLE TRIGGER USER`);
+    await db.query(`INSERT INTO push_delivery_claims(message_id,device_token,status)
+      SELECT message.id,device.token,'delivered' FROM messages message CROSS JOIN push_devices device
+      WHERE message.id IN ('a','b','c','d','archived')`);
+    await db.query(`ANALYZE messages, rooms, memberships, push_devices, push_delivery_claims`);
+
+    const iosClear = vi.fn().mockResolvedValue(undefined);
+    const androidClear = vi.fn().mockResolvedValue(undefined);
+    const send = vi.fn().mockResolvedValue(undefined);
+    const query = vi.spyOn(db, 'query');
+    const phone = new PhoneService(db, 'http://local.test');
+    const loop = new PushDeliveryLoop(db, { send, clearRead: androidClear }, { send, clearRead: iosClear });
+    await phone.markRead(room, 'b', person);
+    await loop.runOnce();
+    const reads = [
+      { channelId: room, messageId: 'b', readMessageIds: ['a'] },
+      { channelId: archived, messageId: 'archived', readMessageIds: [] },
+    ];
+    expect(iosClear.mock.calls).toEqual([['ios-device', reads, 2]]);
+    expect(androidClear.mock.calls).toEqual([['proof-device', reads]]);
+
+    const [sql, values] = query.mock.calls.find(([sql]) => sql.includes('WITH ios_badges AS MATERIALIZED'))!;
+    const plan = (await db.query<{ 'QUERY PLAN': string }>(`EXPLAIN (ANALYZE, BUFFERS) ${sql}`, values))
+      .rows.map(row => row['QUERY PLAN']).join('\n');
+    console.info(plan.split('\n')
+      .filter(line => /Scan .*messages_room|Index Cond: .*room_id|Execution Time:/.test(line))
+      .map(line => line.trim()).join('\n'));
+
+    await db.query(`UPDATE identities SET push_level='off' WHERE id=$1`, [person]);
+    await phone.markRead(room, 'c', person);
+    await loop.runOnce();
+    const nextRead = [{ channelId: room, messageId: 'c', readMessageIds: [] }];
+    expect(iosClear.mock.calls).toEqual([['ios-device', reads, 2], ['ios-device', nextRead, 0]]);
+    expect(androidClear.mock.calls).toEqual([['proof-device', reads], ['proof-device', nextRead]]);
+    expect(plan).toMatch(/Index Cond: .*room_id.*created_at >=/);
+  } finally {
+    await db.close();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  }
+}, 120_000);
 
 describe.skipIf(!postgresUrl)('R-PUSH-SCAN-LOCK', () => {
   it('delivers under load while messages ACCESS EXCLUSIVE is acquired without migration retries', async () => {
