@@ -134,8 +134,11 @@ vi.mock('./chat-surface-values', () => ({
   knownAgentPubkeysFor: () => new Set(),
 }));
 
+import { ledgerDayCaption } from '@/buzz/message-dates';
+import { shouldShowReplyReference } from '@/buzz/reply-reference';
 import { createTranscriptRowFolder } from '@/buzz/room-message-store';
 import { ThreadBar } from '@/ui/screens/thread/ThreadHeader';
+import { buildMessageIndexes } from './chat-roster';
 import { useChatWindowOwner } from './useChatWindowOwner';
 import type { ChatRoomOwner } from './useChatRoomOwner';
 
@@ -541,6 +544,7 @@ it.each([32, 4096])('edits a history row and advances a live tool without walkin
       tree.update(<Chat />);
     });
     expect(win.visibleMessageById.get(tail.id)?.text).toBe('tail edit');
+    expect(win.immediatelyPrecedingVisibleMessageById.get('active-turn-stream:agent:turn')?.text).toBe('tail edit');
     expect(turns).toBe(turnSnapshot);
     expect(win.transcriptStore.getState().orderedIds).toBe(ids);
     expect(fixture.visits.count).toBeLessThanOrEqual(16);
@@ -560,4 +564,156 @@ it.each([32, 4096])('edits a history row and advances a live tool without walkin
     expect(turns).not.toBe(turnSnapshot);
     expect(turns[0]).toMatchObject(complete);
   } finally { act(() => tree.unmount()); }
+});
+
+it('gives same-day live, draft, and activity rows their preceding message without breaking reply-reference suppression or day rollovers', () => {
+  const nowMs = new Date(2026, 11, 3, 15, 39, 0).getTime();
+  const ts = (day: number, hour: number, minute: number) =>
+    Math.floor(new Date(2026, 11, day, hour, minute, 0).getTime() / 1000);
+
+  const yesterdayHuman = msg(1, {
+    id: 'yesterday-human',
+    timestamp: ts(2, 23, 55),
+    isUser: true,
+  });
+  const todayHuman = msg(2, {
+    id: 'today-human',
+    timestamp: ts(3, 15, 35),
+    isUser: true,
+  });
+  const todayReply = msg(3, {
+    id: 'today-reply',
+    timestamp: ts(3, 15, 36),
+    pubkey: 'crayon',
+    isAgentAuthor: true,
+  });
+  const durableActivity = msg(4, {
+    id: 'durable-activity',
+    timestamp: ts(3, 15, 37),
+    pubkey: 'crayon',
+    isAgentAuthor: true,
+    isAgentActivity: true,
+  });
+  const draftRow = msg(5, {
+    id: 'draft-row',
+    timestamp: ts(3, 15, 38),
+    pubkey: 'crayon',
+    isAgentAuthor: true,
+    isAgentActivity: true,
+    isAgentDraft: true,
+    isAgentLiveTurn: true,
+  });
+  const joinedLiveTurn = msg(6, {
+    id: 'active-turn-stream:crayon:req-1',
+    timestamp: ts(3, 15, 38),
+    pubkey: 'crayon',
+    isAgentAuthor: true,
+    isAgentActivity: true,
+    isAgentLiveTurn: true,
+  });
+  const followUpReply = msg(7, {
+    id: 'follow-up-reply',
+    timestamp: ts(3, 15, 39),
+    pubkey: 'crayon',
+    isAgentAuthor: true,
+    replyToId: todayReply.id,
+  });
+
+  // Case 1 & 2: same-day activity/draft/joined rows get no "Today" caption,
+  // while the ordinary agent reply after them still suppresses its reply quote.
+  const combined = [yesterdayHuman, todayHuman, todayReply, durableActivity, draftRow, followUpReply];
+  const visible = [yesterdayHuman, todayHuman, todayReply, durableActivity, joinedLiveTurn, followUpReply];
+  const { preceding } = buildMessageIndexes(combined, visible);
+
+  expect(ledgerDayCaption(yesterdayHuman.timestamp, preceding.get(yesterdayHuman.id)?.timestamp, nowMs)).toBe('Yesterday');
+  expect(ledgerDayCaption(todayHuman.timestamp, preceding.get(todayHuman.id)?.timestamp, nowMs)).toBe('Today');
+  expect(ledgerDayCaption(todayReply.timestamp, preceding.get(todayReply.id)?.timestamp, nowMs)).toBeNull();
+  expect(preceding.get(durableActivity.id)).toBe(todayReply);
+  expect(ledgerDayCaption(durableActivity.timestamp, preceding.get(durableActivity.id)?.timestamp, nowMs)).toBeNull();
+  expect(preceding.get(draftRow.id)).toBe(durableActivity);
+  expect(ledgerDayCaption(draftRow.timestamp, preceding.get(draftRow.id)?.timestamp, nowMs)).toBeNull();
+  expect(preceding.get(joinedLiveTurn.id)).toBe(durableActivity);
+  expect(ledgerDayCaption(joinedLiveTurn.timestamp, preceding.get(joinedLiveTurn.id)?.timestamp, nowMs)).toBeNull();
+  expect(preceding.get(followUpReply.id)).toBe(todayReply);
+  expect(shouldShowReplyReference({
+    replyToId: followUpReply.replyToId,
+    speaksAsAgent: true,
+    immediatelyPrecedingMessage: preceding.get(followUpReply.id),
+  })).toBe(false);
+
+  // Case 3: genuine first row of a new day (ordinary or activity) still shows "Today",
+  // and a second activity row right after it does not repeat "Today".
+  const midnightActivity = msg(8, {
+    id: 'midnight-activity',
+    timestamp: ts(3, 0, 1),
+    pubkey: 'crayon',
+    isAgentAuthor: true,
+    isAgentActivity: true,
+    isAgentLiveTurn: true,
+  });
+  const secondMidnightActivity = msg(9, {
+    id: 'midnight-activity-2',
+    timestamp: ts(3, 0, 2),
+    pubkey: 'crayon',
+    isAgentAuthor: true,
+    isAgentActivity: true,
+  });
+  const rollover = buildMessageIndexes(
+    [yesterdayHuman, midnightActivity, secondMidnightActivity],
+    [yesterdayHuman, midnightActivity, secondMidnightActivity],
+  );
+  expect(ledgerDayCaption(midnightActivity.timestamp, rollover.preceding.get(midnightActivity.id)?.timestamp, nowMs)).toBe('Today');
+  expect(ledgerDayCaption(secondMidnightActivity.timestamp, rollover.preceding.get(secondMidnightActivity.id)?.timestamp, nowMs)).toBeNull();
+});
+
+it('attaches preceding message to a projected active-turn stream row in useChatWindowOwner', async () => {
+  const nowMs = new Date(2026, 11, 3, 15, 39, 0).getTime();
+  const baseTs = Math.floor(new Date(2026, 11, 3, 15, 36, 0).getTime() / 1000);
+  const reply = msg(1, { id: 'crayon-1536', text: 'Here is the answer', timestamp: baseTs, pubkey: 'crayon', isAgentAuthor: true });
+  fixture.rows = [reply];
+  const turn = {
+    agentPubkey: 'crayon',
+    requestId: 'req-live',
+    status: 'working' as const,
+    startedAt: baseTs + 120,
+    createdAt: baseTs + 120,
+  };
+  const draft = {
+    kind: 'draft' as const,
+    key: 'draft:crayon:req-live',
+    stableId: 'draft:crayon:req-live',
+    agentPubkey: 'crayon',
+    requestId: 'req-live',
+    closed: false,
+    createdAt: baseTs + 120,
+    activeTool: { kind: 'read' as const, id: 'tool-1', label: 'Checked files' },
+  };
+  const room: ChatRoomOwner = {
+    ...makeRoom('live-day-room'),
+    liveOverlays: [draft],
+    roomSurface: {
+      room: { id: 'live-day-room', name: 'beeline' },
+      messages: [],
+      members: [],
+      latestAgentTurns: [turn],
+      pendingAgentCommands: [],
+      viewer: { permissions: { send: true } },
+    } as unknown as ChatRoomOwner['roomSurface'],
+  };
+  let win!: ReturnType<typeof useChatWindowOwner>;
+  function Harness() {
+    win = useChatWindowOwner({ room, bindingsRef: React.useRef({} as any) });
+    return null;
+  }
+  let tree: any;
+  await act(async () => { tree = create(<Harness />); });
+  try {
+    const joined = win.visibleMessages.find((row) => row.id === 'active-turn-stream:crayon:req-live');
+    expect(joined).toBeDefined();
+    const prev = win.immediatelyPrecedingVisibleMessageById.get(joined!.id);
+    expect(prev?.id).toBe(reply.id);
+    expect(ledgerDayCaption(joined!.timestamp, prev?.timestamp, nowMs)).toBeNull();
+  } finally {
+    act(() => tree.unmount());
+  }
 });

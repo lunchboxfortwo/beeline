@@ -35,8 +35,12 @@ export function useTranscriptContentEdits(
   const { byId, preceding, answerSources, answers } = indexes;
   const orders = useMemo(() => [...new Set(lists)].map(indexRows), [lists]);
   useLayoutEffect(() => {
-    const successor = new Map<string, string>();
-    for (const [id, previous] of preceding) successor.set(previous.id, id);
+    const successors = new Map<string, string[]>();
+    for (const [id, previous] of preceding) {
+      const ids = successors.get(previous.id);
+      if (ids) ids.push(id);
+      else successors.set(previous.id, [id]);
+    }
 
     target.current = changes => {
       const state = store.getState();
@@ -78,8 +82,8 @@ export function useTranscriptContentEdits(
             const decision = cornerProposalDecision(row.text);
             if (decision !== answer.decision) answers.set(row.replyToId, { ...answer, decision });
           }
-          const next = successor.get(row.id);
-          if (next !== undefined) preceding.set(next, projected);
+          const nextIds = successors.get(row.id);
+          if (nextIds) for (const next of nextIds) preceding.set(next, projected);
           state.rawMessagesById.set(row.id, record);
           return row;
         });
