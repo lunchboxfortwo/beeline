@@ -608,9 +608,9 @@ describe('GitHub refusing the merge (AC-6)', () => {
     expect((await reasons(cornerId, A)).filter((r) => r === 'corner_merge_refused')).toHaveLength(1);
     expect((await rootFixture.db.query(`SELECT 1 FROM messages WHERE room_id=$1 AND text LIKE '%refused to merge%'`, [cornerId])).rowCount)
       .toBe(0);
-    // The queued recovery command keeps the badge working even before claim.
+    // The recovery command is queued and the phone stays idle until pickup.
     const listed = (await rootFixture.phone.readCorners(R, H))!.corners.find((row) => row.corner.id === cornerId);
-    expect(listed).toMatchObject({ state: 'working' });
+    expect(listed).toMatchObject({ state: 'idle' });
   });
 });
 describe('MERGE-LIVE: live facts and one attempt per head', () => {

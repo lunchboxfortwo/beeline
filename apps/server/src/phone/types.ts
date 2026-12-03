@@ -165,7 +165,6 @@ export type CornerRow = RoomHeaderRow & OpenCornerFactsRow & {
   agent_name: string | null;
   agent_handle: string | null;
   agent_avatar: string | null;
-  latest_turn_created_at: Date | null;
   /** The corner's latest brief revision; null when it has no brief. */
   brief_revision: number | null;
 };

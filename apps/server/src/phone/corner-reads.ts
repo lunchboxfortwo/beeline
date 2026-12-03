@@ -117,7 +117,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
       ['created_at','updated_at','archived_at','repository_updated_at']);
     const fetched = loaded.corner_rows.map((row) => reviveDates(row,
       ['created_at','updated_at','archived_at','repository_updated_at',
-        'latest_created_at','latest_turn_created_at']));
+        'latest_created_at','running_turn_at']));
     const viewerIdentity = identity(loaded.viewer_row, ctx.publicOrigin);
     // The archived read asks for one row past the page; its presence is what
     // says another page exists.
@@ -559,8 +559,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
         lifecycle: corner.archived_at ? 'done' : 'unknown',
         checks: 'unknown',
       };
-      const hasLiveWorkingTurn = corner.latest_turn_status === 'working';
-      const derived = cornerRowState(corner);
+      const derived = cornerRowState(corner, true);
       const header = roomHeader(corner, ctx.publicOrigin);
       const about = corner.objective?.trim() || header.about;
       return {
@@ -568,10 +567,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
         lifecycle,
         ...derived,
         ...(corner.working_agent_name ? { workingAgentName: corner.working_agent_name } : {}),
-        stateAt:
-          hasLiveWorkingTurn && corner.latest_turn_created_at
-            ? unix(corner.latest_turn_created_at)
-            : unix(corner.updated_at),
+        stateAt: unix(corner.running_turn_at ?? corner.updated_at),
         // `updated_at` moves with any later write, so the closure stamp reads
         // the archive time itself rather than the row's last touch.
         ...(corner.archived_at ? { closedAt: unix(corner.archived_at) } : {}),

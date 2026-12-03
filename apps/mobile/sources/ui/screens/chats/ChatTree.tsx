@@ -7,7 +7,7 @@ import React, { useRef, useState } from 'react';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
 import { ChevronDown, ChevronUp, CornerDownRight, Pin } from 'lucide-react-native';
 import equal from 'fast-deep-equal';
-import { threadWorkMark, threadWorkState, voiceDuration } from '@beeline/api-contract/phone';
+import { threadWorkState, voiceDuration } from '@beeline/api-contract/phone';
 import type { ChatListCorner } from '@beeline/api-contract/phone';
 import type { ChatListItem, ChatListView } from '@beeline/api-contract/phone';
 import { useRoomOutboxFailure } from '@/buzz/message-outbox-observer';
@@ -24,7 +24,7 @@ import {
   threadTitle,
   WAITING_THREADS_SHOWN,
 } from './chat-tree-model';
-import { threadListLabel } from '@/ui/screens/thread/thread-status';
+import { threadListLabel, threadListMark } from '@/ui/screens/thread/thread-status';
 
 const MARK = 36;
 /** Holding a chat's mark this long opens a new thread in it (today's corner-glyph threshold). */
@@ -108,7 +108,7 @@ function ThreadLine({
 }) {
   const { word } = threadListLabel(corner, viewer);
   const title = threadTitle(item, corner);
-  const { state, idle } = threadWorkMark(corner);
+  const { state, idle } = threadListMark(corner);
   const step = useStep();
   const metaLine = typeStyle('meta', useTextSize()).lineHeight;
   const markSlot = Math.max(STATE_MARK, metaLine);
@@ -138,7 +138,7 @@ function ThreadLine({
           >
             {title}
           </T>
-          {corner.workingAgentName ? <T v="meta" color="secondary">{word}</T> : null}
+          {corner.workingAgentName || idle ? <T v="meta" color="secondary">{word}</T> : null}
         </YStack>
         <YStack width={STATE_MARK} height={markSlot} flexShrink={0} alignItems="center" justifyContent="center">
           <WorkStateMark state={state} idle={idle} />

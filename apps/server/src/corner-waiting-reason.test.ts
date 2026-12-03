@@ -29,7 +29,7 @@ it.each([
     DO UPDATE SET blocking=true,answerable=false`, [cornerId, HUMAN]);
   const selected = await blocker(cornerId);
   const row = { id: cornerId, name: 'Corner', parent_id: 'parent', archived_at: null,
-    machine: { state: 'waiting' as const }, lifecycle: null, latest_turn_status: null, blocking: true,
+    machine: { state: 'waiting' as const }, lifecycle: null, running_turn_at: null, blocking: true,
     waiting_item_id: selected.item_id, waiting_reason: selected.reason };
   expect(cornerRowState(row)).toEqual({ state: 'waiting', reason, itemId: 'item' });
   expect(chatCornerCounts([row], 'viewer').get('parent')?.openCorners[0]?.state).toBe('waiting');
@@ -46,7 +46,7 @@ it('R1: chooses the oldest blocker deterministically', async () => {
 
 it.each(['done:', 'failed:', 'unreachable', 'addressed message'])(
   'R1: %s alone stays idle even when owed', () => {
-    expect(cornerRowState({ archived_at: null, lifecycle: null, latest_turn_status: null,
+    expect(cornerRowState({ archived_at: null, lifecycle: null, running_turn_at: null,
       blocking: false })).toEqual({ state: 'idle' });
   },
 );
@@ -95,7 +95,7 @@ it('R1: holds rank behind a real private report, and retain their actual message
   await rootFixture.daemon.execute('postRoomMessage', { ...authority(next), harnessEnded: true, text: 'Finished.' }, WORKER);
   const selected = await blocker(cornerId);
   expect(selected).toMatchObject({ item_id: hold.holdId, kind: 'merge-hold' });
-  expect(cornerRowState({ archived_at: null, machine: { state: 'waiting' }, lifecycle: null, latest_turn_status: null, blocking: true,
+  expect(cornerRowState({ archived_at: null, machine: { state: 'waiting' }, lifecycle: null, running_turn_at: null, blocking: true,
     waiting_item_id: selected.item_id, waiting_reason: selected.reason, waiting_kind: selected.kind }))
     .toMatchObject({ itemId: createHash('sha256').update(`corner-hold:${hold.holdId}`).digest('hex') });
 });
@@ -160,14 +160,15 @@ it('selects each outstanding report recipient for their own corner surfaces', as
   expect((await read(RUBY)).waiting_person_id).toBe(RUBY);
 });
 
-it.each(['backlog', 'done'])('keeps no stored %s for a thread; corner rows and deck summaries read its machine', async workState => {
+it.each(['backlog', 'done'])('keeps no stored %s for a thread; an open thread without a turn displays idle', async workState => {
   const { cornerId } = await open();
   await rootFixture.db.query(`INSERT INTO work_items(id,room_id,state,opened_by) VALUES($1,$2,$3,$4)
     ON CONFLICT(id) DO UPDATE SET state=excluded.state`, [cornerId, ROOM, workState, HUMAN]);
   expect((await rootFixture.db.query('SELECT state FROM work_items WHERE id=$1', [cornerId])).rows).toEqual([{ state: null }]);
   const view = await rootFixture.phone.readCorners(ROOM, HUMAN);
   const machine = (await rootFixture.db.query<{ state: string }>(`SELECT machine->>'state' state FROM corner_facts WHERE corner_id=$1`, [cornerId])).rows[0]!.state;
-  expect(view?.corners.find(row => row.corner.id === cornerId)).toMatchObject({ state: machine });
-  expect(view?.summary?.openCorners.find(row => row.id === cornerId)).toMatchObject({ state: machine });
+  expect(machine).toBe('working');
+  expect(view?.corners.find(row => row.corner.id === cornerId)).toMatchObject({ state: 'idle' });
+  expect(view?.summary?.openCorners.find(row => row.id === cornerId)).toMatchObject({ state: 'idle' });
   expect(view?.corners.find(row => row.corner.id === cornerId)).not.toHaveProperty('workState');
 });

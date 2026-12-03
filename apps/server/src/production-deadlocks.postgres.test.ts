@@ -265,7 +265,7 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
     expect((await first.query<{ install: string }>(`SELECT squire_work->>'install' install FROM squire_machines WHERE (owner_id,machine_id)=(SELECT owner_id,COALESCE(machine_id,agent_id) FROM agents WHERE agent_id=$1)`, [agent])).rows[0]?.install).toBe('true');
   });
 
-  it('Reproduction SENTRY-4B: committed events cover a skipped locked row and deliver the working badge', async () => {
+  it('Reproduction SENTRY-4B: committed events replay queued work after skipping a locked row', async () => {
     const id = randomUUID();
     await first.query(`INSERT INTO rooms(id,workspace_id,parent_id,created_by,name) VALUES($1,$2,$3,$4,'Busy corner')`, [id, workspace, room, agent]);
     await first.query('INSERT INTO corner_facts(corner_id) VALUES($1)', [id]);
@@ -303,8 +303,9 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
       await observer.query('COMMIT');
       await delivered; // Real LISTEN -> live hub -> runtime, without a manual second refresh.
       release(); await initial;
+      expect(await loadCorner(second, id, false)).toMatchObject({ machine: { state: 'working' } });
       const result = await new PhoneService(second, 'https://beeline.invalid').readCorners(room, owner);
-      expect(result!.corners.find(corner => corner.corner.id === id)?.state).toBe('working');
+      expect(result!.corners.find(corner => corner.corner.id === id)?.state).toBe('idle');
       expect((await second.query("SELECT state FROM agent_commands WHERE room_id=$1 AND reason='corner_objective'", [id])).rows).toEqual([{ state: 'pending' }]);
       expect(errors).toEqual([]);
     } finally {
@@ -340,8 +341,11 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
         expect(command).toBeDefined();
         id = (await daemon.execute('createCorner', { roomId: room, requestId: command!.turnRequestId, name: 'Independent-corner', objective: 'Prove independent corner opening', brief: { spec: 'Prove independent corner opening', approval: { sourceMessageId: messageId } } }, agent)).cornerId;
       }
+      expect(await loadCorner(first, id, false)).toMatchObject({
+        machine: { state: path === 'open' ? 'working' : 'idle' },
+      });
       const visible = (await phone.readCorners(room, owner))?.corners.find(item => item.corner.id === id);
-      expect(visible?.state).toBe(path === 'open' ? 'working' : 'idle');
+      expect(visible?.state).toBe('idle');
     } finally {
       await observer.query('ROLLBACK');
       await first.query('RESET lock_timeout');

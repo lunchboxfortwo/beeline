@@ -20,6 +20,18 @@ export function threadState(f: ThreadStateFacts): ThreadState {
   return { state: 'idle' };
 }
 
+/** Resolve the displayed activity of an open thread from its running turns. */
+export function threadDisplayState(
+  state: CornerState,
+  running: boolean,
+  reason?: string,
+): CornerState {
+  if (state === 'working' || (state === 'idle' && reason !== 'backlog')) {
+    return threadState({ implementerRunning: running }).state;
+  }
+  return state;
+}
+
 /** The only thread activity words, naming the agent the state names. */
 export function threadActivityLabel(t: { state?: CornerState; workingAgentName?: string }): string | undefined {
   if (t.workingAgentName && t.state === 'working') return `${t.workingAgentName} is working`;
