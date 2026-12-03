@@ -1,6 +1,5 @@
 vi.mock('@/sync/transport/monolith-operation',()=>({monolithPhoneOperation:(name:string,args:unknown)=>{if(name!=='readRoomTools')throw Error('Unexpected operation');return toolReader(args);}}));
 const toolReader=vi.hoisted(()=>vi.fn());
-
 import * as React from 'react';
 import { useFonts } from 'expo-font';
 vi.mock('expo-font', () => ({ useFonts: vi.fn(() => [true, null]) }));
@@ -64,6 +63,7 @@ import * as Clipboard from 'expo-clipboard';
 import { brass } from '@beeline/design-tokens';
 import { ActivityTimeline, TurnStepsLine } from './ActivityTimeline';
 import { ToolOutputBody } from './ToolOutputSheet';
+import * as ledger from '@/buzz/tool-ledger';
 import { foldSettledActivityRuns } from '@/buzz/room-view-presentation';
 
 const originalConsoleError = console.error;
@@ -248,6 +248,16 @@ describe('one-line tool ledger', () => {
     expect(renderedText(liveRow)).toContain('Running command');
     act(() => trigger.props.onPress());
     expect(liveRow.root.findByProps({ testID: 'activity-inspector-modal' }).props.visible).toBe(true);
+    const builds = vi.spyOn(ledger, 'foldConsecutiveReadLines');
+    try {
+      act(() => liveRow.update(<ActivityTimeline active items={[]}
+        activeTool={{ id: activeToolId, kind: 'command' }} messageDraft="Next live tick" />));
+      expect(liveRow.root.findByType(ToolOutputBody)).toBeTruthy();
+      expect(builds).not.toHaveBeenCalled();
+    } finally {
+      builds.mockRestore();
+      act(() => liveRow.unmount());
+    }
   });
 
   it('omits chevron and onPress on zero-detail & path-only rows while inspectable rows remain 44pt buttons', () => {

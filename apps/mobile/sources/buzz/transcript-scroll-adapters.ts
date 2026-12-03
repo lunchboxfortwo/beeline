@@ -39,6 +39,7 @@ export function beginDesktopScrollbarDrag(
 export function desktopTranscriptList(
   getScrollNode: () => DesktopNode | null,
   getRowNode: (rowId: string) => DesktopRowNode | undefined,
+  reveal?: (index: number, align: 'top' | 'center') => boolean,
 ): TranscriptScrollList {
   return {
     isRowAligned(rowId, align) {
@@ -68,9 +69,9 @@ export function desktopTranscriptList(
       const node = getScrollNode();
       if (node) node.scrollTop = node.scrollHeight;
     },
-    toRow(_index, rowId, align) {
+    toRow(index, rowId, align) {
       const row = getRowNode(rowId);
-      if (!row) return false;
+      if (!row) return reveal?.(index, align) ?? false;
       const node = getScrollNode();
       const before = node?.scrollTop;
       row.scrollIntoView({ block: align === 'top' ? 'start' : 'center', behavior: 'instant' });

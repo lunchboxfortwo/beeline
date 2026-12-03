@@ -16,6 +16,7 @@ vi.mock('expo-router', () => ({ router: { navigate: routerNavigate } }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn().mockResolvedValue(undefined) }));
 import { STEP } from '@/ui/grammar';
 import { MonoMarkdown } from './MonoMarkdown';
+import * as markdownParser from '@/components/markdown/parseMarkdown';
 import { parseMarkdown } from '@/components/markdown/parseMarkdown';
 import { CodeBlock } from './CodeBlock';
 import { formatForwardedMessage, forwardedMessageParts } from '@/buzz/message-forward';
@@ -210,4 +211,34 @@ it('routes web.usebeeline.app links in-app via expo-router instead of openExtern
         await act(async () => { byText('Privacy').props.onPress(); });
         expect(openExternalUrl).toHaveBeenCalledWith('https://usebeeline.app/privacy');
     } finally { act(() => tree.unmount()); }
+});
+
+it('highlights four lines of a routed fence without encoding the full source', () => {
+    const peek = 'one\ntwo\nthree\nfour';
+    const code = peek + '\n' + '🚀'.repeat(5000);
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    const originalSplit = String.prototype.split;
+    let fullSplits = 0;
+    const split = vi.spyOn(String.prototype, 'split').mockImplementation(function (this: string, separator, limit) {
+        if (String(this) === code) fullSplits++;
+        return Reflect.apply(originalSplit, this, [separator, limit]);
+    });
+    const parse = vi.spyOn(markdownParser, 'parseMarkdown');
+    const content = <MonoMarkdown textStyle={{}} markdown={['```ts', code, '```'].join('\n')}
+        codeSource={{ roomId: 'thread', messageId: 'long' }} />;
+    let tree: any;
+    try {
+        act(() => { tree = create(content); });
+        act(() => tree.unmount());
+        act(() => { tree = create(content); });
+        expect(tree.root.findByType('CodeHighlighter').props.code).toBe(peek);
+        expect(parse).toHaveBeenCalledTimes(1);
+        expect(encode.mock.calls.some(([text]) => text === code)).toBe(false);
+        expect(fullSplits).toBe(0);
+    } finally {
+        parse.mockRestore();
+        split.mockRestore();
+        encode.mockRestore();
+        act(() => tree?.unmount());
+    }
 });

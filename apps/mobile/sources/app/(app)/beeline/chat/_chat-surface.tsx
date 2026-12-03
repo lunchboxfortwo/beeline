@@ -145,7 +145,7 @@ export function BuzzChatSurface({
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
                   desktopTranscript={win.desktopTranscript}
-                  followDesktopTail={win.followDesktopTail}
+                  desktopWindow={win.desktopWindow}
                   setDesktopScrollNode={win.setDesktopScrollNode}
                   handleDesktopScroll={win.handleDesktopScroll}
                   scrollController={win.scrollController}

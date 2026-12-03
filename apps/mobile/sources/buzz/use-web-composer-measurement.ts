@@ -8,6 +8,7 @@ export function useWebComposerMeasurement(
   minHeight: number,
   maxHeight: number,
   inputRevision: number,
+  value: string,
   onContentSizeChange: (event: NativeSyntheticEvent<TextInputContentSizeChangeEventData>) => void,
 ) {
   const onWebInputMeasured = React.useContext(WebComposerMeasured);
@@ -23,10 +24,16 @@ export function useWebComposerMeasurement(
   // the content size is read after commit, once that height is in place, and
   // reported only when it changes.
   const reportedContentSize = React.useRef<{ height: number; width: number; revision: number } | null>(null);
+  const lastInput = React.useRef<{ node: HTMLTextAreaElement; value: string; width: number; revision: number; min: number; max: number } | null>(null);
   React.useLayoutEffect(() => {
     if (Platform.OS !== 'web') return;
     const measuredTextarea = inputRef.current as unknown as HTMLTextAreaElement | null;
     if (!measuredTextarea?.style) return;
+    const { clientWidth: width } = measuredTextarea;
+    const last = lastInput.current;
+    if (last?.node === measuredTextarea && last.value === value && last.width === width &&
+        last.revision === inputRevision && last.min === minHeight && last.max === maxHeight) return;
+    lastInput.current = { node: measuredTextarea, value, width, revision: inputRevision, min: minHeight, max: maxHeight };
     // scrollHeight includes the assigned height. Read at the one-line minimum
     // so deleting a wrapped line can shrink in this same layout pass.
     measuredTextarea.style.maxHeight = `${maxHeight}px`;

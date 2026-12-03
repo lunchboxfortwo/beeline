@@ -1,12 +1,11 @@
 import { nextSurfaceStamp } from './surface-clock';
 import { sharedChatLinkStore } from './chat-link-store';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import equal from 'fast-deep-equal';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { RoomHistoryView, RoomViewMessage } from '@beeline/api-contract/phone';
 import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import { anchorCornerMarkers } from '@/buzz/corner-markers';
 import { foldPrLifecycleRuns } from '@/buzz/pr-lifecycle';
-import { foldPillRuns, isHiddenSystemLine } from '@/buzz/transcript-pills';
+import { foldPillRuns, isHiddenSystemLine, isPillMessage } from '@/buzz/transcript-pills';
 import {
   advanceRoomHistoryCursor,
   displacedTailRows,
@@ -77,11 +76,8 @@ export function useRoomMessageStore({
   const completedTailIdRef = useRef<string | null>(null);
   const previousTailRef = useRef<{ roomId: string; rows: readonly RoomViewMessage[] } | null>(null);
   const tailRef = useRef(tailMessages);
-  tailRef.current = tailMessages;
   const clientRef = useRef(roomClient);
-  clientRef.current = roomClient;
   const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
   // The thread header observes reader travel without rendering the room on every scroll.
   const [positions] = useState(createTranscriptPositions);
 
@@ -96,36 +92,6 @@ export function useRoomMessageStore({
     },
     [],
   );
-  const previousTail = previousTailRef.current;
-  if (tailMessages) previousTailRef.current = { roomId, rows: tailMessages };
-  if (tailMessages && previousTail?.roomId === roomId && previousTail.rows !== tailMessages) {
-    // The phone paints a cached tail, then a fresh one (and live reads keep
-    // replacing it). The rows a replaced tail held must stay reachable.
-    const displaced = displacedTailRows(previousTail.rows, tailMessages);
-    if (displaced === null) {
-      // Nothing joins the two tails: page from the fresh tail, not the old one.
-      requestVersionRef.current += 1;
-      loadingRef.current = false;
-      cursorRef.current = null;
-      completedTailIdRef.current = null;
-      statusRef.current = 'idle';
-      setOlder([]);
-    } else if (displaced.length) {
-      setOlder((current) => mergeSortedRows(current, displaced));
-    }
-  }
-  cursorRef.current = retainRoomHistoryCursor(cursorRef.current, roomId, tailMessages);
-  if (
-    statusRef.current === 'complete' &&
-    completedTailIdRef.current !== (tailMessages?.[0]?.id ?? null)
-  ) {
-    cursorRef.current = retainRoomHistoryCursor(null, roomId, tailMessages);
-    statusRef.current = 'idle';
-  }
-  useEffect(() => {
-    if (status === 'complete' && statusRef.current === 'idle') updateStatus('idle');
-  }, [status, tailMessages, updateStatus]);
-
   const closeContext = useCallback(() => {
     contextRequest.current++;
     setJump(null);
@@ -182,6 +148,41 @@ export function useRoomMessageStore({
     closeContext();
     positions.reset();
   }, [roomId, clear, closeContext, positions]);
+
+  useLayoutEffect(() => {
+    tailRef.current = tailMessages;
+    clientRef.current = roomClient;
+    enabledRef.current = enabled;
+  }, [tailMessages, roomClient, enabled]);
+
+  useLayoutEffect(() => {
+    const previousTail = previousTailRef.current;
+    if (tailMessages) previousTailRef.current = { roomId, rows: tailMessages };
+    if (tailMessages && previousTail?.roomId === roomId && previousTail.rows !== tailMessages) {
+      // The phone paints a cached tail, then a fresh one (and live reads keep
+      // replacing it). The rows a replaced tail held must stay reachable.
+      const displaced = displacedTailRows(previousTail.rows, tailMessages);
+      if (displaced === null) {
+        // Nothing joins the two tails: page from the fresh tail, not the old one.
+        requestVersionRef.current += 1;
+        loadingRef.current = false;
+        cursorRef.current = null;
+        completedTailIdRef.current = null;
+        updateStatus('idle');
+        setOlder([]);
+      } else if (displaced.length) {
+        setOlder((current) => mergeSortedRows(current, displaced));
+      }
+    }
+    cursorRef.current = retainRoomHistoryCursor(cursorRef.current, roomId, tailMessages);
+    if (
+      statusRef.current === 'complete' &&
+      completedTailIdRef.current !== (tailMessages?.[0]?.id ?? null)
+    ) {
+      cursorRef.current = retainRoomHistoryCursor(null, roomId, tailMessages);
+      updateStatus('idle');
+    }
+  }, [roomId, tailMessages, setOlder, updateStatus, statusRef]);
 
   const requestOlderAttached = useCallback(
     (retry: boolean) => {
@@ -249,8 +250,8 @@ export function useRoomMessageStore({
     rows: olderRows,
     positions,
     jump: jump?.roomId === roomId ? jump : null,
-    status: statusRef.current,
-    fillStatus: statusRef.current,
+    status,
+    fillStatus: status,
     pageRevision,
     loadLatest: closeContext,
     loadOlder,
@@ -294,26 +295,79 @@ export function foldTranscriptRows(
   return { rows, hostIds };
 }
 
-/** Reuse folded rows across changes to the live tail and older pages. */
+// These records can affect a distant row even when plain messages separate them.
+function hasDistantFold(row: ChatDisplayMessage) {
+  return Boolean(row.daemonFact || row.githubEvent || row.systemEvent ||
+    (row.isAgentActivity && row.requestId && !row.isAgentLiveTurn));
+}
+
+function separatesRuns(row: ChatDisplayMessage) {
+  return rendersTranscriptRow(row) && !isPillMessage(row) && !row.isAgentActivity &&
+    !row.isAgentDraft && !hasDistantFold(row) && !row.walletTx && !row.walletDelegation;
+}
+
+type Fold = ReturnType<typeof foldTranscriptRows>;
+type FoldedPage = { result: Fold; markerTargets: ReadonlySet<string> };
+const foldedPages = new WeakMap<readonly ChatDisplayMessage[], FoldedPage>();
+
+function localFold(
+  previous: readonly ChatDisplayMessage[], messages: readonly ChatDisplayMessage[],
+  { result, markerTargets }: FoldedPage,
+): Fold | undefined {
+  let start = 0;
+  while (start < previous.length && previous[start] === messages[start]) start++;
+  if (start === previous.length && start === messages.length) return result;
+  let oldEnd = previous.length, end = messages.length;
+  while (oldEnd > start && end > start && previous[oldEnd - 1] === messages[end - 1]) {
+    oldEnd--;
+    end--;
+  }
+  // Include a separating host on the left for hidden-row jump destinations.
+  while (start > 0) {
+    start--;
+    if (separatesRuns(previous[start]!)) break;
+  }
+  while (end < messages.length && !separatesRuns(messages[end]!)) { end++; oldEnd++; }
+  const before = previous.slice(start, oldEnd);
+  const after = messages.slice(start, end);
+  const distant = (row: ChatDisplayMessage) => hasDistantFold(row) || markerTargets.has(row.id) ||
+    (row.relayId !== undefined && markerTargets.has(row.relayId));
+  if (before.some(distant) || after.some(distant)) return;
+  const left = start === 0 ? 0 : result.rows.indexOf(previous[start]!);
+  const right = oldEnd === previous.length ? result.rows.length : result.rows.indexOf(previous[oldEnd]!);
+  if (left < 0 || right < left) return;
+
+  const part = foldTranscriptRows(after);
+  const rows = [...result.rows.slice(0, left), ...part.rows, ...result.rows.slice(right)];
+  const oldKeys = before.flatMap(row => [row.id, ...(row.foldedIds ?? []), ...(row.relayId ? [row.relayId] : [])]);
+  if (oldKeys.every(id => result.hostIds.get(id) === part.hostIds.get(id)) &&
+      [...part.hostIds].every(([id, host]) => result.hostIds.get(id) === host)) {
+    return { rows, hostIds: result.hostIds };
+  }
+  const hostIds = new Map(result.hostIds);
+  for (const id of oldKeys) hostIds.delete(id);
+  for (const [id, host] of part.hostIds) hostIds.set(id, host);
+  return { rows, hostIds };
+}
+
+/** A changed run includes its neighbours up to a visible separator. */
 export function createTranscriptRowFolder() {
-  let previous: ChatDisplayMessage[] = [];
-  const byId = new Map<string, ChatDisplayMessage>();
-  return (messages: readonly ChatDisplayMessage[]) => {
-    const folded = foldTranscriptRows(messages);
-    const rows = folded.rows.map(row => {
-      const held = byId.get(row.id);
-      return held && equal(held, row) ? held : row;
-    });
-    for (const row of rows) {
-      byId.delete(row.id);
-      byId.set(row.id, row);
+  let previous: readonly ChatDisplayMessage[] = [];
+  let page: FoldedPage | undefined;
+  return (messages: readonly ChatDisplayMessage[]): Fold => {
+    if (messages === previous && page) return page.result;
+    const cached = foldedPages.get(messages);
+    if (cached) page = cached;
+    else {
+      const local = page && localFold(previous, messages, page);
+      page = local && page ? { ...page, result: local } : {
+        result: foldTranscriptRows(messages),
+        markerTargets: new Set(messages.flatMap(row => row.daemonFact?.sourceMessageId ? [row.daemonFact.sourceMessageId] : [])),
+      };
+      foldedPages.set(messages, page);
     }
-    while (byId.size > Math.max(rows.length * 2, 1)) {
-      byId.delete(byId.keys().next().value!);
-    }
-    if (rows.length !== previous.length || rows.some((row, index) => row !== previous[index]))
-      previous = rows;
-    return { rows: previous, hostIds: folded.hostIds };
+    previous = messages;
+    return page.result;
   };
 }
 

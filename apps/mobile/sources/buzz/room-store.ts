@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { sameElementRefs, useStable } from './use-stable';
 import equal from 'fast-deep-equal';
 import type { ChatListView, RoomView, RoomViewAgentTurn, RoomViewMessage } from '@beeline/api-contract/phone';
 import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
@@ -29,6 +30,14 @@ type DeckLatestEntry = {
   stamp: number;
 };
 
+type MessagePage = {
+  rows: readonly RoomViewMessage[];
+  index: Map<string, number>;
+  dirty: Set<number>;
+  selected?: readonly RoomViewMessage[];
+  identityVersion?: number;
+};
+
 type RoomRecords = {
   scope: string;
   roomId: string;
@@ -37,15 +46,17 @@ type RoomRecords = {
   tailIds: string[];
   toolIds: string[];
   corner: boolean;
+  evicted?: 'deck' | 'all';
   latestId?: string;
   mentionsViewer?: true;
   latestKnownDeckId?: string;
   tailNeedsCoverage: boolean;
   turns: Map<string, { row: RoomViewAgentTurn; stamp: number }>;
-  views: Map<string, Set<string>>;
+  views: Map<string, MessagePage[]>;
   seenRows: WeakSet<RoomViewMessage>;
   listeners: Set<() => void>;
   revision: number;
+  turnSnapshot?: readonly RoomViewAgentTurn[];
 };
 
 const rooms = new Map<string, RoomRecords>();
@@ -62,8 +73,8 @@ export function stampRoomMessageRows(rows: readonly RoomViewMessage[], stamp: nu
   for (const row of rows) readAt.set(row, Math.min(readAt.get(row) ?? stamp, stamp));
 }
 
-function notify(room: RoomRecords): void {
-  room.revision++;
+function notify(room: RoomRecords, messagesChanged = true): void {
+  if (messagesChanged) room.revision++;
   for (const listener of [...room.listeners]) listener();
   for (const listener of surfaceListeners) listener(room.scope, room.roomId);
 }
@@ -78,6 +89,7 @@ function clearRoomRecords(key: string, room: RoomRecords): void {
   room.latestKnownDeckId = undefined;
   room.tailNeedsCoverage = false;
   room.turns.clear();
+  room.turnSnapshot = undefined;
   room.views.clear();
   room.seenRows = new WeakSet();
   deckLatestByRoom.delete(key);
@@ -122,6 +134,20 @@ subscribeClientReset(() => {
   for (const [, room] of previousRooms) notify(room);
 });
 
+function releaseEvictedRoom(key: string, room: RoomRecords) {
+  if (!room.evicted || room.listeners.size || room.views.size) return;
+  if (room.evicted === 'all') {
+    deckLatestByRoom.delete(key);
+    rooms.delete(key);
+    return;
+  }
+  room.messages.clear();
+  room.incomplete.clear();
+  room.tailIds = [];
+  room.toolIds = [];
+  room.latestId = undefined;
+}
+
 function records(key: string): RoomRecords {
   let room = rooms.get(key);
   if (!room) {
@@ -146,11 +172,11 @@ function records(key: string): RoomRecords {
   return room;
 }
 
-function prune(room: RoomRecords): void {
-  const kept = new Set([...room.tailIds, ...room.toolIds, ...(room.latestId ? [room.latestId] : [])]);
-  for (const ids of room.views.values()) for (const id of ids) kept.add(id);
-  for (const id of room.messages.keys()) {
-    if (kept.has(id)) continue;
+function prune(room: RoomRecords, candidates: Iterable<string | undefined> = room.messages.keys()): void {
+  const retained = new Set([...room.tailIds, ...room.toolIds, room.latestId]);
+  const pages = [...room.views.values()].flat();
+  for (const id of candidates) {
+    if (!id || retained.has(id) || pages.some(page => page.index.has(id))) continue;
     room.messages.delete(id);
     room.incomplete.delete(id);
   }
@@ -160,6 +186,10 @@ function prune(room: RoomRecords): void {
 export function offerRoomTurns(scope: string | null, roomId: string, turns: readonly RoomViewAgentTurn[], stamp: number): void {
   if (!scope) return;
   const room = records(keyOf(scope, roomId));
+  if (replaceTurns(room, turns, stamp)) notify(room, false);
+}
+
+function replaceTurns(room: RoomRecords, turns: readonly RoomViewAgentTurn[], stamp: number): boolean {
   const seen = new Set(turns.map((turn) => turn.agentPubkey));
   let changed = false;
   for (const [id, held] of room.turns) {
@@ -171,10 +201,15 @@ export function offerRoomTurns(scope: string | null, roomId: string, turns: read
       if (held.row.version > turn.version) continue;
     } else if (held && (held.stamp > stamp || (stamp === 0 && held.row.requestId === turn.requestId &&
       held.row.generationId === turn.generationId && held.row.status !== 'working' && turn.status === 'working'))) continue;
-    if (held?.row !== turn) changed = true;
-    room.turns.set(turn.agentPubkey, { row: turn, stamp });
+    if (held && equal(held.row, turn)) {
+      held.stamp = Math.max(held.stamp, stamp);
+    } else {
+      room.turns.set(turn.agentPubkey, { row: turn, stamp });
+      changed = true;
+    }
   }
-  if (changed) notify(room);
+  if (changed) room.turnSnapshot = undefined;
+  return changed;
 }
 
 export function writeRoomTurn(scope: string | null, roomId: string, turn: RoomViewAgentTurn): void {
@@ -183,12 +218,16 @@ export function writeRoomTurn(scope: string | null, roomId: string, turn: RoomVi
   const held = room.turns.get(turn.agentPubkey)?.row;
   if (held?.version !== undefined && turn.version !== undefined && held.version > turn.version) return;
   room.turns.set(turn.agentPubkey, { row: turn, stamp: nextSurfaceStamp() });
-  notify(room);
+  room.turnSnapshot = undefined;
+  notify(room, false);
 }
+
+const emptyTurns: readonly RoomViewAgentTurn[] = [];
 
 export function roomTurns(scope: string | null, roomId: string): readonly RoomViewAgentTurn[] {
   const room = scope ? rooms.get(keyOf(scope, roomId)) : undefined;
-  return [...(room?.turns.values() ?? [])].map(({ row }) => row)
+  if (!room?.turns.size) return emptyTurns;
+  return room.turnSnapshot ??= [...room.turns.values()].map(({ row }) => row)
     .sort((a, b) => b.createdAt - a.createdAt || a.agentPubkey.localeCompare(b.agentPubkey))
     .slice(0, ROOM_VIEW_AGENT_LIMIT);
 }
@@ -221,6 +260,10 @@ function accept(
   if (held && equal(held, next)) return false;
   if (next !== incoming) readAt.set(next, readAt.get(incoming)!);
   room.messages.set(incoming.id, next);
+  for (const pages of room.views.values()) for (const page of pages) {
+    const index = page.index.get(incoming.id);
+    if (index !== undefined) page.dirty.add(index);
+  }
   return next !== held;
 }
 
@@ -313,7 +356,7 @@ export function writeDeckPreview(
     }
     selectLatest(room, message);
     if (changed) {
-      prune(room);
+      prune(room, [held?.id, roomLatest?.id]);
       notify(room);
     }
     return changed;
@@ -371,7 +414,7 @@ export function writeDeckPreview(
   }
 
   if (changed) {
-    prune(room);
+    prune(room, [held?.id, roomLatest?.id]);
     notify(room);
   }
   return changed;
@@ -382,6 +425,7 @@ export function writeRoomMessage(scope: string | null, roomId: string, message: 
   if (!scope || isRoomPurged(keyOf(scope, roomId))) return;
   const key = keyOf(scope, roomId);
   const room = records(key);
+  const previousLatest = room.latestId;
   if (accept(room, message, true, true)) {
     const tool = room.corner && message.presentation === 'activity' && !message.durableFact &&
       message.activity?.some(item => item.kind === 'tool' || item.kind === 'output');
@@ -413,7 +457,7 @@ export function writeRoomMessage(scope: string | null, roomId: string, message: 
         stamp: readAt.get(stored) ?? nextSurfaceStamp(),
       });
     }
-    prune(room);
+    prune(room, [...ids, previousLatest]);
     notify(room);
   }
 }
@@ -433,8 +477,7 @@ function selectLatest(room: RoomRecords, message: RoomViewMessage): void {
   }
   if (message.deleted || !['message', 'system', 'card'].includes(message.presentation)) return;
   const held = room.latestId ? room.messages.get(room.latestId) : undefined;
-  if (!held || message.createdAt > held.createdAt ||
-    (message.createdAt === held.createdAt && message.id >= held.id)) {
+  if (!held || compareRows(message, held) >= 0) {
     room.latestId = message.id;
     room.mentionsViewer = message.mentionPubkeys?.includes((JSON.parse(room.scope) as string[])[1]!)
       ? true : 'mentionsViewer' in message && message.mentionsViewer === true ? true : undefined;
@@ -453,6 +496,8 @@ export function offerRoomView(
   const key = keyOf(scope, view.room.id);
   const room = records(key);
   const authoritative = stamp > 0 && options?.authoritative !== false;
+  const oldMembership = [...room.tailIds, ...room.toolIds, room.latestId];
+  room.evicted = undefined;
   room.corner = Boolean(view.parent?.id ?? view.room.parentId);
   stampRoomMessageRows([...view.messages, ...(view.toolRows ?? [])]
     .filter(row => room.messages.get(row.id) !== row), stamp);
@@ -495,12 +540,13 @@ export function offerRoomView(
     room.tailNeedsCoverage = true;
   }
 
-  room.toolIds = [...new Set([...(view.toolRows?.map(row => row.id) ?? []),
+  const toolIds = [...new Set([...(view.toolRows?.map(row => row.id) ?? []),
     ...room.toolIds.filter(id => (readAt.get(room.messages.get(id)!) ?? 0) > stamp)])];
-  room.toolIds = orderedRows(room, room.toolIds).slice(-ROOM_VIEW_TOOL_ROW_LIMIT).map(row => row.id);
-  prune(room);
-  offerRoomTurns(scope, view.room.id, view.latestAgentTurns, stamp);
-  if (changed) notify(room);
+  const boundedTools = orderedRows(room, toolIds).slice(-ROOM_VIEW_TOOL_ROW_LIMIT).map(row => row.id);
+  if (!sameElementRefs(room.toolIds, boundedTools)) changed = true;
+  room.toolIds = boundedTools;
+  prune(room, [...oldMembership, ...view.messages.map(row => row.id), ...toolIds]);
+  if (replaceTurns(room, view.latestAgentTurns, stamp) || changed) notify(room, changed);
 }
 
 export function selectRoomViewRecords(
@@ -566,6 +612,23 @@ export const roomSurfaceRecords = {
     surfaceListeners.add(listener);
     return () => { surfaceListeners.delete(listener); };
   },
+  evict(address: SurfaceCacheAddress, retained: Iterable<readonly [SurfaceCacheAddress, unknown]>) {
+    const roomId = /^\/room\/([^/]+)$/.exec(address.endpoint)?.[1];
+    if (!roomId) return;
+    const key = keyOf(identityScope(address.relayOrigin, address.viewerPubkey), roomId);
+    const room = rooms.get(key);
+    if (!room) return;
+    let deckOwnsRoom = false;
+    for (const [held, metadata] of retained) {
+      if (held.relayOrigin !== address.relayOrigin || held.viewerPubkey !== address.viewerPubkey) continue;
+      if (held.endpoint === address.endpoint) return;
+      if (held.endpoint === '/workspace/:id/chats' && (metadata as ChatListView).chats.some(chat => chat.room.id === roomId)) {
+        deckOwnsRoom = true;
+      }
+    }
+    room.evicted = deckOwnsRoom ? 'deck' : 'all';
+    releaseEvictedRoom(key, room);
+  },
   purge: purgeRoom,
   matches(address: SurfaceCacheAddress, scope: string, roomId: string) {
     return identityScope(address.relayOrigin, address.viewerPubkey) === scope &&
@@ -611,19 +674,25 @@ export function roomMessageRecord(scope: string | null, roomId: string, id: stri
   return deck?.message.id === id ? deck.message : undefined;
 }
 
-function offer(key: string, viewKey: string, groups: readonly (readonly RoomViewMessage[])[]): boolean {
+function offer(key: string, viewKey: string, groups: readonly (readonly RoomViewMessage[])[], version: number): boolean {
   const room = records(key);
-  const previous = room.views.get(viewKey);
-  const next = new Set<string>();
+  const previous = room.views.get(viewKey) ?? [];
   let changed = false;
-  for (const rows of groups) for (const row of rows) {
-    next.add(row.id);
-    if (room.seenRows.has(row) && room.messages.has(row.id)) continue;
-    room.seenRows.add(row);
-    if (accept(room, row, false)) changed = true;
-  }
-  room.views.set(viewKey, next);
-  if (previous && [...previous].some((id) => !next.has(id))) prune(room);
+  const pages = groups.map(rows => {
+    const existing = previous.find(page => page.rows === rows);
+    if (existing) return existing;
+    const index = new Map<string, number>();
+    rows.forEach((row, position) => {
+      index.set(row.id, position);
+      if (room.seenRows.has(row) && room.messages.has(row.id)) return;
+      room.seenRows.add(row);
+      if (accept(room, row, false)) changed = true;
+    });
+    return { rows, index, dirty: new Set<number>() };
+  });
+  room.views.set(viewKey, pages);
+  for (const page of pages) if (!previous.includes(page)) selectPage(room, viewKey, page.rows, version);
+  for (const page of previous) if (!pages.includes(page)) prune(room, page.index.keys());
   return changed;
 }
 
@@ -633,39 +702,42 @@ function readAfter(rows: readonly RoomViewMessage[], cutoff: number): readonly R
   return kept.length === rows.length ? rows : kept;
 }
 
-function useRevision(key: string | undefined): number {
-  const subscribe = useCallback((listener: () => void) => {
+function useRoomSubscription(key: string | undefined) {
+  return useCallback((listener: () => void) => {
     if (!key) return () => undefined;
     const room = records(key);
     room.listeners.add(listener);
-    return () => { room.listeners.delete(listener); prune(room); };
+    return () => { room.listeners.delete(listener); releaseEvictedRoom(key, room); };
   }, [key]);
-  return useSyncExternalStore(subscribe, () => key ? rooms.get(key)?.revision ?? 0 : 0);
 }
 
 export function useRoomTurnRecords(scope: string | null, roomId: string | undefined) {
   const key = scope && roomId ? keyOf(scope, roomId) : undefined;
-  const revision = useRevision(key);
-  return useMemo(() => roomTurns(scope, roomId ?? ''), [key, revision]);
+  return useSyncExternalStore(useRoomSubscription(key), () => roomTurns(scope, roomId ?? ''));
 }
 
-function select(room: RoomRecords | undefined, rows: readonly RoomViewMessage[], scope: string | null, version: number) {
+function selectPage(room: RoomRecords | undefined, viewKey: string, rows: readonly RoomViewMessage[], version: number) {
   if (!room) return rows;
-  let changed = false;
-  const selected = rows.map((row) => {
+  const selectRow = (row: RoomViewMessage) => {
     const record = room.messages.get(row.id) ?? row;
-    let result = record;
-    if (scope) {
-      const cached = identityRows.get(record);
-      result = cached?.scope === scope && cached.version === version ? cached.row
-        : new IdentitySelection(scope, readAt.get(record) ?? 0).message(record);
-      if (cached?.scope !== scope || cached.version !== version)
-        identityRows.set(record, { scope, version, row: result });
-    }
-    if (result !== row) changed = true;
+    const cached = identityRows.get(record);
+    if (cached?.scope === room.scope && cached.version === version) return cached.row;
+    const result = new IdentitySelection(room.scope, readAt.get(record) ?? 0).message(record);
+    identityRows.set(record, { scope: room.scope, version, row: result });
     return result;
-  });
-  return changed ? selected : rows;
+  };
+  const page = room.views.get(viewKey)?.find(page => page.rows === rows);
+  if (!page) return rows.map(selectRow);
+  if (!page.selected || page.identityVersion !== version) {
+    page.selected = rows.map(selectRow);
+    page.identityVersion = version;
+  } else if (page.dirty.size) {
+    const next = page.selected.slice();
+    for (const index of page.dirty) next[index] = selectRow(rows[index]!);
+    page.selected = next;
+  }
+  page.dirty.clear();
+  return page.selected;
 }
 
 /** Windows keep their order; all mounted views select content from one id-keyed record. */
@@ -674,7 +746,8 @@ export function useRoomMessageRecords<const Groups extends readonly (readonly Ro
 ): Groups {
   const [viewKey] = useState(() => `view:${++nextViewId}`);
   const key = scope && roomId ? keyOf(scope, roomId) : undefined;
-  useRevision(key);
+  const revision = useSyncExternalStore(useRoomSubscription(key), () => key ? rooms.get(key)?.revision ?? 0 : 0);
+  groups = useStable(groups, sameElementRefs);
   // An account reset retires the rows a window already holds: they stay
   // hidden until the window is given new rows.
   const generation = clientResetGeneration();
@@ -690,26 +763,22 @@ export function useRoomMessageRecords<const Groups extends readonly (readonly Ro
   // that, rows read before the purge (an old page, a late reply) stay out.
   const fenced = held.current.blocked || (key !== undefined && isRoomPurged(key));
   const cutoff = key ? purgeCutoff(key) : 0;
-  const visible = fenced ? groups.map(() => []) : cutoff ? groups.map(rows => readAfter(rows, cutoff)) : groups;
+  const visible = useMemo(() => fenced ? groups.map(() => []) : cutoff ? groups.map(rows => readAfter(rows, cutoff)) : groups, [groups, fenced, cutoff]);
   const identityVersion = useIdentityRecords();
   const room = key ? rooms.get(key) : undefined;
   // Rows enter the shared records after commit; until then a window shows its own rows.
-  useLayoutEffect(() => { if (key && offer(key, viewKey, visible)) notify(rooms.get(key)!); });
+  useLayoutEffect(() => { if (key && offer(key, viewKey, visible, identityVersion)) notify(rooms.get(key)!); }, [key, viewKey, visible, identityVersion]);
   useLayoutEffect(() => {
     if (!key) return;
-    return () => { const held = rooms.get(key); held?.views.delete(viewKey); if (held) prune(held); };
+    return () => {
+      const room = rooms.get(key);
+      if (!room) return;
+      room.views.delete(viewKey);
+      prune(room);
+      releaseEvictedRoom(key, room);
+    };
   }, [key, viewKey]);
-  const selected = visible.map((rows) => select(room, rows, scope, identityVersion));
-  const previous = useRef<readonly (readonly RoomViewMessage[])[]>([]);
-  // A canonical edit can replace an input row without replacing that window.
-  // Keep the selected window while its row references are unchanged, so typing
-  // does not refold cards and recreate their neighbouring row context.
-  const stable = selected.map((rows, index) => {
-    const held = previous.current[index];
-    return held && held.length === rows.length && rows.every((row, index) => row === held[index])
-      ? held : rows;
-  });
-  if (stable.length !== previous.current.length || stable.some((rows, index) => rows !== previous.current[index]))
-    previous.current = stable;
-  return previous.current as unknown as Groups;
+  const selected = useMemo(() => visible.map(rows => selectPage(room, viewKey, rows, identityVersion)),
+    [visible, room, viewKey, identityVersion, revision]);
+  return useStable(selected, sameElementRefs) as unknown as Groups;
 }

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import type { DesktopWindowBindings } from './desktop-transcript-window';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { ViewToken } from 'react-native';
 import {
   createTranscriptScrollController,
@@ -24,6 +25,8 @@ export type DesktopReadingAnchor = { id: string; offset: number };
  */
 export function useDesktopTranscriptScroll(
   opts: SharedTranscriptScrollOptions & {
+    rowKey?: (messageId: string) => string;
+    rowForKey?: (key: string) => ChatDisplayMessage | undefined;
     newMessageHasObservedVisibility: boolean;
     observeVisibleTranscriptMessages: (info: {
       viewableItems: ViewToken<ChatDisplayMessage>[];
@@ -55,6 +58,8 @@ export function useDesktopTranscriptScroll(
   const handledNotificationAnchorRef =
     externalHandledNotificationAnchorRef ?? internalHandledNotificationAnchorRef;
 
+  const reveal = useRef<DesktopWindowBindings['reveal']['current']>(null);
+  const windowBindings = useMemo(() => ({ viewport: scrollNodeRef, reveal }), [scrollNodeRef]);
   const contentObserverRef = useRef<ResizeObserver | null>(null);
   const visibilityObserverRef = useRef<IntersectionObserver | null>(null);
   const intersectingIdsRef = useRef<Set<string>>(new Set());
@@ -64,7 +69,7 @@ export function useDesktopTranscriptScroll(
   const pendingNotificationKey =
     notificationId ? `${notificationResponseId ?? notificationId}:${notificationId}` : null;
 
-  const latest = { finishTargetJump: opts.notification.finishTargetJump, raiseSourceLandingFlash, pendingNotificationKey };
+  const latest = { observeVisibleTranscriptMessages, rowForKey: opts.rowForKey, rowKey: opts.rowKey, finishTargetJump: opts.notification.finishTargetJump, raiseSourceLandingFlash, pendingNotificationKey };
   const latestRef = useRef(latest);
   latestRef.current = latest;
 
@@ -74,7 +79,12 @@ export function useDesktopTranscriptScroll(
   if (!externalController && !internalControllerRef.current) {
     const desktopList = desktopTranscriptList(
       () => scrollNodeRef.current,
-      (rowId) => rowNodesRef.current.get(rowId),
+      (rowId) => rowNodesRef.current.get(latestRef.current.rowKey?.(rowId) ?? rowId),
+      (index, align) => {
+        if (!reveal.current) return false;
+        reveal.current(index, align);
+        return true;
+      },
     );
     internalControllerRef.current = createTranscriptScrollController<ChatDisplayMessage>({
       list: () => desktopList,
@@ -114,7 +124,9 @@ export function useDesktopTranscriptScroll(
     }
     const viewport = node.getBoundingClientRect();
     let firstTop = Infinity;
-    for (const [id, row] of rowNodesRef.current) {
+    for (const id of intersectingIdsRef.current) {
+      const row = rowNodesRef.current.get(id);
+      if (!row) continue;
       const bounds = row.getBoundingClientRect();
       if (bounds.bottom > viewport.top && bounds.top < viewport.bottom && bounds.top < firstTop) {
         firstTop = bounds.top;
@@ -140,9 +152,7 @@ export function useDesktopTranscriptScroll(
         row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset;
       if (delta !== 0) node.scrollTop += delta;
     }
-    captureReadingAnchor();
   }, [
-    captureReadingAnchor,
     controller,
     handledNotificationAnchorRef,
     readingAnchorRef,
@@ -204,9 +214,11 @@ export function useDesktopTranscriptScroll(
             if (entry.isIntersecting) intersectingIdsRef.current.add(id);
             else intersectingIdsRef.current.delete(id);
           }
-          observeVisibleTranscriptMessages({
-            viewableItems: transcriptMessagesRef.current
-              .filter((item) => intersectingIdsRef.current.has(item.id))
+          captureAnchorRef.current();
+          latestRef.current.observeVisibleTranscriptMessages({
+            viewableItems: (latestRef.current.rowForKey
+              ? Array.from(intersectingIdsRef.current, latestRef.current.rowForKey).filter((item): item is ChatDisplayMessage => !!item)
+              : transcriptMessagesRef.current.filter(item => intersectingIdsRef.current.has(item.id)))
               .map((item) => ({ item, isViewable: true }) as ViewToken<ChatDisplayMessage>),
           });
         },
@@ -215,7 +227,7 @@ export function useDesktopTranscriptScroll(
       visibilityObserverRef.current = observer;
       for (const rowNode of rowNodesRef.current.values()) observer.observe(rowNode);
     },
-    [observeDesktopResize, observeVisibleTranscriptMessages, rowNodesRef, scrollNodeRef, transcriptMessagesRef],
+    [observeDesktopResize, rowNodesRef, scrollNodeRef, transcriptMessagesRef],
   );
 
   const registerRowNode = useCallback(
@@ -226,6 +238,7 @@ export function useDesktopTranscriptScroll(
         rowNodesRef.current.set(id, node);
         visibilityObserverRef.current?.observe(node);
       } else {
+        rowRefCallbacksRef.current.delete(id);
         rowNodesRef.current.delete(id);
         intersectingIdsRef.current.delete(id);
       }
@@ -267,7 +280,7 @@ export function useDesktopTranscriptScroll(
     } else {
       restoreReadingAnchor();
     }
-  });
+  }, [enabled, transcriptMessages, messageAnchorId, newMessageHasObservedVisibility, followTail, restoreReadingAnchor]);
 
   useEffect(() => {
     if (enabled && opts.voiceCallId && controller.enterCall()) opts.history.loadLatestTranscriptMessages();
@@ -320,6 +333,7 @@ export function useDesktopTranscriptScroll(
   );
 
   return {
+    windowBindings,
     controller,
     followTail,
     captureReadingAnchor,

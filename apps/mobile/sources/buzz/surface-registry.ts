@@ -95,6 +95,7 @@ type Records = {
   snapshot(address: SurfaceCacheAddress, value: unknown): unknown;
   subscribe(listener: (scope: string, roomId: string) => void): () => void;
   matches(address: SurfaceCacheAddress, scope: string, roomId: string): boolean;
+  evict?(address: SurfaceCacheAddress, retained: Iterable<readonly [SurfaceCacheAddress, unknown]>): void;
   purge?(address: SurfaceCacheAddress): void;
 };
 
@@ -249,10 +250,14 @@ export class SurfaceRegistry {
   }
 
   private evict(key: string): void {
+    const address = this.addresses.get(key);
     this.values.delete(key);
     this.addresses.delete(key);
     this.stamps.delete(key);
     this.selected.delete(key);
+    if (address && this.records?.evict) {
+      this.records.evict(address, Array.from(this.addresses, ([key, held]) => [held, this.values.get(key)] as const));
+    }
     if (!this.reads.has(key) && !this.fetches.has(key)) this.revisions.delete(key);
   }
 

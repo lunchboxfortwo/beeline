@@ -57,6 +57,18 @@ afterEach(() => {
 });
 
 function desktop() {
+  const measured = new Set<string>();
+  let reportVisible: (ids: readonly string[]) => void = noop;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) {
+      reportVisible = ids => callback(ids.map(id => ({
+        target: { dataset: { rowId: id } }, isIntersecting: true,
+      })) as unknown as IntersectionObserverEntry[], this as unknown as IntersectionObserver);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
   const viewport = {
     scrollTop: 0, scrollHeight: 1500, clientHeight: 500,
     getBoundingClientRect: () => ({ top: 0, bottom: viewport.clientHeight }),
@@ -139,7 +151,8 @@ function desktop() {
   }
 
   return {
-    viewport, frames, toNewest, toRow, controller, layoutOffsets,
+    viewport, frames, toNewest, toRow, controller, layoutOffsets, measured,
+    visible: (ids: string[]) => reportVisible(ids),
     scroll: () => scroll(),
     resize: (target: 'viewport' | 'content') => {
       for (const observer of observers) observer.resize(target === 'viewport' ? viewport : content);
@@ -152,7 +165,7 @@ function desktop() {
             if (id === 'viewport') return viewport;
             if (id === 'content') return content;
             const top = () => earliestRowTop + 80 * rows.findIndex(message => message.id === id) - viewport.scrollTop;
-            return { getBoundingClientRect: () => ({ top: top(), bottom: top() + 80 }) };
+            return { getBoundingClientRect: () => { measured.add(id); return { top: top(), bottom: top() + 80 }; } };
           },
         });
       });
@@ -201,11 +214,15 @@ it('repins after the composer measures without changing its final height', async
 
 it('keeps the reading row through an arrival, composer growth and older history', async () => {
   const chat = desktop();
-  await chat.render();
+  const history = [...openingRows, ...Array.from({ length: 500 }, (_, i) => row(`offscreen-${i}`))];
+  await chat.render({ messages: history });
+  chat.visible(openingRows.map(row => row.id));
+  chat.measured.clear();
   chat.viewport.scrollTop = 210;
   chat.scroll();
   chat.toNewest.mockClear();
-  const messages = [...openingRows, row('live')];
+  expect([...chat.measured]).toEqual(openingRows.map(row => row.id));
+  const messages = [...history, row('live')];
   chat.viewport.scrollHeight += 81;
   await chat.render({ messages });
   chat.viewport.clientHeight -= 44;

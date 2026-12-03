@@ -1,3 +1,6 @@
+import { subscribeClientReset } from '@/sync/client-reset';
+import { LRUMap } from 'lru_map';
+import { fencePreview } from '@/buzz/code-fence';
 import { localizeReportTimes } from '@beeline/api-contract/report-time';
 import { useReaderZone } from '@/buzz/report-time';
 import React, { createContext, useCallback, useContext, useMemo } from 'react';
@@ -699,6 +702,28 @@ function MathBlock({ content, userSelect }: { content: string; userSelect: 'none
   );
 }
 
+function parseBody(text: string, document: boolean) {
+  const blocks = parseMarkdown(text, document);
+  let index = 0;
+  const fences = blocks.map(block => block.type === 'code-block' || block.type === 'mermaid'
+    ? { index: index++, preview: fencePreview(block.content) } : undefined);
+  return { blocks, fences };
+}
+
+const transcriptBodies = new LRUMap<string, ReturnType<typeof parseBody>>(64);
+const documentBodies = new LRUMap<string, ReturnType<typeof parseBody>>(8);
+
+subscribeClientReset(() => { transcriptBodies.clear(); documentBodies.clear(); });
+
+function cachedBody(text: string, document: boolean) {
+  const cache = document ? documentBodies : transcriptBodies;
+  const held = cache.get(text);
+  if (held) return held;
+  const body = parseBody(text, document);
+  cache.set(text, body);
+  return body;
+}
+
 export const MonoMarkdown = React.memo(function MonoMarkdown({
   markdown,
   textStyle,
@@ -716,7 +741,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
 }: MonoMarkdownProps) {
   const zone = useReaderZone();
   const bodyLine = typeStyle('body', useTextSize()).lineHeight;
-  const blocks = useMemo(() => parseMarkdown(document ? markdown : localizeReportTimes(markdown, zone), document), [markdown, document, zone]);
+  const { blocks, fences } = useMemo(() => cachedBody(document ? markdown : localizeReportTimes(markdown, zone), document), [markdown, document, zone]);
   // Android starts native text selection under a long-pressed link as well as
   // the link's preview. The row's long press already owns selection there
   // (the message menu's Select), so prose holding a link is not selectable.
@@ -865,11 +890,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
         if (block.type === 'code-block' || block.type === 'mermaid') {
           const code = block.content;
           const language = 'language' in block ? (block.language ?? null) : null;
-          const blockIndex = blocks
-            .slice(0, index)
-            .filter(
-              (candidate) => candidate.type === 'code-block' || candidate.type === 'mermaid',
-            ).length;
+          const fence = fences[index]!;
           return (
             <YStack key={index} marginBottom={last ? 0 : document ? '4' : '2'}>
               <CodeBlock
@@ -877,7 +898,8 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
                 language={language}
                 roomId={codeSource?.roomId}
                 messageId={codeSource?.messageId}
-                blockIndex={blockIndex}
+                blockIndex={fence.index}
+                preview={fence.preview}
                 onOpen={onOpenCode}
               />
             </YStack>

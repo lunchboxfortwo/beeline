@@ -276,7 +276,7 @@ function ConversationComposerContent({
     },
     [inputRef],
   );
-  useWebComposerMeasurement(ownInputRef, COMPOSER_SINGLE_LINE_INPUT_HEIGHT, maxHeight, inputRevision, onContentSizeChange);
+  useWebComposerMeasurement(ownInputRef, COMPOSER_SINGLE_LINE_INPUT_HEIGHT, maxHeight, inputRevision, value, onContentSizeChange);
   const commitInputChange = (nextValue: string) => {
     if (isInputRevisionCurrent?.(inputRevision) === false) return;
     onChangeText(nextValue);

@@ -94,14 +94,31 @@ export function projectActiveTurnStream(
 
   const consumed = new Set<string>();
   const lanes: ChatDisplayMessage[] = [];
+  const byAuthor = new Map<string, RoomViewAgentTurn[]>();
+  const byRequest = new Map<string, RoomViewAgentTurn>();
   for (const turn of turns) {
     if (turn.status !== 'working') continue;
-    const sources = messages.filter(
-      (message) => !consumed.has(message.id) && belongsToActiveTurn(message, turn),
-    );
-    if (!sources.length) continue;
-    for (const source of sources) consumed.add(source.id);
-
+    const active = byAuthor.get(turn.agentPubkey);
+    if (active) active.push(turn);
+    else byAuthor.set(turn.agentPubkey, [turn]);
+    const draftId = liveDraftRowId(turn.agentPubkey, turn.requestId);
+    if (!byRequest.has(draftId)) byRequest.set(draftId, turn);
+  }
+  if (!byAuthor.size) return messages;
+  const groups = new Map<RoomViewAgentTurn, ChatDisplayMessage[]>();
+  for (const message of messages) {
+    if (!message.pubkey) continue;
+    const turn = byRequest.get(message.id) ??
+      (message.isAgentActivity && !message.isAgentLiveTurn && message.requestId
+        ? byRequest.get(liveDraftRowId(message.pubkey, message.requestId))
+        : byAuthor.get(message.pubkey)?.find(turn => belongsToActiveTurn(message, turn)));
+    if (!turn || turn.agentPubkey !== message.pubkey) continue;
+    consumed.add(message.id);
+    const group = groups.get(turn);
+    if (group) group.push(message);
+    else groups.set(turn, [message]);
+  }
+  for (const [turn, sources] of groups) {
     const overlay = sources.find((message) => message.id === liveDraftRowId(turn.agentPubkey, turn.requestId));
     const draftKey = overlay?.agentMessageDraftKey;
     const activeTool = overlay?.activeTool;

@@ -299,5 +299,13 @@ it('folds adjacent system messages across a read boundary', async () => {
   const nextVisit = folder(input);
   expect(nextVisit.rows.map((r) => r.id)).toEqual(['p1']);
   expect(nextVisit.rows[0]!.foldedIds).toEqual(['p1', 'p2', 'p3']);
+  expect(actual.createTranscriptRowFolder()(input)).toBe(nextVisit);
+  const separator = msg(4);
+  const rows = [...input, separator, pill('p5', 5), pill('p6', 6)];
+  const before = folder(rows);
+  const edited = [...rows.slice(0, -1), pill('changed', 7)];
+  const after = folder(edited);
+  expect(after).toEqual(actual.foldTranscriptRows(edited));
+  expect(after.rows[0]).toBe(before.rows[0]);
   expect(createTranscriptRowFolder).toBeDefined();
 });
