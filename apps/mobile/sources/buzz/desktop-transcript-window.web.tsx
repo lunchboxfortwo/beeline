@@ -80,13 +80,13 @@ export function DesktopTranscriptWindow({ ids, bindings, before, after, onLayout
     if (laidOut) onLayout?.();
   }, [onSize, onLayout, laidOut, height, virtual.scrollRect?.height, scrollMargin, ids.length, lastId]);
   return <>
-    {before ? <div ref={beforeNode} style={{ flexShrink: 0 }}>{before}</div> : null}
+    {before ? <div ref={beforeNode} className="desktop-transcript-slot">{before}</div> : null}
     <div ref={setContainer} className="desktop-transcript-window">
       {items.map(item =>
         <div key={item.key} ref={virtual.measureElement} data-index={item.index}>
           {render(ids[item.index]!)}
         </div>)}
     </div>
-    {after ? <div ref={afterNode} style={{ flexShrink: 0 }}>{after}</div> : null}
+    {after ? <div ref={afterNode} className="desktop-transcript-slot">{after}</div> : null}
   </>;
 }
