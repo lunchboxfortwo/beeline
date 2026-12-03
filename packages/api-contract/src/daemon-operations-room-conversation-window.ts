@@ -467,12 +467,7 @@ export type MessageSendResult = {
     readonly place?: string;
     readonly placeName?: string;
   };
-  readonly repliesTo?: {
-    readonly messageId: string;
-    readonly authorId?: string;
-    readonly authorHandle?: string;
-    readonly authorName?: string;
-  };
+  readonly repliesTo?: Omit<MessageReplyProvenance, 'excerpt'> & Pick<RoomInboxResult['items'][number], 'authorHandle'>;
   /** ¶author-N link of the saved message; absent when it has no chat sequence. */
   readonly messageLink?: string;
   readonly stored?: boolean;

@@ -801,6 +801,6 @@ export async function pendingMcpWakes(db: SqlDatabase, member: string, options: 
   [wakes.map(wake=>wake.from.place).filter(place=>UUID.test(place))])).rows.map(row=>[row.id,row.name]));
   return wakes.map(wake=>{
     const named={...wake,placeName:names.get(wake.from.place) ?? null};
-    return {...named,next:mcpWakeText({...named,ask:named.ask})};
+    return {...named,next:mcpWakeText(named)};
   });
 }

@@ -1,4 +1,6 @@
-import { REQUEST_REASONS,agentMessageText,replyNeeded } from '@beeline/api-contract/daemon';
+import { currentRoomHandleSql } from './message-mentions.js';
+import { legacyMessageBody } from './messaging-cutover.js';
+import { type DaemonAttachment,type MessageAddress,REQUEST_REASONS,agentMessageText,replyNeeded } from '@beeline/api-contract/daemon';
 import { queuedContextSql } from './agent-command-context.js';
 import { deliveredTranscriptIdSql } from './message-route.js';
 import { mentionReplyRule } from '@beeline/api-contract/phone';
@@ -206,7 +208,7 @@ export function mcpCommandWakeSql(first: number, mentionDelivery: boolean): { ct
           'data',jsonb_build_object(
             'roomId',command.room_id,'address',command.room_id,'commandId',command.id,'messageId',${messageId},'id',command.id,
             'from',wake_data.origin,'text',wake_data.body,'attachments',wake_data.files,
-            'next',concat_ws(E'\n','From: '||COALESCE(sender.name,wake_data.origin->>'agent')||' in #'||COALESCE(place.name,wake_data.origin->>'place'),
+            'next',concat_ws(E'\n','From: '||COALESCE('@' || ${currentRoomHandleSql('sender.id','command.room_id')},sender.name,'Someone')||' in #'||COALESCE(place.name,wake_data.origin->>'place'),
               'messageId: '||(${messageId}),'commandId: '||command.id,'Reply needed: '||wake_data.needed::text,'text: '||COALESCE(wake_data.body,''),
               'attachment: '||(SELECT string_agg(COALESCE(file->>'name','attachment'),', ') FROM jsonb_array_elements(wake_data.files) file),
               CASE WHEN wake_data.needed THEN 'Reply(id: '||COALESCE(${messageId},command.id)||', text: ...) with your reply' END)),
@@ -264,7 +266,16 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
         ORDER BY command.id FOR UPDATE`, [candidate.member_id,candidate.command_id,candidate.message_id])).rows;
       const row = (await tx.query<Subscription & { event_id: string; body: string; message_id: string | null; command_id: string | null; probe_generation: string | null; delivery_generation:string|null; deliverable: boolean }>(`
       WITH claimed AS (SELECT * FROM rooms_mcp_event_deliveries WHERE event_id=$1)
-      SELECT s.*,d.event_id,d.body,d.message_id,d.command_id,d.probe_generation,selected.generation delivery_generation,
+      SELECT s.*,d.event_id,CASE
+        WHEN d.command_id IS NOT NULL THEN jsonb_set(event.body,'{data,next}',to_jsonb(concat(
+          'From: ',COALESCE('@' || author.handle,CASE WHEN sender.name !~* '^([a-f0-9]{12}|[a-f0-9]{64})$' THEN sender.name END,'Someone'),
+          ' in #',COALESCE(source_place.name,event.body#>>'{data,from,place}'),
+          substr(event.body#>>'{data,next}',strpos(event.body#>>'{data,next}',chr(10))))))::text
+        WHEN d.message_id IS NOT NULL THEN jsonb_set(jsonb_set(event.body,'{data,author}',
+          jsonb_build_object('id',m.author_id,'handle',author.handle,'name',sender.name)),
+          '{data,replyRule}',to_jsonb(CASE WHEN author.handle IS NULL THEN format($4::text,m.id)
+            ELSE format($3::text,m.id,author.handle) END))::text
+        ELSE d.body END body,d.message_id,d.command_id,d.probe_generation,selected.generation delivery_generation,
         ($2::boolean AND beeline_mcp_delivery_owner(s.member_id,'events',s.id) AND (s.expires_at IS NULL OR s.expires_at>now()) AND c.revoked_at IS NULL AND c.client_id IS NOT NULL
          AND r.archived_at IS NULL AND r.id IS NOT NULL
          AND NOT EXISTS(SELECT 1 FROM agent_commands accepted
@@ -285,8 +296,12 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
       LEFT JOIN rooms_mcp_delivery selected ON selected.member_id=s.member_id
       LEFT JOIN rooms_mcp_connections c ON c.client_id=s.client_id AND c.identity_id=s.owner_id
       LEFT JOIN rooms r ON r.id=d.room_id LEFT JOIN messages m ON m.id=d.message_id
-      LEFT JOIN agent_commands command ON command.id=d.command_id`,
-      [candidate.event_id, commands.length === 0 || commands.some(command => command.state === 'pending')])).rows[0];
+      LEFT JOIN agent_commands command ON command.id=d.command_id
+      CROSS JOIN LATERAL (SELECT d.body::jsonb body) event
+      LEFT JOIN identities sender ON sender.id=COALESCE(event.body#>>'{data,from,agent}',m.author_id)
+      CROSS JOIN LATERAL (SELECT ${currentRoomHandleSql('sender.id','d.room_id')} handle) author
+      LEFT JOIN rooms source_place ON source_place.id::text=event.body#>>'{data,from,place}'`,
+      [candidate.event_id, commands.length === 0 || commands.some(command => command.state === 'pending'),mentionReplyRule('%1$s','%2$s'),mentionReplyRule('%s',null)])).rows[0];
       if (row) await tx.query(`UPDATE rooms_mcp_event_deliveries SET
         claimed_at=CASE WHEN $2 THEN now() ELSE NULL END,
         attempted_at=CASE WHEN $2 THEN now() ELSE attempted_at END,
@@ -332,7 +347,28 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
 
 /** list_mentions and legacy webhooks render the same next as the event SQL above. */
 export function mcpWakeText(wake: { id: string; commandId?: string | null; messageId?: string | null; fromName?: string | null; placeName?: string | null; from: { agent: string; place: string };
-  reason: string | null; ask: unknown; text: string | null; attachments?: readonly { name?: string }[] }): string {
+  reason: string | null; ask?: unknown; text: string | null; attachments?: readonly { name?: string }[] }): string {
   return agentMessageText({ from: wake.fromName || 'Someone', place: wake.placeName ?? wake.from.place, id: wake.id, commandId: wake.commandId ?? wake.id, messageId: wake.messageId,
     replyNeeded: replyNeeded(wake.reason, wake.ask), text: wake.text ?? '', attachments: wake.attachments?.map(file => file.name ?? 'attachment') });
+}
+
+export type WebhookCommand = {
+  member_id: string; room_id: string; command_from: MessageAddress; command_id: string | null;
+  source_message_id: string | null; command_reason: string | null; command_ask: unknown;
+  command_text: string | null; command_attachments: DaemonAttachment[]; body: string; institutional_context: string | null;
+};
+
+/**
+ * An order, report, lifecycle or scheduled wake has no Room message to reply
+ * to: its outbox row names the command. The body is the MCP Events `wake`
+ * payload (`rooms-mcp-events.ts`), so a webhook, an event and list_mentions agree.
+ */
+export function wakeBody(row: WebhookCommand, names: { from: string | null; place: string | null }) {
+  const text = legacyMessageBody({reason:row.command_reason ?? ''},row.command_text ?? row.body,row.command_from.agent);
+  const wake = {id:row.command_id!,commandId:row.command_id,messageId:row.source_message_id,from:row.command_from,
+    fromName:names.from,placeName:names.place,text,attachments:row.command_attachments};
+  const next = mcpWakeText({...wake,reason:row.command_reason,ask:row.command_ask});
+  return { ...wake, memberId:row.member_id, roomId:row.room_id, address:row.room_id, next, cursor:null,
+    ...(row.institutional_context ? {institutionalContext:row.institutional_context} : {}),
+    instruction:next };
 }

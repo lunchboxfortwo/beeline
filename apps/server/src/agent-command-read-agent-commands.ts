@@ -288,6 +288,16 @@ async function readBatchedOpenBacklogTasks(
 const threadRoleCommand = ({ thread_role }: { thread_role: AgentCommand['threadRole'] | null }) =>
   thread_role ? { threadRole: thread_role } : {};
 
+function commandSource(item: CommandRow & {sender_name: string | null; sender_handle: string | null}, createdAt: number): AgentCommand['source'] {
+  const source = item.message ?? {
+    createdAt,
+    id: item.source_message_id ?? item.id, authorId: item.private_payload?.authorId ?? SYSTEM_IDENTITY_ID,
+    body: item.private_payload?.text ?? item.reason,
+    attachments: item.private_payload?.attachments ?? [], type: item.private_payload ? 'private' : 'system',
+  };
+  return { ...source, authorHandle: item.sender_handle ?? undefined, authorName: item.sender_name ?? undefined };
+}
+
 /** Every current pending item in one agent's queue, in append order.
  * Membership belongs to insertion and publication; accepted requests stay owed. */
 export async function readAgentCommands(
@@ -307,12 +317,7 @@ export async function readAgentCommands(
     ...(resets.length ? { resets } : {}),
     commands: rows.rows.map(item => {
       const createdAt = Math.floor(new Date(item.created_at).getTime() / 1000);
-      const source: AgentCommand['source'] = item.message ?? {
-        createdAt,
-        id: item.source_message_id ?? item.id, authorId: item.private_payload?.authorId ?? SYSTEM_IDENTITY_ID,
-        body: item.private_payload?.text ?? item.reason,
-        attachments: item.private_payload?.attachments ?? [], type: item.private_payload ? 'private' : 'system',
-      };
+      const source = commandSource(item, createdAt);
       // The reply lookup uses the saved ask ID while the prompt shows the occurrence.
       const promptId = item.wake_context?.scheduleReplyFrom ? item.source_message_id ?? source.id : source.id;
       const blockGuidance = 'If you cannot resolve this block, escalate with message(type:blocked).';
@@ -354,7 +359,7 @@ export async function readAgentCommands(
         ...(item.parent_command_id ? {parentCommandId:item.parent_command_id} : {}),
         agentDepth: item.agent_depth, ...(source.type === 'private' ? {private:true} : {}),
         ...(source.systemEvent?.scheduleId ? {scheduleId:source.systemEvent.scheduleId} : {}),
-        source: { ...source, authorHandle: item.sender_handle ?? undefined, authorName: item.sender_name ?? undefined, ...wakeContext, id: promptId, createdAt, body: queuedWakeBody(item, source.body) + (item.review_rollup ? '' : checkFailureLogBody(source.systemEvent ?? null)) + reportedHeadBody(source.systemEvent ?? null) },
+        source: { ...source, ...wakeContext, id: promptId, createdAt, body: queuedWakeBody(item, source.body) + (item.review_rollup ? '' : checkFailureLogBody(source.systemEvent ?? null)) + reportedHeadBody(source.systemEvent ?? null) },
       };
     }),
   };

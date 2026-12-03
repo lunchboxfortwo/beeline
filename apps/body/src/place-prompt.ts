@@ -8,6 +8,8 @@ import { attachmentMarkerLines } from './attachment-delivery.js';
 import { threadRolePrompt } from './thread-role-prompt.js';
 import { renderMemberTasks, renderMemberThreads, type OpenCornerRow, type OpenTaskRow, type PromptSurface } from './prompt-assembly.js';
 
+type PromptItem = Pick<AgentCommand['source'], 'type' | 'body' | 'systemEvent'>;
+
 /**
  * Whether this principal may start a turn. Agents are server-validated Room members
  * and are never gated; a human answers to the agent's access policy.
@@ -28,11 +30,7 @@ import { renderMemberTasks, renderMemberThreads, type OpenCornerRow, type OpenTa
  *  item exists BECAUSE the server routed it to this agent, so the item IS the
  *  address; asking the line to name the reader again only invites the two to
  *  disagree. */
-export function isScheduledPrompt(item: {
-  type: string;
-  body: string;
-  systemEvent?: SystemEvent;
-}): boolean {
+export function isScheduledPrompt(item: PromptItem): boolean {
   if (item.type !== 'system') return false;
   if (item.systemEvent?.kind) return item.systemEvent.kind === 'schedule-ran';
   // One release of fallback: a line written before the server stamped kinds
@@ -54,14 +52,7 @@ type Roster = DaemonOperationMap['getWorkspaceRoster']['output']['members'];
  * out addressed to a truncated public key instead of a name.
  */
 export function inboxItemAuthorName(
-  item: {
-    type: string;
-    authorId: string;
-    authorHandle?: string;
-    authorName?: string;
-    body: string;
-    systemEvent?: SystemEvent;
-  },
+  item: PromptItem & Pick<AgentCommand['source'], 'authorId' | 'authorHandle' | 'authorName'>,
   names?: ReadonlyMap<string, string>,
   roster?: Roster,
 ): string {
@@ -79,11 +70,7 @@ export function inboxItemAuthorName(
  *  itself (the event's consequence), otherwise the row's text. An event line's
  *  own sentence already carries the fact — `Ada joined Beeline Welcome` names
  *  the newcomer — so it is shown as written rather than restated. */
-export function inboxItemPromptBody(item: {
-  type: string;
-  body: string;
-  systemEvent?: SystemEvent;
-}): string {
+export function inboxItemPromptBody(item: PromptItem): string {
   if (item.systemEvent?.kind === 'subscription-fired') return subscriptionActionPrompt(item.systemEvent);
   return isScheduledPrompt(item) ? (item.systemEvent?.consequence ?? item.body) : item.body;
 }

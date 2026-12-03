@@ -121,8 +121,9 @@ export async function sendMessage(db: SqlDatabase, input: {
           : input.ask
             ? `Asked ${recipientTag} in ${placeTag}`
             : `Sent message to ${recipientTag} in ${placeTag}`;
-    if (!human) {
+    if (!human || route.from.place !== to.place)
       input = { ...input, text: await normalizeAgentTranscriptText(tx, to.place, route.from.agent, input.text) };
+    if (!human) {
       // Self-addressed speech and acknowledgements of informational replies
       // stay in the transcript without authorizing another agent turn.
       const self = !input.type && to.agent === route.from.agent;

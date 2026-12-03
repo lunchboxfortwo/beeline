@@ -25,7 +25,7 @@ import { cornerOpeningSql } from './corner-opening.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { cornerImplementerSql } from './corner-worker.js';
 import type { SqlDatabase } from './database.js';
-import { hasSystemReportMention,isChannelMentionToken,normalizeAgentIdMentions,normalizeAgentTranscriptText,typedMentionHandles } from './message-mentions.js';
+import { hasSystemReportMention,isChannelMentionToken,normalizeAgentIdMentions,typedMentionHandles } from './message-mentions.js';
 import { mcpCommandWakeSql } from './rooms-mcp-events.js';
 import { recordMcpMemberWebhook,queuedMentionKind,recordQueuedMention,noteOfflineConnectors } from './rooms-mcp-members.js';
 import { cleanVoiceReply } from './voice-reply.js';
@@ -531,10 +531,7 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
 async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clearBacklog = false, lockedRestartAgentId?: string): Promise<QueuedPostReceipt> {
   assertMemberTranscript(input.authorId, input.presentation);
   const author = chat.members.find(member => member.id === input.authorId);
-  if (!author) input = { ...input, text: modelText(await normalizeAgentTranscriptText(db, chat.id, input.authorId, input.text)) };
-  if (author?.kind === 'agent') {
-    input = { ...input, text: modelText(normalizeAgentIdMentions(repairAgentPost(input.text).text, chat.members)) };
-  }
+  input = author?.kind === 'agent' ? { ...input, text: modelText(normalizeAgentIdMentions(repairAgentPost(input.text).text, chat.members)) } : input;
   if (author?.kind === 'agent' && !input.text.trim() && !input.attachments?.length) return {
     id:input.id ?? hash(`empty-reply:${chat.id}:${input.authorId}:${input.requestId ?? ''}`),
     createdAt:Math.floor(Date.now()/1000),commands:[],woken:[],notWoken:[],stopped:false,stored:false,visible:false,

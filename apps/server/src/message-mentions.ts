@@ -2,8 +2,8 @@ import { CornerAccessDatabase } from './corner-access-database.js';
 import { SYSTEM_IDENTITY_HANDLE } from '@beeline/api-contract/system-identity';
 import type { SqlDatabase } from './database.js';
 
-const MENTION_TOKEN = /@([\p{L}\p{M}\p{N}_]+(?:[.-][\p{L}\p{M}\p{N}_]+)*)/gu;
-const TOKEN_CHARACTER = /[\p{L}\p{M}\p{N}_.-]/u;
+const MENTION_TOKEN = /(?<![\p{L}\p{M}\p{N}_.-])@([\p{L}\p{M}\p{N}_]+(?:[.-][\p{L}\p{M}\p{N}_]+)*)(?![.-]*[\p{L}\p{M}\p{N}_])/gu;
+
 /**
  * The attribution line a forward ends with (`FORWARDED FROM #room · @author`).
  * It credits the original author; it does not address them, so its handle is
@@ -66,36 +66,17 @@ function withoutCode(text: string): string {
     .replace(INLINE_CODE, (span) => ' '.repeat(span.length));
 }
 
-function codePointBefore(text: string, offset: number): string | undefined {
-  if (offset <= 0) return undefined;
-  const prefix = text.slice(0, offset);
-  return [...prefix].at(-1);
-}
-
-function codePointAt(text: string, offset: number): string | undefined {
-  return [...text.slice(offset)][0];
-}
-
 /** Exact @handles written as standalone tokens outside code and quotes. */
 function* mentionTokens(message: string) {
   const text = withoutCode(message.replace(FORWARD_CAPTION, ''))
     .replace(DOUBLE_QUOTES, (span) => ' '.repeat(span.length));
   for (const match of text.matchAll(MENTION_TOKEN)) {
-    const offset = match.index ?? 0;
+    const offset = match.index;
     const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
     // Quoted transcript is attribution, not a fresh address. Forwarded and
     // manually quoted messages must never wake the people or agents they quote.
     if (/^\s*>/.test(text.slice(lineStart, offset))) continue;
-    const before = codePointBefore(text, offset);
-    const punctuation = text.slice(offset + match[0].length).match(/^[.-]+/u)?.[0];
-    const afterPunctuation = punctuation
-      ? codePointAt(text, offset + match[0].length + punctuation.length)
-      : undefined;
-    if (
-      (!before || !TOKEN_CHARACTER.test(before)) &&
-      (!afterPunctuation || !TOKEN_CHARACTER.test(afterPunctuation))
-    )
-      yield { handle: match[1]!, start: offset, end: offset + match[0].length };
+    yield { handle: match[1]!, start: offset, end: offset + match[0].length };
   }
 }
 
@@ -129,6 +110,12 @@ export function stripMentionHandles(text: string, handles: readonly string[]): s
   return replaceMentions(text, handle => drop.has(handle.toLowerCase()) ? '' : undefined);
 }
 
+export function currentRoomHandleSql(identity: string, room: string): string {
+  return `(SELECT beeline_workspace_handle(current_member.identity_id,current_member.workspace_id)
+    FROM room_access current_member WHERE current_member.room_id=${room}
+      AND current_member.identity_id=${identity} AND current_member.removed_at IS NULL)`;
+}
+
 type MentionMember = { id: string; handle: string | null; name: string | null };
 
 export function normalizeAgentIdMentions(text: string, members: readonly MentionMember[]): string {
@@ -137,7 +124,7 @@ export function normalizeAgentIdMentions(text: string, members: readonly Mention
     if (!/^(?:[a-f0-9]{12}|[a-f0-9]{64})$/i.test(token)) return;
     const key = token.toLowerCase();
     if (members.some(member => member.handle?.toLowerCase() === key)) return;
-    const candidates = members.filter(member => member.id.toLowerCase().startsWith(key));
+    const candidates = members.filter(member => member.id.slice(0, key.length === 12 ? 12 : undefined).toLowerCase() === key);
     if (!candidates.length) return;
     if (candidates.length > 1) return '';
     const member = candidates[0]!;
