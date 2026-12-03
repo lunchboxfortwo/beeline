@@ -298,13 +298,13 @@ it('reconciles rotation reflow from geometry updates even after many delayed fra
   const list = renderer!.root.findByType('flash-list' as never);
 
   // Initial landscape layout with keyboard inset, reader pinned at tail.
+  // Ordinary keyboard inset changes outside rotation must not call onHostShrink.
   act(() => {
     list.props.onLayout({ nativeEvent: { layout: { width: 815, height: 176 } } });
     list.props.onContentSizeChange(815, 1100);
     list.props.onContentInsetChange({ bottom: 240 });
   });
-  expect(onHostShrink).toHaveBeenCalledTimes(1); // initial inset arrival while at tail
-  onHostShrink.mockClear();
+  expect(onHostShrink).not.toHaveBeenCalled();
 
   // Rotate landscape -> portrait: host height grows and width narrows.
   act(() => {
@@ -315,7 +315,17 @@ it('reconciles rotation reflow from geometry updates even after many delayed fra
   // Advance well beyond any fixed 3-frame window (20 frames / 320ms) before native reflow settles.
   act(() => { vi.advanceTimersByTime(320); });
 
-  // A delayed transient off-tail scroll arriving after 20 frames must still not unpin the reader.
+  // An intermediate scroll with the new portrait viewport height and OLD landscape
+  // content height looks like dist === 0, but must NOT end reconciliation before
+  // delayed content reflow arrives.
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 1100 }, contentSize: { height: 1100 }, layoutMeasurement: { height: 567 } },
+    });
+  });
+  expect(onScroll).not.toHaveBeenCalled();
+
+  // A delayed transient off-tail scroll arriving after 20 frames must also not unpin the reader.
   act(() => {
     list.props.onScroll({
       nativeEvent: { contentOffset: { y: 1100 }, contentSize: { height: 2400 }, layoutMeasurement: { height: 567 } },

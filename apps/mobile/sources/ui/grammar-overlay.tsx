@@ -39,11 +39,14 @@ export function KeyboardChatFooter({ native, ...props }: ChatFooterProps & { nat
 }
 
 function NativeChatFooter({ keyboardOffset = 0, children }: ChatFooterProps) {
-    const { height, progress } = useReanimatedKeyboardAnimation();
+    const { height } = useReanimatedKeyboardAnimation();
     // A transform keeps the footer's layout, and so the transcript's height,
     // fixed while the keyboard moves; the transcript pads itself by the same lift.
+    // Clamp once the keyboard sinks behind `keyboardOffset` (navigation/safe-area bar)
+    // so the footer reaches its resting position when the keyboard disappears instead
+    // of stepping down at the end of Android's invisible ease-out tail.
     const translate = useAnimatedStyle(() => ({
-        transform: [{ translateY: height.value >= 0 ? 0 : height.value + keyboardOffset * (progress?.value ?? 0) }],
+        transform: [{ translateY: Math.min(0, height.value + keyboardOffset) }],
     }), [keyboardOffset]);
     return (
         <Animated.View nativeID="chat-keyboard-footer" collapsable={false} style={[CHAT_FOOTER, translate]}>
@@ -55,9 +58,9 @@ const CHAT_FOOTER = { flexShrink: 0 } as const;
 
 /** Floating transcript controls ride above the keyboard with the footer. */
 export function KeyboardChatControls({ keyboardOffset = 0, children }: ChatFooterProps) {
-    const { height, progress } = useReanimatedKeyboardAnimation();
+    const { height } = useReanimatedKeyboardAnimation();
     const bounds = useAnimatedStyle(() => ({
-        bottom: height.value >= 0 ? 0 : -height.value - keyboardOffset * (progress?.value ?? 0),
+        bottom: Math.max(0, -height.value - keyboardOffset),
     }), [keyboardOffset]);
     return <Animated.View pointerEvents="box-none" style={[CHAT_LAYER, bounds]}>{children}</Animated.View>;
 }

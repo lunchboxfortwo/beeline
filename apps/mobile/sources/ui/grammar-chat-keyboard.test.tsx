@@ -189,6 +189,14 @@ it('clamps AndroidChatScrollView overscroll on viewport growth while keyboard st
   });
   mocks.flushReactions();
   expect(mocks.scrollTo).not.toHaveBeenCalled();
+
+  // When keyboard sinks behind the 48dp navigation bar (-14dp), AndroidChatScrollView
+  // clamps straight to resting maxScroll (1000 - 610 = 390) without waiting for height=0.
+  offsetY.value = 390 + 12;
+  mocks.keyboard.height.value = -14;
+  mocks.keyboard.progress.value = 0.04;
+  mocks.flushReactions();
+  expect(mocks.scrollTo).toHaveBeenLastCalledWith(expect.anything(), 0, 390, false);
 });
 
 it('leaves keyboard dismissal to each platform natively without hijacking Android IME gestures', () => {

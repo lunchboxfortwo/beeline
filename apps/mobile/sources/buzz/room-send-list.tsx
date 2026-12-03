@@ -134,7 +134,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     return Math.max(0, contentH - visibleH - scrollOffset) <= keyboardPinThreshold;
   };
   const clearReconcileIfShort = () => {
-    if (!reconciling.current) return;
+    if (!reconciling.current || !contentReflowed.current) return;
     const visibleH = Math.max(0, hostHeight.current - inset.current);
     if (contentHeight.current > 0 && contentHeight.current <= visibleH + 1) {
       reconciling.current = false;
@@ -206,10 +206,9 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       onContentInsetChange: (value: { bottom: number }) => {
         const prevInset = inset.current;
         const changed = Math.abs(prevInset - value.bottom) > 0.5;
-        const wasAtTail = hostHeight.current > 0 && isAtTail(hostHeight.current, contentHeight.current, prevInset, offset.current);
         inset.current = value.bottom;
         measure();
-        if (changed && ((reconciling.current && reconcileTail.current) || (!reconciling.current && wasAtTail))) {
+        if (changed && reconciling.current && reconcileTail.current) {
           onHostShrink?.();
         }
         clearReconcileIfShort();
@@ -269,11 +268,11 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         const dist = Math.max(0, native.contentSize.height - visibleH - native.contentOffset.y);
         const layoutMatches = hostHeight.current <= 0 || Math.abs(native.layoutMeasurement.height - hostHeight.current) <= 1;
         if (reconcileTail.current) {
-          if (!layoutMatches || dist > keyboardPinThreshold) {
+          if (!contentReflowed.current || !layoutMatches || dist > keyboardPinThreshold) {
             if (layoutMatches && contentReflowed.current) onHostShrink?.();
             return;
           }
-          if (!contentReflowed.current && Math.abs(native.contentSize.height - contentHeight.current) > 1) return;
+          if (Math.abs(native.contentSize.height - contentHeight.current) > 1) return;
           reconciling.current = false;
           reconcileTail.current = false;
         } else {

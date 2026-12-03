@@ -6,7 +6,9 @@ import { expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} }, findNodeHandle: () => 42, Linking: {} }));
 const nativeChanges = vi.hoisted(() => ({
   count: { value: -1, get() { return this.value; } },
-  handle: undefined as undefined | ((event: { eventCount: number }) => void),
+  sharedValues: [] as Array<{ value: unknown }>,
+  animatedStyles: [] as Array<() => Record<string, unknown>>,
+  handle: undefined as undefined | ((event: { eventCount: number; text?: string }) => void),
   input: vi.fn(), dispatch: vi.fn(), replace: vi.fn(),
   registration: { workletEventHandler: { registerForEvents: vi.fn(), unregisterFromEvents: vi.fn() } },
 }));
@@ -14,8 +16,17 @@ vi.mock('expo-modules-core', () => ({ requireOptionalNativeModule: () => ({ repl
 vi.mock('react-native-worklets', () => ({ runOnUISync: (fn: Function, ...args: unknown[]) => fn(...args) }));
 vi.mock('react-native-reanimated', () => ({
   useAnimatedRef: () => nativeChanges.input,
+  useAnimatedStyle: (fn: () => Record<string, unknown>) => {
+    nativeChanges.animatedStyles.push(fn);
+    return { read: fn };
+  },
   dispatchCommand: nativeChanges.dispatch,
-  useSharedValue: () => nativeChanges.count,
+  useSharedValue: <T,>(initial: T) => {
+    if (initial === -1) return nativeChanges.count;
+    const sv = { value: initial };
+    nativeChanges.sharedValues.push(sv);
+    return sv;
+  },
   useEvent: (handle: typeof nativeChanges.handle) => {
     nativeChanges.handle = handle;
     return nativeChanges.registration;
@@ -24,7 +35,11 @@ vi.mock('react-native-reanimated', () => ({
 vi.mock('tamagui', () => ({ YStack: 'YStack', useTheme: () => ({}) }));
 const settings = vi.hoisted(() => ({ size: 16, scale: 1 }));
 vi.mock('@/ui/window-dimensions', () => ({ useWindowDimensions: () => ({ fontScale: settings.scale }) }));
-vi.mock('@/ui/grammar', () => ({ useTextSize: () => 'medium', typeStyle: () => ({ fontSize: settings.size, lineHeight: settings.size + 7 }) }));
+vi.mock('@/ui/grammar', () => ({
+  Motion: ({ children, ...rest }: { children?: React.ReactNode; motion?: unknown }) => React.createElement('Motion', rest, children),
+  useTextSize: () => 'medium',
+  typeStyle: () => ({ fontSize: settings.size, lineHeight: settings.size + 7 }),
+}));
 vi.mock('@/ui/grammar-root', () => ({ NativeTypeInput: 'NativeTypeInput' }));
 vi.mock('@beeline/design-tokens', () => ({ typeRoles: { body: { lineHeight: 22 } } }));
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: () => null }));
@@ -78,11 +93,18 @@ for (const os of ['ios', 'android', 'web'] as const) {
     if (os === 'android') {
       expect(input().props.centered).toBe(false);
       expect(input().props.trimFontPadding).toBe(true);
+      expect(input().props.placeholder).toBeUndefined();
+      // Native UI-thread clear immediately collapses wrapper maxHeight before React re-renders.
+      const motion = tree.root.findByType('Motion' as any);
+      expect(motion.props.motion.read().maxHeight).toBe(props.maxHeight);
+      nativeChanges.handle?.({ eventCount: 99, text: '' });
+      expect(motion.props.motion.read().maxHeight).toBe(Math.max(26, Math.ceil(size * settings.scale * 1.276)));
     }
     act(() => tree.update(draw('', 84)));
     if (os === 'android') {
       expect(input().props.centered).toBe(true);
       expect(input().props.trimFontPadding).toBe(true);
+      expect(input().props.placeholder).toBe(props.placeholder);
     }
     expect(input().props.scrollEnabled).toBe(false);
     expect(input().props.translateY).toBe(baseline);

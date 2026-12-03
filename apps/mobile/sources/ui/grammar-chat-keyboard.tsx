@@ -81,7 +81,7 @@ export const ChatKeyboardScrollView = forwardRef<Animated.ScrollView, ChatScroll
             () => (extraContentPadding?.value ?? 0) + offsetCorrection.value,
         );
         const effectiveInset = useDerivedValue(
-            () => Math.max(0, -height.value - offsetSV.value * (progress?.value ?? 0) + (extraContentPadding?.value ?? 0)),
+            () => Math.max(0, -height.value - offsetSV.value + (extraContentPadding?.value ?? 0)),
         );
 
         return (
@@ -123,9 +123,13 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
                 if (measured <= 0) return;
                 // Clamp any invalid overscroll when the keyboard closes or resizes,
                 // or when orientation changes grow the viewport / shrink content.
+                // Once the keyboard sinks behind `keyboardOffset` (`currentInset === 0`),
+                // settle the transcript to resting `maxScroll` immediately alongside `NativeChatFooter`
+                // rather than stepping down at the end of Android's invisible ease-out tail.
                 const inset = currentHeight === 0 ? 0 : Math.min(measured, Math.max(0, currentInset));
                 const maxScroll = Math.max(0, currentContent - measured + inset);
-                if (offsetY.value > maxScroll + 0.5) {
+                const closingBehindNav = currentHeight < 0 && inset === 0 && previous[0] < currentHeight && offsetY.value >= maxScroll - 20;
+                if (offsetY.value > maxScroll + 0.5 || closingBehindNav) {
                     scrollTo(scroll, 0, maxScroll, false);
                     clampTick.value += 1;
                 }
