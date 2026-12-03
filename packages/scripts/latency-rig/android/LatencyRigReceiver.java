@@ -20,6 +20,6 @@ public final class LatencyRigReceiver extends BroadcastReceiver {
       return;
     }
     if ("app.usebeeline.LATENCY_RIG_EXPECT".equals(intent.getAction()))
-      LatencyRigProbe.expect(intent.getStringExtra("needle"), intent.getStringExtra("case"), intent.getStringExtra("entry"));
+      LatencyRigProbe.expect(intent.getStringExtra("targetId"), intent.getStringExtra("case"), intent.getStringExtra("entry"), intent.getStringExtra("title"), intent.getStringExtra("revision"));
   }
 }
