@@ -122,9 +122,9 @@ export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, open
 }
 
 /** The transcript's first (oldest) block: state glyph, title, avatars, PR and objective. */
-export function ThreadTitleBlock({ h, openBrief, openPr, blockRef, onBlockLayout, inset = true }: {
+export function ThreadTitleBlock({ h, openBrief, openPr, blockRef, onBlockLayout, inset = true, hidden = false }: {
     h: ThreadHeaderData; openBrief?: () => void; openPr?: () => void;
-    blockRef?: React.Ref<View>; onBlockLayout?: () => void; inset?: boolean;
+    blockRef?: React.Ref<View>; onBlockLayout?: () => void; inset?: boolean; hidden?: boolean;
 }) {
     const [assigneeOpen, setAssigneeOpen] = useState(false);
     const assignee = useChangeAssignee({ item: h.workItem, workspaceId: h.workspaceId });
@@ -133,6 +133,8 @@ export function ThreadTitleBlock({ h, openBrief, openPr, blockRef, onBlockLayout
     return (
         <>
         <YStack ref={blockRef as never} onLayout={onBlockLayout} width="100%" maxWidth={720} alignSelf="center"
+            opacity={hidden ? 0 : 1} pointerEvents={hidden ? 'none' : 'auto'} aria-hidden={hidden}
+            accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
             paddingHorizontal={inset ? "4" : "0"} paddingTop={inset ? "4" : "0"} paddingBottom="3" gap="2" borderBottomWidth={1} borderColor="stroke"
             testID="thread-title-block">
             <WorkTitleRow v="title" arrow title={h.title} strong={mark?.state === 'needs-you'} mark={<HeaderMark h={h} />}

@@ -94,6 +94,7 @@ export type TranscriptScrollController<Row extends TranscriptScrollRow> = {
   isHoldingLanding(): boolean;
   isPinnedToTail(): boolean;
   isUserDragging(): boolean;
+  isUserScrolling(): boolean;
 };
 
 /** Explicit jumps wait for the matching visible row. The list owns anchoring between requests. */
@@ -219,5 +220,6 @@ export function createTranscriptScrollController<Row extends TranscriptScrollRow
     isHoldingLanding: () => held,
     isPinnedToTail: () => pinned,
     isUserDragging: () => dragging,
+    isUserScrolling: () => dragging || wheel,
   };
 }

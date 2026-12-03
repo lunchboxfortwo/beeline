@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform, type View } from 'react-native';
-
-type Measurable = { measureInWindow?(callback: (x: number, y: number, width: number, height: number) => void): void };
 
 /** The phone transcript's position store: an inverted list, so offset 0 is the newest message. */
 type TranscriptPositions = {
@@ -34,16 +32,24 @@ export function headerRevealAfterScroll(revealed: boolean, from: number | null, 
  * transcript) scrolls are caught at the window in the capture phase. No timer,
  * no polling.
  */
-export function useTitleBlockVisibility(enabled: boolean, positions?: TranscriptPositions) {
+export function useTitleBlockVisibility(enabled: boolean, positions?: TranscriptPositions, {
+    deferInitialLayout = false,
+    canShowInitialBlock,
+    isWebReaderScrolling,
+}: {
+    deferInitialLayout?: boolean;
+    canShowInitialBlock?: () => boolean;
+    isWebReaderScrolling?: () => boolean;
+} = {}) {
     const blockRef = useRef<View | null>(null);
     const barRef = useRef<View | null>(null);
     // Where the reader last turned, or how far they have gone since, in the
     // direction the header already follows.
     const turn = useRef<number | null>(null);
     const lastTravel = useRef<number | null>(null);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useState(true);
     const [revealed, setRevealed] = useState(false);
-    const collapsedRef = useRef(false);
+    const collapsedRef = useRef(true);
     const revealedRef = useRef(false);
 
     // Scroll frames update refs; React only sees an actual visibility change.
@@ -54,6 +60,7 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
     }, []);
 
     const collapseAt = useRef<number | null>(null);
+    const hasTranscriptLayout = useRef(false);
     const setAway = useCallback((away: boolean) => {
         if (away !== collapsedRef.current) {
             collapsedRef.current = away;
@@ -62,16 +69,38 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
         if (!away) reveal(false);
     }, [reveal]);
 
-    // Layout calibrates the title's bottom edge against the bar. Scroll frames
-    // then need only the chronological offset (the position store tracks tail distance).
+    useLayoutEffect(() => {
+        if (enabled) return;
+        hasTranscriptLayout.current = false;
+        collapseAt.current = null;
+        turn.current = null;
+        lastTravel.current = null;
+        setAway(true);
+        reveal(false);
+    }, [enabled, reveal, setAway]);
+
+    // The bar owns the title until the opening transcript has a measured position.
+    // Later scroll frames need only the offset (the position store tracks tail distance).
     const measure = useCallback(() => {
-        if (!enabled) return;
-        const bar = barRef.current as unknown as Measurable | null;
-        const block = blockRef.current as unknown as Measurable | null;
+        if (!enabled || (deferInitialLayout && !hasTranscriptLayout.current)) return;
+        const bar = barRef.current;
+        const block = blockRef.current;
+        const webBlock = block as unknown as HTMLElement | null;
+        const webBar = bar as unknown as HTMLElement | null;
+        const viewport = Platform.OS === 'web' && webBlock?.closest?.<HTMLElement>('[data-testid="chat-messages"]');
+        if (viewport && webBlock && webBar?.getBoundingClientRect) {
+            const gap = webBlock.getBoundingClientRect().bottom - webBar.getBoundingClientRect().bottom;
+            collapseAt.current = viewport.scrollTop + gap;
+            if (turn.current === null) turn.current = -viewport.scrollTop;
+            setAway(gap <= 0);
+            return;
+        }
         bar?.measureInWindow?.((_bx, barY, _bw, barHeight) => {
             block?.measureInWindow?.((_x, y, _width, height) => {
+                if (block !== blockRef.current || bar !== barRef.current || height <= 0 || barHeight <= 0) return;
                 const gap = y + height - barY - barHeight;
                 if (!Number.isFinite(gap)) return;
+                if (gap > 0 && collapseAt.current === null && deferInitialLayout && canShowInitialBlock?.() === false) return;
                 const metrics = positions?.getSnapshot().metrics;
                 collapseAt.current = metrics
                     ? metrics.contentHeight - metrics.viewportHeight - metrics.offset + gap
@@ -79,7 +108,13 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
                 setAway(gap <= 0);
             });
         });
-    }, [enabled, positions, setAway]);
+    }, [canShowInitialBlock, deferInitialLayout, enabled, positions, setAway]);
+
+    const onTranscriptLayout = useCallback(() => {
+        if (!enabled) return;
+        hasTranscriptLayout.current = true;
+        if (collapseAt.current === null) measure();
+    }, [enabled, measure]);
 
     const observeDistance = useCallback((distance: number) => {
         const from = turn.current;
@@ -102,7 +137,11 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
             stops.push(positions.subscribe(() => {
                 const { metrics, travel } = positions.getSnapshot();
                 if (!metrics) return;
-                if (collapseAt.current !== null) setAway(metrics.contentHeight - metrics.viewportHeight - metrics.offset >= collapseAt.current);
+                if (collapseAt.current === null) {
+                    measure();
+                    return;
+                }
+                setAway(metrics.contentHeight - metrics.viewportHeight - metrics.offset >= collapseAt.current);
                 // Direction comes from the reader's own travel: it leaves out
                 // native anchoring and frames where the list's geometry changed,
                 // such as the full header resizing the viewport, and keeps
@@ -117,24 +156,26 @@ export function useTitleBlockVisibility(enabled: boolean, positions?: Transcript
                 // The desktop transcript is a plain scroll view with the newest
                 // message at its foot; it does not feed the position store.
                 const node = event.target as HTMLElement | null;
-                if (!positions?.getSnapshot().metrics && node?.getAttribute?.('data-testid') === 'chat-messages') {
-                    if (collapseAt.current !== null) setAway(node.scrollTop >= collapseAt.current);
-                    // Only the offset carries direction. Revealing the header
-                    // resizes the viewport; history arrivals change content height.
-                    observeDistance(-node.scrollTop);
+                if (collapseAt.current !== null && !positions?.getSnapshot().metrics && node?.getAttribute?.('data-testid') === 'chat-messages') {
+                    setAway(node.scrollTop >= collapseAt.current);
+                    // Landing and anchor corrections move the viewport without a reader gesture.
+                    if (isWebReaderScrolling?.() === false) turn.current = -node.scrollTop;
+                    else observeDistance(-node.scrollTop);
                 }
             };
             window.addEventListener('scroll', onWindowScroll, true);
             stops.push(() => window.removeEventListener('scroll', onWindowScroll, true));
         }
         return () => stops.forEach((stop) => stop());
-    }, [enabled, measure, observeDistance, positions, setAway]);
+    }, [enabled, isWebReaderScrolling, measure, observeDistance, positions, setAway]);
 
-    const expand = useCallback(() => reveal(true), [reveal]);
+    const expand = useCallback(() => {
+        if (enabled && collapseAt.current !== null) reveal(true);
+    }, [enabled, reveal]);
 
     return {
-        blockRef, barRef, onBlockLayout: measure, onBarLayout: measure, expand,
-        collapsed: enabled && collapsed,
+        blockRef, barRef, onBlockLayout: measure, onBarLayout: measure, onTranscriptLayout, expand,
+        collapsed: !enabled || collapsed,
         /** The full header shows under the bar: the block is away and the reader asked for it. */
         expanded: enabled && collapsed && revealed,
     };

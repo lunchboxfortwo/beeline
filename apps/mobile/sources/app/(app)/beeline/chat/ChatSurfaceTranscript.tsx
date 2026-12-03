@@ -52,6 +52,7 @@ type Props = {
   landing?: TranscriptLanding | null;
   /** The transcript's first (oldest) block: a thread's title block (header B). */
   leadBlock?: ReactNode;
+  onLeadBlockLayout?: () => void;
 };
 
 const DesktopRow = memo(function DesktopRow({ transcriptStore, rowId, renderItem, getDesktopRowRefCallback }:
@@ -65,11 +66,14 @@ const DesktopRow = memo(function DesktopRow({ transcriptStore, rowId, renderItem
   );
 });
 
-function DesktopRows({ followDesktopTail, ...props }: Pick<Props, 'transcriptStore' | 'renderItem' | 'getDesktopRowRefCallback' | 'followDesktopTail'>) {
+function DesktopRows({ followDesktopTail, onLeadBlockLayout, ...props }:
+  Pick<Props, 'transcriptStore' | 'renderItem' | 'getDesktopRowRefCallback' | 'followDesktopTail' | 'onLeadBlockLayout'>) {
   const ids = useStore(props.transcriptStore, state => state.orderedIds);
   useLayoutEffect(() => {
-    if (ids.length) followDesktopTail?.();
-  }, [ids, followDesktopTail]);
+    if (!ids.length) return;
+    followDesktopTail?.();
+    onLeadBlockLayout?.();
+  }, [ids, followDesktopTail, onLeadBlockLayout]);
   return ids.map(id => <DesktopRow key={id} rowId={id} {...props} />);
 }
 
@@ -108,6 +112,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   landAtNewestMessage,
   landing = null,
   leadBlock,
+  onLeadBlockLayout,
 }: Props) {
   const { native, dismissMode } = chatKeyboardPlatform();
   const tailDistanceFromEvent = useCallback(
@@ -195,7 +200,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                     {hasTranscriptMessages && (
                       <>
                         {transcriptHistoryLine}
-                        <DesktopRows followDesktopTail={followDesktopTail} transcriptStore={transcriptStore} renderItem={renderItem} getDesktopRowRefCallback={getDesktopRowRefCallback} />
+                        <DesktopRows followDesktopTail={followDesktopTail} onLeadBlockLayout={onLeadBlockLayout} transcriptStore={transcriptStore} renderItem={renderItem} getDesktopRowRefCallback={getDesktopRowRefCallback} />
                         {desktopExperience ? transcriptForwardLine : footer}
                       </>
                     )}
@@ -207,6 +212,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   keyboardPinThreshold={TAIL_PIN_THRESHOLD}
                   tailPadding={isArchived ? undefined : PHONE_TRANSCRIPT_TAIL_PADDING}
                   headAligned={Boolean(leadBlock)}
+                  onLoad={hasTranscriptMessages ? onLeadBlockLayout : undefined}
                   store={transcriptStore}
                   landing={landing}
                   onHostShrink={scrollController.followNow}
