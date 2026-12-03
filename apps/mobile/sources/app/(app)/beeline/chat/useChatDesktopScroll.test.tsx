@@ -42,3 +42,50 @@ it.each([false, true])('lands a notification on the folded host and flashes it a
   expect(flash).toHaveBeenCalledExactlyOnceWith('host');
   act(() => renderer.unmount());
 });
+
+it('skips tail follow on open when messageAnchorId is pending and gates older history on reader scroll intent', async () => {
+  const row: ChatDisplayMessage = { id: 'm1', text: 'text', timestamp: 1, isUser: false };
+  const toNewest = vi.fn();
+  const loadOlder = vi.fn();
+  const noop = () => {};
+  let api!: ReturnType<typeof useDesktopTranscriptScroll>;
+  function Transcript({ anchor }: { anchor: string }) {
+    const messages = [row];
+    const messagesRef = useRef(messages);
+    messagesRef.current = messages;
+    api = useDesktopTranscriptScroll({
+      decodedId: 'room', enabled: true, transcriptMessages: messages, transcriptMessagesRef: messagesRef,
+      transcriptHostIdsRef: { current: new Map() },
+      voiceCallId: null, tailPinThreshold: 32, observeTailPinned: noop,
+      rowForKey: () => row, observeVisibleTranscriptMessages: noop,
+      notification: { messageAnchorId: anchor, notificationMessageId: anchor || undefined, jumpToTranscriptMessage: noop },
+      history: { hasAuthoritativeRead: false, roomClient: {}, cacheViewerPubkey: 'viewer', roomSurface: null,
+        loadLatestTranscriptMessages: noop, loadOlderTranscriptMessages: loadOlder },
+    });
+    api.windowBindings.list.current = { toRow: () => true, toNewest, toOffset: noop };
+    return null;
+  }
+  let renderer!: ReactTestRenderer;
+  await act(async () => { renderer = create(<Transcript anchor="target-msg" />); });
+  const viewport = { scrollHeight: 2000, clientHeight: 600, scrollTop: 0 } as unknown as HTMLElement;
+  api.viewport.current = viewport;
+  // Unhandled messageAnchorId prevents onSize from yanking to bottom before jump resolves.
+  api.windowBindings.onSize(true);
+  expect(toNewest).not.toHaveBeenCalled();
+
+  // Opening at scrollTop=0 without reader intent must not unpin or fetch older history.
+  await act(async () => { renderer.update(<Transcript anchor="" />); });
+  api.handleScroll({ currentTarget: viewport });
+  expect(loadOlder).not.toHaveBeenCalled();
+  expect(api.controller.isPinnedToTail()).toBe(true);
+
+  // Settle at bottom, then simulate an overlay-scrollbar drag up to top (no wheel/drag lifecycle).
+  (viewport as any).scrollTop = 1400;
+  api.handleScroll({ currentTarget: viewport });
+  expect(api.controller.isPinnedToTail()).toBe(true);
+  (viewport as any).scrollTop = 0;
+  api.handleScroll({ currentTarget: viewport });
+  expect(api.controller.isPinnedToTail()).toBe(false);
+  expect(loadOlder).toHaveBeenCalledOnce();
+  act(() => renderer.unmount());
+});

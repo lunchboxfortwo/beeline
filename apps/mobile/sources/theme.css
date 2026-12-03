@@ -41,6 +41,10 @@ body {
     outline-offset: 2px !important;
 }
 
+.desktop-transcript-slot {
+    flex-shrink: 0;
+}
+
 .desktop-transcript-window {
     flex-shrink: 0;
     position: relative;
