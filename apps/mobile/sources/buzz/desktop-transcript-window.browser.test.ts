@@ -86,7 +86,7 @@ it.skipIf(!executablePath)('windows both short and long transcripts, anchors pre
   }
 }, 30_000);
 
-it.skipIf(!executablePath)('keeps the oldest row in place while older pages land at the top and settle', async () => {
+it.skipIf(!executablePath)('keeps the oldest message text in place while older pages land at the top and settle', async () => {
   const bundle = await build({
     write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
     resolveExtensions: ['.web.ts', '.ts', '.web.tsx', '.tsx', '.web.js', '.js', '.jsx', '.json'],
@@ -102,13 +102,16 @@ it.skipIf(!executablePath)('keeps the oldest row in place while older pages land
         const n = Number(id.slice(4));
         const [loaded, setLoaded] = useState(false);
         useEffect(() => { const timer = setTimeout(() => setLoaded(true), 100); return () => clearTimeout(timer); }, []);
-        return <div data-row-id={id} style={{ padding: 12, minHeight: 38 + (n * 37) % 220 + (loaded && n % 5 === 2 ? 120 : 0) }}>{id}</div>;
+        // The oldest loaded row opens its group with a date line and byline.
+        return <div data-row-id={id} style={{ padding: 12 }}>
+          {id === window.oldest && <div style={{ height: 60 }}>Today · Author</div>}
+          <div data-body={id} style={{ minHeight: 14 + (n * 37) % 220 + (loaded && n % 5 === 2 ? 120 : 0) }}>{id}</div>
+        </div>;
       }
       const root = createRoot(document.querySelector('main'));
-      // While a page loads, the lead block shows a loading line and grows.
-      window.show = (first, loading) => root.render(<DesktopTranscriptWindow ids={ids.slice(first)} bindings={bindings}
-        before={<div style={{ height: loading ? 64 : 40 }}>Thread brief</div>} render={id => <Row id={id} />} />);
-      window.show(900, false);
+      window.show = (first) => (window.oldest = ids[first], root.render(<DesktopTranscriptWindow ids={ids.slice(first)} bindings={bindings}
+        before={<div style={{ height: 40 }}>Thread brief</div>} render={id => <Row id={id} />} />));
+      window.show(900);
     ` },
   });
   const browser = await chromium.launch({ executablePath, headless: true });
@@ -119,19 +122,17 @@ it.skipIf(!executablePath)('keeps the oldest row in place while older pages land
     await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
     await page.locator('[data-row-id]').first().waitFor();
     const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-    const show = (first: number, loading: boolean) => page.evaluate(([first, loading]) =>
-      (window as unknown as { show(first: number, loading: boolean): void }).show(first as number, loading as boolean), [first, loading]);
+    const show = (first: number) => page.evaluate(first =>
+      (window as unknown as { show(first: number): void }).show(first), first);
     const topOf = (id: string) => page.evaluate(id =>
-      document.querySelector(`[data-row-id="${id}"]`)?.getBoundingClientRect().top ?? null, id);
+      document.querySelector(`[data-body="${id}"]`)?.getBoundingClientRect().top ?? null, id);
     for (const first of [800, 700, 600]) {
       const oldest = `row-${first + 100}`;
       // The reader reaches the top, which asks for the next older page.
       await page.evaluate(() => { document.querySelector('main')!.scrollTop = 10; });
       await frames();
-      await show(first + 100, true);
-      await frames();
       const before = await topOf(oldest);
-      await show(first, false);
+      await show(first);
       await frames();
       expect(await topOf(oldest)).toBe(before);
       await page.waitForTimeout(250);

@@ -257,6 +257,7 @@
       "LedgerDayCaption",
       "LedgerGhostLine",
       "LedgerHistoryLine",
+      "LedgerHistoryPill",
       "LedgerRoomUpdate",
       "LedgerSteer",
       "LedgerSystemLine",
@@ -273,6 +274,7 @@
       "LedgerEntryFrame",
       "LedgerGhostLine",
       "LedgerHistoryLine",
+      "LedgerHistoryPill",
       "LedgerRoomUpdate",
       "LedgerSteer",
       "LedgerSystemLine",
@@ -1000,7 +1002,8 @@
     ],
     "ui/screens/transcript/TranscriptMarkers.tsx": [
       "DayCaption",
-      "HistoryLine"
+      "HistoryLine",
+      "HistoryPill"
     ],
     "ui/screens/viewers/BrowserChrome.tsx": [
       "BrowserCard",

@@ -114,7 +114,7 @@ vi.mock('@/ui/grammar', () => ({
   SheetFrame: 'SheetFrame',
 }));
 vi.mock('@/components/buzz/Ledger', () => ({
-  LedgerHistoryLine: (props: any) => React.createElement('HistoryLine', props),
+  LedgerHistoryPill: (props: any) => React.createElement('HistoryPill', props),
 }));
 vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({
   TranscriptLine: (props: any) => React.createElement('TranscriptLine', props, props.children),
@@ -356,7 +356,7 @@ async function renderHistory(history: string, newer: string, jump?: string) {
   }
   let tree: any;
   await act(async () => { tree = create(<Transcript />); });
-  const lines = tree.root.findAllByType('HistoryLine').map((node: any) => node.props);
+  const lines = tree.root.findAllByType('HistoryPill').map((node: any) => node.props);
   await act(async () => tree.unmount());
   return { lines, retry };
 }

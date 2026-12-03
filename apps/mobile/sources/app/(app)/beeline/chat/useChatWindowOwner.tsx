@@ -47,7 +47,7 @@ import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
 import { useDesktopTranscriptScroll } from '@/buzz/desktop-transcript-scroll';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
 import { WorkflowRunCard } from '@/ui/screens/transcript/cards/WorkflowRunCard';
-import { LedgerHistoryLine } from '@/components/buzz/Ledger';
+import { LedgerHistoryPill } from '@/components/buzz/Ledger';
 import { ThreadTitleBlock } from '@/ui/screens/thread/ThreadHeader';
 import { useTitleBlockVisibility } from '@/ui/screens/thread/useTitleBlockVisibility';
 import {
@@ -373,7 +373,7 @@ export function useChatWindowOwner({
     if (room.allowOlderHistoryRef.current) loadOlderTranscriptMessages();
   }, [loadOlderTranscriptMessages, room.allowOlderHistoryRef]);
   const transcriptForwardLine = isCorner ? <TranscriptLine><WorkflowRunCard roomId={decodedId} /></TranscriptLine> : null;
-  const transcriptHistoryLine = store.status === 'loading' ? <LedgerHistoryLine text="Loading earlier messages…" /> : null;
+  const transcriptHistoryLine = store.status === 'loading' ? <LedgerHistoryPill text="Loading earlier messages…" /> : null;
 
   // Platform scroll & landing state machines (ONE phone, ONE desktop/web).
   const [sourceLandingFlashMessageId, flashSource] = useTransientFlashId();

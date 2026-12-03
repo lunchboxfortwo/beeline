@@ -13,7 +13,7 @@ import type { TranscriptPositions } from '@/buzz/transcript-positions';
 import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
-import { KeyboardChatControls, DesktopScroll } from '@/ui/grammar';
+import { KeyboardChatControls, DesktopScroll, STEP } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
@@ -192,7 +192,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                     {hasTranscriptMessages && (
                       <DesktopRows desktopWindow={desktopWindow} transcriptStore={transcriptStore}
                         renderItem={renderItem} onLayout={leadBlock?.onLayout}
-                        before={<YStack paddingTop="4">{leadBlock?.content}{transcriptHistoryLine}</YStack>}
+                        before={<YStack paddingTop="4">{leadBlock?.content}</YStack>}
                         after={<YStack paddingBottom="4">{desktopExperience ? transcriptForwardLine : footer}</YStack>} />
                     )}
                   </YStack>
@@ -299,10 +299,9 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   // Visual head slot (rendered at the top of the chronological FlashList
                   // across both empty and populated states so `leadBlock` never remounts).
                   ListHeaderComponent={
-                    leadBlock || transcriptHistoryLine || (hasTranscriptMessages && emptyLedger) ? (
+                    leadBlock || (hasTranscriptMessages && emptyLedger) ? (
                       <>
                         {leadBlock?.content}
-                        {transcriptHistoryLine}
                         {hasTranscriptMessages && emptyLedger}
                       </>
                     ) : null
@@ -311,6 +310,14 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   ListFooterComponent={footer}
                 />
               )}
+              {/* Older-history loading floats over the transcript top, outside the
+                  list, so rows never move when it appears or goes away. */}
+              {transcriptHistoryLine ? (
+                <YStack position="absolute" top={STEP['3']} left={0} right={0} alignItems="center"
+                  pointerEvents="none" zIndex={1}>
+                  {transcriptHistoryLine}
+                </YStack>
+              ) : null}
               {native ? <KeyboardChatControls keyboardOffset={keyboardOffset}>{controls}</KeyboardChatControls> : controls}
             </YStack>);
 });
