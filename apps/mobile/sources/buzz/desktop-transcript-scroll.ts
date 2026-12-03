@@ -57,7 +57,10 @@ export function useDesktopTranscriptScroll(opts: SharedTranscriptScrollOptions &
     [enabled, onSize, history.roomSurface?.room.id, history.cacheViewerPubkey, history.roomClient,
       history.transcriptFillStatus, history.historyRevision]);
   useLayoutEffect(() => {
-    if (enabled) { internal.reset(); handled.current = null; }
+    if (enabled) {
+      internal.reset();
+      handled.current = null;
+    }
   }, [internal, enabled, decodedId]);
   useLayoutEffect(() => {
     if (enabled) controller.observeLayout();

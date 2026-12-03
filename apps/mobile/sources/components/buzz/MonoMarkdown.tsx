@@ -1,14 +1,10 @@
-import { subscribeClientReset } from '@/sync/client-reset';
-import { LRUMap } from 'lru_map';
-import { fencePreview } from '@/buzz/code-fence';
-import { localizeReportTimes } from '@beeline/api-contract/report-time';
-import { useReaderZone } from '@/buzz/report-time';
+import { useMarkdownBody } from '@/buzz/markdown-body-cache';
 import React, { createContext, useCallback, useContext, useMemo } from 'react';
 import { Platform, type StyleProp, type TextStyle } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { Glyph, Indent, ProseRun, T, typeStyle, useTextSize, type ProseMark } from '@/ui/grammar';
 import { Check } from 'lucide-react-native';
-import { parseMarkdown, type MarkdownSpan } from '@/components/markdown/parseMarkdown';
+import type { MarkdownSpan } from '@/components/markdown/parseMarkdown';
 import { formatMathNodesInline, parseMath, type MathNode } from '@/components/markdown/parseMath';
 import { CodeBlock } from '@/components/buzz/CodeBlock';
 import {
@@ -702,28 +698,6 @@ function MathBlock({ content, userSelect }: { content: string; userSelect: 'none
   );
 }
 
-function parseBody(text: string, document: boolean) {
-  const blocks = parseMarkdown(text, document);
-  let index = 0;
-  const fences = blocks.map(block => block.type === 'code-block' || block.type === 'mermaid'
-    ? { index: index++, preview: fencePreview(block.content) } : undefined);
-  return { blocks, fences };
-}
-
-const transcriptBodies = new LRUMap<string, ReturnType<typeof parseBody>>(64);
-const documentBodies = new LRUMap<string, ReturnType<typeof parseBody>>(8);
-
-subscribeClientReset(() => { transcriptBodies.clear(); documentBodies.clear(); });
-
-function cachedBody(text: string, document: boolean) {
-  const cache = document ? documentBodies : transcriptBodies;
-  const held = cache.get(text);
-  if (held) return held;
-  const body = parseBody(text, document);
-  cache.set(text, body);
-  return body;
-}
-
 export const MonoMarkdown = React.memo(function MonoMarkdown({
   markdown,
   textStyle,
@@ -739,9 +713,8 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
   tail,
   testID,
 }: MonoMarkdownProps) {
-  const zone = useReaderZone();
   const bodyLine = typeStyle('body', useTextSize()).lineHeight;
-  const { blocks, fences } = useMemo(() => cachedBody(document ? markdown : localizeReportTimes(markdown, zone), document), [markdown, document, zone]);
+  const { blocks, fences } = useMarkdownBody(markdown, document);
   // Android starts native text selection under a long-pressed link as well as
   // the link's preview. The row's long press already owns selection there
   // (the message menu's Select), so prose holding a link is not selectable.

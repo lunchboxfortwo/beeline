@@ -10,6 +10,10 @@ import { IdentitySelection, identityScope, useIdentityRecords } from './identity
 import { purgeRoomCornerSummary } from './room-corner-store';
 import { removeStoredRoomCornerSummary, restorePreparedMessageOutboxSync } from './room-corner-storage';
 import { fenceRoom, isRoomPurged, purgeCutoff, readmitRoom, roomStoreKey } from './room-fence';
+import {
+  type DeckLatestEntry, type RoomRecords, clearRoomRecords, deckLatestByRoom, notify,
+  compareRows, orderedRows, prune, records, selectLatest, releaseEvictedRoom, rooms, surfaceListeners,
+} from './room-records';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 export {
   activeWatermarkScope, advanceRoomEpoch, clearRoomCoverageWatermark, isRoomPurged, readmitRoom,
@@ -24,44 +28,6 @@ export {
  * the Room.
  */
 
-type DeckLatestEntry = {
-  message: RoomViewMessage;
-  mentionsViewer?: true;
-  stamp: number;
-};
-
-type MessagePage = {
-  rows: readonly RoomViewMessage[];
-  index: Map<string, number>;
-  dirty: Set<number>;
-  selected?: readonly RoomViewMessage[];
-  identityVersion?: number;
-};
-
-type RoomRecords = {
-  scope: string;
-  roomId: string;
-  messages: Map<string, RoomViewMessage>;
-  incomplete: Set<string>;
-  tailIds: string[];
-  toolIds: string[];
-  corner: boolean;
-  evicted?: 'deck' | 'all';
-  latestId?: string;
-  mentionsViewer?: true;
-  latestKnownDeckId?: string;
-  tailNeedsCoverage: boolean;
-  turns: Map<string, { row: RoomViewAgentTurn; stamp: number }>;
-  views: Map<string, MessagePage[]>;
-  seenRows: WeakSet<RoomViewMessage>;
-  listeners: Set<() => void>;
-  revision: number;
-  turnSnapshot?: readonly RoomViewAgentTurn[];
-};
-
-const rooms = new Map<string, RoomRecords>();
-const deckLatestByRoom = new Map<string, DeckLatestEntry>();
-const surfaceListeners = new Set<(scope: string, roomId: string) => void>();
 /** List delivery metadata contains an id, never another message body. */
 export const indexedPreviewId = Symbol('indexed-preview-id');
 const keyOf = roomStoreKey;
@@ -71,29 +37,6 @@ let nextViewId = 0;
 
 export function stampRoomMessageRows(rows: readonly RoomViewMessage[], stamp: number): void {
   for (const row of rows) readAt.set(row, Math.min(readAt.get(row) ?? stamp, stamp));
-}
-
-function notify(room: RoomRecords, messagesChanged = true): void {
-  if (messagesChanged) room.revision++;
-  for (const listener of [...room.listeners]) listener();
-  for (const listener of surfaceListeners) listener(room.scope, room.roomId);
-}
-
-function clearRoomRecords(key: string, room: RoomRecords): void {
-  room.messages.clear();
-  room.incomplete.clear();
-  room.tailIds = [];
-  room.toolIds = [];
-  room.latestId = undefined;
-  room.mentionsViewer = undefined;
-  room.latestKnownDeckId = undefined;
-  room.tailNeedsCoverage = false;
-  room.turns.clear();
-  room.turnSnapshot = undefined;
-  room.views.clear();
-  room.seenRows = new WeakSet();
-  deckLatestByRoom.delete(key);
-  if (!room.listeners.size) rooms.delete(key);
 }
 
 /**
@@ -113,7 +56,7 @@ export function purgeRoom(address: SurfaceCacheAddress): void {
   const room = rooms.get(key);
   const hadDeck = deckLatestByRoom.delete(key);
   if (room) {
-    clearRoomRecords(key, room);
+    clearRoomRecords(key);
     notify(room);
   } else if (hadDeck) {
     for (const listener of surfaceListeners) listener(scope, roomId);
@@ -128,59 +71,11 @@ export function purgeRoom(address: SurfaceCacheAddress): void {
 subscribeClientReset(() => {
   const previousRooms = [...rooms];
   deckLatestByRoom.clear();
-  for (const [key, room] of previousRooms) clearRoomRecords(key, room);
+  for (const [key] of previousRooms) clearRoomRecords(key);
   // Settings can leave the chat list mounted. A synchronous snapshot read
   // during notification must see every room cleared before the account changes.
   for (const [, room] of previousRooms) notify(room);
 });
-
-function releaseEvictedRoom(key: string, room: RoomRecords) {
-  if (!room.evicted || room.listeners.size || room.views.size) return;
-  if (room.evicted === 'all') {
-    deckLatestByRoom.delete(key);
-    rooms.delete(key);
-    return;
-  }
-  room.messages.clear();
-  room.incomplete.clear();
-  room.tailIds = [];
-  room.toolIds = [];
-  room.latestId = undefined;
-}
-
-function records(key: string): RoomRecords {
-  let room = rooms.get(key);
-  if (!room) {
-    const [scope, roomId] = key.split('\u0000');
-    room = {
-      scope: scope!,
-      roomId: roomId!,
-      messages: new Map(),
-      incomplete: new Set(),
-      tailIds: [],
-      toolIds: [],
-      corner: false,
-      tailNeedsCoverage: false,
-      turns: new Map(),
-      views: new Map(),
-      seenRows: new WeakSet(),
-      listeners: new Set(),
-      revision: 0,
-    };
-    rooms.set(key, room);
-  }
-  return room;
-}
-
-function prune(room: RoomRecords, candidates: Iterable<string | undefined> = room.messages.keys()): void {
-  const retained = new Set([...room.tailIds, ...room.toolIds, room.latestId]);
-  const pages = [...room.views.values()].flat();
-  for (const id of candidates) {
-    if (!id || retained.has(id) || pages.some(page => page.index.has(id))) continue;
-    room.messages.delete(id);
-    room.incomplete.delete(id);
-  }
-}
 
 /** A Room read replaces only turns it could see; a newer live delta survives it. */
 export function offerRoomTurns(scope: string | null, roomId: string, turns: readonly RoomViewAgentTurn[], stamp: number): void {
@@ -462,28 +357,6 @@ export function writeRoomMessage(scope: string | null, roomId: string, message: 
   }
 }
 
-function compareRows(a: RoomViewMessage, b: RoomViewMessage): number {
-  return (a.createdAtMs ?? a.createdAt * 1000) - (b.createdAtMs ?? b.createdAt * 1000) || a.id.localeCompare(b.id);
-}
-
-function orderedRows(room: RoomRecords, ids: readonly string[]): RoomViewMessage[] {
-  return ids.map(id => room.messages.get(id)).filter((row): row is RoomViewMessage => !!row).sort(compareRows);
-}
-
-function selectLatest(room: RoomRecords, message: RoomViewMessage): void {
-  message = room.messages.get(message.id) ?? message;
-  if (message.deleted && room.latestId === message.id) {
-    room.latestId = orderedRows(room, room.tailIds).filter(row => !row.deleted && ['message', 'system', 'card'].includes(row.presentation)).at(-1)?.id;
-  }
-  if (message.deleted || !['message', 'system', 'card'].includes(message.presentation)) return;
-  const held = room.latestId ? room.messages.get(room.latestId) : undefined;
-  if (!held || compareRows(message, held) >= 0) {
-    room.latestId = message.id;
-    room.mentionsViewer = message.mentionPubkeys?.includes((JSON.parse(room.scope) as string[])[1]!)
-      ? true : 'mentionsViewer' in message && message.mentionsViewer === true ? true : undefined;
-  }
-}
-
 /** Windows hold membership; message bodies and turns live here, including
  * arrivals when no full Room response or transcript is resident. */
 export function offerRoomView(
@@ -627,7 +500,7 @@ export const roomSurfaceRecords = {
       }
     }
     room.evicted = deckOwnsRoom ? 'deck' : 'all';
-    releaseEvictedRoom(key, room);
+    releaseEvictedRoom(key);
   },
   purge: purgeRoom,
   matches(address: SurfaceCacheAddress, scope: string, roomId: string) {
@@ -707,7 +580,7 @@ function useRoomSubscription(key: string | undefined) {
     if (!key) return () => undefined;
     const room = records(key);
     room.listeners.add(listener);
-    return () => { room.listeners.delete(listener); releaseEvictedRoom(key, room); };
+    return () => { room.listeners.delete(listener); releaseEvictedRoom(key); };
   }, [key]);
 }
 
@@ -775,7 +648,7 @@ export function useRoomMessageRecords<const Groups extends readonly (readonly Ro
       if (!room) return;
       room.views.delete(viewKey);
       prune(room);
-      releaseEvictedRoom(key, room);
+      releaseEvictedRoom(key);
     };
   }, [key, viewKey]);
   const selected = useMemo(() => visible.map(rows => selectPage(room, viewKey, rows, identityVersion)),

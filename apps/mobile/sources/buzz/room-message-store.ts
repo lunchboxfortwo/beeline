@@ -43,7 +43,10 @@ export type RoomJump = {
 function useCurrentState<T>(initial: T) {
   const [value, setValue] = useState(initial);
   const ref = useRef(initial);
-  const update = useCallback((next: T) => { ref.current = next; setValue(next); }, []);
+  const update = useCallback((next: T) => {
+    ref.current = next;
+    setValue(next);
+  }, []);
   return [value, ref, update] as const;
 }
 
@@ -327,7 +330,10 @@ function localFold(
     start--;
     if (separatesRuns(previous[start]!)) break;
   }
-  while (end < messages.length && !separatesRuns(messages[end]!)) { end++; oldEnd++; }
+  while (end < messages.length && !separatesRuns(messages[end]!)) {
+    end++;
+    oldEnd++;
+  }
   const before = previous.slice(start, oldEnd);
   const after = messages.slice(start, end);
   const distant = (row: ChatDisplayMessage) => hasDistantFold(row) || markerTargets.has(row.id) ||
