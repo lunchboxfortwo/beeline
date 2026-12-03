@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { migratedDatabase, type PgliteDatabase } from './test-support.js';
 import { ObjectService, isArtifactMimeType } from './object-service.js';
+import { contentDisposition } from './media-link.js';
 import type { ObjectStorage } from './object-storage.js';
 import { ARTIFACT_TTL_HOURS, MEDIA_TTL_HOURS } from './media-ttl.js';
 
@@ -50,6 +51,47 @@ async function fixture() {
   );
   return database;
 }
+
+describe('contentDisposition', () => {
+  const PDF = 'application/pdf';
+  const parse = (header: string) => {
+    const ascii = /; filename="([^"]*)"/.exec(header)?.[1];
+    const encoded = /; filename\*=UTF-8''(\S+)$/.exec(header)?.[1];
+    return { ascii, utf8: encoded && decodeURIComponent(encoded) };
+  };
+
+  it('gives an incident-shaped title an ASCII filename, a .pdf extension and a decodable filename*', () => {
+    const title = '四半期レポート — 最終版 — 確認用';
+    const header = contentDisposition(title, PDF);
+    expect(header).toMatch(/^[\x20-\x7e]+$/);
+    expect(parse(header)).toEqual({ ascii: 'download.pdf', utf8: `${title}.pdf` });
+  });
+
+  it.each([
+    ['report', PDF, 'report.pdf', 'report.pdf'],
+    ['report.pdf', PDF, 'report.pdf', 'report.pdf'],
+    ['Report.PDF', PDF, 'Report.PDF', 'Report.PDF'],
+    ['photo.jpeg', 'image/jpeg', 'photo.jpeg', 'photo.jpeg'],
+    ['notes.v2', PDF, 'notes.v2.pdf', 'notes.v2.pdf'],
+    ['Café — résumé', PDF, 'Cafe resume.pdf', 'Café — résumé.pdf'],
+    ['한국어 summary', 'text/markdown', 'summary.md', '한국어 summary.md'],
+    [null, PDF, 'download.pdf', 'download.pdf'],
+    ['   ', 'image/png', 'download.png', 'download.png'],
+    ['blob', 'application/x-unknown', 'blob', 'blob'],
+    ['blob', 'constructor', 'blob', 'blob'],
+    ['blob', '__proto__', 'blob', 'blob'],
+    ['Game', 'application/vnd.beeline.game+html', 'Game', 'Game'],
+  ])('%s (%s) -> %s', (title, mime, ascii, utf8) => {
+    expect(parse(contentDisposition(title, mime))).toEqual({ ascii, utf8 });
+  });
+
+  it('keeps quotes, backslashes, semicolons and line breaks out of the header', () => {
+    const header = contentDisposition('a"b\\c;d\r\nX-Injected: 1', PDF);
+    expect(header).not.toMatch(/[\r\n\\]/);
+    expect(header.split(';')).toHaveLength(3);
+    expect(parse(header)).toEqual({ ascii: 'a b c d X-Injected 1.pdf', utf8: 'a"b\\c;d\r\nX-Injected: 1.pdf' });
+  });
+});
 
 describe('ObjectService', () => {
   let database: PgliteDatabase;
@@ -405,13 +447,31 @@ describe('ObjectService', () => {
       expect(fake.get).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
-          responseContentDisposition: 'inline; filename="Mock Page"',
+          responseContentDisposition: `inline; filename="Mock Page.html"; filename*=UTF-8''Mock%20Page.html`,
           responseContentType: 'text/html',
         }),
       );
       await expect(
         service.mediaLink('99999999-9999-4999-8999-999999999999'),
       ).resolves.toBeUndefined();
+    } finally {
+      delete process.env.MEDIA_LINK_SECRET;
+    }
+  });
+
+  it('openMediaLink still redirects when the MIME names a prototype member', async () => {
+    process.env.MEDIA_LINK_SECRET = 'test-link-secret';
+    try {
+      const { objectId } = await service.uploadArtifact(AGENT, Buffer.from(HTML), 'text/html', 'notes');
+      await database.query(`UPDATE objects SET mime='constructor' WHERE id=$1`, [objectId]);
+      const url = new URL((await service.mediaLink(objectId))!.url);
+      await expect(
+        service.openMediaLink(objectId, Number(url.searchParams.get('expires')), url.searchParams.get('token')!),
+      ).resolves.toEqual({ kind: 'redirect', location: 'https://s3/signed-get' });
+      expect(fake.get).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ responseContentDisposition: `inline; filename="notes"; filename*=UTF-8''notes` }),
+      );
     } finally {
       delete process.env.MEDIA_LINK_SECRET;
     }

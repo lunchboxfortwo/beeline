@@ -13,7 +13,7 @@
  * the existing row and restart its TTL window. A storage-less server (no S3
  * env) refuses every write with a clear error.
  */
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type {
   CreateUploadInput,
   CreateUploadResult,
@@ -31,6 +31,11 @@ import { ARTIFACT_TTL_HOURS, mediaTtlHours } from './media-ttl.js';
 import type { ObjectStorage } from './object-storage.js';
 import { RUNNABLE_MIME } from './runnable-artifact.js';
 import { artifactByteMetadata } from './artifact-byte-metadata.js';
+import {
+  contentDisposition,
+  signMediaLinkToken,
+  verifyMediaLinkToken,
+} from './media-link.js';
 import type { ObjectPreviewTrigger } from './object-preview-worker.js';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
@@ -42,33 +47,6 @@ export function isArtifactMimeType(mime: string): mime is ArtifactMimeType {
 
 /** Seconds a minted open link stays valid — the same window the storage GET keeps. */
 export const MEDIA_LINK_EXPIRY_SECONDS = 600;
-
-/**
- * The HMAC key for open-link capability tokens. The storage credential is
- * already the secret that authorizes open-by-URL reads (every presigned GET is
- * derived from it), so it keys these tokens too unless an explicit
- * `MEDIA_LINK_SECRET` is set. Resolved per call so tests can pin it.
- */
-export function mediaLinkKey(env: NodeJS.ProcessEnv = process.env): Buffer | undefined {
-  const secret = env.MEDIA_LINK_SECRET ?? env.AWS_SECRET_ACCESS_KEY;
-  if (!secret) return undefined;
-  return createHash('sha256').update(`beeline-media-link-v1:${secret}`).digest();
-}
-
-function signMediaLinkToken(key: Buffer, mediaId: string, expires: number): string {
-  return createHmac('sha256', key).update(`beeline-media-link:${mediaId}:${expires}`).digest('hex');
-}
-
-function verifyMediaLinkToken(
-  key: Buffer,
-  mediaId: string,
-  expires: number,
-  token: string,
-): boolean {
-  const expected = Buffer.from(signMediaLinkToken(key, mediaId, expires), 'hex');
-  const presented = Buffer.from(token, 'hex');
-  return expected.length === presented.length && timingSafeEqual(expected, presented);
-}
 
 export interface UploadArtifactResult {
   objectId: string;
@@ -569,7 +547,7 @@ export class ObjectService {
    * The `open in browser` link: a short-lived capability URL on OUR origin —
    * `/v1/media/<id>/open?expires=…&token=…` — minted at tap time because a
    * browser has no bearer token for `/v1/media/<id>`. The token is an HMAC
-   * over the object id and expiry (`mediaLinkKey`), so raw storage hosts
+   * over the object id and expiry (see `media-link.ts`), so raw storage hosts
    * never appear in a shareable link; `openMediaLink` redeems it. Only stored
    * objects have a link; a missing or pending id answers undefined.
    */
@@ -600,11 +578,10 @@ export class ObjectService {
       )
     ).rows[0];
     if (!row || row.state !== 'ready') return undefined;
-    const key = mediaLinkKey();
-    if (!key) throw new Error('media link signing key is not configured');
     const expiresIn = MEDIA_LINK_EXPIRY_SECONDS;
     const expires = Math.floor(Date.now() / 1000) + expiresIn;
-    const token = signMediaLinkToken(key, mediaId, expires);
+    const token = signMediaLinkToken(mediaId, expires);
+    if (!token) throw new Error('media link signing key is not configured');
     return {
       url: `${this.publicOrigin}/v1/media/${mediaId}/open?expires=${expires}&token=${token}`,
       expiresIn,
@@ -635,8 +612,7 @@ export class ObjectService {
     ) {
       return { kind: 'invalid' };
     }
-    const key = mediaLinkKey();
-    if (!key || !verifyMediaLinkToken(key, mediaId, expires, token)) return { kind: 'invalid' };
+    if (!verifyMediaLinkToken(mediaId, expires, token)) return { kind: 'invalid' };
     const expired = await this.database.query(`SELECT 1 FROM object_expirations WHERE id=$1`, [
       mediaId,
     ]);
@@ -651,7 +627,7 @@ export class ObjectService {
     if (row.state !== 'ready') return { kind: 'pending' };
     const location = await this.#requireStorage().presignGet(row.key, {
       expiresIn: MEDIA_LINK_EXPIRY_SECONDS,
-      responseContentDisposition: `inline; filename="${(row.title ?? 'download').replaceAll('"', '')}"`,
+      responseContentDisposition: contentDisposition(row.title, row.mime),
       responseContentType: row.mime === RUNNABLE_MIME ? 'text/plain' : row.mime,
     });
     return { kind: 'redirect', location };
