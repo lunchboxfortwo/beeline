@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { migrate, PostgresDatabase } from './database.js';
+import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
+import { flushPendingMessageBumps } from './message-attachment-media.js';
 import { LiveHub, type LiveEvent } from './live.js';
 import { ObjectPreviewScheduler, type ObjectPreviewWorker } from './object-preview-worker.js';
 import type { ObjectStorage } from './object-storage.js';
@@ -93,20 +94,44 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
   });
 
   it('finds referencing messages through the index, not a messages scan', async () => {
-    const { rows } = await first.query<{ 'QUERY PLAN': string }>(
-      `EXPLAIN UPDATE messages m SET version=m.version
-       FROM (SELECT id FROM messages
-             WHERE deleted_at IS NULL AND message_attachment_media_ids(attachments) @> ARRAY[$1::text]
-             ORDER BY id FOR UPDATE SKIP LOCKED) locked
-       WHERE m.id=locked.id`,
-      [objectA],
-    );
+    // Capture the bump statement as the helper sends it, then plan it.
+    let bumpSql = '';
+    const capture = {
+      query: async (sql: string) => {
+        bumpSql = sql;
+        throw new Error('captured');
+      },
+    } as unknown as SqlDatabase;
+    await expect(flushPendingMessageBumps(capture)).rejects.toThrow('captured');
+    await first.query(`UPDATE objects SET message_bump_pending=true WHERE id=$1`, [objectA]);
+    await first.query('ANALYZE objects');
+    const { rows } = await first.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${bumpSql}`);
+    await first.query(`UPDATE objects SET message_bump_pending=false`);
     const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
     expect(plan).toContain('messages_attachment_media_idx');
     expect(plan).not.toMatch(/Seq Scan on messages/);
   });
 
-  it('two concurrent preview completions finish without 55P03 while a shared message is locked', async () => {
+  // Each case: another transaction holds a lock the bump needs while two
+  // preview workers finish previews of objects that share a message.
+  it.each([
+    {
+      held: 'a shared message updated by a transaction that rolls back',
+      lock: `UPDATE messages SET reactions=reactions WHERE id='m-shared'`,
+      end: 'ROLLBACK',
+    },
+    {
+      held: 'a shared message locked by a transaction that commits',
+      lock: `SELECT id FROM messages WHERE id='m-shared' FOR UPDATE`,
+      end: 'COMMIT',
+    },
+    {
+      held: "the room's coverage row",
+      lock: `SELECT room_id FROM room_coverage WHERE room_id='${room}' FOR UPDATE`,
+      end: 'COMMIT',
+    },
+  ])('two preview completions never wait on $held and bump every message once it is released', async ({ lock, end }) => {
+    await first.query(`UPDATE objects SET thumbhash=NULL, message_bump_pending=false`);
     const storage = { getObject: async () => new Uint8Array([1, 2, 3]) } as unknown as ObjectStorage;
     const worker = {
       generateOutcome: async () => ({
@@ -122,22 +147,32 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
     const warn = vi.spyOn(console, 'warn');
     const before = await versions();
 
-    // Another bump still in flight holds the shared message's row lock, as the
-    // old full-table bump did for the whole of its scan.
     const held = await blocker.connect();
     await held.query('BEGIN');
-    await held.query(`SELECT id FROM messages WHERE id='m-shared' FOR UPDATE`);
+    await held.query(lock);
     const options = { recoverOnStart: false, retryBaseMs: 10, retryMaxMs: 10 };
     const one = new ObjectPreviewScheduler(first, storage, objects, live, worker, options);
     const two = new ObjectPreviewScheduler(second, storage, objects, live, worker, options);
+    let pendingWhileHeld = 0;
     try {
       one.schedule({ objectId: objectA, ownerId: owner, mimeType: 'image/png', title: 'a', kind: 'media' });
       two.schedule({ objectId: objectB, ownerId: owner, mimeType: 'image/png', title: 'b', kind: 'media' });
-      await Promise.all([one.drain(), two.drain()]);
-      // The holder finishes its own bump of the shared message.
-      await held.query(`UPDATE messages SET version=version WHERE id='m-shared'`);
+      const drained = Promise.all([one.drain(), two.drain()]);
+      // Both previews are stored while the lock is still held; let several
+      // retry passes run against it before releasing.
+      for (let tries = 0; tries < 200; tries += 1) {
+        const stored = await first.query<{ n: number }>(`SELECT count(*)::int n FROM objects WHERE thumbhash IS NOT NULL`);
+        if (stored.rows[0]!.n === 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      pendingWhileHeld = (
+        await first.query<{ n: number }>(`SELECT count(*)::int n FROM objects WHERE message_bump_pending`)
+      ).rows[0]!.n;
+      await held.query(end);
+      await drained;
     } finally {
-      await held.query('COMMIT');
+      await held.query('ROLLBACK').catch(() => undefined);
       held.release();
       await one.close();
       await two.close();
@@ -147,24 +182,26 @@ describe.skipIf(!url)('preview completion bumps referencing messages without loc
     const failures = warn.mock.calls.filter((call) => String(call[0]).includes('[object-preview]'));
     warn.mockRestore();
     expect(failures).toEqual([]);
+    expect(pendingWhileHeld).toBeGreaterThan(0);
     const after = await versions();
-    // The holder's own update raised the shared message's version after both
-    // objects' preview metadata committed.
+    // A retry pass may bump an already-bumped message again; that is harmless.
     expect(after['m-shared']).toBeGreaterThan(before['m-shared']!);
-    expect(after['m-a-relative']).toBe(before['m-a-relative']! + 1);
-    expect(after['m-b']).toBe(before['m-b']! + 1);
+    expect(after['m-a-relative']).toBeGreaterThan(before['m-a-relative']!);
+    expect(after['m-b']).toBeGreaterThan(before['m-b']!);
     expect(after['m-a-deleted']).toBe(before['m-a-deleted']);
     expect(after['m-open-link']).toBe(before['m-open-link']);
     expect(after['m-scalar']).toBe(before['m-scalar']);
     const invalidated = events
       .filter((event) => event.type === 'invalidate')
-      .map((event) => (event as { messageId?: string }).messageId)
-      .sort();
-    expect(invalidated).toEqual(['m-a-relative', 'm-b']);
-    const thumbhashes = await first.query<{ thumbhash: string | null }>(
-      `SELECT thumbhash FROM objects WHERE id = ANY($1::uuid[])`,
+      .map((event) => (event as { messageId?: string }).messageId);
+    expect([...new Set(invalidated)].sort()).toEqual(['m-a-relative', 'm-b', 'm-shared']);
+    const stored = await first.query<{ thumbhash: string | null; message_bump_pending: boolean }>(
+      `SELECT thumbhash, message_bump_pending FROM objects WHERE id = ANY($1::uuid[])`,
       [[objectA, objectB]],
     );
-    expect(thumbhashes.rows.map((row) => row.thumbhash)).toEqual(['AAAA', 'AAAA']);
+    expect(stored.rows).toEqual([
+      { thumbhash: 'AAAA', message_bump_pending: false },
+      { thumbhash: 'AAAA', message_bump_pending: false },
+    ]);
   }, 30_000);
 });

@@ -4,7 +4,7 @@ import type { LiveHub } from './live.js';
 import type { ObjectStorage } from './object-storage.js';
 import { OwnerScheduleClock } from './owner-schedule-clock.js';
 import { finishLiveClose } from './shutdown.js';
-import { bumpMessagesAttachingObject } from './message-attachment-media.js';
+import { flushPendingMessageBumps } from './message-attachment-media.js';
 import {
   DOCUMENT_PREVIEW_MIME_TYPES,
   isPreviewableMimeType,
@@ -587,6 +587,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     if (freeSlots <= 0) return;
     const excludedIds = [...this.#activeIds, ...this.#queuedIds];
     try {
+      const bumped = await flushPendingMessageBumps(this.database, this.live);
       const rows = (
         await this.database.query<{
           id: string;
@@ -611,8 +612,8 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
       ).rows;
       if (this.#closed) return;
       this.#refillFailures = 0;
-      const moreWaiting = rows.length > freeSlots;
-      this.#hasDeferred = moreWaiting;
+      this.#hasDeferred = rows.length > freeSlots || !bumped;
+      if (!bumped) this.#armRetryBackoff();
       for (const row of rows.slice(0, freeSlots)) {
         if (this.#activeIds.has(row.id) || this.#queuedIds.has(row.id)) continue;
         if (this.#activeIds.size >= this.#maxConcurrency && this.#queue.length >= this.#maxQueueSize) {
@@ -724,14 +725,15 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
              height=COALESCE($3,height),
              thumbhash=COALESCE($4,thumbhash),
              preview_object_id=COALESCE($5::uuid,preview_object_id),
-             preview_failed_at=NULL
+             preview_failed_at=NULL,
+             message_bump_pending=true
          WHERE id=$1::uuid AND state='ready'`,
         [job.objectId, generated.width, generated.height, generated.thumbhash, previewObjectId],
       );
 
-      // Bump referencing non-deleted room messages so live readers and watermark
-      // replay pick up the newly available preview metadata.
-      await bumpMessagesAttachingObject(this.database, job.objectId, this.live);
+      // The next durable refill bumps referencing messages (message_bump_pending)
+      // so live readers and watermark replay pick up the new preview metadata.
+      this.#hasDeferred = true;
     } catch (error) {
       if (!this.#closed) {
         // Transient DB/storage error: leave `preview_failed_at` unset and retry via backoff.
