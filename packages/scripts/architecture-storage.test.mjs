@@ -1,6 +1,8 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { judgeStorage } from './architecture-storage.mjs';
 
@@ -45,4 +47,47 @@ it('trigger assignments count as writers only for their installed table',()=>{
       FOR EACH ROW EXECUTE FUNCTION identify_block();`);
     assert.deepEqual(judgeStorage(root,storage),[]);
   } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+it('uses the same source for JSONB reads and column evidence if the file changes', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'storage-source-'));
+  const file = path.join(root, 'src', 'events.ts');
+  const storage = {
+    scope: ['src'], bootstrapTotal: 0, unusedTotal: 0,
+    tables: {
+      events: {
+        module: 'Diagnostics',
+        reason: 'Stores observed events for diagnostics.',
+        columns: {
+          payload: 'Preserves source data for diagnostics.',
+          unused: 'Preserves a legacy field for diagnostics.',
+        },
+      },
+    },
+    jsonb: { payload: {} },
+  };
+  try {
+    mkdirSync(path.dirname(file));
+    const query = "SELECT payload->>'missing' FROM events;";
+    writeFileSync(file, `INSERT INTO events(payload) VALUES($1);\n${query}`);
+    const readFileSync = fs.readFileSync;
+    const read = t.mock.method(fs, 'readFileSync', (filename, ...args) => {
+      const source = readFileSync(filename, ...args);
+      if (filename === file) writeFileSync(file, query);
+      return source;
+    });
+    syncBuiltinESMExports();
+
+    assert.deepEqual(judgeStorage(root, storage), [
+      '[storage] jsonb key payload.missing is read at src/events.ts:2 but not registered. Add "missing" under storage.jsonb.payload with a one-line reason it cannot be derived, or derive it instead of storing it.',
+      '[storage] 1 registered column(s) lack a writer or a reader in non-test code; at most 0 are allowed:\n' +
+        '    events.unused has no writer\n' +
+        '  Fix: write and read the new column in server code, or do not store it (derive it). Tests alone do not count.',
+    ]);
+    assert.equal(read.mock.calls.filter(({ arguments: [filename] }) => filename === file).length, 1);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
