@@ -33,6 +33,7 @@ import { serveEmailImage } from "./email-images.js";
 import { ServerOptions, exactPath, bytes, MAX_JSON_BYTES, json, body, appSignInWebOrigin, appSignInReturnCookie, bearerSecretMatches, clientKey, publicJson, funnelRateLimit, signatureMatches } from './server.js';
 import { PhoneHttpOperation, daemonIdentity, refuseDaemon, phoneIdentity } from './server-create-beeline-server.js';
 import { routeAuthenticated } from './server-authenticated-routes.js';
+import { routePublicGet } from './server-public-routes.js';
 import { runClaimedGitHubWebhook } from './github-webhook-claim.js';
 
 
@@ -343,10 +344,7 @@ a:focus-visible { outline: 3px solid #c8a8e8; outline-offset: 4px; }
     });
     return;
   }
-  if (method === 'GET' && url.pathname === '/healthz') {
-    json(response, 200, { ok: true });
-    return;
-  }
+  if (method === 'GET' && routePublicGet(url.pathname, response)) return;
   if (method === 'GET' && url.pathname === '/readyz') {
     const ready = options.readiness?.() ?? true;
     json(response, ready ? 200 : 503, { ok: ready });
