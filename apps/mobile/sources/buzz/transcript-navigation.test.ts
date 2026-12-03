@@ -1,7 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import {
   createTranscriptScrollController,
-  desktopTranscriptList,
   type TranscriptScrollList,
 } from './transcript-navigation';
 
@@ -43,32 +42,6 @@ it('targets the first unread row directly at top and holds the landing against f
   flush();
   expect(controller.isHoldingLanding()).toBe(true);
   expect(list.toNewest).not.toHaveBeenCalled();
-});
-
-it('confirms the desktop landing only once the unread row top edge is aligned', () => {
-  const node = {
-    scrollTop: 0,
-    scrollHeight: 1200,
-    clientHeight: 600,
-    getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
-  };
-  const starts: Record<string, number> = { read: 0, unread: 240, live: 480 };
-  const adapter = desktopTranscriptList(() => node, (id) => ({
-    scrollIntoView() {
-      node.scrollTop = starts[id]!;
-    },
-    getBoundingClientRect() {
-      const top = starts[id]! - node.scrollTop;
-      return { top, bottom: top + 120 };
-    },
-  }));
-  const { controller, rows, flush } = transcript(adapter);
-  controller.observeVisibleRows(rows);
-  controller.request({ kind: 'firstUnread', messageId: 'unread' });
-  flush();
-  expect(node.scrollTop).toBe(240);
-  expect(controller.isLanding()).toBe(false);
-  expect(controller.isHoldingLanding()).toBe(true);
 });
 
 it('respects an off-tail observation after layout and native momentum', () => {

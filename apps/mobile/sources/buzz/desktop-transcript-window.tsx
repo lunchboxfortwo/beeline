@@ -1,16 +1,22 @@
 import type { ReactNode, RefObject } from 'react';
+import type { TranscriptScrollList } from './transcript-navigation';
 
 export type DesktopWindowBindings = {
-  viewport: RefObject<HTMLElement | null>;
-  reveal: RefObject<((index: number, align: 'top' | 'center') => void) | null>;
+  list: RefObject<TranscriptScrollList | null>;
+  onVisible(ids: readonly string[]): void;
+  onOpen(): void;
+  onSize(): void;
+  tailPinThreshold: number;
 };
 export type DesktopWindowProps = {
   ids: readonly string[];
   bindings: DesktopWindowBindings;
+  before?: ReactNode;
+  after?: ReactNode;
   render: (id: string) => ReactNode;
 };
 
-// Metro resolves the windowed DOM implementation on web.
-export function DesktopTranscriptWindow({ ids, render }: DesktopWindowProps) {
-  return ids.map(render);
+// Desktop transcripts only mount on web. Metro supplies the web implementation.
+export function DesktopTranscriptWindow(_props: DesktopWindowProps) {
+  return null;
 }

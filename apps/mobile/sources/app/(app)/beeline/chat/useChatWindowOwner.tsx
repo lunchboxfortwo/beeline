@@ -476,9 +476,7 @@ export function useChatWindowOwner({
   });
   const desktopScroll = useDesktopTranscriptScroll({
     ...sharedScrollProps, enabled: desktopTranscript,
-    rowKey: transcriptStore.key,
     rowForKey: key => transcriptStore.getState().rowsById.get(key),
-    newMessageHasObservedVisibility,
     observeVisibleTranscriptMessages,
   });
   const scrollController = desktopTranscript ? desktopScroll.controller : phoneScroll.controller;
@@ -551,9 +549,7 @@ export function useChatWindowOwner({
     newMessageBadgeCount, newestJumpDiscShown,
     followDesktopTail: desktopTranscript ? desktopScroll.followTail : undefined,
     desktopWindow: desktopScroll.windowBindings,
-    setDesktopScrollNode: desktopScroll.setScrollNode,
-    setDesktopContentNode: desktopScroll.setContentNode,
-    getDesktopRowRefCallback: desktopScroll.getRowRefCallback,
+    desktopViewport: desktopScroll.viewport,
     handleDesktopScroll: desktopScroll.handleScroll,
     observeVisibleTranscriptMessages, handleOpenCode, handleOpenMessageSource,
     sourceLandingFlashMessageId, landAtNewestMessage, landAtOwnSend,
