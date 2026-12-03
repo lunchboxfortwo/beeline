@@ -1,14 +1,4 @@
-import type { StyleProp, ViewStyle } from 'react-native';
-
-function flattenViewStyle(style: unknown): ViewStyle {
-  if (!style) return {};
-  if (!Array.isArray(style)) return typeof style === 'object' ? (style as ViewStyle) : {};
-  const merged: ViewStyle = {};
-  for (const entry of style) {
-    if (entry) Object.assign(merged, flattenViewStyle(entry));
-  }
-  return merged;
-}
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 /**
  * Extract horizontal, head (visual top), and tail (visual bottom) padding from
@@ -18,8 +8,9 @@ function flattenViewStyle(style: unknown): ViewStyle {
 export function normalizeContentContainerStyle(
   style: StyleProp<ViewStyle>,
   headAligned: boolean,
+  empty = false,
 ): { container: ViewStyle; headPad: number; tailPad: number; isHeadAligned: boolean } {
-  const flat = flattenViewStyle(style);
+  const flat = StyleSheet.flatten(style) ?? {};
   // ListPad consumes its own `headAligned` prop and encodes it as
   // `justifyContent: 'flex-end'` (for legacy callers). Detect both that marker
   // and an explicit `headAligned` prop.
@@ -30,8 +21,8 @@ export function normalizeContentContainerStyle(
     ...(flat.paddingHorizontal !== undefined ? { paddingHorizontal: flat.paddingHorizontal } : null),
     paddingTop: headPad,
     paddingBottom: tailPad,
-    flexGrow: 1,
-    justifyContent: isHeadAligned ? 'flex-start' : 'flex-end',
+    ...(empty && { flexGrow: 1 }),
+    justifyContent: 'flex-start',
   };
   return { container, headPad, tailPad, isHeadAligned };
 }

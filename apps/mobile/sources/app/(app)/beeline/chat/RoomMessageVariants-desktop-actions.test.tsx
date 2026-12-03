@@ -20,7 +20,6 @@ vi.mock('lucide-react-native', async () =>
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
-vi.mock('@/components/buzz/ChoiceVideoPreview', () => ({ ChoiceVideoPreview: vi.fn(() => null) }));
 vi.mock('@/components/buzz/Ledger', () => ({
   LedgerUntaggedHint: vi.fn(() => null),
   LedgerEntry: vi.fn(() => null),

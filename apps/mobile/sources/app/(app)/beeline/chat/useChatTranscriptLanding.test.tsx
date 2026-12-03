@@ -5,12 +5,14 @@ vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 
 vi.mock('@/buzz/room-message-store', () => ({ hostRowIndex: () => -1 }));
 vi.mock('./chat-surface-values', () => ({ TAIL_PIN_THRESHOLD: 32 }));
+import { notificationStackRoutes } from '@/utils/notificationRouting';
 import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-it.each(['room', 'corner'])('lands a canonical %s message URL without a push response id after its Room read', async (roomId) => {
-  const messageId = '0123456789abcdef'.repeat(4);
+it.each(['room', 'corner', 'corner-only'])('lands a canonical %s message URL without a push response id after its Room read', async (roomId) => {
+  const messageId = roomId === 'corner-only' ? undefined : '0123456789abcdef'.repeat(4);
+  const route = notificationStackRoutes({ type: 'channel-activity', target: 'corner', workspaceId: 'workspace', roomId: 'room', channelId: roomId, messageId }, 'tap').at(-1)!.params;
   const request = vi.fn();
   const jump = vi.fn();
   const handled = { current: null };
@@ -43,11 +45,11 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
       tailPinThreshold: 32,
       firstRenderRows: 16,
       notification: {
-        messageAnchorId: messageId,
+        messageAnchorId: route.notificationMessageId ?? '',
         endTranscriptJump: noop,
         notificationResponseId: undefined,
-        notificationMessageId: messageId,
-        notificationTarget: undefined,
+        notificationMessageId: route.notificationMessageId,
+        notificationTarget: route.notificationTarget,
         jumpToTranscriptMessage: jump,
         raiseSourceLandingFlash: noop,
       },
@@ -58,7 +60,8 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
         fillTranscript: noop,
         roomClient: {},
         cacheViewerPubkey: 'viewer',
-        roomSurface: ready ? { room: { id: roomId } } : null,
+        hasAuthoritativeRead: ready,
+        roomSurface: { room: { id: roomId } },
       },
     } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
     landings.push(landing);
@@ -68,15 +71,17 @@ it.each(['room', 'corner'])('lands a canonical %s message URL without a push res
   try {
     await act(async () => { renderer = create(<Transcript ready={false} />); });
     // Wait for hydration before choosing the underlying live tail.
-    expect(landings.at(-1)).toBeNull();
+    expect(landings.at(-1)).toEqual(messageId ? null : { kind: 'tail' });
+    expect(jump).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
     await act(async () => renderer.update(<Transcript ready />));
     expect(request).not.toHaveBeenCalled();
-    expect(jump).toHaveBeenCalledExactlyOnceWith(messageId);
+    if (messageId) expect(jump).toHaveBeenCalledExactlyOnceWith(messageId);
+    else expect(jump).not.toHaveBeenCalled();
     await act(async () => renderer.update(<Transcript ready />));
     expect(request).not.toHaveBeenCalled();
     expect(new Set(landings.map((landing) => JSON.stringify(landing)))).toEqual(
-      new Set([JSON.stringify(null), JSON.stringify({ kind: 'tail' })]),
+      new Set([...(messageId ? [JSON.stringify(null)] : []), JSON.stringify({ kind: 'tail' })]),
     );
   } finally { if (renderer) await act(async () => renderer.unmount()); }
 });

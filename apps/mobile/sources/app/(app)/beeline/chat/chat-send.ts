@@ -99,7 +99,7 @@ export function replyTargetForMessage(
     ...(canonicalAuthorHandle ? { authorHandle: canonicalAuthorHandle } : {}),
     ...(message.pubkey ? { authorPubkey: message.pubkey } : {}),
     isAgent,
-    preview: message.text.trim() || attachmentPreview || 'Attachment',
+    preview: (message.text.trim() || attachmentPreview || 'Attachment').replace(/\s+/g, ' ').slice(0, 240),
   };
 }
 

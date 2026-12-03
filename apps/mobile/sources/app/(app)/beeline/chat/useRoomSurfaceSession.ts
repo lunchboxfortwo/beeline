@@ -101,6 +101,7 @@ export interface UseRoomSurfaceSessionResult {
   heartbeatPresences: Record<string, RoomAgentPresence>;
   presenceNow: number;
   setPresenceNow(now: number): void;
+  hasAuthoritativeRead: boolean;
   hydrationFailed: boolean;
   hydrationError: string | null;
   retryHydration(): void;
@@ -483,6 +484,7 @@ export function useRoomSurfaceSession({
     heartbeatPresences,
     presenceNow,
     setPresenceNow,
+    hasAuthoritativeRead: readStamp >= 0 || hydrationFailed,
     hydrationFailed,
     hydrationError,
     retryHydration,

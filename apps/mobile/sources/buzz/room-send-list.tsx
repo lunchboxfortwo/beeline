@@ -1,5 +1,5 @@
 import React, { forwardRef, memo, useCallback, useImperativeHandle, useRef, useState } from 'react';
-import { Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
+import { View, Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
 import { useStore } from 'zustand';
@@ -31,8 +31,6 @@ type ListScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
 
 type RenderItemFn = (info: {
   item: ChatDisplayMessage;
-  index: number;
-  separators: { highlight(): void; unhighlight(): void; updateProps(): void };
 }) => React.ReactElement | null;
 
 type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableItemsChanged' | 'onScroll'> & {
@@ -42,32 +40,33 @@ type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableIte
   landing?: TranscriptLanding | null;
   keyboardOffset?: number;
   keyboardPinThreshold?: number;
+  onHostShrink?: () => void;
+  isLandingHeld?: () => boolean;
+  onIntrinsicHeightChange?: (height: number) => void;
   onVisibleHeightChange?: (height: number) => void;
   onScroll?: (event: ListScrollEvent) => void;
   onViewableItemsChanged?: (info: { viewableItems: ViewToken<ChatDisplayMessage>[]; changed: ViewToken<ChatDisplayMessage>[] }) => void;
 };
 
-const separators = { highlight() {}, unhighlight() {}, updateProps() {} };
-
-export const TranscriptCell = memo(function TranscriptCell({ store, rowId, renderItem, index = 0 }: {
-  store: RoomTranscriptStore; rowId: string; renderItem: RenderItemFn; index?: number;
+export const TranscriptCell = memo(function TranscriptCell({ store, rowId, renderItem }: {
+  store: RoomTranscriptStore; rowId: string; renderItem: RenderItemFn;
 }) {
   const row = useStore(store, state => state.rowsById.get(rowId));
   return row ? <TranscriptRowIdentity.Provider value={rowId}>
-    {renderItem({ item: row, index, separators })}
+    {renderItem({ item: row })}
   </TranscriptRowIdentity.Provider> : null;
 });
 
 export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSendList({
   store, renderItem, headAligned = false, keyboardOffset, keyboardPinThreshold = 24,
   landing, contentContainerStyle, onScroll, onViewableItemsChanged, onVisibleHeightChange,
-  onLayout, onContentSizeChange, ...props
+  onLayout, onContentSizeChange, onIntrinsicHeightChange, onHostShrink, isLandingHeld, ListFooterComponent, ...props
 }, ref) {
   const list = useRef<FlashListRef<string>>(null);
   const ids = useStore(store, state => state.orderedIds);
-  const { container, isHeadAligned } = normalizeContentContainerStyle(contentContainerStyle, headAligned);
-  const [viewport, setViewport] = useState({ height: 0, bottomInset: 0 });
-  const [readingHistory, setReadingHistory] = useState(false);
+  const { container, isHeadAligned, tailPad } = normalizeContentContainerStyle(contentContainerStyle, headAligned, !ids.length);
+  const [footerHeight, setFooterHeight] = useState(0);
+  const trailingOffset = tailPad + (ListFooterComponent ? footerHeight : 0);
   const hostHeight = useRef(0);
   const inset = useRef(0);
   const offset = useRef(0);
@@ -76,47 +75,65 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const callbacks = useRef({ onViewableItemsChanged, onVisibleHeightChange });
   callbacks.current = { onViewableItemsChanged, onVisibleHeightChange };
 
+  const target = landing?.kind === 'message' ? ids.indexOf(store.key(landing.id)) : -1;
+  const bottomAligned = landing !== null && ids.length > 0 && !isHeadAligned && target < 0;
   const publishVisible = useCallback(() => {
-    const next = new Map<string, ViewToken<ChatDisplayMessage>>();
+    const previous = visible.current;
     const top = offset.current;
     const bottom = top + hostHeight.current - inset.current;
-    const first = list.current?.getFirstItemOffset() ?? 0;
+    const clipped = inset.current > 0 && Platform.OS !== 'web';
+    const first = clipped && list.current ? list.current.getFirstItemOffset() + list.current.getAdjustmentMargin() : 0;
+    const rows = store.getState().rowsById;
+    let count = 0;
+    let changedBounds = false;
+    const inViewport = (token: ViewToken<string>) => {
+      if (!rows.has(token.item)) return false;
+      if (!clipped) return true;
+      const box = token.index == null ? undefined : list.current?.getLayout(token.index);
+      return box && first + box.y < bottom && first + box.y + box.height > top;
+    };
     for (const token of candidates.current) {
-      const row = store.getState().rowsById.get(token.item);
-      if (!row) continue;
-      if (Platform.OS !== 'web') {
-        const box = token.index == null ? undefined : list.current?.getLayout(token.index);
-        if (!box || first + box.y >= bottom || first + box.y + box.height <= top) continue;
-      }
-      next.set(token.key, { ...token, item: row });
+      if (!inViewport(token)) continue;
+      count++;
+      const prior = previous.get(token.key);
+      const row = rows.get(token.item)!;
+      if (!prior || (prior.item !== row && !(row.isAgentDraft || row.isAgentLiveTurn || row.isAgentActivity))) changedBounds = true;
     }
-    const changed = [...next.values()].filter(token => visible.current.get(token.key)?.item !== token.item);
-    for (const [key, token] of visible.current) if (!next.has(key)) changed.push({ ...token, isViewable: false });
+    if (!changedBounds && count === previous.size) return;
+    const next = new Map<string, ViewToken<ChatDisplayMessage>>();
+    const changed: ViewToken<ChatDisplayMessage>[] = [];
+    for (const token of candidates.current) {
+      if (!inViewport(token)) continue;
+      const current = { ...token, item: rows.get(token.item)! };
+      next.set(token.key, current);
+      if (previous.get(token.key)?.item !== current.item) changed.push(current);
+    }
+    for (const [key, token] of previous) if (!next.has(key)) changed.push({ ...token, isViewable: false });
     visible.current = next;
-    if (changed.length) callbacks.current.onViewableItemsChanged?.({ viewableItems: [...next.values()], changed });
+    callbacks.current.onViewableItemsChanged?.({ viewableItems: [...next.values()], changed });
   }, [store]);
 
   const measure = () => {
-    const bottomInset = inset.current;
-    const height = Math.max(0, hostHeight.current - bottomInset);
-    setViewport(previous => previous.height === height && previous.bottomInset === bottomInset
-      ? previous : { height, bottomInset });
+    const height = Math.max(0, hostHeight.current - inset.current);
     callbacks.current.onVisibleHeightChange?.(height);
     publishVisible();
   };
   useImperativeHandle(ref, () => ({
     computeVisibleIndices: () => list.current?.computeVisibleIndices() ?? { startIndex: -1, endIndex: -1 },
     scrollToOffset: params => list.current?.scrollToOffset(params),
-    scrollToIndex: async params => { await list.current?.scrollToIndex(params); },
+    scrollToIndex: async params => {
+      // FlashList adds viewOffset to the chronological scroll coordinate.
+      const viewOffset = (params.viewOffset ?? 0) + inset.current * (params.viewPosition ?? 0);
+      await list.current?.scrollToIndex(viewOffset ? { ...params, viewOffset } : params);
+    },
     scrollToEnd: async params => { await list.current?.scrollToEnd(params); },
   }), []);
   const viewabilityChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken<string>[] }) => {
     candidates.current = viewableItems;
     publishVisible();
   }, [publishVisible]);
-  const render = useCallback(({ item, index }: { item: string; index: number }) =>
-    <TranscriptCell store={store} rowId={item} index={index} renderItem={renderItem} />, [renderItem, store]);
-  const target = landing?.kind === 'message' ? ids.indexOf(store.key(landing.id)) : -1;
+  const render = useCallback(({ item }: { item: string }) =>
+    <TranscriptCell store={store} rowId={item} renderItem={renderItem} />, [renderItem, store]);
 
   return <ContainedList
     {...props}
@@ -131,17 +148,22 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       return row ? transcriptItemType(row) : 'prose';
     }}
     renderItem={render}
-    initialScrollIndex={target >= 0 ? target : isHeadAligned && ids.length ? ids.length - 1 : undefined}
+    initialScrollIndex={target >= 0 ? target : landing !== null && isHeadAligned && ids.length ? ids.length - 1 : undefined}
     maintainVisibleContentPosition={{
-      startRenderingFromBottom: ids.length > 0 && !isHeadAligned && target < 0,
-      autoscrollToBottomThreshold: viewport.height > 0 ? Math.min(1, keyboardPinThreshold / viewport.height) : 0,
-      autoscrollBottomInset: viewport.bottomInset,
+      startRenderingFromBottom: bottomAligned,
+      trailingOffset,
+      get autoscrollToBottomThreshold() {
+        if (landing === null || isLandingHeld?.()) return -1;
+        const height = hostHeight.current - inset.current;
+        return height > 0 ? Math.min(1, keyboardPinThreshold / height) : 0;
+      },
+      get autoscrollBottomInset() { return inset.current; },
       animateAutoScrollToBottom: false,
     }}
     {...(Platform.OS !== 'web' && {
       renderScrollComponent: KeyboardChatScrollView,
       ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView }),
-      keyboardLiftBehavior: readingHistory ? 'never' : 'whenAtEnd',
+      keyboardLiftBehavior: 'whenAtEnd',
       inverted: false, offset: keyboardOffset,
       onContentInsetChange: (value: { bottom: number }) => {
         inset.current = value.bottom;
@@ -149,11 +171,15 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       },
     })}
     onLayout={(event: Parameters<NonNullable<Props['onLayout']>>[0]) => {
-      hostHeight.current = event.nativeEvent.layout.height;
+      const height = event.nativeEvent.layout.height;
+      const shrink = hostHeight.current > height;
+      hostHeight.current = height;
+      if (shrink) onHostShrink?.();
       measure();
       onLayout?.(event);
     }}
     onContentSizeChange={(width: number, height: number) => {
+      onIntrinsicHeightChange?.(height - (list.current?.getAdjustmentMargin() ?? 0));
       onContentSizeChange?.(width, height);
     }}
     onScroll={(event: ListScrollEvent) => {
@@ -164,10 +190,12 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       }
       offset.current = native.contentOffset.y;
       const height = Math.max(0, native.layoutMeasurement.height - inset.current);
-      setReadingHistory(native.contentSize.height - height - offset.current > keyboardPinThreshold);
       onScroll?.({ ...event, nativeEvent: { ...native, layoutMeasurement: { ...native.layoutMeasurement, height } } });
-      publishVisible();
+      if (inset.current) publishVisible();
     }}
+    ListFooterComponent={ListFooterComponent ? <View onLayout={event => setFooterHeight(event.nativeEvent.layout.height)}>
+      {typeof ListFooterComponent === 'function' ? <ListFooterComponent /> : ListFooterComponent}
+    </View> : null}
     onViewableItemsChanged={viewabilityChanged}
   />;
 });

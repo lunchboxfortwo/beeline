@@ -11,7 +11,13 @@ export function TranscriptReference({ children, viewer = false, onPress, accessi
 }) {
   const previewProps = { v: "code", color: "secondary", numberOfLines: 1, flexShrink: 1, minWidth: 0 } as const;
   return <YStack minWidth={0} marginBottom="1" testID={testID}
-    {...(onPress && { accessibilityRole: 'button' as const, accessibilityLabel, onPress, cursor: 'pointer' as const })}>
+    {...(onPress && {
+      accessibilityRole: 'button' as const, accessibilityLabel, hitSlop: 6, cursor: 'pointer' as const,
+      onPress: (event: { stopPropagation(): void }) => {
+        event.stopPropagation();
+        onPress();
+      },
+    })}>
     {viewer ? <XStack alignItems="center" gap="1" minWidth={0}>
       <Inked color="needsYou" glyph={ConversationGlyph} size={14} />
       <T {...previewProps}>{children}</T>

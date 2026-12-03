@@ -22,8 +22,12 @@ function isProvisional(
  * have moved away from their chronological position: merge them back by the
  * server's (created_at, id) order for read marks, without moving their UI.
  */
+type Boundary = { id: string; orderAtMs: number; hostId: string };
+const cachedBoundaries = new WeakMap<readonly ChatDisplayMessage[], Boundary[]>();
+
 export function readBoundaries(chronological: readonly ChatDisplayMessage[]) {
-  type Boundary = { id: string; orderAtMs: number; hostId: string };
+  const cached = cachedBoundaries.get(chronological);
+  if (cached) return cached;
   const rows: Boundary[] = [];
   const markers: Boundary[] = [];
   for (const message of chronological) {
@@ -48,6 +52,7 @@ export function readBoundaries(chronological: readonly ChatDisplayMessage[]) {
     boundaries.push(boundary);
   }
   while (nextMarker < markers.length) appendMarker();
+  cachedBoundaries.set(chronological, boundaries);
   return boundaries;
 }
 

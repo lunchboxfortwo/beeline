@@ -87,7 +87,7 @@ export function useChatWindowOwner({
     decodedId, isCorner, isArchived, isDirectMessage, isDesktop,
     roomSurface, roomClient, cacheViewerPubkey, userPubkey, viewerPubkey, parentChannelId,
     roomRepository, outbox, readRoom, resolvedChannelName,
-    messageAnchorId, notificationMessageId, notificationResponseId, notificationTarget,
+    messageAnchorId, notificationMessageId, notificationResponseId,
     advanceReadCursor, isFocused,
   } = room;
   const desktopTranscript = Platform.OS === 'web';
@@ -262,7 +262,7 @@ export function useChatWindowOwner({
     [hasCornerBrief, decodedId, isDesktop],
   );
 
-  const recordedWorkItem = useRecordedWorkItem(roomSurface?.room.workspaceId, notificationMessageId ?? notificationTarget);
+  const recordedWorkItem = useRecordedWorkItem(roomSurface?.room.workspaceId, notificationMessageId);
   const cornersRecord = useRoomCornerRecord(isCorner ? parentChannelId : undefined);
   const openingCornerRow = cornersRecord ? findRoomCornerRow(cornersRecord, decodedId) : undefined;
   const openingCornerSummary = cornersRecord?.summary?.openCorners.find((c) => c.id === decodedId);
@@ -448,14 +448,13 @@ export function useChatWindowOwner({
       messageAnchorId,
       notificationMessageId,
       notificationResponseId,
-      notificationTarget,
-      hydrationFailed: room.transcriptHydrationFailed,
       jumpToTranscriptMessage: store.jumpTo,
       finishTargetJump,
       endTranscriptJump: store.endJump,
       raiseSourceLandingFlash,
     },
     history: {
+      hasAuthoritativeRead: room.hasAuthoritativeRead,
       transcriptFillStatus: store.fillStatus,
       historyRevision: store.pageRevision,
       roomClient,

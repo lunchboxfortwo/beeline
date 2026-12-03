@@ -23,7 +23,7 @@ type Props = {
   handleDesktopScroll: (event: { currentTarget: HTMLElement; }) => void;
   scrollController: TranscriptScrollController<ChatDisplayMessage>;
   setDesktopContentNode: (node: HTMLElement | null) => void;
-  transcriptMessages: ChatDisplayMessage[];
+  hasTranscriptMessages: boolean;
   emptyLedger: ReactElement | null;
   transcriptHistoryLine: ReactNode;
   getDesktopRowRefCallback: (id: string) => (node: HTMLElement | null) => void;
@@ -81,7 +81,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   handleDesktopScroll,
   scrollController,
   setDesktopContentNode,
-  transcriptMessages,
+  hasTranscriptMessages,
   emptyLedger,
   transcriptHistoryLine,
   getDesktopRowRefCallback,
@@ -192,7 +192,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   >
                     {leadBlock}
                     {emptyLedger}
-                    {transcriptMessages.length > 0 && (
+                    {hasTranscriptMessages && (
                       <>
                         {transcriptHistoryLine}
                         <DesktopRows followDesktopTail={followDesktopTail} transcriptStore={transcriptStore} renderItem={renderItem} getDesktopRowRefCallback={getDesktopRowRefCallback} />
@@ -217,6 +217,9 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   headAligned={Boolean(leadBlock)}
                   store={transcriptStore}
                   landing={landing}
+                  onHostShrink={scrollController.followNow}
+                  isLandingHeld={() => scrollController.isLanding() || scrollController.isHoldingLanding()}
+                  onIntrinsicHeightChange={phoneUnderfill?.observeContentHeight}
                   testID="chat-messages"
                   ref={flatListRef}
                   keyboardShouldPersistTaps="handled"
@@ -291,15 +294,14 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                     : {})}
                   onVisibleHeightChange={(height: number) => {
                     phoneListHeightRef.current = height;
-                    phoneUnderfill.observeListHeight(height);
                   }}
-                  onLayout={() => {
+                  onLayout={(event) => {
+                    phoneUnderfill.observeListHeight(event.nativeEvent.layout.height);
                     if (scrollController.isLanding() || scrollController.isHoldingLanding()) scrollController.observeLayout();
                   }}
                   onContentSizeChange={(_width, height) => {
                     if (phoneContentHeightRef) phoneContentHeightRef.current = height;
                     transcriptPositions.observeContentSize(height);
-                    phoneUnderfill.observeContentHeight(height);
                     scrollController.observeLayout();
                   }}
                   renderItem={renderItem}
@@ -309,11 +311,11 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
                   // Visual head slot (rendered at the top of the chronological FlashList
                   // across both empty and populated states so `leadBlock` never remounts).
                   ListHeaderComponent={
-                    leadBlock || transcriptHistoryLine || (transcriptMessages.length > 0 && emptyLedger) ? (
+                    leadBlock || transcriptHistoryLine || (hasTranscriptMessages && emptyLedger) ? (
                       <>
                         {leadBlock}
                         {transcriptHistoryLine}
-                        {transcriptMessages.length > 0 && emptyLedger}
+                        {hasTranscriptMessages && emptyLedger}
                       </>
                     ) : null
                   }

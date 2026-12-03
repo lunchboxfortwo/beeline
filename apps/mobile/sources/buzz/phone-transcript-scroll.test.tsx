@@ -36,6 +36,7 @@ vi.mock('@shopify/flash-list', async () => {
       scrollToIndex: flashMock.scrollToIndex,
       getNativeScrollRef: () => ({ scrollTo: vi.fn() }),
       getLayout: (index: number) => flashMock.layouts.get(index),
+      getAdjustmentMargin: () => 0,
       getFirstItemOffset: () => flashMock.firstItemOffset,
       getWindowSize: () => ({ width: 390, height: flashMock.windowHeight }),
       getChildContainerDimensions: () => ({ width: 390, height: flashMock.childHeight }),
@@ -104,6 +105,7 @@ it('preserves the opening landing target across mount reset on a cached phone op
         jumpToTranscriptMessage: noop,
       },
       history: {
+        hasAuthoritativeRead: true,
         roomClient: null,
         cacheViewerPubkey: 'reader',
         roomSurface: { room: { id: roomId } },
@@ -116,6 +118,7 @@ it('preserves the opening landing target across mount reset on a cached phone op
         ref={phone.flatListRef}
         store={store}
         landing={phone.landing}
+        onHostShrink={phone.controller.followNow}
         renderItem={() => null}
       />
     );
@@ -130,6 +133,16 @@ it('preserves the opening landing target across mount reset on a cached phone op
   expect(list.props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(true);
   act(() => list.props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
   expect(flashMock.scrollToOffset).not.toHaveBeenCalled();
+  flashMock.scrollToEnd.mockClear();
+  act(() => list.props.onLayout({ nativeEvent: { layout: { height: 520 } } }));
+  expect(flashMock.scrollToEnd).toHaveBeenCalledOnce();
+  act(() => phone.observePhoneTailOffset(100));
+  act(() => list.props.onLayout({ nativeEvent: { layout: { height: 450 } } }));
+  expect(flashMock.scrollToEnd).toHaveBeenCalledOnce();
+  act(() => list.props.onContentInsetChange({ bottom: 180 }));
+  void phone.flatListRef.current!.scrollToIndex({ index: 2, viewPosition: 0.5 });
+  expect(flashMock.scrollToIndex).toHaveBeenCalledWith({ index: 2, viewPosition: 0.5, viewOffset: 90 });
+  flashMock.scrollToEnd.mockClear();
 
   phone.controller.request({ kind: 'newest', untilRowId: 'sending' });
   const next = [...rows, msg('sending')];

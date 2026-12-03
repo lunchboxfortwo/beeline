@@ -14,7 +14,9 @@ vi.mock('lucide-react-native', async () =>
   (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts(),
 );
 vi.mock('react-native', () => ({
+  StyleSheet: { flatten: (style: unknown) => style },
   Platform: { OS: 'ios' },
+  AppState: { addEventListener: () => ({ remove() {} }) },
   AccessibilityInfo: { announceForAccessibility: vi.fn() },
 }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
@@ -112,24 +114,8 @@ vi.mock('./chat-surface-values', () => ({
   knownAgentPubkeysFor: () => new Set(),
 }));
 
-const draftState = vi.hoisted(() => ({ value: '' }));
-vi.mock('@/buzz/use-text-draft', () => ({
-  useTextDraftHandle: () => {
-    const listeners = new Set<() => void>();
-    const draft = {
-      get value() { return draftState.value; },
-      hasEdits: false,
-      set: (v: string) => { draftState.value = v; listeners.forEach((l) => l()); },
-      subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l); },
-      captureMessage: () => () => true,
-    };
-    const set = (update: string | ((prev: string) => string)) => {
-      draftState.value = typeof update === 'function' ? update(draftState.value) : update;
-      listeners.forEach((l) => l());
-    };
-    return [set, draft];
-  },
-}));
+import { resetClientState } from '@/sync/client-reset';
+import * as DocumentPicker from 'expo-document-picker';
 
 import { EmptyLedgerState } from '@/components/buzz/EmptyLedgerState';
 import { useChatComposerOwner } from './useChatComposerOwner';
@@ -234,7 +220,7 @@ function makeOwners({
 it.each([0, 1])(
   'shows no empty-chat copy until the roster resolves with %s agents',
   async (agentCount) => {
-    draftState.value = '';
+    resetClientState();
     const connect = vi.fn();
     function Chat({ loaded, roster }: { loaded: boolean; roster: boolean }) {
       const surface = loaded
@@ -295,7 +281,7 @@ it.each([
   ['starter-ask-agent', '@ruby Help me turn this idea into a plan: '],
   ['starter-open-corner', '@ruby Open a thread to '],
 ])('records %s only when its fill succeeds', (testID, expected) => {
-  draftState.value = '';
+  resetClientState();
   let composer!: ReturnType<typeof useChatComposerOwner>;
   function Header() {
     composer = useChatComposerOwner(
@@ -370,5 +356,33 @@ it('streams through the composer and native list without rendering a sibling cel
   expect(calls).toEqual(['draft']);
   expect(vi.mocked(renderTranscriptMessage).mock.calls.map(([row]) => row.id)).toEqual(['draft']);
   expect(tree.root.findAllByType('message-row').map((node: any) => node.children[0])).toEqual(['Kept', 'Streamed']);
+  act(() => tree.unmount());
+});
+
+it('reopens a room with its drafted text, reply and picked document', async () => {
+  const owners = makeOwners({ roomSurface: null, workspaceRoster: null });
+  let composer!: ReturnType<typeof useChatComposerOwner>;
+  function Chat({ id }: { id: string }) {
+    composer = useChatComposerOwner({ ...owners, room: { ...owners.room, decodedId: id } });
+    return null;
+  }
+  const reply = { messageId: 'original', authorName: 'Ada', isAgent: false, preview: 'Context' };
+  const file = { name: 'photo.png', uri: 'file:///photo.png', mimeType: 'image/png', size: 120 };
+  vi.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({ canceled: false, assets: [{ ...file, lastModified: 0 }] });
+  let tree!: ReturnType<typeof create>;
+  await act(async () => { tree = create(<Chat key="first" id="quoted" />); });
+  await act(async () => {
+    composer.setInputText('My reply');
+    composer.setReplyTarget(reply);
+    await composer.pickDocument();
+  });
+  await act(async () => tree.update(<Chat key="away" id="another" />));
+  expect(composer.replyTarget).toBeNull();
+  expect(composer.pendingAttachments).toEqual([]);
+  resetClientState(); // Reopen from storage, including when the warm cache was evicted.
+  await act(async () => tree.update(<Chat key="return" id="quoted" />));
+  expect(composer.inputTextRef.current).toBe('My reply');
+  expect(composer.replyTarget).toEqual(reply);
+  expect(composer.pendingAttachments).toEqual([{ ...file, source: 'file' }]);
   act(() => tree.unmount());
 });

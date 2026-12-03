@@ -101,6 +101,7 @@ it.each([
         raiseSourceLandingFlash: noop,
       },
       history: {
+        hasAuthoritativeRead: true,
         transcriptFillStatus: 'idle',
         loadLatestTranscriptMessages: noop,
         loadOlderTranscriptMessages: noop,

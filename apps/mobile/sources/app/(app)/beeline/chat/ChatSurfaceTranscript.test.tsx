@@ -170,7 +170,7 @@ it('opens an unread room at the tail', () => {
       <ChatSurfaceTranscript
         {...({
           desktopTranscript: false,
-          transcriptMessages: messages,
+          hasTranscriptMessages: messages.length > 0,
           scrollController: controller,
           starPrompt: { prompt: null },
           phoneContentHeightRef: { current: 1800 },
@@ -200,7 +200,7 @@ it.each(['onWheel', 'onTouchMove'])('pages older history after a narrow web %s g
     const loadOlder = vi.fn();
     const userScrolled = vi.fn();
     const props = {
-      desktopTranscript: false, transcriptMessages: [],
+      desktopTranscript: false, hasTranscriptMessages: false,
       scrollController: { userScrolled }, starPrompt: { prompt: null },
       allowOlderHistoryRef,
       loadOlderTranscriptIfReaderAsked: () => { if (allowOlderHistoryRef.current) loadOlder(); },
@@ -219,7 +219,7 @@ it.each(['onWheel', 'onTouchMove'])('pages older history after a narrow web %s g
 });
 
 it('anchors a short thread at the head instead of leaving blank space above them', () => {
-  const props = { desktopTranscript: false, leadBlock: <header>Thread</header>, transcriptMessages: [{ id: 'one', text: 'one', timestamp: 1, isUser: false }], scrollController: {}, starPrompt: { prompt: null }, renderItem: () => null } as unknown as Props;
+  const props = { desktopTranscript: false, leadBlock: <header>Thread</header>, hasTranscriptMessages: true, scrollController: {}, starPrompt: { prompt: null }, renderItem: () => null } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
@@ -228,7 +228,7 @@ it('anchors a short thread at the head instead of leaving blank space above them
 
 it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHeaderComponent across 0 -> 1 -> 2 messages', () => {
   const props = {
-    desktopTranscript: false, leadBlock: <header>Thread</header>, transcriptMessages: [],
+    desktopTranscript: false, leadBlock: <header>Thread</header>, hasTranscriptMessages: false,
     scrollController: {}, starPrompt: { prompt: null },
     emptyLedger: <aside>Start this thread</aside>, renderItem: () => null,
   } as unknown as Props;
@@ -238,17 +238,12 @@ it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHe
   expect(empty.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(empty.headAligned).toBe(true);
   expect(empty.ListHeaderComponent).toBeTruthy();
-  act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={[
-    { id: 'one', text: 'one', timestamp: 1, isUser: false },
-  ]} />));
+  act(() => renderer.update(<ChatSurfaceTranscript {...props} hasTranscriptMessages />));
   const one = renderer.root.findByType('RoomSendList').props;
   expect(one.inverted).toBeUndefined();
   expect(one.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
   expect(one.headAligned).toBe(true);
-  act(() => renderer.update(<ChatSurfaceTranscript {...props} transcriptMessages={[
-    { id: 'one', text: 'one', timestamp: 1, isUser: false },
-    { id: 'two', text: 'two', timestamp: 2, isUser: false },
-  ]} />));
+  act(() => renderer.update(<ChatSurfaceTranscript {...props} hasTranscriptMessages />));
   const two = renderer.root.findByType('RoomSendList').props;
   expect(two.inverted).toBeUndefined();
   expect(two.top).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
@@ -263,7 +258,7 @@ it('releases a held desktop landing on keyboard scroll keys and ignores non-scro
   const userScrolled = vi.fn();
   const props = {
     desktopTranscript: true, transcriptStore: createRoomTranscriptStore(),
-    transcriptMessages: [{ id: 'one', text: 'one', timestamp: 1, isUser: false }],
+    hasTranscriptMessages: true,
     getDesktopRowRefCallback: () => undefined,
     scrollController: { userScrolled },
     starPrompt: { prompt: null },
@@ -289,7 +284,7 @@ it.each([0, 10])('recognizes only a desktop scrollbar press until mouseup (clien
     clientLeft, clientWidth: 100, scrollHeight: 800, clientHeight: 400,
     getBoundingClientRect: () => ({ left: 20 }), ownerDocument: { defaultView: owner },
   };
-  const props = { desktopTranscript: true, transcriptStore: createRoomTranscriptStore(), transcriptMessages: [], scrollController: controller,
+  const props = { desktopTranscript: true, transcriptStore: createRoomTranscriptStore(), hasTranscriptMessages: false, scrollController: controller,
     starPrompt: { prompt: null } } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   const press = (x: number) => renderer.root.findByType('DesktopScroll').props.onMouseDownCapture({
@@ -322,7 +317,7 @@ it('waits for first visibility and counts off-tail arrivals until the newest row
     return null;
   }
   act(() => { renderer = create(<Room arrived={false} />); });
-  act(() => control.observeTailPinned(false));
+  // At offset zero the list can report rows before emitting any scroll frame.
   expect(control.discVisible).toBe(false);
   act(() => control.observeVisibleMessages([old]));
   expect(control.discVisible).toBe(true);
