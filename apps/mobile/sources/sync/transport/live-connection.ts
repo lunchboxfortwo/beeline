@@ -1,4 +1,4 @@
-import { parseLiveFrame, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
+import { parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
 import type { DiagnosticStep } from '@beeline/api-contract/diagnostics';
 import {
   PHONE_READ_OPERATIONS,
@@ -556,7 +556,7 @@ export class LiveConnection {
           if (reply.t === 'res' && typeof reply.id === 'string') {
             const pending = this.requests.get(reply.id);
             if (pending && pending.socket === socket) {
-              pending.onReceived?.(receivedAt);
+              pending.onReceived?.(receivedAt, wireFirstByte(event, receivedAt));
               this.settle(pending, reply, token);
             }
             return;

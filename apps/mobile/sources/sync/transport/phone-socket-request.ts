@@ -1,5 +1,14 @@
+export type SocketReceipt = (receivedAt: number, firstByteAt?: number) => void;
+
+/** An instrumented native socket may attach its own performance-clock timestamp.
+ * MessageEvent.timeStamp describes event creation and cannot establish wire arrival. */
+export function wireFirstByte(event: MessageEvent, receivedAt: number): number | undefined {
+  const at = 'wireFirstByteAt' in event ? event.wireFirstByteAt : undefined;
+  return typeof at === 'number' && Number.isFinite(at) && at >= 0 && at <= receivedAt ? at : undefined;
+}
+
 export type RequestOptions = {
-  onReceived?: (time: number) => void;
+  onReceived?: SocketReceipt;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Internal confirming read: the one replacement must never retry itself. */
@@ -10,7 +19,7 @@ export type RequestOptions = {
   recoverSilentSocket?: true;
 };
 export type PendingRequest = {
-  onReceived?: (time: number) => void;
+  onReceived?: SocketReceipt;
   operation: string;
   roomId?: string;
   frame: string;

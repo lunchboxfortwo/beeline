@@ -150,7 +150,7 @@ attribute concurrent actions.
 
 For a per-device Room verdict, run `analyze.mjs --room-open-matrix --check --input samples.ndjson` on joined device samples. It requires (20) samples per cohort for retained focus, RAM hit, disk-only hit, cold and rapid revisit. Keep device and platform runs separate. A missing cohort fails completeness. Evidence must come from the corresponding cache setup. A generic warm visit cannot distinguish RAM and disk. The cold budget is p95 under (150 ms). Warm samples require next-frame completion and zero full reads throughout the sample window.
 
-Room reads on WebSocket record entry to the message callback before parsing and a separate mark after the typed reply passes validation. WebSocket exposes whole messages. Network first-byte time is unavailable from this callback. The JS readiness mark is diagnostic only.
+Room reads on WebSocket record entry to the message callback before parsing and a separate mark after the typed reply passes validation. WebSocket exposes whole messages. A native harness with a measured first-byte time can attach `wireFirstByteAt` to the local message event using the same monotonic clock as `performance.now()`. The trace omits the first-byte mark on standard sockets. The JS readiness mark is diagnostic only.
 
 Historical HTTP captures used the following timing contract.
 

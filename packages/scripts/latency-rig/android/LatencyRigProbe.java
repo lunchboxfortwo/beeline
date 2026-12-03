@@ -52,6 +52,9 @@ public final class LatencyRigProbe {
     if (!complete(view, p)) return;
     p.submitted = true;
     view.getViewTreeObserver().registerFrameCommitCallback(() -> {
+      synchronized (LatencyRigProbe.class) {
+        if (pending != p) return;
+      }
       long paintMs = p.startMs + (SystemClock.elapsedRealtimeNanos() - p.startNanos) / 1000000;
       try {
         JSONObject mark = new JSONObject();

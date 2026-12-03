@@ -193,8 +193,8 @@ export function summarize(samples, routes = [], interactions = [], arrivalCases 
     .filter((path) => !rows.some((row) => row.kind === 'route' && row.name === path));
   const missingRouteVariants = routes.flatMap((route) => (route.variants ?? ['cold', 'warm']).filter((variant) =>
     !rows.some((row) => row.kind === 'route' && row.name === route.path && row.variant === variant))
-    .map((variant) => ({ path: route.path, variant, coldHttpMax: route.coldHttpMax,
-      coldDepthMax: route.coldDepthMax })));
+    .map((variant) => ({ path: route.path, variant, coldHttpMax: route.coldHttpMax ?? 1,
+      coldDepthMax: route.coldDepthMax ?? 1 })));
   const missingInteractions = interactions.filter((name) =>
     !rows.some((row) => row.kind === 'tap' && row.name === name));
   const missingArrivalCases = arrivalCases.filter((item) => !rows.some((row) =>
@@ -232,6 +232,15 @@ export function markdown(report, metadata = {}) {
   for (const row of report.rows) lines.push(
     `| ${row.kind} | ${row.name} | ${row.variant} | ${row.samples} | ${ms(row.p50Ms)} | ${ms(row.p95Ms)} | ${ms(row.p99Ms)} | ${row.nextFrame ? 'next frame' : `<${row.budgetMs} ms ${row.timingPercentile ?? 'p95'}`} | ${row.maxPrepaintRequestCount ?? row.maxPrepaintHttpCount}/${row.maxPrepaintRequestDepth ?? row.maxPrepaintHttpDepth} (≤${row.maxRequests}/≤${row.maxDepth}) | ${row.maxWsFrames}/${row.maxWsMessages} | ${row.maxHttpBytes + row.maxWsBytes} | ${row.maxSqlStatements}/${row.maxSqlDepth}/${row.maxSqlPoolWaitMs} ms | ${row.timingPass && row.requestPass ? 'PASS' : 'FAIL'} |`,
   );
+  for (const route of report.missingRouteVariants) {
+    const budget = route.path !== roomRoute ? '<450 ms' : route.variant === 'cold' ? '<150 ms p95' : 'next frame';
+    lines.push(`| route | ${route.path} | ${route.variant} | 0 | — | — | — | ${budget} | ${route.variant === 'cold' ? `≤${route.coldHttpMax}/≤${route.coldDepthMax}` : '0/0'} | — | — | — | UNMEASURED |`);
+  }
+  for (const name of report.missingInteractions) {
+    const requests = name === 'open-corner' ? '≤1 prepaint covering read'
+      : ['switch-tabs', 'open-composer'].includes(name) ? '0 requests' : '1 write, 0 follow-up GET';
+    lines.push(`| tap | ${name} | — | 0 | — | — | — | <150 ms ${TIMED_TAPS.includes(name) ? 'p50' : 'p95'} | ${requests} | — | — | — | UNMEASURED |`);
+  }
   for (const row of report.rows.filter(row => row.name === roomRoute)) {
     lines.push('', `${row.variant} frame counts: ${row.frameCounts ? frameKinds.map(key => key + '=' + row.frameCounts[key]).join(', ') : 'unmeasured'}. Maximum full reads: ${row.maxFullReads}.`);
   }
@@ -239,13 +248,6 @@ export function markdown(report, metadata = {}) {
   if (censored.length) lines.push('',
     'Timeout values are five-second censoring caps, not observed paint times. Any timeout fails the verdict.',
     `Timed-out samples: ${censored.map((row) => `${row.variant}: ${row.timedOutSamples}/${row.samples}`).join(', ')}`);
-  for (const route of report.missingRouteVariants)
-    lines.push(`| route | ${route.path} | ${route.variant} | 0 | — | — | — | <450 ms | ${route.variant === 'cold' ? `≤${route.coldHttpMax}/≤${route.coldDepthMax}` : '0/0'} | — | — | — | UNMEASURED |`);
-  for (const name of report.missingInteractions) {
-    const requests = name === 'open-corner' ? '≤1 prepaint covering read'
-      : ['switch-tabs', 'open-composer'].includes(name) ? '0 requests' : '1 write, 0 follow-up GET';
-    lines.push(`| tap | ${name} | — | 0 | — | — | — | <150 ms ${TIMED_TAPS.includes(name) ? 'p50' : 'p95'} | ${requests} | — | — | — | UNMEASURED |`);
-  }
   if (report.missingRouteVariants.length) lines.push('',
     `Unmeasured route variants: ${report.missingRouteVariants.map((item) => `${item.path} (${item.variant})`).join(', ')}`);
   if (report.missingInteractions.length) lines.push('',

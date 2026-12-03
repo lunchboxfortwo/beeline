@@ -31,6 +31,7 @@ import {
 import type { Identity } from '@/auth/buzz-identity-storage';
 import { MONOLITH_REQUEST_TIMEOUT_MS } from '@/auth/monolith-session';
 import { currentRoomVisit, markRoomOpen, type RoomVisit } from '@/buzz/room-open-trace';
+import type { SocketReceipt } from './phone-socket-request';
 import { sharedLiveConnection } from './live-connection';
 import { PhoneSocketError, RoomViewHttpError } from './phone-socket-error';
 export { RoomViewHttpError };
@@ -128,7 +129,10 @@ export class RoomViewClient {
     signal?: AbortSignal,
     visit?: RoomVisit | null,
   ): Promise<T> {
-    const received = visit ? (time: number) => markRoomOpen(visit, 'socket-message-received', undefined, time) : undefined;
+    const received: SocketReceipt | undefined = visit ? (at, firstByteAt) => {
+      if (firstByteAt !== undefined) markRoomOpen(visit, 'socket-first-byte', undefined, firstByteAt);
+      markRoomOpen(visit, 'socket-message-received', undefined, at);
+    } : undefined;
     const value = await this.request(name, input, signal, received);
     const projected = guard(value);
     if (projected === null) throw new RoomViewHttpError(502, 'invalid_surface_response');
@@ -140,7 +144,7 @@ export class RoomViewClient {
     name: Name,
     input: PhoneOperationMap[Name]['input'],
     signal?: AbortSignal,
-    onReceived?: (time: number) => void,
+    onReceived?: SocketReceipt,
   ): Promise<PhoneOperationMap[Name]['output']> {
     try {
       const result = await sharedLiveConnection().request(name, input, {
