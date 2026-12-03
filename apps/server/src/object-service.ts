@@ -13,7 +13,7 @@
  * the existing row and restart its TTL window. A storage-less server (no S3
  * env) refuses every write with a clear error.
  */
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type {
   CreateUploadInput,
   CreateUploadResult,
@@ -21,7 +21,6 @@ import type {
   FinalizeUploadResult,
 } from '@beeline/api-contract/daemon';
 import {
-  ARTIFACT_EXTENSIONS_BY_MIME,
   ARTIFACT_MAXIMUM_BYTES,
   ARTIFACT_MIME_TYPES,
   type ArtifactMimeType,
@@ -32,55 +31,15 @@ import { ARTIFACT_TTL_HOURS, mediaTtlHours } from './media-ttl.js';
 import type { ObjectStorage } from './object-storage.js';
 import { RUNNABLE_MIME } from './runnable-artifact.js';
 import { artifactByteMetadata } from './artifact-byte-metadata.js';
+import {
+  contentDisposition,
+  mediaLinkKey,
+  signMediaLinkToken,
+  verifyMediaLinkToken,
+} from './media-link.js';
 import type { ObjectPreviewTrigger } from './object-preview-worker.js';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-
-/** Office types are not artifact types, but agents attach them as media. */
-const EXTRA_EXTENSIONS_BY_MIME: Readonly<Record<string, readonly string[]>> = {
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
-};
-
-function extensionsForMime(mime: string): readonly string[] {
-  return (
-    (ARTIFACT_EXTENSIONS_BY_MIME as Readonly<Record<string, readonly string[]>>)[mime] ??
-    EXTRA_EXTENSIONS_BY_MIME[mime] ??
-    []
-  );
-}
-
-/** RFC 5987 value encoding: encodeURIComponent leaves `'()*` and `!`, which are not attr-chars. */
-function encodeRfc5987(value: string): string {
-  return encodeURIComponent(value).replace(
-    /['()*!]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-}
-
-/**
- * The `Content-Disposition` for opening an object. A header value must be
- * plain ASCII, so `filename=` carries a safe ASCII name and `filename*` carries
- * the real UTF-8 title. When the title has no extension for its type, the
- * first known extension is added so the saved file opens on the device.
- */
-export function contentDisposition(title: string | null, mime: string): string {
-  // Drop control characters (CR/LF included) so nothing can break the header.
-  const name = (title ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
-  const extensions = extensionsForMime(mime);
-  const existing = extensions.find((extension) => name.toLowerCase().endsWith(extension));
-  const stem = existing ? name.slice(0, -existing.length) : name;
-  const suffix = existing ? name.slice(-existing.length) : (extensions[0] ?? '');
-  const asciiStem = stem
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^A-Za-z0-9 ._-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^[.\s]+/, '');
-  const fullName = stem.trim() ? `${stem}${suffix}` : `download${suffix}`;
-  return `inline; filename="${asciiStem || 'download'}${suffix}"; filename*=UTF-8''${encodeRfc5987(fullName)}`;
-}
 
 /** Upload shape (a) — the mime types an artifact may carry. */
 export function isArtifactMimeType(mime: string): mime is ArtifactMimeType {
@@ -89,33 +48,6 @@ export function isArtifactMimeType(mime: string): mime is ArtifactMimeType {
 
 /** Seconds a minted open link stays valid — the same window the storage GET keeps. */
 export const MEDIA_LINK_EXPIRY_SECONDS = 600;
-
-/**
- * The HMAC key for open-link capability tokens. The storage credential is
- * already the secret that authorizes open-by-URL reads (every presigned GET is
- * derived from it), so it keys these tokens too unless an explicit
- * `MEDIA_LINK_SECRET` is set. Resolved per call so tests can pin it.
- */
-export function mediaLinkKey(env: NodeJS.ProcessEnv = process.env): Buffer | undefined {
-  const secret = env.MEDIA_LINK_SECRET ?? env.AWS_SECRET_ACCESS_KEY;
-  if (!secret) return undefined;
-  return createHash('sha256').update(`beeline-media-link-v1:${secret}`).digest();
-}
-
-function signMediaLinkToken(key: Buffer, mediaId: string, expires: number): string {
-  return createHmac('sha256', key).update(`beeline-media-link:${mediaId}:${expires}`).digest('hex');
-}
-
-function verifyMediaLinkToken(
-  key: Buffer,
-  mediaId: string,
-  expires: number,
-  token: string,
-): boolean {
-  const expected = Buffer.from(signMediaLinkToken(key, mediaId, expires), 'hex');
-  const presented = Buffer.from(token, 'hex');
-  return expected.length === presented.length && timingSafeEqual(expected, presented);
-}
 
 export interface UploadArtifactResult {
   objectId: string;
