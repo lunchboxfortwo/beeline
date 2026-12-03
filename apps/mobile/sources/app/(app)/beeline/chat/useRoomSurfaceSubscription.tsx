@@ -21,7 +21,6 @@ import {
   readRoomCoverageWatermark,
   roomTailNeedsCoverage,
   recordRoomCoverageWatermark,
-  selectRoomViewRecords,
 } from '@/buzz/room-store';
 import { seedOpeningPresences } from '@/buzz/room-live-state';
 import { purgeCutoff, roomStoreKey } from '@/buzz/room-fence';
@@ -43,8 +42,7 @@ import {
   roomViewHasMessage,
   useRoomDestinationReadState,
 } from './room-destination-read';
-
-const LIVE_CACHE_WRITE_DELAY_MS = 1_000;
+import { createRoomLiveCacheWriter } from './room-live-cache-writer';
 
 /**
  * Invalidations that change nothing this Room read shows, so they read
@@ -193,8 +191,6 @@ export function useRoomSurfaceSubscription({
     let openingReadTransportFailed = false;
     let reopenedChat = false;
     let pendingReadTraces: ReceivedLiveTrace[] = [];
-    let cacheAddress: ReturnType<typeof surfaceAddress> | undefined;
-    let cacheWriteTimer: ReturnType<typeof setTimeout> | undefined;
 
     const firstSession = !sessionStartedRef.current;
     const openingViewer = peekBuzzViewerContext();
@@ -298,35 +294,16 @@ export function useRoomSurfaceSubscription({
       setAgentPresences(presences);
       setPresenceNow(Date.now());
 
-      cacheAddress = surfaceAddress(relayUrl, identityPubkey, `/room/${channelId}`);
-
+      cacheWriter.setAddress(relayUrl, identityPubkey);
     };
 
-    // Live deltas reach disk too, so a cold open never paints a tail older
-    // than what this screen last showed. One write per burst of deltas.
-    const flushCacheWrite = () => {
-      if (!cacheWriteTimer) return;
-      clearTimeout(cacheWriteTimer);
-      cacheWriteTimer = undefined;
-      const view = reconciledViewRef.current;
-      if (cancelled || !view || !cacheAddress) return;
-      const persistable = selectRoomViewRecords(messageRecordScopeRef.current, view);
-      void mobileSurfaceCache.persist(cacheAddress, persistable, isRoomView);
-    };
-    const scheduleCacheWrite = () => {
-      if (!cacheAddress) return;
-      const view = reconciledViewRef.current;
-      if (view) mobileSurfaceCache.publish(cacheAddress, view, isRoomView, undefined, { metadataOnly: true });
-      if (cacheWriteTimer) return;
-      cacheWriteTimer = setTimeout(flushCacheWrite, LIVE_CACHE_WRITE_DELAY_MS);
-    };
-    // A retained Room can still have a debounce pending while a corner opens.
-    // Enter the storage queue before the app suspends; background writes flush it.
-    const cacheAppStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'background' || state === 'inactive') flushCacheWrite();
-
+    const cacheWriter = createRoomLiveCacheWriter({
+      channelId,
+      getView: () => reconciledViewRef.current,
+      getScope: () => messageRecordScopeRef.current,
+      isCancelled: () => cancelled,
     });
-    scheduleCacheWriteRef.current = scheduleCacheWrite;
+    scheduleCacheWriteRef.current = cacheWriter.schedule;
 
     const applyView = (
       view: RoomView,
@@ -777,8 +754,7 @@ export function useRoomSurfaceSubscription({
 
     return () => {
       stopResponse();
-      cacheAppStateSubscription.remove();
-      flushCacheWrite();
+      cacheWriter.dispose();
       cancelled = true;
       watchGeneration += 1;
       unsubscribe?.();
