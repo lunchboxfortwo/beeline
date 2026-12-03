@@ -12,6 +12,7 @@ import {
   roomTailNeedsCoverage,
   roomTurns,
   selectRoomViewRecords,
+  writeDeckPreview,
 } from './room-store';
 import {
   flushRoomDeltaJournal,
@@ -154,6 +155,60 @@ describe('coherent room open (R1)', () => {
     expect(selectRoomViewRecords(scope, authoritative).messages.map((m) => m.id)).toEqual(
       authoritative.messages.map((m) => m.id),
     );
+  });
+
+  it('does not flip tailNeedsCoverage when an incomplete preview matches a complete message already at tailIds.at(-1)', () => {
+    const scope = identityScope(RELAY, VIEWER);
+    const listAddress = { relayOrigin: RELAY, viewerPubkey: VIEWER, endpoint: '/workspace/:id/chats', params: { workspaceId: WORKSPACE } };
+    const m29 = makeMessage(29);
+    const m30 = makeMessage(30);
+
+    offerRoomView(scope, makeRoomView([m29, m30]), nextSurfaceStamp(), { authoritative: true });
+    expect(roomTailNeedsCoverage(scope, ROOM)).toBe(false);
+
+    // Lightweight sidebar preview (explicitly incomplete) for the exact same complete tip message.
+    const { presentation: _dropped, ...lightweightM30 } = m30;
+    writeDeckPreview(scope, ROOM, lightweightM30, false, nextSurfaceStamp());
+    expect(roomTailNeedsCoverage(scope, ROOM)).toBe(false);
+
+    // Lightweight ChatListView refresh (missing presentation -> isComplete = false) for the same tip message.
+    roomSurfaceRecords.store(
+      listAddress,
+      {
+        ...makeChatList(m30),
+        chats: [{ room: { id: ROOM, name: 'Beeline', workspaceId: WORKSPACE }, latestMessage: lightweightM30 }],
+      } as unknown as ChatListView,
+      nextSurfaceStamp(),
+    );
+    expect(roomTailNeedsCoverage(scope, ROOM)).toBe(false);
+
+    // A genuinely newer preview not in tailIds must still set tailNeedsCoverage = true.
+    const m31 = makeMessage(31);
+    writeDeckPreview(scope, ROOM, m31, false, nextSurfaceStamp());
+    expect(roomTailNeedsCoverage(scope, ROOM)).toBe(true);
+  });
+
+  it('notifies subscribers when authoritative offerRoomView clears tailNeedsCoverage without changing tailIds', () => {
+    const scope = identityScope(RELAY, VIEWER);
+    const m1 = makeMessage(1);
+    const m2 = makeMessage(2);
+
+    // Cold preview sets tailNeedsCoverage = true; disk restore (authoritative: false) populates
+    // matching tailIds and complete rows without clearing tailNeedsCoverage.
+    writeDeckPreview(scope, ROOM, m2, false, nextSurfaceStamp());
+    offerRoomView(scope, makeRoomView([m1, m2]), 0, { authoritative: false });
+    expect(roomTailNeedsCoverage(scope, ROOM)).toBe(true);
+
+    const listener = vi.fn();
+    const unsubscribe = roomSurfaceRecords.subscribe(listener);
+    try {
+      // Authoritative read with identical rows and deck must still notify because tailNeedsCoverage flips true -> false.
+      offerRoomView(scope, makeRoomView([m1, m2]), nextSurfaceStamp(), { authoritative: true });
+      expect(roomTailNeedsCoverage(scope, ROOM)).toBe(false);
+      expect(listener).toHaveBeenCalledWith(scope, ROOM);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('retains background deltas across 10 rooms past MAX_INACTIVE_ROOMS, folds them on visit, and fences flush on reset', async () => {

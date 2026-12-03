@@ -34,7 +34,6 @@ import {
 import { createRoomOutbox } from '@/buzz/message-outbox-storage';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { peekPreparedRoomOutbox } from '@/buzz/room-corner-storage';
-import { roomTailNeedsCoverage } from '@/buzz/room-store';
 import { projectRoomDeltaJournal, seedOpeningPresences } from '@/buzz/room-live-state';
 import { IdentitySelection, identityScope, useIdentityRecords } from '@/buzz/identity-records';
 import { MonolithRigTransport } from '@/sync/transport';
@@ -102,7 +101,6 @@ export interface UseRoomSurfaceSessionResult {
   presenceNow: number;
   setPresenceNow(now: number): void;
   openingReadSettled: boolean;
-  updatingCachedRoom: boolean;
   hasAuthoritativeRead: boolean;
   hydrationFailed: boolean;
   hydrationError: string | null;
@@ -487,7 +485,6 @@ export function useRoomSurfaceSession({
     presenceNow,
     setPresenceNow,
     openingReadSettled,
-    updatingCachedRoom: Boolean(selectedRoomSurface && roomTailNeedsCoverage(identityRecordScope, channelId)),
     hasAuthoritativeRead: readStamp >= 0 || hydrationFailed,
     hydrationFailed,
     hydrationError,
