@@ -589,6 +589,7 @@
     ],
     "ui/grammar-chat-keyboard.tsx": [
       "AndroidChatScrollView",
+      "ChatKeyboardInsetContext",
       "ChatKeyboardScrollView",
       "IOSChatScrollView",
       "list"
