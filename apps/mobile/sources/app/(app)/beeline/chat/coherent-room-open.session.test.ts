@@ -102,11 +102,11 @@ describe('coherent room open session integration', () => {
       // The preview alone cannot prove the missing interval is empty.
       expect(firstRender?.roomSurface?.messages).toEqual(cached29);
       expect(current.roomSurface?.messages).toEqual(cached29);
-      expect(current.updatingCachedRoom).toBe(true);
+      expect(roomTailNeedsCoverage(scope, ROOM)).toBe(true);
       await act(async () => deliver({ ...roomView(ROOM), messages: [...cached29, newest30] }));
       await flushEffects();
       expect(current.roomSurface?.messages.at(-1)?.id).toBe(newest30.id);
-      expect(current.updatingCachedRoom).toBe(false);
+      expect(roomTailNeedsCoverage(scope, ROOM)).toBe(false);
       expect(current.openingReadSettled).toBe(true);
     } finally {
       read.mockRestore();

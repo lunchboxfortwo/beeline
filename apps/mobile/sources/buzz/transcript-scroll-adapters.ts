@@ -37,6 +37,28 @@ export function desktopTranscriptList(virtual: Virtualizer<HTMLElement, Element>
   };
 }
 
+/** Keep visible transcript rows stationary when the header above them changes height. */
+export function adjustDesktopScrollForHeaderResize(
+  scroller: HTMLElement | null,
+  virtual: Virtualizer<HTMLElement, Element>,
+  delta: number,
+  lastScrollTop: number,
+  onProgrammaticScroll?: (target: number) => void,
+): boolean {
+  if (!scroller || !delta) return false;
+  const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  // On shrink, the browser may already clamp scrollTop to the new maxScroll before we run.
+  const base = delta < 0 && scroller.scrollTop >= maxScroll - 0.5
+    ? Math.max(scroller.scrollTop, lastScrollTop)
+    : scroller.scrollTop;
+  if (base <= 0) return false;
+  const next = Math.max(0, Math.min(maxScroll, base + delta));
+  onProgrammaticScroll?.(next);
+  if (Math.abs(scroller.scrollTop - next) > 0.5) scroller.scrollTop = next;
+  virtual.scrollOffset = scroller.scrollTop;
+  return true;
+}
+
 /** The browser handles the drag. Its mouse press lands outside the scrollport's content box. */
 export function beginDesktopScrollbarDrag(
   event: { currentTarget: HTMLElement; target: EventTarget; button: number; clientX: number },
