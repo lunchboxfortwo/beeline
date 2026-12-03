@@ -14,18 +14,16 @@ export type SharedTranscriptScrollOptions = {
     messageAnchorId: string;
     notificationMessageId?: string;
     notificationResponseId?: string;
-    jumpToTranscriptMessage: (messageId: string) => void;
     finishTargetJump?: () => void;
-    endTranscriptJump?: () => void;
     raiseSourceLandingFlash?: (messageId: string) => void;
   };
   history: {
     hasAuthoritativeRead: boolean;
     openingReadSettled?: boolean;
+    destinationReadSettled?: boolean;
     roomClient: unknown;
     cacheViewerPubkey: string;
     roomSurface: { room: { id: string } } | null;
-    loadLatestTranscriptMessages: () => void;
     loadOlderTranscriptMessages: () => void;
   };
   enabled: boolean;
@@ -41,6 +39,7 @@ export type SharedTranscriptScrollOptions = {
 };
 
 function openingReady(history: SharedTranscriptScrollOptions['history']) {
+  if (history.destinationReadSettled !== undefined) return history.destinationReadSettled;
   return history.hasAuthoritativeRead || Boolean(history.openingReadSettled);
 }
 
@@ -53,20 +52,24 @@ export function useTranscriptNotificationJump(
     if (!opts.enabled) return;
     const messageId = opts.notification.notificationMessageId?.trim();
     if (!messageId) return;
+    if (!opts.history.cacheViewerPubkey || opts.history.roomSurface?.room.id !== opts.decodedId) return;
     const key = `${opts.notification.notificationResponseId ?? messageId}:${messageId}`;
     if (handledRef.current === key) return;
-    if (!opts.history.cacheViewerPubkey || opts.history.roomSurface?.room.id !== opts.decodedId) return;
     const index = hostRowIndex(opts.transcriptMessages, opts.transcriptHostIdsRef.current, messageId);
     if (index < 0 && !openingReady(opts.history)) return;
     handledRef.current = key;
     controller.cancel();
-    opts.notification.endTranscriptJump?.();
-    if (index >= 0) controller.request({ kind: 'message', messageId: opts.transcriptMessages[index]!.id, align: 'top', jump: true });
-    else opts.notification.jumpToTranscriptMessage(messageId);
+    if (index >= 0) {
+      controller.request({ kind: 'message', messageId: opts.transcriptMessages[index]!.id, align: 'top', jump: true });
+    } else {
+      opts.notification.finishTargetJump?.();
+      controller.followNow?.();
+    }
   }, [
-    opts.enabled, opts.history.cacheViewerPubkey, opts.decodedId, handledRef, opts.notification.jumpToTranscriptMessage,
-    opts.notification.notificationMessageId, opts.notification.notificationResponseId, opts.notification.endTranscriptJump,
-    opts.history.roomSurface, opts.history.hasAuthoritativeRead, opts.history.openingReadSettled, controller, opts.transcriptHostIdsRef, opts.transcriptMessages,
+    opts.enabled, opts.history.cacheViewerPubkey, opts.decodedId, handledRef,
+    opts.notification.notificationMessageId, opts.notification.notificationResponseId,
+    opts.notification.finishTargetJump, opts.history.roomSurface, opts.history.hasAuthoritativeRead,
+    opts.history.openingReadSettled, opts.history.destinationReadSettled, controller, opts.transcriptHostIdsRef, opts.transcriptMessages,
   ]);
 }
 
@@ -130,8 +133,8 @@ export function usePhoneTranscriptScroll(
 
   useTranscriptNotificationJump(opts, controller, handledNotificationAnchorRef);
   useEffect(() => {
-    if (enabled && opts.voiceCallId && controller.enterCall()) opts.history.loadLatestTranscriptMessages();
-  }, [enabled, opts.voiceCallId, opts.history.loadLatestTranscriptMessages, controller]);
+    if (enabled && opts.voiceCallId) controller.enterCall();
+  }, [enabled, opts.voiceCallId, controller]);
 
   const observePhoneTailOffset = useCallback(
     (tailDistance: number) => {

@@ -103,14 +103,12 @@ it('preserves the opening landing target across mount reset on a cached phone op
       tailPinThreshold: 32,
       notification: {
         messageAnchorId: '',
-        jumpToTranscriptMessage: noop,
       },
       history: {
         hasAuthoritativeRead: true,
         roomClient: null,
         cacheViewerPubkey: 'reader',
         roomSurface: { room: { id: roomId } },
-        loadLatestTranscriptMessages: noop,
         loadOlderTranscriptMessages: noop,
       },
     });

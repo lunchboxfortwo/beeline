@@ -88,21 +88,9 @@ export class RoomViewClient {
   chats(workspaceId: string): Promise<ChatListView> {
     return this.checked('readChats', { workspaceId }, readChatListView);
   }
-  private openingContext?: { target: string; page: RoomHistoryView };
-
-  stageOpeningContext(target: string, page: RoomHistoryView) {
-    this.openingContext = { target, page };
-  }
-
-  room(roomId: string, visit: RoomVisit | null = currentRoomVisit(roomId) ?? null, messageId?: string, afterSend?: () => void, opening = false): Promise<RoomView & { openingContext?: RoomHistoryView }> {
+  room(roomId: string, visit: RoomVisit | null = currentRoomVisit(roomId) ?? null, afterSend?: () => void, opening = false): Promise<RoomView> {
     const args = { roomId, ...(opening ? { opening: true } : {}) };
-    if (!messageId) return stamped(this.checked('readRoom', args, readRoomView, undefined, visit, afterSend));
-    return stamped(this.checked('readRoom', { ...args, messageId }, value => {
-      const view = readRoomView(value);
-      if (!view) return null;
-      const page = readRoomHistoryView((value as { openingContext?: unknown }).openingContext);
-      return page?.roomId === roomId ? { ...view, openingContext: page } : view;
-    }, undefined, visit, afterSend));
+    return stamped(this.checked('readRoom', args, readRoomView, undefined, visit, afterSend));
   }
   /** `before` is an archived page's `nextArchived` cursor. */
   corners(
@@ -113,14 +101,6 @@ export class RoomViewClient {
   }
   history(roomId: string, before?: { createdAt: number; id: string }): Promise<RoomHistoryView> {
     return stamped(this.checked('readHistory', { roomId, before }, readRoomHistoryView));
-  }
-  historyAround(roomId: string, messageId: string): Promise<RoomHistoryView> {
-    const context = this.openingContext;
-    if (context?.target === messageId && context.page.roomId === roomId) {
-      this.openingContext = undefined;
-      return Promise.resolve(context.page);
-    }
-    return stamped(this.checked('readHistoryAround', { roomId, messageId }, readRoomHistoryView));
   }
   searchMessages(
     workspaceId: string,
@@ -180,6 +160,6 @@ export class RoomViewClient {
 }
 
 /** A push can begin this read before the Room identity/relay setup completes. */
-export function readPushedMonolithRoom(roomId: string, visit?: RoomVisit | null, messageId?: string, afterSend?: () => void): Promise<RoomView & { openingContext?: RoomHistoryView }> {
-  return new RoomViewClient().room(roomId, visit, messageId, afterSend, true);
+export function readPushedMonolithRoom(roomId: string, visit?: RoomVisit | null, afterSend?: () => void): Promise<RoomView> {
+  return new RoomViewClient().room(roomId, visit, afterSend, true);
 }

@@ -448,7 +448,7 @@ vi.mock('@/sync/transport/room-view-client', async () => {
           },
         });
       }
-      async room(_roomId: string, _target?: string, afterSend?: () => void) {
+      async room(_roomId: string, _visit?: unknown, afterSend?: () => void) {
         afterSend?.();
         controls.roomReads += 1;
         if (controls.roomError) throw controls.roomError;

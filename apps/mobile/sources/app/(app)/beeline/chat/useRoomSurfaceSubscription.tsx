@@ -39,6 +39,10 @@ import { MonolithRigTransport } from '@/sync/transport';
 import type { MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 import type { RoomAgentPresence } from '@/buzz/agent-presence';
 import { fetchOpeningRoom, takePrefetchedPushRoom } from '@/push/push-room-prefetch';
+import {
+  roomViewHasMessage,
+  useRoomDestinationReadState,
+} from './room-destination-read';
 
 const LIVE_CACHE_WRITE_DELAY_MS = 1_000;
 
@@ -104,16 +108,17 @@ type Props = {
 export function useRoomSurfaceSubscription({
   destination, liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
 }: Props) {
-  const { notificationResponseId, targetMessageId } = destination;
   const [settledRoom, setSettledRoom] = useState<string | null>(null);
-  const openingResponse = useRef(notificationResponseId);
-  openingResponse.current = notificationResponseId;
+  const openingResponse = useRef(destination.notificationResponseId);
+  openingResponse.current = destination.notificationResponseId;
+  const destinationState = useRoomDestinationReadState(channelId, sessionActivated, destination);
   const visitEpochRef = useRef(0);
 
   useEffect(() => {
     if (!channelId) return;
     if (!sessionActivated) return;
     setSettledRoom(null);
+    destinationState.reset();
     const visit = currentRoomVisit(channelId);
     const visitEpoch = ++visitEpochRef.current;
     const sessionEpoch = clientResetGeneration();
@@ -140,6 +145,14 @@ export function useRoomSurfaceSubscription({
       }
       return true;
     };
+    const destinationReads = destinationState.bind({
+      isCurrentVisit,
+      isCancelled: () => cancelled,
+      hasAuthoritativeRead: () => roomReadStampRef.current >= 0,
+      currentView: () => reconciledViewRef.current,
+      hasInFlightRead: () => Boolean(currentRead),
+      triggerRead: () => { void readRoom?.(false); },
+    });
     let needsFocusRead = false;
     let openedFromWatermark = false;
     const readVisibleRoom = (): Promise<void> | undefined => {
@@ -647,10 +660,10 @@ export function useRoomSurfaceSubscription({
         if (cancelled) return;
 
         let openingPrefetch = takePrefetchedPushRoom(openingResponse.current ?? `room-open:${channelId}`, channelId);
-        const cleanOpening = cached?.coverageWatermark && !roomTailNeedsCoverage(scope, channelId) &&
-          (!targetMessageId || cached.messages.some(row => row.id === targetMessageId)) ? cached : null;
+        const cleanOpening = cached?.coverageWatermark && !roomTailNeedsCoverage(scope, channelId) ? cached : null;
         const applyRoomRead = async (opening = false) => {
           if (!isCurrentVisit()) return;
+          const { startedKey, activeTarget, warmPrefetch } = destinationReads.beginRead(opening);
 
           const traces = pendingReadTraces;
           pendingReadTraces = [];
@@ -659,13 +672,15 @@ export function useRoomSurfaceSubscription({
           const flight: ReadFlight = {};
           activeRead = flight;
           try {
-            const prefetched = openingPrefetch;
-            openingPrefetch = null;
-            const target = opening && targetMessageId && /^[a-f0-9]{64}$/.test(targetMessageId) ? targetMessageId : undefined;
-            openedFromWatermark = Boolean(opening && cleanOpening);
-            const held = opening && cleanOpening ? { view: cleanOpening, readStamp: mobileSurfaceCache.stampOf(address) ?? 0, context: undefined } : null;
-            const { view, readStamp: effectiveReadStamp, context } = await (prefetched ?? held ??
-              fetchOpeningRoom(relayUrl, identity.publicKey, channelId, () => nextRoomClient.room(channelId, visit ?? null, target, () => { void restore().catch(() => undefined); }, true), target));
+            const prefetched = opening ? openingPrefetch : warmPrefetch;
+            if (opening) openingPrefetch = null;
+            const cleanMatchesTarget = !activeTarget || roomViewHasMessage(cleanOpening, channelId, activeTarget);
+            openedFromWatermark = Boolean(opening && cleanOpening && cleanMatchesTarget);
+            const held = opening && cleanOpening && cleanMatchesTarget
+              ? { view: cleanOpening, readStamp: mobileSurfaceCache.stampOf(address) ?? 0 }
+              : null;
+            const { view, readStamp: effectiveReadStamp } = await (prefetched ?? held ??
+              fetchOpeningRoom(relayUrl, identity.publicKey, channelId, () => nextRoomClient.room(channelId, visit ?? null, () => { void restore().catch(() => undefined); }, true)));
             const cutoff = purgeCutoff(roomStoreKey(scope, channelId));
             if (mobileSurfaceCache.isRemoved(address) || (cutoff && effectiveReadStamp <= cutoff)) return;
             logLiveTrace('room-read-end', traces);
@@ -674,7 +689,6 @@ export function useRoomSurfaceSubscription({
             pendingPaintTracesRef.current = traces;
 
             if (!isCurrentVisit()) return;
-            if (context) nextRoomClient.stageOpeningContext(context.target, context.page);
             if (finishRestoredRoom(channelId, view.room.archived !== true)) {
               router.replace('/');
               return;
@@ -727,12 +741,14 @@ export function useRoomSurfaceSubscription({
             setHydrationError(copy || null);
           } finally {
             if (opening && !cancelled) setSettledRoom(channelId);
+            destinationReads.finishRead(startedKey);
             activeRead = undefined;
           }
         };
         readRoom = (opening = false) => {
           currentRead ??= applyRoomRead(opening).finally(() => {
             currentRead = undefined;
+            if (destinationReads.consumePending()) return;
             if (invalidatedDuringRead) {
               invalidatedDuringRead = false;
               void readVisibleRoom();
@@ -752,6 +768,7 @@ export function useRoomSurfaceSubscription({
       } catch (error) {
         if (cancelled) return;
         setSettledRoom(channelId);
+        destinationState.settleCurrent();
         const copy = appReadErrorCopy(error);
         setHydrationFailed(Boolean(copy));
         setHydrationError(copy || null);
@@ -768,6 +785,7 @@ export function useRoomSurfaceSubscription({
       stopOutbox?.();
       outboxRef.current = null;
       readRoomRef.current = null;
+      destinationReads.dispose();
       reconciledViewRef.current = null;
       scheduleCacheWriteRef.current = undefined;
       for (const overlay of liveOverlaysRef.current) {
@@ -778,5 +796,9 @@ export function useRoomSurfaceSubscription({
       liveOverlaysRef.current = [];
     };
   }, [applyAgentPresence, bindingsRef, channelId, hydrationAttempt, sessionActivated]);
-  return settledRoom === channelId;
+
+  return {
+    openingReadSettled: settledRoom === channelId,
+    destinationReadSettled: destinationState.destinationReadSettled,
+  };
 }

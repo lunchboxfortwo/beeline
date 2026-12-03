@@ -26,7 +26,7 @@ it.each([
     label: `${kind} approval`,
     approval: { kind, actor: 'Jellybean', ask: 'asks', subject: 'How would you like to clear the Cloudflare challenge?', literal: false },
   })),
-] as const)('opens the $label card at its asking message outside the loaded window', async variant => {
+] as const)('opens the $label card at its asking message when loaded, and skips loading when too old', async variant => {
   const item = ask({
     source: 'source' in variant ? variant.source : undefined,
     ask: { ...ask().ask!, approval: 'approval' in variant ? variant.approval : undefined },
@@ -42,32 +42,26 @@ it.each([
     author: { pubkey: 'agent', kind: 'agent', name: 'Jellybean' },
   });
   const target = row(item.ask!.messageId, 2);
-  const earlier = row('earlier-request', 1);
   const newer = Array.from({ length: 80 }, (_, n) => row(`newer-${n}`, n + 3));
-  const all = [earlier, target, ...newer];
-  const client = {
-    history: vi.fn(),
-    historyAround: vi.fn(async (_room: string, id: string) => ({
-      roomId: destination.roomId, messages: all.slice(all.findIndex(m => m.id === id)),
-    })),
-  };
+  const client = { history: vi.fn() };
   const frames: Array<() => void> = [];
   let history!: ReturnType<typeof useRoomMessageStore>;
   let rows: ChatDisplayMessage[] = [];
   const scroll = vi.fn(() => true);
+  const finishTargetJump = vi.fn();
   const controller = createTranscriptScrollController<ChatDisplayMessage>({
     rows: () => rows,
     rowIndex: (request, messages) => messages.findIndex(m => m.id === request.messageId),
     list: () => ({ toRow: scroll, toEstimatedRow() {}, toNewest() {}, toOffset() {}, shiftBy() {} }),
-    onScrolled: () => history.endJump(),
     schedule: callback => { frames.push(callback); },
   });
   const noop = () => {};
-  function Chat() {
+  function Chat({ includeTarget }: { includeTarget: boolean }) {
+    const tail = includeTarget ? [target, ...newer.slice(-29)] : newer.slice(-30);
     history = useRoomMessageStore({
-      roomId: destination.roomId, tailMessages: newer.slice(-30), roomClient: client, enabled: true,
+      roomId: destination.roomId, tailMessages: tail, roomClient: client, enabled: true,
     });
-    rows = [...newer.slice(-30)].reverse().map(m => ({
+    rows = [...tail].map(m => ({
       id: m.id, text: m.text, timestamp: m.createdAt, isUser: false,
     }));
     const handled = React.useRef<string | null>(null);
@@ -77,32 +71,20 @@ it.each([
       observeTailPinned: noop,
       transcriptMessages: rows,
       transcriptMessagesRef: { current: rows },
-      transcriptJump: history.jump,
-      transcriptHistoryStatus: 'idle',
-      visibleMessageCount: rows.length,
-      firstUnreadMessageId: newer[50]!.id,
       decodedId: destination.roomId,
-      revealTranscriptThrough: noop,
-      liveDraftStore: { subscribeCommit: () => noop },
       voiceCallId: null,
-      foldedMessages: [...rows].reverse(),
       externalHandledNotificationAnchorRef: handled,
       transcriptHostIdsRef: { current: new Map() },
-      raiseArrivalFlash: noop,
       tailPinThreshold: 32,
-      firstRenderRows: 16,
       notification: {
         messageAnchorId: destination.messageId ?? '',
-        endTranscriptJump: history.endJump,
-        notificationResponseId: 'card-tap',
+        notificationResponseId: includeTarget ? 'card-tap-loaded' : 'card-tap-old',
         notificationMessageId: destination.messageId,
-        notificationTarget: undefined,
-        jumpToTranscriptMessage: history.jumpTo,
+        finishTargetJump,
         raiseSourceLandingFlash: noop,
       },
       history: {
         hasAuthoritativeRead: true,
-        loadLatestTranscriptMessages: noop,
         loadOlderTranscriptMessages: noop,
         roomClient: client,
         cacheViewerPubkey: 'viewer',
@@ -114,13 +96,19 @@ it.each([
   }
   let chat: ReturnType<typeof create>;
   try {
-    await act(async () => { chat = create(<Chat />); });
+    // When target is too old (outside the loaded tail), do not fetch history or scroll to a missing row.
+    await act(async () => { chat = create(<Chat includeTarget={false} />); });
     await act(async () => { while (frames.length) frames.shift()!(); });
     expect(scroll).not.toHaveBeenCalled();
-    expect(client.historyAround).toHaveBeenCalledExactlyOnceWith(item.ask!.roomId, target.id);
-    expect(history.jump).toMatchObject({ status: 'ready', roomId: item.ask!.roomId, messageId: target.id });
-    expect(history.jump?.messages).toContainEqual(target);
+    expect(client.history).not.toHaveBeenCalled();
+    expect(finishTargetJump).toHaveBeenCalledTimes(1);
     expect(rows.some(row => row.id === target.id)).toBe(false);
+
+    // When target IS in the loaded tail, jump directly to that exact message.
+    await act(async () => { chat.update(<Chat includeTarget={true} />); });
+    await act(async () => { while (frames.length) frames.shift()!(); });
+    expect(scroll).toHaveBeenCalledWith(0, target.id, 'top');
+    expect(client.history).not.toHaveBeenCalled();
   } finally {
     await act(async () => chat?.unmount());
   }

@@ -101,6 +101,7 @@ export interface UseRoomSurfaceSessionResult {
   presenceNow: number;
   setPresenceNow(now: number): void;
   openingReadSettled: boolean;
+  destinationReadSettled: boolean;
   hasAuthoritativeRead: boolean;
   hydrationFailed: boolean;
   hydrationError: string | null;
@@ -442,7 +443,7 @@ export function useRoomSurfaceSession({
   // Focus starts a session once. A covered native-stack route retains its
   // transcript and transport; focus alone never tears them down or rebuilds them.
   const sessionActivated = isFocused || sessionStartedRef.current;
-  const openingReadSettled = useRoomSurfaceSubscription({
+  const { openingReadSettled, destinationReadSettled } = useRoomSurfaceSubscription({
     destination: { targetMessageId, notificationResponseId }, liveDraftDrainStore, channelId, sessionActivated, isCornerRef, isFocusedRef, sessionStartedRef, openingCache, agentPresencesRef, setAgentPresences, liveOverlaysRef, setLiveOverlays, reconciledViewRef, setFailedIds, setOutboxStates, setHydrationFailed, setHydrationError, bindingsRef, applyAgentPresence, readCursorRef, messageRecordScopeRef, setRoomSurface, setPresenceNow, outboxRef, scheduleCacheWriteRef, readCursorViewerRef, pendingPaintTracesRef, setUserPubkey, setIdentityRecordScope, setTransport, setRoomClient, roomReadStampRef, readRoomRef, hydrationAttempt,
   });
 
@@ -485,6 +486,7 @@ export function useRoomSurfaceSession({
     presenceNow,
     setPresenceNow,
     openingReadSettled,
+    destinationReadSettled: destinationReadSettled ?? (readStamp >= 0 || hydrationFailed || openingReadSettled),
     hasAuthoritativeRead: readStamp >= 0 || hydrationFailed,
     hydrationFailed,
     hydrationError,
