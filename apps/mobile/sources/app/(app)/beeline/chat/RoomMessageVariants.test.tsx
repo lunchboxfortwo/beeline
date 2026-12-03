@@ -373,69 +373,47 @@ it.each([
   expect(onAnswer).not.toHaveBeenCalled();
 });
 it('swipe-reply tags an agent or a person, swaps the tag, keeps a typed draft, and skips your own message', () => {
-  const authors = [
-    syntheticImageChoice.card.agent,
-    { ...syntheticImageChoice.card.agent, pubkey: 'd'.repeat(64), name: 'Other Agent', handle: 'other.agent' },
+  const agent = syntheticImageChoice.card.agent;
+  const rows = [agent, { ...agent, pubkey: 'd'.repeat(64), handle: 'other.agent' },
     { pubkey: 'c'.repeat(64), kind: 'human', name: 'Sample Person', handle: 'sample.person' },
     { pubkey: VIEWER, kind: 'human', name: 'Viewer', handle: 'viewer' },
-  ];
-  const rows = authors.map((author, index) => {
+  ].map((author, index) => {
     const id = String(index + 1).repeat(64);
-    return displayRoomMessage(readRoomViewMessage({
-      id, text: `Message ${index}`, createdAt: 1 + index, presentation: 'message', author,
-      reference: { channelId: syntheticImageChoice.room_id, eventId: id, rootId: id },
-    })!, VIEWER);
+    return displayRoomMessage(readRoomViewMessage({ id, text: `Message ${index}`, createdAt: 1 + index, presentation: 'message',
+      author, reference: { channelId: syntheticImageChoice.room_id, eventId: id, rootId: id } })!, VIEWER);
   });
   const inputTextRef = { current: '' };
   const composerPrefillRef = { current: null as ReplyPrefill | null };
   const installReply = vi.fn();
   // Mirrors the composer owner: a fill writes the text and remembers the prefill.
   const applyComposerPrefill = (plan: ReplyPrefillPlan) => {
-    if (plan.kind === 'keep') return;
-    composerPrefillRef.current = plan.prefill;
-    inputTextRef.current = plan.text;
+    if (plan.kind !== 'keep') [composerPrefillRef.current, inputTextRef.current] = [plan.prefill, plan.text];
   };
   function Fixture({ row }: { row: ChatDisplayMessage }) {
-    const inputs = {
-      ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((key) => [key, vi.fn()])),
-      agentByPubkey: new Map(), personProfileByPubkey: new Map(), chronologicalMessagesRef: { current: rows },
-      decodedId: syntheticImageChoice.room_id, setReplyTarget: installReply, applyComposerPrefill, inputTextRef, composerPrefillRef,
-    };
-    const { beginReply } = useTestMessageActions(inputs);
-    const args = {
-      viewerIsAgent: false, choiceActionId: null, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
-      decodedId: syntheticImageChoice.room_id, cacheViewerPubkey: VIEWER, rowActions: {}, desktopExperience: false, handleChoiceAnswer: onAnswer,
-      beginReply, isDesktop: false, bylineOpeners: new Set(), hintMessageIds: new Set(), failedOutboxIds: new Set(),
-      outbox: { states: new Map(), retry: vi.fn() }, answerByMessageId: new Map(), visibleMessages: rows,
-    };
-    const { renderItem: render } = useTestTranscriptRenderer(args);
-    return render({ item: row });
+    const { beginReply } = useTestMessageActions({
+      ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((key) => [key, vi.fn()])), agentByPubkey: new Map(), personProfileByPubkey: new Map(),
+      chronologicalMessagesRef: { current: rows }, decodedId: syntheticImageChoice.room_id, applyComposerPrefill, inputTextRef, composerPrefillRef,
+      setReplyTarget: installReply,
+    });
+    return useTestTranscriptRenderer({ viewerIsAgent: false, personProfileByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
+      agentProfileModelByPubkey: new Map(), answerByMessageId: new Map(), choiceActionId: null, desktopExperience: false, isDesktop: false,
+      decodedId: syntheticImageChoice.room_id, cacheViewerPubkey: VIEWER, rowActions: {}, beginReply, bylineOpeners: new Set(),
+      hintMessageIds: new Set(), failedOutboxIds: new Set(), outbox: { states: new Map(), retry: vi.fn() }, visibleMessages: rows,
+    }).renderItem({ item: row });
   }
   vi.stubGlobal('requestAnimationFrame', () => 0);
   act(() => { renderer = create(<Fixture row={rows[0]!} />); });
-  const swipeOn = (index: number) => {
+  const steps: Array<[number, string, string?]> = [[0, '@sample.artist '], [1, '@other.agent '], [2, '@sample.person '],
+    [0, '@sample.artist typed words', 'typed words'], [0, '@sample.artist typed words'], [3, '', '']];
+  for (const [index, expected, typed] of steps) {
+    if (typed !== undefined) inputTextRef.current = typed;
     act(() => renderer.update(<Fixture row={rows[index]!} />));
     const swipe = vi.mocked(TranscriptSwipeable).mock.calls.at(-1)![0];
     expect(swipe.enabled).toBe(true);
     act(() => swipe.onSwipeableWillOpen!('left'));
-  };
-  swipeOn(0);
-  expect(inputTextRef.current).toBe('@sample.artist ');
-  swipeOn(1);
-  expect(inputTextRef.current).toBe('@other.agent ');
-  swipeOn(2);
-  expect(inputTextRef.current).toBe('@sample.person ');
-  inputTextRef.current = 'typed words';
-  swipeOn(0);
-  expect(inputTextRef.current).toBe('@sample.artist typed words');
-  swipeOn(0);
-  expect(inputTextRef.current).toBe('@sample.artist typed words');
-  inputTextRef.current = '';
-  composerPrefillRef.current = null;
-  installReply.mockClear();
-  swipeOn(3);
-  expect(installReply).toHaveBeenCalledWith(expect.objectContaining({ authorPubkey: VIEWER }));
-  expect(inputTextRef.current).toBe('');
+    expect(inputTextRef.current).toBe(expected);
+    expect(installReply.mock.calls.at(-1)?.[0]).toMatchObject({ authorPubkey: rows[index]!.pubkey });
+  }
 });
 it.each([
   { kind: 'attachment', allowed: true },
