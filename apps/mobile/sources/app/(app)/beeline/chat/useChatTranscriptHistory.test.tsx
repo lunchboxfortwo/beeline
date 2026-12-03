@@ -2,6 +2,7 @@ import React from 'react';
 import { useStore } from 'zustand';
 // @ts-expect-error No renderer declarations in this workspace.
 import { act, create } from 'react-test-renderer';
+import { resolveTheme } from '@beeline/design-tokens';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Platform } from 'react-native';
 import type { RoomView } from '@beeline/api-contract/phone';
@@ -111,11 +112,13 @@ vi.mock('lucide-react-native', () => ({ ArrowLeft: 'ArrowLeft', CornerDownRight:
 vi.mock('@/ui/grammar', () => ({
   Btn: 'Btn', Glyph: 'Glyph', T: 'T', SafeTop: 'SafeTop', HEIGHT: { control: 44 },
   useTextSize: () => 'medium', useStep: () => () => 8, typeStyle: () => ({ lineHeight: 19 }),
-  SheetFrame: 'SheetFrame',
+  SheetFrame: 'SheetFrame', Copy: 'Copy',
 }));
-vi.mock('@/components/buzz/Ledger', () => ({
-  LedgerHistoryPill: (props: any) => React.createElement('HistoryPill', props),
-}));
+// The real pill renders, so the loading path is checked against its actual fill.
+vi.mock('@/components/buzz/Ledger', async () => {
+  const { HistoryPill } = await vi.importActual<typeof import('@/ui/screens/transcript/TranscriptMarkers')>('@/ui/screens/transcript/TranscriptMarkers');
+  return { LedgerHistoryPill: HistoryPill };
+});
 vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({
   TranscriptLine: (props: any) => React.createElement('TranscriptLine', props, props.children),
 }));
@@ -356,7 +359,8 @@ async function renderHistory(history: string, newer: string, jump?: string) {
   }
   let tree: any;
   await act(async () => { tree = create(<Transcript />); });
-  const lines = tree.root.findAllByType('HistoryPill').map((node: any) => node.props);
+  const pills = tree.root.findAll((node: any) => node.props.testID === 'transcript-history-pill' && typeof node.type === 'string');
+  const lines = pills.map((pill: any) => ({ ...pill.props, text: pill.findByType('Copy').props.children }));
   await act(async () => tree.unmount());
   return { lines, retry };
 }
@@ -370,7 +374,13 @@ it.each([
 });
 
 it('shows only older history loading inside the live transcript', async () => {
-  expect((await renderHistory('loading', 'idle')).lines.map((line: any) => line.text)).toEqual(['Loading earlier messages…']);
+  const [pill, ...rest] = (await renderHistory('loading', 'idle')).lines;
+  expect(rest).toEqual([]);
+  expect(pill.text).toBe('Loading earlier messages…');
+  // An opaque fill keeps the floating text off message text in both themes.
+  expect(pill).toMatchObject({ backgroundColor: 'raised', borderRadius: 'full', borderColor: 'stroke' });
+  for (const mode of ['light', 'dark'] as const) expect(resolveTheme(mode, 'brass').bgRaised).toMatch(/^#[0-9a-f]{6}$/i);
+  expect((await renderHistory('idle', 'idle')).lines).toEqual([]);
   expect((await renderHistory('complete', 'loading')).lines.map((line: any) => line.text)).toEqual([]);
   expect((await renderHistory('idle', 'idle', 'missing')).lines.map((line: any) => line.text)).toEqual([]);
 });
