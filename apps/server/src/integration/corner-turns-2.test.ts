@@ -10,7 +10,7 @@ import { insertCornerFacts } from '.././test-support.js';
 import { cornerOwnerSql } from '.././corner-worker.js';
 import { PhoneService } from '.././phone-service.js';
 import { PushDeliveryLoop } from '.././background.js';
-import { type RoomView } from '@beeline/api-contract/phone';
+import type { ChatListView, RoomView } from '@beeline/api-contract/phone';
 import { taggedIdentityIdsSql } from '.././message-mentions.js';
 import { monolithFixture, HUMAN, AGENT, WORKSPACE, ROOM } from '../test-fixtures/test-support-monolith.js';
 
@@ -368,20 +368,24 @@ const fixture = monolithFixture();
     await fixture.daemonOperation('postRoomMessage', {roomId:ROOM,requestId:'corner-room-label',text:'Opened the corner.'});
     const roomRow = async () =>
       (
-        (await (await fixture.request(`/v1/phone/workspaces/${WORKSPACE}/chats`)).json()) as {
-          chats: Array<{ room: { id: string }; agentState?: string }>;
-        }
+        (await (await fixture.request(`/v1/phone/workspaces/${WORKSPACE}/chats`)).json()) as ChatListView
       ).chats.find((chat) => chat.room.id === ROOM)!;
     // Creating the corner dispatches its initial work before helper pickup.
     // Completing the parent receipt must not hide that pending corner work.
-    expect((await roomRow()).agentState).toBe('working');
+    expect(await roomRow()).toMatchObject({
+      agentState: 'working',
+      openCorners: [expect.objectContaining({ id: cornerId, state: 'idle' })],
+    });
 
     await fixture.daemonOperation('postAgentTurnReceipt', {
       roomId: cornerId,
       requestId: '4'.repeat(64),
       status: 'working',
     });
-    expect((await roomRow()).agentState).toBe('working');
+    expect(await roomRow()).toMatchObject({
+      agentState: 'working',
+      openCorners: [expect.objectContaining({ id: cornerId, state: 'working' })],
+    });
 
     // An archived corner is finished work: whatever its last receipt says, it
     // no longer speaks for its Room, exactly as it no longer counts in it.

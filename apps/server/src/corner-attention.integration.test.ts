@@ -538,22 +538,17 @@ it('Reproduction thread-idle-not-in-progress: phone rows switch between idle and
     const row = (await phone.readCorners(ROOM, HUMAN))!.corners[0]!;
     const chat = (await phone.readChats(WS, HUMAN))!.chats.find((chat) => chat.room.id === ROOM)!;
     const deck = (await phone.liveChatCornerStatus(ROOM, HUMAN))!;
-    return {
-      badge: deck.agentState,
-      rows: [row, chat.openCorners![0]!, deck.openCorners[0]!, deck.corners[0]!].map((corner) =>
-        [corner.state, threadActivityLabel(corner)]),
-    };
+    return [row, chat.openCorners![0]!, deck.openCorners[0]!, deck.corners[0]!].map((corner) =>
+      [corner.state, threadActivityLabel(corner)]);
   };
-  const idle = { badge: null, rows: Array.from({ length: 4 }, () => ['idle', undefined]) };
+  const idle = Array.from({ length: 4 }, () => ['idle', undefined]);
   expect(await projected()).toEqual(idle);
 
   await startQueuedCommand(daemon, { roomId: C, commandId: command.id }, WORKER);
   // A newer completed turn cannot hide the active worker.
   await db.query(`INSERT INTO agent_turns(room_id,request_id,agent_id,status,created_at)
     VALUES($1,'newer-peer-turn',$2,'complete',now()+interval '1 second')`, [C, COMMANDER]);
-  expect(await projected()).toEqual({
-    badge: 'working', rows: Array.from({ length: 4 }, () => ['working', 'Worker is working']),
-  });
+  expect(await projected()).toEqual(Array.from({ length: 4 }, () => ['working', 'Worker is working']));
 
   await db.query(`UPDATE agent_turns SET status='cancelled' WHERE room_id=$1 AND agent_id=$2`, [C, WORKER]);
   expect(await state()).toBe('working');

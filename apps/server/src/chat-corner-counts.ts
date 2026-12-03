@@ -240,16 +240,12 @@ function permissionCardSql(): string {
     ) permission_card ON true`;
 }
 
-/** A Room has work of its own, or an open thread under it displays Working. */
+/** A Room has a working turn, or an open corner under it is Working by its corner machine. */
 export function roomWorkingSql(room: string): string {
   // Bound each turn lookup by Room before testing status. The OR/IN form
   // otherwise chooses a full turn-table scan once per visible Room.
-  return `(EXISTS(SELECT 1 FROM rooms corner LEFT JOIN corner_facts fact ON fact.corner_id=corner.id
-    WHERE corner.parent_id=${room}.id AND corner.archived_at IS NULL
-      AND COALESCE(fact.machine->>'state','idle') IN ('working','idle')
-      AND COALESCE(fact.machine->>'backlog','false')<>'true'
-      AND EXISTS (SELECT 1 FROM agent_turns running WHERE running.room_id=corner.id
-        AND ${workingTurnFreshSql('running')}))
+  return `(EXISTS(SELECT 1 FROM rooms corner JOIN corner_facts fact ON fact.corner_id=corner.id
+    WHERE corner.parent_id=${room}.id AND corner.archived_at IS NULL AND fact.machine->>'state'='working')
   OR EXISTS(SELECT 1 FROM (SELECT ${room}.id) scope(id) CROSS JOIN LATERAL (
     SELECT 1 FROM agent_turns t WHERE t.room_id=scope.id AND t.status='working' AND ${workingTurnFreshSql('t')}
     UNION ALL
