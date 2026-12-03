@@ -46,10 +46,9 @@ export function DesktopTranscriptWindow({ ids, bindings, before, after, render }
   }, [ids, start, end, onVisible]);
   const height = virtual.getTotalSize();
   useLayoutEffect(onSize, [onSize, height, virtual.scrollRect?.height]);
-  return <div ref={setContainer} style={{ flexShrink: 0, position: 'relative' }}>
+  return <div ref={setContainer} className="desktop-transcript-window">
     {items.map(item =>
-      <div key={item.key} ref={virtual.measureElement} data-index={item.index}
-        style={{ position: 'absolute', width: '100%' }}>
+      <div key={item.key} ref={virtual.measureElement} data-index={item.index}>
         {item.index === 0 ? before : render(ids[item.index - 1]!)}
         {item.index === ids.length && after}
       </div>)}

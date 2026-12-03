@@ -32,6 +32,7 @@ it.skipIf(!executablePath)('windows both short and long transcripts, anchors pre
   try {
     const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
     await page.setContent('<main data-desktop-transcript style="overflow:auto;height:600px;width:100%"></main><textarea></textarea>');
+    await page.addStyleTag({ path: 'sources/theme.css' });
     await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
     const rows = page.locator('[data-row-id]');
     await rows.first().waitFor();
