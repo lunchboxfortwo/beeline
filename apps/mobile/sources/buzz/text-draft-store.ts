@@ -27,7 +27,12 @@ let nextRevision = 0;
 // field paints it on the first frame instead of after the storage read. An
 // entry is valid only while its storage revision is still the key's newest.
 // It lives as long as this cache, and so does its sign-out reset.
-const warm = new Map<string, { value: string | string[]; extras: ComposerExtras; storageRevision: number }>();
+type SubmittedMessage = { value: string | string[]; extras: ComposerExtras; revision: number };
+type WarmDraft = SubmittedMessage & {
+  storageRevision: number;
+  consume: (submission: SubmittedMessage) => boolean;
+};
+const warm = new Map<string, WarmDraft>();
 subscribeClientReset(() => warm.clear());
 function warmValue(key: string | null) {
   const entry = key ? warm.get(key) : undefined;
@@ -70,12 +75,18 @@ export class TextDraft<T extends string | string[]> {
     const warmed = warmValue(key);
     this.warmed = warmed !== undefined && typeof warmed.value === typeof initial;
     this.value = this.warmed ? (warmed!.value as T) : initial;
-    if (this.warmed) this.extras = warmed!.extras;
+    if (this.warmed) {
+      this.extras = warmed!.extras;
+      this.revision = warmed!.revision;
+    }
     this.storageRevision = key ? (revisions.get(key) ?? 0) : 0;
   }
   private rememberWarm() {
     if (this.key && this.generation === clientResetGeneration() && this.isCurrentStorageRevision())
-      warm.set(this.key, { value: this.value, extras: this.extras, storageRevision: this.storageRevision });
+      warm.set(this.key, {
+        value: this.value, extras: this.extras, revision: this.revision,
+        storageRevision: this.storageRevision, consume: this.consumeMessage,
+      });
   }
 
   subscribe = (listener: () => void) => {
@@ -95,7 +106,20 @@ export class TextDraft<T extends string | string[]> {
   async hydrate(): Promise<void> {
     this.disposed = false;
     activeDrafts.add(this);
-    if (!this.key || this.warmed) return;
+    if (!this.key) return;
+    if (this.warmed) {
+      // A send may have settled between rendering the field and mounting it.
+      const latest = warmValue(this.key);
+      if (!this.isCurrentStorageRevision()) {
+        this.value = (latest?.value ?? this.initial) as T;
+        this.extras = latest?.extras ?? emptyComposerExtras;
+        this.revision = latest?.revision ?? 0;
+        this.storageRevision = revisions.get(this.key) ?? 0;
+        this.notify();
+      }
+      this.rememberWarm();
+      return;
+    }
     try {
       const raw = await ordered(this.key, async () => {
         const stored = await this.storage.getItem(this.key!);
@@ -154,7 +178,7 @@ export class TextDraft<T extends string | string[]> {
     const changed = typeof previous === 'string' || typeof this.value === 'string'
       ? previous !== this.value
       : previous.length !== this.value.length || previous.some((item, index) => item !== this.value[index]);
-    this.revision++;
+    this.revision = ++nextRevision;
     this.scheduleSave();
     // An identical replacement still fences an in-flight send and hydration,
     // but a controlled input echo must not recursively repaint the same text.
@@ -178,67 +202,63 @@ export class TextDraft<T extends string | string[]> {
   }
   capture = (reset = true) => {
     const revision = this.revision;
-    return () => {
-      if (
-        this.revision !== revision ||
-        !this.isCurrentStorageRevision()
-      )
-        return false;
-      clearTimeout(this.timer);
-      this.timer = undefined;
-      this.edited = false;
-      this.revision++;
-      this.markStorageRevision();
-      if (!reset) this.initial = this.value;
-      if (reset)
-        this.value = (typeof this.initial === 'string' ? '' : this.initial.map(() => '')) as T;
-      if (reset) this.initial = this.value;
-      // A cleared or sent draft leaves nothing to paint on the next open.
-      const keepExtras = this.extras.replyTarget !== null || this.extras.attachments.length > 0;
-      if (keepExtras) {
-        this.edited = true;
-        this.rememberWarm();
-      } else if (this.key) warm.delete(this.key);
-      this.notify();
-      if (keepExtras) void this.flush();
-      else if (this.key)
-        void ordered(this.key, () => this.storage.removeItem(this.key!)).catch(() => undefined);
-      return true;
-    };
+    return () => this.clearRevision(revision, reset);
   };
+  private clearRevision(revision: number, reset: boolean) {
+    if (
+      this.revision !== revision ||
+      !this.isCurrentStorageRevision()
+    )
+      return false;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.edited = false;
+    this.revision = ++nextRevision;
+    this.markStorageRevision();
+    if (!reset) this.initial = this.value;
+    if (reset)
+      this.value = (typeof this.initial === 'string' ? '' : this.initial.map(() => '')) as T;
+    if (reset) this.initial = this.value;
+    // A cleared or sent draft leaves nothing to paint on the next open.
+    const keepExtras = this.extras.replyTarget !== null || this.extras.attachments.length > 0;
+    if (keepExtras) {
+      this.edited = true;
+      this.rememberWarm();
+    } else if (this.key) warm.delete(this.key);
+    this.notify();
+    if (keepExtras) void this.flush();
+    else if (this.key)
+      void ordered(this.key, () => this.storage.removeItem(this.key!)).catch(() => undefined);
+    return true;
+  }
   /** Message composers consume sent text while retaining typing appended during a send. */
   captureMessage = () => {
-    const submitted = this.value;
-    const extras = this.extras;
-    const clearUnchanged = this.capture();
+    const submission = { value: this.value, extras: this.extras, revision: this.revision };
     let settled = false;
     return () => {
-      if (settled) return false;
+      if (settled || this.generation !== clientResetGeneration()) return false;
       settled = true;
-      // A completed send consumes only its captured reply and files, including
-      // when the room owner unmounted while the send was in flight.
-      if (this.isCurrentStorageRevision() && extras !== emptyComposerExtras) {
-        const current = this.extras;
-        const attachments = current.attachments.filter(file => !extras.attachments.includes(file));
-        const replyTarget = current.replyTarget === extras.replyTarget ? null : current.replyTarget;
-        if (replyTarget !== current.replyTarget || attachments.length !== current.attachments.length)
-          this.setExtras({ replyTarget, attachments });
-      }
-      if (clearUnchanged()) return true;
-      if (
-        typeof submitted !== 'string' ||
-        !submitted ||
-        typeof this.value !== 'string' ||
-        this.value === submitted ||
-        !this.value.startsWith(submitted) ||
-        !this.isCurrentStorageRevision()
-      )
-        return false;
-      this.set(this.value.slice(submitted.length) as T);
-      // Order the remaining text after any pending save of the submitted prefix.
-      void this.flush();
-      return true;
+      const consume = warmValue(this.key)?.consume ?? this.consumeMessage;
+      return consume(submission);
     };
+  };
+  private consumeMessage = (submission: SubmittedMessage) => {
+    if (!this.isCurrentStorageRevision()) return false;
+    const current = this.extras;
+    const attachments = current.attachments.filter(file => !submission.extras.attachments.includes(file));
+    const replyTarget = current.replyTarget === submission.extras.replyTarget ? null : current.replyTarget;
+    if (replyTarget !== current.replyTarget || attachments.length !== current.attachments.length)
+      this.setExtras({ replyTarget, attachments });
+
+    if (this.value === submission.value) return this.clearRevision(submission.revision, true);
+    if (
+      typeof submission.value !== 'string' || !submission.value ||
+      typeof this.value !== 'string' ||
+      !this.value.startsWith(submission.value)
+    ) return false;
+    this.set(this.value.slice(submission.value.length) as T);
+    void this.flush();
+    return true;
   };
   flush = async () => {
     clearTimeout(this.timer);

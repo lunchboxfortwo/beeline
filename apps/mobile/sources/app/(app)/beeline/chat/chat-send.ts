@@ -35,7 +35,7 @@ type Setter<T> = React.Dispatch<React.SetStateAction<T>>;
 
 export type SendChatMessageInput = {
   composerDraft: TextDraft<string>;
-  activeComposerDraftRef: React.MutableRefObject<TextDraft<string>>;
+  activeComposerDraftRef: React.MutableRefObject<TextDraft<string> | null>;
   composerRef: React.RefObject<TextInput | null>;
   inputTextRef: React.MutableRefObject<string>;
   composerInputRevisionRef: ComposerInputRevision;

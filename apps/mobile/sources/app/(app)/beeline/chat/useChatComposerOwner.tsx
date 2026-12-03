@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from 'react';
 import { Platform, type TextInput } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
@@ -126,15 +126,19 @@ export function useChatComposerOwner({
     },
     [pendingAttemptId, rawSetInputText],
   );
-  const activeComposerDraftRef = useRef(composerDraft);
-  activeComposerDraftRef.current = composerDraft;
-  useEffect(() => {
+  const activeComposerDraftRef = useRef<typeof composerDraft | null>(null);
+  useLayoutEffect(() => {
+    activeComposerDraftRef.current = composerDraft;
     const sync = () => {
       inputTextRef.current = composerDraft.value;
       if (pendingAttemptId) setPendingCornerAttemptDraft(pendingAttemptId, composerDraft.value);
     };
     sync();
-    return composerDraft.subscribe(sync);
+    const unsubscribe = composerDraft.subscribe(sync);
+    return () => {
+      activeComposerDraftRef.current = null;
+      unsubscribe();
+    };
   }, [composerDraft, pendingAttemptId]);
   useEffect(() => {
     if (!pendingAttemptId && carriedPendingDraft && !composerDraft.hasEdits) {

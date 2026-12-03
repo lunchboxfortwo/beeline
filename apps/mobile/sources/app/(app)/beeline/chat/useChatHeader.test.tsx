@@ -360,8 +360,18 @@ it('streams through the composer and native list without rendering a sibling cel
   act(() => tree.unmount());
 });
 
-it('reopens a room with its drafted text, reply and picked document', async () => {
+it.each(['restore', 'sent', 'appended', 'replaced'])('reopens a room with its drafted text, reply and picked document (%s)', async mode => {
   const owners = makeOwners({ roomSurface: null, workspaceRoster: null });
+  let finishEnqueue!: () => void;
+  const enqueue = vi.fn(() => new Promise<void>(resolve => { finishEnqueue = resolve; }));
+  Object.assign(owners.room, {
+    captureUntaggedSend: () => vi.fn(),
+    transport: { composeMessage: async () => ({ id: 'signed', created_at: 1 }) },
+    outbox: { current: () => ({ enqueue, send: async () => null }) },
+  });
+  Object.assign(owners.window, {
+    setPendingAck: vi.fn(), setReceivedSteer: vi.fn(), addMessages: vi.fn(), landAtOwnSend: vi.fn(),
+  });
   let composer!: ReturnType<typeof useChatComposerOwner>;
   function Chat({ id }: { id: string }) {
     composer = useChatComposerOwner({ ...owners, room: { ...owners.room, decodedId: id } });
@@ -371,19 +381,48 @@ it('reopens a room with its drafted text, reply and picked document', async () =
   const file = { name: 'photo.png', uri: 'file:///photo.png', mimeType: 'image/png', size: 120 };
   vi.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({ canceled: false, assets: [{ ...file, lastModified: 0 }] });
   let tree!: ReturnType<typeof create>;
-  await act(async () => { tree = create(<Chat key="first" id="quoted" />); });
+  await act(async () => { tree = create(<Chat key="first" id={`quoted-${mode}`} />); });
   await act(async () => {
     composer.setInputText('My reply');
     composer.setReplyTarget(reply);
     await composer.pickDocument();
   });
+  let sending: ReturnType<typeof composer.handleSend>;
+  if (mode !== 'restore') {
+    vi.spyOn(composer.attachmentUploader, 'state').mockReturnValue('uploaded');
+    vi.mocked(composer.attachmentUploader.uploadAll).mockResolvedValue([{ ...file, url: '/photo' }]);
+    await act(async () => { sending = composer.handleSend(); });
+    expect(enqueue).toHaveBeenCalledOnce();
+  }
   await act(async () => tree.update(<Chat key="away" id="another" />));
   expect(composer.replyTarget).toBeNull();
   expect(composer.pendingAttachments).toEqual([]);
-  resetClientState(); // Reopen from storage, including when the warm cache was evicted.
-  await act(async () => tree.update(<Chat key="return" id="quoted" />));
+  if (mode === 'restore') resetClientState(); // Reopen from storage, including when the warm cache was evicted.
+  await act(async () => tree.update(<Chat key="return" id={`quoted-${mode}`} />));
   expect(composer.inputTextRef.current).toBe('My reply');
   expect(composer.replyTarget).toEqual(reply);
   expect(composer.pendingAttachments).toEqual([{ ...file, source: 'file' }]);
+  if (mode !== 'restore') {
+    const edited = mode !== 'sent';
+    const nextReply = { ...reply, messageId: 'next' };
+    const nextFile = { ...file, name: 'next.png', uri: 'file:///next.png', source: 'file' as const };
+    if (edited) act(() => {
+      composer.setInputText(mode === 'appended' ? 'My reply next' : 'Replacement');
+      composer.setReplyTarget(nextReply);
+      composer.replacePendingAttachments(current => [...current, nextFile]);
+    });
+    await act(async () => { finishEnqueue(); expect(await sending).toBe(true); });
+    const expectedText = mode === 'appended' ? ' next' : edited ? 'Replacement' : '';
+    const assertDraft = () => {
+      expect(composer.inputTextRef.current).toBe(expectedText);
+      expect(composer.replyTarget).toEqual(edited ? nextReply : null);
+      expect(composer.pendingAttachments).toEqual(edited ? [nextFile] : []);
+    };
+    assertDraft();
+    await act(async () => tree.update(<Chat key="away-again" id="another" />));
+    resetClientState();
+    await act(async () => tree.update(<Chat key="from-storage" id={`quoted-${mode}`} />));
+    assertDraft();
+  }
   act(() => tree.unmount());
 });
