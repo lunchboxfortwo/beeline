@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, realpathSync, type Stats } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, type Stats } from 'node:fs';
 import { lstat, mkdir, realpath, rename, symlink, unlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+
+const privateMode = { recursive: true, mode: 0o700 };
 
 function hash(key: string, length: number): string {
   return createHash('sha256').update(key).digest('hex').slice(0, length);
@@ -16,13 +18,13 @@ export function privateSocketPath(key: string): string {
 
 export async function preparePrivateSocketDirectory(path: string): Promise<void> {
   const directory = dirname(path);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await mkdir(directory, privateMode);
   assertPrivateSocketDirectory(directory, await lstat(directory));
 }
 
 export function preparePrivateSocketDirectorySync(path: string): void {
   const directory = dirname(path);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  mkdirSync(directory, privateMode);
   assertPrivateSocketDirectory(directory, lstatSync(directory));
 }
 
@@ -44,12 +46,38 @@ export function roomSessionTmpDir(root: string, base?: string): string {
   return join(base, `beeline-${hash(resolve(root), 12)}`);
 }
 
+// A nested helper can use the enclosing room's private bind even if its
+// inherited TMPDIR changes. Multiple visible rooms give no unique owner.
+function enclosingRoomMount() {
+  try {
+    const mounts = readFileSync('/proc/self/mountinfo', 'utf8').split('\n')
+      .map(line => line.split(' ')[4]).filter(path => path && /^\/(?:var\/)?tmp(?:\/beeline-[0-9a-f]{12}){1,2}$/.test(path) &&
+        privateDirectory(lstatSync(path, { throwIfNoEntry: false })));
+    if (mounts.length === 1) return mounts[0];
+  } catch { /* Hosts without a private room mount use their storage roots. */ }
+}
+const enclosingScratch = enclosingRoomMount();
+
 /** The external path is derived from the room identity, never from the target of a link. */
-function externalRoomScratch(room: string): string {
-  // The nested helper's home is mounted across launches. Its /tmp is private.
-  const home = realpathSync(homedir());
-  const base = /^\/(?:private\/)?tmp(?:\/|$)/.test(home) ? resolve(room, '../..') : home;
-  return join(checkoutParent(base) ?? base, `.beeline-scratch-${hash(room, 32)}`);
+function externalScratch(room: string, create: boolean) {
+  const bases = [homedir(), resolve(room, '../..'), process.env.XDG_STATE_HOME, enclosingScratch, '/var/tmp'];
+  const paths = new Map<string, string>();
+  for (const base of bases) {
+    if (!base) continue;
+    try {
+      const real = realpathSync(base);
+      const parent = checkoutParent(real) ?? real;
+      if (parent === '/' || (parent !== enclosingScratch && /^\/(?:private\/)?tmp(?:\/|$)/.test(parent))) continue;
+      const path = join(parent, `.beeline-scratch-${hash(room, 32)}`);
+      if (create) mkdirSync(path, privateMode);
+      const entry = lstatSync(path);
+      if (privateDirectory(entry)) {
+        if (create) return [path];
+        paths.set(`${entry.dev}:${entry.ino}`, path);
+      }
+    } catch { /* An optional base may be absent or inaccessible. */ }
+  }
+  return [...paths.values()];
 }
 
 function checkoutParent(directory: string): string | undefined {
@@ -61,45 +89,44 @@ function checkoutParent(directory: string): string | undefined {
 }
 
 export function ownedExternalScratch(room: string): string[] {
-  const path = externalRoomScratch(room);
-  const info = lstatSync(path, { throwIfNoEntry: false });
-  return privateDirectory(info) ? [path] : [];
+  return externalScratch(room, false);
 }
 
 export async function prepareRoomTmpDir(home: string, storageRoot = home): Promise<string> {
   const directory = resolve(home, 'tmp');
-  const alias = roomSessionTmpDir(home);
   const room = dirname(home);
   let [real] = storageRoot === home ? [] : ownedExternalScratch(room);
   if (!real) {
     try {
-      await mkdir(directory, { recursive: true, mode: 0o700 });
+      await mkdir(directory, privateMode);
       real = await realpath(directory);
       if (real !== resolve(await realpath(storageRoot), relative(storageRoot, directory)) || (storageRoot !== home && checkoutParent(real)))
         throw new Error(`unsafe room scratch: ${directory}`);
     } catch (error) {
       if (storageRoot === home) throw error;
-      real = externalRoomScratch(room);
-      await preparePrivateSocketDirectory(join(real, 'socket'));
+      [real] = externalScratch(room, true);
+      if (!real) throw new Error(`no writable external scratch for ${room}`);
     }
   }
   real = await realpath(real);
   if (storageRoot !== home && checkoutParent(real)) throw new Error(`scratch inside checkout: ${real}`);
 
   try {
-    const target = relative(await realpath(dirname(alias)), real);
-    await symlink(target, alias).catch(async error => {
-      if (error.code !== 'EEXIST') throw error;
-      if (await realpath(alias).catch(() => undefined) === real) return;
-      const entry = await lstat(alias);
-      if (!entry.isSymbolicLink() || entry.uid !== process.getuid?.()) throw error;
-      const staged = alias + '-' + randomUUID();
-      await symlink(target, staged);
-      try { await rename(staged, alias); } finally { await unlink(staged).catch(() => undefined); }
-    });
-    return alias;
-  } catch (error) {
-    console.error(`[body] short TMPDIR link unavailable under ${home}:`, error);
-    return real;
+    return await linkScratch(roomSessionTmpDir(home), real);
+  } catch {
+    return linkScratch(roomSessionTmpDir(home, '/tmp'), real);
   }
+}
+
+async function linkScratch(alias: string, real: string): Promise<string> {
+  await symlink(real, alias).catch(async error => {
+    if (error.code !== 'EEXIST') throw error;
+    if (await realpath(alias).catch(() => undefined) === real) return;
+    const entry = await lstat(alias);
+    if (!entry.isSymbolicLink() || entry.uid !== process.getuid?.()) throw error;
+    const staged = alias + '-' + randomUUID();
+    await symlink(real, staged);
+    try { await rename(staged, alias); } finally { await unlink(staged).catch(() => undefined); }
+  });
+  return alias;
 }

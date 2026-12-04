@@ -46,7 +46,7 @@ export interface StorageReclaimEntry {
 }
 
 type StorageTree = Map<string, TreeEntry>;
-type Inode = TreeEntry & { paths: string[] };
+type Inode = TreeEntry & { count: number };
 
 function recentlyUsed(lastUsed: number, now = Date.now()): boolean {
   return !Number.isFinite(lastUsed) || now - lastUsed < STORAGE_ITEM_UNUSED_MS;
@@ -65,16 +65,20 @@ function treeIndex<T>(build: (tree: StorageTree) => T) {
 }
 
 const sortedInventoryPaths = treeIndex(tree => [...tree.keys()].sort());
-function inventory(roots: string[], tree: StorageTree): Map<string, Inode> {
+export function inventory(tree: StorageTree, roots?: string[]) {
   const inodes = new Map<string, Inode>();
-  const paths = sortedInventoryPaths(tree);
   const add = (current: string) => {
     const info = tree.get(current)!;
     const key = `${info.dev}:${info.ino}`;
-    const inode = inodes.get(key) ?? { ...info, paths: [] };
-    inode.paths.push(current);
+    const inode = inodes.get(key) ?? { ...info, count: 0 };
+    inode.count++;
     inodes.set(key, inode);
   };
+  if (!roots) {
+    for (const path of tree.keys()) add(path);
+    return inodes;
+  }
+  const paths = sortedInventoryPaths(tree);
   for (const root of roots) {
     if (tree.has(root)) add(root);
     const prefix = root + '/';
@@ -84,7 +88,7 @@ function inventory(roots: string[], tree: StorageTree): Map<string, Inode> {
 }
 
 /** Count a shared inode only once its last link has been reclaimed. */
-class ReclaimedStorage {
+export class ReclaimedStorage {
   private readonly links = new Map<string, number>();
   files = 0;
   bytes = 0;
@@ -93,10 +97,10 @@ class ReclaimedStorage {
     let allocatedBytes = 0, freedBytes = 0;
     for (const [key, inode] of before) {
       allocatedBytes += inode.blocks;
-      const removed = (this.links.get(key) ?? 0) + inode.paths.length;
+      const removed = (this.links.get(key) ?? 0) + inode.count;
       this.links.set(key, removed);
       if (inode.directory || removed >= inode.links) freedBytes += inode.blocks;
-      if (!inode.directory) this.files += inode.paths.length;
+      if (!inode.directory) this.files += inode.count;
     }
     this.bytes += freedBytes;
     return { roomId, path, kind: ended ? 'archived' : 'open', allocatedBytes, freedBytes };
@@ -436,13 +440,12 @@ function observeMountUse(): (path: string) => Promise<boolean> {
  * launches throughout measurement/removal; OS evidence also protects orphan children.
  * An unlisted Room uses only seven-day file expiry, never immediate archive
  * cleanup. Failed reads and shared corners/ are never candidates. */
-export async function reclaimHelperStorage(input: Pick<WholeStorageOptions, 'progress' | 'inUse' | 'dryRun' | 'log' | 'now'> & {
+export async function reclaimHelperStorage(input: Pick<WholeStorageOptions, 'progress' | 'inUse' | 'dryRun' | 'log' | 'now' | 'onError'> & {
   runtimeDir: string;
   readStates(): Promise<readonly StorageRoomState[]>;
   withIdleRoom(roomId: string, task: () => Promise<void>): Promise<boolean>;
   relatedRoots?: (roomId: string) => readonly string[];
   unknown?: (roomId: string, path: string) => void;
-  onError?: (roomId: string, error: unknown) => void;
 }): Promise<StorageReclaimEntry[]> {
   const states = await input.readStates().catch(() => undefined);
   if (!states) return [];
@@ -476,24 +479,14 @@ export async function reclaimHelperStorage(input: Pick<WholeStorageOptions, 'pro
           if (await mounted(path)) return;
           for (const [file, info] of await storageTree(path, input.progress)) tree.set(file, info);
         }
-        const grouped = new Map<string, string[]>();
         const candidates = disposalObjects(root, archived, tree, scratch);
-        for (const path of archived
-          ? candidates
-          : candidates.flatMap((path) =>
-              tree.get(path)?.directory
-                ? unusedStorageObjects(path, tree, input.now ?? Date.now())
-                : [path],
-            )) {
-          const key = path.replace(/\.(sqlite|db)(?:-wal|-shm)$/, '.$1');
-          const paths = grouped.get(key) ?? [];
-          paths.push(path);
-          grouped.set(key, paths);
-        }
+        const eligible = archived ? candidates : candidates.flatMap(path =>
+          tree.get(path)?.directory ? unusedStorageObjects(path, tree, input.now ?? Date.now()) : [path]);
+        const grouped = groupPaths(eligible, path => path.replace(/\.(sqlite|db)(?:-wal|-shm)$/, '.$1'));
         for (const [path, objectPaths] of grouped) {
           await input.progress?.();
           if ((await Promise.all(objectPaths.map(mounted))).some(Boolean)) continue;
-          const before = inventory(objectPaths, tree);
+          const before = inventory(tree, objectPaths);
           if (
             !archived &&
             [...before.values()].some(
@@ -523,16 +516,17 @@ export async function reclaimHelperStorage(input: Pick<WholeStorageOptions, 'pro
   return entries;
 }
 
-const treeChildren = treeIndex(tree => {
-  const index = new Map<string, string[]>();
-  for (const path of tree.keys()) {
-    const parent = dirname(path);
-    const children = index.get(parent) ?? [];
-    children.push(path);
-    index.set(parent, children);
+function groupPaths(paths: Iterable<string>, keyFor: (path: string) => string) {
+  const groups = new Map<string, string[]>();
+  for (const path of paths) {
+    const key = keyFor(path);
+    const group = groups.get(key) ?? [];
+    group.push(path);
+    groups.set(key, group);
   }
-  return index;
-});
+  return groups;
+}
+const treeChildren = treeIndex(tree => groupPaths(tree.keys(), dirname));
 
 const squireAncestors = treeIndex(tree => ancestorsInTree([...tree.keys()].filter(isSquirePath), tree));
 function wholeObjectsExceptSquire(root: string, tree: StorageTree, keepRoot = false): string[] {
@@ -587,7 +581,7 @@ export interface WholeStorageOptions {
 /** One captured host index per maintenance operation, shared by nested roots.
  * The promise also coalesces concurrent checks before the capture completes. */
 export function storageProcessUse(
-  options: Pick<WholeStorageOptions, 'inUse' | 'progress'> = {},
+  options: WholeStorageOptions = {},
 ): NonNullable<WholeStorageOptions['inUse']> {
   let snapshot: ReturnType<typeof capturePrivateProcessUse> | undefined;
   return (
@@ -598,7 +592,7 @@ export function storageProcessUse(
 
 export function storageOperation<T extends WholeStorageOptions>(
   options: T,
-): T & { inUse: NonNullable<WholeStorageOptions['inUse']> } {
+) {
   return { ...options, inUse: storageProcessUse(options) };
 }
 
@@ -658,7 +652,7 @@ export async function reclaimWholeStorageObject(
       if (options.expireFiles) continue;
       break;
     }
-    const before = inventory([path], tree);
+    const before = inventory(tree, [path]);
     try {
       if (!options.dryRun) await removeStoragePath(path, tree);
       const entry = reclaimed.entry('', path, ended, before);

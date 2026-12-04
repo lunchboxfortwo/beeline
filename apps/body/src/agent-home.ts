@@ -440,12 +440,12 @@ async function provisionRoomAgentCredentials(
   let env: Record<string, string>;
   let fallbackRoot: string | undefined;
   let roomTmpDir: string | undefined;
+  if (input.roomStorage) {
+    const { runtimeDir, placeId } = input.roomStorage;
+    if (!/^[a-zA-Z0-9_-]+$/.test(placeId)) throw new Error('invalid room storage path');
+    roomTmpDir = await prepareRoomTmpDir(resolve(runtimeDir, 'rooms', placeId, 'agent-home'), runtimeDir);
+  }
   try {
-    if (input.roomStorage) {
-      const { runtimeDir, placeId } = input.roomStorage;
-      if (!/^[a-zA-Z0-9_-]+$/.test(placeId)) throw new Error('invalid room storage path');
-      roomTmpDir = await prepareRoomTmpDir(resolve(runtimeDir, 'rooms', placeId, 'agent-home'), runtimeDir);
-    }
     env = await provisionConfiguredRoomAgentCredentials(input, seedLoginCopies, roomTmpDir);
   } catch (error) {
     // A broken configured folder never admits ambient credentials or prevents

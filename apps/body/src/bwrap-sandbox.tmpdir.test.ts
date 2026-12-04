@@ -86,22 +86,44 @@ it('mounts the short TMPDIR as a real directory and reaches a bridge started aft
   expect(result.status, result.stderr).toBe(0);
 });
 
-it('reads the same room scratch after restarting in a fresh mount namespace', () => {
+it.each(['home', 'locked-parent', 'readonly-alias', 'locked-parent-and-alias', 'locked-parent-room-mount'])('reads room scratch after a fresh mount namespace (%s)', layout => {
   const storage = mkdtempSync(join(tmpdir(), 'beeline-nested-helper-'));
   try {
     const state = join(storage, 'state');
     expect(spawnSync('git', ['init', '-q', state]).status).toBe(0);
+    const home = '/mnt/' + 'long-home-'.repeat(10);
+    const data = '/mnt/' + 'long-data-'.repeat(10);
     for (const action of ['write', 'read']) {
       const run = spawnSync('bwrap', [
-        '--ro-bind', '/', '/', '--tmpfs', '/tmp', '--tmpfs', '/var/tmp', '--tmpfs', '/mnt',
-        '--bind', storage, '/mnt/home', '--bind', state, '/mnt/state',
-        '--setenv', 'HOME', '/mnt/home', '--setenv', 'TMPDIR', '/tmp', '--',
+        '--bind', '/', '/', '--dev-bind', '/dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/var/tmp', '--tmpfs', '/mnt',
+        '--bind', layout.startsWith('locked-parent') ? state : storage, home, '--bind', state, '/mnt/state',
+        '--bind', storage, data, '--remount-ro', '/mnt',
+        ...(layout === 'locked-parent' ? ['--bind', storage, '/var/tmp'] : []),
+        ...(layout === 'locked-parent-room-mount' ? ['--bind', storage, '/var/tmp/beeline-0123456789ab'] : []),
+        ...(layout.endsWith('alias') || layout.endsWith('mount') ? ['--remount-ro', '/var/tmp'] : []),
+        '--setenv', 'XDG_STATE_HOME', layout === 'locked-parent-and-alias' ? data : '/mnt/state',
+        '--setenv', 'HOME', home, '--setenv', 'TMPDIR', '/tmp', '--',
         process.execPath, '--import', 'tsx', '--input-type=module', '-e', `
           import { readFile, writeFile } from 'node:fs/promises';
           import { prepareRoomTmpDir } from ${JSON.stringify(new URL('./local-socket.ts', import.meta.url).href)};
           const tmp = await prepareRoomTmpDir('/mnt/state/rooms/thread/agent-home', '/mnt/state');
           if (process.argv[1] === 'write') await writeFile(tmp + '/marker', 'first launch');
-          else console.log(await readFile(tmp + '/marker', 'utf8'));
+          else {
+            const { wrapAgentCommand } = await import(${JSON.stringify(new URL('./bwrap-sandbox.ts', import.meta.url).href)});
+            const wrapped = wrapAgentCommand({
+              bwrapPath: 'bwrap', spec: { mode: 'readonly', cwd: process.cwd(), tmpDir: tmp },
+              command: process.execPath, args: ['-e', \`
+                const tmp = require('node:os').tmpdir();
+                const server = require('node:net').createServer();
+                server.listen(tmp + '/restart.sock', () => {
+                  console.log(require('node:fs').readFileSync(tmp + '/marker', 'utf8'));
+                  server.close();
+                });
+              \`],
+            });
+            const { execFileSync } = await import('node:child_process');
+            process.stdout.write(execFileSync(wrapped.command, wrapped.args, { env: { ...process.env, TMPDIR: tmp } }));
+          }
         `, action,
       ], { encoding: 'utf8' });
       expect(run.status, run.stderr).toBe(0);
