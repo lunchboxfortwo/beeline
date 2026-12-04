@@ -30,7 +30,6 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
 vi.mock('@/display', () => ({ applyAppearanceChoice: vi.fn() }));
-vi.mock('@/buzz/room-open-trace', () => ({ roomOpenTraceEnabled: () => false }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: async () => undefined }));
 vi.mock('@/components/buzz/IdentityMark', () => ({
   IdentityMark: (props: Record<string, unknown>) => React.createElement('IdentityMark', props),

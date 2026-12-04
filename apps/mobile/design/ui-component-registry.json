@@ -369,9 +369,6 @@
       "SectionAddButton",
       "SectionAddGlyph"
     ],
-    "components/buzz/RoomOpenTraceOverlay.tsx": [
-      "RoomOpenTraceOverlay"
-    ],
     "components/buzz/RoomRepositoryChoice.tsx": [
       "RoomActionsBackground",
       "RoomActionsSheet",

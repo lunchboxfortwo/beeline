@@ -11,7 +11,6 @@ import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { setArtifactViewportActive } from '@/buzz/artifact-viewport';
 import { pushOpenBuzzChannelId, releaseOpenBuzzChannelId } from '@/buzz/open-room-tracker';
 import { parsePendingCornerAttemptId, usePendingCornerAttempt } from '@/buzz/pending-corner-attempt';
-import { currentRoomVisit, markRoomOpen } from '@/buzz/room-open-trace';
 import { useDesktopLayout } from '@/buzz/desktop-layout-state';
 import { useDesktopParentRoom } from '@/buzz/use-desktop-parent-room';
 import { subscribeDesktopWorkCorner } from '@/buzz/desktop-work-pane';
@@ -200,9 +199,6 @@ export function useChatRoomOwner({
     () => navigation.addListener('beforeRemove', () => liveDraftStore.setActive(false)),
     [liveDraftStore, navigation],
   );
-  useLayoutEffect(() => {
-    if (roomSurface) markRoomOpen(currentRoomVisit(roomSurface.room.id), 'layout-chrome', roomSurface.messages.at(-1)?.id);
-  }, [roomSurface]);
   const hasRoomSurface = roomSurface !== null;
   const viewerPushMuted = roomSurface?.viewer.pushMuted === true;
   useEffect(() => {

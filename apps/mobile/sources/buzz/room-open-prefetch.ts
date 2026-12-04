@@ -1,5 +1,4 @@
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
-import { beginRoomVisit } from '@/buzz/room-open-trace';
 
 /** Start a missing-row read at the tap without waiting for it to navigate. */
 export function dispatchRoomOpenTap(
@@ -8,7 +7,6 @@ export function dispatchRoomOpenTap(
     navigate: (roomId: string) => void;
   },
 ): void {
-  beginRoomVisit(roomId, 'nav-dispatch');
   prefetchRoomOpen(roomId);
   next.navigate(roomId);
 }

@@ -10,7 +10,6 @@ import { BeelineMark } from '@/components/buzz/BeelineMark';
 import { useLocalSettingMutable } from '@/sync/storage';
 import { applyAppearanceChoice } from '@/display';
 import { APP_UI_SIZE_LABELS, APP_UI_SIZE_OPTIONS } from '@/ui-size';
-import { roomOpenTraceEnabled } from '@/buzz/room-open-trace';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import type { CompanyLogo } from '@beeline/api-contract/workbench';
@@ -215,7 +214,6 @@ const DeviceSection = memo(function DeviceSection({
   const [appearance, setAppearance] = useLocalSettingMutable('appearance');
   const [uiSize, setUiSize] = useLocalSettingMutable('uiSize');
   const [palette, setPalette] = useLocalSettingMutable('palette');
-  const [roomOpenTrace, setRoomOpenTrace] = useLocalSettingMutable('roomOpenTraceOverlay');
   const [sheet, setSheet] = useState<'push' | 'size' | 'speed' | null>(null);
   const sizeLabel = Platform.OS === 'web' ? 'Interface size' : 'Text size';
   return (
@@ -334,25 +332,8 @@ const DeviceSection = memo(function DeviceSection({
           value={SPEAKING_SPEED_LABELS[speakingSpeed]}
           onPress={() => setSheet('speed')}
           testID="speaking-speed-setting"
-          last={!roomOpenTraceEnabled()}
+          last
         />
-        {roomOpenTraceEnabled() ? (
-          <Row
-            label="Chat open trace"
-            detail="Show open timings on screen"
-            testID="debug-room-open-trace"
-            last
-            right={
-              <Switch
-                checked={roomOpenTrace}
-                onCheckedChange={setRoomOpenTrace}
-                aria-label="Chat open trace"
-              >
-                <Switch.Thumb />
-              </Switch>
-            }
-          />
-        ) : null}
       </Section>
       <ChoiceSheet
         open={sheet === 'push'}

@@ -36,57 +36,6 @@ describe('useRoomSurfaceSession', () => {
   });
 
 
-  it('records a bounded correlation trace when the phone socket receives an invalidation', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    controls.cached = roomView('room-a');
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        React.createElement(Harness, {
-          channelId: 'room-a',
-          capture: () => undefined,
-        }),
-      );
-    });
-    await flushEffects();
-
-    await act(async () => {
-      controls.subscriptions[0]!.emit({
-        monolithLive: {
-          type: 'invalidate',
-          roomId: 'room-a',
-          reason: 'postgres:agent_turns',
-          trace: { id: 'trace-turn', databaseAt: 100, emittedAt: 125 },
-        },
-      });
-    });
-
-    expect(info).not.toHaveBeenCalled();
-    expect(controls.traceSetItem).not.toHaveBeenCalled();
-    controls.roomResponse = {
-      ...roomView('room-a'),
-      latestAgentTurns: [
-        {
-          requestId: 'request-a',
-          agentPubkey: 'agent-a',
-          status: 'working',
-          createdAt: Math.floor(Date.now() / 1_000),
-        },
-      ],
-    };
-    await act(async () => {
-      controls.responses[0]!.apply(await controls.responses[0]!.fetch());
-    });
-    await vi.waitFor(() => expect(controls.traceSetItem).toHaveBeenCalled());
-    const [key, stored] = controls.traceSetItem.mock.calls.at(-1)!;
-    expect(key).toBe('@beeline/live-event-trace-v1');
-    expect(stored).toContain('"phase":"socket-receipt"');
-    expect(stored).toContain('"id":"trace-turn"');
-    expect(stored).not.toContain('room-a');
-    info.mockRestore();
-    await act(async () => renderer.unmount());
-  });
-
 
   it('keeps a child corner’s monolith draft and thought lanes out of its parent Room', async () => {
     const parent = roomView('room-a', [{ '#h': ['room-a', 'corner-a'] }]);

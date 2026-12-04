@@ -1,4 +1,3 @@
-import { beginRoomVisit } from '@/buzz/room-open-trace';
 import {
   getBuzzNotificationTargetFromData,
   navigateToBuzzTargetFromNotification,
@@ -244,7 +243,6 @@ export async function routeBuzzNotificationResponse(
       // Claim the destination before any startup wait. The deck's local
       // restoration must not send an onboarding/invite replace over this tap.
       routing.suppressPendingInitialLanding();
-      if (buzzTarget.channelId) beginRoomVisit(buzzTarget.cornerId ?? buzzTarget.channelId, 'nav-dispatch');
       if (responseId && buzzTarget.target === 'message' && buzzTarget.workspaceId &&
           buzzTarget.roomId === buzzTarget.channelId && !buzzTarget.cornerId) {
         try {
