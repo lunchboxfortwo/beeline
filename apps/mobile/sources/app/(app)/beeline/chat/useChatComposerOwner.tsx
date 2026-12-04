@@ -17,7 +17,7 @@ import {
 } from '@/buzz/pending-corner-attempt';
 import { desktopDraftKey } from '@/buzz/desktop-workbench-state';
 import { createChatAttachmentUploader, type PickedChatAttachment } from '@/buzz/chat-attachment';
-import type { MessageReplyTarget } from '@/buzz/message-reply';
+import type { MessageReplyTarget, ReplyPrefill, ReplyPrefillPlan } from '@/buzz/message-reply';
 import { focusComposerSelection } from '@/buzz/composer-selection';
 import { subscribeCornerComposerDraft, takeCornerComposerDraft } from '@/buzz/message-corner-forward';
 import { activeMentionAtCursor } from '@/buzz/room-participants';
@@ -248,6 +248,20 @@ export function useChatComposerOwner({
     scheduleAnimationFrame(() => focusComposerSelection(composerRef.current, selection, Platform.OS));
   }, [composerMounted, decodedId]);
 
+  // Reply prefill: a reply starts the composer with the author's tag.
+  const composerPrefillRef = useRef<ReplyPrefill | null>(null);
+  const applyComposerPrefill = useCallback(
+    (plan: ReplyPrefillPlan, author: { handle: string; pubkey: string; isAgent: boolean }) => {
+      if (plan.kind === 'keep') return;
+      composerPrefillRef.current = plan.prefill;
+      const handle = author.handle.replace(/^@/, '');
+      if (author.isAgent) selectedAgentMentionsRef.current.set(handle, author.pubkey);
+      selectedMentionsRef.current.set(handle, author.pubkey);
+      replaceInputText(plan.text, { start: plan.text.length, end: plan.text.length });
+    },
+    [replaceInputText],
+  );
+
   // Keyboard lift & desktop shortcuts.
   const { os, native, interactiveDismiss } = chatKeyboardPlatform();
   const insetsBottom = room.insets.bottom;
@@ -327,8 +341,8 @@ export function useChatComposerOwner({
       pendingCornerRequest, pendingTargetBranchProposal,
     },
     composerRef, inputTextRef, composerInput, selectedAgentMentionsRef, selectedMentionsRef,
-    sendInFlightRef, pendingAttachmentsLength: pendingAttachments.length,
-    sending, openNewThread, focusComposer, replaceInputText,
+    sendInFlightRef, pendingAttachmentsLength: pendingAttachments.length, composerPrefillRef,
+    sending, openNewThread, focusComposer, replaceInputText, applyComposerPrefill,
     replacePendingAttachments, handleSend, setReplyTarget, setAttachmentPickerVisible,
     setCornerProposalAction,
   };

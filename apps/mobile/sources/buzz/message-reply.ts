@@ -11,6 +11,43 @@ export function textTagsAgent(text: string, handle: string, pubkey: string): boo
   ).pubkeys.includes(pubkey);
 }
 
+/**
+ * The `@handle ` a reply writes into the composer. It stays
+ * "untouched" while the composer text equals exactly what was written; only an
+ * untouched prefill may be replaced, so typed text is never overwritten.
+ */
+export type ReplyPrefill = {
+  readonly text: string;
+  readonly handle: string;
+  readonly sourceMessageId: string;
+};
+
+export type ReplyPrefillPlan =
+  | { readonly kind: 'keep' }
+  | { readonly kind: 'fill'; readonly text: string; readonly prefill: ReplyPrefill | null };
+
+/**
+ * Start a reply with the author's handle. An empty composer or an untouched
+ * prefill becomes `@handle `; a started draft keeps every word and gains the
+ * handle in front, unless it already tags that author.
+ */
+export function planReplyPrefill(input: {
+  readonly draft: string;
+  readonly prefill: ReplyPrefill | null;
+  readonly handle: string;
+  readonly pubkey: string;
+  readonly sourceMessageId: string;
+}): ReplyPrefillPlan {
+  const handle = input.handle.replace(/^@/, '');
+  const text = `@${handle} `;
+  const untouched = input.prefill !== null && input.draft === input.prefill.text;
+  if (!input.draft.trim() || untouched) {
+    return { kind: 'fill', text, prefill: { text, handle, sourceMessageId: input.sourceMessageId } };
+  }
+  if (textTagsAgent(input.draft, handle, input.pubkey)) return { kind: 'keep' };
+  return { kind: 'fill', text: `${text}${input.draft}`, prefill: null };
+}
+
 export type MessageReplyDisplayTarget = {
   messageId: string;
   authorName: string;

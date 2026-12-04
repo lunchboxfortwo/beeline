@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ChoiceCardView } from '@beeline/api-contract/phone';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import type { ReplyPrefill, ReplyPrefillPlan } from '@/buzz/message-reply';
 import { TranscriptCardChoicePlate } from '@/components/buzz/ChoicePlate';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' }));
@@ -366,9 +367,53 @@ it.each([
     messageId: stored.id, authorPubkey: stored.author_id, authorHandle: 'sample.artist', isAgent: true,
     reference: { channelId: stored.room_id, eventId: stored.id, rootId: stored.id },
   }));
-  expect(prefill).not.toHaveBeenCalled();
+  expect(prefill).toHaveBeenCalledWith(expect.objectContaining({ kind: 'fill', text: '@sample.artist ' }),
+    { handle: 'sample.artist', pubkey: stored.author_id, isAgent: true });
   expect(focus).toHaveBeenCalledOnce();
   expect(onAnswer).not.toHaveBeenCalled();
+});
+it('swipe-reply tags an agent or a person, swaps the tag, keeps a typed draft, and skips your own message', () => {
+  const agent = syntheticImageChoice.card.agent;
+  const rows = [agent, { ...agent, pubkey: 'd'.repeat(64), handle: 'other.agent' },
+    { pubkey: 'c'.repeat(64), kind: 'human', name: 'Sample Person', handle: 'sample.person' },
+    { pubkey: VIEWER, kind: 'human', name: 'Viewer', handle: 'viewer' },
+  ].map((author, index) => {
+    const id = String(index + 1).repeat(64);
+    return displayRoomMessage(readRoomViewMessage({ id, text: `Message ${index}`, createdAt: 1 + index, presentation: 'message',
+      author, reference: { channelId: syntheticImageChoice.room_id, eventId: id, rootId: id } })!, VIEWER);
+  });
+  const inputTextRef = { current: '' };
+  const composerPrefillRef = { current: null as ReplyPrefill | null };
+  const installReply = vi.fn();
+  // Mirrors the composer owner: a fill writes the text and remembers the prefill.
+  const applyComposerPrefill = (plan: ReplyPrefillPlan) => {
+    if (plan.kind !== 'keep') [composerPrefillRef.current, inputTextRef.current] = [plan.prefill, plan.text];
+  };
+  function Fixture({ row }: { row: ChatDisplayMessage }) {
+    const { beginReply } = useTestMessageActions({
+      ...Object.fromEntries(MESSAGE_ACTIONS_PARAMS.map((key) => [key, vi.fn()])), agentByPubkey: new Map(), personProfileByPubkey: new Map(),
+      chronologicalMessagesRef: { current: rows }, decodedId: syntheticImageChoice.room_id, applyComposerPrefill, inputTextRef, composerPrefillRef,
+      setReplyTarget: installReply,
+    });
+    return useTestTranscriptRenderer({ viewerIsAgent: false, personProfileByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
+      agentProfileModelByPubkey: new Map(), answerByMessageId: new Map(), choiceActionId: null, desktopExperience: false, isDesktop: false,
+      decodedId: syntheticImageChoice.room_id, cacheViewerPubkey: VIEWER, rowActions: {}, beginReply, bylineOpeners: new Set(),
+      hintMessageIds: new Set(), failedOutboxIds: new Set(), outbox: { states: new Map(), retry: vi.fn() }, visibleMessages: rows,
+    }).renderItem({ item: row });
+  }
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  act(() => { renderer = create(<Fixture row={rows[0]!} />); });
+  const steps: Array<[number, string, string?]> = [[0, '@sample.artist '], [1, '@other.agent '], [2, '@sample.person '],
+    [0, '@sample.artist typed words', 'typed words'], [0, '@sample.artist typed words'], [3, '', '']];
+  for (const [index, expected, typed] of steps) {
+    if (typed !== undefined) inputTextRef.current = typed;
+    act(() => renderer.update(<Fixture row={rows[index]!} />));
+    const swipe = vi.mocked(TranscriptSwipeable).mock.calls.at(-1)![0];
+    expect(swipe.enabled).toBe(true);
+    act(() => swipe.onSwipeableWillOpen!('left'));
+    expect(inputTextRef.current).toBe(expected);
+    expect(installReply.mock.calls.at(-1)?.[0]).toMatchObject({ authorPubkey: rows[index]!.pubkey });
+  }
 });
 it.each([
   { kind: 'attachment', allowed: true },
