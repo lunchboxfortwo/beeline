@@ -48,7 +48,6 @@ const LOCKED_PRIMITIVES = new Set([
   'View', 'Text', 'Pressable', 'TouchableOpacity', 'TouchableHighlight', 'TouchableWithoutFeedback',
   'TextInput', 'ScrollView', 'SafeAreaView', 'StyleSheet',
 ]);
-const LEGACY_STYLE_MODULES = /^react-native-unistyles(\/|$)/;
 
 function literalValues(expr) {
   if (!expr) return [];
@@ -128,8 +127,6 @@ export function scanGrammarSource(file, text) {
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || isGrammar) continue;
     const from = statement.moduleSpecifier.text;
-    if (LEGACY_STYLE_MODULES.test(from))
-      errors.push({ file, line: line(statement), rule: 'legacy-styles', message: `${from} is the old theme; use Tamagui and the grammar` });
     if (from !== 'react-native') continue;
     const names = statement.importClause?.namedBindings;
     if (!names || !ts.isNamedImports(names) || statement.importClause.isTypeOnly) continue;

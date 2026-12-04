@@ -15,7 +15,6 @@ import {
 
 const allAvailable: SlashVerbAvailability = {
   canBuild: true,
-  canCreatePoll: true,
   canManageSchedules: true,
   canRunWorkflows: true,
   canOpenCorner: true,
@@ -54,7 +53,6 @@ describe('Buzz composer built-in slash verbs', () => {
     const verbs = availableSlashVerbs(
       {
         ...allAvailable,
-        canCreatePoll: false,
         canCloseCorner: false,
         canChangeTargetBranch: false,
       },
@@ -81,7 +79,6 @@ describe('Buzz composer built-in slash verbs', () => {
 
   it.each([
     ['canBuild', 'build'],
-    ['canCreatePoll', 'poll'],
     ['canManageSchedules', 'schedule'],
     ['canRunWorkflows', 'workflow'],
     ['canOpenCorner', 'open-corner'],
@@ -106,7 +103,6 @@ describe('the composer verb list stays in sync with the daemon vocabulary', () =
     expect(commands).toEqual([...BEELINE_SLASH_COMMANDS]);
     expect(commands).toEqual([
       'build',
-      'poll',
       'schedule',
       'workflow',
       'open-corner',

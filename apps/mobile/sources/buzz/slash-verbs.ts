@@ -3,7 +3,6 @@ import { fastModeConfigAxis } from './agent-model-picker';
 
 export const BEELINE_SLASH_COMMANDS = [
   'build',
-  'poll',
   'schedule',
   'workflow',
   'open-corner',
@@ -27,7 +26,6 @@ export type BuiltInSlashVerb = {
 
 export type SlashVerbAvailability = {
   canBuild: boolean;
-  canCreatePoll: boolean;
   canManageSchedules: boolean;
   canRunWorkflows: boolean;
   canOpenCorner: boolean;
@@ -47,13 +45,6 @@ const BUILT_IN_SLASH_VERBS: readonly (BuiltInSlashVerb & {
     label: 'Build something',
     description: 'Start a new thread in this chat',
     available: 'canBuild',
-  },
-  {
-    id: 'poll',
-    command: 'poll',
-    label: 'Create poll',
-    description: 'Ask this chat a question with a closing time',
-    available: 'canCreatePoll',
   },
   {
     id: 'schedule',

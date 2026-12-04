@@ -38,7 +38,6 @@ import { type CornerOpenAttempt } from '@/buzz/open-random-corner';
 import { ChatAddSheet, WorkspaceAddAgentSheet } from '@/ui/screens/members/ChatAddSheets';
 import { openPlace } from '@/ui/shell/panel';
 import { useIsDesktop } from '@/utils/responsive';
-import { CreatePollSheet, type PollDraft } from '@/components/buzz/CreatePollSheet';
 import { T } from '@/ui/grammar';
 import * as Clipboard from 'expo-clipboard';
 import { chatMessageLinkToken, copyChatMessageLink } from '@/buzz/message-link';
@@ -125,10 +124,6 @@ type Props = {
   participantPickerKind: 'agent' | 'person' | null;
   agentConnectVisible: boolean;
   closeAgentConnect: () => void;
-  createPollVisible: boolean;
-  createPollBusy: boolean;
-  setCreatePollVisible: React.Dispatch<React.SetStateAction<boolean>>;
-  handleCreatePoll: (draft: PollDraft) => Promise<boolean>;
 };
 export function ChatSurfaceOverlays({
   attachmentPickerVisible,
@@ -207,10 +202,6 @@ export function ChatSurfaceOverlays({
   participantPickerKind,
   agentConnectVisible,
   closeAgentConnect,
-  createPollVisible,
-  createPollBusy,
-  setCreatePollVisible,
-  handleCreatePoll,
 }: Props) {
   const desktop = useIsDesktop();
   // Mount each sheet on its first opening, then retain it for native dismissal
@@ -220,7 +211,6 @@ export function ChatSurfaceOverlays({
   const forwardMessageMounted = useOpenedSheet(Boolean(forwardTarget));
   const dmActionsMounted = useOpenedSheet(dmActionsVisible);
   const renameMounted = useOpenedSheet(isCorner && renameEditing);
-  const pollMounted = useOpenedSheet(createPollVisible);
   const messageLinkToken = messageActionsTarget ? chatMessageLinkToken(messageActionsTarget) : null;
   return (
     <>
@@ -750,15 +740,6 @@ export function ChatSurfaceOverlays({
       {agentConnectVisible && activeCommunityId ? (
         <WorkspaceAddAgentSheet workspaceId={activeCommunityId} close={closeAgentConnect} />
       ) : null}
-      {pollMounted && (
-        <CreatePollSheet
-          draftContext={decodedId}
-          visible={createPollVisible}
-          busy={createPollBusy}
-          onClose={() => setCreatePollVisible(false)}
-          onCreate={handleCreatePoll}
-        />
-      )}
     </>
   );
 }

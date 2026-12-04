@@ -1,5 +1,4 @@
-import path from 'node:path';
-export function webProofShims(mobile) {
+export function webProofShims() {
   return {
     // External telemetry is outside UI proofs. Its SDK eagerly imports Expo
     // Router integrations, which must not bypass these proofs' navigation shims.
@@ -7,12 +6,6 @@ export function webProofShims(mobile) {
       'export const init = () => {}; export const captureException = () => {};',
     './draft-identity':
       'export const useDraftIdentity = explicit => explicit === undefined ? "proof-viewer" : explicit;',
-    'react-native-unistyles': `import { beelineThemes } from '${path.resolve(mobile, '../../packages/design-tokens/src/index.ts')}';
-    const theme = { buzz: beelineThemes.obsidian };
-    theme.colors ??= { groupped: { background: theme.buzz.bgTerminal } };
-    export const StyleSheet = { create: factory => (typeof factory === 'function' ? factory(theme) : factory), hairlineWidth: 1,
-      absoluteFillObject: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } };
-    export const useUnistyles = () => ({ theme });`,
     'expo-clipboard': 'export const setStringAsync = async () => true;',
     'expo-haptics': `export const selectionAsync = async () => undefined;
     export const impactAsync = async () => undefined;

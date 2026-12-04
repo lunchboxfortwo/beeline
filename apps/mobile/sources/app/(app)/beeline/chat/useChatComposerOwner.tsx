@@ -76,7 +76,7 @@ export function useChatComposerOwner({
     roomRepoAccessIssue, roomRepoCandidates, starPrompt, isFocused,
     captureUntaggedSend, applyRoomMessageResult, applyPendingAgentCommands, acknowledgeReadMark,
     openWorkspaceRoster, setMembershipError, setParticipantPickerKind, setParticipantPickerVisible,
-    setCreatePollVisible, setCornerOpenRepoPrompt, startRenameFromTitle, handleConnectAgent,
+    setCornerOpenRepoPrompt, startRenameFromTitle, handleConnectAgent,
     handleCloseCorner, handleWritePermission, handleConfirmTargetBranch, handleChoiceAnswer,
   } = room;
   const {
@@ -332,7 +332,7 @@ export function useChatComposerOwner({
     room: {
       decodedId, activeCommunityId, canManageWorkspace, desktopExperience, openWorkspaceRoster,
       setMembershipError, setParticipantPickerKind, setParticipantPickerVisible,
-      setCreatePollVisible, startRenameFromTitle, handleConnectAgent, handleCloseCorner,
+      startRenameFromTitle, handleConnectAgent, handleCloseCorner,
       handleWritePermission, handleConfirmTargetBranch, handleChoiceAnswer,
     },
     win: {

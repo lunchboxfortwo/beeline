@@ -23,7 +23,6 @@ vi.mock('@/components/buzz/HullActionSheet', () => ({ HullActionSheetModal: 'She
 vi.mock('@/components/buzz/RoomRepositoryChoice', () => ({ RoomActionsSheet: () => null }));
 vi.mock('@/components/buzz/RoomReviewerActions', () => ({ RoomReviewerActions: 'RoomReviewerActions' }));
 vi.mock('@/components/buzz/HullDialog', () => ({ HullDialog: 'Dialog', HullDialogInput: 'Input', HullDialogActions: 'Actions' }));
-vi.mock('@/components/buzz/CreatePollSheet', () => ({ CreatePollSheet: 'PollSheet' }));
 vi.mock('@/ui/screens/members/ChatAddSheets', () => ({ ChatAddSheet: 'ChatAddSheet', WorkspaceAddAgentSheet: 'WorkspaceAddAgentSheet' }));
 vi.mock('@/ui/shell/panel', () => ({ openPlace: vi.fn() }));
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
@@ -38,7 +37,7 @@ it('OPEN-SHEET-1: skips unopened sheets and retains an opened sheet through dism
     roomSurface: null, setDmActionsVisible: vi.fn() } as unknown as React.ComponentProps<typeof ChatSurfaceOverlays>;
   let tree!: ReturnType<typeof create>;
   act(() => { tree = create(<ChatSurfaceOverlays {...props} />); });
-  for (const type of ['Sheet', 'Dialog', 'PollSheet', 'ForwardMessagePickerSheet', 'ForwardCornerSheet']) {
+  for (const type of ['Sheet', 'Dialog', 'ForwardMessagePickerSheet', 'ForwardCornerSheet']) {
     expect(tree.root.findAllByType(type)).toHaveLength(0);
   }
   act(() => tree.update(<ChatSurfaceOverlays {...props} dmActionsVisible />));

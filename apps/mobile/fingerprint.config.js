@@ -32,12 +32,6 @@ module.exports = {
     // FlashList's keyboard follow boundary changes only JS and TypeScript declarations.
     'patches/@shopify+flash-list+2.3.2.patch',
     'patches/@expo+vector-icons+15.1.1.patch',
-    'patches/react-native-unistyles+3.1.1.patch',
-    // Autolinking hashes the installed package too. These are the exact web-only
-    // files covered by unistyles-batching.test.ts; native inputs remain counted.
-    'node_modules/react-native-unistyles/src/web/css/state.ts',
-    'node_modules/react-native-unistyles/lib/module/web/css/state.js',
-    'node_modules/react-native-unistyles/lib/commonjs/web/css/state.js',
   ],
   sourceSkips: [
     // The whole `scripts` section is JS/CI tooling. The library hashes it by

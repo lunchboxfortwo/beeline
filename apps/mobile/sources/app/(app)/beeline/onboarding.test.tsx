@@ -186,7 +186,6 @@ describe('onboarding — grammar source assertions', () => {
   it('builds the welcome on the grammar, with no hand-built styles left', () => {
     const src = source();
     expect(src).toContain('<OnboardingFrame');
-    expect(src).not.toContain('react-native-unistyles');
     expect(src).not.toMatch(/\bstyle=/);
     expect(src).not.toContain('Typography.logo()');
     expect(src.match(/minHeight=\{HEIGHT\.primary\}/g)).toHaveLength(2);

@@ -84,7 +84,6 @@ test('colour literals and style escapes fail', () => {
 test('every module is in scope, not only Tamagui screens', () => {
   assert.deepEqual(rules(`export const c = '#ffffff';\n`), ['colour-literal']);
   assert.deepEqual(rules(`import { View } from 'react-native';\n`), ['component-lock']);
-  assert.deepEqual(rules(`import { StyleSheet } from 'react-native-unistyles';\n`), ['legacy-styles']);
   assert.deepEqual(rules(`export const c = '#ffffff';\n`, 'ui/tamagui.config.ts'), []);
 });
 

@@ -217,9 +217,6 @@ export function useComposerCommandController({
       availableSlashVerbs(
         {
           canBuild: Boolean(!isCorner && !isDirectMessage && !viewerIsAgent && composerRoom?.canSend),
-          canCreatePoll: Boolean(
-            !isCorner && !isDirectMessage && !viewerIsAgent && composerRoom?.canSend,
-          ),
           canManageSchedules: Boolean(
             !isCorner &&
               !viewerIsAgent &&

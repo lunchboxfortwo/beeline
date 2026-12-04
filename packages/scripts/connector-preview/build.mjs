@@ -5,12 +5,8 @@ import { webProofShims } from './runtime-shims.mjs';
 const mobile = path.resolve('apps/mobile'),
   out = path.resolve('.scratch/room-preview');
 fs.mkdirSync(out, { recursive: true });
-const shims = webProofShims(mobile);
+const shims = webProofShims();
 shims['react-native-reanimated'] += 'export const FadeOut=FadeInDown;';
-shims['react-native-unistyles'] = shims['react-native-unistyles'].replace(
-  'beelineThemes.obsidian',
-  "beelineThemes[new URLSearchParams(location.search).get('theme')||'bone']",
-);
 Object.assign(shims, {
   'expo-font': 'export const useFonts=()=>[true,null];export const isLoaded=()=>true;',
   '@/buzz/speech-input':
