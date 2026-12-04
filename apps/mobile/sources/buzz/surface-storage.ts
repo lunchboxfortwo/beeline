@@ -8,7 +8,9 @@ import {
   restoreMessageOutboxSync,
 } from './message-outbox-storage';
 import { clearStoredRoomCornerSummaries, configureRoomVisitStorage } from './room-corner-storage';
-import { adoptLegacyRoom, clearRoomQueries, configureRoomAccessEnded, configureRoomQueryStorage, storedRoomRemoved } from './room-query';
+import {
+  adoptLegacyRoom, clearRoomQueries, configureRoomAccessEnded, configureRoomQueryStorage, restorePersistedRooms, storedRoomRemoved,
+} from './room-query';
 import { identityScope } from './identity-records';
 import { CONTRACT_VERSION, parseStoredSurface, SurfaceRegistry, SurfaceResponseCache, type SurfaceCacheAddress } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
@@ -81,6 +83,9 @@ export const mobileSurfaceCache = new SurfaceRegistry(
     },
   },
 );
+
+// Saved Rooms load before any Room screen renders.
+void restorePersistedRooms().catch(() => undefined);
 
 // A refused Room read takes the same purge as any other removal of the Room:
 // fence, query, saved page, preview, outbox and file bytes.

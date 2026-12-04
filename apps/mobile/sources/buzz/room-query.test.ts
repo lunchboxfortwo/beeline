@@ -12,6 +12,7 @@ vi.mock('@/sync/transport/room-view-client', () => ({
   },
 }));
 
+import { hashKey } from '@tanstack/react-query';
 import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
 import { resetClientState } from '@/sync/client-reset';
 import { observeRoomLiveState } from './room-live-state';
@@ -20,7 +21,8 @@ import {
   appendOlderPage, applyRoomTurn, configureRoomQueryStorage, storedRoomRemoved, flushPersistedRooms, olderRows, readPersistedRoom, replaceRoomTail,
   roomQueryClient, roomQueryKey, tailView, upsertRoomMessage, type RoomPages,
 } from './room-query';
-import { fetchAround, readOlderRoomPage, refreshRoomTail } from './room-read';
+import { fetchAround, readOlderRoomPage, refreshRoomTail, roomQueryOptions } from './room-read';
+import { InfiniteQueryObserver } from '@tanstack/react-query';
 import { purgeRoom } from './room-store';
 import { readmitRoom } from './room-fence';
 import { nextSurfaceStamp } from './surface-clock';
@@ -228,18 +230,56 @@ describe('Room socket listener', () => {
     expect(ids(tailView(cached()))).toEqual(['older', 'live']);
   });
 
-  it('keeps a live message that arrives while an older page is read', async () => {
+  it('replays frames from a read in arrival order, so a finished turn still clears its activity row', async () => {
+    let respond!: (view: RoomView) => void;
+    server.room = () => new Promise((resolve) => { respond = resolve; });
+    const read = refreshRoomTail(scope, ROOM);
+    const working = { requestId: 'request', agentPubkey: AGENT, status: 'working' as const, createdAt: 2, version: 1 };
+    const activity = { ...message('activity', 3, ''), presentation: 'activity' as const, requestId: 'request',
+      activity: [{ kind: 'thinking' as const, text: 'Looking' }] } as RoomViewMessage;
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: ROOM, message: activity });
+    publishPhoneLiveEvent({ type: 'turn-delta', roomId: ROOM, turn: { ...working, status: 'complete', version: 2 } });
+    respond({ ...emptyRoom(), messages: [message('reply-before', 1)], latestAgentTurns: [working] });
+    await read;
+    expect(ids(tailView(cached()))).toEqual(['reply-before']);
+    expect(tailView(cached())?.latestAgentTurns[0]?.status).toBe('complete');
+  });
+
+  it('does not purge for a refusal that arrives after the Room was purged and admitted again', async () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('tail', 10)] }));
+    let refuse!: (error: unknown) => void;
+    server.history = () => new Promise((_resolve, reject) => { refuse = reject; });
+    const read = readOlderRoomPage(scope, ROOM, { createdAt: 10, id: 'tail' });
+    purgeRoom({ relayOrigin: viewer.relayUrl, viewerPubkey: viewer.viewerPubkey, endpoint: `/room/${ROOM}` });
+    readmitRoom(scope, ROOM, nextSurfaceStamp());
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('admitted', 20)] }));
+    refuse(new RoomViewHttpError(403, 'forbidden'));
+    await expect(read).rejects.toThrow('earlier session or a removed Room');
+    expect(ids(tailView(cached()))).toEqual(['admitted']);
+  });
+
+  it('keeps a live message that arrives while fetchNextPage reads an older page', async () => {
     roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('tail', 10)] }));
     let respond!: (page: RoomHistoryView) => void;
     server.history = () => new Promise((resolve) => { respond = resolve; });
-    const before = { createdAt: 10, id: 'tail' };
-    const read = readOlderRoomPage(scope, ROOM, before);
+    const observer = new InfiniteQueryObserver(roomQueryClient, roomQueryOptions(scope, ROOM));
+    const next = observer.fetchNextPage();
     publishPhoneLiveEvent({ type: 'message-delta', roomId: ROOM, message: message('live', 11) });
     respond({ roomId: ROOM, messages: [message('old', 5)] });
-    const page = await read;
-    roomQueryClient.setQueryData<RoomPages>(key, (data) => appendOlderPage(data, page, before));
+    await next;
     expect(ids(tailView(cached()))).toEqual(['tail', 'live']);
     expect(olderRows(cached()).map((row) => row.id)).toEqual(['old']);
+  });
+
+  it('keeps a live message that arrives while a gap read refreshes the newest page', async () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('tail', 10)] }));
+    let respond!: (view: RoomView) => void;
+    server.room = () => new Promise((resolve) => { respond = resolve; });
+    const read = refreshRoomTail(scope, ROOM);
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: ROOM, message: message('live', 11) });
+    respond({ ...emptyRoom(), messages: [message('tail', 10)] });
+    await read;
+    expect(ids(tailView(cached()))).toEqual(['tail', 'live']);
   });
 
   it('keeps a read mark and command queue that arrive during a Room read', async () => {
@@ -259,9 +299,9 @@ describe('Room socket listener', () => {
 });
 
 describe('Room reads', () => {
-  it('drops an account’s Rooms from memory and disk when the account changes', () => {
+  it('drops an account’s Rooms from memory and disk when the account changes', async () => {
     roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('private', 1)] }));
-    flushPersistedRooms();
+    await flushPersistedRooms();
     expect(readPersistedRoom(scope, ROOM)).toBeDefined();
     resetClientState();
     expect(cached()).toBeUndefined();
@@ -271,7 +311,7 @@ describe('Room reads', () => {
   it('purges memory and disk when any read is refused, also a second time after the Room was readmitted', async () => {
     const address = { relayOrigin: viewer.relayUrl, viewerPubkey: viewer.viewerPubkey, endpoint: `/room/${ROOM}` };
     roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('kept', 1)] }));
-    flushPersistedRooms();
+    await flushPersistedRooms();
     server.history = async () => { throw new RoomViewHttpError(403, 'forbidden'); };
     await expect(readOlderRoomPage(scope, ROOM, { createdAt: 1, id: 'kept' })).rejects.toThrow();
     expect(cached()).toBeUndefined();
@@ -280,7 +320,7 @@ describe('Room reads', () => {
     purgeRoom(address);
     readmitRoom(scope, ROOM, nextSurfaceStamp());
     roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('back', 2)] }));
-    flushPersistedRooms();
+    await flushPersistedRooms();
     expect(readPersistedRoom(scope, ROOM)).toBeDefined();
     server.room = async () => { throw new RoomViewHttpError(404, 'gone'); };
     await expect(refreshRoomTail(scope, ROOM)).rejects.toThrow();
@@ -288,11 +328,11 @@ describe('Room reads', () => {
     expect(readPersistedRoom(scope, ROOM)).toBeUndefined();
   });
 
-  it('drops a Room another tab removed, so it is neither shown nor saved again here', () => {
+  it('drops a Room another tab removed, so it is neither shown nor saved again here', async () => {
     roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('kept', 1)] }));
-    storedRoomRemoved(`room.${encodeURIComponent(JSON.stringify([scope, ROOM]))}`);
+    storedRoomRemoved(`room-${hashKey(key)}`);
     expect(cached()).toBeUndefined();
-    flushPersistedRooms();
+    await flushPersistedRooms();
     expect(readPersistedRoom(scope, ROOM)).toBeUndefined();
   });
 
@@ -306,7 +346,7 @@ describe('Room reads', () => {
     expect(cached()).toBeUndefined();
   });
 
-  it('saves only the newest page, capped to one Room read, and opens it offline', () => {
+  it('saves only the newest page, capped to one Room read, and opens it offline', async () => {
     // Saved rows pass the same reader as server rows, which takes hex ids.
     const rows = Array.from({ length: 45 }, (_, index) => message((index + 1).toString(16).padStart(64, '0'), index + 1));
     roomQueryClient.setQueryData<RoomPages>(key, {
@@ -314,7 +354,7 @@ describe('Room reads', () => {
         { kind: 'older', messages: rows.slice(0, 5), stamp: 1 }],
       pageParams: [null, { createdAt: 6, id: rows[5]!.id }],
     });
-    flushPersistedRooms();
+    await flushPersistedRooms();
     roomQueryClient.clear();
     const restored = readPersistedRoom(scope, ROOM);
     expect(restored?.pages).toHaveLength(1);

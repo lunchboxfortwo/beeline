@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { hashKey, useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { AppState } from 'react-native';
 import { router } from 'expo-router';
@@ -13,13 +13,14 @@ import { reopenIfDismissed } from '@/buzz/reopen-dismissed-room';
 import { seedOpeningPresences } from '@/buzz/room-live-state';
 import { StaleRoomReadError, fetchAround, refreshRoomTail, roomQueryOptions } from '@/buzz/room-read';
 import {
-  compareRoomRows, findRoomMessage, olderRows, readPersistedRoom, roomQueryClient, roomQueryKey, roomWrites, tailView,
+  compareRoomRows, findRoomMessage, olderRows, roomPersister, roomQueryClient, roomQueryKey, roomWrites, tailView,
   type RoomPages,
 } from '@/buzz/room-query';
 import { readRoomCoverageWatermark, recordRoomCoverageWatermark, roomDeckLatest } from '@/buzz/room-store';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { sameElementRefs, useStable } from '@/buzz/use-stable';
+import { nextSurfaceStamp } from '@/buzz/surface-clock';
 import { finishRestoredRoom } from '@/navigation/restored-page';
 import { clientResetGeneration } from '@/sync/client-reset';
 import { MonolithRigTransport } from '@/sync/transport';
@@ -93,27 +94,40 @@ export function useRoom({
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const [denied, setDenied] = useState(false);
-  const query = useInfiniteQuery(roomQueryOptions(scope ?? '', channelId), roomQueryClient);
+  // Focus starts a session once; a covered route keeps it.
+  const sessionStartedRef = useRef(false);
+  const sessionActivated = isFocused || sessionStartedRef.current;
+  // Pages read after this stamp were read for this visit (the query's own
+  // first fetch on mount included).
+  const [hydrationAttempt, setHydrationAttempt] = useState(0);
+  const visitStamp = useMemo(() => nextSurfaceStamp(), [channelId, hydrationAttempt]);
+  const query = useInfiniteQuery({
+    ...roomQueryOptions(scope ?? '', channelId),
+    enabled: Boolean(scope) && !denied && sessionActivated,
+    meta: { opening: true },
+  }, roomQueryClient);
   const data = scope && !denied ? query.data : undefined;
   const identityVersion = useIdentityRecords();
   const selected = useMemo(() => selectIdentities(scope, data, identityVersion), [scope, data, identityVersion]);
   const roomSurface = selected.view;
   const historyRows = useStable(selected.older, sameElementRefs);
+  // A refusal ends only the visit that made the request.
+  const visitEpochRef = useRef(0);
   const refuseRef = useRef<((error: unknown) => void) | null>(null);
-  const onRefused = useCallback((error: unknown) => refuseRef.current?.(error), []);
-  const history = useRoomOlderPages(scope, channelId, data, historyRows, onRefused);
+  const currentVisit = useCallback(() => visitEpochRef.current, []);
+  const onRefused = useCallback((visit: number, error: unknown) => {
+    if (visit === visitEpochRef.current) refuseRef.current?.(error);
+  }, []);
+  const history = useRoomOlderPages(query, data, historyRows, currentVisit, onRefused);
 
   const [clients, setClients] = useState<Clients>({ transport: null, roomClient: null });
   const [userPubkey, setUserPubkey] = useState(viewer?.viewerPubkey ?? '');
-  const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const [hydration, setHydration] = useState<{ failed: boolean; error: string | null }>({ failed: false, error: null });
   const [settled, setSettled] = useState<Settled>({ room: null, authoritative: false, destination: null });
 
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
   const isCornerRef = useRef(false);
-  const sessionStartedRef = useRef(false);
-  const visitEpochRef = useRef(0);
   const readRoomRef = useRef<((focusOnly?: boolean) => Promise<void>) | null>(null);
   const readRoom = useCallback(() => readRoomRef.current?.() ?? Promise.resolve(), []);
   const pendingPaintTracesRef = useRef<readonly ReceivedLiveTrace[]>([]);
@@ -178,7 +192,6 @@ export function useRoom({
     void readRoomRef.current?.();
   }, [destination?.key]);
 
-  const sessionActivated = isFocused || sessionStartedRef.current;
   useEffect(() => {
     if (!channelId || !sessionActivated) return;
     const visitEpoch = ++visitEpochRef.current;
@@ -200,6 +213,7 @@ export function useRoom({
     let terminalDenied = false;
     let boundViewer: { relayUrl: string; viewerPubkey: string } | null = null;
     let unsubscribe: (() => void) | undefined;
+    let stopRemoved: (() => void) | undefined;
     let stopOutbox: (() => void) | undefined;
     let watchGeneration = 0;
     let currentRead: Promise<void> | undefined;
@@ -242,6 +256,7 @@ export function useRoom({
       pendingGapRead = flight;
     };
     const denyVisit = () => {
+      if (terminalDenied) return;
       terminalDenied = true;
       watchGeneration += 1;
       unsubscribe?.();
@@ -275,9 +290,16 @@ export function useRoom({
         setViewer((current) => current?.relayUrl === relayUrl && current.viewerPubkey === viewerPubkey ? current : boundViewer);
         const visitScope = identityScope(relayUrl, viewerPubkey);
         const key = roomQueryKey(visitScope, channelId);
-        const held = roomQueryClient.getQueryData<RoomPages>(key) ?? readPersistedRoom(visitScope, channelId);
-        if (held && !roomQueryClient.getQueryData(key)) roomQueryClient.setQueryData(key, held);
-        const heldView = tailView(held);
+        // A purge anywhere (a refusal, another tab, a sign-out) ends this visit at once.
+        stopRemoved = roomQueryClient.getQueryCache().subscribe((event) => {
+          if (event.type !== 'removed' || event.query.queryHash !== hashKey(key) || !isCurrentVisit()) return;
+          denyVisit();
+          failHydration('Room access ended.');
+        });
+        if (!roomQueryClient.getQueryData(key))
+          await roomPersister.restoreQueries(roomQueryClient, { queryKey: key, exact: true }).catch(() => undefined);
+        if (!isCurrentVisit()) return;
+        const heldView = tailView(roomQueryClient.getQueryData<RoomPages>(key));
         if (heldView?.coverageWatermark && !readRoomCoverageWatermark(visitScope, channelId))
           recordRoomCoverageWatermark(visitScope, channelId, heldView.coverageWatermark);
 
@@ -303,7 +325,9 @@ export function useRoom({
           const target = destinationRef.current;
           const destinationKey = target && settledDestinationRef.current !== target.key ? target.key : null;
           try {
-            const options = { opening, afterSend: () => { void restore().catch(() => undefined); } };
+            const options = { opening };
+            // Unsent messages restore beside the read instead of after it.
+            void Promise.resolve().then(restore).catch(() => undefined);
             const current = roomQueryClient.getQueryData<RoomPages>(key);
             const currentView = tailView(current);
             const deckLatest = roomDeckLatest(visitScope, channelId);
@@ -313,9 +337,11 @@ export function useRoom({
               (!deckLatest || currentView.messages.some((row) => row.id === deckLatest.id)) &&
               (!target || findRoomMessage(current, target.target));
             openedFromWatermark = Boolean(clean);
-            const view = clean ? currentView : destinationKey
+            const tail = current?.pages[0];
+            const readThisVisit = opening && tail?.kind === 'tail' && tail.stamp > visitStamp;
+            const view = destinationKey && !findRoomMessage(current, target!.target)
               ? await fetchAround(visitScope, channelId, target!.target, options)
-              : await refreshRoomTail(visitScope, channelId, options);
+              : clean || readThisVisit ? currentView! : await refreshRoomTail(visitScope, channelId, options);
             if (!isCurrentVisit()) return;
             pendingPaintTracesRef.current = [...pendingPaintTracesRef.current, ...traces];
             if (finishRestoredRoom(channelId, view.room.archived !== true)) {
@@ -468,6 +494,7 @@ export function useRoom({
       cancelled = true;
       watchGeneration += 1;
       unsubscribe?.();
+      stopRemoved?.();
       stopOutbox?.();
       readRoomRef.current = null;
       refuseRef.current = null;

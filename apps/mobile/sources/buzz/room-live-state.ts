@@ -6,7 +6,7 @@ import { sharedChatLinkStore } from './chat-link-store';
 import { identityScope } from './identity-records';
 import {
   applyRoomTurn,
-  noteRoomLiveMetadata,
+  noteRoomLiveFrame,
   roomQueryClient,
   roomQueryKey,
   tailView,
@@ -119,7 +119,7 @@ export function observeRoomLiveState(viewer: () => Viewer | null): () => void {
         return;
       case 'turn-delta':
         writeRoomTurn(scope, roomId, event.turn);
-        noteRoomLiveMetadata(scope, roomId, { turns: [event.turn] });
+        noteRoomLiveFrame(scope, roomId, { kind: 'turn', turn: event.turn });
         updateRoomPages(scope, roomId, (data) => applyRoomTurn(data, event.turn));
         return;
       case 'sidebar-preview':
@@ -130,7 +130,7 @@ export function observeRoomLiveState(viewer: () => Viewer | null): () => void {
         if (event.chatLinks) sharedChatLinkStore().seed(roomId, event.chatLinks, stamp);
         const message = event.version === undefined ? event.message : { ...event.message, version: event.version };
         // A read in flight (also a cold open with no page yet) applies it again over its answer.
-        noteRoomLiveMetadata(scope, roomId, { messages: [message] });
+        noteRoomLiveFrame(scope, roomId, { kind: 'message', message });
         updateRoomPages(scope, roomId, (data) => upsertRoomMessage(data, message));
         const rows = tailView(roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId)))?.messages;
         if (event.deckPreview) {
@@ -142,11 +142,11 @@ export function observeRoomLiveState(viewer: () => Viewer | null): () => void {
         return;
       }
       case 'read-state':
-        noteRoomLiveMetadata(scope, roomId, { readCursor: event.readCursor });
+        noteRoomLiveFrame(scope, roomId, { kind: 'read-state', readCursor: event.readCursor });
         updateRoomView(scope, roomId, (view) => ({ ...view, viewer: { ...view.viewer, readCursor: event.readCursor } }));
         return;
       case 'room-commands':
-        noteRoomLiveMetadata(scope, roomId, { commands: event.commands });
+        noteRoomLiveFrame(scope, roomId, { kind: 'commands', commands: event.commands });
         updateRoomView(scope, roomId, (view) => ({ ...view, pendingAgentCommands: event.commands }));
         return;
     }

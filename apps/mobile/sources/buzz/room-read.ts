@@ -1,33 +1,24 @@
-import { infiniteQueryOptions } from '@tanstack/react-query';
+import { InfiniteQueryObserver, infiniteQueryOptions } from '@tanstack/react-query';
 import type { RoomView } from '@beeline/api-contract/phone';
-import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
+import { clientResetGeneration } from '@/sync/client-reset';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
 import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import { sharedChatLinkStore } from './chat-link-store';
 import { purgeCutoff, readmitRoom, recordRoomCoverageWatermark, roomStoreKey } from './room-fence';
 import type { RoomHistoryCursor } from './room-history-pagination';
 import {
-  appendOlderPage, applyRoomTurn, findRoomMessage, liveDuringReads, nextRoomCursor, olderRoomCursor, readPersistedRoom,
-  replaceRoomTail, roomAccessEnded, roomQueryClient, roomQueryKey, tailView, upsertRoomMessage,
-  type LiveMetadata, type RoomOlderPage, type RoomPage, type RoomPages,
+  fetchedPage, findRoomMessage, liveDuringReads, mergeRoomFetch, nextRoomCursor, olderRoomCursor, roomAccessEnded,
+  roomQueryClient, roomQueryKey, tailView,
+  type FetchedTailPage, type LiveFrame, type RoomOlderPage, type RoomPage, type RoomPages,
 } from './room-query';
+import { nextSurfaceStamp } from './surface-clock';
 export { nextRoomCursor, olderRoomCursor };
 
-/** A 401/403/404 on any read of the Room purges every copy of it. */
-async function refusable<T>(scope: string, roomId: string, read: () => Promise<T>): Promise<T> {
-  try {
-    return await read();
-  } catch (error) {
-    if (error instanceof RoomViewHttpError && [401, 403, 404].includes(error.status)) roomAccessEnded(scope, roomId);
-    throw error;
-  }
-}
-import { nextSurfaceStamp } from './surface-clock';
-
-/** Network reads into the Room query. Kept apart from the cache so the Room
- * list's store can purge a Room without loading the transport. */
-type TailFlight = { promise: Promise<RoomView>; live: LiveMetadata; again: boolean; stamp: number };
-const tailFlights = new Map<string, TailFlight>();
+/**
+ * Network reads of a Room, run through its TanStack infinite query: the
+ * newest page (opening, prefetch, socket gap, focus), older pages and
+ * notification jumps. `mergeRoomFetch` lands each result in the cache.
+ */
 const client = new RoomViewClient();
 
 export class StaleRoomReadError extends Error {
@@ -36,85 +27,92 @@ export class StaleRoomReadError extends Error {
   }
 }
 
-async function readTail(scope: string, roomId: string, flight: TailFlight, opening: boolean, afterSend?: () => void) {
-  const { live, stamp } = flight;
-  const key = roomStoreKey(scope, roomId);
-  const generation = clientResetGeneration();
-  const fresh = await refusable(scope, roomId, () => client.room(roomId, afterSend, opening));
-  if (generation !== clientResetGeneration() || purgeCutoff(key) >= stamp || fresh.room.id !== roomId)
-    throw new StaleRoomReadError();
-  readmitRoom(scope, roomId, stamp);
-  if (fresh.chatLinks) sharedChatLinkStore().seed(roomId, fresh.chatLinks, stamp);
-  if (fresh.coverageWatermark) recordRoomCoverageWatermark(scope, roomId, fresh.coverageWatermark);
-  const view: RoomView = {
-    ...fresh,
-    ...(live.commands ? { pendingAgentCommands: live.commands } : {}),
-    ...(live.readCursor ? { viewer: { ...fresh.viewer, readCursor: live.readCursor } } : {}),
-  };
-  // Frames committed while the read was in flight may be newer than its
-  // answer, including on a cold open when no page existed to write them to.
-  roomQueryClient.setQueryData<RoomPages>(roomQueryKey(scope, roomId), (data) => {
-    let next: RoomPages | undefined = replaceRoomTail(data, view, stamp);
-    for (const turn of live.turns ?? []) next = applyRoomTurn(next, turn);
-    for (const message of live.messages ?? []) next = upsertRoomMessage(next, message);
-    return next;
-  });
-  return tailView(roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId)))!;
+/** The refusal belongs to this request: same account and no purge since it started. */
+export function isRefusal(error: unknown): error is RoomViewHttpError {
+  return error instanceof RoomViewHttpError && [401, 403, 404].includes(error.status);
 }
 
 /**
- * Read the Room's newest page into the cache. Callers share one read; a
- * request made while a read is in flight runs once more after it.
+ * One read of the Room. A refusal purges every copy of the Room, unless the
+ * account changed or the Room was purged after the read started; an answer
+ * from such a read never lands.
  */
-export function refreshRoomTail(
-  scope: string,
-  roomId: string,
-  options: { opening?: boolean; afterSend?: () => void; again?: boolean } = {},
-): Promise<RoomView> {
+async function read<T>(scope: string, roomId: string, request: () => Promise<T>): Promise<{ value: T; stamp: number }> {
   const key = roomStoreKey(scope, roomId);
-  const held = tailFlights.get(key);
-  // A read started before the Room's last purge cannot admit it again.
-  if (held && held.stamp > purgeCutoff(key)) {
-    if (options.again) held.again = true;
-    return held.promise;
+  const generation = clientResetGeneration();
+  const stamp = nextSurfaceStamp();
+  const current = () => generation === clientResetGeneration() && purgeCutoff(key) < stamp;
+  try {
+    const value = await request();
+    if (!current()) throw new StaleRoomReadError();
+    return { value, stamp };
+  } catch (error) {
+    if (isRefusal(error)) {
+      if (!current()) throw new StaleRoomReadError();
+      roomAccessEnded(scope, roomId);
+    }
+    throw error;
   }
-  const flight: TailFlight = { promise: Promise.resolve(null as never), live: {}, again: false, stamp: nextSurfaceStamp() };
-  flight.promise = readTail(scope, roomId, flight, options.opening ?? false, options.afterSend).finally(() => {
-    if (tailFlights.get(key) === flight) tailFlights.delete(key);
-  }).then((view) => {
-    if (!flight.again) return view;
-    return refreshRoomTail(scope, roomId);
-  });
-  tailFlights.set(key, flight);
-  liveDuringReads.set(key, flight.live);
-  void flight.promise.catch(() => undefined).finally(() => {
-    if (liveDuringReads.get(key) === flight.live) liveDuringReads.delete(key);
-  });
-  return flight.promise;
+}
+
+async function readTail(scope: string, roomId: string, opening: boolean): Promise<FetchedTailPage> {
+  const key = roomStoreKey(scope, roomId);
+  // Frames committed while this read is in flight are replayed over its answer.
+  const live: LiveFrame[] = [];
+  liveDuringReads.set(key, live);
+  try {
+    const { value: fresh, stamp } = await read(scope, roomId, () => client.room(roomId, undefined, opening));
+    if (fresh.room.id !== roomId) throw new StaleRoomReadError();
+    readmitRoom(scope, roomId, stamp);
+    if (fresh.chatLinks) sharedChatLinkStore().seed(roomId, fresh.chatLinks, stamp);
+    if (fresh.coverageWatermark) recordRoomCoverageWatermark(scope, roomId, fresh.coverageWatermark);
+    return fetchedPage({ kind: 'tail', view: fresh, stamp, live });
+  } finally {
+    // The answer lands in microtasks after this; no socket frame comes between.
+    if (liveDuringReads.get(key) === live) liveDuringReads.delete(key);
+  }
 }
 
 export async function readOlderRoomPage(scope: string, roomId: string, before: RoomHistoryCursor): Promise<RoomOlderPage> {
-  const generation = clientResetGeneration();
-  const stamp = nextSurfaceStamp();
-  const page = await refusable(scope, roomId, () => client.history(roomId, before));
-  if (generation !== clientResetGeneration() || purgeCutoff(roomStoreKey(scope, roomId)) >= stamp) throw new StaleRoomReadError();
+  const { value: page, stamp } = await read(scope, roomId, () => client.history(roomId, before));
   if (page.chatLinks) sharedChatLinkStore().seed(roomId, page.chatLinks, stamp);
-  return { kind: 'older', messages: page.messages, ...(page.nextBefore ? { nextBefore: page.nextBefore } : {}), stamp };
+  return fetchedPage({ kind: 'older', messages: page.messages, ...(page.nextBefore ? { nextBefore: page.nextBefore } : {}), stamp });
 }
 
 export function roomQueryOptions(scope: string, roomId: string) {
   return infiniteQueryOptions<RoomPage, Error, RoomPages, ReturnType<typeof roomQueryKey>, RoomHistoryCursor | null>({
     queryKey: roomQueryKey(scope, roomId),
-    queryFn: async ({ pageParam }) => {
-      if (pageParam) return readOlderRoomPage(scope, roomId, pageParam);
-      await refreshRoomTail(scope, roomId);
-      return roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId))!.pages[0]!;
-    },
+    queryFn: ({ pageParam, meta }) => pageParam
+      ? readOlderRoomPage(scope, roomId, pageParam)
+      : readTail(scope, roomId, meta?.opening === true),
     initialPageParam: null,
     getNextPageParam: (page, _pages, cursor) => nextRoomCursor(page, cursor),
-    initialData: () => readPersistedRoom(scope, roomId),
-    initialDataUpdatedAt: 0,
+    structuralSharing: mergeRoomFetch,
   });
+}
+
+/**
+ * Read the Room's newest page. Concurrent callers share TanStack's fetch;
+ * older pages stay (`pages: 1` reads only the first page).
+ */
+export async function refreshRoomTail(scope: string, roomId: string, options: { opening?: boolean } = {}): Promise<RoomView> {
+  // TanStack joins a fetch in flight. An older-page fetch is not a tail read:
+  // let it land, then read the tail.
+  const query = roomQueryClient.getQueryCache().find({ queryKey: roomQueryKey(scope, roomId), exact: true });
+  if (query?.state.fetchStatus === 'fetching' && !liveDuringReads.has(roomStoreKey(scope, roomId)))
+    await query.promise?.catch(() => undefined);
+  await roomQueryClient.fetchInfiniteQuery({
+    ...roomQueryOptions(scope, roomId), pages: 1, staleTime: 0, ...(options.opening ? { meta: { opening: true } } : {}),
+  });
+  // The fetch resolves with its own pages; the cache holds them merged.
+  const view = tailView(roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId)));
+  if (!view) throw new StaleRoomReadError();
+  return view;
+}
+
+/** Start the Room's newest-page read before its screen mounts. */
+export function prefetchRoom(scope: string, roomId: string): Promise<void> {
+  return roomQueryClient.prefetchInfiniteQuery({ ...roomQueryOptions(scope, roomId), pages: 1, staleTime: 0, meta: { opening: true } });
 }
 
 const aroundFlights = new Map<string, Promise<RoomView>>();
@@ -124,31 +122,22 @@ export function fetchAround(
   scope: string,
   roomId: string,
   messageId: string,
-  options: { opening?: boolean; afterSend?: () => void } = {},
+  options: { opening?: boolean } = {},
 ): Promise<RoomView> {
   const flightKey = `${roomStoreKey(scope, roomId)}\u0000${messageId}`;
   const held = aroundFlights.get(flightKey);
   if (held) return held;
   const flight = (async () => {
     const view = await refreshRoomTail(scope, roomId, options);
-    const key = roomQueryKey(scope, roomId);
+    const observer = new InfiniteQueryObserver(roomQueryClient, roomQueryOptions(scope, roomId));
     for (let reads = 0; reads < 20; reads++) {
-      const data = roomQueryClient.getQueryData<RoomPages>(key);
-      if (!data || findRoomMessage(data, messageId)) break;
-      const cursor = olderRoomCursor(data);
-      if (!cursor) break;
-      const page = await readOlderRoomPage(scope, roomId, cursor);
-      roomQueryClient.setQueryData<RoomPages>(key, (current) => appendOlderPage(current, page, cursor));
+      const data = roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId));
+      if (!data || findRoomMessage(data, messageId) || !olderRoomCursor(data)) break;
+      const result = await observer.fetchNextPage();
+      if (result.isFetchNextPageError) throw result.error;
     }
     return view;
   })().finally(() => aroundFlights.delete(flightKey));
   aroundFlights.set(flightKey, flight);
   return flight;
 }
-
-
-// Reads started for the previous account never land.
-subscribeClientReset(() => {
-  tailFlights.clear();
-  aroundFlights.clear();
-});

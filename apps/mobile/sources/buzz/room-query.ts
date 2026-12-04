@@ -1,4 +1,5 @@
-import { QueryClient, type InfiniteData, type QueryKey } from '@tanstack/react-query';
+import { QueryClient, hashKey, replaceEqualDeep, type InfiniteData, type QueryKey } from '@tanstack/react-query';
+import { experimental_createQueryPersister } from '@tanstack/query-persist-client-core';
 import equal from 'fast-deep-equal';
 import {
   ROOM_VIEW_AGENT_LIMIT,
@@ -11,6 +12,7 @@ import {
   type RoomViewMessage,
 } from '@beeline/api-contract/phone';
 import { subscribeClientReset } from '@/sync/client-reset';
+import { PhoneSocketError, RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import { isRoomPurged, roomStoreKey } from './room-fence';
 import { displacedTailRows, type RoomHistoryCursor } from './room-history-pagination';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
@@ -34,11 +36,14 @@ export type RoomPages = InfiniteData<RoomPage, RoomHistoryCursor | null>;
 export const roomQueryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      // Reads are driven by the Room visit and the socket, never by TanStack timers.
-      enabled: false,
+      // Freshness comes from the Room visit and the socket, not from timers:
+      // a Room read is fetched on open, on a socket gap and on focus.
       staleTime: Infinity,
       gcTime: 30 * 60_000,
-      retry: false,
+      // One more try for a transient server or socket failure; never for a refusal.
+      retry: (failures, error) => failures < 1 && (error instanceof PhoneSocketError
+        ? error.retryable : error instanceof RoomViewHttpError && (error.status >= 500 || error.status === 429)),
+      retryDelay: 500,
       networkMode: 'always',
       refetchOnMount: false,
       refetchOnReconnect: false,
@@ -233,24 +238,77 @@ export function applyRoomTurn(data: RoomPages | undefined, turn: RoomViewAgentTu
   });
 }
 
-/** Read-state and command frames that arrive while a Room read is in flight. */
-export type LiveMetadata = {
-  readCursor?: RoomView['viewer']['readCursor'];
-  commands?: RoomView['pendingAgentCommands'];
-  /** Committed rows and turns, applied again over the read's answer. */
-  messages?: RoomViewMessage[];
-  turns?: RoomViewAgentTurn[];
-};
-export const liveDuringReads = new Map<string, LiveMetadata>();
+/** A committed socket frame, kept in arrival order while a Room read is in flight. */
+export type LiveFrame =
+  | { readonly kind: 'message'; readonly message: RoomViewMessage }
+  | { readonly kind: 'turn'; readonly turn: RoomViewAgentTurn }
+  | { readonly kind: 'read-state'; readonly readCursor: NonNullable<RoomView['viewer']['readCursor']> }
+  | { readonly kind: 'commands'; readonly commands: NonNullable<RoomView['pendingAgentCommands']> };
 
-/** A frame changed the viewer's read mark or command queue during a Room read. */
-export function noteRoomLiveMetadata(scope: string, roomId: string, live: LiveMetadata): void {
-  const held = liveDuringReads.get(roomStoreKey(scope, roomId));
-  if (!held) return;
-  const { messages, turns, ...metadata } = live;
-  Object.assign(held, metadata);
-  if (messages) (held.messages ??= []).push(...messages);
-  if (turns) (held.turns ??= []).push(...turns);
+/** Frames per Room while its newest page is being read. */
+export const liveDuringReads = new Map<string, LiveFrame[]>();
+
+export function noteRoomLiveFrame(scope: string, roomId: string, frame: LiveFrame): void {
+  liveDuringReads.get(roomStoreKey(scope, roomId))?.push(frame);
+}
+
+export function applyLiveFrame(data: RoomPages | undefined, frame: LiveFrame): RoomPages | undefined {
+  switch (frame.kind) {
+    case 'message': return upsertRoomMessage(data, frame.message);
+    case 'turn': return applyRoomTurn(data, frame.turn);
+    case 'read-state':
+      return data && updateTail(data, (view) => ({ ...view, viewer: { ...view.viewer, readCursor: frame.readCursor } }));
+    case 'commands':
+      return data && updateTail(data, (view) => ({ ...view, pendingAgentCommands: frame.commands }));
+  }
+}
+
+// --- Fetch results ----------------------------------------------------------
+
+/** A page a query function read, with the frames that arrived during its read. */
+export type FetchedTailPage = RoomTailPage & { readonly live?: LiveFrame[] };
+const fetchedPages = new WeakSet<object>();
+
+export function fetchedPage<T extends RoomPage>(page: T): T {
+  fetchedPages.add(page);
+  return page;
+}
+
+const sameCursor = (a: RoomHistoryCursor | null | undefined, b: RoomHistoryCursor | null | undefined) =>
+  Boolean(a && b && a.id === b.id && a.createdAt === b.createdAt);
+
+/**
+ * The query's `structuralSharing`: how a fetch result lands in the cache.
+ *
+ * TanStack builds an infinite fetch result from the pages it held when the
+ * fetch started, which would drop frames written meanwhile. So only the pages
+ * this fetch read are taken, merged into the current pages: a fresh newest
+ * page replaces the tail (keeping later rows) and replays its frames in
+ * arrival order; an older page replaces its own cursor's page or is appended
+ * when the pages still end at its cursor. A manual write is taken as is.
+ */
+export function mergeRoomFetch(previous: unknown, next: unknown): unknown {
+  const prev = previous as RoomPages | undefined;
+  const incoming = next as RoomPages | undefined;
+  if (!incoming?.pages?.some((page) => fetchedPages.has(page))) return prev && incoming ? replaceEqualDeep(prev, incoming) : incoming;
+  let result = prev;
+  incoming.pages.forEach((page, index) => {
+    if (!fetchedPages.has(page)) return;
+    if (page.kind === 'tail') {
+      const { live, ...tail } = page as FetchedTailPage;
+      result = replaceRoomTail(result, tail.view, tail.stamp);
+      for (const frame of live ?? []) result = applyLiveFrame(result, frame);
+      return;
+    }
+    const cursor = incoming.pageParams[index] ?? null;
+    const at = result ? result.pageParams.findIndex((held, i) => i > 0 && sameCursor(held, cursor)) : -1;
+    if (result && at > 0) {
+      result = { ...result, pages: result.pages.map((held, i) => (i === at ? page : held)) };
+    } else if (cursor) {
+      result = appendOlderPage(result, page, cursor);
+    }
+  });
+  return prev && result ? replaceEqualDeep(prev, result) : result;
 }
 
 export function updateRoomView(scope: string | null, roomId: string, update: (view: RoomView) => RoomView): void {
@@ -287,11 +345,15 @@ let storage: RoomStorage = {
 export function configureRoomQueryStorage(store: RoomStorage): void {
   storage = store;
 }
+
+const PERSIST_PREFIX = 'room';
+const PERSIST_BUSTER = 'room-pages-1';
+const PERSIST_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const PERSIST_DELAY_MS = 1_000;
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-function storageKey(scope: string, roomId: string) {
-  return `room.${encodeURIComponent(JSON.stringify([scope, roomId]))}`;
+function persistedKey(scope: string, roomId: string) {
+  return `${PERSIST_PREFIX}-${hashKey(roomQueryKey(scope, roomId))}`;
 }
 
 /** The newest page only, capped to the Room read's own size. */
@@ -301,49 +363,103 @@ function persistableRoomView(view: RoomView): RoomView {
     : view;
 }
 
+type PersistedRoom = { queryKey: QueryKey; queryHash: string; buster: string; state: { data: RoomPages; dataUpdatedAt: number; errorUpdatedAt: number } };
+
+function persistedRoom(scope: string, roomId: string, view: RoomView, dataUpdatedAt: number): PersistedRoom {
+  const queryKey = roomQueryKey(scope, roomId);
+  return {
+    queryKey, queryHash: hashKey(queryKey), buster: PERSIST_BUSTER,
+    state: { data: { pages: [{ kind: 'tail', view: persistableRoomView(view), stamp: 0 }], pageParams: [null] }, dataUpdatedAt, errorUpdatedAt: 0 },
+  };
+}
+
+/** A saved Room is read through the same guard as a server response. */
+function readPersistedValue(raw: string): PersistedRoom {
+  const value = JSON.parse(raw) as PersistedRoom;
+  const parts = roomKeyParts(value.queryKey ?? []);
+  const page = value.state?.data?.pages?.[0];
+  const view = page?.kind === 'tail' ? readRoomView(stripRetiredAgentNotices(page.view)) : null;
+  if (!parts || !view || view.room.id !== parts.roomId) throw new Error('Unreadable saved Room');
+  return { ...value, state: { ...value.state, data: { pages: [{ kind: 'tail', view, stamp: 0 }], pageParams: [null] } } };
+}
+
+/** TanStack's per-query persister over the device store. Saves the newest page. */
+export const roomPersister = experimental_createQueryPersister<string>({
+  storage: {
+    getItem: (key) => storage.getString(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+    entries: () => storage.getAllKeys().filter((key) => key.startsWith(`${PERSIST_PREFIX}-`))
+      .flatMap((key) => {
+        const value = storage.getString(key);
+        return value === undefined ? [] : [[key, value] as [string, string]];
+      }),
+  },
+  prefix: PERSIST_PREFIX,
+  buster: PERSIST_BUSTER,
+  maxAge: PERSIST_MAX_AGE_MS,
+  refetchOnRestore: false,
+  filters: { queryKey: ['room'] },
+  serialize: (persisted) => {
+    const parts = roomKeyParts(persisted.queryKey);
+    const view = tailView(persisted.state.data as RoomPages | undefined);
+    if (!parts || !view) return JSON.stringify({});
+    return JSON.stringify(persistedRoom(parts.scope, parts.roomId, view, persisted.state.dataUpdatedAt));
+  },
+  deserialize: (raw) => readPersistedValue(raw) as never,
+});
+
+/** The saved newest page, read synchronously. */
 export function readPersistedRoom(scope: string, roomId: string): RoomPages | undefined {
-  const raw = storage.getString(storageKey(scope, roomId));
+  const raw = storage.getString(persistedKey(scope, roomId));
   if (!raw) return undefined;
   try {
-    const view = readRoomView(stripRetiredAgentNotices(JSON.parse(raw) as unknown));
-    if (view?.room.id === roomId) return { pages: [{ kind: 'tail', view, stamp: 0 }], pageParams: [null] };
+    const value = readPersistedValue(raw);
+    if (value.buster === PERSIST_BUSTER && Date.now() - value.state.dataUpdatedAt <= PERSIST_MAX_AGE_MS) return value.state.data;
   } catch {
-    // A malformed copy is dropped below.
+    // An unreadable copy is dropped below.
   }
-  storage.delete(storageKey(scope, roomId));
+  storage.delete(persistedKey(scope, roomId));
   return undefined;
 }
 
-function persistRoom(scope: string, roomId: string): void {
+function persistRoom(scope: string, roomId: string): Promise<void> {
   persistTimers.delete(roomStoreKey(scope, roomId));
-  if (isRoomPurged(roomStoreKey(scope, roomId))) return;
-  const view = tailView(roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId)));
-  if (view) storage.set(storageKey(scope, roomId), JSON.stringify(persistableRoomView(view)));
+  if (isRoomPurged(roomStoreKey(scope, roomId)) || !roomQueryClient.getQueryData(roomQueryKey(scope, roomId))) return Promise.resolve();
+  return roomPersister.persistQueryByKey(roomQueryKey(scope, roomId), roomQueryClient);
 }
 
-export function flushPersistedRooms(): void {
-  for (const [key, timer] of [...persistTimers]) {
+export function flushPersistedRooms(): Promise<void> {
+  const writes = [...persistTimers].map(([key, timer]) => {
     clearTimeout(timer);
     const [scope, roomId] = key.split('\u0000') as [string, string];
-    persistRoom(scope, roomId);
-  }
+    return persistRoom(scope, roomId);
+  });
+  return Promise.all(writes).then(() => undefined);
 }
 
+// Live frames and the viewer's own writes are saved too, not only fetches.
 roomQueryClient.getQueryCache().subscribe((event) => {
   if (event.type !== 'updated' || event.action.type !== 'success') return;
   const parts = roomKeyParts(event.query.queryKey);
   if (!parts) return;
   const key = roomStoreKey(parts.scope, parts.roomId);
   if (persistTimers.has(key)) return;
-  persistTimers.set(key, setTimeout(() => persistRoom(parts.scope, parts.roomId), PERSIST_DELAY_MS));
+  persistTimers.set(key, setTimeout(() => void persistRoom(parts.scope, parts.roomId), PERSIST_DELAY_MS));
 });
+
+/** Load every saved Room into the cache (app start), before a Room renders. */
+export function restorePersistedRooms(): Promise<void> {
+  return roomPersister.restoreQueries(roomQueryClient, { queryKey: ['room'] });
+}
 
 /** Copy a Room page an earlier build saved in the surface cache, unless a newer one is saved. */
 export function adoptLegacyRoom(scope: string, roomId: string, raw: string | undefined): void {
-  if (!raw || storage.getString(storageKey(scope, roomId))) return;
+  if (!raw || storage.getString(persistedKey(scope, roomId))) return;
   try {
     const view = readRoomView(stripRetiredAgentNotices(JSON.parse(raw) as unknown));
-    if (view?.room.id === roomId) storage.set(storageKey(scope, roomId), JSON.stringify(persistableRoomView(view)));
+    if (view?.room.id === roomId)
+      storage.set(persistedKey(scope, roomId), JSON.stringify(persistedRoom(scope, roomId, view, Date.now())));
   } catch {
     // An unreadable legacy copy is only retired.
   }
@@ -351,14 +467,14 @@ export function adoptLegacyRoom(scope: string, roomId: string, raw: string | und
 
 /** Another tab removed a saved Room page: that Room was purged or signed out there. */
 export function storedRoomRemoved(key: string): void {
-  if (!key.startsWith('room.')) return;
-  let parts: unknown;
+  if (!key.startsWith(`${PERSIST_PREFIX}-`)) return;
+  let parts: { scope: string; roomId: string } | null = null;
   try {
-    parts = JSON.parse(decodeURIComponent(key.slice('room.'.length)));
+    parts = roomKeyParts(JSON.parse(key.slice(PERSIST_PREFIX.length + 1)) as QueryKey);
   } catch {
     return;
   }
-  if (Array.isArray(parts) && typeof parts[0] === 'string' && typeof parts[1] === 'string') accessEnded(parts[0], parts[1]);
+  if (parts) accessEnded(parts.scope, parts.roomId);
 }
 
 let accessEnded = (scope: string, roomId: string) => removeRoomQuery(scope, roomId);
@@ -381,7 +497,7 @@ export function removeRoomQuery(scope: string, roomId: string): void {
   const queryKey = roomQueryKey(scope, roomId);
   void roomQueryClient.cancelQueries({ queryKey });
   roomQueryClient.removeQueries({ queryKey });
-  storage.delete(storageKey(scope, roomId));
+  storage.delete(persistedKey(scope, roomId));
 }
 
 export function clearRoomQueries(): void {
@@ -390,7 +506,7 @@ export function clearRoomQueries(): void {
   persistTimers.clear();
   void roomQueryClient.cancelQueries({ queryKey: ['room'] });
   roomQueryClient.removeQueries({ queryKey: ['room'] });
-  for (const key of storage.getAllKeys()) if (key.startsWith('room.')) storage.delete(key);
+  for (const key of storage.getAllKeys()) if (key.startsWith(`${PERSIST_PREFIX}-`)) storage.delete(key);
 }
 
 // Another account's Rooms never show, from memory or from disk.

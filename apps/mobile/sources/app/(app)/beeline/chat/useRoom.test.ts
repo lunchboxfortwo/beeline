@@ -89,7 +89,8 @@ import { resetClientState } from '@/sync/client-reset';
 import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import { identityScope } from '@/buzz/identity-records';
 import { observeRoomLiveState } from '@/buzz/room-live-state';
-import { flushPersistedRooms, readPersistedRoom, replaceRoomTail, roomQueryClient, roomQueryKey } from '@/buzz/room-query';
+import { flushPersistedRooms, readPersistedRoom, replaceRoomTail, roomQueryClient, roomQueryKey, storedRoomRemoved } from '@/buzz/room-query';
+import { hashKey } from '@tanstack/react-query';
 import { useRoom, type RoomBindings, type UseRoomResult } from './useRoom';
 
 const scope = identityScope('https://relay.test', VIEWER);
@@ -150,7 +151,7 @@ afterEach(async () => {
 describe('useRoom', () => {
   it('opens a saved Room offline: cached messages show and a failed read leaves them in place', async () => {
     roomQueryClient.setQueryData(roomQueryKey(scope, ROOM), replaceRoomTail(undefined, roomView([message(1)]), 1));
-    flushPersistedRooms();
+    await flushPersistedRooms();
     roomQueryClient.clear();
     server.room.mockRejectedValue(new Error('offline'));
     await act(async () => { renderer = create(React.createElement(Harness)); });
@@ -193,7 +194,7 @@ describe('useRoom', () => {
 
   it('removes the Room and its saved page when access ends on a read', async () => {
     roomQueryClient.setQueryData(roomQueryKey(scope, ROOM), replaceRoomTail(undefined, roomView([message(1)]), 1));
-    flushPersistedRooms();
+    await flushPersistedRooms();
     server.room.mockRejectedValue(new RoomViewHttpError(403, 'forbidden'));
     await open();
     expect(current.roomSurface).toBeNull();
@@ -211,6 +212,15 @@ describe('useRoom', () => {
     await settle();
     expect(current.roomSurface).toBeNull();
     expect(readPersistedRoom(scope, ROOM)).toBeUndefined();
+  });
+
+  it('clears the open Room at once when another tab removes it', async () => {
+    server.room.mockResolvedValue(roomView([message(1)]));
+    await open();
+    expect(current.roomSurface).not.toBeNull();
+    await act(async () => storedRoomRemoved(`room-${hashKey(roomQueryKey(scope, ROOM))}`));
+    expect(current.roomSurface).toBeNull();
+    expect(current.hydrationError).toBe('Room access ended.');
   });
 
   it('clears the open Room when access ends live', async () => {

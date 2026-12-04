@@ -2,7 +2,7 @@ import { isChatListView } from '@beeline/api-contract/phone';
 import { getEffectiveRelayUrl, loadBuzzViewerPubkey, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { identityScope } from '@/buzz/identity-records';
-import { fetchAround, refreshRoomTail } from '@/buzz/room-read';
+import { fetchAround, prefetchRoom } from '@/buzz/room-read';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { clientResetGeneration } from '@/sync/client-reset';
 
@@ -16,9 +16,7 @@ export function prefetchPushRoom(_responseId: string, roomId: string, messageId?
   const read = (relayUrl: string, viewerPubkey: string) => {
     if (generation !== clientResetGeneration()) return;
     const scope = identityScope(relayUrl, viewerPubkey);
-    const flight = messageId
-      ? fetchAround(scope, roomId, messageId, { opening: true })
-      : refreshRoomTail(scope, roomId, { opening: true });
+    const flight = messageId ? fetchAround(scope, roomId, messageId, { opening: true }) : prefetchRoom(scope, roomId);
     // The route may never mount; its read must not reject unhandled.
     void flight.catch(() => undefined);
   };
