@@ -124,3 +124,14 @@ it('keeps a reader at the newest message there when rows finish measuring taller
   act(() => renderer.root.findByType('RoomSendList').props.onContentSizeChange(390, 1200));
   expect(props.navigation.followTail).toHaveBeenCalledOnce();
 });
+
+it('keeps a reader at the newest message there when the composer grows and the list gets shorter', () => {
+  const props = { ...base(), hasTranscriptMessages: true } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+  const layout = (height: number) => act(() => renderer.root.findByType('RoomSendList').props.onLayout({ nativeEvent: { layout: { height } } }));
+  layout(700);
+  layout(760);
+  expect(props.navigation.followTail).not.toHaveBeenCalled();
+  layout(640);
+  expect(props.navigation.followTail).toHaveBeenCalledOnce();
+});

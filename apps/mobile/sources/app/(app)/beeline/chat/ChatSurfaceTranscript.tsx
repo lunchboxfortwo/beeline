@@ -69,7 +69,7 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
   leadBlock,
 }: TranscriptListProps) {
   const { native, dismissMode } = chatKeyboardPlatform();
-  const size = useRef({ content: 0, viewport: 0, offset: 0 });
+  const size = useRef({ content: 0, viewport: 0, layout: 0, offset: 0 });
   const [viewportHeight, setViewportHeight] = useState(0);
   const renderRow = useCallback(({ item }: { item: ChatDisplayMessage }) =>
     native ? renderItem({ item }) : <YStack {...COLUMN}>{renderItem({ item })}</YStack>, [native, renderItem]);
@@ -125,8 +125,13 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
         if (hasTranscriptMessages) leadBlock?.onLayout?.();
       }}
       onLayout={(event) => {
+        const shrank = event.nativeEvent.layout.height < size.current.layout;
+        size.current.layout = event.nativeEvent.layout.height;
         size.current.viewport = event.nativeEvent.layout.height;
         setViewportHeight(event.nativeEvent.layout.height);
+        // A taller composer (a reply preview, more lines) shortens the list;
+        // a reader at the newest message keeps seeing it.
+        if (shrank) navigation.followTail();
       }}
       onScroll={(event) => {
         const { nativeEvent } = event;
