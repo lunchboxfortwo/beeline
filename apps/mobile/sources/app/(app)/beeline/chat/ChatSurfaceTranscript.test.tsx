@@ -12,7 +12,7 @@ vi.mock('react-native', () => ({ View: 'View', FlatList: 'FlatList', Platform: {
 vi.mock('tamagui', () => ({ YStack: 'YStack' }));
 vi.mock('@/ui/grammar', () => ({
   KeyboardChatControls: 'KeyboardChatControls',
-  STEP: { '3': 12 },
+  STEP: { '3': 12, '4': 16 },
 }));
 vi.mock('@/buzz/activity-timeline', () => ({ buildTurnActivity: vi.fn() }));
 vi.mock('@/components/buzz/ConversationComposer', () => ({ COMPOSER_MAX_INPUT_HEIGHT: 100, COMPOSER_SINGLE_LINE_INPUT_HEIGHT: 40 }));
@@ -30,7 +30,7 @@ afterEach(() => { if (renderer) act(() => renderer.unmount()); });
 
 const navigation = () => ({
   listRef: { current: null }, initialRowId: undefined, onLoad: vi.fn(), observeScroll: vi.fn(),
-  readerScrolled: vi.fn(), isJumping: () => false, isReaderScrolling: () => false,
+  readerScrolled: vi.fn(), isJumping: () => false, isReaderScrolling: () => false, followTail: vi.fn(),
 });
 const base = () => ({
   transcriptStore: createRoomTranscriptStore(), navigation: navigation(), starPrompt: { prompt: null },
@@ -115,4 +115,11 @@ it('waits for first visibility and counts off-tail arrivals until the newest row
   act(() => { control.observeVisibleMessages([latest]); control.observeTailPinned(true); });
   expect(control.discVisible).toBe(false);
   expect(control.badgeCount).toBe(0);
+});
+
+it('keeps a reader at the newest message there when rows finish measuring taller', () => {
+  const props = { ...base(), hasTranscriptMessages: true } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+  act(() => renderer.root.findByType('RoomSendList').props.onContentSizeChange(390, 1200));
+  expect(props.navigation.followTail).toHaveBeenCalledOnce();
 });

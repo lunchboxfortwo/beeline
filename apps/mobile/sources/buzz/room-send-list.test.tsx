@@ -127,7 +127,7 @@ function transcript(store = createRoomTranscriptStore(), extra: Record<string, u
     loadOlderTranscriptMessages: vi.fn(),
     navigation: {
       listRef: { current: null }, initialRowId: undefined, onLoad: vi.fn(), observeScroll: vi.fn(),
-      readerScrolled: vi.fn(), isJumping: () => false, isReaderScrolling: () => false,
+      readerScrolled: vi.fn(), isJumping: () => false, isReaderScrolling: () => false, followTail: vi.fn(),
     },
     ...extra,
   } as unknown as React.ComponentProps<typeof ChatSurfaceTranscript>;

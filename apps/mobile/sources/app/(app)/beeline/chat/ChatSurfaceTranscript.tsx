@@ -37,8 +37,8 @@ type Props = {
   leadBlock?: { content: ReactNode; onLayout?: () => void } | null;
 };
 
-/** Desktop web reads in one centred column, as the phone does at full width. */
-const COLUMN = { width: '100%', maxWidth: 720, alignSelf: 'center' } as const;
+/** Desktop web reads in one centred 720 px column, its gutters included. */
+const COLUMN = { width: '100%', maxWidth: 720 - 2 * STEP['4'], alignSelf: 'center' } as const;
 
 type TranscriptListProps = Omit<
   Props,
@@ -132,6 +132,9 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
       onContentSizeChange={(_width, height) => {
         size.current.content = height;
         transcriptPositions.observeContentSize(height);
+        // A row that measures taller after it arrived would otherwise leave
+        // a reader who was at the newest message just short of it.
+        navigation.followTail();
       }}
       scrollEventThrottle={16}
       onViewableItemsChanged={observeVisibleTranscriptMessages}

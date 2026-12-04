@@ -133,3 +133,24 @@ it('scrolls once more when the target is not yet visible, and a drag stops the j
     if (renderer) await act(async () => renderer.unmount());
   }
 });
+
+it('does not follow the tail while a list opens on a jump target', async () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const rows = [row('m1'), row('m2'), row('m3')];
+  const list = fakeList();
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: 'm1', notificationMessageId: 'm1', notificationResponseId: 'cold',
+    finishTargetJump: vi.fn(), flash: vi.fn(), tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    expect(nav().initialRowId).toBe('m1');
+    expect(nav().isPinnedToTail()).toBe(false);
+    act(() => nav().followTail());
+    expect(list.scrollToEnd).not.toHaveBeenCalled();
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});

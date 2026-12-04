@@ -370,9 +370,6 @@
     "apps/mobile/sources/buzz/company-connection-actions.ts": {
       "maxCrammedLines": 3
     },
-    "apps/mobile/sources/buzz/desktop-transcript-scroll.ts": {
-      "maxInputProps": 35
-    },
     "apps/mobile/sources/buzz/github-access-surface.ts": {
       "maxCrammedLines": 2
     },
