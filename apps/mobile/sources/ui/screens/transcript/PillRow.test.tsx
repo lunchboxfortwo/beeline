@@ -501,11 +501,12 @@ describe('PillRow', () => {
 
             let targeted: any;
             act(() => { targeted = create(<PillRow items={[longRun]} targetId="g4" />); });
-            expect(targeted.root.findByProps({ testID: 'activity-inspector' }).findByProps({ testID: 'pill-event-g4' })).toBeTruthy();
+            act(() => targeted.root.findByProps({ testID: 'run-pill' }).props.onPress());
+            expect(targeted.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-event-g4')).toHaveLength(1);
             act(() => targeted.unmount());
         });
 
-        it('opens a targeted child in the inspector and keeps it readable when targetId clears', () => {
+        it('keeps the run folded and opens no inspector when a push lands on a child of the run', () => {
             const longRun: PillItem = {
                 id: 'g1', system: false, from: github, time: '21:05', body: null,
                 run: [
@@ -517,10 +518,10 @@ describe('PillRow', () => {
             };
             let tree: any;
             act(() => { tree = create(<PillRow items={[longRun]} targetId="g4" />); });
-            const selected = () => tree.root.findByProps({ testID: 'activity-inspector' }).findByProps({ testID: 'pill-event-g4' });
-            expect(selected()).toBeTruthy();
-            act(() => tree.update(<PillRow items={[longRun]} />));
-            expect(selected()).toBeTruthy();
+            const shownBy = (testID: string) => tree.root.findAll((node: any) => node.props?.testID === testID);
+            expect(shownBy('activity-inspector')).toHaveLength(0);
+            expect(shownBy('pill-open')).toHaveLength(0);
+            expect(tree.root.findByProps({ testID: 'run-pill' }).props['aria-expanded']).toBe(false);
             act(() => tree.unmount());
         });
 
@@ -549,9 +550,9 @@ describe('PillRow', () => {
             act(() => { tree.update(renderCell([groupA])); });
             expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open')).toHaveLength(0);
 
-            // Recycle directly to groupB targeting hidden child gb4: opens immediately in the single recycle commit.
+            // Recycle directly to groupB targeting hidden child gb4: stays folded; no inspector opens by itself.
             act(() => { tree.update(renderCell([groupB], 'gb4')); });
-            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-event-gb4')).toHaveLength(1);
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open')).toHaveLength(0);
             act(() => tree.unmount());
         });
 
