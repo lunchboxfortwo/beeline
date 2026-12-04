@@ -86,22 +86,24 @@ it.skipIf(!executablePath)('windows both short and long transcripts, anchors pre
   }
 }, 30_000);
 
+const stubNativePlugin = {
+  name: 'stub-native',
+  setup(b: import('esbuild').PluginBuild) {
+    b.onResolve({ filter: /^(react-native|expo-|@react-navigation\/|tamagui|@shopify\/flash-list|@sentry\/|@\/ui\/grammar|@\/sync\/|@\/track\/)/ }, args => ({
+      path: args.path, namespace: 'stub',
+    }));
+    b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+      contents: "module.exports = new Proxy({ Platform: { OS: 'web' }, useFocusEffect: () => {}, router: {} }, { get: (t, k) => k in t ? t[k] : () => () => {} });",
+      loader: 'js',
+    }));
+  },
+};
+
 it.skipIf(!executablePath)('keeps opened chats pinned to the tip through sliding, disjoint, and folded refreshes while preserving scrolled-up anchors (chat-open-tip-1)', async () => {
   const bundle = await build({
     write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
     resolveExtensions: ['.web.ts', '.ts', '.web.tsx', '.tsx', '.web.js', '.js', '.jsx', '.json'],
-    plugins: [{
-      name: 'stub-native',
-      setup(b) {
-        b.onResolve({ filter: /^(react-native|expo-|@react-navigation\/|tamagui|@shopify\/flash-list|@sentry\/|@\/ui\/grammar|@\/sync\/|@\/track\/)/ }, args => ({
-          path: args.path, namespace: 'stub',
-        }));
-        b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
-          contents: "module.exports = new Proxy({ Platform: { OS: 'web' }, useFocusEffect: () => {}, router: {} }, { get: (t, k) => k in t ? t[k] : () => () => {} });",
-          loader: 'js',
-        }));
-      },
-    }],
+    plugins: [stubNativePlugin],
     stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
       import React, { useRef, useState } from 'react';
       import { createRoot } from 'react-dom/client';
@@ -126,10 +128,10 @@ it.skipIf(!executablePath)('keeps opened chats pinned to the tip through sliding
           decodedId: 'room-1', enabled: true, transcriptMessages: rows, transcriptMessagesRef: rowsRef,
           transcriptHostIdsRef: { current: new Map() }, voiceCallId: null, tailPinThreshold: 32,
           observeTailPinned() {}, rowForKey: k => byId.get(k), observeVisibleTranscriptMessages() {},
-          notification: { messageAnchorId: '', jumpToTranscriptMessage() {} },
+          notification: { messageAnchorId: '' },
           history: {
             hasAuthoritativeRead: true, roomClient: {}, cacheViewerPubkey: 'viewer',
-            roomSurface: { room: { id: 'room-1' } }, loadLatestTranscriptMessages() {},
+            roomSurface: { room: { id: 'room-1' } },
             loadOlderTranscriptMessages: () => { olderCalls.current += 1; },
           },
         });
@@ -262,6 +264,181 @@ it.skipIf(!executablePath)('keeps opened chats pinned to the tip through sliding
     await page.evaluate(() => (window as any).setLoadingEarlier(false));
     await page.evaluate(() => new Promise(requestAnimationFrame));
     expect(Math.round((await nearTopAnchor.boundingBox())!.y)).toBe(nearTopBefore);
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
+
+it.skipIf(!executablePath)('warm notification jumps land on exact loaded messages and skip too-old targets without loading history (warm-jump-repro)', async () => {
+  const bundle = await build({
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    resolveExtensions: ['.web.ts', '.ts', '.web.tsx', '.tsx', '.web.js', '.js', '.jsx', '.json'],
+    plugins: [stubNativePlugin],
+    stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+      import React, { useRef, useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { DesktopTranscriptWindow } from './sources/buzz/desktop-transcript-window';
+      import { useDesktopTranscriptScroll } from './sources/buzz/desktop-transcript-scroll';
+
+      type Row = { id: string; text: string; timestamp: number; isUser: boolean; height: number };
+      const makeRows = (start: number, count: number, height = 80): Row[] =>
+        Array.from({ length: count }, (_, i) => ({
+          id: 'm-' + (start + i), text: 'Message ' + (start + i), timestamp: start + i, isUser: false, height,
+        }));
+
+      function Harness() {
+        const [rows, setRows] = useState<Row[]>(() => makeRows(0, 50));
+        const [dest, setDest] = useState<{ id: string; responseId?: string; settled: boolean }>({ id: '', settled: true });
+        const rowsRef = useRef(rows);
+        rowsRef.current = rows;
+        const byId = new Map(rows.map(r => [r.id, r]));
+        const flashed = useRef<string[]>([]);
+        const finished = useRef(0);
+        const olderCalls = useRef(0);
+        const scroll = useDesktopTranscriptScroll({
+          decodedId: 'room-1', enabled: true, transcriptMessages: rows, transcriptMessagesRef: rowsRef,
+          transcriptHostIdsRef: { current: new Map() }, voiceCallId: null, tailPinThreshold: 32,
+          observeTailPinned() {}, rowForKey: k => byId.get(k),
+          observeVisibleTranscriptMessages: info => scroll.controller.observeVisibleRows(info.viewableItems.map(t => t.item)),
+          notification: {
+            messageAnchorId: dest.id,
+            notificationMessageId: dest.id || undefined,
+            notificationResponseId: dest.responseId,
+            finishTargetJump: () => { finished.current += 1; },
+            raiseSourceLandingFlash: id => { flashed.current.push(id); finished.current += 1; },
+          },
+          history: {
+            hasAuthoritativeRead: true, openingReadSettled: true, destinationReadSettled: dest.settled,
+            roomClient: {}, cacheViewerPubkey: 'viewer', roomSurface: { room: { id: 'room-1' } },
+            loadOlderTranscriptMessages: () => { olderCalls.current += 1; },
+          },
+        });
+        Object.assign(window, {
+          setRows, setDest, makeRows,
+          getState: () => ({
+            flashed: [...flashed.current],
+            finished: finished.current,
+            olderCalls: olderCalls.current,
+          }),
+        });
+        return (
+          <main data-desktop-transcript="" ref={scroll.viewport} onScroll={scroll.handleScroll} style={{ overflow: 'auto', overflowAnchor: 'none', height: 600, width: 720 }}>
+            <DesktopTranscriptWindow
+              ids={rows.map(r => r.id)}
+              bindings={scroll.windowBindings}
+              render={id => {
+                const r = byId.get(id)!;
+                return <div data-row-id={id} style={{ paddingBottom: 8 }}><div style={{ height: r.height }}>{r.text}</div></div>;
+              }}
+            />
+          </main>
+        );
+      }
+      createRoot(document.getElementById('root')!).render(<Harness />);
+    ` },
+  });
+  const browser = await chromium.launch({ executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    await page.setContent('<div id="root"></div>');
+    await page.addStyleTag({ path: 'sources/theme.css' });
+    await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
+    await page.locator('[data-row-id]').first().waitFor();
+    const state = () => page.evaluate(() => (window as any).getState() as { flashed: string[]; finished: number; olderCalls: number });
+    const vpBox = (await page.locator('main').boundingBox())!;
+
+    // Scroll up on warm open chat before a brand-new message notification arrives.
+    await page.evaluate(() => { document.querySelector('main')!.scrollTop = 1000; });
+
+    // 1. Warm tap for brand-new m-50 while fresh room read is still in flight -> wait cleanly.
+    await page.evaluate(() => (window as any).setDest({ id: 'm-50', responseId: 'tap-1', settled: false }));
+    await page.waitForTimeout(80);
+    expect(await state()).toEqual({ flashed: [], finished: 0, olderCalls: 0 });
+
+    // 2. Fresh room read delivers m-50 -> jumps directly to m-50 in viewport and flashes it.
+    await page.evaluate(() => {
+      (window as any).setRows((window as any).makeRows(0, 51));
+      (window as any).setDest({ id: 'm-50', responseId: 'tap-1', settled: true });
+    });
+    await expect.poll(async () => (await state()).flashed).toEqual(['m-50']);
+    const latestBox = (await page.locator('[data-row-id="m-50"]').boundingBox())!;
+    expect(latestBox.y).toBeGreaterThanOrEqual(vpBox.y - 2);
+    expect(latestBox.y + latestBox.height).toBeLessThanOrEqual(vpBox.y + vpBox.height + 2);
+
+    // 3. Jump to an exact loaded mid-transcript message m-10 -> aligns m-10 at viewport top.
+    await page.evaluate(() => (window as any).setDest({ id: 'm-10', responseId: 'tap-2', settled: true }));
+    await expect.poll(async () => (await state()).flashed).toEqual(['m-50', 'm-10']);
+    const midBox = (await page.locator('[data-row-id="m-10"]').boundingBox())!;
+    expect(Math.abs(midBox.y - vpBox.y)).toBeLessThanOrEqual(4);
+
+    // 4. Too-old target absent after fresh read -> finishes cleanly without loading older history or opening a modal.
+    const finishedBefore = (await state()).finished;
+    await page.evaluate(() => (window as any).setDest({ id: 'm-ancient', responseId: 'tap-3', settled: false }));
+    await page.waitForTimeout(60);
+    expect((await state()).finished).toBe(finishedBefore);
+    await page.evaluate(() => (window as any).setDest({ id: 'm-ancient', responseId: 'tap-3', settled: true }));
+    await expect.poll(async () => (await state()).finished).toBe(finishedBefore + 1);
+    expect((await state()).olderCalls).toBe(0);
+    expect((await state()).flashed).toEqual(['m-50', 'm-10']);
+    expect(await page.locator('[data-testid="message-context"]').count()).toBe(0);
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
+
+it.skipIf(!executablePath)('keeps the oldest message text in place while older pages land at the top and settle', async () => {
+  const bundle = await build({
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    resolveExtensions: ['.web.ts', '.ts', '.web.tsx', '.tsx', '.web.js', '.js', '.jsx', '.json'],
+    stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+      import React, { useEffect, useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { DesktopTranscriptWindow } from './sources/buzz/desktop-transcript-window';
+      const list = { current: null };
+      const bindings = { list, onOpen: () => list.current.toNewest(), onVisible() {}, onSize() {}, tailPinThreshold: 32 };
+      const ids = Array.from({ length: 1000 }, (_, index) => 'row-' + index);
+      // Mixed heights; some rows grow after they mount, like an image loading.
+      function Row({ id }) {
+        const n = Number(id.slice(4));
+        const [loaded, setLoaded] = useState(false);
+        useEffect(() => { const timer = setTimeout(() => setLoaded(true), 100); return () => clearTimeout(timer); }, []);
+        // The oldest loaded row opens its group with a date line and byline.
+        return <div data-row-id={id} style={{ padding: 12 }}>
+          {id === window.oldest && <div style={{ height: 60 }}>Today · Author</div>}
+          <div data-body={id} style={{ minHeight: 14 + (n * 37) % 220 + (loaded && n % 5 === 2 ? 120 : 0) }}>{id}</div>
+        </div>;
+      }
+      const root = createRoot(document.querySelector('main'));
+      window.show = (first) => (window.oldest = ids[first], root.render(<DesktopTranscriptWindow ids={ids.slice(first)} bindings={bindings}
+        before={<div style={{ height: 40 }}>Thread brief</div>} render={id => <Row id={id} />} />));
+      window.show(900);
+    ` },
+  });
+  const browser = await chromium.launch({ executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
+    await page.setContent('<main data-desktop-transcript style="overflow:auto;height:600px;width:100%"></main>');
+    await page.addStyleTag({ path: 'sources/theme.css' });
+    await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
+    await page.locator('[data-row-id]').first().waitFor();
+    const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const show = (first: number) => page.evaluate(first =>
+      (window as unknown as { show(first: number): void }).show(first), first);
+    const topOf = (id: string) => page.evaluate(id =>
+      document.querySelector(`[data-body="${id}"]`)?.getBoundingClientRect().top ?? null, id);
+    for (const first of [800, 700, 600]) {
+      const oldest = `row-${first + 100}`;
+      // The reader reaches the top, which asks for the next older page.
+      await page.evaluate(() => { document.querySelector('main')!.scrollTop = 10; });
+      await frames();
+      const before = await topOf(oldest);
+      await show(first);
+      await frames();
+      expect(await topOf(oldest)).toBe(before);
+      await page.waitForTimeout(250);
+      await frames();
+      expect(await topOf(oldest)).toBe(before);
+    }
   } finally {
     await browser.close();
   }

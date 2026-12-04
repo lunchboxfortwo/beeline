@@ -14,6 +14,7 @@ vi.mock('lucide-react-native', async () =>
   (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts(),
 );
 vi.mock('react-native', () => ({
+  View: 'View',
   Keyboard: { addListener: () => ({ remove() {} }) },
   StyleSheet: { flatten: (style: unknown) => style },
   Platform: { OS: 'ios' },

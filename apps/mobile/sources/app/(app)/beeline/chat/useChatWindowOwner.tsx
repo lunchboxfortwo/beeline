@@ -47,7 +47,7 @@ import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
 import { useDesktopTranscriptScroll } from '@/buzz/desktop-transcript-scroll';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
 import { WorkflowRunCard } from '@/ui/screens/transcript/cards/WorkflowRunCard';
-import { LedgerHistoryLine } from '@/components/buzz/Ledger';
+import { LedgerHistoryPill } from '@/components/buzz/Ledger';
 import { ThreadTitleBlock } from '@/ui/screens/thread/ThreadHeader';
 import { useTitleBlockVisibility } from '@/ui/screens/thread/useTitleBlockVisibility';
 import {
@@ -373,7 +373,7 @@ export function useChatWindowOwner({
     if (room.allowOlderHistoryRef.current) loadOlderTranscriptMessages();
   }, [loadOlderTranscriptMessages, room.allowOlderHistoryRef]);
   const transcriptForwardLine = isCorner ? <TranscriptLine><WorkflowRunCard roomId={decodedId} /></TranscriptLine> : null;
-  const transcriptHistoryLine = store.status === 'loading' ? <LedgerHistoryLine text="Loading earlier messages…" /> : null;
+  const transcriptHistoryLine = store.status === 'loading' ? <LedgerHistoryPill text="Loading earlier messages…" /> : null;
 
   // Platform scroll & landing state machines (ONE phone, ONE desktop/web).
   const [sourceLandingFlashMessageId, flashSource] = useTransientFlashId();
@@ -382,10 +382,6 @@ export function useChatWindowOwner({
     flashSource(id);
     finishTargetJump();
   }, [flashSource, finishTargetJump]);
-  const closeMessageContext = useCallback(() => {
-    store.endJump();
-    finishTargetJump();
-  }, [store.endJump, finishTargetJump]);
   const sourceJumpSequenceRef = useRef(0);
   const handleOpenMessageSource = useCallback((roomId: string, messageId: string) => {
     sourceJumpSequenceRef.current += 1;
@@ -453,18 +449,16 @@ export function useChatWindowOwner({
       messageAnchorId,
       notificationMessageId,
       notificationResponseId,
-      jumpToTranscriptMessage: store.jumpTo,
       finishTargetJump,
-      endTranscriptJump: store.endJump,
       raiseSourceLandingFlash,
     },
     history: {
       hasAuthoritativeRead: room.hasAuthoritativeRead,
       openingReadSettled: room.openingReadSettled,
+      destinationReadSettled: room.destinationReadSettled,
       roomClient,
       cacheViewerPubkey,
       roomSurface,
-      loadLatestTranscriptMessages: store.loadLatest,
       loadOlderTranscriptMessages,
     },
   };
@@ -512,9 +506,8 @@ export function useChatWindowOwner({
     if (previousOpenToken.current === room.openToken) return;
     previousOpenToken.current = room.openToken;
     if (!room.openToken || messageAnchorId) return;
-    store.endJump();
     scrollController.request({ kind: 'newest' });
-  }, [room.openToken, messageAnchorId, scrollController, store.endJump]);
+  }, [room.openToken, messageAnchorId, scrollController]);
 
   useFocusEffect(
     useCallback(() => {
@@ -536,18 +529,17 @@ export function useChatWindowOwner({
     }, [scrollController]),
   });
   const landAtNewestMessage = useCallback(() => {
-    closeMessageContext();
+    finishTargetJump();
     scrollController.request({ kind: 'newest' });
     readCaughtUpTail();
-  }, [closeMessageContext, scrollController, readCaughtUpTail]);
+  }, [finishTargetJump, scrollController, readCaughtUpTail]);
   const landAtOwnSend = useCallback((messageId: string) => {
-    closeMessageContext();
+    finishTargetJump();
     scrollController.request({ kind: 'newest', untilRowId: messageId });
-  }, [scrollController, closeMessageContext]);
+  }, [scrollController, finishTargetJump]);
   const dismissComposerKeyboard = useCallback(() => Keyboard.dismiss(), []);
 
   return {
-    messageContext: store.jump, closeMessageContext,
     transcriptStore, desktopTranscript, transcriptMessages, visibleMessages, combinedMessages, unprojectedMessages,
     chronologicalMessagesRef, transcriptPositions: store.positions,
     continuedAttributionIds, bylineOpeners, answerByMessageId,

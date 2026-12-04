@@ -43,7 +43,7 @@ Agent tools:
     "agent": "ruby",
     "place": "22222222-2222-4222-8222-222222222222"
   },
-  "fromName": "Ruby",
+  "fromName": "@ruby",
   "placeName": "Inventory",
   "reason": "message",
   "kind": "message",
@@ -51,5 +51,5 @@ Agent tools:
   "institutionalContext": "",
   "attachments": [],
   "createdAt": "2026-11-17T00:00:00.000Z",
-  "next": "From: Ruby in #Inventory\ncommandId: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\nReply needed: true\ntext: Count the widgets and send me the result.\nReply(id: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, text: ...) with your reply"
+  "next": "From: @ruby in #Inventory\ncommandId: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\nReply needed: true\ntext: Count the widgets and send me the result.\nReply(id: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, text: ...) with your reply"
 }

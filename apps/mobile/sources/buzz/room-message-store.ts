@@ -2,7 +2,6 @@ import { nextSurfaceStamp } from './surface-clock';
 import { sharedChatLinkStore } from './chat-link-store';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RoomHistoryView, RoomViewMessage } from '@beeline/api-contract/phone';
-import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import { anchorCornerMarkers } from '@/buzz/corner-markers';
 import { foldPrLifecycleRuns } from '@/buzz/pr-lifecycle';
 import { foldPillRuns, isHiddenSystemLine, isPillMessage } from '@/buzz/transcript-pills';
@@ -33,13 +32,6 @@ function mergeSortedRows(
 
 export type TranscriptHistoryStatus = 'idle' | 'loading' | 'error' | 'complete';
 
-export type RoomJump = {
-  readonly roomId: string;
-  readonly messageId: string;
-  readonly status: 'loading' | 'ready' | 'missing' | 'denied' | 'offline';
-  readonly messages?: readonly RoomViewMessage[];
-};
-
 function useCurrentState<T>(initial: T) {
   const [value, setValue] = useState(initial);
   const ref = useRef(initial);
@@ -52,7 +44,6 @@ function useCurrentState<T>(initial: T) {
 
 type RoomHistoryClient = {
   history(roomId: string, before?: RoomHistoryCursor): Promise<RoomHistoryView>;
-  historyAround?(roomId: string, messageId: string): Promise<RoomHistoryView>;
 };
 
 export function useRoomMessageStore({
@@ -68,8 +59,6 @@ export function useRoomMessageStore({
 }) {
   const [olderRows, setOlderRows] = useState<readonly RoomViewMessage[]>([]);
   const olderRowsRef = useRef(olderRows);
-  const [jump, setJump] = useState<RoomJump | null>(null);
-  const contextRequest = useRef(0);
   const [pageRevision, setPageRevision] = useState(0);
   const [status, statusRef, updateStatus] = useCurrentState<TranscriptHistoryStatus>('idle');
   const cursorRef = useRef<RoomHistoryCursorState | null>(null);
@@ -95,41 +84,8 @@ export function useRoomMessageStore({
     },
     [],
   );
-  const closeContext = useCallback(() => {
-    contextRequest.current++;
-    setJump(null);
-  }, []);
   useLayoutEffect(() => () => {
-    contextRequest.current++;
     requestVersionRef.current++;
-  }, [roomId]);
-
-  const jumpTo = useCallback(async (messageId: string) => {
-    const request = ++contextRequest.current;
-    const target = { roomId, messageId };
-    const client = clientRef.current;
-    if (!client?.historyAround) {
-      setJump({ ...target, status: 'offline' });
-      return;
-    }
-    setJump({ ...target, status: 'loading' });
-    const stamp = nextSurfaceStamp();
-    try {
-      const page = await client.historyAround(roomId, messageId);
-      if (request !== contextRequest.current) return;
-      if (page.chatLinks) sharedChatLinkStore().seed(roomId, page.chatLinks, stamp);
-      setJump(page.messages.some(row => row.id === messageId)
-        ? { ...target, status: 'ready', messages: page.messages }
-        : { ...target, status: 'missing' });
-    } catch (error) {
-      if (request !== contextRequest.current) return;
-      const code = error instanceof RoomViewHttpError ? error.status : undefined;
-      // An authorized around read returns an empty page for an absent row.
-      // The server conceals inaccessible rooms behind a not-found response.
-      const status = code === 403 || code === 401 || code === 404 ? 'denied'
-        : code === 400 ? 'missing' : 'offline';
-      setJump({ ...target, status });
-    }
   }, [roomId]);
 
   const clear = useCallback(
@@ -148,9 +104,8 @@ export function useRoomMessageStore({
     if (previousRoomIdRef.current === roomId) return;
     previousRoomIdRef.current = roomId;
     clear();
-    closeContext();
     positions.reset();
-  }, [roomId, clear, closeContext, positions]);
+  }, [roomId, clear, positions]);
 
   useLayoutEffect(() => {
     tailRef.current = tailMessages;
@@ -252,16 +207,12 @@ export function useRoomMessageStore({
   return {
     rows: historyRows,
     positions,
-    jump: jump?.roomId === roomId ? jump : null,
     status,
     fillStatus: status,
     pageRevision,
-    loadLatest: closeContext,
     loadOlder,
     retryOlder,
     fill,
-    jumpTo,
-    endJump: closeContext,
     reset: clear,
   };
 }

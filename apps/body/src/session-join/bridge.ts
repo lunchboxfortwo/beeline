@@ -1,8 +1,8 @@
 // The machine's one session bridge: for every joined session it waits on Beeline for tags and wakes, and hands each
 // to the session's app by the fastest way the app has. It needs no public address: it only calls out to Beeline.
 import { sessionAgentBehavior } from '../agent-command.js';
-import { agentMessageText, replyNeeded, type MessageAsk } from '@beeline/api-contract/daemon';
-import type { DaemonAttachment } from '@beeline/api-contract/daemon';
+import { agentMessageText, replyNeeded, type MessageAsk, type DaemonAttachment } from '@beeline/api-contract/daemon';
+import { SYSTEM_IDENTITY_ID, SYSTEM_IDENTITY_NAME } from '@beeline/api-contract/system-identity';
 import {
   chmodSync,
   closeSync,
@@ -106,7 +106,7 @@ export function renderAttachments(attachments: readonly DaemonAttachment[] = [])
 export function renderMention(m: Mention): string {
   return [
     agentMessageText({
-      from: m.author_name ?? (m.author_handle ? `@${m.author_handle}` : 'Someone'),
+      from: m.author_handle ? `@${m.author_handle}` : m.author_name ?? 'Someone',
       place: m.room_name ?? m.room_id,
       id: m.id, messageId: m.messageId ?? m.id, commandId: m.commandId,
       replyNeeded: true,
@@ -138,7 +138,7 @@ export function renderWake(w: Wake, joined: JoinedSession, runner: Runner): stri
     ].join('\n');
   return [
     agentMessageText({
-      from: w.fromName ?? w.from?.agent ?? 'Beeline',
+      from: w.from?.agent === SYSTEM_IDENTITY_ID ? SYSTEM_IDENTITY_NAME : w.fromName || 'Someone',
       place: w.placeName ?? w.from?.place ?? w.address,
       id: w.id, commandId: w.commandId ?? w.id, messageId: w.messageId,
       replyNeeded: replyNeeded(w.reason, w.ask),

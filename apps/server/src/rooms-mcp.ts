@@ -1,3 +1,4 @@
+import { currentRoomHandleSql } from './message-mentions.js';
 import { MESSAGE_CURSOR_MS_SQL } from './database.js';
 import { agentOpenAsks } from './agent-open-asks.js';
 import { queuedContextSql } from './agent-command-context.js';
@@ -277,7 +278,7 @@ export class RoomsMcp {
     // A host receipt prevents a second push delivery, but the tag still needs an answer.
     const rows = (await db.query<{ seq: string; id: string; room_id: string; room_name: string; author_id: string; author_handle: string | null; author_name: string | null; created_at: Date; text: string; institutionalContext: string | null; commandId: string | null; truncated: boolean; attachments: import('@beeline/api-contract/daemon').DaemonAttachment[] }>(
       `WITH readable AS (${READABLE})
-       SELECT mention.seq::text seq,m.id,m.room_id,r.name room_name,m.author_id,beeline_room_handle(i.id,m.room_id) author_handle,i.name author_name,
+       SELECT mention.seq::text seq,m.id,m.room_id,r.name room_name,m.author_id,${currentRoomHandleSql('i.id','m.room_id')} author_handle,i.name author_name,
          m.created_at,CASE WHEN $4::boolean THEN COALESCE(queued.body,m.text) ELSE left(m.text,16000) END text,
          NOT $4::boolean AND length(m.text)>16000 truncated,m.attachments,
          queued."institutionalContext",queued.id "commandId"

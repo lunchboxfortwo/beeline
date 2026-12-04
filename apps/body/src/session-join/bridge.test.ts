@@ -1,3 +1,4 @@
+import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import {
   afterEach as m40_afterEach,
   describe as m40_describe,
@@ -129,6 +130,8 @@ mergedDescribe40('member-stream.test.ts', () => {
       },
     );
     m40_it('renders a mention in the one message format with no fabricated handle', () => {
+      m40_expect(m40_renderMention({ id: 'message', room_id: 'room', author_name: 'Jane',
+        author_handle: 'jane-doe', text: 'Hello' })).toContain('From: @jane-doe in #room');
       m40_expect(
         m40_renderMention({
           id: 'message',
@@ -181,12 +184,13 @@ mergedDescribe40('member-stream.test.ts', () => {
       'shows a %s wake as information with no reply prompt',
       (reason) => {
         const text = m40_renderWake(
-          { id: 'wake', address: 'room', reason, text: 'An update', createdAt: '' },
+          { id: 'wake', address: 'room', reason, text: 'An update', createdAt: '',
+            from: reason === 'corner_check' ? {agent: SYSTEM_IDENTITY_ID, place: 'room'} : undefined },
           joined,
           runner,
         );
         m40_expect(text).toBe(
-          ['From: Beeline in #room', 'commandId: wake', 'Reply needed: false', 'text: An update'].join(
+          [`From: ${reason === 'corner_check' ? 'System' : 'Someone'} in #room`, 'commandId: wake', 'Reply needed: false', 'text: An update'].join(
             '\n',
           ),
         );

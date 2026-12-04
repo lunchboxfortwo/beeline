@@ -38,10 +38,10 @@ vi.mock('@/buzz/room-message-store', async (importOriginal) => {
     ...actual,
     useRoomMessageStore: () => ({
       rows: [], status: 'idle', newerStatus: 'complete', fillStatus: 'idle', attached: true,
-      jump: null, visibleCount: 30, windowId: 0,
+      visibleCount: 30, windowId: 0,
       positions: { getSnapshot: () => ({}), subscribe: () => noop, observeScroll: noop, observeContentSize: noop, observeVisibleRows: noop, reset: noop, dispose: noop },
-      loadOlder: noop, loadNewer: noop, loadLatest: noop, fill: noop, revealThrough: noop,
-      jumpTo: noop, endJump: noop, reset: noop, compactVisibleCount: noop,
+      loadOlder: noop, loadNewer: noop, fill: noop, revealThrough: noop,
+      reset: noop, compactVisibleCount: noop,
     }),
   };
 });
@@ -61,7 +61,7 @@ vi.mock('@/ui/screens/thread/ThreadHeader', () => ({ ThreadTitleBlock: () => nul
 vi.mock('@/ui/screens/thread/useTitleBlockVisibility', () => ({
   useTitleBlockVisibility: () => ({ collapsed: false, expand: noop, barRef: { current: null }, onBarLayout: noop }),
 }));
-vi.mock('@/components/buzz/Ledger', () => ({ LedgerHistoryLine: () => null }));
+vi.mock('@/components/buzz/Ledger', () => ({ LedgerHistoryPill: () => null }));
 vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({ TranscriptLine: () => null }));
 vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCard: () => null }));
 vi.mock('./chat-surface-values', () => ({

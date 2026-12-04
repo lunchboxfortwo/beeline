@@ -206,7 +206,7 @@ export function agentHandleFromName(name: string): string {
 }
 
 /** Addresses Beeline itself answers to; nobody may choose them. */
-const RESERVED_HANDLES: ReadonlySet<string> = new Set(['channel', 'system', 'review', 'play-review', 'scheduler']);
+export const RESERVED_HANDLES: ReadonlySet<string> = new Set(['channel', 'system', 'review', 'play-review', 'scheduler']);
 
 /** What an owner typed into the agent handle field, as the address it names. */
 export function normalizeAgentHandleInput(value: string): string {

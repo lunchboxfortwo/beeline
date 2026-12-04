@@ -278,6 +278,10 @@ export function resolveThreadActivity({
   };
 }
 
+function isAgentActivityRow(message: ChatDisplayMessage): boolean {
+  return Boolean(message.isAgentDraft || message.isAgentLiveTurn || message.isAgentActivity);
+}
+
 export function buildMessageIndexes(
   combinedMessages: readonly ChatDisplayMessage[],
   visibleMessages: readonly ChatDisplayMessage[],
@@ -294,14 +298,25 @@ export function buildMessageIndexes(
   const answers = new Map<string, { decision: 'open' | 'cancel' | null; handle: string }>();
   const answerSources = new Map<string, string>();
   const preceding = new Map<string, ChatDisplayMessage>();
-  let previous: ChatDisplayMessage | undefined;
+  let previousOrdinary: ChatDisplayMessage | undefined;
+  let previousAny: ChatDisplayMessage | undefined;
   for (const message of combinedMessages) {
-    if (message.isAgentDraft || message.isAgentLiveTurn || message.isAgentActivity) continue;
-    if (previous) preceding.set(message.id, previous);
-    previous = message;
+    if (isAgentActivityRow(message)) {
+      if (previousAny) preceding.set(message.id, previousAny);
+    } else {
+      if (previousOrdinary) preceding.set(message.id, previousOrdinary);
+      previousOrdinary = message;
+    }
+    previousAny = message;
   }
+  let previousVisible: ChatDisplayMessage | undefined;
   for (let i = 0; i < visibleMessages.length; i += 1) {
     const m = visibleMessages[i]!;
+    if (isAgentActivityRow(m)) {
+      if (previousVisible) preceding.set(m.id, previousVisible);
+      else preceding.delete(m.id);
+    }
+    previousVisible = m;
     const id = m.authorIdentity;
     if (id?.kind === 'human' && m.replyToId && !answers.has(m.replyToId)) {
       answerSources.set(m.replyToId, m.id);

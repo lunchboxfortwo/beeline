@@ -17,6 +17,7 @@ vi.mock('tamagui', () => ({ YStack: 'YStack' }));
 vi.mock('@/ui/grammar', () => ({
   KeyboardChatControls: 'KeyboardChatControls',
   DesktopScroll: 'DesktopScroll',
+  STEP: { '3': 12 },
 }));
 vi.mock('@/buzz/activity-timeline', () => ({ buildTurnActivity: vi.fn() }));
 vi.mock('@/components/buzz/ConversationComposer', () => ({ COMPOSER_MAX_INPUT_HEIGHT: 100, COMPOSER_SINGLE_LINE_INPUT_HEIGHT: 40 }));
@@ -83,11 +84,9 @@ it('cold desktop open keeps the newest page when the unread boundary predates it
         notificationResponseId: undefined,
         notificationMessageId: undefined,
         notificationTarget: undefined,
-        jumpToTranscriptMessage: history.jumpTo,
         raiseSourceLandingFlash: noop,
       },
       history: {
-        loadLatestTranscriptMessages: noop,
         roomClient: client,
         cacheViewerPubkey: 'reader',
         roomSurface: { room: { id: 'room' } },
@@ -145,15 +144,12 @@ it('opens an unread room at the tail', () => {
       firstRenderRows: 16,
       notification: {
         messageAnchorId: '',
-        endTranscriptJump: noop,
         notificationResponseId: undefined,
         notificationMessageId: undefined,
         notificationTarget: undefined,
-        jumpToTranscriptMessage: noop,
         raiseSourceLandingFlash: noop,
       },
       history: {
-        loadLatestTranscriptMessages: noop,
         roomClient: null,
         cacheViewerPubkey: 'reader',
         roomSurface: { room: { id: 'room-unread' } },
@@ -218,6 +214,19 @@ it('anchors a short thread at the head instead of leaving blank space above them
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(true);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);
+});
+
+it.each([false, true])('floats older-history loading over the transcript instead of in the list (desktop=%s)', desktopTranscript => {
+  const line = <span>Loading earlier messages…</span>;
+  const props = { desktopTranscript, transcriptHistoryLine: line, hasTranscriptMessages: true, scrollController: {},
+    starPrompt: { prompt: null }, renderItem: () => null, transcriptStore: createRoomTranscriptStore(), desktopWindow: {} } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+  const holders = renderer.root.findAll((node: any) => node.props.position === 'absolute' && node.findAllByType('span').length > 0);
+  expect(holders).toHaveLength(1);
+  expect(holders[0]!.props.pointerEvents).toBe('none');
+  const list = desktopTranscript ? renderer.root.findByType('DesktopScroll') : renderer.root.findByType('RoomSendList');
+  expect(list.findAllByType('span')).toHaveLength(0);
+  if (!desktopTranscript) expect(list.props.ListHeaderComponent).toBeNull();
 });
 
 it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHeaderComponent across 0 -> 1 -> 2 messages', () => {

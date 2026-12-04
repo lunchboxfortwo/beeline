@@ -1,3 +1,4 @@
+import { normalizeAgentTranscriptText } from './message-mentions.js';
 import { lockAgentInvocation } from './agent-invocation.js';
 import { Check, Errors } from 'typebox/value';
 import { isInformationalReply, MESSAGE_ASK_SCHEMA, validateMessageAsk, reportMessageAsk, type MessageAddress, type MessageAsk, type MessageRoute } from '@beeline/api-contract/daemon';
@@ -120,6 +121,8 @@ export async function sendMessage(db: SqlDatabase, input: {
           : input.ask
             ? `Asked ${recipientTag} in ${placeTag}`
             : `Sent message to ${recipientTag} in ${placeTag}`;
+    if (!human || route.from.place !== to.place)
+      input = { ...input, text: await normalizeAgentTranscriptText(tx, to.place, route.from.agent, input.text) };
     if (!human) {
       // Self-addressed speech and acknowledgements of informational replies
       // stay in the transcript without authorizing another agent turn.

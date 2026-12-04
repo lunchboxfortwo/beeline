@@ -26,6 +26,6 @@ If you don't know how to do something here, load the matching beeline-* skill be
 Do not repeat the trigger, instructions, or a posted answer.
 If this needs no action, say so in one short line.
 
-From: Worker in #widget
+From: @worker in #widget
 id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 text: Done: the widget change is ready for review.

@@ -3,6 +3,9 @@ import { ASK_BRIEF_MAX_CHARACTERS, ASK_QUESTION_MAX_CHARACTERS, ASK_TOOL_TEXT, M
 
 it('renders the owner’s message format, with the reply line only when a reply is needed', () => {
   const message = { from: 'Ruby', place: 'beeline', id: 'h374774', text: 'Are you still working?' };
+  for (const from of ['deadbeef1234', 'f'.repeat(64)])
+    expect(agentMessageText({ ...message, from })).toContain('From: Someone in #beeline');
+  expect(agentMessageText({ ...message, from: '@deadbeef1234' })).toContain('From: @deadbeef1234 in #beeline');
   expect(agentMessageText({ ...message, replyNeeded: true })).toBe(
     'From: Ruby in #beeline\nid: h374774\nReply needed: true\ntext: Are you still working?\nReply(id: h374774, text: ...) with your reply');
   expect(agentMessageText({ ...message, replyNeeded: false })).toBe(

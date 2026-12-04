@@ -13,7 +13,7 @@ import type { TranscriptPositions } from '@/buzz/transcript-positions';
 import { TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
-import { KeyboardChatControls, DesktopScroll } from '@/ui/grammar';
+import { KeyboardChatControls, DesktopScroll, STEP } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
@@ -73,7 +73,7 @@ function DesktopRows({ desktopWindow, onLayout, before, after, ...props }: Pick<
 
 type TranscriptListProps = Omit<
   Props,
-  'isCorner' | 'newMessageBadgeCount' | 'newestJumpDiscShown' | 'landAtNewestMessage'
+  'isCorner' | 'newMessageBadgeCount' | 'newestJumpDiscShown' | 'landAtNewestMessage' | 'transcriptHistoryLine'
 >;
 
 const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
@@ -85,7 +85,6 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
   scrollController,
   hasTranscriptMessages,
   emptyLedger,
-  transcriptHistoryLine,
   renderItem,
   transcriptForwardLine,
   transcriptStore,
@@ -180,7 +179,7 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
         {hasTranscriptMessages && (
           <DesktopRows desktopWindow={desktopWindow} transcriptStore={transcriptStore}
             renderItem={renderItem} onLayout={leadBlock?.onLayout}
-            before={<YStack paddingTop="4">{leadBlock?.content}{transcriptHistoryLine}</YStack>}
+            before={<YStack paddingTop="4">{leadBlock?.content}</YStack>}
             after={
               <YStack paddingBottom={isArchived ? '4' : '2'}>
                 {desktopExperience ? transcriptForwardLine : footer}
@@ -291,10 +290,9 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
       // Visual head slot (rendered at the top of the chronological FlashList
       // across both empty and populated states so `leadBlock` never remounts).
       ListHeaderComponent={
-        leadBlock || transcriptHistoryLine || (hasTranscriptMessages && emptyLedger) ? (
+        leadBlock || (hasTranscriptMessages && emptyLedger) ? (
           <>
             {leadBlock?.content}
-            {transcriptHistoryLine}
             {hasTranscriptMessages && emptyLedger}
           </>
         ) : null
@@ -310,6 +308,7 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
   newMessageBadgeCount,
   newestJumpDiscShown,
   landAtNewestMessage,
+  transcriptHistoryLine,
   ...listProps
 }: Props) {
   const { native } = chatKeyboardPlatform();
@@ -326,6 +325,14 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
     <YStack flex={1} position="relative"
       {...(!native && { onScrollEndCapture: listProps.scrollController.userScrollEnded })}>
       <ChatSurfaceTranscriptList {...listProps} />
+      {/* Older-history loading floats over the transcript top, outside the
+          list, so rows never move when it appears or goes away. */}
+      {transcriptHistoryLine ? (
+        <YStack position="absolute" top={STEP['3']} left={0} right={0} alignItems="center"
+          pointerEvents="none" zIndex={1}>
+          {transcriptHistoryLine}
+        </YStack>
+      ) : null}
       {native ? <KeyboardChatControls keyboardOffset={listProps.keyboardOffset}>{controls}</KeyboardChatControls> : controls}
     </YStack>
   );

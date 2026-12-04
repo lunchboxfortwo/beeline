@@ -1,10 +1,10 @@
-import { InvalidMessagePageError, normalizeMessagePage, readAgentMessagePage, readAgentMessageResult, type MessagePageCursor, type MessagePageLimits, type RoomAttachmentResult, type RoomMessageResult } from '@beeline/api-contract/daemon';
+import { InvalidMessagePageError, normalizeMessagePage, readAgentMessagePage, readAgentMessageResult, type MessageAddress,type MessageAsk,type MessagePageCursor, type MessagePageLimits, type RoomAttachmentResult, type RoomMessageResult } from '@beeline/api-contract/daemon';
 import { Check, Errors } from 'typebox/value';
 import type { TSchema } from 'typebox';
 import { normalizePlaceAddresses } from './daemon/place-address.js';
 import { commandAddress } from './commander.js';
 import { assertCanSendNewMessage,messageAsk,sendMessage,replyToMessage,validateAskInput } from './agent-messaging.js';
-import type { MessageAddress,MessageAsk } from '@beeline/api-contract/daemon';
+import { SYSTEM_IDENTITY_ID, SYSTEM_IDENTITY_NAME } from '@beeline/api-contract/system-identity';
 import { beginAgentInvocation } from './agent-invocation.js';
 import { queuedContextText } from './agent-command-context.js';
 import { deliveredMessageRoute } from './message-route.js';
@@ -789,7 +789,7 @@ export async function pendingMcpWakes(db: SqlDatabase, member: string, options: 
   const {rows} = await readAgentQueueRows(db,member,options);
   const wakes = await Promise.all(rows.filter(item=>item.reason!=='mcp_call').map(async item=>{
     const route = await deliveredMessageRoute(db,item);
-    return {id:item.id, commandId:item.id, messageId:item.delivered_message_id, address:item.room_id,reason:item.reason,
+    return {fromName:route.from.agent === SYSTEM_IDENTITY_ID ? SYSTEM_IDENTITY_NAME : item.sender_handle ? `@${item.sender_handle}` : item.sender_name, id:item.id, commandId:item.id, messageId:item.delivered_message_id, address:item.room_id,reason:item.reason,
       ...(item.private_payload ? {kind:item.private_payload.kind} : {}),from:route.from,
       text:queuedWakeBody(item,item.message?.body ?? item.private_payload?.text ?? item.reason),createdAt:item.created_at,
       ...(item.message?.institutionalContext || item.message?.conversationContext || item.message?.openAsksChanged ? {institutionalContext:queuedContextText(item.message)} : {}),
@@ -797,11 +797,10 @@ export async function pendingMcpWakes(db: SqlDatabase, member: string, options: 
       ...(item.private_payload?.messageAsk ? {ask:item.private_payload.messageAsk} : {})};
   }));
   if (!wakes.length) return [];
-  const names = new Map((await db.query<{id:string;name:string|null}>(`SELECT id,name FROM identities WHERE id=ANY($1::text[])
-    UNION ALL SELECT id::text,name FROM rooms WHERE id=ANY($2::uuid[])`,
-  [wakes.map(wake=>wake.from.agent),wakes.map(wake=>wake.from.place).filter(place=>UUID.test(place))])).rows.map(row=>[row.id,row.name]));
+  const names = new Map((await db.query<{id:string;name:string|null}>(`SELECT id::text,name FROM rooms WHERE id=ANY($1::uuid[])`,
+  [wakes.map(wake=>wake.from.place).filter(place=>UUID.test(place))])).rows.map(row=>[row.id,row.name]));
   return wakes.map(wake=>{
-    const named={...wake,fromName:names.get(wake.from.agent) ?? null,placeName:names.get(wake.from.place) ?? null};
-    return {...named,next:mcpWakeText({...named,ask:named.ask})};
+    const named={...wake,placeName:names.get(wake.from.place) ?? null};
+    return {...named,next:mcpWakeText(named)};
   });
 }
