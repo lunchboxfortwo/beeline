@@ -649,7 +649,7 @@ describe('prompt assembly guards', () => {
 
   it('guides code threads to a path post_artifact accepts (Reproduction artifact-tmpdir-refused)', async () => {
     const sentence =
-      'Save repository files in your checkout. Save deliverables for post_artifact in your session home ($HOME). Use $TMPDIR for temporary scratch files.';
+      'Save repository files in your checkout. Save deliverables for post_artifact in your session home ($HOME). Use $TMPDIR for temporary scratch files. Your TMPDIR is removed when the session ends; do not delete it or dirs inside it yourself.';
     const thread = assembleSessionPrompt(SESSION_VARIANTS['code-corner-reviewed']!).systemPrompt;
     expect(thread).toContain(`targeting main.\n${sentence}`);
     for (const [name, variant] of Object.entries(SESSION_VARIANTS))
