@@ -11,7 +11,7 @@ import {
   type RoomViewMessage,
 } from '@beeline/api-contract/phone';
 import { subscribeClientReset } from '@/sync/client-reset';
-import { roomStoreKey } from './room-fence';
+import { isRoomPurged, roomStoreKey } from './room-fence';
 import { displacedTailRows, type RoomHistoryCursor } from './room-history-pagination';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
 
@@ -137,8 +137,30 @@ export function replaceRoomTail(data: RoomPages | undefined, fresh: RoomView, st
   return { pages: [tail, ...data.pages.slice(1)], pageParams: data.pageParams };
 }
 
+export function nextRoomCursor(page: RoomPage, cursor: RoomHistoryCursor | null): RoomHistoryCursor | undefined {
+  if (page.kind === 'tail') {
+    const oldest = page.view.messages[0];
+    return oldest ? { createdAt: oldest.createdAt, id: oldest.id } : undefined;
+  }
+  const next = page.nextBefore;
+  if (!next || (cursor && next.id === cursor.id && next.createdAt === cursor.createdAt)) return undefined;
+  return next;
+}
+
+/** The cursor the next older page must be read from, if history continues. */
+export function olderRoomCursor(data: RoomPages | undefined): RoomHistoryCursor | undefined {
+  const last = data ? data.pages.length - 1 : -1;
+  return data && last >= 0 ? nextRoomCursor(data.pages[last]!, data.pageParams[last] ?? null) : undefined;
+}
+
+/**
+ * Add a page read from `cursor`. A page read from a cursor the pages no
+ * longer end at (a fresh tail replaced them meanwhile) is dropped, so history
+ * never skips the rows between.
+ */
 export function appendOlderPage(data: RoomPages | undefined, page: RoomOlderPage, cursor: RoomHistoryCursor): RoomPages | undefined {
-  if (!data) return data;
+  const expected = olderRoomCursor(data);
+  if (!data || !expected || expected.id !== cursor.id || expected.createdAt !== cursor.createdAt) return data;
   const held = new Set(data.pages.flatMap((p) => (p.kind === 'tail' ? p.view.messages : p.messages).map((row) => row.id)));
   const messages = page.messages.filter((row) => !held.has(row.id));
   return { pages: [...data.pages, { ...page, messages }], pageParams: [...data.pageParams, cursor] };
@@ -180,7 +202,10 @@ export function upsertRoomMessage(data: RoomPages | undefined, message: RoomView
     // possible when the page holds the whole Room.
     const oldest = view.messages[0];
     const wholeRoom = data.pages.length === 1 && view.messages.length < ROOM_VIEW_MESSAGE_LIMIT;
-    if (message.deleted || (oldest && compareRoomRows(message, oldest) < 0 && !wholeRoom)) return view;
+    // The server's write counter starts at 0 and grows with each edit: a
+    // later version of a row no page holds is an edit of unloaded history.
+    if (message.deleted || (message.version ?? 0) > 0 ||
+      (oldest && compareRoomRows(message, oldest) < 0 && !wholeRoom)) return view;
     const messages = [...view.messages, message].sort(compareRoomRows);
     const toolRows = view.parent && isCornerWorkRow(message)
       ? [...(view.toolRows ?? []), message].sort(compareRoomRows).slice(-ROOM_VIEW_TOOL_ROW_LIMIT)
@@ -209,13 +234,23 @@ export function applyRoomTurn(data: RoomPages | undefined, turn: RoomViewAgentTu
 }
 
 /** Read-state and command frames that arrive while a Room read is in flight. */
-export type LiveMetadata = { readCursor?: RoomView['viewer']['readCursor']; commands?: RoomView['pendingAgentCommands'] };
+export type LiveMetadata = {
+  readCursor?: RoomView['viewer']['readCursor'];
+  commands?: RoomView['pendingAgentCommands'];
+  /** Committed rows and turns, applied again over the read's answer. */
+  messages?: RoomViewMessage[];
+  turns?: RoomViewAgentTurn[];
+};
 export const liveDuringReads = new Map<string, LiveMetadata>();
 
 /** A frame changed the viewer's read mark or command queue during a Room read. */
 export function noteRoomLiveMetadata(scope: string, roomId: string, live: LiveMetadata): void {
   const held = liveDuringReads.get(roomStoreKey(scope, roomId));
-  if (held) Object.assign(held, live);
+  if (!held) return;
+  const { messages, turns, ...metadata } = live;
+  Object.assign(held, metadata);
+  if (messages) (held.messages ??= []).push(...messages);
+  if (turns) (held.turns ??= []).push(...turns);
 }
 
 export function updateRoomView(scope: string | null, roomId: string, update: (view: RoomView) => RoomView): void {
@@ -281,6 +316,7 @@ export function readPersistedRoom(scope: string, roomId: string): RoomPages | un
 
 function persistRoom(scope: string, roomId: string): void {
   persistTimers.delete(roomStoreKey(scope, roomId));
+  if (isRoomPurged(roomStoreKey(scope, roomId))) return;
   const view = tailView(roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId)));
   if (view) storage.set(storageKey(scope, roomId), JSON.stringify(persistableRoomView(view)));
 }
@@ -301,6 +337,41 @@ roomQueryClient.getQueryCache().subscribe((event) => {
   if (persistTimers.has(key)) return;
   persistTimers.set(key, setTimeout(() => persistRoom(parts.scope, parts.roomId), PERSIST_DELAY_MS));
 });
+
+/** Copy a Room page an earlier build saved in the surface cache, unless a newer one is saved. */
+export function adoptLegacyRoom(scope: string, roomId: string, raw: string | undefined): void {
+  if (!raw || storage.getString(storageKey(scope, roomId))) return;
+  try {
+    const view = readRoomView(stripRetiredAgentNotices(JSON.parse(raw) as unknown));
+    if (view?.room.id === roomId) storage.set(storageKey(scope, roomId), JSON.stringify(persistableRoomView(view)));
+  } catch {
+    // An unreadable legacy copy is only retired.
+  }
+}
+
+/** Another tab removed a saved Room page: that Room was purged or signed out there. */
+export function storedRoomRemoved(key: string): void {
+  if (!key.startsWith('room.')) return;
+  let parts: unknown;
+  try {
+    parts = JSON.parse(decodeURIComponent(key.slice('room.'.length)));
+  } catch {
+    return;
+  }
+  if (Array.isArray(parts) && typeof parts[0] === 'string' && typeof parts[1] === 'string') accessEnded(parts[0], parts[1]);
+}
+
+let accessEnded = (scope: string, roomId: string) => removeRoomQuery(scope, roomId);
+
+/** surface-storage.ts routes a refusal through the Room purge (fence, query, disk, outbox). */
+export function configureRoomAccessEnded(handler: (scope: string, roomId: string) => void): void {
+  accessEnded = handler;
+}
+
+/** A read was refused (401/403/404): every copy of the Room goes. */
+export function roomAccessEnded(scope: string, roomId: string): void {
+  accessEnded(scope, roomId);
+}
 
 /** Access to the Room ended: drop every page and the saved copy. */
 export function removeRoomQuery(scope: string, roomId: string): void {

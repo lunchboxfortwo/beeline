@@ -119,6 +119,7 @@ export function observeRoomLiveState(viewer: () => Viewer | null): () => void {
         return;
       case 'turn-delta':
         writeRoomTurn(scope, roomId, event.turn);
+        noteRoomLiveMetadata(scope, roomId, { turns: [event.turn] });
         updateRoomPages(scope, roomId, (data) => applyRoomTurn(data, event.turn));
         return;
       case 'sidebar-preview':
@@ -128,6 +129,8 @@ export function observeRoomLiveState(viewer: () => Viewer | null): () => void {
         const stamp = nextSurfaceStamp();
         if (event.chatLinks) sharedChatLinkStore().seed(roomId, event.chatLinks, stamp);
         const message = event.version === undefined ? event.message : { ...event.message, version: event.version };
+        // A read in flight (also a cold open with no page yet) applies it again over its answer.
+        noteRoomLiveMetadata(scope, roomId, { messages: [message] });
         updateRoomPages(scope, roomId, (data) => upsertRoomMessage(data, message));
         const rows = tailView(roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId)))?.messages;
         if (event.deckPreview) {

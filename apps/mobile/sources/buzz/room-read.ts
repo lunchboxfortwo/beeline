@@ -2,13 +2,26 @@ import { infiniteQueryOptions } from '@tanstack/react-query';
 import type { RoomView } from '@beeline/api-contract/phone';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
+import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import { sharedChatLinkStore } from './chat-link-store';
 import { purgeCutoff, readmitRoom, recordRoomCoverageWatermark, roomStoreKey } from './room-fence';
 import type { RoomHistoryCursor } from './room-history-pagination';
 import {
-  appendOlderPage, findRoomMessage, readPersistedRoom, replaceRoomTail, roomQueryClient, roomQueryKey, tailView,
-  liveDuringReads, type LiveMetadata, type RoomOlderPage, type RoomPage, type RoomPages,
+  appendOlderPage, applyRoomTurn, findRoomMessage, liveDuringReads, nextRoomCursor, olderRoomCursor, readPersistedRoom,
+  replaceRoomTail, roomAccessEnded, roomQueryClient, roomQueryKey, tailView, upsertRoomMessage,
+  type LiveMetadata, type RoomOlderPage, type RoomPage, type RoomPages,
 } from './room-query';
+export { nextRoomCursor, olderRoomCursor };
+
+/** A 401/403/404 on any read of the Room purges every copy of it. */
+async function refusable<T>(scope: string, roomId: string, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof RoomViewHttpError && [401, 403, 404].includes(error.status)) roomAccessEnded(scope, roomId);
+    throw error;
+  }
+}
 import { nextSurfaceStamp } from './surface-clock';
 
 /** Network reads into the Room query. Kept apart from the cache so the Room
@@ -27,7 +40,7 @@ async function readTail(scope: string, roomId: string, flight: TailFlight, openi
   const { live, stamp } = flight;
   const key = roomStoreKey(scope, roomId);
   const generation = clientResetGeneration();
-  const fresh = await client.room(roomId, afterSend, opening);
+  const fresh = await refusable(scope, roomId, () => client.room(roomId, afterSend, opening));
   if (generation !== clientResetGeneration() || purgeCutoff(key) >= stamp || fresh.room.id !== roomId)
     throw new StaleRoomReadError();
   readmitRoom(scope, roomId, stamp);
@@ -38,7 +51,14 @@ async function readTail(scope: string, roomId: string, flight: TailFlight, openi
     ...(live.commands ? { pendingAgentCommands: live.commands } : {}),
     ...(live.readCursor ? { viewer: { ...fresh.viewer, readCursor: live.readCursor } } : {}),
   };
-  roomQueryClient.setQueryData<RoomPages>(roomQueryKey(scope, roomId), (data) => replaceRoomTail(data, view, stamp));
+  // Frames committed while the read was in flight may be newer than its
+  // answer, including on a cold open when no page existed to write them to.
+  roomQueryClient.setQueryData<RoomPages>(roomQueryKey(scope, roomId), (data) => {
+    let next: RoomPages | undefined = replaceRoomTail(data, view, stamp);
+    for (const turn of live.turns ?? []) next = applyRoomTurn(next, turn);
+    for (const message of live.messages ?? []) next = upsertRoomMessage(next, message);
+    return next;
+  });
   return tailView(roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId)))!;
 }
 
@@ -76,20 +96,10 @@ export function refreshRoomTail(
 export async function readOlderRoomPage(scope: string, roomId: string, before: RoomHistoryCursor): Promise<RoomOlderPage> {
   const generation = clientResetGeneration();
   const stamp = nextSurfaceStamp();
-  const page = await client.history(roomId, before);
+  const page = await refusable(scope, roomId, () => client.history(roomId, before));
   if (generation !== clientResetGeneration() || purgeCutoff(roomStoreKey(scope, roomId)) >= stamp) throw new StaleRoomReadError();
   if (page.chatLinks) sharedChatLinkStore().seed(roomId, page.chatLinks, stamp);
   return { kind: 'older', messages: page.messages, ...(page.nextBefore ? { nextBefore: page.nextBefore } : {}), stamp };
-}
-
-export function nextRoomCursor(page: RoomPage, cursor: RoomHistoryCursor | null): RoomHistoryCursor | undefined {
-  if (page.kind === 'tail') {
-    const oldest = page.view.messages[0];
-    return oldest ? { createdAt: oldest.createdAt, id: oldest.id } : undefined;
-  }
-  const next = page.nextBefore;
-  if (!next || (cursor && next.id === cursor.id && next.createdAt === cursor.createdAt)) return undefined;
-  return next;
 }
 
 export function roomQueryOptions(scope: string, roomId: string) {
@@ -125,8 +135,7 @@ export function fetchAround(
     for (let reads = 0; reads < 20; reads++) {
       const data = roomQueryClient.getQueryData<RoomPages>(key);
       if (!data || findRoomMessage(data, messageId)) break;
-      const last = data.pages.length - 1;
-      const cursor = nextRoomCursor(data.pages[last]!, data.pageParams[last] ?? null);
+      const cursor = olderRoomCursor(data);
       if (!cursor) break;
       const page = await readOlderRoomPage(scope, roomId, cursor);
       roomQueryClient.setQueryData<RoomPages>(key, (current) => appendOlderPage(current, page, cursor));

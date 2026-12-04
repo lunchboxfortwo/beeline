@@ -203,6 +203,16 @@ describe('useRoom', () => {
     expect(current.roomSurface).toBeNull();
   });
 
+  it('ends the visit and clears the transcript when an older page is refused', async () => {
+    server.room.mockResolvedValue(roomView([message(10)]));
+    server.history.mockRejectedValue(new RoomViewHttpError(403, 'forbidden'));
+    await open();
+    await act(async () => current.history.loadOlder());
+    await settle();
+    expect(current.roomSurface).toBeNull();
+    expect(readPersistedRoom(scope, ROOM)).toBeUndefined();
+  });
+
   it('clears the open Room when access ends live', async () => {
     server.room.mockResolvedValue(roomView([message(1)]));
     await open();

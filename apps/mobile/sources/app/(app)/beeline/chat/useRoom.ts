@@ -99,7 +99,9 @@ export function useRoom({
   const selected = useMemo(() => selectIdentities(scope, data, identityVersion), [scope, data, identityVersion]);
   const roomSurface = selected.view;
   const historyRows = useStable(selected.older, sameElementRefs);
-  const history = useRoomOlderPages(scope, channelId, data, historyRows);
+  const refuseRef = useRef<((error: unknown) => void) | null>(null);
+  const onRefused = useCallback((error: unknown) => refuseRef.current?.(error), []);
+  const history = useRoomOlderPages(scope, channelId, data, historyRows, onRefused);
 
   const [clients, setClients] = useState<Clients>({ transport: null, roomClient: null });
   const [userPubkey, setUserPubkey] = useState(viewer?.viewerPubkey ?? '');
@@ -246,11 +248,16 @@ export function useRoom({
       unsubscribe = undefined;
       lanes.reset();
       setDenied(true);
-      if (boundViewer) {
-        const address = surfaceAddress(boundViewer.relayUrl, boundViewer.viewerPubkey, `/room/${channelId}`);
-        if (!mobileSurfaceCache.isRemoved(address)) void mobileSurfaceCache.remove(address);
-      }
+      // Always purge: a Room readmitted after an earlier removal is still
+      // marked removed in the surface registry.
+      if (boundViewer) void mobileSurfaceCache.remove(surfaceAddress(boundViewer.relayUrl, boundViewer.viewerPubkey, `/room/${channelId}`));
       setClients({ transport: null, roomClient: null });
+    };
+
+    refuseRef.current = (error) => {
+      if (!isCurrentVisit()) return;
+      denyVisit();
+      failHydration(appReadErrorCopy(error) || null);
     };
 
     void (async () => {
@@ -463,6 +470,7 @@ export function useRoom({
       unsubscribe?.();
       stopOutbox?.();
       readRoomRef.current = null;
+      refuseRef.current = null;
       lanes.clear();
     };
   }, [lanes, outboxControl, bindingsRef, channelId, hydrationAttempt, sessionActivated]);

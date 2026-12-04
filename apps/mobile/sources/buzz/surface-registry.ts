@@ -1,7 +1,7 @@
 import { isRoomView, readRoomView } from '@beeline/api-contract/phone';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 
-const CONTRACT_VERSION = 'room-surfaces-1';
+export const CONTRACT_VERSION = 'room-surfaces-1';
 
 type SurfaceCacheStorage = {
   readonly get: (key: string) => Promise<string | null>;
