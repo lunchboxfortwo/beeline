@@ -1,6 +1,7 @@
 import React from 'react';
 import { XStack, YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
+import { openExternalUrl } from '@/utils/open-external-url';
 import { formatBytesCompact, type ToolSheetBody } from '@/buzz/tool-output-format';
 import { Button } from './Button';
 import { ToolCodeWell, ToolDiffWell } from './ToolCodeViewer';
@@ -475,6 +476,11 @@ export function ToolResultBlock({ block, blockIndex, embedded, showAllCards, sho
   if (block.kind === 'prose') {
     return (
       <YStack gap="2" testID="tool-output-prose">
+        {block.receipt ? (
+          <YStack backgroundColor="raised" borderWidth={1} borderColor="stroke" borderRadius="sm" padding="3" testID="tool-output-receipt">
+            <T v="meta" color="ink" userSelect="text">{block.receipt}</T>
+          </YStack>
+        ) : null}
         <YStack backgroundColor="raised" borderWidth={1} borderColor="stroke" borderRadius="sm" padding="3" gap="2">
           {block.paragraphs.map((paragraph, pIndex) => (
             <T key={pIndex} v="body" color="ink" userSelect="text" testID={pIndex === 0 ? 'tool-output-text' : `tool-output-prose-${pIndex}`}>
@@ -484,9 +490,14 @@ export function ToolResultBlock({ block, blockIndex, embedded, showAllCards, sho
           {block.links?.length ? (
             <YStack paddingTop="2" borderTopWidth={0.5} borderTopColor="stroke" gap="1" testID="tool-output-prose-links">
               {block.links.map((link, lIndex) => (
-                <T key={`${link.url}-${lIndex}`} v="code" color="secondary" userSelect="text">
-                  {link.label}
-                </T>
+                <Button
+                  key={`${link.url}-${lIndex}`}
+                  label={link.label}
+                  size="inline"
+                  variant="quiet"
+                  destination="external"
+                  onPress={() => void openExternalUrl(link.url).catch(() => undefined)}
+                />
               ))}
             </YStack>
           ) : null}

@@ -4,11 +4,14 @@ vi.mock('expo-font', () => ({ useFonts: vi.fn(() => [true, null]) }));
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+const openProseUrl = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+
 vi.mock('react-native', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: any) =>
     ReactModule.createElement(name, props, props.children);
   return {
+    Linking: { openURL: openProseUrl },
     PixelRatio: { get: () => 1 },
     Platform: { OS: 'android', select: (choices: Record<string, unknown>) => choices.default },
     Pressable: host('Pressable'),
@@ -540,6 +543,8 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     const text = treeText(renderer);
     expect(text).toContain('docs.anthropic.com/en/docs/claude-code');
     expect(text).toContain('opencode.ai/docs/tui');
+    expect(renderer.root.findByProps({ testID: 'tool-output-prose-links' }).findAllByType('Button')
+      .map((link: any) => link.props.destination)).toEqual(['external', 'external']);
     expect(renderer.root.findByProps({ testID: 'tool-output-raw-toggle' })).toBeTruthy();
     expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-panel' })).toHaveLength(0);
     act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
@@ -617,7 +622,7 @@ describe('ToolOutputSheet (v3 result-first)', () => {
       .map((n: any) => String(n.props.children))
       .join(' ');
     expect(argsText).toContain('apps/mobile/sources/components/buzz/ActivityTimeline.tsx');
-    expect(argsText).toContain('420–500 (81 lines)');
+    expect(argsText).toContain('424–429 (6 lines)');
 
     // Tapping Expand opens FullScreenCodeReader in a fill modal.
     await act(async () => {
@@ -726,4 +731,50 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     });
     expect(Clipboard.setStringAsync).toHaveBeenCalledWith(`${longLine}\n  return fetched;`);
   });
+});
+
+it('shows why an edit with a captured patch failed', () => {
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Edited example.ts"
+    outcome="failure" detail="" subtitle="The target lines did not match."
+    files={[{ path: 'example.ts', status: 'M', diff: '@@ -1 +1 @@\n-old\n+new' }]} />);
+  const reason = renderer.root.findByProps({ testID: 'tool-code-failure-reason' });
+  expect(reason.props.children).toBe('The target lines did not match.');
+  expect(reason.props.numberOfLines).toBeUndefined();
+  expect(treeText(renderer)).toContain('Failed');
+  expect(treeText(renderer)).not.toContain('Edited');
+});
+
+it.each([
+  ['Copy raw', 'command output'],
+  ['Copy JSON', '{"value":"command output"}'],
+])('%s copies only the command output', async (label, detail) => {
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Command"
+    command="npm test" input='{"cwd":"src"}' detail={detail} />);
+  const copy = renderer.root.findByProps({ testID: 'tool-output-copy' });
+  expect(copy.props.label).toBe(label);
+  await act(async () => copy.props.onPress());
+  expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith(detail);
+});
+
+it('shows granted command prose once when Raw output is expanded', () => {
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="granted command"
+    input='{"argv":["fly","status"]}'
+    detail={'ran under grant fixture: exit 0\nThe application is running and the latest deployment finished successfully.'} />);
+  expect(renderer.root.findByProps({ testID: 'tool-output-prose' })).toBeTruthy();
+  act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+  expect(renderer.root.findByProps({ testID: 'tool-output-input' })).toBeTruthy();
+  expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-output' })).toHaveLength(0);
+});
+
+it('renders the receipt above prose and opens its citation externally', () => {
+  const url = 'https://example.com/source';
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Searched web" searchScope="web"
+    receipt="Search receipt"
+    detail={JSON.stringify({ summary: 'This search result has a complete summary with a source readers can open.', citations: [{ title: 'Source article', url }] })} />);
+  const prose = renderer.root.findByProps({ testID: 'tool-output-prose' });
+  expect(prose.findByProps({ testID: 'tool-output-receipt' })).toBeTruthy();
+  const link = prose.findByType('Button');
+  expect(link.props).toMatchObject({ destination: 'external', label: 'Source article' });
+  act(() => link.props.onPress());
+  expect(openProseUrl).toHaveBeenCalledWith(url);
 });

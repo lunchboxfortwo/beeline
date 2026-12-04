@@ -1,6 +1,5 @@
 import { fenceByteLength } from './code-fence';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
-import { humanizeFieldKey } from './tool-output-parsers';
 
 /** Match CodeHighlighter's upper bound so large files/diffs stay fast on mobile. */
 export const MAX_HIGHLIGHTED_CODE_CHARS = 20_000;
@@ -66,13 +65,6 @@ export type SheetDiffFile = {
   lines: SheetDiffLine[];
 };
 
-export type CodeArgumentRow = {
-  key: string;
-  value: string;
-  stacked?: boolean;
-  mono?: boolean;
-};
-
 const EXTENSION_LANGUAGE_MAP: Readonly<Record<string, { language: string | null; extLabel: string }>> = {
   ts: { language: 'typescript', extLabel: 'ts' },
   mts: { language: 'typescript', extLabel: 'ts' },
@@ -121,6 +113,13 @@ const READ_HEADER_LINE =
   /^(?:Showing lines (\d+)[-–](\d+) of (\d+)|Partial read \(lines (\d+)[-–](\d+) of (\d+)\).*)$/i;
 const NUMBERED_LINE = /^ *([1-9]\d{0,6})(?:→|\t|: ?)(.*)$/;
 const TIMESTAMP_PREFIX = /^\s*\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s|$)/;
+export type CodeArgumentRow = {
+  key: string;
+  value: string;
+  stacked?: boolean;
+  mono?: boolean;
+};
+
 const READ_TITLE_PATTERN =
   /^(?:Read|Viewed|View|Opened|Open|Inspect(?:ed)?)\s+([^\s]+?)(?::(\d+)(?:[-–](\d+))?)?$/i;
 const HUNK_HEADER = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$/;
@@ -391,11 +390,7 @@ export function parseCodeReadBlock(params: {
   const lines: CodeViewerLine[] = normalizeIndentedLines(rawLineEntries);
   const copyText = lines.map((l) => l.raw).join('\n');
   const byteSize = fenceByteLength(copyText);
-  const reportedCount =
-    rangeStart && rangeEnd && rangeEnd >= rangeStart && rangeEnd - rangeStart + 1 >= lines.length
-      ? rangeEnd - rangeStart + 1
-      : lines.length;
-  const inscription = `${extLabel} · ${reportedCount} ${reportedCount === 1 ? 'line' : 'lines'} · ${formatCodeByteSize(byteSize)}`;
+  const inscription = `${extLabel} · ${lines.length} ${lines.length === 1 ? 'line' : 'lines'} · ${formatCodeByteSize(byteSize)}`;
 
   return {
     kind: 'code',
@@ -536,6 +531,8 @@ export function parseUnifiedDiffFile(params: {
       line.startsWith('index ') ||
       line.startsWith('--- ') ||
       line.startsWith('+++ ') ||
+      /^\*\*\* (?:Begin Patch|End Patch|End of File|(?:Add|Delete|Update) File:|Move to:)/.test(line) ||
+      /^(?:new file mode|deleted file mode|old mode|new mode|similarity index|dissimilarity index|rename from|rename to|copy from|copy to) /.test(line) ||
       line === '\\ No newline at end of file'
     ) {
       continue;
@@ -555,6 +552,12 @@ export function parseUnifiedDiffFile(params: {
         hunkRange: `@@ −${oldPart} +${newPart} @@`,
         ...(hunkContext ? { hunkContext } : {}),
       });
+      continue;
+    }
+
+    if (line.startsWith('@@')) {
+      hunkCount += 1;
+      entries.push({ kind: 'hunk', text: line, hunkRange: line });
       continue;
     }
 
@@ -677,63 +680,6 @@ export function diffActionVerb(status: string | undefined): string {
   if (s === 'd' || s === 'deleted' || s === 'removed') return 'Deleted';
   if (s === 'r' || s === 'renamed') return 'Renamed';
   return 'Edited';
-}
-
-export function buildCodeArgumentsRows(params: {
-  block: SheetCodeBlock;
-  inputObj?: Record<string, unknown>;
-}): CodeArgumentRow[] {
-  const rows: CodeArgumentRow[] = [];
-  if (params.block.path) {
-    rows.push({
-      key: 'File',
-      value: params.block.path,
-      stacked: params.block.path.length > 28,
-      mono: true,
-    });
-  }
-  if (params.block.rangeStart && params.block.rangeEnd) {
-    const count =
-      params.block.rangeEnd >= params.block.rangeStart
-        ? params.block.rangeEnd - params.block.rangeStart + 1
-        : params.block.lines.length;
-    const rangeStr =
-      params.block.rangeStart === params.block.rangeEnd
-        ? `${params.block.rangeStart} (1 line)`
-        : `${params.block.rangeStart}–${params.block.rangeEnd} (${count} lines)`;
-    rows.push({
-      key: 'Range',
-      value: rangeStr,
-      mono: true,
-    });
-  } else if (params.block.lines.length > 0) {
-    rows.push({
-      key: 'Lines',
-      value: `${params.block.lines.length}`,
-      mono: true,
-    });
-  }
-
-  const skipKeys = new Set([
-    'Path', 'path', 'file_path', 'filePath', 'file', 'target_file', 'TargetFile',
-    'StartLine', 'startLine', 'start_line', 'EndLine', 'endLine', 'end_line',
-    'offset', 'limit',
-  ]);
-  if (params.inputObj) {
-    for (const [key, val] of Object.entries(params.inputObj)) {
-      if (skipKeys.has(key) || val === undefined || val === null || val === '') continue;
-      if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-        const text = stripRecognizedDisplayPrefix(String(val));
-        rows.push({
-          key: humanizeFieldKey(key),
-          value: text,
-          stacked: text.length > 28,
-          mono: true,
-        });
-      }
-    }
-  }
-  return rows;
 }
 
 export type StyledCodeSpan<TMeta> = {

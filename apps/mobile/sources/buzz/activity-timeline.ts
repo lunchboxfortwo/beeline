@@ -9,6 +9,7 @@ import {
 } from './tool-call-classify';
 import type { ToolIdentityLookup } from './tool-identity-lookup';
 import { cleanToolOutputText } from './tool-output-format';
+import { toolOutcome, withGrantedCommandExitCode } from './tool-step-state';
 
 /**
  * How a single tool call reaches the reader.
@@ -287,14 +288,6 @@ export function failureReason(item: AgentActivityItem): string | undefined {
   if (!detail) return code !== undefined ? `exit ${code}` : undefined;
   const clean = oneLine(detail).replace(/^(?:npm|pnpm)\s+(?:ERR!|error)\s*/i, '');
   return clamp(code !== undefined ? `exit ${code}: ${clean}` : clean, 110);
-}
-
-function activityOutcome(item: AgentActivityItem): TurnActivityAction['outcome'] {
-  if (isFailure(item)) return 'failure';
-  if (/(?:in[_ -]?progress|running|pending|started|working)/i.test(item.status ?? '')) {
-    return 'running';
-  }
-  return 'success';
 }
 
 function commandLabel(command: string): string | undefined {
@@ -675,7 +668,7 @@ export function buildTurnActivity(
     if (item.kind !== 'tool') continue;
     const id = item.id ?? `anonymous-${anonymousIndex++}`;
     if (!tools.has(id)) ordered.push({ kind: 'tool', id });
-    tools.set(id, mergeToolActivity(tools.get(id), item));
+    tools.set(id, mergeToolActivity(tools.get(id), withGrantedCommandExitCode(item)));
   }
 
   const toolEntries = [...tools.entries()];
@@ -720,7 +713,7 @@ export function buildTurnActivity(
       weight,
       title,
       label: ledgerStepLabel(tool, options?.lookup),
-      outcome: activityOutcome(tool),
+      outcome: toolOutcome(tool.status, weight === 'failure'),
       ...(reason ? { reason } : {}),
       ...(tool.toolKind ? { toolKind: tool.toolKind } : {}),
       ...(tool.status ? { status: tool.status } : {}),

@@ -57,29 +57,23 @@ let finished=false;const watcher=fs.watch(${JSON.stringify(root)},(_event,name)=
         execute: async () => ({}),
       }),
     };
+    const secretGrant = {
+      grantId: 'secret',
+      workspaceId: 'workspace',
+      roomId: 'room',
+      kind: 'secret',
+      target: 'TOKEN',
+      status: 'approved',
+      requestedBy: 'owner',
+    };
+    const execute = vi.fn(async (name: string, _input: unknown) =>
+      name === 'listTurnAgentGrants' ? { grants: [grant, secretGrant] } : {},
+    );
     const runner = new GrantCommandRunner({
       agentId: 'agent',
       env: { PATH: process.env.PATH, HOME: root },
       resolveSecret: async () => secret,
-      api: {
-        execute: async (name: string) =>
-          name === 'listTurnAgentGrants'
-            ? {
-                grants: [
-                  grant,
-                  {
-                    grantId: 'secret',
-                    workspaceId: 'workspace',
-                    roomId: 'room',
-                    kind: 'secret',
-                    target: 'TOKEN',
-                    status: 'approved',
-                    requestedBy: 'owner',
-                  },
-                ],
-              }
-            : {},
-      } as never,
+      api: { execute } as never,
     });
     runner.register('room', {
       workspaceId: 'workspace',
@@ -120,6 +114,9 @@ let finished=false;const watcher=fs.watch(${JSON.stringify(root)},(_event,name)=
         timedOut: false,
         output: '🐝 [TOKEN]\n\nwaiting\ndone\n',
       });
+      expect(execute).toHaveBeenCalledWith('postAgentActivity', expect.objectContaining({
+        activity: [expect.objectContaining({ status: 'exit 7', exitCode: 7 })],
+      }));
       expect(lines.map((line) => line.text).join('')).toContain('🐝 [TOKEN]');
       expect(lines.map((line) => line.text).join('')).not.toContain('�');
       for (const part of secret.split('\n'))

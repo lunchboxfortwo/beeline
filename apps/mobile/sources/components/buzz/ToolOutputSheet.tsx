@@ -207,7 +207,7 @@ export function ToolOutputBody({
     [],
   );
 
-  const copyPayload = presentation.rawText ?? detail ?? undefined;
+  const copyPayload = presentation.rawText;
   const copy = useCallback(async () => {
     if (!copyPayload || outputHidden) return;
     try {

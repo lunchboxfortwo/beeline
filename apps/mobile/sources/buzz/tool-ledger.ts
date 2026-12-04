@@ -1,6 +1,7 @@
 import type { ActionWeight, TurnActivityAction, TurnActivityFile } from '@/buzz/activity-timeline';
 import { ACTIVE_TOOL_LABELS, type ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { displayFilePath, extractMcpReceipt } from './tool-call-classify';
+import { awaitsToolResult } from './tool-step-state';
 import type { ToolIdentityLookup } from './tool-identity-lookup';
 import {
   isTerminalOnlyOutput,
@@ -142,9 +143,8 @@ function normalizeOneLine(value: string): string {
 }
 
 /**
- * One ledger line per step, in turn order. The turn's final step on a live
- * turn reads as running so the row the agent is inside right now carries the
- * spinner.
+ * One ledger line per step, in turn order. An unreported final tool can
+ * stand in for the live call when the harness has not sent an active overlay.
  */
 export function toolLedgerLines(
   steps: readonly TurnActivityAction[],
@@ -152,9 +152,8 @@ export function toolLedgerLines(
   lookup?: ToolIdentityLookup,
 ): ToolLedgerLine[] {
   return steps.map((step, index) => {
-    const isCurrent = live && index === steps.length - 1;
-    const outcome: ToolLedgerLine['outcome'] =
-      isCurrent && !step.startupWarning ? 'running' : step.outcome;
+    const outcome =
+      live && index === steps.length - 1 && awaitsToolResult(step) ? 'running' : step.outcome;
     const durationMs =
       step.durationMs && step.durationMs >= TOOL_CALL_DURATION_FLOOR_MS
         ? step.durationMs

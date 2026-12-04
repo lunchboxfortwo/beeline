@@ -302,6 +302,7 @@ function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdent
           sheetTitle: full.sheetTitle ?? next.sheetTitle,
           verb: full.verb ?? next.verb,
           subjectMono: full.subjectMono ?? next.subjectMono,
+          outcome: full.outcome,
           stat: full.stat ?? next.stat,
           searchScope: full.searchScope ?? next.searchScope,
           summary: full.summary ?? next.summary,
@@ -347,7 +348,7 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
   const [remoteIndex, setRemoteIndex] = useTranscriptRowState(0);
   const [cursor, setCursor] = useTranscriptRowState<string | undefined>(undefined);
   const [loading, setLoading] = useTranscriptRowState(false);
-  const [failed, setFailed] = useTranscriptRowState(false);
+  const [loadError, setLoadError] = useTranscriptRowState<string | undefined>(undefined);
   const pending = useMemo(() => ({ current: false }), [run.id]);
   const remote = useMemo(() => run.lines.flatMap(line => line.toolGroup ? [line.toolGroup] : []), [run.lines]);
   const hasRemote = remoteIndex < remote.length;
@@ -355,13 +356,16 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
     () => (remote.length ? [...run.lines.filter((line) => !line.toolGroup), ...loaded] : run.lines),
     [loaded, remote.length, run.lines],
   );
-  const remoteUnloaded = remote.length > 0 && loaded.length === 0;
+  const remoteUnloaded = hasRemote && loaded.length === 0;
+  const remaining = Math.max(0,
+    remote.reduce((count, group) => count + group.count, 0) -
+    loaded.filter((line) => line.kind === 'tool' || line.startupWarning).length,
+  );
   const load = React.useCallback(() => {
     const group = remote[remoteIndex];
     if (!group || pending.current) return;
     pending.current = true;
     setLoading(true);
-    setFailed(false);
     const request = monolithPhoneOperation('readRoomTools', {
       roomId: group.roomId,
       anchor: group.anchor,
@@ -371,15 +375,16 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
       .then((page) => {
         const fetched = toolPageLines(page, lookup);
         setLoaded((previous) => [...previous, ...fetched]);
+        setLoadError(undefined);
         setCursor(page.next);
         if (!page.next) setRemoteIndex((index) => index + 1);
       })
-      .catch(() => setFailed(true))
+      .catch((cause) => setLoadError(appReadErrorCopy(cause)))
       .finally(() => {
         pending.current = false;
         setLoading(false);
       });
-  }, [remote, remoteIndex, pending, cursor, lookup, setLoading, setFailed, setLoaded, setCursor, setRemoteIndex]);
+  }, [remote, remoteIndex, pending, cursor, lookup, setLoading, setLoadError, setLoaded, setCursor, setRemoteIndex]);
   const summaryParts = useMemo(() => {
     const loadedFailed = lines.filter(
       (line) => line.outcome === 'failure' && !line.startupWarning,
@@ -432,11 +437,14 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
       i = end;
     }
     const footer = hasRemote ? <LedgerDisclosure expanded={false} accessibilityState={{ expanded: false }}
-      accessibilityLabel="Load more steps" onPress={load} rowTestID={`tool-run-more-${run.id}`}>
-      {loading ? 'Loading…' : failed ? 'Retry' : `${Math.max(0, run.count - loaded.length)} more`}
+      accessibilityLabel={loadError === undefined ? 'Load more steps' : `Retry. ${loadError || `${remaining} more`}`}
+      onPress={load} rowTestID={`tool-run-more-${run.id}`}>
+      {loading ? 'Loading…' : loadError !== undefined ? (
+        <>Retry · {loadError || `${remaining} more`}</>
+      ) : `${remaining} more`}
     </LedgerDisclosure> : null;
     return { title: `Turn · ${run.count} ${run.count === 1 ? 'step' : 'steps'}`, items, footer };
-  }, [lines, lookup, hasRemote, loading, failed, run.id, run.count, loaded.length, load]);
+  }, [lines, lookup, hasRemote, loading, loadError, run.id, run.count, remaining, load]);
   const inspectorRevision = React.useCallback((path: readonly string[]) => {
     const step = lines.find(line => line.id === path.at(-1));
     // A detail view shows its step, breadcrumbs and sibling count. Returning
@@ -445,8 +453,8 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
       line.id, line.label, line.origin, line.outcome, line.weight, line.verb, line.kind,
       line.searchScope, line.subjectMono, line.files?.[0]?.path, line.toolGroup,
     ]) : lines;
-    return { visible, step, lookup, count: run.count, hasRemote, loading, failed, cursor, remoteIndex, remote };
-  }, [lines, lookup, run.count, hasRemote, loading, failed, cursor, remoteIndex, remote]);
+    return { visible, step, lookup, count: run.count, hasRemote, loading, loadError, cursor, remoteIndex, remote };
+  }, [lines, lookup, run.count, hasRemote, loading, loadError, cursor, remoteIndex, remote]);
   const inspector = useRunInspector(buildInspector, `turn:${owner}`, inspectorRevision);
   return <>
     <LedgerLogGroup testID={`tool-run-container-${run.id}`}>
@@ -514,9 +522,10 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     () => buildTurnActivity(items, { settled: !active, lookup }),
     [items, active, lookup],
   );
+  const inferRunning = active && !activeTool;
   const savedLines = useMemo(
-    () => toolLedgerLines(turn.steps, active, lookup),
-    [turn, active, lookup],
+    () => toolLedgerLines(turn.steps, inferRunning, lookup),
+    [turn, inferRunning, lookup],
   );
   const liveLine = useMemo(() => activeTool ? liveToolLedgerLine(activeTool) : undefined, [activeTool]);
   const pendingLine = savedLines.some((line) => line.id === liveLine?.id) ? undefined : liveLine;

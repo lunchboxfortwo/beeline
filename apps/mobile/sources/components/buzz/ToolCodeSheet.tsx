@@ -4,8 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScrollView, XStack, YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import type { SheetBadge } from '@/buzz/tool-output-format';
+import { buildCodeArgumentsRows } from '@/buzz/code-viewer-arguments';
 import {
-  buildCodeArgumentsRows,
   diffActionVerb,
   type SheetCodeBlock,
   type SheetDiffFile,
@@ -158,11 +158,14 @@ export function ToolCodeSheet({
     : primaryDiff
       ? primaryDiff.filename
       : `${diffFiles?.length ?? 0} files changed`;
+  const failureReason = diffFiles && statusTone === 'danger' ? subtitle : undefined;
   const headerSubtitle = codeBlock
     ? subtitle
-    : primaryDiff
-      ? [diffActionVerb(primaryDiff.status), primaryDiff.parentDir].filter(Boolean).join(' · ')
-      : `Edited · ${diffFiles?.[0]?.filename ?? ''}`;
+    : statusTone === 'danger'
+      ? undefined
+      : primaryDiff
+        ? [diffActionVerb(primaryDiff.status), primaryDiff.parentDir].filter(Boolean).join(' · ')
+        : `Edited · ${diffFiles?.[0]?.filename ?? ''}`;
   const footerInscription = codeBlock
     ? codeBlock.inscription
     : primaryDiff
@@ -287,6 +290,11 @@ export function ToolCodeSheet({
             </YStack>
           ))}
         </XStack>
+      ) : null}
+      {failureReason ? (
+        <T v="meta" color="secondary" paddingHorizontal="4" paddingBottom="2" testID="tool-code-failure-reason">
+          {failureReason}
+        </T>
       ) : null}
       {codeBlock ? (
         <ToolCodeWell block={codeBlock} wrap={!embedded} />

@@ -352,6 +352,12 @@ export function extractExecutionOutcome(call: ToolCallEntry): ExecutionOutcome {
     }
   }
 
+  if (exitCode === undefined && (normalizeMcpIdentity(call)?.tool ?? call.name ?? call.title) === 'run_granted_command') {
+    const reply = extractToolOutputText(call.content ?? call.rawOutput);
+    const code = reply.match(/^ran under grant [^\s:]+: exit (\d{1,3})(?:\r?\n|$)/)?.[1];
+    if (code !== undefined) exitCode = Number(code);
+  }
+
   const isError =
     rawOut?.isError === true ||
     rawOut?.is_error === true ||

@@ -1,3 +1,4 @@
+import { unwrapMcpOutputObject } from './tool-call-classify';
 import type { ActivityResultBlock } from '@beeline/api-contract/phone';
 import {
   formatMessageTarget,
@@ -7,6 +8,7 @@ import {
   type ToolIdentityLookup,
 } from './tool-identity-lookup';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
+import { parsePatchFiles } from './tool-output-patch';
 import { emptyCaptureOptions, withCaptureGap } from './tool-capture-gaps';
 import {
   parseCodeReadBlock,
@@ -169,7 +171,7 @@ export type ToolSheetPresentation = {
   blocks: ToolSheetBody[];
   /** Auto-expand Zone 2 invocation block (e.g. silent observed exit-0 commands). */
   autoExpandZone2?: boolean;
-  /** True when Zone 1 already shows raw mono text verbatim, so Zone 2 must not duplicate it. */
+  /** Keep raw output out of the disclosure when the sheet already shows it. */
   zone1ShowsMonoVerbatim?: boolean;
   rawLabel: string;
   copyLabel: string;
@@ -394,9 +396,10 @@ export function buildToolSheetPresentation(params: {
   if (appName && !subTool && /tools$/i.test(title)) {
     title = typeof inputObj?.query === 'string' ? `Searched ${appName} tools` : `Listed ${appName} tools`;
     if (!subtitle) {
-      subtitle = [appRaw, params.outcome === 'failure' ? 'Failed' : 'Succeeded']
-        .filter(Boolean)
-        .join(' · ');
+      const verdict = params.outcome && {
+        failure: 'Failed', running: 'Running', success: 'Succeeded',
+      }[params.outcome];
+      subtitle = [appRaw, verdict].filter(Boolean).join(' · ');
     }
   }
   const description = typeof inputObj?.description === 'string' ? inputObj.description.trim() : undefined;
@@ -415,8 +418,12 @@ export function buildToolSheetPresentation(params: {
   } else if (isWebSearch && !subtitle) {
     subtitle = 'web search';
   }
+  const isCodeSearch = params.searchScope === 'code' ||
+    /^(?:grep|glob)\b/i.test(title) ||
+    typeof inputObj?.pattern === 'string' || typeof inputObj?.glob === 'string';
+  const isGrantedCommand = /^(?:granted command|(?:mcp\.[\w-]+\.)?run_granted_command)$/i.test(title);
   const allowProseFormatting =
-    !params.command?.trim() &&
+    !isCodeSearch && !params.command?.trim() &&
     params.outcome !== 'failure' &&
     !params.signal &&
     !(typeof params.exitCode === 'number' && params.exitCode !== 0);
@@ -429,6 +436,7 @@ export function buildToolSheetPresentation(params: {
     statusTone = 'danger';
     badges.push({ label: `Signalled · ${params.signal}`, tone: 'danger' });
   } else if (typeof params.exitCode === 'number' && params.exitCode !== 0) {
+    statusLine = 'Failed';
     statusTone = 'danger';
     badges.push({ label: `Exit (${params.exitCode})`, tone: 'danger' });
   } else if (params.outcome === 'failure') {
@@ -463,17 +471,7 @@ export function buildToolSheetPresentation(params: {
     };
   }
 
-  const rawSections: string[] = [];
-  if (params.command?.trim()) rawSections.push(params.command.trim());
-  if (params.input?.trim()) {
-    try {
-      rawSections.push(JSON.stringify(JSON.parse(params.input.trim()), null, 2));
-    } catch {
-      rawSections.push(params.input.trim());
-    }
-  }
-  if (cleanedSource.trim()) rawSections.push(cleanedSource.trim());
-  const rawText = rawSections.join('\n\n') || undefined;
+  const rawText = cleanedSource.trim() || undefined;
 
   const finalize = (opts: {
     blocks: ToolSheetBody[];
@@ -502,7 +500,7 @@ export function buildToolSheetPresentation(params: {
     if (params.sanitized) {
       finalBadges.push({ label: 'Sanitized', tone: 'muted' });
     }
-    const finalRaw = opts.rawTextOverride ?? rawText;
+    const finalRaw = opts.silentCommandOnly ? params.command?.trim() : opts.rawTextOverride ?? rawText;
     opts.blocks = withCaptureGap(opts.blocks, params);
     return {
       title: opts.titleOverride ?? title,
@@ -552,26 +550,22 @@ export function buildToolSheetPresentation(params: {
           ? `To ${formatted.agent ?? receiverName}`
           : undefined;
     const msgType = typeof inputObj.type === 'string' ? inputObj.type.toLowerCase() : '';
-    const tag =
-      msgType === 'reply'
-        ? 'Reply'
-        : msgType === 'blocked'
-          ? 'Blocker'
-          : formatted.place
-            ? 'Thread task'
-            : 'Message';
-    const messageTitle = formatted.agent ? `Sent message to ${formatted.agent}` : 'Sent message';
-    const statusTail =
-      shownReceipt ||
-      (params.outcome === 'failure'
-        ? params.subtitle ?? 'Failed'
-        : formatted.agent
-          ? `Queued & woke ${formatted.agent}`
-          : 'Sent');
+    const tag = msgType === 'reply' ? 'Reply' : msgType === 'blocked' ? 'Blocker' : undefined;
+    const result = unwrapMcpOutputObject(cleanedSource);
+    const sent = params.outcome !== 'failure' &&
+      (result?.stored === true || result?.published === true || result?.queued === true);
+    const messageTitle = formatted.agent
+      ? `${sent ? 'Sent message' : 'Message'} to ${formatted.agent}`
+      : sent ? 'Sent message' : 'Message';
+    const resultReceipt = typeof result?.receipt === 'string' && result.receipt.trim()
+      ? sanitizeIdsInText(result.receipt.trim(), params.lookup)
+      : undefined;
+    const statusTail = shownReceipt ?? resultReceipt ??
+      (params.outcome === 'failure' ? 'Failed' : result?.queued === true ? 'Queued' : sent ? 'Sent' : undefined);
     const messageSub = [formatted.place, statusTail].filter(Boolean).join(' · ');
     return finalize({
       titleOverride: messageTitle,
-      subtitleOverride: subtitle ?? messageSub,
+      subtitleOverride: subtitle ?? (messageSub || undefined),
       blocks: [{ kind: 'sent-message', fromTo, tag, text: inputObj.text.trim() }],
       rawLabel: 'Raw JSON',
       isJson: true,
@@ -592,14 +586,14 @@ export function buildToolSheetPresentation(params: {
         const cleaned = cleanToolOutputText(block.text).trim();
         if (!cleaned) continue;
         const isMixed = params.blocks.length > 1;
-        if (isMixed && !cleaned.includes('\n') && cleaned.length <= 220) {
+        if (isMixed && !isCodeSearch && !cleaned.includes('\n') && cleaned.length <= 220) {
           rendered.push({ kind: 'caption', text: cleaned, ...(block.truncated ? { truncated: true } : {}) });
         } else {
-          const matches = parseStrictSearchMatches(cleaned);
+          const matches = parseStrictSearchMatches(cleaned, isCodeSearch);
           if (matches) {
             rendered.push({ kind: 'matches', groups: matches, ...(block.truncated ? { truncated: true } : {}) });
           } else {
-            const codeBlock = parseCodeReadBlock({
+            const codeBlock = isCodeSearch ? undefined : parseCodeReadBlock({
               title,
               command: params.command,
               fileChange: params.fileChange,
@@ -701,7 +695,7 @@ export function buildToolSheetPresentation(params: {
         badge,
         isDiffBounded: anyDiffTruncated,
         isJson: anyJson && !params.command,
-        zone1ShowsMonoVerbatim: onlyMono || Boolean(onlyCode),
+        zone1ShowsMonoVerbatim: onlyMono || Boolean(onlyCode) || (isGrantedCommand && rendered[0]?.kind === 'prose'),
         ...(onlyCode
           ? {
               titleOverride: onlyCode.filename,
@@ -750,19 +744,13 @@ export function buildToolSheetPresentation(params: {
       rawTextOverride: rawText || rawDiff,
     });
   }
-  if (/^(?:@@\s+-\d+|---\s+\S+\n\+\+\+\s+\S+|\*\*\*\s+Begin Patch)/m.test(cleanedSource)) {
+  if (/^(?:diff --git |@@\s+-\d+|---\s+\S+\n\+\+\+\s+\S+|\*\*\*\s+Begin Patch)/m.test(cleanedSource)) {
     const diffTruncated = Boolean(params.outputTruncated || cleanedSource.includes('[… omitted …]'));
     return finalize({
       blocks: [
         {
           kind: 'diff',
-          files: [
-            parseUnifiedDiffFile({
-              path: params.files?.[0]?.path ?? 'Patch',
-              diff: cleanedSource,
-              truncated: diffTruncated,
-            }),
-          ],
+          files: parsePatchFiles(cleanedSource, params.files?.[0]?.path ?? 'Patch', diffTruncated),
           ...(diffTruncated ? { truncated: true } : {}),
         },
       ],
@@ -834,10 +822,10 @@ export function buildToolSheetPresentation(params: {
     const summaryAddsDetail = Boolean(
       shownSummary && shownSummary.replace(/\s+/g, ' ') !== title.replace(/\s+/g, ' '),
     );
-    if (params.outcome === 'running' && !params.command?.trim() && !params.input?.trim()) {
+    if (params.outcome === 'running' && !params.command?.trim()) {
       return finalize({
         blocks: summaryAddsDetail ? [{ kind: 'caption', text: shownSummary! }] : [],
-        rawLabel: 'Raw output',
+        rawLabel: params.input?.trim() ? 'Raw arguments' : 'Raw output',
       });
     }
     if (params.exitCode === 0 && params.command?.trim()) {
@@ -870,14 +858,12 @@ export function buildToolSheetPresentation(params: {
     if (gapOptions) return finalize(gapOptions);
     const heading = params.signal
       ? `Signalled · ${params.signal}`
-      : params.outcome === 'failure'
+      : statusTone === 'danger'
         ? 'Failed with no output'
         : 'Completed';
     const detail = params.terminalOnly
       ? 'Adapter reported completion without an exit code or captured text.'
-      : params.outcome === 'failure'
-        ? undefined
-        : 'No output captured for this step.';
+      : statusTone === 'danger' ? undefined : 'No output captured for this step.';
     return finalize({
       blocks: [{ kind: 'empty', heading, ...(detail ? { detail } : {}) }],
       autoExpandZone2: Boolean(params.command?.trim() || params.input?.trim()),
@@ -887,7 +873,7 @@ export function buildToolSheetPresentation(params: {
   }
 
   // Strict grouped matches
-  const strictMatches = parseStrictSearchMatches(cleanedSource);
+  const strictMatches = parseStrictSearchMatches(cleanedSource, isCodeSearch);
   if (strictMatches) {
     return finalize({
       blocks: [
@@ -903,7 +889,7 @@ export function buildToolSheetPresentation(params: {
 
   // File-read code excerpts (must run before prose so numbered source never becomes prose)
   const isTruncatedText = Boolean(params.outputTruncated || cleanedSource.includes('[… omitted …]'));
-  const codeBlock = parseCodeReadBlock({
+  const codeBlock = isCodeSearch ? undefined : parseCodeReadBlock({
     title,
     command: params.command,
     fileChange: params.fileChange,
@@ -939,7 +925,8 @@ export function buildToolSheetPresentation(params: {
           },
         ],
         badge: isTruncatedText ? 'Bounded' : undefined,
-        rawLabel: params.input?.trim() ? 'Arguments & raw' : 'Raw output',
+        zone1ShowsMonoVerbatim: isGrantedCommand,
+        rawLabel: params.input?.trim() && !isGrantedCommand ? 'Arguments & raw' : 'Raw output',
       });
     }
   }

@@ -69,6 +69,7 @@ vi.mock('expo-clipboard', () => ({
 
 import { ActivityTimeline, TurnStepsLine } from './ActivityTimeline';
 import { ActivityInspectorScope } from './ToolRunInspector';
+import { ToolOutputBody } from './ToolOutputSheet';
 import { LedgerDisclosure } from './LedgerDisclosure';
 
 const originalConsoleError = console.error;
@@ -426,4 +427,82 @@ describe('universal ACP twin-item fetch & missing-item handling', () => {
 
     await act(async () => renderer.unmount());
   });
+});
+
+it('Reproduction R1: opens the last saved command as completed in a live turn', () => {
+  const renderer = render(<ActivityTimeline active items={[{
+    kind: 'tool', id: 'saved-build', title: 'Bash', toolKind: 'execute',
+    command: 'npm run build', exitCode: 0, output: 'Build passed.',
+  }]} />);
+  expandRun(renderer, 'saved-build');
+  act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-saved-build' }).findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
+  expect(renderer.root.findByProps({ testID: 'tool-output-status' }).props.children).toBe('Completed');
+});
+
+it('keeps one running row when a saved command precedes the active call', () => {
+  const id = 'a'.repeat(64);
+  const renderer = render(<ActivityTimeline active activeTool={{ id, kind: 'command' }} items={[{
+    kind: 'tool', id: 'finished', title: 'Bash', toolKind: 'execute', command: 'npm test', status: 'completed',
+  }]} />);
+  expandRun(renderer, 'finished');
+  act(() => renderer.root.findByProps({ label: 'Turn · 2 steps' }).props.onPress());
+  const rows = renderer.root.findAll((node: any) =>
+    typeof node.type === 'string' && node.props.testID?.startsWith('tool-ledger-line-'),
+  );
+  expect(rows).toHaveLength(2);
+  expect(rows.map((row: any) => row.findAllByType('Text').some((text: any) => text.props.children === 'Running'))).toEqual([false, true]);
+});
+
+it.each([
+  { title: 'mcp.beeline-agent.run_granted_command', status: 'completed', output: 'ran under grant fixture: exit 7\nCommand stopped.' },
+  { title: 'ran npm test under grant fixture · asked by Owner', status: 'exit 7', output: 'Command stopped.' },
+])('shows a failed grant exit in the sheet ($title)', (grant) => {
+  const renderer = render(<TurnStepsLine items={[{ kind: 'tool', id: 'grant', ...grant }]} />);
+  expandRun(renderer, 'grant');
+  act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-grant' }).findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
+  expect(renderer.root.findByType(ToolOutputBody).props).toMatchObject({ outcome: 'failure', exitCode: 7 });
+  expect(renderedText(renderer)).toContain('Exit (7)');
+});
+
+it('counts only unloaded steps and keeps the page error on the retry row', async () => {
+  toolReader.mockReset();
+  const roomId = '22222222-2222-4222-8222-222222222222';
+  const anchor = 'd'.repeat(64);
+  const author = { pubkey: 'b'.repeat(64), kind: 'agent', name: 'Worker' };
+  toolReader.mockResolvedValueOnce({ roomId, next: 'next', messages: [
+    { id: anchor, text: '', createdAt: 2, presentation: 'activity', author,
+      activity: [{ kind: 'tool', title: 'Remote check', status: 'completed' }, { kind: 'note', text: 'A saved note' }] },
+  ] }).mockRejectedValueOnce({ status: 403, message: 'This page is restricted.' });
+  const renderer = render(<TurnStepsLine items={[
+    { kind: 'tool', id: 'local', title: 'Local check' },
+    { kind: 'tool', id: 'aggregate', title: '3 steps', toolGroup: { roomId, anchor, count: 3 } },
+  ]} />);
+  await act(async () => expandRun(renderer, 'local'));
+  const more = () => renderer.root.findByProps({ testID: 'tool-run-more-local' });
+  const initial = renderedText(renderer);
+  await act(async () => more().props.onPress());
+  expect.soft(initial).toContain('2 more');
+  expect(renderedText(renderer)).toContain('Retry');
+  expect(renderedText(renderer)).toContain('This page is restricted.');
+});
+
+it('refreshes the sheet verdict when a historical grant exit is only in the fetched output', async () => {
+  toolReader.mockReset();
+  const roomId = '22222222-2222-4222-8222-222222222222';
+  const anchor = 'e'.repeat(64);
+  const record = {
+    kind: 'tool', title: 'mcp.beeline-agent.run_granted_command', status: 'completed',
+  };
+  toolReader.mockResolvedValueOnce({ roomId, messages: [{
+    id: anchor, text: '', createdAt: 2, presentation: 'activity',
+    author: { pubkey: 'b'.repeat(64), kind: 'agent', name: 'Worker' },
+    activity: [{ ...record, output: 'ran under grant fixture: exit 7\nCommand stopped.' }],
+  }] });
+  const renderer = render(<TurnStepsLine items={[{
+    ...record, kind: 'tool', id: `${anchor}:0`, toolOutput: { roomId, anchor, messageId: anchor },
+  }]} />);
+  expandRun(renderer, `${anchor}:0`);
+  const row = renderer.root.findByProps({ testID: `tool-ledger-line-${anchor}:0` });
+  await act(async () => row.findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
+  expect(renderer.root.findByType(ToolOutputBody).props).toMatchObject({ outcome: 'failure', exitCode: 7 });
 });
