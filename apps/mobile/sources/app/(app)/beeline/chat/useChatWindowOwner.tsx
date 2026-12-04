@@ -506,22 +506,10 @@ export function useChatWindowOwner({
     navigation.toNewest();
     readCaughtUpTail();
   }, [finishTargetJump, navigation, readCaughtUpTail]);
-  // Your own send shows at the newest row once the list has it.
-  const ownSendRef = useRef<string | null>(null);
   const landAtOwnSend = useCallback((messageId: string) => {
     finishTargetJump();
-    ownSendRef.current = messageId;
-    if (transcriptMessagesRef.current.some(row => row.id === messageId)) {
-      ownSendRef.current = null;
-      navigation.toNewest();
-    }
+    navigation.toNewestWhenShown(messageId);
   }, [navigation, finishTargetJump]);
-  useLayoutEffect(() => {
-    const id = ownSendRef.current;
-    if (!id || !transcriptMessages.some(row => row.id === id)) return;
-    ownSendRef.current = null;
-    navigation.toNewest();
-  }, [navigation, transcriptMessages]);
   const dismissComposerKeyboard = useCallback(() => Keyboard.dismiss(), []);
 
   return {

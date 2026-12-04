@@ -129,6 +129,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
         : null;
       return openCached(pubkey, prepared?.view ?? null);
     });
+  void view.catch(() => undefined);
   // The route may never mount (for example, if the tap is superseded). Its
   // read must not produce an unhandled rejection in that case.
   pending = { responseId, target: messageId, roomId, origin: config.monolithUrl, viewer, generation, startedAt: Date.now(), view };

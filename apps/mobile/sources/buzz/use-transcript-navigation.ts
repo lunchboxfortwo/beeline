@@ -145,15 +145,30 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     listRef.current?.scrollToEnd({ animated: false });
   }, [setPinned]);
 
+  // Your own send shows at the newest row once the list has it.
+  const ownSendRef = useRef<string | null>(null);
+  const toNewestWhenShown = useCallback((rowId: string) => {
+    ownSendRef.current = rowId;
+    if (!latest.current.rowsRef.current.some(row => row.id === rowId)) return;
+    ownSendRef.current = null;
+    toNewest();
+  }, [toNewest]);
+  useLayoutEffect(() => {
+    const id = ownSendRef.current;
+    if (!id || !rows.some(row => row.id === id)) return;
+    ownSendRef.current = null;
+    toNewest();
+  }, [rows, toNewest]);
+
   const followTail = useCallback(() => {
     if (pinnedRef.current && !jumpingRef.current) listRef.current?.scrollToEnd({ animated: false });
   }, []);
 
   // One object per opening row, so the list and its callers keep stable inputs.
   return useMemo(() => ({
-    listRef, initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, followTail,
+    listRef, initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail,
     isPinnedToTail: () => pinnedRef.current,
     isJumping: () => jumpingRef.current,
     isReaderScrolling: () => draggingRef.current,
-  }), [initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, followTail]);
+  }), [initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail]);
 }
