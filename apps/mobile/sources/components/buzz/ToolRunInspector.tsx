@@ -14,7 +14,6 @@ export type InspectorItem = {
 type InspectorList = {
   title: string;
   items: InspectorItem[];
-  root?: (open: (id: string) => void) => React.ReactNode;
   footer?: React.ReactNode;
 };
 
@@ -150,7 +149,7 @@ export function ToolRunInspector({ selection, phone, onClose }: {
     </XStack>
     {current?.body ? <CloseActivityInspector.Provider key={`${selection.source.id}/${current.id}`} value={onClose}>{current.body}</CloseActivityInspector.Provider> :
       <ScrollView key={current?.id ?? 'root'} nestedScrollEnabled flexShrink={1} testID="activity-inspector-list">
-        {!current && list.root ? list.root(id => setPath([id])) : items.map(item => {
+        {items.map(item => {
           const open = () => setPath([...visiblePath, item.id]);
           return <React.Fragment key={item.id}>{item.row ? item.row(open) :
             <SheetRow label={item.label} onPress={open} chevron />}</React.Fragment>;

@@ -146,6 +146,9 @@ describe('PillRow', () => {
         act(() => { tree = create(<PillRow items={[runItem]} />); });
         const pill = () => tree.root.find((node: any) => node.type === 'Button' && node.props.testID === 'run-pill');
         act(() => pill().props.onPress());
+        // The run opens in place under the pill, never in a sheet or side panel.
+        expect(tree.root.findAll((node: any) => node.props?.testID === 'activity-inspector')).toHaveLength(0);
+        expect(pill().props['aria-expanded']).toBe(true);
         const open = tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open');
         const entries = open.findAll((node: any) => node.type === 'YStack' && String(node.props.testID).startsWith('pill-run-entry-'));
         expect(entries.map((entry: any) => entry.props.testID)).toEqual(['m1', 's1', 'm2', 'm3'].map(id => `pill-run-entry-${id}`));
@@ -419,7 +422,7 @@ describe('PillRow', () => {
             expect(shown()).toEqual(['pill-event-e1', 'pill-event-e2', 'pill-event-e3', 'pill-event-e4', 'pill-event-e5', 'pill-event-e6', 'pill-event-e7']);
         });
 
-        it('opens a single-source GitHub group and returns from its event through the group to the run', () => {
+        it('omits the duplicate GitHub heading when opening a single-source GitHub event run', () => {
             let tree: any;
             const ghRun: PillItem = {
                 id: 'm217', system: false, from: github, time: '19:33', body: null,
@@ -441,17 +444,6 @@ describe('PillRow', () => {
             expect(strings(open)).not.toContain('· 19:33');
             expect(open.findAll((node: any) => typeof node.type === 'string' && /^pill-event-m\d+$/.test(node.props.testID ?? ''))
                 .map((node: any) => node.props.testID)).toEqual(['pill-event-m217', 'pill-event-m214', 'pill-event-m218']);
-            const button = (label: string) => tree.root.find((node: any) =>
-                typeof node.type === 'string' && node.props.accessibilityRole === 'button' && node.props['aria-label'] === label);
-            const browse = 'Browse GitHub events';
-            const eventLabel = ghRun.run![0]!.event!.spoken;
-            act(() => button(browse).props.onPress());
-            act(() => button(eventLabel).props.onPress());
-            expect(tree.root.findByProps({ testID: 'activity-inspector' }).findByProps({ testID: 'pill-event-m217' })).toBeTruthy();
-            act(() => tree.root.findByProps({ label: 'Back' }).props.onPress());
-            expect(button(eventLabel)).toBeTruthy();
-            act(() => tree.root.findByProps({ label: 'Back' }).props.onPress());
-            expect(button(browse)).toBeTruthy();
         });
 
         it('omits the duplicate Beeline heading when opening a single-source Beeline event run', () => {
@@ -501,12 +493,14 @@ describe('PillRow', () => {
 
             let targeted: any;
             act(() => { targeted = create(<PillRow items={[longRun]} targetId="g4" />); });
-            act(() => targeted.root.findByProps({ testID: 'run-pill' }).props.onPress());
-            expect(targeted.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-event-g4')).toHaveLength(1);
+            const targetedOpen = targeted.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open');
+            expect(targetedOpen.findAll((node: any) => node.type === 'YStack' && ['pill-github-face', 'pill-system-face'].includes(node.props.testID))).toHaveLength(0);
+            expect(targetedOpen.findAll((node: any) => typeof node.type === 'string' && /^pill-event-g\d$/.test(node.props.testID ?? ''))
+                .map((node: any) => node.props.testID)).toEqual(['pill-event-g1', 'pill-event-g2', 'pill-event-g3', 'pill-event-g4']);
             act(() => targeted.unmount());
         });
 
-        it('keeps the run folded and opens no inspector when a push lands on a child of the run', () => {
+        it('expands a targeted folded child on the initial mount commit without post-paint effect jumps, and keeps it readable when targetId clears', () => {
             const longRun: PillItem = {
                 id: 'g1', system: false, from: github, time: '21:05', body: null,
                 run: [
@@ -516,12 +510,35 @@ describe('PillRow', () => {
                     event('g4', 104, 'Fourth merge'),
                 ],
             };
+            const phases: string[] = [];
             let tree: any;
-            act(() => { tree = create(<PillRow items={[longRun]} targetId="g4" />); });
-            const shownBy = (testID: string) => tree.root.findAll((node: any) => node.props?.testID === testID);
-            expect(shownBy('activity-inspector')).toHaveLength(0);
-            expect(shownBy('pill-open')).toHaveLength(0);
-            expect(tree.root.findByProps({ testID: 'run-pill' }).props['aria-expanded']).toBe(false);
+            act(() => {
+                tree = create(
+                    <React.Profiler id="targeted-pill" onRender={(_id, phase) => { phases.push(phase); }}>
+                        <PillRow items={[longRun]} targetId="g4" />
+                    </React.Profiler>,
+                );
+            });
+            // Frame 1 mount alone must render the targeted group and hidden event expanded (no effect-driven second/third commit).
+            expect(phases).toEqual(['mount']);
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && /^pill-event-g\d$/.test(node.props.testID ?? ''))
+                .map((node: any) => node.props.testID)).toEqual(['pill-event-g1', 'pill-event-g2', 'pill-event-g3', 'pill-event-g4']);
+            expect(tree.root.findByProps({ testID: 'run-pill' }).props['aria-expanded']).toBe(true);
+
+            // Clearing targetId when the landing flash timer finishes keeps the opened run readable.
+            act(() => {
+                tree.update(
+                    <React.Profiler id="targeted-pill" onRender={(_id, phase) => { phases.push(phase); }}>
+                        <PillRow items={[longRun]} targetId={undefined} />
+                    </React.Profiler>,
+                );
+            });
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && /^pill-event-g\d$/.test(node.props.testID ?? ''))
+                .map((node: any) => node.props.testID)).toEqual(['pill-event-g1', 'pill-event-g2', 'pill-event-g3', 'pill-event-g4']);
+
+            // Reader can still close the targeted pill manually.
+            act(() => tree.root.findByProps({ testID: 'run-pill' }).props.onPress());
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open')).toHaveLength(0);
             act(() => tree.unmount());
         });
 
@@ -534,7 +551,13 @@ describe('PillRow', () => {
                 id: 'gb1', system: false, from: github, time: '21:05', body: null,
                 run: [event('gb1', 301, 'Beta 1'), event('gb2', 302, 'Beta 2'), event('gb3', 303, 'Beta 3'), event('gb4', 304, 'Beta 4')],
             };
-            const renderCell = (cellItems: readonly PillItem[], cellTargetId?: string) => <PillRow items={cellItems} targetId={cellTargetId} />;
+            const recyclePhases: string[] = [];
+            let recordPhases = false;
+            const renderCell = (cellItems: readonly PillItem[], cellTargetId?: string) => (
+                <React.Profiler id="recycled-pill" onRender={(_id, phase) => { if (recordPhases) recyclePhases.push(phase); }}>
+                    <PillRow items={cellItems} targetId={cellTargetId} />
+                </React.Profiler>
+            );
             let tree: any;
             // Open groupA via manual tap + "N more" disclosure.
             act(() => { tree = create(renderCell([groupA])); });
@@ -550,10 +573,11 @@ describe('PillRow', () => {
             act(() => { tree.update(renderCell([groupA])); });
             expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open')).toHaveLength(0);
 
-            // Recycle directly to groupB targeting hidden child gb4: stays folded; no inspector opens by itself.
+            // Recycle directly to groupB targeting hidden child gb4: opens immediately in the single recycle commit.
+            recordPhases = true;
             act(() => { tree.update(renderCell([groupB], 'gb4')); });
-            expect(tree.root.findAll((node: any) => node.props?.testID === 'activity-inspector')).toHaveLength(0);
-            expect(tree.root.findByProps({ testID: 'run-pill' }).props['aria-expanded']).toBe(false);
+            expect(recyclePhases).toEqual(['update']);
+            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-event-gb4')).toHaveLength(1);
             act(() => tree.unmount());
         });
 

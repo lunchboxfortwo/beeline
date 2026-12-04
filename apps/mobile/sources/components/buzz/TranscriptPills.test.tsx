@@ -128,9 +128,6 @@ it('MERGE-ROWS-1 folds a run of merges into one pill that counts them and opens 
   expect(tree.root.findAllByProps({ testID: 'pill-event-merge-13' })).toHaveLength(0);
   act(() => tree.update(<TranscriptPills run={rows[0]!.pillRun ?? [rows[0]!]} targetId="merge-13"
     resolve={() => ({ kind: 'system', name: 'Beeline' })} onOpenUrl={openUrl} />));
-  // A landing target never opens the run by itself; the reader opens it.
-  expect(tree.root.findAllByProps({ testID: 'pill-event-merge-13' })).toHaveLength(0);
-  act(() => tree.root.findByProps({ testID: 'run-pill' }).props.onPress());
   expect(tree.root.findAllByProps({ testID: 'pill-event-merge-13' }).length).toBeGreaterThan(0);
   // Each event keeps its own send time.
   expect(item.run[0].time).not.toBe(item.run[13].time);

@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { ScrollView, XStack, YStack, useThemeName } from 'tamagui';
+import { XStack, YStack, useThemeName } from 'tamagui';
 import { ArrowRight, CircleCheck, CircleDot, CircleX, CornerDownRight, GitMerge, GitPullRequest, GitPullRequestClosed } from 'lucide-react-native';
-import { Btn, Copy, Glyph, HEIGHT, SheetRow, T } from '@/ui/grammar';
+import { Btn, Copy, Glyph, HEIGHT, T } from '@/ui/grammar';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { GitHubMark } from '@/components/buzz/GitHubMark';
 import { TranscriptNavigationRow } from '@/components/buzz/IndexRow';
 import { LedgerDisclosure } from '@/components/buzz/LedgerDisclosure';
-import { useRunInspector } from '@/components/buzz/ToolRunInspector';
 import { TranscriptLine } from './TranscriptLine';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
 
@@ -17,7 +16,9 @@ const SYSTEM_MARK_SIZE = 14;
 const STOP_SQUARE_SIZE = 8;
 /** A folded run shows at most this many faces; opening it (and its label) shows everyone. */
 const RUN_FACES = 3;
+/** An opened group of events longer than this shows two and an "N more" row. */
 const EVENT_GROUP_SHOWN = 3;
+
 /** One end of a pill: the Beeline account, GitHub, a person or an agent. */
 export type PillFace =
     | { kind: 'system'; name: string }
@@ -296,7 +297,7 @@ type EventGroupDisclosure = {
 };
 
 /** Back-to-back events from one source, under a "ring · time" heading when mixed with other blocks; more than three show two and "N more". */
-function EventGroup({ events, targetId, showHeading = true, navigate }: { navigate: () => void; targetId?: string; events: readonly (PillRunEntry & { event: PillEvent })[]; showHeading?: boolean }) {
+function EventGroup({ events, targetId, showHeading = true }: { targetId?: string; events: readonly (PillRunEntry & { event: PillEvent })[]; showHeading?: boolean }) {
     const first = events[0]!;
     const groupKey = first.id;
     const hiddenTarget = events.length > EVENT_GROUP_SHOWN && events.slice(2).some(entry => entry.id === targetId);
@@ -315,11 +316,11 @@ function EventGroup({ events, targetId, showHeading = true, navigate }: { naviga
     return (
         <YStack gap="1" minWidth={0} testID={`pill-event-group-${first.id}`}>
             {showHeading ? (
-                <XStack gap="1" alignItems="center" accessibilityRole="button" onPress={navigate} accessibilityLabel={`${source}, ${first.time}`}>
+                <XStack gap="1" alignItems="center" accessibilityLabel={`${source}, ${first.time}`}>
                     <Face face={SOURCE_FACES[first.event.source]} />
                     <Copy small quiet>{`· ${first.time}`}</Copy>
                 </XStack>
-            ) : <SheetRow label={`Browse ${source} events`} onPress={navigate} chevron />}
+            ) : null}
             <YStack minWidth={0}>
                 {shown.map((entry) => <EventLine key={entry.id} id={entry.id} event={entry.event} />)}
                 {shown.length < events.length ? (
@@ -352,11 +353,11 @@ function runBlocks(run: readonly PillRunEntry[]): RunBlock[] {
 }
 
 /** One opened message or stop under its face → face heading. */
-function MessageEntry({ entry, navigate }: { navigate?: () => void; entry: PillRunEntry }) {
+function MessageEntry({ entry }: { entry: PillRunEntry }) {
     return (
         <YStack gap="1" minWidth={0} testID={`pill-run-entry-${entry.id}`}
             aria-label={entry.stop ? `${entry.from.name} stopped ${entry.to?.name ?? ''}` : heading(entry)}>
-            <XStack gap="1" alignItems="center" accessibilityRole={navigate ? "button" : undefined} onPress={navigate}>
+            <XStack gap="1" alignItems="center">
                 <Pair from={entry.from} to={entry.to} stop={entry.stop} />
                 <Copy small quiet>{entry.placeName ? `in #${entry.placeName} · ${entry.time}` : `· ${entry.time}`}</Copy>
             </XStack>
@@ -366,47 +367,26 @@ function MessageEntry({ entry, navigate }: { navigate?: () => void; entry: PillR
     );
 }
 
-function RunList({ run, targetId, navigate }: { navigate: (id: string) => void; targetId?: string; run: readonly PillRunEntry[] }) {
+/**
+ * The opened run: every message in send order under its own face → face
+ * heading, in the transcript's text column (`TranscriptLine` with no sender).
+ * Back-to-back events from one source share one GitHub or Beeline heading when
+ * mixed with other blocks; a single-source event-only run omits the redundant
+ * heading because the pill already identifies that source.
+ * Rows sit the same-speaker 12 apart; a heading sits 4 above its body.
+ */
+function RunList({ run, targetId }: { targetId?: string; run: readonly PillRunEntry[] }) {
     const blocks = runBlocks(run);
     const showEventHeading = blocks.length > 1;
     return (
         <TranscriptLine testID="pill-open">
             <YStack gap="3" minWidth={0}>
                 {blocks.map((block) => block.kind === 'events'
-                    ? <EventGroup navigate={() => navigate(`events-${block.events[0]!.id}`)} key={block.events[0]!.id} events={block.events} targetId={targetId} showHeading={showEventHeading} />
-                    : <MessageEntry navigate={() => navigate(block.entry.id)} key={block.entry.id} entry={block.entry} />)}
+                    ? <EventGroup key={block.events[0]!.id} events={block.events} targetId={targetId} showHeading={showEventHeading} />
+                    : <MessageEntry key={block.entry.id} entry={block.entry} />)}
             </YStack>
         </TranscriptLine>
     );
-}
-
-function FoldedRun({ item, targetId }: { item: PillItem; targetId?: string }) {
-    const run = item.run!;
-    const items = () => runBlocks(run).map(block => {
-        if (block.kind === 'events') {
-            const events = block.events;
-            return {
-                id: `events-${events[0]!.id}`, label: SOURCE_NAMES[events[0]!.event.source],
-                children: events.map(entry => ({ id: entry.id, label: entry.event.spoken,
-                    body: <EventLine id={entry.id} event={entry.event} /> })),
-            };
-        }
-        const entry = block.entry;
-        return { id: entry.id, label: heading(entry), body: <ScrollView flexShrink={1}><MessageEntry entry={entry} /></ScrollView> };
-    });
-    const title = runCountLabel(run);
-    const inspector = useRunInspector(() => ({ title, items: items(), root: navigate => <RunList run={run} targetId={targetId} navigate={navigate} /> }), `pills:${item.id}`);
-    return <>
-        <Btn kind="secondary" aria-expanded={inspector.opened} label={pillLabel(item, inspector.opened)} height={HEIGHT.control} minHeight={HEIGHT.control}
-            maxWidth="100%" paddingHorizontal="2" gap="2" borderRadius="full" borderColor="stroke"
-            backgroundColor="raised" onPress={inspector.opened ? inspector.close : () => inspector.open()} testID="run-pill">
-            <XStack gap="1" alignItems="center">
-                {foldedFaces(item).map(face => <Face key={faceKey(face)} face={face} />)}
-            </XStack>
-            <Copy small quiet numberOfLines={1}>{title}</Copy>
-        </Btn>
-        {inspector.sheet}
-    </>;
 }
 
 type PillDisclosureState = {
@@ -445,7 +425,6 @@ export function PillRow({ items, testID, targetId }: { targetId?: string; items:
         <YStack gap="3" width="100%" minWidth={0} testID={testID ?? 'pill-row'}>
             <XStack gap="2" flexWrap="wrap" alignItems="flex-start">
                 {items.map((item) => {
-                    if (item.run) return <FoldedRun key={item.id} item={item} targetId={targetId} />;
                     const expanded = item.id === openId;
                     return (
                         <Btn
@@ -455,15 +434,22 @@ export function PillRow({ items, testID, targetId }: { targetId?: string; items:
                             minHeight={HEIGHT.control}
                             maxWidth="100%"
                             paddingHorizontal="2"
-                            gap="1"
+                            gap={item.run ? '2' : '1'}
                             borderRadius="full"
                             borderColor={expanded ? 'strongStroke' : 'stroke'}
                             backgroundColor="raised"
                             aria-expanded={expanded}
                             onPress={() => setDisclosure({ groupKey, openId: expanded ? null : item.id, lastTargetId: matchedTargetId })}
-                            testID={item.event ? 'event-pill' : item.stop ? 'stop-pill' : item.system ? 'system-pill' : 'agent-pill'}
+                            testID={item.run ? 'run-pill' : item.event ? 'event-pill' : item.stop ? 'stop-pill' : item.system ? 'system-pill' : 'agent-pill'}
                         >
-                            {item.event ? (
+                            {item.run ? (
+                                <>
+                                    <XStack gap="1" alignItems="center">
+                                        {foldedFaces(item).map((face) => <Face key={faceKey(face)} face={face} />)}
+                                    </XStack>
+                                    <Copy small quiet numberOfLines={1}>{runCountLabel(item.run)}</Copy>
+                                </>
+                            ) : item.event ? (
                                 <EventPair event={item.event} />
                             ) : (
                                 <Pair from={item.from} to={item.to} stop={item.stop} />
@@ -472,7 +458,7 @@ export function PillRow({ items, testID, targetId }: { targetId?: string; items:
                     );
                 })}
             </XStack>
-            {open && !open.run ? (
+            {open?.run ? <RunList run={open.run} targetId={targetId} /> : open ? (
                 <TranscriptLine testID="pill-open">
                     {open.event ? <EventLine id={open.id} event={open.event} /> : open.placeName ? (
                         <YStack gap="1" minWidth={0}>
