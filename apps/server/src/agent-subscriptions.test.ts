@@ -2,6 +2,7 @@ import type { SqlDatabase } from './database.js';
 import { randomUUID, createHash, createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { CornerAccessDatabase } from './corner-access-database.js';
+import { setAgentWakePaused } from './agent-wake-pause.js';
 import { setRoomEventSubscriptions } from './agent-subscriptions.js';
 import { migratedDatabase } from './test-support.js';
 import {
@@ -58,6 +59,17 @@ async function fixture() {
 }
 
 describe('agent subscriptions', () => {
+  it('reports paused when creating a matching paused subscription', async () => {
+    const db = await fixture();
+    try {
+      const original = await watchRepository(db, 'pull_request.merged');
+      await setAgentWakePaused(db, AGENT, { roomId: ROOM, subscriptionId: original.id, paused: true });
+      expect(await watchRepository(db, 'pull_request.merged')).toMatchObject({
+        id: original.id, paused: true, receipt: expect.stringMatching(/· paused$/),
+      });
+    } finally { await db.close(); }
+  });
+
   it('uses one room/event identity for both ingress forms, retains the explicit prompt and stops through either API', async () => {
     const db = await fixture();
     try {

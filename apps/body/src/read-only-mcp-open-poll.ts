@@ -688,6 +688,7 @@ async function executeResourceTool(
         if (args.action === 'delete') return deleteSchedule(args, deps);
       }
       if (args.trigger === 'event') {
+        if (args.action === 'update') throw new Error('event wakes support create and delete; delete it and create it again');
         if (args.action === 'create') return execute('create_subscription');
         if (args.action === 'delete') return execute('delete_subscription');
       }

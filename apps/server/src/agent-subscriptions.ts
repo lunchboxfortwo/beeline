@@ -328,7 +328,8 @@ async function createAgentSubscriptionInDb(
   if (providerConnectorId) await notifyConnectorHelper(db, providerConnectorId);
   if (providerStatus) rows.rows[0]!.provider_status = providerStatus;
   const created = view(rows.rows[0]!);
-  const statusText = created.registrationStatus === 'registering' ? 'registering webhook' : 'active';
+  const statusText = created.paused ? 'paused'
+    : created.registrationStatus === 'registering' ? 'registering webhook' : 'active';
   return {
     ...created,
     receipt: `Created subscription "${title}" · ${created.source} ${created.event} · ${statusText}`,

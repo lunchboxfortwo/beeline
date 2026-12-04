@@ -760,6 +760,7 @@ export class RoomsMcpAgentTools {
         if (args.action === 'delete') return exec('deleteAgentSchedule', { roomId, scheduleId: args.scheduleId, selfOnly: true });
       }
       if (trigger === 'event') {
+        if (args.action === 'update') throw new McpToolError('event wakes support create and delete; delete it and create it again');
         if (args.action === 'create') return exec('createAgentSubscription', { ...context, source: args.source, event: args.event, prompt: text(args.prompt),
           title: args.title, when: args.when, repository: args.repository, channelId: args.channelId, channelName: args.channelName,
           workflowName: text(args.workflowName), filter: args.filter, maxRuns: args.maxRuns });

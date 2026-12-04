@@ -436,6 +436,12 @@ const scope1 = fixtureScope1();
     expect(result.isError, JSON.stringify(result)).not.toBe(true);
     const created = scope1.data(result);
     expect(created).toMatchObject({ filter: { threadId }, maxRuns: 1 });
+    const update = await client.callTool({ name: 'wake', arguments: {
+      address: ROOM, action: 'update', trigger: 'event', subscriptionId: created.id,
+    } });
+    expect(update).toMatchObject({ isError: true, content: [{
+      type: 'text', text: 'Request refused: event wakes support create and delete; delete it and create it again.',
+    }] });
     const list = async () => scope1.data(await client.callTool({
       name: 'wake', arguments: { address: ROOM, action: 'list' },
     })).subscriptions.subscriptions;
