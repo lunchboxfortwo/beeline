@@ -306,6 +306,7 @@ import { unreadablePrivateHandoffSql } from '../private-handoff-access.js';
           'SELECT implementer_agent_id FROM corner_facts WHERE corner_id=$1',[input.cornerId])).rows[0]?.implementer_agent_id;
         if (worker && worker !== agentId) await queueMessage(db,{
           roomId:input.cornerId,agentId:worker,sourceMessageId:null,reason:'report',
+          prNotice: { headSha: target.head_sha, pullRequest: target.pull_request_number },
           privatePayload:{kind:'lifecycle',authorId:SYSTEM_AUTHOR_ID,fromRoomId:input.cornerId,text:systemText('PASS')},
         });
       }

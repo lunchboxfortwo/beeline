@@ -196,7 +196,7 @@ it.each(['empty', 'findings'])('a locked thread with a completed %s review and n
     try {
       for (let replay = 0; replay < 3; replay++) {
         await advanceCorner(db, C, { kind: 'reconcile' });
-        await advanceCorner(db, C, { kind: 'merge-refused', headSha: head, reason: 'base moved' });
+        await advanceCorner(db, C, { kind: 'merge-refused', pullRequest: 110, headSha: head, reason: 'base moved' });
       }
       expect((await db.query('SELECT * FROM review_noop_writes')).rows).toEqual([]);
       expect((await db.query(`SELECT id FROM agent_commands WHERE room_id=$1 ORDER BY id`, [C])).rows).toEqual(before);
