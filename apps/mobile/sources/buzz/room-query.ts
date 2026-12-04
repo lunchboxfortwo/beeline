@@ -5,6 +5,7 @@ import {
   ROOM_VIEW_MESSAGE_LIMIT,
   ROOM_VIEW_TOOL_ROW_LIMIT,
   readRoomView,
+  type RoomRepositoryResult,
   type RoomView,
   type RoomViewAgentTurn,
   type RoomViewMessage,
@@ -327,4 +328,43 @@ subscribeClientReset(clearRoomQueries);
 /** A loaded row of this Room, from any page. */
 export function roomMessageRecord(scope: string | null, roomId: string, id: string): RoomViewMessage | undefined {
   return scope ? findRoomMessage(roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId)), id) : undefined;
+}
+
+/** Results of the viewer's own writes, applied to the open Room's query. */
+export function roomWrites(scope: () => string | null, roomId: string) {
+  return {
+    applyRoomRepositoryResult(result: RoomRepositoryResult) {
+      if (result.channelId !== roomId) return;
+      updateRoomView(scope(), roomId, (view) => (view.repository?.updatedAt ?? -1) > result.updatedAt ? view : {
+        ...view,
+        repositoryResolution: 'repository',
+        repository: { ...result.binding, targetBranch: result.targetBranch, updatedAt: result.updatedAt,
+          githubEventsEnabled: result.githubEventsEnabled },
+      });
+    },
+    clearRoomRepository() {
+      updateRoomView(scope(), roomId, (view) => ({ ...view, repository: undefined, repositoryResolution: 'none' }));
+    },
+    applyRoomMessageResult(message: RoomViewMessage) {
+      updateRoomPages(scope(), roomId, (data) => upsertRoomMessage(data, message));
+    },
+    applyPendingAgentCommands(commands: NonNullable<RoomView['pendingAgentCommands']>) {
+      if (!commands.length) return;
+      updateRoomView(scope(), roomId, (view) => {
+        const active = new Set(view.latestAgentTurns.map((turn) => turn.requestId));
+        const pending = [...(view.pendingAgentCommands ?? [])];
+        for (const command of commands) {
+          if (!active.has(command.requestId) && !pending.some((row) => row.requestId === command.requestId)) pending.push(command);
+        }
+        return { ...view, pendingAgentCommands: pending };
+      });
+    },
+    applyRoomName(name: string, expected?: string) {
+      updateRoomView(scope(), roomId, (view) =>
+        expected !== undefined && view.room.name !== expected ? view : { ...view, room: { ...view.room, name } });
+    },
+    applyRoomReviewer(reviewerAgentId: string | undefined) {
+      updateRoomView(scope(), roomId, (view) => ({ ...view, room: { ...view.room, reviewerAgentId } }));
+    },
+  };
 }

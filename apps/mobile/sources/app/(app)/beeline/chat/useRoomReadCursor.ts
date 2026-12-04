@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { AppState } from 'react-native';
 import type { RoomView } from '@beeline/api-contract/phone';
-import { dismissNativePresentedNotificationsForChannels } from '@/push/presented-notifications';
+import { dismissNativePresentedNotificationsForChannel, dismissNativePresentedNotificationsForChannels } from '@/push/presented-notifications';
 import { ReadCursorAdvancer, readBoundaries } from '@/buzz/read-cursor-advance';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import type { RoomViewClient } from '@/sync/transport/room-view-client';
@@ -13,7 +13,7 @@ import type { RoomViewClient } from '@/sync/transport/room-view-client';
  */
 export function useRoomReadCursor({
   channelId, openToken, targetMessageId, notificationResponseId, isFocused, userPubkey, roomClient, roomSurface,
-  isCornerRef,
+  isCornerRef, authoritativeRead,
 }: {
   channelId: string;
   openToken?: string;
@@ -24,6 +24,8 @@ export function useRoomReadCursor({
   roomClient: RoomViewClient | null;
   roomSurface: RoomView | null;
   isCornerRef: React.RefObject<boolean>;
+  /** A network read of this Room finished during the visit. */
+  authoritativeRead: boolean;
 }) {
   const channelIdRef = useRef(channelId);
   const isFocusedRef = useRef(isFocused);
@@ -95,6 +97,16 @@ export function useRoomReadCursor({
     readCursorRef.current?.resume();
     readCursorRef.current?.openAt(newest);
   }, [channelId, openToken, targetMessageId, targetOpen, isFocused, roomClient, roomSurface]);
+
+  // An all-read Room clears its presented notifications on each fresh read.
+  const lastShadeRead = useRef<RoomView | null>(null);
+  useEffect(() => {
+    if (!isFocused || !authoritativeRead || roomSurface?.room.id !== channelId || lastShadeRead.current === roomSurface) return;
+    lastShadeRead.current = roomSurface;
+    if (roomSurface.viewer.readCursor?.firstUnreadMessageId !== null) return;
+    void dismissNativePresentedNotificationsForChannel(channelId).catch((error) =>
+      console.log('Failed to dismiss read notifications:', error));
+  }, [channelId, isFocused, authoritativeRead, roomSurface]);
 
   const advanceReadCursor = useCallback(
     (chronological: readonly ChatDisplayMessage[], visible: readonly ChatDisplayMessage[], caughtUp = false) => {

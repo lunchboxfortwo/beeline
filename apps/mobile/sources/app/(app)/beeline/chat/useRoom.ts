@@ -2,42 +2,37 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { AppState } from 'react-native';
 import { router } from 'expo-router';
-import { readActiveToolStep, type LiveOverlay } from '@beeline/api-contract/helper-overlay';
-import type { RoomRepositoryResult, RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
+import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { getEffectiveRelayUrl, loadBuzzIdentity, loadBuzzViewerPubkey, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
-import { mergeAgentPresence, type RoomAgentPresence } from '@/buzz/agent-presence';
-import { appErrorCopy, appReadErrorCopy } from '@/buzz/app-error-copy';
+import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { saveActiveCommunityId, saveLastViewedChannel } from '@/buzz/community-storage';
-import { liveDraftRowId } from '@/buzz/draft-settle';
 import { IdentitySelection, identityScope, useIdentityRecords } from '@/buzz/identity-records';
-import { applyLiveOverlayStructure, createLiveDraftDrainStore, liveDraftDrainKey, type LiveDraftDrainStore } from '@/buzz/live-draft-drain';
-import type { MessageSendState } from '@/buzz/message-outbox';
+import { liveDraftDrainKey } from '@/buzz/live-draft-drain';
 import { createRoomOutbox } from '@/buzz/message-outbox-storage';
 import { reopenIfDismissed } from '@/buzz/reopen-dismissed-room';
-import { peekPreparedRoomOutbox } from '@/buzz/room-corner-storage';
 import { seedOpeningPresences } from '@/buzz/room-live-state';
+import { StaleRoomReadError, fetchAround, refreshRoomTail, roomQueryOptions } from '@/buzz/room-read';
 import {
-  StaleRoomReadError, fetchAround, nextRoomCursor, readOlderRoomPage, refreshRoomTail, roomQueryOptions,
-} from '@/buzz/room-read';
-import {
-  appendOlderPage, compareRoomRows, findRoomMessage, olderRows, readPersistedRoom, roomQueryClient, roomQueryKey,
-  tailView, updateRoomPages, updateRoomView, upsertRoomMessage, type RoomPages,
+  compareRoomRows, findRoomMessage, olderRows, readPersistedRoom, roomQueryClient, roomQueryKey, roomWrites, tailView,
+  type RoomPages,
 } from '@/buzz/room-query';
 import { readRoomCoverageWatermark, recordRoomCoverageWatermark, roomDeckLatest } from '@/buzz/room-store';
-import { displayOutboxMessages } from '@/buzz/room-transcript-store';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { sameElementRefs, useStable } from '@/buzz/use-stable';
-import { Modal } from '@/modal';
 import { finishRestoredRoom } from '@/navigation/restored-page';
-import { dismissNativePresentedNotificationsForChannel } from '@/push/presented-notifications';
 import { clientResetGeneration } from '@/sync/client-reset';
 import { MonolithRigTransport } from '@/sync/transport';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { isPhoneSocketTransportError } from '@/sync/transport/phone-socket-error';
 import type { LiveWireTrace, MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 import { RoomViewClient, RoomViewHttpError } from '@/sync/transport/room-view-client';
+import { liveOverlayFrom, useRoomLiveLanes } from './useRoomLiveLanes';
+import { useRoomOlderPages } from './useRoomOlderPages';
+import { useRoomOutbox } from './useRoomOutbox';
 import { useRoomReadCursor } from './useRoomReadCursor';
+export type { RoomOutboxHandle } from './useRoomOutbox';
+export type { TranscriptHistoryStatus } from './useRoomOlderPages';
 
 /** A live event awaiting its paint acknowledgement to the server. */
 export type ReceivedLiveTrace = LiveWireTrace & { reason: string; receivedAt: number; acknowledgePaint?: () => void };
@@ -56,17 +51,8 @@ export interface RoomBindings {
   observeRoomSurface(): void;
 }
 
-type RoomOutbox = ReturnType<typeof createRoomOutbox>;
-export interface RoomOutboxHandle {
-  current(): RoomOutbox | null;
-  failedIds: ReadonlySet<string>;
-  states: ReadonlyMap<string, MessageSendState>;
-  retry(eventIds: readonly string[]): Promise<void>;
-  dismiss(eventId: string): void;
-}
-export type TranscriptHistoryStatus = 'idle' | 'loading' | 'error' | 'complete';
-
-const liveLaneStamp = () => Date.now() / 1000;
+type Clients = { transport: MonolithRigTransport | null; roomClient: RoomViewClient | null };
+type Settled = { room: string | null; authoritative: boolean; destination: string | null };
 const selectedRows = new WeakMap<RoomViewMessage, { scope: string; version: number; stamp: number; row: RoomViewMessage }>();
 
 /** Newer identity records (names, avatars) over the rows each page read. */
@@ -86,8 +72,8 @@ function selectIdentities(scope: string | null, data: RoomPages | undefined, ver
 
 /**
  * One Room visit: its messages come from the Room query (`room-query.ts`); this
- * hook opens and reads it, subscribes the Room's live lane, and owns the
- * visit's outbox, presence and draft overlays.
+ * hook opens and reads it and subscribes the Room's live lane. Presence and
+ * draft lanes, the outbox, older pages and the read mark have their own hooks.
  */
 export function useRoom({
   channelId, notificationResponseId, targetMessageId, openToken, isFocused = true, bindingsRef,
@@ -99,12 +85,13 @@ export function useRoom({
   isFocused?: boolean;
   bindingsRef: MutableRefObject<RoomBindings>;
 }) {
-  const liveDraftDrainStore = useMemo<LiveDraftDrainStore>(() => createLiveDraftDrainStore(), [channelId]);
   const [viewer, setViewer] = useState(() => {
     const peeked = peekBuzzViewerContext();
     return peeked ? { relayUrl: peeked.relayUrl, viewerPubkey: peeked.viewerPubkey } : null;
   });
   const scope = viewer ? identityScope(viewer.relayUrl, viewer.viewerPubkey) : null;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   const [denied, setDenied] = useState(false);
   const query = useInfiniteQuery(roomQueryOptions(scope ?? '', channelId), roomQueryClient);
   const data = scope && !denied ? query.data : undefined;
@@ -112,29 +99,13 @@ export function useRoom({
   const selected = useMemo(() => selectIdentities(scope, data, identityVersion), [scope, data, identityVersion]);
   const roomSurface = selected.view;
   const historyRows = useStable(selected.older, sameElementRefs);
+  const history = useRoomOlderPages(scope, channelId, data, historyRows);
 
-  const [transport, setTransport] = useState<MonolithRigTransport | null>(null);
-  const [roomClient, setRoomClient] = useState<RoomViewClient | null>(null);
+  const [clients, setClients] = useState<Clients>({ transport: null, roomClient: null });
   const [userPubkey, setUserPubkey] = useState(viewer?.viewerPubkey ?? '');
-  const [liveOverlays, setLiveOverlays] = useState<readonly LiveOverlay[]>([]);
-  const liveOverlaysRef = useRef(liveOverlays);
-  liveOverlaysRef.current = liveOverlays;
-  const [heartbeatPresences, setAgentPresences] = useState(() => seedOpeningPresences(scope, tailView(data)));
-  const [presenceNow, setPresenceNow] = useState(Date.now());
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
-  const [hydrationFailed, setHydrationFailed] = useState(false);
-  const [hydrationError, setHydrationError] = useState<string | null>(null);
-  const [readSettled, setReadSettled] = useState<{ room: string | null; authoritative: boolean }>({ room: null, authoritative: false });
-  const [settledDestination, setSettledDestination] = useState<string | null>(null);
-  const openingOutbox = useState(() => viewer && channelId ? peekPreparedRoomOutbox(viewer.relayUrl, viewer.viewerPubkey, channelId) : null)[0];
-  const outboxRef = useRef<RoomOutbox | null>(openingOutbox);
-  const [outboxStates, setOutboxStates] = useState<ReadonlyMap<string, MessageSendState>>(() =>
-    new Map((openingOutbox?.list() ?? []).flatMap((record) => {
-      const state = openingOutbox!.state(record.event.id);
-      return state ? [[record.event.id, state] as const] : [];
-    })));
-  const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(() =>
-    new Set((openingOutbox?.list() ?? []).filter((record) => record.status === 'failed').map((record) => record.event.id)));
+  const [hydration, setHydration] = useState<{ failed: boolean; error: string | null }>({ failed: false, error: null });
+  const [settled, setSettled] = useState<Settled>({ room: null, authoritative: false, destination: null });
 
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
@@ -142,6 +113,7 @@ export function useRoom({
   const sessionStartedRef = useRef(false);
   const visitEpochRef = useRef(0);
   const readRoomRef = useRef<((focusOnly?: boolean) => Promise<void>) | null>(null);
+  const readRoom = useCallback(() => readRoomRef.current?.() ?? Promise.resolve(), []);
   const pendingPaintTracesRef = useRef<readonly ReceivedLiveTrace[]>([]);
   const paintedDataRef = useRef<RoomPages | undefined>(undefined);
   const destination = targetMessageId?.trim()
@@ -150,17 +122,19 @@ export function useRoom({
   const destinationRef = useRef(destination);
   destinationRef.current = destination;
   const settledDestinationRef = useRef<string | null>(null);
+  const settleDestination = useCallback((key: string) => {
+    settledDestinationRef.current = key;
+    setSettled((current) => ({ ...current, destination: key }));
+  }, []);
 
+  const live = useRoomLiveLanes(channelId, scope, tailView(data));
+  const { liveDraftStore, lanes } = live;
+  const { outboxRef, outbox, control: outboxControl } = useRoomOutbox({ viewer, channelId, bindingsRef, isFocusedRef, readRoom });
   const cursor = useRoomReadCursor({
-    channelId, openToken, targetMessageId, notificationResponseId, isFocused, userPubkey, roomClient, roomSurface, isCornerRef,
+    channelId, openToken, targetMessageId, notificationResponseId, isFocused, userPubkey,
+    roomClient: clients.roomClient, roomSurface, isCornerRef, authoritativeRead: settled.authoritative,
   });
   const { readCursorRef, readCursorViewerRef } = cursor;
-
-  const applyAgentPresence = useCallback((presence: RoomAgentPresence | undefined) => {
-    if (!presence) return;
-    setAgentPresences((current) => mergeAgentPresence(current, presence));
-    setPresenceNow(Date.now());
-  }, []);
 
   // A changed Room page settles drafts, outbox rows and pending paint traces.
   useEffect(() => {
@@ -169,50 +143,34 @@ export function useRoom({
     isCornerRef.current = Boolean(roomSurface.parent?.id ?? roomSurface.room.parentId);
     for (const message of roomSurface.messages) {
       if (message.presentation === 'message' && message.requestId)
-        liveDraftDrainStore.finalize(liveDraftDrainKey(message.author.pubkey, message.requestId));
+        liveDraftStore.finalize(liveDraftDrainKey(message.author.pubkey, message.requestId));
     }
     for (const turn of roomSurface.latestAgentTurns) {
-      if (turn.status === 'complete') liveDraftDrainStore.finalize(liveDraftDrainKey(turn.agentPubkey, turn.requestId));
+      if (turn.status === 'complete') liveDraftStore.finalize(liveDraftDrainKey(turn.agentPubkey, turn.requestId));
     }
-    const ids = new Set([...roomSurface.messages, ...historyRows].map((message) => message.id));
-    void outboxRef.current?.reconcile(ids);
-    setFailedIds((current) => {
-      const next = new Set([...current].filter((id) => !ids.has(id)));
-      return next.size === current.size ? current : next;
-    });
+    outboxControl.settle(new Set([...roomSurface.messages, ...historyRows].map((message) => message.id)));
     bindingsRef.current.observeRoomSurface();
     const traces = pendingPaintTracesRef.current;
     pendingPaintTracesRef.current = [];
     for (const trace of traces) trace.acknowledgePaint?.();
-  }, [data, roomSurface, historyRows, liveDraftDrainStore, bindingsRef]);
-
-  // An all-read Room clears its presented notifications on each fresh read.
-  const lastShadeRead = useRef<RoomView | null>(null);
-  useEffect(() => {
-    if (!isFocused || !readSettled.authoritative || roomSurface?.room.id !== channelId || lastShadeRead.current === roomSurface) return;
-    lastShadeRead.current = roomSurface;
-    if (roomSurface.viewer.readCursor?.firstUnreadMessageId !== null) return;
-    void dismissNativePresentedNotificationsForChannel(channelId).catch((error) =>
-      console.log('Failed to dismiss read notifications:', error));
-  }, [channelId, isFocused, readSettled.authoritative, roomSurface]);
+  }, [data, roomSurface, historyRows, liveDraftStore, outboxControl, bindingsRef]);
 
   // Focus refreshes the surface. A covered route keeps its session.
   const readVisitFocusRef = useRef(isFocused);
   useEffect(() => {
     const becameFocused = isFocused && !readVisitFocusRef.current;
     readVisitFocusRef.current = isFocused;
-    liveDraftDrainStore.setActive(isFocused);
+    liveDraftStore.setActive(isFocused);
     if (!isFocused) return;
     void outboxRef.current?.acknowledgeFailures();
     void readRoomRef.current?.(becameFocused);
-  }, [channelId, isFocused, liveDraftDrainStore]);
+  }, [channelId, isFocused, liveDraftStore, outboxRef]);
 
   // A new notification target in a warm Room reads until the target is loaded.
   useEffect(() => {
     if (!destination || settledDestinationRef.current === destination.key) return;
-    if (readSettled.authoritative && findRoomMessage(roomQueryClient.getQueryData(roomQueryKey(scope ?? '', channelId)), destination.target)) {
-      settledDestinationRef.current = destination.key;
-      setSettledDestination(destination.key);
+    if (settled.authoritative && findRoomMessage(roomQueryClient.getQueryData(roomQueryKey(scope ?? '', channelId)), destination.target)) {
+      settleDestination(destination.key);
       return;
     }
     void readRoomRef.current?.();
@@ -226,17 +184,13 @@ export function useRoom({
     const firstSession = !sessionStartedRef.current;
     sessionStartedRef.current = true;
     isCornerRef.current = false;
-    liveDraftDrainStore.setActive(true);
-    setReadSettled({ room: null, authoritative: false });
-    setHydrationFailed(false);
-    setHydrationError(null);
+    liveDraftStore.setActive(true);
+    setSettled((current) => ({ ...current, room: null, authoritative: false }));
+    setHydration({ failed: false, error: null });
     setDenied(false);
     if (!firstSession) {
-      setAgentPresences({});
-      liveOverlaysRef.current = [];
-      setLiveOverlays([]);
-      setFailedIds(new Set());
-      setOutboxStates(new Map());
+      lanes.reset();
+      outboxControl.reset();
       bindingsRef.current.resetTranscript();
     }
 
@@ -261,9 +215,12 @@ export function useRoom({
 
     const isCurrentVisit = () => {
       if (cancelled || terminalDenied || visitEpoch !== visitEpochRef.current || sessionEpoch !== clientResetGeneration()) return false;
-      const live = boundViewer && peekBuzzViewerContext();
-      return !live || (live.relayUrl === boundViewer!.relayUrl && live.viewerPubkey === boundViewer!.viewerPubkey);
+      const current = boundViewer && peekBuzzViewerContext();
+      return !current || (current.relayUrl === boundViewer!.relayUrl && current.viewerPubkey === boundViewer!.viewerPubkey);
     };
+    const failHydration = (error: string | null) => setHydration({ failed: Boolean(error), error });
+    const settleOpening = () => setSettled((current) =>
+      current.room === channelId ? current : { ...current, room: channelId, authoritative: false });
     const readVisibleRoom = (): Promise<void> | undefined => {
       if (!isCurrentVisit() || !isFocusedRef.current || AppState.currentState === 'background' || AppState.currentState === 'inactive') {
         needsFocusRead = true;
@@ -282,40 +239,18 @@ export function useRoom({
       });
       pendingGapRead = flight;
     };
-    const clearDrafts = () => {
-      for (const overlay of liveOverlaysRef.current) {
-        if (overlay.kind === 'draft') liveDraftDrainStore.remove(liveDraftDrainKey(overlay.agentPubkey, overlay.requestId));
-      }
-      liveOverlaysRef.current = [];
-    };
     const denyVisit = () => {
       terminalDenied = true;
       watchGeneration += 1;
       unsubscribe?.();
       unsubscribe = undefined;
-      setAgentPresences({});
-      clearDrafts();
-      setLiveOverlays([]);
+      lanes.reset();
       setDenied(true);
       if (boundViewer) {
         const address = surfaceAddress(boundViewer.relayUrl, boundViewer.viewerPubkey, `/room/${channelId}`);
         if (!mobileSurfaceCache.isRemoved(address)) void mobileSurfaceCache.remove(address);
       }
-      setTransport(null);
-      setRoomClient(null);
-    };
-    const applyOverlay = (overlay: LiveOverlay) => {
-      if (overlay.kind === 'presence') {
-        applyAgentPresence({ agentPubkey: overlay.agentPubkey, status: overlay.status, observedAt: overlay.createdAt,
-          ...(overlay.held ? { held: true } : {}) });
-        return;
-      }
-      // A cumulative draft arrival changes only the keyed drain queue; React
-      // state changes once to open or close a lane, never for text.
-      const next = applyLiveOverlayStructure(liveOverlaysRef.current, overlay, liveDraftDrainStore);
-      if (next === liveOverlaysRef.current) return;
-      liveOverlaysRef.current = next;
-      setLiveOverlays(next);
+      setClients({ transport: null, roomClient: null });
     };
 
     void (async () => {
@@ -345,37 +280,14 @@ export function useRoom({
           return;
         }
         if (!isCurrentVisit()) return;
-        const nextTransport = new MonolithRigTransport(identity);
-        const nextRoomClient = new RoomViewClient({ baseUrl: relayUrl, identity });
-        if (heldView) {
-          setTransport(nextTransport);
-          setRoomClient(nextRoomClient);
-        }
-        const outbox = createRoomOutbox(relayUrl, identity, channelId);
-        const updateOutbox = () => {
-          if (cancelled) return;
-          if (isFocusedRef.current && AppState.currentState === 'active') void outbox.acknowledgeFailures();
-          bindingsRef.current.restoreOutboxMessages(displayOutboxMessages(outbox.list(), identity.publicKey));
-          const states = new Map<string, MessageSendState>();
-          const failed = new Set<string>();
-          for (const record of outbox.list()) {
-            const state = outbox.state(record.event.id);
-            if (state) states.set(record.event.id, state);
-            if (record.status === 'failed') failed.add(record.event.id);
-          }
-          setOutboxStates((current) => current.size === states.size && [...states].every(([id, state]) =>
-            current.get(id)?.kind === state.kind && current.get(id)?.text === state.text) ? current : states);
-          setFailedIds((current) => current.size === failed.size && [...failed].every((id) => current.has(id)) ? current : failed);
+        const visitClients: Clients = {
+          transport: new MonolithRigTransport(identity),
+          roomClient: new RoomViewClient({ baseUrl: relayUrl, identity }),
         };
-        let restoring: Promise<void> | undefined;
-        const restore = () => restoring ??= Promise.resolve().then(async () => {
-          if (!isCurrentVisit()) return;
-          outboxRef.current = outbox;
-          await outbox.restore();
-          if (!isCurrentVisit()) return;
-          stopOutbox = outbox.subscribe(updateOutbox);
-          updateOutbox();
-        });
+        if (heldView) setClients(visitClients);
+        const outboxVisit = outboxControl.attach(createRoomOutbox(relayUrl, identity, channelId), identity.publicKey, isCurrentVisit);
+        stopOutbox = outboxVisit.stop;
+        const restore = outboxVisit.restore;
 
         const applyRoomRead = async (opening: boolean) => {
           if (!isCurrentVisit()) return;
@@ -404,11 +316,9 @@ export function useRoom({
               return;
             }
             hasPainted = true;
-            setTransport(nextTransport);
-            setRoomClient(nextRoomClient);
-            setReadSettled({ room: channelId, authoritative: true });
-            setHydrationFailed(false);
-            setHydrationError(null);
+            setClients(visitClients);
+            setSettled((now) => ({ ...now, room: channelId, authoritative: true }));
+            failHydration(null);
             const mark = view.viewer.readCursor?.messageId;
             if (mark) readCursorRef.current?.seed(mark);
             const workspaceId = view.room.workspaceId;
@@ -416,12 +326,11 @@ export function useRoom({
               saveActiveCommunityId(identity.publicKey, workspaceId),
               saveLastViewedChannel(identity.publicKey, workspaceId, channelId),
             ]).catch(() => undefined);
-            setAgentPresences(seedOpeningPresences(visitScope, view));
-            setPresenceNow(Date.now());
+            lanes.seed(seedOpeningPresences(visitScope, view));
             if (!view.parent && !reopenedChat) {
               reopenedChat = true;
               // Only a Room the reader dismissed from the list needs reopening.
-              void reopenIfDismissed(nextTransport, view, relayUrl, identity.publicKey).catch(() => {
+              void reopenIfDismissed(visitClients.transport!, view, relayUrl, identity.publicKey).catch(() => {
                 reopenedChat = false;
               });
             }
@@ -435,15 +344,10 @@ export function useRoom({
                 return;
               }
             }
-            const copy = appReadErrorCopy(error);
-            setHydrationFailed(Boolean(copy));
-            setHydrationError(copy || null);
+            failHydration(appReadErrorCopy(error) || null);
           } finally {
-            if (opening && !cancelled) setReadSettled((current) => current.room === channelId ? current : { room: channelId, authoritative: false });
-            if (destinationKey && !cancelled) {
-              settledDestinationRef.current = destinationKey;
-              setSettledDestination(destinationKey);
-            }
+            if (opening && !cancelled) settleOpening();
+            if (destinationKey && !cancelled) settleDestination(destinationKey);
           }
         };
         readRoom = (opening = false) => {
@@ -467,17 +371,19 @@ export function useRoom({
           await readRoom?.();
         };
 
-        const installWatch = async () => {
-          const generation = ++watchGeneration;
-          // One Room open is one live subscription: the opened Room's own lane.
-          const stop = await nextTransport.surfaceSubscribe([{ '#h': [channelId] }], (event: MonolithSurfaceEvent) => {
-            if (!isCurrentVisit() || generation !== watchGeneration) return;
-            const live = event.monolithLive;
-            if (live.type === 'trace-painted') return;
-            if (live.type === 'subscribed') {
+        const onFrame = (event: MonolithSurfaceEvent, generation: number) => {
+          if (!isCurrentVisit() || generation !== watchGeneration) return;
+          const frame = event.monolithLive;
+          const trace = (reason: string): ReceivedLiveTrace | undefined => 'trace' in frame && frame.trace
+            ? { ...frame.trace, reason, receivedAt: Date.now(), ...(event.acknowledgePaint ? { acknowledgePaint: event.acknowledgePaint } : {}) }
+            : undefined;
+          switch (frame.type) {
+            case 'trace-painted':
+              return;
+            case 'subscribed': {
               const socketGeneration = sharedLiveConnection().diagnostics().generation;
               const replayedCleanly = subscribedGeneration !== undefined && event.watermarkReplayed === true &&
-                Boolean(live.coverageWatermark) && gapCoveredGeneration !== socketGeneration;
+                Boolean(frame.coverageWatermark) && gapCoveredGeneration !== socketGeneration;
               const needsCoveringRead = subscribedGeneration === undefined
                 ? (openingReadTransportFailed && !hasPainted) ||
                   (openedFromWatermark && !event.watermarkReplayed && gapCoveredGeneration !== socketGeneration)
@@ -486,71 +392,54 @@ export function useRoom({
               if (needsCoveringRead) void readVisibleRoom();
               return;
             }
-            if (live.type === 'sidebar-preview') {
-              if (live.roomId === channelId) void readVisibleRoom();
+            case 'sidebar-preview':
+              if (frame.roomId === channelId) void readVisibleRoom();
+              return;
+            case 'read-state':
+              if (frame.roomId === channelId && frame.readCursor.messageId) readCursorRef.current?.acknowledge(frame.readCursor.messageId);
+              return;
+            case 'room-commands':
+              return;
+            case 'message-delta':
+            case 'turn-delta': {
+              if (frame.roomId !== channelId) return;
+              if (frame.type === 'message-delta' && frame.message.author.pubkey === readCursorViewerRef.current)
+                readCursorRef.current?.acknowledge(frame.message.id);
+              const received = trace(frame.type);
+              // The socket listener already wrote the frame; ack once it paints.
+              if (received && roomQueryClient.getQueryData(key) !== paintedDataRef.current)
+                pendingPaintTracesRef.current = [...pendingPaintTracesRef.current, received];
+              else received?.acknowledgePaint?.();
               return;
             }
-            if (live.type === 'read-state' || live.type === 'room-commands') {
-              if (live.roomId === channelId && live.type === 'read-state' && live.readCursor.messageId)
-                readCursorRef.current?.acknowledge(live.readCursor.messageId);
-              return;
-            }
-            if (live.type === 'message-delta' || live.type === 'turn-delta') {
-              if (live.roomId !== channelId) return;
-              if (live.type === 'message-delta' && live.message.author.pubkey === readCursorViewerRef.current)
-                readCursorRef.current?.acknowledge(live.message.id);
-              if (live.trace) {
-                const received: ReceivedLiveTrace = { ...live.trace, reason: live.type, receivedAt: Date.now(),
-                  ...(event.acknowledgePaint ? { acknowledgePaint: event.acknowledgePaint } : {}) };
-                // The socket listener already wrote the frame; ack once it paints.
-                if (roomQueryClient.getQueryData(key) !== paintedDataRef.current)
-                  pendingPaintTracesRef.current = [...pendingPaintTracesRef.current, received];
-                else received.acknowledgePaint?.();
-              }
-              return;
-            }
-            if (live.type === 'invalidate') {
-              if (live.reason === 'room-access' && live.roomId === channelId) {
+            case 'invalidate': {
+              if (frame.reason === 'room-access' && frame.roomId === channelId) {
                 denyVisit();
-                setHydrationFailed(true);
-                setHydrationError('Room access ended.');
+                failHydration('Room access ended.');
                 return;
               }
-              if (live.reason === 'watermark-gap') {
-                if (live.roomId === channelId) readForWatermarkGap();
+              if (frame.reason === 'watermark-gap') {
+                if (frame.roomId === channelId) readForWatermarkGap();
                 return;
               }
-              if (live.reason === 'reconnect' && !sharedLiveConnection().commandState().ready) return;
-              if (ROOM_READ_UNCHANGED_REASONS.has(live.reason) || live.deliveryId) return;
-              if (live.trace) {
-                pendingReadTraces = [...pendingReadTraces.slice(-15), { ...live.trace, reason: live.reason, receivedAt: Date.now(),
-                  ...(event.acknowledgePaint ? { acknowledgePaint: event.acknowledgePaint } : {}) }];
-              }
-              const namedRow = typeof live.messageId === 'string' ||
-                (typeof live.agentId === 'string' && typeof live.requestId === 'string');
-              if (!['message', 'turn', 'activity', 'phone-write'].includes(live.reason) || !namedRow) void readVisibleRoom();
+              if (frame.reason === 'reconnect' && !sharedLiveConnection().commandState().ready) return;
+              if (ROOM_READ_UNCHANGED_REASONS.has(frame.reason) || frame.deliveryId) return;
+              const received = trace(frame.reason);
+              if (received) pendingReadTraces = [...pendingReadTraces.slice(-15), received];
+              const namedRow = typeof frame.messageId === 'string' ||
+                (typeof frame.agentId === 'string' && typeof frame.requestId === 'string');
+              if (!['message', 'turn', 'activity', 'phone-write'].includes(frame.reason) || !namedRow) void readVisibleRoom();
               return;
             }
-            if (live.roomId !== channelId) return;
-            if (live.type === 'presence') {
-              applyOverlay({ kind: 'presence', key: `presence:${live.agentId}:${live.roomId}`, agentPubkey: live.agentId,
-                status: live.status, createdAt: live.observedAt, ...(live.held === true ? { held: true } : {}) });
-            } else if (live.type === 'draft') {
-              const activeTool = readActiveToolStep(live.overlayV1?.activeTool);
-              applyOverlay({ kind: 'draft', key: `draft:${live.agentId}:${live.turnId}`, stableId: liveDraftRowId(live.agentId, live.turnId),
-                agentPubkey: live.agentId, requestId: live.turnId, text: live.text, ...(activeTool ? { activeTool } : {}),
-                closed: false, createdAt: liveLaneStamp() });
-            } else if (live.type === 'thought') {
-              applyOverlay({ kind: 'thought', key: `thought:${live.agentId}:${live.turnId}`, agentPubkey: live.agentId,
-                sessionId: live.turnId, text: live.text, closed: false, createdAt: liveLaneStamp() });
-            } else if (live.type === 'retract') {
-              applyOverlay(live.kind === 'draft'
-                ? { kind: 'draft', key: `draft:${live.agentId}:${live.turnId}`, stableId: liveDraftRowId(live.agentId, live.turnId),
-                    agentPubkey: live.agentId, requestId: live.turnId, closed: true, createdAt: liveLaneStamp() }
-                : { kind: 'thought', key: `thought:${live.agentId}:${live.turnId}`, agentPubkey: live.agentId,
-                    sessionId: live.turnId, closed: true, createdAt: liveLaneStamp() });
-            }
-          });
+          }
+          const overlay = 'roomId' in frame && frame.roomId === channelId ? liveOverlayFrom(frame) : null;
+          if (overlay) lanes.apply(overlay);
+        };
+        const installWatch = async () => {
+          const generation = ++watchGeneration;
+          // One Room open is one live subscription: the opened Room's own lane.
+          const stop = await visitClients.transport!.surfaceSubscribe([{ '#h': [channelId] }],
+            (event: MonolithSurfaceEvent) => onFrame(event, generation));
           if (!isCurrentVisit() || generation !== watchGeneration) {
             stop();
             return;
@@ -561,15 +450,10 @@ export function useRoom({
         await Promise.all([readRoom(true).finally(restore), installWatch(), heldView ? restore() : undefined]);
       } catch (error) {
         if (cancelled) return;
-        setReadSettled((current) => current.room === channelId ? current : { room: channelId, authoritative: false });
+        settleOpening();
         const target = destinationRef.current;
-        if (target) {
-          settledDestinationRef.current = target.key;
-          setSettledDestination(target.key);
-        }
-        const copy = appReadErrorCopy(error);
-        setHydrationFailed(Boolean(copy));
-        setHydrationError(copy || null);
+        if (target) settleDestination(target.key);
+        failHydration(appReadErrorCopy(error) || null);
       }
     })();
 
@@ -578,138 +462,41 @@ export function useRoom({
       watchGeneration += 1;
       unsubscribe?.();
       stopOutbox?.();
-      outboxRef.current = null;
       readRoomRef.current = null;
-      clearDrafts();
+      lanes.clear();
     };
-  }, [applyAgentPresence, bindingsRef, channelId, hydrationAttempt, sessionActivated]);
+  }, [lanes, outboxControl, bindingsRef, channelId, hydrationAttempt, sessionActivated]);
 
-  // --- Local writes go to the same Room query -------------------------------
-  const scopeRef = useRef(scope);
-  scopeRef.current = scope;
-  const applyRoomRepositoryResult = useCallback((result: RoomRepositoryResult) => {
-    if (result.channelId !== channelId) return;
-    updateRoomView(scopeRef.current, channelId, (view) => (view.repository?.updatedAt ?? -1) > result.updatedAt ? view : {
-      ...view,
-      repositoryResolution: 'repository',
-      repository: { ...result.binding, targetBranch: result.targetBranch, updatedAt: result.updatedAt,
-        githubEventsEnabled: result.githubEventsEnabled },
-    });
-  }, [channelId]);
-  const clearRoomRepository = useCallback(() => {
-    updateRoomView(scopeRef.current, channelId, (view) => ({ ...view, repository: undefined, repositoryResolution: 'none' }));
-  }, [channelId]);
-  const applyRoomMessageResult = useCallback((message: RoomViewMessage) => {
-    updateRoomPages(scopeRef.current, channelId, (current) => upsertRoomMessage(current, message));
-  }, [channelId]);
-  const applyPendingAgentCommands = useCallback((commands: NonNullable<RoomView['pendingAgentCommands']>) => {
-    if (!commands.length) return;
-    updateRoomView(scopeRef.current, channelId, (view) => {
-      const active = new Set(view.latestAgentTurns.map((turn) => turn.requestId));
-      const pending = [...(view.pendingAgentCommands ?? [])];
-      for (const command of commands) {
-        if (!active.has(command.requestId) && !pending.some((row) => row.requestId === command.requestId)) pending.push(command);
-      }
-      return { ...view, pendingAgentCommands: pending };
-    });
-  }, [channelId]);
-  const applyRoomName = useCallback((name: string, expected?: string) => {
-    updateRoomView(scopeRef.current, channelId, (view) =>
-      expected !== undefined && view.room.name !== expected ? view : { ...view, room: { ...view.room, name } });
-  }, [channelId]);
-  const applyRoomReviewer = useCallback((reviewerAgentId: string | undefined) => {
-    updateRoomView(scopeRef.current, channelId, (view) => ({ ...view, room: { ...view.room, reviewerAgentId } }));
-  }, [channelId]);
-
-  // --- Older pages ------------------------------------------------------------
-  const [historyError, setHistoryError] = useState(false);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const loadingOlderRef = useRef(false);
-  useEffect(() => { setHistoryError(false); }, [channelId, scope]);
-  const requestOlder = useCallback((retry: boolean) => {
-    const visitScope = scopeRef.current;
-    if (!visitScope || loadingOlderRef.current || (historyError && !retry)) return;
-    const key = roomQueryKey(visitScope, channelId);
-    const current = roomQueryClient.getQueryData<RoomPages>(key);
-    const last = current ? current.pages.length - 1 : -1;
-    const before = current && last >= 0 ? nextRoomCursor(current.pages[last]!, current.pageParams[last] ?? null) : undefined;
-    if (!before) return;
-    loadingOlderRef.current = true;
-    setHistoryError(false);
-    setLoadingOlder(true);
-    void readOlderRoomPage(visitScope, channelId, before).then((page) => {
-      roomQueryClient.setQueryData<RoomPages>(key, (held) => appendOlderPage(held, page, before));
-    }, (error) => {
-      if (!(error instanceof StaleRoomReadError)) setHistoryError(true);
-    }).finally(() => {
-      loadingOlderRef.current = false;
-      setLoadingOlder(false);
-    });
-  }, [channelId, historyError]);
-  const loadOlder = useCallback(() => requestOlder(false), [requestOlder]);
-  const retryOlder = useCallback(() => requestOlder(true), [requestOlder]);
-  const lastPage = data ? data.pages.length - 1 : -1;
-  const hasOlder = Boolean(data && nextRoomCursor(data.pages[lastPage]!, data.pageParams[lastPage] ?? null));
-  const historyStatus: TranscriptHistoryStatus = loadingOlder ? 'loading' : historyError ? 'error'
-    : data && !hasOlder && data.pages.length > 1 ? 'complete' : 'idle';
-  const history = useMemo(() => ({ rows: historyRows, status: historyStatus, loadOlder, retryOlder }),
-    [historyRows, historyStatus, loadOlder, retryOlder]);
-
-  const dismissOutbox = useCallback((eventId: string) => {
-    void outboxRef.current?.remove(eventId);
-    setFailedIds((current) => {
-      const next = new Set(current);
-      next.delete(eventId);
-      return next;
-    });
-    bindingsRef.current.dismissOptimisticMessage(eventId);
-  }, [bindingsRef]);
-  const readRoom = useCallback(() => readRoomRef.current?.() ?? Promise.resolve(), []);
-  const retryOutbox = useCallback(async (eventIds: readonly string[]) => {
-    try {
-      const results = await outboxRef.current?.retry(eventIds);
-      if (results?.some(Boolean)) await readRoomRef.current?.();
-    } catch (error) {
-      Modal.alert('Could not retry message', appErrorCopy(error));
-    }
-  }, []);
-  const outbox = useMemo<RoomOutboxHandle>(() => ({
-    current: () => outboxRef.current, failedIds, states: outboxStates, retry: retryOutbox, dismiss: dismissOutbox,
-  }), [dismissOutbox, failedIds, outboxStates, retryOutbox]);
+  const writes = useMemo(() => roomWrites(() => scopeRef.current, channelId), [channelId]);
+  const adoptTransport = useCallback((transport: MonolithRigTransport) =>
+    setClients((current) => ({ ...current, transport })), []);
   const retryHydration = useCallback(() => setHydrationAttempt((attempt) => attempt + 1), []);
 
-  const openingReadSettled = readSettled.room === channelId;
-  const hasAuthoritativeRead = (readSettled.room === channelId && readSettled.authoritative) || hydrationFailed;
+  const openingReadSettled = settled.room === channelId;
+  const hasAuthoritativeRead = (openingReadSettled && settled.authoritative) || hydration.failed;
   return {
-    transport,
-    adoptTransport: setTransport as (transport: MonolithRigTransport) => void,
-    roomClient,
+    transport: clients.transport,
+    adoptTransport,
+    roomClient: clients.roomClient,
     roomSurface,
     messageRecordScope: scope,
     history,
-    applyRoomRepositoryResult,
-    clearRoomRepository,
-    applyRoomMessageResult,
-    applyPendingAgentCommands,
-    applyRoomName,
-    applyRoomReviewer,
+    ...writes,
     advanceReadCursor: cursor.advanceReadCursor,
     finishTargetJump: cursor.finishTargetJump,
     markUnreadFrom: cursor.markUnreadFrom,
     acknowledgeReadMark: cursor.acknowledgeReadMark,
-    liveOverlays,
-    liveDraftStore: liveDraftDrainStore,
+    liveOverlays: live.liveOverlays,
+    liveDraftStore,
     userPubkey,
-    heartbeatPresences,
-    presenceNow,
-    setPresenceNow,
+    heartbeatPresences: live.heartbeatPresences,
+    presenceNow: live.presenceNow,
+    setPresenceNow: live.setPresenceNow,
     openingReadSettled,
-    destinationReadSettled: destination
-      ? settledDestination === destination.key
-      : hasAuthoritativeRead || openingReadSettled,
+    destinationReadSettled: destination ? settled.destination === destination.key : hasAuthoritativeRead || openingReadSettled,
     hasAuthoritativeRead,
-    hydrationFailed,
-    hydrationError,
+    hydrationFailed: hydration.failed,
+    hydrationError: hydration.error,
     retryHydration,
     readRoom,
     outbox,
