@@ -2,9 +2,9 @@ import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import type { MessageSendState } from '@/buzz/message-outbox';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
-import { Platform, type View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { XStack, YStack } from 'tamagui';
-import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
+import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { DesktopMessageAction } from '@/components/buzz/DesktopMessageAction';
 import { ButtonRowFrame } from '@/components/buzz/ButtonRow';
 import { DesktopWorkspacePortal } from '@/components/buzz/DesktopWorkspacePortal';
@@ -50,34 +50,52 @@ export function ExpiredAttachmentRow({ attachment }: { attachment: AttachmentRef
 }
 
 
+/** How far a swipe travels before it commits; the panel the swipe reveals. */
+const SWIPE_ACTION_WIDTH = 78;
+/** Rows taller than this hold the action beside the finger, not at their middle. */
+const TALL_SWIPE_ROW = 96;
+const SWIPE_ACTION_HALF_HEIGHT = 14;
+
 /**
  * A swipe panel behind a message: the action's glyph beside its name, on the
  * raised surface, edged on the message's side. Glyph and name sit on one line so
- * a one-line message row holds them. The swipeable owns a fixed action distance,
- * so unopened panels do not need to mount their labels or glyphs.
+ * a one-line message row holds them. On a tall message the panel holds its
+ * glyph at the finger's height, so it shows in the visible part of the message.
  */
-function SwipeAction({ side, icon, label, accessibilityLabel, shown, testID }: {
-  side: 'left' | 'right'; icon: React.ComponentProps<typeof Glyph>['icon']; label: string; accessibilityLabel: string; shown: boolean; testID: string;
+function SwipeAction({ side, icon, label, accessibilityLabel, top, testID }: {
+  side: 'left' | 'right'; icon: React.ComponentProps<typeof Glyph>['icon']; label: string; accessibilityLabel: string;
+  top: number | null; testID: string;
 }) {
   return (
     <XStack
       accessibilityLabel={accessibilityLabel}
-      accessibilityElementsHidden={!shown}
-      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       paddingHorizontal="3"
+      paddingTop={top ?? undefined}
       marginBottom="2"
       gap="1"
-      alignItems="center"
+      alignItems={top === null ? 'center' : 'flex-start'}
       justifyContent="center"
       backgroundColor="raised"
       borderColor="stroke"
       borderLeftWidth={side === 'right' ? 1 : 0}
       borderRightWidth={side === 'left' ? 1 : 0}
-      opacity={shown ? 1 : 0}
       testID={testID}
     >
       <Glyph icon={icon} size={16} accent />
       <T v="meta" color="secondary" numberOfLines={1}>{label}</T>
+    </XStack>
+  );
+}
+
+/**
+ * The swipeable measures its panels when a drag starts, before the row can
+ * draw them, so each side keeps a fixed-width slot. The slot stays empty while
+ * the message is at rest.
+ */
+function SwipeSlot({ side, children }: { side: 'left' | 'right'; children: React.ReactNode }) {
+  return (
+    <XStack width={SWIPE_ACTION_WIDTH} overflow="hidden" justifyContent={side === 'left' ? 'flex-start' : 'flex-end'}>
+      {children}
     </XStack>
   );
 }
@@ -130,13 +148,27 @@ function SwipeToReplyLine({
   const part = useContext(TranscriptRowPartContext);
   const overlayActions = web && isDesktop && part === 'body';
   const swipeableRef = useRef<SwipeableMethods | null>(null);
+  const swipeRowRef = useRef<View>(null);
+  const touchPageY = useRef(0);
   const [swipeShown, setSwipeShown] = useTranscriptRowState(false);
-  const showSwipe = useCallback(() => setSwipeShown(true), []);
-  const hideSwipe = useCallback(() => setSwipeShown(false), []);
+  const [swipeActionTop, setSwipeActionTop] = useTranscriptRowState<number | null>(null);
+  const showSwipe = useCallback(() => {
+    setSwipeShown(true);
+    const fingerY = touchPageY.current;
+    swipeRowRef.current?.measure((_x, _y, _width, height, _pageX, pageY) => {
+      setSwipeActionTop(height > TALL_SWIPE_ROW
+        ? Math.max(0, Math.min(fingerY - pageY - SWIPE_ACTION_HALF_HEIGHT, height - 2 * SWIPE_ACTION_HALF_HEIGHT))
+        : null);
+    });
+  }, []);
+  const hideSwipe = useCallback(() => {
+    setSwipeShown(false);
+    setSwipeActionTop(null);
+  }, []);
   useEffect(() => setSwipeShown(false), [messageId]);
   const commitSwipe = (direction: 'left' | 'right') => {
-    // TranscriptSwipeable reports the movement direction. Its UI-thread spring
-    // can return immediately without the legacy native-driver close timers.
+    // A transcript swipe commits one action and returns; it never rests open.
+    // The swipeable names the side the message moved toward.
     swipeableRef.current?.close();
     // Install the quote before a composer update can recycle this row.
     if (direction === 'left') onReply?.();
@@ -320,32 +352,44 @@ function SwipeToReplyLine({
   // `ALIVE_RING_PAD` (one step) outside that tile. The clip box is outset by
   // the ring gutter and the children padded back by the same amount, so the
   // copy column never moves and the whole tile, ring included, stays visible.
-  const swipeRow = () => (
+  return (
     <RingOutset>
-    <TranscriptSwipeable
-      ref={swipeableRef}
-      dragOffsetFromRightEdge={18}
-      friction={1.35}
-      actionsVisible={swipeShown}
-      onSwipeableWillOpen={commitSwipe}
-      onSwipeableClose={hideSwipe}
-      onSwipeableOpenStartDrag={showSwipe}
-      renderLeftActions={onSwipeThread ? () => (
-        <SwipeAction side="left" icon={CornerDownRight} label="New thread" accessibilityLabel="Open a new thread from this message"
-          shown={swipeShown} testID={`thread-swipe-action-${messageId}`} />
-      ) : undefined}
-      renderRightActions={onReply ? () => (
-        <SwipeAction side="right" icon={CornerUpLeft} label="Reply" accessibilityLabel="Reply to message"
-          shown={swipeShown} testID={`reply-swipe-action-${messageId}`} />
-      ) : undefined}
-      enabled={Boolean(onReply || onSwipeThread)}
-      testID={`swipe-reply-${messageId}`}
-    >
-      <YStack paddingHorizontal="1">{message}</YStack>
-    </TranscriptSwipeable>
+      <View ref={swipeRowRef} onTouchStart={(event) => { touchPageY.current = event.nativeEvent.pageY; }}>
+        <ReanimatedSwipeable
+          ref={swipeableRef}
+          dragOffsetFromLeftEdge={10}
+          dragOffsetFromRightEdge={18}
+          friction={1.35}
+          overshootLeft={false}
+          overshootRight={false}
+          containerStyle={{ overflow: 'hidden' }}
+          onSwipeableWillOpen={commitSwipe}
+          onSwipeableClose={hideSwipe}
+          onSwipeableOpenStartDrag={showSwipe}
+          renderLeftActions={onSwipeThread ? () => (
+            <SwipeSlot side="left">
+              {swipeShown ? (
+                <SwipeAction side="left" icon={CornerDownRight} label="New thread" accessibilityLabel="Open a new thread from this message"
+                  top={swipeActionTop} testID={`thread-swipe-action-${messageId}`} />
+              ) : null}
+            </SwipeSlot>
+          ) : undefined}
+          renderRightActions={onReply ? () => (
+            <SwipeSlot side="right">
+              {swipeShown ? (
+                <SwipeAction side="right" icon={CornerUpLeft} label="Reply" accessibilityLabel="Reply to message"
+                  top={swipeActionTop} testID={`reply-swipe-action-${messageId}`} />
+              ) : null}
+            </SwipeSlot>
+          ) : undefined}
+          enabled={Boolean(onReply || onSwipeThread)}
+          testID={`swipe-reply-${messageId}`}
+        >
+          <YStack paddingHorizontal="1">{message}</YStack>
+        </ReanimatedSwipeable>
+      </View>
     </RingOutset>
   );
-  return swipeRow();
 }
 
 

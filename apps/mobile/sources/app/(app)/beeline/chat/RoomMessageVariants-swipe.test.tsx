@@ -44,12 +44,12 @@ vi.mock('@/components/buzz/TranscriptCard', async () => ({ TranscriptCard: 'Tran
 
 // Draw both swipe panels; the test opens them as a drag does.
 const swipe = vi.hoisted(() => ({ props: null as any }));
-vi.mock('@/components/buzz/TranscriptSwipeable', async () => {
+vi.mock('react-native-gesture-handler/ReanimatedSwipeable', async () => {
   const { createElement } = await import('react');
   return {
     default: (props: any) => {
       swipe.props = props;
-      return createElement('Swipeable', null, props.actionsVisible ? props.renderLeftActions?.() : null, props.children, props.actionsVisible ? props.renderRightActions?.() : null);
+      return createElement('Swipeable', null, props.renderLeftActions?.(), props.children, props.renderRightActions?.());
     },
   };
 });
@@ -71,9 +71,7 @@ it('draws reply and new thread as grammar swipe actions, with no corner wording'
   const label = (id: string) => panel(id).findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children).flat().join('');
   expect(renderer.root.findAll((node: any) => typeof node.type === 'string' &&
     ['thread-swipe-action-m1', 'reply-swipe-action-m1'].includes(node.props.testID))).toHaveLength(0);
-  expect(swipe.props.actionsVisible).toBe(false);
-  act(() => swipe.props.onSwipeableOpenStartDrag());
-  expect(swipe.props.actionsVisible).toBe(true);
+  act(() => swipe.props.onSwipeableOpenStartDrag('left'));
   expect(panel('thread-swipe-action-m1').props.accessibilityLabel).toBe('Open a new thread from this message');
   expect(label('thread-swipe-action-m1')).toBe('New thread');
   expect(label('reply-swipe-action-m1')).toBe('Reply');
@@ -83,39 +81,36 @@ it('draws reply and new thread as grammar swipe actions, with no corner wording'
     expect(panel(id).props.width).toBeUndefined();
   }
   expect(JSON.stringify(renderer.toJSON())).not.toMatch(/\bcorner\b/i);
-  act(() => swipe.props.onSwipeableClose());
-  expect(swipe.props.actionsVisible).toBe(false);
+  act(() => swipe.props.onSwipeableClose('left'));
   expect(renderer.root.findAll((node: any) => typeof node.type === 'string' &&
     ['thread-swipe-action-m1', 'reply-swipe-action-m1'].includes(node.props.testID))).toHaveLength(0);
   act(() => renderer.unmount());
 });
 
-vi.mock('react-native-gesture-handler', () => ({
-  GestureDetector: 'GestureDetector',
-  Gesture: { Pan: () => {
-    const pan: Record<string, unknown> = {};
-    for (const method of ['enabled', 'activeOffsetX', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
-      pan[method] = () => pan;
-    }
-    pan.failOffsetY = vi.fn(() => pan);
-    return pan;
-  } },
-}));
-
-it('leaves native action layers unmounted while the message is at rest', async () => {
-  const { default: NativeSwipeable } = await vi.importActual<typeof import('@/components/buzz/TranscriptSwipeable')>('@/components/buzz/TranscriptSwipeable');
-  const left = vi.fn(() => <Text>New thread</Text>);
-  const right = vi.fn(() => <Text>Reply</Text>);
-  const props = { renderLeftActions: left, renderRightActions: right };
-  let renderer: ReactTestRenderer;
-  act(() => { renderer = create(<NativeSwipeable {...props} actionsVisible={false}><Text>Message</Text></NativeSwipeable>); });
-  expect(renderer.root.findByType('GestureDetector').props.gesture.failOffsetY).toHaveBeenCalledWith([-12, 12]);
-  expect(left).not.toHaveBeenCalled();
-  expect(right).not.toHaveBeenCalled();
-  act(() => renderer.update(<NativeSwipeable {...props} actionsVisible><Text>Message</Text></NativeSwipeable>));
-  expect(left).toHaveBeenCalledOnce();
-  expect(right).toHaveBeenCalledOnce();
-  act(() => renderer.update(<NativeSwipeable {...props} actionsVisible={false}><Text>Message</Text></NativeSwipeable>));
-  expect(renderer.root.findAll((node: any) => node.type === Text).map((node: any) => node.props.children)).toEqual(['Message']);
+it('holds the swipe action beside the finger on a message taller than the screen', () => {
+  let renderer: any;
+  const row = { pageY: 100, height: 2400 };
+  act(() => {
+    renderer = create(
+      <SwipeToReply messageId="m2" isDesktop={false} onLongPress={vi.fn()} onReact={vi.fn()} onForward={vi.fn()}
+        onReply={vi.fn()} onSwipeThread={vi.fn()}>
+        <></>
+      </SwipeToReply>,
+      { createNodeMock: () => ({ measure: (done: any) => done(0, 0, 390, row.height, 0, row.pageY) }) },
+    );
+  });
+  const touchArea = renderer.root.find((node: any) => node.type === 'View' && node.props.onTouchStart);
+  act(() => touchArea.props.onTouchStart({ nativeEvent: { pageY: 700 } }));
+  act(() => swipe.props.onSwipeableOpenStartDrag('left'));
+  const panel = (id: string) => renderer.root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);
+  // 700 - 100 puts the finger 600 into the row; the glyph centers on it.
+  expect(panel('reply-swipe-action-m2').props).toMatchObject({ paddingTop: 586, alignItems: 'flex-start' });
+  expect(panel('thread-swipe-action-m2').props.paddingTop).toBe(586);
+  act(() => swipe.props.onSwipeableClose('left'));
+  // A one-line message keeps its action centered.
+  row.height = 40;
+  act(() => touchArea.props.onTouchStart({ nativeEvent: { pageY: 120 } }));
+  act(() => swipe.props.onSwipeableOpenStartDrag('right'));
+  expect(panel('reply-swipe-action-m2').props).toMatchObject({ paddingTop: undefined, alignItems: 'center' });
   act(() => renderer.unmount());
 });

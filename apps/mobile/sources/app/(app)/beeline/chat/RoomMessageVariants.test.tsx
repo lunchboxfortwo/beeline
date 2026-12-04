@@ -17,7 +17,7 @@ vi.mock('@/components/buzz/Ledger', () => ({ LedgerEntryFrame: ({ children }: an
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: vi.fn(() => null) }));
 vi.mock('@/components/buzz/LifecycleCard', () => ({ GitHubEventCard: vi.fn(() => null), DaemonFactCard: vi.fn(() => null) }));
 vi.mock('@/components/buzz/PrLifecycleCard', () => ({ NotificationLifecycleCard: vi.fn(() => null) }));
-vi.mock('@/components/buzz/TranscriptSwipeable', () => ({ default: vi.fn((props: any) => props.children) }));
+vi.mock('react-native-gesture-handler/ReanimatedSwipeable', () => ({ default: vi.fn((props: any) => props.children) }));
 vi.mock('@/components/buzz/TurnProgressLine', () => ({ TurnSettledLine: vi.fn(() => null) }));
 vi.mock('@/components/buzz/DesktopMessageAction', () => ({ DesktopMessageAction: (props: any) => React.createElement('DesktopMessageAction', props) }));
 vi.mock('@/components/buzz/ButtonRow', () => ({ ButtonRowFrame: ({ children }: any) => children }));
@@ -85,7 +85,7 @@ import { LedgerEntry, LedgerSteer } from '@/components/buzz/Ledger';
 import { NewMessageMaterialize } from '@/components/buzz/MonoHull';
 import { TurnSettledLine } from '@/components/buzz/TurnProgressLine';
 import { splitViewerContext } from '@/buzz/viewer-conversation';
-import TranscriptSwipeable from '@/components/buzz/TranscriptSwipeable';
+import TranscriptSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { createChatComposerActions, type ChatComposerActionState } from './chat-composer-actions';
 import { readRoomViewMessage } from '@beeline/api-contract/phone';
 import { displayRoomMessage } from '@/buzz/room-view-presentation';
@@ -362,7 +362,7 @@ it.each([
   }
   const swipe = vi.mocked(TranscriptSwipeable).mock.calls.at(-1)?.[0];
   expect(swipe?.enabled).toBe(true);
-  act(() => { swipe!.onSwipeableWillOpen!('left'); while (frames.length) frames.shift()!(); });
+  act(() => { swipe!.onSwipeableWillOpen!('left' as never); while (frames.length) frames.shift()!(); });
   expect(installReply).toHaveBeenCalledWith(expect.objectContaining({
     messageId: stored.id, authorPubkey: stored.author_id, authorHandle: 'sample.artist', isAgent: true,
     reference: { channelId: stored.room_id, eventId: stored.id, rootId: stored.id },
@@ -410,7 +410,7 @@ it('swipe-reply tags an agent or a person, swaps the tag, keeps a typed draft, a
     act(() => renderer.update(<Fixture row={rows[index]!} />));
     const swipe = vi.mocked(TranscriptSwipeable).mock.calls.at(-1)![0];
     expect(swipe.enabled).toBe(true);
-    act(() => swipe.onSwipeableWillOpen!('left'));
+    act(() => swipe.onSwipeableWillOpen!('left' as never));
     expect(inputTextRef.current).toBe(expected);
     expect(installReply.mock.calls.at(-1)?.[0]).toMatchObject({ authorPubkey: rows[index]!.pubkey });
   }
@@ -449,11 +449,11 @@ it.each([
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
-  const swipes = vi.mocked(TranscriptSwipeable).mock.calls.map(call => call[0]);
+  const swipes = vi.mocked(TranscriptSwipeable).mock.calls.map((call: any) => call[0]);
   expect(swipes).toHaveLength(scenario.allowed ? 1 : 0);
   if (scenario.allowed) {
     expect(swipes[0].enabled).toBe(true);
-    act(() => swipes[0].onSwipeableWillOpen!('left'));
+    act(() => swipes[0].onSwipeableWillOpen!('left' as never));
     expect(beginReply).toHaveBeenCalledExactlyOnceWith(row);
   }
 });
@@ -536,10 +536,10 @@ it.each(cardRendererCases)('wraps the $name renderer once and replies to that ca
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
-  const swipes = vi.mocked(TranscriptSwipeable).mock.calls.map(call => call[0]);
+  const swipes = vi.mocked(TranscriptSwipeable).mock.calls.map((call: any) => call[0]);
   expect(swipes).toHaveLength(1);
   expect(swipes[0].enabled).toBe(true);
-  act(() => { swipes[0].onSwipeableWillOpen!('left'); while (frames.length) frames.shift()!(); });
+  act(() => { swipes[0].onSwipeableWillOpen!('left' as never); while (frames.length) frames.shift()!(); });
   expect(installReply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     messageId: source.id,
     reference: { channelId: source.room_id, eventId: source.id, rootId: source.id },

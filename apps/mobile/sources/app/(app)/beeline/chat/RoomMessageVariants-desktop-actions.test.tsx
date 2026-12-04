@@ -109,7 +109,7 @@ vi.mock('@/buzz/use-transcript-stamp', () => ({ useTranscriptStamp: vi.fn(() => 
 vi.mock('@/components/buzz/TranscriptCard', async () => ({ TranscriptCard: 'TranscriptCard', transcriptCardInGutter: (await import('react')).createContext(false) }));
 
 // Draw both swipe panels; the test opens them as a drag does.
-vi.mock('@/components/buzz/TranscriptSwipeable', () => ({ default: () => null }));
+vi.mock('react-native-gesture-handler/ReanimatedSwipeable', () => ({ default: () => null }));
 import { SwipeToReply } from './RoomMessageVariants-attachment-card';
 import { TranscriptRowPartContext, type TranscriptRowPart } from '@/buzz/transcript-row-part';
 
