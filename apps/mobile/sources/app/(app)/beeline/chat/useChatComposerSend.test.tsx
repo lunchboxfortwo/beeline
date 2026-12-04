@@ -228,26 +228,70 @@ describe('send without a server receipt', () => {
 });
 
 describe('first send in a thread still being created', () => {
-  it('consumes the sent text from the thread that opened while it was signing, keeping newer typing', async () => {
-    const pendingDraft = textDraft('First message');
-    attempt.draft = 'First message';
-    const outbox = {
-      enqueue: vi.fn(async () => undefined),
-      send: vi.fn(async () => ({ message: { id: 'signed' } })),
-      get: () => undefined,
-      state: () => undefined,
+  /** A pending thread's draft: sending consumes the sent prefix once, and the record follows it. */
+  function pendingDraft(value: string): Draft {
+    const draft = textDraft(value);
+    draft.set = (next) => { draft.value = next; attempt.draft = next; };
+    draft.captureMessage = () => {
+      const sent = draft.value;
+      return () => {
+        if (!draft.value.startsWith(sent)) return false;
+        draft.set(draft.value.slice(sent.length));
+        return true;
+      };
     };
-    const view = sendInput(pendingDraft, outbox, { decodedId: 'pending-thread:attempt' });
+    return draft;
+  }
+  function outboxAnswering(state?: object) {
+    return {
+      enqueue: vi.fn(async () => undefined),
+      send: vi.fn(async () => (state ? undefined : { message: { id: 'signed' } })),
+      get: () => (state ? { event: { id: 'signed' } } : undefined),
+      state: () => state,
+    };
+  }
+  const refused = { kind: 'refused', text: 'Not sent: Room access denied', reason: 'Room access denied' };
+
+  it.each([
+    ['delivered', undefined, 'and more'],
+    ['refused', refused, 'First message\nand more'],
+  ] as const)('the thread that opened while signing: %s', async (_case, state, expected) => {
+    const pending = pendingDraft('First message');
+    const view = sendInput(pending, outboxAnswering(state), { decodedId: 'pending-thread:attempt' });
     const sending = view.send();
     await Promise.resolve();
     // The thread binds: its composer inherits the pending draft, and the person keeps typing.
     const threadDraft = textDraft('First message\nand more');
     (view.args.activeComposerDraftRef as { current: Draft }).current = threadDraft;
-    attempt.draft = 'First message\nand more';
     attempt.wait!('thread-1');
-    expect(await sending).toBe(true);
-    expect(threadDraft.value).toBe('and more');
-    expect(view.input.current).toBe('and more');
-    expect(attempt.draft).toBe('and more');
+    expect(await sending).toBe(!state);
+    // Sent text leaves once; a refused message returns ahead of the newer typing.
+    expect(threadDraft.value).toBe(expected);
+    expect(view.input.current).toBe(expected);
+    expect(attempt.draft).toBe(expected);
   });
+
+  it.each(['before', 'after'] as const)(
+    'typing that repeats the sent text survives when the thread binds %s the send clears',
+    async (when) => {
+      const pending = pendingDraft('First message');
+      const view = sendInput(pending, outboxAnswering(), { decodedId: 'pending-thread:attempt' });
+      const sending = view.send();
+      await Promise.resolve();
+      pending.set('First messageFirst message again');
+      if (when === 'before') {
+        const threadDraft = textDraft(pending.value);
+        (view.args.activeComposerDraftRef as { current: Draft }).current = threadDraft;
+        attempt.wait!('thread-1');
+        await sending;
+        expect(threadDraft.value).toBe('First message again');
+      } else {
+        attempt.wait!('thread-1');
+        await sending;
+        expect(pending.value).toBe('First message again');
+      }
+      // The thread opens from this record, so it holds the newer text once, intact.
+      expect(attempt.draft).toBe('First message again');
+    },
+  );
 });

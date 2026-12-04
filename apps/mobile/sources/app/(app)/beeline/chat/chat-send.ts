@@ -166,42 +166,52 @@ export async function sendChatMessage(
   const submittedDraft = s.composerDraft.value;
   let composerCleared = false;
   let draftCleared = false;
-  /** The sent text leaves `draft`; anything typed after it stays. */
+  /** The sent text leaves `value` once; anything typed after it stays. */
   const consumeSubmitted = (value: string) =>
     submittedDraft && value.startsWith(submittedDraft) ? value.slice(submittedDraft.length).replace(/^\n/, '') : value;
+  /** The draft of a thread that opened while this send was signing and took the sent text with it. */
+  let carriedDraft: TextDraft<string> | null = null;
+  const refreshComposer = (draft: TextDraft<string>) => {
+    const nextRev = s.composerInputRevisionRef.current + 1;
+    s.composerInputRevisionRef.current = nextRev;
+    if (s.composerInputRevisionRef.replaceNativeText) {
+      s.composerInputRevisionRef.replaceNativeText(draft.value);
+    } else if (!draft.value) {
+      s.composerRef.current?.clear?.();
+    }
+    s.inputTextRef.current = draft.value;
+    s.composerInput.setComposerInputRevision(nextRev);
+    if (!draft.value) s.composerInput.setComposerHeight(COMPOSER_MIN_HEIGHT);
+    const end = draft.value.length;
+    s.composerInput.setInputSelection({ start: end, end });
+  };
   const clearComposer = () => {
     if (sendShortcut || composerCleared) return;
     composerCleared = true;
     draftCleared = clearSubmittedDraft();
-    if (pendingAttemptId) {
-      const carried = getPendingCornerAttempt(pendingAttemptId)?.draft;
-      if (carried !== undefined) setPendingCornerAttemptDraft(pendingAttemptId, consumeSubmitted(carried));
-    }
-    // A thread that opened while this send was signing took over the draft,
-    // sent text included. Consume the sent text there and keep newer typing.
     const bound = s.activeComposerDraftRef.current;
-    if (!bound) return;
-    const carriedOver = bound !== s.composerDraft;
-    if (carriedOver) {
+    if (bound && bound !== s.composerDraft) {
+      // The thread opened mid-send and inherited the draft, sent text included.
       const remaining = consumeSubmitted(bound.value);
-      if (remaining === bound.value) return;
-      bound.set(remaining);
-    }
-    if (carriedOver || draftCleared) {
-      const nextRev = s.composerInputRevisionRef.current + 1;
-      s.composerInputRevisionRef.current = nextRev;
-      if (s.composerInputRevisionRef.replaceNativeText) {
-        s.composerInputRevisionRef.replaceNativeText(bound.value);
-      } else if (!bound.value) {
-        s.composerRef.current?.clear?.();
+      if (remaining !== bound.value) {
+        bound.set(remaining);
+        carriedDraft = bound;
       }
-      s.inputTextRef.current = bound.value;
-      s.composerInput.setComposerInputRevision(nextRev);
-      if (!bound.value) s.composerInput.setComposerHeight(COMPOSER_MIN_HEIGHT);
-      const end = bound.value.length;
-      s.composerInput.setInputSelection({ start: end, end });
     }
-    if (carriedOver) return;
+    if (pendingAttemptId) {
+      // The pending record follows the draft that now holds the text. When no
+      // draft took the text yet, the record still has it: consume it there once.
+      const holder = carriedDraft ?? (bound === s.composerDraft ? s.composerDraft : null);
+      const record = getPendingCornerAttempt(pendingAttemptId)?.draft;
+      const next = holder ? holder.value : record !== undefined ? consumeSubmitted(record) : undefined;
+      if (next !== undefined) setPendingCornerAttemptDraft(pendingAttemptId, next);
+    }
+    if (carriedDraft) {
+      refreshComposer(carriedDraft);
+      return;
+    }
+    if (bound !== s.composerDraft) return;
+    if (draftCleared) refreshComposer(s.composerDraft);
     s.replacePendingAttachments((current) =>
       current.filter((a) => !activePendingAttachments.includes(a)),
     );
@@ -231,19 +241,16 @@ export async function sendChatMessage(
     if (held && activeOutbox?.state(preparedEvent!.id)?.kind !== 'refused') return false;
     confirmation.failed();
     if (provisionalId) w.removeOptimistic(provisionalId);
-    if (!composerCleared || s.activeComposerDraftRef.current !== s.composerDraft) return false;
+    const target = carriedDraft ?? s.composerDraft;
+    if (!composerCleared || s.activeComposerDraftRef.current !== target) return false;
     composerRestored = true;
-    const nextDraft = s.composerDraft.value;
-    if (draftCleared && restorable) {
-      const restored = nextDraft ? `${restorable}\n${nextDraft}` : restorable;
-      s.composerDraft.set(restored);
-      s.inputTextRef.current = restored;
-      const nextRev = s.composerInputRevisionRef.current + 1;
-      s.composerInputRevisionRef.current = nextRev;
-      s.composerInput.setComposerInputRevision(nextRev);
-      s.composerInputRevisionRef.replaceNativeText?.(restored);
-      s.composerInput.setInputSelection({ start: restored.length, end: restored.length });
+    if ((draftCleared || carriedDraft) && restorable) {
+      const nextDraft = target.value;
+      target.set(nextDraft ? `${restorable}\n${nextDraft}` : restorable);
+      if (pendingAttemptId) setPendingCornerAttemptDraft(pendingAttemptId, target.value);
+      refreshComposer(target);
     }
+    if (carriedDraft) return true;
     s.replacePendingAttachments((current) => [
       ...activePendingAttachments.filter((a) => !current.includes(a)),
       ...current,
