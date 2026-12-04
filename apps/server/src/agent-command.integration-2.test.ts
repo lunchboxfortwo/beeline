@@ -1,5 +1,6 @@
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
-import { expect, it, createAgentCommand, nextAgentDepth, reconcileCornerMergeBlockers, reconcileConfiguredCornerReviewers, routeSystemCommand, readAgentCommands, systemLine, advanceCorner, H, A, B, R, C, id, db, phone, daemon, commands, send, helperOwner, claim, result, landCorner, rootFixture } from './test-support-agent-command.integration.test-support.js';
+import { DaemonService, live, stopProofPostgresUrl, expect, it, createAgentCommand, nextAgentDepth, reconcileCornerMergeBlockers, reconcileConfiguredCornerReviewers, routeSystemCommand, readAgentCommands, systemLine, advanceCorner, H, A, B, R, C, id, db, phone, daemon, commands, send, helperOwner, claim, result, landCorner, rootFixture } from './test-support-agent-command.integration.test-support.js';
+import { cornerWorkSql } from './chat-corner-counts.js';
 import { queueCornerMergeConflict } from './agent-command.js';
 
 it('wakes the opener for failed checks even after a reviewer turn and retries a lost command', async () => {
@@ -94,7 +95,7 @@ it('Reproduction stale-head-1: retires the pending conflict after its head moves
       },
     });
   const conflict = async (headSha: string) => {
-    const note = await systemLine(rootFixture.db, { roomId: C, authorId: H, subject: { kind: 'github', name: 'GitHub' },
+    const note = await systemLine(rootFixture.db, { id: headSha.padEnd(64, '0'), roomId: C, authorId: H, subject: { kind: 'github', name: 'GitHub' },
       verb: 'found merge conflicts in', object: { text: 'Resolve conflict', headSha } });
     return queueCornerMergeConflict(rootFixture.db, C, note.id);
   };
@@ -118,6 +119,11 @@ it('Reproduction stale-head-1: retires the pending conflict after its head moves
   const current=(await commands(B,C)).filter(command=>command.reason==='corner_merge_conflict');
   expect(current).toHaveLength(1);
   expect(current.some(command=>command.source.body.includes(headB))).toBe(true);
+  await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1`, [C, dirty(headA)]);
+  await expect(conflict(headA)).resolves.toBe(true);
+  const restored = (await commands(B, C)).filter(command => command.reason === 'corner_merge_conflict');
+  expect(restored).toHaveLength(1);
+  await expect(conflict(headA)).resolves.toBe(false);
   await expect(reconcileCornerMergeBlockers(rootFixture.db)).resolves.toBe(0);
 });
 
@@ -131,6 +137,10 @@ it.each(['delivery', 'started', 'batched'])('Reproduction stale-head-1: filters 
     object: { text: 'pull request #41', headSha: oldHead } });
   const [stale] = await commands(B, C);
   expect(stale?.reason).toBe('corner_check');
+  await rootFixture.db.query(`INSERT INTO corner_brief_revisions(corner_id,revision,spec,author_id,source_room_id)
+    VALUES($1,1,'Revised brief',$2,$3)`, [C,H,R]);
+  expect((await rootFixture.db.query(`SELECT activity.worker_active FROM rooms c JOIN corner_facts f ON f.corner_id=c.id
+    LEFT JOIN corner_github_cache gh ON gh.corner_id=c.id ${cornerWorkSql()} WHERE c.id=$1`, [C])).rows[0]?.worker_active).toBe(true);
   const legacy = await createAgentCommand(rootFixture.db, { roomId: C, agentId: B, sourceMessageId: null, reason: 'corner_check' });
   if (boundary === 'batched') await rootFixture.daemon.execute('startAgentTurn', {
     roomId: C, requestId: legacy!.turn_request_id, invocationId: 'batch', batchedCommandIds: [stale!.id],
@@ -143,6 +153,40 @@ it.each(['delivery', 'started', 'batched'])('Reproduction stale-head-1: filters 
   expect((await rootFixture.db.query('SELECT state FROM agent_commands WHERE id=$1',[stale!.id])).rows[0]?.state).toBe(boundary === 'delivery' ? 'cancelled' : 'pending');
 });
 
+
+it.runIf(Boolean(stopProofPostgresUrl)).each(['primary', 'batched'])(
+  'stale-head-1: retirement waits for a competing %s turn start', async mode => {
+    const setHead = (headSha: string) => db.query('UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1',
+      [C, JSON.stringify({ pr: { number: 41, headSha } })]);
+    await setHead('old');
+    const notice = (await createAgentCommand(db, { roomId: C, agentId: B, sourceMessageId: null,
+      reason: 'corner_merge_refused', prNotice: { headSha: 'old', pullRequest: 41 } }))!;
+    const primary = mode === 'primary' ? notice : (await createAgentCommand(db, {
+      roomId: C, agentId: B, sourceMessageId: null, reason: 'order',
+    }))!;
+    let delivery: ReturnType<typeof commands> | undefined;
+    try {
+      await db.transaction(async tx => {
+        await new DaemonService(tx, live).execute('startAgentTurn', { roomId: C, requestId: primary.turn_request_id,
+          ...(mode === 'batched' ? { invocationId: 'batch', batchedCommandIds: [notice.id] } : {}) }, B);
+        await setHead('new');
+        delivery = commands(B, C);
+        // Keep the start uncommitted until the retirement query is waiting on its command lock.
+        for (let attempt = 0; attempt < 200; attempt++) {
+          const wait = await tx.query(`SELECT 1 FROM pg_stat_activity
+            WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))`);
+          if (wait.rowCount) return;
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        throw new Error('Queue retirement did not wait for turn start');
+      });
+    } finally {
+      await delivery;
+    }
+    expect((await delivery)!.map(command => command.id)).toContain(notice.id);
+    expect((await db.query('SELECT state FROM agent_commands WHERE id=$1', [notice.id])).rows[0]?.state).toBe('pending');
+  },
+);
 
 it('routes subscribed events, grants and changed corner checks through actions', async () => {
   await rootFixture.daemon.execute('setEventSubscriptions', { roomId: R, kinds: ['joined'] }, A);

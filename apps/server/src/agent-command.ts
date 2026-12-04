@@ -1,3 +1,4 @@
+import { isImplementerPrNoticeSql, supersededNoticeTargetSql } from './pr-notice.js';
 import { wakeBlockAnswer } from './implementer-blocks.js';
 import { finalizeAgentInvocation } from './agent-invocation.js';
 import { legacyCommandPayload } from './messaging-cutover.js';
@@ -263,7 +264,7 @@ export type CommandRow = {
   result_message_id: string | null;
   lifecycle_before: string | null;
   review_context?: Record<string, unknown> | null;
-  wake_context?: { briefRevision?: number; scheduleReplyFrom?: MessageRoute['from'] } | null;
+  wake_context?: { prNotice?: AgentCommandInput['prNotice']; briefRevision?: number; scheduleReplyFrom?: MessageRoute['from'] } | null;
   recovery_context: string | null;
 };
 /**
@@ -309,7 +310,7 @@ export function nextAgentDepth(parentDepth: number): number {
 export function currentCornerCommandTargetSql(command: string): string {
   const corner = `COALESCE((${command}.review_context->>'cornerId')::uuid,${command}.room_id)`;
   const cache = cornerLifecycleSql(corner);
-  return `((${command}.review_context IS NULL OR (
+  return `(CASE WHEN ${isImplementerPrNoticeSql(command)} THEN NOT ${supersededNoticeTargetSql(command)} ELSE ((${command}.review_context IS NULL OR (
     ${command}.review_context->>'headSha' IS NOT DISTINCT FROM ${cache}->'pr'->>'headSha'
     AND ${command}.review_context->'pullRequest' IS NOT DISTINCT FROM ${cache}->'pr'->'number'
     AND (${command}.review_context->>'briefRevision')::int IS NOT DISTINCT FROM
@@ -322,7 +323,7 @@ export function currentCornerCommandTargetSql(command: string): string {
     AND NOT EXISTS(SELECT 1 FROM messages target_source WHERE target_source.id=${command}.source_message_id
       AND ${command}.reason IN ('corner_check','corner_merge_conflict','corner_review_dispatch','subscribed_event')
       AND target_source.system_event->'object'->>'headSha' IS NOT NULL
-      AND target_source.system_event->'object'->>'headSha' IS DISTINCT FROM ${cache}->'pr'->>'headSha'))`;
+      AND target_source.system_event->'object'->>'headSha' IS DISTINCT FROM ${cache}->'pr'->>'headSha')) END)`;
 }
 /** An explicit app call gets its own queue item, without notifying a helper;
  * the historical requester provenance remain the app-call contract. */
@@ -685,11 +686,7 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
   const reviewSource = reviewBlock ? undefined : input.reason === 'report' ? input.reportSource ?? input.parent : input.parent;
   const selectedReview=chat.review?.agentId===input.agentId && chat.review.headSha &&
     ['corner_review_dispatch','subscribed_event','agent_tag','order','message'].includes(input.reason) ? chat.review : undefined;
-  const review = input.prNotice ? {
-    cornerId: chat.id, ...input.prNotice,
-    headSha: chat.source?.system_event?.object?.headSha ?? input.prNotice.headSha,
-    briefRevision: chat.brief_revision ?? 0, purpose: input.reason === 'report' ? 'approval' : 'repair',
-  } : input.reason === 'corner_closed' ? null : selectedReview ? {cornerId:selectedReview.cornerId,headSha:selectedReview.headSha,
+  const review = input.prNotice || input.reason === 'corner_closed' ? null : selectedReview ? {cornerId:selectedReview.cornerId,headSha:selectedReview.headSha,
     pullRequest:selectedReview.pullRequest,briefRevision:selectedReview.briefRevision,checks:selectedReview.checks,
     ...(reviewSource?.review_context && ['order','message'].includes(input.reason)?{purpose:'repair'}:{})}
     : input.reason==='corner_review_needed' && chat.review ? {...chat.review,purpose:'repair'}
@@ -717,7 +714,8 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
       input.action ?? 'input', input.reason, parent?.root_command_id ?? id, parent?.id ?? null,
       parent?.root_source_message_id ?? input.scheduledHumanCommandMessageId ?? input.sourceMessageId ?? id,
       parent ? input.retainDepth || lifecycle || input.resume ? parent.agent_depth : parent.agent_depth + 1 : 0,
-      input.avatarJob ?? false, payload ? json(payload) : null, returnRoom, review ? json(review) : null, input.reason === 'corner_brief_revision' ?
+      input.avatarJob ?? false, payload ? json(payload) : null, returnRoom, review ? json(review) : null,
+      input.prNotice ? json({prNotice: {...input.prNotice, headSha: chat.source?.system_event?.object?.headSha ?? input.prNotice.headSha}}) : input.reason === 'corner_brief_revision' ?
         json({briefRevision: chat.brief_revision ?? 0}) : scheduleReply ? json({scheduleReplyFrom: scheduleReply.from}) : null,
       reportAddress ? json(reportAddress) : null,
       json({ id: scheduleReply?.id ?? (privateMessage ? id : input.sourceMessageId ?? id),

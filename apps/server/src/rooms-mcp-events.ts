@@ -1,3 +1,4 @@
+import { retireStalePrNoticeSql } from './pr-notice.js';
 import { currentRoomHandleSql } from './message-mentions.js';
 import { legacyMessageBody } from './messaging-cutover.js';
 import { type DaemonAttachment,type MessageAddress,REQUEST_REASONS,agentMessageText,replyNeeded } from '@beeline/api-contract/daemon';
@@ -10,7 +11,7 @@ import { recordDiagnostic } from './diagnostics.js';
 import { openSecrets,sealSecrets } from './free-agents.js';
 import { publicMentionCommandSql } from './owed-mentions.js';
 import { notifyMcpWakesSql,notifyMcpWebhook,POSTGRES_LIVE_CHANNEL } from './postgres-live.js';
-import { connectorHostAcceptedSql, connectorDeliveryChanged, noteConnectorPresence, recoverMemberDelivery } from './rooms-mcp-delivery.js';
+import { lockWebhookCommands, connectorHostAcceptedSql, connectorDeliveryChanged, noteConnectorPresence, recoverMemberDelivery } from './rooms-mcp-delivery.js';
 import { postMcpWebhook } from './rooms-mcp-members.js';
 import type { McpPrincipal } from './rooms-mcp-oauth.js';
 
@@ -261,9 +262,6 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
         WHERE delivery.delivered_at IS NULL AND delivery.claimed_at IS NULL
         ORDER BY delivery.event_id LIMIT 1 FOR UPDATE OF delivery SKIP LOCKED`)).rows[0];
       if (!candidate) return;
-      const commands = (await tx.query<{ state: string }>(`SELECT command.state FROM agent_commands command WHERE command.agent_id=$1
-        AND (command.id=$2 OR command.source_message_id=$3 AND ${publicMentionCommandSql('command')})
-        ORDER BY command.id FOR UPDATE`, [candidate.member_id,candidate.command_id,candidate.message_id])).rows;
       const row = (await tx.query<Subscription & { event_id: string; body: string; message_id: string | null; command_id: string | null; probe_generation: string | null; delivery_generation:string|null; deliverable: boolean }>(`
       WITH claimed AS (SELECT * FROM rooms_mcp_event_deliveries WHERE event_id=$1)
       SELECT s.*,d.event_id,CASE
@@ -289,7 +287,7 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
                AND mention.message_id=d.message_id AND mention.cleared_at IS NOT NULL))
            OR (d.command_id IS NOT NULL AND command.id IS NOT NULL AND command.action='input'
              AND command.reason<>'mcp_call'
-             AND command.state='pending'))
+             AND command.state='pending' AND NOT ${retireStalePrNoticeSql('command')}))
          AND EXISTS(SELECT 1 FROM room_access rm WHERE rm.room_id=d.room_id AND rm.identity_id=s.member_id AND rm.removed_at IS NULL)
          AND EXISTS(SELECT 1 FROM memberships wm WHERE wm.workspace_id=r.workspace_id AND wm.room_id IS NULL AND wm.identity_id=s.member_id AND wm.removed_at IS NULL)) deliverable
       FROM claimed d JOIN rooms_mcp_event_subscriptions s ON s.id=d.subscription_id
@@ -301,7 +299,7 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
       LEFT JOIN identities sender ON sender.id=COALESCE(event.body#>>'{data,from,agent}',m.author_id)
       CROSS JOIN LATERAL (SELECT ${currentRoomHandleSql('sender.id','d.room_id')} handle) author
       LEFT JOIN rooms source_place ON source_place.id::text=event.body#>>'{data,from,place}'`,
-      [candidate.event_id, commands.length === 0 || commands.some(command => command.state === 'pending'),mentionReplyRule('%1$s','%2$s'),mentionReplyRule('%s',null)])).rows[0];
+      [candidate.event_id, await lockWebhookCommands(tx, candidate.member_id, candidate.command_id, candidate.message_id),mentionReplyRule('%1$s','%2$s'),mentionReplyRule('%s',null)])).rows[0];
       if (row) await tx.query(`UPDATE rooms_mcp_event_deliveries SET
         claimed_at=CASE WHEN $2 THEN now() ELSE NULL END,
         attempted_at=CASE WHEN $2 THEN now() ELSE attempted_at END,

@@ -586,6 +586,17 @@ describe('the implementer merges when the gate opens (AC-5)', () => {
   });
 });
 describe('GitHub refusing the merge (AC-6)', () => {
+  it('drops the refusal if a different PR takes over the same commit during merge', async () => {
+    const cornerId = await approved();
+    rootFixture.githubApp.mergePullRequest.mockImplementationOnce(async () => {
+      await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=jsonb_set(lifecycle,'{pr,number}','8') WHERE corner_id=$1`, [cornerId]);
+      throw new Error('Base branch was modified');
+    });
+    await implementersMerge();
+    expect(rootFixture.githubApp.mergePullRequest).toHaveBeenCalledTimes(1);
+    expect((await commands(A, cornerId)).filter(command => command.reason === 'corner_merge_refused')).toEqual([]);
+  });
+
   it.each([405, 409])('HTTP %i returns the corner to implement and wakes the implementer with the reason', async (status) => {
     const cornerId = await approved();
     const reason = `GitHub pull request merge failed: HTTP ${status}: Base branch was modified`;

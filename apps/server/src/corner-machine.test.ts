@@ -53,7 +53,7 @@ describe('corner transition table', () => {
     ['green event continues landing', { ...green, approved: true }, { kind: 'checks', result: 'passing' }, 'idle', 'land'],
     ['reconcile never initiates landing', { ...green, approved: true }, observe, 'idle', undefined],
     ['approval lands while reviewer is active', { ...green, approved: true, reviewerActive: true }, { kind: 'approval', headSha: head, by: 'reviewer' }, 'review', 'land'],
-    ['landing refusal', green, { kind: 'merge-refused', headSha: head, reason: 'base moved' }, 'working', 'merge-refused'],
+    ['landing refusal', green, { kind: 'merge-refused', pullRequest: 7, headSha: head, reason: 'base moved' }, 'working', 'merge-refused'],
     ['confirmed merge', green, { kind: 'merged', contents: {} }, 'archived', undefined],
     ['authorized close', facts, { kind: 'closed' }, 'archived', undefined],
   ] as const)('%s', (_label, f, event, state, wake) => {
@@ -232,7 +232,7 @@ describe('corner transition table', () => {
     expect(run({ ...green, approved: true }, { kind: 'approval', headSha: head }, parked).wakes).toEqual([]);
     expect(run({ ...green, lifecycle: { ...green.lifecycle!, pr: { ...pr, mergeability: 'dirty' } } },
       { kind: 'merge-conflict', sourceMessageId: 'conflict-1' }, parked).wakes).toEqual([]);
-    expect(run(green, { kind: 'merge-refused', headSha: head, reason: 'removed from queue' }, parked).wakes).toEqual([]);
+    expect(run(green, { kind: 'merge-refused', pullRequest: 7, headSha: head, reason: 'removed from queue' }, parked).wakes).toEqual([]);
   });
 
   it('clears backlog when work starts or brief is revised on a parked thread so it does not bounce back to backlog', () => {

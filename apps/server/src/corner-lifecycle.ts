@@ -412,15 +412,16 @@ async function readCornerAdvance(
       -- activity notice or avatar job alone never makes the corner work.
       EXISTS(SELECT 1 FROM agent_commands WHERE room_id=$1 AND agent_id=$2
         AND ${deliverableCommandSql('agent_commands')} AND ${currentCornerCommandTargetSql('agent_commands')}) worker,
-      EXISTS(SELECT 1 FROM agent_commands delivered JOIN messages source ON source.id=delivered.source_message_id
-        WHERE delivered.room_id=$1 AND delivered.reason='corner_merge_conflict'
-          AND source.system_event->'object'->>'headSha'=$3) conflict,
+      EXISTS(SELECT 1 FROM agent_commands delivered LEFT JOIN messages source ON source.id=delivered.source_message_id
+        WHERE delivered.room_id=$1 AND delivered.reason='corner_merge_conflict' AND delivered.cancellation_reason IS DISTINCT FROM 'stale_review_head'
+          AND COALESCE(delivered.wake_context#>>'{prNotice,pullRequest}',delivered.review_context->>'pullRequest',$5::text)=$5
+          AND COALESCE(delivered.wake_context#>>'{prNotice,headSha}',source.system_event->'object'->>'headSha',delivered.review_context->>'headSha')=$3) conflict,
       (SELECT array_agg(id) FROM agent_commands WHERE id=ANY($4::text[])) retained`,
         [
           cornerId,
           corner.worker_agent_id,
           head ?? null,
-          receipts.map(receipt => receipt.id),
+          receipts.map(receipt => receipt.id), corner.lifecycle.pr?.number ?? null,
         ],
       )
     ).rows[0];
@@ -507,12 +508,11 @@ async function writeCornerAdvance(
         case 'merge-conflict': {
           // The machine wakes this effect only for a live-read conflict event.
           if (event.kind !== 'merge-conflict') break;
-          const source = event.sourceMessageId;
           const command = corner.worker_agent_id
             ? await createAgentCommand(db, {
                 roomId: cornerId,
                 agentId: corner.worker_agent_id,
-                sourceMessageId: source,
+                sourceMessageId: event.sourceMessageId, id: randomBytes(32).toString('hex'),
                 reason: 'corner_merge_conflict',
                 prNotice: { headSha: head, pullRequest: corner.lifecycle.pr?.number },
               })
@@ -661,7 +661,7 @@ async function writeCornerAdvance(
                 sourceMessageId: null,
                 privatePayload: { kind: 'lifecycle', authorId: SYSTEM_AUTHOR_ID, fromRoomId: cornerId, text: systemText(event.reason) },
                 reason: 'corner_merge_refused',
-                prNotice: { headSha: event.headSha, pullRequest: corner.lifecycle.pr?.number },
+                prNotice: { headSha: event.headSha, pullRequest: event.pullRequest },
               })
             : undefined;
           result = {
@@ -972,7 +972,7 @@ async function writeCornerGithubFact(db: SqlDatabase, cornerId: string,
     case 'merge-queue-removed':
       return Boolean((await db.query(`UPDATE corner_github_cache SET lifecycle=lifecycle-'mergeQueue'
         WHERE corner_id=$1 AND COALESCE(lifecycle->'mergeQueue'->>'headSha',lifecycle->'pr'->>'headSha')=$2
-        RETURNING 1`, [cornerId, fact.headSha])).rowCount);
+        AND lifecycle->'pr'->>'number'=$3 RETURNING 1`, [cornerId, fact.headSha, String(fact.number)])).rowCount);
     case 'merged':
       return Boolean((await db.query(`UPDATE corner_github_cache SET lifecycle=((lifecycle-'mergeQueue') -
         CASE WHEN $3 THEN ARRAY['pr','outcome','checksSummary'] ELSE ARRAY[]::text[] END)||$2::jsonb WHERE corner_id=$1`,

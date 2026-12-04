@@ -1,3 +1,4 @@
+import { retireStalePrNoticeSql } from './pr-notice.js';
 import { connectorHostAcceptedSql } from './rooms-mcp-delivery.js';
 import { legacyMessageBody } from './messaging-cutover.js';
 import { publicMentionCommandSql } from './owed-mentions.js';
@@ -71,15 +72,14 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
     review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
     thread_role: AgentCommand['threadRole'] | null }>(
     `WITH queued AS MATERIALIZED (
+       -- Match the lock order used to start a batch if multiple pending notices need retirement.
        SELECT * FROM agent_commands WHERE agent_id=$1 AND ($2::text IS NULL OR room_id::text=$2) AND state='pending' AND action<>'restart'
+       ORDER BY id
      ), obsolete AS MATERIALIZED (
        SELECT item.id,'complete' outcome,NULL reason,NULL result_id
        FROM queued item WHERE item.private_payload->>'authorId'='${SYSTEM_IDENTITY_ID}'
          AND item.private_payload->>'automatic'='true' AND item.private_payload->>'idleSince' IS NOT NULL
          AND NOT ${currentIdleReportSql('item')}
-       UNION ALL
-       SELECT item.id,'cancelled','stale_review_head',NULL FROM queued item
-       WHERE ${stalePrNoticeSql('item')}
        UNION ALL
        SELECT item.id,'cancelled','corner_close',NULL FROM queued item
        JOIN rooms room ON room.id=item.room_id AND room.parent_id IS NOT NULL AND room.archived_at IS NOT NULL
@@ -106,6 +106,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
      ), retired AS MATERIALIZED (
        SELECT obsolete.id FROM obsolete LEFT JOIN LATERAL
          beeline_finish_agent_command(obsolete.id,obsolete.outcome,obsolete.reason,obsolete.result_id) ended ON true
+       UNION ALL SELECT item.id FROM queued item WHERE ${retireStalePrNoticeSql('item')}
      ) SELECT item.*,${deliveredTranscriptIdSql('item')} delivered_message_id,
        room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,
        ${currentRoomHandleSql('sender.id','item.room_id')} sender_handle,
@@ -118,7 +119,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
          THEN jsonb_build_object(
            'checks',corner_cache.lifecycle->'checks','checksSummary',corner_cache.lifecycle->'checksSummary') END review_rollup,
        CASE WHEN room.parent_id IS NOT NULL THEN COALESCE(
-         NULLIF(item.review_context->>'headSha',''),
+         NULLIF(item.wake_context#>>'{prNotice,headSha}',''), NULLIF(item.review_context->>'headSha',''),
          NULLIF(corner_cache.lifecycle->'pr'->>'headSha','')
        ) END observed_head_sha,
        CASE WHEN thread.role IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object('role',thread.role,
@@ -153,36 +154,6 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
        ${wakeSource}
      ORDER BY item.inbox_sequence,item.created_at,item.id`, [agentId, options.roomId ?? null]);
  }
-
-/** Retire unstarted PR notices at delivery. Reviewer requests also expire on approval or a revised brief. */
-function stalePrNoticeSql(item: string): string {
-  const corner = `COALESCE((${item}.review_context->>'cornerId')::uuid,${item}.room_id)`;
-  const pr = `${cornerLifecycleSql(corner)}->'pr'`;
-  // Older message-backed notices already carry the reported head on their source event.
-  const noticeHead = `COALESCE(${item}.message#>>'{systemEvent,object,headSha}',${item}.review_context->>'headSha')`;
-  return `(CASE
-    WHEN ${item}.reason IN ('corner_review_dispatch','subscribed_event')
-      AND ${item}.review_context->>'headSha' IS NOT NULL AND ${item}.review_context->>'purpose' IS NULL
-      THEN (${item}.review_context->>'headSha' IS DISTINCT FROM ${pr}->>'headSha'
-      OR ${item}.review_context->'pullRequest' IS DISTINCT FROM ${pr}->'number'
-      OR (${item}.review_context->>'briefRevision')::int IS DISTINCT FROM
-        COALESCE((SELECT max(revision) FROM corner_brief_revisions WHERE corner_id=${corner}),0)
-      OR EXISTS(SELECT 1 FROM corner_merge_approvals approval WHERE approval.corner_id=${corner}
-        AND approval.head_sha=${item}.review_context->>'headSha'
-        AND approval.pull_request_number=(${item}.review_context->>'pullRequest')::int))
-    WHEN ${item}.reason IN ('corner_check','corner_merge_conflict','corner_merge_refused','corner_land')
-      OR (${item}.reason='report' AND ${item}.review_context->>'purpose'='approval')
-      THEN ${noticeHead} IS NOT NULL AND ${pr}->>'headSha' IS NOT NULL
-        AND (${noticeHead} <> ${pr}->>'headSha'
-          OR ${item}.review_context->>'pullRequest' <> ${pr}->>'number')
-        AND NOT EXISTS(SELECT 1 FROM agent_commands first_command
-          JOIN agent_invocations inv ON inv.command_id=first_command.id
-          WHERE first_command.room_id=${item}.room_id AND first_command.agent_id=${item}.agent_id
-            AND ${item}.id=ANY(inv.batched_command_ids))
-    ELSE false END
-    AND NOT EXISTS(SELECT 1 FROM agent_turns started WHERE started.agent_id=${item}.agent_id
-      AND started.request_id=${item}.turn_request_id))`;
-}
 
 /** Batch active thread summaries across places in one SQL round-trip. */
 async function readBatchedActiveThreads(
@@ -344,7 +315,7 @@ export async function readAgentCommands(
         item.parent_room_id && (
           AUTHORITATIVE_FETCH_REASONS.has(item.reason) ||
           AUTHORITATIVE_FETCH_EVENTS.has(source.systemEvent?.kind ?? '') ||
-          Boolean(item.review_context?.headSha)
+          Boolean(item.wake_context?.prNotice?.headSha || item.review_context?.headSha)
         ),
       );
       return {

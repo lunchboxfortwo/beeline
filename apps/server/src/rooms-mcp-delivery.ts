@@ -1,3 +1,5 @@
+import { connectorHostAcceptedSql } from './rooms-mcp-delivery-schema.js';
+import { publicMentionCommandSql } from './owed-mentions.js';
 import { mcpHostHasInbound } from './rooms-mcp-join-policy.js';
 import type { MemberDelivery } from '@beeline/api-contract/phone';
 import { ExpectedRefusalError } from './command-refusal.js';
@@ -7,6 +9,13 @@ import type { SqlDatabase } from './database.js';
 import type { McpPrincipal } from './rooms-mcp-oauth.js';
 import { MCP_FULL_SCOPE, issueMcpTokens } from './rooms-mcp-connections.js';
 import { notifyMcpWebhook, notifyMcpDeliveryChange } from './postgres-live.js';
+
+export async function lockWebhookCommands(db: SqlDatabase, member: string, commandId: string | null, messageId: string | null) {
+  const commands = await db.query<{ state: string }>(`SELECT command.state FROM agent_commands command
+    WHERE command.agent_id=$1 AND (command.id=$2 OR command.source_message_id=$3 AND ${publicMentionCommandSql('command')})
+    ORDER BY command.id FOR UPDATE`, [member, commandId, messageId]);
+  return commands.rows.length === 0 || commands.rows.some(command => command.state === 'pending');
+}
 
 type DeliveryMechanism = 'local' | 'events' | 'webhook' | 'on_demand';
 
@@ -423,16 +432,7 @@ export const UNCLAIMED_CONNECTOR_INPUT_SQL = `command.state='pending' AND comman
     AND answer.request_id IN (command.id,command.turn_request_id) AND answer.deleted_at IS NULL)
   AND NOT ${connectorHostAcceptedSql('command')}`;
 
-export function connectorHostAcceptedSql(command: string): string {
-  // Private payloads are delivered by command id; their source is provenance.
-  const message = `CASE WHEN ${command}.private_payload IS NULL OR ${command}.reason='schedule' THEN ${command}.source_message_id ELSE ${command}.id END`;
-  return `(EXISTS(SELECT 1 FROM rooms_mcp_members member WHERE member.member_id=${command}.agent_id)
-    AND (EXISTS(SELECT 1 FROM rooms_mcp_webhook_outbox outbox WHERE outbox.member_id=${command}.agent_id
-      AND outbox.message_id IN (${command}.id,${message}) AND (outbox.delivery_state='delivered' OR outbox.claimed_at IS NOT NULL AND outbox.delivery_state IS DISTINCT FROM 'failed'))
-    OR EXISTS(SELECT 1 FROM rooms_mcp_event_deliveries event JOIN rooms_mcp_event_subscriptions subscription
-      ON subscription.id=event.subscription_id AND subscription.member_id=${command}.agent_id
-      WHERE (event.command_id=${command}.id OR event.message_id=${message}) AND (event.delivery_state='delivered' OR event.claimed_at IS NOT NULL AND event.delivery_state IS DISTINCT FROM 'failed'))))`;
-}
+export { connectorHostAcceptedSql } from './rooms-mcp-delivery-schema.js';
 
 /** The last time the server saw these connectors offline; their reconnect retires work queued up to it. */
 export async function markConnectorsOffline(db: SqlDatabase, members: readonly string[]): Promise<void> {

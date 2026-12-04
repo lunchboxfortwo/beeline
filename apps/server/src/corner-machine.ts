@@ -180,7 +180,7 @@ export function transitionCorner(
   if (
     (event.kind === 'approval' && event.headSha !== headSha) ||
     (event.kind === 'push' && event.headSha !== headSha) ||
-    (event.kind === 'merge-refused' && event.headSha !== headSha)
+    (event.kind === 'merge-refused' && (event.headSha !== headSha || event.pullRequest !== pullRequest))
   )
     return { state: current, wakes, notifications, suppression: 'stale head' };
   if (event.kind === 'open' && event.command)
@@ -225,7 +225,7 @@ export function transitionCorner(
     )
       wake('checks-failed', redKey);
     // Only a live GitHub read emits this event; a stored verdict never wakes.
-    if (event.kind === 'merge-conflict' && f.lifecycle?.pr?.mergeability === 'dirty') wake('merge-conflict');
+    if (event.kind === 'merge-conflict' && !f.mergeConflictDelivered && f.lifecycle?.pr?.mergeability === 'dirty') wake('merge-conflict');
     if (headSha) {
       if (f.approved || f.reviewerRequired === false) {
         if (
