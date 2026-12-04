@@ -415,6 +415,35 @@ describe('tool sheet audit', () => {
     ]);
   });
 
+  it('shows an ordered file read that includes a patch example as the file', () => {
+    const text = [
+      '# Guide', '', 'Example patch:', '```diff', '--- a/example.ts', '+++ b/example.ts',
+      '@@ -1 +1 @@', '-old', '+new', '```',
+    ].join('\n');
+    const sheet = buildToolSheetPresentation({
+      title: 'Read guide.md',
+      input: '{"file_path":"guide.md"}',
+      blocks: [{ kind: 'text', text }],
+    });
+    expect(sheet.body).toMatchObject({ kind: 'code', filename: 'guide.md', copyText: text });
+  });
+
+  it('starts a new unified patch file after an omitted part of a hunk', () => {
+    const diff = [
+      '--- a/first.ts', '+++ b/first.ts', '@@ -4,5 +4,5 @@', '-old', '+new', '[… omitted …]',
+      '--- /dev/null', '+++ b/second.ts', '@@ -0,0 +1 @@', '+after',
+    ].join('\n');
+    const sheet = buildToolSheetPresentation({ title: 'Run command', detail: diff });
+    expect(sheet.body).toMatchObject({
+      kind: 'diff',
+      truncated: true,
+      files: [
+        { filename: 'first.ts', lines: [{ kind: 'hunk' }, { code: 'old' }, { code: 'new' }, { hunkRange: '[… omitted …]' }] },
+        { filename: 'second.ts', status: 'added', lines: [{ kind: 'hunk' }, { code: 'after' }] },
+      ],
+    });
+  });
+
   it('keeps quoted search phrases together in empty result chips', () => {
     const sheet = buildToolSheetPresentation({
       title: 'Searched tools',

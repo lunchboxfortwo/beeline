@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseCommandGrantTarget } from '@beeline/api-contract/agent-grants';
 import { GrantCommandRunner, GrantRunnerServer } from './grant-runner.js';
+import { runGrantedCommand } from './read-only-mcp-open-poll.js';
 import { readGrantScript } from './read-only-mcp-agent-grant-deps.js';
+import { roomReplySteps } from './room-turn-steps.js';
 import { sessionCommandContext, sessionToolRequest } from './session-tool-connection.js';
 import type { GrantOutputLine } from './grant-runner-output.js';
 
@@ -129,6 +131,55 @@ let finished=false;const watcher=fs.watch(${JSON.stringify(root)},(_event,name)=
     }
   },
 );
+
+it('records signal termination when a granted command is cancelled after producing output', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'beeline-grant-cancel-'));
+  const argv = ['node', '-e', "console.log('started'); setInterval(() => {}, 1000);"];
+  const target = JSON.stringify({ argv });
+  const env = { PATH: process.env.PATH, HOME: root };
+  const grant = {
+    grantId: 'approved',
+    workspaceId: 'workspace',
+    kind: 'command',
+    target,
+    status: 'approved',
+    requestedBy: 'owner',
+    script: readGrantScript(parseCommandGrantTarget(target), {
+      roomId: 'room',
+      scriptRoots: [root],
+      scriptEnv: env,
+      execute: async () => ({}),
+    }),
+  };
+  const execute = vi.fn(async (name: string, _input: unknown) =>
+    name === 'listTurnAgentGrants' ? { grants: [grant] } : {},
+  );
+  const runner = new GrantCommandRunner({ agentId: 'agent', env, api: { execute } as never, timeoutMs: 2000 });
+  runner.register('room', {
+    workspaceId: 'workspace',
+    cwd: root,
+    turn: () => ({ requestId: 'request' }),
+    writePolicy: () => ({ surface: 'corner' }),
+  });
+  try {
+    const text = await runGrantedCommand({ argv }, {
+      roomId: 'room',
+      run: async (input) => ({ ...await runner.run(input, ({ text: line }) => {
+        if (line === 'started\n') runner.cancel('room');
+      }) }),
+    });
+    const rows = roomReplySteps([{ kind: 'tool', call: {
+      title: 'mcp.beeline-agent.run_granted_command', status: 'completed', content: [{ type: 'text', text }],
+    } }]);
+    expect.soft(text).toBe('ran under grant approved: signalled (SIGKILL)\nstarted\n');
+    expect.soft(rows[0]).toMatchObject({ status: 'signalled (SIGKILL)', output: text.trimEnd() });
+    expect(execute).toHaveBeenCalledWith('postAgentActivity', expect.objectContaining({
+      activity: [expect.objectContaining({ status: 'signalled (SIGKILL)', output: 'started\n' })],
+    }));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it('runs an approved Room command when the legacy mount is denied', async () => {
   const root = await mkdtemp(join(tmpdir(), 'beeline-grant-mounts-'));

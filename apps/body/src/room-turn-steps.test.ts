@@ -32,7 +32,8 @@ describe('roomReplySteps', () => {
   it.each([
     [{ timedOut: true }, 'timed out'],
     [{ sandboxFailure: true }, 'sandbox failed'],
-    [{ signal: 'SIGTERM' }, 'did not start (SIGTERM)'],
+    [{}, 'did not start'],
+    [{ signal: 'SIGTERM' }, 'signalled (SIGTERM)'],
   ] as const)('saves the MCP granted command failure reason (%j)', async (result, status) => {
     const text = await runGrantedCommand({ argv: ['fixture'] }, {
       roomId: 'room',

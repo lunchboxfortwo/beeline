@@ -20,14 +20,14 @@ function isMcpGrant(item: AgentActivityItem): boolean {
 
 const GRANT_TIMEOUT = 'timed out: the run limit killed its process group';
 const GRANT_SANDBOX_FAILURE = 'sandbox failed before command start';
-const GRANT_NOT_STARTED = /^did not start(?: \([\w-]{1,16}\))?$/;
+const GRANT_TERMINATION = /^(?:did not start|signalled)(?: \([\w-]{1,16}\))?$/;
 
 export function grantedCommandFailureReason(item: AgentActivityItem): string | undefined {
   const status = item.status;
   if (!status || (!isDirectGrant(item) && !isMcpGrant(item))) return undefined;
   if (status === 'timed out') return GRANT_TIMEOUT;
   if (status === 'sandbox failed') return GRANT_SANDBOX_FAILURE;
-  return GRANT_NOT_STARTED.test(status) ? status : undefined;
+  return GRANT_TERMINATION.test(status) ? status : undefined;
 }
 
 /** Older granted-command rows carried the verdict in the status or MCP reply. */
@@ -39,7 +39,7 @@ export function withGrantedCommandVerdict(item: AgentActivityItem): AgentActivit
   if (!status) return item;
   if (status === GRANT_TIMEOUT) return { ...item, status: 'timed out' };
   if (status === GRANT_SANDBOX_FAILURE) return { ...item, status: 'sandbox failed' };
-  if (GRANT_NOT_STARTED.test(status)) return { ...item, status };
+  if (GRANT_TERMINATION.test(status)) return { ...item, status };
   if (status === 'error' && isDirectGrant(item)) return { ...item, status: 'did not start' };
   const code = status.match(/^exit (\d{1,3})$/)?.[1];
   return code !== undefined && item.exitCode === undefined ? { ...item, exitCode: Number(code) } : item;

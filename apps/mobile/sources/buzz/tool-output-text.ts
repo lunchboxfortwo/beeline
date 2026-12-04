@@ -17,9 +17,6 @@ export function formatOrderedTextBlock(
 ): ToolSheetBody | undefined {
   const text = cleanToolOutputText(block.text).trim();
   if (!text) return undefined;
-  const patch = parsePatchBlock(text, options.files?.[0]?.path ?? 'Patch', block.truncated || options.outputTruncated);
-  if (patch) return patch;
-
   const truncated = block.truncated ? { truncated: true } : {};
   if (options.mixed && !options.isCodeSearch && !text.includes('\n') && text.length <= 220) {
     return { kind: 'caption', text, ...truncated };
@@ -30,6 +27,8 @@ export function formatOrderedTextBlock(
     ...options, cleanedSource: text, truncated: block.truncated,
   });
   if (code) return code;
+  const patch = parsePatchBlock(text, options.files?.[0]?.path ?? 'Patch', block.truncated || options.outputTruncated);
+  if (patch) return patch;
   const prose = options.allowProse ? parseReadableProse(text, { isWebSearch: options.isWebSearch }) : undefined;
   if (prose) return { kind: 'prose', receipt: options.receipt, ...prose, ...truncated };
   return { kind: 'mono', text, ...truncated };

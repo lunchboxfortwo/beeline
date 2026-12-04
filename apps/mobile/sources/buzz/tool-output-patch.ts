@@ -12,7 +12,10 @@ function splitUnifiedFiles(diff: string): string[] {
   let newRemaining = 0;
   for (const [index, line] of lines.entries()) {
     const hunk = line.match(HUNK_HEADER);
-    if (hunk) {
+    if (line.trim() === '[… omitted …]') {
+      oldRemaining = 0;
+      newRemaining = 0;
+    } else if (hunk) {
       oldRemaining = Number(hunk[2] ?? 1);
       newRemaining = Number(hunk[4] ?? 1);
     } else if (oldRemaining > 0 || newRemaining > 0) {

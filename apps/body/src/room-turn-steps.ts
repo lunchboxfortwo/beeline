@@ -353,10 +353,10 @@ export function extractExecutionOutcome(call: ToolCallEntry) {
   if ((normalizeMcpIdentity(call)?.tool ?? call.name ?? call.title) === 'run_granted_command') {
     const reply = extractToolOutputText(call.content ?? call.rawOutput);
     const verdict = reply.match(
-      /^ran under grant [^\s:]+: (?:exit (\d{1,3})|(timed out): the run limit killed its process group|(sandbox failed) before command start|(did not start(?: \([\w-]{1,16}\))?))(?=\r?\n|$)/,
+      /^ran under grant [^\s:]+: (?:exit (\d{1,3})|(timed out|sandbox failed|(?:did not start|signalled)(?: \([\w-]{1,16}\))?)(?:: the run limit killed its process group| before command start)?)(?=\r?\n|$)/,
     );
     if (verdict?.[1] !== undefined) exitCode ??= Number(verdict[1]);
-    grantFailureStatus = verdict?.[2] ?? verdict?.[3] ?? verdict?.[4];
+    grantFailureStatus = verdict?.[2];
   }
 
   const isError =

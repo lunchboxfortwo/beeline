@@ -462,6 +462,7 @@ it.each([
   { status: 'exit 7', exitCode: 7, reason: 'Exit (7)' },
   { status: 'timed out', reason: 'timed out: the run limit killed its process group' },
   { status: 'sandbox failed', reason: 'sandbox failed before command start' },
+  { status: 'signalled (SIGKILL)', reason: 'signalled (SIGKILL)' },
   { status: 'error', reason: 'did not start' },
 ])('shows the saved grant outcome in the sheet ($status)', ({
   title = 'ran npm test under grant fixture · asked by Owner',
@@ -513,6 +514,7 @@ it.each([
   ['timed out: the run limit killed its process group', {}, 'timed out: the run limit killed its process group'],
   ['sandbox failed before command start', {}, 'sandbox failed before command start'],
   ['did not start (SIGTERM)', {}, 'did not start (SIGTERM)'],
+  ['signalled (SIGKILL)', {}, 'signalled (SIGKILL)'],
 ] as const)('shows the historical grant failure in the opened sheet (%s)', async (verdict, exit, reason) => {
   toolReader.mockReset();
   const roomId = '22222222-2222-4222-8222-222222222222';

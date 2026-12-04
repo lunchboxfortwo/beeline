@@ -116,9 +116,9 @@ export async function runGrantedCommand(
       ? 'sandbox failed before command start'
       : result.timedOut === true
         ? 'timed out: the run limit killed its process group'
-        : typeof result.exitCode === 'number'
-          ? `exit ${result.exitCode}`
-          : `did not start${typeof result.signal === 'string' ? ` (${result.signal})` : ''}`;
+        : typeof result.signal === 'string'
+          ? `signalled (${result.signal})`
+          : typeof result.exitCode === 'number' ? `exit ${result.exitCode}` : 'did not start';
   const output = typeof result.output === 'string' && result.output ? result.output : '(no output)';
   const refused =
     result.writeRefused === true
