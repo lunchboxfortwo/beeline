@@ -37,13 +37,6 @@ export function messageBoundaryIds(
   ].filter((id, index, ids) => ids.indexOf(id) === index);
 }
 
-export function boundaryRowIndex(
-  messages: readonly Pick<ChatDisplayMessage, 'id' | 'foldedIds'>[],
-  boundaryId: string | null | undefined,
-): number {
-  return messages.findIndex((message) => messageContainsBoundary(message, boundaryId));
-}
-
 /** One fixed-width label; double digits never widen or reflow the badge. */
 export function compactNewMessageCount(count: number): string {
   return count > 9 ? '9+' : String(Math.max(1, count));

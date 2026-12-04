@@ -699,16 +699,6 @@ export function Filled<P extends object>({ view: View, ...rest }: { view: React.
 const FILLED = { width: '100%', height: '100%' } as const;
 
 /**
- * Desktop web only: a scrolling column over real DOM (no VirtualizedList),
- * overflow-y auto, with the browser's own scroll anchoring off so the
- * transcript's follow logic alone decides where the reader rests.
- */
-export function DesktopScroll(props: React.ComponentProps<typeof YStack>) {
-    return <YStack flex={1} overflowX="hidden" overflowY="auto" {...props} style={NO_SCROLL_ANCHOR as any} />;
-}
-const NO_SCROLL_ANCHOR = { overflowAnchor: 'none' } as const;
-
-/**
  * The scrim as one press target that closes what lies over it (an in-window
  * overlay such as the desktop Workspace switcher): fills its parent in SCRIM.
  * `<ScrimButton label="Close Workspace switcher" onPress={close} />`.

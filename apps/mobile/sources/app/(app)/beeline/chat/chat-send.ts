@@ -65,7 +65,7 @@ export type SendChatMessageInput = {
     ChatWindowOwner,
     | 'activeAgentTurn' | 'addMessages' | 'landAtOwnSend'
     | 'reconcileOptimistic' | 'removeOptimistic' | 'roomAgents' | 'roomParticipants'
-    | 'scrollController' | 'setPendingAck' | 'setReceivedSteer'
+    | 'setPendingAck' | 'setReceivedSteer'
   >;
 };
 

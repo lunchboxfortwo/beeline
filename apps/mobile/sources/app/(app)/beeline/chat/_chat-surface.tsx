@@ -143,35 +143,24 @@ export function BuzzChatSurface({
               <KeyboardChatBody interactiveDismiss={composer.interactiveDismiss}>
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
-                  desktopTranscript={win.desktopTranscript}
-                  desktopWindow={win.desktopWindow}
-                  desktopViewport={win.desktopViewport}
-                  handleDesktopScroll={win.handleDesktopScroll}
-                  scrollController={win.scrollController}
+                  navigation={win.navigation}
                   hasTranscriptMessages={win.transcriptMessages.length > 0}
                   emptyLedger={composer.emptyLedger}
                   transcriptHistoryLine={win.transcriptHistoryLine}
                   renderItem={composer.renderItem}
                   transcriptForwardLine={win.transcriptForwardLine}
                   transcriptStore={win.transcriptStore}
-                  flatListRef={win.flatListRef}
                   isArchived={room.isArchived}
-                  phoneContentHeightRef={win.phoneContentHeightRef}
-                  phoneScrollOffsetRef={win.phoneScrollOffsetRef}
-                  observePhoneTailOffset={win.observePhoneTailOffset}
                   transcriptPositions={win.transcriptPositions}
                   observeVisibleTranscriptMessages={win.observeVisibleTranscriptMessages}
                   allowOlderHistoryRef={room.allowOlderHistoryRef}
-                  phoneListHeightRef={win.phoneListHeightRef}
-                  loadEarlier={win.loadEarlier}
-                  loadOlderTranscriptIfReaderAsked={win.loadOlderTranscriptIfReaderAsked}
+                  loadOlderTranscriptMessages={win.loadOlderTranscriptMessages}
                   starPrompt={room.starPrompt}
                   desktopExperience={room.desktopExperience}
                   isCorner={room.isCorner}
                   newMessageBadgeCount={win.newMessageBadgeCount}
                   newestJumpDiscShown={win.newestJumpDiscShown}
                   landAtNewestMessage={win.landAtNewestMessage}
-                  landing={win.landing}
                   leadBlock={win.threadHeader.titleBlock}
                 />
                 <KeyboardChatFooter
@@ -204,7 +193,7 @@ export function BuzzChatSurface({
                       )}
                     </>
                   ) : (
-                    <WebComposerMeasured.Provider value={win.followDesktopTail}>
+                    <WebComposerMeasured.Provider value={win.navigation.followTail}>
                     <ChatComposerPane
                       composerInput={composer.composerInput}
                       composerDraft={composer.composerDraft}

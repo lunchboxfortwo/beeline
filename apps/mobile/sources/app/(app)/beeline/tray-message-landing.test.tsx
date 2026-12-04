@@ -6,8 +6,7 @@ import type { NeedsYouApprovalKind } from '@beeline/api-contract/phone';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { useRoomMessageStore } from '@/buzz/room-message-store';
-import { createTranscriptScrollController } from '@/buzz/transcript-navigation';
-import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
+import { useTranscriptNavigation } from '@/buzz/use-transcript-navigation';
 import { ask, press, renderTags, serve, state } from '@/test/fixtures/tray.test-support';
 
 vi.mock('react-native-gesture-handler', async () => (await import('@/ui/screens/tags/work-board-drag.test-support')).gestureHandlerHosts());
@@ -44,18 +43,13 @@ it.each([
   const target = row(item.ask!.messageId, 2);
   const newer = Array.from({ length: 80 }, (_, n) => row(`newer-${n}`, n + 3));
   const client = { history: vi.fn() };
-  const frames: Array<() => void> = [];
   let history!: ReturnType<typeof useRoomMessageStore>;
   let rows: ChatDisplayMessage[] = [];
-  const scroll = vi.fn(() => true);
+  const scroll = vi.fn(async () => undefined);
+  const list = { scrollToIndex: scroll, scrollToEnd: vi.fn(), computeVisibleIndices: () => ({ startIndex: 0, endIndex: 99 }) };
   const finishTargetJump = vi.fn();
-  const controller = createTranscriptScrollController<ChatDisplayMessage>({
-    rows: () => rows,
-    rowIndex: (request, messages) => messages.findIndex(m => m.id === request.messageId),
-    list: () => ({ toRow: scroll, toEstimatedRow() {}, toNewest() {}, toOffset() {}, shiftBy() {} }),
-    schedule: callback => { frames.push(callback); },
-  });
   const noop = () => {};
+  let navigation!: ReturnType<typeof useTranscriptNavigation>;
   function Chat({ includeTarget }: { includeTarget: boolean }) {
     const tail = includeTarget ? [target, ...newer.slice(-29)] : newer.slice(-30);
     history = useRoomMessageStore({
@@ -64,41 +58,29 @@ it.each([
     rows = [...tail].map(m => ({
       id: m.id, text: m.text, timestamp: m.createdAt, isUser: false,
     }));
-    const handled = React.useRef<string | null>(null);
-    usePhoneTranscriptScroll({
-      enabled: true,
-      externalController: controller,
-      observeTailPinned: noop,
-      transcriptMessages: rows,
-      transcriptMessagesRef: { current: rows },
+    navigation = useTranscriptNavigation({
       decodedId: destination.roomId,
-      voiceCallId: null,
-      externalHandledNotificationAnchorRef: handled,
-      transcriptHostIdsRef: { current: new Map() },
+      rows,
+      rowsRef: { current: rows },
+      hostIdsRef: { current: new Map() },
+      surfaceReady: true,
+      openingReady: true,
+      messageAnchorId: destination.messageId ?? '',
+      notificationResponseId: includeTarget ? 'card-tap-loaded' : 'card-tap-old',
+      notificationMessageId: destination.messageId,
+      finishTargetJump,
+      flash: noop,
       tailPinThreshold: 32,
-      notification: {
-        messageAnchorId: destination.messageId ?? '',
-        notificationResponseId: includeTarget ? 'card-tap-loaded' : 'card-tap-old',
-        notificationMessageId: destination.messageId,
-        finishTargetJump,
-        raiseSourceLandingFlash: noop,
-      },
-      history: {
-        hasAuthoritativeRead: true,
-        loadOlderTranscriptMessages: noop,
-        roomClient: client,
-        cacheViewerPubkey: 'viewer',
-        roomSurface: { room: { id: destination.roomId } },
-      },
-    } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
-    React.useLayoutEffect(() => controller.observeLayout(), [history.rows]);
+      observeTailPinned: noop,
+    });
+    (navigation.listRef as { current: unknown }).current = list;
     return null;
   }
   let chat: ReturnType<typeof create>;
   try {
     // When target is too old (outside the loaded tail), do not fetch history or scroll to a missing row.
     await act(async () => { chat = create(<Chat includeTarget={false} />); });
-    await act(async () => { while (frames.length) frames.shift()!(); });
+    await act(async () => navigation.onLoad());
     expect(scroll).not.toHaveBeenCalled();
     expect(client.history).not.toHaveBeenCalled();
     expect(finishTargetJump).toHaveBeenCalledTimes(1);
@@ -106,8 +88,7 @@ it.each([
 
     // When target IS in the loaded tail, jump directly to that exact message.
     await act(async () => { chat.update(<Chat includeTarget={true} />); });
-    await act(async () => { while (frames.length) frames.shift()!(); });
-    expect(scroll).toHaveBeenCalledWith(0, target.id, 'top');
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ index: 0, viewPosition: 0, animated: false });
     expect(client.history).not.toHaveBeenCalled();
   } finally {
     await act(async () => chat?.unmount());

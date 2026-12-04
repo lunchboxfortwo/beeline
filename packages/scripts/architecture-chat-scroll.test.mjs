@@ -20,5 +20,5 @@ test('limits checks to chat owners and permits single-row reads', () => {
   assert.deepEqual(checkChatScroll(file, 'useLayoutEffect(fn, []); row.getBoundingClientRect()'), []);
   assert.deepEqual(checkChatScroll(file, 'const rows = rowNodesRef.current; function measure(rows) { for (const row of rows) row.getBoundingClientRect() }'), []);
   assert.deepEqual(checkChatScroll('apps/mobile/sources/settings.ts', 'node.scrollTo(0)'), []);
-  assert.deepEqual(checkChatScroll('apps/mobile/sources/buzz/transcript-scroll-adapters.ts', 'node.scrollTop = 0'), []);
+  assert.deepEqual(checkChatScroll('apps/mobile/sources/buzz/use-transcript-navigation.ts', 'node.scrollTop = 0'), []);
 });

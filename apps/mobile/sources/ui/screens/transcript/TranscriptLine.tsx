@@ -3,7 +3,6 @@ import { XStack, YStack } from 'tamagui';
 import { HEIGHT, T } from '@/ui/grammar';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { ContentTarget } from '@/components/buzz/IndexRow';
-import { useTranscriptRowLeadingRef } from '@/buzz/transcript-row-lead';
 
 /** The transcript face: 28 px, in a 44 px tap target (build spec → grammar, Heights). */
 export const TRANSCRIPT_FACE_SIZE = 28;
@@ -76,7 +75,6 @@ export function TranscriptLine({ sender, faceOnly = false, children, testID }: {
     children?: React.ReactNode;
     testID?: string;
 }) {
-    const leading = useTranscriptRowLeadingRef(faceOnly ? null : sender);
     return (
         // The 28 px face sits at the column edge inside its 44 px tap area, which
         // also spaces the words from it.
@@ -98,7 +96,7 @@ export function TranscriptLine({ sender, faceOnly = false, children, testID }: {
                     </XStack>
                 ) : null}
                 {/* Holds the row's text, so the list can keep it in place when the byline above goes. */}
-                <YStack ref={leading as never} gap="2" minWidth={0}>{children}</YStack>
+                <YStack gap="2" minWidth={0}>{children}</YStack>
             </YStack>
         </XStack>
     );

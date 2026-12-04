@@ -1,6 +1,5 @@
-import { ROOM_VIEW_MESSAGE_LIMIT } from '@beeline/api-contract/phone';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Platform, type ViewToken } from 'react-native';
+import { Keyboard, type ViewToken } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
@@ -43,8 +42,7 @@ import {
   sameElementRefs, sameMessageRefMap, sameRecordValueMap, sameSelectedMembers,
   sameStringSet, shallowEqualRecord, useStable,
 } from '@/buzz/use-stable';
-import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
-import { useDesktopTranscriptScroll } from '@/buzz/desktop-transcript-scroll';
+import { useTranscriptNavigation } from '@/buzz/use-transcript-navigation';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
 import { WorkflowRunCard } from '@/ui/screens/transcript/cards/WorkflowRunCard';
 import { LedgerHistoryPill } from '@/components/buzz/Ledger';
@@ -79,7 +77,7 @@ const noLiveMessages: ChatDisplayMessage[] = [];
 /**
  * Unidirectional owner 2/3: transcript store, folding, monotonic window,
  * optimistic row state, roster/header/thread-header derivation, turn status,
- * and the single deterministic scroll/landing state machine per platform.
+ * and the transcript list's jumps and tail state.
  */
 export function useChatWindowOwner({
   room,
@@ -95,7 +93,6 @@ export function useChatWindowOwner({
     messageAnchorId, notificationMessageId, notificationResponseId,
     advanceReadCursor, isFocused,
   } = room;
-  const desktopTranscript = Platform.OS === 'web';
   const store = useRoomMessageStore({
     roomId: decodedId,
     tailMessages: roomSurface?.room.id === decodedId ? roomSurface.messages : undefined,
@@ -224,23 +221,27 @@ export function useChatWindowOwner({
   chronologicalMessagesRef.current = visibleMessages;
 
   const knownAgents = useStable(useMemo(() => knownAgentPubkeysFor(roster.agentByPubkey), [roster.agentByPubkey]), sameStringSet);
+  // The oldest loaded row is a page seam. When an older page lands above it,
+  // it keeps the day caption, byline and reply reference it was first shown
+  // with, so its height does not change and the text the reader is on stays put.
+  const seamRows = useMemo(() => new Set<string>(), [decodedId]);
+  const pageSeams = useMemo(() => {
+    const oldest = visibleMessages[0];
+    if (oldest && store.status !== 'complete') seamRows.add(oldest.id);
+    return seamRows;
+  }, [seamRows, visibleMessages, store.status]);
   const continuedAttributionIds = useStable(
-    useMemo(() => new Set(continuedSpeakerIds(visibleMessages.map((m) => ({
+    useMemo(() => new Set([...continuedSpeakerIds(visibleMessages.map((m) => ({
       id: m.id, speaker: ledgerSpeakerKey(m, knownAgents),
       isMachine: m.isAgentActivity, hasReplyReference: Boolean(m.replyToId),
-    })))), [knownAgents, visibleMessages]),
+    })))].filter(id => !pageSeams.has(id))), [knownAgents, visibleMessages, pageSeams]),
     sameStringSet,
   );
-  // An agent reply first shown at a page seam keeps its reference when the
-  // previous page arrives. Dropping the line then would move the reading row.
-  const seamReplies = useMemo(() => new Set<string>(), [decodedId]);
   const rawIndexes = useMemo(() => {
     const indexes = buildMessageIndexes(combinedMessages, visibleMessages);
-    const first = visibleMessages.find(row => !row.isAgentActivity && !row.isAgentDraft && !row.isAgentLiveTurn);
-    if (first?.replyToId && !indexes.preceding.has(first.id) && store.status !== 'complete') seamReplies.add(first.id);
-    for (const id of seamReplies) indexes.preceding.delete(id);
+    for (const id of pageSeams) indexes.preceding.delete(id);
     return indexes;
-  }, [combinedMessages, visibleMessages, seamReplies, store.status]);
+  }, [combinedMessages, visibleMessages, pageSeams]);
   const visibleMessageById = rawIndexes.byId;
   const answerByMessageId = rawIndexes.answers;
   const immediatelyPrecedingVisibleMessageById = rawIndexes.preceding;
@@ -369,13 +370,10 @@ export function useChatWindowOwner({
 
   // History paging & status chrome.
   const loadOlderTranscriptMessages = store.loadOlder;
-  const loadOlderTranscriptIfReaderAsked = useCallback(() => {
-    if (room.allowOlderHistoryRef.current) loadOlderTranscriptMessages();
-  }, [loadOlderTranscriptMessages, room.allowOlderHistoryRef]);
   const transcriptForwardLine = isCorner ? <TranscriptLine><WorkflowRunCard roomId={decodedId} /></TranscriptLine> : null;
   const transcriptHistoryLine = store.status === 'loading' ? <LedgerHistoryPill text="Loading earlier messages…" /> : null;
 
-  // Platform scroll & landing state machines (ONE phone, ONE desktop/web).
+  // Jumps to a message flash the row they land on.
   const [sourceLandingFlashMessageId, flashSource] = useTransientFlashId();
   const { finishTargetJump } = room;
   const raiseSourceLandingFlash = useCallback((id: string) => {
@@ -400,15 +398,15 @@ export function useChatWindowOwner({
     transcriptStore.projectTranscriptRows(visibleMessages, source);
   }, [transcriptStore, visibleMessages, source]);
 
-  const activeControllerRef = useRef<ReturnType<typeof useDesktopTranscriptScroll>['controller'] | null>(null);
   const newestTranscriptMessageId = newestTranscriptRowId(visibleMessages);
+  const isPinnedRef = useRef<() => boolean>(() => true);
   const {
     discVisible: newestJumpDiscShown, badgeCount: newMessageBadgeCount,
     hasObservedVisibility: newMessageHasObservedVisibility, observeVisibleMessages, observeTailPinned,
   } = useNewMessageControl({
     roomId: decodedId, queueableMessages: arrivalMessages,
     arrivingIds: transcriptArrivalObservation.arrivingIds, newestMessageId: newestTranscriptMessageId,
-    isPinnedToTail: () => Boolean(activeControllerRef.current?.isPinnedToTail()),
+    isPinnedToTail: () => isPinnedRef.current(),
   });
 
   const messageAnchorIdRef = useRef(messageAnchorId);
@@ -423,9 +421,8 @@ export function useChatWindowOwner({
       observeArtifactRows(decodedId, visibleRows.flatMap(messageBoundaryIds));
       observeVisibleMessages(visibleRows);
       advanceReadCursor(chronologicalMessagesRef.current, visibleRows);
-      activeControllerRef.current?.observeVisibleRows(visibleRows);
     },
-    [observeVisibleMessages, advanceReadCursor, decodedId, store.positions],
+    [observeVisibleMessages, advanceReadCursor, decodedId],
   );
 
   const readCaughtUpTail = useCallback(() => {
@@ -437,55 +434,34 @@ export function useChatWindowOwner({
     observeTailPinned(pinned);
     if (caughtUp) readCaughtUpTail();
   }, [observeTailPinned, readCaughtUpTail]);
-  const sharedScrollProps = {
+  const navigation = useTranscriptNavigation({
     decodedId,
-    transcriptMessages,
-    transcriptMessagesRef,
-    transcriptHostIdsRef,
-    voiceCallId: room.voice.call?.id ?? null,
-    observeTailPinned: observeReaderTail,
+    rows: transcriptMessages,
+    rowsRef: transcriptMessagesRef,
+    hostIdsRef: transcriptHostIdsRef,
+    surfaceReady: Boolean(cacheViewerPubkey) && roomSurface?.room.id === decodedId,
+    openingReady: room.destinationReadSettled ?? (room.hasAuthoritativeRead || Boolean(room.openingReadSettled)),
+    messageAnchorId,
+    notificationMessageId,
+    notificationResponseId,
+    finishTargetJump,
+    flash: raiseSourceLandingFlash,
     tailPinThreshold: TAIL_PIN_THRESHOLD,
-    notification: {
-      messageAnchorId,
-      notificationMessageId,
-      notificationResponseId,
-      finishTargetJump,
-      raiseSourceLandingFlash,
-    },
-    history: {
-      hasAuthoritativeRead: room.hasAuthoritativeRead,
-      openingReadSettled: room.openingReadSettled,
-      destinationReadSettled: room.destinationReadSettled,
-      roomClient,
-      cacheViewerPubkey,
-      roomSurface,
-      loadOlderTranscriptMessages,
-    },
-  };
-  const phoneScroll = usePhoneTranscriptScroll({
-    ...sharedScrollProps, enabled: !desktopTranscript,
+    observeTailPinned: observeReaderTail,
   });
-  const desktopScroll = useDesktopTranscriptScroll({
-    ...sharedScrollProps, enabled: desktopTranscript,
-    rowForKey: key => transcriptStore.getState().rowsById.get(key),
-    observeVisibleTranscriptMessages,
-  });
-  const scrollController = desktopTranscript ? desktopScroll.controller : phoneScroll.controller;
-  activeControllerRef.current = scrollController;
+  isPinnedRef.current = navigation.isPinnedToTail;
 
   const threadLoaded = Boolean(roomSurface && threadHeaderData);
-  const { phoneContentHeightRef, phoneListHeightRef, phoneScrollOffsetRef } = phoneScroll;
-  const canShowInitialPhoneBlock = useCallback(() => {
-    if (scrollController.isUserDragging() || phoneScroll.landing?.kind !== 'tail') return true;
-    // FlashList can report its loaded rows before the initial native offset arrives.
-    const remaining = phoneContentHeightRef.current - phoneListHeightRef.current - phoneScrollOffsetRef.current;
-    return phoneListHeightRef.current > 0 && remaining <= TAIL_PIN_THRESHOLD;
-  }, [phoneContentHeightRef, phoneListHeightRef, phoneScroll.landing, phoneScrollOffsetRef, scrollController]);
-  const threadVisibility = useTitleBlockVisibility(threadLoaded, store.positions, {
+  const transcriptPositions = store.positions;
+  const canShowInitialBlock = useCallback(() => {
+    if (navigation.isReaderScrolling() || navigation.initialRowId) return true;
+    // The list can report its rows before it reaches the newest one.
+    const metrics = transcriptPositions.getSnapshot().metrics;
+    return Boolean(metrics && metrics.viewportHeight > 0 && metrics.offset <= TAIL_PIN_THRESHOLD);
+  }, [navigation, transcriptPositions]);
+  const threadVisibility = useTitleBlockVisibility(threadLoaded, transcriptPositions, {
     deferInitialLayout: transcriptMessages.length > 0,
-    canShowInitialBlock: desktopTranscript ? undefined : canShowInitialPhoneBlock,
-    desktopViewport: desktopTranscript ? desktopScroll.viewport : undefined,
-    isWebReaderScrolling: scrollController.isUserScrolling,
+    canShowInitialBlock,
   });
   const { blockRef, onBlockLayout, onTranscriptLayout, collapsed } = threadVisibility;
   const threadTitleBlock = useMemo(
@@ -506,46 +482,55 @@ export function useChatWindowOwner({
     if (previousOpenToken.current === room.openToken) return;
     previousOpenToken.current = room.openToken;
     if (!room.openToken || messageAnchorId) return;
-    scrollController.request({ kind: 'newest' });
-  }, [room.openToken, messageAnchorId, scrollController]);
+    navigation.toNewest();
+  }, [room.openToken, messageAnchorId, navigation]);
 
   useFocusEffect(
     useCallback(() => {
       if (!isFocused()) return;
       const chronological = chronologicalMessagesRef.current;
       const report = pinnedTailReadReport(chronological, {
-        pinnedToTail: scrollController.isPinnedToTail(), landing: scrollController.isLanding(),
+        pinnedToTail: navigation.isPinnedToTail(), landing: navigation.isJumping(),
         hasObservedVisibility: newMessageHasObservedVisibility,
       });
       if (report.length) advanceReadCursor(chronological, report);
-    }, [newMessageHasObservedVisibility, newestTranscriptMessageId, advanceReadCursor, isFocused, scrollController, visibleMessages]),
+    }, [newMessageHasObservedVisibility, newestTranscriptMessageId, advanceReadCursor, isFocused, navigation, visibleMessages]),
   );
 
   const handleOpenCode = useArtifactReturn({
     transcriptMessages, hostIds: foldedTranscript.hostIds,
-    onScroll: useCallback((index: number) => {
-      const messageId = transcriptMessagesRef.current[index]?.id;
-      if (messageId) scrollController.request({ kind: 'message', messageId, align: 'center', jump: false });
-    }, [scrollController]),
+    onScroll: useCallback((index: number) => navigation.scrollToRow(index, 0.5, false), [navigation]),
   });
   const landAtNewestMessage = useCallback(() => {
     finishTargetJump();
-    scrollController.request({ kind: 'newest' });
+    navigation.toNewest();
     readCaughtUpTail();
-  }, [finishTargetJump, scrollController, readCaughtUpTail]);
+  }, [finishTargetJump, navigation, readCaughtUpTail]);
+  // Your own send shows at the newest row once the list has it.
+  const ownSendRef = useRef<string | null>(null);
   const landAtOwnSend = useCallback((messageId: string) => {
     finishTargetJump();
-    scrollController.request({ kind: 'newest', untilRowId: messageId });
-  }, [scrollController, finishTargetJump]);
+    ownSendRef.current = messageId;
+    if (transcriptMessagesRef.current.some(row => row.id === messageId)) {
+      ownSendRef.current = null;
+      navigation.toNewest();
+    }
+  }, [navigation, finishTargetJump]);
+  useLayoutEffect(() => {
+    const id = ownSendRef.current;
+    if (!id || !transcriptMessages.some(row => row.id === id)) return;
+    ownSendRef.current = null;
+    navigation.toNewest();
+  }, [navigation, transcriptMessages]);
   const dismissComposerKeyboard = useCallback(() => Keyboard.dismiss(), []);
 
   return {
-    transcriptStore, desktopTranscript, transcriptMessages, visibleMessages, combinedMessages, unprojectedMessages,
+    transcriptStore, transcriptMessages, visibleMessages, combinedMessages, unprojectedMessages,
     chronologicalMessagesRef, transcriptPositions: store.positions,
     continuedAttributionIds, bylineOpeners, answerByMessageId,
     visibleMessageById, immediatelyPrecedingVisibleMessageById, pendingCornerRequest,
     pendingTargetBranchProposal, openCurrentBrief, transcriptHistoryLine, transcriptForwardLine,
-    loadOlderTranscriptMessages, loadOlderTranscriptIfReaderAsked,
+    loadOlderTranscriptMessages,
     addMessages, reconcileOptimistic,
     removeOptimistic, optimisticReactionsRef, setOptimisticReactions, setOptimisticDeletes,
     ...roster, agentProfileModelByPubkey, speechHints, participantsHydrated, memberManagement,
@@ -556,20 +541,8 @@ export function useChatWindowOwner({
       onBarLayout: threadVisibility.onBarLayout, titleBlock: threadTitleBlock,
     },
     setPendingAck, setReceivedSteer, activeAgentTurn, composerAck, stoppingThisTurn,
-    handleStopTurn, scrollController,
-    landing: phoneScroll.landing, observePhoneTailOffset: phoneScroll.observePhoneTailOffset,
-    flatListRef: phoneScroll.flatListRef,
-    phoneContentHeightRef: phoneScroll.phoneContentHeightRef,
-    phoneScrollOffsetRef: phoneScroll.phoneScrollOffsetRef,
-    phoneListHeightRef: phoneScroll.phoneListHeightRef,
-    loadEarlier: roomClient && store.status !== 'complete' && store.status !== 'loading' &&
-      (store.rows.length > 0 || (roomSurface?.messages.length ?? 0) >= ROOM_VIEW_MESSAGE_LIMIT)
-      ? store.retryOlder : undefined,
+    handleStopTurn, navigation,
     newMessageBadgeCount, newestJumpDiscShown,
-    followDesktopTail: desktopTranscript ? desktopScroll.followTail : undefined,
-    desktopWindow: desktopScroll.windowBindings,
-    desktopViewport: desktopScroll.viewport,
-    handleDesktopScroll: desktopScroll.handleScroll,
     observeVisibleTranscriptMessages, handleOpenCode, handleOpenMessageSource,
     sourceLandingFlashMessageId, landAtNewestMessage, landAtOwnSend,
     dismissComposerKeyboard,

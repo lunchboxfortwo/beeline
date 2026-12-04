@@ -82,7 +82,7 @@ export function useChatComposerOwner({
   const {
     displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
     firstRoomAgent, agentByPubkey, personProfileByPubkey, activeAgentTurn,
-    pendingCornerRequest, pendingTargetBranchProposal, scrollController, landAtOwnSend, addMessages,
+    pendingCornerRequest, pendingTargetBranchProposal, landAtOwnSend, addMessages,
     reconcileOptimistic, removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
     setOptimisticDeletes, setPendingAck, setReceivedSteer, visibleMessages,
   } = win;
@@ -317,7 +317,7 @@ export function useChatComposerOwner({
     },
     win: {
       activeAgentTurn, addMessages, landAtOwnSend, reconcileOptimistic,
-      removeOptimistic, roomAgents, roomParticipants, scrollController, setPendingAck,
+      removeOptimistic, roomAgents, roomParticipants, setPendingAck,
       setReceivedSteer,
     },
   };

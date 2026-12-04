@@ -346,7 +346,7 @@ it('streams through the composer and native list without rendering a sibling cel
       return composer.renderItem(info);
     }, [composer.renderItem]);
     React.useLayoutEffect(() => store.projectTranscriptRows(rows), [rows]);
-    return <RoomSendList store={store} renderItem={render} />;
+    return <RoomSendList store={store} followThreshold={0} renderItem={render} />;
   }
   let tree!: ReturnType<typeof create>;
   act(() => { tree = create(<Chat rows={[kept, draft]} />); });
