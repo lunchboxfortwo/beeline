@@ -96,42 +96,42 @@ export function roomQueryOptions(scope: string, roomId: string) {
  * older pages stay (`pages: 1` reads only the first page).
  */
 /**
- * Wait for the Room's fetch in flight, so a new fetch neither cancels nor
- * joins it by mistake. Throws when the account changed or the Room was purged
- * meanwhile: the queued read belongs to the visit that asked for it.
+ * Start `request` once the Room has no fetch in flight that it must not join
+ * or cancel. The last check of the active fetch, the account and purge fence,
+ * and the start happen in one synchronous step; another queued request that
+ * started first is waited for too. A queued read whose account changed or
+ * whose Room was purged since it was asked for never starts.
  */
-function afterFetchInFlight(scope: string, roomId: string, skip: (tailRead: boolean) => boolean): Promise<void> | void {
-  const query = roomQueryClient.getQueryCache().find({ queryKey: roomQueryKey(scope, roomId), exact: true });
-  const tailRead = liveDuringReads.has(roomStoreKey(scope, roomId));
-  if (query?.state.fetchStatus !== 'fetching' || skip(tailRead)) return;
+async function startWhenIdle<T>(
+  scope: string, roomId: string, joinable: (tailRead: boolean) => boolean, request: () => Promise<T>,
+): Promise<T> {
   const generation = clientResetGeneration();
   const stamp = nextSurfaceStamp();
-  return (query.promise ?? Promise.resolve()).catch(() => undefined).then(() => {
-    if (generation !== clientResetGeneration() || purgeCutoff(roomStoreKey(scope, roomId)) >= stamp)
-      throw new StaleRoomReadError();
-  });
+  const key = roomStoreKey(scope, roomId);
+  for (;;) {
+    const query = roomQueryClient.getQueryCache().find({ queryKey: roomQueryKey(scope, roomId), exact: true });
+    if (query?.state.fetchStatus !== 'fetching' || joinable(liveDuringReads.has(key))) break;
+    await (query.promise ?? Promise.resolve()).catch(() => undefined);
+  }
+  if (generation !== clientResetGeneration() || purgeCutoff(key) >= stamp) throw new StaleRoomReadError();
+  return request();
 }
 
 /**
  * Fetch the next older page. A newest-page read in flight (a socket-gap
  * recovery) lands first; `fetchNextPage` would otherwise cancel it.
  */
-export async function fetchOlderRoomPage(
+export function fetchOlderRoomPage(
   scope: string, roomId: string, fetchNextPage: (options: { cancelRefetch: boolean }) => Promise<{ isFetchNextPageError: boolean; error: unknown }>,
 ) {
-  const waiting = afterFetchInFlight(scope, roomId, () => false);
-  if (waiting) await waiting;
-  return fetchNextPage({ cancelRefetch: false });
+  return startWhenIdle(scope, roomId, () => false, () => fetchNextPage({ cancelRefetch: false }));
 }
 
 export async function refreshRoomTail(scope: string, roomId: string, options: { opening?: boolean } = {}): Promise<RoomView> {
-  // TanStack joins a fetch in flight. An older-page fetch is not a tail read:
-  // let it land, then read the tail.
-  const waiting = afterFetchInFlight(scope, roomId, (tailRead) => tailRead);
-  if (waiting) await waiting;
-  await roomQueryClient.fetchInfiniteQuery({
+  // Share only a newest-page read in flight; let an older-page fetch land first.
+  await startWhenIdle(scope, roomId, (tailRead) => tailRead, () => roomQueryClient.fetchInfiniteQuery({
     ...roomQueryOptions(scope, roomId), pages: 1, staleTime: 0, ...(options.opening ? { meta: { opening: true } } : {}),
-  });
+  }));
   // The fetch resolves with its own pages; the cache holds them merged.
   const view = tailView(roomQueryClient.getQueryData<RoomPages>(roomQueryKey(scope, roomId)));
   if (!view) throw new StaleRoomReadError();

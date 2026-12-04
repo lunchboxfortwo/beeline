@@ -14,7 +14,7 @@ vi.mock('@/sync/transport/room-view-client', () => ({
 
 import { hashKey } from '@tanstack/react-query';
 import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
-import { resetClientState } from '@/sync/client-reset';
+import { clientResetGeneration, resetClientState } from '@/sync/client-reset';
 import { observeRoomLiveState } from './room-live-state';
 import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import {
@@ -364,6 +364,44 @@ describe('Room reads', () => {
     resetClientState();
     await expect(read).rejects.toThrow('earlier session or a removed Room');
     expect(server.room).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1, 2, 3, 4])('never starts a queued tail read after sign-out (sign-out %i ticks after the awaited history)', async (ticks) => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('tail', 10)] }));
+    let settle!: (page: RoomHistoryView) => void;
+    server.history = () => new Promise((resolve) => { settle = resolve; });
+    const asked = clientResetGeneration();
+    const startedUnder: number[] = [];
+    server.room = vi.fn(async () => { startedUnder.push(clientResetGeneration()); return emptyRoom(); });
+    const observer = new InfiniteQueryObserver(roomQueryClient, roomQueryOptions(scope, ROOM));
+    void observer.fetchNextPage().catch(() => undefined);
+    let chain: Promise<unknown> = roomQueryClient.getQueryCache().find({ queryKey: key })!.promise!.catch(() => undefined);
+    for (let tick = 0; tick < ticks; tick++) chain = chain.then(() => undefined);
+    void chain.then(() => resetClientState());
+    const read = refreshRoomTail(scope, ROOM).catch(() => undefined);
+    settle({ roomId: ROOM, messages: [message('old', 5)] });
+    await read;
+    // A request either never started or started while the asking account was current.
+    expect(startedUnder.every((generation) => generation === asked)).toBe(true);
+  });
+
+  it('reads the newest page for a gap even when another history request is queued with it', async () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('tail', 10)] }));
+    const pages: Array<(page: RoomHistoryView) => void> = [];
+    server.history = () => new Promise((resolve) => { pages.push(resolve); });
+    server.room = vi.fn(async () => ({ ...emptyRoom(), messages: [message('tail', 10), message('missed', 11)] }));
+    const observer = new InfiniteQueryObserver(roomQueryClient, roomQueryOptions(scope, ROOM));
+    const first = observer.fetchNextPage();
+    const second = fetchOlderRoomPage(scope, ROOM, (options) => observer.fetchNextPage(options));
+    const gap = refreshRoomTail(scope, ROOM);
+    pages.shift()!({ roomId: ROOM, messages: [message('old-1', 5)], nextBefore: { createdAt: 5, id: 'old-1' } });
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    pages.shift()?.({ roomId: ROOM, messages: [message('old-2', 2)] });
+    await Promise.all([second, gap]);
+    expect(ids(tailView(cached()))).toEqual(['tail', 'missed']);
+    expect(server.room).toHaveBeenCalledTimes(1);
+    expect(olderRows(cached()).map((row) => row.id)).toEqual(['old-2', 'old-1']);
   });
 
   it('lets a socket-gap read finish when the reader loads older history, and keeps both', async () => {
