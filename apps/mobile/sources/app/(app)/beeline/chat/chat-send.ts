@@ -8,7 +8,9 @@ import { loadBuzzIdentity, peekBuzzViewerContext } from '@/auth/buzz-identity-st
 import { readGitHubAccess } from '@/buzz/github-access-surface';
 import { MonolithRigTransport } from '@/sync/transport';
 import {
+  getPendingCornerAttempt,
   parsePendingCornerAttemptId,
+  setPendingCornerAttemptDraft,
   waitForPendingCornerAttempt,
 } from '@/buzz/pending-corner-attempt';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -164,25 +166,42 @@ export async function sendChatMessage(
   const submittedDraft = s.composerDraft.value;
   let composerCleared = false;
   let draftCleared = false;
+  /** The sent text leaves `draft`; anything typed after it stays. */
+  const consumeSubmitted = (value: string) =>
+    submittedDraft && value.startsWith(submittedDraft) ? value.slice(submittedDraft.length).replace(/^\n/, '') : value;
   const clearComposer = () => {
     if (sendShortcut || composerCleared) return;
     composerCleared = true;
     draftCleared = clearSubmittedDraft();
-    if (s.activeComposerDraftRef.current !== s.composerDraft) return;
-    if (draftCleared) {
+    if (pendingAttemptId) {
+      const carried = getPendingCornerAttempt(pendingAttemptId)?.draft;
+      if (carried !== undefined) setPendingCornerAttemptDraft(pendingAttemptId, consumeSubmitted(carried));
+    }
+    // A thread that opened while this send was signing took over the draft,
+    // sent text included. Consume the sent text there and keep newer typing.
+    const bound = s.activeComposerDraftRef.current;
+    if (!bound) return;
+    const carriedOver = bound !== s.composerDraft;
+    if (carriedOver) {
+      const remaining = consumeSubmitted(bound.value);
+      if (remaining === bound.value) return;
+      bound.set(remaining);
+    }
+    if (carriedOver || draftCleared) {
       const nextRev = s.composerInputRevisionRef.current + 1;
       s.composerInputRevisionRef.current = nextRev;
       if (s.composerInputRevisionRef.replaceNativeText) {
-        s.composerInputRevisionRef.replaceNativeText(s.composerDraft.value);
-      } else if (!s.composerDraft.value) {
+        s.composerInputRevisionRef.replaceNativeText(bound.value);
+      } else if (!bound.value) {
         s.composerRef.current?.clear?.();
       }
-      s.inputTextRef.current = s.composerDraft.value;
+      s.inputTextRef.current = bound.value;
       s.composerInput.setComposerInputRevision(nextRev);
-      if (!s.composerDraft.value) s.composerInput.setComposerHeight(COMPOSER_MIN_HEIGHT);
-      const end = s.composerDraft.value.length;
+      if (!bound.value) s.composerInput.setComposerHeight(COMPOSER_MIN_HEIGHT);
+      const end = bound.value.length;
       s.composerInput.setInputSelection({ start: end, end });
     }
+    if (carriedOver) return;
     s.replacePendingAttachments((current) =>
       current.filter((a) => !activePendingAttachments.includes(a)),
     );
@@ -215,7 +234,7 @@ export async function sendChatMessage(
     if (!composerCleared || s.activeComposerDraftRef.current !== s.composerDraft) return false;
     composerRestored = true;
     const nextDraft = s.composerDraft.value;
-    if (draftCleared && restorable && (!nextDraft || activePendingAttachments.length === 0)) {
+    if (draftCleared && restorable) {
       const restored = nextDraft ? `${restorable}\n${nextDraft}` : restorable;
       s.composerDraft.set(restored);
       s.inputTextRef.current = restored;

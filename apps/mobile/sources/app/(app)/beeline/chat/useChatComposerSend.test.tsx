@@ -15,6 +15,13 @@ vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn() }));
 vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
 vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
+const attempt = vi.hoisted(() => ({ draft: '', bound: null as null | (() => void), wait: null as null | ((id: string) => void) }));
+vi.mock('@/buzz/pending-corner-attempt', () => ({
+  parsePendingCornerAttemptId: (id?: string) => (id?.startsWith('pending-thread:') ? 'attempt' : undefined),
+  getPendingCornerAttempt: () => ({ draft: attempt.draft }),
+  setPendingCornerAttemptDraft: (_id: string, draft: string) => { attempt.draft = draft; },
+  waitForPendingCornerAttempt: () => new Promise<string>((resolve) => { attempt.wait = resolve; }),
+}));
 vi.mock('@/buzz/viewer-conversation', () => ({
   publishViewerConversation: vi.fn(),
   removeViewerConversation: vi.fn(),
@@ -149,47 +156,98 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
   });
 });
 
+type Draft = { value: string; extras: object; set(value: string): void; captureMessage(): () => boolean };
+function textDraft(value: string): Draft {
+  const draft: Draft = {
+    value,
+    extras: {},
+    set: (next) => { draft.value = next; },
+    captureMessage: () => () => { draft.value = ''; return true; },
+  };
+  return draft;
+}
+
+function sendInput(draft: Draft, outbox: object, overrides: Record<string, unknown> = {}) {
+  const no = () => undefined;
+  const input = { current: draft.value };
+  const attachments = { current: [] as object[] };
+  const args = {
+    composerDraft: draft, activeComposerDraftRef: { current: draft }, inputTextRef: input,
+    composerRef: { current: null }, composerInputRevisionRef: { current: 0 },
+    setComposerInputRevision: no, setComposerHeight: no, setInputSelection: no,
+    selectedAgentMentionsRef: { current: new Map() }, selectedMentionsRef: { current: new Map() },
+    sendInFlightRef: { current: false }, pendingAttachmentsRef: { current: [] },
+    attachmentUploader: { state: () => 'uploaded', hold: () => no, uploadAll: vi.fn(async () => []) },
+    replyTarget: null,
+    replacePendingAttachments: (update: (current: object[]) => object[]) => { attachments.current = update(attachments.current); },
+    setReplyTarget: no, setSending: no,
+    acknowledgeReadMark: no, activeCommunityId: null, applyPendingAgentCommands: no, applyRoomMessageResult: no,
+    captureUntaggedSend: () => no, decodedId: 'room', desktopExperience: false, githubScope: null,
+    isArchived: false, isCorner: false, isDirectMessage: true, isFocused: () => false,
+    outbox: { current: () => outbox }, roomRepoAccessIssue: null, roomRepoCandidates: [],
+    roomRepository: null, roomRepositoryResolved: false, roomSurface: null, setCornerOpenRepoPrompt: no,
+    setSessionTransport: no, transport: { composeMessage: async () => ({ id: 'signed', created_at: 1 }) },
+    userPubkey: 'viewer', activeAgentTurn: null, addMessages: vi.fn(), landAtOwnSend: no,
+    removeOptimistic: no, roomAgents: [], roomParticipants: [], setPendingAck: no, setReceivedSteer: no,
+    ...overrides,
+  };
+  const send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as SendChatMessageInput);
+  return { send, input, attachments, args };
+}
+
 describe('send without a server receipt', () => {
+  const file = { uri: 'file:///photo.png', name: 'photo.png', mimeType: 'image/png', size: 1 };
   it.each([
-    ['refused', { kind: 'refused', text: 'Not sent: Room access denied', reason: 'Room access denied' }, 'My message\nTyped since'],
-    ['waiting to retry', { kind: 'offline', text: 'Not sent' }, 'Typed since'],
-  ] as const)('%s', async (_case, state, expectedDraft) => {
-    const draft = {
-      value: 'My message',
-      extras: {},
-      set: (value: string) => { draft.value = value; },
-      captureMessage: () => () => { draft.value = ''; return true; },
-    };
-    const input = { current: draft.value };
+    ['refused', 'text', 'My message\nTyped since'],
+    ['refused', 'attachment', 'My message\nTyped since'],
+    ['waiting to retry', 'text', 'Typed since'],
+    ['waiting to retry', 'attachment', 'Typed since'],
+  ] as const)('%s %s send', async (outcome, kind, expectedDraft) => {
+    const draft = textDraft('My message');
+    const refused = outcome === 'refused';
+    const state = refused
+      ? { kind: 'refused', text: 'Not sent: Room access denied', reason: 'Room access denied' }
+      : { kind: 'offline', text: 'Not sent' };
+    let view!: ReturnType<typeof sendInput>;
     const outbox = {
       enqueue: vi.fn(async () => undefined),
-      // The outbox marks the row Not sent, then answers with no receipt.
-      send: vi.fn(async () => { draft.set('Typed since'); input.current = draft.value; return undefined; }),
+      // The person types again; then the outbox marks the row Not sent and answers with no receipt.
+      send: vi.fn(async () => { draft.set('Typed since'); view.input.current = draft.value; return undefined; }),
       get: () => ({ event: { id: 'signed' } }),
       state: () => state,
     };
-    const no = () => undefined;
-    const args = {
-      composerDraft: draft, activeComposerDraftRef: { current: draft }, inputTextRef: input,
-      composerRef: { current: null }, composerInputRevisionRef: { current: 0 },
-      setComposerInputRevision: no, setComposerHeight: no, setInputSelection: no,
-      selectedAgentMentionsRef: { current: new Map() }, selectedMentionsRef: { current: new Map() },
-      sendInFlightRef: { current: false }, pendingAttachmentsRef: { current: [] },
-      attachmentUploader: { state: () => undefined, hold: () => no, uploadAll: vi.fn() },
-      replyTarget: null, replacePendingAttachments: no, setReplyTarget: no, setSending: no,
-      acknowledgeReadMark: no, activeCommunityId: null, applyPendingAgentCommands: no, applyRoomMessageResult: no,
-      captureUntaggedSend: () => no, decodedId: 'room', desktopExperience: false, githubScope: null,
-      isArchived: false, isCorner: false, isDirectMessage: true, isFocused: () => false,
-      outbox: { current: () => outbox }, roomRepoAccessIssue: null, roomRepoCandidates: [],
-      roomRepository: null, roomRepositoryResolved: false, roomSurface: null, setCornerOpenRepoPrompt: no,
-      setSessionTransport: no, transport: { composeMessage: async () => ({ id: 'signed', created_at: 1 }) },
-      userPubkey: 'viewer', activeAgentTurn: null, addMessages: vi.fn(), landAtOwnSend: no,
-      removeOptimistic: no, roomAgents: [], roomParticipants: [], setPendingAck: no, setReceivedSteer: no,
-    };
-    const result = await sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as SendChatMessageInput);
-    expect(result).toBe(state.kind !== 'refused');
+    view = sendInput(draft, outbox, kind === 'attachment' ? { pendingAttachmentsRef: { current: [file] } } : {});
+    if (kind === 'attachment') view.attachments.current = [file];
+    const result = await view.send();
+    expect(result).toBe(!refused);
     // A refused message returns ahead of anything typed since; a waiting one stays on its row only.
     expect(draft.value).toBe(expectedDraft);
-    expect(input.current).toBe(expectedDraft);
+    expect(view.input.current).toBe(expectedDraft);
+    expect(view.attachments.current).toEqual(kind === 'attachment' && refused ? [file] : []);
+  });
+});
+
+describe('first send in a thread still being created', () => {
+  it('consumes the sent text from the thread that opened while it was signing, keeping newer typing', async () => {
+    const pendingDraft = textDraft('First message');
+    attempt.draft = 'First message';
+    const outbox = {
+      enqueue: vi.fn(async () => undefined),
+      send: vi.fn(async () => ({ message: { id: 'signed' } })),
+      get: () => undefined,
+      state: () => undefined,
+    };
+    const view = sendInput(pendingDraft, outbox, { decodedId: 'pending-thread:attempt' });
+    const sending = view.send();
+    await Promise.resolve();
+    // The thread binds: its composer inherits the pending draft, and the person keeps typing.
+    const threadDraft = textDraft('First message\nand more');
+    (view.args.activeComposerDraftRef as { current: Draft }).current = threadDraft;
+    attempt.draft = 'First message\nand more';
+    attempt.wait!('thread-1');
+    expect(await sending).toBe(true);
+    expect(threadDraft.value).toBe('and more');
+    expect(view.input.current).toBe('and more');
+    expect(attempt.draft).toBe('and more');
   });
 });

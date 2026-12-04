@@ -167,7 +167,7 @@ it('COMPOSER-ATTACH-1 puts text, files and reply target back when the upload fai
   } finally { unmount(); }
 });
 
-it('COMPOSER-ATTACH-1 keeps text typed during the upload when it fails', async () => {
+it('COMPOSER-ATTACH-1 restores the caption ahead of text typed during the upload when it fails', async () => {
   let fail!: (error: Error) => void;
   const { view, draft, unmount } = mount(fakeUploader(() => new Promise<object[]>((_resolve, reject) => { fail = reject; })));
   try {
@@ -178,8 +178,8 @@ it('COMPOSER-ATTACH-1 keeps text typed during the upload when it fails', async (
     view.input.current = 'something new';
     await act(async () => { fail(new Error('upload failed')); await pending; });
     expect(view.messages).toEqual([]);
-    expect(draft.value).toBe('something new');
-    expect(view.input.current).toBe('something new');
+    expect(draft.value).toBe('Look at this\nsomething new');
+    expect(view.input.current).toBe('Look at this\nsomething new');
     expect(view.attachments).toEqual([picked]);
     expect(view.replyTarget).toBe(reply);
   } finally { unmount(); }
