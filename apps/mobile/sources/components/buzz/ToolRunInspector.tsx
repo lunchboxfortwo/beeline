@@ -1,15 +1,19 @@
 import equal from 'fast-deep-equal';
+import { ArrowLeft } from 'lucide-react-native';
 import React, { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 import { ScrollView, XStack, YStack } from 'tamagui';
-import { Btn, SheetFrame, SheetRow, T } from '@/ui/grammar';
+import { Btn, Glyph, SheetFrame, T, TYPE_PRESETS, useTextSize } from '@/ui/grammar';
+import { middleTruncate } from '@/buzz/tool-call-row';
 import { TranscriptRowIdentity, useTranscriptRowState } from '@/buzz/transcript-row-identity';
+import { CloseButton } from './CloseGlyph';
 
 export type InspectorItem = {
   id: string;
   label: string;
   children?: InspectorItem[];
   body?: React.ReactNode;
-  row?: (open: () => void) => React.ReactNode;
+  row: (open: () => void, divider: boolean) => React.ReactNode;
 };
 type InspectorList = {
   title: string;
@@ -104,63 +108,74 @@ export function useRunInspector(build: () => InspectorList, id: string, revision
   };
 }
 
+function fitWebTitle(title: string, width: number, font: string): string {
+  const canvas = typeof document === 'undefined' ? undefined : document.createElement('canvas').getContext('2d');
+  if (!canvas) return title;
+  canvas.font = font;
+  if (canvas.measureText(title).width <= width) return title;
+  let fits = 1;
+  let exceeds = title.length;
+  while (fits + 1 < exceeds) {
+    const limit = Math.floor((fits + exceeds) / 2);
+    if (canvas.measureText(middleTruncate(title, limit)).width <= width) fits = limit;
+    else exceeds = limit;
+  }
+  return fits > 1 ? middleTruncate(title, fits) : '…';
+}
+
 export function ToolRunInspector({ selection, phone, onClose }: {
   selection: ActivitySelection; phone?: boolean; onClose: () => void;
 }) {
   const list = useSyncExternalStore(selection.source.subscribe, selection.source.read);
   const [navigation, navigate] = useState({ selection, path: selection.path });
+  const [titleWidth, setTitleWidth] = useState(0);
+  const titleType = TYPE_PRESETS[useTextSize()].title;
   const path = selection === navigation.selection ? navigation.path : selection.path;
   const setPath = (path: string[]) => {
     selection.source.focus(path);
     navigate({ selection, path });
   };
-  const crumbs: InspectorItem[] = [];
+  const visiblePath: string[] = [];
   let items = list.items;
-  let siblings = items;
+  let current: InspectorItem | undefined;
   for (const id of path) {
     const item = items.find(child => child.id === id);
     if (!item) break;
-    crumbs.push(item);
-    siblings = items;
+    visiblePath.push(id);
+    current = item;
     items = item.children ?? [];
   }
-  const visiblePath = crumbs.map(item => item.id);
-  const current = crumbs.at(-1);
-  const parent = visiblePath.slice(0, -1);
-  const back = current ? () => setPath(parent) : onClose;
-  const index = current ? siblings.indexOf(current) : -1;
-  const title = current?.label ?? list.title;
+  const back = current ? () => setPath(visiblePath.slice(0, -1)) : onClose;
+  const title = (current?.label ?? list.title).replace(/\s+/g, ' ').trim();
+  const singleLine = Boolean(current) || !phone;
+  const webSingleLine = Platform.OS === 'web' && singleLine;
+  // React Native Web only draws tail ellipses. Measure the same title font for middle truncation.
+  const visibleTitle = useMemo(() => webSingleLine && titleWidth > 0
+    ? fitWebTitle(title, titleWidth, `${titleType.size}px ${titleType.face}`)
+    : title, [webSingleLine, titleWidth, titleType, title]);
+  const heading = <T v="title" numberOfLines={singleLine ? 1 : undefined}
+    ellipsizeMode={singleLine ? 'middle' : undefined} accessibilityLabel={title}
+    testID="activity-inspector-title"
+    onLayout={webSingleLine ? event => setTitleWidth(event.nativeEvent.layout.width) : undefined}>
+    {visibleTitle}
+  </T>;
   const content = <>
-    <XStack flexWrap="wrap" alignItems="center" justifyContent="space-between" borderBottomWidth={1} borderColor="stroke">
-      <XStack flexWrap="wrap" alignItems="center" flexShrink={1} minWidth={0}>
-        {[list.title, ...crumbs.map(item => item.label)].map((label, depth) =>
-          depth === crumbs.length ? <T key={depth} v="metaStrong" numberOfLines={1} flexShrink={1}>{label}</T> :
-            <Btn key={depth} kind="quiet" label={label} onPress={() => setPath(path.slice(0, depth))}>
-              <T v="meta" numberOfLines={1}>{label} /</T>
-            </Btn>)}
-      </XStack>
-      {current ? <XStack alignItems="center">
-        <Btn kind="quiet" label="Previous sibling" disabled={index === 0}
-          onPress={() => setPath([...parent, siblings[index - 1]!.id])}><T v="meta">‹ Prev</T></Btn>
-        <T v="code" color="secondary">{index + 1} / {siblings.length}</T>
-        <Btn kind="quiet" label="Next sibling" disabled={index === siblings.length - 1}
-          onPress={() => setPath([...parent, siblings[index + 1]!.id])}><T v="meta">Next ›</T></Btn>
-      </XStack> : null}
-    </XStack>
     {current?.body ? <CloseActivityInspector.Provider key={`${selection.source.id}/${current.id}`} value={onClose}>{current.body}</CloseActivityInspector.Provider> :
       <ScrollView key={current?.id ?? 'root'} nestedScrollEnabled flexShrink={1} testID="activity-inspector-list">
-        {items.map(item => {
-          const open = () => setPath([...visiblePath, item.id]);
-          return <React.Fragment key={item.id}>{item.row ? item.row(open) :
-            <SheetRow label={item.label} onPress={open} chevron />}</React.Fragment>;
-        })}
+        {items.map((item, index) => <React.Fragment key={item.id}>
+          {item.row(() => setPath([...visiblePath, item.id]), index > 0)}
+        </React.Fragment>)}
         {!current ? list.footer : null}
       </ScrollView>}
   </>;
-  if (phone) return <SheetFrame open bodyOwnsScroll title={title} close={back} back={current ? back : undefined}
+  if (phone) return <SheetFrame open bodyOwnsScroll title={title} heading={heading} close={back} back={current ? back : undefined}
     testID="activity-inspector">{content}</SheetFrame>;
   return <YStack flex={1} minHeight={0} minWidth={0} padding="4" gap="2">
-    <XStack alignItems="center" justifyContent="space-between"><T v="heading" flex={1} numberOfLines={1}>{title}</T><Btn kind="quiet" label="Close inspector" onPress={onClose}>Close</Btn></XStack>
+    <XStack alignItems="center" gap="2">
+      {current ? <Btn kind="icon" label="Back" onPress={back}><Glyph icon={ArrowLeft} /></Btn> : null}
+      <YStack flex={1} minWidth={0}>{heading}</YStack>
+      <CloseButton accessibilityLabel="Close inspector" onPress={onClose} />
+    </XStack>
     {content}
   </YStack>;
 }

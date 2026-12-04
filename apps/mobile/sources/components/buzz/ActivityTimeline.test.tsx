@@ -192,22 +192,19 @@ describe('one-line tool ledger', () => {
     expect(pressable.props.onPress).toBeTypeOf('function');
     act(() => pressable.props.onPress());
     expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toBe(
-      'Completed',
-    );
-    expect(renderedText(renderer)).toContain(
-      'Adapter reported completion without an exit code or captured text.',
+      'No exit code or output was sent',
     );
   });
 
-  it('names failed steps in monochrome bold ink and omits settled verdict glyphs', () => {
+  it('names failed steps in the theme accent and omits settled verdict glyphs', () => {
     const renderer = render(<ActivityTimeline active={false} items={TOOLS} />);
     expandRun(renderer, 'read');
     expect(renderedText(renderer)).toContain('Failed');
     expect(renderedText(renderer)).not.toContain('✗');
     expect(renderedText(renderer)).not.toContain('✓');
     const failed = renderer.root.findAllByType('Text').find((node: any) => node.props.children === 'Failed');
-    expect(failed.props.color).toBe('ink');
-    expect(failed.props.fontFamily).toBe('SpaceGrotesk-SemiBold');
+    expect(failed.props.color).toBe('needsYou');
+    expect(failed.props.fontFamily).toBe('SpaceGrotesk-Regular');
   });
 
   it('the live turn’s running step shows the Running verb and no row spinner (single-turn-progress-1)', () => {
@@ -382,15 +379,24 @@ describe('grouping consecutive steps', () => {
     act(() => renderer.root.findByProps({ testID: 'activity-inspector-modal' }).props.onRequestClose());
     expect(hostNodes(renderer, /^tool-ledger-line-/)).toHaveLength(0);
 
-    const longRenderer = render(
-      <ActivityTimeline
-        active={false}
-        items={[call('a'), call('b'), call('c'), call('d'), call('e'), call('f')]}
-      />,
-    );
-    act(() => longRenderer.root.findByProps({ testID: 'tool-run-group-a' }).props.onPress());
+    const steps = Array.from({ length: 53 }, (_, index) => ({
+      ...call(`step-${index}`), output: 'Test output',
+    }));
+    const longRenderer = render(<ActivityTimeline active={false} items={steps} />);
+    const trigger = longRenderer.root.findByProps({ testID: 'tool-run-group-step-0' });
+    act(() => trigger.props.onPress());
+    const title = longRenderer.root.findByProps({ testID: 'activity-inspector-title' });
+    expect(title.props.children).toBe(trigger.props.accessibilityLabel.replace(', open steps', ''));
     expect(longRenderer.root.findByProps({ testID: 'activity-inspector-list' }).props.nestedScrollEnabled).toBe(true);
-    expect(hostNodes(longRenderer, /^tool-ledger-line-/)).toHaveLength(6);
+    const rows = hostNodes(longRenderer, /^tool-ledger-line-/);
+    expect(rows).toHaveLength(53);
+    expect(rows[0].findByProps({ accessibilityRole: 'button' }).props.borderTopWidth).toBe(0);
+    expect(rows[1].findByProps({ accessibilityRole: 'button' }).props.borderTopWidth).toBe(1);
+    act(() => rows[0].findByProps({ accessibilityRole: 'button' }).props.onPress());
+    expect(longRenderer.root.findByProps({ testID: 'activity-inspector-title' }).props).toMatchObject({
+      children: 'step-0', numberOfLines: 1, ellipsizeMode: 'middle',
+    });
+    expect(renderedText(longRenderer)).not.toMatch(/Turn ·|Previous sibling|Next sibling|‹ Prev|Next ›/);
   });
 
   it('thought timing does not change tool grouping', () => {
@@ -508,7 +514,7 @@ describe('the output sheet', () => {
       act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-empty' }).props.onPress());
       expect(renderer.root.findByType(ToolOutputBody).props.subtitle).toBe(status === 'failed' ? output : "at lunchbox's request");
       expect(renderer.root.findAllByProps({ testID: 'tool-output-copy' })).toHaveLength(0);
-      expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toBe(output ?? 'Completed');
+      expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toBe(output ?? 'No output captured for this step.');
     },
   );
 
@@ -919,40 +925,6 @@ describe('folded historical transcripts', () => {
   });
 });
 
-
-it('keeps MCP machine labels without duplicating or recasing the tool name', () => {
-  const renderer = render(<TurnStepsLine items={[{
-    kind: 'tool', id: 'mcp-read', title: 'mcp__filesystem__read_file',
-    input: 'example.ts', status: 'completed', output: 'contents',
-  }]} />);
-  expandRun(renderer, 'mcp-read');
-  const row = hostNodes(renderer, /^tool-ledger-line-mcp-read$/)[0];
-  const texts = row.findAll((node: any) => node.type === 'Text')
-    .map((node: any) => node.props.children).filter((value: unknown) => typeof value === 'string');
-  expect(texts).toContain('read_file example.ts');
-  expect(texts).not.toContain('Read_file');
-  expect(texts.filter((text: string) => text.includes('read_file'))).toHaveLength(1);
-});
-
-
-it('retains uniform monochrome ink Failed with no duplicate cross for a failed named MCP tool', () => {
-  const renderer = render(<TurnStepsLine items={[{
-    kind: 'tool', id: 'mcp-failure', title: 'mcp__example__read_file',
-    command: 'mcp__example__read_file example.ts', input: 'example.ts',
-    output: 'permission denied', status: 'failed',
-  }]} />);
-  expandRun(renderer, 'mcp-failure');
-  const row = hostNodes(renderer, /^tool-ledger-line-mcp-failure$/)[0];
-  const texts = row.findAll((node: any) => node.type === 'Text');
-  expect(texts.map((node: any) => node.props.children)).toContain('read_file example.ts');
-  const failed = texts.find((node: any) => node.props.children === 'Failed');
-  expect(failed).toBeDefined();
-  expect(failed.props.color).toBe('ink');
-  expect(renderedText(renderer)).not.toContain('✗');
-  expect(texts.map((node: any) => node.props.children)).not.toContain('Read_file');
-});
-
-
 it.each([ActivityTimeline, TurnStepsLine].flatMap(Component => [
   [Component, 'completed', 'x'.repeat(32768)],
   [Component, 'failed', 'permission denied'],
@@ -981,7 +953,7 @@ it.each([ActivityTimeline, TurnStepsLine].flatMap(Component => [
 });
 
 
-it.each([ActivityTimeline, TurnStepsLine])('shows a requested failed tool reason in the sheet and folds command under Raw (%s)', (Component) => {
+it.each([ActivityTimeline, TurnStepsLine])('shows a requested failed tool reason and visible command in the sheet (%s)', (Component) => {
   const renderer = render(<Component items={[{
     kind: 'tool', id: 'requested-failure', title: 'Bash', toolKind: 'execute',
     command: 'pnpm fast-gate', status: 'failed', output: 'sh: 1: pnpm: not found',
@@ -994,7 +966,6 @@ it.each([ActivityTimeline, TurnStepsLine])('shows a requested failed tool reason
   act(() => rowPress.props.onPress());
   expect(renderer.root.findByType(ToolOutputBody).props.subtitle).toBe('command not found: pnpm');
   expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toContain('pnpm: not found');
-  expect(renderer.root.findAllByProps({ testID: 'tool-output-command' })).toHaveLength(0);
-  act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
   expect(renderer.root.findByProps({ testID: 'tool-output-command' })).toBeTruthy();
+  expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
 });

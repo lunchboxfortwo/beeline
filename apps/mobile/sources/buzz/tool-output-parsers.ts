@@ -1,5 +1,6 @@
 import { sanitizeIdsInText, type ToolIdentityLookup } from './tool-identity-lookup';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
+import { mcpArgs, normalizedServer, parseMcpTool } from './tool-call-classify';
 
 const OSC_ESCAPE = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
 const CSI_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/g;
@@ -563,9 +564,26 @@ export function parseInputObject(input: string | null | undefined): Record<strin
   }
 }
 
-export function queryChips(inputObj: Record<string, unknown> | undefined): string[] | undefined {
-  const rawQuery = typeof inputObj?.query === 'string' ? inputObj.query.trim() : undefined;
-  if (!rawQuery) return undefined;
-  const parts = rawQuery.split(/\s+/).filter(Boolean).slice(0, 8);
-  return parts.length ? parts : undefined;
+export function hasSentMessageBody(input: string | undefined): boolean {
+  const parsed = parseInputObject(input);
+  return (
+    typeof parsed?.text === 'string' &&
+    parsed.text.trim().length > 0 &&
+    (typeof parsed.address === 'string' ||
+      typeof parsed.recipient === 'string' ||
+      typeof parsed.type === 'string')
+  );
+}
+
+/** The stored argv of Beeline's grant tool, used by the detail sheet. */
+export function parseGrantedCommand(title: string, command?: string, input?: string): string | undefined {
+  if (!input) return undefined;
+  const call = parseMcpTool(title, command, input);
+  if (!call || normalizedServer(call.server) !== 'beeline-agent' || call.tool.toLowerCase() !== 'run_granted_command') {
+    return undefined;
+  }
+  const argv = mcpArgs(input)?.argv;
+  return Array.isArray(argv) && argv.every(part => typeof part === 'string')
+    ? argv.join(' ').trim() || undefined
+    : undefined;
 }

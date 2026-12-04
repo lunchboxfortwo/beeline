@@ -1,12 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { ScrollView, XStack, YStack } from 'tamagui';
-import { Check, Copy as CopyIcon, Maximize2 } from 'lucide-react-native';
 import {
-  Btn,
   CodeLineSlot,
-  Glyph,
-  HEIGHT,
   T,
   codeSlotColumns,
   useCodeLineHeight,
@@ -15,15 +11,14 @@ import {
 import { tokenizeCode, type HighlightToken, type TokenizedLine } from '@/buzz/syntax-highlight';
 import {
   MAX_HIGHLIGHTED_CODE_CHARS,
+  diffActionVerb,
   wrapMonospaceSpans,
-  type CodeArgumentRow,
   type IntralineSegment,
   type SheetCodeBlock,
   type SheetDiffFile,
   type SheetDiffLine,
   type StyledCodeSpan,
 } from '@/buzz/code-viewer-model';
-import { LedgerDisclosure } from './LedgerDisclosure';
 
 function tokenizedToSpans(
   tokens: TokenizedLine | undefined,
@@ -111,98 +106,19 @@ function diffLineNumberWidth(maxLine: number): number {
   return 44;
 }
 
-/** Compact header for code-read and diff sheets: filename, diff stat, quiet mono subtitle, Copy + Expand. */
-export function CodeSheetHeader({
-  filename,
-  subtitle,
-  addedCount,
-  removedCount,
-  copied,
-  copyLabel,
-  canCopy,
-  desktop = false,
-  onCopy,
-  onExpand,
-}: {
-  filename: string;
-  subtitle?: string;
-  addedCount?: number;
-  removedCount?: number;
-  copied: boolean;
-  copyLabel: string;
-  canCopy: boolean;
-  desktop?: boolean;
-  onCopy: () => void;
-  onExpand: () => void;
-}) {
-  const showDiffStat =
-    typeof addedCount === 'number' &&
-    typeof removedCount === 'number' &&
-    (addedCount > 0 || removedCount > 0);
-  return (
-    <XStack
-      alignItems="center"
-      justifyContent="space-between"
-      gap="2"
-      paddingLeft="4"
-      paddingRight="2"
-      paddingTop={desktop ? '3' : '0.5'}
-      paddingBottom="2"
-      testID="tool-code-header"
-    >
-      <YStack flex={1} minWidth={0} gap="0.5">
-        <XStack alignItems="baseline" gap="2" minWidth={0}>
-          <T v="heading" numberOfLines={1} flexShrink={1} testID="tool-code-filename">
-            {filename}
-          </T>
-          {showDiffStat ? (
-            <XStack gap="1" flexShrink={0} testID="tool-diff-stat">
-              <T v="code" color="added">{`+${addedCount}`}</T>
-              <T v="code" color="removed">{`−${removedCount}`}</T>
-            </XStack>
-          ) : null}
-        </XStack>
-        {subtitle ? (
-          <T v="code" color="secondary" numberOfLines={1} testID="tool-code-subtitle">
-            {subtitle}
-          </T>
-        ) : null}
-      </YStack>
-      <XStack alignItems="center" flexShrink={0}>
-        {canCopy ? (
-          <Btn
-            kind="icon"
-            label={copied ? 'Copied' : copyLabel}
-            onPress={onCopy}
-            testID="tool-output-copy"
-          >
-            <Glyph icon={copied ? Check : CopyIcon} size={18} accent={copied} />
-          </Btn>
-        ) : null}
-        <Btn
-          kind="icon"
-          label="Open full-screen reader"
-          onPress={onExpand}
-          testID="tool-output-expand"
-        >
-          <Glyph icon={Maximize2} size={18} />
-        </Btn>
-      </XStack>
-    </XStack>
-  );
-}
-
 /** Edge-to-edge code well with tabular line-number gutter, Two Inks highlighting, and Wrap/Scroll modes. */
 export function ToolCodeWell({
   block,
   wrap = true,
   topBorder = true,
+  inSheet = false,
   focusRange,
   testID = 'tool-output-code',
 }: {
   block: SheetCodeBlock;
   wrap?: boolean;
   topBorder?: boolean;
+  inSheet?: boolean;
   focusRange?: { start: number; end: number };
   testID?: string;
 }) {
@@ -211,18 +127,18 @@ export function ToolCodeWell({
   const { width: windowWidth, fontScale = 1 } = useWindowDimensions();
   const [wellWidth, setWellWidth] = useState(0);
   const isNative = typeof document === 'undefined';
-  const maxLine = block.lines.at(-1)?.line ?? 1;
+  const maxLine = block.lines.reduce((last, line) => line.line ?? last, 1);
   const gutterWidth = codeGutterWidth(maxLine);
   const slotWidth = Math.max(160, (wellWidth > 0 ? wellWidth : windowWidth) - gutterWidth);
 
   const tokenizedLines = useMemo(() => {
-    const joined = block.lines.map((l) => l.content).join('\n');
+    const joined = block.lines.map(line => line.line === null ? '' : line.content).join('\n');
     if (!joined || joined.length > MAX_HIGHLIGHTED_CODE_CHARS) return null;
     return tokenizeCode(joined, block.language);
   }, [block.lines, block.language]);
 
-  const isFocused = (lineNum: number) =>
-    Boolean(focusRange && lineNum >= focusRange.start && lineNum <= focusRange.end);
+  const isFocused = (lineNum: number | null) =>
+    Boolean(lineNum !== null && focusRange && lineNum >= focusRange.start && lineNum <= focusRange.end);
 
   if (!wrap) {
     return (
@@ -264,7 +180,7 @@ export function ToolCodeWell({
                     userSelect="none"
                     numberOfLines={1}
                   >
-                    {String(line.line)}
+                    {line.line === null ? null : String(line.line)}
                   </T>
                 </YStack>
               );
@@ -281,8 +197,8 @@ export function ToolCodeWell({
               {block.lines.map((line, index) => (
                 <XStack key={`${line.line}-${index}`} height={lineHeight} alignItems="center">
                   <CodeLineSlot indent={line.indent} wrap={false}>
-                    <T v="code" color="ink" userSelect="text" numberOfLines={1}>
-                      {renderTokenizedContent(tokenizedLines?.[index], line.content)}
+                    <T v="code" color={line.line === null ? 'secondary' : 'ink'} userSelect="text" numberOfLines={1}>
+                      {line.line === null ? line.content : renderTokenizedContent(tokenizedLines?.[index], line.content)}
                     </T>
                   </CodeLineSlot>
                 </XStack>
@@ -298,8 +214,10 @@ export function ToolCodeWell({
     <YStack
       width="100%"
       backgroundColor="codeWell"
-      borderTopWidth={topBorder ? 1 : 0}
-      borderBottomWidth={1}
+      borderTopWidth={topBorder && !inSheet ? 1 : 0}
+      borderBottomWidth={inSheet ? 0 : 1}
+      borderRadius={inSheet ? 'lg' : undefined}
+      overflow={inSheet ? 'hidden' : undefined}
       borderColor="stroke"
       paddingVertical="1"
       onLayout={
@@ -313,6 +231,7 @@ export function ToolCodeWell({
       testID={testID}
     >
       {block.lines.map((line, index) => {
+        const omission = line.line === null;
         const focus = isFocused(line.line);
         const lineTokens = tokenizedLines?.[index];
         return (
@@ -342,7 +261,7 @@ export function ToolCodeWell({
                 userSelect="none"
                 numberOfLines={1}
               >
-                {String(line.line)}
+                {omission ? null : String(line.line)}
               </T>
             </YStack>
             <CodeLineSlot
@@ -350,7 +269,7 @@ export function ToolCodeWell({
               wrap
               fontScale={fontScale}
               wrappedRows={
-                isNative
+                isNative && !omission
                   ? wrapMonospaceSpans(
                       tokenizedToSpans(lineTokens, line.content),
                       codeSlotColumns(slotWidth, line.indent, textSize, fontScale),
@@ -365,11 +284,11 @@ export function ToolCodeWell({
                   : undefined
               }
             >
-              {isNative ? null : (
-                <T v="code" color="ink" userSelect="text">
-                  {renderTokenizedContent(lineTokens, line.content)}
+              {!isNative || omission ? (
+                <T v="code" color={omission ? 'secondary' : 'ink'} userSelect="text">
+                  {omission ? line.content : renderTokenizedContent(lineTokens, line.content)}
                 </T>
-              )}
+              ) : null}
             </CodeLineSlot>
           </XStack>
         );
@@ -405,10 +324,12 @@ function DiffFileSection({
   file,
   wrap,
   showHeader,
+  inSheet,
 }: {
   file: SheetDiffFile;
   wrap: boolean;
   showHeader: boolean;
+  inSheet: boolean;
 }) {
   const lineHeight = useCodeLineHeight();
   const textSize = useTextSize();
@@ -468,16 +389,16 @@ function DiffFileSection({
           alignItems="center"
           justifyContent="space-between"
           gap="2"
-          paddingHorizontal="3"
+          paddingHorizontal={inSheet ? undefined : '3'}
           paddingVertical="1"
-          backgroundColor="highlight"
-          borderBottomWidth={1}
+          backgroundColor={inSheet ? undefined : 'highlight'}
+          borderBottomWidth={inSheet ? 0 : 1}
           borderColor="stroke"
         >
           <XStack alignItems="center" gap="2" flex={1} minWidth={0}>
-            {file.status ? (
-              <T v="metaStrong" color="ink" flexShrink={0}>
-                {file.status}
+            {file.status || inSheet ? (
+              <T v={inSheet ? 'meta' : 'metaStrong'} color={inSheet ? 'secondary' : 'ink'} flexShrink={0}>
+                {inSheet ? diffActionVerb(file.status) : file.status}
               </T>
             ) : null}
             <T v="code" color="secondary" flex={1} minWidth={0} numberOfLines={1}>
@@ -487,12 +408,13 @@ function DiffFileSection({
           <XStack alignItems="center" gap="1" flexShrink={0}>
             <T v="code" color="added">{`+${file.addedCount}`}</T>
             <T v="code" color="removed">{`−${file.removedCount}`}</T>
-            {file.truncated ? <T v="code" color="secondary">partial</T> : null}
+            {file.truncated ? <T v={inSheet ? 'meta' : 'code'} color="secondary">partial</T> : null}
           </XStack>
         </XStack>
       ) : null}
 
-      {sections.map((section, sectionIndex) => (
+      <YStack backgroundColor={inSheet ? 'codeWell' : undefined} borderRadius={inSheet ? 'lg' : undefined}
+        overflow={inSheet ? 'hidden' : undefined}>{sections.map((section, sectionIndex) => (
         <YStack key={sectionIndex} width="100%">
           {section.hunk ? (
             <XStack
@@ -501,9 +423,9 @@ function DiffFileSection({
               gap="2"
               paddingHorizontal="3"
               paddingVertical="1"
-              backgroundColor="highlight"
-              borderTopWidth={sectionIndex > 0 ? 1 : 0}
-              borderBottomWidth={1}
+              backgroundColor={inSheet ? undefined : 'highlight'}
+              borderTopWidth={!inSheet && sectionIndex > 0 ? 1 : 0}
+              borderBottomWidth={inSheet ? 0 : 1}
               borderColor="stroke"
               testID={`diff-hunk-${sectionIndex}`}
             >
@@ -812,7 +734,7 @@ function DiffFileSection({
             </XStack>
           )}
         </YStack>
-      ))}
+      ))}</YStack>
     </YStack>
   );
 }
@@ -823,22 +745,25 @@ export function ToolDiffWell({
   wrap = true,
   topBorder = true,
   showFileHeaders = false,
+  inSheet = false,
   testID = 'tool-output-diff',
 }: {
   files: readonly SheetDiffFile[];
   wrap?: boolean;
   topBorder?: boolean;
   showFileHeaders?: boolean;
+  inSheet?: boolean;
   testID?: string;
 }) {
   return (
     <YStack
       width="100%"
-      backgroundColor="codeWell"
-      borderTopWidth={topBorder ? 1 : 0}
-      borderBottomWidth={1}
+      backgroundColor={inSheet ? undefined : 'codeWell'}
+      borderTopWidth={topBorder && !inSheet ? 1 : 0}
+      borderBottomWidth={inSheet ? 0 : 1}
       borderColor="stroke"
-      paddingBottom="1"
+      gap={inSheet ? '2' : undefined}
+      paddingBottom={inSheet ? undefined : '1'}
       testID={testID}
     >
       {files.map((file, index) => (
@@ -847,142 +772,9 @@ export function ToolDiffWell({
           file={file}
           wrap={wrap}
           showHeader={showFileHeaders || files.length > 1}
+          inSheet={inSheet}
         />
       ))}
     </YStack>
-  );
-}
-
-/** Subtle range-status bar under scrollable code wells so scroll boundaries stay crisp. */
-export function CodeRangeBar({
-  startLine,
-  endLine,
-  lineCount,
-  truncated,
-}: {
-  startLine?: number;
-  endLine?: number;
-  lineCount: number;
-  truncated?: boolean;
-}) {
-  if (lineCount <= 16) return null;
-  const leftLabel =
-    startLine && endLine
-      ? `Lines ${startLine}–${endLine}`
-      : `${lineCount} lines`;
-  const rightLabel = truncated ? 'Bounded excerpt' : `${lineCount} lines`;
-  return (
-    <XStack
-      justifyContent="space-between"
-      alignItems="center"
-      paddingHorizontal="4"
-      paddingVertical="1"
-      backgroundColor="codeGutter"
-      borderBottomWidth={1}
-      borderColor="stroke"
-      testID="tool-code-range-bar"
-    >
-      <T v="code" color="secondary">{leftLabel}</T>
-      <T v="code" color="secondary">{rightLabel}</T>
-    </XStack>
-  );
-}
-
-/** Collapsible Arguments key-value panel for file-read sheets (long file paths stacked cleanly). */
-export function CodeArgumentsPanel({
-  rows,
-  command,
-}: {
-  rows: readonly CodeArgumentRow[];
-  command?: string;
-}) {
-  return (
-    <YStack
-      paddingHorizontal="4"
-      paddingVertical="2"
-      backgroundColor="codeGutter"
-      borderBottomWidth={1}
-      borderColor="stroke"
-      gap="2"
-      testID="tool-output-raw-panel"
-    >
-      {command ? (
-        <YStack gap="0.5" testID="tool-output-command">
-          <T v="meta" color="secondary">Command</T>
-          <T v="code" color="ink" userSelect="text">{command}</T>
-        </YStack>
-      ) : null}
-      {rows.map((row, index) =>
-        row.stacked ? (
-          <YStack key={`${row.key}-${index}`} gap="0.5">
-            <T v="meta" color="secondary">{row.key}</T>
-            <T v="code" color="ink" userSelect="text">{row.value}</T>
-          </YStack>
-        ) : (
-          <XStack
-            key={`${row.key}-${index}`}
-            justifyContent="space-between"
-            alignItems="baseline"
-            gap="3"
-          >
-            <T v="meta" color="secondary" flexShrink={0}>{row.key}</T>
-            <T
-              v={row.mono ? 'code' : 'metaStrong'}
-              color="ink"
-              textAlign="right"
-              flex={1}
-              minWidth={0}
-              userSelect="text"
-            >
-              {row.value}
-            </T>
-          </XStack>
-        ),
-      )}
-    </YStack>
-  );
-}
-
-/** Compact code/diff sheet footer: Arguments / Raw patch disclosure left, mono inscription right. */
-export function CodeSheetFooter({
-  rawLabel,
-  hasDisclosure,
-  expanded,
-  onToggleDisclosure,
-  inscription,
-}: {
-  rawLabel: string;
-  hasDisclosure: boolean;
-  expanded: boolean;
-  onToggleDisclosure: () => void;
-  inscription: string;
-}) {
-  return (
-    <XStack
-      justifyContent="space-between"
-      alignItems="center"
-      minHeight={HEIGHT.control}
-      paddingHorizontal="4"
-      paddingVertical="1"
-      gap="2"
-      testID="tool-output-footer"
-    >
-      {hasDisclosure ? (
-        <LedgerDisclosure
-          expanded={expanded}
-          onPress={onToggleDisclosure}
-          accessibilityLabel={`${rawLabel}, expandable`}
-          accessibilityState={{ expanded }}
-          rowTestID="tool-output-raw-toggle"
-        >
-          {rawLabel}
-        </LedgerDisclosure>
-      ) : (
-        <YStack />
-      )}
-      <T v="code" color="secondary" flexShrink={0} testID="tool-output-inscription">
-        {inscription}
-      </T>
-    </XStack>
   );
 }

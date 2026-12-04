@@ -148,7 +148,7 @@ describe('Reproduction tool-ledger-32233', () => {
     },
   ];
 
-  it('demotes startup warning, folds consecutive read checks into one expandable Checked row, and puts Raw arguments behind toggle', () => {
+  it('demotes startup warning, folds consecutive read checks into one expandable Checked row, and keeps arguments behind a toggle', () => {
     const renderer = render(<TurnStepsLine items={ITEMS_32233} />);
     const group = renderer.root.findByProps({ testID: 'tool-run-group-boot-warn' });
     expect(group.props.accessibilityLabel).toBe('Checked schedules, open steps');
@@ -157,8 +157,11 @@ describe('Reproduction tool-ledger-32233', () => {
     expandRun(renderer, 'boot-warn');
     const foldRow = renderer.root.findByProps({ testID: 'tool-read-fold-read-fold-read-skill' });
     expect(foldRow).toBeTruthy();
-    expect(renderedText(renderer)).toContain('5 checks');
-    expect(renderedText(renderer)).toContain('Startup note');
+    expect(renderedText(renderer)).not.toContain('5 checks');
+    expect(renderedText(renderer)).toContain('Checked');
+    expect(foldRow.findAllByType('Text').map((node: any) => node.props.fontFamily)).toContain('IBMPlexMono-Regular');
+    const startup = renderer.root.findByProps({ testID: 'tool-ledger-line-boot-warn' });
+    expect(startup.findAllByType('Text').map((node: any) => node.props.children)).toContain('Startup');
     const foldPress = foldRow.findAll((n: any) => n.type === 'XStack' && typeof n.props.onPress === 'function')[0];
     act(() => foldPress.props.onPress());
 
@@ -220,7 +223,7 @@ describe('Reproduction tool-ledger-32233', () => {
     expect(reason.parent.type).toBe('YStack');
   });
 
-  it('keeps multiline mutating commands visible and preserves newlines in ToolOutputSheet Raw panel', () => {
+  it('keeps multiline mutating commands visible and preserves newlines in the visible command box', () => {
     const renderer = render(
       <TurnStepsLine
         items={[
@@ -251,14 +254,33 @@ describe('Reproduction tool-ledger-32233', () => {
     );
     const rowPress = row.findAll((n: any) => n.type === 'XStack' && typeof n.props.onPress === 'function')[0];
     act(() => rowPress.props.onPress());
-    act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
     const commandBlock = renderer.root.findByProps({ testID: 'tool-output-command' });
     expect(commandBlock.findAllByType('Text').map((n: any) => n.props.children)).toContain(
       'ls\nmkdir scratch',
     );
   });
 
-  it('surfaces structured beeline-agent receipts on step rows and renders kv-card plus Receipt in ToolOutputSheet', () => {
+  it('uses stored grant argv in the detail while keeping the existing row label', () => {
+    const renderer = render(<TurnStepsLine items={[{
+      kind: 'tool',
+      id: 'grant',
+      title: 'mcp__beeline_agent__run_granted_command',
+      input: JSON.stringify({ argv: ['npm', 'test', '--', 'smoke'] }),
+      status: 'completed',
+      output: 'ran under grant 15409889-8b00-4e5a-b226-86e4f5d0ba52: exit 0\nSmoke tests passed.',
+    }]} />);
+    expandRun(renderer, 'grant');
+    const row = renderer.root.findByProps({ testID: 'tool-ledger-line-grant' });
+    expect(row.findAllByType('Text').map((node: any) => node.props.children)).toContain('granted command');
+    const press = row.findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0];
+    act(() => press.props.onPress());
+    expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.children).toBe('npm test -- smoke');
+    expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toBe('exit 0\nSmoke tests passed.');
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
+  });
+
+  it('uses the structured receipt as the title and omits the duplicate receipt in the body', () => {
     const receipt = 'Updated "Morning card" · next run Thu (9:00 a.m. ET) · replies to @lunchboxfortwo';
     const renderer = render(
       <TurnStepsLine
@@ -289,16 +311,25 @@ describe('Reproduction tool-ledger-32233', () => {
 
     const rowPress = row.findAll((n: any) => n.type === 'XStack' && typeof n.props.onPress === 'function')[0];
     act(() => rowPress.props.onPress());
-    const receiptBlock = renderer.root.findByProps({ testID: 'tool-output-receipt' });
-    expect(receiptBlock.findAllByType('Text').map((n: any) => n.props.children)).toContain(receipt);
+    expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.accessibilityLabel).toContain(receipt);
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-receipt' })).toHaveLength(0);
     const sheetText = renderedText(renderer);
     expect(sheetText).not.toContain('No output saved');
     expect(sheetText).toContain('lunchboxfortwo');
   });
 
-  it('resolves 32269.jpg handoff names, kills duplicate trigger prose, and opens sent message card', () => {
+  it.each([
+    { receipt: undefined, queued: true },
+    { receipt: 'Queued for review', queued: true },
+    { receipt: undefined, queued: false },
+    { receipt: 'Queued for review', queued: true, blockOnly: true },
+    { receipt: 'Queued for review in #helper-index-flake', queued: true, blockOnly: true, redactPlace: true },
+  ])('Reproduction R3: shows the saved handoff byline ($receipt, queued: $queued, block only: $blockOnly)', ({ receipt, queued, blockOnly, redactPlace }) => {
     const crayonHex = '784c9656dbf5b4ca97f1ffc471981766a88e86ae2c965df213c6bbe1421146f4';
     const threadUuid = 'b71a2a24-3d77-4b74-abb9-d6584d6fa119';
+    const savedReceipt = redactPlace ? receipt?.replace('#helper-index-flake', threadUuid) : receipt;
+    const result = JSON.stringify({ queued, receipt: savedReceipt });
+    const receiptInOutput = receipt && !blockOnly;
     const renderer = render(
       <TurnStepsLine
         lookup={{
@@ -328,20 +359,20 @@ describe('Reproduction tool-ledger-32233', () => {
               address: `${crayonHex}@${threadUuid}`,
               text: 'Write the read-only snapshot to its own file before pushing for Speedy.',
             }),
-            output: JSON.stringify({ queued: true }),
+            ...(blockOnly ? { blocks: [{ kind: 'json', text: result }] } : { output: result }),
           },
         ]}
       />,
     );
     const trigger = renderer.root.findByProps({ testID: 'tool-run-group-handoff-1' });
-    expect(trigger.props.accessibilityLabel).toBe('Sent to @crayon, open steps');
+    expect(trigger.props.accessibilityLabel).toBe(receiptInOutput ? 'Sent message, open steps' : 'Sent to @crayon, open steps');
     expect(renderedText(renderer)).not.toContain('784c96');
     expect(renderedText(renderer)).not.toContain('b71a2a24');
 
     expandRun(renderer, 'handoff-1');
     const openText = renderedText(renderer);
-    expect(openText).toContain('@crayon');
-    expect(openText).toContain('#helper-index-flake');
+    expect(openText).toContain(receiptInOutput ? receipt : '@crayon');
+    if (!receiptInOutput) expect(openText).toContain('#helper-index-flake');
     expect(openText).not.toContain('784c96');
     // Zero accent color tokens on row verbs or @handles
     const handoffColors = renderer.root
@@ -358,7 +389,13 @@ describe('Reproduction tool-ledger-32233', () => {
     act(() => rowPress.props.onPress());
     const card = renderer.root.findByProps({ testID: 'tool-output-sent-message' });
     expect(card).toBeTruthy();
-    expect(renderedText(renderer)).toContain('Ruby → Crayon');
+    if (receiptInOutput) {
+      expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.children).toBe('Sent message to @crayon');
+    }
+    const status = receipt ?? (queued ? 'Sent' : undefined);
+    expect(card.findAllByType('Text').map((node: any) => node.props.children))
+      .toContain(status ? `Ruby to Crayon · ${status}` : 'Ruby to Crayon');
+    expect(renderedText(renderer)).not.toContain(threadUuid);
     expect(renderedText(renderer)).toContain('Write the read-only snapshot to its own file');
   });
 
@@ -430,7 +467,7 @@ describe('Reproduction tool-ledger-32233', () => {
     expect(list.props.borderLeftWidth).toBeUndefined();
     const fold = codeRenderer.root.findByProps({ testID: 'tool-read-fold-read-fold-r1' });
     expect(JSON.stringify(fold.toJSON?.() ?? renderedText(codeRenderer))).toContain(
-      '3 files · ThreadHeader.tsx, ChevronGlyph.tsx +1',
+      'ThreadHeader.tsx, ChevronGlyph.tsx +1',
     );
     const editRow = codeRenderer.root.findByProps({ testID: 'tool-ledger-line-e1' });
     const editColors = editRow.findAllByType('Text').map((n: any) => n.props.color);
@@ -495,4 +532,36 @@ describe('edit and write rows', () => {
     }
     if (output) expect(sheet).toContain(output.split(',')[0]);
   });
+});
+
+it('keeps MCP machine labels without duplicating or recasing the tool name', () => {
+  const renderer = render(<TurnStepsLine items={[{
+    kind: 'tool', id: 'mcp-read', title: 'mcp__filesystem__read_file',
+    input: 'example.ts', status: 'completed', output: 'contents',
+  }]} />);
+  expandRun(renderer, 'mcp-read');
+  const row = renderer.root.findByProps({ testID: 'tool-ledger-line-mcp-read' });
+  const texts = row.findAll((node: any) => node.type === 'Text')
+    .map((node: any) => node.props.children).filter((value: unknown) => typeof value === 'string');
+  expect(texts).toContain('read_file example.ts');
+  expect(texts).not.toContain('Read_file');
+  expect(texts.filter((text: string) => text.includes('read_file'))).toHaveLength(1);
+});
+
+
+it('uses the theme accent for Failed with no duplicate cross for a failed named MCP tool', () => {
+  const renderer = render(<TurnStepsLine items={[{
+    kind: 'tool', id: 'mcp-failure', title: 'mcp__example__read_file',
+    command: 'mcp__example__read_file example.ts', input: 'example.ts',
+    output: 'permission denied', status: 'failed',
+  }]} />);
+  expandRun(renderer, 'mcp-failure');
+  const row = renderer.root.findByProps({ testID: 'tool-ledger-line-mcp-failure' });
+  const texts = row.findAll((node: any) => node.type === 'Text');
+  expect(texts.map((node: any) => node.props.children)).toContain('read_file example.ts');
+  const failed = texts.find((node: any) => node.props.children === 'Failed');
+  expect(failed).toBeDefined();
+  expect(failed.props.color).toBe('needsYou');
+  expect(renderedText(renderer)).not.toContain('✗');
+  expect(texts.map((node: any) => node.props.children)).not.toContain('Read_file');
 });

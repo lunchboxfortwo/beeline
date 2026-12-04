@@ -7,17 +7,13 @@ import { ScrollView, XStack, YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { typeRoles } from '@beeline/design-tokens';
 import type { ToolIdentityLookup } from '@/buzz/tool-identity-lookup';
-import {
-  buildToolSheetPresentation,
-  type SheetCodeBlock,
-  type SheetDiffFile,
-} from '@/buzz/tool-output-format';
+import { buildToolSheetPresentation, type ToolSheetCommand } from '@/buzz/tool-output-format';
 import { HULL_SHEET_INSET, HullActionSheetModal } from './HullActionSheet';
 import { Button } from './Button';
 import { CodeHighlighter } from './CodeHighlighter';
 import { LedgerDisclosure } from './LedgerDisclosure';
 import { ToolCodeSheet } from './ToolCodeSheet';
-import { ToolResultBlock } from './ToolResultBlock';
+import { ToolOutputCodeBox, ToolResultBlock } from './ToolResultBlock';
 
 /** The source line every machine body is written to. */
 const OUTPUT_COLUMNS = 80;
@@ -32,7 +28,7 @@ export type ToolOutputSheetProps = {
   title: string;
   subtitle?: string;
   searchScope?: 'web' | 'code' | 'history' | 'memory' | 'tools';
-  command?: string | null;
+  command?: ToolSheetCommand | null;
   input?: string | null;
   summary?: string | null;
   receipt?: string | null;
@@ -76,12 +72,20 @@ export type ToolOutputSheetProps = {
   testID?: string;
 };
 
-function formatToolInput(input: string | null | undefined): string | undefined {
+function formatToolInput(input: string | null | undefined, command?: string): string | undefined {
   if (!input?.trim()) return undefined;
   const trimmed = input.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
-      return JSON.stringify(JSON.parse(trimmed), null, 2);
+      const parsed: unknown = JSON.parse(trimmed);
+      if (command && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length === 1) {
+        const args = parsed as Record<string, unknown>;
+        const storedCommand = args.command ?? args.cmd;
+        if (typeof storedCommand === 'string' && storedCommand.trim() === command) return undefined;
+        if (Array.isArray(args.argv) && args.argv.every(arg => typeof arg === 'string') &&
+          args.argv.join(' ').trim() === command) return undefined;
+      }
+      return JSON.stringify(parsed, null, 2);
     } catch {
       return trimmed;
     }
@@ -90,14 +94,6 @@ function formatToolInput(input: string | null | undefined): string | undefined {
 }
 
 
-/**
- * Universal 2-zone ACP tool output sheet:
- * - Full wrapping title + honest status/signal/bounded/sanitized badges
- * - Zone 1: ordered universal ACP result blocks (diff, structured JSON, strict matches,
- *   media receipt, resource card, checklist, sent message, caption, mono, or honest completion)
- * - Zone 2: collapsible invocation/raw data, NEVER duplicating plain mono text already shown
- *   in Zone 1, with honest Copy labeling (`Copy excerpt` / `Copy command` / `Copy JSON`).
- */
 export function ToolOutputSheet({ visible, ...props }: ToolOutputSheetProps) {
   return visible ? <ToolOutputBody {...props} /> : null;
 }
@@ -198,7 +194,7 @@ export function ToolOutputBody({
     ],
   );
 
-  const [rawExpanded, setRawExpanded] = useState(Boolean(presentation.autoExpandZone2));
+  const [rawExpanded, setRawExpanded] = useState(false);
 
   useEffect(
     () => () => {
@@ -223,67 +219,57 @@ export function ToolOutputBody({
   const isLoading = detail === 'Loading…';
   const canCopy = Boolean(presentation.canCopy && copyPayload && !outputHidden && !isLoading && !error);
   const highlight = language !== undefined;
-  const shownCommand = !outputHidden && command?.trim() ? command.trim() : undefined;
-  const formattedInput = !outputHidden ? formatToolInput(input) : undefined;
+  const commandText = typeof command === 'string' ? command : command?.grantedCommand;
+  const shownCommand = !outputHidden ? commandText?.trim() || undefined : undefined;
+  const formattedInput = !outputHidden ? formatToolInput(input, shownCommand) : undefined;
   const shownInput =
     formattedInput && (!shownCommand || formattedInput !== shownCommand) ? formattedInput : undefined;
-  // Never duplicate raw mono output or command/arguments in Zone 2 Output.
-  const rawZone2Output =
-    rawOutput?.trim() ||
-    detail?.trim() ||
-    (presentation.rawText &&
-    presentation.rawText !== shownCommand &&
-    presentation.rawText !== shownInput
-      ? presentation.rawText
-      : undefined);
-  const showRawOutputInZone2 = Boolean(!presentation.zone1ShowsMonoVerbatim && rawZone2Output);
-  const hasZone2Content = Boolean(
-    !outputHidden &&
-      !isLoading &&
-      !error &&
-      (shownCommand || shownInput || showRawOutputInZone2),
-  );
+  const singleBlock = !error && !isLoading && !highlight && presentation.blocks.length === 1
+    ? presentation.blocks[0]
+    : undefined;
+  const rawInput = singleBlock?.kind === 'code' ? undefined : shownInput;
+  const rawResult = presentation.rawOutput !== shownCommand && presentation.rawOutput !== input?.trim()
+    ? presentation.rawOutput : undefined;
+  const rawPanel = !outputHidden && !isLoading && !error && (rawInput || rawResult) ? (
+    <YStack gap="2" testID="tool-output-raw-panel">
+      {rawInput ? <YStack gap="1" testID="tool-output-input">
+        <T v="meta" color="secondary">Arguments</T>
+        <ToolOutputCodeBox text={rawInput} />
+      </YStack> : null}
+      {rawResult ? <YStack gap="1" testID="tool-output-raw-output">
+        <T v="meta" color="secondary">Output</T>
+        <ToolOutputCodeBox text={rawResult} />
+      </YStack> : null}
+    </YStack>
+  ) : undefined;
+  const commandBlock = shownCommand ? <YStack testID="tool-output-command">
+    <ToolOutputCodeBox text={shownCommand} />
+  </YStack> : undefined;
+  const toggleRaw = () => setRawExpanded(value => !value);
 
-  const singleCodeBlock: SheetCodeBlock | undefined =
-    !error &&
-    !isLoading &&
-    !highlight &&
-    presentation.blocks.length === 1 &&
-    presentation.blocks[0]?.kind === 'code'
-      ? presentation.blocks[0]
-      : undefined;
-  const singleDiffFiles: readonly SheetDiffFile[] | undefined =
-    !error &&
-    !isLoading &&
-    !highlight &&
-    presentation.blocks.length === 1 &&
-    presentation.blocks[0]?.kind === 'diff'
-      ? presentation.blocks[0].files
-      : undefined;
-
-  if (singleCodeBlock || singleDiffFiles) {
+  if (singleBlock?.kind === 'code' || singleBlock?.kind === 'diff') {
     return (
       <ToolCodeSheet
         embedded={embedded}
-        codeBlock={singleCodeBlock}
-        diffFiles={singleDiffFiles}
+        title={presentation.title}
+        codeBlock={singleBlock.kind === 'code' ? singleBlock : undefined}
+        diffFiles={singleBlock.kind === 'diff' ? singleBlock.files : undefined}
+        filelessPatch={singleBlock.kind === 'diff' && Boolean(singleBlock.filelessPatch)}
         subtitle={presentation.subtitle}
         statusLine={presentation.statusLine}
         statusTone={presentation.statusTone}
-        badges={presentation.badges}
+        outputNote={presentation.outputNote}
         rawLabel={presentation.rawLabel}
+        copyLabel={singleBlock.kind === 'code' ? 'Copy' : presentation.copyLabel}
         copyPayload={copyPayload}
         copied={copied}
         canCopy={canCopy}
         onCopy={copy}
         rawExpanded={rawExpanded}
-        onToggleRaw={() => setRawExpanded((value) => !value)}
-        shownCommand={shownCommand}
-        shownInput={shownInput}
+        onToggleRaw={toggleRaw}
+        commandBlock={commandBlock}
+        rawPanel={rawPanel}
         input={input}
-        showRawOutputInZone2={showRawOutputInZone2}
-        rawZone2Output={rawZone2Output}
-        hasZone2Content={hasZone2Content}
         contentMaxWidth={TOOL_OUTPUT_SHEET_MAX_WIDTH}
         roomId={roomId}
         agentHandle={agentHandle}
@@ -293,152 +279,58 @@ export function ToolOutputBody({
     );
   }
 
+  const failure = presentation.statusTone === 'danger';
+  const outputNote = presentation.outputNote ? <T v="meta" color="secondary" testID="tool-output-note">
+    {presentation.outputNote}
+  </T> : null;
+  const noteAfterOutput = presentation.blocks.at(-1)?.kind === 'kv-card';
   const body = (
     <>
-      <ScrollView
-        nestedScrollEnabled
-        flexGrow={0}
-        flexShrink={1}
+      <ScrollView nestedScrollEnabled flexGrow={0} flexShrink={1}
         maxHeight={Math.max(0, Math.round(windowHeight * 0.82) - 130 - insets.bottom)}
-        testID="tool-output-scroll"
-      >
-        <YStack paddingHorizontal="6" gap="3">
-          {presentation.statusLine || presentation.badges.length > 0 ? (
-            <XStack flexWrap="wrap" alignItems="center" justifyContent="flex-start" gap="2">
-              {presentation.statusLine ? (
-                <T
-                  v={presentation.statusTone === 'danger' ? 'metaStrong' : 'code'}
-                  color={presentation.statusTone === 'danger' ? 'ink' : 'secondary'}
-                  testID="tool-output-status"
-                >
-                  {presentation.statusLine}
-                </T>
-              ) : null}
-              {presentation.badges.map((badge, index) => (
-                <YStack
-                  key={`${badge.label}-${index}`}
-                  paddingHorizontal="2"
-                  paddingVertical="0.5"
-                  borderRadius="sm"
-                  borderWidth={1}
-                  borderColor={badge.tone === 'danger' ? 'ink' : 'strongStroke'}
-                  backgroundColor="raised"
-                  testID={index === 0 ? 'tool-output-badge' : `tool-output-badge-${index}`}
-                >
-                  <T
-                    v={badge.tone === 'danger' ? 'metaStrong' : 'code'}
-                    color={badge.tone === 'danger' ? 'ink' : 'secondary'}
-                  >
-                    {badge.label}
-                  </T>
-                </YStack>
-              ))}
-            </XStack>
-          ) : null}
-          {error ? (
-            <ErrorBanner inline title={error} />
-          ) : highlight ? (
-            <CodeHighlighter code={detail ?? ''} language={language} />
-          ) : isLoading ? (
-            <T v="meta" color="secondary" testID="tool-output-text">
-              Loading…
+        testID="tool-output-scroll">
+        <YStack gap="2">
+          {presentation.subtitle ? <T v="meta" color={failure ? 'needsYou' : 'secondary'}>
+            {presentation.subtitle}
+          </T> : null}
+          {!isLoading && !error && presentation.statusLine ? (
+            <T v="meta" color={failure ? 'needsYou' : 'secondary'} testID="tool-output-status">
+              {presentation.statusLine}
             </T>
-          ) : (
-            <YStack gap="3">
-              {presentation.blocks.map((block, blockIndex) => (
-                <ToolResultBlock key={`${block.kind}-${blockIndex}`} block={block} blockIndex={blockIndex}
-                  embedded={embedded} showAllCards={showAllCards} showRemainingCards={() => setShowAllCards(true)} />
-              ))}
-            </YStack>
-          )}
-          {hasZone2Content && rawExpanded ? (
-            <YStack
-              gap="3"
-              padding="3"
-              backgroundColor="canvas"
-              borderWidth={1}
-              borderColor="stroke"
-              borderRadius="sm"
-              testID="tool-output-raw-panel"
-            >
-              {shownCommand ? (
-                <YStack gap="1" testID="tool-output-command">
-                  <T v="meta" color="secondary">
-                    Command
-                  </T>
-                  <T v="code" color="ink" userSelect="text" width="100%" minWidth={0} flexShrink={1}>
-                    {shownCommand}
-                  </T>
-                </YStack>
-              ) : null}
-              {shownInput ? (
-                <YStack gap="1" testID="tool-output-input">
-                  <T v="meta" color="secondary">
-                    Arguments
-                  </T>
-                  <T v="code" color="ink" userSelect="text" width="100%" minWidth={0} flexShrink={1}>
-                    {shownInput}
-                  </T>
-                </YStack>
-              ) : null}
-              {showRawOutputInZone2 ? (
-                <YStack gap="1" testID="tool-output-raw-output">
-                  <T v="meta" color="secondary">
-                    Output
-                  </T>
-                  <T v="code" color="ink" userSelect="text" width="100%" minWidth={0} flexShrink={1}>
-                    {rawZone2Output}
-                  </T>
-                </YStack>
-              ) : null}
-            </YStack>
           ) : null}
+          {commandBlock}
+          {!isLoading && !error && !noteAfterOutput ? outputNote : null}
+          {error ? <ErrorBanner inline title={error} /> :
+            highlight ? <CodeHighlighter code={detail ?? ''} language={language} /> :
+            isLoading ? <T v="meta" color="secondary" testID="tool-output-text">Loading…</T> :
+            presentation.blocks.map((block, blockIndex) => (
+              <ToolResultBlock key={`${block.kind}-${blockIndex}`} block={block} blockIndex={blockIndex}
+                showAllCards={showAllCards} showRemainingCards={() => setShowAllCards(true)} />
+            ))}
+          {!isLoading && !error && noteAfterOutput ? outputNote : null}
+          {rawExpanded ? rawPanel : null}
         </YStack>
       </ScrollView>
-      {hasZone2Content || canCopy ? (
-        <XStack
-          justifyContent="space-between"
-          alignItems="center"
-          marginHorizontal="6"
-          marginTop="2"
-          paddingTop="2"
-          borderTopWidth={0.5}
-          borderTopColor="stroke"
-          testID="tool-output-footer"
-        >
-          {hasZone2Content ? (
-            <LedgerDisclosure
-              expanded={rawExpanded}
-              onPress={() => setRawExpanded((value) => !value)}
+      {rawPanel || canCopy ? (
+        <XStack justifyContent="space-between" alignItems="center" testID="tool-output-footer">
+          {rawPanel ? (
+            <LedgerDisclosure expanded={rawExpanded} onPress={toggleRaw}
               accessibilityLabel={`${presentation.rawLabel}, expandable`}
-              accessibilityState={{ expanded: rawExpanded }}
-              rowTestID="tool-output-raw-toggle"
-            >
+              accessibilityState={{ expanded: rawExpanded }} rowTestID="tool-output-raw-toggle">
               {presentation.rawLabel}
             </LedgerDisclosure>
-          ) : (
-            <YStack />
-          )}
+          ) : <YStack />}
           {canCopy ? (
-            <Button
-              size="inline"
-              variant="quiet"
-              alignSelf="center"
-              label={copied ? 'Copied' : presentation.copyLabel}
-              onPress={copy}
-              testID="tool-output-copy"
-            />
+            <Button size="inline" variant="quiet" alignSelf="center"
+              label={copied ? 'Copied' : presentation.copyLabel} onPress={copy} testID="tool-output-copy" />
           ) : null}
         </XStack>
       ) : null}
     </>
   );
-  if (embedded) return <YStack minHeight={0} flexShrink={1} testID={testID}>
-    {presentation.subtitle ? <T v="meta" color="secondary">{presentation.subtitle}</T> : null}
-    {body}
-  </YStack>;
+  if (embedded) return <YStack gap="2" minHeight={0} minWidth={0} flexShrink={1} testID={testID}>{body}</YStack>;
   return <HullActionSheetModal contentMaxWidth={TOOL_OUTPUT_SHEET_MAX_WIDTH} onClose={onClose}
-    subtitle={presentation.subtitle} testID={testID} title={presentation.title} wrapTitle visible>
-    {body}
+    scrollBody={false} testID={testID} title={presentation.title} visible>
+    <YStack paddingHorizontal="4" gap="2" minHeight={0} minWidth={0} flexShrink={1}>{body}</YStack>
   </HullActionSheetModal>;
 }

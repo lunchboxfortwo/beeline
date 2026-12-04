@@ -47,7 +47,7 @@ describe('parseReadableProse', () => {
 });
 
 describe('buildToolSheetPresentation (prose & web search)', () => {
-  it('renders web search prose in Zone 1 with web search subtitle and Arguments & raw footer', () => {
+  it('renders web search prose in Zone 1 with web search subtitle and Arguments footer', () => {
     const sheet = buildToolSheetPresentation({
       title: 'Searched “Claude Code” OpenCode agent activity progress',
       searchScope: 'web',
@@ -61,7 +61,7 @@ describe('buildToolSheetPresentation (prose & web search)', () => {
     });
 
     expect(sheet.subtitle).toBe('web search');
-    expect(sheet.rawLabel).toBe('Arguments & raw');
+    expect(sheet.rawLabel).toBe('Arguments');
     expect(sheet.zone1ShowsMonoVerbatim).toBeUndefined();
     expect(sheet.body).toEqual({
       kind: 'prose',

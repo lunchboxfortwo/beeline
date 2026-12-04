@@ -137,15 +137,16 @@ it('steps within one subagent, falls back through surviving ancestors and pops p
   const first = step('first'), second = step('second');
   const main = { ...step('main'), origin: undefined };
   const renderer = render(<ActivityTimeline items={[main, first, second]} />);
-  const press = (label: string) => act(() => renderer.root.findByProps({ label }).props.onPress());
+  const pressGroup = (label: string) => act(() => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress());
   const back = () => act(() => renderer.root.findByProps({ testID: 'activity-inspector-modal' }).props.onRequestClose());
   expandRun(renderer, 'main');
-  press('subagent · Researcher');
+  pressGroup('Subagent Researcher');
+  expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.children).toBe('Ran command');
+  expect(renderedText(renderer)).not.toContain('Researcher');
   act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-first' }).props.onPress());
-  press('Next sibling');
-  expect(renderer.root.findByProps({ label: 'Next sibling' }).props.disabled).toBe(true);
-  expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toContain('second');
-  press('Previous sibling');
+  expect(renderer.root.findAllByProps({ label: 'Next sibling' })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ label: 'Previous sibling' })).toHaveLength(0);
+  expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toContain('first');
   back();
   expect(renderer.root.findByProps({ testID: 'tool-ledger-line-second' })).toBeTruthy();
   act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-second' }).props.onPress());
@@ -160,14 +161,17 @@ it('steps within one subagent, falls back through surviving ancestors and pops p
 
 it.each([
   [{ command: 'npm test -- --run' }, 'npm test -- --run'],
-  [{}, 'Command not captured yet'],
+  [{}, 'Running · command not captured yet'],
 ])('a tapped live command row shows its command or says it was not captured (%o)', (extra, expected) => {
   const activeTool = { id: 'c'.repeat(64), kind: 'command' as const, ...extra };
   const renderer = render(<ActivityTimeline active items={[]} activeTool={activeTool} />);
   act(() => renderer.root.findByType(LedgerDisclosure).props.onPress());
   const text = JSON.stringify(renderer.toJSON());
   expect(text).toContain(expected);
-  if (!('command' in extra)) expect(text).toContain("The agent's runtime did not send the command for this step.");
+  if (!('command' in extra)) {
+    expect(text).toContain('Running · command not captured yet');
+    expect(text).not.toContain("The agent's runtime did not send the command for this step.");
+  }
 });
 
 describe('universal ACP twin-item fetch & missing-item handling', () => {
@@ -218,9 +222,9 @@ describe('universal ACP twin-item fetch & missing-item handling', () => {
     expect(twin0.findAll((n: any) => n.props?.direction === 'right')).toHaveLength(0);
 
     // Twin #1 (diff) shows subagent origin + exact +6 -3 + chevron
-    act(() => renderer.root.findByProps({ label: 'subagent · researcher' }).props.onPress());
+    act(() => renderer.root.findByProps({ accessibilityLabel: 'Subagent researcher' }).props.onPress());
     const twin1 = renderer.root.findByProps({ testID: `tool-ledger-line-${anchor}:1` });
-    expect(renderedText(renderer)).toContain('subagent · researcher');
+    expect(renderedText(renderer)).not.toContain('subagent · researcher');
     expect(renderedText(renderer)).toContain('+6');
     expect(renderedText(renderer)).toContain('-3');
 

@@ -517,7 +517,7 @@ const STRUCTURED_RECEIPT_VERBS: Readonly<Record<string, string>> = {
   stopped: 'stopped',
 };
 
-function unwrapMcpOutputObject(output: string | undefined): Record<string, unknown> | undefined {
+export function unwrapMcpOutputObject(output: string | undefined): Record<string, unknown> | undefined {
   let current: unknown = parsedJson(output);
   for (let depth = 0; depth < 4; depth += 1) {
     if (Array.isArray(current)) {
@@ -615,7 +615,7 @@ export function extractMcpReceipt(
   return raw ? sanitizeIdsInText(oneLine(raw.split('\n')[0] ?? raw), lookup) : undefined;
 }
 
-function mcpArgs(input?: string): Record<string, unknown> | undefined {
+export function mcpArgs(input?: string): Record<string, unknown> | undefined {
   const data = parsedJson(input);
   if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
   const rec = data as Record<string, unknown>;
@@ -626,7 +626,7 @@ function mcpArgs(input?: string): Record<string, unknown> | undefined {
   return rec;
 }
 
-function normalizedServer(server: string): string {
+export function normalizedServer(server: string): string {
   return server.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 }
 
