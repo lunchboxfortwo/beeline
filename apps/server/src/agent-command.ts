@@ -11,7 +11,7 @@ import type { AgentCommand,AgentCommandAction,RoomInboxResult,MessageRoute,Messa
 import { boundReplyExcerpt,isInformationalReply,isBackgroundCommand,replyNeeded,wall } from '@beeline/api-contract/daemon';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { createHash,randomBytes } from 'node:crypto';
-import { lockTaggedRestartTarget,parseTaggedAgentLifecycleCommand,routeTaggedLifecycleCommand } from './agent-command-create-agent-command.js';
+import { type AgentCommandInput,lockTaggedRestartTarget,parseTaggedAgentLifecycleCommand,routeTaggedLifecycleCommand } from './agent-command-create-agent-command.js';
 import { queuedWorkflowWakeDetail,squireDecisionDetail,type WorkflowWakeCard } from './agent-input-context.js';
 import { agentPostText } from './agent-post-text.js';
 import { subscriptionPromptBody } from './agent-subscriptions.js';
@@ -336,35 +336,8 @@ export async function createMcpAgentCommand(db: SqlDatabase, input: {
     scheduledHumanCommandMessageId: input.requesterMessageId });
   return command!.id;
 }
-export type AgentCommandInput = {
-    roomId: string;
-    agentId: string;
-    sourceMessageId: string | null;
-    /** Server-resolved human authority for a saved scheduled task. */
-    scheduledHumanCommandMessageId?: string;
-    privatePayload?: PrivateCommandPayload;
-    id?: string;
-    reason: string;
-    action?: AgentCommandAction;
-    /** A wake that continues the parent's turn (an approval or connector answer). */
-    resume?: boolean;
-    parent?: CommandRow;
-    /** Report evidence belongs to the reporting turn, while parent retains the return chain. */
-    reportSource?: CommandRow;
-    /** PR target of an implementer's lifecycle notice at queue time. */
-    prNotice?: { headSha?: string; pullRequest?: number };
-    /** Lifecycle transfer/resumption retains the chain; only agent delegation increments. */
-    retainDepth?: boolean;
-    /** Conversation tags retain chain depth without inheriting assignment privacy. */
-    inheritPrivatePayload?: boolean;
-    avatarJob?: boolean;
-    /** Explicit workflow assignee, excluding ordinary event subscribers. */
-    workflowAssignment?: boolean;
-    /** A line appended to a lifecycle wake's text, fixed at dispatch. */
-    wakeNote?: string;
-  };
 export { isTaggedLoginText,parseTaggedAgentLifecycleCommand,TAGGED_AGENT_LIFECYCLE_COMMANDS } from './agent-command-create-agent-command.js';
-export type { TaggedAgentLifecycleCommand } from './agent-command-create-agent-command.js';
+export type { AgentCommandInput, TaggedAgentLifecycleCommand } from './agent-command-create-agent-command.js';
 export { dropQueuedOrdersForStop,lockAgentCommandQueue } from './agent-command-queue.js';
 export { commandInbox,queueCornerMergeConflict,readAgentCommands,reconcileCornerMergeBlockers,routeSystemCommand } from './agent-command-read-agent-commands.js';
 export { reconcileConfiguredCornerReviewers } from './agent-command-reconcile-configured-corner-reviewers.js';
