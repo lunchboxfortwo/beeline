@@ -106,8 +106,8 @@ export function replyTargetForMessage(
  * Sends the composer's message. The outbox row is the message's only
  * optimistic copy: the event is signed, enqueued, and the outbox shows it as
  * Sending until the server takes it, or Not sent with a retry. Only a send that
- * must first wait (attachment uploads, or a thread still being created) shows a
- * provisional row, which gives way to the outbox row under the same list key.
+ * must upload files first shows a provisional row, which gives way to the
+ * outbox row under the same list key.
  */
 export async function sendChatMessage(
   s: SendChatMessageInput,
@@ -190,12 +190,11 @@ export async function sendChatMessage(
     s.setReplyTarget((current) => (current === activeReplyTarget ? null : current));
   };
 
-  // A send that has to wait before it can be signed shows a provisional row meanwhile.
-  const waitsBeforeSigning =
-    Boolean(pendingAttemptId) ||
+  // Only a send that must upload files first shows a provisional row meanwhile.
+  const uploads =
     Boolean(viewer?.screenshotBase64) ||
     activePendingAttachments.some((a) => s.attachmentUploader.state(a) !== 'uploaded');
-  const provisionalId = waitsBeforeSigning ? `pending:${Date.now()}:${Math.random()}` : null;
+  const provisionalId = uploads ? `pending:${Date.now()}:${Math.random()}` : null;
   const releaseUploads = provisionalId && activePendingAttachments.length && !sendShortcut
     ? s.attachmentUploader.hold(activePendingAttachments)
     : undefined;
@@ -203,14 +202,16 @@ export async function sendChatMessage(
   let composerRestored = false;
 
   /**
-   * The one way a send gives up before the outbox holds it: the provisional
-   * row goes, and the text, attachments and reply return to the composer.
-   * Once the outbox holds the event, its row shows Not sent and offers retry,
-   * so nothing is restored.
+   * The one way a send gives up: the provisional row goes, and the text,
+   * attachments and reply return to the composer ahead of anything typed since.
+   * A message the outbox still holds for a later attempt (offline, Sending)
+   * keeps its draft cleared; one the server refused shows Not sent on its row
+   * and also returns to the composer.
    */
   const abandon = (restorable = submittedDraft) => {
+    const held = preparedEvent && activeOutbox?.get(preparedEvent.id);
+    if (held && activeOutbox?.state(preparedEvent!.id)?.kind !== 'refused') return false;
     confirmation.failed();
-    if (preparedEvent && activeOutbox?.get(preparedEvent.id)) return false;
     if (provisionalId) w.removeOptimistic(provisionalId);
     if (!composerCleared || s.activeComposerDraftRef.current !== s.composerDraft) return false;
     composerRestored = true;
@@ -367,7 +368,13 @@ export async function sendChatMessage(
     w.landAtOwnSend(preparedEvent.id);
     clearComposer();
     const writeResult = await activeOutbox.send(preparedEvent.id);
-    if (!writeResult) return true;
+    if (!writeResult) {
+      // No receipt: the outbox keeps the message for a later attempt, or the
+      // server refused it, and then the draft goes back to the composer.
+      const refused = activeOutbox.state(preparedEvent.id)?.kind === 'refused';
+      if (refused) abandon();
+      return !refused;
+    }
     recordUntaggedSend(preparedEvent.id);
     if (writeResult.message) r.applyRoomMessageResult(writeResult.message);
     if (writeResult.pendingAgentCommands) r.applyPendingAgentCommands(writeResult.pendingAgentCommands);
@@ -377,6 +384,7 @@ export async function sendChatMessage(
   } catch (err) {
     console.warn('Send failed:', err);
     const outboxOwnsIt = Boolean(preparedEvent && activeOutbox?.get(preparedEvent.id));
+    confirmation.failed();
     abandon();
     if (r.isFocused() && !outboxOwnsIt) {
       Modal.alert('Could not prepare message', appErrorCopy(err));

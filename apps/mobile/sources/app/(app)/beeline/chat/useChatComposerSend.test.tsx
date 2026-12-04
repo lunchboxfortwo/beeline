@@ -148,3 +148,48 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
     }
   });
 });
+
+describe('send without a server receipt', () => {
+  it.each([
+    ['refused', { kind: 'refused', text: 'Not sent: Room access denied', reason: 'Room access denied' }, 'My message\nTyped since'],
+    ['waiting to retry', { kind: 'offline', text: 'Not sent' }, 'Typed since'],
+  ] as const)('%s', async (_case, state, expectedDraft) => {
+    const draft = {
+      value: 'My message',
+      extras: {},
+      set: (value: string) => { draft.value = value; },
+      captureMessage: () => () => { draft.value = ''; return true; },
+    };
+    const input = { current: draft.value };
+    const outbox = {
+      enqueue: vi.fn(async () => undefined),
+      // The outbox marks the row Not sent, then answers with no receipt.
+      send: vi.fn(async () => { draft.set('Typed since'); input.current = draft.value; return undefined; }),
+      get: () => ({ event: { id: 'signed' } }),
+      state: () => state,
+    };
+    const no = () => undefined;
+    const args = {
+      composerDraft: draft, activeComposerDraftRef: { current: draft }, inputTextRef: input,
+      composerRef: { current: null }, composerInputRevisionRef: { current: 0 },
+      setComposerInputRevision: no, setComposerHeight: no, setInputSelection: no,
+      selectedAgentMentionsRef: { current: new Map() }, selectedMentionsRef: { current: new Map() },
+      sendInFlightRef: { current: false }, pendingAttachmentsRef: { current: [] },
+      attachmentUploader: { state: () => undefined, hold: () => no, uploadAll: vi.fn() },
+      replyTarget: null, replacePendingAttachments: no, setReplyTarget: no, setSending: no,
+      acknowledgeReadMark: no, activeCommunityId: null, applyPendingAgentCommands: no, applyRoomMessageResult: no,
+      captureUntaggedSend: () => no, decodedId: 'room', desktopExperience: false, githubScope: null,
+      isArchived: false, isCorner: false, isDirectMessage: true, isFocused: () => false,
+      outbox: { current: () => outbox }, roomRepoAccessIssue: null, roomRepoCandidates: [],
+      roomRepository: null, roomRepositoryResolved: false, roomSurface: null, setCornerOpenRepoPrompt: no,
+      setSessionTransport: no, transport: { composeMessage: async () => ({ id: 'signed', created_at: 1 }) },
+      userPubkey: 'viewer', activeAgentTurn: null, addMessages: vi.fn(), landAtOwnSend: no,
+      removeOptimistic: no, roomAgents: [], roomParticipants: [], setPendingAck: no, setReceivedSteer: no,
+    };
+    const result = await sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as SendChatMessageInput);
+    expect(result).toBe(state.kind !== 'refused');
+    // A refused message returns ahead of anything typed since; a waiting one stays on its row only.
+    expect(draft.value).toBe(expectedDraft);
+    expect(input.current).toBe(expectedDraft);
+  });
+});

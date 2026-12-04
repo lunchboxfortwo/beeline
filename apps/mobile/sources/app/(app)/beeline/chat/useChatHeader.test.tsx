@@ -370,7 +370,7 @@ it.each(['restore', 'sent', 'appended', 'replaced'])('reopens a room with its dr
   Object.assign(owners.room, {
     captureUntaggedSend: () => vi.fn(),
     transport: { composeMessage: async () => ({ id: 'signed', created_at: 1 }) },
-    outbox: { current: () => ({ enqueue, send: async () => null }) },
+    outbox: { current: () => ({ enqueue, send: async () => null, state: () => ({ kind: 'sending', text: 'Sending' }) }) },
   });
   Object.assign(owners.window, {
     setPendingAck: vi.fn(), setReceivedSteer: vi.fn(), addMessages: vi.fn(), landAtOwnSend: vi.fn(),
