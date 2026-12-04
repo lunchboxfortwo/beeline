@@ -90,12 +90,23 @@ it.each([true, false])('reclaims room scratch under the existing storage policy 
       withIdleRoom: async (_room: string, task: () => Promise<void>) => { await task(); return true; },
       inUse: async () => false,
     };
-    if (!archived) {
+    const profile = resolve(scratch, 'chrome-profile');
+    if (archived) {
+      const backing = await fs.realpath(scratch);
+      await reclaimHelperStorage({ ...options, inUse: async path => path === backing });
+      expect(await fs.readFile(marker, 'utf8')).toBe('retained');
+      await fs.access(resolve(runtimeDir, 'rooms', placeId));
+    } else {
+      await fs.mkdir(profile);
       await reclaimHelperStorage(options);
       expect(await fs.readFile(marker, 'utf8')).toBe('retained');
     }
     await reclaimHelperStorage({ ...options, now: Date.now() + (archived ? 0 : STORAGE_ITEM_UNUSED_MS + 1000) });
     await expect(fs.access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    if (!archived) {
+      await fs.access(profile);
+      await reclaimHelperStorage({ ...options, readStates: async () => [{ roomId: placeId, archived: true }] });
+    }
     await expect(fs.access(scratch)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
     await f.session.dispose();

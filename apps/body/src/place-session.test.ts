@@ -2,6 +2,7 @@ import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { lstat, mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { runtimeDirectory } from './runtime.js';
+import { ownedExternalScratch } from './local-socket.js';
 import { roomSessionTmpDir } from './agent-home.js';
 import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -803,9 +804,23 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   expect(await settled).toBe('ended');
   await vi.waitFor(() => expect(() => process.kill(toolPid, 0)).toThrow());
   expect(clients[0]!.isAlive).toBe(false);
-  await f.session.start(f.item);
+  if (layout === 'git-state') {
+    let inherited = '/tmp';
+    if (dirname(roomSessionTmpDir(roomHome)) === '/var/tmp') {
+      inherited = roomSessionTmpDir(join(roomHome, 'helper'), '/var/tmp');
+      await mkdir(inherited, { mode: 0o700 });
+      roots.push(inherited);
+    }
+    vi.stubEnv('TMPDIR', inherited);
+  }
+  try {
+    await f.session.start(f.item);
+  } finally {
+    vi.unstubAllEnvs();
+  }
   expect(clients).toHaveLength(2);
   expect(f.session.alive).toBe(true);
+  roots.push(...ownedExternalScratch(dirname(roomHome)));
   const scratch = f.spawn.mock.calls[1]![0].agentEnv!.TMPDIR!;
   expect(await readFile(join(scratch, 'between-turns'), 'utf8')).toBe('started\nstarted\n');
   await expect(execFileAsync('git', ['-C', await realpath(scratch), 'rev-parse', '--show-toplevel']))

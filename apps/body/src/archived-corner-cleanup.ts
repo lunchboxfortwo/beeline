@@ -263,12 +263,15 @@ export async function removeArchivedRoomData(
   try {
     const existing: string[] = [];
     const scratch = roots.flatMap(ownedExternalScratch);
-    for (const path of [...roots, ...scratch])
+    for (const path of [...scratch, ...roots])
       if (await ordinaryDirectory(path) && !(await hasMount(path))) existing.push(path);
     if (!options.dryRun) await stopArchivedProcesses(roomId, existing);
     // The sweep's process snapshot may still list children we just stopped.
     const operation = storageOperation({ ...options, inUse: undefined });
-    for (const path of existing) await reclaimWholeStorageObject(path, true, operation);
+    for (const path of existing) {
+      if (!options.dryRun && roots.includes(path) && ownedExternalScratch(path).length) continue;
+      await reclaimWholeStorageObject(path, true, operation);
+    }
   } catch (error) {
     console.warn(`[helper] archived Room ${roomId} cleanup failed:`, error);
   }
@@ -302,6 +305,10 @@ export async function removeArchivedCornerData(
     for (const path of roots) if (await ordinaryDirectory(path)) existing.push(path);
     if (!options.dryRun) await stopArchivedProcesses(cornerId, existing);
     for (const path of existing) {
+      if (ownedExternalScratch(path).length) {
+        await removeArchivedRoomData(cornerId, [path], options);
+        continue;
+      }
       // A remaining mount is an operational failure, never permission
       // to walk into an unrelated mounted filesystem.
       if (await hasMount(path)) throw new Error(`archived thread mount still present: ${path}`);

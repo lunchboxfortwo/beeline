@@ -350,8 +350,8 @@ function ancestorsInTree(paths: Iterable<string>, tree: StorageTree): Set<string
   return ancestors;
 }
 
-function disposalObjects(root: string, archived: boolean, tree: StorageTree): string[] {
-  if (archived) return wholeObjectsExceptSquire(root, tree);
+function disposalObjects(root: string, archived: boolean, tree: StorageTree, scratch: string[]): string[] {
+  if (archived) return [...scratch, root].flatMap(path => wholeObjectsExceptSquire(path, tree));
   const homes = ['agent-home', 'scratch/agent-home'];
   const keep = homes.flatMap((home) =>
     [
@@ -407,6 +407,10 @@ function disposalObjects(root: string, archived: boolean, tree: StorageTree): st
       } else objects.push(path);
     }
   };
+  for (const path of scratch) {
+    if (protectedParents.has(path)) visit(path);
+    else objects.push(path);
+  }
   visit(root);
   return objects;
 }
@@ -456,7 +460,6 @@ export async function reclaimHelperStorage(input: Pick<WholeStorageOptions, 'pro
   runtimeDir: string;
   readStates(): Promise<readonly StorageRoomState[]>;
   withIdleRoom(roomId: string, task: () => Promise<void>): Promise<boolean>;
-  removeArchived?: (roomId: string) => Promise<StorageReclaimEntry[]>;
   relatedRoots?: (roomId: string) => readonly string[];
   unknown?: (roomId: string, path: string) => void;
   onError?: (roomId: string, error: unknown) => void;
@@ -476,33 +479,26 @@ export async function reclaimHelperStorage(input: Pick<WholeStorageOptions, 'pro
     if (known && typeof known.archived !== 'boolean') continue;
     // Absence never authorizes archive removal; the approved unused-file rule
     // still applies when a successful inventory no longer names this folder.
-    const state = known ?? { roomId: room.name, archived: false };
+    const archived = known?.archived ?? false;
     const root = resolve(rooms, room.name);
     if (!(await ordinaryDirectory(root))) continue;
+    const scratch = ownedExternalScratch(root);
     const ownerInUse = async () =>
-      (await Promise.all([root, ...(input.relatedRoots?.(room.name) ?? [])].map(observedUse))).some(
+      (await Promise.all([root, ...scratch, ...(input.relatedRoots?.(room.name) ?? [])].map(observedUse))).some(
         Boolean,
       );
     const reclaimed = new ReclaimedStorage();
     await input
       .withIdleRoom(room.name, async () => {
-        if (state.archived && input.removeArchived) {
-          entries.push(...(await input.removeArchived(room.name)));
-          return;
-        }
         if (await ownerInUse()) return;
-        for (const scratch of ownedExternalScratch(root)) {
-          if (await observedUse(scratch)) continue;
-          const removed = await reclaimWholeStorageObject(scratch, state.archived, {
-            ...input, inUse: observedUse, expireFiles: true, beforeRemove: async () => !(await ownerInUse()),
-            roomId: room.name, onError: (_, error) => input.onError?.(room.name, error),
-          });
-          entries.push(...removed);
-        }
         const tree = await storageTree(root, input.progress);
+        for (const path of scratch) {
+          if (await mounted(path)) return;
+          for (const [file, info] of await storageTree(path, input.progress)) tree.set(file, info);
+        }
         const grouped = new Map<string, string[]>();
-        const candidates = disposalObjects(root, state.archived, tree);
-        for (const path of state.archived
+        const candidates = disposalObjects(root, archived, tree, scratch);
+        for (const path of archived
           ? candidates
           : candidates.flatMap((path) =>
               tree.get(path)?.directory
@@ -519,7 +515,7 @@ export async function reclaimHelperStorage(input: Pick<WholeStorageOptions, 'pro
           if ((await Promise.all(objectPaths.map(mounted))).some(Boolean)) continue;
           const before = inventory(objectPaths, tree);
           if (
-            !state.archived &&
+            !archived &&
             [...before.values()].some(
               (inode) =>
                 recentlyUsed(inode.lastUsed, input.now),
@@ -530,9 +526,10 @@ export async function reclaimHelperStorage(input: Pick<WholeStorageOptions, 'pro
           }
           // Recheck orphan activity after the potentially long filesystem walk.
           if (await ownerInUse()) return;
+          if (path === root && !input.dryRun && ownedExternalScratch(root).length) return;
           if (!input.dryRun)
             for (const objectPath of objectPaths) await removeStoragePath(objectPath, tree);
-          const entry = reclaimed.entry(room.name, path, state.archived, before);
+          const entry = reclaimed.entry(room.name, path, archived, before);
           entries.push(entry);
           input.log?.(entry);
         }
@@ -594,7 +591,6 @@ function unusedStorageObjects(root: string, tree: StorageTree, now: number): str
 }
 
 export interface WholeStorageOptions {
-  roomId?: string;
   progress?: () => Promise<void>;
   dryRun?: boolean;
   now?: number;
@@ -684,7 +680,7 @@ export async function reclaimWholeStorageObject(
     const before = inventory([path], tree);
     try {
       if (!options.dryRun) await removeStoragePath(path, tree);
-      const entry = reclaimed.entry(options.roomId ?? '', path, ended, before);
+      const entry = reclaimed.entry('', path, ended, before);
       entries.push(entry);
       options.log?.(entry);
     } catch (error) {

@@ -46,9 +46,7 @@ export function roomSessionTmpDir(root: string, base?: string): string {
 
 /** The external path is derived from the room identity, never from the target of a link. */
 function externalRoomScratch(room: string): string {
-  const home = join(room, 'agent-home');
-  const alias = roomSessionTmpDir(home);
-  return (inCheckout(dirname(alias)) ? roomSessionTmpDir(home, '/tmp') : alias) + '.data';
+  return roomSessionTmpDir(join(room, 'agent-home'), inCheckout('/tmp') ? '/var/tmp' : '/tmp') + '.data';
 }
 
 function inCheckout(directory: string): boolean {
