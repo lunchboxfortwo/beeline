@@ -15,11 +15,9 @@ import {
   PREVIEW_WORKER_MAX_QUEUED_BYTES,
   PREVIEW_WORKER_SCRIPT,
   RASTER_PREVIEW_MIME_TYPES,
-  rgbaToThumbHash,
-  sanitizeSvgForPreview,
 } from './object-preview-script.js';
 
-export { isPreviewableMimeType, rgbaToThumbHash, sanitizeSvgForPreview };
+export { isPreviewableMimeType };
 
 const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
 const BOUNDARY_PROBE_TIMEOUT_MS = 2_000;

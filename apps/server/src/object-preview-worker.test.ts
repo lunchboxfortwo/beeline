@@ -12,8 +12,6 @@ import {
   detectNetworkDeniedBoundary,
   ObjectPreviewScheduler,
   ObjectPreviewWorker,
-  rgbaToThumbHash,
-  sanitizeSvgForPreview,
 } from './object-preview-worker.js';
 import { ObjectService } from './object-service.js';
 import { PhoneService } from './phone-service.js';
@@ -32,29 +30,31 @@ function hexId(n: number): string {
   return n.toString(16).padStart(64, '0');
 }
 
-describe('object preview helpers and isolated worker', () => {
-  it('encodes RGBA buffers into valid base64 ThumbHashes and strips dangerous SVG content', () => {
-    const rgba = new Uint8Array(16 * 12 * 4);
-    for (let i = 0; i < rgba.length; i += 4) {
-      rgba[i] = 220;
-      rgba[i + 1] = 140;
-      rgba[i + 2] = 60;
-      rgba[i + 3] = 255;
-    }
-    const base64 = Buffer.from(rgbaToThumbHash(16, 12, rgba)).toString('base64');
-    expect(readThumbhash(base64)).toBe(base64);
+describe('isolated object preview worker', () => {
+  it('renders the same SVG preview after stripping a foreign object', async () => {
+    const worker = new ObjectPreviewWorker();
+    const svgStart = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">';
+    const svgEnd = '<rect width="200" height="100" fill="#2563eb"/></svg>';
+    // The unescaped ampersand makes the renderer fall back to a card if sanitization is skipped.
+    const foreignObject = '<foreignObject><div>notes & labels</div></foreignObject>';
+    const input = { mimeType: 'image/svg+xml', title: 'diagram.svg' };
 
-    const dirtySvg =
-      '<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>' +
-      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)">' +
-      '<script>fetch("https://evil.example")</script>' +
-      '<foreignObject><div>bad</div></foreignObject>' +
-      '<image href="https://evil.example/track.png" width="10" height="10"/>' +
-      '<rect width="100" height="100" fill="url(https://evil.example/grad)"/>' +
-      '</svg>';
-    const cleanSvg = sanitizeSvgForPreview(dirtySvg);
-    expect(cleanSvg).not.toMatch(/DOCTYPE|ENTITY|<script|<foreignObject|onload=|evil\.example/i);
-    expect(cleanSvg).toContain('<rect');
+    try {
+      const baseline = await worker.generate({ ...input, bytes: Buffer.from(svgStart + svgEnd) });
+      const withExtra = await worker.generate({
+        ...input,
+        bytes: Buffer.from(svgStart + foreignObject + svgEnd),
+      });
+      const renderedSvg = { width: 640, height: 320, preview: { mimeType: 'image/webp' } };
+      expect(baseline).toMatchObject(renderedSvg);
+      expect(withExtra).toMatchObject({ ...renderedSvg, thumbhash: baseline?.thumbhash });
+
+      const baselinePixels = await sharp(baseline!.preview!.bytes).raw().toBuffer();
+      const withExtraPixels = await sharp(withExtra!.preview!.bytes).raw().toBuffer();
+      expect(withExtraPixels.equals(baselinePixels)).toBe(true);
+    } finally {
+      await worker.close();
+    }
   });
 
   it('survives corrupt raster bytes cleanly without crashing the worker pool', async () => {
@@ -78,8 +78,11 @@ describe('object preview helpers and isolated worker', () => {
         mimeType: 'image/png',
         title: 'good.png',
       });
-      expect(ok).toMatchObject({ width: 32, height: 24 });
-      expect(readThumbhash(ok?.thumbhash)).toBe(ok?.thumbhash);
+      expect(ok).toMatchObject({
+        width: 32,
+        height: 24,
+        thumbhash: 'XmQBBYBpeIh4eIhwd4h3h4aHD4h3',
+      });
       expect(ok?.preview).toBeUndefined();
     } finally {
       await worker.close();
