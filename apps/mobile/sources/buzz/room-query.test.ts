@@ -1,0 +1,260 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RoomHistoryView, RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
+
+const server = vi.hoisted(() => ({
+  room: null as null | ((roomId: string) => Promise<RoomView>),
+  history: null as null | ((roomId: string, before?: { createdAt: number; id: string }) => Promise<RoomHistoryView>),
+}));
+vi.mock('@/sync/transport/room-view-client', () => ({
+  RoomViewClient: class {
+    room(roomId: string) { return server.room!(roomId); }
+    history(roomId: string, before?: { createdAt: number; id: string }) { return server.history!(roomId, before); }
+  },
+}));
+
+import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
+import { resetClientState } from '@/sync/client-reset';
+import { observeRoomLiveState } from './room-live-state';
+import {
+  applyRoomTurn, configureRoomQueryStorage, flushPersistedRooms, olderRows, readPersistedRoom, replaceRoomTail,
+  roomQueryClient, roomQueryKey, tailView, upsertRoomMessage, type RoomPages,
+} from './room-query';
+import { fetchAround, refreshRoomTail } from './room-read';
+import { purgeRoom } from './room-store';
+import { identityScope } from './identity-records';
+
+const AGENT = 'a'.repeat(64);
+const ROOM = '11111111-1111-4111-8111-111111111111';
+const viewer = { relayUrl: 'https://relay.test', viewerPubkey: 'viewer' };
+const scope = identityScope(viewer.relayUrl, viewer.viewerPubkey);
+const key = roomQueryKey(scope, ROOM);
+const stored = new Map<string, string>();
+configureRoomQueryStorage({
+  getString: (name) => stored.get(name),
+  set: (name, value) => { stored.set(name, value); },
+  delete: (name) => { stored.delete(name); },
+  getAllKeys: () => [...stored.keys()],
+});
+const stopLive = observeRoomLiveState(() => viewer);
+afterAll(stopLive);
+
+const emptyRoom = (): RoomView => ({
+  room: { id: ROOM, workspaceId: 'workspace', name: 'Room', archived: false, createdAt: 1, updatedAt: 1 },
+  messages: [],
+  members: [],
+  latestAgentTurns: [],
+  viewer: {
+    identity: { pubkey: 'viewer', kind: 'human', name: 'Captain' },
+    role: 'owner',
+    permissions: { send: true, manage: true },
+  },
+  repositoryResolution: 'none',
+  watchFilters: [{ '#h': [ROOM] }],
+});
+const message = (id: string, createdAt: number, text = id): RoomViewMessage => ({
+  id, text, createdAt, author: { pubkey: AGENT, kind: 'agent', name: 'Greeter' }, presentation: 'message',
+});
+const loaded = (view: RoomView) => replaceRoomTail(undefined, view, 1);
+const ids = (view: RoomView | undefined) => view?.messages.map((row) => row.id);
+const cached = () => roomQueryClient.getQueryData<RoomPages>(key);
+
+beforeEach(() => {
+  resetClientState();
+  stored.clear();
+  server.room = null;
+  server.history = null;
+});
+
+describe('Room query updates', () => {
+  it('keeps timed-out Room enrichment until an authoritative read clears it', () => {
+    const room = emptyRoom();
+    const author = room.viewer.identity;
+    const row = { id: 'message', author, text: 'Hello', createdAt: 1, presentation: 'message' as const };
+    const member = { identity: author, role: 'owner' as const };
+    const plain = { ...room, messages: [row], members: [member] };
+    const warm = { ...plain, messages: [{ ...row, mentionPubkeys: [author.pubkey] }],
+      members: [{ ...member, presence: { status: 'online' as const, observedAt: 1 } }],
+      viewer: { ...room.viewer, readCursor: { messageId: null, firstUnreadMessageId: row.id } } };
+    const afterTimeout = replaceRoomTail(loaded(warm), { ...plain, unavailableEnrichment: ['presence', 'readCursor', 'tags'] }, 2);
+    expect(tailView(afterTimeout)).toMatchObject(warm);
+    expect(tailView(replaceRoomTail(afterTimeout, plain, 3))).toEqual(plain);
+  });
+
+  it('applies committed message deltas idempotently and in time order', () => {
+    const newestFirst = upsertRoomMessage(loaded(emptyRoom()), message('message-2', 2));
+    const ordered = upsertRoomMessage(newestFirst, message('message-1', 1));
+    const duplicate = upsertRoomMessage(ordered, message('message-2', 2));
+    expect(ids(tailView(ordered))).toEqual(['message-1', 'message-2']);
+    expect(duplicate).toBe(ordered);
+  });
+
+  it('keeps pending commands through a working turn and drops them when it ends', () => {
+    const pending = { requestId: 'request', agentPubkey: AGENT, createdAt: 1 };
+    const data = loaded({ ...emptyRoom(), pendingAgentCommands: [pending] });
+    const working = { requestId: 'request', agentPubkey: AGENT, status: 'working' as const, createdAt: 2 };
+    expect(tailView(applyRoomTurn(data, working))?.pendingAgentCommands).toEqual([pending]);
+    expect(tailView(applyRoomTurn(data, { ...working, status: 'complete' }))?.pendingAgentCommands).toEqual([]);
+  });
+
+  it('takes a newer card version from a later Room read', () => {
+    const card: RoomViewMessage = { ...message('computer-card', 2), presentation: 'card',
+      computerSession: { id: 'session', url: 'https://example.test/s/', title: 'Chrome', status: 'live' } };
+    const live = upsertRoomMessage(loaded(emptyRoom()), card);
+    const read = replaceRoomTail(live, { ...emptyRoom(), messages: [{ ...card,
+      computerSession: { ...card.computerSession!, status: 'ended' }, version: 1 }] }, 2);
+    expect(tailView(read)?.messages[0]?.computerSession?.status).toBe('ended');
+  });
+
+  it('keeps earlier corner work rows while live updates arrive and after the turn ends', () => {
+    const corner: RoomView = { ...emptyRoom(), parent: { id: 'parent', name: 'Parent' } };
+    const output = (id: string, createdAt: number): RoomViewMessage => ({
+      ...message(id, createdAt, ''), presentation: 'activity', requestId: 'request',
+      activity: [{ kind: 'output', title: 'Update', text: id }],
+    });
+    const live = [1, 2, 3].reduce<RoomPages | undefined>((data, at) => applyRoomTurn(
+      upsertRoomMessage(data, output(`update-${at}`, at)),
+      { requestId: 'request', agentPubkey: AGENT, status: 'working', createdAt: at },
+    ), loaded(corner));
+    expect(tailView(live)?.toolRows?.map((row) => row.id)).toEqual(['update-1', 'update-2', 'update-3']);
+    const settled = applyRoomTurn(live, { requestId: 'request', agentPubkey: AGENT, status: 'complete', createdAt: 4 });
+    expect(tailView(settled)?.toolRows?.map((row) => row.id)).toEqual(['update-1', 'update-2', 'update-3']);
+  });
+
+  it('converges delta-first state to the same full Room read', () => {
+    const turn = { requestId: 'request', agentPubkey: AGENT, status: 'complete' as const, createdAt: 2 };
+    const full = { ...emptyRoom(), messages: [message('reply', 3)], latestAgentTurns: [turn] };
+    const deltaFirst = upsertRoomMessage(applyRoomTurn(loaded(emptyRoom()), turn), message('reply', 3));
+    expect(tailView(replaceRoomTail(deltaFirst, full, 2))).toEqual(full);
+  });
+
+  it('keeps a live message that arrived after a stale Room read started', () => {
+    const data = upsertRoomMessage(loaded({ ...emptyRoom(), messages: [message('older', 1)] }), message('newest', 2));
+    expect(ids(tailView(replaceRoomTail(data, { ...emptyRoom(), messages: [message('older', 1)] }, 2))))
+      .toEqual(['older', 'newest']);
+  });
+
+  it('keeps a newer turn revision over an older Room read', () => {
+    const working = { requestId: 'request', agentPubkey: AGENT, status: 'working' as const, createdAt: 2, version: 1 };
+    const done = { ...working, status: 'complete' as const, version: 2 };
+    const data = applyRoomTurn(loaded({ ...emptyRoom(), latestAgentTurns: [working] }), done);
+    expect(tailView(replaceRoomTail(data, { ...emptyRoom(), latestAgentTurns: [working] }, 2))?.latestAgentTurns)
+      .toEqual([done]);
+  });
+
+  it('edits a row in an older page and ignores an edit or delete for a row no page holds', () => {
+    const tail = { ...emptyRoom(), messages: [message('tail', 10)] };
+    const data: RoomPages = {
+      pages: [{ kind: 'tail', view: tail, stamp: 1 }, { kind: 'older', messages: [message('old', 5)], stamp: 1 }],
+      pageParams: [null, { createdAt: 10, id: 'tail' }],
+    };
+    const edited = upsertRoomMessage(data, { ...message('old', 5, 'edited'), version: 1 });
+    expect(olderRows(edited).map((row) => row.text)).toEqual(['edited']);
+    expect(upsertRoomMessage(data, { ...message('unloaded', 1, 'edit'), version: 1 })).toBe(data);
+    expect(upsertRoomMessage(data, { ...message('unloaded', 1), deleted: true })).toBe(data);
+    expect(upsertRoomMessage(undefined, message('any', 1))).toBeUndefined();
+  });
+
+  it('keeps rows that slid out of a fresh tail instead of skipping them', () => {
+    const rows = Array.from({ length: 4 }, (_, index) => message(`row-${index}`, index + 1));
+    const data = loaded({ ...emptyRoom(), messages: rows.slice(0, 3) });
+    const fresh = replaceRoomTail(data, { ...emptyRoom(), messages: rows.slice(1) }, 2);
+    expect(ids(tailView(fresh))).toEqual(['row-0', 'row-1', 'row-2', 'row-3']);
+  });
+});
+
+describe('Room socket listener', () => {
+  it('writes committed frames into a loaded Room and nothing into an unloaded one', () => {
+    roomQueryClient.setQueryData(key, loaded(emptyRoom()));
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: ROOM, message: message('live', 2) });
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: 'other', message: message('elsewhere', 2) });
+    expect(ids(tailView(cached()))).toEqual(['live']);
+    expect(roomQueryClient.getQueryData(roomQueryKey(scope, 'other'))).toBeUndefined();
+  });
+
+  it('drops a late frame for a purged Room, so the removed Room never reappears', () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('kept', 1)] }));
+    purgeRoom({ relayOrigin: viewer.relayUrl, viewerPubkey: viewer.viewerPubkey, endpoint: `/room/${ROOM}` });
+    expect(cached()).toBeUndefined();
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: ROOM, message: message('late', 2) });
+    roomQueryClient.setQueryData(key, loaded(emptyRoom()));
+    publishPhoneLiveEvent({ type: 'message-delta', roomId: ROOM, message: message('later', 3) });
+    expect(ids(tailView(cached()))).toEqual([]);
+  });
+
+  it('marks the Room stale on a watermark gap and reads only its newest page again', async () => {
+    const older = { kind: 'older' as const, messages: [message('old', 1)], stamp: 1 };
+    roomQueryClient.setQueryData<RoomPages>(key, {
+      pages: [{ kind: 'tail', view: { ...emptyRoom(), messages: [message('tail', 5)] }, stamp: 1 }, older],
+      pageParams: [null, { createdAt: 5, id: 'tail' }],
+    });
+    publishPhoneLiveEvent({ type: 'invalidate', reason: 'watermark-gap', roomId: ROOM });
+    expect(roomQueryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    server.room = async () => ({ ...emptyRoom(), messages: [message('tail', 5), message('missed', 6)] });
+    server.history = vi.fn();
+    await refreshRoomTail(scope, ROOM);
+    expect(ids(tailView(cached()))).toEqual(['tail', 'missed']);
+    expect(cached()?.pages[1]).toBe(older);
+    expect(server.history).not.toHaveBeenCalled();
+  });
+
+  it('keeps a read mark and command queue that arrive during a Room read', async () => {
+    roomQueryClient.setQueryData(key, loaded(emptyRoom()));
+    let respond!: (view: RoomView) => void;
+    server.room = () => new Promise((resolve) => { respond = resolve; });
+    const read = refreshRoomTail(scope, ROOM);
+    const commands = [{ requestId: 'request', agentPubkey: AGENT, createdAt: 2 }];
+    const readCursor = { messageId: 'seen', firstUnreadMessageId: null };
+    publishPhoneLiveEvent({ type: 'room-commands', roomId: ROOM, commands });
+    publishPhoneLiveEvent({ type: 'read-state', roomId: ROOM, readCursor });
+    respond(emptyRoom());
+    const view = await read;
+    expect(view.pendingAgentCommands).toEqual(commands);
+    expect(view.viewer.readCursor).toEqual(readCursor);
+  });
+});
+
+describe('Room reads', () => {
+  it('drops an account’s Rooms from memory and disk when the account changes', () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('private', 1)] }));
+    flushPersistedRooms();
+    expect(readPersistedRoom(scope, ROOM)).toBeDefined();
+    resetClientState();
+    expect(cached()).toBeUndefined();
+    expect(readPersistedRoom(scope, ROOM)).toBeUndefined();
+  });
+
+  it('refuses a read that started before the account changed', async () => {
+    let respond!: (view: RoomView) => void;
+    server.room = () => new Promise((resolve) => { respond = resolve; });
+    const read = refreshRoomTail(scope, ROOM);
+    resetClientState();
+    respond({ ...emptyRoom(), messages: [message('other account', 1)] });
+    await expect(read).rejects.toThrow();
+    expect(cached()).toBeUndefined();
+  });
+
+  it('saves only the newest page, capped to one Room read, and opens it offline', () => {
+    // Saved rows pass the same reader as server rows, which takes hex ids.
+    const rows = Array.from({ length: 45 }, (_, index) => message((index + 1).toString(16).padStart(64, '0'), index + 1));
+    roomQueryClient.setQueryData<RoomPages>(key, {
+      pages: [{ kind: 'tail', view: { ...emptyRoom(), messages: rows.slice(5) }, stamp: 1 },
+        { kind: 'older', messages: rows.slice(0, 5), stamp: 1 }],
+      pageParams: [null, { createdAt: 6, id: rows[5]!.id }],
+    });
+    flushPersistedRooms();
+    roomQueryClient.clear();
+    const restored = readPersistedRoom(scope, ROOM);
+    expect(restored?.pages).toHaveLength(1);
+    expect(ids(tailView(restored))).toEqual(rows.slice(15).map((row) => row.id));
+  });
+
+  it('reads older pages until a notification target is loaded', async () => {
+    server.room = async () => ({ ...emptyRoom(), messages: [message('tail', 30)] });
+    server.history = vi.fn(async (_roomId, before) => before?.id === 'tail'
+      ? { roomId: ROOM, messages: [message('page-1', 20)], nextBefore: { createdAt: 20, id: 'page-1' } }
+      : { roomId: ROOM, messages: [message('target', 10)], nextBefore: { createdAt: 10, id: 'target' } });
+    await fetchAround(scope, ROOM, 'target');
+    expect(olderRows(cached()).map((row) => row.id)).toEqual(['target', 'page-1']);
+    expect(server.history).toHaveBeenCalledTimes(2);
+  });
+});

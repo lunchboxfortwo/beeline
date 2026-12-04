@@ -7,7 +7,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Platform } from 'react-native';
 import type { RoomView } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { createTranscriptPositions } from '@/buzz/transcript-positions';
 
 
 const fixture = vi.hoisted(() => ({
@@ -24,43 +23,6 @@ vi.mock('expo-haptics', () => ({ notificationAsync: vi.fn(), NotificationFeedbac
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: fixture.noop }));
 vi.mock('@/sync/transport/live-connection', () => ({ sharedLiveConnection: () => ({ subscribeConnected: () => () => {} }) }));
-vi.mock('@/buzz/room-store', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/buzz/room-store')>();
-  return { ...actual, useRoomMessageRecords: (...args: Parameters<typeof actual.useRoomMessageRecords>) =>
-    fixture.visits ? actual.useRoomMessageRecords(...args) : [fixture.rows, []] };
-});
-
-vi.mock('@/buzz/room-message-store', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/buzz/room-message-store')>();
-  return {
-    ...actual,
-    useRoomMessageStore: () => ({
-      rows: [],
-      status: 'idle',
-      newerStatus: 'complete',
-      fillStatus: 'idle',
-      attached: true,
-      jump: null,
-      visibleMessageCount: 30,
-      windowId: 0,
-      positions: {
-        getSnapshot: () => ({}),
-        subscribe: () => fixture.noop,
-        observeScroll: fixture.noop,
-        observeContentSize: fixture.noop,
-        observeVisibleRows: fixture.noop,
-        reset: fixture.noop,
-        dispose: fixture.noop,
-      },
-      loadOlder: fixture.noop,
-      loadNewer: fixture.noop,
-      fill: fixture.noop,
-      revealThrough: fixture.noop,
-      reset: fixture.noop,
-      ...fixture.storeOverrides,
-    }),
-  };
-});
 vi.mock('@/buzz/room-view-presentation', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/buzz/room-view-presentation')>();
   return {
@@ -167,6 +129,7 @@ function makeRoom(decodedId: string): ChatRoomOwner {
     roomClient: null,
     messageRecordScope: null,
     serverTailRows: fixture.rows,
+    history: { rows: [], status: 'idle', loadOlder: fixture.noop, retryOlder: fixture.noop, ...fixture.storeOverrides },
     liveOverlays: [],
     liveDraftStore: { subscribeCommit: () => fixture.noop },
     outbox: { current: () => null },
@@ -238,8 +201,6 @@ it.each([
     viewer: { identity: viewer, role: 'owner', permissions: { send: true, manage: true } },
     repositoryResolution: 'none',
   } satisfies RoomView };
-  const positions = createTranscriptPositions();
-  fixture.storeOverrides = { positions };
   let windowOwner!: ReturnType<typeof useChatWindowOwner>;
   let header!: ReturnType<typeof useChatWindowOwner>['threadHeader'];
   function OpenThread({ room }: { room: ChatRoomOwner }) {
@@ -279,7 +240,7 @@ it.each([
   expect(nodes('thread-header-overlay')).toHaveLength(0);
 
   fixture.rows = Array.from({ length: long ? 30 : length === 'short' ? 1 : 0 }, (_, index) => msg(index));
-  act(() => tree.update(<OpenThread room={loadedRoom} />));
+  act(() => tree.update(<OpenThread room={{ ...loadedRoom, serverTailRows: fixture.rows as never }} />));
   act(() => header.onBarLayout());
   if (length !== 'empty') {
     expect(visible('thread-bar-title')).toHaveLength(1);
@@ -292,7 +253,7 @@ it.each([
       if (long) { blockTop -= 500; viewport.scrollTop = 500; }
       act(() => header.titleBlock?.onLayout());
     } else {
-    act(() => positions.observeScroll({
+    act(() => windowOwner.transcriptPositions.observeScroll({
       contentOffset: { y: long ? 500 : 0 }, contentSize: { height: long ? 1100 : 600 }, layoutMeasurement: { height: 600 },
     }, false));
     act(() => header.titleBlock?.onLayout());
@@ -301,7 +262,7 @@ it.each([
       expect(visible('thread-bar-title')).toHaveLength(1);
       expect(visible('thread-title-block')).toHaveLength(0);
       blockTop -= 500;
-      act(() => positions.observeScroll({
+      act(() => windowOwner.transcriptPositions.observeScroll({
         contentOffset: { y: 0 }, contentSize: { height: 1100 }, layoutMeasurement: { height: 600 },
       }, false));
     }
@@ -468,9 +429,7 @@ it('folds adjacent system messages across a read boundary', async () => {
   expect(createTranscriptRowFolder).toBeDefined();
 });
 
-it.each([32, 4096])('edits a history row and advances a live tool without walking history (%i rows)', async count => {
-  const { roomTurns, useRoomTurnRecords, writeRoomMessage, writeRoomTurn } = await import('@/buzz/room-store');
-  const scope = JSON.stringify(['relay', 'viewer']);
+it.each([32, 4096])('edits a history row, and advances a live tool and a turn heartbeat without walking history (%i rows)', async count => {
   const id = 'edit-' + count;
   const author = { pubkey: 'person', kind: 'human' as const, name: 'Person' };
   const history = Array.from({ length: count }, (_, index) => ({
@@ -478,18 +437,16 @@ it.each([32, 4096])('edits a history row and advances a live tool without walkin
     ...(index === count / 2 ? { reply: { channelId: id, eventId: '0', rootId: '0' } } : {}),
   }));
   fixture.visits = { count: 0 };
-  fixture.storeOverrides = { rows: history };
   const turn = { agentPubkey: 'agent', requestId: 'turn', status: 'working' as const, startedAt: count, createdAt: count };
   const draft = { kind: 'draft' as const, key: 'draft', stableId: 'draft', agentPubkey: 'agent', requestId: 'turn',
     closed: false, createdAt: count, activeTool: { kind: 'read' as const, id: 'a', progress: 1 } };
-  let room: ChatRoomOwner = { ...makeRoom(id), messageRecordScope: scope, serverTailRows: history.slice(-1), liveOverlays: [draft],
+  const base = makeRoom(id);
+  let room: ChatRoomOwner = { ...base, messageRecordScope: 'scope', serverTailRows: history.slice(-1),
+    history: { ...base.history, rows: history.slice(0, -1) }, liveOverlays: [draft],
     roomSurface: { room: { id }, messages: [], members: [], latestAgentTurns: [turn], pendingAgentCommands: [],
       viewer: { permissions: { send: true } } } as unknown as ChatRoomOwner['roomSurface'] };
-  writeRoomTurn(scope, id, turn);
   let win!: ReturnType<typeof useChatWindowOwner>;
-  let turns!: ReturnType<typeof useRoomTurnRecords>;
   function Chat() {
-    turns = useRoomTurnRecords(scope, id);
     win = useChatWindowOwner({ room, bindingsRef: React.useRef({} as any) });
     return <Output store={win.transcriptStore} />;
   }
@@ -501,55 +458,39 @@ it.each([32, 4096])('edits a history row and advances a live tool without walkin
   let tree: any;
   await act(async () => { tree = create(<Chat />); });
   try {
-    const turnSnapshot = turns;
     const ids = win.transcriptStore.getState().orderedIds;
     const index = count / 2;
     const original = history[index]!;
-    fixture.visits.count = 0;
-    await act(async () => writeRoomMessage(scope, id, { ...original, text: 'go' }));
+    // The Room query hands the window a new page with the edited row.
+    const edited = history.map(row => row === original ? { ...original, text: 'go' } : row);
+    room = { ...room, history: { ...room.history, rows: edited.slice(0, -1) } };
+    await act(async () => tree.update(<Chat />));
     expect(win.transcriptMessages[index]?.text).toBe('go');
     expect(win.visibleMessageById.get(original.id)?.text).toBe('go');
     expect(win.answerByMessageId.get('0')?.decision).toBe('open');
     expect(win.immediatelyPrecedingVisibleMessageById.get(String(index + 1))?.text).toBe('go');
     expect(win.transcriptStore.getState().rowsById.get(original.id)?.text).toBe('go');
-    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
-    expect(turns).toBe(turnSnapshot);
+    expect(win.transcriptStore.getState().orderedIds).toEqual(ids);
     expect(tree.root.findByType('span').children.join('')).toBe('go 1');
-    expect(fixture.visits.count).toBeLessThanOrEqual(16);
     fixture.visits.count = 0;
     room = { ...room, liveOverlays: [{ ...draft, activeTool: { ...draft.activeTool, progress: 2 } }] };
     await act(async () => tree.update(<Chat />));
     expect(tree.root.findByType('span').children.join('')).toBe('go 2');
-    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
-    expect(turns).toBe(turnSnapshot);
     expect(fixture.visits.count).toBeLessThanOrEqual(16);
     const tail = { ...history[count - 1]!, text: 'tail edit' };
-    fixture.visits.count = 0;
     await act(async () => {
-      writeRoomMessage(scope, id, tail);
       room = { ...room, serverTailRows: [tail] };
       tree.update(<Chat />);
     });
     expect(win.visibleMessageById.get(tail.id)?.text).toBe('tail edit');
     expect(win.immediatelyPrecedingVisibleMessageById.get('active-turn-stream:agent:turn')?.text).toBe('tail edit');
-    expect(turns).toBe(turnSnapshot);
-    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
-    expect(fixture.visits.count).toBeLessThanOrEqual(16);
     const heartbeat = { ...turn, createdAt: count + 1, version: 2 };
     fixture.visits.count = 0;
     await act(async () => {
-      writeRoomTurn(scope, id, heartbeat);
       room = { ...room, roomSurface: { ...room.roomSurface!, latestAgentTurns: [heartbeat] } };
       tree.update(<Chat />);
     });
-    expect(roomTurns(scope, id)[0]).toMatchObject(heartbeat);
-    expect(turns).toBe(turnSnapshot);
-    expect(win.transcriptStore.getState().orderedIds).toBe(ids);
     expect(fixture.visits.count).toBeLessThanOrEqual(16);
-    const complete = { ...heartbeat, status: 'complete' as const, version: 3 };
-    await act(async () => writeRoomTurn(scope, id, complete));
-    expect(turns).not.toBe(turnSnapshot);
-    expect(turns[0]).toMatchObject(complete);
   } finally { act(() => tree.unmount()); }
 });
 

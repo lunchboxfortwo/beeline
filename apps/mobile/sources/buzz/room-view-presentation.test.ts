@@ -1,5 +1,3 @@
-import { offerRoomView, selectRoomViewRecords, writeRoomMessage } from './room-store';
-import { currentSurfaceStamp } from './surface-clock';
 import { describe, expect, it } from 'vitest';
 import type { RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
 import { buildTurnActivity } from './activity-timeline';
@@ -11,9 +9,6 @@ import {
   foldSettledActivityRuns,
   memberAgent,
   mergeDisplayPages,
-  reconcileRoomMessageDelta,
-  reconcileRoomTurnDelta,
-  reconcileRoomView,
   roomViewTranscriptMessages,
   type ChatDisplayMessage,
 } from './room-view-presentation';
@@ -40,157 +35,11 @@ describe('Room view presentation', () => {
     watchFilters: [{ '#h': ['room'] }],
   });
 
-  it('preserves timed-out room enrichment until an authoritative clear arrives', () => {
-    const room = emptyRoom();
-    const author = room.viewer.identity;
-    const row = { id: 'message', author, text: 'Hello', createdAt: 1, presentation: 'message' as const };
-    const member = { identity: author, role: 'owner' as const };
-    const plain = { ...room, messages: [row], members: [member] };
-    const warm = { ...plain, messages: [{ ...row, mentionPubkeys: [author.pubkey] }],
-      members: [{ ...member, presence: { status: 'online' as const, observedAt: 1 } }],
-      viewer: { ...room.viewer, readCursor: { messageId: null, firstUnreadMessageId: row.id } } };
-    const afterTimeout = reconcileRoomView(warm, { ...plain, unavailableEnrichment: ['presence', 'readCursor', 'tags'] });
-    expect(afterTimeout).toMatchObject(warm);
-    expect(reconcileRoomView(afterTimeout, plain)).toEqual(plain);
-  });
-
   it('preserves the server warning card through transcript projection', () => {
     expect(displayRoomMessage({
       id: 'away', text: 'Return within 1 day', createdAt: 1, presentation: 'card', awayWarning: true,
       author: { pubkey: 'system', kind: 'human', name: 'Beeline' },
     }, 'viewer')).toMatchObject({ awayWarning: true, text: 'Return within 1 day' });
-  });
-
-  it('applies committed message deltas idempotently and in authoritative order', () => {
-    const message = (id: string, createdAt: number): RoomViewMessage => ({
-      id,
-      text: id,
-      createdAt,
-      author: { pubkey: 'agent', kind: 'agent', name: 'Greeter' },
-      presentation: 'message',
-    });
-    const newestFirst = reconcileRoomMessageDelta(emptyRoom(), message('message-2', 2));
-    const ordered = reconcileRoomMessageDelta(newestFirst, message('message-1', 1));
-    const duplicate = reconcileRoomMessageDelta(ordered, message('message-2', 2));
-
-    expect(ordered.messages.map((item) => item.id)).toEqual(['message-1', 'message-2']);
-    expect(duplicate).toBe(ordered);
-  });
-
-  it('retains pending commands through out-of-order working deltas until the command projection changes', () => {
-    const pending = { requestId: 'request', agentPubkey: 'agent', createdAt: 1 };
-    const view = { ...emptyRoom(), pendingAgentCommands: [pending] };
-    const working = { requestId: 'request', agentPubkey: 'agent', status: 'working' as const, createdAt: 2 };
-    expect(reconcileRoomTurnDelta(view, working, [working]).pendingAgentCommands).toEqual([pending]);
-    expect(reconcileRoomTurnDelta(view,{...working,status:'complete'},[]).pendingAgentCommands).toEqual([]);
-  });
-
-  it('projects the same computer card from a live delta and a later Room read', () => {
-    const computerSession = {
-      id: 'gQp5M3DgFFI04Qazuj5xVz1M6k8dCbvq8VQDbauwmfw',
-      url: 'https://server.usebeeline.app/s/gQp5M3DgFFI04Qazuj5xVz1M6k8dCbvq8VQDbauwmfw/',
-      title: 'Rig Agent Chrome', status: 'live' as const,
-    };
-    const card: RoomViewMessage = {
-      id: 'computer-card', text: '@rig-agent shared a live browser', createdAt: 2,
-      author: { pubkey: 'agent', kind: 'agent', name: 'Rig Agent' },
-      presentation: 'card', computerSession,
-    };
-    const live = reconcileRoomMessageDelta(emptyRoom(), card);
-    expect(displayRoomMessages(live.messages, 'viewer')[0]?.computerSession).toEqual(computerSession);
-    const read = reconcileRoomView(live, { ...emptyRoom(), messages: [{ ...card,
-      computerSession: { ...computerSession, status: 'ended' }, version: 1,
-    }] });
-    expect(displayRoomMessages(read.messages, 'viewer')[0]?.computerSession?.status).toBe('ended');
-  });
-
-  it('keeps earlier corner work rows on screen while live updates arrive', () => {
-    const corner: RoomView = { ...emptyRoom(), parent: { id: 'parent', name: 'Parent' } };
-    const output = (id: string, createdAt: number): RoomViewMessage => ({
-      id,
-      text: '',
-      createdAt,
-      author: { pubkey: 'agent', kind: 'agent', name: 'Greeter' },
-      presentation: 'activity',
-      requestId: 'request',
-      activity: [{ kind: 'output', title: 'Update', text: id }],
-    });
-    // Each saved row moves the working turn's timestamp forward on the server.
-    const live = [1, 2, 3].reduce(
-      (view, at) =>
-        reconcileRoomTurnDelta(reconcileRoomMessageDelta(view, output(`update-${at}`, at)), {
-          requestId: 'request',
-          agentPubkey: 'agent',
-          status: 'working',
-          createdAt: at,
-        }, [{ requestId: 'request', agentPubkey: 'agent', status: 'working', createdAt: at }]),
-      corner,
-    );
-
-    expect(roomViewTranscriptMessages(live).map((message) => message.id)).toEqual([
-      'update-1',
-      'update-2',
-      'update-3',
-    ]);
-    const settled = reconcileRoomTurnDelta(live, {
-      requestId: 'request',
-      agentPubkey: 'agent',
-      status: 'complete',
-      createdAt: 4,
-    }, [{ requestId: 'request', agentPubkey: 'agent', status: 'complete', createdAt: 4 }]);
-    expect(roomViewTranscriptMessages(settled).map((message) => message.id)).toEqual([
-      'update-1',
-      'update-2',
-      'update-3',
-    ]);
-  });
-
-  it('converges delta-first state to the same full authoritative snapshot', () => {
-    const turn = {
-      requestId: 'request',
-      agentPubkey: 'agent',
-      status: 'complete' as const,
-      createdAt: 2,
-    };
-    const reply: RoomViewMessage = {
-      id: 'reply',
-      text: 'done',
-      createdAt: 3,
-      author: { pubkey: 'agent', kind: 'agent', name: 'Greeter' },
-      presentation: 'message',
-    };
-    const full = { ...emptyRoom(), messages: [reply], latestAgentTurns: [turn] };
-    const deltaFirst = reconcileRoomMessageDelta(reconcileRoomTurnDelta(emptyRoom(), turn, [turn]), reply);
-
-    expect(reconcileRoomView(deltaFirst, full)).toEqual(full);
-  });
-
-  it('does not let a stale full snapshot drop a newer committed live delta', () => {
-    const older: RoomViewMessage = {
-      id: 'older',
-      text: 'older',
-      createdAt: 1,
-      author: { pubkey: 'human', kind: 'human', name: 'Captain' },
-      presentation: 'message',
-    };
-    const newest: RoomViewMessage = {
-      id: 'newest',
-      text: 'just posted',
-      createdAt: 2,
-      author: { pubkey: 'human', kind: 'human', name: 'Captain' },
-      presentation: 'message',
-    };
-    const scope = JSON.stringify(['https://stale-read.test', 'viewer']);
-    const staleRead = { ...emptyRoom(), messages: [older] };
-    offerRoomView(scope, staleRead, currentSurfaceStamp());
-    const readStarted = currentSurfaceStamp();
-    writeRoomMessage(scope, staleRead.room.id, newest);
-    offerRoomView(scope, staleRead, readStarted);
-
-    expect(selectRoomViewRecords(scope, staleRead).messages.map((message) => message.id)).toEqual([
-      'older',
-      'newest',
-    ]);
   });
 
   it.each(['system', 'card'] as const)('keeps an indexed workflow %s row in the compact system renderer', presentation => {

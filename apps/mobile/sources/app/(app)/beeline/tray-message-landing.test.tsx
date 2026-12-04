@@ -5,7 +5,6 @@ import { expect, it, vi } from 'vitest';
 import type { NeedsYouApprovalKind } from '@beeline/api-contract/phone';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { useRoomMessageStore } from '@/buzz/room-message-store';
 import { useTranscriptNavigation } from '@/buzz/use-transcript-navigation';
 import { ask, press, renderTags, serve, state } from '@/test/fixtures/tray.test-support';
 
@@ -42,8 +41,6 @@ it.each([
   });
   const target = row(item.ask!.messageId, 2);
   const newer = Array.from({ length: 80 }, (_, n) => row(`newer-${n}`, n + 3));
-  const client = { history: vi.fn() };
-  let history!: ReturnType<typeof useRoomMessageStore>;
   let rows: ChatDisplayMessage[] = [];
   const scroll = vi.fn(async () => undefined);
   const list = { scrollToIndex: scroll, scrollToEnd: vi.fn(), computeVisibleIndices: () => ({ startIndex: 0, endIndex: 99 }) };
@@ -52,9 +49,6 @@ it.each([
   let navigation!: ReturnType<typeof useTranscriptNavigation>;
   function Chat({ includeTarget }: { includeTarget: boolean }) {
     const tail = includeTarget ? [target, ...newer.slice(-29)] : newer.slice(-30);
-    history = useRoomMessageStore({
-      roomId: destination.roomId, tailMessages: tail, roomClient: client, enabled: true,
-    });
     rows = [...tail].map(m => ({
       id: m.id, text: m.text, timestamp: m.createdAt, isUser: false,
     }));
@@ -82,14 +76,12 @@ it.each([
     await act(async () => { chat = create(<Chat includeTarget={false} />); });
     await act(async () => navigation.onLoad());
     expect(scroll).not.toHaveBeenCalled();
-    expect(client.history).not.toHaveBeenCalled();
     expect(finishTargetJump).toHaveBeenCalledTimes(1);
     expect(rows.some(row => row.id === target.id)).toBe(false);
 
     // When target IS in the loaded tail, jump directly to that exact message.
     await act(async () => { chat.update(<Chat includeTarget={true} />); });
     expect(scroll).toHaveBeenCalledExactlyOnceWith({ index: 0, viewPosition: 0, animated: false });
-    expect(client.history).not.toHaveBeenCalled();
   } finally {
     await act(async () => chat?.unmount());
   }

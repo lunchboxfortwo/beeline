@@ -22,7 +22,6 @@ import {
   type MessageSearchView,
   type RoomHistoryView,
   type RoomView,
-  type RoomViewMessage,
   type WorkspaceListView,
   type WorkspaceMemberListQuery,
   type WorkspaceMemberListView,
@@ -33,25 +32,11 @@ import { MONOLITH_REQUEST_TIMEOUT_MS } from '@/auth/monolith-session';
 import { sharedLiveConnection } from './live-connection';
 import { PhoneSocketError, RoomViewHttpError } from './phone-socket-error';
 export { RoomViewHttpError };
-import { stampRoomMessageRows } from '@/buzz/room-store';
-import { currentSurfaceStamp } from '@/buzz/surface-clock';
 
 type RoomViewClientOptions = {
   readonly baseUrl: string;
   readonly identity: Pick<Identity, 'secretKey' | 'publicKey'>;
 };
-
-/** A Room or history response keeps its read-start clock for live identity and viewer state. */
-function stamped<T>(read: Promise<T>, stamp = currentSurfaceStamp()): Promise<T> {
-  return read.then((value) => {
-    const { messages, toolRows } = value as {
-      messages?: readonly RoomViewMessage[];
-      toolRows?: readonly RoomViewMessage[];
-    };
-    stampRoomMessageRows([...(messages ?? []), ...(toolRows ?? [])], stamp);
-    return value;
-  });
-}
 
 export class RoomViewClient {
   constructor(_options?: RoomViewClientOptions) {}
@@ -88,7 +73,7 @@ export class RoomViewClient {
   }
   room(roomId: string, afterSend?: () => void, opening = false): Promise<RoomView> {
     const args = { roomId, ...(opening ? { opening: true } : {}) };
-    return stamped(this.checked('readRoom', args, readRoomView, undefined, afterSend));
+    return this.checked('readRoom', args, readRoomView, undefined, afterSend);
   }
   /** `before` is an archived page's `nextArchived` cursor. */
   corners(
@@ -98,7 +83,7 @@ export class RoomViewClient {
     return this.checked('readCorners', { roomId, ...options }, readCornerListView);
   }
   history(roomId: string, before?: { createdAt: number; id: string }): Promise<RoomHistoryView> {
-    return stamped(this.checked('readHistory', { roomId, before }, readRoomHistoryView));
+    return this.checked('readHistory', { roomId, before }, readRoomHistoryView);
   }
   searchMessages(
     workspaceId: string,
@@ -148,9 +133,4 @@ export class RoomViewClient {
       throw error;
     }
   }
-}
-
-/** A push can begin this read before the Room identity/relay setup completes. */
-export function readPushedMonolithRoom(roomId: string, afterSend?: () => void): Promise<RoomView> {
-  return new RoomViewClient().room(roomId, afterSend, true);
 }

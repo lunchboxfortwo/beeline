@@ -1,10 +1,6 @@
 import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
-import type { AttachmentReference, ChatListWorkspace, RoomView, RoomViewAgentTurn, RoomViewIdentity, RoomViewMember, RoomViewMessage } from '@beeline/api-contract/phone';
-import {
-  ROOM_VIEW_MESSAGE_LIMIT,
-  ROOM_VIEW_TOOL_ROW_LIMIT,
-  type SystemEvent,
-} from '@beeline/api-contract/phone';
+import type { AttachmentReference, ChatListWorkspace, RoomView, RoomViewIdentity, RoomViewMember, RoomViewMessage } from '@beeline/api-contract/phone';
+import type { SystemEvent } from '@beeline/api-contract/phone';
 import type { AgentActivityItem } from '@/sync/transport';
 import type { DisplayableAgent } from '@/buzz/agent-display';
 import type { CornerState } from '@beeline/api-contract/phone';
@@ -17,66 +13,6 @@ export type CornerProcessState = 'live' | 'suspended' | 'waiting-for-slot';
  *  a screen cannot assemble an agent this resolution cannot read. */
 export type AgentPresentation = DisplayableAgent;
 
-import { reconcileRoomView } from './reconcile-room-view';
-export { reconcileRoomView };
-
-function byMessageTime(left: RoomViewMessage, right: RoomViewMessage): number {
-  return (
-    (left.createdAtMs ?? left.createdAt * 1_000) - (right.createdAtMs ?? right.createdAt * 1_000) ||
-    left.id.localeCompare(right.id)
-  );
-}
-
-/** A settled corner tool or output row, which the full read returns in `toolRows`. */
-function isCornerWorkRow(message: RoomViewMessage): boolean {
-  return (
-    message.presentation === 'activity' &&
-    !message.durableFact &&
-    Boolean(message.activity?.some((item) => item.kind === 'tool' || item.kind === 'output'))
-  );
-}
-
-/** Merge one server-projected committed message into the bounded Room window.
- * A corner work row also joins `toolRows`, as the next full read returns it, so
- * the turn delta that prunes live activity cannot take it off screen. */
-export function reconcileRoomMessageDelta(view: RoomView, message: RoomViewMessage): RoomView {
-  const held = view.messages.find((candidate) => candidate.id === message.id);
-  if (held && (held.version ?? 0) > (message.version ?? 0)) return view;
-  const messages = [...view.messages.filter((candidate) => candidate.id !== message.id), message]
-    .sort(byMessageTime)
-    .slice(-ROOM_VIEW_MESSAGE_LIMIT);
-  const toolRows =
-    view.parent && isCornerWorkRow(message)
-      ? [...(view.toolRows ?? []).filter((candidate) => candidate.id !== message.id), message]
-          .sort(byMessageTime)
-          .slice(-ROOM_VIEW_TOOL_ROW_LIMIT)
-      : view.toolRows;
-  return reconcileRoomView(view, { ...view, messages, ...(toolRows ? { toolRows } : {}) });
-}
-
-/** Merge the server's latest persisted turn for one agent. Terminal state also
- * removes that agent's transient activity, exactly as the next full read does. */
-export function reconcileRoomTurnDelta(
-  view: RoomView,
-  turn: RoomViewAgentTurn,
-  latestAgentTurns: readonly RoomViewAgentTurn[],
-): RoomView {
-  const messages = view.messages.filter(
-    (message) =>
-      message.presentation !== 'activity' ||
-      message.durableFact ||
-      message.author.pubkey !== turn.agentPubkey ||
-      (turn.status === 'working' && message.createdAt >= turn.createdAt),
-  );
-  return reconcileRoomView(view, {
-    ...view,
-    messages,
-    latestAgentTurns,
-    pendingAgentCommands: view.pendingAgentCommands?.filter(
-      (command) => turn.status === 'working' || command.requestId !== turn.requestId,
-    ),
-  });
-}
 
 export type RoomMessageProjector = {
   project(messages: readonly RoomViewMessage[], viewerPubkey: string): ChatDisplayMessage[];

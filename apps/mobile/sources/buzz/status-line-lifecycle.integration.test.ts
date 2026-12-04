@@ -4,8 +4,7 @@ import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import WebSocket from 'ws';
-import { isRoomView, type RoomViewAgentTurn } from '@beeline/api-contract/phone';
-import { SurfaceResponseCache } from '@/buzz/surface-registry';
+import type { RoomView, RoomViewAgentTurn } from '@beeline/api-contract/phone';
 import { readRoomView, type RoomLiveDelta } from '@beeline/api-contract/phone';
 import { migratedDatabase } from '../../../server/src/test-support';
 import { PhoneService } from '../../../server/src/phone-service';
@@ -17,10 +16,10 @@ import { nextSocketMessage } from '../../../server/src/test-support-server.test-
 import { createBeelineServer } from '../../../server/src/server';
 import { databaseConnectionBudget } from '../../../server/src/database-budget';
 import type { TokenAuth } from '../../../server/src/auth';
-import { SurfaceRegistry } from './surface-registry';
-import { roomSurfaceRecords, offerRoomTurns } from './room-store';
+import { offerRoomTurns } from './room-store';
+import { replaceRoomTail, roomQueryClient, roomQueryKey, tailView, type RoomPages } from './room-query';
 import { identityScope } from './identity-records';
-import { currentSurfaceStamp } from './surface-clock';
+import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 import { observeRoomLiveState } from './room-live-state';
 import { isAgentTurnActive } from './agent-presence';
 import { publishPhoneLiveEvent } from '@/sync/transport/phone-live-events';
@@ -124,22 +123,14 @@ it('settles both chat-specific status lines through receipts, reordered live rea
       [JELLY],
     );
     const viewer = { relayUrl: 'https://relay.test', viewerPubkey: H };
-    const address = { relayOrigin: viewer.relayUrl, viewerPubkey: H, endpoint: `/room/${R}` };
     const scope = identityScope(viewer.relayUrl, H);
-    const cache = new SurfaceRegistry(
-      new SurfaceResponseCache({
-        get: async () => null,
-        set: async () => {},
-        remove: async () => {},
-      }),
-      undefined,
-      undefined,
-      undefined,
-      roomSurfaceRecords,
-    );
-    cache.publish(address, (await phone.readRoom(R, H))!, isRoomView);
-    const oldWorking = cache.peek(address, isRoomView)!.latestAgentTurns;
-    stop = observeRoomLiveState(cache, () => viewer);
+    const key = roomQueryKey(scope, R);
+    const publish = (view: RoomView, stamp = nextSurfaceStamp()) =>
+      roomQueryClient.setQueryData<RoomPages>(key, (data) => replaceRoomTail(data, view, stamp));
+    const peek = () => tailView(roomQueryClient.getQueryData<RoomPages>(key));
+    publish((await phone.readRoom(R, H))!);
+    const oldWorking = peek()!.latestAgentTurns;
+    stop = observeRoomLiveState(() => viewer);
     let entered!: () => void;
     const bothWorkingReads = new Promise<void>((resolve) => {
       entered = resolve;
@@ -183,15 +174,15 @@ it('settles both chat-specific status lines through receipts, reordered live rea
       const frame = JSON.parse(raw.toString()) as RoomLiveDelta;
       if (frame.type === 'turn-delta') {
         const turn = readRoomView({
-          ...cache.peek(address, isRoomView)!,
+          ...peek()!,
           latestAgentTurns: [frame.turn],
         })?.latestAgentTurns[0];
         expect(turn).toBeDefined();
         publishPhoneLiveEvent({ ...frame, turn: turn! });
       } else if (frame.type === 'message-delta') publishPhoneLiveEvent(frame);
     });
-    const subscribe = (fn: () => void) => cache.subscribe(address, fn);
-    const snapshot = () => cache.peek(address, isRoomView)!;
+    const subscribe = (fn: () => void) => roomQueryClient.getQueryCache().subscribe(fn);
+    const snapshot = () => peek()!;
     const no = () => {};
     function Harness() {
       const view = useSyncExternalStore(subscribe, snapshot);
@@ -211,6 +202,7 @@ it('settles both chat-specific status lines through receipts, reordered live rea
         roomClient: null,
         messageRecordScope: null,
         serverTailRows: [],
+        history: { rows: [], status: 'idle', loadOlder: () => undefined, retryOlder: () => undefined },
         liveOverlays: [],
         liveDraftStore: { subscribeCommit: () => no },
         outbox: { current: () => null },
@@ -308,17 +300,17 @@ it('settles both chat-specific status lines through receipts, reordered live rea
         )
       ).rows,
     ).toEqual([{ recorded_after_end: true }, { recorded_after_end: true }]);
-    act(() => cache.publish(address, ended, isRoomView, readStarted));
+    act(() => { publish(ended, readStarted); });
     expect(label()).toBe('');
     // A stale response on reconnect must not beat the newer row revision, even
     // if its local request stamp is newer than the terminal live delivery.
     act(() => offerRoomTurns(scope, R, oldWorking, currentSurfaceStamp()));
     expect(label()).toBe('');
-    act(() => cache.publish(address, { ...snapshot(), latestAgentTurns: oldWorking }, isRoomView));
+    act(() => { publish({ ...snapshot(), latestAgentTurns: oldWorking }); });
     expect(label()).toBe('');
     act(() => publishPhoneLiveEvent({ type: 'turn-delta', roomId: R, turn: oldWorking[0]! }));
     expect(label()).toBe('');
-    act(() => cache.publish(address, ended, isRoomView));
+    act(() => { publish(ended); });
     expect(label()).toBe('');
     act(() =>
       publishPhoneLiveEvent({

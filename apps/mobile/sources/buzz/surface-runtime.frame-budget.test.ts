@@ -4,8 +4,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from './room-view-presentation';
-import { createRoomMessageProjector, reconcileRoomView } from './room-view-presentation';
-import { useRoomMessageRecords } from './room-store';
+import { createRoomMessageProjector } from './room-view-presentation';
+import { replaceRoomTail, roomQueryClient, roomQueryKey, tailView, type RoomPages } from './room-query';
 import { createRoomTranscriptStore } from './room-transcript-store';
 
 vi.mock('react-native-mmkv', () => ({
@@ -60,6 +60,7 @@ describe('FRAME-BUDGET gate — server-indexed Room surfaces', () => {
       },
       messages,
       members: [],
+      latestAgentTurns: [],
       viewer: {
         identity: { pubkey: 'b'.repeat(64), kind: 'human', name: 'Captain' },
         role: 'owner',
@@ -87,15 +88,15 @@ describe('FRAME-BUDGET gate — server-indexed Room surfaces', () => {
     const frames: ChatDisplayMessage[][] = [];
     let selected: ChatDisplayMessage[] = [];
     let renderer: ReactTestRenderer | undefined;
-    let previous: RoomView | null = null;
+    const key = roomQueryKey('scope', first.room.id);
     function Projection({ view: current }: { view: RoomView }) {
-      const [messages] = useRoomMessageRecords('scope', current.room.id, [current.messages]);
-      selected = projector.project(messages, current.viewer.identity.pubkey);
+      selected = projector.project(current.messages, current.viewer.identity.pubkey);
       return null;
     }
+    // Each refetch lands in the Room query, which shares unchanged rows.
     const show = (view: RoomView) => {
-      const stable = reconcileRoomView(previous, view);
-      previous = stable;
+      roomQueryClient.setQueryData<RoomPages>(key, (data) => replaceRoomTail(data, view, 1));
+      const stable = tailView(roomQueryClient.getQueryData<RoomPages>(key))!;
       act(() => {
         if (renderer) renderer.update(React.createElement(Projection, { view: stable }));
         else renderer = create(React.createElement(Projection, { view: stable }));

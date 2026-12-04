@@ -1,6 +1,5 @@
 import { MMKV } from 'react-native-mmkv';
 import { webStringStorage } from '@/sync/browser-string-storage';
-import { isRoomView, isWorkspaceView } from '@beeline/api-contract/phone';
 import { selectIdentities } from './identity-records';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
 import {
@@ -8,13 +7,8 @@ import {
   peekRoomOutbox,
   restoreMessageOutboxSync,
 } from './message-outbox-storage';
-import {
-  clearStoredRoomCornerSummaries,
-  configureRoomVisitStorage,
-  readStoredRoomCornerSummary,
-} from './room-corner-storage';
-import { getRoomCornerSummary, seedRoomCornerSummary } from './room-corner-store';
-import { MAX_WARM_INACTIVE_ROOMS, observeIdleRoomPrewarm } from './room-idle-prewarm';
+import { clearStoredRoomCornerSummaries, configureRoomVisitStorage } from './room-corner-storage';
+import { clearRoomQueries, configureRoomQueryStorage } from './room-query';
 import { parseStoredSurface, SurfaceRegistry, SurfaceResponseCache, type SurfaceCacheAddress } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
 import { roomSurfaceRecords } from './room-store';
@@ -25,6 +19,7 @@ const RESPONSE_NAMESPACE = 'beeline.surface.';
 const responses = web ? webStringStorage(web.storage, RESPONSE_NAMESPACE) : new MMKV({ id: 'buzz-surface-responses' });
 const RESPONSE_PREFIX = 'surface.';
 configureRoomVisitStorage(responses, { peekRoomOutbox, restoreMessageOutboxSync });
+configureRoomQueryStorage(responses);
 
 function storageKey(key: string): string {
   return `${RESPONSE_PREFIX}${encodeURIComponent(key)}`;
@@ -78,11 +73,10 @@ export const mobileSurfaceCache = new SurfaceRegistry(
         .catch(() => undefined);
     },
   },
-  MAX_WARM_INACTIVE_ROOMS,
 );
 
 /** MMKV already provides the response synchronously. Used by web cold-URL
- * bootstrap and off-tap idle pre-warming; never called on the tap stack. */
+ * bootstrap; never called on the tap stack. */
 export function restoreStoredSurface<T>(
   address: SurfaceCacheAddress,
   guard: (value: unknown) => value is T,
@@ -90,21 +84,6 @@ export function restoreStoredSurface<T>(
   return mobileSurfaceCache.restoreStored(address, guard,
     (key) => parseStoredSurface(responses.getString(storageKey(key)) ?? null));
 }
-
-observeIdleRoomPrewarm(
-  mobileSurfaceCache,
-  (address) => restoreStoredSurface(address, isRoomView),
-  {
-    restoreWorkspace: (address) => restoreStoredSurface(address, isWorkspaceView),
-    restoreOutbox: (relayOrigin, viewerPubkey) => restoreMessageOutboxSync(relayOrigin, viewerPubkey),
-    restoreCornerSummary: (relayOrigin, viewerPubkey, roomId) => {
-      if (getRoomCornerSummary(roomId) !== undefined) return;
-      const summary = readStoredRoomCornerSummary(relayOrigin, viewerPubkey, roomId);
-      if (summary) seedRoomCornerSummary(roomId, summary);
-    },
-    openCornersFor: (roomId) => getRoomCornerSummary(roomId)?.openCorners,
-  },
-);
 
 // Another tab's write or removal of one response reaches this tab's copy of
 // that response only. Clearing the whole storage drops every hot copy, so
@@ -135,6 +114,7 @@ export function surfaceAddress(
 export function clearMobileSurfaceStorage(): void {
   clearMessageOutboxStorage();
   clearStoredRoomCornerSummaries();
+  clearRoomQueries();
   mobileSurfaceCache.clear();
   for (const key of responses.getAllKeys()) {
     if (key.startsWith(RESPONSE_PREFIX)) responses.delete(key);
