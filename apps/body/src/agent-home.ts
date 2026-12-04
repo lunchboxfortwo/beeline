@@ -66,7 +66,6 @@ import {
   assertRealContainedDirectory,
   isMissingPathError,
   roomAgentHomeEnv,
-  prepareRoomTmpDir,
   writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
 import {
@@ -87,13 +86,14 @@ import {
 } from './beeline-skill.js';
 import { DRAW_AVATAR_SKILL_NAME } from './draw-avatar-skill.js';
 import { type OpenRouterRoutingHomeInput } from './openrouter-routing.js';
+import { prepareRoomTmpDir } from './local-socket.js';
+export { roomSessionTmpDir } from './local-socket.js';
 export { SHARED_CREDENTIALS } from './agent-command.js';
 export {
   HOME_SUBDIRS,
   HARNESS_STATE_ENV_VARS,
   harnessStateDirsFromEnv,
   roomAgentHomeEnv,
-  roomSessionTmpDir,
   writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
 export { hostImportedMcpDeclarations } from './agent-home-provision-agent-skills-and-mcp.js';

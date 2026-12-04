@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
-import { lstatSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { PlannedSkill } from './agent-home-provision-agent-skills-and-mcp.js';
 import { OPERATOR_SKILL_SOURCE_DIRS, isSharedSkillName, AgentHomeSecurityError } from './agent-home.js';
+import { roomSessionTmpDir } from './local-socket.js';
 import { AGENT_PRIVATE_STATE_ENV } from './agent-private-state-env.js';
 
 
@@ -360,51 +359,6 @@ export async function writeIsolatedHarnessFile(path: string, content: string): P
   }
 }
 
-
-/**
- * The short, per-session temp path a session's `TMPDIR` points at.
- *
- * A room's agent home lives under the daemon's state root and is easily longer
- * than the ~108-byte `sun_path` a Unix socket address allows; `tsx` (and any
- * other tool that binds an IPC socket under `os.tmpdir()`) then fails with
- * `listen EINVAL`. The real scratch directory stays `<root>/tmp` — so
- * `helper-storage.ts` and the OS sandbox keep seeing it — and this path is a
- * symlink to it, named by a hash of the home so it is stable per session and
- * comfortably inside the socket limit. `prepareRoomAgentHome` creates the
- * symlink. `bwrap-sandbox.ts` mounts the directory at the short path. It lives
- * in `/var/tmp`, which the sandbox shows read-only rather than hiding, so tests
- * and the sandboxes they start can write under `os.tmpdir()` and still see it.
- */
-export function roomSessionTmpDir(root: string, base?: string): string {
-  // Nested helpers can create links in their own mounted scratch.
-  const inherited = tmpdir();
-  base ??= /^\/var\/tmp\/beeline-[0-9a-f]{12}$/.test(inherited) &&
-    lstatSync(inherited, { throwIfNoEntry: false })?.isDirectory() ? inherited : '/var/tmp';
-  const hash = createHash('sha256').update(resolve(root)).digest('hex').slice(0, 12);
-  return join(base, `beeline-${hash}`);
-}
-
-
-/** Keep the bytes in the storage-owned home and expose a socket-safe alias to the harness. */
-export async function prepareRoomTmpDir(home: string, storageRoot = home): Promise<string> {
-  const directory = resolve(home, 'tmp');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const real = await realpath(directory);
-  if (real !== resolve(await realpath(storageRoot), relative(storageRoot, directory)))
-    throw new Error(`room scratch resolves outside its expected location: ${directory}`);
-
-  const alias = roomSessionTmpDir(home);
-  try {
-    const target = relative(await realpath(dirname(alias)), real);
-    await symlink(target, alias).catch(async error => {
-      if (error.code !== 'EEXIST' || await realpath(alias) !== real) throw error;
-    });
-    return alias;
-  } catch (error) {
-    console.error(`[body] short TMPDIR link unavailable under ${home}:`, error);
-    return real;
-  }
-}
 
 const HARNESS_DIRS = {
   CLAUDE_CONFIG_DIR: 'claude',

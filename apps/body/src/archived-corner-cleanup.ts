@@ -11,6 +11,7 @@ import {
   type WholeStorageOptions,
   type StorageReclaimEntry,
 } from './helper-storage.js';
+import { ownedExternalScratch } from './local-socket.js';
 import { canonicalStoragePath } from './storage-filesystem.js';
 import { DEPENDENCY_LAYERS_DIR, openDependencyLayer } from './dependency-generation.js';
 
@@ -261,7 +262,8 @@ export async function removeArchivedRoomData(
 ): Promise<void> {
   try {
     const existing: string[] = [];
-    for (const path of roots)
+    const scratch = roots.flatMap(ownedExternalScratch);
+    for (const path of [...roots, ...scratch])
       if (await ordinaryDirectory(path) && !(await hasMount(path))) existing.push(path);
     if (!options.dryRun) await stopArchivedProcesses(roomId, existing);
     // The sweep's process snapshot may still list children we just stopped.

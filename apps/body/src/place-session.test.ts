@@ -1,5 +1,8 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
-import { lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { runtimeDirectory } from './runtime.js';
+import { roomSessionTmpDir } from './agent-home.js';
 import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { AcpClient } from './acp.js';
@@ -745,10 +748,19 @@ it('starts and answers without awaiting an optional model setter', async () => {
   await f.session.dispose();
 });
 
-it('Stop ends a harness that ignores session/cancel, with the tool it started, and the new harness retains thread scratch', async () => {
+it.each(['ordinary', 'git-state', 'blocked-home', 'dangling-alias'])('Stop ends a harness and the next turn retains usable scratch (%s)', async layout => {
   const f = await fixture(true);
   await mkdir(f.config.agentHomeRoot!, { recursive: true });
   await execFileAsync('git', ['init', f.config.agentHomeRoot!]);
+  const { agent, runtime, placeId } = f.session.options;
+  const roomHome = join(runtimeDirectory(runtime.supervisorRoot, agent.publicKey), 'rooms', placeId, 'agent-home');
+  if (layout === 'git-state') await execFileAsync('git', ['init', runtime.supervisorRoot]);
+  if (layout === 'blocked-home') {
+    await mkdir(dirname(roomHome), { recursive: true });
+    await writeFile(roomHome, 'obstruction');
+    f.config.agentHomeRoot = roomHome;
+  }
+  if (layout === 'dangling-alias') await symlink('missing', roomSessionTmpDir(roomHome));
   const pidFile = join(f.config.workspaceRoot!, 'tool.pid');
   // Answers setup, ignores session/cancel, and holds a long-running child tool.
   const harness = `
@@ -796,8 +808,15 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   expect(f.session.alive).toBe(true);
   const scratch = f.spawn.mock.calls[1]![0].agentEnv!.TMPDIR!;
   expect(await readFile(join(scratch, 'between-turns'), 'utf8')).toBe('started\nstarted\n');
-  await expect(execFileAsync('git', ['-C', scratch, 'rev-parse', '--show-toplevel']))
+  await expect(execFileAsync('git', ['-C', await realpath(scratch), 'rev-parse', '--show-toplevel']))
     .rejects.toThrow('not a git repository');
+  if (layout === 'dangling-alias') expect(scratch).toBe(roomSessionTmpDir(roomHome));
+  const socket = createServer();
+  await new Promise<void>((done, reject) => {
+    socket.once('error', reject).listen(join(scratch, 'binding-proof.sock'), done);
+  });
+  expect((await lstat(join(scratch, 'binding-proof.sock'))).isSocket()).toBe(true);
+  await new Promise<void>(done => socket.close(() => done()));
   await f.session.dispose();
 });
 

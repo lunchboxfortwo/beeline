@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import { fixture } from './place-session.test-support.js';
 import { runtimeDirectory } from './runtime.js';
@@ -75,6 +76,7 @@ it.each([true, false])('reclaims room scratch under the existing storage policy 
   const f = await fixture(true);
   const { runtime, agent, placeId } = f.session.options;
   const runtimeDir = runtimeDirectory(runtime.supervisorRoot, agent.publicKey);
+  execFileSync('git', ['init', '-q', runtime.supervisorRoot]);
   try {
     await f.session.start();
     const scratch = f.spawn.mock.calls[0]![0].agentEnv!.TMPDIR!;
