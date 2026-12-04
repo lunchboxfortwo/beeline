@@ -156,9 +156,10 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
   });
 });
 
-type Draft = { value: string; extras: object; set(value: string): void; captureMessage(): () => boolean };
-function textDraft(value: string): Draft {
+type Draft = { key?: string; value: string; extras: object; set(value: string): void; captureMessage(): () => boolean };
+function textDraft(value: string, room?: string): Draft {
   const draft: Draft = {
+    ...(room ? { key: `beeline.text-draft.v1:viewer:${encodeURIComponent(`composer:${room}`)}` } : {}),
     value,
     extras: {},
     set: (next) => { draft.value = next; },
@@ -261,7 +262,7 @@ describe('first send in a thread still being created', () => {
     const sending = view.send();
     await Promise.resolve();
     // The thread binds: its composer inherits the pending draft, and the person keeps typing.
-    const threadDraft = textDraft('First message\nand more');
+    const threadDraft = textDraft('First message\nand more', 'thread-1');
     (view.args.activeComposerDraftRef as { current: Draft }).current = threadDraft;
     attempt.wait!('thread-1');
     expect(await sending).toBe(!state);
@@ -280,7 +281,7 @@ describe('first send in a thread still being created', () => {
       await Promise.resolve();
       pending.set('First messageFirst message again');
       if (when === 'before') {
-        const threadDraft = textDraft(pending.value);
+        const threadDraft = textDraft(pending.value, 'thread-1');
         (view.args.activeComposerDraftRef as { current: Draft }).current = threadDraft;
         attempt.wait!('thread-1');
         await sending;
@@ -294,4 +295,26 @@ describe('first send in a thread still being created', () => {
       expect(attempt.draft).toBe('First message again');
     },
   );
+
+  it('a refusal after the thread opened returns the text to it, ahead of newer typing', async () => {
+    const pending = pendingDraft('First message');
+    let answer!: (result: undefined) => void;
+    const outbox = {
+      ...outboxAnswering(refused),
+      send: vi.fn(() => new Promise<undefined>((resolve) => { answer = resolve; })),
+    };
+    const view = sendInput(pending, outbox, { decodedId: 'pending-thread:attempt' });
+    const sending = view.send();
+    await Promise.resolve();
+    attempt.wait!('thread-1');
+    await vi.waitFor(() => expect(outbox.send).toHaveBeenCalled());
+    // The composer has cleared; now the thread opens from the record and the person types.
+    expect(attempt.draft).toBe('');
+    const threadDraft = textDraft('and more', 'thread-1');
+    (view.args.activeComposerDraftRef as { current: Draft }).current = threadDraft;
+    answer(undefined);
+    expect(await sending).toBe(false);
+    expect(threadDraft.value).toBe('First message\nand more');
+    expect(view.input.current).toBe('First message\nand more');
+  });
 });

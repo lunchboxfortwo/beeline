@@ -171,6 +171,14 @@ export async function sendChatMessage(
     submittedDraft && value.startsWith(submittedDraft) ? value.slice(submittedDraft.length).replace(/^\n/, '') : value;
   /** The draft of a thread that opened while this send was signing and took the sent text with it. */
   let carriedDraft: TextDraft<string> | null = null;
+  /** The thread a pending send resolved to, once it exists. */
+  let threadRoomId: string | undefined;
+  /** The composer draft of that thread, when it is the one on screen now. */
+  const threadDraft = () => {
+    const active = s.activeComposerDraftRef.current;
+    if (!pendingAttemptId || !threadRoomId || !active || active === s.composerDraft) return null;
+    return active.key?.endsWith(`:${encodeURIComponent(`composer:${threadRoomId}`)}`) ? active : null;
+  };
   const refreshComposer = (draft: TextDraft<string>) => {
     const nextRev = s.composerInputRevisionRef.current + 1;
     s.composerInputRevisionRef.current = nextRev;
@@ -189,8 +197,8 @@ export async function sendChatMessage(
     if (sendShortcut || composerCleared) return;
     composerCleared = true;
     draftCleared = clearSubmittedDraft();
-    const bound = s.activeComposerDraftRef.current;
-    if (bound && bound !== s.composerDraft) {
+    const bound = threadDraft() ?? s.activeComposerDraftRef.current;
+    if (bound && bound === threadDraft()) {
       // The thread opened mid-send and inherited the draft, sent text included.
       const remaining = consumeSubmitted(bound.value);
       if (remaining !== bound.value) {
@@ -241,16 +249,18 @@ export async function sendChatMessage(
     if (held && activeOutbox?.state(preparedEvent!.id)?.kind !== 'refused') return false;
     confirmation.failed();
     if (provisionalId) w.removeOptimistic(provisionalId);
-    const target = carriedDraft ?? s.composerDraft;
+    // A thread that opened after the composer cleared holds the newer typing now.
+    const thread = carriedDraft ?? threadDraft();
+    const target = thread ?? s.composerDraft;
     if (!composerCleared || s.activeComposerDraftRef.current !== target) return false;
     composerRestored = true;
-    if ((draftCleared || carriedDraft) && restorable) {
+    if ((draftCleared || thread) && restorable) {
       const nextDraft = target.value;
       target.set(nextDraft ? `${restorable}\n${nextDraft}` : restorable);
       if (pendingAttemptId) setPendingCornerAttemptDraft(pendingAttemptId, target.value);
       refreshComposer(target);
     }
-    if (carriedDraft) return true;
+    if (thread) return true;
     s.replacePendingAttachments((current) => [
       ...activePendingAttachments.filter((a) => !current.includes(a)),
       ...current,
@@ -343,6 +353,7 @@ export async function sendChatMessage(
     const targetRoomId = pendingAttemptId
       ? await waitForPendingCornerAttempt(pendingAttemptId)
       : r.decodedId;
+    if (pendingAttemptId) threadRoomId = targetRoomId;
     if (dictationCancelled()) return;
 
     preparedEvent = preparedReply?.reference
