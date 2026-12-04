@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForProcessExit } from '../process-exit.js';
-import { ensureBridge, refreshJoinedSessionBridge } from './bridge.js';
+import { ensureBridge, notifyBridgeSessions, refreshJoinedSessionBridge } from './bridge.js';
 import { readState, updateState } from './store.js';
 import { recoveryCliBundleArgs } from '../../../../packages/scripts/recovery-cli-bundle.mjs';
 
@@ -23,7 +23,9 @@ beforeAll(() => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
     const fetch = globalThis.fetch;
     globalThis.fetch = (url, init) => {
-      if (init?.method === 'POST' && new URL(url).pathname === '/mcp') process.send(Date.now());
+      if (init?.method === 'POST' && new URL(url).pathname === '/mcp' &&
+          JSON.parse(init.body).method === 'server/discover')
+        process.send(Date.now());
       return fetch(url, init);
     };
     process.on('message', (elapsed) => {
@@ -38,9 +40,10 @@ const oneDay = 24 * 60 * 60_000;
 type ReconnectBridge = {
   attempts: number[];
   streams: ServerResponse[];
-  waitForLog: (text: string) => Promise<void>;
+  waitForLog: (text: string, count?: number) => Promise<void>;
   advance: (elapsed: number) => Promise<void>;
   deliver: (stream: ServerResponse, id: string) => Promise<void>;
+  replaceBindingDuringFlush: (whileFlushing: () => Promise<void>) => Promise<void>;
   stop: () => Promise<void>;
 };
 
@@ -54,13 +57,18 @@ async function withReconnectBridge(failures: number[], check: (bridge: Reconnect
   const streams: ServerResponse[] = [];
   const attempts: number[] = [];
   let requests = 0;
+  let pendingSetup: ServerResponse | undefined;
   const http = httpServer((request, response) => {
     // Keep the real transport independent of mocked idle-socket timers.
     response.setHeader('connection', 'close');
     if (request.method === 'POST') {
-      request.resume();
       response.setHeader('content-type', 'application/json');
-      response.end(JSON.stringify({ result: { capabilities: { memberStreamV1: true } } }));
+      let body = '';
+      request.setEncoding('utf8').on('data', (chunk) => { body += chunk; });
+      request.on('end', () => {
+        if (JSON.parse(body).params?.name === 'setup_delivery') pendingSetup = response;
+        else response.end(JSON.stringify({ result: { capabilities: { memberStreamV1: true } } }));
+      });
       return;
     }
     if (failures.includes(++requests)) {
@@ -109,8 +117,10 @@ async function withReconnectBridge(failures: number[], check: (bridge: Reconnect
     await check({
       attempts,
       streams,
-      async waitForLog(text) {
-        await vi.waitFor(() => expect(readFileSync(logPath, 'utf8')).toContain(text), { timeout: 3_000 });
+      async waitForLog(text, count = 1) {
+        await vi.waitFor(() => {
+          expect(readFileSync(logPath, 'utf8').split(text).length - 1).toBeGreaterThanOrEqual(count);
+        }, { timeout: 3_000 });
       },
       async advance(elapsed) {
         const advanced = once(clock, 'advanced', { signal: AbortSignal.timeout(3_000) });
@@ -122,6 +132,19 @@ async function withReconnectBridge(failures: number[], check: (bridge: Reconnect
           mentions: [], mentionCursor: '0', wakes: [{ id, address: 'synthetic-room',
             reason: 'supervision', text: id, createdAt: new Date().toISOString() }] }) + '\n');
         await vi.waitFor(() => expect(messages.some((message) => message.includes(id))).toBe(true));
+      },
+      async replaceBindingDuringFlush(whileFlushing) {
+        // Clearing the delivery generation makes the serving loop wait for setup_delivery.
+        await updateState(dir, ({ sessions }) => { delete sessions[0]!.deliveryGeneration; });
+        await notifyBridgeSessions(dir);
+        await vi.waitFor(() => expect(pendingSetup).toBeDefined());
+        await updateState(dir, ({ sessions }) => { sessions[0]!.accessToken = 'replacement'; });
+        try {
+          await whileFlushing();
+        } finally {
+          const text = JSON.stringify({ data: { delivery: { generation: 'bound-replacement' } } });
+          pendingSetup!.end(JSON.stringify({ result: { content: [{ type: 'text', text }] } }));
+        }
       },
       async stop() {
         const exit = once(running, 'exit', { signal: AbortSignal.timeout(3_000) });
@@ -198,6 +221,27 @@ it('cancels the pending member stream retry on SIGTERM', async () => {
     await stop();
     expect(attempts).toEqual([0, 0]);
     await waitForLog('stopped: handoff or shutdown');
+  });
+});
+
+it('gives a replacement binding a fresh retry count when the old final retry fires during flush', async () => {
+  await withReconnectBridge([2, 3, 4], async ({ attempts, streams, waitForLog, advance, deliver, replaceBindingDuringFlush }) => {
+    await deliver(streams[0]!, 'before-binding-change');
+    streams[0]!.destroy();
+    await waitForLog('fetch failed');
+    await advance(tenMinutes);
+    await waitForLog('fetch failed', 2);
+    await advance(oneDay - 1);
+    await replaceBindingDuringFlush(async () => {
+      await advance(1);
+      expect(attempts).toHaveLength(3);
+    });
+
+    // The replacement's first connection fails too. It must still get an immediate retry.
+    await vi.waitFor(() => expect(streams).toHaveLength(2), { timeout: 3_000 });
+    expect(streams[1]!.req.headers.authorization).toBe('Bearer replacement');
+    expect(attempts).toEqual([0, 0, tenMinutes, tenMinutes + oneDay, tenMinutes + oneDay]);
+    await deliver(streams[1]!, 'after-binding-change');
   });
 });
 

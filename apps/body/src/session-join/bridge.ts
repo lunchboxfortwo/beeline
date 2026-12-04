@@ -417,15 +417,13 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
     stopping = false;
   let activate!: () => void, begin!: () => void;
   // The launcher's `activate`; losing the launcher before activation exits (below).
-  const handoff = staged
-    ? answer<void>('Beeline bridge launcher', [], ({ resolve }) => {
-        begin = () => resolve();
-      })
-    : Promise.resolve();
+  const handoff = staged && answer<void>('Beeline bridge launcher', [], ({ resolve }) => {
+    begin = resolve;
+  });
   // Received frames wait here until this candidate owns delivery.
   const activation = staged
     ? answer<void>('Beeline bridge activation', [], ({ resolve }) => {
-        activate = () => resolve();
+        activate = resolve;
       })
     : Promise.resolve();
   if (staged) {
@@ -516,20 +514,20 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
     const entry = { fingerprint: fingerprint(joined), controller };
     const { key } = joined;
     streams.set(key, entry);
-    const currentSession = () => localSessions().find((session) => session.key === key);
+    const currentSession = (verifyBinding = false) => localSessions().find((session) =>
+      session.key === key && (!verifyBinding || fingerprint(session) === entry.fingerprint),
+    );
     const job = (async () => {
       let failure: unknown = 'member stream ended';
       try {
         const token = await accessToken(dir, key);
         if (controller.signal.aborted) return;
-        const current = currentSession();
+        const current = currentSession(activated);
         if (!current) {
           failedStartup('session disappeared');
           return changed();
         }
-        const binding = fingerprint(current);
-        if (!activated) entry.fingerprint = binding;
-        else if (binding !== entry.fingerprint) return changed();
+        if (!activated) entry.fingerprint = fingerprint(current);
         for await (const raw of memberStream(current, token, controller.signal, () => {
           if (!activated && waitingForStream.delete(key) && !waitingForStream.size)
             process.send?.('ready');
@@ -564,9 +562,12 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
       if (!activated && (attempt || !waitingForStream.has(key))) return failedStartup(failure);
       const delay = MEMBER_STREAM_RETRY_DELAYS[attempt];
       if (delay === undefined) return log(dir, `${key}: member stream retry limit reached`);
-      scheduleMemberStreamRetry(controller.signal, delay, () =>
-        start(currentSession() ?? joined, attempt + 1),
-      );
+      scheduleMemberStreamRetry(controller.signal, delay, () => {
+        const current = currentSession(true);
+        if (current) return start(current, attempt + 1);
+        failedStartup('session binding changed');
+        changed();
+      });
     })();
     jobs.add(job);
     void job.finally(() => jobs.delete(job));
@@ -628,7 +629,7 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
       // A change during flush set localDirty; otherwise park until the next one.
       if (!localDirty)
         await answer<void>('Beeline bridge changes', [], ({ resolve }) => {
-          wake = () => resolve();
+          wake = resolve;
         });
       wake = undefined;
     }
