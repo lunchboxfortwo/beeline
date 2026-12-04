@@ -546,8 +546,8 @@
       "maxInputProps": 25
     },
     "apps/mobile/sources/components/buzz/MonoMarkdown.tsx": {
-      "maxLines": 736,
-      "maxStatements": 264
+      "maxLines": 738,
+      "maxStatements": 266
     },
     "apps/mobile/sources/components/buzz/RepoList.tsx": {
       "maxCrammedLines": 1

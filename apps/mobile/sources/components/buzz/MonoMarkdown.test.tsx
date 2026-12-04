@@ -219,3 +219,15 @@ it('highlights four lines of a routed fence without encoding the full source', (
         act(() => tree?.unmount());
     }
 });
+
+it('draws each table cell as its own run, as the grid did before the parser change', () => {
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={'| Name | Value |\n| --- | --- |\n| alpha | 1 |'} />); });
+    const cell = tree.root.findAll((node: any) => node.type === 'Text' && node.props.children === 'alpha');
+    expect(cell).toHaveLength(1);
+    // The cell's run sits inside the grid's own Text, so it takes the run's tone.
+    let ancestor = cell[0].parent;
+    while (ancestor && ancestor.type !== 'Text') ancestor = ancestor.parent;
+    expect(ancestor?.type).toBe('Text');
+    act(() => tree.unmount());
+});

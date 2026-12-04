@@ -416,7 +416,9 @@ class TranscriptRenderer implements RendererInterface {
     const marks = this.marks(style);
     const level = this.level(style);
     // Link labels and table cells are not addresses.
-    if (at.mdLink || at.textAlign !== undefined) {
+    // A table cell is its own run, as the grid has always drawn it.
+    if (at.textAlign !== undefined) return <ProseRun key={this.next()} marks={marks}>{text}</ProseRun>;
+    if (at.mdLink) {
       return marks.length ? <ProseRun key={this.next()} marks={marks} level={level}>{text}</ProseRun> : text;
     }
     const { handles, channelIndex, onMention, onChannelReference, viewerHandle } = this.options;
