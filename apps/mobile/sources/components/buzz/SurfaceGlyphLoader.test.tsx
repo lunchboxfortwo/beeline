@@ -160,14 +160,14 @@ describe('Page loading boundary', () => {
 describe('Room/thread opening safe area', () => {
   it.each([0, 24, 48])('reserves the composer foot above a bottom inset of %s', async (bottom) => {
     const { ChatOpeningSurface } = await import('./ChatOpeningSurface');
-    const { composerBottomPadding } = await import('@/buzz/composer-keyboard');
+    const { composerClosedPadding } = await import('@/buzz/composer-keyboard');
     safeArea.bottom = bottom;
     const tree = render(<ChatOpeningSurface isCorner />);
     expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.accessibilityRole === 'progressbar')).toHaveLength(1);
     expect(tree.root.findAllByType('Circle')).toHaveLength(1);
     const foot = tree.root.findAllByType('AnimatedView').find((node: any) => node.props.testID === 'room-loading-safe-bottom');
     const style = Array.isArray(foot.props.style) ? Object.assign({}, ...foot.props.style) : foot.props.style;
-    expect(style.height).toBe(composerBottomPadding('android', bottom, 0));
+    expect(style.height).toBe(composerClosedPadding('android', bottom));
     const footer = tree.root.findByProps({ testID: 'room-loading-footer' });
     expect(footer.props.minHeight).toBe(44);
     const caption = tree.root.findAllByType('Text').find((node: any) => node.props.testID === 'room-loading-caption');

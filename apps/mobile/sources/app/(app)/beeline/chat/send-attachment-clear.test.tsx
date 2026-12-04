@@ -86,7 +86,6 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
       setPendingAck: confirmation.setPendingAck,
       setSending: no,
       desktopExperience: true,
-      setDesktopDeliveryState: no,
       roomSurface: null,
       userPubkey: 'viewer',
       sendPreview: { remove: no },
@@ -106,7 +105,6 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
       removeOptimistic: (id: string) => setMessages(current => current.filter(message => message.id !== id)),
       attachmentUploader: uploader,
       decodedId: 'room',
-      reconcileOptimistic: (from: string, to: string) => setMessages(current => current.map(message => message.id === from ? { ...message, id: to } : message)),
       activeComposerDraftRef: { current: draft },
       composerInputRevisionRef: { current: 0 },
       composerRef: { current: null },
@@ -169,7 +167,7 @@ it('COMPOSER-ATTACH-1 puts text, files and reply target back when the upload fai
   } finally { unmount(); }
 });
 
-it('COMPOSER-ATTACH-1 keeps text typed during the upload when it fails', async () => {
+it('COMPOSER-ATTACH-1 restores the caption ahead of text typed during the upload when it fails', async () => {
   let fail!: (error: Error) => void;
   const { view, draft, unmount } = mount(fakeUploader(() => new Promise<object[]>((_resolve, reject) => { fail = reject; })));
   try {
@@ -180,8 +178,8 @@ it('COMPOSER-ATTACH-1 keeps text typed during the upload when it fails', async (
     view.input.current = 'something new';
     await act(async () => { fail(new Error('upload failed')); await pending; });
     expect(view.messages).toEqual([]);
-    expect(draft.value).toBe('something new');
-    expect(view.input.current).toBe('something new');
+    expect(draft.value).toBe('Look at this\nsomething new');
+    expect(view.input.current).toBe('Look at this\nsomething new');
     expect(view.attachments).toEqual([picked]);
     expect(view.replyTarget).toBe(reply);
   } finally { unmount(); }

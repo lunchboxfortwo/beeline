@@ -4,10 +4,9 @@ import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import type { MessageReactionEmoji } from '@beeline/api-contract/phone';
-import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import { useAnimatedStyle } from 'react-native-reanimated';
+import { useKeyboardState } from 'react-native-keyboard-controller';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
-import { composerBottomPadding } from '@/buzz/composer-keyboard';
+import { COMPOSER_EDGE_GAP, composerClosedPadding } from '@/buzz/composer-keyboard';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { useTextDraftHandle } from '@/buzz/use-text-draft';
 import {
@@ -27,7 +26,7 @@ import { useCopiedToast } from '@/components/buzz/CopiedToast';
 import type { ForwardTarget } from '@/buzz/message-forward';
 import type { ComposerInputRevision, DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { sameRecordValueMap, useScopedCallbacks, useStable } from '@/buzz/use-stable';
+import { sameRecordValueMap, shallowEqualRecord, useScopedCallbacks, useStable } from '@/buzz/use-stable';
 import { useMessageRowRenderItem, renderMessageRow } from './MessageRow';
 import { roomStarterIntro, roomStarterPrompts } from '@/buzz/starter-prompts';
 import {
@@ -83,7 +82,7 @@ export function useChatComposerOwner({
     displayRoomName, chronologicalMessagesRef, roomParticipants, roomAgents,
     firstRoomAgent, agentByPubkey, personProfileByPubkey, activeAgentTurn,
     pendingCornerRequest, pendingTargetBranchProposal, landAtOwnSend, addMessages,
-    reconcileOptimistic, removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
+    removeOptimistic, optimisticReactionsRef, setOptimisticReactions,
     setOptimisticDeletes, setPendingAck, setReceivedSteer, visibleMessages,
   } = win;
   const composerRef = useRef<TextInput>(null);
@@ -167,15 +166,6 @@ export function useChatComposerOwner({
     },
     [setInputSelection, setInputText],
   );
-
-  const [desktopDeliveryState, setDesktopDeliveryState] = useState<
-    'sending' | 'delivered' | 'failed' | null
-  >(null);
-  useEffect(() => setDesktopDeliveryState(null), [decodedId, userPubkey]);
-  useEffect(() => {
-    if (!desktopExperience || !win.composerAck) return;
-    setDesktopDeliveryState((state) => (state === 'delivered' ? null : state));
-  }, [desktopExperience, win.composerAck]);
 
   const extras = useSyncExternalStore(composerDraft.subscribe, () => composerDraft.extras, () => composerDraft.extras);
   const { replyTarget, attachments: pendingAttachments } = extras;
@@ -261,22 +251,14 @@ export function useChatComposerOwner({
     [replaceInputText],
   );
 
-  // Keyboard lift & desktop shortcuts.
-  const { os, native, interactiveDismiss } = chatKeyboardPlatform();
-  const insetsBottom = room.insets.bottom;
-  const closedPadding = composerBottomPadding(os, insetsBottom, 0);
+  // Keyboard lift & desktop shortcuts. The composer keeps a fixed space under
+  // it; the keyboard covers that space, so the composer and the transcript
+  // ride up by the keyboard height less `keyboardOffset`.
+  const { os, native } = chatKeyboardPlatform();
+  const composerBottomPadding = composerClosedPadding(os, room.insets.bottom);
   const keyboardOffset =
-    isArchived || room.isReadOnlyDirectMessage
-      ? 0
-      : closedPadding - composerBottomPadding(os, insetsBottom, 1);
+    isArchived || room.isReadOnlyDirectMessage ? 0 : composerBottomPadding - COMPOSER_EDGE_GAP;
   const keyboardOpen = useKeyboardState((state) => state.height > 0);
-  const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
-  const composerBottomInset = useAnimatedStyle(
-    () => ({
-      height: !native ? composerBottomPadding('web', insetsBottom, keyboardProgress.value) : closedPadding,
-    }),
-    [closedPadding, insetsBottom, native],
-  );
   useEffect(() => {
     if (!desktopExperience || Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -307,7 +289,7 @@ export function useChatComposerOwner({
     composerDraft, activeComposerDraftRef, composerRef, inputTextRef, composerInputRevisionRef,
     composerInput, selectedAgentMentionsRef, selectedMentionsRef, sendInFlightRef,
     pendingAttachmentsRef, attachmentUploader, replyTarget, replacePendingAttachments,
-    setReplyTarget, setSending, setDesktopDeliveryState,
+    setReplyTarget, setSending,
     room: {
       acknowledgeReadMark, activeCommunityId, applyPendingAgentCommands, applyRoomMessageResult,
       captureUntaggedSend, decodedId, desktopExperience, githubScope, isArchived, isCorner,
@@ -316,8 +298,7 @@ export function useChatComposerOwner({
       setSessionTransport, transport, userPubkey,
     },
     win: {
-      activeAgentTurn, addMessages, landAtOwnSend, reconcileOptimistic,
-      removeOptimistic, roomAgents, roomParticipants, setPendingAck,
+      activeAgentTurn, addMessages, landAtOwnSend, removeOptimistic, roomAgents, roomParticipants, setPendingAck,
       setReceivedSteer,
     },
   };
@@ -531,15 +512,44 @@ export function useChatComposerOwner({
     decodedId,
   );
 
+  // Everything the composer pane reads, as one object that keeps its identity
+  // while no field changes, so the memoized pane skips unrelated surface renders.
+  const pane = useStable({
+    composerInput, composerDraft, composerRef, inputTextRef, composerInputRevisionRef,
+    composerFocused, setComposerFocused, setInputText, replaceInputText, insertedStarterRef,
+    setInputSelection, setComposerHeight, setHighlightedMentionIndex, setDismissedMentionKey,
+    setHighlightedSlashVerbIndex, replyTarget, setReplyTarget, sending, pendingAttachments,
+    pendingAttachmentsRef, replacePendingAttachments, attachmentUploader, keyboardOpen,
+    composerBottomPadding, composerRoom, channelRooms, selectMention: actions.selectMention,
+    selectChannel: actions.selectChannel, dismissSlashMenu: actions.dismissSlashMenu,
+    chooseAttachment: actions.chooseAttachment, handleDesktopDrop: actions.handleDesktopDrop,
+    handleDesktopPaste: actions.handleDesktopPaste, ...composerActions,
+    describedRoomParticipants: win.describedRoomParticipants, roomParticipants,
+    pendingCornerRequest, pendingTargetBranchProposal, composerAck: win.composerAck,
+    stoppingThisTurn: win.stoppingThisTurn, handleStopTurn: win.handleStopTurn, agentByPubkey,
+    personProfileByPubkey, composerTagHandles: win.composerTagHandles,
+    parentChannelId: room.parentChannelId, roomClient, viewerPubkey: room.viewerPubkey,
+    viewerIsAgent, setSessionTransport, activeCommunityId,
+    targetBranchActionId: room.targetBranchActionId, desktopExperience,
+    transcriptHydrationFailed: room.transcriptHydrationFailed,
+    transcriptHydrationError: room.transcriptHydrationError, retryHydration: room.retryHydration,
+    isReadOnlyDirectMessage: room.isReadOnlyDirectMessage,
+    readOnlyFooterInset: room.readOnlyFooterInset, cornerOpenRepoPrompt: room.cornerOpenRepoPrompt,
+    roomRepoAccessIssue, setCornerOpenRepoPrompt, canManageWorkspace, decodedId,
+    roomRepoBusy: room.roomRepoBusy, roomRepoCandidates, githubInstallations: room.githubInstallations,
+    roomRepoError: room.roomRepoError, roomRepoNotice: room.roomRepoNotice,
+    ownerGrant: room.ownerGrant, isDirectMessage, isCorner, voice: room.voice, transport,
+  }, shallowEqualRecord);
+
   return {
-    composerRef, inputTextRef, composerInputRevisionRef, composerFocused, setComposerFocused,
+    pane, composerRef, inputTextRef, composerInputRevisionRef, composerFocused, setComposerFocused,
     composerInput, composerDraft, setInputText, replaceInputText, insertedStarterRef,
     setInputSelection, setComposerHeight, setHighlightedMentionIndex, setDismissedMentionKey,
-    setHighlightedSlashVerbIndex, desktopDeliveryState, replyTarget, setReplyTarget,
+    setHighlightedSlashVerbIndex, replyTarget, setReplyTarget,
     sending, pendingAttachments, pendingAttachmentsRef,
     replacePendingAttachments, attachmentUploader, attachmentPickerVisible,
-    setAttachmentPickerVisible, native, interactiveDismiss, keyboardOffset, keyboardOpen,
-    composerBottomInset, messageActionsTarget, setMessageActionsTarget, reportToast,
+    setAttachmentPickerVisible, native, keyboardOffset, keyboardOpen,
+    messageActionsTarget, setMessageActionsTarget, reportToast,
     showReportToast, forwardTarget, setForwardTarget, forwardRooms, setForwardRooms,
     forwardBusyRoomId, forwardError, setForwardError, emptyLedger, starterPrompts, starterIntro,
     renderItem, composerRoom, channelRooms, composerActions, handleSend, handleReactToMessage,

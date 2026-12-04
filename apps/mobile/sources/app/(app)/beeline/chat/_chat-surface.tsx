@@ -1,6 +1,6 @@
 import { useCallback, type MutableRefObject, type Ref } from 'react';
 import { YStack } from 'tamagui';
-import { KeyboardChatBody, KeyboardChatFooter, T } from '@/ui/grammar';
+import { KeyboardChatFooter } from '@/ui/grammar';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import {
@@ -22,6 +22,7 @@ import { openPlace } from '@/ui/shell/panel';
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
 import { WebComposerMeasured } from '@/buzz/use-web-composer-measurement';
 import { ChatComposerPane } from './ChatComposerPane';
+import { ReadOnlyFooter } from './ChatSurfaceComposer';
 import { ActivityInspectorScope, type ActivitySelection } from '@/components/buzz/ToolRunInspector';
 import { DesktopRoomInspector } from '@/components/DesktopRoomInspector';
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
@@ -83,6 +84,17 @@ export function BuzzChatSurface({
     );
   }
 
+  const footer = room.isArchived ? (
+    <ReadOnlyFooter inset={room.readOnlyFooterInset} testID="room-read-only"
+      variant={room.isCorner ? 'code' : 'meta'}>
+      {`${room.parentChannelId ? CORNER_TITLE : ROOM_TITLE} archived (read-only)`}
+    </ReadOnlyFooter>
+  ) : (
+    <WebComposerMeasured.Provider value={win.navigation.followTail}>
+      <ChatComposerPane composer={composer.pane} />
+    </WebComposerMeasured.Provider>
+  );
+
   return (
     <ThreadsDropdownScope>
       <BuzzCommunityShell
@@ -140,7 +152,6 @@ export function BuzzChatSurface({
               </YStack>
             )}
 
-              <KeyboardChatBody interactiveDismiss={composer.interactiveDismiss}>
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
                   navigation={win.navigation}
@@ -164,131 +175,9 @@ export function BuzzChatSurface({
                   landAtNewestMessage={win.landAtNewestMessage}
                   leadBlock={win.threadHeader.titleBlock}
                 />
-                <KeyboardChatFooter
-                  native={composer.native}
-                  keyboardOffset={composer.keyboardOffset}
-                >
-                  {/* P2: Archived channels are read-only */}
-                  {room.isArchived ? (
-                    <>
-                      <YStack
-                        paddingHorizontal="4"
-                        paddingTop="4"
-                        paddingBottom={
-                          room.readOnlyFooterInset.paddingBottom === undefined ? '2' : 0
-                        }
-                        borderTopWidth={1}
-                        borderTopColor="stroke"
-                        backgroundColor="canvas"
-                        alignItems="center"
-                      >
-                        <T testID="room-read-only" v={room.isCorner ? 'code' : 'meta'} color="secondary">
-                          {room.parentChannelId ? CORNER_TITLE : ROOM_TITLE} archived (read-only)
-                        </T>
-                        {room.readOnlyFooterInset.paddingBottom === undefined ? null : (
-                          <YStack height={room.readOnlyFooterInset.paddingBottom} />
-                        )}
-                      </YStack>
-                      {room.readOnlyFooterInset.marginBottom === undefined ? null : (
-                        <YStack height={room.readOnlyFooterInset.marginBottom} />
-                      )}
-                    </>
-                  ) : (
-                    <WebComposerMeasured.Provider value={win.navigation.followTail}>
-                    <ChatComposerPane
-                      composerInput={composer.composerInput}
-                      composerDraft={composer.composerDraft}
-                      describedRoomParticipants={win.describedRoomParticipants}
-                      roomParticipants={win.roomParticipants}
-                      parentChannelId={room.parentChannelId}
-                      roomClient={room.roomClient}
-                      channelRooms={composer.channelRooms}
-                      replaceInputText={composer.replaceInputText}
-                      viewerPubkey={room.viewerPubkey}
-                      viewerIsAgent={room.viewerIsAgent}
-                      setSessionTransport={room.setSessionTransport}
-                      activeCommunityId={room.activeCommunityId}
-                      targetBranchActionId={room.targetBranchActionId}
-                      pendingCornerRequest={win.pendingCornerRequest}
-                      pendingTargetBranchProposal={win.pendingTargetBranchProposal}
-                      desktopExperience={room.desktopExperience}
-                      composerAck={win.composerAck}
-                      stoppingThisTurn={win.stoppingThisTurn}
-                      handleStopTurn={win.handleStopTurn}
-                      transcriptHydrationFailed={room.transcriptHydrationFailed}
-                      transcriptHydrationError={room.transcriptHydrationError}
-                      retryHydration={room.retryHydration}
-                      isReadOnlyDirectMessage={room.isReadOnlyDirectMessage}
-                      readOnlyFooterInset={room.readOnlyFooterInset}
-                      composerBottomInset={composer.composerBottomInset}
-                      agentByPubkey={win.agentByPubkey}
-                      dismissSlashMenu={composer.dismissSlashMenu}
-                      runSlashVerb={composer.composerActions.runSlashVerb}
-                      keyboardOpen={composer.keyboardOpen}
-                      selectMention={composer.selectMention}
-                      personProfileByPubkey={win.personProfileByPubkey}
-                      selectChannel={composer.selectChannel}
-                      cornerOpenRepoPrompt={room.cornerOpenRepoPrompt}
-                      roomRepoAccessIssue={room.roomRepoAccessIssue}
-                      handleReconnectRoomRepository={
-                        composer.composerActions.handleReconnectRoomRepository
-                      }
-                      setCornerOpenRepoPrompt={room.setCornerOpenRepoPrompt}
-                      canManageWorkspace={room.canManageWorkspace}
-                      decodedId={room.decodedId}
-                      roomRepoBusy={room.roomRepoBusy}
-                      roomRepoCandidates={room.roomRepoCandidates}
-                      githubInstallations={room.githubInstallations}
-                      roomRepoError={room.roomRepoError}
-                      roomRepoNotice={room.roomRepoNotice}
-                      ownerGrant={room.ownerGrant}
-                      handleAddGitHubAccount={composer.composerActions.handleAddGitHubAccount}
-                      handleAskOwnerGrant={composer.composerActions.handleAskOwnerGrant}
-                      handleCreateGitHubRepository={
-                        composer.composerActions.handleCreateGitHubRepository
-                      }
-                      handleManageGitHubInstallation={
-                        composer.composerActions.handleManageGitHubInstallation
-                      }
-                      handleSelectRoomRepoCandidate={
-                        composer.composerActions.handleSelectRoomRepoCandidate
-                      }
-                      desktopDeliveryState={composer.desktopDeliveryState}
-                      isDirectMessage={room.isDirectMessage}
-                      composerRoom={composer.composerRoom}
-                      isCorner={room.isCorner}
-                      voice={room.voice}
-                      composerRef={composer.composerRef}
-                      replyTarget={composer.replyTarget}
-                      setReplyTarget={composer.setReplyTarget}
-                      composerTagHandles={win.composerTagHandles}
-                      insertedStarterRef={composer.insertedStarterRef}
-                      pendingAttachments={composer.pendingAttachments}
-                      pendingAttachmentsRef={composer.pendingAttachmentsRef}
-                      attachmentUploader={composer.attachmentUploader}
-                      sending={composer.sending}
-                      replacePendingAttachments={composer.replacePendingAttachments}
-                      transport={room.transport}
-                      speechHints={composer.composerActions.speechHints}
-                      composerInputRevisionRef={composer.composerInputRevisionRef}
-                      composerFocused={composer.composerFocused}
-                      chooseAttachment={composer.chooseAttachment}
-                      handleDesktopDrop={composer.handleDesktopDrop}
-                      handleDesktopPaste={composer.handleDesktopPaste}
-                      inputTextRef={composer.inputTextRef}
-                      setInputText={composer.setInputText}
-                      setComposerHeight={composer.setComposerHeight}
-                      setComposerFocused={composer.setComposerFocused}
-                      setHighlightedSlashVerbIndex={composer.setHighlightedSlashVerbIndex}
-                      handleSend={composer.composerActions.handleSend}
-                      setHighlightedMentionIndex={composer.setHighlightedMentionIndex}
-                      setDismissedMentionKey={composer.setDismissedMentionKey}
-                      setInputSelection={composer.setInputSelection}
-                    />
-                    </WebComposerMeasured.Provider>
-                  )}
+                <KeyboardChatFooter native={composer.native} keyboardOffset={composer.keyboardOffset}>
+                  {footer}
                 </KeyboardChatFooter>
-              </KeyboardChatBody>
             {composer.reportToast}
           </YStack>
           {room.inspectorRoomId && room.displayedDesktopWorkPaneContent ? (

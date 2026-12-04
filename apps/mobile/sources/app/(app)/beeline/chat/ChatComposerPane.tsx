@@ -33,6 +33,7 @@ import {
   COMPOSER_MIN_HEIGHT,
   SYSTEM_MENTION_OPTION,
 } from './chat-surface-values';
+import type { useChatComposerOwner } from './useChatComposerOwner';
 import {
   useComposerCommandController,
   type ChatComposerCommandController,
@@ -42,38 +43,8 @@ import {
 
 export type { ChatComposerCommandController, ComposerRoom, InputSelection };
 
-type ComposerProps = React.ComponentProps<typeof ChatSurfaceComposer>;
-type FromInput =
-  | 'commandController'
-  | 'inputText'
-  | 'composerInputRevision'
-  | 'composerHeight'
-  | 'highlightedMentionIndex'
-  | 'highlightedSlashVerbIndex'
-  | 'selectHighlightedPaletteItem'
-  | 'mentionMenuVisible'
-  | 'mentionSuggestions'
-  | 'channelMenuVisible'
-  | 'channelSuggestions'
-  | 'activeChannel'
-  | 'suggestionCount'
-  | 'mentionMenuKey'
-  | 'channelMenuKey';
-type MenuInputs = Omit<
-  Parameters<typeof useComposerMenus>[0],
-  'inputText' | 'inputSelection' | 'dismissedMentionKey'
->;
-type CommandInputs = Omit<
-  Parameters<typeof useComposerCommandController>[0],
-  'inputText' | 'dismissedSlashText'
->;
-
-type Props = Omit<ComposerProps, FromInput> &
-  MenuInputs &
-  CommandInputs & {
-    composerInput: ComposerInput;
-    composerDraft: TextDraft<string>;
-  };
+/** Everything the composer reads from the chat surface, built once by its owner. */
+export type ChatComposerProps = ReturnType<typeof useChatComposerOwner>['pane'];
 
 /**
  * The composer's render boundary. It alone subscribes to the draft text and
@@ -82,10 +53,11 @@ type Props = Omit<ComposerProps, FromInput> &
  * transcript.
  */
 export const ChatComposerPane = React.memo(function ChatComposerPane({
-  composerInput,
-  composerDraft,
-  ...props
-}: Props) {
+  composer: props,
+}: {
+  composer: ChatComposerProps;
+}) {
+  const { composerInput, composerDraft } = props;
   const input = useComposerInput(composerInput, composerDraft);
   const menus = useComposerMenus({
     ...props,

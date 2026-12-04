@@ -68,20 +68,17 @@ export function useSendConfirmationReceipts(
 
 /** Named send steps share the same confirmation policy across every viewport. */
 export function createSendConfirmation({
-  setPendingAck, setReceivedSteer, setSending, desktopExperience, setDesktopDeliveryState,
+  setPendingAck, setReceivedSteer, setSending,
 }: {
   setPendingAck: Setter<PendingComposerAck | null>;
   setReceivedSteer: Setter<ReceivedSteer | null>;
   setSending: Setter<boolean>;
-  desktopExperience: boolean;
-  setDesktopDeliveryState: Setter<'failed' | 'sending' | 'delivered' | null>;
 }) {
   return {
     begin(addressesAgent: boolean) {
       setReceivedSteer(null);
       setPendingAck(addressesAgent ? { sentAt: Date.now() } : null);
       setSending(true);
-      if (desktopExperience) setDesktopDeliveryState('sending');
     },
     signed(requestId: string, addressesAgent: boolean) {
       if (addressesAgent) setPendingAck(current => current ? { ...current, requestId } : current);
@@ -92,21 +89,13 @@ export function createSendConfirmation({
         setReceivedSteer({ agentPubkey: activeAgentTurn.agentPubkey,
           turnRequestId: activeAgentTurn.requestId, receivedAt: Date.now() });
       }
-      if (desktopExperience) setDesktopDeliveryState('delivered');
       const acceptedAt = Date.now();
       setPendingAck(current => result.externalAgentHandles?.length
         ? { sentAt: acceptedAt, requestId, externalHandles: result.externalAgentHandles }
         : current && (current.requestId === undefined || current.requestId === requestId) ? null : current);
     },
-    cancelled() {
-      setPendingAck(null);
-      if (desktopExperience) setDesktopDeliveryState(null);
-    },
-    pending() {
-      if (desktopExperience) setDesktopDeliveryState(null);
-    },
+    /** The send stopped before the server took it; drop the expected-turn line. */
     failed() {
-      if (desktopExperience) setDesktopDeliveryState('failed');
       setPendingAck(null);
     },
     finished() { setSending(false); },

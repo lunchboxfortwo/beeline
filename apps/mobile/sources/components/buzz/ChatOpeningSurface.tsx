@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { YStack } from 'tamagui';
 import { HEIGHT, Motion, SafeTop, T } from '@/ui/grammar';
-import { composerBottomPadding } from '@/buzz/composer-keyboard';
+import { composerClosedPadding } from '@/buzz/composer-keyboard';
 import { CORNER_LABEL, ROOM_LABEL } from '@/buzz/vocabulary';
 
 /** The existing loading surface, without mounting an empty transcript. */
@@ -21,7 +21,7 @@ export function ChatOpeningSurface({ isCorner }: { isCorner: boolean }) {
           LOADING {(isCorner ? CORNER_LABEL : ROOM_LABEL).toUpperCase()}
         </T>
       </YStack>
-      <Motion motion={{ height: composerBottomPadding(Platform.OS, insets.bottom, 0) }} testID="room-loading-safe-bottom" />
+      <Motion motion={{ height: composerClosedPadding(Platform.OS, insets.bottom) }} testID="room-loading-safe-bottom" />
     </YStack>
   );
 }

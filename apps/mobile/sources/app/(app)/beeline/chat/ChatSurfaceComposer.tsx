@@ -27,173 +27,86 @@ import { SlashVerbPicker } from '@/components/buzz/SlashVerbPicker';
 import { Button } from '@/components/buzz/Button';
 import { ConversationComposer, type ComposerInputRevision, type DictatedSend } from '@/components/buzz/ConversationComposer';
 import { RoomMemberOption, MessageShortcut, COMPOSER_MAX_HEIGHT, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
-import { Motion, T, type MotionStyle } from '@/ui/grammar';
-import type { ChatComposerCommandController } from './ChatComposerPane';
+import { T } from '@/ui/grammar';
+import type { ChatComposerCommandController, ChatComposerProps, useComposerMenus } from './ChatComposerPane';
 
-type Props = {
+type Props = ChatComposerProps & ReturnType<typeof useComposerMenus> & {
   commandController: ChatComposerCommandController;
-  desktopExperience: boolean;
-  composerAck: ComposerAckPresentation | null;
-  stoppingThisTurn: boolean;
-  handleStopTurn: (stop: { agentPubkey: string; requestId: string; }) => Promise<boolean>;
-  transcriptHydrationFailed: boolean;
-  transcriptHydrationError: string | null;
-  retryHydration: () => void;
-  isReadOnlyDirectMessage: boolean;
-  readOnlyFooterInset: { marginBottom: number; paddingBottom?: undefined; } | { paddingBottom: number; marginBottom?: undefined; };
-  /** The composer's animated foot (keyboard or safe-area inset), as a height under the row. */
-  composerBottomInset: MotionStyle;
-  agentByPubkey: Map<string, import("@/buzz/agent-display").DisplayableAgent>;
-  highlightedSlashVerbIndex: number;
-  dismissSlashMenu: () => void;
-  runSlashVerb: (verb: BuiltInSlashVerbId) => void;
-  mentionMenuVisible: boolean;
-  highlightedMentionIndex: number;
-  keyboardOpen: boolean;
-  mentionSuggestions: { matches: RoomRosterParticipant[]; overflow: number; };
-  selectMention: (participant: RoomMemberOption) => void;
-  personProfileByPubkey: Map<string, { face?: string | undefined; avatar?: string | undefined; handle?: string | undefined; pubkey: string; name: string; }>;
-  channelMenuVisible: boolean;
-  channelSuggestions: { matches: ChannelSuggestion[]; overflow: number; };
-  selectChannel: (suggestion: ChannelSuggestion) => void;
-  activeChannel: import("@/buzz/channel-suggestions").ActiveChannel | null;
-  cornerOpenRepoPrompt: boolean;
-  roomRepoAccessIssue: { fullName: string; reason: "revoked" | "not_granted"; installationId?: number; } | null;
-  handleReconnectRoomRepository: () => Promise<void>;
-  setCornerOpenRepoPrompt: React.Dispatch<React.SetStateAction<boolean>>;
-  canManageWorkspace: boolean;
-  decodedId: string;
-  roomRepoBusy: boolean;
-  roomRepoCandidates: RepoCandidate[];
-  githubInstallations: GitHubInstallationAccess[];
-  roomRepoError: string | null;
-  roomRepoNotice: string | null;
-  ownerGrant: OwnerGrantNeeded | null;
-  handleAddGitHubAccount: () => Promise<void>;
-  handleAskOwnerGrant: (fullName: string) => Promise<void>;
-  handleCreateGitHubRepository: (installationId: number, name: string) => Promise<void>;
-  handleManageGitHubInstallation: (installation: Pick<GitHubInstallationAccess, "installationId">) => Promise<void>;
-  handleSelectRoomRepoCandidate: (candidate: RepoCandidate) => void;
-  desktopDeliveryState: "failed" | "sending" | "delivered" | null;
-  isDirectMessage: boolean;
-  composerRoom: import("./ChatComposerPane").ComposerRoom | null;
-  isCorner: boolean;
-  voice: import("@/buzz/use-voice-call").VoiceCallState;
-  composerRef: React.RefObject<TextInput | null>;
-  replyTarget: MessageReplyTarget | null;
-  setReplyTarget: React.Dispatch<React.SetStateAction<MessageReplyTarget | null>>;
-  composerTagHandles: Set<string>;
-  insertedStarterRef: React.RefObject<string | null>;
-  pendingAttachments: PickedChatAttachment[];
-  pendingAttachmentsRef: React.RefObject<PickedChatAttachment[]>;
-  attachmentUploader: { state(attachment: PickedChatAttachment): import("@/buzz/chat-attachment").ChatAttachmentUploadState | undefined; subscribe(listener: () => void): () => void; start(client: import("@/sync/transport").MediaUploader, attachments: readonly PickedChatAttachment[]): void; retain(attachments: readonly PickedChatAttachment[]): void; hold(attachments: readonly PickedChatAttachment[]): (keep: boolean) => void; uploadAll(client: import("@/sync/transport").MediaUploader, attachments: readonly PickedChatAttachment[]): Promise<import("@beeline/api-contract/phone").AttachmentReference[]>; };
-  sending: boolean;
-  replacePendingAttachments: (update: PickedChatAttachment[] | ((current: PickedChatAttachment[]) => PickedChatAttachment[])) => void;
-  transport: MonolithRigTransport | null;
-  speechHints: () => string[];
   inputText: string;
   composerInputRevision: number;
-  composerInputRevisionRef: ComposerInputRevision;
   composerHeight: number;
-  composerFocused: boolean;
-  chooseAttachment: () => void;
-  handleDesktopDrop: (event: React.DragEvent<HTMLElement>) => void;
-  handleDesktopPaste: (event: ClipboardEvent) => void;
-  inputTextRef: React.RefObject<string>;
-  setInputText: (update: string | ((previous: string) => string)) => void;
-  setComposerHeight: React.Dispatch<React.SetStateAction<number>>;
-  setComposerFocused: React.Dispatch<React.SetStateAction<boolean>>;
+  highlightedMentionIndex: number;
+  highlightedSlashVerbIndex: number;
   selectHighlightedPaletteItem: () => void;
-  setHighlightedSlashVerbIndex: React.Dispatch<React.SetStateAction<number>>;
-  suggestionCount: number;
-  handleSend: (shortcut?: MessageShortcut, dictated?: DictatedSend) => Promise<boolean | undefined>;
-  setHighlightedMentionIndex: React.Dispatch<React.SetStateAction<number>>;
-  setDismissedMentionKey: React.Dispatch<React.SetStateAction<string | null>>;
-  mentionMenuKey: string | null;
-  channelMenuKey: string | null;
-  setInputSelection: React.Dispatch<React.SetStateAction<{ start: number; end: number; }>>;
 };
 
+/** Moves a highlighted index through a list of `count` items, wrapping at both ends. */
+function cycleIndex(current: number, direction: 1 | -1, count: number) {
+  return (Math.min(current, count - 1) + direction + count) % count;
+}
+
+/**
+ * Arrow keys, Enter and Escape for whichever list is open above the field.
+ * The slash palette and the `@`/`#` menus share it. Returns whether it
+ * consumed the key; printable keys (notably `>`) always pass through.
+ */
+function menuKeyPress(
+  event: { nativeEvent: { key: string }; preventDefault(): void },
+  menu: { count: number; select(): void; move(update: (current: number) => number): void; dismiss(): void },
+) {
+  const action = mentionKeyboardAction(event.nativeEvent.key);
+  if (!action) return false;
+  event.preventDefault();
+  if (action === 'select') menu.select();
+  else if (action === 'dismiss' || !menu.count) menu.dismiss();
+  else menu.move((current) => cycleIndex(current, action === 'next' ? 1 : -1, menu.count));
+  return true;
+}
+
+/** The muted footer that replaces the composer where nobody can write. */
+export function ReadOnlyFooter({ inset, variant = 'meta', testID, children }: {
+  inset: ChatComposerProps['readOnlyFooterInset'];
+  variant?: 'meta' | 'code';
+  testID?: string;
+  children: string;
+}) {
+  return (
+    <>
+      <YStack
+        paddingHorizontal="4"
+        paddingTop="4"
+        paddingBottom={inset.paddingBottom === undefined ? '2' : 0}
+        borderTopWidth={1}
+        borderTopColor="stroke"
+        backgroundColor="canvas"
+        alignItems="center"
+      >
+        <T testID={testID} v={variant} color="secondary">{children}</T>
+        {inset.paddingBottom === undefined ? null : <YStack height={inset.paddingBottom} />}
+      </YStack>
+      {inset.marginBottom === undefined ? null : <YStack height={inset.marginBottom} />}
+    </>
+  );
+}
+
 export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
-  commandController,
-  desktopExperience,
-  composerAck,
-  stoppingThisTurn,
-  handleStopTurn,
-  transcriptHydrationFailed,
-  transcriptHydrationError,
-  retryHydration,
-  isReadOnlyDirectMessage,
-  readOnlyFooterInset,
-  composerBottomInset,
-  agentByPubkey,
-  highlightedSlashVerbIndex,
-  dismissSlashMenu,
-  runSlashVerb,
-  mentionMenuVisible,
-  highlightedMentionIndex,
-  keyboardOpen,
-  mentionSuggestions,
-  selectMention,
-  personProfileByPubkey,
-  channelMenuVisible,
-  channelSuggestions,
-  selectChannel,
-  activeChannel,
-  cornerOpenRepoPrompt,
-  roomRepoAccessIssue,
-  handleReconnectRoomRepository,
-  setCornerOpenRepoPrompt,
-  canManageWorkspace,
-  decodedId,
-  roomRepoBusy,
-  roomRepoCandidates,
-  githubInstallations,
-  roomRepoError,
-  roomRepoNotice,
-  ownerGrant,
-  handleAddGitHubAccount,
-  handleAskOwnerGrant,
-  handleCreateGitHubRepository,
-  handleManageGitHubInstallation,
-  handleSelectRoomRepoCandidate,
-  desktopDeliveryState,
-  isDirectMessage,
-  composerRoom,
-  isCorner,
-  voice,
-  composerRef,
-  replyTarget,
-  setReplyTarget,
-  composerTagHandles,
-  insertedStarterRef,
-  pendingAttachments,
-  pendingAttachmentsRef,
-  attachmentUploader,
-  sending,
-  replacePendingAttachments,
-  transport,
-  speechHints,
-  inputText,
-  composerInputRevision,
-  composerInputRevisionRef,
-  composerHeight,
-  composerFocused,
-  chooseAttachment,
-  handleDesktopDrop,
-  handleDesktopPaste,
-  inputTextRef,
-  setInputText,
-  setComposerHeight,
-  setComposerFocused,
-  selectHighlightedPaletteItem,
-  setHighlightedSlashVerbIndex,
-  suggestionCount,
-  handleSend,
-  setHighlightedMentionIndex,
-  setDismissedMentionKey,
-  mentionMenuKey,
-  channelMenuKey,
+  commandController, desktopExperience, composerAck, stoppingThisTurn, handleStopTurn,
+  transcriptHydrationFailed, transcriptHydrationError, isReadOnlyDirectMessage,
+  readOnlyFooterInset, composerBottomPadding, agentByPubkey, highlightedSlashVerbIndex,
+  dismissSlashMenu, runSlashVerb, mentionMenuVisible, highlightedMentionIndex, keyboardOpen,
+  mentionSuggestions, selectMention, personProfileByPubkey, channelMenuVisible,
+  channelSuggestions, selectChannel, activeChannel, cornerOpenRepoPrompt, roomRepoAccessIssue,
+  handleReconnectRoomRepository, setCornerOpenRepoPrompt, canManageWorkspace, decodedId,
+  roomRepoBusy, roomRepoCandidates, githubInstallations, roomRepoError, roomRepoNotice,
+  ownerGrant, handleAddGitHubAccount, handleAskOwnerGrant, handleCreateGitHubRepository,
+  handleManageGitHubInstallation, handleSelectRoomRepoCandidate, isDirectMessage, composerRoom,
+  isCorner, voice, composerRef, replyTarget, setReplyTarget, composerTagHandles,
+  insertedStarterRef, pendingAttachments, pendingAttachmentsRef, attachmentUploader, sending,
+  replacePendingAttachments, transport, speechHints, inputText, composerInputRevision,
+  composerInputRevisionRef, composerHeight, composerFocused, chooseAttachment, handleDesktopDrop,
+  handleDesktopPaste, inputTextRef, setInputText, setComposerHeight, setComposerFocused,
+  selectHighlightedPaletteItem, setHighlightedSlashVerbIndex, suggestionCount, handleSend,
+  setHighlightedMentionIndex, setDismissedMentionKey, mentionMenuKey, channelMenuKey,
   setInputSelection,
 }: Props) {
   const {
@@ -253,23 +166,9 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                 and on the Room-list row. */}
                   {transcriptHydrationFailed && !!transcriptHydrationError && <IndexRow title={transcriptHydrationError} testID="room-read-error" />}
                 {isReadOnlyDirectMessage ? (
-                  <>
-                    <YStack
-                      paddingHorizontal="4"
-                      paddingTop="4"
-                      paddingBottom={readOnlyFooterInset.paddingBottom === undefined ? '2' : 0}
-                      borderTopWidth={1}
-                      borderTopColor="stroke"
-                      backgroundColor="canvas"
-                      alignItems="center"
-                    >
-                      <T v="meta" color="secondary">
-                        Announcements only · you can't reply here
-                      </T>
-                      {readOnlyFooterInset.paddingBottom === undefined ? null : <YStack height={readOnlyFooterInset.paddingBottom} />}
-                    </YStack>
-                    {readOnlyFooterInset.marginBottom === undefined ? null : <YStack height={readOnlyFooterInset.marginBottom} />}
-                  </>
+                  <ReadOnlyFooter inset={readOnlyFooterInset}>
+                    Announcements only · you can't reply here
+                  </ReadOnlyFooter>
                 ) : (
                   <YStack
                     position="relative"
@@ -289,37 +188,22 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                       accessibilityLiveRegion="polite"
                       testID="turn-status-band"
                     >
-                      {desktopExperience && desktopDeliveryState === 'sending' ? (
-                        <T v="code" color="secondary" paddingHorizontal="4">SENDING…</T>
-                      ) : null}
                       <YStack flex={1} minWidth={0} justifyContent="center">
-                      {composerAck ? (
-                        <TurnProgressLine
-                          inset={false}
-                          agents={composerAck.agents}
-                          onStopAgent={handleStopTurn}
-                          label={speakingName ? `${speakingName} speaking` : composerAck.label}
-                          speaking={!!speakingName}
-                          live={composerAck.live}
-                          startedAt={composerAck.startedAt}
-                          received={composerAck.received}
-                          stopping={stoppingThisTurn}
-                          onStop={
-                            composerAck.stop
-                              ? () => void handleStopTurn(composerAck.stop!)
-                              : undefined
-                          }
-                          testID="turn-progress-line"
-                        />
-                      ) : speakingName ? (
-                        <TurnProgressLine inset={false} label={`${speakingName} speaking`} speaking testID="turn-speaking-line" />
-                      ) : desktopExperience && desktopDeliveryState && desktopDeliveryState !== 'sending' ? (
-                        <T v="code" color={desktopDeliveryState === 'failed' ? 'removed' : 'secondary'} paddingHorizontal="4">
-                          {desktopDeliveryState === 'delivered'
-                            ? 'DELIVERED'
-                            : 'Message failed · retry from the message'}
-                        </T>
-                      ) : null}
+                        {composerAck || speakingName ? (
+                          <TurnProgressLine
+                            inset={false}
+                            agents={composerAck?.agents}
+                            onStopAgent={composerAck ? handleStopTurn : undefined}
+                            label={speakingName ? `${speakingName} speaking` : composerAck!.label}
+                            speaking={!!speakingName}
+                            live={composerAck?.live}
+                            startedAt={composerAck?.startedAt}
+                            received={composerAck?.received}
+                            stopping={composerAck ? stoppingThisTurn : undefined}
+                            onStop={composerAck?.stop ? () => void handleStopTurn(composerAck.stop!) : undefined}
+                            testID={composerAck ? 'turn-progress-line' : 'turn-speaking-line'}
+                          />
+                        ) : null}
                       </YStack>
                     </XStack>
                     {slashMenuVisible &&
@@ -499,70 +383,38 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                       onFocus={() => setComposerFocused(true)}
                       onBlur={() => setComposerFocused(false)}
                       onKeyPress={(event) => {
-                        const action = mentionKeyboardAction(event.nativeEvent.key);
-                        // Printable keys must never be prevented by the mention
-                        // picker. In particular, `>` is ordinary composer text.
                         if (slashMenuVisible) {
-                          if (!action) return;
-                          if (action === 'select') {
-                            event.preventDefault();
-                            selectHighlightedPaletteItem();
-                          } else if (
-                            (action === 'next' || action === 'previous') &&
-                            paletteItemCount
-                          ) {
-                            event.preventDefault();
-                            const direction = action === 'next' ? 1 : -1;
-                            setHighlightedSlashVerbIndex(
-                              (current) =>
-                                (current + direction + paletteItemCount) % paletteItemCount,
-                            );
-                          } else {
-                            event.preventDefault();
-                            dismissSlashMenu();
-                          }
+                          menuKeyPress(event, {
+                            count: paletteItemCount,
+                            select: selectHighlightedPaletteItem,
+                            move: setHighlightedSlashVerbIndex,
+                            dismiss: dismissSlashMenu,
+                          });
                           return;
                         }
-                        if (!suggestionCount) {
-                          const desktopAction = desktopComposerKeyAction(
-                            Platform.OS,
-                            event.nativeEvent.key,
-                            Boolean(
-                              (event.nativeEvent as unknown as { shiftKey?: boolean }).shiftKey,
-                            ),
-                          );
-                          if (desktopAction === 'send') {
-                            event.preventDefault();
-                            void sendComposer();
-                          }
+                        if (suggestionCount) {
+                          menuKeyPress(event, {
+                            count: suggestionCount,
+                            select: () => {
+                              const index = Math.min(highlightedMentionIndex, suggestionCount - 1);
+                              if (mentionMenuVisible) {
+                                const selected = mentionSuggestions.matches[index];
+                                if (selected) selectMention(selected);
+                              } else {
+                                const selected = channelSuggestions.matches[index];
+                                if (selected) selectChannel(selected);
+                              }
+                            },
+                            move: setHighlightedMentionIndex,
+                            dismiss: () =>
+                              setDismissedMentionKey(mentionMenuVisible ? mentionMenuKey : channelMenuKey),
+                          });
                           return;
                         }
-                        if (!action) return;
-                        if (action === 'select') {
+                        const shiftKey = Boolean((event.nativeEvent as unknown as { shiftKey?: boolean }).shiftKey);
+                        if (desktopComposerKeyAction(Platform.OS, event.nativeEvent.key, shiftKey) === 'send') {
                           event.preventDefault();
-                          const index = Math.min(highlightedMentionIndex, suggestionCount - 1);
-                          if (mentionMenuVisible) {
-                            const selected = mentionSuggestions.matches[index];
-                            if (selected) selectMention(selected);
-                          } else {
-                            const selected = channelSuggestions.matches[index];
-                            if (selected) selectChannel(selected);
-                          }
-                        } else if (action === 'next' || action === 'previous') {
-                          event.preventDefault();
-                          const direction = action === 'next' ? 1 : -1;
-                          setHighlightedMentionIndex(
-                            (current) =>
-                              (Math.min(current, suggestionCount - 1) +
-                                direction +
-                                suggestionCount) %
-                              suggestionCount,
-                          );
-                        } else {
-                          event.preventDefault();
-                          setDismissedMentionKey(
-                            mentionMenuVisible ? mentionMenuKey : channelMenuKey,
-                          );
+                          void sendComposer();
                         }
                       }}
                       onSelectionChange={(event) => {
@@ -581,7 +433,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                           : sendComposer
                       }
                     />
-                    <Motion motion={composerBottomInset} />
+                    <YStack height={composerBottomPadding} testID="composer-bottom-space" />
                   </YStack>
                 )}
               </YStack>);
