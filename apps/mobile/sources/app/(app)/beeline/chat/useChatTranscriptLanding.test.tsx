@@ -155,3 +155,25 @@ it('does not follow the tail while a list opens on a jump target', async () => {
     if (renderer) await act(async () => renderer.unmount());
   }
 });
+
+it('does not finish a jump while only the target’s byline is on screen', async () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const rows = Array.from({ length: 10 }, (_, index) => row(`m${index}`));
+  const flash = vi.fn();
+  // m3's head row is list index 6 and its body 7; the screen ends at the head.
+  const list = fakeList({ startIndex: 0, endIndex: 6 });
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: '', finishTargetJump: vi.fn(), flash, tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    await act(async () => nav().onLoad());
+    await act(async () => renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" />));
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(2);
+    expect(flash).toHaveBeenCalledExactlyOnceWith('m3');
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});

@@ -30,11 +30,30 @@ export function transcriptListIds(rowIds: readonly string[]): string[] {
   return rowIds.flatMap(id => [transcriptHeadId(id), id]);
 }
 
-const splitting = new WeakSet<object>();
+type Props = Record<string, unknown>;
+const splitting = new WeakMap<object, (props: Props) => boolean>();
+const wrappers = new WeakSet<object>();
 
-/** Marks a message component whose rendering splits into a head and a body. */
-export function splitsTranscriptRow(type: object): void {
-  splitting.add(type);
+/**
+ * Marks a message component whose rendering splits into a head and a body,
+ * when `splits` accepts its props.
+ */
+export function splitsTranscriptRow<P>(type: object, splits: (props: P) => boolean = () => true): void {
+  splitting.set(type, splits as (props: Props) => boolean);
+}
+
+/** Marks a component that only wraps a message, such as its swipe area. */
+export function wrapsTranscriptRow(type: object): void {
+  wrappers.add(type);
+}
+
+function splitsRendered(rendered: React.ReactNode): boolean {
+  let node = rendered;
+  while (React.isValidElement<Props>(node) && typeof node.type !== 'string' && wrappers.has(node.type)) {
+    node = node.props.children as React.ReactNode;
+  }
+  if (!React.isValidElement<Props>(node) || typeof node.type === 'string') return false;
+  return splitting.get(node.type)?.(node.props) ?? false;
 }
 
 /**
@@ -44,8 +63,6 @@ export function splitsTranscriptRow(type: object): void {
  */
 export function transcriptRowPart(rendered: React.ReactNode, part: TranscriptRowPart): React.ReactNode {
   if (part === 'whole') return rendered;
-  const type = React.isValidElement(rendered) ? rendered.type : null;
-  const splits = Boolean(type) && typeof type !== 'string' && splitting.has(type as object);
-  if (!splits) return part === 'head' ? null : rendered;
+  if (!splitsRendered(rendered)) return part === 'head' ? null : rendered;
   return React.createElement(TranscriptRowPartContext.Provider, { value: part }, rendered);
 }

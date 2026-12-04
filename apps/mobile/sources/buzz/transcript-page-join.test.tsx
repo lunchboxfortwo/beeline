@@ -39,6 +39,7 @@ vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
 vi.mock('@/components/buzz/IndexRow', () => ({ ContentTarget: (props: Record<string, unknown>) => React.createElement('Pressable', props, props.children as React.ReactNode) }));
 vi.mock('@/components/buzz/MonoMarkdown', () => ({ MonoMarkdown: ({ markdown, testID }: { markdown: string; testID?: string }) => React.createElement('Text', { testID }, markdown) }));
 
+import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
 import { LedgerEntry } from '@/components/buzz/Ledger';
 import { isLedgerDayOpener } from './message-dates';
 import { useRoomMessageRenderItem, type RoomMessageRenderContext, type RoomMessageRenderer } from './room-message-cell';
@@ -77,9 +78,18 @@ const Prose = React.memo(function Prose({ item, ctx }: { item: ChatDisplayMessag
   );
 });
 splitsTranscriptRow(Prose);
-const render: RoomMessageRenderer = (item, ctx) => <Prose item={item} ctx={ctx} />;
+// A card in the speaker gutter, as the transcript draws one (its own stamp, the face beside it).
+splitsTranscriptRow<React.ComponentProps<typeof AgentCardLine>>(AgentCardLine, ({ gutter }) => Boolean(gutter));
+const renders: Record<'prose' | 'card', RoomMessageRenderer> = {
+  prose: (item, ctx) => <Prose item={item} ctx={ctx} />,
+  card: (item, ctx) => (
+    <AgentCardLine gutter continued={ctx.continued} sender={{ name: 'Ruby', stamp: '10:00', mark: { seed: 'ruby', kind: 'agent' } }}>
+      {React.createElement('Text', { testID: `chat-message-text-${item.id}` }, item.text)}
+    </AgentCardLine>
+  ),
+};
 
-function Transcript({ store, rows }: { store: ReturnType<typeof createRoomTranscriptStore>; rows: ChatDisplayMessage[] }) {
+function Transcript({ store, rows, render }: { store: ReturnType<typeof createRoomTranscriptStore>; rows: ChatDisplayMessage[]; render: RoomMessageRenderer }) {
   // The page join is a speaker run: every row after the first continues it.
   const continuedIds = React.useMemo(() => new Set(rows.slice(1).map(row => row.id)), [rows]);
   const precedingMessageById = React.useMemo(() => new Map(rows.slice(1).map((row, index) => [row.id, rows[index]!])), [rows]);
@@ -89,26 +99,28 @@ function Transcript({ store, rows }: { store: ReturnType<typeof createRoomTransc
   return <RoomSendList store={store} followThreshold={0} renderItem={renderItem} />;
 }
 
-it('drops the caption and name an older page makes redundant, and leaves the message row under the reader unchanged', () => {
+it.each(['prose', 'card'] as const)('drops the caption and name an older page makes redundant, and leaves the %s row under the reader unchanged', kind => {
+  const render = renders[kind];
   const store = createRoomTranscriptStore();
   const newest = [said('send', 0, 'I’ll send it now.')];
   store.projectTranscriptRows(newest);
-  act(() => { tree = create(<Transcript store={store} rows={newest} />); });
+  act(() => { tree = create(<Transcript store={store} rows={newest} render={render} />); });
   const cell = (id: string) => tree!.root.find((node: any) => node.type === 'cell' && node.props.id === id);
   const captions = () => tree!.root.findAll((node: any) => node.props.testID === 'ledger-day-caption' && typeof node.type === 'string');
   const names = () => tree!.root.findAll((node: any) => node.props.testID === 'chat-byline-name' && typeof node.type === 'string');
   expect(captions()).toHaveLength(1);
-  expect(names()).toHaveLength(1);
+  // A gutter card shows the face alone; its card carries the name and time.
+  expect(names()).toHaveLength(kind === 'prose' ? 1 : 0);
   const bodyBefore = JSON.stringify(drawn(cell('send')));
   expect(bodyBefore).toContain('I’ll send it now.');
 
   // The older page ends with the same speaker on the same day.
   const joined = [said('draft', -5, 'The draft is ready.'), ...newest];
-  act(() => tree!.update(<Transcript store={store} rows={joined} />));
+  act(() => tree!.update(<Transcript store={store} rows={joined} render={render} />));
   expect(captions()).toHaveLength(1);
-  expect(names()).toHaveLength(1);
+  expect(names()).toHaveLength(kind === 'prose' ? 1 : 0);
   // The caption and name now open the group, above the older message.
-  expect(cell('draft#head').findAll((node: any) => node.props.testID === 'chat-byline-name' && typeof node.type === 'string')).toHaveLength(1);
+  expect(cell('draft#head').findAll((node: any) => node.props.testID === 'chat-byline-name' && typeof node.type === 'string')).toHaveLength(kind === 'prose' ? 1 : 0);
   expect(cell('send#head').findAll((node: any) => node.props.testID === 'chat-byline-name' && typeof node.type === 'string')).toHaveLength(0);
   // The message the reader was on draws exactly as before, so its height and
   // the list's anchor on it do not move.

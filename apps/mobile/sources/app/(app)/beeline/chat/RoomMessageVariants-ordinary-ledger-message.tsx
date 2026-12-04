@@ -3,7 +3,7 @@ import { useReaderZone } from '@/buzz/report-time';
 import { useArtifactRowVisible } from '@/buzz/artifact-viewport';
 import { LedgerUntaggedHint } from '@/components/buzz/Ledger';
 import { TurnSettledLine } from '@/components/buzz/TurnProgressLine';
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { XStack, YStack } from 'tamagui';
 import { ContentTarget } from '@/components/buzz/IndexRow';
@@ -13,8 +13,7 @@ import { fallbackMemberName } from '@/buzz/member-display';
 import { CHANNEL_MENTION_HANDLE, SYSTEM_MENTION_HANDLE, hasChannelMentionToken } from '@/buzz/room-participants';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
 import { shouldShowReplyReference } from '@/buzz/reply-reference';
-import { draftRequestId, provisionalDraftKey } from '@/buzz/draft-settle';
-import { RoomPresentationContext } from '@/buzz/room-presentation-context';
+import { useDraftSettle } from '@/buzz/use-draft-settle';
 import { splitLedgerText } from '@/buzz/ledger-text';
 import { splitViewerContext } from '@/buzz/viewer-conversation';
 import { parseConnectorReceipt } from '@/buzz/connector-receipt';
@@ -82,7 +81,6 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
   desktopLayout = false,
 }: OrdinaryLedgerMessageProps) {
   const zone = useReaderZone();
-  const liveDraftDrainStore = React.useContext(RoomPresentationContext);
   const artifactVisible = useArtifactRowVisible(message.id, Boolean(message.attachments?.some(attachment => !attachment.expired)));
   const replyAvailable = canBeginReply(message, codeRoomId ?? message.reference?.channelId ?? '');
   const isOwn = message.isUser;
@@ -181,33 +179,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
           : [{ kind: 'output' as const, title: 'Output', text: message.text }],
     [message.activity, message.isAgentDraft, message.text],
   );
-  // What the reader is being shown while the turn writes, remembered under the
-  // turn's own request id. The durable reply below collects it and fades out
-  // of it; nothing about the draft itself changes (C98).
-  const draftKey =
-    message.pubkey && (message.agentMessageDraft || message.agentMessageDraftKey)
-      ? draftRequestId(message.id)
-      : undefined;
-  useEffect(() => {
-    if (!draftKey || !message.pubkey) return;
-    const text =
-      message.agentMessageDraft ??
-      (message.agentMessageDraftKey
-        ? liveDraftDrainStore.getReceived(message.agentMessageDraftKey)
-        : '');
-    if (!text) return;
-    liveDraftDrainStore.rememberProvisionalDraft(provisionalDraftKey(message.pubkey, draftKey), text);
-  }, [draftKey, liveDraftDrainStore, message.agentMessageDraft, message.agentMessageDraftKey, message.pubkey]);
-  // Spent once per settled reply, and decided once per mounted row: a
-  // re-render mid-transition must not restart or cancel the dissolve.
-  const settleRef = useRef<{ id: string; text?: string } | null>(null);
-  if (settleRef.current?.id !== message.id) {
-    settleRef.current = { id: message.id, text:
-      isAgent && message.requestId && message.pubkey && !message.isAgentActivity
-        ? liveDraftDrainStore.takeProvisionalDraft(provisionalDraftKey(message.pubkey, message.requestId))
-        : undefined };
-  }
-  const settleFrom = settleRef.current.text || undefined;
+  const settleFrom = useDraftSettle(message, isAgent);
   const taggedMentionPubkeys = useMemo(
     () => new Set(message.mentionPubkeys ?? []),
     [message.mentionPubkeys],

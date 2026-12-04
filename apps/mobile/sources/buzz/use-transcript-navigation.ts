@@ -72,7 +72,8 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     const head = 2 * index;
     const visible = () => {
       const { startIndex, endIndex } = list.computeVisibleIndices();
-      return head + 1 >= startIndex && head <= endIndex;
+      // The jump is done when the message itself shows, not its byline alone.
+      return head + 1 >= startIndex && head + 1 <= endIndex;
     };
     void list.scrollToIndex({ index: head, viewPosition, animated: false })
       // Rows above can still be estimated: one more pass after they measure.

@@ -99,6 +99,11 @@ export function TranscriptLine({ sender, faceOnly = false, children, testID }: {
     // body row, so the body keeps its height when an older page makes the
     // byline redundant.
     if (part === 'head') {
+        // A gutter card's face sits beside the card, so it overhangs the body
+        // row from a head row of no height.
+        if (sender && faceOnly) {
+            return <XStack height={0} overflow="visible" testID={testID}><SenderFace sender={sender} /></XStack>;
+        }
         if (!byline) return null;
         return (
             <XStack gap="0" alignItems="flex-start" width="100%" minWidth={0} testID={testID}>
@@ -111,7 +116,7 @@ export function TranscriptLine({ sender, faceOnly = false, children, testID }: {
             </XStack>
         );
     }
-    const face = part === 'body' && byline ? undefined : sender;
+    const face = part === 'body' ? undefined : sender;
     return (
         // The 28 px face sits at the column edge inside its 44 px tap area, which
         // also spaces the words from it.
