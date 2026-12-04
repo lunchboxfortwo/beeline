@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { radii } from '@beeline/design-tokens';
 import { useWindowDimensions } from 'react-native';
 import { ScrollView, XStack, YStack } from 'tamagui';
 import {
@@ -217,7 +216,7 @@ export function ToolCodeWell({
       backgroundColor="codeWell"
       borderTopWidth={topBorder && !inSheet ? 1 : 0}
       borderBottomWidth={inSheet ? 0 : 1}
-      borderRadius={inSheet ? radii.code : undefined}
+      borderRadius={inSheet ? 'lg' : undefined}
       overflow={inSheet ? 'hidden' : undefined}
       borderColor="stroke"
       paddingVertical="1"
@@ -413,7 +412,7 @@ function DiffFileSection({
         </XStack>
       ) : null}
 
-      <YStack backgroundColor={inSheet ? 'codeWell' : undefined} borderRadius={inSheet ? radii.code : undefined}
+      <YStack backgroundColor={inSheet ? 'codeWell' : undefined} borderRadius={inSheet ? 'lg' : undefined}
         overflow={inSheet ? 'hidden' : undefined}>{sections.map((section, sectionIndex) => (
         <YStack key={sectionIndex} width="100%">
           {section.hunk ? (

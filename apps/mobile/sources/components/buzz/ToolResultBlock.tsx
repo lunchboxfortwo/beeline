@@ -1,6 +1,5 @@
 import React from 'react';
 import { XStack, YStack } from 'tamagui';
-import { radii } from '@beeline/design-tokens';
 import { T } from '@/ui/grammar';
 import { formatBytesCompact, type ToolSheetBody } from '@/buzz/tool-output-format';
 import { formatProseLinkLabel } from '@/buzz/tool-output-parsers';
@@ -10,7 +9,7 @@ import { ToolCodeWell, ToolDiffWell } from './ToolCodeViewer';
 const INITIAL_ARRAY_ROWS = 10;
 
 export function ToolOutputCodeBox({ text, textTestID }: { text: string; textTestID?: string }) {
-  return <YStack backgroundColor="codeWell" borderRadius={radii.code} padding="2" minWidth={0}>
+  return <YStack backgroundColor="codeWell" borderRadius="lg" padding="2" minWidth={0}>
     <T v="code" color="ink" userSelect="text" testID={textTestID}>{text}</T>
   </YStack>;
 }
@@ -58,7 +57,7 @@ export function ToolResultBlock({ block, blockIndex, showAllCards, showRemaining
               {block.truncated ? ' · excerpt' : null}
             </T>
           </XStack>
-          <YStack backgroundColor="codeWell" borderRadius={radii.code} padding="2">
+          <YStack backgroundColor="codeWell" borderRadius="lg" padding="2">
             {group.matches.map((match, matchIndex) => (
               <XStack key={`${match.line}-${matchIndex}`} alignItems="flex-start" gap="2">
                 <T v="code" color="secondary" minWidth={28} textAlign="right" flexShrink={0} fontVariant={['tabular-nums']}>
