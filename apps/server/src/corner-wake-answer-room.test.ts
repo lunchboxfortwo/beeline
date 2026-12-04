@@ -69,7 +69,7 @@ it('a merge-conflict wake answers in the thread', async () => {
 
 it('a merge-refused wake answers in the thread', async () => {
   await lifecycle('passing');
-  await advanceCorner(rootFixture.db, C, { kind: 'merge-refused', headSha: head, reason: 'base moved' });
+  await advanceCorner(rootFixture.db, C, { kind: 'merge-refused', pullRequest: 51, headSha: head, reason: 'base moved' });
   await answeredInThread(A, 'corner_merge_refused');
 });
 

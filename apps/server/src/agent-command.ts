@@ -1,3 +1,4 @@
+import { isImplementerPrNoticeSql, supersededNoticeTargetSql } from './pr-notice.js';
 import { wakeBlockAnswer } from './implementer-blocks.js';
 import { finalizeAgentInvocation } from './agent-invocation.js';
 import { legacyCommandPayload } from './messaging-cutover.js';
@@ -11,7 +12,7 @@ import type { AgentCommand,AgentCommandAction,RoomInboxResult,MessageRoute,Messa
 import { boundReplyExcerpt,isInformationalReply,isBackgroundCommand,replyNeeded,wall } from '@beeline/api-contract/daemon';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { createHash,randomBytes } from 'node:crypto';
-import { lockTaggedRestartTarget,parseTaggedAgentLifecycleCommand,routeTaggedLifecycleCommand } from './agent-command-create-agent-command.js';
+import { type AgentCommandInput,lockTaggedRestartTarget,parseTaggedAgentLifecycleCommand,routeTaggedLifecycleCommand } from './agent-command-create-agent-command.js';
 import { queuedWorkflowWakeDetail,squireDecisionDetail,type WorkflowWakeCard } from './agent-input-context.js';
 import { agentPostText } from './agent-post-text.js';
 import { subscriptionPromptBody } from './agent-subscriptions.js';
@@ -263,7 +264,7 @@ export type CommandRow = {
   result_message_id: string | null;
   lifecycle_before: string | null;
   review_context?: Record<string, unknown> | null;
-  wake_context?: { briefRevision?: number; scheduleReplyFrom?: MessageRoute['from'] } | null;
+  wake_context?: { prNotice?: AgentCommandInput['prNotice']; briefRevision?: number; scheduleReplyFrom?: MessageRoute['from'] } | null;
   recovery_context: string | null;
 };
 /**
@@ -309,7 +310,7 @@ export function nextAgentDepth(parentDepth: number): number {
 export function currentCornerCommandTargetSql(command: string): string {
   const corner = `COALESCE((${command}.review_context->>'cornerId')::uuid,${command}.room_id)`;
   const cache = cornerLifecycleSql(corner);
-  return `((${command}.review_context IS NULL OR (
+  return `(CASE WHEN ${isImplementerPrNoticeSql(command)} THEN NOT ${supersededNoticeTargetSql(command)} ELSE ((${command}.review_context IS NULL OR (
     ${command}.review_context->>'headSha' IS NOT DISTINCT FROM ${cache}->'pr'->>'headSha'
     AND ${command}.review_context->'pullRequest' IS NOT DISTINCT FROM ${cache}->'pr'->'number'
     AND (${command}.review_context->>'briefRevision')::int IS NOT DISTINCT FROM
@@ -322,7 +323,7 @@ export function currentCornerCommandTargetSql(command: string): string {
     AND NOT EXISTS(SELECT 1 FROM messages target_source WHERE target_source.id=${command}.source_message_id
       AND ${command}.reason IN ('corner_check','corner_merge_conflict','corner_review_dispatch','subscribed_event')
       AND target_source.system_event->'object'->>'headSha' IS NOT NULL
-      AND target_source.system_event->'object'->>'headSha' IS DISTINCT FROM ${cache}->'pr'->>'headSha'))`;
+      AND target_source.system_event->'object'->>'headSha' IS DISTINCT FROM ${cache}->'pr'->>'headSha')) END)`;
 }
 /** An explicit app call gets its own queue item, without notifying a helper;
  * the historical requester provenance remain the app-call contract. */
@@ -336,33 +337,8 @@ export async function createMcpAgentCommand(db: SqlDatabase, input: {
     scheduledHumanCommandMessageId: input.requesterMessageId });
   return command!.id;
 }
-export type AgentCommandInput = {
-    roomId: string;
-    agentId: string;
-    sourceMessageId: string | null;
-    /** Server-resolved human authority for a saved scheduled task. */
-    scheduledHumanCommandMessageId?: string;
-    privatePayload?: PrivateCommandPayload;
-    id?: string;
-    reason: string;
-    action?: AgentCommandAction;
-    /** A wake that continues the parent's turn (an approval or connector answer). */
-    resume?: boolean;
-    parent?: CommandRow;
-    /** Report evidence belongs to the reporting turn, while parent retains the return chain. */
-    reportSource?: CommandRow;
-    /** Lifecycle transfer/resumption retains the chain; only agent delegation increments. */
-    retainDepth?: boolean;
-    /** Conversation tags retain chain depth without inheriting assignment privacy. */
-    inheritPrivatePayload?: boolean;
-    avatarJob?: boolean;
-    /** Explicit workflow assignee, excluding ordinary event subscribers. */
-    workflowAssignment?: boolean;
-    /** A line appended to a lifecycle wake's text, fixed at dispatch. */
-    wakeNote?: string;
-  };
 export { isTaggedLoginText,parseTaggedAgentLifecycleCommand,TAGGED_AGENT_LIFECYCLE_COMMANDS } from './agent-command-create-agent-command.js';
-export type { TaggedAgentLifecycleCommand } from './agent-command-create-agent-command.js';
+export type { AgentCommandInput, TaggedAgentLifecycleCommand } from './agent-command-create-agent-command.js';
 export { dropQueuedOrdersForStop,lockAgentCommandQueue } from './agent-command-queue.js';
 export { commandInbox,queueCornerMergeConflict,readAgentCommands,reconcileCornerMergeBlockers,routeSystemCommand } from './agent-command-read-agent-commands.js';
 export { reconcileConfiguredCornerReviewers } from './agent-command-reconcile-configured-corner-reviewers.js';
@@ -710,11 +686,11 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
   const reviewSource = reviewBlock ? undefined : input.reason === 'report' ? input.reportSource ?? input.parent : input.parent;
   const selectedReview=chat.review?.agentId===input.agentId && chat.review.headSha &&
     ['corner_review_dispatch','subscribed_event','agent_tag','order','message'].includes(input.reason) ? chat.review : undefined;
-  const review = input.reason === 'corner_closed' ? null : selectedReview ? {cornerId:selectedReview.cornerId,headSha:selectedReview.headSha,
+  const review = input.prNotice || input.reason === 'corner_closed' ? null : selectedReview ? {cornerId:selectedReview.cornerId,headSha:selectedReview.headSha,
     pullRequest:selectedReview.pullRequest,briefRevision:selectedReview.briefRevision,checks:selectedReview.checks,
     ...(reviewSource?.review_context && ['order','message'].includes(input.reason)?{purpose:'repair'}:{})}
     : input.reason==='corner_review_needed' && chat.review ? {...chat.review,purpose:'repair'}
-    : reviewSource?.review_context && reviewSource.review_context.purpose !== 'repair' ? { ...reviewSource.review_context,
+    : reviewSource?.review_context && reviewSource.review_context.purpose !== 'repair' && reviewSource.review_context.purpose !== 'approval' ? { ...reviewSource.review_context,
     purpose: input.reason === 'report' ? 'verdict' : 'repair' } : null;
   const commander = opening?.authorId;
   const openingOrigin = chat.opening_root ?? chat.parent_source;
@@ -738,7 +714,8 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
       input.action ?? 'input', input.reason, parent?.root_command_id ?? id, parent?.id ?? null,
       parent?.root_source_message_id ?? input.scheduledHumanCommandMessageId ?? input.sourceMessageId ?? id,
       parent ? input.retainDepth || lifecycle || input.resume ? parent.agent_depth : parent.agent_depth + 1 : 0,
-      input.avatarJob ?? false, payload ? json(payload) : null, returnRoom, review ? json(review) : null, input.reason === 'corner_brief_revision' ?
+      input.avatarJob ?? false, payload ? json(payload) : null, returnRoom, review ? json(review) : null,
+      input.prNotice ? json({prNotice: {...input.prNotice, headSha: chat.source?.system_event?.object?.headSha ?? input.prNotice.headSha}}) : input.reason === 'corner_brief_revision' ?
         json({briefRevision: chat.brief_revision ?? 0}) : scheduleReply ? json({scheduleReplyFrom: scheduleReply.from}) : null,
       reportAddress ? json(reportAddress) : null,
       json({ id: scheduleReply?.id ?? (privateMessage ? id : input.sourceMessageId ?? id),

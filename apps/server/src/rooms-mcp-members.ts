@@ -1,3 +1,4 @@
+import { retireStalePrNoticeSql } from './pr-notice.js';
 import { mcpWebhookNeedsSecret } from './rooms-mcp-join-policy.js';
 import { agentMessageText, type DaemonAttachment } from '@beeline/api-contract/daemon';
 import { queuedContextSql } from './agent-command-context.js';
@@ -21,7 +22,7 @@ restoreInvitedWorkspaceMembership,
 } from './membership-join.js';
 import { mentionRouting, publicMentionCommandSql, recordOwedMention } from './owed-mentions.js';
 import { notifyMcpWebhook } from './postgres-live.js';
-import { connectorHostAcceptedSql,connectorDeliveryChanged,markConnectorsOffline,noteConnectorPresence,readMemberDeliveries } from './rooms-mcp-delivery.js';
+import { lockWebhookCommands, connectorHostAcceptedSql,connectorDeliveryChanged,markConnectorsOffline,noteConnectorPresence,readMemberDeliveries } from './rooms-mcp-delivery.js';
 import { deliverMcpEvents,wakeBody,type WebhookCommand,queueMcpMentionEvents } from './rooms-mcp-events.js';
 import { fetchMcpLogo,mcpClientName,mcpMemberAvatar } from './rooms-mcp-logos.js';
 
@@ -312,9 +313,7 @@ type WebhookRow = WebhookCommand & {
  * twice. Claims never expire or admit retries; the ledger records the terminal
  * result when the active request settles.
  *
- * Access is rechecked at claim time, not just when the wake was queued: a
- * member removed from the Room (or its Workspace) before the drain must not
- * receive Room text, so an ineligible claim is retired as skipped with no HTTP.
+ * Claims recheck membership and PR targets before sending Room text.
  */
 export async function deliverMcpMemberWebhooks(
   db: SqlDatabase,
@@ -330,9 +329,6 @@ export async function deliverMcpMemberWebhooks(
         WHERE delivered_at IS NULL AND claimed_at IS NULL
         ORDER BY created_at,call_id LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0];
       if (!candidate) return;
-      const commands = (await tx.query<{ state: string }>(`SELECT command.state FROM agent_commands command WHERE command.agent_id=$1
-        AND (command.id=$2 OR command.source_message_id=$2 AND ${publicMentionCommandSql('command')})
-        ORDER BY command.id FOR UPDATE`, [candidate.member_id,candidate.message_id])).rows;
       const claimed = await tx.query<WebhookRow>(
         `WITH claimed AS (SELECT * FROM rooms_mcp_webhook_outbox WHERE call_id=$1)
          SELECT claimed.call_id,claimed.member_id,claimed.room_id,claimed.message_id,claimed.body,member.owner_id,
@@ -353,7 +349,7 @@ export async function deliverMcpMemberWebhooks(
                WHERE accepted.agent_id=claimed.member_id AND (accepted.id=claimed.message_id
                  OR accepted.source_message_id=claimed.message_id AND ${publicMentionCommandSql('accepted')})
                  AND ${connectorHostAcceptedSql('accepted')})
-             AND (probe.member_id IS NOT NULL OR message.id IS NOT NULL OR command.state='pending')
+             AND (probe.member_id IS NOT NULL OR message.id IS NOT NULL OR (command.state='pending' AND NOT ${retireStalePrNoticeSql('command')}))
              AND EXISTS (SELECT 1 FROM room_access room_member
                WHERE room_member.room_id=claimed.room_id AND room_member.identity_id=claimed.member_id
                  AND room_member.removed_at IS NULL)
@@ -379,7 +375,7 @@ export async function deliverMcpMemberWebhooks(
          LEFT JOIN rooms_mcp_delivery delivery ON delivery.member_id=claimed.member_id
          LEFT JOIN rooms_mcp_delivery probe ON probe.member_id=claimed.member_id AND probe.generation=claimed.message_id
            AND probe.mechanism='webhook' AND probe.receipt_at IS NULL AND probe.failure IS NULL`,
-        [candidate.call_id, commands.length === 0 || commands.some(command => command.state === 'pending')]);
+        [candidate.call_id, await lockWebhookCommands(tx, candidate.member_id, candidate.message_id, candidate.message_id)]);
       const row = claimed.rows[0];
       if (row) await tx.query(`UPDATE rooms_mcp_webhook_outbox SET
         claimed_at=CASE WHEN $2 THEN now() ELSE NULL END,

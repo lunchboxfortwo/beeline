@@ -43,7 +43,7 @@ describe('C3: thread work never takes a turn in the parent chat', () => {
     expect((await pendingFor(thread, A)).map(row => row.reason)).toContain('corner_review_needed');
     await settle();
     // Merge gate wakes: a provider refusal and a live conflict.
-    await advanceCorner(db, thread, { kind: 'merge-refused', headSha: SHA, reason: 'Provider refused the merge' });
+    await advanceCorner(db, thread, { kind: 'merge-refused', pullRequest: 7, headSha: SHA, reason: 'Provider refused the merge' });
     await db.query(`UPDATE corner_github_cache SET lifecycle=jsonb_set(lifecycle,'{pr,mergeability}','"dirty"') WHERE corner_id=$1`, [thread]);
     const note = await db.query<{ id: string }>('SELECT id FROM messages WHERE room_id=$1 ORDER BY created_at DESC LIMIT 1', [thread]);
     await queueCornerMergeConflict(db, thread, note.rows[0]!.id);
