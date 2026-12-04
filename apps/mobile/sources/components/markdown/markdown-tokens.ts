@@ -107,16 +107,18 @@ class ChatTokenizer extends Tokenizer {
  * Inline code reads as code, with its characters exactly as typed. Inside
  * emphasis only a web address is code; other backticked words stay literal.
  */
-function normalizeInline(tokens: Token[], emphasized: boolean): Token[] {
+function normalizeInline(tokens: Token[], emphasized: boolean, inLink = false): Token[] {
   return tokens.flatMap((token): Token[] => {
     if (token.type === 'codespan') {
       const span = token as Tokens.Codespan;
-      if (emphasized && !inlineCodeUrl(span.text)) return literalTokens(span.raw);
+      // A link label has one destination: its own words never link again.
+      if (emphasized && !inlineCodeUrl(span.text)) return inLink ? [textToken(span.raw)] : literalTokens(span.raw);
       // The parser decodes entities in code; keep a typed `&amp;` as typed.
       return [{ ...span, text: span.text.replace(/&/g, '&amp;') }];
     }
     if ('tokens' in token && token.tokens) {
-      token.tokens = normalizeInline(token.tokens, emphasized || token.type === 'strong' || token.type === 'em');
+      token.tokens = normalizeInline(token.tokens, emphasized || token.type === 'strong' || token.type === 'em',
+        inLink || token.type === 'link');
     }
     return [token];
   });

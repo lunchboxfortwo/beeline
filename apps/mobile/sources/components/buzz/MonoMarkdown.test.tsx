@@ -277,6 +277,8 @@ it.each([
     ['https://a.com[x](https://b.com)', 'https://a.comx', [['https://a.com', 'https://a.com'], ['x', 'https://b.com']]],
     ['**`curl https://a.com`**', '`curl https://a.com`', [['https://a.com', 'https://a.com']]],
     ['*`open https://a.com/x).`*', '`open https://a.com/x).`', [['https://a.com/x', 'https://a.com/x']]],
+    ['[**`see https://a.com`**](https://b.com)', '`see https://a.com`', [['`see https://a.com`', 'https://b.com']]],
+    ['[*`https://a.com`*](https://b.com)', 'https://a.com', [['https://a.com', 'https://b.com']]],
 ] as const)('keeps the text and link targets of %j as the old reader drew them', async (markdown, text, links) => {
     const shown = await read(markdown);
     expect(shown.text).toBe(text);
