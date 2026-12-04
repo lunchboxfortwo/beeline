@@ -4,8 +4,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 const DONYMAC_START_GRACE_MS = 60_000;
 
 function beganOnRunner(job) {
-  return job?.runner_name === 'donymac-desktop' && job.steps?.some((step) =>
-    step.status === 'in_progress' || (step.status === 'completed' && step.conclusion !== 'skipped'));
+  // The Jobs API can report a running job before it exposes any steps.
+  return job?.runner_name === 'donymac-desktop' && (job.status === 'in_progress' ||
+    job.steps?.some((step) =>
+      step.status === 'in_progress' || (step.status === 'completed' && step.conclusion !== 'skipped')));
 }
 
 export async function deliverMacBuild({
@@ -18,8 +20,8 @@ export async function deliverMacBuild({
   // Dispatch returns an ID before the run and jobs are visible to every API reader.
   const read = (path) => api('GET', path, undefined, { allowNotFound: true });
   const runState = async (id) => await read(runPath(id)) ?? { id, status: 'queued' };
-  const macJob = async (id) =>
-    (await read(`${runPath(id)}/jobs?per_page=10`))?.jobs.find((job) => job.name === jobName);
+  const macJob = async (id) => (await read(`${runPath(id)}/jobs?per_page=10`))?.jobs.find((job) =>
+    job.name === jobName && job.conclusion !== 'skipped');
   const dispatch = async (worker) => {
     signal?.throwIfAborted();
     const result = await api('POST', `${actions}/workflows/${workflow}/dispatches`, {

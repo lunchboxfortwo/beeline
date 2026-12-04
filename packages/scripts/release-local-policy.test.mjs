@@ -744,16 +744,18 @@ test('ARM Mac helper delivery selects a verified run or reports its failure', as
       const hosted = workers[id - 1] === 'hosted';
       const started = state === 'idle' || state === 'failed after starting';
       let conclusion = null;
-      if (hosted || (state === 'idle' && clock >= 15_000) ||
+      if (hosted || (state === 'idle' && clock >= 75_000) ||
           (state === 'finished before cancellation' && cancellations.length)) conclusion = 'success';
       if (!hosted && (state === 'failed before starting' || state === 'failed after starting')) conclusion = 'failure';
       if (!hosted && state === 'unclaimed' && cancellations.length) conclusion = 'cancelled';
+      const status = conclusion ? 'completed' : started ? 'in_progress' : 'queued';
       if (path.includes('/jobs?')) return { jobs: [
         { name: 'HELPER BUILD (darwin-x64)', conclusion: 'success' },
-        { ...arm, conclusion, runner_name: started ? 'donymac-desktop' : '',
-          steps: started ? [{ status: conclusion ? 'completed' : 'in_progress', conclusion }] : [] },
+        { name: arm.name, status: 'completed', conclusion: 'skipped' },
+        { ...arm, status, conclusion, runner_name: started ? 'donymac-desktop' : '',
+          steps: state === 'failed after starting' ? [{ status, conclusion }] : [] },
       ] };
-      return { id, conclusion, status: conclusion ? 'completed' : started ? 'in_progress' : 'queued' };
+      return { id, conclusion, status };
     };
     const execution = deliverMacHelper({
       api, repository: 'fixture/repo', ref: 'main', runId: 'parent', attempt: '1', inputs, signal: abort.signal,
