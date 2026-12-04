@@ -184,6 +184,22 @@ describe('useRoom', () => {
     expect(server.history.mock.calls.map(([, before]) => before?.id)).toEqual([hex(10), hex(5)]);
   });
 
+  it('loads one older page for repeated scrolls while a gap read recovers a missed message', async () => {
+    server.room.mockResolvedValueOnce(roomView([message(10)]));
+    await open();
+    let recover!: (view: RoomView) => void;
+    server.room.mockImplementationOnce(() => new Promise((resolve) => { recover = resolve; }));
+    server.history.mockResolvedValue({ roomId: ROOM, messages: [message(5)], nextBefore: { createdAt: 5, id: hex(5) } });
+    await live({ type: 'invalidate', reason: 'watermark-gap', roomId: ROOM });
+    for (let scroll = 0; scroll < 3; scroll++) await act(async () => current.history.loadOlder());
+    expect(current.history.status).toBe('loading');
+    await act(async () => recover(roomView([message(10), message(11)])));
+    await settle();
+    expect(ids(current.roomSurface?.messages)).toEqual([hex(10), hex(11)]);
+    expect(server.history).toHaveBeenCalledTimes(1);
+    expect(ids(current.history.rows)).toEqual([hex(5)]);
+  });
+
   it('reads a notification target in older history before the jump settles', async () => {
     server.room.mockResolvedValue(roomView([message(10)]));
     server.history.mockResolvedValue({ roomId: ROOM, messages: [message(3)], nextBefore: { createdAt: 3, id: hex(3) } });
