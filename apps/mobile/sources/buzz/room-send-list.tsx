@@ -1,9 +1,10 @@
 import React, { forwardRef, memo, useCallback, useMemo, useRef } from 'react';
-import { Platform, View, type NativeScrollEvent, type NativeSyntheticEvent, type ViewProps, type ViewToken } from 'react-native';
+import { Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { useStore } from 'zustand';
 import { AndroidChatScrollView, ChatKeyboardScrollView } from '@/ui/grammar-chat-keyboard';
 import { ContainedList, STEP } from '@/ui/grammar';
+import { WebTranscriptCell } from '@/ui/grammar-root';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
 import { TranscriptRowIdentity } from './transcript-row-identity';
@@ -30,11 +31,6 @@ type ListScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
 /** How far above the newest message still counts as at it when a keyboard opens. */
 const TAIL_SLOP = 8;
 type RenderItemFn = (info: { item: ChatDisplayMessage }) => React.ReactElement | null;
-const webCellAttributes = { dataSet: { transcriptCell: '' } };
-
-function WebTranscriptCell({ ref, style, onLayout, children }: ViewProps & { ref?: React.Ref<View> }) {
-  return <View ref={ref} style={style} onLayout={onLayout} {...webCellAttributes}>{children}</View>;
-}
 
 type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableItemsChanged' | 'onScroll' | 'contentContainerStyle'> & {
   store: RoomTranscriptStore;

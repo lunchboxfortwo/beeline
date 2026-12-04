@@ -611,7 +611,8 @@
       "KeyboardBody",
       "NativeListScroll",
       "NativeTypeInput",
-      "PaneResizer"
+      "PaneResizer",
+      "WebTranscriptCell"
     ],
     "ui/grammar.tsx": [
       "AtMark",
