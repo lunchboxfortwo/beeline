@@ -1,10 +1,4 @@
-import { currentRoomVisit, markRoomOpen } from '@/buzz/room-open-trace';
-import {
-  LIVE_TRACE_STORAGE_KEY,
-  logLiveTrace,
-  type ReceivedLiveTrace,
-} from './room-live-trace';
-import { useRoomSurfaceSubscription, type RoomSurfaceSessionBindings } from './useRoomSurfaceSubscription';
+import { useRoomSurfaceSubscription, type ReceivedLiveTrace, type RoomSurfaceSessionBindings } from './useRoomSurfaceSubscription';
 import type { MessageSendState } from '@/buzz/message-outbox';
 
 import { appErrorCopy } from '@/buzz/app-error-copy';
@@ -42,7 +36,7 @@ import {
   type RoomAgentPresence,
 } from '@/buzz/agent-presence';
 
-export { LIVE_TRACE_STORAGE_KEY, type RoomSurfaceSessionBindings };
+export { type RoomSurfaceSessionBindings };
 
 type RoomOutbox = ReturnType<typeof createRoomOutbox>;
 
@@ -139,9 +133,6 @@ export function useRoomSurfaceSession({
     if (!viewer || !channelId) return null;
     return peekPreparedRoomOutbox(viewer.relayUrl, viewer.viewerPubkey, channelId);
   });
-  useEffect(() => {
-    if (openingCache) markRoomOpen(currentRoomVisit(channelId), 'newest-js', openingCache.view.messages.at(-1)?.id);
-  }, [openingCache]);
   const [transport, setTransport] = useState<MonolithRigTransport | null>(null);
   const [roomClient, setRoomClient] = useState<RoomViewClient | null>(null);
   const [roomSurface, setRoomSurface] = useState<RoomView | null>(openingCache?.view ?? null);
@@ -285,7 +276,6 @@ export function useRoomSurfaceSession({
     const traces = pendingPaintTracesRef.current;
     if (!roomSurface || traces.length === 0) return;
     pendingPaintTracesRef.current = [];
-    logLiveTrace('paint', traces);
     for (const trace of traces) trace.acknowledgePaint?.();
   }, [roomSurface]);
 
@@ -347,9 +337,6 @@ export function useRoomSurfaceSession({
     liveDraftDrainStore.setActive(isFocused);
     if (isFocused) {
       void outboxRef.current?.acknowledgeFailures();
-      const view = reconciledViewRef.current;
-      if (becameFocused && view?.room.id === channelId)
-        markRoomOpen(currentRoomVisit(channelId), 'newest-js', view.messages.at(-1)?.id);
       void readRoomRef.current?.(becameFocused);
       return;
     }

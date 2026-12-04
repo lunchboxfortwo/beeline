@@ -2,7 +2,6 @@ export type LocalSettings = {
   appearance: 'system' | 'light' | 'dark';
   // The grammar's colour set: Stone (default) or Brass on the same components.
   palette: 'brass' | 'stone';
-  roomOpenTraceOverlay: boolean;
   uiSize: 'small' | 'medium' | 'large';
   zenMode: boolean;
 };
@@ -11,7 +10,6 @@ export type LocalSettings = {
 const valid: { [Key in keyof LocalSettings]: (value: unknown) => boolean } = {
   appearance: (value) => value === 'system' || value === 'light' || value === 'dark',
   palette: (value) => value === 'brass' || value === 'stone',
-  roomOpenTraceOverlay: (value) => typeof value === 'boolean',
   uiSize: (value) => value === 'small' || value === 'medium' || value === 'large',
   zenMode: (value) => typeof value === 'boolean',
 };
@@ -19,7 +17,6 @@ const valid: { [Key in keyof LocalSettings]: (value: unknown) => boolean } = {
 export const localSettingsDefaults: LocalSettings = Object.freeze({
   appearance: 'system',
   palette: 'stone',
-  roomOpenTraceOverlay: false,
   uiSize: 'medium',
   zenMode: false,
 });

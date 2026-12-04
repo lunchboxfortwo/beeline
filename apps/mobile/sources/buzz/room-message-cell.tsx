@@ -18,6 +18,7 @@ import { messageContainsBoundary } from './room-new-message-boundary';
 import { arrivalFlashTiming } from './room-arrival-flash';
 import { ledgerDayCaption } from './message-dates';
 import { withLedgerDayCaption } from '@/components/buzz/Ledger';
+import { TranscriptCellPart, transcriptRowPart } from './transcript-row-part';
 
 export type RoomMessagePresentation = {
   /** Width-class changes must cross the memo boundary to repaint row controls. */
@@ -466,13 +467,17 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
   landingMessageId?: string;
   sourceLandingFlashing?: boolean;
 }) {
+  // The head row carries the day caption; the body row never does.
+  const rowPart = React.useContext(TranscriptCellPart);
+  const caption = rowPart === 'body' ? null
+    : ledgerDayCaption(item.timestamp, immediatelyPrecedingMessage?.timestamp);
   return withLedgerDayCaption(
     <ArrivalFlashGround
       messageId={item.id}
       flashing={arrivalFlashing || sourceLandingFlashing}
       tint={sourceLandingFlashing ? 'brass' : 'pointer'}
     >
-      {render(item, {
+      {transcriptRowPart(render(item, {
         landingMessageId,
         continued,
         immediatelyPrecedingMessage,
@@ -483,9 +488,9 @@ export const RoomMessageCell = React.memo(function RoomMessageCell({
         cornerProposalAnswer,
         cornerProposalAction,
         ...live,
-      })}
+      }), rowPart)}
     </ArrivalFlashGround>,
-    ledgerDayCaption(item.timestamp, immediatelyPrecedingMessage?.timestamp),
+    caption,
   );
 });
 

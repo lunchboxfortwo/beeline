@@ -46,7 +46,6 @@ import {
 import type { RoomHistoryView, RoomViewMessage } from '@beeline/api-contract/phone';
 
 import {
-  LIVE_TRACE_STORAGE_KEY,
   useRoomSurfaceSession,
   type RoomSurfaceSessionBindings,
   type UseRoomSurfaceSessionResult,
@@ -219,7 +218,6 @@ vi.mock('@react-navigation/native', () => ({
     ),
 }));
 
-vi.mock('@/components/buzz/RoomOpenTraceOverlay', () => ({ RoomOpenTraceOverlay: () => null }));
 
 vi.mock('./_chat-surface', async () => {
   const { createRoomTranscriptStore } = await import('@/buzz/room-transcript-store');
@@ -461,7 +459,7 @@ vi.mock('@/sync/transport/room-view-client', async () => {
           },
         });
       }
-      async room(_roomId: string, _visit?: unknown, afterSend?: () => void) {
+      async room(_roomId: string, afterSend?: () => void) {
         afterSend?.();
         controls.roomReads += 1;
         if (controls.roomError) throw controls.roomError;

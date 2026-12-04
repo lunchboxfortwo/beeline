@@ -9,12 +9,11 @@ it('keeps saved local settings and drops fields it does not know', () => {
     uiSize: 'large',
   });
   expect(
-    localSettingsParse({ palette: 'brass', zenMode: true, roomOpenTraceOverlay: true }),
+    localSettingsParse({ palette: 'brass', zenMode: true }),
   ).toEqual({
     ...localSettingsDefaults,
     palette: 'brass',
     zenMode: true,
-    roomOpenTraceOverlay: true,
   });
 });
 

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { YStack } from 'tamagui';
+import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { ContentTarget } from './IndexRow';
 import { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useMessageReveal } from '@/buzz/message-reveal';
@@ -103,22 +104,40 @@ export function LedgerEntryFrame({
   hasByline,
   chronological: _chronological = false,
   precededByDayCaption = false,
+  bylineLine = true,
   testID,
   children,
 }: {
   hasByline: boolean;
+  /** False when the byline is the face alone, with no name and time line. */
+  bylineLine?: boolean;
   chronological?: boolean;
   precededByDayCaption?: boolean;
   testID?: string;
   children: React.ReactNode;
 }) {
+  // A split row's body keeps the same air whether or not the head above it
+  // still shows a byline: 8 above, 4 below. The head carries the rest of a
+  // bylined row's top air, less the 8 the body already gives a face-only one.
+  const part = useContext(TranscriptRowPartContext);
+  const opensRun = hasByline && !precededByDayCaption;
   return (
     <YStack
       width="100%"
       minWidth={0}
-      paddingTop={hasByline && !precededByDayCaption ? '5' : '2'}
-      paddingBottom="1"
-      testID={testID}
+      paddingTop={
+        part === 'body'
+          ? '2'
+          : part === 'head' && (!hasByline || (!bylineLine && precededByDayCaption))
+            ? 0
+            : part === 'head' && !bylineLine
+              ? '3'
+              : opensRun
+                ? '5'
+                : '2'
+      }
+      paddingBottom={part === 'head' ? 0 : '1'}
+      testID={part === 'head' ? undefined : testID}
     >
       {children}
     </YStack>

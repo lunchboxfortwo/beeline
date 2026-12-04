@@ -8,7 +8,7 @@ import { publishOpenedRoom } from '@/buzz/opened-room-cache';
 import { prefetchPushRoom } from '@/push/push-room-prefetch';
 import { mobileSurfaceCache } from '@/buzz/surface-storage';
 import { loadBuzzIdentity, loadBuzzViewerPubkey } from '@/auth/buzz-identity-storage';
-import { LIVE_TRACE_STORAGE_KEY, type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
+import { type UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
 import BuzzChat from './[channelId]';
 import { type MonolithSurfaceEvent } from '@/sync/transport/phone-live-events';
 
@@ -339,41 +339,6 @@ describe('useRoomSurfaceSession', () => {
     await act(async () => renderer.unmount());
   });
 
-
-  it('records the same-server pre-write-to-paint upper bound returned by the server', async () => {
-    controls.cached = roomView('room-a');
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        React.createElement(Harness, { channelId: 'room-a', capture: () => undefined }),
-      );
-    });
-    await flushEffects();
-
-    await act(async () => {
-      controls.subscriptions[0]!.emit({
-        monolithLive: {
-          type: 'trace-painted',
-          id: 'trace-bound',
-          startedAt: 1_000,
-          databaseAt: 1_025,
-          serverReceivedAt: 1_240,
-          upperBoundMs: 240,
-        },
-      });
-    });
-    await vi.waitFor(() =>
-      expect(controls.traceSetItem).toHaveBeenCalledWith(
-        LIVE_TRACE_STORAGE_KEY,
-        expect.stringContaining('"upperBoundMs":240'),
-      ),
-    );
-    const stored = String(controls.traceSetItem.mock.calls.at(-1)?.[1]);
-    expect(stored).toContain('"startedAt":1000');
-    expect(stored).toContain('"databaseAt":1025');
-    expect(stored).toContain('"serverReceivedAt":1240');
-    await act(async () => renderer.unmount());
-  });
 
 
   it('opens a cached corner and applies its fresh response without a draw handshake', async () => {

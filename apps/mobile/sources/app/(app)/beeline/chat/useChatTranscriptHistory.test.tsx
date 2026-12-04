@@ -215,10 +215,10 @@ afterEach(() => {
 });
 
 it.each([
-  ['web', 'empty'], ['web', 'short'], ['web', 'long'], ['web', 'windowed'],
+  ['web', 'empty'], ['web', 'short'], ['web', 'long'],
   ['android', 'empty'], ['android', 'short'], ['android', 'long'],
 ] as const)('thread-header-flash: %s opens a fresh %s thread with one visible title', (platform, length) => {
-  const long = length === 'long' || length === 'windowed';
+  const long = length === 'long';
   Object.assign(Platform, { OS: platform });
   const events = new Set<(event: Event) => void>();
   if (platform === 'web') vi.stubGlobal('window', {
@@ -242,16 +242,14 @@ it.each([
   fixture.storeOverrides = { positions };
   let windowOwner!: ReturnType<typeof useChatWindowOwner>;
   let header!: ReturnType<typeof useChatWindowOwner>['threadHeader'];
-  let scroll!: ReturnType<typeof useChatWindowOwner>['scrollController'];
-  function OpenThread({ room, headMounted = true }: { room: ChatRoomOwner; headMounted?: boolean }) {
+  function OpenThread({ room }: { room: ChatRoomOwner }) {
     const bindingsRef = React.useRef({} as never);
     windowOwner = useChatWindowOwner({ room, bindingsRef });
     header = windowOwner.threadHeader;
-    scroll = windowOwner.scrollController;
     return <>
       <ThreadBar h={header.thread!} collapsed={header.collapsed} expanded={header.expandedBlock}
         expand={header.expand} openChat={fixture.noop} barRef={header.barRef} onBarLayout={header.onBarLayout} />
-      {headMounted && header.titleBlock?.content}
+      {header.titleBlock?.content}
     </>;
   }
   const viewport = { scrollTop: 0, getAttribute: () => 'chat-messages' };
@@ -271,7 +269,6 @@ it.each([
       };
     } });
   });
-  if (platform === 'web') windowOwner.desktopViewport.current = viewport as unknown as HTMLElement;
   type HeaderNode = { type: unknown; props: { testID?: string; opacity?: number } };
   const nodes = (id: string): HeaderNode[] => tree.root.findAll((node: HeaderNode) => typeof node.type === 'string' && node.props.testID === id);
   const visible = (id: string) => nodes(id).filter(node => node.props.opacity !== 0);
@@ -282,63 +279,42 @@ it.each([
   expect(nodes('thread-header-overlay')).toHaveLength(0);
 
   fixture.rows = Array.from({ length: long ? 30 : length === 'short' ? 1 : 0 }, (_, index) => msg(index));
-  act(() => tree.update(<OpenThread room={loadedRoom} headMounted={length !== 'windowed'} />));
+  act(() => tree.update(<OpenThread room={loadedRoom} />));
   act(() => header.onBarLayout());
   if (length !== 'empty') {
     expect(visible('thread-bar-title')).toHaveLength(1);
     expect(visible('thread-title-block')).toHaveLength(0);
     act(() => header.expand());
     expect(nodes('thread-header-overlay')).toHaveLength(0);
-    if (platform === 'android') {
-      windowOwner.phoneListHeightRef.current = 600;
-      windowOwner.phoneContentHeightRef.current = long ? 1100 : 600;
-      act(() => header.titleBlock?.onLayout());
-      if (long) {
-        // FlashList reports onLoad at the old offset, then emits its landing scroll.
-        expect(visible('thread-bar-title')).toHaveLength(1);
-        expect(visible('thread-title-block')).toHaveLength(0);
-        blockTop -= 500;
-        windowOwner.phoneScrollOffsetRef.current = 500;
-        act(() => positions.observeScroll({
-          contentOffset: { y: 0 }, contentSize: { height: 1100 }, layoutMeasurement: { height: 600 },
-        }, false));
-      }
-    } else {
+    // Web measures the block against the list's DOM scroller; the phone reads
+    // the position store, whose offsets count from the tail.
+    if (platform === 'web') {
       if (long) { blockTop -= 500; viewport.scrollTop = 500; }
       act(() => header.titleBlock?.onLayout());
+    } else {
+    act(() => positions.observeScroll({
+      contentOffset: { y: long ? 500 : 0 }, contentSize: { height: long ? 1100 : 600 }, layoutMeasurement: { height: 600 },
+    }, false));
+    act(() => header.titleBlock?.onLayout());
+    if (long) {
+      // FlashList reports onLoad at the old offset, then emits its landing scroll.
+      expect(visible('thread-bar-title')).toHaveLength(1);
+      expect(visible('thread-title-block')).toHaveLength(0);
+      blockTop -= 500;
+      act(() => positions.observeScroll({
+        contentOffset: { y: 0 }, contentSize: { height: 1100 }, layoutMeasurement: { height: 600 },
+      }, false));
+    }
     }
   }
   expect(visible('thread-bar-title')).toHaveLength(long ? 1 : 0);
   expect(visible('thread-title-block')).toHaveLength(long ? 0 : 1);
   expect(nodes('thread-header-overlay')).toHaveLength(0);
 
-  if (platform === 'web' && long) {
-    const scrollTo = (top: number) => act(() => {
-      viewport.scrollTop = top;
-      for (const listener of events) listener({ target: viewport } as unknown as Event);
-    });
-    scrollTo(600);
-    scrollTo(550); // A hydration correction reverses direction without reader input.
-    expect(nodes('thread-header-overlay')).toHaveLength(0);
-    scroll.userScrolled();
-    scrollTo(500);
-    expect(nodes('thread-header-overlay')).toHaveLength(1);
-    scrollTo(550);
-    expect(nodes('thread-header-overlay')).toHaveLength(0);
-  }
   if (long) {
     act(() => header.expand());
     expect(nodes('thread-header-overlay')).toHaveLength(1);
     expect(visible('thread-bar-title')).toHaveLength(0);
-    expect(visible('thread-title-block')).toHaveLength(1);
-  }
-  if (length === 'windowed') {
-    viewport.scrollTop = 0;
-    blockTop = 66;
-    act(() => tree.update(<OpenThread room={loadedRoom} />));
-    act(() => header.onBarLayout());
-    expect(visible('thread-bar-title')).toHaveLength(0);
-    expect(nodes('thread-header-overlay')).toHaveLength(0);
     expect(visible('thread-title-block')).toHaveLength(1);
   }
   act(() => tree.unmount());
@@ -397,18 +373,21 @@ it.each(['drag', 'wheel', 'chevron'] as const)('reports the durable tail on inte
   let tree: any;
   await act(async () => { tree = create(<Transcript />); });
   try {
-    win.scrollController.userScrolled();
-    win.observePhoneTailOffset(80);
-    win.scrollController.userScrollEnded();
-    win.observePhoneTailOffset(0);
+    const at = (tail: number) => win.navigation.observeScroll({
+      contentOffset: { y: 400 - tail }, contentSize: { height: 1000 }, layoutMeasurement: { height: 600 },
+    } as never);
+    win.navigation.readerScrolled(true);
+    at(80);
+    win.navigation.readerScrolled(false);
+    at(0);
     expect(advanceReadCursor).not.toHaveBeenCalled();
-    win.observePhoneTailOffset(80);
+    at(80);
     if (input === 'chevron') win.landAtNewestMessage();
     else {
-      if (input === 'wheel') win.scrollController.userScrolled();
-      else win.scrollController.dragStarted();
-      win.observePhoneTailOffset(0);
-      win.observePhoneTailOffset(0);
+      // A wheel and a drag both reach the list as the reader scrolling.
+      win.navigation.readerScrolled(true);
+      at(0);
+      at(0);
     }
     expect(advanceReadCursor).toHaveBeenCalledExactlyOnceWith(expect.any(Array), [expect.objectContaining({ id: 'msg-2' })], true);
   } finally { act(() => tree.unmount()); }
@@ -419,7 +398,7 @@ it('retains loaded history while idle and releases its row store on room leave',
   let rows = Array.from({ length: 40 }, (_, i) => msg(i));
   let latestSlice: ChatDisplayMessage[] = [];
   const mountedSizes: number[] = [];
-  let controller!: ReturnType<typeof useChatWindowOwner>['scrollController'];
+  let navigation!: ReturnType<typeof useChatWindowOwner>['navigation'];
   let projection!: ReturnType<typeof useChatWindowOwner>['transcriptStore'];
 
   function LiveTranscript({ roomId = 'room-live', data }: { roomId?: string; data: ChatDisplayMessage[] }) {
@@ -429,7 +408,7 @@ it('retains loaded history while idle and releases its row store on room leave',
     projection = result.transcriptStore;
     mountedSizes.push(projection.getState().orderedIds.length);
     latestSlice = result.unprojectedMessages;
-    controller = result.scrollController;
+    navigation = result.navigation;
     return null;
   }
 
@@ -454,7 +433,9 @@ it('retains loaded history while idle and releases its row store on room leave',
 
   rows = Array.from({ length: 210 }, (_, i) => msg(i));
   await act(async () => { tree.update(<LiveTranscript data={rows} />); });
-  act(() => { controller.observeTailPinned(true); });
+  act(() => navigation.observeScroll({
+    contentOffset: { y: 400 }, contentSize: { height: 1000 }, layoutMeasurement: { height: 600 },
+  } as never));
   await act(async () => { vi.advanceTimersByTime(5000); });
   expect(latestSlice).toHaveLength(210);
   expect(latestSlice[0]!.id).toBe('msg-0');

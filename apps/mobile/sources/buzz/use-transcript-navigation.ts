@@ -1,157 +1,212 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  createTranscriptScrollController,
-  type TranscriptScrollController,
-} from './transcript-navigation';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { Platform, type NativeScrollEvent } from 'react-native';
 import { hostRowIndex } from './room-message-store';
-import type { TranscriptLanding } from './transcript-landing';
+import { transcriptBodyIndex, transcriptListIndex } from './transcript-row-part';
 import type { ChatDisplayMessage } from './room-view-presentation';
-import { phoneTranscriptList } from './transcript-scroll-adapters';
 import type { RoomSendListRef } from './room-send-list';
 
-export type SharedTranscriptScrollOptions = {
-  notification: {
-    messageAnchorId: string;
-    notificationMessageId?: string;
-    notificationResponseId?: string;
-    finishTargetJump?: () => void;
-    raiseSourceLandingFlash?: (messageId: string) => void;
-  };
-  history: {
-    hasAuthoritativeRead: boolean;
-    openingReadSettled?: boolean;
-    destinationReadSettled?: boolean;
-    roomClient: unknown;
-    cacheViewerPubkey: string;
-    roomSurface: { room: { id: string } } | null;
-    loadOlderTranscriptMessages: () => void;
-  };
-  enabled: boolean;
+export type TranscriptNavigationOptions = {
   decodedId: string;
-  transcriptMessages: readonly ChatDisplayMessage[];
-  transcriptMessagesRef: { current: readonly ChatDisplayMessage[] };
-  transcriptHostIdsRef: { current: ReadonlyMap<string, string> };
-  voiceCallId: string | null;
-  observeTailPinned: (pinned: boolean, caughtUp: boolean) => void;
+  rows: readonly ChatDisplayMessage[];
+  rowsRef: { current: readonly ChatDisplayMessage[] };
+  hostIdsRef: { current: ReadonlyMap<string, string> };
+  /** This Room's surface is loaded for a known viewer. */
+  surfaceReady: boolean;
+  /** The opening read has settled for this Room, so a missing target is really missing. */
+  openingReady: boolean;
+  messageAnchorId: string;
+  notificationMessageId?: string;
+  notificationResponseId?: string;
+  finishTargetJump: () => void;
+  /** Flash the row a jump landed on. */
+  flash: (rowId: string) => void;
   tailPinThreshold: number;
-  externalController?: TranscriptScrollController<ChatDisplayMessage>;
-  externalHandledNotificationAnchorRef?: { current: string | null };
+  /** The reader reached or left the newest row; `caughtUp` when they scrolled back to it. */
+  observeTailPinned: (pinned: boolean, caughtUp: boolean) => void;
 };
 
-function openingReady(history: SharedTranscriptScrollOptions['history']) {
-  if (history.destinationReadSettled !== undefined) return history.destinationReadSettled;
-  return history.hasAuthoritativeRead || Boolean(history.openingReadSettled);
+/** The next drawn frame where the host has one. */
+function nextFrame(): Promise<void> {
+  return new Promise(resolve => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+    else resolve();
+  });
 }
 
-export function useTranscriptNotificationJump(
-  opts: SharedTranscriptScrollOptions,
-  controller: TranscriptScrollController<ChatDisplayMessage>,
-  handledRef: { current: string | null },
-) {
+type ScrollShape = Pick<NativeScrollEvent, 'contentOffset' | 'contentSize' | 'layoutMeasurement'>;
+
+/** Distance from the viewport's bottom edge to the end of the content. */
+export function tailDistance({ contentOffset, contentSize, layoutMeasurement }: ScrollShape): number {
+  return Math.max(0, contentSize.height - layoutMeasurement.height - contentOffset.y);
+}
+
+/**
+ * Jumps and the reader's tail state for the plain transcript list. The list
+ * owns landing, following and anchoring; this only asks it to show one row.
+ */
+export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
+  const listRef = useRef<RoomSendListRef>(null);
+  // A list that opens on a jump target is not at the newest row.
+  const pinnedRef = useRef(!opts.messageAnchorId);
+  const draggingRef = useRef(false);
+  // A jump in flight owns the list until it lands or the reader takes over.
+  const jumpRef = useRef(0);
+  const jumpingRef = useRef(false);
+  const handledRef = useRef<string | null>(null);
+  const latest = useRef(opts);
+  latest.current = opts;
+
   useLayoutEffect(() => {
-    if (!opts.enabled) return;
-    const messageId = opts.notification.notificationMessageId?.trim();
-    if (!messageId) return;
-    if (!opts.history.cacheViewerPubkey || opts.history.roomSurface?.room.id !== opts.decodedId) return;
-    const key = `${opts.notification.notificationResponseId ?? messageId}:${messageId}`;
-    if (handledRef.current === key) return;
-    const index = hostRowIndex(opts.transcriptMessages, opts.transcriptHostIdsRef.current, messageId);
-    if (index < 0 && !openingReady(opts.history)) return;
-    handledRef.current = key;
-    controller.cancel();
-    if (index >= 0) {
-      controller.request({ kind: 'message', messageId: opts.transcriptMessages[index]!.id, align: 'top', jump: true });
-    } else {
-      opts.notification.finishTargetJump?.();
-      controller.followNow?.();
+    pinnedRef.current = !latest.current.messageAnchorId;
+    jumpingRef.current = false;
+    handledRef.current = null;
+    jumpRef.current += 1;
+  }, [opts.decodedId]);
+
+  const setPinned = useCallback((pinned: boolean, caughtUp = false) => {
+    pinnedRef.current = pinned;
+    latest.current.observeTailPinned(pinned, caughtUp);
+  }, []);
+
+  /** Bring `index` into view; flash it when it is a jump the reader asked for. */
+  const scrollToRow = useCallback((index: number, viewPosition: number, flash: boolean) => {
+    const list = listRef.current;
+    const id = latest.current.rowsRef.current[index]?.id;
+    if (!list || !id) return;
+    const jump = ++jumpRef.current;
+    jumpingRef.current = true;
+    setPinned(false);
+    // A jump shows the message's head row, so the day caption and byline
+    // come into view with the text.
+    const head = transcriptListIndex(index);
+    const bodyIndex = transcriptBodyIndex(index);
+    // The jump is done when the message itself shows, not its byline alone:
+    // by the list's measured layout where it has one, else its visible rows.
+    const visible = () => {
+      const { startIndex, endIndex } = list.computeVisibleIndices();
+      if (bodyIndex < startIndex || bodyIndex > endIndex) return false;
+      const box = list.getLayout?.(bodyIndex);
+      if (!box) return true;
+      const top = list.getFirstItemOffset() + box.y;
+      const offset = list.getAbsoluteLastScrollOffset();
+      // Its top edge on screen: a jump that stops short leaves it half under the edge.
+      return top >= offset - 1 && top < offset + list.getWindowSize().height;
+    };
+    // Rows above can still be estimated: scroll again once they measure, up
+    // to twice more.
+    const attempt = async (left: number): Promise<void> => {
+      await list.scrollToIndex({ index: head, viewPosition, animated: false });
+      if (jump !== jumpRef.current || left === 0) return;
+      await nextFrame();
+      if (jump === jumpRef.current && !visible()) await attempt(left - 1);
+    };
+    // Web measures rows only once they draw: settle on the target once more
+    // after the rows around it have measured.
+    const settle = async () => {
+      if (Platform.OS !== 'web' || jump !== jumpRef.current) return;
+      await nextFrame();
+      await nextFrame();
+      if (jump === jumpRef.current) await list.scrollToIndex({ index: head, viewPosition, animated: false });
+    };
+    void attempt(2)
+      .then(settle)
+      .catch(() => undefined)
+      .then(() => {
+        if (jump !== jumpRef.current) return;
+        jumpingRef.current = false;
+        // Retries can run out with only the byline on screen: flash the
+        // message only when its body is actually showing.
+        if (flash && visible()) latest.current.flash(id);
+      });
+  }, [setPinned]);
+
+  const { notificationMessageId, notificationResponseId, rows, openingReady, surfaceReady, decodedId } = opts;
+  const targetKey = useMemo(() => {
+    const messageId = notificationMessageId?.trim();
+    return messageId ? `${notificationResponseId ?? messageId}:${messageId}` : null;
+  }, [notificationMessageId, notificationResponseId]);
+  const pendingJump = useRef<number | null>(null);
+  /** The row a fresh list opens on: the jump target when it is already loaded. */
+  const initialRowId = useMemo(() => {
+    const messageId = opts.messageAnchorId;
+    if (!messageId) return undefined;
+    return rows[hostRowIndex(rows, opts.hostIdsRef.current, messageId)]?.id;
+  }, [opts.messageAnchorId, opts.hostIdsRef, rows]);
+  const initialRowIdRef = useRef(initialRowId);
+  initialRowIdRef.current = initialRowId;
+  // Set once the list has laid out its rows; a jump before that waits for it.
+  const loadedRef = useRef(false);
+  if (rows.length === 0) loadedRef.current = false;
+
+  useLayoutEffect(() => {
+    const messageId = notificationMessageId?.trim();
+    if (!surfaceReady || !targetKey || !messageId || handledRef.current === targetKey) return;
+    const index = hostRowIndex(rows, latest.current.hostIdsRef.current, messageId);
+    if (index < 0 && !openingReady) return;
+    handledRef.current = targetKey;
+    if (index < 0) {
+      // Too old to be loaded: the list stays on the newest rows it opened on.
+      latest.current.finishTargetJump();
+      if (!initialRowIdRef.current) pinnedRef.current = true;
+      return;
     }
-  }, [
-    opts.enabled, opts.history.cacheViewerPubkey, opts.decodedId, handledRef,
-    opts.notification.notificationMessageId, opts.notification.notificationResponseId,
-    opts.notification.finishTargetJump, opts.history.roomSurface, opts.history.hasAuthoritativeRead,
-    opts.history.openingReadSettled, opts.history.destinationReadSettled, controller, opts.transcriptHostIdsRef, opts.transcriptMessages,
-  ]);
-}
+    if (loadedRef.current) scrollToRow(index, 0, true);
+    else pendingJump.current = index;
+  }, [targetKey, notificationMessageId, rows, openingReady, surfaceReady, decodedId, scrollToRow]);
 
-export function usePhoneTranscriptScroll(
-  opts: SharedTranscriptScrollOptions,
-) {
-  const {
-    enabled, decodedId, transcriptMessages, transcriptMessagesRef, transcriptHostIdsRef,
-    observeTailPinned, tailPinThreshold, externalController, externalHandledNotificationAnchorRef,
-  } = opts;
-  const { messageAnchorId, raiseSourceLandingFlash } = opts.notification;
-  const flatListRef = useRef<RoomSendListRef>(null);
-  const phoneContentHeightRef = useRef(0);
-  const phoneScrollOffsetRef = useRef(0);
-  const phoneListHeightRef = useRef(0);
-  const internalHandledRef = useRef<string | null>(null);
-  const handledNotificationAnchorRef = externalHandledNotificationAnchorRef ?? internalHandledRef;
+  const onLoad = useCallback(() => {
+    loadedRef.current = true;
+    const index = pendingJump.current;
+    pendingJump.current = null;
+    if (index !== null) scrollToRow(index, 0, true);
+  }, [scrollToRow]);
 
-  const pinCallback = useRef(observeTailPinned);
-  pinCallback.current = observeTailPinned;
-  const finishTargetRef = useRef(opts.notification.finishTargetJump);
-  finishTargetRef.current = opts.notification.finishTargetJump;
-  const flashRef = useRef(raiseSourceLandingFlash);
-  flashRef.current = raiseSourceLandingFlash;
+  const observeScroll = useCallback((event: ScrollShape) => {
+    if (jumpingRef.current) return;
+    const pinned = tailDistance(event) <= latest.current.tailPinThreshold;
+    if (pinned !== pinnedRef.current) setPinned(pinned, pinned && draggingRef.current);
+  }, [setPinned]);
 
-  const [internalController] = useState(() => createTranscriptScrollController<ChatDisplayMessage>({
-    list: () => phoneTranscriptList(flatListRef.current, index => transcriptMessagesRef.current[index]?.id),
-    rows: () => transcriptMessagesRef.current,
-    rowIndex: (destination, rows) => hostRowIndex(rows, transcriptHostIdsRef.current, destination.messageId),
-    onTailPinnedChange: pinned => pinCallback.current(pinned, false),
-    onCancelled: (destination, reason) => {
-      if (reason === 'drag' && destination.kind === 'message' && destination.jump) finishTargetRef.current?.();
-    },
-    onLanded: (destination, id) => {
-      if (destination.kind === 'message' && destination.jump) flashRef.current?.(id);
-    },
-  }));
-  const controller = externalController ?? internalController;
+  /** A real drag or wheel: the reader owns the list, any jump in flight stops. */
+  const readerScrolled = useCallback((dragging: boolean) => {
+    draggingRef.current = dragging;
+    if (!dragging || !jumpingRef.current) return;
+    jumpRef.current += 1;
+    jumpingRef.current = false;
+    latest.current.finishTargetJump();
+  }, []);
 
-  const targetRow = useMemo(() => {
-    if (!enabled || !messageAnchorId) return undefined;
-    const index = hostRowIndex(transcriptMessages, transcriptHostIdsRef.current, messageAnchorId);
-    return transcriptMessages[index]?.id;
-  }, [enabled, messageAnchorId, transcriptMessages, transcriptHostIdsRef]);
-  const canLandAtTail = !messageAnchorId || (openingReady(opts.history) && opts.history.roomSurface?.room.id === decodedId);
-  const landing = useMemo<TranscriptLanding | null>(() => {
-    if (!enabled) return null;
-    if (targetRow) return { kind: 'message', id: targetRow };
-    return canLandAtTail ? { kind: 'tail' } : null;
-  }, [enabled, targetRow, canLandAtTail]);
+  const toNewest = useCallback(() => {
+    jumpRef.current += 1;
+    jumpingRef.current = false;
+    setPinned(true);
+    listRef.current?.scrollToEnd({ animated: false });
+  }, [setPinned]);
 
+  // Your own send shows at the newest row once the list has it.
+  const ownSendRef = useRef<string | null>(null);
+  const toNewestWhenShown = useCallback((rowId: string) => {
+    ownSendRef.current = rowId;
+    if (!latest.current.rowsRef.current.some(row => row.id === rowId)) return;
+    ownSendRef.current = null;
+    toNewest();
+  }, [toNewest]);
   useLayoutEffect(() => {
-    if (!enabled) return;
-    if (!externalHandledNotificationAnchorRef) handledNotificationAnchorRef.current = null;
-    if (!externalController) internalController.reset();
-  }, [decodedId, enabled, externalController, internalController]);
+    const id = ownSendRef.current;
+    if (!id || !rows.some(row => row.id === id)) return;
+    ownSendRef.current = null;
+    toNewest();
+  }, [rows, toNewest]);
 
-  useLayoutEffect(() => {
-    if (enabled) controller.observeLayout();
-  }, [controller, enabled, transcriptMessages]);
+  const followTail = useCallback(() => {
+    if (pinnedRef.current && !jumpingRef.current) listRef.current?.scrollToEnd({ animated: false });
+  }, []);
 
-  useTranscriptNotificationJump(opts, controller, handledNotificationAnchorRef);
-  useEffect(() => {
-    if (enabled && opts.voiceCallId) controller.enterCall();
-  }, [enabled, opts.voiceCallId, controller]);
-
-  const observePhoneTailOffset = useCallback(
-    (tailDistance: number) => {
-      const pinned = tailDistance <= tailPinThreshold;
-      const caughtUp = controller.observeTailPinned(pinned);
-      observeTailPinned(controller.isPinnedToTail(), caughtUp);
-    },
-    [controller, observeTailPinned, tailPinThreshold],
-  );
-
-  return {
-    controller,
-    landing,
-    observePhoneTailOffset,
-    flatListRef,
-    phoneContentHeightRef,
-    phoneScrollOffsetRef,
-    phoneListHeightRef,
-  };
+  // One object per opening row, so the list and its callers keep stable inputs.
+  return useMemo(() => ({
+    listRef, initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail,
+    isPinnedToTail: () => pinnedRef.current,
+    isJumping: () => jumpingRef.current,
+    isReaderScrolling: () => draggingRef.current,
+  }), [initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail]);
 }

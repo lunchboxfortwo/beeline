@@ -1,6 +1,7 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import type { MessageSendState } from '@/buzz/message-outbox';
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { Platform, type View } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
@@ -81,7 +82,16 @@ function SwipeAction({ side, icon, label, accessibilityLabel, shown, testID }: {
   );
 }
 
-export function SwipeToReply({
+/**
+ * A swipe starts on a message's byline as well as its body, so a split row's
+ * head row keeps the gesture. The desktop hover actions belong to the body row.
+ */
+export function SwipeToReply(props: React.ComponentProps<typeof SwipeToReplyLine>) {
+  const head = useContext(TranscriptRowPartContext) === 'head';
+  return head && props.isDesktop ? <>{props.children}</> : <SwipeToReplyLine {...props} />;
+}
+
+function SwipeToReplyLine({
   children,
   messageId,
   onLongPress,
@@ -114,6 +124,11 @@ export function SwipeToReply({
   replyOnly?: boolean;
 }) {
   const web = Platform.OS === 'web';
+  // On desktop web a split body row's actions overlay it from its top instead
+  // of setting its height, so the body is the same height whether or not an
+  // older page has taken its byline, and the actions show beside visible text.
+  const part = useContext(TranscriptRowPartContext);
+  const overlayActions = web && isDesktop && part === 'body';
   const swipeableRef = useRef<SwipeableMethods | null>(null);
   const [swipeShown, setSwipeShown] = useTranscriptRowState(false);
   const showSwipe = useCallback(() => setSwipeShown(true), []);
@@ -207,6 +222,44 @@ export function SwipeToReply({
   if (isDesktop) {
     const focus = web ? undefined : () => setDesktopActionsVisible(true);
     const blur = web ? undefined : () => setDesktopActionsVisible(false);
+    const actions = (
+          <ButtonRowFrame
+            ref={actionsRef}
+            accessibilityLabel="Message actions"
+            className={web && !overlayActions ? 'transcript-pointer-actions' : undefined}
+            position={web ? undefined : 'absolute'}
+            top={web ? undefined : 0}
+            right={web ? undefined : 0}
+            flexDirection="row"
+            opacity={web ? undefined : desktopActionsVisible || desktopRowHovered || reactionPickerVisible ? 1 : 0}
+            borderWidth={1}
+            borderColor="strongStroke"
+            borderRadius="sm"
+            backgroundColor="canvas"
+            testID={`message-actions-${messageId}`}
+          >
+            {!replyOnly ? (
+              <DesktopMessageAction action="copy" label="Copy message text" tooltip="Copy" onPress={onLongPress} onFocus={focus} onBlur={blur} testID={`copy-button-${messageId}`} />
+            ) : null}
+            {onReply ? <DesktopMessageAction action="reply" label="Reply to message" tooltip="Reply" onPress={onReply} onFocus={focus} onBlur={blur} testID={`reply-button-${messageId}`} /> : null}
+            {!replyOnly ? (
+              <>
+                <DesktopMessageAction action="react" label="React to message" tooltip="React" onPress={() => setReactionPickerVisible((visible) => !visible)} onFocus={focus} onBlur={blur} testID={`react-button-${messageId}`} />
+                {onReportIssue ? (
+                  <DesktopMessageAction action="report" label="Report an issue with this message" tooltip="Report an issue" onPress={onReportIssue} onFocus={focus} onBlur={blur} testID={`report-button-${messageId}`} />
+                ) : null}
+                <DesktopMessageAction action="forward" label="Forward message" tooltip="Forward" onPress={onForward} onFocus={focus} onBlur={blur} testID={`forward-button-${messageId}`} />
+                {onSwipeThread ? (
+                  <DesktopMessageAction action="thread" label="Open a new thread from this message" tooltip="New thread" onPress={onSwipeThread} onFocus={focus} onBlur={blur} testID={`thread-button-${messageId}`} />
+                ) : null}
+              </>
+            ) : null}
+            {onActions ? (
+              // The phone's message sheet: Copy link, Select and Delete among the rest.
+              <DesktopMessageAction action="more" label="More message actions" tooltip="More" onPress={onActions} onFocus={focus} onBlur={blur} testID={`more-button-${messageId}`} />
+            ) : null}
+          </ButtonRowFrame>
+    );
     return (
       <XStack
         className={web ? 'transcript-pointer-row' : undefined}
@@ -219,42 +272,7 @@ export function SwipeToReply({
         })}
       >
         {message}
-        <ButtonRowFrame
-          ref={actionsRef}
-          accessibilityLabel="Message actions"
-          className={web ? 'transcript-pointer-actions' : undefined}
-          position={web ? undefined : 'absolute'}
-          top={web ? undefined : 0}
-          right={web ? undefined : 0}
-          flexDirection="row"
-          opacity={web ? undefined : desktopActionsVisible || desktopRowHovered || reactionPickerVisible ? 1 : 0}
-          borderWidth={1}
-          borderColor="strongStroke"
-          borderRadius="sm"
-          backgroundColor="canvas"
-          testID={`message-actions-${messageId}`}
-        >
-          {!replyOnly ? (
-            <DesktopMessageAction action="copy" label="Copy message text" tooltip="Copy" onPress={onLongPress} onFocus={focus} onBlur={blur} testID={`copy-button-${messageId}`} />
-          ) : null}
-          {onReply ? <DesktopMessageAction action="reply" label="Reply to message" tooltip="Reply" onPress={onReply} onFocus={focus} onBlur={blur} testID={`reply-button-${messageId}`} /> : null}
-          {!replyOnly ? (
-            <>
-              <DesktopMessageAction action="react" label="React to message" tooltip="React" onPress={() => setReactionPickerVisible((visible) => !visible)} onFocus={focus} onBlur={blur} testID={`react-button-${messageId}`} />
-              {onReportIssue ? (
-                <DesktopMessageAction action="report" label="Report an issue with this message" tooltip="Report an issue" onPress={onReportIssue} onFocus={focus} onBlur={blur} testID={`report-button-${messageId}`} />
-              ) : null}
-              <DesktopMessageAction action="forward" label="Forward message" tooltip="Forward" onPress={onForward} onFocus={focus} onBlur={blur} testID={`forward-button-${messageId}`} />
-              {onSwipeThread ? (
-                <DesktopMessageAction action="thread" label="Open a new thread from this message" tooltip="New thread" onPress={onSwipeThread} onFocus={focus} onBlur={blur} testID={`thread-button-${messageId}`} />
-              ) : null}
-            </>
-          ) : null}
-          {onActions ? (
-            // The phone's message sheet: Copy link, Select and Delete among the rest.
-            <DesktopMessageAction action="more" label="More message actions" tooltip="More" onPress={onActions} onFocus={focus} onBlur={blur} testID={`more-button-${messageId}`} />
-          ) : null}
-        </ButtonRowFrame>
+        {overlayActions ? <YStack className="transcript-pointer-actions" height={0}>{actions}</YStack> : actions}
         {!replyOnly && reactionPickerVisible ? (
           <DesktopWorkspacePortal>
             <ButtonRowFrame

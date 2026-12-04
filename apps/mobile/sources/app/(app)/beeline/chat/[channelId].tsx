@@ -5,14 +5,12 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ParamListBase } from '@react-navigation/native';
 import { roomTransitionWork } from '@/buzz/room-transition-work';
 import { useLocalSearchParams } from 'expo-router';
-import { beginRoomVisit } from '@/buzz/room-open-trace';
 import {
   claimVisiblePendingCornerAttempt,
   parsePendingCornerAttemptId,
   usePendingCornerAttempt,
 } from '@/buzz/pending-corner-attempt';
 import { RoomPresentationContext } from '@/buzz/room-presentation-context';
-import { RoomOpenTraceOverlay } from '@/components/buzz/RoomOpenTraceOverlay';
 import type { NotificationAnchor } from './useChatRoomOwner';
 import { BuzzChatSurface } from './_chat-surface';
 import {
@@ -106,11 +104,6 @@ function RoomVisit({
     observeRoomSurface: () => undefined,
   });
 
-  useLayoutEffect(() => {
-    if (!isFocused || !decodedId) return;
-    beginRoomVisit(decodedId, 'route-mount');
-  }, [decodedId, isFocused]);
-
   const session = useRoomSurfaceSession({
     channelId: decodedId,
     isFocused,
@@ -123,7 +116,6 @@ function RoomVisit({
   return (
     <RoomPresentationContext.Provider value={session.liveDraftStore}>
       <RoomSurface anchor={anchor} session={session} bindingsRef={bindingsRef} />
-      <RoomOpenTraceOverlay />
     </RoomPresentationContext.Provider>
   );
 }

@@ -5,7 +5,6 @@ import { loadBuzzViewerPubkey, peekBuzzViewerContext } from '@/auth/buzz-identit
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { readPushedMonolithRoom } from '@/sync/transport/room-view-client';
-import { currentRoomVisit, markRoomOpen } from '@/buzz/room-open-trace';
 import { reconcileRoomView } from '@/buzz/room-view-presentation';
 import { identityScope } from '@/buzz/identity-records';
 import { purgeCutoff, roomStoreKey } from '@/buzz/room-fence';
@@ -90,9 +89,6 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
   const config = getBuzzRuntimeConfig();
   if (pending?.responseId === responseId && pending.roomId === roomId && pending.target === messageId &&
       Date.now() - pending.startedAt <= MAX_PREFETCH_AGE_MS) return;
-  const visit = currentRoomVisit(roomId);
-  markRoomOpen(visit, 'prefetch-start');
-  markRoomOpen(visit, 'prefetch-target', messageId ?? 'unspecified');
   const generation = clientResetGeneration();
   const warmViewer = peekBuzzViewerContext();
   const hotViewer = warmViewer?.relayUrl === config.monolithUrl ? warmViewer.viewerPubkey : null;
@@ -108,7 +104,6 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
     const hasAnchor = !messageId || Boolean(cached?.messages.some((message) => message.id === messageId));
     const hasNewest = !newestId || Boolean(cached?.messages.some((message) => message.id === newestId));
     const received = Boolean(cached && !tailNeedsCoverage && hasAnchor && hasNewest);
-    markRoomOpen(visit, 'prefetch-cache', `${received ? 'received' : 'missing'}:${cached?.messages.at(-1)?.id ?? 'empty'}`);
     if (!address || !pubkey || generation !== clientResetGeneration())
       throw new Error('The opening Room has no current viewer.');
     if (received && cached?.coverageWatermark)
@@ -118,8 +113,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
         void hydrateRoomVisitFromDisk(config.monolithUrl, pubkey, roomId).catch(() => undefined);
     };
     return fetchOpeningRoom(config.monolithUrl, pubkey, roomId, () => {
-      markRoomOpen(visit, 'prefetch-network-start');
-      return hydrate ? readPushedMonolithRoom(roomId, visit ?? null, hydrate) : readPushedMonolithRoom(roomId, visit ?? null);
+      return hydrate ? readPushedMonolithRoom(roomId, hydrate) : readPushedMonolithRoom(roomId);
     });
   };
   const hotPrepared = hotViewer ? prepareRoomVisit(config.monolithUrl, hotViewer, roomId) : null;
@@ -135,7 +129,7 @@ export function prefetchPushRoom(responseId: string, roomId: string, messageId?:
         : null;
       return openCached(pubkey, prepared?.view ?? null);
     });
-  void view.then(() => markRoomOpen(visit, 'prefetch-end'), () => markRoomOpen(visit, 'prefetch-error'));
+  void view.catch(() => undefined);
   // The route may never mount (for example, if the tap is superseded). Its
   // read must not produce an unhandled rejection in that case.
   pending = { responseId, target: messageId, roomId, origin: config.monolithUrl, viewer, generation, startedAt: Date.now(), view };

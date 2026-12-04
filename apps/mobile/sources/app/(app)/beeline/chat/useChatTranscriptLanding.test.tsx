@@ -13,230 +13,199 @@ vi.mock('@/buzz/room-message-store', () => ({
     return rows.findIndex((row) => row.id === hostId || row.id === messageId || row.relayId === messageId);
   },
 }));
-vi.mock('./chat-surface-values', () => ({ TAIL_PIN_THRESHOLD: 32 }));
 import { notificationStackRoutes } from '@/utils/notificationRouting';
-import { usePhoneTranscriptScroll } from '@/buzz/use-transcript-navigation';
+import { useTranscriptNavigation, type TranscriptNavigationOptions } from '@/buzz/use-transcript-navigation';
+import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-it.each(['room', 'corner', 'corner-only', 'silent-failure'])('lands a canonical %s message URL without a push response id after its Room read', async (roomId) => {
-  const messageId = roomId === 'corner-only' ? undefined : '0123456789abcdef'.repeat(4);
-  const route = notificationStackRoutes({ type: 'channel-activity', target: 'corner', workspaceId: 'workspace', roomId: 'room', channelId: roomId, messageId }, 'tap').at(-1)!.params;
-  const request = vi.fn();
-  const finishTargetJump = vi.fn();
-  const followNow = vi.fn();
-  const handled = { current: null };
-  const controller = { request, cancel: vi.fn(), followNow, observeLayout: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
-  const liveDrafts = { subscribeCommit: () => () => {} };
-  const noop = () => {};
-  const landings: unknown[] = [];
-  function Transcript({ ready }: { ready: boolean }) {
-    const {
-      landing,
-    } = usePhoneTranscriptScroll({
-      enabled: true,
-      externalController: controller,
-      observeTailPinned: noop,
-      transcriptMessages: [],
-      transcriptMessagesRef: { current: [] },
-      transcriptJump: null,
-      transcriptHistoryStatus: 'idle',
-      visibleMessageCount: 0,
-      firstUnreadMessageId: null,
-      decodedId: roomId,
-      revealTranscriptThrough: noop,
-      liveDraftStore: liveDrafts,
-      voiceCallId: null,
-      foldedMessages: [],
-      externalHandledNotificationAnchorRef: handled,
-      transcriptHostIdsRef: { current: new Map() },
-      anchoredSegmentActive: false,
-      raiseArrivalFlash: noop,
-      tailPinThreshold: 32,
-      firstRenderRows: 16,
-      notification: {
-        messageAnchorId: route.notificationMessageId ?? '',
-        notificationResponseId: undefined,
-        notificationMessageId: route.notificationMessageId,
-        notificationTarget: route.notificationTarget,
-        finishTargetJump,
-        raiseSourceLandingFlash: noop,
-      },
-      history: {
-        loadOlderTranscriptMessages: noop,
-        roomClient: {},
-        cacheViewerPubkey: 'viewer',
-        hasAuthoritativeRead: ready && roomId !== 'silent-failure',
-        openingReadSettled: roomId === 'silent-failure' && ready,
-        roomSurface: { room: { id: roomId } },
-      },
-    } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
-    landings.push(landing);
+function fakeList(visible = { startIndex: 0, endIndex: 100 }) {
+  return {
+    scrollToIndex: vi.fn(async () => undefined),
+    scrollToEnd: vi.fn(),
+    computeVisibleIndices: vi.fn(() => visible),
+  };
+}
+
+function mount(list: ReturnType<typeof fakeList>, base: Omit<TranscriptNavigationOptions, 'rowsRef'>) {
+  let nav!: ReturnType<typeof useTranscriptNavigation>;
+  function Transcript(props: Partial<TranscriptNavigationOptions>) {
+    const opts = { ...base, ...props } as TranscriptNavigationOptions;
+    nav = useTranscriptNavigation({ ...opts, rowsRef: { current: opts.rows } });
+    (nav.listRef as { current: unknown }).current = list;
     return null;
   }
+  return { Transcript, nav: () => nav };
+}
+
+it.each(['room', 'corner', 'corner-only', 'silent-failure'])('settles a canonical %s message URL without a push response id after its Room read', async (roomId) => {
+  const messageId = roomId === 'corner-only' ? undefined : '0123456789abcdef'.repeat(4);
+  const route = notificationStackRoutes({ type: 'channel-activity', target: 'corner', workspaceId: 'workspace', roomId: 'room', channelId: roomId, messageId }, 'tap').at(-1)!.params;
+  const finishTargetJump = vi.fn();
+  const list = fakeList();
+  const { Transcript } = mount(list, {
+    decodedId: roomId, rows: [], hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: false,
+    messageAnchorId: route.notificationMessageId ?? '', notificationMessageId: route.notificationMessageId,
+    finishTargetJump, flash: vi.fn(), tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
   let renderer!: ReactTestRenderer;
   try {
-    await act(async () => { renderer = create(<Transcript ready={false} />); });
-    // Wait for hydration before choosing the underlying live tail.
-    expect(landings.at(-1)).toEqual(messageId ? null : { kind: 'tail' });
+    await act(async () => { renderer = create(<Transcript />); });
     expect(finishTargetJump).not.toHaveBeenCalled();
-    expect(request).not.toHaveBeenCalled();
-    await act(async () => renderer.update(<Transcript ready />));
-    expect(request).not.toHaveBeenCalled();
-    if (messageId) {
-      expect(finishTargetJump).toHaveBeenCalledTimes(1);
-      expect(followNow).toHaveBeenCalledTimes(1);
-    } else {
-      expect(finishTargetJump).not.toHaveBeenCalled();
-    }
-    await act(async () => renderer.update(<Transcript ready />));
-    expect(request).not.toHaveBeenCalled();
-    expect(new Set(landings.map((landing) => JSON.stringify(landing)))).toEqual(
-      new Set([...(messageId ? [JSON.stringify(null)] : []), JSON.stringify({ kind: 'tail' })]),
-    );
+    await act(async () => renderer.update(<Transcript openingReady />));
+    expect(finishTargetJump).toHaveBeenCalledTimes(messageId ? 1 : 0);
+    await act(async () => renderer.update(<Transcript openingReady />));
+    expect(finishTargetJump).toHaveBeenCalledTimes(messageId ? 1 : 0);
+    expect(list.scrollToIndex).not.toHaveBeenCalled();
   } finally { if (renderer) await act(async () => renderer.unmount()); }
 });
 
-it.each([false, true])('ignores opening unread boundaries (corner %s)', async isCorner => {
-  const roomId = isCorner ? 'warm-thread' : 'warm-chat';
-  const request = vi.fn();
-  const controller = { request, cancel: vi.fn(), observeLayout: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
-  const noop = () => {};
-  function Transcript({ boundary }: { boundary: string }) {
-    usePhoneTranscriptScroll({
-      enabled: true,
-      externalController: controller,
-      observeTailPinned: noop,
-      transcriptMessages: [],
-      transcriptMessagesRef: { current: [] },
-      transcriptJump: null,
-      transcriptHistoryStatus: 'idle',
-      visibleMessageCount: 0,
-      firstUnreadMessageId: boundary,
-      decodedId: roomId,
-      revealTranscriptThrough: noop,
-      liveDraftStore: { subscribeCommit: () => noop },
-      voiceCallId: null,
-      foldedMessages: [],
-      externalHandledNotificationAnchorRef: { current: null },
-      transcriptHostIdsRef: { current: new Map() },
-      anchoredSegmentActive: false,
-      raiseArrivalFlash: noop,
-      tailPinThreshold: 32,
-      firstRenderRows: 16,
-      notification: {
-        messageAnchorId: '',
-        notificationResponseId: undefined,
-        notificationMessageId: undefined,
-        notificationTarget: undefined,
-        raiseSourceLandingFlash: noop,
-      },
-      history: {
-        loadOlderTranscriptMessages: noop,
-        roomClient: null,
-        cacheViewerPubkey: '',
-        roomSurface: null,
-      },
-    } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
-    return null;
-  }
-  let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(<Transcript boundary="previous" />); });
-  expect(request).not.toHaveBeenCalled();
-  await act(async () => renderer.update(<Transcript boundary="next" />));
-  await act(async () => renderer.update(<Transcript boundary="next" />));
-  expect(request).not.toHaveBeenCalled();
-  await act(async () => renderer.unmount());
-});
-
-it('waits for destinationReadSettled on a warm room, lands on exact loaded messages, and skips too-old targets without a modal', async () => {
-  const m1 = { id: 'm1', text: 'first', timestamp: 1, isUser: false };
-  const m2 = { id: 'm2', text: 'second', timestamp: 2, isUser: false };
-  const m3 = { id: 'm3', text: 'latest', timestamp: 3, isUser: false };
-  const request = vi.fn();
+it('waits for the destination read on a warm room, jumps to the exact loaded message and flashes it, and settles too-old targets', async () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const [m1, m2, m3] = [row('m1'), row('m2'), row('m3')];
   const finishTargetJump = vi.fn();
-  const followNow = vi.fn();
-  const handled = { current: null as string | null };
-  const controller = { request, cancel: vi.fn(), followNow, observeLayout: vi.fn(), observeTailPinned: vi.fn(), isPinnedToTail: () => false, isUserDragging: () => false, reset: vi.fn() };
-  const noop = () => {};
-  const landings: unknown[] = [];
-  function Transcript({
-    messages,
-    targetId,
-    responseId,
-    destinationReadSettled,
-  }: {
-    messages: typeof m1[];
-    targetId?: string;
-    responseId?: string;
-    destinationReadSettled: boolean;
-  }) {
-    const { landing } = usePhoneTranscriptScroll({
-      enabled: true,
-      externalController: controller,
-      observeTailPinned: noop,
-      transcriptMessages: messages,
-      transcriptMessagesRef: { current: messages },
-      decodedId: 'room-warm',
-      voiceCallId: null,
-      externalHandledNotificationAnchorRef: handled,
-      transcriptHostIdsRef: { current: new Map() },
-      tailPinThreshold: 32,
-      notification: {
-        messageAnchorId: targetId ?? '',
-        notificationResponseId: responseId,
-        notificationMessageId: targetId,
-        finishTargetJump,
-        raiseSourceLandingFlash: noop,
-      },
-      history: {
-        loadOlderTranscriptMessages: noop,
-        roomClient: {},
-        cacheViewerPubkey: 'viewer',
-        hasAuthoritativeRead: true,
-        openingReadSettled: true,
-        destinationReadSettled,
-        roomSurface: { room: { id: 'room-warm' } },
-      },
-    } as unknown as Parameters<typeof usePhoneTranscriptScroll>[0]);
-    landings.push(landing);
-    return null;
-  }
+  const flash = vi.fn();
+  const list = fakeList();
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room-warm', rows: [m1, m2], hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: '', finishTargetJump, flash, tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
   let renderer!: ReactTestRenderer;
   try {
-    // Warm room already open and hydrated.
+    await act(async () => { renderer = create(<Transcript />); });
+    await act(async () => nav().onLoad());
     await act(async () => {
-      renderer = create(<Transcript messages={[m1, m2]} destinationReadSettled={true} />);
-    });
-    // Notification arrives for latest message m3 before the fresh read finishes.
-    await act(async () => {
-      renderer.update(<Transcript messages={[m1, m2]} targetId="m3" responseId="tap-1" destinationReadSettled={false} />);
+      renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" notificationResponseId="tap-1" openingReady={false} />);
     });
     expect(finishTargetJump).not.toHaveBeenCalled();
-    expect(request).not.toHaveBeenCalled();
-    expect(landings.at(-1)).toBeNull();
+    expect(list.scrollToIndex).not.toHaveBeenCalled();
 
-    // Fresh read delivers m3 into the transcript -> jumps directly to m3.
     await act(async () => {
-      renderer.update(<Transcript messages={[m1, m2, m3]} targetId="m3" responseId="tap-1" destinationReadSettled={true} />);
+      renderer.update(<Transcript rows={[m1, m2, m3]} messageAnchorId="m3" notificationMessageId="m3" notificationResponseId="tap-1" />);
     });
-    expect(request).toHaveBeenCalledExactlyOnceWith({ kind: 'message', messageId: 'm3', align: 'top', jump: true });
-    expect(landings.at(-1)).toEqual({ kind: 'message', id: 'm3' });
-    request.mockClear();
+    // m3's head row: each message is a head row then a body row.
+    expect(list.scrollToIndex).toHaveBeenCalledExactlyOnceWith({ index: 4, viewPosition: 0, animated: false });
+    expect(flash).toHaveBeenCalledExactlyOnceWith('m3');
+    expect(nav().initialRowId).toBe('m3');
+    list.scrollToIndex.mockClear();
 
-    // Too-old message outside the loaded tail settles cleanly at tail without loading extra history.
     await act(async () => {
-      renderer.update(<Transcript messages={[m1, m2, m3]} targetId="m-ancient" responseId="tap-2" destinationReadSettled={false} />);
+      renderer.update(<Transcript rows={[m1, m2, m3]} messageAnchorId="m-ancient" notificationMessageId="m-ancient" notificationResponseId="tap-2" openingReady={false} />);
     });
     expect(finishTargetJump).not.toHaveBeenCalled();
-    expect(request).not.toHaveBeenCalled();
     await act(async () => {
-      renderer.update(<Transcript messages={[m1, m2, m3]} targetId="m-ancient" responseId="tap-2" destinationReadSettled={true} />);
+      renderer.update(<Transcript rows={[m1, m2, m3]} messageAnchorId="m-ancient" notificationMessageId="m-ancient" notificationResponseId="tap-2" />);
     });
-    expect(request).not.toHaveBeenCalled();
+    expect(list.scrollToIndex).not.toHaveBeenCalled();
     expect(finishTargetJump).toHaveBeenCalledTimes(1);
-    expect(followNow).toHaveBeenCalledTimes(1);
-    expect(landings.at(-1)).toEqual({ kind: 'tail' });
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+it('scrolls again while the target is not yet visible, flashes once the last retry reaches it, and a drag stops the jump without a flash', async () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const rows = Array.from({ length: 40 }, (_, index) => row(`m${index}`));
+  const finishTargetJump = vi.fn();
+  const flash = vi.fn();
+  const list = fakeList();
+  // m3's body (list index 7) only comes on screen after the third scroll.
+  list.computeVisibleIndices.mockImplementation(() =>
+    list.scrollToIndex.mock.calls.length >= 3 ? { startIndex: 0, endIndex: 10 } : { startIndex: 30, endIndex: 39 });
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: '', finishTargetJump, flash, tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    await act(async () => nav().onLoad());
+    await act(async () => renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" />));
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(3);
+    expect(flash).toHaveBeenCalledExactlyOnceWith('m3');
+
+    let release!: () => void;
+    list.scrollToIndex.mockImplementationOnce(() => new Promise<undefined>(resolve => { release = () => resolve(undefined); }));
+    await act(async () => renderer.update(<Transcript messageAnchorId="m5" notificationMessageId="m5" />));
+    expect(nav().isJumping()).toBe(true);
+    act(() => nav().readerScrolled(true));
+    expect(finishTargetJump).toHaveBeenCalledOnce();
+    await act(async () => release());
+    expect(flash).toHaveBeenCalledOnce();
+    expect(nav().isJumping()).toBe(false);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+it('does not follow the tail while a list opens on a jump target', async () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const rows = [row('m1'), row('m2'), row('m3')];
+  const list = fakeList();
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: 'm1', notificationMessageId: 'm1', notificationResponseId: 'cold',
+    finishTargetJump: vi.fn(), flash: vi.fn(), tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    expect(nav().initialRowId).toBe('m1');
+    expect(nav().isPinnedToTail()).toBe(false);
+    act(() => nav().followTail());
+    expect(list.scrollToEnd).not.toHaveBeenCalled();
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+it('does not flash a jump whose retries run out while only the target’s byline is on screen', async () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const rows = Array.from({ length: 10 }, (_, index) => row(`m${index}`));
+  const flash = vi.fn();
+  // m3's head row is list index 6 and its body 7; the screen ends at the head.
+  const list = fakeList({ startIndex: 0, endIndex: 6 });
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: '', finishTargetJump: vi.fn(), flash, tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    await act(async () => nav().onLoad());
+    await act(async () => renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" />));
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(3);
+    expect(flash).not.toHaveBeenCalled();
+    expect(nav().isJumping()).toBe(false);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+it('does not flash when the list counts the target visible but its measured row stays above the screen', async () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const rows = Array.from({ length: 10 }, (_, index) => row(`m${index}`));
+  const flash = vi.fn();
+  const list = {
+    ...fakeList({ startIndex: 0, endIndex: 19 }),
+    // m3's body row ends at 280; the screen starts at 300.
+    getLayout: vi.fn(() => ({ x: 0, y: 200, width: 390, height: 80 })),
+    getFirstItemOffset: () => 0,
+    getAbsoluteLastScrollOffset: () => 300,
+    getWindowSize: () => ({ width: 390, height: 600 }),
+  };
+  const { Transcript, nav } = mount(list as never, {
+    decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: '', finishTargetJump: vi.fn(), flash, tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    await act(async () => nav().onLoad());
+    await act(async () => renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" />));
+    expect(list.getLayout).toHaveBeenCalledWith(7);
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(3);
+    expect(flash).not.toHaveBeenCalled();
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

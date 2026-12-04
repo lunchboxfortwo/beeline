@@ -38,7 +38,7 @@ export function scanConnectionUi(source, file) {
   }
   function diagnostic(node) {
     for (let p = node.parent; p && !ts.isStatement(p); p = p.parent) {
-      if (ts.isCallExpression(p) && /(?:console\.|\blog|markRoomOpen)/.test(p.expression.getText(ast))) return true;
+      if (ts.isCallExpression(p) && /(?:console\.|\blog)/.test(p.expression.getText(ast))) return true;
     }
     return false;
   }

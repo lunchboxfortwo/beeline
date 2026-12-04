@@ -150,7 +150,7 @@ vi.mock('@/utils/open-external-url', () => ({
 // neither of which this screen's own tests exercise or mock elsewhere.
 vi.mock('@/display', () => ({ applyAppearanceChoice: vi.fn(), useAppMode: () => 'dark' }));
 vi.mock('@/sync/storage', () => ({
-  useLocalSettingMutable: (name: string) => [name === 'appearance' ? 'dark' : name === 'palette' ? 'brass' : name === 'roomOpenTraceOverlay' ? false : 'medium', vi.fn()],
+  useLocalSettingMutable: (name: string) => [name === 'appearance' ? 'dark' : name === 'palette' ? 'brass' : 'medium', vi.fn()],
 }));
 vi.mock('tamagui', async () => {
   const hosts = (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts() as Record<string, any>;

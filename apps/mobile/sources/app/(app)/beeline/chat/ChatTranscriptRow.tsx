@@ -1,4 +1,5 @@
 import React from 'react';
+import { splitsTranscriptRow, wrapsTranscriptRow } from '@/buzz/transcript-row-part';
 import { YStack } from 'tamagui';
 import { router } from 'expo-router';
 import { Modal } from '@/modal';
@@ -91,6 +92,13 @@ export type TranscriptRowExtras = {
 };
 
 const pick = <T,>(a: T | undefined, b: T): T => (a === undefined ? b : a);
+
+// Prose and gutter cards split their day caption and byline into a list row
+// of their own. Live drafts and agent activity draw whole.
+splitsTranscriptRow<React.ComponentProps<typeof OrdinaryLedgerMessage>>(OrdinaryLedgerMessage,
+  ({ message }) => !message.isAgentActivity && !message.isAgentDraft);
+splitsTranscriptRow<React.ComponentProps<typeof AgentCardLine>>(AgentCardLine, ({ gutter }) => Boolean(gutter));
+wrapsTranscriptRow(SwipeToReply);
 
 export function renderTranscriptMessage(
   item: ChatDisplayMessage,

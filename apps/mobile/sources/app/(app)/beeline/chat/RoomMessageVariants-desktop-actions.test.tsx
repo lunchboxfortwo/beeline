@@ -111,6 +111,7 @@ vi.mock('@/components/buzz/TranscriptCard', async () => ({ TranscriptCard: 'Tran
 // Draw both swipe panels; the test opens them as a drag does.
 vi.mock('@/components/buzz/TranscriptSwipeable', () => ({ default: () => null }));
 import { SwipeToReply } from './RoomMessageVariants-attachment-card';
+import { TranscriptRowPartContext, type TranscriptRowPart } from '@/buzz/transcript-row-part';
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -191,6 +192,37 @@ it('keeps each web toolbar beside the transcript and delegates leave and keyboar
       expect(row.findByType('ButtonRowFrame').props).toMatchObject({ className: 'transcript-pointer-actions', position: undefined, opacity: undefined });
       expect(row.findByType('span').props.children).toBe(id);
     }
+  } finally {
+    platform.OS = 'android';
+    act(() => renderer?.unmount());
+  }
+});
+
+it('overlays the actions on a split desktop web body row and keeps them off its head row', () => {
+  platform.OS = 'web';
+  const onReply = vi.fn();
+  const onActions = vi.fn();
+  const part = (value: TranscriptRowPart) => (
+    <TranscriptRowPartContext.Provider key={value} value={value}>
+      <SwipeToReply messageId="m" isDesktop onLongPress={vi.fn()} onReact={vi.fn()} onForward={vi.fn()} onReply={onReply} onActions={onActions}>
+        <span>{value}</span>
+      </SwipeToReply>
+    </TranscriptRowPartContext.Provider>
+  );
+  let renderer: any;
+  try {
+    act(() => { renderer = create(<>{part('head')}{part('body')}</>); });
+    // The head row draws only its byline: its actions would be lost once it scrolls away.
+    expect(renderer.root.findAllByType('XStack').filter((node: any) => node.props.className === 'transcript-pointer-row')).toHaveLength(1);
+    const row = renderer.root.findByProps({ className: 'transcript-pointer-row' });
+    expect(row.findByType('span').props.children).toBe('body');
+    // The actions sit at the top of the visible text without setting the row's height.
+    const overlay = row.findAllByType('YStack').find((node: any) => node.props.className === 'transcript-pointer-actions');
+    expect(overlay.props.height).toBe(0);
+    act(() => overlay.findByProps({ testID: 'reply-button-m' }).props.onPress());
+    act(() => overlay.findByProps({ testID: 'more-button-m' }).props.onPress());
+    expect(onReply).toHaveBeenCalledOnce();
+    expect(onActions).toHaveBeenCalledOnce();
   } finally {
     platform.OS = 'android';
     act(() => renderer?.unmount());

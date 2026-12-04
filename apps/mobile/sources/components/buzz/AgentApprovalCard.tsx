@@ -96,7 +96,7 @@ export function AgentCardLine({ sender, gutter = false, continued = false, prece
   const inGutter = useContext(transcriptCardInGutter);
   if (gutter) {
     return (
-      <LedgerEntryFrame hasByline={!continued} precededByDayCaption={precededByDayCaption}>
+      <LedgerEntryFrame hasByline={!continued} bylineLine={false} precededByDayCaption={precededByDayCaption}>
         <TranscriptLine sender={continued ? undefined : sender} faceOnly>
           <transcriptCardInGutter.Provider value>{children}</transcriptCardInGutter.Provider>
         </TranscriptLine>

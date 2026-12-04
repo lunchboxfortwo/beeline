@@ -2,18 +2,16 @@ import ts from 'typescript';
 
 const buzz = 'apps/mobile/sources/buzz/';
 const chat = 'apps/mobile/sources/app/(app)/beeline/chat/';
+// The transcript list and its jump hook are the only places that move it.
 const adapters = new Set([
-  buzz + 'room-send-list.tsx', buzz + 'transcript-scroll-adapters.ts',
-  buzz + 'desktop-transcript-scroll.ts', 'apps/mobile/sources/ui/grammar-chat-keyboard.tsx',
+  buzz + 'room-send-list.tsx', buzz + 'use-transcript-navigation.ts',
+  'apps/mobile/sources/ui/grammar-chat-keyboard.tsx',
 ]);
 const writers = new Set(['scrollTo', 'scrollToEnd', 'scrollToIndex', 'scrollToOffset']);
 // transcript-render-scaling owns these existing calls. Match the rule and line.
 const legacy = new Set([
-  'desktop-transcript-scroll.ts:118:row measurement loop',
-  'desktop-transcript-scroll.ts:263:layout effect without dependencies',
   'room-store.ts:697:layout effect without dependencies',
   'use-web-composer-measurement.ts:26:layout effect without dependencies',
-  ...[95, 96, 100].map(line => 'use-transcript-navigation.ts:' + line + ':imperative scroll'),
 ]);
 
 function property(node) {

@@ -3,7 +3,6 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { createTranscriptScrollController } from '@/buzz/transcript-navigation';
 
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
@@ -52,15 +51,7 @@ it.each([false, true])('swipe-reply-1: replying preserves the reading offset (ta
   const initialOffset = offset;
   const frames: Array<() => void> = [];
   vi.stubGlobal('requestAnimationFrame', (callback: () => void) => { frames.push(callback); return frames.length; });
-  const controller = createTranscriptScrollController<ChatDisplayMessage>({
-    rows: () => [message], rowIndex: () => 0,
-    list: () => ({
-      toNewest: () => { offset = 0; }, toOffset: (next) => { offset = next; },
-      toRow: () => true, toEstimatedRow: () => {}, shiftBy: () => {},
-    }),
-    schedule: (callback) => { frames.push(callback); },
-  });
-  controller.observeTailPinned(atTail);
+  const list = { scrollToEnd: () => { offset = 0; }, scrollToOffset: ({ offset: next }: { offset: number }) => { offset = next; } };
   const focus = vi.fn();
   const setReplyTarget = vi.fn();
   let beginReply!: (message: ChatDisplayMessage) => void;
@@ -72,6 +63,7 @@ it.each([false, true])('swipe-reply-1: replying preserves the reading offset (ta
         agentByPubkey: new Map(),
         personProfileByPubkey: new Map(),
         chronologicalMessagesRef: { current: [message] },
+        navigation: { listRef: { current: list } },
       },
       setReplyTarget,
       applyComposerPrefill: vi.fn(),
@@ -92,7 +84,6 @@ it.each([false, true])('swipe-reply-1: replying preserves the reading offset (ta
     expect(setReplyTarget).toHaveBeenCalledWith(expect.objectContaining({ messageId: message.id }));
     expect(focus).toHaveBeenCalledOnce();
     expect(offset).toBe(initialOffset);
-    expect(controller.isPinnedToTail()).toBe(atTail);
 
   } finally {
     act(() => renderer?.unmount());

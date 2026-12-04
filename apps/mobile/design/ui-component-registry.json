@@ -366,9 +366,6 @@
       "SectionAddButton",
       "SectionAddGlyph"
     ],
-    "components/buzz/RoomOpenTraceOverlay.tsx": [
-      "RoomOpenTraceOverlay"
-    ],
     "components/buzz/RoomRepositoryChoice.tsx": [
       "RoomActionsBackground",
       "RoomActionsSheet",
@@ -621,7 +618,6 @@
       "Copy",
       "CopyLine",
       "CountPill",
-      "DesktopScroll",
       "DocumentFrame",
       "DrawnType",
       "EmojiGlyph",
@@ -990,6 +986,7 @@
       "mark"
     ],
     "ui/screens/transcript/TranscriptLine.tsx": [
+      "BylineWords",
       "SenderFace",
       "TranscriptLine",
       "face"
