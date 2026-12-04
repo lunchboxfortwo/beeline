@@ -1,4 +1,4 @@
-import React, { forwardRef, memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { forwardRef, memo, useCallback, useMemo, useRef } from 'react';
 import { Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { useStore } from 'zustand';
@@ -70,7 +70,6 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   // Every message is a head row (day caption, byline) and then a body row.
   const ids = useMemo(() => transcriptListIds(rowIds), [rowIds]);
   const isEmpty = ids.length === 0;
-  useOlderPageHold(list, ids);
   // The keyboard's bottom inset, and the last offset: rows under the keyboard are not read.
   const inset = useRef(0);
   const offset = useRef(0);
@@ -162,79 +161,3 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onViewableItemsChanged={viewabilityChanged}
   />;
 });
-
-/** How long after an older page lands the reader's message is held in place. */
-const SETTLE_MS = 500;
-const READER_INPUT = ['wheel', 'touchstart', 'pointerdown'] as const;
-
-type Hold = { id: string; top: number };
-
-/**
- * Web: keeps the message the reader is on where it was when an older page
- * loads. FlashList holds the first row on screen in place, but it can briefly
- * place that row from a guessed height, and a head row that loses its caption
- * and byline to the older page shrinks under its own fixed top. Either moves
- * the text under the reader. For a short while after the load this puts the
- * first message body that was on screen back where it was, and stops as soon
- * as the reader scrolls.
- */
-export function useOlderPageHold(list: { current: FlashListRef<string> | null }, ids: readonly string[]) {
-  const shown = useRef(ids);
-  const hold = useRef<Hold | null>(null);
-  if (shown.current !== ids) {
-    const before = shown.current;
-    shown.current = ids;
-    const node = list.current;
-    if (Platform.OS === 'web' && node && before.length > 0 && ids.indexOf(before[0]!) > 0) {
-      hold.current = readerRow(node, before);
-    }
-  }
-  useLayoutEffect(() => {
-    const target = hold.current;
-    hold.current = null;
-    const node = list.current;
-    if (!target || !node) return;
-    const scroller = node.getScrollableNode() as HTMLElement | null;
-    if (!scroller) return;
-    let frame = 0;
-    let moved = false;
-    const stop = () => {
-      cancelAnimationFrame(frame);
-      for (const type of READER_INPUT) scroller.removeEventListener(type, stop);
-      // Let the list read the corrected offset it may have skipped while settling.
-      if (moved) scroller.dispatchEvent(new Event('scroll'));
-    };
-    for (const type of READER_INPUT) scroller.addEventListener(type, stop, { passive: true });
-    const until = performance.now() + SETTLE_MS;
-    const step = () => {
-      const index = ids.indexOf(target.id);
-      const box = index >= 0 ? node.getLayout(index) : undefined;
-      if (box) {
-        const drift = node.getFirstItemOffset() + box.y - scroller.scrollTop - target.top;
-        if (Math.abs(drift) >= 1) {
-          scroller.scrollTop += drift;
-          moved = true;
-        }
-      }
-      if (performance.now() < until) frame = requestAnimationFrame(step);
-      else stop();
-    };
-    frame = requestAnimationFrame(step);
-    return stop;
-  }, [ids, list]);
-}
-
-/** The first message body whose top is on screen, and where it is. */
-function readerRow(node: FlashListRef<string>, ids: readonly string[]): Hold | null {
-  const scroller = node.getScrollableNode() as HTMLElement | null;
-  if (!scroller) return null;
-  const { startIndex, endIndex } = node.computeVisibleIndices();
-  for (let index = Math.max(0, startIndex); index <= endIndex && index < ids.length; index++) {
-    const id = ids[index]!;
-    if (transcriptHeadOwner(id)) continue;
-    const box = node.getLayout(index);
-    const top = box ? node.getFirstItemOffset() + box.y - scroller.scrollTop : -1;
-    if (top >= 0) return { id, top };
-  }
-  return null;
-}
