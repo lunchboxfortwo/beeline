@@ -58,6 +58,27 @@ function measureRow(node: TamaguiElement | null, done: (pageY: number, height: n
   }
 }
 
+/** Keep the toolbar above the first fence, or below the row when the scroller clips it above. */
+function placeWebMessageActions(node: View | null) {
+  const toolbar = node as unknown as HTMLElement | null;
+  const row = toolbar?.parentElement;
+  if (!toolbar || !row) return;
+  const fence = row.querySelector('.transcript-code-fence');
+  if (!fence) {
+    toolbar.style.removeProperty('--transcript-actions-top');
+    return;
+  }
+
+  const bounds = row.getBoundingClientRect();
+  const height = toolbar.getBoundingClientRect().height;
+  const viewport = row.closest('[data-testid="chat-messages"]')?.getBoundingClientRect();
+  const top = Math.max(viewport?.top ?? 0, 0);
+  const bottom = Math.min(viewport?.bottom ?? window.innerHeight, window.innerHeight);
+  const above = Math.min(bounds.top, fence.getBoundingClientRect().top - height);
+  const showBelow = above < top && bounds.bottom + height <= bottom;
+  toolbar.style.setProperty('--transcript-actions-top', `${(showBelow ? bounds.bottom : above) - bounds.top}px`);
+}
+
 /**
  * A swipe starts on a message's byline as well as its body, so a split row's
  * head row keeps the gesture. The desktop hover actions belong to the body row.
@@ -208,7 +229,8 @@ function SwipeToReplyLine({
     </ContentTarget>
   );
   if (isDesktop) {
-    const focus = web ? undefined : () => setDesktopActionsVisible(true);
+    const placeActions = () => placeWebMessageActions(actionsRef.current);
+    const focus = web ? placeActions : () => setDesktopActionsVisible(true);
     const blur = web ? undefined : () => setDesktopActionsVisible(false);
     const actions = (
           <ButtonRowFrame
@@ -216,7 +238,7 @@ function SwipeToReplyLine({
             accessibilityLabel="Message actions"
             className={web ? 'transcript-pointer-actions' : undefined}
             position="absolute"
-            top={0}
+            top={web ? undefined : 0}
             right={0}
             flexDirection="row"
             opacity={web ? undefined : desktopActionsVisible || desktopRowHovered || reactionPickerVisible ? 1 : 0}
@@ -253,6 +275,7 @@ function SwipeToReplyLine({
         className={web ? 'transcript-pointer-row' : undefined}
         alignItems="flex-start"
         position="relative"
+        onPointerEnter={web ? placeActions : undefined}
         {...(!web && {
           onMouseEnter: () => setDesktopRowHovered(true),
           onMouseLeave: () => setDesktopRowHovered(false),

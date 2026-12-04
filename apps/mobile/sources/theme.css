@@ -58,27 +58,16 @@ body {
 /* The toolbar floats over the row. Browser hover and keyboard focus control
    visibility, including when the pointer leaves the window. */
 [data-transcript-cell]:has(.transcript-pointer-row:hover, .transcript-pointer-actions :focus-visible) {
-    /* A short row's buttons can extend into the next list cell. */
+    /* A row's buttons can extend into a neighboring list cell. */
     z-index: 1;
 }
 
 .transcript-pointer-row > .transcript-pointer-actions {
+    top: var(--transcript-actions-top, 0px);
     max-width: 100%;
     flex-wrap: wrap;
     opacity: 0;
     pointer-events: none;
-}
-
-/* Fences have their own copy and open controls. Give the toolbar space above
-   the content so hovering and tabbing never move those controls. */
-.transcript-pointer-row:has(.transcript-code-fence) {
-    flex-direction: column-reverse;
-    align-items: stretch;
-}
-
-.transcript-pointer-row:has(.transcript-code-fence) > .transcript-pointer-actions {
-    position: relative;
-    align-self: flex-end;
 }
 
 .transcript-pointer-row:hover > .transcript-pointer-actions,
