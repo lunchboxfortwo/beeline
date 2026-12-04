@@ -1,5 +1,9 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
-import { lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { runtimeDirectory } from './runtime.js';
+import { ownedExternalScratch } from './local-socket.js';
+import { roomSessionTmpDir } from './agent-home.js';
 import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { AcpClient } from './acp.js';
@@ -68,6 +72,24 @@ it.each(['agy', 'opencode', 'goose'])(
     }
   },
 );
+
+it.skipIf(process.platform === 'win32')('starts session tools with normal file modes under a private helper umask', async () => {
+  const f = await fixture(true);
+  f.config.agentBinary = process.execPath;
+  f.config.agentArgs = ['-p', 'process.umask().toString(8)'];
+  const mask = vi.spyOn(process, 'umask').mockReturnValue(0o077);
+  try {
+    await f.session.start();
+    const launch = f.spawn.mock.calls[0]![0];
+    const result = await execFileAsync('/bin/sh', [
+      '-c', 'umask 077; exec "$@"', 'fixture', launch.agentCommand!, ...launch.agentArgs!,
+    ]);
+    expect(result.stdout.trim()).toBe('22');
+  } finally {
+    mask.mockRestore();
+    await f.session.dispose();
+  }
+});
 
 it('rewrites pruned-release git/gh launchers before reusing a retained thread', async () => {
   const f = await fixture(true);
@@ -704,7 +726,9 @@ it('does not pass an unverified retired model to a native launch before it can f
   f.config.agentArgs = ['agent', '--model', 'retired-paid-model', 'stdio'];
   f.config.modelSelection = { model: 'retired-paid-model' };
   await f.session.start();
-  expect(f.spawn.mock.calls[0]?.[0].agentArgs).toEqual(['agent', 'stdio']);
+  const args = f.spawn.mock.calls[0]![0].agentArgs!;
+  expect(args.slice(-2)).toEqual(['agent', 'stdio']);
+  expect(args).not.toContain('retired-paid-model');
   await f.session.deliver(f.item, []);
   expect(f.prompt.mock.calls[0]?.[1]).toContain('Selected model retired-paid-model is unavailable');
   await f.session.dispose();
@@ -725,8 +749,19 @@ it('starts and answers without awaiting an optional model setter', async () => {
   await f.session.dispose();
 });
 
-it('Stop ends a harness that ignores session/cancel, with the tool it started, and the next item starts fresh', async () => {
-  const f = await fixture();
+it.each(['ordinary', 'git-state', 'blocked-home', 'dangling-alias'])('Stop ends a harness and the next turn retains usable scratch (%s)', async layout => {
+  const f = await fixture(true);
+  await mkdir(f.config.agentHomeRoot!, { recursive: true });
+  await execFileAsync('git', ['init', f.config.agentHomeRoot!]);
+  const { agent, runtime, placeId } = f.session.options;
+  const roomHome = join(runtimeDirectory(runtime.supervisorRoot, agent.publicKey), 'rooms', placeId, 'agent-home');
+  if (layout === 'git-state') await execFileAsync('git', ['init', runtime.supervisorRoot]);
+  if (layout === 'blocked-home') {
+    await mkdir(dirname(roomHome), { recursive: true });
+    await writeFile(roomHome, 'obstruction');
+    f.config.agentHomeRoot = roomHome;
+  }
+  if (layout === 'dangling-alias') await symlink('missing', roomSessionTmpDir(roomHome));
   const pidFile = join(f.config.workspaceRoot!, 'tool.pid');
   // Answers setup, ignores session/cancel, and holds a long-running child tool.
   const harness = `
@@ -736,7 +771,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   const request = JSON.parse(line);
   const reply = result => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');
   if (request.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: {} });
-  if (request.method === 'session/new') reply({ sessionId: 'fixture' });
+  if (request.method === 'session/new') {
+    fs.appendFileSync(require('node:path').join(require('node:os').tmpdir(), 'between-turns'), 'started\\n');
+    reply({ sessionId: 'fixture' });
+  }
   if (request.method === 'session/prompt') fs.writeFileSync(${JSON.stringify(pidFile)}, String(spawn('sleep', ['300']).pid));
 });`;
   const { AcpClient: RealAcpClient } = await import('./acp.js');
@@ -766,9 +804,34 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   expect(await settled).toBe('ended');
   await vi.waitFor(() => expect(() => process.kill(toolPid, 0)).toThrow());
   expect(clients[0]!.isAlive).toBe(false);
-  await f.session.start(f.item);
+  if (layout === 'git-state') {
+    let inherited = '/tmp';
+    if (dirname(roomSessionTmpDir(roomHome)) === '/var/tmp') {
+      inherited = roomSessionTmpDir(join(roomHome, 'helper'), '/var/tmp');
+      await mkdir(inherited, { mode: 0o700 });
+      roots.push(inherited);
+    }
+    vi.stubEnv('TMPDIR', inherited);
+  }
+  try {
+    await f.session.start(f.item);
+  } finally {
+    vi.unstubAllEnvs();
+  }
   expect(clients).toHaveLength(2);
   expect(f.session.alive).toBe(true);
+  roots.push(...ownedExternalScratch(dirname(roomHome)));
+  const scratch = f.spawn.mock.calls[1]![0].agentEnv!.TMPDIR!;
+  expect(await readFile(join(scratch, 'between-turns'), 'utf8')).toBe('started\nstarted\n');
+  await expect(execFileAsync('git', ['-C', await realpath(scratch), 'rev-parse', '--show-toplevel']))
+    .rejects.toThrow('not a git repository');
+  if (layout === 'dangling-alias') expect(scratch).toBe(roomSessionTmpDir(roomHome));
+  const socket = createServer();
+  await new Promise<void>((done, reject) => {
+    socket.once('error', reject).listen(join(scratch, 'binding-proof.sock'), done);
+  });
+  expect((await lstat(join(scratch, 'binding-proof.sock'))).isSocket()).toBe(true);
+  await new Promise<void>(done => socket.close(() => done()));
   await f.session.dispose();
 });
 

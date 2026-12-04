@@ -49,9 +49,9 @@
  * otherwise-implicit reads from the operator's `~/.pi` and `~/.agents` trees.
  */
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, relative, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import {
   AGENT_BEHAVIORS,
   agentBehavior,
@@ -62,10 +62,10 @@ import {
 import { AntigravityScheduleGuardError, installAntigravityScheduleGuard } from './antigravity-acp.js';
 import { cliProxyHarnessEnv, type CliProxyEndpoint } from './cliproxy.js';
 import {
+  HOME_SUBDIRS,
   assertRealContainedDirectory,
   isMissingPathError,
   roomAgentHomeEnv,
-  roomSessionTmpDir,
   writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
 import {
@@ -86,12 +86,14 @@ import {
 } from './beeline-skill.js';
 import { DRAW_AVATAR_SKILL_NAME } from './draw-avatar-skill.js';
 import { type OpenRouterRoutingHomeInput } from './openrouter-routing.js';
+import { prepareRoomTmpDir } from './local-socket.js';
+export { roomSessionTmpDir } from './local-socket.js';
 export { SHARED_CREDENTIALS } from './agent-command.js';
 export {
+  HOME_SUBDIRS,
   HARNESS_STATE_ENV_VARS,
   harnessStateDirsFromEnv,
   roomAgentHomeEnv,
-  roomSessionTmpDir,
   writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
 export { hostImportedMcpDeclarations } from './agent-home-provision-agent-skills-and-mcp.js';
@@ -242,31 +244,10 @@ export const CODEX_ROOM_AGENT_LOCKDOWN_TOML = '[agents]\nenabled = false\n';
  */
 export const CODEX_ROOM_WEB_SEARCH_TOML = '[features]\nstandalone_web_search = true\n';
 
-/**
- * Subdirectories created under a room-instance's agent home. Every one of
- * these except `tmp` is a harness state/credential root (see
- * `roomAgentHomeEnv`). Private reclamation is governed by lifecycle, whole
- * object use, and the preservation paths in `helper-storage.ts`.
- */
-export const HOME_SUBDIRS = [
-  'user',
-  'user/.config',
-  'user/.local/share',
-  'claude',
-  'codex',
-  'goose',
-  'grok',
-  'pi',
-  'cursor',
-  'opencode',
-  'state',
-  'cache',
-  'tmp',
-] as const;
-
 export interface RoomAgentHomeInput {
   /** Per-room agent home root, e.g. `<roomRoot>/agent-home`. */
   root: string;
+  roomStorage?: { runtimeDir: string; placeId: string };
   onDiagnostic?: (message: string) => void;
   /** Server-provided identity of the agent and this Room. */
   squireScope?: {
@@ -458,8 +439,14 @@ async function provisionRoomAgentCredentials(
 ): Promise<Record<string, string>> {
   let env: Record<string, string>;
   let fallbackRoot: string | undefined;
+  let roomTmpDir: string | undefined;
+  if (input.roomStorage) {
+    const { runtimeDir, placeId } = input.roomStorage;
+    if (!/^[a-zA-Z0-9_-]+$/.test(placeId)) throw new Error('invalid room storage path');
+    roomTmpDir = await prepareRoomTmpDir(resolve(runtimeDir, 'rooms', placeId, 'agent-home'), runtimeDir);
+  }
   try {
-    env = await provisionConfiguredRoomAgentCredentials(input, seedLoginCopies);
+    env = await provisionConfiguredRoomAgentCredentials(input, seedLoginCopies, roomTmpDir);
   } catch (error) {
     // A broken configured folder never admits ambient credentials or prevents
     // delivery. A fresh private home starts empty and the session hears why.
@@ -471,7 +458,7 @@ async function provisionRoomAgentCredentials(
       `Private home setup failed (${error instanceof Error ? error.message : String(error)}). ` +
         `This session uses a fresh private home at ${root}; saved login and optional tools may be unavailable.`,
     );
-    env = { ...roomAgentHomeEnv(root), TMPDIR: resolve(root, 'tmp') };
+    env = { ...roomAgentHomeEnv(root), TMPDIR: roomTmpDir ?? resolve(root, 'tmp') };
     fallbackRoot = root;
   }
   // Native timers bypass ACP permission checks, including in the recovery home.
@@ -492,10 +479,10 @@ async function provisionRoomAgentCredentials(
 async function provisionConfiguredRoomAgentCredentials(
   input: RoomAgentHomeInput,
   seedLoginCopies: boolean,
+  roomTmpDir?: string,
 ): Promise<Record<string, string>> {
   const root = resolve(input.root);
   const operatorHome = input.operatorHome ?? homedir();
-  let tmpLinkReady = false;
   await mkdir(root, { recursive: true, mode: 0o700 });
   const rootStats = await lstat(root);
   if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) {
@@ -509,25 +496,6 @@ async function provisionConfiguredRoomAgentCredentials(
   // Yahoo's public chart endpoint rejects curl's default User-Agent with an
   // edge 429. Identify agent requests truthfully; explicit curl -A still wins.
   await writeIsolatedHarnessFile(resolve(root, 'user', '.curlrc'), 'user-agent = "Beeline/1.0"\n');
-  // `TMPDIR` is the short symlink `roomAgentHomeEnv` reports, so a session's
-  // Unix sockets stay inside `sun_path`; the bytes live in `root/tmp`. A
-  // failure here must not cost the whole isolated home, so it degrades to
-  // the long real path below.
-  try {
-    const tmpLink = roomSessionTmpDir(root);
-    // The host uses this relative symlink. Bubblewrap mounts the scratch
-    // directory at the same short path inside its namespace.
-    // macOS /var/tmp is a link to /private/var/tmp, so measure from the real parent.
-    const tmpTarget = relative(await realpath(dirname(tmpLink)), resolve(root, 'tmp'));
-    if ((await readlink(tmpLink).catch(() => undefined)) !== tmpTarget) {
-      await rm(tmpLink, { recursive: true, force: true });
-      await symlink(tmpTarget, tmpLink);
-    }
-    tmpLinkReady = true;
-  } catch (error) {
-    console.error(`[body] short TMPDIR link unavailable under ${root}:`, error);
-  }
-
   // Clear old native MCP mounts before ACP starts, not during optional setup:
   // a persisted Squire facade can be dead while registry-mcp:squire works.
   for (const config of HARNESS_MCP_CONFIGS)
@@ -563,9 +531,8 @@ async function provisionConfiguredRoomAgentCredentials(
     // Pi loads extensions when it starts, so they must be in place before ACP.
     await provisionPiUserExtensions(root, operatorHome, false);
   }
-  const env = tmpLinkReady
-    ? roomAgentHomeEnv(root)
-    : { ...roomAgentHomeEnv(root), TMPDIR: resolve(root, 'tmp') };
+  const env = roomAgentHomeEnv(root);
+  env.TMPDIR = roomTmpDir ?? await prepareRoomTmpDir(root);
   return {
     ...env,
     ...(await cliProxyHarnessEnv({

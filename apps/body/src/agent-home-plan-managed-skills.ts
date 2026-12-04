@@ -3,6 +3,7 @@ import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, unl
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { PlannedSkill } from './agent-home-provision-agent-skills-and-mcp.js';
 import { OPERATOR_SKILL_SOURCE_DIRS, isSharedSkillName, AgentHomeSecurityError } from './agent-home.js';
+import { roomSessionTmpDir } from './local-socket.js';
 import { AGENT_PRIVATE_STATE_ENV } from './agent-private-state-env.js';
 
 
@@ -359,70 +360,32 @@ export async function writeIsolatedHarnessFile(path: string, content: string): P
 }
 
 
-/**
- * The short, per-session temp path a session's `TMPDIR` points at.
- *
- * A room's agent home lives under the daemon's state root and is easily longer
- * than the ~108-byte `sun_path` a Unix socket address allows; `tsx` (and any
- * other tool that binds an IPC socket under `os.tmpdir()`) then fails with
- * `listen EINVAL`. The real scratch directory stays `<root>/tmp` — so
- * `helper-storage.ts` and the OS sandbox keep seeing it — and this path is a
- * symlink to it, named by a hash of the home so it is stable per session and
- * comfortably inside the socket limit. `prepareRoomAgentHome` creates the
- * symlink. `bwrap-sandbox.ts` mounts the directory at the short path. It lives
- * in `/var/tmp`, which the sandbox shows read-only rather than hiding, so tests
- * and the sandboxes they start can write under `os.tmpdir()` and still see it.
- */
-export function roomSessionTmpDir(root: string, base: string = '/var/tmp'): string {
-  const hash = createHash('sha256').update(resolve(root)).digest('hex').slice(0, 12);
-  return join(base, `beeline-${hash}`);
-}
+const HARNESS_DIRS = {
+  CLAUDE_CONFIG_DIR: 'claude',
+  CODEX_HOME: 'codex',
+  GOOSE_PATH_ROOT: 'goose',
+  GROK_HOME: 'grok',
+  CURSOR_HOME: 'cursor',
+  OPENCODE_CONFIG_DIR: 'opencode',
+  PI_CODING_AGENT_DIR: 'pi',
+  XDG_CONFIG_HOME: 'user/.config',
+  XDG_DATA_HOME: 'user/.local/share',
+  XDG_STATE_HOME: 'state',
+  XDG_CACHE_HOME: 'cache',
+};
 
+export const HOME_SUBDIRS = ['user', ...Object.values(HARNESS_DIRS), 'tmp'];
+export const HARNESS_STATE_ENV_VARS = [...Object.keys(HARNESS_DIRS), AGENT_PRIVATE_STATE_ENV];
 
 /**
  * The env overlay alone, without touching the filesystem. `TMPDIR` is the
  * short {@link roomSessionTmpDir} path; every other path is under `root`.
  */
 export function roomAgentHomeEnv(root: string): Record<string, string> {
-  const resolved = resolve(root);
-  return {
-    HOME: resolve(resolved, 'user'),
-    CLAUDE_CONFIG_DIR: resolve(resolved, 'claude'),
-    CODEX_HOME: resolve(resolved, 'codex'),
-    GOOSE_PATH_ROOT: resolve(resolved, 'goose'),
-    GROK_HOME: resolve(resolved, 'grok'),
-    CURSOR_HOME: resolve(resolved, 'cursor'),
-    OPENCODE_CONFIG_DIR: resolve(resolved, 'opencode'),
-    PI_CODING_AGENT_DIR: resolve(resolved, 'pi'),
-    XDG_CONFIG_HOME: resolve(resolved, 'user/.config'),
-    XDG_DATA_HOME: resolve(resolved, 'user/.local/share'),
-    XDG_STATE_HOME: resolve(resolved, 'state'),
-    XDG_CACHE_HOME: resolve(resolved, 'cache'),
-    TMPDIR: roomSessionTmpDir(resolved),
-  };
+  const env: Record<string, string> = { HOME: resolve(root, 'user'), TMPDIR: roomSessionTmpDir(root) };
+  for (const [name, dir] of Object.entries(HARNESS_DIRS)) env[name] = resolve(root, dir);
+  return env;
 }
-
-
-/**
- * Harness state/credential roots and the optional temp directory from a
- * prepared env. The sandbox keeps both writable. Reading the env as supplied
- * supports both private homes and legacy sessions using ambient state.
- */
-export const HARNESS_STATE_ENV_VARS = [
-  'CLAUDE_CONFIG_DIR',
-  'CODEX_HOME',
-  'GOOSE_PATH_ROOT',
-  'GROK_HOME',
-  'CURSOR_HOME',
-  'OPENCODE_CONFIG_DIR',
-  'PI_CODING_AGENT_DIR',
-  'XDG_CONFIG_HOME',
-  'XDG_DATA_HOME',
-  'XDG_STATE_HOME',
-  'XDG_CACHE_HOME',
-  AGENT_PRIVATE_STATE_ENV,
-] as const;
-
 
 export function harnessStateDirsFromEnv(env: Record<string, string | undefined>): {
   stateDirs: string[];
