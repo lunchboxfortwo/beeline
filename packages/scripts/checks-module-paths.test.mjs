@@ -46,7 +46,15 @@ test('Decide in this checkout selects the affected suites', async t => {
   git('init', '--quiet');
   git('config', 'user.name', 'CI fixture');
   git('config', 'user.email', 'fixture@example.invalid');
-  git('commit', '--quiet', '--allow-empty', '-m', 'Base');
+  git('config', 'diff.renames', 'true');
+  const serverSource = 'apps/server/src/phone-service.ts';
+  const mobileSource = 'apps/mobile/sources/buzz/composer-keyboard.ts';
+  for (const file of [serverSource, mobileSource]) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), file);
+  }
+  git('add', '.');
+  git('commit', '--quiet', '-m', 'Base');
   const base = git('rev-parse', 'HEAD');
   git('remote', 'add', 'origin', cwd);
   const output = join(temp, 'output');
@@ -55,7 +63,10 @@ test('Decide in this checkout selects the affected suites', async t => {
     ['composer PR', composerDiff, [mobile]],
     ['server test', ['apps/server/src/company-logos.test.ts'], server],
     ['Body test', ['apps/body/src/room-turn-steps.test.ts'], [body]],
-    ['server selector', ['apps/server/scripts/test-selection.mjs'], server],
+    ['server selector', ['apps/server/scripts/test-selection.mjs'], all],
+    ['source text readers', ['apps/server/scripts/source-text-readers.mjs'], all],
+    ['server to mobile rename', [{ from: serverSource, to: 'apps/mobile/sources/phone-service.ts' }], all],
+    ['mobile to Body rename', [{ from: mobileSource, to: 'apps/body/src/composer-keyboard.ts' }], [body, shards, postgres, mobile]],
     ['Body unit file', ['apps/body/systemd/beeline-helper.service'], [body]],
     ['Body runner', ['apps/body/src/agent-runner.ts'], [body, shards, postgres]],
     ['mobile and server tests', [composerDiff[0], 'apps/server/src/company-logos.test.ts'], [...server, mobile]],
@@ -72,9 +83,11 @@ test('Decide in this checkout selects the affected suites', async t => {
   for (const [name, files, expected, event = 'pull_request'] of cases) {
     await t.test(name, () => {
       git('reset', '--quiet', '--hard', base);
-      for (const file of files) {
+      for (const change of files) {
+        const file = typeof change === 'string' ? change : change.to;
         mkdirSync(dirname(join(cwd, file)), { recursive: true });
-        writeFileSync(join(cwd, file), 'changed');
+        if (typeof change === 'string') writeFileSync(join(cwd, file), 'changed');
+        else git('mv', change.from, file);
       }
       git('add', '.');
       git('commit', '--quiet', '-m', 'Change inputs');

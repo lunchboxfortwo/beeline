@@ -206,12 +206,13 @@ jobs:
           CI_PATHS: ^apps/(body|infra)/|^packages/
         run: |-
           run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --no-renames --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
             run=false
             while IFS= read -r file; do
               if [[ "$file" =~ $CI_PATHS ]]; then run=true; break; fi
               # Body integration tests start the server and read the phone slash-command catalog.
               case "$file" in
+                apps/server/scripts/test-selection.mjs|apps/server/scripts/source-text-readers.mjs) run=true; break ;;
                 apps/server/src/*.test.ts) ;;
                 apps/server/src/*|apps/server/assets/*|apps/mobile/sources/buzz/slash-verbs.ts) run=true; break ;;
               esac
@@ -286,7 +287,7 @@ jobs:
           CI_PATHS: ^apps/(server|auth)/|^packages/
         run: |-
           run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --no-renames --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
             run=false
             while IFS= read -r file; do
               if [[ "$file" =~ $CI_PATHS ]]; then run=true; break; fi
@@ -418,7 +419,7 @@ jobs:
           CI_PATHS: ^apps/(server|auth)/|^packages/
         run: |-
           run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --no-renames --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
             run=false
             while IFS= read -r file; do
               if [[ "$file" =~ $CI_PATHS ]]; then run=true; break; fi
@@ -520,12 +521,13 @@ jobs:
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
              { git cat-file -e "${CI_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$CI_BASE_SHA"; } &&
-             git diff --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
+             git diff --no-renames --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
             run=false
             while IFS= read -r file; do
               if [[ "$file" =~ $CI_PATHS ]]; then run=true; break; fi
               # Phone integration tests start the server and exercise the Body connector install loop.
               case "$file" in
+                apps/server/scripts/test-selection.mjs|apps/server/scripts/source-text-readers.mjs) run=true; break ;;
                 apps/server/src/*.test.ts|apps/body/src/*.test.ts) continue ;;
                 apps/server/src/*|apps/server/assets/*) run=true; break ;;
                 apps/body/src/*)
@@ -628,7 +630,7 @@ jobs:
           CI_PATHS: ^apps/(server|auth)/|^packages/
         run: |-
           run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --no-renames --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
             run=false
             while IFS= read -r file; do
               if [[ "$file" =~ $CI_PATHS ]]; then run=true; break; fi
