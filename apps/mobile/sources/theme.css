@@ -69,6 +69,18 @@ body {
     pointer-events: none;
 }
 
+/* Fences have their own copy and open controls. Give the toolbar space above
+   the content so hovering and tabbing never move those controls. */
+.transcript-pointer-row:has(.transcript-code-fence) {
+    flex-direction: column-reverse;
+    align-items: stretch;
+}
+
+.transcript-pointer-row:has(.transcript-code-fence) > .transcript-pointer-actions {
+    position: relative;
+    align-self: flex-end;
+}
+
 .transcript-pointer-row:hover > .transcript-pointer-actions,
 .transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible) {
     opacity: 1;
