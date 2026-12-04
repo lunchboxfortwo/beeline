@@ -302,6 +302,7 @@ export class AgentRunner {
       resetId,
       retirement,
       session: new PlaceSession({
+        runtimeDir: dirname(this.configPath),
         agent: this.agent,
         runtime: this.runtime,
         config,

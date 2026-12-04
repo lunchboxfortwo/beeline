@@ -16,9 +16,9 @@ it('mounts the short TMPDIR as a real directory and reaches a bridge started aft
     '--setenv', 'XDG_STATE_HOME', '/mnt/' + 'long-state-directory/'.repeat(6), '--',
     process.execPath, '--import', 'tsx', '--input-type=module', '-e', `
       import assert from 'node:assert/strict';
-      import { spawn, spawnSync } from 'node:child_process';
+      import { spawn } from 'node:child_process';
       import { once } from 'node:events';
-      import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+      import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs';
       import { createServer } from 'node:net';
       import { dirname } from 'node:path';
       import { createInterface } from 'node:readline';
@@ -27,20 +27,10 @@ it('mounts the short TMPDIR as a real directory and reaches a bridge started aft
       import { bridgeSocketPath } from ${JSON.stringify(new URL('./session-join/bridge-socket.ts', import.meta.url).href)};
       import { stateDir } from ${JSON.stringify(new URL('./session-join/store.ts', import.meta.url).href)};
 
-      import { prepareSessionScratch } from ${JSON.stringify(new URL('./session-scratch.ts', import.meta.url).href)};
-      const crashed = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', \`
-        import { prepareSessionScratch } from ${JSON.stringify(new URL('./session-scratch.ts', import.meta.url).href)};
-        console.log((await prepareSessionScratch('/mnt/agent-state')).path);
-      \`], { encoding: 'utf8' });
-      assert.equal(crashed.status, 0, crashed.stderr);
-      const stale = crashed.stdout.trim();
-      const staleDirectory = realpathSync(stale);
-      const session = await prepareSessionScratch('/mnt/agent-state');
-      assert(!existsSync(stale));
-      assert(!existsSync(staleDirectory));
-      const tmpDir = session.path;
-      const scratch = realpathSync(tmpDir);
-      assert(tmpDir.startsWith('/var/tmp/beeline-'));
+      const scratch = '/mnt/agent-home/tmp';
+      const tmpDir = '/var/tmp/beeline-0123456789ab';
+      mkdirSync(scratch, { recursive: true });
+      symlinkSync('../../mnt/agent-home/tmp', tmpDir);
       const bridgeSocket = bridgeSocketPath(stateDir());
       assert(bridgeSocket.startsWith('/var/tmp/'));
       assert.equal(existsSync(dirname(bridgeSocket)), false);
@@ -52,7 +42,7 @@ it('mounts the short TMPDIR as a real directory and reaches a bridge started aft
           const assert = require('node:assert/strict');
           const fs = require('node:fs');
           const tmp = process.env.TMPDIR;
-          assert.equal(require('node:os').tmpdir(), tmp);
+          assert.equal(tmp, '/var/tmp/beeline-0123456789ab');
           assert.equal(fs.lstatSync(tmp).isDirectory(), true, 'TMPDIR must be a directory');
           assert.equal(fs.realpathSync(tmp), tmp);
           fs.writeFileSync(tmp + '/proof', 'scratch');
@@ -91,9 +81,6 @@ it('mounts the short TMPDIR as a real directory and reaches a bridge started aft
       }
       assert.equal(lstatSync(tmpDir).isSymbolicLink(), true);
       assert.equal(readFileSync(scratch + '/proof', 'utf8'), 'scratch');
-      await session.remove();
-      assert(!existsSync(tmpDir));
-      assert(!existsSync(scratch));
     `,
   ], { encoding: 'utf8', timeout: 10000 });
   expect(result.status, result.stderr).toBe(0);

@@ -1,5 +1,5 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
-import { access, lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { AcpClient } from './acp.js';
@@ -68,33 +68,6 @@ it.each(['agy', 'opencode', 'goose'])(
     }
   },
 );
-
-it('removes scratch when its session ends and preserves a concurrent session in the same room', async () => {
-  const first = await fixture(true);
-  const second = await fixture(true);
-  Object.assign(second.config, first.config);
-  second.session.options.runtime.supervisorRoot = first.session.options.runtime.supervisorRoot;
-  await mkdir(first.config.agentHomeRoot!, { recursive: true });
-  await execFileAsync('git', ['init', first.config.agentHomeRoot!]);
-  try {
-    await first.session.start();
-    await second.session.start();
-    const a = first.spawn.mock.calls[0]![0].agentEnv!.TMPDIR!;
-    const b = second.spawn.mock.calls[0]![0].agentEnv!.TMPDIR!;
-    expect(a).not.toBe(b);
-    await expect(execFileAsync('git', ['-C', a, 'rev-parse', '--show-toplevel']))
-      .rejects.toThrow('not a git repository');
-    await writeFile(join(a, 'first'), 'first');
-    await writeFile(join(b, 'second'), 'second');
-    await first.session.dispose();
-    await expect(access(a)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(await readFile(join(b, 'second'), 'utf8')).toBe('second');
-    await second.session.dispose();
-    await expect(access(b)).rejects.toMatchObject({ code: 'ENOENT' });
-  } finally {
-    await Promise.all([first.session.dispose(), second.session.dispose()]);
-  }
-});
 
 it.skipIf(process.platform === 'win32')('starts session tools with normal file modes under a private helper umask', async () => {
   const f = await fixture(true);
@@ -772,8 +745,10 @@ it('starts and answers without awaiting an optional model setter', async () => {
   await f.session.dispose();
 });
 
-it('Stop ends a harness that ignores session/cancel, with the tool it started, and the next item starts fresh', async () => {
-  const f = await fixture();
+it('Stop ends a harness that ignores session/cancel, with the tool it started, and the new harness retains thread scratch', async () => {
+  const f = await fixture(true);
+  await mkdir(f.config.agentHomeRoot!, { recursive: true });
+  await execFileAsync('git', ['init', f.config.agentHomeRoot!]);
   const pidFile = join(f.config.workspaceRoot!, 'tool.pid');
   // Answers setup, ignores session/cancel, and holds a long-running child tool.
   const harness = `
@@ -783,7 +758,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   const request = JSON.parse(line);
   const reply = result => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');
   if (request.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: {} });
-  if (request.method === 'session/new') reply({ sessionId: 'fixture' });
+  if (request.method === 'session/new') {
+    fs.appendFileSync(require('node:path').join(require('node:os').tmpdir(), 'between-turns'), 'started\\n');
+    reply({ sessionId: 'fixture' });
+  }
   if (request.method === 'session/prompt') fs.writeFileSync(${JSON.stringify(pidFile)}, String(spawn('sleep', ['300']).pid));
 });`;
   const { AcpClient: RealAcpClient } = await import('./acp.js');
@@ -816,6 +794,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   await f.session.start(f.item);
   expect(clients).toHaveLength(2);
   expect(f.session.alive).toBe(true);
+  const scratch = f.spawn.mock.calls[1]![0].agentEnv!.TMPDIR!;
+  expect(await readFile(join(scratch, 'between-turns'), 'utf8')).toBe('started\nstarted\n');
+  await expect(execFileAsync('git', ['-C', scratch, 'rev-parse', '--show-toplevel']))
+    .rejects.toThrow('not a git repository');
   await f.session.dispose();
 });
 

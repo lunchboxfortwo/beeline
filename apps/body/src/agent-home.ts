@@ -490,13 +490,33 @@ async function provisionRoomAgentCredentials(
   return env;
 }
 
+/** Keep the bytes in the storage-owned home and expose a socket-safe alias to the harness. */
+export async function prepareRoomTmpDir(home: string, storageRoot = home): Promise<string> {
+  const directory = resolve(home, 'tmp');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const real = await realpath(directory);
+  if (real !== resolve(await realpath(storageRoot), relative(storageRoot, directory)))
+    throw new Error(`room scratch resolves outside its expected location: ${directory}`);
+
+  const alias = roomSessionTmpDir(home);
+  try {
+    const target = relative(await realpath(dirname(alias)), real);
+    await symlink(target, alias).catch(async error => {
+      if (error.code !== 'EEXIST' || await realpath(alias) !== real) throw error;
+    });
+    return alias;
+  } catch (error) {
+    console.error(`[body] short TMPDIR link unavailable under ${home}:`, error);
+    return real;
+  }
+}
+
 async function provisionConfiguredRoomAgentCredentials(
   input: RoomAgentHomeInput,
   seedLoginCopies: boolean,
 ): Promise<Record<string, string>> {
   const root = resolve(input.root);
   const operatorHome = input.operatorHome ?? homedir();
-  let tmpLinkReady = false;
   await mkdir(root, { recursive: true, mode: 0o700 });
   const rootStats = await lstat(root);
   if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) {
@@ -510,27 +530,6 @@ async function provisionConfiguredRoomAgentCredentials(
   // Yahoo's public chart endpoint rejects curl's default User-Agent with an
   // edge 429. Identify agent requests truthfully; explicit curl -A still wins.
   await writeIsolatedHarnessFile(resolve(root, 'user', '.curlrc'), 'user-agent = "Beeline/1.0"\n');
-  if (!input.sessionTmpDir) {
-    // `TMPDIR` is the short symlink `roomAgentHomeEnv` reports, so a session's
-    // Unix sockets stay inside `sun_path`; the bytes live in `root/tmp`. A
-    // failure here must not cost the whole isolated home, so it degrades to
-    // the long real path below.
-    try {
-      const tmpLink = roomSessionTmpDir(root);
-      // The host uses this relative symlink. Bubblewrap mounts the scratch
-      // directory at the same short path inside its namespace.
-      // macOS /var/tmp is a link to /private/var/tmp, so measure from the real parent.
-      const tmpTarget = relative(await realpath(dirname(tmpLink)), resolve(root, 'tmp'));
-      if ((await readlink(tmpLink).catch(() => undefined)) !== tmpTarget) {
-        await rm(tmpLink, { recursive: true, force: true });
-        await symlink(tmpTarget, tmpLink);
-      }
-      tmpLinkReady = true;
-    } catch (error) {
-      console.error(`[body] short TMPDIR link unavailable under ${root}:`, error);
-    }
-  }
-
   // Clear old native MCP mounts before ACP starts, not during optional setup:
   // a persisted Squire facade can be dead while registry-mcp:squire works.
   for (const config of HARNESS_MCP_CONFIGS)
@@ -567,7 +566,7 @@ async function provisionConfiguredRoomAgentCredentials(
     await provisionPiUserExtensions(root, operatorHome, false);
   }
   const env = roomAgentHomeEnv(root);
-  env.TMPDIR = input.sessionTmpDir ?? (tmpLinkReady ? env.TMPDIR! : resolve(root, 'tmp'));
+  env.TMPDIR = input.sessionTmpDir ?? await prepareRoomTmpDir(root);
   return {
     ...env,
     ...(await cliProxyHarnessEnv({

@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
+import { fixture } from './place-session.test-support.js';
+import { runtimeDirectory } from './runtime.js';
 import { resolve } from 'node:path';
 import { reclaimHelperStorage, storageOperation, STORAGE_ITEM_UNUSED_MS } from './helper-storage.js';
 
@@ -66,5 +68,34 @@ it('logs one summary for all files cleared from a Room', async () => {
     expect(log).toHaveBeenCalledOnce();
   } finally {
     await fs.rm(runtimeDir, { recursive: true, force: true });
+  }
+});
+
+it.each([true, false])('reclaims room scratch under the existing storage policy (archived=%s)', async archived => {
+  const f = await fixture(true);
+  const { runtime, agent, placeId } = f.session.options;
+  const runtimeDir = runtimeDirectory(runtime.supervisorRoot, agent.publicKey);
+  try {
+    await f.session.start();
+    const scratch = f.spawn.mock.calls[0]![0].agentEnv!.TMPDIR!;
+    const marker = resolve(scratch, 'temporary-output');
+    await fs.writeFile(marker, 'retained');
+    await f.session.stop();
+    expect(await fs.readFile(marker, 'utf8')).toBe('retained');
+    const options = {
+      runtimeDir,
+      readStates: async () => [{ roomId: placeId, archived }],
+      withIdleRoom: async (_room: string, task: () => Promise<void>) => { await task(); return true; },
+      inUse: async () => false,
+    };
+    if (!archived) {
+      await reclaimHelperStorage(options);
+      expect(await fs.readFile(marker, 'utf8')).toBe('retained');
+    }
+    await reclaimHelperStorage({ ...options, now: Date.now() + (archived ? 0 : STORAGE_ITEM_UNUSED_MS + 1000) });
+    await expect(fs.access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.access(scratch)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await f.session.dispose();
   }
 });
