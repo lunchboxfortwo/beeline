@@ -1,5 +1,5 @@
 diff --git a/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts b/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
-index 5e90a5c..72bef5b 100644
+index 5e90a5c..f19b436 100644
 --- a/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
 +++ b/node_modules/@shopify/flash-list/dist/FlashListProps.d.ts
 @@ -302,6 +302,11 @@ export interface FlashListProps<TItem> extends Omit<ScrollViewProps, "maintainVi
@@ -14,6 +14,19 @@ index 5e90a5c..72bef5b 100644
          /**
           * Scroll with animation whenever `autoscrollToBottom` is triggered. Default is `true`.
           * Default is true.
+@@ -311,6 +316,12 @@ export interface FlashListProps<TItem> extends Omit<ScrollViewProps, "maintainVi
+          * If true, initial render will start from the bottom of the list, useful for chat-like interfaces when there are only few messages
+          */
+         startRenderingFromBottom?: boolean;
++        /**
++         * Where a row's text starts inside it, by key. When the oldest row loses
++         * content above its text (a date line, a byline) as older rows are
++         * prepended, the correction holds that text instead of the row's top.
++         */
++        getItemLeadingOffset?: (key: string) => number | undefined;
+     };
+     /**
+      * New arch only
 diff --git a/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts b/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts
 index 08b83f3..3dad504 100644
 --- a/node_modules/@shopify/flash-list/dist/FlashListRef.d.ts
@@ -30,7 +43,7 @@ index 08b83f3..3dad504 100644
       * Returns the current viewport dimensions.
       *
 diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js
-index 6799c8a..ec73be4 100644
+index 6799c8a..719b5bd 100644
 --- a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js
 +++ b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js
 @@ -59,7 +59,7 @@ const RecyclerViewComponent = (props, ref) => {
@@ -42,12 +55,13 @@ index 6799c8a..ec73be4 100644
      // Initialize view holder collection ref
      const viewHolderCollectionRef = useRef(null);
      // Hook to handle list loading
-@@ -306,6 +306,16 @@ const RecyclerViewComponent = (props, ref) => {
+@@ -306,6 +306,17 @@ const RecyclerViewComponent = (props, ref) => {
          }
          return onScrollHandler;
      }, [onScrollHandler, scrollY, stickyHeaders, stickyHeaderUseNativeDriver]);
 +    const onScrollBeginDragHandler = useCallback((event) => {
 +        var _a, _b;
++        recyclerViewManager.offsetCorrectionAnchorHeldUntil = 0;
 +        cancelTailLanding();
 +        (_b = (_a = recyclerViewManager.props).onScrollBeginDrag) === null || _b === void 0 ? void 0 : _b.call(_a, event);
 +    }, [cancelTailLanding, recyclerViewManager]);
@@ -59,7 +73,7 @@ index 6799c8a..ec73be4 100644
      const shouldMaintainVisibleContentPosition = recyclerViewManager.shouldMaintainVisibleContentPosition();
      const maintainVisibleContentPositionInternal = useMemo(() => {
          if (shouldMaintainVisibleContentPosition) {
-@@ -316,9 +326,7 @@ const RecyclerViewComponent = (props, ref) => {
+@@ -316,9 +327,7 @@ const RecyclerViewComponent = (props, ref) => {
          }
          return undefined;
      }, [maintainVisibleContentPosition, shouldMaintainVisibleContentPosition]);
@@ -70,7 +84,7 @@ index 6799c8a..ec73be4 100644
      const viewToMeasureBoundedSize = useMemo(() => {
          return (React.createElement(CompatView, { style: {
                  marginTop: horizontal ? undefined : stickyHeaderOffset,
-@@ -354,25 +362,12 @@ const RecyclerViewComponent = (props, ref) => {
+@@ -354,25 +363,12 @@ const RecyclerViewComponent = (props, ref) => {
                      recyclerViewContext.layout();
                  }
              } },
@@ -99,11 +113,14 @@ index 6799c8a..ec73be4 100644
                          parentRecyclerViewContext === null || parentRecyclerViewContext === void 0 ? void 0 : parentRecyclerViewContext.unmarkChildLayoutAsPending(recyclerViewId);
                          onCommitLayoutEffect === null || onCommitLayoutEffect === void 0 ? void 0 : onCommitLayoutEffect();
 diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts
-index b5c9fae..680852e 100644
+index b5c9fae..ad62cff 100644
 --- a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts
 +++ b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.d.ts
-@@ -19,6 +19,8 @@ export declare class RecyclerViewManager<T> {
+@@ -17,8 +17,11 @@ export declare class RecyclerViewManager<T> {
+     private _animationOptimizationsEnabled;
+     firstItemOffset: number;
      ignoreScrollEvents: boolean;
++    offsetCorrectionAnchorHeldUntil: number;
      isFirstPaintOnUiComplete: boolean;
      isInitialScrollComplete: boolean;
 +    isTailLandingActive: boolean;
@@ -111,7 +128,7 @@ index b5c9fae..680852e 100644
      get animationOptimizationsEnabled(): boolean;
      set animationOptimizationsEnabled(value: boolean);
      get isOffsetProjectionEnabled(): boolean;
-@@ -40,6 +42,11 @@ export declare class RecyclerViewManager<T> {
+@@ -40,6 +43,11 @@ export declare class RecyclerViewManager<T> {
      getLayout(index: number): import("./layout-managers/LayoutManager").RVLayout;
      tryGetLayout(index: number): import("./layout-managers/LayoutManager").RVLayout | undefined;
      isInLastRow(index: number): boolean;
@@ -124,11 +141,16 @@ index b5c9fae..680852e 100644
      getRenderStack(): Map<string, {
          itemType: string;
 diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js
-index 1aa651d..3f41321 100644
+index 1aa651d..bdfe0ed 100644
 --- a/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js
 +++ b/node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js
-@@ -38,6 +38,8 @@ export class RecyclerViewManager {
+@@ -36,8 +36,13 @@ export class RecyclerViewManager {
+         this._animationOptimizationsEnabled = false;
+         this.firstItemOffset = 0;
          this.ignoreScrollEvents = false;
++        // After a prepend, rows near the reader still have estimated layouts, so
++        // the visible range is unreliable; keep the anchor until the reader scrolls.
++        this.offsetCorrectionAnchorHeldUntil = 0;
          this.isFirstPaintOnUiComplete = false;
          this.isInitialScrollComplete = false;
 +        this.isTailLandingActive = false;
@@ -136,7 +158,7 @@ index 1aa651d..3f41321 100644
          // updates render stack based on the engaged indices which are sorted. Recycles unused keys.
          this.updateRenderStack = (engagedIndices) => {
              this.renderStackManager.sync(this.getDataKey, this.getItemType, engagedIndices, this.getDataLength());
-@@ -50,6 +52,7 @@ export class RecyclerViewManager {
+@@ -50,6 +55,7 @@ export class RecyclerViewManager {
          this.renderStackManager = new RenderStackManager(props.maxItemsInRecyclePool);
          this.itemViewabilityManager = new ViewabilityManager(this);
          this.isInitialScrollComplete = this.getInitialScrollIndex() === undefined;
@@ -144,7 +166,7 @@ index 1aa651d..3f41321 100644
          this.checkPropsAndWarn();
      }
      get props() {
-@@ -65,6 +68,9 @@ export class RecyclerViewManager {
+@@ -65,6 +71,9 @@ export class RecyclerViewManager {
              (_a = props.drawDistance) !== null && _a !== void 0 ? _a : this.engagedIndicesTracker.drawDistance;
          this.initialDrawBatchSize =
              (_c = (_b = this.propsRef.overrideProps) === null || _b === void 0 ? void 0 : _b.initialDrawBatchSize) !== null && _c !== void 0 ? _c : this.initialDrawBatchSize;
@@ -154,7 +176,7 @@ index 1aa651d..3f41321 100644
      }
      /**
       * Updates the scroll offset and returns the engaged indices if any
-@@ -105,6 +111,36 @@ export class RecyclerViewManager {
+@@ -105,6 +114,36 @@ export class RecyclerViewManager {
          var _a, _b;
          return (_b = (_a = this.layoutManager) === null || _a === void 0 ? void 0 : _a.isInLastRow(index)) !== null && _b !== void 0 ? _b : false;
      }
@@ -191,7 +213,7 @@ index 1aa651d..3f41321 100644
      // Doesn't include header / foot etc
      getChildContainerDimensions() {
          if (!this.layoutManager) {
-@@ -132,7 +168,7 @@ export class RecyclerViewManager {
+@@ -132,7 +171,7 @@ export class RecyclerViewManager {
              (this.propsRef.horizontal
                  ? this.getWindowSize().width
                  : this.getWindowSize().height) +
@@ -200,7 +222,7 @@ index 1aa651d..3f41321 100644
      }
      // Doesn't include first item offset correction
      getAbsoluteLastScrollOffset() {
-@@ -294,11 +330,16 @@ export class RecyclerViewManager {
+@@ -294,11 +333,16 @@ export class RecyclerViewManager {
              // the target item's position. Reading before recompute would capture a
              // stale offset, causing the wrong items to be rendered.
              this.layoutManager.recomputeLayouts(0, initialScrollIndex);
@@ -289,10 +311,84 @@ index 62d55cd..55b9699 100644
  //# sourceMappingURL=useRecyclerViewController.d.ts.map
 \ No newline at end of file
 diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js
-index 08724d1..4c6c9ee 100644
+index 08724d1..76b8a1c 100644
 --- a/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js
 +++ b/node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js
-@@ -123,6 +123,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -30,6 +30,15 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+     // Track the first visible item for maintaining scroll position
+     const firstVisibleItemKey = useRef(undefined);
+     const firstVisibleItemLayout = useRef(undefined);
++    // The oldest loaded row loses its date line and byline when older rows are
++    // prepended above it, so it changes at its own top, which its top edge
++    // cannot hold. Anchor on the row after it, before and after that prepend.
++    const oldestItemKey = useRef(undefined);
++    const previousOldestItemKey = useRef(undefined);
++    // Where the oldest row's text started at the last pass, and the row that
++    // stopped being the oldest with where its text started before.
++    const oldestItemLeading = useRef(undefined);
++    const regroupedItem = useRef(undefined);
+     // Queue to store callbacks that should be executed after scroll offset updates
+     const pendingScrollCallbacks = useRef([]);
+     // Handle initial scroll position when the list first loads
+@@ -62,7 +71,17 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+             recyclerViewManager.getDataLength() > 0 &&
+             recyclerViewManager.shouldMaintainVisibleContentPosition()) {
+             // Update the tracked first visible item
+-            const firstVisibleIndex = Math.max(0, recyclerViewManager.computeVisibleIndices().startIndex);
++            if (firstVisibleItemKey.current &&
++                Date.now() < recyclerViewManager.offsetCorrectionAnchorHeldUntil) {
++                return;
++            }
++            const visibleIndices = recyclerViewManager.computeVisibleIndices();
++            let firstVisibleIndex = Math.max(0, visibleIndices.startIndex);
++            if (visibleIndices.endIndex > firstVisibleIndex &&
++                (firstVisibleIndex === 0 ||
++                    recyclerViewManager.getDataKey(firstVisibleIndex) === previousOldestItemKey.current)) {
++                firstVisibleIndex += 1;
++            }
+             if (firstVisibleIndex !== undefined && firstVisibleIndex >= 0) {
+                 firstVisibleItemKey.current =
+                     recyclerViewManager.getDataKey(firstVisibleIndex);
+@@ -91,6 +110,16 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+             currentDataLength > 0 &&
+             recyclerViewManager.shouldMaintainVisibleContentPosition()) {
+             const hasDataChanged = currentDataLength !== lastDataLengthRef.current;
++            const oldestKey = recyclerViewManager.getDataKey(0);
++            const position = recyclerViewManager.props.maintainVisibleContentPosition;
++            const leadingOffset = position ? position.getItemLeadingOffset : undefined;
++            if (oldestItemKey.current !== undefined && oldestKey !== oldestItemKey.current) {
++                previousOldestItemKey.current = oldestItemKey.current;
++                regroupedItem.current = oldestItemLeading.current === undefined
++                    ? undefined
++                    : { key: oldestItemKey.current, leading: oldestItemLeading.current };
++            }
++            oldestItemKey.current = oldestKey;
+             // If we have a tracked first visible item, maintain its position
+             if (firstVisibleItemKey.current) {
+                 // Try engaged indices first (fast O(n) over rendered items), then
+@@ -113,16 +142,28 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+                 if (currentIndexOfFirstVisibleItem !== undefined &&
+                     currentIndexOfFirstVisibleItem >= 0) {
+                     // Calculate the difference in position and apply the offset
+-                    const diff = horizontal
++                    let diff = horizontal
+                         ? recyclerViewManager.getLayout(currentIndexOfFirstVisibleItem).x -
+                             firstVisibleItemLayout.current.x
+                         : recyclerViewManager.getLayout(currentIndexOfFirstVisibleItem).y -
+                             firstVisibleItemLayout.current.y;
++                    // When the anchor is the row that lost its date line and
++                    // byline, its top edge stayed put while its text moved up
++                    // by their height: hold the text instead.
++                    const regrouped = regroupedItem.current;
++                    if (!horizontal && regrouped && regrouped.key === firstVisibleItemKey.current) {
++                        const leading = leadingOffset ? leadingOffset(regrouped.key) : undefined;
++                        if (leading !== undefined && leading !== regrouped.leading) {
++                            diff += leading - regrouped.leading;
++                            regroupedItem.current = undefined;
++                        }
++                    }
+                     firstVisibleItemLayout.current = {
+                         ...recyclerViewManager.getLayout(currentIndexOfFirstVisibleItem),
                      };
                      if (diff !== 0 &&
                          !pauseOffsetCorrection.current &&
@@ -300,7 +396,23 @@ index 08724d1..4c6c9ee 100644
                          !recyclerViewManager.animationOptimizationsEnabled) {
                          // console.log("diff", diff, firstVisibleItemKey.current);
                          if (PlatformConfig.supportsOffsetCorrection) {
-@@ -162,6 +163,39 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -144,6 +185,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+                         if (hasDataChanged) {
+                             updateScrollOffsetWithCallback(recyclerViewManager.getAbsoluteLastScrollOffset() + diff, () => { });
+                             recyclerViewManager.ignoreScrollEvents = true;
++                            recyclerViewManager.offsetCorrectionAnchorHeldUntil = Date.now() + 1000;
+                             setTimeout(() => {
+                                 recyclerViewManager.ignoreScrollEvents = false;
+                             }, 100);
+@@ -151,6 +193,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+                     }
+                 }
+             }
++            oldestItemLeading.current = leadingOffset ? leadingOffset(oldestKey) : undefined;
+             computeFirstVisibleIndexForOffsetCorrection();
+         }
+         lastDataLengthRef.current = recyclerViewManager.getDataLength();
+@@ -162,6 +205,39 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
          updateScrollOffsetWithCallback,
          computeFirstVisibleIndexForOffsetCorrection,
      ]);
@@ -340,7 +452,7 @@ index 08724d1..4c6c9ee 100644
      const handlerMethods = useMemo(() => {
          return {
              get props() {
-@@ -171,29 +205,9 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -171,29 +247,9 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
               * Scrolls the list to a specific offset position.
               * Handles RTL layouts and first item offset adjustments.
               */
@@ -373,7 +485,7 @@ index 08724d1..4c6c9ee 100644
              },
              clearLayoutCacheOnUpdate: () => {
                  recyclerViewManager.markLayoutManagerDirty();
-@@ -225,8 +239,11 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -225,8 +281,11 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
                          });
                      }
                  }
@@ -385,7 +497,7 @@ index 08724d1..4c6c9ee 100644
                      (_a = scrollViewRef.current) === null || _a === void 0 ? void 0 : _a.scrollToEnd({ animated });
                  }, 0);
              },
-@@ -250,6 +267,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -250,6 +309,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
                      if (scrollViewRef.current &&
                          index >= 0 &&
                          index < recyclerViewManager.getDataLength()) {
@@ -393,7 +505,7 @@ index 08724d1..4c6c9ee 100644
                          // Pause the scroll offset adjustments
                          pauseOffsetCorrection.current = true;
                          recyclerViewManager.setOffsetProjectionEnabled(false);
-@@ -365,14 +383,14 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -365,14 +425,14 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
                              if (animated) {
                                  // For animated scrolls, first jump to the start position
                                  // We don't need to add firstItemOffset here as it's already added
@@ -410,7 +522,7 @@ index 08724d1..4c6c9ee 100644
                                  offset: finalOffset,
                                  animated,
                                  skipFirstItemOffset: true,
-@@ -414,6 +432,8 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -414,6 +474,8 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
                  }
              },
              // Utility methods for measuring header height / top padding
@@ -419,7 +531,7 @@ index 08724d1..4c6c9ee 100644
              getFirstItemOffset: () => {
                  return recyclerViewManager.firstItemOffset;
              },
-@@ -457,12 +477,38 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -457,12 +519,38 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
          setTimeout,
          isUnmounted,
          updateScrollOffsetWithCallback,
@@ -458,7 +570,7 @@ index 08724d1..4c6c9ee 100644
          if (initialScrollIndex >= 0 &&
              initialScrollIndex < dataLength &&
              !recyclerViewManager.isInitialScrollComplete &&
-@@ -478,20 +524,20 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -478,20 +566,20 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
                  ? recyclerViewManager.getLayout(initialScrollIndex).x + additionalOffset
                  : recyclerViewManager.getLayout(initialScrollIndex).y +
                      additionalOffset;
@@ -482,7 +594,7 @@ index 08724d1..4c6c9ee 100644
      // Expose imperative methods through the ref
      useImperativeHandle(ref, () => {
          const imperativeApi = { ...scrollViewRef.current, ...handlerMethods };
-@@ -510,6 +556,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+@@ -510,6 +598,7 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
          applyOffsetCorrection,
          computeFirstVisibleIndexForOffsetCorrection,
          applyInitialScrollIndex,
@@ -491,7 +603,7 @@ index 08724d1..4c6c9ee 100644
      };
  }
 diff --git a/node_modules/@shopify/flash-list/src/FlashListProps.ts b/node_modules/@shopify/flash-list/src/FlashListProps.ts
-index 1dba06c..135e3bc 100644
+index 1dba06c..df580c0 100644
 --- a/node_modules/@shopify/flash-list/src/FlashListProps.ts
 +++ b/node_modules/@shopify/flash-list/src/FlashListProps.ts
 @@ -397,6 +397,11 @@ export interface FlashListProps<TItem>
@@ -506,6 +618,19 @@ index 1dba06c..135e3bc 100644
      /**
       * Scroll with animation whenever `autoscrollToBottom` is triggered. Default is `true`.
       * Default is true.
+@@ -406,6 +411,12 @@ export interface FlashListProps<TItem>
+      * If true, initial render will start from the bottom of the list, useful for chat-like interfaces when there are only few messages
+      */
+     startRenderingFromBottom?: boolean;
++    /**
++     * Where a row's text starts inside it, by key. When the oldest row loses
++     * content above its text (a date line, a byline) as older rows are
++     * prepended, the correction holds that text instead of the row's top.
++     */
++    getItemLeadingOffset?: (key: string) => number | undefined;
+   };
+ 
+   /**
 diff --git a/node_modules/@shopify/flash-list/src/FlashListRef.ts b/node_modules/@shopify/flash-list/src/FlashListRef.ts
 index 07bac2a..2c98deb 100644
 --- a/node_modules/@shopify/flash-list/src/FlashListRef.ts
@@ -522,7 +647,7 @@ index 07bac2a..2c98deb 100644
    /**
     * Returns the current viewport dimensions.
 diff --git a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx
-index 3c25e7e..447f0f2 100644
+index 3c25e7e..38c8d71 100644
 --- a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx
 +++ b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerView.tsx
 @@ -140,6 +140,7 @@ const RecyclerViewComponent = <T,>(
@@ -533,12 +658,13 @@ index 3c25e7e..447f0f2 100644
      handlerMethods,
    } = useRecyclerViewController(
      recyclerViewManager,
-@@ -483,6 +484,28 @@ const RecyclerViewComponent = <T,>(
+@@ -483,6 +484,29 @@ const RecyclerViewComponent = <T,>(
      return onScrollHandler;
    }, [onScrollHandler, scrollY, stickyHeaders, stickyHeaderUseNativeDriver]);
  
 +  const onScrollBeginDragHandler = useCallback(
 +    (event: any) => {
++      recyclerViewManager.offsetCorrectionAnchorHeldUntil = 0;
 +      cancelTailLanding();
 +      recyclerViewManager.props.onScrollBeginDrag?.(event);
 +    },
@@ -562,7 +688,7 @@ index 3c25e7e..447f0f2 100644
    const shouldMaintainVisibleContentPosition =
      recyclerViewManager.shouldMaintainVisibleContentPosition();
  
-@@ -496,10 +519,6 @@ const RecyclerViewComponent = <T,>(
+@@ -496,10 +520,6 @@ const RecyclerViewComponent = <T,>(
      return undefined;
    }, [maintainVisibleContentPosition, shouldMaintainVisibleContentPosition]);
  
@@ -573,7 +699,7 @@ index 3c25e7e..447f0f2 100644
    // Create view for measuring bounded size
    const viewToMeasureBoundedSize = useMemo(() => {
      return (
-@@ -568,6 +587,7 @@ const RecyclerViewComponent = <T,>(
+@@ -568,6 +588,7 @@ const RecyclerViewComponent = <T,>(
            horizontal={horizontal}
            ref={scrollViewRef}
            onScroll={animatedEvent}
@@ -581,7 +707,7 @@ index 3c25e7e..447f0f2 100644
            maintainVisibleContentPosition={
              maintainVisibleContentPositionInternal
            }
-@@ -587,25 +607,7 @@ const RecyclerViewComponent = <T,>(
+@@ -587,25 +608,7 @@ const RecyclerViewComponent = <T,>(
              horizontal={horizontal}
              renderStack={recyclerViewManager.getRenderStack()}
              getLayout={(index) => recyclerViewManager.getLayout(index)}
@@ -609,11 +735,16 @@ index 3c25e7e..447f0f2 100644
              onSizeChanged={validateItemSize}
              renderItem={renderItem}
 diff --git a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts
-index 41704d0..e3e087f 100644
+index 41704d0..b1ee013 100644
 --- a/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts
 +++ b/node_modules/@shopify/flash-list/src/recyclerview/RecyclerViewManager.ts
-@@ -40,6 +40,8 @@ export class RecyclerViewManager<T> {
+@@ -38,8 +38,13 @@ export class RecyclerViewManager<T> {
+ 
+   public firstItemOffset = 0;
    public ignoreScrollEvents = false;
++  // After a prepend, rows near the reader still have estimated layouts, so
++  // the visible range is unreliable; keep the anchor until the reader scrolls.
++  public offsetCorrectionAnchorHeldUntil = 0;
    public isFirstPaintOnUiComplete = false;
    public isInitialScrollComplete = false;
 +  public isTailLandingActive = false;
@@ -621,7 +752,7 @@ index 41704d0..e3e087f 100644
  
    public get animationOptimizationsEnabled() {
      return this._animationOptimizationsEnabled;
-@@ -73,6 +75,7 @@ export class RecyclerViewManager<T> {
+@@ -73,6 +78,7 @@ export class RecyclerViewManager<T> {
      );
      this.itemViewabilityManager = new ViewabilityManager<T>(this as any);
      this.isInitialScrollComplete = this.getInitialScrollIndex() === undefined;
@@ -629,7 +760,7 @@ index 41704d0..e3e087f 100644
      this.checkPropsAndWarn();
    }
  
-@@ -101,6 +104,9 @@ export class RecyclerViewManager<T> {
+@@ -101,6 +107,9 @@ export class RecyclerViewManager<T> {
      this.initialDrawBatchSize =
        this.propsRef.overrideProps?.initialDrawBatchSize ??
        this.initialDrawBatchSize;
@@ -639,7 +770,7 @@ index 41704d0..e3e087f 100644
    }
  
    /**
-@@ -157,6 +163,40 @@ export class RecyclerViewManager<T> {
+@@ -157,6 +166,40 @@ export class RecyclerViewManager<T> {
      return this.layoutManager?.isInLastRow(index) ?? false;
    }
  
@@ -680,7 +811,7 @@ index 41704d0..e3e087f 100644
    // Doesn't include header / foot etc
    getChildContainerDimensions() {
      if (!this.layoutManager) {
-@@ -190,7 +230,8 @@ export class RecyclerViewManager<T> {
+@@ -190,7 +233,8 @@ export class RecyclerViewManager<T> {
          (this.propsRef.horizontal
            ? this.getWindowSize().width
            : this.getWindowSize().height) +
@@ -690,7 +821,7 @@ index 41704d0..e3e087f 100644
      );
    }
  
-@@ -386,12 +427,16 @@ export class RecyclerViewManager<T> {
+@@ -386,12 +430,16 @@ export class RecyclerViewManager<T> {
        // the target item's position. Reading before recompute would capture a
        // stale offset, causing the wrong items to be rendered.
        this.layoutManager.recomputeLayouts(0, initialScrollIndex);
@@ -771,10 +902,107 @@ index dd0f21f..92c5b08 100644
            recyclerViewManager.props.maintainVisibleContentPosition
              ?.animateAutoScrollToBottom ?? true;
 diff --git a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx
-index 3689830..e221065 100644
+index 3689830..cee8152 100644
 --- a/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx
 +++ b/node_modules/@shopify/flash-list/src/recyclerview/hooks/useRecyclerViewController.tsx
-@@ -178,6 +178,7 @@ export function useRecyclerViewController<T>(
+@@ -57,6 +57,17 @@ export function useRecyclerViewController<T>(
+   // Track the first visible item for maintaining scroll position
+   const firstVisibleItemKey = useRef<string | undefined>(undefined);
+   const firstVisibleItemLayout = useRef<RVLayout | undefined>(undefined);
++  // The oldest loaded row loses its date line and byline when older rows are
++  // prepended above it, so it changes at its own top, which its top edge
++  // cannot hold. Anchor on the row after it, before and after that prepend.
++  const oldestItemKey = useRef<string | undefined>(undefined);
++  const previousOldestItemKey = useRef<string | undefined>(undefined);
++  // Where the oldest row's text started at the last pass, and the row that
++  // stopped being the oldest with where its text started before.
++  const oldestItemLeading = useRef<number | undefined>(undefined);
++  const regroupedItem = useRef<{ key: string; leading: number } | undefined>(
++    undefined
++  );
+ 
+   // Queue to store callbacks that should be executed after scroll offset updates
+   const pendingScrollCallbacks = useRef<(() => void)[]>([]);
+@@ -97,10 +108,22 @@ export function useRecyclerViewController<T>(
+       recyclerViewManager.shouldMaintainVisibleContentPosition()
+     ) {
+       // Update the tracked first visible item
+-      const firstVisibleIndex = Math.max(
+-        0,
+-        recyclerViewManager.computeVisibleIndices().startIndex
+-      );
++      if (
++        firstVisibleItemKey.current &&
++        Date.now() < recyclerViewManager.offsetCorrectionAnchorHeldUntil
++      ) {
++        return;
++      }
++      const visibleIndices = recyclerViewManager.computeVisibleIndices();
++      let firstVisibleIndex = Math.max(0, visibleIndices.startIndex);
++      if (
++        visibleIndices.endIndex > firstVisibleIndex &&
++        (firstVisibleIndex === 0 ||
++          recyclerViewManager.getDataKey(firstVisibleIndex) ===
++            previousOldestItemKey.current)
++      ) {
++        firstVisibleIndex += 1;
++      }
+       if (firstVisibleIndex !== undefined && firstVisibleIndex >= 0) {
+         firstVisibleItemKey.current =
+           recyclerViewManager.getDataKey(firstVisibleIndex);
+@@ -134,6 +157,24 @@ export function useRecyclerViewController<T>(
+       recyclerViewManager.shouldMaintainVisibleContentPosition()
+     ) {
+       const hasDataChanged = currentDataLength !== lastDataLengthRef.current;
++      const oldestKey = recyclerViewManager.getDataKey(0);
++      const leadingOffset =
++        recyclerViewManager.props.maintainVisibleContentPosition
++          ?.getItemLeadingOffset;
++      if (
++        oldestItemKey.current !== undefined &&
++        oldestKey !== oldestItemKey.current
++      ) {
++        previousOldestItemKey.current = oldestItemKey.current;
++        regroupedItem.current =
++          oldestItemLeading.current === undefined
++            ? undefined
++            : {
++                key: oldestItemKey.current,
++                leading: oldestItemLeading.current,
++              };
++      }
++      oldestItemKey.current = oldestKey;
+       // If we have a tracked first visible item, maintain its position
+       if (firstVisibleItemKey.current) {
+         // Try engaged indices first (fast O(n) over rendered items), then
+@@ -167,17 +208,33 @@ export function useRecyclerViewController<T>(
+           currentIndexOfFirstVisibleItem >= 0
+         ) {
+           // Calculate the difference in position and apply the offset
+-          const diff = horizontal
++          let diff = horizontal
+             ? recyclerViewManager.getLayout(currentIndexOfFirstVisibleItem).x -
+               firstVisibleItemLayout.current!.x
+             : recyclerViewManager.getLayout(currentIndexOfFirstVisibleItem).y -
+               firstVisibleItemLayout.current!.y;
++          // When the anchor is the row that lost its date line and byline,
++          // its top edge stayed put while its text moved up by their height:
++          // hold the text instead.
++          const regrouped = regroupedItem.current;
++          if (
++            !horizontal &&
++            regrouped &&
++            regrouped.key === firstVisibleItemKey.current
++          ) {
++            const leading = leadingOffset?.(regrouped.key);
++            if (leading !== undefined && leading !== regrouped.leading) {
++              diff += leading - regrouped.leading;
++              regroupedItem.current = undefined;
++            }
++          }
+           firstVisibleItemLayout.current = {
+             ...recyclerViewManager.getLayout(currentIndexOfFirstVisibleItem),
+           };
            if (
              diff !== 0 &&
              !pauseOffsetCorrection.current &&
@@ -782,7 +1010,24 @@ index 3689830..e221065 100644
              !recyclerViewManager.animationOptimizationsEnabled
            ) {
              // console.log("diff", diff, firstVisibleItemKey.current);
-@@ -222,6 +223,53 @@ export function useRecyclerViewController<T>(
+@@ -202,6 +259,8 @@ export function useRecyclerViewController<T>(
+                 () => {}
+               );
+               recyclerViewManager.ignoreScrollEvents = true;
++              recyclerViewManager.offsetCorrectionAnchorHeldUntil =
++                Date.now() + 1000;
+               setTimeout(() => {
+                 recyclerViewManager.ignoreScrollEvents = false;
+               }, 100);
+@@ -210,6 +269,7 @@ export function useRecyclerViewController<T>(
+         }
+       }
+ 
++      oldestItemLeading.current = leadingOffset?.(oldestKey);
+       computeFirstVisibleIndexForOffsetCorrection();
+     }
+     lastDataLengthRef.current = recyclerViewManager.getDataLength();
+@@ -222,6 +282,53 @@ export function useRecyclerViewController<T>(
      computeFirstVisibleIndexForOffsetCorrection,
    ]);
  
@@ -836,7 +1081,7 @@ index 3689830..e221065 100644
    const handlerMethods: FlashListRef<T> = useMemo(() => {
      return {
        get props() {
-@@ -231,39 +279,9 @@ export function useRecyclerViewController<T>(
+@@ -231,39 +338,9 @@ export function useRecyclerViewController<T>(
         * Scrolls the list to a specific offset position.
         * Handles RTL layouts and first item offset adjustments.
         */
@@ -879,7 +1124,7 @@ index 3689830..e221065 100644
        },
        clearLayoutCacheOnUpdate: () => {
          recyclerViewManager.markLayoutManagerDirty();
-@@ -297,7 +315,9 @@ export function useRecyclerViewController<T>(
+@@ -297,7 +374,9 @@ export function useRecyclerViewController<T>(
              });
            }
          }
@@ -889,7 +1134,7 @@ index 3689830..e221065 100644
            scrollViewRef.current?.scrollToEnd({ animated });
          }, 0);
        },
-@@ -330,6 +350,7 @@ export function useRecyclerViewController<T>(
+@@ -330,6 +409,7 @@ export function useRecyclerViewController<T>(
              index >= 0 &&
              index < recyclerViewManager.getDataLength()
            ) {
@@ -897,7 +1142,7 @@ index 3689830..e221065 100644
              // Pause the scroll offset adjustments
              pauseOffsetCorrection.current = true;
              recyclerViewManager.setOffsetProjectionEnabled(false);
-@@ -466,7 +487,7 @@ export function useRecyclerViewController<T>(
+@@ -466,7 +546,7 @@ export function useRecyclerViewController<T>(
                if (animated) {
                  // For animated scrolls, first jump to the start position
                  // We don't need to add firstItemOffset here as it's already added
@@ -906,7 +1151,7 @@ index 3689830..e221065 100644
                    offset: startScrollOffset,
                    animated: false,
                    skipFirstItemOffset: true,
-@@ -474,7 +495,7 @@ export function useRecyclerViewController<T>(
+@@ -474,7 +554,7 @@ export function useRecyclerViewController<T>(
                }
  
                // Perform the final scroll to the target position
@@ -915,7 +1160,7 @@ index 3689830..e221065 100644
                  offset: finalOffset,
                  animated,
                  skipFirstItemOffset: true,
-@@ -527,6 +548,8 @@ export function useRecyclerViewController<T>(
+@@ -527,6 +607,8 @@ export function useRecyclerViewController<T>(
        },
  
        // Utility methods for measuring header height / top padding
@@ -924,7 +1169,7 @@ index 3689830..e221065 100644
        getFirstItemOffset: () => {
          return recyclerViewManager.firstItemOffset;
        },
-@@ -570,6 +593,8 @@ export function useRecyclerViewController<T>(
+@@ -570,6 +652,8 @@ export function useRecyclerViewController<T>(
      setTimeout,
      isUnmounted,
      updateScrollOffsetWithCallback,
@@ -933,7 +1178,7 @@ index 3689830..e221065 100644
    ]);
  
    const applyInitialScrollIndex = useCallback(() => {
-@@ -579,6 +604,36 @@ export function useRecyclerViewController<T>(
+@@ -579,6 +663,36 @@ export function useRecyclerViewController<T>(
      const initialScrollIndex =
        recyclerViewManager.getInitialScrollIndex() ?? -1;
      const dataLength = data?.length ?? 0;
@@ -970,7 +1215,7 @@ index 3689830..e221065 100644
      if (
        initialScrollIndex >= 0 &&
        initialScrollIndex < dataLength &&
-@@ -598,21 +653,21 @@ export function useRecyclerViewController<T>(
+@@ -598,21 +712,21 @@ export function useRecyclerViewController<T>(
          ? recyclerViewManager.getLayout(initialScrollIndex).x + additionalOffset
          : recyclerViewManager.getLayout(initialScrollIndex).y +
            additionalOffset;
@@ -995,7 +1240,7 @@ index 3689830..e221065 100644
  
    // Expose imperative methods through the ref
    useImperativeHandle(
-@@ -637,6 +692,7 @@ export function useRecyclerViewController<T>(
+@@ -637,6 +751,7 @@ export function useRecyclerViewController<T>(
      applyOffsetCorrection,
      computeFirstVisibleIndexForOffsetCorrection,
      applyInitialScrollIndex,

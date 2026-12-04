@@ -256,7 +256,7 @@
     "components/buzz/Ledger-ledger-steer.tsx": [
       "LedgerDayCaption",
       "LedgerGhostLine",
-      "LedgerHistoryLine",
+      "LedgerHistoryPill",
       "LedgerRoomUpdate",
       "LedgerSteer",
       "LedgerSystemLine",
@@ -272,7 +272,7 @@
       "LedgerEntry",
       "LedgerEntryFrame",
       "LedgerGhostLine",
-      "LedgerHistoryLine",
+      "LedgerHistoryPill",
       "LedgerRoomUpdate",
       "LedgerSteer",
       "LedgerSystemLine",
@@ -1000,7 +1000,7 @@
     ],
     "ui/screens/transcript/TranscriptMarkers.tsx": [
       "DayCaption",
-      "HistoryLine"
+      "HistoryPill"
     ],
     "ui/screens/viewers/BrowserChrome.tsx": [
       "BrowserCard",

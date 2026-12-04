@@ -59,7 +59,7 @@ vi.mock('@/ui/screens/thread/ThreadHeader', () => ({ ThreadTitleBlock: () => nul
 vi.mock('@/ui/screens/thread/useTitleBlockVisibility', () => ({
   useTitleBlockVisibility: () => ({ collapsed: false, expand: () => {}, barRef: { current: null }, onBarLayout: () => {} }),
 }));
-vi.mock('@/components/buzz/Ledger', () => ({ LedgerHistoryLine: () => null }));
+vi.mock('@/components/buzz/Ledger', () => ({ LedgerHistoryPill: () => null }));
 vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({ TranscriptLine: () => null }));
 vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCard: () => null }));
 vi.mock('../app/(app)/beeline/chat/chat-surface-values', () => ({

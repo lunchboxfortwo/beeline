@@ -11,6 +11,7 @@ import type { TranscriptLanding } from './transcript-landing';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
 import { TranscriptRowIdentity } from './transcript-row-identity';
+import { TranscriptRowCellProvider, transcriptRowLeadingOffset, useTranscriptRowCell } from './transcript-row-lead';
 import { hasCardBody, isPillMessage } from './transcript-pills';
 
 /** Coarse immutable recycling buckets for FlashList cell reuse. */
@@ -54,8 +55,11 @@ export const TranscriptCell = memo(function TranscriptCell({ store, rowId, rende
   store: RoomTranscriptStore; rowId: string; renderItem: RenderItemFn;
 }) {
   const row = useStore(store, state => state.rowsById.get(rowId));
+  const cell = useTranscriptRowCell(rowId);
   return row ? <TranscriptRowIdentity.Provider value={rowId}>
-    {renderItem({ item: row })}
+    <TranscriptRowCellProvider value={cell}>
+      <YStack ref={cell.setCell as never} collapsable={false}>{renderItem({ item: row })}</YStack>
+    </TranscriptRowCellProvider>
   </TranscriptRowIdentity.Provider> : null;
 });
 
@@ -174,6 +178,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       },
       get autoscrollBottomInset() { return inset.current; },
       animateAutoScrollToBottom: false,
+      getItemLeadingOffset: transcriptRowLeadingOffset,
     }}
     {...(Platform.OS !== 'web' && {
       renderScrollComponent: KeyboardChatScrollView,
