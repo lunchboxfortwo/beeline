@@ -1,6 +1,14 @@
 import { formatMessageTarget, parseAgentAddress, type ToolIdentityLookup } from './tool-identity-lookup';
 import type { ToolSheetBody } from './tool-output-format';
-import { unwrapMcpOutputObject } from './tool-call-classify';
+import { extractMcpReceipt, unwrapMcpOutputObject } from './tool-call-classify';
+
+export function extractSavedMessageReceipt(sources: readonly string[], lookup?: ToolIdentityLookup): string | undefined {
+  for (const source of sources) {
+    const receipt = extractMcpReceipt(source, lookup);
+    if (receipt) return receipt;
+  }
+  return undefined;
+}
 
 export function hasSavedMessageDelivery(sources: readonly string[]): boolean {
   return sources.some(source => {

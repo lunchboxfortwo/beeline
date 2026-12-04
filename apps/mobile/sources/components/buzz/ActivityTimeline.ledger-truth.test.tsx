@@ -322,9 +322,14 @@ describe('Reproduction tool-ledger-32233', () => {
     { receipt: undefined, queued: true },
     { receipt: 'Queued for review', queued: true },
     { receipt: undefined, queued: false },
-  ])('Reproduction R2: shows the saved handoff byline ($receipt, queued: $queued)', ({ receipt, queued }) => {
+    { receipt: 'Queued for review', queued: true, blockOnly: true },
+    { receipt: 'Queued for review in #helper-index-flake', queued: true, blockOnly: true, redactPlace: true },
+  ])('Reproduction R3: shows the saved handoff byline ($receipt, queued: $queued, block only: $blockOnly)', ({ receipt, queued, blockOnly, redactPlace }) => {
     const crayonHex = '784c9656dbf5b4ca97f1ffc471981766a88e86ae2c965df213c6bbe1421146f4';
     const threadUuid = 'b71a2a24-3d77-4b74-abb9-d6584d6fa119';
+    const savedReceipt = redactPlace ? receipt?.replace('#helper-index-flake', threadUuid) : receipt;
+    const result = JSON.stringify({ queued, receipt: savedReceipt });
+    const receiptInOutput = receipt && !blockOnly;
     const renderer = render(
       <TurnStepsLine
         lookup={{
@@ -354,20 +359,20 @@ describe('Reproduction tool-ledger-32233', () => {
               address: `${crayonHex}@${threadUuid}`,
               text: 'Write the read-only snapshot to its own file before pushing for Speedy.',
             }),
-            output: JSON.stringify({ queued, receipt }),
+            ...(blockOnly ? { blocks: [{ kind: 'json', text: result }] } : { output: result }),
           },
         ]}
       />,
     );
     const trigger = renderer.root.findByProps({ testID: 'tool-run-group-handoff-1' });
-    expect(trigger.props.accessibilityLabel).toBe(receipt ? 'Sent message, open steps' : 'Sent to @crayon, open steps');
+    expect(trigger.props.accessibilityLabel).toBe(receiptInOutput ? 'Sent message, open steps' : 'Sent to @crayon, open steps');
     expect(renderedText(renderer)).not.toContain('784c96');
     expect(renderedText(renderer)).not.toContain('b71a2a24');
 
     expandRun(renderer, 'handoff-1');
     const openText = renderedText(renderer);
-    expect(openText).toContain(receipt ?? '@crayon');
-    if (!receipt) expect(openText).toContain('#helper-index-flake');
+    expect(openText).toContain(receiptInOutput ? receipt : '@crayon');
+    if (!receiptInOutput) expect(openText).toContain('#helper-index-flake');
     expect(openText).not.toContain('784c96');
     // Zero accent color tokens on row verbs or @handles
     const handoffColors = renderer.root
@@ -384,12 +389,13 @@ describe('Reproduction tool-ledger-32233', () => {
     act(() => rowPress.props.onPress());
     const card = renderer.root.findByProps({ testID: 'tool-output-sent-message' });
     expect(card).toBeTruthy();
-    if (receipt) {
+    if (receiptInOutput) {
       expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.children).toBe('Sent message to @crayon');
     }
     const status = receipt ?? (queued ? 'Sent' : undefined);
     expect(card.findAllByType('Text').map((node: any) => node.props.children))
       .toContain(status ? `Ruby to Crayon · ${status}` : 'Ruby to Crayon');
+    expect(renderedText(renderer)).not.toContain(threadUuid);
     expect(renderedText(renderer)).toContain('Write the read-only snapshot to its own file');
   });
 

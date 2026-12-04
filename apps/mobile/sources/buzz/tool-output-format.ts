@@ -7,7 +7,7 @@ import {
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
 import { emptyCaptureOptions, withCaptureGap } from './tool-capture-gaps';
 import { extractJsonProseBlock, jsonToSheetBlock } from './tool-output-json';
-import { formatSentMessage, hasSavedMessageDelivery } from './tool-output-message';
+import { extractSavedMessageReceipt, formatSentMessage, hasSavedMessageDelivery } from './tool-output-message';
 import {
   parseCodeReadBlock,
   parseUnifiedDiffFile,
@@ -411,7 +411,8 @@ export function buildToolSheetPresentation(params: {
 
   const message = formatSentMessage(inputObj, title, params.lookup);
   if (message) {
-    const messageStatus = shownReceipt ?? (params.outcome === 'success' &&
+    const receipt = shownReceipt ?? extractSavedMessageReceipt(savedBlockText, params.lookup);
+    const messageStatus = receipt ?? (params.outcome === 'success' &&
       hasSavedMessageDelivery([cleanedSource, ...savedBlockText]) ? 'Sent' : undefined);
     return finalize({
       titleOverride: message.title,
