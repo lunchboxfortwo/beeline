@@ -1,6 +1,5 @@
-// Both Mac helpers build on GitHub-hosted macOS runners (macos-15 for ARM,
-// macos-15-intel for Intel). The macOS desktop workflow prefers donymac and
-// falls back to GitHub-hosted macOS. It signs and notarizes the installers. One
+// The ARM Mac helper and desktop builds prefer donymac with a GitHub-hosted
+// fallback. The Intel helper builds on GitHub-hosted macos-15-intel. One
 // squire release leg dispatches each workflow once, waits for it and downloads
 // its artifacts. The runs build only; publication stays on squire.
 import { randomUUID } from 'node:crypto';

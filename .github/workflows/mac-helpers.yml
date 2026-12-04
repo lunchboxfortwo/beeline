@@ -19,29 +19,72 @@ on:
         description: Unique dispatch id, so the release finds this run
         type: string
         required: true
+      worker:
+        description: Runner for an individual attempt dispatched by the delivery job
+        type: choice
+        options: [delivery, donymac, hosted]
+        default: delivery
 env:
   BEELINE_HELPER_SENTRY_DSN: ${{ vars.BEELINE_HELPER_SENTRY_DSN }}
 permissions:
   contents: read
 jobs:
+  select_mac_runner:
+    if: github.repository == 'lunchboxfortwo/beeline' && inputs.worker == 'delivery'
+    uses: ./.github/workflows/select-desktop-mac-runner.yml
+    secrets:
+      BEELINE_GITHUB_APP_ID: ${{ secrets.BEELINE_GITHUB_APP_ID }}
+      BEELINE_GITHUB_APP_PRIVATE_KEY: ${{ secrets.BEELINE_GITHUB_APP_PRIVATE_KEY }}
+  deliver_arm64:
+    name: HELPER BUILD (darwin-arm64)
+    needs: select_mac_runner
+    if: ${{ !cancelled() && inputs.worker == 'delivery' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select a completed ARM Mac helper build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFERRED_RUNNER: ${{ needs.select_mac_runner.outputs.runner }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: exec node packages/scripts/mac-helper-delivery.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run_id }}
+          name: ${{ steps.build.outputs.artifact }}
+          path: ${{ runner.temp }}/helper-delivery
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.artifact }}
+          path: ${{ runner.temp }}/helper-delivery/
+          if-no-files-found: error
+          retention-days: 1
   helper_macos:
     name: HELPER BUILD (${{ matrix.platform }})
+    if: inputs.worker == 'delivery' || inputs.worker == 'hosted' || (inputs.worker == 'donymac' && github.repository == 'lunchboxfortwo/beeline')
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: darwin-arm64
-            machine_arch: arm64
-            runs_on: macos-15
-          - platform: darwin-x64
-            machine_arch: x86_64
-            runs_on: macos-15-intel
+          - platform: ${{ inputs.worker == 'delivery' && 'darwin-x64' || 'darwin-arm64' }}
+            machine_arch: ${{ inputs.worker == 'delivery' && 'x86_64' || 'arm64' }}
+            runs_on: ${{ fromJSON(inputs.worker == 'delivery' && '["macos-15-intel"]' || inputs.worker == 'donymac' && '["self-hosted","macOS","ARM64","donymac"]' || '["macos-15"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_sha }}
+          clean: true
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
