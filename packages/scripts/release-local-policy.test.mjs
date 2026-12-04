@@ -10,11 +10,13 @@ import { parse } from 'yaml';
 import { dryRun, localHooks } from './release-local.mjs';
 import { LocalActions } from './release-local-actions.mjs';
 import { LocalDelivery, writeToolAdapters } from './release-local-delivery.mjs';
+import { condition, render } from './release-local-expressions.mjs';
 import { localToolPlan } from './release-local-tools.mjs';
 import { droppedChecks, localWorkflow, quickChecks, releasePlan } from './release-local-policy.mjs';
 import { Processes } from './release-local-process.mjs';
 import { githubMacDesktop, githubMacHelpers } from './release-local-mac-github.mjs';
 import { deliverMacDesktop, MAC_BUILD_JOB, MAC_DELIVERY_JOB, MAC_DELIVERY_STEP } from './mac-desktop-delivery.mjs';
+import { deliverMacHelper } from './mac-helper-delivery.mjs';
 import { DesktopBuild } from './release-local-desktop.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -317,23 +319,67 @@ test('delivery setup failures retain an inspectable redacted job record', async 
 });
 
 test('the dispatched Mac workflow builds exactly what unified-release helper_macos builds, minus its carry', () => {
-  assert.equal(read('mac-helpers.yml').env.BEELINE_HELPER_SENTRY_DSN, read('unified-release.yml').env.BEELINE_HELPER_SENTRY_DSN);
-  assert.equal(read('mac-helpers.yml').env.BEELINE_HELPER_SENTRY_DSN, '${{ vars.BEELINE_HELPER_SENTRY_DSN }}');
-  const hosted = read('unified-release.yml').jobs.helper_macos, github = read('mac-helpers.yml').jobs.helper_macos;
-  assert.deepEqual(github.strategy, hosted.strategy);
+  const unified = read('unified-release.yml'), helpers = read('mac-helpers.yml');
+  assert.equal(helpers.env.BEELINE_HELPER_SENTRY_DSN, unified.env.BEELINE_HELPER_SENTRY_DSN);
+  assert.equal(helpers.env.BEELINE_HELPER_SENTRY_DSN, '${{ vars.BEELINE_HELPER_SENTRY_DSN }}');
+  const hosted = unified.jobs.helper_macos, github = helpers.jobs.helper_macos;
+  assert.equal(github.strategy['fail-fast'], hosted.strategy['fail-fast']);
   assert.equal(github['runs-on'], hosted['runs-on']);
   assert.equal(github.name, hosted.name);
-  // Drop the hosted-only shipped/carry steps and their conditions; everything else is identical.
+  assert.equal(github['timeout-minutes'], hosted['timeout-minutes']);
+  // Drop carry steps and conditions, and account for the hardened checkout.
   const unconditional = condition => condition?.replace(/steps\.shipped\.outputs\.shipped != 'true'( && )?/g, '')
     .replace(/( && )?steps\.carry_bundle\.outcome != 'success'/g, '').replace(/ && $/, '') || undefined;
   const expected = hosted.steps.filter(step => !['shipped', 'previous_bundle', 'carry_bundle'].includes(step.id)).map(step => {
     const copy = JSON.parse(JSON.stringify(step).replaceAll('needs.initialize.outputs.release_id', 'inputs.release_version }}-${{ inputs.release_sha')
       .replaceAll('needs.initialize.outputs.', 'inputs.'));
     if (unconditional(copy.if)) copy.if = unconditional(copy.if); else delete copy.if;
+    if (copy.uses === 'actions/checkout@v4') Object.assign(copy.with, { clean: true, 'persist-credentials': false });
     return copy;
   });
   assert.deepEqual(github.steps, expected);
-  assert.deepEqual(Object.keys(read('mac-helpers.yml').permissions), ['contents']);
+  assert.deepEqual(helpers.permissions, { contents: 'read' });
+  assert.equal(github.permissions, undefined);
+});
+
+test('Mac helper delivery keeps the Intel build on the outer run and gates donymac to Beeline', () => {
+  const workflow = read('mac-helpers.yml');
+  const { helper_macos: build, select_mac_runner: select, deliver_arm64: deliver } = workflow.jobs;
+  const worker = workflow.on.workflow_dispatch.inputs.worker;
+  assert.equal(worker.default, 'delivery');
+  assert.deepEqual(worker.options, ['delivery', 'donymac', 'hosted']);
+  assert.equal(select.uses, './.github/workflows/select-desktop-mac-runner.yml');
+  assert.deepEqual(select.secrets, {
+    BEELINE_GITHUB_APP_ID: '${{ secrets.BEELINE_GITHUB_APP_ID }}',
+    BEELINE_GITHUB_APP_PRIVATE_KEY: '${{ secrets.BEELINE_GITHUB_APP_PRIVATE_KEY }}',
+  });
+  for (const [worker, platform, machine_arch, runs_on] of [
+    ['delivery', 'darwin-x64', 'x86_64', ['macos-15-intel']],
+    ['donymac', 'darwin-arm64', 'arm64', ['self-hosted', 'macOS', 'ARM64', 'donymac']],
+    ['hosted', 'darwin-arm64', 'arm64', ['macos-15']],
+  ]) {
+    for (const repository of ['lunchboxfortwo/beeline', 'fixture/fork']) {
+      const context = { inputs: { worker }, github: { repository } };
+      const canonical = repository === 'lunchboxfortwo/beeline';
+      assert.equal(condition(select.if, context, { root }), canonical && worker === 'delivery');
+      assert.equal(condition(deliver.if, context, { root, success: canonical }), worker === 'delivery');
+      assert.equal(condition(deliver.if, context, { root, cancelled: true }), false);
+      assert.equal(condition(build.if, context, { root }), worker !== 'donymac' || canonical);
+      assert.deepEqual(render(build.strategy.matrix.include, context, { root }), [{ platform, machine_arch, runs_on }]);
+    }
+  }
+  assert.equal(deliver.name, 'HELPER BUILD (darwin-arm64)');
+  assert.equal(deliver.needs, 'select_mac_runner');
+  assert.deepEqual(deliver.permissions, { contents: 'read', actions: 'write' });
+  const route = deliver.steps.find(step => step.id === 'build');
+  assert.equal(route.run, 'exec node packages/scripts/mac-helper-delivery.mjs');
+  assert.equal(route.env.PREFERRED_RUNNER, '${{ needs.select_mac_runner.outputs.runner }}');
+  const download = deliver.steps.find(step => step.uses === 'actions/download-artifact@v4');
+  const upload = deliver.steps.find(step => step.uses === 'actions/upload-artifact@v4');
+  assert.equal(download.with['run-id'], '${{ steps.build.outputs.run_id }}');
+  assert.equal(download.with.name, '${{ steps.build.outputs.artifact }}');
+  assert.equal(upload.with.name, download.with.name);
+  assert.equal(upload.with.path, `${download.with.path}/`);
 });
 
 function fakeGithub({ conclusions = { 'darwin-arm64': 'success', 'darwin-x64': 'success' }, pending = 1, startup404 = false } = {}) {
@@ -661,6 +707,69 @@ test('Reproduction mac-desktop-assignment-gap: loss of donymac after selection s
       assert.deepEqual(workers, ['donymac', 'hosted']);
     }
   }
+});
+
+test('ARM Mac helper delivery selects a verified run or reports its failure', async t => {
+  const inputs = { release_sha: 'e'.repeat(40), release_version: 'v1.2.3-rc.1' };
+  const arm = { name: 'HELPER BUILD (darwin-arm64)', html_url: 'https://github.com/fixture/repo/actions/runs/1/job/1' };
+  for (const [state, expectedWorkers, expectedRun] of [
+    ['idle', ['donymac'], 1],
+    ['unavailable', ['hosted'], 1],
+    ['unclaimed', ['donymac', 'hosted'], 2],
+    ['failed before starting', ['donymac', 'hosted'], 2],
+    ['failed after starting', ['donymac'], undefined],
+    ['finished before cancellation', ['donymac'], 1],
+    ['aborted', ['donymac'], undefined],
+  ]) await t.test(state, async () => {
+    const workers = [], cancellations = [], abort = new AbortController();
+    let clock = 0;
+    const api = async (method, path, body, options) => {
+      if (method === 'POST' && path.endsWith('/dispatches')) {
+        assert.equal(path, 'repos/fixture/repo/actions/workflows/mac-helpers.yml/dispatches');
+        const worker = body.inputs.worker;
+        assert.deepEqual(body, { ref: 'main', return_run_details: true,
+          inputs: { ...inputs, worker, request_id: `delivery-parent-1-${worker}` } });
+        if (worker === 'hosted' && state === 'unclaimed') assert.equal(clock, 60_000);
+        workers.push(worker);
+        return { workflow_run_id: workers.length };
+      }
+      const id = Number(path.match(/\/runs\/(\d+)/)[1]);
+      if (method === 'POST') {
+        assert.match(path, /\/runs\/1\/cancel$/);
+        assert.deepEqual(options, { allowConflict: true, cleanup: true });
+        assert.equal(clock, state === 'aborted' ? 5_000 : 60_000);
+        cancellations.push(id);
+        return;
+      }
+      const hosted = workers[id - 1] === 'hosted';
+      const started = state === 'idle' || state === 'failed after starting';
+      let conclusion = null;
+      if (hosted || (state === 'idle' && clock >= 15_000) ||
+          (state === 'finished before cancellation' && cancellations.length)) conclusion = 'success';
+      if (!hosted && (state === 'failed before starting' || state === 'failed after starting')) conclusion = 'failure';
+      if (!hosted && state === 'unclaimed' && cancellations.length) conclusion = 'cancelled';
+      if (path.includes('/jobs?')) return { jobs: [
+        { name: 'HELPER BUILD (darwin-x64)', conclusion: 'success' },
+        { ...arm, conclusion, runner_name: started ? 'donymac-desktop' : '',
+          steps: started ? [{ status: conclusion ? 'completed' : 'in_progress', conclusion }] : [] },
+      ] };
+      return { id, conclusion, status: conclusion ? 'completed' : started ? 'in_progress' : 'queued' };
+    };
+    const execution = deliverMacHelper({
+      api, repository: 'fixture/repo', ref: 'main', runId: 'parent', attempt: '1', inputs, signal: abort.signal,
+      preferredRunner: state === 'unavailable' ? undefined : 'donymac', log: () => {},
+      now: () => clock, sleep: async ms => {
+        clock += ms;
+        if (state === 'aborted') abort.abort(new Error('Mac helper delivery cancelled'));
+        abort.signal.throwIfAborted();
+      },
+    });
+    if (state === 'aborted') await assert.rejects(execution, /Mac helper delivery cancelled/);
+    else if (state === 'failed after starting') await assert.rejects(execution, { message: `Mac helper build failed on GitHub: ${arm.html_url}` });
+    else assert.deepEqual(await execution, { run_id: expectedRun, artifact: `daemon-darwin-arm64-${inputs.release_version}-${inputs.release_sha}` });
+    assert.deepEqual(workers, expectedWorkers);
+    assert.deepEqual(cancellations, ['unclaimed', 'finished before cancellation', 'aborted'].includes(state) ? [1] : []);
+  });
 });
 
 function fakeDesktopGithub({ conclusion = 'success', steps = signedSteps.map(name => ({ name, conclusion: 'success' })), artifact = () => {}, jobName = MAC_BUILD_JOB } = {}) {

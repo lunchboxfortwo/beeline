@@ -159,15 +159,21 @@ and assigns the existing EAS deployment to the production alias.
 
 The website uses the existing `CLOUDFLARE_PAGES_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` on both paths. Cloudflare Pages and EAS remain the
-production origins. Both Mac helpers build on GitHub-hosted runners. The controller
-dispatches `.github/workflows/mac-helpers.yml` once per release leg (ref `main`,
+production origins.
+
+### Mac helpers
+
+The controller dispatches `.github/workflows/mac-helpers.yml` once per release leg (ref `main`,
 building the release SHA), waits for it and downloads its two
 `daemon-darwin-*` artifacts into the leg's private state for the existing
-helper join; publication stays on squire. The ARM helper builds natively on
-`macos-15` and the Intel helper on `macos-15-intel`, with the same steps as
-`unified-release.yml`'s `helper_macos` job minus its carry steps (a test keeps
-them identical). Every packaged Mach-O passes `lipo -verify_arch` and
-`codesign --verify --strict`; our Cargo binaries receive ad-hoc signatures,
+helper join. Publication stays on squire. The ARM build tries `donymac-desktop`
+when it is online and idle. It switches to GitHub-hosted `macos-15` if the
+runner is unavailable or the build fails to start within 60 seconds. A failure
+after the build starts fails the ARM leg. The delivery job copies the verified
+ARM artifact to the original run. The Intel build runs directly on GitHub-hosted
+`macos-15-intel`. Both use the build and verification steps from
+`unified-release.yml`'s `helper_macos` job. Every packaged Mach-O passes
+`lipo -verify_arch` and `codesign --verify --strict`. Our Cargo binaries receive ad-hoc signatures,
 so no Apple certificate is involved. Both builds run the installation proof.
 The controller needs the configured `GITHUB_TOKEN` (or `GH_TOKEN`) with Actions
 write authority to dispatch and cancel runs, and read access to their status
