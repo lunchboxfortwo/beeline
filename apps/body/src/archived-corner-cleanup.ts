@@ -3,14 +3,17 @@ import { runOwnedFile } from './wait.js';
 import { lstat, readdir, rm } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import {
+  inventory,
+  ReclaimedStorage,
   ordinaryDirectory,
   storageTree,
   hasMount,
   reclaimWholeStorageObject,
-  storageOperation,
+  storageProcessUse,
   type WholeStorageOptions,
   type StorageReclaimEntry,
 } from './helper-storage.js';
+import { ownedExternalScratch } from './local-socket.js';
 import { canonicalStoragePath } from './storage-filesystem.js';
 import { DEPENDENCY_LAYERS_DIR, openDependencyLayer } from './dependency-generation.js';
 
@@ -261,12 +264,16 @@ export async function removeArchivedRoomData(
 ): Promise<void> {
   try {
     const existing: string[] = [];
-    for (const path of roots)
+    const scratch = roots.flatMap(ownedExternalScratch);
+    for (const path of [...scratch, ...roots])
       if (await ordinaryDirectory(path) && !(await hasMount(path))) existing.push(path);
     if (!options.dryRun) await stopArchivedProcesses(roomId, existing);
     // The sweep's process snapshot may still list children we just stopped.
-    const operation = storageOperation({ ...options, inUse: undefined });
-    for (const path of existing) await reclaimWholeStorageObject(path, true, operation);
+    const inUse = storageProcessUse({ progress: options.progress });
+    for (const path of existing) {
+      const keepRoot = roots.includes(path) && ownedExternalScratch(path).length > 0;
+      await reclaimWholeStorageObject(path, true, { ...options, inUse, keepRoot });
+    }
   } catch (error) {
     console.warn(`[helper] archived Room ${roomId} cleanup failed:`, error);
   }
@@ -300,48 +307,23 @@ export async function removeArchivedCornerData(
     for (const path of roots) if (await ordinaryDirectory(path)) existing.push(path);
     if (!options.dryRun) await stopArchivedProcesses(cornerId, existing);
     for (const path of existing) {
+      if (ownedExternalScratch(path).length) {
+        await removeArchivedRoomData(cornerId, [path], options);
+        continue;
+      }
       // A remaining mount is an operational failure, never permission
       // to walk into an unrelated mounted filesystem.
       if (await hasMount(path)) throw new Error(`archived thread mount still present: ${path}`);
-      let allocatedBytes = 0,
-        freedBytes = 0,
-        files = 0;
-      const tree = await storageTree(path, options.progress).catch(() => undefined);
-      const seen = new Map<
-        string,
-        { bytes: number; links: number; count: number; directory: boolean }
-      >();
-      for (const item of tree?.values() ?? []) {
-        if (!item.directory) files++;
-        const key = `${item.dev}:${item.ino}`;
-        const inode = seen.get(key) ?? {
-          bytes: item.blocks,
-          links: item.links,
-          count: 0,
-          directory: item.directory,
-        };
-        inode.count++;
-        seen.set(key, inode);
-      }
-      for (const item of seen.values()) {
-        allocatedBytes += item.bytes;
-        if (item.directory || item.count >= item.links) freedBytes += item.bytes;
-      }
+      const tree = await storageTree(path, options.progress).catch(() => new Map());
+      const reclaimed = new ReclaimedStorage();
+      const entry = reclaimed.entry(cornerId, path, true, inventory(tree));
       if (!options.dryRun) {
         const layers = resolve(path, DEPENDENCY_LAYERS_DIR);
         for (const layer of await readdir(layers).catch(() => []))
           await openDependencyLayer(resolve(layers, layer));
         await rm(path, { recursive: true, force: true });
-        if (files > 0)
-          console.log(`[helper] storage cleared ${path}; deleted ${files} files; freed ${freedBytes} bytes`);
+        reclaimed.report(path);
       }
-      const entry: StorageReclaimEntry = {
-        roomId: cornerId,
-        path,
-        kind: 'archived',
-        allocatedBytes,
-        freedBytes,
-      };
       entries.push(entry);
       options.log?.(entry);
     }

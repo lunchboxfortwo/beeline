@@ -1,6 +1,6 @@
 import { runOwnedFile } from './wait.js';
 import { lstat, readdir, readFile, readlink } from 'node:fs/promises';
-import { resolve, sep, relative } from 'node:path';
+import { dirname, resolve, sep, relative } from 'node:path';
 import {
   canonicalStoragePath,
   firstAtOrAfter,
@@ -11,6 +11,7 @@ import {
   type TreeEntry,
 } from './storage-filesystem.js';
 export { ordinaryDirectory, storageTree, isSquirePath } from './storage-filesystem.js';
+import { ownedExternalScratch } from './local-socket.js';
 import { SHARED_CREDENTIALS } from './agent-home.js';
 
 let reportChild: ((line: string) => void) | undefined;
@@ -44,44 +45,70 @@ export interface StorageReclaimEntry {
   freedBytes: number;
 }
 
-type Inode = {
-  blocks: number;
-  links: number;
-  paths: string[];
-  directory: boolean;
-  lastUsed: number;
-};
+type StorageTree = Map<string, TreeEntry>;
+type Inode = TreeEntry & { count: number };
 
-const sortedInventoryPaths = new WeakMap<Map<string, TreeEntry>, string[]>();
-function inventory(path: string, tree: Map<string, TreeEntry>): Map<string, Inode> {
+function recentlyUsed(lastUsed: number, now = Date.now()): boolean {
+  return !Number.isFinite(lastUsed) || now - lastUsed < STORAGE_ITEM_UNUSED_MS;
+}
+
+function treeIndex<T>(build: (tree: StorageTree) => T) {
+  const cache = new WeakMap<StorageTree, T>();
+  return (tree: StorageTree) => {
+    let index = cache.get(tree);
+    if (index === undefined) {
+      index = build(tree);
+      cache.set(tree, index);
+    }
+    return index;
+  };
+}
+
+const sortedInventoryPaths = treeIndex(tree => [...tree.keys()].sort());
+export function inventory(tree: StorageTree, roots?: string[]) {
   const inodes = new Map<string, Inode>();
-  let paths = sortedInventoryPaths.get(tree);
-  if (!paths) {
-    paths = [...tree.keys()].sort();
-    sortedInventoryPaths.set(tree, paths);
-  }
   const add = (current: string) => {
     const info = tree.get(current)!;
     const key = `${info.dev}:${info.ino}`;
-    const inode = inodes.get(key) ?? {
-      blocks: info.blocks,
-      links: info.links,
-      paths: [],
-      directory: info.directory,
-      lastUsed: info.lastUsed,
-    };
-    inode.paths.push(current);
+    const inode = inodes.get(key) ?? { ...info, count: 0 };
+    inode.count++;
     inodes.set(key, inode);
   };
-  if (tree.has(path)) add(path);
-  const prefix = `${path}/`;
-  for (
-    let index = firstAtOrAfter(paths, prefix);
-    index < paths.length && paths[index]!.startsWith(prefix);
-    index++
-  )
-    add(paths[index]!);
+  if (!roots) {
+    for (const path of tree.keys()) add(path);
+    return inodes;
+  }
+  const paths = sortedInventoryPaths(tree);
+  for (const root of roots) {
+    if (tree.has(root)) add(root);
+    const prefix = root + '/';
+    for (let i = firstAtOrAfter(paths, prefix); paths[i]?.startsWith(prefix); i++) add(paths[i]!);
+  }
   return inodes;
+}
+
+/** Count a shared inode only once its last link has been reclaimed. */
+export class ReclaimedStorage {
+  private readonly links = new Map<string, number>();
+  files = 0;
+  bytes = 0;
+
+  entry(roomId: string, path: string, ended: boolean, before: Map<string, Inode>): StorageReclaimEntry {
+    let allocatedBytes = 0, freedBytes = 0;
+    for (const [key, inode] of before) {
+      allocatedBytes += inode.blocks;
+      const removed = (this.links.get(key) ?? 0) + inode.count;
+      this.links.set(key, removed);
+      if (inode.directory || removed >= inode.links) freedBytes += inode.blocks;
+      if (!inode.directory) this.files += inode.count;
+    }
+    this.bytes += freedBytes;
+    return { roomId, path, kind: ended ? 'archived' : 'open', allocatedBytes, freedBytes };
+  }
+
+  report(root: string, dryRun?: boolean) {
+    if (!dryRun && this.files) console.log(`[helper] storage cleared ${root}; deleted ${this.files} files; freed ${this.bytes} bytes`);
+  }
 }
 
 // The fallback is this fixed, read-only /proc collector. It cannot signal a
@@ -156,21 +183,12 @@ export async function capturePrivateProcessUse(
       paths.push(...environment.split('\0').map((value) => value.slice(value.indexOf('=') + 1)));
       const command = await readFile(`${proc}/cmdline`, 'utf8');
       paths.push(...command.split('\0'));
-      for (const link of ['cwd', 'root', 'exe']) {
-        paths.push(
-          await readlink(`${proc}/${link}`).catch((error) => {
-            if (error.code === 'ENOENT') return '';
-            throw error;
-          }),
-        );
-      }
-      for (const fd of await readdir(`${proc}/fd`)) {
-        paths.push(
-          await readlink(`${proc}/fd/${fd}`).catch((error) => {
-            if (error.code === 'ENOENT') return '';
-            throw error;
-          }),
-        );
+      const fds = await readdir(`${proc}/fd`);
+      for (const link of ['cwd', 'root', 'exe', ...fds.map(fd => 'fd/' + fd)]) {
+        paths.push(await readlink(`${proc}/${link}`).catch(error => {
+          if (error.code === 'ENOENT') return '';
+          throw error;
+        }));
       }
       const maps = await readFile(`${proc}/maps`, 'utf8');
       for (const line of maps.split('\n')) {
@@ -200,19 +218,12 @@ export async function capturePrivateProcessUse(
 
 /** Prefix lookup avoids rescanning every live process path for every Room. */
 function processPathIndex(values: string[]): (root: string) => boolean {
-  const paths = [
-    ...new Set(
-      values
-        .map((value) => {
-          const path = value.startsWith('/') ? value : value.slice(value.indexOf('=') + 1);
-          return path.startsWith('/')
-            ? canonicalStoragePath(path.replace(/ \(deleted\)$/, ''))
-            : '';
-        })
-        .filter((path) => path.startsWith('/')),
-    ),
-  ].sort();
-  const exact = new Set(paths);
+  const exact = new Set<string>();
+  for (const value of values) {
+    const path = value.startsWith('/') ? value : value.slice(value.indexOf('=') + 1);
+    if (path.startsWith('/')) exact.add(canonicalStoragePath(path.replace(/ \(deleted\)$/, '')));
+  }
+  const paths = [...exact].sort();
   return (root) => {
     root = canonicalStoragePath(root);
     if (exact.has(root)) return true;
@@ -317,8 +328,19 @@ const OPEN_SETTINGS = [
   'user/.mozilla',
 ];
 
-function disposalObjects(root: string, archived: boolean, tree: Map<string, TreeEntry>): string[] {
-  if (archived) return wholeObjectsExceptSquire(root, tree);
+const BROWSER_PROFILE = /(?:^|\/)(?:(?:chrome|chromium|browser|firefox)[-_]?profiles?|\.expo)$/;
+
+function ancestorsInTree(paths: Iterable<string>, tree: StorageTree): Set<string> {
+  const ancestors = new Set<string>();
+  for (const path of paths) {
+    for (let dir = dirname(path); tree.has(dir) && !ancestors.has(dir); dir = dirname(dir)) ancestors.add(dir);
+  }
+  return ancestors;
+}
+
+function disposalObjects(root: string, archived: boolean, tree: StorageTree, scratch: string[]): string[] {
+  if (archived) return [...scratch, root].flatMap(path =>
+    wholeObjectsExceptSquire(path, tree, path === root && scratch.some(dir => squireAncestors(tree).has(dir))));
   const homes = ['agent-home', 'scratch/agent-home'];
   const keep = homes.flatMap((home) =>
     [
@@ -328,14 +350,8 @@ function disposalObjects(root: string, archived: boolean, tree: Map<string, Tree
       ...OPEN_SETTINGS,
     ].map((path) => resolve(root, home, path)),
   );
-  keep.push(
-    resolve(root, 'agent-private'),
-    resolve(root, 'scratch/agent-private'),
-    resolve(root, '.expo'),
-    resolve(root, 'scratch/.expo'),
-    resolve(root, '.beeline-corner.json'),
-  );
-  const squirePaths = [...tree.keys()].filter(isSquirePath);
+  for (const path of ['agent-private', 'scratch/agent-private', '.expo', 'scratch/.expo', '.beeline-corner.json'])
+    keep.push(resolve(root, path));
   const disposable = homes.flatMap((home) =>
     HOME_DISPOSABLE.map((path) => resolve(root, home, path)),
   );
@@ -346,43 +362,23 @@ function disposalObjects(root: string, archived: boolean, tree: Map<string, Tree
   );
   const containers = new Set<string>();
   for (const known of [...keep, ...disposable]) {
-    for (
-      let dir = resolve(known, '..');
-      dir !== root && dir.startsWith(`${root}/`);
-      dir = resolve(dir, '..')
-    )
+    for (let dir = dirname(known); dir.startsWith(root + '/'); dir = dirname(dir))
       containers.add(dir);
   }
-  keep.push(
-    ...[...tree.keys()].filter((path) =>
-      /(?:^|\/)(?:config\.toml|settings\.json|mcp\.json|models\.json|\.claude\.json)$/.test(path),
-    ),
-  );
-  const browserProfiles = [...tree.keys()].filter((path) =>
-    /(?:^|\/)(?:(?:chrome|chromium|browser|firefox)[-_]?profiles?|\.expo)$/.test(path),
-  );
-  const protectedPaths = [
-    ...new Set([...keep.filter((path) => tree.has(path)), ...squirePaths, ...browserProfiles]),
-  ].sort();
-  const protectedExact = new Set(protectedPaths);
-  const containsProtected = (path: string) => {
-    const prefix = `${path}/`;
-    return protectedPaths[firstAtOrAfter(protectedPaths, prefix)]?.startsWith(prefix) === true;
-  };
-  const objects: string[] = [];
-  const children = new Map<string, string[]>();
+  const protectedExact = new Set(keep.filter(path => tree.has(path)));
   for (const path of tree.keys()) {
-    const parent = resolve(path, '..');
-    const values = children.get(parent) ?? [];
-    values.push(path);
-    children.set(parent, values);
+    if (isSquirePath(path) || BROWSER_PROFILE.test(path) ||
+        /(?:^|\/)(?:config\.toml|settings\.json|mcp\.json|models\.json|\.claude\.json)$/.test(path))
+      protectedExact.add(path);
   }
+  const protectedParents = ancestorsInTree(protectedExact, tree);
+  const objects: string[] = [];
+  const children = treeChildren(tree);
   const visit = (dir: string): void => {
     for (const path of children.get(dir) ?? []) {
       const rel = relative(root, path).replaceAll('\\', '/');
       const homeRelative = rel.replace(/^(?:scratch\/)?agent-home\//, '');
       if (
-        isSquirePath(path) ||
         protectedExact.has(path) ||
         (homeRelative !== rel && HISTORY_FILES.test(homeRelative))
       )
@@ -390,15 +386,15 @@ function disposalObjects(root: string, archived: boolean, tree: Map<string, Tree
       const info = tree.get(path)!;
       // A known state/config ancestor may itself be an operator alias. The
       // no-follow inventory cannot see its protected descendants.
-      if (!info.directory && containers.has(path)) continue;
-      if (info.directory && disposable.includes(path)) {
-        if (!containsProtected(path)) objects.push(path);
-        else visit(path);
-      } else if (info.directory && containers.has(path)) visit(path);
-      else if (!containsProtected(path)) objects.push(path);
-      else if (info.directory) visit(path);
+      if (protectedParents.has(path) || (containers.has(path) && !(info.directory && disposable.includes(path)))) {
+        if (info.directory) visit(path);
+      } else objects.push(path);
     }
   };
+  for (const path of scratch) {
+    if (protectedParents.has(path)) visit(path);
+    else objects.push(path);
+  }
   visit(root);
   return objects;
 }
@@ -444,19 +440,12 @@ function observeMountUse(): (path: string) => Promise<boolean> {
  * launches throughout measurement/removal; OS evidence also protects orphan children.
  * An unlisted Room uses only seven-day file expiry, never immediate archive
  * cleanup. Failed reads and shared corners/ are never candidates. */
-export async function reclaimHelperStorage(input: {
+export async function reclaimHelperStorage(input: Pick<WholeStorageOptions, 'progress' | 'inUse' | 'dryRun' | 'log' | 'now' | 'onError'> & {
   runtimeDir: string;
   readStates(): Promise<readonly StorageRoomState[]>;
   withIdleRoom(roomId: string, task: () => Promise<void>): Promise<boolean>;
-  removeArchived?: (roomId: string) => Promise<StorageReclaimEntry[]>;
   relatedRoots?: (roomId: string) => readonly string[];
-  progress?: () => Promise<void>;
-  inUse?: (root: string) => Promise<boolean>;
-  dryRun?: boolean;
-  log?: (entry: StorageReclaimEntry) => void;
   unknown?: (roomId: string, path: string) => void;
-  now?: number;
-  onError?: (roomId: string, error: unknown) => void;
 }): Promise<StorageReclaimEntry[]> {
   const states = await input.readStates().catch(() => undefined);
   if (!states) return [];
@@ -473,82 +462,47 @@ export async function reclaimHelperStorage(input: {
     if (known && typeof known.archived !== 'boolean') continue;
     // Absence never authorizes archive removal; the approved unused-file rule
     // still applies when a successful inventory no longer names this folder.
-    const state = known ?? { roomId: room.name, archived: false };
+    const archived = known?.archived ?? false;
     const root = resolve(rooms, room.name);
     if (!(await ordinaryDirectory(root))) continue;
+    const scratch = ownedExternalScratch(root);
     const ownerInUse = async () =>
-      (await Promise.all([root, ...(input.relatedRoots?.(room.name) ?? [])].map(observedUse))).some(
+      (await Promise.all([root, ...scratch, ...(input.relatedRoots?.(room.name) ?? [])].map(observedUse))).some(
         Boolean,
       );
-    let files = 0, bytes = 0;
+    const reclaimed = new ReclaimedStorage();
     await input
       .withIdleRoom(room.name, async () => {
-        if (state.archived && input.removeArchived) {
-          entries.push(...(await input.removeArchived(room.name)));
-          return;
-        }
         if (await ownerInUse()) return;
         const tree = await storageTree(root, input.progress);
-        const grouped = new Map<string, string[]>();
-        const candidates = disposalObjects(root, state.archived, tree);
-        for (const path of state.archived
-          ? candidates
-          : candidates.flatMap((path) =>
-              tree.get(path)?.directory
-                ? unusedStorageObjects(path, tree, input.now ?? Date.now())
-                : [path],
-            )) {
-          const key = path.replace(/\.(sqlite|db)(?:-wal|-shm)$/, '.$1');
-          const paths = grouped.get(key) ?? [];
-          paths.push(path);
-          grouped.set(key, paths);
+        for (const path of scratch) {
+          if (await mounted(path)) return;
+          for (const [file, info] of await storageTree(path, input.progress)) tree.set(file, info);
         }
-        const removedLinks = new Map<string, number>();
+        const candidates = disposalObjects(root, archived, tree, scratch);
+        const eligible = archived ? candidates : candidates.flatMap(path =>
+          tree.get(path)?.directory ? unusedStorageObjects(path, tree, input.now ?? Date.now()) : [path]);
+        const grouped = groupPaths(eligible, path => path.replace(/\.(sqlite|db)(?:-wal|-shm)$/, '.$1'));
         for (const [path, objectPaths] of grouped) {
           await input.progress?.();
           if ((await Promise.all(objectPaths.map(mounted))).some(Boolean)) continue;
-          const before = new Map<string, Inode>();
-          for (const objectPath of objectPaths) {
-            for (const [key, inode] of inventory(objectPath, tree)) {
-              const known = before.get(key);
-              if (known) known.paths.push(...inode.paths);
-              else before.set(key, inode);
-            }
-          }
+          const before = inventory(tree, objectPaths);
           if (
-            !state.archived &&
+            !archived &&
             [...before.values()].some(
               (inode) =>
-                !Number.isFinite(inode.lastUsed) ||
-                (input.now ?? Date.now()) - inode.lastUsed < STORAGE_ITEM_UNUSED_MS,
+                recentlyUsed(inode.lastUsed, input.now),
             )
           ) {
             input.unknown?.(room.name, path);
             continue;
           }
-          const allocatedBytes = [...before.values()].reduce((sum, inode) => sum + inode.blocks, 0);
           // Recheck orphan activity after the potentially long filesystem walk.
           if (await ownerInUse()) return;
-          let freedBytes = 0;
+          if (path === root && !input.dryRun && ownedExternalScratch(root).length) return;
           if (!input.dryRun)
             for (const objectPath of objectPaths) await removeStoragePath(objectPath, tree);
-          // Only a successfully removed object contributes. Charge a shared
-          // inode on its last removed link, including links across whole items;
-          // operator/shared-checkout links outside these objects are never charged.
-          for (const [key, inode] of before) {
-            const removed = (removedLinks.get(key) ?? 0) + inode.paths.length;
-            removedLinks.set(key, removed);
-            if (inode.directory || removed >= inode.links) freedBytes += inode.blocks;
-            if (!inode.directory) files += inode.paths.length;
-          }
-          bytes += freedBytes;
-          const entry: StorageReclaimEntry = {
-            roomId: room.name,
-            path,
-            kind: state.archived ? 'archived' : 'open',
-            allocatedBytes,
-            freedBytes,
-          };
+          const entry = reclaimed.entry(room.name, path, archived, before);
           entries.push(entry);
           input.log?.(entry);
         }
@@ -557,78 +511,57 @@ export async function reclaimHelperStorage(input: {
         if (input.onError) input.onError(room.name, error);
         else console.error(`[body] private storage cleanup deferred for chat ${room.name}:`, error);
       });
-    if (!input.dryRun && files > 0)
-      console.log(`[helper] storage cleared ${root}; deleted ${files} files; freed ${bytes} bytes`);
+    reclaimed.report(root, input.dryRun);
   }
   return entries;
 }
 
-const squireTreeIndex = new WeakMap<
-  Map<string, TreeEntry>,
-  { ancestors: Set<string>; children: Map<string, string[]> }
->();
-function wholeObjectsExceptSquire(root: string, tree: Map<string, TreeEntry>): string[] {
-  if (isSquirePath(root)) return [];
-  let index = squireTreeIndex.get(tree);
-  if (!index) {
-    const excluded = [...tree.keys()].filter(isSquirePath);
-    const ancestors = new Set<string>();
-    const children = new Map<string, string[]>();
-    for (const path of excluded) {
-      for (let dir = path; tree.has(dir); dir = resolve(dir, '..')) ancestors.add(dir);
-    }
-    if (excluded.length)
-      for (const path of tree.keys()) {
-        const parent = resolve(path, '..');
-        const values = children.get(parent) ?? [];
-        values.push(path);
-        children.set(parent, values);
-      }
-    index = { ancestors, children };
-    squireTreeIndex.set(tree, index);
+function groupPaths(paths: Iterable<string>, keyFor: (path: string) => string) {
+  const groups = new Map<string, string[]>();
+  for (const path of paths) {
+    const key = keyFor(path);
+    const group = groups.get(key) ?? [];
+    group.push(path);
+    groups.set(key, group);
   }
-  if (!index.ancestors.has(root)) return [root];
-  return (index.children.get(root) ?? []).flatMap((path) => wholeObjectsExceptSquire(path, tree));
+  return groups;
+}
+const treeChildren = treeIndex(tree => groupPaths(tree.keys(), dirname));
+
+const squireAncestors = treeIndex(tree => ancestorsInTree([...tree.keys()].filter(isSquirePath), tree));
+function wholeObjectsExceptSquire(root: string, tree: StorageTree, keepRoot = false): string[] {
+  if (isSquirePath(root)) return [];
+  if (!keepRoot && !squireAncestors(tree).has(root)) return [root];
+  return (treeChildren(tree).get(root) ?? []).flatMap(path => wholeObjectsExceptSquire(path, tree));
 }
 
 /** Directory timestamps describe membership changes, not use of every file.
  * Remove an old subtree at once, or descend around recent siblings. */
-const expirationIndexes = new WeakMap<
-  Map<string, TreeEntry>,
-  { children: Map<string, string[]>; newest: Map<string, number> }
->();
-function unusedStorageObjects(root: string, tree: Map<string, TreeEntry>, now: number): string[] {
-  let index = expirationIndexes.get(tree);
-  if (!index) {
-    const children = new Map<string, string[]>();
-    const newest = new Map<string, number>();
-    for (const [path, item] of tree) {
-      const parent = resolve(path, '..');
-      const values = children.get(parent) ?? [];
-      values.push(path);
-      children.set(parent, values);
-      newest.set(path, Number.isFinite(item.lastUsed) ? item.lastUsed : Infinity);
-    }
-    for (const path of [...tree.keys()].sort((a, b) => b.length - a.length)) {
-      const parent = resolve(path, '..');
-      if (newest.has(parent)) newest.set(parent, Math.max(newest.get(parent)!, newest.get(path)!));
-    }
-    index = { children, newest };
-    expirationIndexes.set(tree, index);
+const expirationIndex = treeIndex(tree => {
+  const newest = new Map<string, number>();
+  for (const [path, item] of tree) newest.set(path, Number.isFinite(item.lastUsed) ? item.lastUsed : Infinity);
+  for (const path of [...tree.keys()].sort((a, b) => b.length - a.length)) {
+    const parent = dirname(path);
+    if (newest.has(parent)) newest.set(parent, Math.max(newest.get(parent)!, newest.get(path)!));
   }
+  return newest;
+});
+
+function unusedStorageObjects(root: string, tree: StorageTree, now: number): string[] {
+  const newest = expirationIndex(tree);
   if (!tree.has(root)) return [];
   if (!tree.get(root)!.directory && /\.(sqlite|db)(?:-wal|-shm)?$/.test(root)) {
     const base = root.replace(/\.(sqlite|db)(?:-wal|-shm)?$/, '.$1');
     if (
       [base, `${base}-wal`, `${base}-shm`].some(
         (path) =>
-          index!.newest.has(path) && now - index!.newest.get(path)! < STORAGE_ITEM_UNUSED_MS,
+          newest.has(path) && now - newest.get(path)! < STORAGE_ITEM_UNUSED_MS,
       )
     )
       return [];
   }
-  if (now - index.newest.get(root)! >= STORAGE_ITEM_UNUSED_MS) return [root];
-  return (index.children.get(root) ?? []).flatMap((path) => unusedStorageObjects(path, tree, now));
+  if (now - newest.get(root)! >= STORAGE_ITEM_UNUSED_MS) return [root];
+  return (treeChildren(tree).get(root) ?? []).flatMap((path) => unusedStorageObjects(path, tree, now));
 }
 
 export interface WholeStorageOptions {
@@ -639,6 +572,7 @@ export interface WholeStorageOptions {
   log?: (entry: StorageReclaimEntry) => void;
   beforeRemove?: () => Promise<boolean>;
   onError?: (path: string, error: unknown) => void;
+  keepRoot?: boolean;
   /** Expire unused files independently inside regenerable caches. */
   expireFiles?: boolean;
   landedHeadSha?: string;
@@ -647,7 +581,7 @@ export interface WholeStorageOptions {
 /** One captured host index per maintenance operation, shared by nested roots.
  * The promise also coalesces concurrent checks before the capture completes. */
 export function storageProcessUse(
-  options: Pick<WholeStorageOptions, 'inUse' | 'progress'> = {},
+  options: WholeStorageOptions = {},
 ): NonNullable<WholeStorageOptions['inUse']> {
   let snapshot: ReturnType<typeof capturePrivateProcessUse> | undefined;
   return (
@@ -658,7 +592,7 @@ export function storageProcessUse(
 
 export function storageOperation<T extends WholeStorageOptions>(
   options: T,
-): T & { inUse: NonNullable<WholeStorageOptions['inUse']> } {
+) {
   return { ...options, inUse: storageProcessUse(options) };
 }
 
@@ -678,7 +612,7 @@ export async function reclaimWholeStorageObject(
   if (
     !ended &&
     !options.expireFiles &&
-    (!Number.isFinite(lastUsed) || (options.now ?? Date.now()) - lastUsed < STORAGE_ITEM_UNUSED_MS)
+    recentlyUsed(lastUsed, options.now)
   )
     return [];
   const mounted = observeMountUse();
@@ -693,8 +627,7 @@ export async function reclaimWholeStorageObject(
     !ended &&
     [...tree.keys()].some(
       (path) =>
-        isSquirePath(path) ||
-        /(?:^|\/)(?:(?:chrome|chromium|browser|firefox)[-_]?profiles?|\.expo)$/.test(path),
+        isSquirePath(path) || BROWSER_PROFILE.test(path),
     )
   )
     return [];
@@ -703,17 +636,15 @@ export async function reclaimWholeStorageObject(
     !options.expireFiles &&
     [...tree.values()].some(
       (item) =>
-        !Number.isFinite(item.lastUsed) ||
-        (options.now ?? Date.now()) - item.lastUsed < STORAGE_ITEM_UNUSED_MS,
+        recentlyUsed(item.lastUsed, options.now),
     )
   )
     return [];
   if (options.beforeRemove && !(await options.beforeRemove())) return [];
   const entries: StorageReclaimEntry[] = [];
-  const links = new Map<string, number>();
-  let files = 0, bytes = 0;
+  const reclaimed = new ReclaimedStorage();
   for (const path of ended
-    ? wholeObjectsExceptSquire(root, tree)
+    ? wholeObjectsExceptSquire(root, tree, options.keepRoot)
     : options.expireFiles
       ? unusedStorageObjects(root, tree, options.now ?? Date.now())
       : [root]) {
@@ -721,24 +652,10 @@ export async function reclaimWholeStorageObject(
       if (options.expireFiles) continue;
       break;
     }
-    const before = inventory(path, tree);
+    const before = inventory(tree, [path]);
     try {
       if (!options.dryRun) await removeStoragePath(path, tree);
-      let freedBytes = 0;
-      for (const [key, inode] of before) {
-        const removed = (links.get(key) ?? 0) + inode.paths.length;
-        links.set(key, removed);
-        if (inode.directory || removed >= inode.links) freedBytes += inode.blocks;
-        if (!inode.directory) files += inode.paths.length;
-      }
-      bytes += freedBytes;
-      const entry: StorageReclaimEntry = {
-        roomId: '',
-        path,
-        kind: ended ? 'archived' : 'open',
-        allocatedBytes: [...before.values()].reduce((sum, inode) => sum + inode.blocks, 0),
-        freedBytes,
-      };
+      const entry = reclaimed.entry('', path, ended, before);
       entries.push(entry);
       options.log?.(entry);
     } catch (error) {
@@ -746,8 +663,7 @@ export async function reclaimWholeStorageObject(
       console.warn(`[helper] storage object retained ${path}:`, error);
     }
   }
-  if (!options.dryRun && files > 0)
-    console.log(`[helper] storage cleared ${root}; deleted ${files} files; freed ${bytes} bytes`);
+  reclaimed.report(root, options.dryRun);
   return entries;
 }
 

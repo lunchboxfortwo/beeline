@@ -96,7 +96,9 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
     while (!lstatSync(parent, { throwIfNoEntry: false })) parent = dirname(parent);
     return parent;
   });
-  if (plannedScratch) mountpointParents.push(dirname(plannedScratch.path));
+  // The sandbox already creates /tmp fresh, so a bind there needs no overlay.
+  const scratchLink = plannedScratch?.path.startsWith('/var/tmp/') ? plannedScratch.path : '';
+  if (scratchLink) mountpointParents.push(dirname(scratchLink));
   const parents = normalize(mountpointParents).filter((parent, _index, all) => !all.some(other =>
     other !== parent && parent.startsWith(`${other}/`)));
   // Keep the private root, /tmp and /dev mounts and the session's /proc.
@@ -105,7 +107,7 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
     supportsMaskMounts(bwrapPath, 'native');
   const skipMountpoints = parents.length > 0 && !nativeMaskMounts &&
     !supportsMaskMounts(bwrapPath, 'outer');
-  const scratchAlias = skipMountpoints ? undefined : plannedScratch;
+  const scratchAlias = skipMountpoints && scratchLink ? undefined : plannedScratch;
   let masks = plan.masks;
   if (skipMountpoints) {
     const skipped: string[] = [];
@@ -117,7 +119,7 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
       skipped.push(mask.path);
       return [];
     });
-    if (plannedScratch) skipped.push(plannedScratch.path);
+    if (scratchLink) skipped.push(scratchLink);
     if (skipped.length) console.warn(`[body] sandbox skipped mountpoints ${JSON.stringify(skipped)}`);
   }
   const scratchParent = scratchAlias && parents.find(parent => scratchAlias.path.startsWith(`${parent}/`));
@@ -230,7 +232,7 @@ export function buildBwrapArgv({ bwrapPath, plan, cwd, command, args: commandArg
   // as more revealing. The inner sandbox still owns --proc and PID isolation.
   return { command: bwrapPath, args: [
     ...OVERLAY_CAPABILITIES, ...MOUNTPOINT_NAMESPACE, ...BOOTSTRAP_COMMAND,
-    scratchAlias?.path ?? '', ...parents, '--', ...missingPaths, '--', bwrapPath,
+    scratchLink, ...parents, '--', ...missingPaths, '--', bwrapPath,
     ...(overlays.length ? [] : unprivilegedUser()),
     ...args,
   ] };

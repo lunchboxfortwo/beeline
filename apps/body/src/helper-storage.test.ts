@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs/promises';
+import { fixture } from './place-session.test-support.js';
+import { runtimeDirectory } from './runtime.js';
 import { resolve } from 'node:path';
 import { reclaimHelperStorage, storageOperation, STORAGE_ITEM_UNUSED_MS } from './helper-storage.js';
 
@@ -66,5 +69,58 @@ it('logs one summary for all files cleared from a Room', async () => {
     expect(log).toHaveBeenCalledOnce();
   } finally {
     await fs.rm(runtimeDir, { recursive: true, force: true });
+  }
+});
+
+it.each([[true, true], [true, false], [false, true]])('reclaims room scratch under the existing storage policy (archived=%s, external=%s)', async (archived, external) => {
+  const f = await fixture(true);
+  const { runtime, agent, placeId } = f.session.options;
+  const runtimeDir = runtimeDirectory(runtime.supervisorRoot, agent.publicKey);
+  if (external) execFileSync('git', ['init', '-q', runtime.supervisorRoot]);
+  try {
+    await f.session.start();
+    const scratch = f.spawn.mock.calls[0]![0].agentEnv!.TMPDIR!;
+    const marker = resolve(scratch, 'temporary-output');
+    await fs.writeFile(marker, 'retained');
+    await f.session.stop();
+    expect(await fs.readFile(marker, 'utf8')).toBe('retained');
+    const options = {
+      runtimeDir,
+      readStates: async () => [{ roomId: placeId, archived }],
+      withIdleRoom: async (_room: string, task: () => Promise<void>) => { await task(); return true; },
+      inUse: async () => false,
+    };
+    const profile = resolve(scratch, 'chrome-profile');
+    if (archived) {
+      const room = resolve(runtimeDir, 'rooms', placeId);
+      const backing = external ? await fs.realpath(scratch) : room;
+      await reclaimHelperStorage({ ...options, inUse: async path => path === backing });
+      expect(await fs.readFile(marker, 'utf8')).toBe('retained');
+      await fs.access(room);
+      const ordinary = resolve(room, 'ordinary');
+      const protectedDir = resolve(scratch, '.trusty-squire');
+      await fs.writeFile(ordinary, 'room output');
+      await fs.mkdir(protectedDir);
+      await fs.writeFile(resolve(protectedDir, 'marker'), 'protected');
+      await reclaimHelperStorage(options);
+      await expect(fs.access(ordinary)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await fs.readFile(resolve(protectedDir, 'marker'), 'utf8')).toBe('protected');
+      await fs.access(room);
+      await fs.rm(protectedDir, { recursive: true });
+
+    } else {
+      await fs.mkdir(profile);
+      await reclaimHelperStorage(options);
+      expect(await fs.readFile(marker, 'utf8')).toBe('retained');
+    }
+    await reclaimHelperStorage({ ...options, now: Date.now() + (archived ? 0 : STORAGE_ITEM_UNUSED_MS + 1000) });
+    await expect(fs.access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    if (!archived) {
+      await fs.access(profile);
+      await reclaimHelperStorage({ ...options, readStates: async () => [{ roomId: placeId, archived: true }] });
+    }
+    await expect(fs.access(scratch)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await f.session.dispose();
   }
 });
