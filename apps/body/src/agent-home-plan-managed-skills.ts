@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstatSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { PlannedSkill } from './agent-home-provision-agent-skills-and-mcp.js';
 import { OPERATOR_SKILL_SOURCE_DIRS, isSharedSkillName, AgentHomeSecurityError } from './agent-home.js';
@@ -373,7 +375,11 @@ export async function writeIsolatedHarnessFile(path: string, content: string): P
  * in `/var/tmp`, which the sandbox shows read-only rather than hiding, so tests
  * and the sandboxes they start can write under `os.tmpdir()` and still see it.
  */
-export function roomSessionTmpDir(root: string, base: string = '/var/tmp'): string {
+export function roomSessionTmpDir(root: string, base?: string): string {
+  // Nested helpers can create links in their own mounted scratch.
+  const inherited = tmpdir();
+  base ??= /^\/var\/tmp\/beeline-[0-9a-f]{12}$/.test(inherited) &&
+    lstatSync(inherited, { throwIfNoEntry: false })?.isDirectory() ? inherited : '/var/tmp';
   const hash = createHash('sha256').update(resolve(root)).digest('hex').slice(0, 12);
   return join(base, `beeline-${hash}`);
 }

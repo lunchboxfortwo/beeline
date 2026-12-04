@@ -1,5 +1,5 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
-import { lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { AcpClient } from './acp.js';
@@ -68,6 +68,51 @@ it.each(['agy', 'opencode', 'goose'])(
     }
   },
 );
+
+it('removes scratch when its session ends and preserves a concurrent session in the same room', async () => {
+  const first = await fixture(true);
+  const second = await fixture(true);
+  Object.assign(second.config, first.config);
+  second.session.options.runtime.supervisorRoot = first.session.options.runtime.supervisorRoot;
+  await mkdir(first.config.agentHomeRoot!, { recursive: true });
+  await execFileAsync('git', ['init', first.config.agentHomeRoot!]);
+  try {
+    await first.session.start();
+    await second.session.start();
+    const a = first.spawn.mock.calls[0]![0].agentEnv!.TMPDIR!;
+    const b = second.spawn.mock.calls[0]![0].agentEnv!.TMPDIR!;
+    expect(a).not.toBe(b);
+    await expect(execFileAsync('git', ['-C', a, 'rev-parse', '--show-toplevel']))
+      .rejects.toThrow('not a git repository');
+    await writeFile(join(a, 'first'), 'first');
+    await writeFile(join(b, 'second'), 'second');
+    await first.session.dispose();
+    await expect(access(a)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(join(b, 'second'), 'utf8')).toBe('second');
+    await second.session.dispose();
+    await expect(access(b)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await Promise.all([first.session.dispose(), second.session.dispose()]);
+  }
+});
+
+it.skipIf(process.platform === 'win32')('starts session tools with normal file modes under a private helper umask', async () => {
+  const f = await fixture(true);
+  f.config.agentBinary = process.execPath;
+  f.config.agentArgs = ['-p', 'process.umask().toString(8)'];
+  const mask = vi.spyOn(process, 'umask').mockReturnValue(0o077);
+  try {
+    await f.session.start();
+    const launch = f.spawn.mock.calls[0]![0];
+    const result = await execFileAsync('/bin/sh', [
+      '-c', 'umask 077; exec "$@"', 'fixture', launch.agentCommand!, ...launch.agentArgs!,
+    ]);
+    expect(result.stdout.trim()).toBe('22');
+  } finally {
+    mask.mockRestore();
+    await f.session.dispose();
+  }
+});
 
 it('rewrites pruned-release git/gh launchers before reusing a retained thread', async () => {
   const f = await fixture(true);
@@ -704,7 +749,9 @@ it('does not pass an unverified retired model to a native launch before it can f
   f.config.agentArgs = ['agent', '--model', 'retired-paid-model', 'stdio'];
   f.config.modelSelection = { model: 'retired-paid-model' };
   await f.session.start();
-  expect(f.spawn.mock.calls[0]?.[0].agentArgs).toEqual(['agent', 'stdio']);
+  const args = f.spawn.mock.calls[0]![0].agentArgs!;
+  expect(args.slice(-2)).toEqual(['agent', 'stdio']);
+  expect(args).not.toContain('retired-paid-model');
   await f.session.deliver(f.item, []);
   expect(f.prompt.mock.calls[0]?.[1]).toContain('Selected model retired-paid-model is unavailable');
   await f.session.dispose();

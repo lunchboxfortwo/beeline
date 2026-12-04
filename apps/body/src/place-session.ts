@@ -64,6 +64,7 @@ import { roomReplySteps } from './room-turn-steps.js';
 import type { AgentRuntimeRecord } from './runtime.js';
 import { runtimeDirectory } from './runtime.js';
 import { stateDir as joinedSessionStateDir } from './session-join/store.js';
+import { prepareSessionScratch } from './session-scratch.js';
 import { SessionResources } from './session-resources.js';
 import {
   RunningModelReporter,
@@ -140,7 +141,7 @@ export class PlaceSession {
   /** The item being answered, for run_granted_command. */
   current?: AgentCommand;
   currentInvocation?: AgentInvocation;
-  private scratch?: string;
+  private sessionScratch?: Awaited<ReturnType<typeof prepareSessionScratch>>;
   /** Where received pictures are downloaded for an image-capable harness. */
   private attachmentDir?: string;
   private privateHomeRoot?: string;
@@ -200,11 +201,11 @@ export class PlaceSession {
       cwd: this.folder(),
       writePolicy: () =>
         parentRoomId
-          ? { surface: 'corner', ...(this.scratch ? { scratch: this.scratch } : {}) }
+          ? { surface: 'corner', ...(this.sessionScratch ? { scratch: this.sessionScratch.path } : {}) }
           : {
               surface: 'room',
               ...(config.bwrapPath ? { bwrapPath: config.bwrapPath } : {}),
-              ...(this.scratch ? { scratch: this.scratch } : {}),
+              ...(this.sessionScratch ? { scratch: this.sessionScratch.path } : {}),
               harnessStateDirs: [config.agentHomeRoot, config.agentPrivateRoot].filter(
                 (path): path is string => Boolean(path),
               ),
@@ -347,7 +348,7 @@ export class PlaceSession {
       signal.throwIfAborted();
       await this.prepareGitHubLaunchers();
     } catch (error) {
-      if (signal.aborted) void this.stop().catch(console.warn);
+      if (signal.aborted || !this.alive) await this.stop();
       throw error;
     }
   }
@@ -405,9 +406,12 @@ export class PlaceSession {
     const reviewerHandle = this.queuedReviewerHandle ?? configuration?.reviewerHandle;
     this.activeReviewer = isReviewer;
     const operatorHome = config.operatorHome ?? homedir();
+    const scratch = await prepareSessionScratch(runtimeDirectory(runtime.supervisorRoot, agent.publicKey));
+    this.sessionScratch = scratch;
     const homeOverlay = config.agentHomeRoot
       ? await prepareRoomAgentCredentials({
           root: config.agentHomeRoot,
+          sessionTmpDir: scratch.path,
           failClosed: true,
           agentKind: config.agentKind,
           sharedSkills: config.sharedSkills,
@@ -450,8 +454,8 @@ export class PlaceSession {
       { kind: config.agentKind, command, args: config.agentArgs ?? [] },
       launchModelSelection(selection, this.resources.context.modelCatalog),
     );
+    agentEnv.TMPDIR = scratch.path;
     const { stateDirs, tmpDir } = harnessStateDirsFromEnv(agentEnv);
-    this.scratch = tmpDir;
     // A thread may write only its checkout and scratch; a refused write names them.
     if (corner && tmpDir) agentEnv[WRITE_REFUSED_NOTE_ENV] = writeRefusedNote(folder, tmpDir);
     const homeStateDirs = harnessHomeStateDirs(harnessLabel, agentEnv.HOME ?? operatorHome);
@@ -481,11 +485,13 @@ export class PlaceSession {
         ...siblingAgentMaskPaths(runtimeDirectory(runtime.supervisorRoot, runtime.agent.publicKey)),
       ],
     };
+    // The managed helper uses a private umask. Change it only in the session child.
+    const normalizeUmask = process.platform !== 'win32' && (process.umask() & ~0o022) !== 0;
     const spawnCommand = wrapAgentCommand({
       bwrapPath: sandboxed ? config.bwrapPath : undefined,
       spec: sandboxSpec,
-      command,
-      args: agentArgs,
+      command: normalizeUmask ? '/bin/sh' : command,
+      args: normalizeUmask ? ['-c', 'umask 022; exec "$@"', 'beeline-session', command, ...agentArgs] : agentArgs,
     });
     const nativeIo = harnessNativeIo(harnessLabel);
     const sandboxNativeIo = nativeIo === 'sandboxed' && sandboxed;
@@ -720,6 +726,7 @@ export class PlaceSession {
       ...(parentRoomId ? { parentRoomId } : {}),
       ...(this.queuedReviewer !== undefined ? { isReviewer: this.queuedReviewer } : {}),
       privateHomeRoot: () => this.privateHomeRoot,
+      sessionTmpDir: this.sessionScratch?.path,
       resources: this.resources,
     };
   }
@@ -915,6 +922,8 @@ export class PlaceSession {
 
   private async stopHarness(): Promise<void> {
     const client = this.client;
+    const scratch = this.sessionScratch;
+    this.sessionScratch = undefined;
     const homeRoot = this.privateHomeRoot;
     this.privateHomeRoot = undefined;
     this.client = undefined;
@@ -928,6 +937,7 @@ export class PlaceSession {
         HostPlaces.leave(this.options.placeId);
       }
     }
+    await scratch?.remove();
     if (
       homeRoot &&
       this.options.config.agentHomeRoot &&

@@ -80,6 +80,7 @@ export interface PlaceHomeInput {
   /** Authoritative corner reviewer state from the latest queue item, when known. */
   readonly isReviewer?: boolean;
   /** The session's private home now, when it has one; else the configured agent home is used. */
+  readonly sessionTmpDir?: string;
   readonly privateHomeRoot: () => string | undefined;
   readonly resources: SessionResources;
 }
@@ -92,6 +93,7 @@ export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> 
   if (homeRoot)
     await prepareRoomAgentHome({
       root: homeRoot,
+      sessionTmpDir: input.sessionTmpDir,
       failClosed: true,
       operatorHome: config.operatorHome,
       agentKind: config.agentKind,
