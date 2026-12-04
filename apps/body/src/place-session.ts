@@ -21,7 +21,6 @@ import {
   harnessLoginWritablePaths,
   harnessStateDirsFromEnv,
   prepareRoomAgentCredentials,
-  prepareRoomTmpDir,
 } from './agent-home.js';
 import { machineCliProxy, machineCliProxyEndpoint } from './cliproxy.js';
 import { HostPlaces, startAgentProcess, stopAgentProcess } from './agent-process.js';
@@ -407,15 +406,10 @@ export class PlaceSession {
     const reviewerHandle = this.queuedReviewerHandle ?? configuration?.reviewerHandle;
     this.activeReviewer = isReviewer;
     const operatorHome = config.operatorHome ?? homedir();
-    const runtimeDir = this.options.runtimeDir ?? runtimeDirectory(runtime.supervisorRoot, agent.publicKey);
-    if (!/^[a-zA-Z0-9_-]+$/.test(placeId)) throw new Error('invalid room identity');
-    // The storage pass owns this room directory even when its workspace is a custom checkout.
-    const scratch = await prepareRoomTmpDir(resolve(runtimeDir, 'rooms', placeId, 'agent-home'), runtimeDir);
-    this.scratch = scratch;
     const homeOverlay = config.agentHomeRoot
       ? await prepareRoomAgentCredentials({
           root: config.agentHomeRoot,
-          sessionTmpDir: scratch,
+          roomStorage: this.homeInput().roomStorage,
           failClosed: true,
           agentKind: config.agentKind,
           sharedSkills: config.sharedSkills,
@@ -432,7 +426,6 @@ export class PlaceSession {
     const agentEnv: Record<string, string> = {
       ...config.agentEnv,
       ...homeOverlay,
-      TMPDIR: scratch,
       ...(corner ? agentGitIdentityEnv(agent) : {}),
       BEELINE_DAEMON_ROOM_ID: placeId,
       BEELINE_PLACE_RESET_ID: resetId ?? '',
@@ -460,6 +453,7 @@ export class PlaceSession {
       launchModelSelection(selection, this.resources.context.modelCatalog),
     );
     const { stateDirs, tmpDir } = harnessStateDirsFromEnv(agentEnv);
+    this.scratch = tmpDir;
     // A thread may write only its checkout and scratch; a refused write names them.
     if (corner && tmpDir) agentEnv[WRITE_REFUSED_NOTE_ENV] = writeRefusedNote(folder, tmpDir);
     const homeStateDirs = harnessHomeStateDirs(harnessLabel, agentEnv.HOME ?? operatorHome);
@@ -730,7 +724,10 @@ export class PlaceSession {
       ...(parentRoomId ? { parentRoomId } : {}),
       ...(this.queuedReviewer !== undefined ? { isReviewer: this.queuedReviewer } : {}),
       privateHomeRoot: () => this.privateHomeRoot,
-      sessionTmpDir: this.scratch,
+      roomStorage: {
+        runtimeDir: this.options.runtimeDir ?? runtimeDirectory(this.options.runtime.supervisorRoot, this.options.agent.publicKey),
+        placeId,
+      },
       resources: this.resources,
     };
   }

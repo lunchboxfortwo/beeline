@@ -267,7 +267,7 @@ export const HOME_SUBDIRS = [
 export interface RoomAgentHomeInput {
   /** Per-room agent home root, e.g. `<roomRoot>/agent-home`. */
   root: string;
-  sessionTmpDir?: string;
+  roomStorage?: { runtimeDir: string; placeId: string };
   onDiagnostic?: (message: string) => void;
   /** Server-provided identity of the agent and this Room. */
   squireScope?: {
@@ -459,8 +459,14 @@ async function provisionRoomAgentCredentials(
 ): Promise<Record<string, string>> {
   let env: Record<string, string>;
   let fallbackRoot: string | undefined;
+  let roomTmpDir: string | undefined;
   try {
-    env = await provisionConfiguredRoomAgentCredentials(input, seedLoginCopies);
+    if (input.roomStorage) {
+      const { runtimeDir, placeId } = input.roomStorage;
+      if (!/^[a-zA-Z0-9_-]+$/.test(placeId)) throw new Error('invalid room storage path');
+      roomTmpDir = await prepareRoomTmpDir(resolve(runtimeDir, 'rooms', placeId, 'agent-home'), runtimeDir);
+    }
+    env = await provisionConfiguredRoomAgentCredentials(input, seedLoginCopies, roomTmpDir);
   } catch (error) {
     // A broken configured folder never admits ambient credentials or prevents
     // delivery. A fresh private home starts empty and the session hears why.
@@ -472,7 +478,7 @@ async function provisionRoomAgentCredentials(
       `Private home setup failed (${error instanceof Error ? error.message : String(error)}). ` +
         `This session uses a fresh private home at ${root}; saved login and optional tools may be unavailable.`,
     );
-    env = { ...roomAgentHomeEnv(root), TMPDIR: input.sessionTmpDir ?? resolve(root, 'tmp') };
+    env = { ...roomAgentHomeEnv(root), TMPDIR: roomTmpDir ?? resolve(root, 'tmp') };
     fallbackRoot = root;
   }
   // Native timers bypass ACP permission checks, including in the recovery home.
@@ -491,7 +497,7 @@ async function provisionRoomAgentCredentials(
 }
 
 /** Keep the bytes in the storage-owned home and expose a socket-safe alias to the harness. */
-export async function prepareRoomTmpDir(home: string, storageRoot = home): Promise<string> {
+async function prepareRoomTmpDir(home: string, storageRoot = home): Promise<string> {
   const directory = resolve(home, 'tmp');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const real = await realpath(directory);
@@ -514,6 +520,7 @@ export async function prepareRoomTmpDir(home: string, storageRoot = home): Promi
 async function provisionConfiguredRoomAgentCredentials(
   input: RoomAgentHomeInput,
   seedLoginCopies: boolean,
+  roomTmpDir?: string,
 ): Promise<Record<string, string>> {
   const root = resolve(input.root);
   const operatorHome = input.operatorHome ?? homedir();
@@ -566,7 +573,7 @@ async function provisionConfiguredRoomAgentCredentials(
     await provisionPiUserExtensions(root, operatorHome, false);
   }
   const env = roomAgentHomeEnv(root);
-  env.TMPDIR = input.sessionTmpDir ?? await prepareRoomTmpDir(root);
+  env.TMPDIR = roomTmpDir ?? await prepareRoomTmpDir(root);
   return {
     ...env,
     ...(await cliProxyHarnessEnv({
