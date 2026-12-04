@@ -2,7 +2,6 @@ import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
-// @ts-expect-error The patched controller ships without declarations for this deep path.
 import { useRecyclerViewController } from '@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController';
 
 vi.mock('react-native', () => ({ I18nManager: { isRTL: false }, Platform: { OS: 'android' } }));
@@ -37,7 +36,7 @@ it('holds the text of a screen-filling oldest message when its byline goes and c
   const scrollTo = vi.fn();
   let controller: { applyOffsetCorrection(): void } | undefined;
   function Host() {
-    controller = useRecyclerViewController(manager, { current: null }, { current: { scrollTo } }, { current: null });
+    controller = useRecyclerViewController(manager as never, { current: null }, { current: { scrollTo } } as never, { current: null } as never);
     return null;
   }
   act(() => { create(<Host />); });

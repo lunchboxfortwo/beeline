@@ -76,7 +76,7 @@ export function TranscriptLine({ sender, faceOnly = false, children, testID }: {
     children?: React.ReactNode;
     testID?: string;
 }) {
-    const leading = useTranscriptRowLeadingRef();
+    const leading = useTranscriptRowLeadingRef(faceOnly ? null : sender);
     return (
         // The 28 px face sits at the column edge inside its 44 px tap area, which
         // also spaces the words from it.

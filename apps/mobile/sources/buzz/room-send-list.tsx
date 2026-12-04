@@ -1,5 +1,5 @@
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Keyboard, Platform, View, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
+import { Keyboard, Platform, type NativeScrollEvent, type View, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
@@ -60,7 +60,7 @@ export const TranscriptCell = memo(function TranscriptCell({ store, rowId, rende
   useEffect(() => () => forgetTranscriptRowLeadingOffset(rowId), [rowId]);
   return row ? <TranscriptRowIdentity.Provider value={rowId}>
     <TranscriptRowCell.Provider value={measured}>
-      <View ref={cell} collapsable={false}>{renderItem({ item: row })}</View>
+      <YStack ref={cell as never} collapsable={false}>{renderItem({ item: row })}</YStack>
     </TranscriptRowCell.Provider>
   </TranscriptRowIdentity.Provider> : null;
 });
