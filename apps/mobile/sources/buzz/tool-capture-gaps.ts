@@ -1,7 +1,8 @@
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
+import type { ToolFileOperation } from './code-viewer-model';
 
 type GapParams = {
-  fileChange?: boolean;
+  fileOperation?: ToolFileOperation;
   commandMissing?: boolean;
   command?: string | null;
   files?: readonly { path: string }[];
@@ -13,7 +14,7 @@ const NOT_SENT = "The agent's runtime did not send";
 /** The sheet line for an edit/write with no diff, or a command step with no command. */
 export function captureGapBlock(params: GapParams) {
   const running = params.outcome === 'running';
-  if (params.fileChange) {
+  if (params.fileOperation === 'change') {
     const path = params.files?.[0]?.path;
     return {
       kind: 'empty' as const,

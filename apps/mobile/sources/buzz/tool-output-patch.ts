@@ -1,4 +1,4 @@
-import { HUNK_HEADER, parseUnifiedDiffFile, type SheetDiffFile } from './code-viewer-model';
+import { DIFF_OMISSION_LINE, HUNK_HEADER, parseUnifiedDiffFile, type SheetDiffFile } from './code-viewer-model';
 import type { ToolSheetBody } from './tool-output-format';
 
 const OLD_FILE_HEADER = /^--- (.+?)(?:\t.*)?$/m;
@@ -12,7 +12,7 @@ function splitUnifiedFiles(diff: string): string[] {
   let newRemaining = 0;
   for (const [index, line] of lines.entries()) {
     const hunk = line.match(HUNK_HEADER);
-    if (line.trim() === '[… omitted …]') {
+    if (DIFF_OMISSION_LINE.test(line)) {
       oldRemaining = 0;
       newRemaining = 0;
     } else if (hunk) {
@@ -60,7 +60,7 @@ export function parsePatchBlock(
   outputTruncated?: boolean,
 ): Extract<ToolSheetBody, { kind: 'diff' }> | undefined {
   if (!/^(?:diff --git |@@\s+-\d+|--- .+\n\+\+\+ .+|\*\*\*\s+Begin Patch)/m.test(text)) return undefined;
-  const truncated = Boolean(outputTruncated || text.includes('[… omitted …]'));
+  const truncated = Boolean(outputTruncated || DIFF_OMISSION_LINE.test(text));
   return {
     kind: 'diff',
     files: parsePatchFiles(text, fallbackPath, truncated),

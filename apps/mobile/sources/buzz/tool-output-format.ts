@@ -19,6 +19,7 @@ import {
   type SheetCodeBlock,
   type SheetDiffFile,
   type SheetDiffLine,
+  type ToolFileOperation,
 } from './code-viewer-model';
 import {
   cleanToolOutputText,
@@ -377,7 +378,7 @@ export function buildToolSheetPresentation(params: {
   terminalOnly?: boolean;
   outputHidden?: boolean;
   requester?: string;
-  fileChange?: boolean;
+  fileOperation?: ToolFileOperation;
   commandMissing?: boolean;
   lookup?: ToolIdentityLookup;
 }): ToolSheetPresentation {
@@ -587,7 +588,7 @@ export function buildToolSheetPresentation(params: {
         const body = formatOrderedTextBlock(block, {
           title,
           command: params.command,
-          fileChange: params.fileChange,
+          fileOperation: params.fileOperation,
           inputObj,
           files: params.files,
           outputTruncated: params.outputTruncated,
@@ -860,7 +861,7 @@ export function buildToolSheetPresentation(params: {
   const codeBlock = isCodeSearch ? undefined : parseCodeReadBlock({
     title,
     command: params.command,
-    fileChange: params.fileChange,
+    fileOperation: params.fileOperation,
     inputObj,
     files: params.files,
     cleanedSource,

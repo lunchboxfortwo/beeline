@@ -123,6 +123,7 @@ export type CodeArgumentRow = {
 const READ_TITLE_PATTERN =
   /^(?:Read|Viewed|View|Opened|Open|Inspect(?:ed)?)\s+([^\s]+?)(?::(\d+)(?:[-–](\d+))?)?$/i;
 export const HUNK_HEADER = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$/;
+export const DIFF_OMISSION_LINE = /^\[… omitted …\]$/m;
 
 export function inferCodeLanguage(pathOrFilename: string | undefined): {
   language: string | null;
@@ -311,10 +312,17 @@ function parseTitleFileHint(title: string): {
   };
 }
 
+export type ToolFileOperation = 'read' | 'change' | 'other';
+
+export function isExplicitFileRead(title: string, toolKind?: string): boolean {
+  return /^(?:read|open|inspected)$/i.test(toolKind ?? '') ||
+    /^read(?:_?file)?$/i.test(title.trim()) || parseTitleFileHint(title).isReadTitle;
+}
+
 export function parseCodeReadBlock(params: {
   title: string;
   command?: string | null;
-  fileChange?: boolean;
+  fileOperation?: ToolFileOperation;
   inputObj?: Record<string, unknown>;
   files?: readonly {
     path: string;
@@ -327,7 +335,7 @@ export function parseCodeReadBlock(params: {
   truncated?: boolean;
 }): SheetCodeBlock | undefined {
   if (params.command?.trim()) return undefined;
-  if (params.fileChange) return undefined;
+  if (params.fileOperation === 'change') return undefined;
   if (!params.cleanedSource.trim()) return undefined;
 
   const titleHint = parseTitleFileHint(params.title);
@@ -521,7 +529,7 @@ export function parseUnifiedDiffFile(params: {
   let addedCount = 0;
   let removedCount = 0;
   let hunkCount = 0;
-  let truncated = Boolean(params.truncated || params.diff.includes('[… omitted …]'));
+  let truncated = Boolean(params.truncated || DIFF_OMISSION_LINE.test(params.diff));
 
   const entries: SheetDiffLine[] = [];
 
@@ -560,7 +568,7 @@ export function parseUnifiedDiffFile(params: {
       continue;
     }
 
-    if (line.trim() === '[… omitted …]') {
+    if (DIFF_OMISSION_LINE.test(line)) {
       truncated = true;
       entries.push({ kind: 'hunk', text: line, hunkRange: '[… omitted …]' });
       continue;

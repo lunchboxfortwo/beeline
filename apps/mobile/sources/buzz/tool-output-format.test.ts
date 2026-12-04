@@ -395,23 +395,27 @@ describe('tool sheet audit', () => {
     );
   });
 
-  it.each(['plain unified patch', 'ordered Git patch'])('retains file boundaries in a %s', (format) => {
-    const ordered = format === 'ordered Git patch';
+  it.each(['plain unified patch', 'ordered Git patch', 'path-scoped ordered Git patch'])('retains file boundaries in a %s', (format) => {
+    const ordered = format !== 'plain unified patch';
+    const scoped = format === 'path-scoped ordered Git patch';
     const diff = [
       ...(ordered ? ['diff --git a/first.ts b/first.ts'] : []),
       '--- a/first.ts', '+++ b/first.ts', '@@ -4 +4 @@', '--- old content', '+++ new content',
-      ...(ordered ? ['diff --git a/second.ts b/second.ts'] : []),
-      '--- /dev/null', '+++ b/second.ts', '@@ -0,0 +1 @@', '+after',
+      ...(!scoped ? [
+        ...(ordered ? ['diff --git a/second.ts b/second.ts'] : []),
+        '--- /dev/null', '+++ b/second.ts', '@@ -0,0 +1 @@', '+after',
+      ] : []),
     ].join('\n');
     const sheet = buildToolSheetPresentation({
-      title: 'Run command',
+      title: scoped ? 'git diff' : 'Run command',
+      ...(scoped ? { input: '{"path":"first.ts"}' } : {}),
       ...(ordered ? { blocks: [{ kind: 'text', text: 'Changes:' }, { kind: 'text', text: diff }] } : { detail: diff }),
     });
     expect(sheet.blocks.map((block) => block.kind)).toEqual(ordered ? ['caption', 'diff'] : ['diff']);
     const patch = sheet.blocks.find((block) => block.kind === 'diff');
     expect(patch?.files).toMatchObject([
       { filename: 'first.ts', lines: [{ kind: 'hunk' }, { code: '-- old content' }, { code: '++ new content' }] },
-      { filename: 'second.ts', status: 'added', lines: [{ kind: 'hunk' }, { code: 'after' }] },
+      ...(!scoped ? [{ filename: 'second.ts', status: 'added', lines: [{ kind: 'hunk' }, { code: 'after' }] }] : []),
     ]);
   });
 
@@ -442,6 +446,24 @@ describe('tool sheet audit', () => {
         { filename: 'second.ts', status: 'added', lines: [{ kind: 'hunk' }, { code: 'after' }] },
       ],
     });
+  });
+
+  it('keeps a literal omission marker and header-shaped changes inside a hunk', () => {
+    const diff = [
+      '--- a/first.ts', '+++ b/first.ts', '@@ -1,2 +1,2 @@', ' [… omitted …]',
+      '--- old.ts', '+++ new.ts',
+    ].join('\n');
+    const sheet = buildToolSheetPresentation({ title: 'git diff', detail: diff });
+    expect(sheet.body).toMatchObject({
+      kind: 'diff',
+      files: [{ filename: 'first.ts', lines: [
+        { kind: 'hunk' },
+        { kind: 'context', code: '[… omitted …]' },
+        { kind: 'del', code: '-- old.ts' },
+        { kind: 'add', code: '++ new.ts' },
+      ] }],
+    });
+    expect(sheet.body).not.toHaveProperty('truncated');
   });
 
   it('keeps quoted search phrases together in empty result chips', () => {

@@ -300,6 +300,7 @@ function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdent
           ...next,
           label: full.label ?? next.label,
           sheetTitle: full.sheetTitle ?? next.sheetTitle,
+          fileOperation: full.fileOperation ?? next.fileOperation,
           verb: full.verb ?? next.verb,
           subjectMono: full.subjectMono ?? next.subjectMono,
           outcome: full.outcome,

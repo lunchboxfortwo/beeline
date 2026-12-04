@@ -1,5 +1,5 @@
 import type { ActivityResultBlock } from '@beeline/api-contract/phone';
-import { parseCodeReadBlock } from './code-viewer-model';
+import { isExplicitFileRead, parseCodeReadBlock } from './code-viewer-model';
 import type { ToolSheetBody } from './tool-output-format';
 import { parsePatchBlock } from './tool-output-patch';
 import { cleanToolOutputText, parseReadableProse, parseStrictSearchMatches } from './tool-output-parsers';
@@ -15,7 +15,8 @@ export function formatOrderedTextBlock(
     receipt?: string;
   },
 ): ToolSheetBody | undefined {
-  const text = cleanToolOutputText(block.text).trim();
+  const cleaned = cleanToolOutputText(block.text);
+  const text = cleaned.trim();
   if (!text) return undefined;
   const truncated = block.truncated ? { truncated: true } : {};
   if (options.mixed && !options.isCodeSearch && !text.includes('\n') && text.length <= 220) {
@@ -26,9 +27,12 @@ export function formatOrderedTextBlock(
   const code = options.isCodeSearch ? undefined : parseCodeReadBlock({
     ...options, cleanedSource: text, truncated: block.truncated,
   });
-  if (code) return code;
-  const patch = parsePatchBlock(text, options.files?.[0]?.path ?? 'Patch', block.truncated || options.outputTruncated);
+  const explicitRead = options.fileOperation === 'read' ||
+    (options.fileOperation === undefined && isExplicitFileRead(options.title));
+  if (code && explicitRead) return code;
+  const patch = parsePatchBlock(cleaned, options.files?.[0]?.path ?? 'Patch', block.truncated || options.outputTruncated);
   if (patch) return patch;
+  if (code) return code;
   const prose = options.allowProse ? parseReadableProse(text, { isWebSearch: options.isWebSearch }) : undefined;
   if (prose) return { kind: 'prose', receipt: options.receipt, ...prose, ...truncated };
   return { kind: 'mono', text, ...truncated };

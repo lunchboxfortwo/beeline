@@ -455,6 +455,20 @@ it('keeps one running row when a saved command precedes the active call', () => 
 });
 
 it.each([
+  { title: 'git diff', input: '{"path":"first.ts"}', expected: 'diff' },
+  { title: 'File contents', toolKind: 'read', input: '{"path":"guide.md"}', expected: 'code' },
+])('opens ordered patch-shaped output in the $expected viewer ($title)', ({ expected, ...tool }) => {
+  const renderer = render(<TurnStepsLine items={[{
+    ...tool, id: 'ordered', kind: 'tool', status: 'completed',
+    blocks: [{ kind: 'text', text: 'diff --git a/first.ts b/first.ts\n--- a/first.ts\n+++ b/first.ts\n@@ -1 +1 @@\n-old\n+new' }],
+  }]} />);
+  expandRun(renderer, 'ordered');
+  const row = renderer.root.findByProps({ testID: 'tool-ledger-line-ordered' });
+  act(() => row.findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
+  expect(renderer.root.findByProps({ testID: `tool-output-${expected}` })).toBeTruthy();
+});
+
+it.each([
   {
     title: 'mcp.beeline-agent.run_granted_command', status: 'completed',
     output: 'ran under grant fixture: exit 7\nCommand stopped.', exitCode: 7, reason: 'Exit (7)',
