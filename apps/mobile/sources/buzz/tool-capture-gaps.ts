@@ -36,13 +36,12 @@ export function captureGapBlock(params: GapParams) {
 /** Sheet options for a step with no output: a capture gap, or a command still running. */
 export function emptyCaptureOptions(params: GapParams) {
   const gap = captureGapBlock(params);
-  if (gap) return { blocks: [gap], rawLabel: 'Raw arguments' };
+  if (gap) return { blocks: [gap], rawLabel: 'Arguments' };
   if (params.outcome === 'running' && params.command?.trim()) {
     return {
       blocks: [{ kind: 'empty' as const, heading: 'No output yet' }],
-      autoExpandZone2: true,
       silentCommandOnly: true,
-      rawLabel: 'Command',
+      rawLabel: 'Arguments',
     };
   }
   return undefined;

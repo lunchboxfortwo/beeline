@@ -336,6 +336,7 @@ type VerbObjectResult = {
   replacedCommandBySummary?: boolean;
   searchHits?: string;
   searchScope?: ToolSearchScope;
+  sheetCommand?: string;
 };
 
 const WEB_SEARCH_TITLE = /^(?:search[_ -]?web|web[_ -]?search|google[_ -]?search)$/i;
@@ -426,6 +427,7 @@ function verbAndObject(
       verb: described.verb,
       object: described.object,
       namedTool: described.namedTool,
+      sheetCommand: described.sheetCommand,
       subjectMono: false,
       ...(hits ? { searchHits: hits } : {}),
       ...(searchScope ? { searchScope } : {}),
@@ -563,13 +565,14 @@ export function toolCallRowModel(
   verb: string;
   label: string;
   sheetTitle: string;
+  sheetCommand?: string;
   subjectMono: boolean;
   replacedCommandBySummary: boolean;
   stat?: ToolRowStat;
   searchScope?: ToolSearchScope;
 } {
   const output = toolCallOutput(step.output);
-  const { verb, object, namedTool, subjectMono, replacedCommandBySummary, searchHits, searchScope } =
+  const { verb, object, namedTool, subjectMono, replacedCommandBySummary, searchHits, searchScope, sheetCommand } =
     verbAndObject(step, output, lookup);
   const generic = !namedTool && GENERIC_LEDGER_VERBS.has(verb);
   const rawLabel = generic ? object : `${verb} ${object}`;
@@ -580,6 +583,7 @@ export function toolCallRowModel(
     verb,
     label,
     sheetTitle,
+    ...(sheetCommand ? { sheetCommand } : {}),
     subjectMono: Boolean(subjectMono),
     replacedCommandBySummary: Boolean(replacedCommandBySummary),
     ...(stat ? { stat } : {}),
@@ -600,7 +604,8 @@ function buildSheetTitle(
     return `Edited ${file}`;
   }
   if (!namedTool && GENERIC_LEDGER_VERBS.has(verb)) {
-    if (verb === 'ran' || verb === 'git') {
+    if (verb === 'git') return `git ${oneLine(object)}`.trim();
+    if (verb === 'ran') {
       return oneLine(object) || 'Command';
     }
     const lead = verb.charAt(0).toUpperCase() + verb.slice(1);

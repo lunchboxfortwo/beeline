@@ -27,7 +27,6 @@ import {
   parseReadableProse,
   parseStrictSearchMatches,
   parseTolerantJson,
-  queryChips,
   summarizeCardItem,
   type ParsedJsonResult,
   type SheetItemCard,
@@ -66,17 +65,13 @@ export type SheetChecklistItem = {
   status: 'pending' | 'in_progress' | 'completed';
 };
 
-export type SheetBadge = {
-  label: string;
-  tone?: 'danger' | 'accent' | 'muted';
-};
-
 export type ToolSheetBody =
   | { kind: 'secret'; notice: string }
   | {
       kind: 'sent-message';
       fromTo?: string;
       tag?: string;
+      status?: string;
       text: string;
     }
   | SheetCodeBlock
@@ -84,6 +79,7 @@ export type ToolSheetBody =
       kind: 'diff';
       files: SheetDiffFile[];
       truncated?: boolean;
+      filelessPatch?: boolean;
     }
   | {
       kind: 'checklist';
@@ -127,7 +123,7 @@ export type ToolSheetBody =
       kind: 'empty';
       heading: string;
       detail?: string;
-      chips?: string[];
+      query?: string;
     }
   | {
       kind: 'array-cards';
@@ -161,14 +157,11 @@ export type ToolSheetPresentation = {
   subtitle?: string;
   statusLine?: string;
   statusTone?: 'danger' | 'muted';
-  badge?: 'Bounded' | 'Truncated';
-  badges: SheetBadge[];
+  outputNote?: string;
   /** Primary Zone 1 block (alias of `blocks[0]`) for single-block consumers/tests. */
   body: ToolSheetBody;
   /** Ordered Zone 1 universal ACP result blocks. */
   blocks: ToolSheetBody[];
-  /** Auto-expand Zone 2 invocation block (e.g. silent observed exit-0 commands). */
-  autoExpandZone2?: boolean;
   /** True when Zone 1 already shows raw mono text verbatim, so Zone 2 must not duplicate it. */
   zone1ShowsMonoVerbatim?: boolean;
   rawLabel: string;
@@ -192,6 +185,7 @@ function jsonToSheetBlock(
   json: ParsedJsonResult,
   opts: {
     shownReceipt?: string;
+    title?: string;
     inputObj?: Record<string, unknown>;
     lookup?: ToolIdentityLookup;
     explicitTruncated?: boolean;
@@ -213,7 +207,7 @@ function jsonToSheetBlock(
         ),
     );
     if (items.length === 0) {
-      return { kind: 'empty', heading: 'No items returned', chips: queryChips(opts.inputObj) };
+      return { kind: 'empty', heading: 'No items returned' };
     }
     return {
       kind: 'array-cards',
@@ -234,7 +228,6 @@ function jsonToSheetBlock(
       return {
         kind: 'empty',
         heading: opts.shownReceipt ?? 'No data returned',
-        chips: queryChips(opts.inputObj),
       };
     }
     if (
@@ -244,11 +237,12 @@ function jsonToSheetBlock(
     ) {
       const key = visibleEntries[0]![0];
       const noun = humanizeFieldKey(key).toLowerCase();
-      const chips = queryChips(opts.inputObj);
+      const query = key === 'tools' && typeof opts.inputObj?.app === 'string' &&
+        typeof opts.inputObj.query === 'string' ? opts.inputObj.query.trim() : undefined;
       return {
         kind: 'empty',
         heading: key === 'tools' ? 'No matching tools returned' : `No ${noun} returned`,
-        ...(chips ? { detail: 'Looked up:', chips } : {}),
+        ...(query ? { query } : {}),
       };
     }
     const arrayEntries = visibleEntries.filter(
@@ -266,19 +260,23 @@ function jsonToSheetBlock(
         ...(truncated ? { truncated: true } : {}),
       };
     }
-    const rows: SheetKvRow[] = visibleEntries.map(([key, value]) => {
+    const receiptInTitle = Boolean(opts.shownReceipt && opts.title?.toLowerCase().includes(opts.shownReceipt.toLowerCase()));
+    const rows: SheetKvRow[] = visibleEntries.flatMap(([key, value]) => {
+      if (receiptInTitle && /(?:^id$|Id$|_id$)/.test(key)) return [];
       const formatted = formatScalarValue(value, opts.lookup);
-      return {
+      if (receiptInTitle && typeof value === 'string' && formatted.text &&
+        opts.title?.toLowerCase().includes(formatted.text.toLowerCase())) return [];
+      return [{
         key: humanizeFieldKey(key),
         value: formatted.text,
         ...(formatted.mono ? { mono: true } : {}),
         ...(formatted.muted ? { muted: true } : {}),
         ...(formatted.text.length > 42 ? { stacked: true } : {}),
-      };
+      }];
     });
     return {
       kind: 'kv-card',
-      receipt: opts.shownReceipt,
+      receipt: receiptInTitle ? undefined : opts.shownReceipt,
       rows,
     };
   }
@@ -293,11 +291,10 @@ function buildCopyLabel(opts: {
   isJson?: boolean;
 }): string {
   if (opts.silentCommandOnly) return 'Copy command';
-  if (opts.sanitized && opts.boundedOrTruncated) return 'Copy sanitized excerpt';
-  if (opts.sanitized) return 'Copy sanitized';
   if (opts.boundedOrTruncated) return 'Copy excerpt';
+  if (opts.sanitized) return 'Copy sanitized';
   if (opts.isJson) return 'Copy JSON';
-  return 'Copy raw';
+  return 'Copy';
 }
 
 function extractJsonProseBlock(
@@ -350,6 +347,7 @@ export function buildToolSheetPresentation(params: {
   subtitle?: string;
   searchScope?: 'web' | 'code' | 'history' | 'memory' | 'tools';
   command?: string | null;
+  grantedCommand?: boolean;
   input?: string | null;
   summary?: string | null;
   receipt?: string | null;
@@ -380,7 +378,10 @@ export function buildToolSheetPresentation(params: {
 }): ToolSheetPresentation {
   const inputObj = parseInputObject(params.input);
   const rawSource = params.rawOutput ?? params.detail ?? '';
-  const cleanedSource = rawSource ? cleanToolOutputText(rawSource) : '';
+  const cleanedRaw = rawSource ? cleanToolOutputText(rawSource) : '';
+  const cleanedSource = params.grantedCommand
+    ? cleanedRaw.replace(/^ran under grant [0-9a-f-]+:\s*/i, '')
+    : cleanedRaw;
   const shownReceipt =
     !params.outputHidden && params.receipt?.trim()
       ? sanitizeIdsInText(params.receipt.trim(), params.lookup)
@@ -389,15 +390,9 @@ export function buildToolSheetPresentation(params: {
   let title = params.title;
   let subtitle = params.subtitle;
   const appName = humanizeAppName(typeof inputObj?.app === 'string' ? inputObj.app : undefined);
-  const appRaw = typeof inputObj?.app === 'string' ? inputObj.app : undefined;
   const subTool = typeof inputObj?.tool === 'string' ? inputObj.tool : undefined;
   if (appName && !subTool && /tools$/i.test(title)) {
     title = typeof inputObj?.query === 'string' ? `Searched ${appName} tools` : `Listed ${appName} tools`;
-    if (!subtitle) {
-      subtitle = [appRaw, params.outcome === 'failure' ? 'Failed' : 'Succeeded']
-        .filter(Boolean)
-        .join(' · ');
-    }
   }
   const description = typeof inputObj?.description === 'string' ? inputObj.description.trim() : undefined;
   const isWebSearch = Boolean(
@@ -412,7 +407,7 @@ export function buildToolSheetPresentation(params: {
   );
   if (description && !subtitle && description !== title) {
     subtitle = description;
-  } else if (isWebSearch && !subtitle) {
+  } else if (isWebSearch && !subtitle && !/\bweb\b/i.test(title)) {
     subtitle = 'web search';
   }
   const allowProseFormatting =
@@ -421,27 +416,21 @@ export function buildToolSheetPresentation(params: {
     !params.signal &&
     !(typeof params.exitCode === 'number' && params.exitCode !== 0);
 
-  const badges: SheetBadge[] = [];
   let statusLine: string | undefined;
   let statusTone: 'danger' | 'muted' = 'muted';
 
   if (params.signal) {
     statusTone = 'danger';
-    badges.push({ label: `Signalled · ${params.signal}`, tone: 'danger' });
+    if (!subtitle?.includes(params.signal)) statusLine = `Signalled · ${params.signal}`;
   } else if (typeof params.exitCode === 'number' && params.exitCode !== 0) {
     statusTone = 'danger';
-    badges.push({ label: `Exit (${params.exitCode})`, tone: 'danger' });
+    if (!subtitle?.toLowerCase().includes(`exit ${params.exitCode}`) &&
+      !subtitle?.includes(`Exit (${params.exitCode})`)) statusLine = `Exit ${params.exitCode}`;
   } else if (params.outcome === 'failure') {
     statusLine = 'Failed';
     statusTone = 'danger';
   } else if (params.outcome === 'running') {
     statusLine = 'Running';
-  } else if (params.exitCode === 0 && !cleanedSource.trim() && !params.blocks?.length) {
-    statusLine = 'Exited (0) · no output';
-  } else if (params.terminalOnly) {
-    statusLine = 'Completed · terminal handle only';
-  } else {
-    statusLine = 'Completed';
   }
 
   if (params.outputHidden) {
@@ -452,13 +441,10 @@ export function buildToolSheetPresentation(params: {
     return {
       title,
       subtitle,
-      statusLine,
-      statusTone,
-      badges,
       body: secretBlock,
       blocks: [secretBlock],
       rawLabel: 'Raw output',
-      copyLabel: 'Copy raw',
+      copyLabel: 'Copy',
       canCopy: false,
     };
   }
@@ -472,7 +458,10 @@ export function buildToolSheetPresentation(params: {
       rawSections.push(params.input.trim());
     }
   }
-  if (cleanedSource.trim()) rawSections.push(cleanedSource.trim());
+  if (cleanedRaw.trim()) rawSections.push(cleanedRaw.trim());
+  else for (const block of params.blocks ?? []) {
+    if ((block.kind === 'text' || block.kind === 'json') && block.text.trim()) rawSections.push(block.text.trim());
+  }
   const rawText = rawSections.join('\n\n') || undefined;
 
   const finalize = (opts: {
@@ -480,7 +469,6 @@ export function buildToolSheetPresentation(params: {
     badge?: 'Bounded' | 'Truncated';
     rawLabel: string;
     rawTextOverride?: string;
-    autoExpandZone2?: boolean;
     zone1ShowsMonoVerbatim?: boolean;
     silentCommandOnly?: boolean;
     isJson?: boolean;
@@ -488,32 +476,58 @@ export function buildToolSheetPresentation(params: {
     titleOverride?: string;
     subtitleOverride?: string;
   }): ToolSheetPresentation => {
-    const finalBadges = [...badges];
     const isBoundedOrTruncated = Boolean(
       opts.badge || params.outputTruncated || opts.isDiffBounded || params.omittedCount,
     );
-    const derivedBadge: 'Bounded' | 'Truncated' | undefined =
-      opts.badge ?? (params.outputTruncated || opts.isDiffBounded ? 'Bounded' : undefined);
-    if (opts.isDiffBounded) {
-      finalBadges.push({ label: 'Bounded diff', tone: 'accent' });
-    } else if (derivedBadge) {
-      finalBadges.push({ label: derivedBadge, tone: 'accent' });
+    const finalTitle = opts.titleOverride ?? title;
+    const blocks = withCaptureGap(opts.blocks, params).map(block => {
+      if ('receipt' in block && block.receipt && finalTitle.toLowerCase().includes(block.receipt.toLowerCase())) {
+        return { ...block, receipt: undefined };
+      }
+      return block;
+    });
+    const primary = blocks[0];
+    const reportsTruncation = opts.blocks.some(block =>
+      (block.kind === 'code' || block.kind === 'diff' || block.kind === 'matches' || block.kind === 'array-cards') &&
+      block.truncated,
+    );
+    const outputNote = [
+      isBoundedOrTruncated && !reportsTruncation ? 'Output truncated' : '',
+      params.sanitized && primary?.kind !== 'resource' ? 'secrets removed' : '',
+    ].filter(Boolean).join(' · ');
+    let finalStatus = statusLine;
+    let finalSubtitle = opts.subtitleOverride ?? subtitle;
+    if (statusLine === 'Failed' && primary?.kind === 'empty' && primary.heading.startsWith('Failed')) {
+      finalStatus = undefined;
     }
-    if (params.sanitized) {
-      finalBadges.push({ label: 'Sanitized', tone: 'muted' });
+    if (statusLine === 'Running' && primary?.kind === 'empty') {
+      const heading = params.command || params.commandMissing
+        ? primary.heading.charAt(0).toLowerCase() + primary.heading.slice(1)
+        : primary.heading;
+      blocks[0] = { ...primary, heading: `Running · ${heading}`, detail: undefined };
+      finalStatus = undefined;
     }
-    const finalRaw = opts.rawTextOverride ?? rawText;
-    opts.blocks = withCaptureGap(opts.blocks, params);
+    if (statusLine === 'Failed' && params.subtitle) {
+      finalSubtitle = /\bfailed\b/i.test(params.subtitle) ? params.subtitle : `Failed · ${params.subtitle}`;
+      finalStatus = undefined;
+      if (primary?.kind === 'empty' && primary.heading === 'Failed with no output') {
+        blocks[0] = { ...primary, heading: 'No output' };
+      }
+    }
+    if (primary?.kind === 'empty' && !primary.query && finalSubtitle === 'web search') {
+      const empty = blocks[0] as typeof primary;
+      blocks[0] = { ...empty, heading: `web search · ${empty.heading}` };
+      finalSubtitle = undefined;
+    }
+    const finalRaw = opts.silentCommandOnly ? params.command?.trim() : opts.rawTextOverride ?? rawText;
     return {
-      title: opts.titleOverride ?? title,
-      subtitle: opts.subtitleOverride ?? subtitle,
-      statusLine,
+      title: finalTitle,
+      subtitle: finalSubtitle,
+      statusLine: finalStatus,
       statusTone,
-      ...(derivedBadge ? { badge: derivedBadge } : {}),
-      badges: finalBadges,
-      body: opts.blocks[0]!,
-      blocks: opts.blocks,
-      ...(opts.autoExpandZone2 ? { autoExpandZone2: true } : {}),
+      ...(outputNote ? { outputNote } : {}),
+      body: blocks[0]!,
+      blocks,
       ...(opts.zone1ShowsMonoVerbatim ? { zone1ShowsMonoVerbatim: true } : {}),
       rawLabel: opts.rawLabel,
       copyLabel: buildCopyLabel({
@@ -547,7 +561,7 @@ export function buildToolSheetPresentation(params: {
     const receiverName = parsedAddr.agentDisplay ?? formatted.agent?.replace(/^@/, '');
     const fromTo =
       params.lookup?.speakerName && receiverName
-        ? `${params.lookup.speakerName} → ${receiverName}`
+        ? `${params.lookup.speakerName} to ${receiverName}`
         : receiverName
           ? `To ${formatted.agent ?? receiverName}`
           : undefined;
@@ -557,22 +571,11 @@ export function buildToolSheetPresentation(params: {
         ? 'Reply'
         : msgType === 'blocked'
           ? 'Blocker'
-          : formatted.place
-            ? 'Thread task'
-            : 'Message';
+          : undefined;
     const messageTitle = formatted.agent ? `Sent message to ${formatted.agent}` : 'Sent message';
-    const statusTail =
-      shownReceipt ||
-      (params.outcome === 'failure'
-        ? params.subtitle ?? 'Failed'
-        : formatted.agent
-          ? `Queued & woke ${formatted.agent}`
-          : 'Sent');
-    const messageSub = [formatted.place, statusTail].filter(Boolean).join(' · ');
     return finalize({
       titleOverride: messageTitle,
-      subtitleOverride: subtitle ?? messageSub,
-      blocks: [{ kind: 'sent-message', fromTo, tag, text: inputObj.text.trim() }],
+      blocks: [{ kind: 'sent-message', fromTo, tag, status: params.outcome === 'success' ? 'Sent' : undefined, text: inputObj.text.trim() }],
       rawLabel: 'Raw JSON',
       isJson: true,
     });
@@ -639,6 +642,7 @@ export function buildToolSheetPresentation(params: {
           rendered.push(
             jsonToSheetBlock(parsed, {
               shownReceipt: rendered.length === 0 ? shownReceipt : undefined,
+              title,
               inputObj,
               lookup: params.lookup,
               explicitTruncated: block.truncated,
@@ -695,13 +699,15 @@ export function buildToolSheetPresentation(params: {
     if (rendered.length > 0) {
       const onlyMono = rendered.length === 1 && rendered[0]!.kind === 'mono';
       const onlyCode = rendered.length === 1 && rendered[0]!.kind === 'code' ? rendered[0]! : undefined;
+      const onlyMatches = rendered.length === 1 && rendered[0]!.kind === 'matches';
+      const onlyDiff = rendered.length === 1 && rendered[0]!.kind === 'diff';
       const badge = anyBounded ? 'Bounded' : anyTruncated ? 'Truncated' : undefined;
       return finalize({
         blocks: rendered,
         badge,
         isDiffBounded: anyDiffTruncated,
         isJson: anyJson && !params.command,
-        zone1ShowsMonoVerbatim: onlyMono || Boolean(onlyCode),
+        zone1ShowsMonoVerbatim: onlyMono || Boolean(onlyCode) || onlyMatches || onlyDiff,
         ...(onlyCode
           ? {
               titleOverride: onlyCode.filename,
@@ -709,15 +715,13 @@ export function buildToolSheetPresentation(params: {
               rawTextOverride: onlyCode.copyText,
             }
           : {}),
-        rawLabel: onlyCode
+        rawLabel: onlyCode || onlyMatches || onlyDiff || (onlyMono && params.command?.trim())
           ? 'Arguments'
           : anyJson
             ? params.command?.trim()
               ? 'Parameters & Raw JSON'
               : 'Raw JSON'
-            : params.command?.trim()
-              ? 'Invocation'
-              : 'Raw output',
+            : 'Raw output',
       });
     }
   }
@@ -746,7 +750,9 @@ export function buildToolSheetPresentation(params: {
       subtitleOverride: subtitle ?? firstFile.path,
       blocks: [{ kind: 'diff', files: diffFiles, ...(anyDiffTruncated ? { truncated: true } : {}) }],
       isDiffBounded: anyDiffTruncated,
-      rawLabel: 'Raw patch',
+      rawLabel: 'Arguments',
+      zone1ShowsMonoVerbatim: !cleanedSource.trim() || cleanedSource.trim() === rawDiff ||
+        params.files?.some(file => file.diff && cleanToolOutputText(file.diff).trim() === cleanedSource.trim()),
       rawTextOverride: rawText || rawDiff,
     });
   }
@@ -763,11 +769,13 @@ export function buildToolSheetPresentation(params: {
               truncated: diffTruncated,
             }),
           ],
+          filelessPatch: !params.files?.[0],
           ...(diffTruncated ? { truncated: true } : {}),
         },
       ],
       isDiffBounded: diffTruncated,
-      rawLabel: 'Raw patch',
+      zone1ShowsMonoVerbatim: true,
+      rawLabel: 'Arguments',
     });
   }
 
@@ -804,7 +812,7 @@ export function buildToolSheetPresentation(params: {
         return finalize({
           blocks: [proseBlock],
           badge,
-          rawLabel: params.input?.trim() ? 'Arguments & raw' : 'Raw JSON',
+          rawLabel: params.input?.trim() ? 'Arguments' : 'Raw JSON',
           isJson: true,
         });
       }
@@ -812,6 +820,7 @@ export function buildToolSheetPresentation(params: {
     const rawLabel = params.command?.trim() ? 'Raw command & JSON' : 'Raw JSON';
     const block = jsonToSheetBlock(json, {
       shownReceipt,
+      title,
       inputObj,
       lookup: params.lookup,
       explicitTruncated: params.outputTruncated,
@@ -821,7 +830,7 @@ export function buildToolSheetPresentation(params: {
       blocks: [block],
       badge,
       rawLabel,
-      isJson: true,
+      isJson: !params.command?.trim(),
     });
   }
 
@@ -846,43 +855,38 @@ export function buildToolSheetPresentation(params: {
           ...(summaryAddsDetail ? [{ kind: 'caption' as const, text: shownSummary! }] : []),
           {
             kind: 'empty',
-            heading: 'Exited (0) · no output',
-            detail: 'Observed exit 0, empty stdout/stderr',
+            heading: 'Exit 0 · no output',
           },
         ],
-        autoExpandZone2: true,
         zone1ShowsMonoVerbatim: summaryAddsDetail,
         silentCommandOnly: true,
-        rawLabel: 'Command',
+        rawLabel: 'Arguments',
       });
     }
     if (summaryAddsDetail) {
       return finalize({
         blocks: [{ kind: 'caption', text: shownSummary! }],
-        autoExpandZone2: Boolean(params.command?.trim() || params.input?.trim()),
         zone1ShowsMonoVerbatim: true,
         silentCommandOnly: Boolean(params.command?.trim() && !params.input?.trim()),
-        rawLabel: params.command?.trim() ? 'Command' : 'Raw arguments',
+        rawLabel: 'Arguments',
         rawTextOverride: rawText || shownSummary,
       });
     }
     const gapOptions = emptyCaptureOptions(params);
     if (gapOptions) return finalize(gapOptions);
     const heading = params.signal
-      ? `Signalled · ${params.signal}`
+      ? 'No output'
       : params.outcome === 'failure'
         ? 'Failed with no output'
-        : 'Completed';
-    const detail = params.terminalOnly
-      ? 'Adapter reported completion without an exit code or captured text.'
-      : params.outcome === 'failure'
-        ? undefined
-        : 'No output captured for this step.';
+        : params.outcome === 'running'
+          ? 'No output yet'
+          : params.terminalOnly
+            ? 'No exit code or output was sent'
+            : 'No output captured for this step.';
     return finalize({
-      blocks: [{ kind: 'empty', heading, ...(detail ? { detail } : {}) }],
-      autoExpandZone2: Boolean(params.command?.trim() || params.input?.trim()),
-      silentCommandOnly: Boolean(params.command?.trim() && !params.input?.trim()),
-      rawLabel: params.command?.trim() ? 'Command' : 'Raw arguments',
+      blocks: [{ kind: 'empty', heading }],
+      silentCommandOnly: Boolean(params.command?.trim()),
+      rawLabel: 'Arguments',
     });
   }
 
@@ -897,7 +901,8 @@ export function buildToolSheetPresentation(params: {
           ...(params.outputTruncated ? { truncated: true } : {}),
         },
       ],
-      rawLabel: params.command?.trim() ? 'Invocation & raw matches' : 'Raw matches',
+      zone1ShowsMonoVerbatim: true,
+      rawLabel: 'Arguments',
     });
   }
 
@@ -939,7 +944,7 @@ export function buildToolSheetPresentation(params: {
           },
         ],
         badge: isTruncatedText ? 'Bounded' : undefined,
-        rawLabel: params.input?.trim() ? 'Arguments & raw' : 'Raw output',
+        rawLabel: params.input?.trim() ? 'Arguments' : 'Raw output',
       });
     }
   }
@@ -956,6 +961,6 @@ export function buildToolSheetPresentation(params: {
     ],
     badge: isTruncatedText ? 'Bounded' : undefined,
     zone1ShowsMonoVerbatim: true,
-    rawLabel: params.command?.trim() ? 'Invocation' : 'Arguments',
+    rawLabel: 'Arguments',
   });
 }

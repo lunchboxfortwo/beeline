@@ -562,10 +562,3 @@ export function parseInputObject(input: string | null | undefined): Record<strin
     return undefined;
   }
 }
-
-export function queryChips(inputObj: Record<string, unknown> | undefined): string[] | undefined {
-  const rawQuery = typeof inputObj?.query === 'string' ? inputObj.query.trim() : undefined;
-  if (!rawQuery) return undefined;
-  const parts = rawQuery.split(/\s+/).filter(Boolean).slice(0, 8);
-  return parts.length ? parts : undefined;
-}

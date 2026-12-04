@@ -5,7 +5,7 @@ import type { ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import React, { useEffect, useMemo } from 'react';
 import { XStack, YStack } from 'tamagui';
-import { T, TypedView } from '@/ui/grammar';
+import { Btn, HEIGHT, T, TypedView } from '@/ui/grammar';
 import type { AgentActivityItem } from '@/sync/transport';
 import { buildTurnActivity } from '@/buzz/activity-timeline';
 import type { ToolIdentityLookup } from '@/buzz/tool-identity-lookup';
@@ -13,6 +13,7 @@ import {
   foldConsecutiveReadLines,
   groupToolLedgerRuns,
   liveToolLedgerLine,
+  toolGroupSummary,
   toolLedgerLines,
   toolRunSummaryParts,
   type ToolLedgerLine,
@@ -26,6 +27,8 @@ import { MonoMarkdown } from './MonoMarkdown';
 import { StreamingProse } from './StreamingProse';
 import { LedgerDisclosure, LedgerLogGroup } from './LedgerDisclosure';
 import { TranscriptNavigationRow } from './IndexRow';
+import { displayFilePath } from '@/buzz/tool-display-paths';
+import { formatProseLinkLabel } from '@/buzz/tool-output-parsers';
 
 type ActivityTimelineProps = {
   active?: boolean;
@@ -52,19 +55,11 @@ const OUTCOME_WORDS = {
   failure: 'failed',
 } as const;
 
-function originCopy(origin: ToolLedgerLine['origin']): string | undefined {
-  if (!origin || origin.kind !== 'subagent') return undefined;
-  return origin.label ? `subagent · ${origin.label}` : 'subagent';
-}
-
 function lineAccessibilityLabel(line: ToolLedgerLine): string {
   if (line.kind === 'note') {
     return line.startupWarning ? `Startup note: ${line.label}` : `Note: ${line.label}`;
   }
-  const parts: string[] = [];
-  const origin = originCopy(line.origin);
-  if (origin) parts.push(origin);
-  parts.push(line.label);
+  const parts = [line.label];
   if (line.kind !== 'thought') parts.push(OUTCOME_WORDS[line.outcome]);
   if (line.signal) parts.push(`signalled ${line.signal}`);
   if (line.stat?.kind === 'diff') parts.push(`+${line.stat.added} -${line.stat.removed}`);
@@ -79,8 +74,8 @@ const VERB_COLUMN_MIN_WIDTH = 68;
 
 /**
  * Shared 3-part transcript step row: fixed-width verb column, 2-line wrapped
- * subject (tail ellipsis), quiet right stat column, optional subagent origin
- * line, and `>` chevron ONLY when opening reveals an additional stored fact.
+ * subject (tail ellipsis), quiet right stat column, and a chevron when
+ * opening reveals an additional stored fact.
  */
 function ToolLedgerLineRow({
   line,
@@ -115,7 +110,7 @@ function ToolLedgerLineRow({
       >
         <XStack alignItems="flex-start" gap="2" minWidth={0}>
           <T v="meta" color="secondary" minWidth={VERB_COLUMN_MIN_WIDTH} flexShrink={0} numberOfLines={1}>
-            Startup note
+            Startup
           </T>
           <T v="meta" color="secondary" flex={1} minWidth={0} numberOfLines={2}>
             {line.label}
@@ -146,7 +141,6 @@ function ToolLedgerLineRow({
   const isHumanTargetRow =
     (action === 'sent' || action === 'replied') && /(?:^|\s)[@#][A-Za-z0-9._-]+/.test(line.label);
   const labelSegments = isHumanTargetRow ? line.label.split(/((?:^|\s)[@#][A-Za-z0-9._-]+)/g) : null;
-  const originText = originCopy(line.origin);
   const quietReceipt = !onPress && line.outcome === 'success';
   const showVerbColumn = !hasNamedAction || line.outcome === 'failure';
 
@@ -170,21 +164,11 @@ function ToolLedgerLineRow({
       }
     >
       <YStack gap="0.5" width="100%" minWidth={0}>
-        {originText ? (
-          <T
-            v="code"
-            color="secondary"
-            numberOfLines={1}
-            testID={`activity-origin-${line.id}`}
-          >
-            {originText}
-          </T>
-        ) : null}
         <XStack alignItems="flex-start" gap="2" width="100%" minWidth={0}>
           {showVerbColumn ? (
             <T
-              v={line.outcome === 'failure' ? 'metaStrong' : 'meta'}
-              color={line.outcome === 'failure' ? 'ink' : 'secondary'}
+              v="meta"
+              color={line.outcome === 'failure' ? 'needsYou' : 'secondary'}
               minWidth={VERB_COLUMN_MIN_WIDTH}
               flexShrink={0}
               numberOfLines={1}
@@ -261,6 +245,36 @@ function ToolLedgerLineRow({
   );
 }
 
+function InspectorGroupRow({ verb, detail, machine, divider, onPress, testID }: {
+  verb: string; detail?: string; machine?: boolean; divider: boolean; onPress: () => void; testID: string;
+}) {
+  const label = [verb, detail].filter(Boolean).join(' ');
+  return <TranscriptNavigationRow singleDestination divider={divider} dividerWidth={1} testID={testID}
+    trailing={{ accessibilityLabel: label, onPress }}>
+    <XStack alignItems="center" gap="2" width="100%" minWidth={0}>
+      <T v="meta" color="secondary" minWidth={VERB_COLUMN_MIN_WIDTH} flexShrink={0}>{verb}</T>
+      {detail ? <T v={machine ? 'code' : 'meta'} flex={1} minWidth={0} numberOfLines={1}>{detail}</T> : null}
+    </XStack>
+  </TranscriptNavigationRow>;
+}
+
+function inspectorStepTitle(line: ToolLedgerLine): string {
+  const { files } = line;
+  const path = files?.[0]?.path;
+  if (path && (line.verb === 'read' || line.fileChange)) {
+    const filename = path.split(/[\\/]/).at(-1) || displayFilePath(path);
+    const extra = (files?.length ?? 1) - 1;
+    return filename + (extra ? ` (+${extra})` : '');
+  }
+  const label = line.sheetCommand ?? line.sheetTitle ?? line.command ?? line.label;
+  if (line.receipt && label.toLowerCase().includes(line.receipt.toLowerCase())) return line.receipt;
+  if (line.plan) return line.label.replace(/^plan\b/, 'Plan');
+  if (line.verb === 'fetched') {
+    return label.replace(/^Fetched\s+/i, '').replace(/https?:\/\/\S+/i, url => formatProseLinkLabel(url));
+  }
+  return label;
+}
+
 function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdentityLookup }) {
   const onClose = React.useContext(CloseActivityInspector);
   const [saved, setSaved] = React.useState<ToolLedgerLine | null>(null);
@@ -300,6 +314,7 @@ function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdent
           ...next,
           label: full.label ?? next.label,
           sheetTitle: full.sheetTitle ?? next.sheetTitle,
+          sheetCommand: full.sheetCommand ?? next.sheetCommand,
           verb: full.verb ?? next.verb,
           subjectMono: full.subjectMono ?? next.subjectMono,
           stat: full.stat ?? next.stat,
@@ -335,9 +350,10 @@ function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdent
     return () => { active = false; };
   }, [step.id, ref?.roomId, ref?.anchor, ref?.messageId, ref?.itemIndex]);
   const line = ref ? saved ?? step : step;
-  return <ToolOutputBody embedded {...line} detail={line.detail} lookup={lookup}
+  return <ToolOutputBody embedded {...line} command={line.sheetCommand ?? line.command} grantedCommand={Boolean(line.sheetCommand)}
+    detail={line.detail} lookup={lookup}
     subtitle={line.outcome === 'failure' ? line.reason : line.requester}
-    title={line.sheetTitle ?? line.label} error={ref ? error : null} onClose={onClose} />;
+    title={inspectorStepTitle(line)} error={ref ? error : null} onClose={onClose} />;
 }
 
 function ToolRunGroupRow({ run, lookup, activeLine }: {
@@ -347,7 +363,7 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
   const [remoteIndex, setRemoteIndex] = useTranscriptRowState(0);
   const [cursor, setCursor] = useTranscriptRowState<string | undefined>(undefined);
   const [loading, setLoading] = useTranscriptRowState(false);
-  const [failed, setFailed] = useTranscriptRowState(false);
+  const [loadError, setLoadError] = useTranscriptRowState<string | null>(null);
   const pending = useMemo(() => ({ current: false }), [run.id]);
   const remote = useMemo(() => run.lines.flatMap(line => line.toolGroup ? [line.toolGroup] : []), [run.lines]);
   const hasRemote = remoteIndex < remote.length;
@@ -361,7 +377,7 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
     if (!group || pending.current) return;
     pending.current = true;
     setLoading(true);
-    setFailed(false);
+    setLoadError(null);
     const request = monolithPhoneOperation('readRoomTools', {
       roomId: group.roomId,
       anchor: group.anchor,
@@ -374,12 +390,12 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
         setCursor(page.next);
         if (!page.next) setRemoteIndex((index) => index + 1);
       })
-      .catch(() => setFailed(true))
+      .catch(cause => setLoadError(appReadErrorCopy(cause) || null))
       .finally(() => {
         pending.current = false;
         setLoading(false);
       });
-  }, [remote, remoteIndex, pending, cursor, lookup, setLoading, setFailed, setLoaded, setCursor, setRemoteIndex]);
+  }, [remote, remoteIndex, pending, cursor, lookup, setLoading, setLoadError, setLoaded, setCursor, setRemoteIndex]);
   const summaryParts = useMemo(() => {
     const loadedFailed = lines.filter(
       (line) => line.outcome === 'failure' && !line.startupWarning,
@@ -396,25 +412,32 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
   const owner = /^[a-f0-9]{64}:/i.test(run.id) ? run.id : rowId ?? run.id;
   const buildInspector = React.useCallback(() => {
     const leaf = (line: ToolLedgerLine): InspectorItem => ({
-      id: line.id, label: line.label,
-      row: open => <ToolLedgerLineRow line={line} divider onPress={line.inspectable ? open : undefined}
+      id: line.id, label: inspectorStepTitle(line),
+      row: (open, divider) => <ToolLedgerLineRow line={line} divider={divider} onPress={line.inspectable ? open : undefined}
         testID={`tool-ledger-line-${line.id}`} />,
       body: <StepOutput step={line} lookup={lookup} />,
     });
     const items: InspectorItem[] = [];
     // Keep a delegated session together even when its calls interleave with the main agent.
-    const agents = new Map<string, InspectorItem>();
+    const agents = new Map<string, { item: InspectorItem; lines: ToolLedgerLine[] }>();
     for (let i = 0; i < lines.length;) {
       const line = lines[i]!;
       if (line.origin) {
         const id = `subagent-${line.origin.sessionId ?? line.origin.label ?? line.id}`;
         let agent = agents.get(id);
         if (!agent) {
-          agent = { id, label: originCopy(line.origin)!, children: [] };
+          const detail = line.origin.label;
+          const item: InspectorItem = {
+            id, label: '', children: [],
+            row: (open, divider) => <InspectorGroupRow verb="Subagent" detail={detail}
+              divider={divider} onPress={open} testID={id} />,
+          };
+          agent = { item, lines: [] };
           agents.set(id, agent);
-          items.push(agent);
+          items.push(item);
         }
-        agent.children!.push(leaf(line));
+        agent.lines.push(line);
+        agent.item.children!.push(leaf(line));
         i++;
         continue;
       }
@@ -423,30 +446,36 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
       for (const item of foldConsecutiveReadLines(lines.slice(i, end))) {
         if (item.kind === 'line') items.push(leaf(item.line));
         else {
-          const label = `Checked ${[item.lead, item.detail].filter(Boolean).join(' · ')}`;
-          items.push({ id: item.id, label, children: item.lines.map(leaf),
-            row: open => <TranscriptNavigationRow singleDestination quietChevron testID={`tool-read-fold-${item.id}`}
-              trailing={{ accessibilityLabel: label, onPress: open }}><T v="meta">{label}</T></TranscriptNavigationRow> });
+          const title = item.verb === 'Read' ? item.detail ?? toolGroupSummary(item.lines) : toolGroupSummary(item.lines);
+          items.push({ id: item.id, label: title, children: item.lines.map(leaf),
+            row: (open, divider) => <InspectorGroupRow verb={item.verb} detail={item.detail} machine
+              divider={divider} onPress={open} testID={`tool-read-fold-${item.id}`} /> });
         }
       }
       i = end;
     }
-    const footer = hasRemote ? <LedgerDisclosure expanded={false} accessibilityState={{ expanded: false }}
-      accessibilityLabel="Load more steps" onPress={load} rowTestID={`tool-run-more-${run.id}`}>
-      {loading ? 'Loading…' : failed ? 'Retry' : `${Math.max(0, run.count - loaded.length)} more`}
-    </LedgerDisclosure> : null;
-    return { title: `Turn · ${run.count} ${run.count === 1 ? 'step' : 'steps'}`, items, footer };
-  }, [lines, lookup, hasRemote, loading, failed, run.id, run.count, loaded.length, load]);
+    for (const agent of agents.values()) agent.item.label = toolGroupSummary(agent.lines);
+    const remaining = Math.max(0, remote.reduce((count, group) => count + group.count, 0)
+      - loaded.filter(line => line.kind !== 'note').length);
+    const footer = hasRemote ? <XStack minHeight={HEIGHT.control} alignItems="center" gap="2"
+      borderTopWidth={items.length > 0 ? 1 : 0} borderColor="stroke">
+      {loading || loadError !== null ? <>
+        <T v="meta" color="secondary" flex={1}>{loading ? 'Loading…' : loadError || `${remaining} more`}</T>
+        {!loading ? <Btn kind="quiet" label="Retry loading steps" onPress={load} testID={`tool-run-more-${run.id}`}>
+          <T v="meta" color="needsYou">Retry</T>
+        </Btn> : null}
+      </> : <LedgerDisclosure expanded={false} accessibilityState={{ expanded: false }}
+        accessibilityLabel="Load more steps" onPress={load} rowTestID={`tool-run-more-${run.id}`}>
+        {`${remaining} more`}
+      </LedgerDisclosure>}
+    </XStack> : null;
+    return { title: summary, items, footer };
+  }, [lines, lookup, hasRemote, loading, loadError, run.id, remote, loaded, load, summary]);
   const inspectorRevision = React.useCallback((path: readonly string[]) => {
     const step = lines.find(line => line.id === path.at(-1));
-    // A detail view shows its step, breadcrumbs and sibling count. Returning
-    // to the list reads the latest builder, including changes to other steps.
-    const visible = step ? lines.map(line => [
-      line.id, line.label, line.origin, line.outcome, line.weight, line.verb, line.kind,
-      line.searchScope, line.subjectMono, line.files?.[0]?.path, line.toolGroup,
-    ]) : lines;
-    return { visible, step, lookup, count: run.count, hasRemote, loading, failed, cursor, remoteIndex, remote };
-  }, [lines, lookup, run.count, hasRemote, loading, failed, cursor, remoteIndex, remote]);
+    if (step && path.length === 1) return { step, lookup };
+    return { lines, lookup, summary, hasRemote, loading, loadError, cursor, remoteIndex, remote };
+  }, [lines, lookup, summary, hasRemote, loading, loadError, cursor, remoteIndex, remote]);
   const inspector = useRunInspector(buildInspector, `turn:${owner}`, inspectorRevision);
   return <>
     <LedgerLogGroup testID={`tool-run-container-${run.id}`}>

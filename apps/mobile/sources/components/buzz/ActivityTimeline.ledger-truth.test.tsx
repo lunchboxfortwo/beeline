@@ -148,7 +148,7 @@ describe('Reproduction tool-ledger-32233', () => {
     },
   ];
 
-  it('demotes startup warning, folds consecutive read checks into one expandable Checked row, and puts Raw arguments behind toggle', () => {
+  it('demotes startup warning, folds consecutive read checks into one expandable Checked row, and keeps arguments behind a toggle', () => {
     const renderer = render(<TurnStepsLine items={ITEMS_32233} />);
     const group = renderer.root.findByProps({ testID: 'tool-run-group-boot-warn' });
     expect(group.props.accessibilityLabel).toBe('Checked schedules, open steps');
@@ -157,8 +157,11 @@ describe('Reproduction tool-ledger-32233', () => {
     expandRun(renderer, 'boot-warn');
     const foldRow = renderer.root.findByProps({ testID: 'tool-read-fold-read-fold-read-skill' });
     expect(foldRow).toBeTruthy();
-    expect(renderedText(renderer)).toContain('5 checks');
-    expect(renderedText(renderer)).toContain('Startup note');
+    expect(renderedText(renderer)).not.toContain('5 checks');
+    expect(renderedText(renderer)).toContain('Checked');
+    expect(foldRow.findAllByType('Text').map((node: any) => node.props.fontFamily)).toContain('IBMPlexMono-Regular');
+    const startup = renderer.root.findByProps({ testID: 'tool-ledger-line-boot-warn' });
+    expect(startup.findAllByType('Text').map((node: any) => node.props.children)).toContain('Startup');
     const foldPress = foldRow.findAll((n: any) => n.type === 'XStack' && typeof n.props.onPress === 'function')[0];
     act(() => foldPress.props.onPress());
 
@@ -220,7 +223,7 @@ describe('Reproduction tool-ledger-32233', () => {
     expect(reason.parent.type).toBe('YStack');
   });
 
-  it('keeps multiline mutating commands visible and preserves newlines in ToolOutputSheet Raw panel', () => {
+  it('keeps multiline mutating commands visible and preserves newlines in the visible command box', () => {
     const renderer = render(
       <TurnStepsLine
         items={[
@@ -251,14 +254,33 @@ describe('Reproduction tool-ledger-32233', () => {
     );
     const rowPress = row.findAll((n: any) => n.type === 'XStack' && typeof n.props.onPress === 'function')[0];
     act(() => rowPress.props.onPress());
-    act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
     const commandBlock = renderer.root.findByProps({ testID: 'tool-output-command' });
     expect(commandBlock.findAllByType('Text').map((n: any) => n.props.children)).toContain(
       'ls\nmkdir scratch',
     );
   });
 
-  it('surfaces structured beeline-agent receipts on step rows and renders kv-card plus Receipt in ToolOutputSheet', () => {
+  it('uses stored grant argv in the detail while keeping the existing row label', () => {
+    const renderer = render(<TurnStepsLine items={[{
+      kind: 'tool',
+      id: 'grant',
+      title: 'mcp__beeline_agent__run_granted_command',
+      input: JSON.stringify({ argv: ['npm', 'test', '--', 'smoke'] }),
+      status: 'completed',
+      output: 'ran under grant 15409889-8b00-4e5a-b226-86e4f5d0ba52: exit 0\nSmoke tests passed.',
+    }]} />);
+    expandRun(renderer, 'grant');
+    const row = renderer.root.findByProps({ testID: 'tool-ledger-line-grant' });
+    expect(row.findAllByType('Text').map((node: any) => node.props.children)).toContain('granted command');
+    const press = row.findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0];
+    act(() => press.props.onPress());
+    expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.children).toBe('npm test -- smoke');
+    expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toBe('exit 0\nSmoke tests passed.');
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
+  });
+
+  it('uses the structured receipt as the title and omits the duplicate receipt in the body', () => {
     const receipt = 'Updated "Morning card" · next run Thu (9:00 a.m. ET) · replies to @lunchboxfortwo';
     const renderer = render(
       <TurnStepsLine
@@ -289,8 +311,8 @@ describe('Reproduction tool-ledger-32233', () => {
 
     const rowPress = row.findAll((n: any) => n.type === 'XStack' && typeof n.props.onPress === 'function')[0];
     act(() => rowPress.props.onPress());
-    const receiptBlock = renderer.root.findByProps({ testID: 'tool-output-receipt' });
-    expect(receiptBlock.findAllByType('Text').map((n: any) => n.props.children)).toContain(receipt);
+    expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.accessibilityLabel).toContain(receipt);
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-receipt' })).toHaveLength(0);
     const sheetText = renderedText(renderer);
     expect(sheetText).not.toContain('No output saved');
     expect(sheetText).toContain('lunchboxfortwo');
@@ -358,7 +380,7 @@ describe('Reproduction tool-ledger-32233', () => {
     act(() => rowPress.props.onPress());
     const card = renderer.root.findByProps({ testID: 'tool-output-sent-message' });
     expect(card).toBeTruthy();
-    expect(renderedText(renderer)).toContain('Ruby → Crayon');
+    expect(renderedText(renderer)).toContain('Ruby to Crayon · Sent');
     expect(renderedText(renderer)).toContain('Write the read-only snapshot to its own file');
   });
 
@@ -430,7 +452,7 @@ describe('Reproduction tool-ledger-32233', () => {
     expect(list.props.borderLeftWidth).toBeUndefined();
     const fold = codeRenderer.root.findByProps({ testID: 'tool-read-fold-read-fold-r1' });
     expect(JSON.stringify(fold.toJSON?.() ?? renderedText(codeRenderer))).toContain(
-      '3 files · ThreadHeader.tsx, ChevronGlyph.tsx +1',
+      'ThreadHeader.tsx, ChevronGlyph.tsx +1',
     );
     const editRow = codeRenderer.root.findByProps({ testID: 'tool-ledger-line-e1' });
     const editColors = editRow.findAllByType('Text').map((n: any) => n.props.color);

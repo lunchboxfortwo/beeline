@@ -487,6 +487,8 @@ export type McpCallDescription = {
   object: string;
   observational?: boolean;
   namedTool?: boolean;
+  /** Stored argv for the details sheet. The row still uses the action's object. */
+  sheetCommand?: string;
   /** Structured post-condition receipt from a completed beeline-agent tool result. */
   receipt?: string;
   /** Keep generous label width for resolved targets / handoffs. */
@@ -868,7 +870,12 @@ export function describeMcpCall(
       if (mode === 'list') return { verb: 'listed', object: 'grants', observational: true };
       return withOutput({ verb: 'requested', object: readField(args, ['action', 'target']) || 'grant' });
     }
-    if (tool === 'run_granted_command') return { verb: 'ran', object: safeTarget || 'granted command' };
+    if (tool === 'run_granted_command') {
+      const argv = args?.argv;
+      const sheetCommand = Array.isArray(argv) && argv.every(part => typeof part === 'string')
+        ? argv.join(' ').trim() : undefined;
+      return { verb: 'ran', object: safeTarget || 'granted command', sheetCommand };
+    }
     if (tool === 'report_feedback') return withOutput({ verb: 'reported', object: 'feedback' });
     if (tool === 'stop') {
       const parsed = parseAgentAddress(rawTarget, lookup);

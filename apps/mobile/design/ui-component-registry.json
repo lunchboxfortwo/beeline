@@ -4,12 +4,14 @@
   "components": {
     "components/buzz/ActivityTimeline.tsx": [
       "ActivityTimeline",
+      "InspectorGroupRow",
       "StepOutput",
       "ToolLedgerLineRow",
       "ToolRunGroupRow",
       "TurnStepsLine",
       "buildInspector",
       "footer",
+      "item",
       "leaf"
     ],
     "components/buzz/AgentApprovalCard.tsx": [
@@ -432,13 +434,9 @@
       "ToolCodeSheet",
       "body",
       "footer",
-      "navigation"
+      "header"
     ],
     "components/buzz/ToolCodeViewer.tsx": [
-      "CodeArgumentsPanel",
-      "CodeRangeBar",
-      "CodeSheetFooter",
-      "CodeSheetHeader",
       "DiffFileSection",
       "ToolCodeWell",
       "ToolDiffWell",
@@ -450,10 +448,16 @@
       "TOOL_OUTPUT_SHEET_MAX_WIDTH",
       "ToolOutputBody",
       "ToolOutputSheet",
-      "body"
+      "body",
+      "commandBlock",
+      "outputNote",
+      "rawPanel"
     ],
     "components/buzz/ToolResultBlock.tsx": [
-      "ToolResultBlock"
+      "Receipt",
+      "ToolOutputCodeBox",
+      "ToolResultBlock",
+      "value"
     ],
     "components/buzz/ToolRunInspector.tsx": [
       "ActiveSource",
@@ -462,6 +466,7 @@
       "DesktopActivityOpener",
       "ToolRunInspector",
       "content",
+      "heading",
       "useRunInspector"
     ],
     "components/buzz/TranscriptActionLead.tsx": [

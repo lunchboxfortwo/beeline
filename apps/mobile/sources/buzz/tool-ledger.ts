@@ -68,6 +68,7 @@ export type ToolLedgerLine = {
   searchScope?: ToolSearchScope;
   /** Full un-truncated action heading for ToolOutputSheet. */
   sheetTitle?: string;
+  sheetCommand?: string;
   verb?: string;
   /** True for an edit or write step, whose sheet shows the change or says it was not captured. */
   fileChange?: true;
@@ -226,6 +227,7 @@ export function toolLedgerLines(
     const inspectable =
       !step.rollupOnly &&
       (step.kind === 'note' ? Boolean(step.startupWarning && hasUnseenFact) : hasUnseenFact);
+    const sheetCommand = outputHidden ? undefined : rowModel?.sheetCommand;
 
     return {
       id: step.id,
@@ -241,6 +243,7 @@ export function toolLedgerLines(
       ...(rowModel?.stat ? { stat: rowModel.stat } : {}),
       ...(rowModel?.searchScope ? { searchScope: rowModel.searchScope } : {}),
       ...(rowModel ? { sheetTitle: rowModel.sheetTitle } : {}),
+      ...(sheetCommand ? { sheetCommand } : {}),
       verb: rowModel?.verb,
       ...(fileChange ? { fileChange: true as const } : {}),
       outcome,
@@ -346,8 +349,7 @@ export type ToolLedgerDisplayItem =
   | {
       kind: 'read-fold';
       id: string;
-      count: number;
-      lead: string;
+      verb: 'Read' | 'Searched' | 'Checked';
       detail?: string;
       lines: ToolLedgerLine[];
     };
@@ -633,7 +635,6 @@ export function foldConsecutiveReadLines(
       (line) => line.verb === 'read' && (Boolean(line.files?.length) || Boolean(line.subjectMono)),
     );
     const allSearches = buffer.every((line) => line.verb === 'searched');
-    const noun = allFiles ? 'files' : allSearches ? 'searches' : 'checks';
     const targets: string[] = [];
     const seen = new Set<string>();
     for (const line of buffer) {
@@ -654,8 +655,7 @@ export function foldConsecutiveReadLines(
     result.push({
       kind: 'read-fold',
       id: `read-fold-${buffer[0]!.id}`,
-      count: buffer.length,
-      lead: `${buffer.length} ${noun}`,
+      verb: allFiles ? 'Read' : allSearches ? 'Searched' : 'Checked',
       ...(detail ? { detail } : {}),
       lines: [...buffer],
     });

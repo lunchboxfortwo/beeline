@@ -70,7 +70,6 @@ export type CodeArgumentRow = {
   key: string;
   value: string;
   stacked?: boolean;
-  mono?: boolean;
 };
 
 const EXTENSION_LANGUAGE_MAP: Readonly<Record<string, { language: string | null; extLabel: string }>> = {
@@ -679,48 +678,15 @@ export function diffActionVerb(status: string | undefined): string {
   return 'Edited';
 }
 
-export function buildCodeArgumentsRows(params: {
-  block: SheetCodeBlock;
-  inputObj?: Record<string, unknown>;
-}): CodeArgumentRow[] {
+export function buildCodeArgumentsRows(inputObj?: Record<string, unknown>): CodeArgumentRow[] {
   const rows: CodeArgumentRow[] = [];
-  if (params.block.path) {
-    rows.push({
-      key: 'File',
-      value: params.block.path,
-      stacked: params.block.path.length > 28,
-      mono: true,
-    });
-  }
-  if (params.block.rangeStart && params.block.rangeEnd) {
-    const count =
-      params.block.rangeEnd >= params.block.rangeStart
-        ? params.block.rangeEnd - params.block.rangeStart + 1
-        : params.block.lines.length;
-    const rangeStr =
-      params.block.rangeStart === params.block.rangeEnd
-        ? `${params.block.rangeStart} (1 line)`
-        : `${params.block.rangeStart}–${params.block.rangeEnd} (${count} lines)`;
-    rows.push({
-      key: 'Range',
-      value: rangeStr,
-      mono: true,
-    });
-  } else if (params.block.lines.length > 0) {
-    rows.push({
-      key: 'Lines',
-      value: `${params.block.lines.length}`,
-      mono: true,
-    });
-  }
-
   const skipKeys = new Set([
     'Path', 'path', 'file_path', 'filePath', 'file', 'target_file', 'TargetFile',
     'StartLine', 'startLine', 'start_line', 'EndLine', 'endLine', 'end_line',
     'offset', 'limit',
   ]);
-  if (params.inputObj) {
-    for (const [key, val] of Object.entries(params.inputObj)) {
+  if (inputObj) {
+    for (const [key, val] of Object.entries(inputObj)) {
       if (skipKeys.has(key) || val === undefined || val === null || val === '') continue;
       if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
         const text = stripRecognizedDisplayPrefix(String(val));
@@ -728,7 +694,6 @@ export function buildCodeArgumentsRows(params: {
           key: humanizeFieldKey(key),
           value: text,
           stacked: text.length > 28,
-          mono: true,
         });
       }
     }
