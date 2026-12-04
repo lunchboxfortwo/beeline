@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -719,6 +721,7 @@ test('ARM Mac helper delivery selects a verified run or reports its failure', as
     ['failed before starting', ['donymac', 'hosted'], 2],
     ['failed after starting', ['donymac'], undefined],
     ['finished before cancellation', ['donymac'], 1],
+    ['failed before cancellation', ['donymac'], undefined],
     ['aborted', ['donymac'], undefined],
   ]) await t.test(state, async () => {
     const workers = [], cancellations = [], abort = new AbortController();
@@ -742,19 +745,22 @@ test('ARM Mac helper delivery selects a verified run or reports its failure', as
         return;
       }
       const hosted = workers[id - 1] === 'hosted';
-      const started = state === 'idle' || state === 'failed after starting';
+      const failedDuringCancel = state === 'failed before cancellation' && cancellations.length > 0;
+      const started = state === 'idle' || state === 'failed after starting' || failedDuringCancel;
       let conclusion = null;
       if (hosted || (state === 'idle' && clock >= 75_000) ||
           (state === 'finished before cancellation' && cancellations.length)) conclusion = 'success';
-      if (!hosted && (state === 'failed before starting' || state === 'failed after starting')) conclusion = 'failure';
-      if (!hosted && state === 'unclaimed' && cancellations.length) conclusion = 'cancelled';
+      if (!hosted && (state === 'failed before starting' || state === 'failed after starting' || failedDuringCancel)) conclusion = 'failure';
+      // GitHub acknowledges cancellation at the deadline but takes another minute to finish it.
+      if (!hosted && state === 'unclaimed' && cancellations.length && clock >= 120_000) conclusion = 'cancelled';
       const status = conclusion ? 'completed' : started ? 'in_progress' : 'queued';
       if (path.includes('/jobs?')) return { jobs: [
         { name: 'HELPER BUILD (darwin-x64)', conclusion: 'success' },
         { name: arm.name, status: 'completed', conclusion: 'skipped' },
         { ...arm, status, conclusion, runner_name: started ? 'donymac-desktop' : '',
-          steps: state === 'failed after starting' ? [{ status, conclusion }] : [] },
+          steps: started && conclusion === 'failure' ? [{ status, conclusion }] : [] },
       ] };
+      if (failedDuringCancel && clock < 75_000) return { id, status: 'in_progress' };
       return { id, conclusion, status };
     };
     const execution = deliverMacHelper({
@@ -766,12 +772,83 @@ test('ARM Mac helper delivery selects a verified run or reports its failure', as
         abort.signal.throwIfAborted();
       },
     });
-    if (state === 'aborted') await assert.rejects(execution, /Mac helper delivery cancelled/);
-    else if (state === 'failed after starting') await assert.rejects(execution, { message: `Mac helper build failed on GitHub: ${arm.html_url}` });
-    else assert.deepEqual(await execution, { run_id: expectedRun, artifact: `daemon-darwin-arm64-${inputs.release_version}-${inputs.release_sha}` });
+    if (state === 'aborted') {
+      await assert.rejects(execution, /Mac helper delivery cancelled/);
+    } else if (state === 'failed after starting' || state === 'failed before cancellation') {
+      await assert.rejects(execution, { message: `Mac helper build failed on GitHub: ${arm.html_url}` });
+    } else {
+      assert.deepEqual(await execution, { run_id: expectedRun, artifact: `daemon-darwin-arm64-${inputs.release_version}-${inputs.release_sha}` });
+    }
     assert.deepEqual(workers, expectedWorkers);
-    assert.deepEqual(cancellations, ['unclaimed', 'finished before cancellation', 'aborted'].includes(state) ? [1] : []);
+    assert.deepEqual(cancellations, ['unclaimed', 'finished before cancellation', 'failed before cancellation', 'aborted'].includes(state) ? [1] : []);
   });
+});
+
+for (const includesRunId of [true, false]) test(`ARM Mac helper CLI cancels an interrupted dispatch (${includesRunId ? 'response includes run ID' : 'look up request ID'})`, async t => {
+  const directory = temporary(), calls = [];
+  const actions = '/repos/fixture/repo/actions';
+  const dispatch = `${actions}/workflows/mac-helpers.yml/dispatches`;
+  const lookup = `${actions}/workflows/mac-helpers.yml/runs?event=workflow_dispatch&per_page=30`;
+  const cancel = `${actions}/runs/42/cancel`;
+  const output = join(directory, 'output');
+  let child;
+  const server = createServer((request, response) => {
+    calls.push([request.method, request.url]);
+    request.resume();
+    request.once('end', () => {
+      if (request.url === dispatch) {
+        child.kill('SIGTERM');
+        setTimeout(() => {
+          if (includesRunId) {
+            response.writeHead(200, { 'Content-Type': 'application/json' });
+            response.end(JSON.stringify({ workflow_run_id: 42 }));
+          } else {
+            response.destroy();
+          }
+        }, 100);
+      } else if (request.url === lookup) {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ workflow_runs: [
+          { id: 12, display_title: 'Mac helpers v1.2.3-rc.1 · delivery-other-1-donymac' },
+          { id: 42, display_title: 'Mac helpers v1.2.3-rc.1 · delivery-parent-1-donymac' },
+        ] }));
+      } else if (request.url === cancel) {
+        response.writeHead(202).end();
+      } else {
+        response.writeHead(404).end();
+      }
+    });
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const execution = run(process.execPath, [join(root, 'packages/scripts/mac-helper-delivery.mjs')], {
+    timeout: 5_000,
+    killSignal: 'SIGKILL',
+    env: {
+      GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+      GITHUB_REPOSITORY: 'fixture/repo',
+      GITHUB_REF_NAME: 'main',
+      GITHUB_RUN_ID: 'parent',
+      GITHUB_RUN_ATTEMPT: '1',
+      GITHUB_OUTPUT: output,
+      GH_TOKEN: 'fixture-token',
+      PREFERRED_RUNNER: 'donymac',
+      RELEASE_SHA: 'e'.repeat(40),
+      RELEASE_VERSION: 'v1.2.3-rc.1',
+    },
+  });
+  child = execution.child;
+  await assert.rejects(execution, error => error.code === 1 && /Mac helper delivery cancelled/.test(error.stderr));
+  const expected = [['POST', dispatch]];
+  if (!includesRunId) expected.push(['GET', lookup]);
+  expected.push(['POST', cancel]);
+  assert.deepEqual(calls, expected);
+  assert.equal(existsSync(output), false);
 });
 
 function fakeDesktopGithub({ conclusion = 'success', steps = signedSteps.map(name => ({ name, conclusion: 'success' })), artifact = () => {}, jobName = MAC_BUILD_JOB } = {}) {
