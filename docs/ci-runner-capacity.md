@@ -1,50 +1,37 @@
 # PR runner capacity
 
-`.github/workflows/checks.yml` uses the isolated `beeline-ci` Linux pool for
-credential-free PR work. Desktop, Mac helper acceptance, privileged Body setup,
-PostgreSQL timing, Docker build/lint and production-corpus replay retain their
-existing platform or hosted runners. Releases run full Checks on the same bounded pool at the exact release SHA,
-retaining hosted privileged/timing jobs, and publish coverage from those executions.
-Merging to main starts no workflow. Required check names stay stable.
+`.github/workflows/checks.yml` assigns each job to hosted Ubuntu or the
+isolated `beeline-ci` Linux pool on squire. Suite jobs prepare their own checkouts.
 
 ## Routing and resource budget
 
-The balanced layout uses eight listeners: 01 is one CPU for control work;
-02–07 are six one-CPU heavy listeners; 10 is three CPUs / 12 GiB for mobile.
-The maxima now sum to the existing ten-CPU parent quota rather than requesting
-twenty CPUs under that quota. MemoryHigh 48 GiB / MemoryMax 60 GiB are unchanged.
-Listeners 08 and 09 must be drained and disabled before activation. The extra
-`beeline-ci-balanced` label prevents older unconverted listeners receiving
-these jobs; the planner rejects unexpected names and role assignments.
-See `apps/infra/ci/README.md` for the host-authorized rollout. Code changes alone
-are not proof that host limits or labels have been applied.
+| Checks work | Runner when the job runs |
+| --- | --- |
+| Server shards, server claim latency (PostgreSQL), production-corpus replay, Body, actionlint, auth-image, coverage map, manual CI image mirror | `ubuntu-latest` |
+| Typecheck, shared-package tests, dead code, native fingerprint, mobile-export reachability | squire, `beeline-ci-heavy` |
+| Mobile suite | squire, `beeline-ci-workspace` |
+| App-link associations, frame-budget and state-upgrade verdicts | squire, `beeline-ci-control` |
 
-Detect changes starts on `ubuntu-latest` and snapshots runner availability
-before preparing any workspace. It uses `CI_RUNNER_INVENTORY_TOKEN` for the
-repository-scoped Administration-read inventory API and the workflow token's
-Actions-read access for older queued jobs. API failure, stale/truncated data or
-a missing inventory credential selects hosted execution. The routing request
-has a fifteen-second overall deadline and never becomes a new gate.
+The balanced pool layout budgets one CPU for control, one CPU for each of six
+heavy listeners, and three CPUs and 12 GiB for the mobile listener. The parent
+budget is ten CPUs with MemoryHigh 48 GiB and MemoryMax 60 GiB. The host
+rollout is documented in [the CI pool guide](../apps/infra/ci/README.md).
 
-The planner allocates each observed idle role slot once and subtracts only
-actual unassigned queued jobs requesting a `beeline-ci` role in older runs.
-Preparing workflows and hosted jobs reserve nothing: their future job graphs
-are not claims on idle Squire capacity. This keeps the six-heavy-slot per-run
-allowance available while avoiding already queued Squire work. The runner
-inventory excludes busy listeners; overflow uses hosted Ubuntu immediately.
-Preparation may use an idle control listener; verdicts stay hosted. The plan
-and reasons are printed in the first job's log and summary.
+On PRs the Body, server and mobile jobs compare their checkout with the PR
+base before installing dependencies. An unrelated diff skips the suite steps
+and leaves a successful job for dependent verdicts. A runner still picks up
+the job, and Actions starts any job-level services before the decision.
 
-| Checks work | PR and main placement | Merge groups / manual dispatch |
-| --- | --- | --- |
-| Eight server shards, shared tests, TYPECHECK, dead-code, fingerprint, export | Available `beeline-ci-heavy` slots, then `ubuntu-latest` | `ubuntu-latest` |
-| Mobile suite | Available `beeline-ci-workspace` slot, then `ubuntu-latest` | `ubuntu-latest` |
-| Preparation | Available `beeline-ci-control` slot, then `ubuntu-latest` | `ubuntu-latest` |
-| Detection, selection, verdicts, README, app associations | `ubuntu-latest` | `ubuntu-latest` |
-| Body, PostgreSQL timing, Docker build/lint, corpus replay | Existing `ubuntu-latest` routes | Existing routes |
+Suite filters include cross-app inputs. For example, Body checks the mobile
+slash-command catalog, server shards exercise phone socket and artifact code,
+and mobile integration tests start the server and exercise Body connectors.
+Changes to shared packages or non-documentation paths outside Body, server
+and mobile (including auth, infra, site, root config and workflows) run all
+five suites. Root documentation alone skips them. If the diff is unavailable,
+or the event is a merge group, release call or manual dispatch, the path
+decision runs the suite whenever the job's event and input conditions select it.
 
-Hosted server shards start an isolated pgvector/PostgreSQL service and verify
-its readiness. The configured PGlite suites and all existing PostgreSQL gates
+SERVER CLAIM LATENCY starts a health-checked pgvector/PostgreSQL service. The configured PGlite suites and all existing PostgreSQL gates
 keep their original backends and assertions. Hosted setup uses the existing
 lockfile-keyed Actions dependency caches and exact-head compiled provenance;
 missing caches recover locally, without a squire filesystem dependency.
@@ -67,11 +54,8 @@ internal messages (more than its 200-row page), preserving receipt and privacy
 assertions without seeding 29,650 unrelated internal messages. Its original
 job consumed 13m34s in this file and timed out during integration; the smaller
 fixture removes that setup bottleneck without raising a deadline.
-Every code PR runs SELECT SERVER TESTS in parallel with workspace preparation.
-The Body/mobile graph returning full no longer disables the independent server
-coverage selector; the latter retains its own conservative full-suite fallbacks.
-An unavailable selection still fails closed to the full suite. Main coverage remains full. No integration batch is removed or
-repeated.
+Each selected server shard restores the coverage map and selects tests in its
+own checkout. An unavailable selection falls back to the full suite.
 
 Ordinary server files use Vitest's single-fork mode with module isolation;
 eight smaller shards recover parallelism while amortizing process startup.
@@ -114,13 +98,13 @@ MOBILE SUITE, DEAD CODE, NATIVE FINGERPRINT and MOBILE-EXPORT REACHABILITY
 execute in separate jobs and checkouts on existing bounded listeners. Their
 assertions, policy conditions and execution caps remain intact; slow native
 work and export no longer serialize behind compiler work. Shared-package
-tests also use heavy listeners, leaving control available for preparation and
+tests also use heavy listeners, leaving control available for app-link checks and
 verdicts. No concurrent jobs mutate one working tree. Browser entries stay in
 the OS temporary directory, outside compiler globs. Commands remain in
 `packages/scripts/ci-workspace-tasks.sh`; trusted-base docs/architecture/phone/UI checks
 remain mandatory, and root typecheck already checks mobile once.
 
-Preparation installs/builds once. Dependencies remain lockfile/manifest keyed.
+Each selected job prepares its workspace. Dependencies remain lockfile/manifest keyed.
 The separate input-addressed `.turbo/cache` restores deterministic build and
 typecheck tasks across commits; test-result caching is disabled. Root compiler
 configuration and the external usebeeline builder participate in task hashes.
@@ -132,8 +116,7 @@ Final compiled outputs use the v3 exact-SHA archive, with no foreign-head
 fallback. `packages/scripts/ci-build-provenance.mjs` verifies the checked-out SHA, Node
 major and hashes of every compiled file, rejecting missing, extra or changed
 outputs. API exports are checked before publication. Missing exact-head
-archives rebuild with one Turbo task at a time. Consumers require successful
-shared preparation, but cache eviction after that success recovers through
+archives rebuild with one Turbo task at a time. Consumers recover from dependency cache misses through
 lockfile-based `npm ci --prefer-offline`. Cold installs share a kernel file lock
 on squire, retain one install worker and the existing runner/pool limits, and
 propagate installation failures. Warm consumers keep restoring dependencies.

@@ -203,13 +203,18 @@ jobs:
         id: changes
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_PATHS: ^apps/|^packages/
+          CI_PATHS: ^apps/(body|infra)/|^packages/
         run: |-
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
             run=false
             while IFS= read -r file; do
               if [[ "$file" =~ $CI_PATHS ]]; then run=true; break; fi
+              # Body integration tests start the server and read the phone slash-command catalog.
+              case "$file" in
+                apps/server/src/*.test.ts) ;;
+                apps/server/src/*|apps/server/assets/*|apps/mobile/sources/buzz/slash-verbs.ts) run=true; break ;;
+              esac
               if [[ "$file" == docs/* || "$file" == *.md ]]; then continue; fi
               if [[ ! "$file" =~ ^apps/(body|server|mobile)/ ]]; then run=true; break; fi
             done < "$RUNNER_TEMP/changed-files"
@@ -278,13 +283,25 @@ jobs:
         id: changes
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_PATHS: ^apps/|^packages/
+          CI_PATHS: ^apps/(server|auth)/|^packages/
         run: |-
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
             run=false
             while IFS= read -r file; do
               if [[ "$file" =~ $CI_PATHS ]]; then run=true; break; fi
+              # Shards exercise the Body runtime, phone socket/artifact bundles and phone source contracts.
+              case "$file" in
+                apps/body/src/*.test.ts) ;;
+                apps/body/src/*|apps/body/package.json|apps/body/tsconfig*.json) run=true; break ;;
+                apps/mobile/package*.json|apps/mobile/*config.*) run=true; break ;;
+                apps/mobile/sources/*)
+                  case "${file#apps/mobile/sources/}" in
+                    buzz/agent-*|buzz/artifact*|buzz/byte-base64*|buzz/host-scheduler*|buzz/identity-*|buzz/immutable-byte-cache*|\
+                    buzz/media-cache-*|buzz/room-fence*|buzz/room-indicators*|buzz/room-participants*|buzz/runtime-config*|buzz/turn-clock*|\
+                    auth/*|push/*|sync/*|test/*|track/*|utils/*|ui/screens/people/AddAgentSheet.tsx) run=true; break ;;
+                  esac ;;
+              esac
               if [[ "$file" == docs/* || "$file" == *.md ]]; then continue; fi
               if [[ ! "$file" =~ ^apps/(body|server|mobile)/ ]]; then run=true; break; fi
             done < "$RUNNER_TEMP/changed-files"
@@ -398,13 +415,18 @@ jobs:
         id: changes
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_PATHS: ^apps/|^packages/
+          CI_PATHS: ^apps/(server|auth)/|^packages/
         run: |-
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
             run=false
             while IFS= read -r file; do
               if [[ "$file" =~ $CI_PATHS ]]; then run=true; break; fi
+              # The PostgreSQL agent-queue proof starts a Body agent runner.
+              case "$file" in
+                apps/body/src/*.test.ts) ;;
+                apps/body/src/*|apps/body/package.json|apps/body/tsconfig*.json) run=true; break ;;
+              esac
               if [[ "$file" == docs/* || "$file" == *.md ]]; then continue; fi
               if [[ ! "$file" =~ ^apps/(body|server|mobile)/ ]]; then run=true; break; fi
             done < "$RUNNER_TEMP/changed-files"
@@ -493,7 +515,7 @@ jobs:
         id: changes
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_PATHS: ^apps/|^packages/
+          CI_PATHS: ^apps/mobile/|^packages/
         run: |-
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
@@ -502,6 +524,16 @@ jobs:
             run=false
             while IFS= read -r file; do
               if [[ "$file" =~ $CI_PATHS ]]; then run=true; break; fi
+              # Phone integration tests start the server and exercise the Body connector install loop.
+              case "$file" in
+                apps/server/src/*.test.ts|apps/body/src/*.test.ts) continue ;;
+                apps/server/src/*|apps/server/assets/*) run=true; break ;;
+                apps/body/src/*)
+                  case "${file#apps/body/src/}" in
+                    connector-*|local-socket*|process-exit*|provider-webhooks*|registry-mcp*|resource-mcp-*|session-tool-*|\
+                    squire-*|tool-output-budget*|turn-stop*|wait.ts) run=true; break ;;
+                  esac ;;
+              esac
               if [[ "$file" == docs/* || "$file" == *.md ]]; then continue; fi
               if [[ ! "$file" =~ ^apps/(body|server|mobile)/ ]]; then run=true; break; fi
             done < "$RUNNER_TEMP/changed-files"
@@ -593,7 +625,7 @@ jobs:
         id: changes
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_PATHS: ^apps/|^packages/
+          CI_PATHS: ^apps/(server|auth)/|^packages/
         run: |-
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git fetch --no-tags --depth=1 origin "$CI_BASE_SHA" && git diff --name-only "$CI_BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files"; then
@@ -858,7 +890,7 @@ jobs:
         run: bash packages/scripts/log-walk/test-collect.sh
         if: steps.changes.outputs.run == 'true'
       - name: Test release preflight, failure intake and governor regressions
-        run: node --test --test-concurrency=1 packages/scripts/release-bookkeeping.test.mjs packages/scripts/unified-release.test.mjs packages/scripts/release-channel.test.mjs packages/scripts/helper-downloads.test.mjs packages/scripts/build-beeline-bundle.test.mjs packages/scripts/helper-carry.test.mjs packages/scripts/merge-beeline-bundles.test.mjs packages/scripts/release-helper-proof.test.mjs packages/scripts/release-sequence.test.mjs packages/scripts/release-gate.test.mjs packages/scripts/release-local.test.mjs packages/scripts/release-local-policy.test.mjs packages/scripts/pr-store-build.test.mjs packages/scripts/ota-launch-proof.test.mjs packages/scripts/npm-package-visibility.test.mjs packages/scripts/smoke-helper-package.test.mjs       packages/scripts/release-artifact-allowlist.test.mjs packages/scripts/assert-mobile-release-origin.test.mjs packages/scripts/rollout-schema.test.mjs packages/scripts/release-test-report.test.mjs packages/scripts/ci-release-contract.test.mjs packages/scripts/github-app-installation-token.test.mjs
+        run: node --test --test-concurrency=1 packages/scripts/release-bookkeeping.test.mjs packages/scripts/unified-release.test.mjs packages/scripts/release-channel.test.mjs packages/scripts/helper-downloads.test.mjs packages/scripts/build-beeline-bundle.test.mjs packages/scripts/helper-carry.test.mjs packages/scripts/merge-beeline-bundles.test.mjs packages/scripts/release-helper-proof.test.mjs packages/scripts/release-sequence.test.mjs packages/scripts/release-gate.test.mjs packages/scripts/release-local.test.mjs packages/scripts/release-local-policy.test.mjs packages/scripts/pr-store-build.test.mjs packages/scripts/ota-launch-proof.test.mjs packages/scripts/npm-package-visibility.test.mjs packages/scripts/smoke-helper-package.test.mjs       packages/scripts/release-artifact-allowlist.test.mjs packages/scripts/assert-mobile-release-origin.test.mjs packages/scripts/rollout-schema.test.mjs packages/scripts/release-test-report.test.mjs packages/scripts/ci-release-contract.test.mjs packages/scripts/checks-module-paths.test.mjs packages/scripts/github-app-installation-token.test.mjs
         if: steps.changes.outputs.run == 'true'
       - name: Test Cloudflare Pages deployment polling
         run: node --test packages/scripts/deploy-pages.test.mjs
