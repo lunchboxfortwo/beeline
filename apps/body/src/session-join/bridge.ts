@@ -291,8 +291,12 @@ function log(dir: string, line: string): void {
   }
 }
 
-function scheduleMemberStreamRetry(signal: AbortSignal, retry: () => void): void {
-  const timer = setTimeout(retry, 3_000);
+// Retry immediately, after ten minutes, and after one day.
+const MEMBER_STREAM_RETRY_DELAYS = [0, 600_000, 86_400_000];
+
+function scheduleMemberStreamRetry(signal: AbortSignal, delay: number, retry: () => void): void {
+  if (!delay) return retry();
+  const timer = setTimeout(retry, delay);
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 }
 
@@ -475,7 +479,7 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
   });
   const sources = machineSources(dir);
   const streams = new Map<string, { fingerprint: string; controller: AbortController }>();
-  const stopWatching: (() => void)[] = [];
+  const stopWatching = [];
   const stop = () => {
     if (!activated) process.exit(0);
     stopping = true;
@@ -487,9 +491,9 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
   const jobs = new Set<Promise<void>>();
   const localSessions = () => readState(dir).sessions.filter(hasLocalDelivery);
   const candidates = staged ? localSessions() : [];
-  const openedKeys = new Set<string>();
+  const waitingForStream = new Set(candidates.map((session) => session.key));
   const failedStartup = (error: unknown) => {
-    if (staged && !activated) {
+    if (!activated) {
       log(dir, `candidate startup failed: ${String(error)}`);
       process.exit(1);
     }
@@ -507,7 +511,7 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
         ]),
       )
       .digest('hex');
-  const start = (joined: JoinedSession, reopening = false) => {
+  const start = (joined: JoinedSession, attempt = 0) => {
     const controller = new AbortController();
     const entry = { fingerprint: fingerprint(joined), controller };
     const { key } = joined;
@@ -521,18 +525,14 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
         const current = currentSession();
         if (!current) {
           failedStartup('session disappeared');
-          changed();
-          return;
+          return changed();
         }
         const binding = fingerprint(current);
         if (!activated) entry.fingerprint = binding;
         else if (binding !== entry.fingerprint) return changed();
         for await (const raw of memberStream(current, token, controller.signal, () => {
-          if (reopening) log(dir, `${key}: member stream reopened`);
-          if (!activated) {
-            openedKeys.add(key);
-            if (candidates.every((session) => openedKeys.has(session.key))) process.send?.('ready');
-          }
+          if (!activated && waitingForStream.delete(key) && !waitingForStream.size)
+            process.send?.('ready');
         })) {
           const frame = memberStreamFrame(raw);
           if (frame.type === 'ended') {
@@ -544,6 +544,10 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
           // The old owner drains before the candidate can commit or deliver.
           await activation;
           if (controller.signal.aborted) return;
+          if (attempt) {
+            log(dir, `${key}: member stream reopened`);
+            attempt = 0;
+          }
           if (staged && frame.type === 'checkpoint') {
             const committed = currentSession()?.streamCursor;
             if (committed?.epoch === frame.cursor.epoch && committed.through > frame.cursor.through)
@@ -557,14 +561,12 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
       if (controller.signal.aborted) return;
       log(dir, `${key}: ${failure instanceof Error ? failure.message : String(failure)}`);
       // A candidate still has to prove readiness before replacing the serving bridge.
-      if (!activated && (reopening || openedKeys.has(key))) return failedStartup(failure);
-      scheduleMemberStreamRetry(controller.signal, () => {
-        const current = currentSession();
-        if (current) return start(current, true);
-        failedStartup('session disappeared');
-        streams.delete(key);
-        changed();
-      });
+      if (!activated && (attempt || !waitingForStream.has(key))) return failedStartup(failure);
+      const delay = MEMBER_STREAM_RETRY_DELAYS[attempt];
+      if (delay === undefined) return log(dir, `${key}: member stream retry limit reached`);
+      scheduleMemberStreamRetry(controller.signal, delay, () =>
+        start(currentSession() ?? joined, attempt + 1),
+      );
     })();
     jobs.add(job);
     void job.finally(() => jobs.delete(job));
@@ -640,7 +642,7 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
     for (const stream of streams.values()) {
       stream.controller.abort();
     }
-    if (staged && !activated) activate();
+    if (!activated) activate();
     await Promise.allSettled(jobs);
     await tools.close();
   }

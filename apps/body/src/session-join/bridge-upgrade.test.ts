@@ -55,7 +55,7 @@ function changedFile(path: string, ready: () => boolean, signal?: AbortSignal): 
   });
 }
 
-it.each(['terminal frame', 'failed connection', 'two terminal frames'])(
+it.each(['terminal frame', 'failed connection'])(
   'reopens the member stream after %s without rotating its permanent access token', async (failure) => {
   const dir = mkdtempSync(join(tmpdir(), 'bridge-expiry-budget-'));
   folders.push(dir);
@@ -101,7 +101,7 @@ it.each(['terminal frame', 'failed connection', 'two terminal frames'])(
       appendFileSync(${JSON.stringify(requests)}, 'stream\\n');
       const attempt = ++streams;
       if (attempt === 1 && ${failure === 'failed connection'}) return new Response(null, { status: 503 });
-      const frame = attempt <= ${failure === 'two terminal frames' ? 2 : 1}
+      const frame = attempt === 1
         ? { v: 1, type: 'ended', reason: 'unavailable' }
         : { v: 1, type: 'delivery', deliveryId: 'wake:pending', mentionCursor: '0', mentions: [],
           wakes: [{ id: 'pending', address: 'room', reason: 'supervision',
@@ -120,9 +120,9 @@ it.each(['terminal frame', 'failed connection', 'two terminal frames'])(
   });
   children.push(child);
   await changedFile(stateDir, () => readState(stateDir).sessions[0]?.deliveredWakes.includes('pending') === true,
-    AbortSignal.timeout(10_000));
+    AbortSignal.timeout(6_000));
   expect(readState(stateDir).sessions[0]?.deliveredWakes).toEqual(['pending']);
-  expect(readFileSync(requests, 'utf8')).toBe('stream\n'.repeat(failure === 'two terminal frames' ? 3 : 2));
+  expect(readFileSync(requests, 'utf8')).toBe('stream\nstream\n');
 });
 
 it.each(['short', 'long'])(
