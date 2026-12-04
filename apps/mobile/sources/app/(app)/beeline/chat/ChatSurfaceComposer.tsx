@@ -178,7 +178,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                     position="relative"
                     {...phoneShrink}
                     paddingHorizontal="4"
-                    paddingTop={space.sm}
+                    paddingTop="2"
                     borderTopWidth={1}
                     borderTopColor={showTurnStatus ? 'canvas' : 'transparent'}
                   >
