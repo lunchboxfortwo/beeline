@@ -737,8 +737,7 @@ export class RoomsMcpAgentTools {
   }
 
   private async wake(member: string, args: Args, exec: (op: string, input: Args) => Promise<unknown>) {
-    const at = addressArg(args.address);
-    return this.inTurn(member, at, async (_, context) => {
+    return this.inTurn(member, addressArg(args.address), async (_, context) => {
       const roomId = context.roomId;
       if (args.action === 'pause' || args.action === 'resume')
         return exec('setAgentWakePaused', { ...context, scheduleId: args.scheduleId, subscriptionId: args.subscriptionId, paused: args.action === 'pause' });
@@ -760,11 +759,11 @@ export class RoomsMcpAgentTools {
         if (args.action === 'delete') return exec('deleteAgentSchedule', { roomId, scheduleId: args.scheduleId, selfOnly: true });
       }
       if (trigger === 'event') {
-        if (args.action === 'update') throw new McpToolError('event wakes support create and delete; delete it and create it again');
         if (args.action === 'create') return exec('createAgentSubscription', { ...context, source: args.source, event: args.event, prompt: text(args.prompt),
           title: args.title, when: args.when, repository: args.repository, channelId: args.channelId, channelName: args.channelName,
           workflowName: text(args.workflowName), filter: args.filter, maxRuns: args.maxRuns });
         if (args.action === 'delete') return exec('deleteAgentSubscription', { ...context, subscriptionId: args.subscriptionId });
+        throw new McpToolError('event wakes support create and delete; delete it and create it again');
       }
       if (trigger === 'lifecycle') {
         const cornerId = addressArg(args.corner, 'thread');

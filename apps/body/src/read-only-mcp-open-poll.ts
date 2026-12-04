@@ -404,7 +404,7 @@ async function executeResourceTool(
   validateAdvertisedToolInput(advertisedAgentTool(name), input);
   // callAgentTool already carries a valid requestId as command context.
   const { requestId: _requestId, ...valid } = input;
-  let args: JsonObject = valid;
+  const args: JsonObject = valid;
   const addressed = {
     ...args,
     ...(typeof args.address === 'string' ? { cornerId: args.address } : {}),
@@ -630,8 +630,7 @@ async function executeResourceTool(
       return execute(operation);
     }
     case 'wake': {
-      if (args.action === 'delete' && args.trigger === undefined && args.scheduleId !== undefined)
-        args = { ...args, trigger: 'schedule' };
+      const { action, trigger = action === 'delete' && args.scheduleId !== undefined ? 'schedule' : undefined } = args;
       // Explicit allowlist: no payload can select an arbitrary daemon operation or recipient.
       const allowed = new Set([
         'action',
@@ -657,17 +656,17 @@ async function executeResourceTool(
         throw new Error('wake only manages this agent’s own wake sources');
       const roomId = agentScheduleRoomId();
       const deps = { ...agentScheduleDepsFromEnv(), selfOnly: true, structured: true };
-      if (args.action === 'pause' || args.action === 'resume') {
+      if (action === 'pause' || action === 'resume') {
         return JSON.stringify(
           await daemonExecute('setAgentWakePaused', {
             roomId,
             scheduleId: args.scheduleId as string | undefined,
             subscriptionId: args.subscriptionId as string | undefined,
-            paused: args.action === 'pause',
+            paused: action === 'pause',
           }),
         );
       }
-      if (args.action === 'list') {
+      if (action === 'list') {
         const [schedules, subscriptions, events] = await Promise.all([
           daemonExecute('listAgentSchedules', { roomId, selfOnly: true }),
           daemonExecute('listAgentSubscriptions', { roomId }),
@@ -675,22 +674,22 @@ async function executeResourceTool(
         ]);
         return JSON.stringify({ ...schedules, subscriptions, events });
       }
-      if (args.action === 'events')
+      if (action === 'events')
         return JSON.stringify({
           room: SUBSCRIBABLE_EVENT_KINDS,
           repository: REPOSITORY_SUBSCRIPTION_EVENTS,
           service: await daemonExecute('listServiceSubscriptionEvents', { roomId }),
         });
-      if (args.action === 'replace_events') return subscribeEvents(args, deps);
-      if (args.trigger === 'schedule') {
-        if (args.action === 'create') return createSchedule(args, deps);
-        if (args.action === 'update') return updateSchedule(args, deps);
-        if (args.action === 'delete') return deleteSchedule(args, deps);
+      if (action === 'replace_events') return subscribeEvents(args, deps);
+      if (trigger === 'schedule') {
+        if (action === 'create') return createSchedule(args, deps);
+        if (action === 'update') return updateSchedule(args, deps);
+        if (action === 'delete') return deleteSchedule(args, deps);
       }
-      if (args.trigger === 'event') {
-        if (args.action === 'update') throw new Error('event wakes support create and delete; delete it and create it again');
-        if (args.action === 'create') return execute('create_subscription');
-        if (args.action === 'delete') return execute('delete_subscription');
+      if (trigger === 'event') {
+        if (action === 'create') return execute('create_subscription');
+        if (action === 'delete') return execute('delete_subscription');
+        throw new Error('event wakes support create and delete; delete it and create it again');
       }
       throw new Error('unknown wake action/trigger');
     }
