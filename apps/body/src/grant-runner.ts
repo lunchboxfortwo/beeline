@@ -769,7 +769,7 @@ export class GrantCommandRunner {
       : timedOut
         ? 'timed out'
         : exitCode === null
-          ? 'error'
+          ? `did not start${signal ? ` (${signal})` : ''}`
           : `exit ${exitCode}`;
     if (this.rooms.get(input.roomId) === room) await this.options.api.execute('postAgentActivity', {
       agentId: this.options.agentId,

@@ -29,6 +29,22 @@ describe('roomReplySteps', () => {
     expect(rows[0]).toMatchObject({ exitCode, status: exitCode ? 'failed' : 'completed', output: text });
   });
 
+  it.each([
+    [{ timedOut: true }, 'timed out'],
+    [{ sandboxFailure: true }, 'sandbox failed'],
+    [{ signal: 'SIGTERM' }, 'did not start (SIGTERM)'],
+  ] as const)('saves the MCP granted command failure reason (%j)', async (result, status) => {
+    const text = await runGrantedCommand({ argv: ['fixture'] }, {
+      roomId: 'room',
+      run: async () => ({ grantId: 'fixture', exitCode: null, timedOut: false, output: 'Command output', ...result }),
+    });
+    const rows = roomReplySteps([{ kind: 'tool', call: {
+      title: 'mcp.beeline-agent.run_granted_command', status: 'completed', content: [{ type: 'text', text }],
+    } }]);
+    expect(rows[0]).toMatchObject({ status, output: text });
+    expect(rows[0]).not.toHaveProperty('exitCode');
+  });
+
   it('saves redacted head-plus-tail output within a UTF-8 byte cap with an omission marker', () => {
     const step: AgentTurnStep = { kind: 'tool', call: {
       title: 'exec_command', content: [{ type: 'text', text: 'token=planted-secret\n-----BEGIN PRIVATE KEY-----\nplanted-pem\n-----END PRIVATE KEY-----\n' + '😀'.repeat(2000) + '\nexit code 1: final summary' }],

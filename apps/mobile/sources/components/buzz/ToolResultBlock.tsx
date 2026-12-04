@@ -477,9 +477,7 @@ export function ToolResultBlock({ block, blockIndex, embedded, showAllCards, sho
     return (
       <YStack gap="2" testID="tool-output-prose">
         {block.receipt ? (
-          <YStack backgroundColor="raised" borderWidth={1} borderColor="stroke" borderRadius="sm" padding="3" testID="tool-output-receipt">
-            <T v="meta" color="ink" userSelect="text">{block.receipt}</T>
-          </YStack>
+          <T v="meta" color="secondary" userSelect="text" testID="tool-output-receipt">{block.receipt}</T>
         ) : null}
         <YStack backgroundColor="raised" borderWidth={1} borderColor="stroke" borderRadius="sm" padding="3" gap="2">
           {block.paragraphs.map((paragraph, pIndex) => (

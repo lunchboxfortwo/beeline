@@ -8,7 +8,8 @@ import {
   type ToolIdentityLookup,
 } from './tool-identity-lookup';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
-import { parsePatchFiles } from './tool-output-patch';
+import { parsePatchBlock } from './tool-output-patch';
+import { formatOrderedTextBlock } from './tool-output-text';
 import { emptyCaptureOptions, withCaptureGap } from './tool-capture-gaps';
 import {
   parseCodeReadBlock,
@@ -442,7 +443,7 @@ export function buildToolSheetPresentation(params: {
   } else if (params.outcome === 'failure') {
     statusLine = 'Failed';
     statusTone = 'danger';
-  } else if (params.outcome === 'running') {
+  } else if (params.outcome === 'running' && params.exitCode === undefined) {
     statusLine = 'Running';
   } else if (params.exitCode === 0 && !cleanedSource.trim() && !params.blocks?.length) {
     statusLine = 'Exited (0) · no output';
@@ -583,45 +584,22 @@ export function buildToolSheetPresentation(params: {
     for (const block of params.blocks) {
       if (block.kind === 'text') {
         if (block.truncated) anyTruncated = true;
-        const cleaned = cleanToolOutputText(block.text).trim();
-        if (!cleaned) continue;
-        const isMixed = params.blocks.length > 1;
-        if (isMixed && !isCodeSearch && !cleaned.includes('\n') && cleaned.length <= 220) {
-          rendered.push({ kind: 'caption', text: cleaned, ...(block.truncated ? { truncated: true } : {}) });
-        } else {
-          const matches = parseStrictSearchMatches(cleaned, isCodeSearch);
-          if (matches) {
-            rendered.push({ kind: 'matches', groups: matches, ...(block.truncated ? { truncated: true } : {}) });
-          } else {
-            const codeBlock = isCodeSearch ? undefined : parseCodeReadBlock({
-              title,
-              command: params.command,
-              fileChange: params.fileChange,
-              inputObj,
-              files: params.files,
-              cleanedSource: cleaned,
-              truncated: block.truncated,
-            });
-            if (codeBlock) {
-              rendered.push(codeBlock);
-            } else {
-              const prose = allowProseFormatting
-                ? parseReadableProse(cleaned, { isWebSearch })
-                : undefined;
-              if (prose) {
-                rendered.push({
-                  kind: 'prose',
-                  ...(rendered.length === 0 && shownReceipt ? { receipt: shownReceipt } : {}),
-                  paragraphs: prose.paragraphs,
-                  ...(prose.links ? { links: prose.links } : {}),
-                  ...(block.truncated ? { truncated: true } : {}),
-                });
-              } else {
-                rendered.push({ kind: 'mono', text: cleaned, ...(block.truncated ? { truncated: true } : {}) });
-              }
-            }
-          }
-        }
+        const body = formatOrderedTextBlock(block, {
+          title,
+          command: params.command,
+          fileChange: params.fileChange,
+          inputObj,
+          files: params.files,
+          outputTruncated: params.outputTruncated,
+          mixed: params.blocks.length > 1,
+          isCodeSearch,
+          isWebSearch,
+          allowProse: allowProseFormatting,
+          receipt: rendered.length === 0 ? shownReceipt : undefined,
+        });
+        if (!body) continue;
+        if (body.kind === 'diff' && body.truncated) anyDiffTruncated = true;
+        rendered.push(body);
       } else if (block.kind === 'json') {
         anyJson = true;
         if (block.truncated) anyTruncated = true;
@@ -744,19 +722,9 @@ export function buildToolSheetPresentation(params: {
       rawTextOverride: rawText || rawDiff,
     });
   }
-  if (/^(?:diff --git |@@\s+-\d+|---\s+\S+\n\+\+\+\s+\S+|\*\*\*\s+Begin Patch)/m.test(cleanedSource)) {
-    const diffTruncated = Boolean(params.outputTruncated || cleanedSource.includes('[… omitted …]'));
-    return finalize({
-      blocks: [
-        {
-          kind: 'diff',
-          files: parsePatchFiles(cleanedSource, params.files?.[0]?.path ?? 'Patch', diffTruncated),
-          ...(diffTruncated ? { truncated: true } : {}),
-        },
-      ],
-      isDiffBounded: diffTruncated,
-      rawLabel: 'Raw patch',
-    });
+  const patch = parsePatchBlock(cleanedSource, params.files?.[0]?.path ?? 'Patch', params.outputTruncated);
+  if (patch) {
+    return finalize({ blocks: [patch], isDiffBounded: patch.truncated, rawLabel: 'Raw patch' });
   }
 
   // Checklist

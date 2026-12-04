@@ -772,7 +772,9 @@ it('renders the receipt above prose and opens its citation externally', () => {
     receipt="Search receipt"
     detail={JSON.stringify({ summary: 'This search result has a complete summary with a source readers can open.', citations: [{ title: 'Source article', url }] })} />);
   const prose = renderer.root.findByProps({ testID: 'tool-output-prose' });
-  expect(prose.findByProps({ testID: 'tool-output-receipt' })).toBeTruthy();
+  const receipt = prose.findByProps({ testID: 'tool-output-receipt' });
+  expect(receipt.props.children).toBe('Search receipt');
+  expect(receipt.props.borderWidth).toBeUndefined();
   const link = prose.findByType('Button');
   expect(link.props).toMatchObject({ destination: 'external', label: 'Source article' });
   act(() => link.props.onPress());

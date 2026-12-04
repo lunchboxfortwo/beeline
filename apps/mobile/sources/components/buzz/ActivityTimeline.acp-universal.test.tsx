@@ -429,14 +429,15 @@ describe('universal ACP twin-item fetch & missing-item handling', () => {
   });
 });
 
-it('Reproduction R1: opens the last saved command as completed in a live turn', () => {
+it.each([undefined, 'running'])('Reproduction R1: opens the last saved command as completed in a live turn (saved status %s)', (status) => {
   const renderer = render(<ActivityTimeline active items={[{
     kind: 'tool', id: 'saved-build', title: 'Bash', toolKind: 'execute',
-    command: 'npm run build', exitCode: 0, output: 'Build passed.',
+    command: 'npm run build', status, exitCode: 0, output: 'Build passed.',
   }]} />);
   expandRun(renderer, 'saved-build');
   act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-saved-build' }).findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
   expect(renderer.root.findByProps({ testID: 'tool-output-status' }).props.children).toBe('Completed');
+  expect(renderedText(renderer)).toContain('Build passed.');
 });
 
 it('keeps one running row when a saved command precedes the active call', () => {
@@ -454,14 +455,26 @@ it('keeps one running row when a saved command precedes the active call', () => 
 });
 
 it.each([
-  { title: 'mcp.beeline-agent.run_granted_command', status: 'completed', output: 'ran under grant fixture: exit 7\nCommand stopped.' },
-  { title: 'ran npm test under grant fixture · asked by Owner', status: 'exit 7', output: 'Command stopped.' },
-])('shows a failed grant exit in the sheet ($title)', (grant) => {
+  {
+    title: 'mcp.beeline-agent.run_granted_command', status: 'completed',
+    output: 'ran under grant fixture: exit 7\nCommand stopped.', exitCode: 7, reason: 'Exit (7)',
+  },
+  { status: 'exit 7', exitCode: 7, reason: 'Exit (7)' },
+  { status: 'timed out', reason: 'timed out: the run limit killed its process group' },
+  { status: 'sandbox failed', reason: 'sandbox failed before command start' },
+  { status: 'error', reason: 'did not start' },
+])('shows the saved grant outcome in the sheet ($status)', ({
+  title = 'ran npm test under grant fixture · asked by Owner',
+  status, output = 'Command stopped.', exitCode, reason,
+}) => {
+  const grant = { title, status, output };
   const renderer = render(<TurnStepsLine items={[{ kind: 'tool', id: 'grant', ...grant }]} />);
   expandRun(renderer, 'grant');
   act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-grant' }).findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
-  expect(renderer.root.findByType(ToolOutputBody).props).toMatchObject({ outcome: 'failure', exitCode: 7 });
-  expect(renderedText(renderer)).toContain('Exit (7)');
+  const sheet = renderer.root.findByType(ToolOutputBody).props;
+  expect(sheet.outcome).toBe('failure');
+  expect(sheet.exitCode).toBe(exitCode);
+  expect(renderedText(renderer)).toContain(reason);
 });
 
 it('counts only unloaded steps and keeps the page error on the retry row', async () => {
@@ -473,6 +486,8 @@ it('counts only unloaded steps and keeps the page error on the retry row', async
     { id: anchor, text: '', createdAt: 2, presentation: 'activity', author,
       activity: [{ kind: 'tool', title: 'Remote check', status: 'completed' }, { kind: 'note', text: 'A saved note' }] },
   ] }).mockRejectedValueOnce({ status: 403, message: 'This page is restricted.' });
+  let resolveRetry!: (page: { roomId: string; next: string; messages: [] }) => void;
+  toolReader.mockImplementationOnce(() => new Promise((resolve) => { resolveRetry = resolve; }));
   const renderer = render(<TurnStepsLine items={[
     { kind: 'tool', id: 'local', title: 'Local check' },
     { kind: 'tool', id: 'aggregate', title: '3 steps', toolGroup: { roomId, anchor, count: 3 } },
@@ -484,9 +499,21 @@ it('counts only unloaded steps and keeps the page error on the retry row', async
   expect.soft(initial).toContain('2 more');
   expect(renderedText(renderer)).toContain('Retry');
   expect(renderedText(renderer)).toContain('This page is restricted.');
+  await act(async () => more().props.onPress());
+  expect(toolReader).toHaveBeenCalledTimes(3);
+  const visibleRetry = more().findAllByType('Text').map((node: any) => node.props.children);
+  expect(visibleRetry).toContain('Loading… · This page is restricted.');
+  await act(async () => resolveRetry({ roomId, next: 'next-again', messages: [] }));
+  expect(renderedText(renderer)).not.toContain('This page is restricted.');
+  expect(renderedText(renderer)).toContain('2 more');
 });
 
-it('refreshes the sheet verdict when a historical grant exit is only in the fetched output', async () => {
+it.each([
+  ['exit 7', { exitCode: 7 }, 'Exit (7)'],
+  ['timed out: the run limit killed its process group', {}, 'timed out: the run limit killed its process group'],
+  ['sandbox failed before command start', {}, 'sandbox failed before command start'],
+  ['did not start (SIGTERM)', {}, 'did not start (SIGTERM)'],
+] as const)('shows the historical grant failure in the opened sheet (%s)', async (verdict, exit, reason) => {
   toolReader.mockReset();
   const roomId = '22222222-2222-4222-8222-222222222222';
   const anchor = 'e'.repeat(64);
@@ -496,7 +523,7 @@ it('refreshes the sheet verdict when a historical grant exit is only in the fetc
   toolReader.mockResolvedValueOnce({ roomId, messages: [{
     id: anchor, text: '', createdAt: 2, presentation: 'activity',
     author: { pubkey: 'b'.repeat(64), kind: 'agent', name: 'Worker' },
-    activity: [{ ...record, output: 'ran under grant fixture: exit 7\nCommand stopped.' }],
+    activity: [{ ...record, output: `ran under grant fixture: ${verdict}\nCommand stopped.` }],
   }] });
   const renderer = render(<TurnStepsLine items={[{
     ...record, kind: 'tool', id: `${anchor}:0`, toolOutput: { roomId, anchor, messageId: anchor },
@@ -504,5 +531,7 @@ it('refreshes the sheet verdict when a historical grant exit is only in the fetc
   expandRun(renderer, `${anchor}:0`);
   const row = renderer.root.findByProps({ testID: `tool-ledger-line-${anchor}:0` });
   await act(async () => row.findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
-  expect(renderer.root.findByType(ToolOutputBody).props).toMatchObject({ outcome: 'failure', exitCode: 7 });
+  expect(renderer.root.findByType(ToolOutputBody).props).toMatchObject({ outcome: 'failure', ...exit });
+  expect(renderer.root.findByProps({ testID: 'tool-output-status' }).props.children).toBe('Failed');
+  expect(renderedText(renderer)).toContain(reason);
 });

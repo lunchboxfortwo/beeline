@@ -122,7 +122,7 @@ export type CodeArgumentRow = {
 
 const READ_TITLE_PATTERN =
   /^(?:Read|Viewed|View|Opened|Open|Inspect(?:ed)?)\s+([^\s]+?)(?::(\d+)(?:[-–](\d+))?)?$/i;
-const HUNK_HEADER = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$/;
+export const HUNK_HEADER = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$/;
 
 export function inferCodeLanguage(pathOrFilename: string | undefined): {
   language: string | null;
@@ -529,8 +529,7 @@ export function parseUnifiedDiffFile(params: {
     if (
       line.startsWith('diff --git ') ||
       line.startsWith('index ') ||
-      line.startsWith('--- ') ||
-      line.startsWith('+++ ') ||
+      (hunkCount === 0 && (line.startsWith('--- ') || line.startsWith('+++ '))) ||
       /^\*\*\* (?:Begin Patch|End Patch|End of File|(?:Add|Delete|Update) File:|Move to:)/.test(line) ||
       /^(?:new file mode|deleted file mode|old mode|new mode|similarity index|dissimilarity index|rename from|rename to|copy from|copy to) /.test(line) ||
       line === '\\ No newline at end of file'

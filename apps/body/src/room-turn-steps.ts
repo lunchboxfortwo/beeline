@@ -10,7 +10,6 @@ import {
   extractToolResult,
   MAX_STEP_AGGREGATE_BYTES,
   MAX_STEP_OUTPUT_BYTES,
-  type ExecutionOutcome,
 } from './room-turn-steps-result.js';
 
 export {
@@ -322,18 +321,16 @@ function extractPlan(
 }
 
 function readExitCode(record: Record<string, unknown> | undefined): number | undefined {
-  if (!record) return undefined;
-  const candidate = record.exit_code ?? record.exitCode;
+  const candidate = record?.exit_code ?? record?.exitCode;
   return typeof candidate === 'number' && Number.isSafeInteger(candidate) ? candidate : undefined;
 }
 
 function readSignal(record: Record<string, unknown> | undefined): string | undefined {
-  if (!record) return undefined;
-  const candidate = record.signal;
+  const candidate = record?.signal;
   return typeof candidate === 'string' && candidate.trim() ? candidate.trim().slice(0, 32) : undefined;
 }
 
-export function extractExecutionOutcome(call: ToolCallEntry): ExecutionOutcome {
+export function extractExecutionOutcome(call: ToolCallEntry) {
   const rawOut = asRecord(call.rawOutput);
   const meta = asRecord(rawOut?._meta);
   const terminalExit = asRecord(meta?.terminal_exit) ?? asRecord(rawOut?.terminal_exit);
@@ -352,29 +349,30 @@ export function extractExecutionOutcome(call: ToolCallEntry): ExecutionOutcome {
     }
   }
 
-  if (exitCode === undefined && (normalizeMcpIdentity(call)?.tool ?? call.name ?? call.title) === 'run_granted_command') {
+  let grantFailureStatus: string | undefined;
+  if ((normalizeMcpIdentity(call)?.tool ?? call.name ?? call.title) === 'run_granted_command') {
     const reply = extractToolOutputText(call.content ?? call.rawOutput);
-    const code = reply.match(/^ran under grant [^\s:]+: exit (\d{1,3})(?:\r?\n|$)/)?.[1];
-    if (code !== undefined) exitCode = Number(code);
+    const verdict = reply.match(
+      /^ran under grant [^\s:]+: (?:exit (\d{1,3})|(timed out): the run limit killed its process group|(sandbox failed) before command start|(did not start(?: \([\w-]{1,16}\))?))(?=\r?\n|$)/,
+    );
+    if (verdict?.[1] !== undefined) exitCode ??= Number(verdict[1]);
+    grantFailureStatus = verdict?.[2] ?? verdict?.[3] ?? verdict?.[4];
   }
 
   const isError =
     rawOut?.isError === true ||
     rawOut?.is_error === true ||
+    grantFailureStatus !== undefined ||
     signal !== undefined ||
     (exitCode !== undefined && exitCode !== 0);
 
-  return {
-    ...(exitCode !== undefined ? { exitCode } : {}),
-    ...(signal !== undefined ? { signal } : {}),
-    isError,
-  };
+  return { exitCode, signal, grantFailureStatus, isError };
 }
 
 function resolvedStepStatus(call: ToolCallEntry, outcome = extractExecutionOutcome(call)): string {
+  if (outcome.grantFailureStatus) return outcome.grantFailureStatus;
   if (call.status && call.status !== 'completed') return call.status;
-  if (outcome.isError) return 'failed';
-  return call.status ?? 'completed';
+  return outcome.isError ? 'failed' : call.status ?? 'completed';
 }
 
 function notePieces(text: string): string[] {

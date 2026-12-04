@@ -437,11 +437,11 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
       i = end;
     }
     const footer = hasRemote ? <LedgerDisclosure expanded={false} accessibilityState={{ expanded: false }}
-      accessibilityLabel={loadError === undefined ? 'Load more steps' : `Retry. ${loadError || `${remaining} more`}`}
+      accessibilityLabel={loadError === undefined ? 'Load more steps' : `${loading ? 'Loading' : 'Retry'}. ${loadError || `${remaining} more`}`}
       onPress={load} rowTestID={`tool-run-more-${run.id}`}>
-      {loading ? 'Loading…' : loadError !== undefined ? (
-        <>Retry · {loadError || `${remaining} more`}</>
-      ) : `${remaining} more`}
+      {loadError !== undefined
+        ? `${loading ? 'Loading…' : 'Retry'} · ${loadError || `${remaining} more`}`
+        : loading ? 'Loading…' : `${remaining} more`}
     </LedgerDisclosure> : null;
     return { title: `Turn · ${run.count} ${run.count === 1 ? 'step' : 'steps'}`, items, footer };
   }, [lines, lookup, hasRemote, loading, loadError, run.id, run.count, remaining, load]);
