@@ -3,6 +3,8 @@ import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import * as animation from 'react-native-reanimated';
+import { ARRIVAL_FLASH_HOLD_MS } from '@/buzz/room-arrival-flash';
 import {
   archiveActionPresentation,
   liveCardPresentation,
@@ -239,6 +241,24 @@ describe('MessageRow', () => {
     // it rides, but renders the same message with the same context.
     expect(render.mock.calls[1]![0]).toBe(landed);
     expect(render.mock.calls[1]![1]).toEqual(render.mock.calls[0]![1]);
+  });
+
+  it('holds the arrival pointer before clearing it with reduced motion', () => {
+    const reduceMotion = vi.spyOn(animation, 'useReducedMotion').mockReturnValue(true);
+    const delay = vi.spyOn(animation, 'withDelay');
+    const timing = vi.spyOn(animation, 'withTiming');
+    const item: ChatDisplayMessage = { id: 'target', text: 'Target', isUser: false, timestamp: 1 };
+    let renderer!: ReactTestRenderer;
+    try {
+      act(() => { renderer = create(<Cell item={item} render={() => null} continued={false} arrivalFlashing />); });
+      expect(delay).toHaveBeenCalledWith(ARRIVAL_FLASH_HOLD_MS, 0, 'never');
+      expect(timing).toHaveBeenCalledWith(0, { duration: 0 });
+    } finally {
+      if (renderer) act(() => renderer.unmount());
+      reduceMotion.mockRestore();
+      delay.mockRestore();
+      timing.mockRestore();
+    }
   });
 
   it('refreshes affected context through FlatList-compatible pure cell boundaries', () => {

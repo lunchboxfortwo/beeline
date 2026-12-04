@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { YStack } from 'tamagui';
 import {
+  ReduceMotion,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -222,7 +223,7 @@ function ArrivalFlashFill({ tint }: { tint: 'pointer' | 'brass' }) {
   React.useEffect(() => {
     const { holdMs, fadeMs } = arrivalFlashTiming(reduceMotionAtMount.current);
     fill.value = 1;
-    fill.value = withDelay(holdMs, withTiming(0, { duration: fadeMs }));
+    fill.value = withDelay(holdMs, withTiming(0, { duration: fadeMs }), ReduceMotion.Never);
   }, [fill]);
 
   const groundStyle = useAnimatedStyle(() => ({ opacity: fill.value }));

@@ -3,6 +3,8 @@ import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Platform } from 'react-native';
+import * as rowIdentity from '@/buzz/transcript-row-identity';
 import type { ChoiceCardView } from '@beeline/api-contract/phone';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -625,6 +627,31 @@ beforeEach(() => {
   vi.mocked(splitViewerContext).mockImplementation(text => ({ body: text }));
 });
 afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.unstubAllGlobals(); });
+
+it('does not schedule picker layout updates when Android reuses a swipe row', () => {
+  const platform = Platform.OS;
+  Object.assign(Platform, { OS: 'android' });
+  const layoutUpdate = vi.fn();
+  const useRowState = rowIdentity.useTranscriptRowState;
+  const spy = vi.spyOn(rowIdentity, 'useTranscriptRowState').mockImplementation(<T,>(initial: T | (() => T)) => {
+    const [value, update] = useRowState(initial);
+    return [value, (next: React.SetStateAction<T>) => {
+      if (initial === null) layoutUpdate(next);
+      update(next);
+    }] as const;
+  });
+  const noop = () => {};
+  const row = (messageId: string) => <SwipeToReply messageId={messageId} isDesktop={false}
+    onLongPress={noop} onReply={noop} onReact={noop} onForward={noop}>Message</SwipeToReply>;
+  try {
+    act(() => { renderer = create(row('first')); });
+    act(() => renderer.update(row('second')));
+    expect(layoutUpdate).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+    Object.assign(Platform, { OS: platform });
+  }
+});
 
 it('renders a workflow-closed question as a record without dead option boxes', () => {
   act(() => { renderer = create(element({ ...choice, status: 'closed', runId: 'run' })); });
