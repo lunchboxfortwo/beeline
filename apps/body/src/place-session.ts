@@ -22,7 +22,7 @@ import {
   harnessStateDirsFromEnv,
   prepareRoomAgentCredentials,
 } from './agent-home.js';
-import { machineCliProxy, machineCliProxyEndpoint } from './cliproxy.js';
+import { machineCliProxy } from './cliproxy.js';
 import { HostPlaces, startAgentProcess, stopAgentProcess } from './agent-process.js';
 import { rememberStorageOwner } from './storage-owners.js';
 import {
@@ -48,6 +48,7 @@ import { installPiMcpBridge } from './pi-mcp-bridge.js';
 import {
   cornerFeatureBranch,
   createPlaceSquireRelay,
+  placeHomeOptions,
   placeHostRouteWires,
   prepareGitHubLaunchers as installGitHubLaunchers,
   prepareOptionalHome,
@@ -181,7 +182,7 @@ export class PlaceSession {
             workspaceId,
             agent,
             placeId,
-            ...(parentRoomId ? { parentRoomId } : {}),
+            parentRoomId,
           },
           homeReady,
         ),
@@ -201,11 +202,11 @@ export class PlaceSession {
       cwd: this.folder(),
       writePolicy: () =>
         parentRoomId
-          ? { surface: 'corner', ...(this.scratch ? { scratch: this.scratch } : {}) }
+          ? { surface: 'corner', scratch: this.scratch }
           : {
               surface: 'room',
-              ...(config.bwrapPath ? { bwrapPath: config.bwrapPath } : {}),
-              ...(this.scratch ? { scratch: this.scratch } : {}),
+              bwrapPath: config.bwrapPath,
+              scratch: this.scratch,
               harnessStateDirs: [config.agentHomeRoot, config.agentPrivateRoot].filter(
                 (path): path is string => Boolean(path),
               ),
@@ -408,16 +409,8 @@ export class PlaceSession {
     const operatorHome = config.operatorHome ?? homedir();
     const homeOverlay = config.agentHomeRoot
       ? await prepareRoomAgentCredentials({
-          root: config.agentHomeRoot,
-          roomStorage: this.homeInput().roomStorage,
-          failClosed: true,
-          agentKind: config.agentKind,
-          sharedSkills: config.sharedSkills,
-          isReviewer,
+          ...placeHomeOptions(this.homeInput(), config.agentHomeRoot),
           onDiagnostic: (message) => this.notes.push(message),
-          operatorHome: config.operatorHome,
-          agentEnv: config.agentEnv,
-          cliProxy: machineCliProxyEndpoint(),
         })
       : {};
     const privateHomeRoot = (this.privateHomeRoot = homeOverlay.HOME ? dirname(homeOverlay.HOME) : undefined);
@@ -460,17 +453,18 @@ export class PlaceSession {
     await Promise.all(homeStateDirs.map((dir) => mkdir(dir, { recursive: true })));
     const attachScratchRoot = privateHomeRoot ?? tmpDir;
     if (attachScratchRoot) await mkdir(attachScratchRoot, { recursive: true });
-    this.attachmentDir = attachScratchRoot ? join(attachScratchRoot, 'attachments') : undefined;
+    const attachmentsDir = attachScratchRoot ? join(attachScratchRoot, 'attachments') : undefined;
+    this.attachmentDir = attachmentsDir;
     const sandboxSpec: SandboxSessionSpec = {
       userRuntimeDir: `/run/user/${process.getuid?.() ?? 0}`,
       mode: corner ? 'edit' : 'readonly',
       cwd: folder,
-      ...(corner ? { worktreePath: folder } : {}),
-      ...(gitCommonDir ? { gitCommonDir } : {}),
-      ...(sealedDependencies ? { sealedPaths: [sealedDependencies] } : {}),
+      worktreePath: corner ? folder : undefined,
+      gitCommonDir,
+      sealedPaths: sealedDependencies ? [sealedDependencies] : undefined,
       harnessStateDirs: stateDirs,
       harnessHomeStateDirs: homeStateDirs,
-      ...(tmpDir ? { tmpDir } : {}),
+      tmpDir,
       hostSocketPaths: [config.browserShareHostSocket, config.registryMcpBrokerSocket],
       bridgeStateDir: joinedSessionStateDir(agentEnv),
       additionalWritablePaths: [
@@ -515,15 +509,13 @@ export class PlaceSession {
           nativeIoProven: nativeIo === 'available' || sandboxNativeIo,
           agentCommand: harnessLabel,
           attachRoot: folder,
-          ...(attachScratchRoot ? { attachScratchRoot } : {}),
-          ...(agentEnv[WRITE_REFUSED_NOTE_ENV]
-            ? { writeRefusedNote: agentEnv[WRITE_REFUSED_NOTE_ENV] }
-            : {}),
-          ...(corner && !repositoryBacked ? { cornerScratchRoot: folder } : {}),
+          attachScratchRoot,
+          writeRefusedNote: agentEnv[WRITE_REFUSED_NOTE_ENV],
+          cornerScratchRoot: corner && !repositoryBacked ? folder : undefined,
           operatorAgent: this.operatorAgent,
           resetId,
-          ...(grantRunner ? { grantRunner } : {}),
-          ...(grantRunnerFile ? { grantRunnerFile } : {}),
+          grantRunner,
+          grantRunnerFile,
         }),
       undefined,
     );
@@ -534,7 +526,7 @@ export class PlaceSession {
             roomId: placeId,
             supervisorRoot: runtime.supervisorRoot,
             remote: repository.remote,
-            targetBranch: repository.targetBranch || 'main',
+            targetBranch,
           })
         : folder;
     const codegraph = codegraphMcpServer(config, codegraphFolder, { readonly: !corner });
@@ -543,8 +535,8 @@ export class PlaceSession {
     // authorizes every call. Squire has its own registry-mcp:squire route.
     servers.push(...placeHostRouteWires(operatorHome, config.agentKind, this.resourceAuthPath, {
       placeId,
-      ...(resetId ? { resetId } : {}),
-      ...(grantRunnerFile ? { grantRunnerFile } : {}),
+      resetId,
+      grantRunnerFile,
     }));
     const sessionServers = sessionNewMcpServers<McpServerWire>(harnessLabel, servers, []);
     if (agentEnv.BEELINE_FREE_AGENT_MODEL_TOKEN) {
@@ -556,12 +548,13 @@ export class PlaceSession {
       piHome: agentEnv.PI_CODING_AGENT_DIR,
       servers,
     });
-    const mountedServers = servers.map((server) => server.name);
-    const hostServers = [...CODE_OWNED_HOST_MCP_NAMES];
+    const permissionServers = {
+      mountedServers: servers.map((server) => server.name),
+      hostServers: [...CODE_OWNED_HOST_MCP_NAMES],
+    };
     const plan = sandboxed ? sandboxMountPlan(sandboxSpec) : undefined;
     const editing = corner && sandboxed;
-    const signal = this.retirement;
-    signal.throwIfAborted();
+    this.retirement.throwIfAborted();
     const publishCommands = agentCommandCatalogPublisher({ api, agentId: agent.publicKey, workspaceId });
     const client = (this.options.createAcpClient ?? ((value) => new AcpClient(value)))({
       agentCommand: spawnCommand.command,
@@ -578,32 +571,29 @@ export class PlaceSession {
         : sandboxed
           ? async (request) =>
               roomPermissionDecision(request, {
-                mountedServers,
-                hostServers,
+                ...permissionServers,
                 shellSandboxed: true,
-                ...(attachScratchRoot
-                  ? { attachmentsDir: join(attachScratchRoot, 'attachments') }
-                  : {}),
-                ...(plan ? { sandboxPlan: plan } : {}),
-                ...(homeOverlay.HOME ? { sandboxHome: homeOverlay.HOME } : {}),
+                attachmentsDir,
+                sandboxPlan: plan,
+                sandboxHome: homeOverlay.HOME,
               })
           : async (request) =>
-              unsandboxedPermissionDecision(request, folder, { mountedServers, hostServers }),
+              unsandboxedPermissionDecision(request, folder, permissionServers),
       onUsage: (usage) => {
-        if (!signal.aborted)
+        if (!this.retirement.aborted)
           void postChangedAgentUsage(api, agent.publicKey, usage).catch((error) =>
             console.error('[agent-usage] publish failed', error),
           );
       },
-      onCommands: (...args) => { if (!signal.aborted) publishCommands(...args); },
+      onCommands: (...args) => { if (!this.retirement.aborted) publishCommands(...args); },
     });
     this.client = client;
     HostPlaces.enter(placeId);
     client.on('exit', () => {
       if (this.client === client && !this.stopping) this.options.onExit();
     });
-    await startAgentProcess(client, signal);
-    signal.throwIfAborted();
+    await startAgentProcess(client, this.retirement);
+    this.retirement.throwIfAborted();
     const brief = restore?.brief;
     this.surface = corner
       ? repository?.resolution === 'none'
@@ -679,7 +669,7 @@ export class PlaceSession {
       onResumeFailure: (error) =>
         console.warn('[body] native conversation unavailable; starting cold:', error),
     });
-    signal.throwIfAborted();
+    this.retirement.throwIfAborted();
     this.warm.rememberSession(opened.sessionId, fingerprint);
     this.sessionId = opened.sessionId;
     // The owner asked that a commanded model switch simply take effect
@@ -721,9 +711,9 @@ export class PlaceSession {
     return {
       config,
       placeId,
-      ...(parentRoomId ? { parentRoomId } : {}),
-      ...(this.queuedReviewer !== undefined ? { isReviewer: this.queuedReviewer } : {}),
-      privateHomeRoot: () => this.privateHomeRoot,
+      parentRoomId,
+      isReviewer: this.queuedReviewer,
+      homeRoot: () => this.privateHomeRoot ?? config.agentHomeRoot,
       roomStorage: {
         runtimeDir: this.options.runtimeDir ?? runtimeDirectory(this.options.runtime.supervisorRoot, this.options.agent.publicKey),
         placeId,
@@ -753,10 +743,10 @@ export class PlaceSession {
     const observedHeadSha = [...items].reverse().find((next) => next.observedHeadSha)?.observedHeadSha;
     const note = await syncFeatureBranch({
       api: this.options.api, folder: this.folder(), placeId: this.options.placeId,
-      ...(this.options.parentRoomId ? { parentRoomId: this.options.parentRoomId } : {}),
+      parentRoomId: this.options.parentRoomId,
       resources: this.resources,
-      ...(observedHeadSha ? { observedHeadSha } : {}),
-      ...(items.some((next) => next.requiresAuthoritativeFetch === true) ? { requiresAuthoritativeFetch: true } : {}),
+      observedHeadSha,
+      requiresAuthoritativeFetch: items.some((next) => next.requiresAuthoritativeFetch === true),
     });
     if (note) this.notes.push(note);
   }

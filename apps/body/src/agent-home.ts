@@ -49,9 +49,9 @@
  * otherwise-implicit reads from the operator's `~/.pi` and `~/.agents` trees.
  */
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, relative, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import {
   AGENT_BEHAVIORS,
   agentBehavior,
@@ -62,10 +62,11 @@ import {
 import { AntigravityScheduleGuardError, installAntigravityScheduleGuard } from './antigravity-acp.js';
 import { cliProxyHarnessEnv, type CliProxyEndpoint } from './cliproxy.js';
 import {
+  HOME_SUBDIRS,
   assertRealContainedDirectory,
   isMissingPathError,
   roomAgentHomeEnv,
-  roomSessionTmpDir,
+  prepareRoomTmpDir,
   writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
 import {
@@ -88,6 +89,7 @@ import { DRAW_AVATAR_SKILL_NAME } from './draw-avatar-skill.js';
 import { type OpenRouterRoutingHomeInput } from './openrouter-routing.js';
 export { SHARED_CREDENTIALS } from './agent-command.js';
 export {
+  HOME_SUBDIRS,
   HARNESS_STATE_ENV_VARS,
   harnessStateDirsFromEnv,
   roomAgentHomeEnv,
@@ -241,28 +243,6 @@ export const CODEX_ROOM_AGENT_LOCKDOWN_TOML = '[agents]\nenabled = false\n';
  * deprecated. Network access is governed by the bwrap sandbox, not this flag.
  */
 export const CODEX_ROOM_WEB_SEARCH_TOML = '[features]\nstandalone_web_search = true\n';
-
-/**
- * Subdirectories created under a room-instance's agent home. Every one of
- * these except `tmp` is a harness state/credential root (see
- * `roomAgentHomeEnv`). Private reclamation is governed by lifecycle, whole
- * object use, and the preservation paths in `helper-storage.ts`.
- */
-export const HOME_SUBDIRS = [
-  'user',
-  'user/.config',
-  'user/.local/share',
-  'claude',
-  'codex',
-  'goose',
-  'grok',
-  'pi',
-  'cursor',
-  'opencode',
-  'state',
-  'cache',
-  'tmp',
-] as const;
 
 export interface RoomAgentHomeInput {
   /** Per-room agent home root, e.g. `<roomRoot>/agent-home`. */
@@ -494,27 +474,6 @@ async function provisionRoomAgentCredentials(
     }
   }
   return env;
-}
-
-/** Keep the bytes in the storage-owned home and expose a socket-safe alias to the harness. */
-async function prepareRoomTmpDir(home: string, storageRoot = home): Promise<string> {
-  const directory = resolve(home, 'tmp');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const real = await realpath(directory);
-  if (real !== resolve(await realpath(storageRoot), relative(storageRoot, directory)))
-    throw new Error(`room scratch resolves outside its expected location: ${directory}`);
-
-  const alias = roomSessionTmpDir(home);
-  try {
-    const target = relative(await realpath(dirname(alias)), real);
-    await symlink(target, alias).catch(async error => {
-      if (error.code !== 'EEXIST' || await realpath(alias) !== real) throw error;
-    });
-    return alias;
-  } catch (error) {
-    console.error(`[body] short TMPDIR link unavailable under ${home}:`, error);
-    return real;
-  }
 }
 
 async function provisionConfiguredRoomAgentCredentials(

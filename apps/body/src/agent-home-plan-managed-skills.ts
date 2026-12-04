@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -385,50 +385,53 @@ export function roomSessionTmpDir(root: string, base?: string): string {
 }
 
 
+/** Keep the bytes in the storage-owned home and expose a socket-safe alias to the harness. */
+export async function prepareRoomTmpDir(home: string, storageRoot = home): Promise<string> {
+  const directory = resolve(home, 'tmp');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const real = await realpath(directory);
+  if (real !== resolve(await realpath(storageRoot), relative(storageRoot, directory)))
+    throw new Error(`room scratch resolves outside its expected location: ${directory}`);
+
+  const alias = roomSessionTmpDir(home);
+  try {
+    const target = relative(await realpath(dirname(alias)), real);
+    await symlink(target, alias).catch(async error => {
+      if (error.code !== 'EEXIST' || await realpath(alias) !== real) throw error;
+    });
+    return alias;
+  } catch (error) {
+    console.error(`[body] short TMPDIR link unavailable under ${home}:`, error);
+    return real;
+  }
+}
+
+const HARNESS_DIRS = {
+  CLAUDE_CONFIG_DIR: 'claude',
+  CODEX_HOME: 'codex',
+  GOOSE_PATH_ROOT: 'goose',
+  GROK_HOME: 'grok',
+  CURSOR_HOME: 'cursor',
+  OPENCODE_CONFIG_DIR: 'opencode',
+  PI_CODING_AGENT_DIR: 'pi',
+  XDG_CONFIG_HOME: 'user/.config',
+  XDG_DATA_HOME: 'user/.local/share',
+  XDG_STATE_HOME: 'state',
+  XDG_CACHE_HOME: 'cache',
+};
+
+export const HOME_SUBDIRS = ['user', ...Object.values(HARNESS_DIRS), 'tmp'];
+export const HARNESS_STATE_ENV_VARS = [...Object.keys(HARNESS_DIRS), AGENT_PRIVATE_STATE_ENV];
+
 /**
  * The env overlay alone, without touching the filesystem. `TMPDIR` is the
  * short {@link roomSessionTmpDir} path; every other path is under `root`.
  */
 export function roomAgentHomeEnv(root: string): Record<string, string> {
-  const resolved = resolve(root);
-  return {
-    HOME: resolve(resolved, 'user'),
-    CLAUDE_CONFIG_DIR: resolve(resolved, 'claude'),
-    CODEX_HOME: resolve(resolved, 'codex'),
-    GOOSE_PATH_ROOT: resolve(resolved, 'goose'),
-    GROK_HOME: resolve(resolved, 'grok'),
-    CURSOR_HOME: resolve(resolved, 'cursor'),
-    OPENCODE_CONFIG_DIR: resolve(resolved, 'opencode'),
-    PI_CODING_AGENT_DIR: resolve(resolved, 'pi'),
-    XDG_CONFIG_HOME: resolve(resolved, 'user/.config'),
-    XDG_DATA_HOME: resolve(resolved, 'user/.local/share'),
-    XDG_STATE_HOME: resolve(resolved, 'state'),
-    XDG_CACHE_HOME: resolve(resolved, 'cache'),
-    TMPDIR: roomSessionTmpDir(resolved),
-  };
+  const env: Record<string, string> = { HOME: resolve(root, 'user'), TMPDIR: roomSessionTmpDir(root) };
+  for (const [name, dir] of Object.entries(HARNESS_DIRS)) env[name] = resolve(root, dir);
+  return env;
 }
-
-
-/**
- * Harness state/credential roots and the optional temp directory from a
- * prepared env. The sandbox keeps both writable. Reading the env as supplied
- * supports both private homes and legacy sessions using ambient state.
- */
-export const HARNESS_STATE_ENV_VARS = [
-  'CLAUDE_CONFIG_DIR',
-  'CODEX_HOME',
-  'GOOSE_PATH_ROOT',
-  'GROK_HOME',
-  'CURSOR_HOME',
-  'OPENCODE_CONFIG_DIR',
-  'PI_CODING_AGENT_DIR',
-  'XDG_CONFIG_HOME',
-  'XDG_DATA_HOME',
-  'XDG_STATE_HOME',
-  'XDG_CACHE_HOME',
-  AGENT_PRIVATE_STATE_ENV,
-] as const;
-
 
 export function harnessStateDirsFromEnv(env: Record<string, string | undefined>): {
   stateDirs: string[];
