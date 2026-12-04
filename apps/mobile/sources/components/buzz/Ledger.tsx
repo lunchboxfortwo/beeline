@@ -120,13 +120,22 @@ export function LedgerEntryFrame({
   // still shows a byline: 8 above, 4 below. The head carries the rest of a
   // bylined row's top air, less the 8 the body already gives a face-only one.
   const part = useContext(TranscriptRowPartContext);
-  const top = hasByline && !precededByDayCaption ? '5' : '2';
-  const headTop = !hasByline ? 0 : bylineLine ? top : precededByDayCaption ? 0 : '3';
+  const opensRun = hasByline && !precededByDayCaption;
   return (
     <YStack
       width="100%"
       minWidth={0}
-      paddingTop={part === 'head' ? headTop : part === 'body' ? '2' : top}
+      paddingTop={
+        part === 'body'
+          ? '2'
+          : part === 'head' && (!hasByline || (!bylineLine && precededByDayCaption))
+            ? 0
+            : part === 'head' && !bylineLine
+              ? '3'
+              : opensRun
+                ? '5'
+                : '2'
+      }
       paddingBottom={part === 'head' ? 0 : '1'}
       testID={part === 'head' ? undefined : testID}
     >
