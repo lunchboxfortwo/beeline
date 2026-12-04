@@ -396,12 +396,6 @@ function FoldedRun({ item, targetId }: { item: PillItem; targetId?: string }) {
     });
     const title = runCountLabel(run);
     const inspector = useRunInspector(() => ({ title, items: items(), root: navigate => <RunList run={run} targetId={targetId} navigate={navigate} /> }), `pills:${item.id}`);
-    React.useLayoutEffect(() => {
-        const target = run.find(entry => entry.id === targetId);
-        if (!target) return;
-        const parent = items().find(group => group.children?.some(child => child.id === target.id));
-        inspector.open(parent ? [parent.id, target.id] : [target.id]);
-    }, [item.id, targetId]);
     return <>
         <Btn kind="secondary" aria-expanded={inspector.opened} label={pillLabel(item, inspector.opened)} height={HEIGHT.control} minHeight={HEIGHT.control}
             maxWidth="100%" paddingHorizontal="2" gap="2" borderRadius="full" borderColor="stroke"
