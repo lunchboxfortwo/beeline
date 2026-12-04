@@ -39,6 +39,10 @@ it('the real architecture check rejects a helper wait or timer outside the wait.
     const grantLimit = 'function grantCommandLimit(ms, kill) { return setTimeout(kill, ms); }\n';
     write('apps/body/src/grant-runner.ts', grantLimit);
     write('apps/body/src/live-link.ts', 'class LiveLink { #connect() { setInterval(probe, 15000); } }\n');
+    write(
+      'apps/body/src/session-join/bridge.ts',
+      'function scheduleMemberStreamRetry(signal, retry) { setTimeout(retry, 3000); }\n',
+    );
     const clean = check();
     assert.equal(clean.status, 0, clean.stderr);
     for (const source of [
@@ -104,11 +108,20 @@ it('the real architecture check rejects a helper wait or timer outside the wait.
 it('accepts only the approved helper wait owner landing', () => {
   const current = readInvariants(process.cwd()).rules.find((rule) => rule.id === 'helper.waits');
   const link = 'apps/body/src/live-link.ts';
-  const ownerFunctions = { ...current.ownerFunctions };
+  const bridge = 'apps/body/src/session-join/bridge.ts';
+  const { [bridge]: bridgeFunctions, ...heartbeatFunctions } = current.ownerFunctions;
+  assert.deepEqual(bridgeFunctions, ['scheduleMemberStreamRetry']);
+  const heartbeat = {
+    ...current,
+    owners: current.owners.filter((owner) => owner !== bridge),
+    ownerFunctions: heartbeatFunctions,
+    ownerSites: 27,
+  };
+  const ownerFunctions = { ...heartbeatFunctions };
   delete ownerFunctions[link];
   const real = {
-    ...current,
-    owners: current.owners.filter((owner) => owner !== link),
+    ...heartbeat,
+    owners: heartbeat.owners.filter((owner) => owner !== link),
     ownerFunctions,
     ownerSites: 26,
   };
@@ -140,8 +153,11 @@ it('accepts only the approved helper wait owner landing', () => {
   assert.ok(land({ ...before, ownerSites: 17 }, real).length);
   assert.ok(land(real, { ...real, ownerSites: real.ownerSites + 1 }).length);
   assert.deepEqual(land(real, { ...real, ownerSites: real.ownerSites - 1 }), []);
-  assert.deepEqual(land(real, current), []);
-  assert.ok(land(real, { ...current, ownerSites: current.ownerSites + 1 }).length);
-  assert.ok(land(real, { ...current, ownerFunctions: { ...current.ownerFunctions, [link]: ['extra'] } }).length);
+  assert.deepEqual(land(real, heartbeat), []);
+  assert.ok(land(real, { ...heartbeat, ownerSites: heartbeat.ownerSites + 1 }).length);
+  assert.ok(land(real, { ...heartbeat, ownerFunctions: { ...heartbeat.ownerFunctions, [link]: ['extra'] } }).length);
+  assert.deepEqual(land(heartbeat, current), []);
+  assert.ok(land(heartbeat, { ...current, ownerSites: current.ownerSites + 1 }).length);
+  assert.ok(land(heartbeat, { ...current, ownerFunctions: { ...current.ownerFunctions, [bridge]: ['extra'] } }).length);
   assert.ok(land(current, { ...current, ownerSites: current.ownerSites + 1 }).length);
 });

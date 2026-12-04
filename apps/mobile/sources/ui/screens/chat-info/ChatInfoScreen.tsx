@@ -238,7 +238,7 @@ export function ChatInfoScreen({ roomId, close }: { roomId: string; close: () =>
                 ) : null}
             </Section>
 
-            {direct ? null : (
+            {room && !direct && !room.room.parentId ? (
                 <Card backgroundColor="raised" borderWidth={1} borderColor="stroke" paddingHorizontal="3" paddingVertical="1">
                     <ListItem padding="0" minHeight={HEIGHT.control} backgroundColor="raised" disabled={busy !== null} onPress={() => void leave()}
                         aria-label="Leave chat" accessibilityRole="button" testID="leave-chat">
@@ -254,7 +254,7 @@ export function ChatInfoScreen({ roomId, close }: { roomId: string; close: () =>
                         </>
                     ) : null}
                 </Card>
-            )}
+            ) : null}
 
             <SheetFrame open={visibilityOpen && canManage && Boolean(visibility)} close={() => setVisibilityOpen(false)} title="Visibility" testID="sheet-visibility">
                 {(['public', 'invite-only'] as const).map((option) => (

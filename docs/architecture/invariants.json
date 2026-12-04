@@ -237,7 +237,8 @@
         "apps/body/src/wait.ts",
         "apps/body/src/agent-runner.ts",
         "apps/body/src/grant-runner.ts",
-        "apps/body/src/live-link.ts"
+        "apps/body/src/live-link.ts",
+        "apps/body/src/session-join/bridge.ts"
       ],
       "ownerFunctions": {
         "apps/body/src/wait.ts": [
@@ -253,12 +254,13 @@
         ],
         "apps/body/src/agent-runner.ts": ["armIdle"],
         "apps/body/src/grant-runner.ts": ["grantCommandLimit"],
-        "apps/body/src/live-link.ts": ["#connect"]
+        "apps/body/src/live-link.ts": ["#connect"],
+        "apps/body/src/session-join/bridge.ts": ["scheduleMemberStreamRetry"]
       },
-      "ownerSites": 27,
+      "ownerSites": 28,
       "strict": true,
       "total": 0,
-      "fix": "use the owners in apps/body/src/wait.ts: ask for one request and one answer (socket or HTTP), runOwned for a child you own and stream, tryLock for a lock that never queues, answer for a reply that arrives later on a channel you already hold, listen to bind a server, connect to open a stream, watchChanges for a filesystem push subscription, launchDetached for a process that must outlive you, onEnd for teardown on a channel's end. The only timers are the agent stay-warm countdown AgentRunner.armIdle, the granted-command limit grantCommandLimit and the machine socket heartbeat LiveLink.#connect."
+      "fix": "use the owners in apps/body/src/wait.ts: ask for one request and one answer (socket or HTTP), runOwned for a child you own and stream, tryLock for a lock that never queues, answer for a reply that arrives later on a channel you already hold, listen to bind a server, connect to open a stream, watchChanges for a filesystem push subscription, launchDetached for a process that must outlive you, onEnd for teardown on a channel's end. The only timers are the agent stay-warm countdown AgentRunner.armIdle, the granted-command limit grantCommandLimit, the machine socket heartbeat LiveLink.#connect, and the session bridge's member stream retry delay scheduleMemberStreamRetry."
     },
     {
       "id": "access.membership-writes",

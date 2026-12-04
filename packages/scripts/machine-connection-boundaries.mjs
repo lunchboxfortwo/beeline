@@ -7,6 +7,7 @@ import { sourceFiles } from './router-boundaries.mjs';
 const BODY = 'apps/body/src/';
 const LINK = BODY + 'live-link.ts';
 const MACHINE = BODY + 'machine-link.ts';
+const SESSION_BRIDGE = BODY + 'session-join/bridge.ts';
 const SERVER = 'apps/server/src/machine-connection.ts';
 const SERVER_ROOT = 'apps/server/src/server.ts';
 const SERVER_CREATE = 'apps/server/src/server-create-beeline-server.ts';
@@ -35,8 +36,7 @@ function typeOnly(node) {
 }
 
 /** Capability inspection, independent of counts: the physical machine socket
- * cannot escape its connection owner. The stay-warm countdown, granted
- * command limit and machine heartbeat each have an exact owner. */
+ * cannot escape its connection owner. Each helper timer has an exact owner. */
 export function inspectMachineConnectionSource(file, text) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const errors = [];
@@ -48,6 +48,7 @@ export function inspectMachineConnectionSource(file, text) {
   let warmCountdownSites = 0;
   let grantLimitSites = 0;
   let heartbeatSites = 0;
+  let memberStreamRetrySites = 0;
   const warmCountdown = (node) => {
     if (
       file !== BODY + 'agent-runner.ts' ||
@@ -82,7 +83,20 @@ export function inspectMachineConnectionSource(file, text) {
       if (ts.isClassDeclaration(parent)) return parent.name?.text === 'LiveLink';
     return false;
   };
-  const ownedTimer = (node) => warmCountdown(node) || grantLimit(node) || machineHeartbeat(node);
+  const memberStreamRetry = (node) => {
+    if (
+      file !== SESSION_BRIDGE ||
+      !ts.isIdentifier(node.expression) ||
+      node.expression.text !== 'setTimeout' ||
+      method(node) !== 'scheduleMemberStreamRetry'
+    )
+      return false;
+    for (let parent = node.parent; parent; parent = parent.parent)
+      if (ts.isFunctionDeclaration(parent)) return ts.isSourceFile(parent.parent);
+    return false;
+  };
+  const ownedTimer = (node) =>
+    warmCountdown(node) || grantLimit(node) || machineHeartbeat(node) || memberStreamRetry(node);
   function visit(node) {
     if (file.startsWith(BODY)) {
       if (
@@ -135,10 +149,13 @@ export function inspectMachineConnectionSource(file, text) {
         } else if (machineHeartbeat(node)) {
           if (++heartbeatSites > 1)
             deny(node, 'LiveLink may own only one machine heartbeat interval');
+        } else if (memberStreamRetry(node)) {
+          if (++memberStreamRetrySites > 1)
+            deny(node, 'scheduleMemberStreamRetry may own only one member stream retry timer');
         } else
           deny(
             node,
-            'helper timers are forbidden outside the stay-warm countdown, granted-command limit and machine heartbeat',
+            'helper timers are forbidden outside the stay-warm countdown, granted-command limit, machine heartbeat and member stream retry delay',
           );
       }
       // Generated plugin/bridge code is executable too, not a place to hide a timer.

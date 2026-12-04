@@ -12,7 +12,7 @@ MESSAGE_SEARCH_QUERY_MAX_BYTES,PHONE_READ_OPERATIONS,messageSearchTerms,
 } from '@beeline/api-contract/phone';
 import { parseRouterCommandIdentity,type RouterCommandIdentity } from '@beeline/api-contract/router-command';
 import { randomUUID } from 'node:crypto';
-import { ExpectedRefusalError } from './command-refusal.js';
+import { PhoneOperationError } from './command-refusal.js';
 import { recordOperatorFunctionEvent } from './operator-dashboard.js';
 import { readMediaMetadata } from './phone-media.js';
 import { IdentityRateLimit } from './phone-read-limit.js';
@@ -22,11 +22,7 @@ import { runnableOrigin } from './runnable-artifact.js';
 import type { ServerOptions } from './server.js';
 import { VoiceBudgetExceeded } from './voice-budget.js';
 
-export class PhoneOperationError extends ExpectedRefusalError {
-  constructor(readonly status: number, readonly payload: Record<string, unknown>) {
-    super(String(payload.error ?? payload.status ?? 'request failed'));
-  }
-}
+export { PhoneOperationError } from './command-refusal.js';
 
 const quiet = new Set<string>([
   ...PHONE_READ_OPERATIONS, 'reopenChat', 'updateRoomPushState',

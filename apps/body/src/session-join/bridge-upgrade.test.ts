@@ -3,7 +3,6 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import fs, {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -56,8 +55,8 @@ function changedFile(path: string, ready: () => boolean, signal?: AbortSignal): 
   });
 }
 
-it.each(['terminal frame', 'failed connection', 'two terminal frames'])(
-  'replaces the member stream once after %s without rotating its permanent access token', async (failure) => {
+it.each(['terminal frame', 'failed connection'])(
+  'reopens the member stream after %s without rotating its permanent access token', async (failure) => {
   const dir = mkdtempSync(join(tmpdir(), 'bridge-expiry-budget-'));
   folders.push(dir);
   const env = {
@@ -102,7 +101,7 @@ it.each(['terminal frame', 'failed connection', 'two terminal frames'])(
       appendFileSync(${JSON.stringify(requests)}, 'stream\\n');
       const attempt = ++streams;
       if (attempt === 1 && ${failure === 'failed connection'}) return new Response(null, { status: 503 });
-      const frame = attempt === 1 || ${failure === 'two terminal frames'}
+      const frame = attempt === 1
         ? { v: 1, type: 'ended', reason: 'unavailable' }
         : { v: 1, type: 'delivery', deliveryId: 'wake:pending', mentionCursor: '0', mentions: [],
           wakes: [{ id: 'pending', address: 'room', reason: 'supervision',
@@ -120,15 +119,9 @@ it.each(['terminal frame', 'failed connection', 'two terminal frames'])(
     stdio: 'ignore',
   });
   children.push(child);
-  if (failure === 'two terminal frames') {
-    await changedFile(dir, () => existsSync(requests));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  } else {
-    const delivered = AbortSignal.timeout(6_000);
-    await changedFile(stateDir, () => readState(stateDir).sessions[0]?.deliveredWakes.includes('pending') === true,
-      delivered);
-    expect(readState(stateDir).sessions[0]?.deliveredWakes).toEqual(['pending']);
-  }
+  await changedFile(stateDir, () => readState(stateDir).sessions[0]?.deliveredWakes.includes('pending') === true,
+    AbortSignal.timeout(6_000));
+  expect(readState(stateDir).sessions[0]?.deliveredWakes).toEqual(['pending']);
   expect(readFileSync(requests, 'utf8')).toBe('stream\nstream\n');
 });
 
