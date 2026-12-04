@@ -1,6 +1,12 @@
 import { forwardRef, useImperativeHandle, type ComponentProps } from 'react';
 import { Platform, type ScrollView } from 'react-native';
-import Animated, { scrollTo, useAnimatedProps, useAnimatedRef, useSharedValue } from 'react-native-reanimated';
+import Animated, {
+    scrollTo,
+    useAnimatedProps,
+    useAnimatedReaction,
+    useAnimatedRef,
+    useSharedValue,
+} from 'react-native-reanimated';
 import { useKeyboardHandler, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { transcriptKeyboardDismissMode } from '@/buzz/composer-keyboard';
 
@@ -28,8 +34,9 @@ type AndroidScrollProps = ComponentProps<typeof Animated.ScrollView>;
  * Android's scroll view for the transcript. When a send lands while the
  * keyboard closes, Android keeps the scroll offset the keyboard padding
  * allowed, and the rows sit above a blank band until the next layout. This
- * pulls the offset back to the end on every keyboard frame, on the UI thread,
- * and redraws the view at that offset.
+ * pulls the offset back to the end on every keyboard frame and whenever the
+ * viewport or the content changes size, on the UI thread, and redraws the
+ * view at that offset.
  * The keyboard height bounds the padding from above, so a reader scrolled up
  * in history never moves.
  */
@@ -41,6 +48,7 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
         const offsetY = useSharedValue(0);
         const content = useSharedValue(0);
         const viewport = useSharedValue(0);
+        const clamped = useSharedValue(0);
         const clamp = (keyboard: number) => {
             'worklet';
             if (content.value <= 0 || viewport.value <= 0) return;
@@ -50,13 +58,25 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
                 clamped.value += 1;
             }
         };
-        const clamped = useSharedValue(0);
         // Android can keep drawing the old offset after a clamp. Writing a
         // new non-positive fading-edge length (which keeps fades off) makes
         // the native view redraw at the current offset on the same frame.
         const redraw = useAnimatedProps(() => ({
-            fadingEdgeLength: -(Math.round(Math.abs(height.value) * 100) + clamped.value),
+            fadingEdgeLength: -(
+                Math.round(Math.abs(height.value) * 100)
+                + Math.round(viewport.value)
+                + Math.round(content.value)
+                + clamped.value
+            ),
         }));
+        // The composer can settle after the keyboard has finished, and a sent
+        // row can land then too; both change the viewport or the content.
+        useAnimatedReaction(
+            () => [viewport.value, content.value] as const,
+            (current, previous) => {
+                if (previous) clamp(Math.abs(height.value));
+            },
+        );
         useKeyboardHandler({
             onMove: (event) => {
                 'worklet';
