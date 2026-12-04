@@ -1,6 +1,7 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import type { MessageSendState } from '@/buzz/message-outbox';
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { Platform, type View } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
@@ -81,7 +82,16 @@ function SwipeAction({ side, icon, label, accessibilityLabel, shown, testID }: {
   );
 }
 
-export function SwipeToReply({
+/**
+ * A swipe starts on a message's byline as well as its body, so a split row's
+ * head row keeps the gesture. The desktop hover actions belong to the body row.
+ */
+export function SwipeToReply(props: React.ComponentProps<typeof SwipeToReplyLine>) {
+  const head = useContext(TranscriptRowPartContext) === 'head';
+  return head && props.isDesktop ? <>{props.children}</> : <SwipeToReplyLine {...props} />;
+}
+
+function SwipeToReplyLine({
   children,
   messageId,
   onLongPress,

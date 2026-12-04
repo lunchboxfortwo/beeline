@@ -103,7 +103,7 @@ it('waits for the destination read on a warm room, jumps to the exact loaded mes
   }
 });
 
-it('scrolls once more when the target is not yet visible, and a drag stops the jump without a flash', async () => {
+it('scrolls again while the target is not yet visible, at most twice more, and a drag stops the jump without a flash', async () => {
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
   const rows = Array.from({ length: 40 }, (_, index) => row(`m${index}`));
   const finishTargetJump = vi.fn();
@@ -118,7 +118,7 @@ it('scrolls once more when the target is not yet visible, and a drag stops the j
     await act(async () => { renderer = create(<Transcript />); });
     await act(async () => nav().onLoad());
     await act(async () => renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" />));
-    expect(list.scrollToIndex).toHaveBeenCalledTimes(2);
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(3);
     expect(flash).toHaveBeenCalledExactlyOnceWith('m3');
 
     let release!: () => void;
@@ -171,8 +171,37 @@ it('does not finish a jump while only the target’s byline is on screen', async
     await act(async () => { renderer = create(<Transcript />); });
     await act(async () => nav().onLoad());
     await act(async () => renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" />));
-    expect(list.scrollToIndex).toHaveBeenCalledTimes(2);
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(3);
     expect(flash).toHaveBeenCalledExactlyOnceWith('m3');
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+it('scrolls again when the list counts the target visible but its measured row is above the screen', async () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const rows = Array.from({ length: 10 }, (_, index) => row(`m${index}`));
+  const flash = vi.fn();
+  const list = {
+    ...fakeList({ startIndex: 0, endIndex: 19 }),
+    // m3's body row ends at 280; the screen starts at 300.
+    getLayout: vi.fn(() => ({ x: 0, y: 200, width: 390, height: 80 })),
+    getFirstItemOffset: () => 0,
+    getAbsoluteLastScrollOffset: () => 300,
+    getWindowSize: () => ({ width: 390, height: 600 }),
+  };
+  const { Transcript, nav } = mount(list as never, {
+    decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: '', finishTargetJump: vi.fn(), flash, tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    await act(async () => nav().onLoad());
+    await act(async () => renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" />));
+    expect(list.getLayout).toHaveBeenCalledWith(7);
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(3);
+    expect(flash).toHaveBeenCalledOnce();
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

@@ -1,4 +1,5 @@
 import React, { createContext } from 'react';
+import { Platform } from 'react-native';
 
 /**
  * Which part of a message one transcript list row draws. The list gives every
@@ -25,9 +26,28 @@ export function transcriptHeadOwner(listId: string): string | null {
   return listId.endsWith(HEAD) ? listId.slice(0, -HEAD.length) : null;
 }
 
-/** Each message as a head row followed by its body row. */
+/**
+ * Whether the list splits messages into head and body rows. The phone does;
+ * desktop web keeps whole rows, where each row's hover toolbar sets its
+ * minimum height and FlashList anchors older pages better on whole rows.
+ */
+export function transcriptSplitsRows(): boolean {
+  return Platform?.OS !== 'web';
+}
+
+/** Each message as a head row followed by its body row, where rows split. */
 export function transcriptListIds(rowIds: readonly string[]): string[] {
-  return rowIds.flatMap(id => [transcriptHeadId(id), id]);
+  return transcriptSplitsRows() ? rowIds.flatMap(id => [transcriptHeadId(id), id]) : [...rowIds];
+}
+
+/** The list index of a message's first row (its head, where rows split). */
+export function transcriptListIndex(messageIndex: number): number {
+  return transcriptSplitsRows() ? 2 * messageIndex : messageIndex;
+}
+
+/** The list index of a message's body row. */
+export function transcriptBodyIndex(messageIndex: number): number {
+  return transcriptSplitsRows() ? 2 * messageIndex + 1 : messageIndex;
 }
 
 type Props = Record<string, unknown>;

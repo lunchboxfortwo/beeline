@@ -2,11 +2,15 @@ import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
+
+const platform = vi.hoisted(() => ({ OS: 'android' }));
+vi.mock('react-native', () => ({ Platform: platform }));
 import type { ChatDisplayMessage } from './room-view-presentation';
 import { RoomPresentationContext } from './room-presentation-context';
 import { useDraftSettle } from './use-draft-settle';
 import {
-  splitsTranscriptRow, TranscriptRowPartContext, transcriptRowPart, wrapsTranscriptRow, type TranscriptRowPart,
+  splitsTranscriptRow, TranscriptRowPartContext, transcriptListIds, transcriptListIndex, transcriptRowPart,
+  wrapsTranscriptRow, type TranscriptRowPart,
 } from './transcript-row-part';
 
 const Prose = React.memo(function Prose(_: { message: { isAgentActivity?: boolean } }) { return null; });
@@ -46,4 +50,16 @@ it('spends a settled reply’s draft hand-off in its body row only', () => {
   act(() => { create(row('body')); });
   expect(store.takeProvisionalDraft).toHaveBeenCalledOnce();
   expect(seen).toEqual([undefined, 'what the reader saw']);
+});
+
+it('splits rows on the phone and keeps desktop web rows whole', () => {
+  expect(transcriptListIds(['a', 'b'])).toEqual(['a#head', 'a', 'b#head', 'b']);
+  expect(transcriptListIndex(1)).toBe(2);
+  platform.OS = 'web';
+  try {
+    expect(transcriptListIds(['a', 'b'])).toEqual(['a', 'b']);
+    expect(transcriptListIndex(1)).toBe(1);
+  } finally {
+    platform.OS = 'android';
+  }
 });

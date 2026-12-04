@@ -102,16 +102,21 @@ export function TranscriptLine({ sender, faceOnly = false, children, testID }: {
         // A gutter card's face sits beside the card, so it overhangs the body
         // row from a head row of no height.
         if (sender && faceOnly) {
-            return <XStack height={0} overflow="visible" testID={testID}><SenderFace sender={sender} /></XStack>;
+            return (
+                <XStack height={0} overflow="visible" testID={testID}>
+                    {/* Level with the card, below the body row's top air. */}
+                    <YStack paddingTop="2"><SenderFace sender={sender} /></YStack>
+                </XStack>
+            );
         }
         if (!byline) return null;
         return (
             <XStack gap="0" alignItems="flex-start" width="100%" minWidth={0} testID={testID}>
                 {/* The face's 44 px tap area reaches into the body row, as it does in a whole line. */}
                 <YStack height={TRANSCRIPT_FACE_SIZE} overflow="visible"><SenderFace sender={byline} /></YStack>
-                <YStack flex={1} minWidth={0} gap="2">
+                {/* The body row's top air is the gap between the byline and the text. */}
+                <YStack flex={1} minWidth={0}>
                     <BylineWords sender={byline} />
-                    <YStack />
                 </YStack>
             </XStack>
         );

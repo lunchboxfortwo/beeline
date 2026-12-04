@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type { NativeScrollEvent } from 'react-native';
 import { hostRowIndex } from './room-message-store';
+import { transcriptBodyIndex, transcriptListIndex, transcriptSplitsRows } from './transcript-row-part';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomSendListRef } from './room-send-list';
 
@@ -23,6 +24,14 @@ export type TranscriptNavigationOptions = {
   /** The reader reached or left the newest row; `caughtUp` when they scrolled back to it. */
   observeTailPinned: (pinned: boolean, caughtUp: boolean) => void;
 };
+
+/** The next drawn frame where the host has one. */
+function nextFrame(): Promise<void> {
+  return new Promise(resolve => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+    else resolve();
+  });
+}
 
 type ScrollShape = Pick<NativeScrollEvent, 'contentOffset' | 'contentSize' | 'layoutMeasurement'>;
 
@@ -67,17 +76,40 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     const jump = ++jumpRef.current;
     jumpingRef.current = true;
     setPinned(false);
-    // The list draws each message as a head row and a body row; a jump shows
-    // the head, so the day caption and byline come into view with the text.
-    const head = 2 * index;
+    // A jump shows the message's head row where the list splits rows, so the
+    // day caption and byline come into view with the text.
+    const head = transcriptListIndex(index);
+    const bodyIndex = transcriptBodyIndex(index);
+    // The jump is done when the message itself shows, not its byline alone:
+    // by the list's measured layout where it has one, else its visible rows.
     const visible = () => {
       const { startIndex, endIndex } = list.computeVisibleIndices();
-      // The jump is done when the message itself shows, not its byline alone.
-      return head + 1 >= startIndex && head + 1 <= endIndex;
+      if (bodyIndex < startIndex || bodyIndex > endIndex) return false;
+      const box = list.getLayout?.(bodyIndex);
+      if (!box) return true;
+      const top = list.getFirstItemOffset() + box.y;
+      const offset = list.getAbsoluteLastScrollOffset();
+      // Its top edge on screen: a jump that stops short leaves it half under the edge.
+      return top >= offset - 1 && top < offset + list.getWindowSize().height;
     };
-    void list.scrollToIndex({ index: head, viewPosition, animated: false })
-      // Rows above can still be estimated: one more pass after they measure.
-      .then(() => (jump === jumpRef.current && !visible() ? list.scrollToIndex({ index: head, viewPosition, animated: false }) : undefined))
+    // Rows above can still be estimated: scroll again once they measure, up
+    // to twice more.
+    const attempt = async (left: number): Promise<void> => {
+      await list.scrollToIndex({ index: head, viewPosition, animated: false });
+      if (jump !== jumpRef.current || left === 0) return;
+      await nextFrame();
+      if (jump === jumpRef.current && !visible()) await attempt(left - 1);
+    };
+    // Web measures rows only once they draw: settle on the target once more
+    // after the rows around it have measured.
+    const settle = async () => {
+      if (transcriptSplitsRows() || jump !== jumpRef.current) return;
+      await nextFrame();
+      await nextFrame();
+      if (jump === jumpRef.current) await list.scrollToIndex({ index: head, viewPosition, animated: false });
+    };
+    void attempt(2)
+      .then(settle)
       .catch(() => undefined)
       .then(() => {
         if (jump !== jumpRef.current) return;

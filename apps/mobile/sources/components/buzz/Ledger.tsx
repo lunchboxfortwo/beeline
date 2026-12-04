@@ -104,23 +104,29 @@ export function LedgerEntryFrame({
   hasByline,
   chronological: _chronological = false,
   precededByDayCaption = false,
+  bylineLine = true,
   testID,
   children,
 }: {
   hasByline: boolean;
+  /** False when the byline is the face alone, with no name and time line. */
+  bylineLine?: boolean;
   chronological?: boolean;
   precededByDayCaption?: boolean;
   testID?: string;
   children: React.ReactNode;
 }) {
-  // A split row's head carries the top air, its body the bottom; together
-  // they are the whole frame.
+  // A split row's body keeps the same air whether or not the head above it
+  // still shows a byline: 8 above, 4 below. The head carries the rest of a
+  // bylined row's top air, less the 8 the body already gives a face-only one.
   const part = useContext(TranscriptRowPartContext);
+  const top = hasByline && !precededByDayCaption ? '5' : '2';
+  const headTop = !hasByline ? 0 : bylineLine ? top : precededByDayCaption ? 0 : '3';
   return (
     <YStack
       width="100%"
       minWidth={0}
-      paddingTop={part === 'body' ? 0 : hasByline && !precededByDayCaption ? '5' : '2'}
+      paddingTop={part === 'head' ? headTop : part === 'body' ? '2' : top}
       paddingBottom={part === 'head' ? 0 : '1'}
       testID={part === 'head' ? undefined : testID}
     >
