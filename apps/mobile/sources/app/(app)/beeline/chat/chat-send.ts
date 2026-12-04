@@ -160,7 +160,6 @@ export async function sendChatMessage(
   const pendingAttemptId = parsePendingCornerAttemptId(r.decodedId);
   let activeOutbox = r.outbox.current();
   s.sendInFlightRef.current = true;
-  confirmation.begin(addressesAgent);
 
   const submittedDraft = s.composerDraft.value;
   let composerCleared = false;
@@ -246,6 +245,7 @@ export async function sendChatMessage(
       name: fallbackMemberName(r.userPubkey),
     };
     if (provisionalId) {
+      confirmation.begin(addressesAgent);
       clearComposer();
       w.addMessages([{
         id: provisionalId,
@@ -336,7 +336,6 @@ export async function sendChatMessage(
               }
             : undefined,
         );
-    confirmation.signed(preparedEvent.id, addressesAgent);
     activeOutbox ??= r.outbox.current();
     if (!activeOutbox && pendingAttemptId) {
       const viewerCtx = peekBuzzViewerContext();
@@ -366,6 +365,10 @@ export async function sendChatMessage(
       ...(attachments.length ? { attachments } : {}),
     }, provisionalId ?? undefined);
     w.landAtOwnSend(preparedEvent.id);
+    // The cleared composer, the outbox row and the turn line arrive in one
+    // render. An upload send began its feedback with the provisional row.
+    if (!provisionalId) confirmation.begin(addressesAgent);
+    confirmation.signed(preparedEvent.id, addressesAgent);
     clearComposer();
     const writeResult = await activeOutbox.send(preparedEvent.id);
     if (!writeResult) {

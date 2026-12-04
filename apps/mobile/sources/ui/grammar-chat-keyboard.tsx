@@ -1,4 +1,7 @@
-import { Platform } from 'react-native';
+import { forwardRef, useImperativeHandle, type ComponentProps } from 'react';
+import { Platform, type ScrollView } from 'react-native';
+import Animated, { scrollTo, useAnimatedProps, useAnimatedRef, useSharedValue } from 'react-native-reanimated';
+import { useKeyboardHandler, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { transcriptKeyboardDismissMode } from '@/buzz/composer-keyboard';
 
 /** Each platform owns keyboard dismissal natively: iOS tracks drags, Android drops on drag. */
@@ -19,3 +22,68 @@ export function chatKeyboardPlatform() {
  */
 export { KeyboardChatScrollView as ChatKeyboardScrollView } from 'react-native-keyboard-controller';
 
+type AndroidScrollProps = ComponentProps<typeof Animated.ScrollView>;
+
+/**
+ * Android's scroll view for the transcript. When a send lands while the
+ * keyboard closes, Android keeps the scroll offset the keyboard padding
+ * allowed, and the rows sit above a blank band until the next layout. This
+ * pulls the offset back to the end on every keyboard frame, on the UI thread,
+ * and redraws the view at that offset.
+ * The keyboard height bounds the padding from above, so a reader scrolled up
+ * in history never moves.
+ */
+export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
+    function AndroidChatScrollView({ animatedProps, onContentSizeChange, onLayout, ...props }, ref) {
+        const { height } = useReanimatedKeyboardAnimation();
+        const scroll = useAnimatedRef<Animated.ScrollView>();
+        useImperativeHandle(ref, () => scroll.current as unknown as ScrollView, [scroll]);
+        const offsetY = useSharedValue(0);
+        const content = useSharedValue(0);
+        const viewport = useSharedValue(0);
+        const clamp = (keyboard: number) => {
+            'worklet';
+            if (content.value <= 0 || viewport.value <= 0) return;
+            const end = Math.max(0, content.value - viewport.value + keyboard);
+            if (offsetY.value > end + 0.5) {
+                scrollTo(scroll, 0, end, false);
+                clamped.value += 1;
+            }
+        };
+        const clamped = useSharedValue(0);
+        // Android can keep drawing the old offset after a clamp. Writing a
+        // new non-positive fading-edge length (which keeps fades off) makes
+        // the native view redraw at the current offset on the same frame.
+        const redraw = useAnimatedProps(() => ({
+            fadingEdgeLength: -(Math.round(Math.abs(height.value) * 100) + clamped.value),
+        }));
+        useKeyboardHandler({
+            onMove: (event) => {
+                'worklet';
+                clamp(event.height);
+            },
+            onEnd: (event) => {
+                'worklet';
+                clamp(event.height);
+            },
+        }, []);
+        return (
+            <Animated.ScrollView
+                {...props}
+                ref={scroll}
+                scrollViewOffset={offsetY}
+                animatedProps={animatedProps ? [animatedProps, redraw] : redraw}
+                onLayout={(event) => {
+                    viewport.value = event.nativeEvent.layout.height;
+                    if (typeof onLayout === 'function') onLayout(event);
+                    else onLayout?.value?.(event);
+                }}
+                onContentSizeChange={(width, height) => {
+                    content.value = height;
+                    if (typeof onContentSizeChange === 'function') onContentSizeChange(width, height);
+                    else onContentSizeChange?.value?.(width, height);
+                }}
+            />
+        );
+    },
+);

@@ -143,12 +143,14 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     const uploading = withAttachment && !ready;
     await act(async () => {
       pending = send();
-      expect(sendingWrites).toHaveBeenCalledWith(true);
-      // Only an upload clears the composer before the event is signed.
+      // Only an upload clears the composer and shows feedback before the event
+      // is signed; otherwise both arrive with the outbox row.
       expect(inputRef.current).toBe(uploading ? '' : 'Hello agent');
+      expect(sendingWrites.mock.calls.length > 0).toBe(uploading);
     });
     expect(tree.root.findByType('p').props.children).toBe('Hello agent');
     expect(inputRef.current).toBe('');
+    expect(sendingWrites).toHaveBeenCalledWith(true);
     expect(tree.root.findByType('span').props.children).toBe('sending…');
     if (uploading) {
       expect(outbox.enqueue).not.toHaveBeenCalled();

@@ -2,7 +2,7 @@ import React, { forwardRef, memo, useCallback, useMemo, useRef } from 'react';
 import { Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { useStore } from 'zustand';
-import { ChatKeyboardScrollView } from '@/ui/grammar-chat-keyboard';
+import { AndroidChatScrollView, ChatKeyboardScrollView } from '@/ui/grammar-chat-keyboard';
 import { ContainedList, STEP } from '@/ui/grammar';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
@@ -137,6 +137,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     onLoad={isEmpty ? undefined : props.onLoad}
     {...(Platform.OS !== 'web' && {
       renderScrollComponent: ChatKeyboardScrollView,
+      ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView }),
       keyboardLiftBehavior: 'whenAtEnd',
       offset: keyboardOffset,
       onContentInsetChange: (value: { bottom: number }) => {
