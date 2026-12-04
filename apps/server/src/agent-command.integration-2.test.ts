@@ -1,4 +1,6 @@
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
+import type { SqlDatabase } from './database.js';
+import { SYSTEM_AUTHOR_ID, systemText } from './message-origin.js';
 import { DaemonService, live, stopProofPostgresUrl, expect, it, createAgentCommand, nextAgentDepth, reconcileCornerMergeBlockers, reconcileConfiguredCornerReviewers, routeSystemCommand, readAgentCommands, systemLine, advanceCorner, H, A, B, R, C, id, db, phone, daemon, commands, send, helperOwner, claim, result, landCorner, rootFixture } from './test-support-agent-command.integration.test-support.js';
 import { cornerWorkSql } from './chat-corner-counts.js';
 import { queueCornerMergeConflict } from './agent-command.js';
@@ -154,6 +156,16 @@ it.each(['delivery', 'started', 'batched'])('Reproduction stale-head-1: filters 
 });
 
 
+async function waitForRetirement(tx: SqlDatabase) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const wait = await tx.query(`SELECT 1 FROM pg_locks
+      WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`);
+    if (wait.rowCount) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error('Queue retirement did not wait for turn start');
+}
+
 it.runIf(Boolean(stopProofPostgresUrl)).each(['primary', 'batched'])(
   'stale-head-1: retirement waits for a competing %s turn start', async mode => {
     const setHead = (headSha: string) => db.query('UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1',
@@ -172,13 +184,7 @@ it.runIf(Boolean(stopProofPostgresUrl)).each(['primary', 'batched'])(
         await setHead('new');
         delivery = commands(B, C);
         // Keep the start uncommitted until the retirement query is waiting on its command lock.
-        for (let attempt = 0; attempt < 200; attempt++) {
-          const wait = await tx.query(`SELECT 1 FROM pg_stat_activity
-            WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))`);
-          if (wait.rowCount) return;
-          await new Promise(resolve => setTimeout(resolve, 10));
-        }
-        throw new Error('Queue retirement did not wait for turn start');
+        await waitForRetirement(tx);
       });
     } finally {
       await delivery;
@@ -187,6 +193,38 @@ it.runIf(Boolean(stopProofPostgresUrl)).each(['primary', 'batched'])(
     expect((await db.query('SELECT state FROM agent_commands WHERE id=$1', [notice.id])).rows[0]?.state).toBe('pending');
   },
 );
+
+it.runIf(Boolean(stopProofPostgresUrl))('stale-head-mixed: cleanup and batch start lock a PR notice and an expired idle report in the same order', async () => {
+  const setHead = (headSha: string) => db.query('UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1',
+    [C, JSON.stringify({ pr: { number: 41, headSha } })]);
+  await setHead('old');
+  const notice = (await createAgentCommand(db, { roomId: C, agentId: B, sourceMessageId: null, id: '1'.repeat(64),
+    reason: 'corner_merge_refused', prNotice: { headSha: 'old', pullRequest: 41 } }))!;
+  const idle = (await createAgentCommand(db, { roomId: C, agentId: B, sourceMessageId: null, id: '2'.repeat(64),
+    reason: 'report', privatePayload: { kind: 'lifecycle', authorId: SYSTEM_AUTHOR_ID, fromRoomId: C,
+      text: systemText('Thread idle'), automatic: true, idleSince: 'expired' } }))!;
+  await setHead('new');
+
+  let delivery: ReturnType<typeof commands> | undefined;
+  try {
+    await db.transaction(async tx => {
+      // Pause turn start after its first command lock. Let cleanup reach that lock before the batch continues.
+      await tx.query('SELECT id FROM agent_commands WHERE id=$1 FOR UPDATE', [notice.id]);
+      delivery = commands(B, C);
+      delivery.catch(() => {}); // The read can be the deadlock victim before this transaction finishes.
+      await waitForRetirement(tx);
+      await new DaemonService(tx, live).execute('startAgentTurn', { roomId: C, requestId: notice.turn_request_id,
+        invocationId: 'mixed-batch', batchedCommandIds: [idle.id] }, B);
+    });
+  } finally {
+    await delivery;
+  }
+  expect((await delivery)!.map(command => command.id)).toContain(notice.id);
+  expect((await db.query('SELECT batched_command_ids FROM agent_invocations WHERE command_id=$1 AND invocation_id=$2',
+    [notice.id,'mixed-batch'])).rows[0]?.batched_command_ids).toEqual([idle.id]);
+  expect((await db.query('SELECT id,state FROM agent_commands WHERE id IN ($1,$2) ORDER BY id', [notice.id,idle.id])).rows)
+    .toEqual([{ id: notice.id, state: 'pending' }, { id: idle.id, state: 'complete' }]);
+});
 
 it('routes subscribed events, grants and changed corner checks through actions', async () => {
   await rootFixture.daemon.execute('setEventSubscriptions', { roomId: R, kinds: ['joined'] }, A);

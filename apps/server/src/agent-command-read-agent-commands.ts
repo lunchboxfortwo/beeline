@@ -1,4 +1,4 @@
-import { retireStalePrNoticeSql } from './pr-notice.js';
+import { stalePrNoticeSql } from './pr-notice.js';
 import { connectorHostAcceptedSql } from './rooms-mcp-delivery.js';
 import { legacyMessageBody } from './messaging-cutover.js';
 import { publicMentionCommandSql } from './owed-mentions.js';
@@ -72,14 +72,14 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
     review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
     thread_role: AgentCommand['threadRole'] | null }>(
     `WITH queued AS MATERIALIZED (
-       -- Match the lock order used to start a batch if multiple pending notices need retirement.
        SELECT * FROM agent_commands WHERE agent_id=$1 AND ($2::text IS NULL OR room_id::text=$2) AND state='pending' AND action<>'restart'
-       ORDER BY id
      ), obsolete AS MATERIALIZED (
        SELECT item.id,'complete' outcome,NULL reason,NULL result_id
        FROM queued item WHERE item.private_payload->>'authorId'='${SYSTEM_IDENTITY_ID}'
          AND item.private_payload->>'automatic'='true' AND item.private_payload->>'idleSince' IS NOT NULL
          AND NOT ${currentIdleReportSql('item')}
+       UNION ALL
+       SELECT item.id,'cancelled','stale_review_head',NULL FROM queued item WHERE ${stalePrNoticeSql('item')}
        UNION ALL
        SELECT item.id,'cancelled','corner_close',NULL FROM queued item
        JOIN rooms room ON room.id=item.room_id AND room.parent_id IS NOT NULL AND room.archived_at IS NOT NULL
@@ -103,10 +103,16 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
                (message.card ? 'reportStatus' OR message.card->>'kind'='reply')))
          ORDER BY message.created_at DESC,message.id DESC LIMIT 1
        ) report ON true
+     ), locked AS MATERIALIZED (
+       -- Acquire the whole candidate set in the same order as a batch start before finishing any row.
+       SELECT * FROM obsolete WHERE id=ANY(ARRAY(
+         SELECT command.id FROM agent_commands command WHERE command.id IN (SELECT id FROM obsolete)
+         ORDER BY command.id FOR UPDATE OF command
+       ))
      ), retired AS MATERIALIZED (
-       SELECT obsolete.id FROM obsolete LEFT JOIN LATERAL
-         beeline_finish_agent_command(obsolete.id,obsolete.outcome,obsolete.reason,obsolete.result_id) ended ON true
-       UNION ALL SELECT item.id FROM queued item WHERE ${retireStalePrNoticeSql('item')}
+       SELECT locked.id FROM locked LEFT JOIN LATERAL
+         beeline_finish_agent_command(locked.id,locked.outcome,locked.reason,locked.result_id) ended ON true
+       WHERE locked.reason IS DISTINCT FROM 'stale_review_head' OR ended.id IS NOT NULL
      ) SELECT item.*,${deliveredTranscriptIdSql('item')} delivered_message_id,
        room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,
        ${currentRoomHandleSql('sender.id','item.room_id')} sender_handle,
