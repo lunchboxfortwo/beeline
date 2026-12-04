@@ -89,6 +89,7 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
 import { ChatSurfaceTranscript } from '../app/(app)/beeline/chat/ChatSurfaceTranscript';
+import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
 import { createTranscriptPositions } from './transcript-positions';
 import { useTranscriptRowState } from './transcript-row-identity';
 import { RoomSendList, TranscriptCell } from './room-send-list';
@@ -124,7 +125,7 @@ function transcript(store = createRoomTranscriptStore(), extra: Record<string, u
   const props = {
     transcriptStore: store, hasTranscriptMessages: store.getState().orderedIds.length > 0, renderItem: () => null,
     starPrompt: {}, transcriptPositions: createTranscriptPositions(), allowOlderHistoryRef: { current: false },
-    loadOlderTranscriptMessages: vi.fn(),
+    loadOlderTranscriptMessages: vi.fn(), retryOlderTranscriptMessages: vi.fn(),
     navigation: {
       listRef: { current: null }, initialRowId: undefined, onLoad: vi.fn(), observeScroll: vi.fn(),
       readerScrolled: vi.fn(), isJumping: () => false, isReaderScrolling: () => false, followTail: vi.fn(),
@@ -175,10 +176,65 @@ it('loads one older page in a short chat without a gesture, then waits for the r
   act(() => list().props.onContentSizeChange(390, 1200));
   act(() => list().props.onStartReached());
   expect(load).toHaveBeenCalledTimes(1);
+  const retry = props.retryOlderTranscriptMessages as ReturnType<typeof vi.fn>;
   act(() => list().props.onScrollBeginDrag({ nativeEvent: {} }));
   act(() => list().props.onStartReached());
   act(() => list().props.onStartReached());
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it('loads a page when a reader scrolls up inside the start zone the list opened in, and retries after a failed page', () => {
+  // The real FlashList bounds hook, fed the transcript's own props.
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows(Array.from({ length: 20 }, (_, index) => message(String(index))));
+  const { props, list } = transcript(store);
+  const load = props.loadOlderTranscriptMessages as ReturnType<typeof vi.fn>;
+  const retry = props.retryOlderTranscriptMessages as ReturnType<typeof vi.fn>;
+  act(() => list().props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
+  act(() => list().props.onContentSizeChange(390, 3000));
+  const geometry = { offset: 200 };
+  const manager = {
+    get props() { return list().props; },
+    getIsFirstLayoutComplete: () => true,
+    hasLayout: () => true,
+    getAbsoluteLastScrollOffset: () => geometry.offset,
+    getChildContainerDimensions: () => ({ width: 390, height: 3000 }),
+    getWindowSize: () => ({ width: 390, height: 600 }),
+    firstItemOffset: 0,
+    isOffsetProjectionEnabled: true,
+    ignoreScrollEvents: false,
+  };
+  let checkBounds!: () => void;
+  function Bounds() {
+    checkBounds = useBoundDetection(manager as never, { current: null } as never).checkBounds;
+    return null;
+  }
+  const scroll = (y: number) => {
+    geometry.offset = y;
+    list().props.onScroll({ nativeEvent: { contentOffset: { y }, contentSize: { height: 3000 }, layoutMeasurement: { height: 600 } } });
+    checkBounds();
+  };
+  let bounds!: ReactTestRenderer;
+  act(() => { bounds = create(<Bounds />); });
+  try {
+    // The list opens just inside the start zone: FlashList asks once, before any reader gesture.
+    act(() => scroll(200));
+    expect(load).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+    // The reader scrolls up without leaving the zone; FlashList does not ask again.
+    act(() => list().props.onScrollBeginDrag({ nativeEvent: {} }));
+    act(() => scroll(120));
+    act(() => scroll(40));
+    expect(retry).toHaveBeenCalledTimes(1);
+    // That page failed. The next upward scroll asks again, which retries it.
+    act(() => list().props.onScrollBeginDrag({ nativeEvent: {} }));
+    act(() => scroll(0));
+    expect(retry).toHaveBeenCalledTimes(2);
+    expect(load).not.toHaveBeenCalled();
+  } finally {
+    act(() => bounds.unmount());
+  }
 });
 
 it('keeps the transcript subtree stationary through ten interactive keyboard frames', () => {

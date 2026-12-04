@@ -155,6 +155,7 @@ export function BuzzChatSurface({
                   observeVisibleTranscriptMessages={win.observeVisibleTranscriptMessages}
                   allowOlderHistoryRef={room.allowOlderHistoryRef}
                   loadOlderTranscriptMessages={win.loadOlderTranscriptMessages}
+                  retryOlderTranscriptMessages={win.retryOlderTranscriptMessages}
                   starPrompt={room.starPrompt}
                   desktopExperience={room.desktopExperience}
                   isCorner={room.isCorner}

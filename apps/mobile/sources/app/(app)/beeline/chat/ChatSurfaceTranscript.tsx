@@ -27,6 +27,8 @@ type Props = {
   observeVisibleTranscriptMessages: ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[]; }) => void;
   allowOlderHistoryRef: RefObject<boolean>;
   loadOlderTranscriptMessages: () => void;
+  /** Loads an older page even after a failed one; only a reader's own scroll asks for it. */
+  retryOlderTranscriptMessages: () => void;
   starPrompt: ReturnType<typeof useStarPrompt>;
   desktopExperience: boolean;
   isCorner: boolean;
@@ -39,6 +41,9 @@ type Props = {
 
 /** Desktop web reads in one centred 720 px column, its gutters included. */
 const COLUMN = { width: '100%', maxWidth: 720 - 2 * STEP['4'], alignSelf: 'center' } as const;
+
+/** Older history loads within half a screen of the top. */
+const START_THRESHOLD = 0.5;
 
 type TranscriptListProps = Omit<
   Props,
@@ -58,12 +63,13 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
   observeVisibleTranscriptMessages,
   allowOlderHistoryRef,
   loadOlderTranscriptMessages,
+  retryOlderTranscriptMessages,
   starPrompt,
   desktopExperience,
   leadBlock,
 }: TranscriptListProps) {
   const { native, dismissMode } = chatKeyboardPlatform();
-  const size = useRef({ content: 0, viewport: 0 });
+  const size = useRef({ content: 0, viewport: 0, offset: 0 });
   const [viewportHeight, setViewportHeight] = useState(0);
   const renderRow = useCallback(({ item }: { item: ChatDisplayMessage }) =>
     native ? renderItem({ item }) : <YStack {...COLUMN}>{renderItem({ item })}</YStack>, [native, renderItem]);
@@ -73,11 +79,14 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
   const loadOlder = useCallback(() => {
     const short = size.current.content > 0 && size.current.content <= size.current.viewport &&
       shortPageFor.current !== transcriptStore;
-    if (!allowOlderHistoryRef.current && !short) return;
+    const asked = allowOlderHistoryRef.current;
+    if (!asked && !short) return;
     if (short) shortPageFor.current = transcriptStore;
     allowOlderHistoryRef.current = false;
-    loadOlderTranscriptMessages();
-  }, [allowOlderHistoryRef, loadOlderTranscriptMessages, transcriptStore]);
+    // A reader's own scroll also recovers from a failed page.
+    if (asked) retryOlderTranscriptMessages();
+    else loadOlderTranscriptMessages();
+  }, [allowOlderHistoryRef, loadOlderTranscriptMessages, retryOlderTranscriptMessages, transcriptStore]);
   const readerScrolling = () => {
     allowOlderHistoryRef.current = true;
     navigation.readerScrolled(true);
@@ -121,7 +130,13 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
       }}
       onScroll={(event) => {
         const { nativeEvent } = event;
+        const previous = size.current.offset;
         size.current.viewport = nativeEvent.layoutMeasurement.height;
+        size.current.offset = nativeEvent.contentOffset.y;
+        // FlashList asks for the start only when the list crosses into it. A
+        // reader already inside it when the list opened asks by scrolling up.
+        if (allowOlderHistoryRef.current && nativeEvent.contentOffset.y < previous &&
+            nativeEvent.contentOffset.y <= START_THRESHOLD * size.current.viewport) loadOlder();
         navigation.observeScroll(nativeEvent);
         // The position store reads offsets from the tail.
         transcriptPositions.observeScroll(
@@ -152,7 +167,7 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
       })}
       renderItem={renderRow}
       onStartReached={loadOlder}
-      onStartReachedThreshold={0.5}
+      onStartReachedThreshold={START_THRESHOLD}
       ListEmptyComponent={emptyLedger}
       ListHeaderComponent={
         leadBlock || (hasTranscriptMessages && emptyLedger) ? (

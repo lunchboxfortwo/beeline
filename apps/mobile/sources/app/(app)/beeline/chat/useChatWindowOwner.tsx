@@ -518,7 +518,7 @@ export function useChatWindowOwner({
     continuedAttributionIds, bylineOpeners, answerByMessageId,
     visibleMessageById, immediatelyPrecedingVisibleMessageById, pendingCornerRequest,
     pendingTargetBranchProposal, openCurrentBrief, transcriptHistoryLine, transcriptForwardLine,
-    loadOlderTranscriptMessages,
+    loadOlderTranscriptMessages, retryOlderTranscriptMessages: store.retryOlder,
     addMessages, reconcileOptimistic,
     removeOptimistic, optimisticReactionsRef, setOptimisticReactions, setOptimisticDeletes,
     ...roster, agentProfileModelByPubkey, speechHints, participantsHydrated, memberManagement,

@@ -35,7 +35,7 @@ const navigation = () => ({
 const base = () => ({
   transcriptStore: createRoomTranscriptStore(), navigation: navigation(), starPrompt: { prompt: null },
   transcriptPositions: createTranscriptPositions(), allowOlderHistoryRef: { current: false },
-  loadOlderTranscriptMessages: vi.fn(), renderItem: () => null,
+  loadOlderTranscriptMessages: vi.fn(), retryOlderTranscriptMessages: vi.fn(), renderItem: () => null,
 });
 
 it.each(['onWheel', 'onTouchMove'])('pages older history after a web %s gesture (history-14)', (gesture) => {
@@ -47,10 +47,11 @@ it.each(['onWheel', 'onTouchMove'])('pages older history after a web %s gesture 
     act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
     const list = renderer.root.findByType('RoomSendList');
     act(() => list.props.onStartReached());
-    expect(props.loadOlderTranscriptMessages).not.toHaveBeenCalled();
+    expect(props.retryOlderTranscriptMessages).not.toHaveBeenCalled();
     act(() => list.props[gesture]());
     act(() => list.props.onStartReached());
-    expect(props.loadOlderTranscriptMessages).toHaveBeenCalledOnce();
+    expect(props.retryOlderTranscriptMessages).toHaveBeenCalledOnce();
+    expect(props.loadOlderTranscriptMessages).not.toHaveBeenCalled();
     expect(props.navigation.readerScrolled).toHaveBeenCalledExactlyOnceWith(true);
   } finally {
     Object.assign(Platform, { OS: previous });
