@@ -3,7 +3,7 @@ import { unsubscribeRoomReviewer, subscribeRoomReviewer } from '../agent-subscri
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { reconcileConfiguredCornerReviewers } from '../agent-command.js';
 import { randomUUID } from 'node:crypto';
-import { CommandRefusalError } from '../command-refusal.js';
+import { CommandRefusalError, PhoneOperationError } from '../command-refusal.js';
 import { requireRoomSlug, reserveRoomName } from '../room-names.js';
 import { ROOM_VIEW_MEMBER_LIMIT } from '@beeline/api-contract/phone';
 import { type SqlDatabase } from '../database.js';
@@ -194,7 +194,7 @@ import { normalizeHumanCornerTitle, UUID_PATTERN } from './values.js';
         input.visibility !== undefined ||
         input.reviewerAgentId !== undefined
       ) {
-        throw new Error('room lifecycle cannot target a corner');
+        throw new PhoneOperationError(409, { error: 'room lifecycle cannot target a corner' });
       }
       await phoneRenameCorner(ctx, input.roomId, input.name, viewerId);
       return;

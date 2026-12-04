@@ -1,3 +1,4 @@
+import { PhoneOperationError } from '../command-refusal.js';
 import { type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
 import type { AgentGrantView } from '@beeline/api-contract/phone';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
@@ -250,10 +251,10 @@ import { AGENT_OWNER_AUTHORITY_MESSAGE,WORKSPACE_ADMIN_AUTHORITY_MESSAGE } from 
         [roomId],
       )
     ).rows[0];
-    if (!room) throw new Error('room not found');
-    if (room.parent_id) throw new Error('room lifecycle cannot target a corner');
-    if (room.direct_participants) throw new Error('direct-message membership is immutable');
-    if (room.archived_at) throw new Error('room is archived');
+    if (!room) throw new PhoneOperationError(404, { error: 'room not found' });
+    if (room.parent_id) throw new PhoneOperationError(409, { error: 'room lifecycle cannot target a corner' });
+    if (room.direct_participants) throw new PhoneOperationError(409, { error: 'direct-message membership is immutable' });
+    if (room.archived_at) throw new PhoneOperationError(409, { error: 'room is archived' });
     return room;
   }
 
