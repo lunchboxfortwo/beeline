@@ -62,12 +62,13 @@ function measureRow(node: TamaguiElement | null, done: (pageY: number, height: n
 
 /**
  * The swipeable measures its panels when a drag starts, before the row can
- * draw them, so each side keeps a fixed-width slot. The slot stays empty while
- * the message is at rest.
+ * draw them, so each side keeps a fixed-width slot: the distance a swipe
+ * travels. The panel may run past it, under the row's open ground, as it
+ * always has. The slot stays empty while the message is at rest.
  */
 function SwipeSlot({ side, children }: { side: 'left' | 'right'; children: React.ReactNode }) {
   return (
-    <XStack width={SWIPE_ACTION_WIDTH} overflow="hidden" justifyContent={side === 'left' ? 'flex-start' : 'flex-end'}>
+    <XStack width={SWIPE_ACTION_WIDTH} justifyContent={side === 'left' ? 'flex-start' : 'flex-end'}>
       {children}
     </XStack>
   );
@@ -327,7 +328,12 @@ function SwipeToReplyLine({
   // copy column never moves and the whole tile, ring included, stays visible.
   return (
     <RingOutset>
-      <YStack ref={swipeRowRef} onTouchStart={(event) => { touchPageY.current = event.nativeEvent.pageY; }}>
+      <YStack
+        ref={swipeRowRef}
+        // A touch on a phone; a pointer on the web, which sends no touch for a mouse drag.
+        onTouchStart={(event) => { touchPageY.current = event.nativeEvent.pageY; }}
+        onPointerDown={(event) => { touchPageY.current = event.nativeEvent.pageY; }}
+      >
         <ReanimatedSwipeable
           ref={swipeableRef}
           dragOffsetFromLeftEdge={10}
