@@ -1,6 +1,6 @@
 import { useCallback, type MutableRefObject, type Ref } from 'react';
 import { YStack } from 'tamagui';
-import { KeyboardChatBody, KeyboardChatFooter } from '@/ui/grammar';
+import { ChatKeyboardSticky } from '@/ui/grammar-chat-keyboard';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import {
@@ -141,7 +141,6 @@ export function BuzzChatSurface({
               </YStack>
             )}
 
-              <KeyboardChatBody interactiveDismiss={composer.interactiveDismiss}>
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
                   navigation={win.navigation}
@@ -165,10 +164,7 @@ export function BuzzChatSurface({
                   landAtNewestMessage={win.landAtNewestMessage}
                   leadBlock={win.threadHeader.titleBlock}
                 />
-                <KeyboardChatFooter
-                  native={composer.native}
-                  keyboardOffset={composer.keyboardOffset}
-                >
+                <ChatKeyboardSticky native={composer.native} keyboardOffset={composer.keyboardOffset}>
                   {room.isArchived ? (
                     <ReadOnlyFooter inset={room.readOnlyFooterInset} testID="room-read-only"
                       variant={room.isCorner ? 'code' : 'meta'}>
@@ -179,8 +175,7 @@ export function BuzzChatSurface({
                       <ChatComposerPane composer={composer.pane} />
                     </WebComposerMeasured.Provider>
                   )}
-                </KeyboardChatFooter>
-              </KeyboardChatBody>
+                </ChatKeyboardSticky>
             {composer.reportToast}
           </YStack>
           {room.inspectorRoomId && room.displayedDesktopWorkPaneContent ? (

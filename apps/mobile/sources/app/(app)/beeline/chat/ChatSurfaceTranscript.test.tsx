@@ -11,12 +11,12 @@ import { createTranscriptPositions } from '@/buzz/transcript-positions';
 vi.mock('react-native', () => ({ View: 'View', FlatList: 'FlatList', Platform: { OS: 'android' } }));
 vi.mock('tamagui', () => ({ YStack: 'YStack' }));
 vi.mock('@/ui/grammar', () => ({
-  KeyboardChatControls: 'KeyboardChatControls',
   STEP: { '3': 12, '4': 16 },
 }));
 vi.mock('@/buzz/activity-timeline', () => ({ buildTurnActivity: vi.fn() }));
 vi.mock('@/components/buzz/ConversationComposer', () => ({ COMPOSER_MAX_INPUT_HEIGHT: 100, COMPOSER_SINGLE_LINE_INPUT_HEIGHT: 40 }));
 vi.mock('@/buzz/room-send-list', () => ({ RoomSendList: 'RoomSendList' }));
+vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView', KeyboardStickyView: 'KeyboardStickyView' }));
 
 vi.mock('@/components/buzz/StarPromptCard', () => ({ StarPromptCard: () => null }));
 vi.mock('@/components/buzz/RoomUnreadControls', () => ({ RoomUnreadControls: () => null }));

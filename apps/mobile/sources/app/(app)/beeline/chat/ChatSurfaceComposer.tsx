@@ -27,7 +27,7 @@ import { SlashVerbPicker } from '@/components/buzz/SlashVerbPicker';
 import { Button } from '@/components/buzz/Button';
 import { ConversationComposer, type ComposerInputRevision, type DictatedSend } from '@/components/buzz/ConversationComposer';
 import { RoomMemberOption, MessageShortcut, COMPOSER_MAX_HEIGHT, COMPOSER_MIN_HEIGHT } from './chat-surface-values';
-import { Motion, T, type MotionStyle } from '@/ui/grammar';
+import { T } from '@/ui/grammar';
 import type { ChatComposerCommandController, ChatComposerProps, useComposerMenus } from './ChatComposerPane';
 
 type Props = ChatComposerProps & ReturnType<typeof useComposerMenus> & {
@@ -92,7 +92,7 @@ export function ReadOnlyFooter({ inset, variant = 'meta', testID, children }: {
 export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
   commandController, desktopExperience, composerAck, stoppingThisTurn, handleStopTurn,
   transcriptHydrationFailed, transcriptHydrationError, isReadOnlyDirectMessage,
-  readOnlyFooterInset, composerBottomInset, agentByPubkey, highlightedSlashVerbIndex,
+  readOnlyFooterInset, composerBottomPadding, agentByPubkey, highlightedSlashVerbIndex,
   dismissSlashMenu, runSlashVerb, mentionMenuVisible, highlightedMentionIndex, keyboardOpen,
   mentionSuggestions, selectMention, personProfileByPubkey, channelMenuVisible,
   channelSuggestions, selectChannel, activeChannel, cornerOpenRepoPrompt, roomRepoAccessIssue,
@@ -433,7 +433,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                           : sendComposer
                       }
                     />
-                    <Motion motion={composerBottomInset} />
+                    <YStack height={composerBottomPadding} testID="composer-bottom-space" />
                   </YStack>
                 )}
               </YStack>);

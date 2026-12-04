@@ -4,10 +4,9 @@ import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import type { MessageReactionEmoji } from '@beeline/api-contract/phone';
-import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import { useAnimatedStyle } from 'react-native-reanimated';
+import { useKeyboardState } from 'react-native-keyboard-controller';
 import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
-import { composerBottomPadding } from '@/buzz/composer-keyboard';
+import { COMPOSER_EDGE_GAP, composerClosedPadding } from '@/buzz/composer-keyboard';
 import { scheduleAnimationFrame } from '@/buzz/host-scheduler';
 import { useTextDraftHandle } from '@/buzz/use-text-draft';
 import {
@@ -252,22 +251,14 @@ export function useChatComposerOwner({
     [replaceInputText],
   );
 
-  // Keyboard lift & desktop shortcuts.
-  const { os, native, interactiveDismiss } = chatKeyboardPlatform();
-  const insetsBottom = room.insets.bottom;
-  const closedPadding = composerBottomPadding(os, insetsBottom, 0);
+  // Keyboard lift & desktop shortcuts. The composer keeps a fixed space under
+  // it; the keyboard covers that space, so the composer and the transcript
+  // ride up by the keyboard height less `keyboardOffset`.
+  const { os, native } = chatKeyboardPlatform();
+  const composerBottomPadding = composerClosedPadding(os, room.insets.bottom);
   const keyboardOffset =
-    isArchived || room.isReadOnlyDirectMessage
-      ? 0
-      : closedPadding - composerBottomPadding(os, insetsBottom, 1);
+    isArchived || room.isReadOnlyDirectMessage ? 0 : composerBottomPadding - COMPOSER_EDGE_GAP;
   const keyboardOpen = useKeyboardState((state) => state.height > 0);
-  const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
-  const composerBottomInset = useAnimatedStyle(
-    () => ({
-      height: !native ? composerBottomPadding('web', insetsBottom, keyboardProgress.value) : closedPadding,
-    }),
-    [closedPadding, insetsBottom, native],
-  );
   useEffect(() => {
     if (!desktopExperience || Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -529,7 +520,7 @@ export function useChatComposerOwner({
     setInputSelection, setComposerHeight, setHighlightedMentionIndex, setDismissedMentionKey,
     setHighlightedSlashVerbIndex, replyTarget, setReplyTarget, sending, pendingAttachments,
     pendingAttachmentsRef, replacePendingAttachments, attachmentUploader, keyboardOpen,
-    composerBottomInset, composerRoom, channelRooms, selectMention: actions.selectMention,
+    composerBottomPadding, composerRoom, channelRooms, selectMention: actions.selectMention,
     selectChannel: actions.selectChannel, dismissSlashMenu: actions.dismissSlashMenu,
     chooseAttachment: actions.chooseAttachment, handleDesktopDrop: actions.handleDesktopDrop,
     handleDesktopPaste: actions.handleDesktopPaste, ...composerActions,
@@ -557,8 +548,8 @@ export function useChatComposerOwner({
     setHighlightedSlashVerbIndex, replyTarget, setReplyTarget,
     sending, pendingAttachments, pendingAttachmentsRef,
     replacePendingAttachments, attachmentUploader, attachmentPickerVisible,
-    setAttachmentPickerVisible, native, interactiveDismiss, keyboardOffset, keyboardOpen,
-    composerBottomInset, messageActionsTarget, setMessageActionsTarget, reportToast,
+    setAttachmentPickerVisible, native, keyboardOffset, keyboardOpen,
+    messageActionsTarget, setMessageActionsTarget, reportToast,
     showReportToast, forwardTarget, setForwardTarget, forwardRooms, setForwardRooms,
     forwardBusyRoomId, forwardError, setForwardError, emptyLedger, starterPrompts, starterIntro,
     renderItem, composerRoom, channelRooms, composerActions, handleSend, handleReactToMessage,

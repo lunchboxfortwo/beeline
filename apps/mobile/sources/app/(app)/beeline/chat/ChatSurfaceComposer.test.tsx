@@ -8,7 +8,7 @@ vi.mock('@/buzz/chat-attachment', () => ({ formatAttachmentSize: () => '' }));
 vi.mock('@/buzz/agent-display', () => ({ resolveAgentDisplayIdentity: () => ({ name: '' }) }));
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('tamagui', () => ({ XStack: 'XStack', YStack: 'YStack' }));
-vi.mock('@/ui/grammar', () => ({ T: 'T', Motion: 'Motion' }));
+vi.mock('@/ui/grammar', () => ({ T: 'T' }));
 vi.mock('./chat-surface-values', () => ({ COMPOSER_MIN_HEIGHT: 26, COMPOSER_MAX_HEIGHT: 120 }));
 vi.mock('@/components/buzz/TurnProgressLine', () => ({ TurnSettledLine: () => null, TurnProgressLine: (props: any) => React.createElement('TurnProgressLine', props) }));
 vi.mock('@/components/buzz/MentionSuggestionMenu', () => ({
@@ -99,7 +99,7 @@ it.each([false, true])('COMPOSER-KEYBOARD-1: desktop=%s, only the phone chrome l
   }
   // The field (with its attachment strip) and the keyboard foot keep their height.
   expect(composer.props.flexShrink).toBeUndefined();
-  expect(row.findByType('Motion').props.flexShrink).toBeUndefined();
+  expect(row.findByProps({ testID: 'composer-bottom-space' }).props.flexShrink).toBeUndefined();
   // Once Send owns the files, the transcript holds their loading card.
   act(() => renderer!.update(<ChatSurfaceComposer {...props} sending />));
   expect(renderer!.root.findByType('Composer').props.attachments).toHaveLength(0);

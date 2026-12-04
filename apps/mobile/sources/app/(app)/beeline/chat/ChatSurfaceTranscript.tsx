@@ -8,9 +8,9 @@ import { tailDistance, type useTranscriptNavigation } from '@/buzz/use-transcrip
 import { StarPromptCard, type useStarPrompt } from '@/components/buzz/StarPromptCard';
 import type { TranscriptPositions } from '@/buzz/transcript-positions';
 import { TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
-import { chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
+import { ChatKeyboardSticky, chatKeyboardPlatform } from '@/ui/grammar-chat-keyboard';
 import { RoomUnreadControls } from '@/components/buzz/RoomUnreadControls';
-import { KeyboardChatControls, STEP } from '@/ui/grammar';
+import { STEP } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
@@ -41,6 +41,8 @@ type Props = {
 
 /** Desktop web reads in one centred 720 px column, its gutters included. */
 const COLUMN = { width: '100%', maxWidth: 720 - 2 * STEP['4'], alignSelf: 'center' } as const;
+
+const CONTROLS_LAYER = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
 
 /** Older history loads within half a screen of the top. */
 const START_THRESHOLD = 0.5;
@@ -217,7 +219,11 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
           {transcriptHistoryLine}
         </YStack>
       ) : null}
-      {native ? <KeyboardChatControls keyboardOffset={listProps.keyboardOffset}>{controls}</KeyboardChatControls> : controls}
+      {/* Floating transcript controls ride above the keyboard with the composer. */}
+      <ChatKeyboardSticky native={native} keyboardOffset={listProps.keyboardOffset}
+        pointerEvents="box-none" style={CONTROLS_LAYER}>
+        {controls}
+      </ChatKeyboardSticky>
     </YStack>
   );
 });

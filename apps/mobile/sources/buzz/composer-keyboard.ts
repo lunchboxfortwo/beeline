@@ -37,27 +37,17 @@ export function transcriptKeyboardDismissMode(os: string): TranscriptKeyboardDis
   return os === 'ios' ? 'interactive' : 'on-drag';
 }
 
-const COMPOSER_EDGE_GAP = 8;
+/** The gap between the composer and the keyboard while the keyboard is open. */
+export const COMPOSER_EDGE_GAP = 8;
 
 /**
- * The software keyboard already covers the device's bottom unsafe area. Keep
- * the home-indicator/navigation inset while the keyboard is closed, then use
- * only the ordinary composer gap while it is open. Interpolate from the same
- * progress value that moves the keyboard-avoiding view so Android does not
- * snap this inset at keyboardWillShow/keyboardDidHide and visibly overshoot.
+ * The space under the composer while the keyboard is closed: the device's
+ * home-indicator or navigation inset, and never less than the edge gap. The
+ * keyboard covers that inset, so the composer rides up by the keyboard height
+ * less this space minus the edge gap.
  */
-export function composerBottomPadding(
-  os: string,
-  safeAreaBottom: number,
-  keyboardProgress: number,
-): number {
-  'worklet';
-  const closedPadding =
-    os === 'android'
-      ? safeAreaBottom + COMPOSER_EDGE_GAP
-      : Math.max(safeAreaBottom, COMPOSER_EDGE_GAP);
-  const progress = Math.max(0, Math.min(keyboardProgress, 1));
-  return closedPadding + (COMPOSER_EDGE_GAP - closedPadding) * progress;
+export function composerClosedPadding(os: string, safeAreaBottom: number): number {
+  return os === 'android' ? safeAreaBottom + COMPOSER_EDGE_GAP : Math.max(safeAreaBottom, COMPOSER_EDGE_GAP);
 }
 
 /**

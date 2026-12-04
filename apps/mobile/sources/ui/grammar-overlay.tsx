@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect } from 'react';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
@@ -26,49 +26,6 @@ export function KeyboardBody({ children }: { children?: React.ReactNode }) {
     return <Animated.View style={[KEYBOARD_BODY, pad]}>{children}</Animated.View>;
 }
 const KEYBOARD_BODY = { flex: 1 } as const;
-
-export function KeyboardChatBody({ children }: { interactiveDismiss?: boolean; children: React.ReactNode }) {
-    return <YStack nativeID="chat-keyboard-body" flex={1}>{children}</YStack>;
-}
-
-/** The chat footer sits under the transcript in the column and rides up with the keyboard. */
-type ChatFooterProps = { keyboardOffset?: number; children: React.ReactNode };
-export function KeyboardChatFooter({ native, ...props }: ChatFooterProps & { native: boolean }) {
-    if (!native) return <>{props.children}</>;
-    return <NativeChatFooter {...props} />;
-}
-
-function NativeChatFooter({ keyboardOffset = 0, children }: ChatFooterProps) {
-    const { height } = useReanimatedKeyboardAnimation();
-    // A transform keeps the footer's layout, and so the transcript's height,
-    // fixed while the keyboard moves; the transcript pads itself by the same lift.
-    // Drive both the footer and `AndroidChatScrollView` from the same Reanimated
-    // keyboard height so the composer never detaches from the transcript tail during
-    // a send commit + dismissal, and clamp once the keyboard sinks behind `keyboardOffset`.
-    const translate = useAnimatedStyle(() => ({
-        transform: [{ translateY: Math.min(0, height.value + keyboardOffset) }],
-    }), [keyboardOffset]);
-    const style = useMemo(() => [CHAT_FOOTER, translate], [translate]);
-    return (
-        <Animated.View nativeID="chat-keyboard-footer" collapsable={false} style={style}>
-            {children}
-        </Animated.View>
-    );
-}
-const CHAT_FOOTER = { flexShrink: 0 } as const;
-
-/** Floating transcript controls ride above the keyboard with the footer. */
-export function KeyboardChatControls({ keyboardOffset = 0, children }: ChatFooterProps) {
-    const { height } = useReanimatedKeyboardAnimation();
-    // Use translateY instead of animating `bottom` so Android keyboard frames never
-    // trigger a Yoga layout pass on the floating control layer during dismissal.
-    const bounds = useAnimatedStyle(() => ({
-        transform: [{ translateY: Math.min(0, height.value + keyboardOffset) }],
-    }), [keyboardOffset]);
-    const style = useMemo(() => [CHAT_LAYER, bounds], [bounds]);
-    return <Animated.View pointerEvents="box-none" style={style}>{children}</Animated.View>;
-}
-const CHAT_LAYER = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
 
 export type OverlaySheetProps = {
     open: boolean;

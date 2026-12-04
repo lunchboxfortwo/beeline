@@ -31,8 +31,7 @@ const platform = vi.hoisted(() => ({ OS: 'android' }));
 vi.mock('../app/(app)/beeline/chat/chat-surface-values', () => ({ TAIL_PIN_THRESHOLD: 8 }));
 vi.mock('@/components/buzz/RoomUnreadControls', () => ({ RoomUnreadControls: () => null }));
 vi.mock('@/components/buzz/StarPromptCard', () => ({ StarPromptCard: () => null }));
-vi.mock('@/ui/grammar-overlay', () => ({ KeyboardChatControls: () => null }));
-vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView' }));
+vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView', KeyboardStickyView: 'KeyboardStickyView' }));
 vi.mock('react-native', () => ({
   I18nManager: { isRTL: false },
   Keyboard: { addListener: () => ({ remove() {} }) },
