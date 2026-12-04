@@ -30,7 +30,7 @@ it('the real architecture check rejects a helper wait or timer outside the wait.
       path.join(process.cwd(), 'apps/body/src/wait.ts'),
       path.join(root, 'apps/body/src/wait.ts'),
     );
-    // The agent stay-warm countdown is the one timer owned outside wait.ts.
+    // Match each timer's specific owner in the production rule.
     write(
       'apps/body/src/agent-runner.ts',
       'class AgentRunner { private armIdle() { this.timer = setTimeout(stop, 1); } }\n',
@@ -38,6 +38,7 @@ it('the real architecture check rejects a helper wait or timer outside the wait.
     // So is the granted-command limit (D3).
     const grantLimit = 'function grantCommandLimit(ms, kill) { return setTimeout(kill, ms); }\n';
     write('apps/body/src/grant-runner.ts', grantLimit);
+    write('apps/body/src/live-link.ts', 'class LiveLink { #connect() { setInterval(probe, 15000); } }\n');
     const clean = check();
     assert.equal(clean.status, 0, clean.stderr);
     for (const source of [
@@ -101,7 +102,16 @@ it('the real architecture check rejects a helper wait or timer outside the wait.
 
 // D1 (owner, 2026-11-23): one exact landing of the approved owners; nothing else widens.
 it('accepts only the approved helper wait owner landing', () => {
-  const real = readInvariants(process.cwd()).rules.find((rule) => rule.id === 'helper.waits');
+  const current = readInvariants(process.cwd()).rules.find((rule) => rule.id === 'helper.waits');
+  const link = 'apps/body/src/live-link.ts';
+  const ownerFunctions = { ...current.ownerFunctions };
+  delete ownerFunctions[link];
+  const real = {
+    ...current,
+    owners: current.owners.filter((owner) => owner !== link),
+    ownerFunctions,
+    ownerSites: 26,
+  };
   const before = {
     ...real,
     total: 112,
@@ -130,4 +140,8 @@ it('accepts only the approved helper wait owner landing', () => {
   assert.ok(land({ ...before, ownerSites: 17 }, real).length);
   assert.ok(land(real, { ...real, ownerSites: real.ownerSites + 1 }).length);
   assert.deepEqual(land(real, { ...real, ownerSites: real.ownerSites - 1 }), []);
+  assert.deepEqual(land(real, current), []);
+  assert.ok(land(real, { ...current, ownerSites: current.ownerSites + 1 }).length);
+  assert.ok(land(real, { ...current, ownerFunctions: { ...current.ownerFunctions, [link]: ['extra'] } }).length);
+  assert.ok(land(current, { ...current, ownerSites: current.ownerSites + 1 }).length);
 });

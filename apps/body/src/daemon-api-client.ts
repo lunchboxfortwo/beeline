@@ -208,8 +208,8 @@ export class DaemonApiClient {
       machine ??
       new MachineLink({
         baseUrl,
-        ...(webSocketFactory ? { factory: webSocketFactory } : {}),
-        ...(linkTiming ? { timing: linkTiming } : {}),
+        factory: webSocketFactory,
+        timing: linkTiming,
       });
     this.#channel = this.#machine.attach(agentId, {
       registration: () => ({
@@ -252,7 +252,7 @@ export class DaemonApiClient {
   }
 
   /** The machine socket under this agent's registration. */
-  get link(): Pick<LiveLink, 'state' | 'isOpen' | 'onOpen' | 'reconnects'> {
+  get link(): Pick<LiveLink, 'state' | 'isOpen' | 'reconnects'> {
     return this.#machine.link;
   }
 
