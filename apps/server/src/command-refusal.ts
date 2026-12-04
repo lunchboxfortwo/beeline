@@ -17,3 +17,9 @@ export class CommandRefusalError extends ExpectedRefusalError {
     super(message);
   }
 }
+
+export class PhoneOperationError extends ExpectedRefusalError {
+  constructor(readonly status: number, readonly payload: Record<string, unknown>) {
+    super(String(payload.error ?? payload.status ?? 'request failed'));
+  }
+}
