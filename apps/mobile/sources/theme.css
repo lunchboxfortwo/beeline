@@ -55,13 +55,16 @@ body {
     width: 100%;
 }
 
-/* Keep the toolbar in its own layout space. Browser hover and keyboard focus
-   are the source of visibility, including when the pointer leaves the window. */
+/* The toolbar floats over the row. Browser hover and keyboard focus control
+   visibility, including when the pointer leaves the window. */
+[data-transcript-cell]:has(.transcript-pointer-row:hover, .transcript-pointer-actions :focus-visible) {
+    /* A short row's buttons can extend into the next list cell. */
+    z-index: 1;
+}
+
 .transcript-pointer-row > .transcript-pointer-actions {
-    flex-shrink: 0;
     max-width: 100%;
     flex-wrap: wrap;
-    margin-inline-start: auto;
     opacity: 0;
     pointer-events: none;
 }

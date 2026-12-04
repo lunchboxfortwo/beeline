@@ -1,5 +1,5 @@
 import React, { forwardRef, memo, useCallback, useMemo, useRef } from 'react';
-import { Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
+import { Platform, View, type NativeScrollEvent, type NativeSyntheticEvent, type ViewProps, type ViewToken } from 'react-native';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { useStore } from 'zustand';
 import { AndroidChatScrollView, ChatKeyboardScrollView } from '@/ui/grammar-chat-keyboard';
@@ -30,6 +30,11 @@ type ListScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
 /** How far above the newest message still counts as at it when a keyboard opens. */
 const TAIL_SLOP = 8;
 type RenderItemFn = (info: { item: ChatDisplayMessage }) => React.ReactElement | null;
+const webCellAttributes = { dataSet: { transcriptCell: '' } };
+
+function WebTranscriptCell({ ref, style, onLayout, children }: ViewProps & { ref?: React.Ref<View> }) {
+  return <View ref={ref} style={style} onLayout={onLayout} {...webCellAttributes}>{children}</View>;
+}
 
 type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableItemsChanged' | 'onScroll' | 'contentContainerStyle'> & {
   store: RoomTranscriptStore;
@@ -122,6 +127,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     // Rows arriving into an empty list remount it, so it opens on them.
     key={isEmpty ? 'empty' : 'transcript'}
     list={FlashList<string>}
+    {...(Platform.OS === 'web' && { CellRendererComponent: WebTranscriptCell })}
     ref={setList}
     container={container}
     data={ids}

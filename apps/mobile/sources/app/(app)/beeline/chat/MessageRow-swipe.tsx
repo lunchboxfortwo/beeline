@@ -100,11 +100,6 @@ function SwipeToReplyLine({
   replyOnly?: boolean;
 }) {
   const web = Platform.OS === 'web';
-  // On desktop web a split body row's actions overlay it from its top instead
-  // of setting its height, so the body is the same height whether or not an
-  // older page has taken its byline, and the actions show beside visible text.
-  const part = useContext(TranscriptRowPartContext);
-  const overlayActions = web && isDesktop && part === 'body';
   const swipeableRef = useRef<SwipeableMethods | null>(null);
   const swipeRowRef = useRef<TamaguiElement>(null);
   const touchPageY = useRef(0);
@@ -186,7 +181,7 @@ function SwipeToReplyLine({
     };
   }, [isDesktop, messageId, reactionPickerVisible, web]);
   const message = isDesktop ? (
-    <YStack flex={1} flexBasis={web ? 240 : undefined} minWidth={0}>
+    <YStack flex={1} minWidth={0}>
       <ContentTarget
         webPress="content"
         accessibilityHint="Long press to copy the entire message"
@@ -219,10 +214,10 @@ function SwipeToReplyLine({
           <ButtonRowFrame
             ref={actionsRef}
             accessibilityLabel="Message actions"
-            className={web && !overlayActions ? 'transcript-pointer-actions' : undefined}
-            position={web ? undefined : 'absolute'}
-            top={web ? undefined : 0}
-            right={web ? undefined : 0}
+            className={web ? 'transcript-pointer-actions' : undefined}
+            position="absolute"
+            top={0}
+            right={0}
             flexDirection="row"
             opacity={web ? undefined : desktopActionsVisible || desktopRowHovered || reactionPickerVisible ? 1 : 0}
             borderWidth={1}
@@ -257,15 +252,14 @@ function SwipeToReplyLine({
       <XStack
         className={web ? 'transcript-pointer-row' : undefined}
         alignItems="flex-start"
-        flexWrap={web ? 'wrap' : undefined}
-        position={web ? undefined : 'relative'}
+        position="relative"
         {...(!web && {
           onMouseEnter: () => setDesktopRowHovered(true),
           onMouseLeave: () => setDesktopRowHovered(false),
         })}
       >
         {message}
-        {overlayActions ? <YStack className="transcript-pointer-actions" height={0}>{actions}</YStack> : actions}
+        {actions}
         {!replyOnly && reactionPickerVisible ? (
           <DesktopWorkspacePortal>
             <ButtonRowFrame
