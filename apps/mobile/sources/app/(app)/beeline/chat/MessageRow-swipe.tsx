@@ -3,7 +3,7 @@ import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef } fr
 import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { Platform, type View } from 'react-native';
 import { XStack, YStack, type TamaguiElement } from 'tamagui';
-import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
 import { DesktopMessageAction } from '@/components/buzz/DesktopMessageAction';
 import { ButtonRowFrame } from '@/components/buzz/ButtonRow';
 import { DesktopWorkspacePortal } from '@/components/buzz/DesktopWorkspacePortal';
@@ -12,8 +12,6 @@ import { MESSAGE_REACTION_EMOJIS, type MessageReactionEmoji } from '@beeline/api
 import { CornerDownRight, CornerUpLeft } from 'lucide-react-native';
 import { EmojiGlyph, Glyph, RingOutset, T } from '@/ui/grammar';
 
-/** How far a swipe travels before it commits; the panel the swipe reveals. */
-const SWIPE_ACTION_WIDTH = 78;
 /** Rows taller than this hold the action beside the finger, not at their middle. */
 const TALL_SWIPE_ROW = 96;
 const SWIPE_ACTION_HALF_HEIGHT = 14;
@@ -58,20 +56,6 @@ function measureRow(node: TamaguiElement | null, done: (pageY: number, height: n
     const box = row.getBoundingClientRect();
     done(box.top + window.scrollY, box.height);
   }
-}
-
-/**
- * The swipeable measures its panels when a drag starts, before the row can
- * draw them, so each side keeps a fixed-width slot: the distance a swipe
- * travels. The panel may run past it, under the row's open ground, as it
- * always has. The slot stays empty while the message is at rest.
- */
-function SwipeSlot({ side, children }: { side: 'left' | 'right'; children: React.ReactNode }) {
-  return (
-    <XStack width={SWIPE_ACTION_WIDTH} justifyContent={side === 'left' ? 'flex-start' : 'flex-end'}>
-      {children}
-    </XStack>
-  );
 }
 
 /**
@@ -141,8 +125,8 @@ function SwipeToReplyLine({
   }, []);
   useEffect(() => setSwipeShown(false), [messageId]);
   const commitSwipe = (direction: 'left' | 'right') => {
-    // A transcript swipe commits one action and returns; it never rests open.
-    // The swipeable names the side the message moved toward.
+    // TranscriptSwipeable reports the movement direction. Its UI-thread spring
+    // returns the message at once; a transcript swipe never rests open.
     swipeableRef.current?.close();
     // Install the quote before a composer update can recycle this row.
     if (direction === 'left') onReply?.();
@@ -334,37 +318,27 @@ function SwipeToReplyLine({
         onTouchStart={(event) => { touchPageY.current = event.nativeEvent.pageY; }}
         onPointerDown={(event) => { touchPageY.current = event.nativeEvent.pageY; }}
       >
-        <ReanimatedSwipeable
+        <TranscriptSwipeable
           ref={swipeableRef}
-          dragOffsetFromLeftEdge={10}
           dragOffsetFromRightEdge={18}
           friction={1.35}
-          overshootLeft={false}
-          overshootRight={false}
+          actionsVisible={swipeShown}
           onSwipeableWillOpen={commitSwipe}
           onSwipeableClose={hideSwipe}
           onSwipeableOpenStartDrag={showSwipe}
           renderLeftActions={onSwipeThread ? () => (
-            <SwipeSlot side="left">
-              {swipeShown ? (
-                <SwipeAction side="left" icon={CornerDownRight} label="New thread" accessibilityLabel="Open a new thread from this message"
-                  top={swipeActionTop} testID={`thread-swipe-action-${messageId}`} />
-              ) : null}
-            </SwipeSlot>
+            <SwipeAction side="left" icon={CornerDownRight} label="New thread" accessibilityLabel="Open a new thread from this message"
+              top={swipeActionTop} testID={`thread-swipe-action-${messageId}`} />
           ) : undefined}
           renderRightActions={onReply ? () => (
-            <SwipeSlot side="right">
-              {swipeShown ? (
-                <SwipeAction side="right" icon={CornerUpLeft} label="Reply" accessibilityLabel="Reply to message"
-                  top={swipeActionTop} testID={`reply-swipe-action-${messageId}`} />
-              ) : null}
-            </SwipeSlot>
+            <SwipeAction side="right" icon={CornerUpLeft} label="Reply" accessibilityLabel="Reply to message"
+              top={swipeActionTop} testID={`reply-swipe-action-${messageId}`} />
           ) : undefined}
           enabled={Boolean(onReply || onSwipeThread)}
           testID={`swipe-reply-${messageId}`}
         >
           <YStack paddingHorizontal="1">{message}</YStack>
-        </ReanimatedSwipeable>
+        </TranscriptSwipeable>
       </YStack>
     </RingOutset>
   );

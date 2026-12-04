@@ -483,6 +483,11 @@
     "components/buzz/TranscriptReference.tsx": [
       "TranscriptReference"
     ],
+    "components/buzz/TranscriptSwipeable.tsx": [
+      "SwipePanels",
+      "TranscriptSwipeable",
+      "default"
+    ],
     "components/buzz/TurnLineFrame.tsx": [
       "TurnLineBar"
     ],

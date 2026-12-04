@@ -175,7 +175,7 @@ it('R1: opens clean URLs without trailing backticks for inline code and bold-cod
             'label',
             'https://b.com',
         ]);
-        expect(collectText(tree.toJSON())).toContain('const y = 2');
+        expect(collectText(tree.toJSON())).toContain('`const y = 2`');
         for (const link of links) {
             await act(async () => { link.props.onPress(); });
         }
@@ -229,5 +229,71 @@ it('draws each table cell as its own run, as the grid did before the parser chan
     let ancestor = cell[0].parent;
     while (ancestor && ancestor.type !== 'Text') ancestor = ancestor.parent;
     expect(ancestor?.type).toBe('Text');
+    act(() => tree.unmount());
+});
+
+/** What a reader sees: the words, and each link's label with the address it opens. */
+async function read(markdown: string) {
+    const { openExternalUrl } = await import('@/utils/open-external-url');
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />); });
+    const links: [string, string][] = [];
+    for (const node of tree.root.findAll((n: any) => n.type === 'Text' && n.props.accessibilityRole === 'link' && n.props.onPress)) {
+        vi.mocked(openExternalUrl).mockClear();
+        await act(async () => { node.props.onPress(); });
+        links.push([collectText(node.children.map((child: any) => typeof child === 'string' ? child : child.toJSON?.() ?? child)),
+            String(vi.mocked(openExternalUrl).mock.calls[0]?.[0])]);
+    }
+    const text = collectText(tree.toJSON());
+    act(() => tree.unmount());
+    return { text, links };
+}
+
+it.each([
+    ['**`https://cuneiform.goodser.ai`**', 'https://cuneiform.goodser.ai', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['Go poke at `https://cuneiform.goodser.ai`', 'Go poke at https://cuneiform.goodser.ai', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['*`https://cuneiform.goodser.ai`*', 'https://cuneiform.goodser.ai', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['**`https://example.com/a**b`**', 'https://example.com/a**b', [['https://example.com/a**b', 'https://example.com/a**b']]],
+    ['*`https://example.com/a*b`*', 'https://example.com/a*b', [['https://example.com/a*b', 'https://example.com/a*b']]],
+    ['**`https://example.com/a**b`', '**https://example.com/a**b', [['https://example.com/a**b', 'https://example.com/a**b']]],
+    ['`https://a.com/x?y=1#z`', 'https://a.com/x?y=1#z', [['https://a.com/x?y=1#z', 'https://a.com/x?y=1#z']]],
+    ['**`https://a.com/x?y=1#z`**', 'https://a.com/x?y=1#z', [['https://a.com/x?y=1#z', 'https://a.com/x?y=1#z']]],
+    ['https://cuneiform.goodser.ai`', 'https://cuneiform.goodser.ai`', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['**https://cuneiform.goodser.ai`**', 'https://cuneiform.goodser.ai`', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['`const x = 1`', 'const x = 1', []],
+    ['**`const x = 1`**', '`const x = 1`', []],
+    ['*`const x = 1`*', '`const x = 1`', []],
+    ['`curl https://example.com` and `https://`', 'curl https://example.com and https://', []],
+    ['[label](https://a.com)', 'label', [['label', 'https://a.com']]],
+    ['**See `https://cuneiform.goodser.ai` now**', 'See https://cuneiform.goodser.ai now', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['Visit (https://a.com), https://b.com.', 'Visit (https://a.com), https://b.com.', [['https://a.com', 'https://a.com'], ['https://b.com', 'https://b.com']]],
+    ['`a &amp; b` and a &amp; b', 'a &amp; b and a &amp; b', []],
+    ['[ref]: https://a.com', '[ref]: https://a.com', [['https://a.com', 'https://a.com']]],
+    ['Mail a@b.com or www.example.com', 'Mail a@b.com or www.example.com', []],
+    ['Math \\(a_b\\) and \\[x\\]', 'Math \\(a_b\\) and \\[x\\]', []],
+    ['~~kept~~ and _kept_ and __kept__', '~~kept~~ and _kept_ and __kept__', []],
+] as const)('keeps the text and link targets of %j as the old reader drew them', async (markdown, text, links) => {
+    const shown = await read(markdown);
+    expect(shown.text).toBe(text);
+    expect(shown.links).toEqual(links);
+});
+
+it('ends a quote at the first line that is not quoted, and keeps its blank quoted line', () => {
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={'> first\n>\n> second\nordinary words'} />); });
+    const quote = tree.root.find((node: any) => node.type === 'YStack' && node.props.borderLeftColor === 'stroke');
+    expect(collectText(quote.findByType('Text').children.map((child: any) => typeof child === 'string' ? child : child.props?.children ?? ''))).toBe('first\n\nsecond');
+    expect(collectText(tree.toJSON())).toContain('ordinary words');
+    expect(collectText(quote.findByType('Text').children.map((child: any) => typeof child === 'string' ? child : ''))).not.toContain('ordinary');
+    act(() => tree.unmount());
+});
+
+it('ends a list at the first line that is not an item', () => {
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={'- one\nplain line\n2. two'} />); });
+    const lists = tree.root.findAll((node: any) => node.type === 'YStack' && node.props.gap === '1');
+    expect(lists).toHaveLength(2);
+    expect(collectText(lists[0].findAllByType('Text').map((t: any) => t.children).flat().filter((c: any) => typeof c === 'string'))).not.toContain('plain line');
+    expect(collectText(tree.toJSON())).toContain('2. two');
     act(() => tree.unmount());
 });

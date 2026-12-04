@@ -8,7 +8,7 @@ import { Glyph, Indent, ProseRun, T, typeStyle, useTextSize, type ProseMark } fr
 import { Check } from 'lucide-react-native';
 import { CodeBlock } from '@/components/buzz/CodeBlock';
 import { fencePreview } from '@/buzz/code-fence';
-import { fenceLanguage, TASK_DONE, TASK_OPEN } from '@/components/markdown/markdown-tokens';
+import { fenceLanguage, inlineCodeUrl, TASK_DONE, TASK_OPEN } from '@/components/markdown/markdown-tokens';
 import {
   findChannelReferences,
   type ChannelReferenceIndex,
@@ -139,19 +139,6 @@ function nodeText(node: React.ReactNode): string {
   return '';
 }
 
-const inlineCodeUrlPattern = /^https?:\/\/[^\s<>`]+$/i;
-
-/** Inline code that is exactly one HTTP(S) URL opens like a link. */
-function inlineCodeUrl(text: string): string | null {
-  if (!inlineCodeUrlPattern.test(text)) return null;
-  try {
-    const parsed = new URL(text);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname ? text : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The parser hands each inline run the styles of the constructs around it.
  * These keys say which constructs those are; they never reach a view.
@@ -240,7 +227,7 @@ function Quote({ parts, ...slot }: Slot & { parts: React.ReactNode[] }) {
     <YStack borderLeftWidth={2} borderLeftColor="stroke" paddingLeft="4" paddingVertical={document ? '2' : 0} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
       <ProseRun userSelect={select} body={base} marks={['quiet']}>
         {slot.lead}
-        {proseParts(parts, '\n\n')}
+        {proseParts(parts, '\n')}
       </ProseRun>
     </YStack>
   );

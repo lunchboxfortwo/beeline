@@ -108,7 +108,7 @@ vi.mock('@/buzz/draft-settle', () => ({
 vi.mock('@/components/buzz/TranscriptCard', async () => ({ TranscriptCard: 'TranscriptCard', transcriptCardInGutter: (await import('react')).createContext(false) }));
 
 // Draw both swipe panels; the test opens them as a drag does.
-vi.mock('react-native-gesture-handler/ReanimatedSwipeable', () => ({ default: () => null }));
+vi.mock('@/components/buzz/TranscriptSwipeable', () => ({ default: () => null }));
 import { SwipeToReply } from './MessageRow-swipe';
 import { TranscriptRowPartContext, type TranscriptRowPart } from '@/buzz/transcript-row-part';
 

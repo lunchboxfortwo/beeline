@@ -45,9 +45,16 @@ it('preserves provider/model errors, local runtime recovery and message delivery
     `const Screen = () => <Message onRetry={outbox.retry} />`,
     `const Screen = () => <IndexRow title="Could not stop this schedule." action="Retry" onPress={stop} />`,
     `const Screen = () => <Text>Loading earlier messages…</Text>`,
-    `const card = () => ({ asking: { agent }, footerNote: failed ? 'Connection failed. Retry to continue.' : undefined })`,
   ]) assert.deepEqual(scan(source), [], source);
   assert.deepEqual(scanConnectionUi(`<IndexRow title="Beeline isn’t connected" action="Reconnect" />`, CONNECTION_BANNER), []);
+});
+it('admits the connector failure note only on the connector card model', () => {
+  const file = 'app/(app)/beeline/chat/message-card-models.tsx';
+  const card = name => `export function ${name}() { return { asking: { agent }, footerNote: failed ? 'Connection failed. Retry to continue.' : undefined }; }`;
+  assert.deepEqual(scanConnectionUi(card('connectorOfferCard'), file), []);
+  assert.ok(scanConnectionUi(card('otherCard'), file).length);
+  assert.ok(scanConnectionUi(card('connectorOfferCard'), 'components/SneakyRoom.tsx').length);
+  assert.ok(scanConnectionUi(`const Banner = () => ({ asking: false, title: 'Connection failed. Retry to continue.' })`, file).length);
 });
 it('CI runs the guard with no registry allowance', () => {
   const checker = readFileSync(new URL('./check-mobile-ui-components.mjs', import.meta.url), 'utf8');
