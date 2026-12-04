@@ -17,6 +17,7 @@ const flashMock = vi.hoisted(() => {
     nativeScrollHost,
     scrollToOffset,
     scrollToIndex: vi.fn(),
+    scrollToEnd: vi.fn(),
     renders: 0,
     mounts: [] as Array<{ initialScrollIndex: number | undefined; dataLength: number; isInitialScrollComplete: boolean }>,
     layouts: new Map<number, { x: number; y: number; width: number; height: number; isHeightMeasured: boolean }>(),
@@ -69,6 +70,7 @@ vi.mock('@shopify/flash-list', async () => {
     ReactMod.useImperativeHandle(ref, () => ({
       scrollToOffset: flashMock.scrollToOffset,
       scrollToIndex: flashMock.scrollToIndex,
+      scrollToEnd: flashMock.scrollToEnd,
       getNativeScrollRef: () => flashMock.nativeScrollHost,
       getLayout: (index: number) => flashMock.layouts.get(index),
       getAdjustmentMargin: () => 0,
@@ -297,4 +299,15 @@ it('recycles the row host while clearing its disclosure and ignoring a late upda
   act(() => previous(true));
   expect(mounts).toBe(1);
   expect(renderer!.root.findByType('disclosure').props.open).toBe(false);
+});
+
+it.each([[0, true], [200, false]])('keeps the newest message above a keyboard that opens %ipx up the transcript', (above, follows) => {
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('a'), message('b')]);
+  flashMock.scrollToEnd.mockClear();
+  act(() => { renderer = create(<RoomSendList store={store} followThreshold={0} renderItem={() => null} />); });
+  const list = renderer!.root.findByType('flash-list' as never);
+  act(() => list.props.onScroll({ nativeEvent: { contentOffset: { y: 1400 - above }, contentSize: { height: 2000 }, layoutMeasurement: { height: 600 } } }));
+  act(() => list.props.onContentInsetChange({ bottom: 300 }));
+  expect(flashMock.scrollToEnd).toHaveBeenCalledTimes(follows ? 1 : 0);
 });

@@ -26,6 +26,9 @@ export function transcriptItemType(item: ChatDisplayMessage): TranscriptItemType
 export type RoomSendListRef = FlashListRef<string>;
 
 type ListScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
+
+/** How far above the newest message still counts as at it when a keyboard opens. */
+const TAIL_SLOP = 8;
 type RenderItemFn = (info: { item: ChatDisplayMessage }) => React.ReactElement | null;
 
 type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableItemsChanged' | 'onScroll' | 'contentContainerStyle'> & {
@@ -70,6 +73,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   // The keyboard's bottom inset, and the last offset: rows under the keyboard are not read.
   const inset = useRef(0);
   const offset = useRef(0);
+  // The content and viewport heights while no keyboard covers the list.
+  const tail = useRef({ content: 0, height: 0 });
   const viewable = useRef<ViewToken<string>[]>([]);
   const report = useRef(onViewableItemsChanged);
   report.current = onViewableItemsChanged;
@@ -136,14 +141,20 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       keyboardLiftBehavior: 'whenAtEnd',
       offset: keyboardOffset,
       onContentInsetChange: (value: { bottom: number }) => {
+        // A keyboard opening over a reader at the newest message keeps the
+        // newest message above it, as when the keyboard lifts the list itself.
+        const atTail = tail.current.content - tail.current.height - offset.current <= TAIL_SLOP;
+        const opening = value.bottom > inset.current;
         inset.current = value.bottom;
         publishVisible();
+        if (opening && atTail) list.current?.scrollToEnd({ animated: false });
       },
     })}
     onScroll={(event: ListScrollEvent) => {
       const native = event.nativeEvent;
       if (Platform.OS === 'ios' && native.contentInset) inset.current = native.contentInset.bottom;
       offset.current = native.contentOffset.y;
+      if (!inset.current) tail.current = { content: native.contentSize.height, height: native.layoutMeasurement.height };
       const height = Math.max(0, native.layoutMeasurement.height - inset.current);
       onScroll?.(!inset.current ? event : { ...event, nativeEvent: { ...native, layoutMeasurement: { ...native.layoutMeasurement, height } } });
     }}
