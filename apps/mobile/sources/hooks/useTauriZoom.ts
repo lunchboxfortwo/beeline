@@ -15,7 +15,7 @@ const clampZoom = (zoom: number) => Math.max(MIN_APP_ZOOM, Math.min(MAX_APP_ZOOM
 // Cmd/Ctrl+=, Cmd/Ctrl+-, Cmd/Ctrl+0 zoom shortcuts for the Tauri desktop app.
 // Uses Tauri's native webview.setZoom — unlike CSS `zoom`, this shrinks the
 // layout viewport so matchMedia / window.innerWidth change and responsive
-// breakpoints (unistyles etc.) react correctly.
+// breakpoints (Tamagui media queries, layout class) react correctly.
 export function useTauriZoom() {
     useEffect(() => {
         if (Platform.OS !== 'web' || typeof window === 'undefined' || !isTauri()) return;

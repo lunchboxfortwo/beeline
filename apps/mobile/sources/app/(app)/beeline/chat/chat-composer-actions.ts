@@ -58,7 +58,7 @@ export type ChatComposerActionState = {
     ChatRoomOwner,
     | 'decodedId' | 'activeCommunityId' | 'canManageWorkspace' | 'desktopExperience'
     | 'openWorkspaceRoster' | 'setMembershipError' | 'setParticipantPickerKind'
-    | 'setParticipantPickerVisible' | 'setCreatePollVisible' | 'startRenameFromTitle'
+    | 'setParticipantPickerVisible' | 'startRenameFromTitle'
     | 'handleConnectAgent' | 'handleCloseCorner' | 'handleWritePermission'
     | 'handleConfirmTargetBranch' | 'handleChoiceAnswer'
   >;
@@ -320,9 +320,6 @@ export function createChatComposerActions(ref: React.MutableRefObject<ChatCompos
       switch (verb) {
         case 'build':
           void openNewThread(r.decodedId);
-          return;
-        case 'poll':
-          r.setCreatePollVisible(true);
           return;
         case 'schedule':
           if (!r.canManageWorkspace || !r.activeCommunityId) return;

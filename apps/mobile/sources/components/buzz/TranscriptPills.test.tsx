@@ -14,10 +14,6 @@ vi.mock('@/ui/grammar', () => ({
   SheetFrame: 'SheetFrame', SheetRow: 'SheetRow', T: 'Text', Copy: 'Text', TypedView: 'View', Inked: 'Pressable', Btn: 'Button', Glyph: 'Glyph',
   HEIGHT: { control: 44, row: 44 }, STEP: { '2': 8 },
 }));
-vi.mock('react-native-unistyles', () => ({
-  StyleSheet: { create: () => ({}) },
-  useUnistyles: () => ({ theme: { buzz: {} } }),
-}));
 vi.mock('./Ledger', () => ({ ledgerEntryRhythm: () => ({}), LedgerSystemLine: ({ id, text }: any) => React.createElement('Text', { testID: `system-line-${id}` }, text),
   LedgerEntryFrame: ({ children, testID }: any) => React.createElement('View', { testID }, children) }));
 vi.mock('./Ledger-styles', () => ({ settledAgentProseStyle: () => ({}) }));

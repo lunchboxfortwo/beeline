@@ -7,7 +7,6 @@ import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/tran
 import { connectorOfferCeremonyRoute } from '@/buzz/connector-offer-ceremony';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import type { MonolithRigTransport } from '@/sync/transport';
-import type { PollDraft } from '@/components/buzz/CreatePollSheet';
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>;
 
@@ -21,14 +20,11 @@ export type ChatRoomCardContext = {
   grantActionId: string | null;
   choiceActionId: string | null;
   connectorOfferActionId: string | null;
-  createPollBusy: boolean;
   readRoom: () => void;
   setPermissionActionId: Setter<string | null>;
   setGrantActionId: Setter<string | null>;
   setChoiceActionId: Setter<string | null>;
   setConnectorOfferActionId: Setter<string | null>;
-  setCreatePollBusy: Setter<boolean>;
-  setCreatePollVisible: Setter<boolean>;
 };
 
 /**
@@ -112,22 +108,6 @@ export function createChatRoomCardActions(ref: { current: ChatRoomCardContext })
         return false;
       } finally {
         s.setChoiceActionId(null);
-      }
-    },
-    handleCreatePoll: async (draft: PollDraft): Promise<boolean> => {
-      const s = ref.current;
-      if (s.createPollBusy) return false;
-      s.setCreatePollBusy(true);
-      try {
-        await monolithPhoneOperation('createRoomPoll', { roomId: s.decodedId, ...draft });
-        s.setCreatePollVisible(false);
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        return true;
-      } catch (err) {
-        Modal.alert('Could not create poll', phoneOperationFailureReason(err));
-        return false;
-      } finally {
-        s.setCreatePollBusy(false);
       }
     },
     continueConnectorOffer: async (

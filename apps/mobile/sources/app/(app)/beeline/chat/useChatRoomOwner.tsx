@@ -150,8 +150,6 @@ export function useChatRoomOwner({
   const [membershipError, setMembershipError] = useState<string | null>(null);
   const [agentConnectVisible, setAgentConnectVisible] = useState(false);
   const [roomLifecycleBusy, setRoomLifecycleBusy] = useState(false);
-  const [createPollVisible, setCreatePollVisible] = useState(false);
-  const [createPollBusy, setCreatePollBusy] = useState(false);
   const [permissionActionId, setPermissionActionId] = useState<string | null>(null);
   const [grantActionId, setGrantActionId] = useState<string | null>(null);
   const [connectorOfferActionId, setConnectorOfferActionId] = useState<string | null>(null);
@@ -520,9 +518,8 @@ export function useChatRoomOwner({
   };
   cardContextRef.current = {
     decodedId, activeCommunityId, cacheViewerPubkey, viewerIsAgent, roomSurface, transport,
-    grantActionId, choiceActionId, connectorOfferActionId, createPollBusy, readRoom,
+    grantActionId, choiceActionId, connectorOfferActionId, readRoom,
     setPermissionActionId, setGrantActionId, setChoiceActionId, setConnectorOfferActionId,
-    setCreatePollBusy, setCreatePollVisible,
   };
 
   useFocusEffect(
@@ -567,8 +564,8 @@ export function useChatRoomOwner({
     renameError, setRenameError, forwardCornerPrompt, setForwardCornerPrompt,
     participantPickerVisible, setParticipantPickerVisible, participantPickerKind,
     setParticipantPickerKind, membershipError, setMembershipError, agentConnectVisible,
-    setAgentConnectVisible, roomLifecycleBusy, createPollVisible, setCreatePollVisible,
-    createPollBusy, permissionActionId, grantActionId, connectorOfferActionId,
+    setAgentConnectVisible, roomLifecycleBusy,
+    permissionActionId, grantActionId, connectorOfferActionId,
     setConnectorOfferActionId, appSignInActionId, setAppSignInActionId, choiceActionId,
     targetBranchActionId, setTargetBranchActionId, targetBranchNotice, roomRepoBusy, roomRepoError,
     roomRepoNotice, openDesktopCorner, closeDesktopWorkPane, commitDesktopWorkPane, roomRepoOptions,

@@ -153,24 +153,6 @@
     "reason": "Live speech status with a contextual permission target; not a standalone action label."
   },
   {
-    "file": "components/buzz/CreatePollSheet.tsx",
-    "line": 58,
-    "rule": "6c",
-    "detail": "dialog action row",
-    "id": "c598330bf6d7f84355de",
-    "control": "<HullDialogActions style={styles.submitInset} actions={[ { label: 'Cancel', disabled: busy, onPress: onClose }, { label: 'Create poll', variant: 'primary', disabled: busy || !ready, busy, testID: 'create-poll-submit', onPress: async () => { const clearPrompt = promptDraft.capture(); const clearOptions = optionsDraft.capture(); const succeeded = await onCreate({ prompt: prompt.trim(), options: opti",
-    "reason": "Real dialog or inline editor: cancel/confirm or cancel/save actions remain together."
-  },
-  {
-    "file": "components/buzz/CreatePollSheet.tsx",
-    "line": 136,
-    "rule": "6a",
-    "detail": "raw text target",
-    "id": "4cdc8bbae6b92571cefc",
-    "control": "<Pressable key={time.seconds} accessibilityRole=\"radio\" accessibilityState={{ selected: ttlSeconds === time.seconds }} onPress={() => setTtlSeconds(time.seconds)} style={[styles.time, ttlSeconds === time.seconds && styles.timeSelected]} > <Text style={styles.actionText}>{time.label}</Text> </Pressable>",
-    "reason": "Poll duration radio options preserve mutually exclusive selection semantics."
-  },
-  {
     "file": "components/buzz/DesktopMessageAction.tsx",
     "line": 32,
     "rule": "6a",

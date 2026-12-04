@@ -164,9 +164,6 @@
     "components/buzz/CornerOpenToast.tsx": [
       "CornerOpenToast"
     ],
-    "components/buzz/CreatePollSheet.tsx": [
-      "CreatePollSheet"
-    ],
     "components/buzz/decorative-glyph.ts": [],
     "components/buzz/decorative-glyph.web.ts": [],
     "components/buzz/DesktopArtifactPane.tsx": [

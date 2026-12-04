@@ -3,13 +3,13 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { View, Text } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
+import { beelineThemes } from '../../design-tokens/src/index';
 import { LedgerEntry } from '../../../apps/mobile/sources/components/buzz/Ledger';
 import { ConversationComposer } from '../../../apps/mobile/sources/components/buzz/ConversationComposer';
 const noop = () => {};
 function Room() {
-  const { theme } = useUnistyles();
-  const t = theme.buzz;
+  const name = new URLSearchParams(location.search).get('theme') || 'bone';
+  const t = beelineThemes[name as keyof typeof beelineThemes];
   return (
     <View style={{ width: 390, height: 640, backgroundColor: t.bgTerminal, paddingTop: 24 }}>
       <View
