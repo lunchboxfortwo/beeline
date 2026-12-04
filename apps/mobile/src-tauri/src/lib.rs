@@ -43,6 +43,7 @@ async fn desktop_notify_message(
             .appname("Beeline")
             .summary(&title)
             .body(&body)
+            .auto_icon()
             .action("default", "Open")
             .show_async()
             .await
