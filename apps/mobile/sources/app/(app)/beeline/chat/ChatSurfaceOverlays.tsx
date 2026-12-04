@@ -52,7 +52,7 @@ type Props = {
   pasteImage: () => Promise<void>;
   setMessageActionsTarget: React.Dispatch<React.SetStateAction<ChatDisplayMessage | null>>;
   messageActionsTarget: ChatDisplayMessage | null;
-  outbox: import('./useRoomSurfaceSession').RoomSurfaceOutboxHandle;
+  outbox: import('./useRoom').RoomOutboxHandle;
   handleReactToMessage: (message: ChatDisplayMessage, emoji: MessageReactionEmoji) => Promise<void>;
   handleReportMessage: (message: ChatDisplayMessage) => Promise<void>;
   handleCopyLedgerMessage: (text: string) => void;

@@ -6,7 +6,7 @@ import { Modal } from '@/modal';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import { fallbackMemberHandle, fallbackMemberName } from '@/buzz/member-display';
 import { readChatList } from '@/buzz/chat-list-store';
-import { roomMessageRecord } from '@/buzz/room-store';
+import { roomMessageRecord } from '@/buzz/room-query';
 import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/transport/monolith-operation';
 import { promptAndReportMessageIssue, reportIssueToastCopy } from '@/buzz/report-message-issue';
 import {

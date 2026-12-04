@@ -269,14 +269,6 @@
       "maxCrammedLines": 5,
       "maxHookStateCalls": 17
     },
-    "apps/mobile/sources/app/(app)/beeline/chat/useRoomSurfaceSession.ts": {
-      "maxHookStateCalls": 25
-    },
-    "apps/mobile/sources/app/(app)/beeline/chat/useRoomSurfaceSubscription.tsx": {
-      "maxLines": 860,
-      "maxStatements": 535,
-      "maxInputProps": 35
-    },
     "apps/mobile/sources/app/(app)/beeline/settings/workbench/app.tsx": {
       "maxCrammedLines": 3
     },

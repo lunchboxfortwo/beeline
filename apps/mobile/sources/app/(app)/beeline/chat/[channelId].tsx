@@ -14,9 +14,9 @@ import { RoomPresentationContext } from '@/buzz/room-presentation-context';
 import type { NotificationAnchor } from './useChatRoomOwner';
 import { BuzzChatSurface } from './_chat-surface';
 import {
-  useRoomSurfaceSession,
-  type RoomSurfaceSessionBindings,
-} from './useRoomSurfaceSession';
+  useRoom,
+  type RoomBindings,
+} from './useRoom';
 
 const RoomSurface = memo(function RoomSurface(props: React.ComponentProps<typeof BuzzChatSurface>) {
   return <BuzzChatSurface {...props} />;
@@ -97,14 +97,14 @@ function RoomVisit({
       finish?.();
     };
   }, [navigation]);
-  const bindingsRef = useRef<RoomSurfaceSessionBindings>({
+  const bindingsRef = useRef<RoomBindings>({
     resetTranscript: () => undefined,
     restoreOutboxMessages: () => undefined,
     dismissOptimisticMessage: () => undefined,
     observeRoomSurface: () => undefined,
   });
 
-  const session = useRoomSurfaceSession({
+  const session = useRoom({
     channelId: decodedId,
     isFocused,
     openToken,
