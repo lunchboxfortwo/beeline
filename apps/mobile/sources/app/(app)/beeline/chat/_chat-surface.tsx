@@ -167,7 +167,6 @@ export function BuzzChatSurface({
                   loadOlderTranscriptIfReaderAsked={win.loadOlderTranscriptIfReaderAsked}
                   starPrompt={room.starPrompt}
                   desktopExperience={room.desktopExperience}
-                  turnChromeTopInset={composer.turnChromeTopInset}
                   isCorner={room.isCorner}
                   newMessageBadgeCount={win.newMessageBadgeCount}
                   newestJumpDiscShown={win.newestJumpDiscShown}
@@ -223,7 +222,6 @@ export function BuzzChatSurface({
                       pendingCornerRequest={win.pendingCornerRequest}
                       pendingTargetBranchProposal={win.pendingTargetBranchProposal}
                       desktopExperience={room.desktopExperience}
-                      setTurnChromeTopInset={composer.setTurnChromeTopInset}
                       composerAck={win.composerAck}
                       stoppingThisTurn={win.stoppingThisTurn}
                       handleStopTurn={win.handleStopTurn}

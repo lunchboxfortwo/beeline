@@ -1,4 +1,4 @@
-import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Keyboard, Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
@@ -91,8 +91,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const settleFrame = useRef<number | false>(false);
   const offset = useRef(0);
   const candidates = useRef<ViewToken<string>[]>([]);
-  const callbacks = useRef({ onViewableItemsChanged, onVisibleHeightChange });
-  callbacks.current = { onViewableItemsChanged, onVisibleHeightChange };
+  const callbacks = useRef({ onViewableItemsChanged, onVisibleHeightChange, isLandingHeld });
+  callbacks.current = { onViewableItemsChanged, onVisibleHeightChange, isLandingHeld };
 
   const target = landing?.kind === 'message' ? ids.indexOf(store.key(landing.id)) : -1;
   const tailLanding = landing !== null && ids.length > 0 && target < 0;
@@ -171,17 +171,33 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const render = useCallback(({ item }: { item: string }) =>
     <TranscriptCell store={store} rowId={item} renderItem={renderItem} />, [renderItem, store]);
 
+  const isEmpty = ids.length === 0;
+  const container = useMemo(() => ({
+    paddingHorizontal: STEP['4'],
+    paddingTop: STEP['4'],
+    paddingBottom: tailPadding,
+    ...(isEmpty && { flexGrow: 1 }),
+  }), [tailPadding, isEmpty]);
+  const maintainVisibleContentPosition = useMemo(() => ({
+    startRenderingFromBottom: bottomAligned,
+    get initialScrollToEnd() { return tailLanding && !callbacks.current.isLandingHeld?.(); },
+    trailingOffset,
+    get autoscrollToBottomThreshold() {
+      if (landing === null || callbacks.current.isLandingHeld?.()) return -1;
+      const height = hostHeight.current - inset.current;
+      return height > 0 ? Math.min(1, keyboardPinThreshold / height) : 0;
+    },
+    get autoscrollBottomInset() { return inset.current; },
+    animateAutoScrollToBottom: false,
+    getItemLeadingOffset: transcriptRowLeadingOffset,
+  }), [bottomAligned, tailLanding, trailingOffset, landing, keyboardPinThreshold]);
+
   return <ContainedList
     {...props}
-    key={ids.length === 0 ? 'empty' : 'transcript'}
+    key={isEmpty ? 'empty' : 'transcript'}
     list={FlashList<string>}
     ref={list}
-    container={{
-      paddingHorizontal: STEP['4'],
-      paddingTop: STEP['4'],
-      paddingBottom: tailPadding,
-      ...(ids.length === 0 && { flexGrow: 1 }),
-    }}
+    container={container}
     data={ids}
     keyExtractor={(id: string) => id}
     getItemType={(id: string) => {
@@ -190,19 +206,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     }}
     renderItem={render}
     initialScrollIndex={target >= 0 ? target : landing !== null && headAligned && ids.length ? ids.length - 1 : undefined}
-    maintainVisibleContentPosition={{
-      startRenderingFromBottom: bottomAligned,
-      get initialScrollToEnd() { return tailLanding && !isLandingHeld?.(); },
-      trailingOffset,
-      get autoscrollToBottomThreshold() {
-        if (landing === null || isLandingHeld?.()) return -1;
-        const height = hostHeight.current - inset.current;
-        return height > 0 ? Math.min(1, keyboardPinThreshold / height) : 0;
-      },
-      get autoscrollBottomInset() { return inset.current; },
-      animateAutoScrollToBottom: false,
-      getItemLeadingOffset: transcriptRowLeadingOffset,
-    }}
+    maintainVisibleContentPosition={maintainVisibleContentPosition}
     {...(Platform.OS !== 'web' && {
       renderScrollComponent: ChatKeyboardScrollView,
       ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView }),

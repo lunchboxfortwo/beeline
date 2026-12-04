@@ -3,7 +3,6 @@ import { YStack } from 'tamagui';
 import { Inked, T } from '@/ui/grammar';
 import { ChevronGlyph } from '@/components/buzz/ChevronGlyph';
 import { compactNewMessageCount } from '@/buzz/room-new-message-boundary';
-import { TURN_LINE_BAR_MARGIN_BOTTOM, TURN_LINE_ROW_MIN_HEIGHT } from '@/buzz/room-bottom-chrome';
 
 /**
  * The jump control is a 44pt disc — the one round box in the transcript,
@@ -30,13 +29,11 @@ const BADGE_SIZE = 18;
  */
 export function RoomUnreadControls({
   corner,
-  bottomInset,
   badgeCount,
   discVisible,
   onJumpToNewest,
 }: {
   corner: boolean;
-  bottomInset?: number;
   badgeCount: number;
   discVisible: boolean;
   onJumpToNewest: () => void;
@@ -55,8 +52,8 @@ export function RoomUnreadControls({
           onPress={onJumpToNewest}
           position="absolute"
           right={12}
-          // Desktop and archived transcripts have no measured hanging status slot.
-          bottom={bottomInset !== undefined ? bottomInset + 4 : 4 + TURN_LINE_ROW_MIN_HEIGHT + TURN_LINE_BAR_MARGIN_BOTTOM}
+          // The transcript viewport sits directly above the fixed in-flow status band.
+          bottom={12}
           width={DISC_SIZE}
           height={DISC_SIZE}
           alignItems="center"

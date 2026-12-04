@@ -27,7 +27,8 @@ vi.mock('@/components/buzz/StarPromptCard', () => ({ StarPromptCard: () => null 
 vi.mock('@/components/buzz/RoomUnreadControls', () => ({ RoomUnreadControls: () => null }));
 
 import { ChatSurfaceTranscript } from './ChatSurfaceTranscript';
-import { PHONE_TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
+import { DesktopTranscriptWindow } from '@/buzz/desktop-transcript-window';
+import { TRANSCRIPT_TAIL_PADDING } from '@/buzz/room-bottom-chrome';
 
 type Props = React.ComponentProps<typeof ChatSurfaceTranscript>;
 let renderer: ReactTestRenderer;
@@ -238,24 +239,24 @@ it('uses the same non-inverted head gutter and keeps leadBlock mounted in ListHe
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
   const empty = renderer.root.findByType('RoomSendList').props;
   expect(empty.inverted).toBeUndefined();
-  expect(empty.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
+  expect(empty.tailPadding).toBe(TRANSCRIPT_TAIL_PADDING);
   expect(empty.headAligned).toBe(true);
   expect(empty.ListHeaderComponent).toBeTruthy();
   expect(empty.onLoad).toBeUndefined();
   act(() => renderer.update(<ChatSurfaceTranscript {...props} hasTranscriptMessages />));
   const one = renderer.root.findByType('RoomSendList').props;
   expect(one.inverted).toBeUndefined();
-  expect(one.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
+  expect(one.tailPadding).toBe(TRANSCRIPT_TAIL_PADDING);
   expect(one.headAligned).toBe(true);
   expect(one.onLoad).toBe(onLayout);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} hasTranscriptMessages />));
   const two = renderer.root.findByType('RoomSendList').props;
   expect(two.inverted).toBeUndefined();
-  expect(two.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
+  expect(two.tailPadding).toBe(TRANSCRIPT_TAIL_PADDING);
   expect(two.headAligned).toBe(true);
   expect(two.onLoad).toBe(onLayout);
   act(() => renderer.update(<ChatSurfaceTranscript {...props} leadBlock={null} />));
-  expect(renderer.root.findByType('RoomSendList').props.tailPadding).toBe(PHONE_TRANSCRIPT_TAIL_PADDING);
+  expect(renderer.root.findByType('RoomSendList').props.tailPadding).toBe(TRANSCRIPT_TAIL_PADDING);
   expect(renderer.root.findByType('RoomSendList').props.headAligned).toBe(false);
 });
 
@@ -334,4 +335,27 @@ it('waits for first visibility and counts off-tail arrivals until the newest row
   act(() => { control.observeVisibleMessages([latest]); control.observeTailPinned(true); });
   expect(control.discVisible).toBe(false);
   expect(control.badgeCount).toBe(0);
+});
+
+it.each([
+  { label: 'narrow active web', desktopExperience: false, isArchived: false, expected: '2' },
+  { label: 'wide desktop web', desktopExperience: true, isArchived: false, expected: '2' },
+  { label: 'narrow archived web', desktopExperience: false, isArchived: true, expected: '4' },
+  { label: 'wide archived web', desktopExperience: true, isArchived: true, expected: '4' },
+])('uses identical bottom breathing room ($expected) below DesktopRows on $label', ({ desktopExperience, isArchived, expected }) => {
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([{ id: 'm1', timestamp: 1, text: 'hello', isUser: true }]);
+  const props = {
+    desktopTranscript: true,
+    desktopExperience,
+    isArchived,
+    transcriptStore: store,
+    hasTranscriptMessages: true,
+    scrollController: { userScrolled: vi.fn() },
+    starPrompt: { prompt: null },
+    renderItem: () => null,
+  } as unknown as Props;
+  act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+  const win = renderer.root.findByType(DesktopTranscriptWindow);
+  expect(win.props.after.props.paddingBottom).toBe(expected);
 });
