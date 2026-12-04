@@ -34,7 +34,7 @@ import { NOTIFICATION_LIGHT, canvasColor } from '@beeline/design-tokens';
 import { useLocalSetting } from '@/sync/storage';
 import { SafeSides } from '@/ui/grammar';
 import { AppRoot } from '@/ui/grammar-root';
-import { loadLaunchFonts } from '@/navigation/launch-fonts';
+import { launchFonts } from '@/navigation/launch-fonts-bootstrap';
 import {
   createConsumedNotificationResponseStore,
   routeBuzzNotificationResponse,
@@ -186,14 +186,16 @@ SplashScreen.preventAutoHideAsync();
 // Remote logging to local log server (configured via Dev > Log Server setting)
 initConsoleLogging();
 
-// Older native binaries can start loading fonts while the first tree mounts.
-const fontInitialization = loadLaunchFonts();
-
 function NavigationRouteEffects({ onContentLayout }: { onContentLayout: () => void }) {
   const routeSegments = useSegments();
   React.useLayoutEffect(() => { setMobileErrorRoute(routeSegments); }, [routeSegments]);
   const pathname = usePathname();
   React.useEffect(() => {
+    if (pathname.startsWith('/beeline/chat/')) {
+      // The reveal callback already waits for the first frame.
+      onContentLayout();
+      return;
+    }
     if (pathname !== '/' && pathname !== '/beeline/channels') return afterFirstFrame(onContentLayout);
   }, [pathname, onContentLayout]);
   React.useEffect(() => {
@@ -217,7 +219,7 @@ export default function RootLayout() {
     firstLayout.current = afterContentReady(() => {
       void SplashScreen.hideAsync();
       setDrawn(true);
-    }, fontInitialization);
+    }, launchFonts);
   }, []);
   React.useEffect(() => () => { firstLayout.current?.(); firstLayout.current = null; }, []);
   useTauriZoom();

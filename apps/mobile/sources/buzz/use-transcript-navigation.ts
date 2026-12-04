@@ -54,6 +54,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   const jumpingRef = useRef(false);
   const handledRef = useRef<string | null>(null);
   const pendingJump = useRef<string | null>(null);
+  const pendingFlash = useRef<((viewport?: ScrollShape) => void) | null>(null);
   const loadedRef = useRef(false);
   const latest = useRef(opts);
   latest.current = opts;
@@ -63,6 +64,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     jumpingRef.current = false;
     handledRef.current = null;
     pendingJump.current = null;
+    pendingFlash.current = null;
     loadedRef.current = false;
     jumpRef.current += 1;
   }, [opts.decodedId]);
@@ -73,7 +75,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, []);
 
   /** Bring `index` into view; flash it when it is a jump the reader asked for. */
-  const scrollToRow = useCallback((index: number, viewPosition: number, flash: boolean) => {
+  const scrollToRow = useCallback((index: number, viewPosition: number, flash: boolean, initial = false) => {
     const list = listRef.current;
     const id = latest.current.rowsRef.current[index]?.id;
     if (!list || !id) return;
@@ -86,16 +88,31 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     const bodyIndex = transcriptBodyIndex(index);
     // The jump is done when the message itself shows, not its byline alone:
     // by the list's measured layout where it has one, else its visible rows.
-    const visible = () => {
+    const visible = (viewport?: ScrollShape) => {
+      if (latest.current.rowsRef.current[index]?.id !== id) return false;
       const { startIndex, endIndex } = list.computeVisibleIndices();
       if (bodyIndex < startIndex || bodyIndex > endIndex) return false;
       const box = list.getLayout?.(bodyIndex);
-      if (!box) return true;
+      if (!box) return viewport === undefined;
       const top = list.getFirstItemOffset() + box.y;
-      const offset = list.getAbsoluteLastScrollOffset();
+      const offset = viewport?.contentOffset.y ?? list.getAbsoluteLastScrollOffset();
+      const height = viewport?.layoutMeasurement.height ?? list.getWindowSize().height;
       // Its top edge on screen: a jump that stops short leaves it half under the edge.
-      return top >= offset - 1 && top < offset + list.getWindowSize().height;
+      return top >= offset - 1 && top < offset + height;
     };
+    const flashIfVisible = (viewport?: ScrollShape) => {
+      if (pendingFlash.current !== flashIfVisible || !visible(viewport)) return;
+      pendingFlash.current = null;
+      latest.current.flash(id);
+    };
+    pendingFlash.current = flash ? flashIfVisible : null;
+    if (initial && Platform.OS !== 'web' && list.getLayout?.(bodyIndex) &&
+        list.computeVisibleIndices().startIndex === head && visible()) {
+      // The first paint already landed at initialScrollIndex.
+      jumpingRef.current = false;
+      flashIfVisible();
+      return;
+    }
     // Rows above can still be estimated: scroll again once they measure, up
     // to twice more.
     const attempt = async (left: number): Promise<void> => {
@@ -120,7 +137,8 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
         jumpingRef.current = false;
         // Retries can run out with only the byline on screen: flash the
         // message only when its body is actually showing.
-        if (flash && visible()) latest.current.flash(id);
+        flashIfVisible();
+        pendingFlash.current = null;
       });
   }, [setPinned]);
 
@@ -164,13 +182,18 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     // A Room read can move the target while the list is still measuring.
     const { rowsRef, hostIdsRef, openingReady, finishTargetJump } = latest.current;
     const index = hostRowIndex(rowsRef.current, hostIdsRef.current, messageId);
-    if (index >= 0) scrollToRow(index, 0, true);
+    if (index >= 0) scrollToRow(index, 0, true, initialRowIdRef.current === rowsRef.current[index]?.id);
     else if (openingReady) finishTargetJump();
     else handledRef.current = null;
   }, [scrollToRow]);
 
   const observeScroll = useCallback((event: ScrollShape) => {
-    if (jumpingRef.current) return;
+    if (jumpingRef.current) {
+      // FlashList keeps its promise pending while it restores offset correction.
+      // The native viewport can already show the target body during that wait.
+      if (Platform.OS !== 'web') pendingFlash.current?.(event);
+      return;
+    }
     const pinned = tailDistance(event) <= latest.current.tailPinThreshold;
     if (pinned !== pinnedRef.current) setPinned(pinned, pinned && draggingRef.current);
   }, [setPinned]);
@@ -181,12 +204,14 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     if (!dragging || !jumpingRef.current) return;
     jumpRef.current += 1;
     jumpingRef.current = false;
+    pendingFlash.current = null;
     latest.current.finishTargetJump();
   }, []);
 
   const toNewest = useCallback(() => {
     jumpRef.current += 1;
     jumpingRef.current = false;
+    pendingFlash.current = null;
     setPinned(true);
     listRef.current?.scrollToEnd({ animated: false });
   }, [setPinned]);
