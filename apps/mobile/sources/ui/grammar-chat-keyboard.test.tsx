@@ -17,7 +17,11 @@ const mocks = vi.hoisted(() => {
   const keyboard = {
     height: { value: 0 },
     progress: { value: 0 },
-    handlers: null as null | { onStart?: (e: { height: number }) => void; onEnd?: (e: { height: number }) => void },
+    handlers: [] as Array<{
+      onStart?: (e: { height: number }) => void;
+      onMove?: (e: { height: number }) => void;
+      onEnd?: (e: { height: number }) => void;
+    }>,
   };
   return {
     sharedValues,
@@ -44,7 +48,8 @@ const mocks = vi.hoisted(() => {
       measure.mockClear();
       keyboard.height.value = 0;
       keyboard.progress.value = 0;
-      keyboard.handlers = null;
+      keyboard.handlers = [];
+      measure.mockImplementation(() => ({ height: 600 }));
     },
   };
 });
@@ -55,8 +60,12 @@ vi.mock('react-native-keyboard-controller', () => ({
   KeyboardChatScrollView: React.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) =>
     React.createElement('KeyboardChatScrollView', { ...props, ref })),
   useReanimatedKeyboardAnimation: () => ({ height: mocks.keyboard.height, progress: mocks.keyboard.progress }),
-  useKeyboardHandler: (handlers: { onStart?: (e: { height: number }) => void; onEnd?: (e: { height: number }) => void }) => {
-    mocks.keyboard.handlers = handlers;
+  useKeyboardHandler: (handlers: {
+    onStart?: (e: { height: number }) => void;
+    onMove?: (e: { height: number }) => void;
+    onEnd?: (e: { height: number }) => void;
+  }) => {
+    mocks.keyboard.handlers.push(handlers);
   },
 }));
 vi.mock('react-native-reanimated', async () => {
@@ -134,8 +143,8 @@ it('reconciles stale KeyboardChatScrollView offset via extraContentPadding acros
 
   // Native Android onKeyboardResized fires for portrait (335dp) before React updates safe-area offset (48dp).
   mocks.keyboard.height.value = -335;
-  mocks.keyboard.handlers?.onStart?.({ height: 335 });
-  mocks.keyboard.handlers?.onEnd?.({ height: 335 });
+  mocks.keyboard.handlers.forEach((h) => h.onStart?.({ height: 335 }));
+  mocks.keyboard.handlers.forEach((h) => h.onEnd?.({ height: 335 }));
   expect(inner().props.extraContentPadding.value).toBe(0);
 
   // React commits the new portrait safe-area offset (48dp): extraContentPadding subtracts the exact 48dp delta.
@@ -146,7 +155,7 @@ it('reconciles stale KeyboardChatScrollView offset via extraContentPadding acros
   expect(inner().props.extraContentPadding.value).toBe(-48);
 
   // Closing the keyboard resets the correction on onStart so close animates with the new offset cleanly.
-  mocks.keyboard.handlers?.onStart?.({ height: 0 });
+  mocks.keyboard.handlers.forEach((h) => h.onStart?.({ height: 0 }));
   expect(inner().props.extraContentPadding.value).toBe(0);
 });
 
@@ -166,6 +175,7 @@ it('clamps AndroidChatScrollView overscroll on viewport growth while keyboard st
   const offsetY = scrollView.props.scrollViewOffset as { value: number };
 
   // Landscape geometry: viewport 176, content 1000, keyboard inset capped to viewport (176).
+  mocks.measure.mockReturnValue({ height: 176 });
   act(() => {
     scrollView.props.onLayout({ nativeEvent: { layout: { width: 815, height: 176 } } });
     scrollView.props.onContentSizeChange(815, 1000);
@@ -175,6 +185,7 @@ it('clamps AndroidChatScrollView overscroll on viewport growth while keyboard st
   expect(mocks.scrollTo).not.toHaveBeenCalled();
 
   // Rotate to portrait with keyboard still open: viewport grows to 567 -> maxScroll = 1000 - 567 + 239 = 672.
+  mocks.measure.mockReturnValue({ height: 567 });
   act(() => {
     scrollView.props.onLayout({ nativeEvent: { layout: { width: 411, height: 567 } } });
   });
@@ -184,6 +195,7 @@ it('clamps AndroidChatScrollView overscroll on viewport growth while keyboard st
   // Scrolled-up reader (offsetY = 200 < maxScroll) is untouched on further resize.
   mocks.scrollTo.mockClear();
   offsetY.value = 200;
+  mocks.measure.mockReturnValue({ height: 610 });
   act(() => {
     scrollView.props.onLayout({ nativeEvent: { layout: { width: 411, height: 610 } } });
   });
@@ -197,6 +209,41 @@ it('clamps AndroidChatScrollView overscroll on viewport growth while keyboard st
   mocks.keyboard.progress.value = 0.04;
   mocks.flushReactions();
   expect(mocks.scrollTo).toHaveBeenLastCalledWith(expect.anything(), 0, 390, false);
+});
+
+it('clamps synchronously inside Android onMove using live UI-thread measure() after composer collapse', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  mocks.keyboard.height.value = -336;
+  mocks.keyboard.progress.value = 1;
+  act(() => {
+    renderer = create(
+      <ChatKeyboardScrollView offset={48}>
+        <AndroidChatScrollView />
+      </ChatKeyboardScrollView>,
+    );
+  });
+  const scrollView = renderer!.root.findByType('AnimatedScrollView' as never);
+  const offsetY = scrollView.props.scrollViewOffset as { value: number };
+
+  // Expanded 4-line composer leaves a 556dp viewport; JS onLayout records 556.
+  mocks.measure.mockReturnValue({ height: 556 });
+  act(() => {
+    scrollView.props.onLayout({ nativeEvent: { layout: { width: 411, height: 556 } } });
+    scrollView.props.onContentSizeChange(411, 2000);
+  });
+  // Composer collapses to 1 line on the UI thread (live measure is now 612dp) while JS onLayout is still stale at 556dp.
+  mocks.measure.mockReturnValue({ height: 612 });
+  offsetY.value = 1732; // at open tail before collapse
+  mocks.scrollTo.mockClear();
+
+  // First dismiss frame arrives (h=83dp, offset=48 -> inset=35dp): clamps synchronously to 2000 - 612 + 35 = 1423 (no 56dp stale-viewport gap).
+  mocks.keyboard.handlers.forEach((h) => h.onMove?.({ height: 83 }));
+  expect(mocks.scrollTo).toHaveBeenLastCalledWith(expect.anything(), 0, 1423, false);
+
+  // Keyboard sinks behind the 48dp navigation bar (h=12dp -> inset=0): settles directly to 2000 - 612 = 1388.
+  offsetY.value = 1423;
+  mocks.keyboard.handlers.forEach((h) => h.onMove?.({ height: 12 }));
+  expect(mocks.scrollTo).toHaveBeenLastCalledWith(expect.anything(), 0, 1388, false);
 });
 
 it('leaves keyboard dismissal to each platform natively without hijacking Android IME gestures', () => {

@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
-import { lowerKeyboard, useAndroidFooterDriver } from '@/ui/lower-keyboard';
+import { lowerKeyboard } from '@/ui/lower-keyboard';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,21 +42,15 @@ function NativeChatFooter({ keyboardOffset = 0, children }: ChatFooterProps) {
     const { height } = useReanimatedKeyboardAnimation();
     // A transform keeps the footer's layout, and so the transcript's height,
     // fixed while the keyboard moves; the transcript pads itself by the same lift.
-    // Clamp once the keyboard sinks behind `keyboardOffset` (navigation/safe-area bar)
-    // so the footer reaches its resting position when the keyboard disappears.
+    // Drive both the footer and `AndroidChatScrollView` from the same Reanimated
+    // keyboard height so the composer never detaches from the transcript tail during
+    // a send commit + dismissal, and clamp once the keyboard sinks behind `keyboardOffset`.
     const translate = useAnimatedStyle(() => ({
         transform: [{ translateY: Math.min(0, height.value + keyboardOffset) }],
     }), [keyboardOffset]);
-    const androidDriver = useAndroidFooterDriver(keyboardOffset);
-    if (androidDriver) {
-        return (
-            <androidDriver.View nativeID="chat-keyboard-footer" collapsable={false} style={androidDriver.style}>
-                {children}
-            </androidDriver.View>
-        );
-    }
+    const style = useMemo(() => [CHAT_FOOTER, translate], [translate]);
     return (
-        <Animated.View nativeID="chat-keyboard-footer" collapsable={false} style={[CHAT_FOOTER, translate]}>
+        <Animated.View nativeID="chat-keyboard-footer" collapsable={false} style={style}>
             {children}
         </Animated.View>
     );
@@ -66,12 +60,15 @@ const CHAT_FOOTER = { flexShrink: 0 } as const;
 /** Floating transcript controls ride above the keyboard with the footer. */
 export function KeyboardChatControls({ keyboardOffset = 0, children }: ChatFooterProps) {
     const { height } = useReanimatedKeyboardAnimation();
+    // Use translateY instead of animating `bottom` so Android keyboard frames never
+    // trigger a Yoga layout pass on the floating control layer during dismissal.
     const bounds = useAnimatedStyle(() => ({
-        bottom: Math.max(0, -height.value - keyboardOffset),
+        transform: [{ translateY: Math.min(0, height.value + keyboardOffset) }],
     }), [keyboardOffset]);
-    return <Animated.View pointerEvents="box-none" style={[CHAT_LAYER, bounds]}>{children}</Animated.View>;
+    const style = useMemo(() => [CHAT_LAYER, bounds], [bounds]);
+    return <Animated.View pointerEvents="box-none" style={style}>{children}</Animated.View>;
 }
-const CHAT_LAYER = { position: 'absolute', top: 0, left: 0, right: 0 } as const;
+const CHAT_LAYER = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
 
 export type OverlaySheetProps = {
     open: boolean;
