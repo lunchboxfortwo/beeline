@@ -552,7 +552,8 @@ describe('PillRow', () => {
 
             // Recycle directly to groupB targeting hidden child gb4: stays folded; no inspector opens by itself.
             act(() => { tree.update(renderCell([groupB], 'gb4')); });
-            expect(tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'pill-open')).toHaveLength(0);
+            expect(tree.root.findAll((node: any) => node.props?.testID === 'activity-inspector')).toHaveLength(0);
+            expect(tree.root.findByProps({ testID: 'run-pill' }).props['aria-expanded']).toBe(false);
             act(() => tree.unmount());
         });
 
