@@ -514,6 +514,7 @@ async function writeCornerAdvance(
                 agentId: corner.worker_agent_id,
                 sourceMessageId: source,
                 reason: 'corner_merge_conflict',
+                prNotice: { headSha: head, pullRequest: corner.lifecycle.pr?.number },
               })
             : undefined;
           result = {
@@ -572,12 +573,9 @@ async function writeCornerAdvance(
                 privatePayload: { kind: 'lifecycle' as const, authorId: SYSTEM_AUTHOR_ID, fromRoomId: cornerId,
                   text: systemText(`Failing checks on head ${head}: ${corner.lifecycle.checksSummary?.failing.length ? corner.lifecycle.checksSummary.failing.join(', ') : 'the recorded checks failed; read the current checks for details'}. Fix these recorded failures.`) } } : {}),
               reason: 'corner_check',
+              prNotice: { headSha: head, pullRequest: corner.lifecycle.pr?.number },
             });
             if (command) effects.push(`command:${effect.key}:${command.id}`);
-            if (command && !sourceId) await db.query(`UPDATE agent_commands SET review_context=jsonb_build_object(
-              'cornerId',$2::text,'headSha',$3::text,'pullRequest',$4::int,'briefRevision',
-              COALESCE((SELECT max(revision) FROM corner_brief_revisions WHERE corner_id=$2::uuid),0),'purpose','repair') WHERE id=$1`,
-              [command.id,cornerId,head,corner.lifecycle.pr?.number]);
             result = {
               ok: true,
               wake: { queued: Boolean(command), ...(command ? { agentId: command.agent_id } : {}) },
@@ -663,6 +661,7 @@ async function writeCornerAdvance(
                 sourceMessageId: null,
                 privatePayload: { kind: 'lifecycle', authorId: SYSTEM_AUTHOR_ID, fromRoomId: cornerId, text: systemText(event.reason) },
                 reason: 'corner_merge_refused',
+                prNotice: { headSha: event.headSha, pullRequest: corner.lifecycle.pr?.number },
               })
             : undefined;
           result = {

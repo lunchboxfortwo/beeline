@@ -351,6 +351,8 @@ export type AgentCommandInput = {
     parent?: CommandRow;
     /** Report evidence belongs to the reporting turn, while parent retains the return chain. */
     reportSource?: CommandRow;
+    /** PR target of an implementer's lifecycle notice at queue time. */
+    prNotice?: { headSha?: string; pullRequest?: number };
     /** Lifecycle transfer/resumption retains the chain; only agent delegation increments. */
     retainDepth?: boolean;
     /** Conversation tags retain chain depth without inheriting assignment privacy. */
@@ -710,11 +712,15 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
   const reviewSource = reviewBlock ? undefined : input.reason === 'report' ? input.reportSource ?? input.parent : input.parent;
   const selectedReview=chat.review?.agentId===input.agentId && chat.review.headSha &&
     ['corner_review_dispatch','subscribed_event','agent_tag','order','message'].includes(input.reason) ? chat.review : undefined;
-  const review = input.reason === 'corner_closed' ? null : selectedReview ? {cornerId:selectedReview.cornerId,headSha:selectedReview.headSha,
+  const review = input.prNotice ? {
+    cornerId: chat.id, ...input.prNotice,
+    headSha: chat.source?.system_event?.object?.headSha ?? input.prNotice.headSha,
+    briefRevision: chat.brief_revision ?? 0, purpose: input.reason === 'report' ? 'approval' : 'repair',
+  } : input.reason === 'corner_closed' ? null : selectedReview ? {cornerId:selectedReview.cornerId,headSha:selectedReview.headSha,
     pullRequest:selectedReview.pullRequest,briefRevision:selectedReview.briefRevision,checks:selectedReview.checks,
     ...(reviewSource?.review_context && ['order','message'].includes(input.reason)?{purpose:'repair'}:{})}
     : input.reason==='corner_review_needed' && chat.review ? {...chat.review,purpose:'repair'}
-    : reviewSource?.review_context && reviewSource.review_context.purpose !== 'repair' ? { ...reviewSource.review_context,
+    : reviewSource?.review_context && reviewSource.review_context.purpose !== 'repair' && reviewSource.review_context.purpose !== 'approval' ? { ...reviewSource.review_context,
     purpose: input.reason === 'report' ? 'verdict' : 'repair' } : null;
   const commander = opening?.authorId;
   const openingOrigin = chat.opening_root ?? chat.parent_source;

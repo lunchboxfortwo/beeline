@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, PhoneService, backfillArchivedCornerCleanup, deleteArchivedCornerBranch, GitHubHttpError, H, A, W, R, db, phone, daemon, github, githubApp, currentState, open, SHA, branchOf, reasons, inReview, approved, mergedWebhook, rootFixture, fixtureScope34, fixtureScope35, advanceCorner, createAgentCommand, SYSTEM_IDENTITY_ID, type GitHubAppClient, type CommandRow } from './test-support-corner-lifecycle.test-support.js';
+import { describe, expect, it, vi, PhoneService, backfillArchivedCornerCleanup, deleteArchivedCornerBranch, GitHubHttpError, H, A, W, R, db, phone, daemon, github, githubApp, currentState, open, SHA, branchOf, commands, reasons, inReview, approved, mergedWebhook, rootFixture, fixtureScope34, fixtureScope35, advanceCorner, createAgentCommand, SYSTEM_IDENTITY_ID, type GitHubAppClient, type CommandRow } from './test-support-corner-lifecycle.test-support.js';
 
 describe('closed corner branch cleanup (Reproduction BRANCH-CLOSE-1)', () => {
 const scope34 = fixtureScope34();
@@ -215,6 +215,10 @@ const scope35 = fixtureScope35();
       .toEqual([]);
     expect((await rootFixture.db.query(`SELECT archived_at FROM rooms WHERE id=$1`, [cornerId])).rows[0]!.archived_at).toBeNull();
     expect(rootFixture.githubApp.mergePullRequest).toHaveBeenCalledTimes(1);
+    const refusals = async () => (await commands(A, cornerId)).filter(command => command.reason === 'corner_merge_refused');
+    expect(await refusals()).toHaveLength(1);
+    await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=jsonb_set(lifecycle,'{pr,number}','8') WHERE corner_id=$1`, [cornerId]);
+    expect(await refusals()).toHaveLength(0);
     console.info('Reproduction R1: advanced main + failed combined TYPECHECK -> returned to implement, no merge, one wake');
   });
 

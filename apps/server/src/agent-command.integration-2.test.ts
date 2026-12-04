@@ -80,7 +80,7 @@ it('Reproduction CONFLICT-LIVE-1: a stored conflict never wakes; only a live-rea
 });
 
 
-it('keeps every accepted merge-conflict wake after its head moves', async () => {
+it('Reproduction stale-head-1: retires the pending conflict after its head moves', async () => {
   const headA = '1'.repeat(40), headB = '2'.repeat(40);
   const dirty = (headSha: string) =>
     JSON.stringify({
@@ -103,40 +103,44 @@ it('keeps every accepted merge-conflict wake after its head moves', async () => 
   const [staleWake] = await commands(B, C);
   expect(staleWake?.reason).toBe('corner_merge_conflict');
   expect(staleWake?.source.body).toContain(headA);
+  // A temporary gap in the lifecycle cache leaves the notice deliverable.
+  await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=lifecycle #- '{pr,headSha}' WHERE corner_id=$1`, [C]);
+  expect((await commands(B, C)).map(command => command.id)).toContain(staleWake!.id);
   // The PR head moves before the implementer claims the queued wake.
   await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1`, [C, dirty(headB)]);
   const delivered = (await commands(B, C)).filter((command) => command.reason === 'corner_merge_conflict');
   const staleState = (
     await rootFixture.db.query<{ state: string }>(`SELECT state FROM agent_commands WHERE id=$1`, [staleWake!.id])
   ).rows[0]?.state;
-  expect(delivered.map(command=>command.id)).toContain(staleWake!.id);
-  expect(staleState).toBe('pending');
-  await claim(staleWake!);
+  expect(delivered).toHaveLength(0);
+  expect(staleState).toBe('cancelled');
   await expect(conflict(headB)).resolves.toBe(true);
   const current=(await commands(B,C)).filter(command=>command.reason==='corner_merge_conflict');
-  expect(current).toHaveLength(2);
+  expect(current).toHaveLength(1);
   expect(current.some(command=>command.source.body.includes(headB))).toBe(true);
   await expect(reconcileCornerMergeBlockers(rootFixture.db)).resolves.toBe(0);
 });
 
 
-it.each(['delivery', 'claim'])('keeps an accepted failed-check wake after the head changes at %s', async boundary => {
+it.each(['delivery', 'started', 'batched'])('Reproduction stale-head-1: filters failed checks at %s', async boundary => {
   const oldHead = '1'.repeat(40), newHead = '2'.repeat(40);
   await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1`, [C,
     JSON.stringify({ checks: 'failing', pr: { number: 41, headSha: oldHead } })]);
-  const line = await systemLine(rootFixture.db, { roomId: C, authorId: H,
-    subject: { kind: 'github', name: 'GitHub' }, verb: 'found failing checks on',
+  await systemLine(rootFixture.db, { roomId: C, authorId: H,
+    subject: { kind: 'github', name: 'GitHub' }, verb: 'failed a check', kind: 'check-failed',
     object: { text: 'pull request #41', headSha: oldHead } });
-  const queued = await createAgentCommand(rootFixture.db, { roomId: C, agentId: B, sourceMessageId: line.id, reason: 'corner_check' });
-  expect(queued).toBeTruthy();
   const [stale] = await commands(B, C);
   expect(stale?.reason).toBe('corner_check');
+  const legacy = await createAgentCommand(rootFixture.db, { roomId: C, agentId: B, sourceMessageId: null, reason: 'corner_check' });
+  if (boundary === 'batched') await rootFixture.daemon.execute('startAgentTurn', {
+    roomId: C, requestId: legacy!.turn_request_id, invocationId: 'batch', batchedCommandIds: [stale!.id],
+  }, B);
+  if (boundary === 'started') await claim(stale!);
   await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1`, [C,
     JSON.stringify({ checks: 'passing', pr: { number: 41, headSha: newHead } })]);
-  if (boundary === 'delivery') expect(await commands(B,C)).toHaveLength(1);
-  await claim(stale!);
-  expect(await commands(B,C)).toHaveLength(1);
-  expect((await rootFixture.db.query('SELECT state FROM agent_commands WHERE id=$1',[queued!.id])).rows[0]?.state).toBe('pending');
+  const ids = (await commands(B, C)).map(command => command.id);
+  expect(ids).toEqual(boundary === 'delivery' ? [legacy!.id] : [stale!.id, legacy!.id]);
+  expect((await rootFixture.db.query('SELECT state FROM agent_commands WHERE id=$1',[stale!.id])).rows[0]?.state).toBe(boundary === 'delivery' ? 'cancelled' : 'pending');
 });
 
 
