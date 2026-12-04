@@ -1,6 +1,6 @@
 import { useCallback, type MutableRefObject, type Ref } from 'react';
 import { YStack } from 'tamagui';
-import { ChatKeyboardSticky } from '@/ui/grammar-chat-keyboard';
+import { KeyboardChatFooter } from '@/ui/grammar';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import {
@@ -84,6 +84,17 @@ export function BuzzChatSurface({
     );
   }
 
+  const footer = room.isArchived ? (
+    <ReadOnlyFooter inset={room.readOnlyFooterInset} testID="room-read-only"
+      variant={room.isCorner ? 'code' : 'meta'}>
+      {`${room.parentChannelId ? CORNER_TITLE : ROOM_TITLE} archived (read-only)`}
+    </ReadOnlyFooter>
+  ) : (
+    <WebComposerMeasured.Provider value={win.navigation.followTail}>
+      <ChatComposerPane composer={composer.pane} />
+    </WebComposerMeasured.Provider>
+  );
+
   return (
     <ThreadsDropdownScope>
       <BuzzCommunityShell
@@ -164,18 +175,9 @@ export function BuzzChatSurface({
                   landAtNewestMessage={win.landAtNewestMessage}
                   leadBlock={win.threadHeader.titleBlock}
                 />
-                <ChatKeyboardSticky native={composer.native} keyboardOffset={composer.keyboardOffset}>
-                  {room.isArchived ? (
-                    <ReadOnlyFooter inset={room.readOnlyFooterInset} testID="room-read-only"
-                      variant={room.isCorner ? 'code' : 'meta'}>
-                      {`${room.parentChannelId ? CORNER_TITLE : ROOM_TITLE} archived (read-only)`}
-                    </ReadOnlyFooter>
-                  ) : (
-                    <WebComposerMeasured.Provider value={win.navigation.followTail}>
-                      <ChatComposerPane composer={composer.pane} />
-                    </WebComposerMeasured.Provider>
-                  )}
-                </ChatKeyboardSticky>
+                <KeyboardChatFooter native={composer.native} keyboardOffset={composer.keyboardOffset}>
+                  {footer}
+                </KeyboardChatFooter>
             {composer.reportToast}
           </YStack>
           {room.inspectorRoomId && room.displayedDesktopWorkPaneContent ? (

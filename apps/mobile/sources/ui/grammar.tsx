@@ -18,7 +18,7 @@ import Svg, { Circle, G, Path } from 'react-native-svg';
 import type { ColorValue, TextStyle, ViewProps, ViewStyle } from 'react-native';
 import { QR_INK, QR_PAPER, SCRIM } from '@beeline/design-tokens';
 import { bodyTypeface, monoTypeface, strongTypeface } from '@/utils/typefaces';
-export { KeyboardBody, OverlaySheet, SheetFrame, SheetRow, SheetScroll, type OverlaySheetProps } from './grammar-overlay';
+export { KeyboardBody, KeyboardChatControls, KeyboardChatFooter, OverlaySheet, SheetFrame, SheetRow, SheetScroll, type OverlaySheetProps } from './grammar-overlay';
 
 /**
  * The one design grammar (build spec → "The grammar (one page)"). Six type

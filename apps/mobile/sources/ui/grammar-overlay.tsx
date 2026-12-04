@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
 import { ListItem, Separator, XStack, YStack } from 'tamagui';
@@ -26,6 +26,27 @@ export function KeyboardBody({ children }: { children?: React.ReactNode }) {
     return <Animated.View style={[KEYBOARD_BODY, pad]}>{children}</Animated.View>;
 }
 const KEYBOARD_BODY = { flex: 1 } as const;
+
+/**
+ * The chat footer rides above the keyboard on phones. `keyboardOffset` is the
+ * space under the composer that the keyboard covers. Web has no software
+ * keyboard, so the footer renders as it is.
+ */
+type ChatFooterProps = { keyboardOffset?: number; children: React.ReactNode };
+export function KeyboardChatFooter({ native, keyboardOffset = 0, children }: ChatFooterProps & { native: boolean }) {
+    if (!native) return <>{children}</>;
+    return <KeyboardStickyView offset={{ closed: 0, opened: keyboardOffset }}>{children}</KeyboardStickyView>;
+}
+
+/** Floating transcript controls ride above the keyboard with the footer. */
+export function KeyboardChatControls({ keyboardOffset = 0, children }: ChatFooterProps) {
+    return (
+        <KeyboardStickyView offset={{ closed: 0, opened: keyboardOffset }} pointerEvents="box-none" style={CHAT_LAYER}>
+            {children}
+        </KeyboardStickyView>
+    );
+}
+const CHAT_LAYER = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
 
 export type OverlaySheetProps = {
     open: boolean;
