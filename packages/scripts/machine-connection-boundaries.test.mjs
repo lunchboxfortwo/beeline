@@ -118,6 +118,19 @@ test('the sole warm countdown is pinned to AgentRunner.armIdle', () => {
   );
 });
 
+test('the member stream retry delay has one timer in the session bridge', () => {
+  const file = 'apps/body/src/session-join/bridge.ts';
+  const retry = 'function scheduleMemberStreamRetry(signal, retry) { setTimeout(retry, 3000); }';
+  assert.deepEqual(inspectMachineConnectionSource(file, retry), []);
+  for (const source of [
+    'function scheduleMemberStreamRetry() { setTimeout(retry, 3000); setTimeout(retry, 3000); }',
+    `${retry} function extra() { setTimeout(retry, 3000); }`,
+    `function outer() { ${retry} }`,
+  ])
+    assert.ok(inspectMachineConnectionSource(file, source).some((error) => error.includes('timer')));
+  assert.ok(inspectMachineConnectionSource('apps/body/src/planted.ts', retry).length);
+});
+
 test('the granted-command limit is pinned to one timer in grantCommandLimit (D3)', () => {
   const file = 'apps/body/src/grant-runner.ts';
   const limit = 'function grantCommandLimit(ms, kill) { return setTimeout(kill, ms); }';

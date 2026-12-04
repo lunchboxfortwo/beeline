@@ -58,8 +58,14 @@ function landsHelperWaitOwners(was, rule, boundaryKeys) {
 }
 
 /** Admit one machine heartbeat interval while keeping all other wait boundaries fixed. */
+const link = 'apps/body/src/live-link.ts';
+const MACHINE_HEARTBEAT_OWNERS = {
+  owners: [...HELPER_WAIT_OWNER_LANDING.after.owners, link],
+  ownerFunctions: { ...HELPER_WAIT_OWNER_LANDING.after.ownerFunctions, [link]: ['#connect'] },
+  ownerSites: 27,
+};
+
 function landsMachineHeartbeat(was, rule, boundaryKeys) {
-  const link = 'apps/body/src/live-link.ts';
   if (
     was.id !== 'helper.waits' ||
     was.total !== 0 ||
@@ -67,11 +73,27 @@ function landsMachineHeartbeat(was, rule, boundaryKeys) {
     !matchesOwners(was, HELPER_WAIT_OWNER_LANDING.after)
   )
     return false;
+  const admitted = { ...was, ...MACHINE_HEARTBEAT_OWNERS };
+  return boundaryKeys.every(
+    (key) => JSON.stringify(rule[key] ?? null) === JSON.stringify(admitted[key] ?? null),
+  );
+}
+
+/** Admit the session bridge's single retry timer after a member stream closes. */
+function landsMemberStreamRetry(was, rule, boundaryKeys) {
+  const bridge = 'apps/body/src/session-join/bridge.ts';
+  if (
+    was.id !== 'helper.waits' ||
+    was.total !== 0 ||
+    rule.total !== 0 ||
+    !matchesOwners(was, MACHINE_HEARTBEAT_OWNERS)
+  )
+    return false;
   const admitted = {
     ...was,
-    owners: [...was.owners, link],
-    ownerFunctions: { ...was.ownerFunctions, [link]: ['#connect'] },
-    ownerSites: 27,
+    owners: [...was.owners, bridge],
+    ownerFunctions: { ...was.ownerFunctions, [bridge]: ['scheduleMemberStreamRetry'] },
+    ownerSites: 28,
   };
   return boundaryKeys.every(
     (key) => JSON.stringify(rule[key] ?? null) === JSON.stringify(admitted[key] ?? null),
@@ -80,5 +102,6 @@ function landsMachineHeartbeat(was, rule, boundaryKeys) {
 
 export function landsHelperWaitOwnerChange(was, rule, boundaryKeys) {
   return landsHelperWaitOwners(was, rule, boundaryKeys) ||
-    landsMachineHeartbeat(was, rule, boundaryKeys);
+    landsMachineHeartbeat(was, rule, boundaryKeys) ||
+    landsMemberStreamRetry(was, rule, boundaryKeys);
 }

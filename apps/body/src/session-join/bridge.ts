@@ -19,9 +19,7 @@ import { preparePrivateSocketDirectory } from '../local-socket.js';
 import { bridgeOwnerKey, bridgeSocketPath } from './bridge-socket.js';
 import {
   answer,
-  ask,
   listen,
-  PeerRefusal,
   tryLock,
   watchChanges,
   type LockAttempt,
@@ -293,6 +291,11 @@ function log(dir: string, line: string): void {
   }
 }
 
+function scheduleMemberStreamRetry(signal: AbortSignal, retry: () => void): void {
+  const timer = setTimeout(retry, 3_000);
+  signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+}
+
 /** Finds each joined session's live conversation, records it, and hands over what waits. */
 export async function flush(
   dir: string,
@@ -403,46 +406,6 @@ async function serveTools(dir: string, path: string, sessionsChanged: () => void
   };
 }
 
-/** Calls a tool through the bridge; undefined when no bridge answers, so the caller goes direct. */
-export function toolViaBridge(
-  dir: string,
-  key: string,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<{ ok: boolean; data?: unknown; error?: string } | undefined> {
-  return bridgeRequest(dir, { key, name, args });
-}
-
-/** State is durable storage; its writer tells the serving bridge to read it. */
-export async function notifyBridgeSessions(dir: string): Promise<void> {
-  const answer = await bridgeRequest(dir, { type: 'sessions-changed' });
-  // Leaving the last local session can close the bridge before it answers.
-  if (!answer?.ok && readState(dir).sessions.some(hasLocalDelivery))
-    throw new Error(answer?.error ?? 'Beeline tool result is awaiting confirmation');
-}
-
-const BRIDGE_PEER = 'Beeline bridge';
-/** Connect failures: the request never reached a bridge. */
-const UNSENT = new Set(['ENOENT', 'ECONNREFUSED', 'EACCES', 'EPERM', 'ENOTSOCK']);
-
-/** One request to the bridge; it settles on the bridge's answer or the socket's explicit failure. */
-async function bridgeRequest(
-  dir: string,
-  request: object,
-): Promise<{ ok: boolean; data?: unknown; error?: string } | undefined> {
-  try {
-    return await ask<{ ok: boolean; data?: unknown; error?: string }>(
-      { socket: bridgeSocketPath(dir), peer: BRIDGE_PEER },
-      request,
-    );
-  } catch (error) {
-    if (error instanceof PeerRefusal)
-      return { ok: false, error: error.message.slice(BRIDGE_PEER.length + 2) };
-    if (UNSENT.has(String((error as NodeJS.ErrnoException).code))) return undefined;
-    return { ok: false, error: 'Beeline tool result is awaiting confirmation' };
-  }
-}
-
 /** Runs until no session is joined. One per machine user: a second exits at once. */
 export async function runBridge(dir: string, runner: Runner): Promise<void> {
   const staged = process.env.BEELINE_SESSION_BRIDGE_STAGING === '1' && Boolean(process.send);
@@ -511,8 +474,7 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
     throw error;
   });
   const sources = machineSources(dir);
-  type Stream = { fingerprint: string; controller: AbortController; recovered: boolean };
-  const streams = new Map<string, Stream>();
+  const streams = new Map<string, { fingerprint: string; controller: AbortController }>();
   const stopWatching: (() => void)[] = [];
   const stop = () => {
     if (!activated) process.exit(0);
@@ -523,11 +485,8 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
   const jobs = new Set<Promise<void>>();
-  const expected = new Set(
-    readState(dir)
-      .sessions.filter(hasLocalDelivery)
-      .map((session) => session.key),
-  );
+  const localSessions = () => readState(dir).sessions.filter(hasLocalDelivery);
+  const candidates = staged ? localSessions() : [];
   const openedKeys = new Set<string>();
   const failedStartup = (error: unknown) => {
     if (staged && !activated) {
@@ -548,29 +507,31 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
         ]),
       )
       .digest('hex');
-  const start = (joined: JoinedSession, recovered = false) => {
-    const controller = new AbortController(),
-      entry: Stream = { fingerprint: fingerprint(joined), controller, recovered };
-    streams.set(joined.key, entry);
+  const start = (joined: JoinedSession, reopening = false) => {
+    const controller = new AbortController();
+    const entry = { fingerprint: fingerprint(joined), controller };
+    const { key } = joined;
+    streams.set(key, entry);
+    const currentSession = () => localSessions().find((session) => session.key === key);
     const job = (async () => {
-      let failure: unknown = 'member stream ended before activation';
+      let failure: unknown = 'member stream ended';
       try {
-        const token = await accessToken(dir, joined.key);
-        const current = readState(dir).sessions.find((session) => session.key === joined.key);
+        const token = await accessToken(dir, key);
+        if (controller.signal.aborted) return;
+        const current = currentSession();
         if (!current) {
           failedStartup('session disappeared');
           changed();
           return;
         }
-        if (staged && !activated) entry.fingerprint = fingerprint(current);
-        if (fingerprint(current) !== entry.fingerprint) {
-          changed();
-          return;
-        }
+        const binding = fingerprint(current);
+        if (!activated) entry.fingerprint = binding;
+        else if (binding !== entry.fingerprint) return changed();
         for await (const raw of memberStream(current, token, controller.signal, () => {
-          if (staged && !activated) {
-            openedKeys.add(joined.key);
-            if ([...expected].every((key) => openedKeys.has(key))) process.send?.('ready');
+          if (reopening) log(dir, `${key}: member stream reopened`);
+          if (!activated) {
+            openedKeys.add(key);
+            if (candidates.every((session) => openedKeys.has(session.key))) process.send?.('ready');
           }
         })) {
           const frame = memberStreamFrame(raw);
@@ -584,26 +545,26 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
           await activation;
           if (controller.signal.aborted) return;
           if (staged && frame.type === 'checkpoint') {
-            const committed = readState(dir).sessions.find(
-              (session) => session.key === joined.key,
-            )?.streamCursor;
+            const committed = currentSession()?.streamCursor;
             if (committed?.epoch === frame.cursor.epoch && committed.through > frame.cursor.through)
               continue;
           }
-          const queued = await acceptMemberDelivery(dir, joined.key, runner, frame);
-          if (queued || frame.type === 'checkpoint') entry.recovered = false;
-          if (queued) await flush(dir, sources);
+          if (await acceptMemberDelivery(dir, key, runner, frame)) await flush(dir, sources);
         }
       } catch (error) {
         failure = error;
-        if (!controller.signal.aborted)
-          log(dir, `${joined.key}: ${error instanceof Error ? error.message : String(error)}`);
       }
       if (controller.signal.aborted) return;
-      // Reopen once from the durable cursor. If catch-up also fails, wait
-      // for a binding change.
-      if (!entry.recovered && (activated || !openedKeys.has(joined.key))) start(joined, true);
-      else failedStartup(failure);
+      log(dir, `${key}: ${failure instanceof Error ? failure.message : String(failure)}`);
+      // A candidate still has to prove readiness before replacing the serving bridge.
+      if (!activated && (reopening || openedKeys.has(key))) return failedStartup(failure);
+      scheduleMemberStreamRetry(controller.signal, () => {
+        const current = currentSession();
+        if (current) return start(current, true);
+        failedStartup('session disappeared');
+        streams.delete(key);
+        changed();
+      });
     })();
     jobs.add(job);
     void job.finally(() => jobs.delete(job));
@@ -625,8 +586,8 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
       );
     }
     if (staged) {
-      if (!expected.size) throw new Error('No joined sessions to activate');
-      for (const joined of readState(dir).sessions.filter(hasLocalDelivery)) start(joined);
+      if (!candidates.length) throw new Error('No joined sessions to activate');
+      for (const joined of candidates) start(joined);
       await handoff;
       // Commands embedded in delivered messages always use the retained path.
       runner = { ...runner, bundle: join(dir, 'usebeeline.mjs') };
@@ -647,7 +608,7 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
     log(dir, `bridge ${process.pid} started`);
     for (; !stopping;) {
       localDirty = false;
-      const sessions = readState(dir).sessions.filter(hasLocalDelivery);
+      const sessions = localSessions();
       if (!sessions.length) break;
       for (const [key, stream] of streams)
         if (!sessions.some((session) => session.key === key)) {
@@ -657,10 +618,8 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
       for (const joined of sessions) {
         const old = streams.get(joined.key);
         if (!old || old.fingerprint !== fingerprint(joined)) {
-          // Token rotation replaces this owner too; retain its one recovery
-          // allowance until the replacement catches up.
           old?.controller.abort();
-          start(joined, old?.recovered);
+          start(joined);
         }
       }
       await flush(dir, sources).catch((error) => log(dir, `flush: ${String(error)}`));
@@ -700,3 +659,4 @@ export async function runBridge(dir: string, runner: Runner): Promise<void> {
 }
 
 export { bridgeRunning, ensureBridge, refreshJoinedSessionBridge } from './bridge-launch.js';
+export { notifyBridgeSessions, toolViaBridge } from './bridge-socket.js';

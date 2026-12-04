@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once, EventEmitter } from 'node:events';
 import { createServer as httpServer, type ServerResponse } from 'node:http';
@@ -20,6 +20,100 @@ beforeAll(() => {
     .filter((arg: string) => !arg.startsWith('--banner:')), { stdio: 'pipe' });
 }, 30_000);
 afterAll(() => rmSync(artifacts, { recursive: true, force: true }));
+
+it('reopens the member stream after a failed reconnect, resumes Claude delivery, and stops on SIGTERM', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'bridge-reconnect-'));
+  const dir = join(home, 'beeline-sessions');
+  const claudeConfig = join(home, '.claude');
+  const socket = join(home, 'claude.sock');
+  const logPath = join(dir, 'bridge.log');
+  const messages: string[] = [];
+  const streams: ServerResponse[] = [];
+  const attempts: number[] = [];
+  const http = httpServer((request, response) => {
+    if (request.method === 'POST') {
+      request.resume();
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ result: { capabilities: { memberStreamV1: true } } }));
+      return;
+    }
+    attempts.push(performance.now());
+    if (attempts.length === 2) {
+      request.socket.destroy();
+      return;
+    }
+    streams.push(response);
+    response.setHeader('content-type', 'application/x-ndjson');
+    response.flushHeaders();
+  });
+  const receiver = createServer((peer) => {
+    let text = '';
+    peer.on('data', (chunk) => { text += chunk; });
+    peer.on('end', () => { messages.push(JSON.parse(text).message.content); });
+  });
+  let child: ChildProcess | undefined;
+  try {
+    http.listen(0, '127.0.0.1');
+    await once(http, 'listening');
+    receiver.listen(socket);
+    await once(receiver, 'listening');
+    const { port } = http.address() as { port: number };
+    const key = `claude-code:${home}`;
+    await updateState(dir, (state) => {
+      state.sessions = [{ key, agent: 'claude-code', cwd: home, name: 'Claude',
+        server: `http://127.0.0.1:${port}`, clientId: 'synthetic', accessToken: 'synthetic',
+        cursor: '0', deliveredWakes: [], sessionId: 'reconnect', pid: process.pid,
+        joinedAt: '', deliveryGeneration: 'bound-reconnect', deliveryMechanism: 'local' }];
+    });
+    mkdirSync(join(claudeConfig, 'sessions'), { recursive: true });
+    writeFileSync(join(claudeConfig, 'sessions', `${process.pid}.json`), JSON.stringify({
+      pid: process.pid, sessionId: 'reconnect', cwd: home, messagingSocketPath: socket,
+    }));
+    child = spawn(process.execPath, [good, 'session', 'bridge'], {
+      env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, 'config'),
+        XDG_STATE_HOME: home, CLAUDE_CONFIG_DIR: claudeConfig, BEELINE_SESSION_BUNDLE: good },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    const deliver = async (stream: ServerResponse, id: string) => {
+      stream.write(JSON.stringify({ v: 1, type: 'delivery', deliveryId: `wake:${id}`,
+        mentions: [], mentionCursor: '0', wakes: [{ id, address: 'synthetic-room',
+          reason: 'supervision', text: id, createdAt: new Date().toISOString() }] }) + '\n');
+      await vi.waitFor(() => expect(messages.some((message) => message.includes(id))).toBe(true));
+    };
+    await vi.waitFor(() => expect(streams).toHaveLength(1), { timeout: 3_000 });
+    await deliver(streams[0]!, 'before-drop');
+    const droppedAt = performance.now();
+    streams[0]!.destroy();
+    await vi.waitFor(() => expect(streams).toHaveLength(2), { timeout: 10_000 });
+    expect(attempts).toHaveLength(3);
+    expect(attempts[1]! - droppedAt).toBeGreaterThanOrEqual(2_500);
+    expect(attempts[2]! - attempts[1]!).toBeGreaterThanOrEqual(2_500);
+    expect(streams[1]!.destroyed).toBe(false);
+    const log = () => readFileSync(logPath, 'utf8');
+    await deliver(streams[1]!, 'after-reconnect');
+    expect(log()).toContain(`${key}: fetch failed`);
+    expect(log().split(`${key}: member stream reopened`)).toHaveLength(2);
+
+    streams[1]!.destroy();
+    await vi.waitFor(() => expect(log().split(`${key}: terminated`)).toHaveLength(3));
+    const exit = once(child, 'exit', { signal: AbortSignal.timeout(2_000) });
+    child.kill('SIGTERM');
+    expect(await exit).toEqual([0, null]);
+    expect(attempts).toHaveLength(3);
+    expect(log()).toContain('stopped: handoff or shutdown');
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exit = once(child, 'exit');
+      child.kill('SIGKILL');
+      await exit;
+    }
+    for (const stream of streams) stream.destroy();
+    http.closeAllConnections();
+    await new Promise<void>((done) => http.close(() => done()));
+    await new Promise<void>((done) => receiver.close(() => done()));
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 20_000);
 
 const cases = [
   { dead: false, bad: false, hook: false }, { dead: false, bad: true, hook: false },
