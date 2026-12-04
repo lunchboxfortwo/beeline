@@ -221,27 +221,23 @@ export function useChatWindowOwner({
   chronologicalMessagesRef.current = visibleMessages;
 
   const knownAgents = useStable(useMemo(() => knownAgentPubkeysFor(roster.agentByPubkey), [roster.agentByPubkey]), sameStringSet);
-  // The oldest loaded row is a page seam. When an older page lands above it,
-  // it keeps the day caption, byline and reply reference it was first shown
-  // with, so its height does not change and the text the reader is on stays put.
-  const seamRows = useMemo(() => new Set<string>(), [decodedId]);
-  const pageSeams = useMemo(() => {
-    const oldest = visibleMessages[0];
-    if (oldest && store.status !== 'complete') seamRows.add(oldest.id);
-    return seamRows;
-  }, [seamRows, visibleMessages, store.status]);
   const continuedAttributionIds = useStable(
-    useMemo(() => new Set([...continuedSpeakerIds(visibleMessages.map((m) => ({
+    useMemo(() => new Set(continuedSpeakerIds(visibleMessages.map((m) => ({
       id: m.id, speaker: ledgerSpeakerKey(m, knownAgents),
       isMachine: m.isAgentActivity, hasReplyReference: Boolean(m.replyToId),
-    })))].filter(id => !pageSeams.has(id))), [knownAgents, visibleMessages, pageSeams]),
+    })))), [knownAgents, visibleMessages]),
     sameStringSet,
   );
+  // An agent reply first shown at a page seam keeps its reference when the
+  // previous page arrives. Dropping the line then would move the reading row.
+  const seamReplies = useMemo(() => new Set<string>(), [decodedId]);
   const rawIndexes = useMemo(() => {
     const indexes = buildMessageIndexes(combinedMessages, visibleMessages);
-    for (const id of pageSeams) indexes.preceding.delete(id);
+    const first = visibleMessages.find(row => !row.isAgentActivity && !row.isAgentDraft && !row.isAgentLiveTurn);
+    if (first?.replyToId && !indexes.preceding.has(first.id) && store.status !== 'complete') seamReplies.add(first.id);
+    for (const id of seamReplies) indexes.preceding.delete(id);
     return indexes;
-  }, [combinedMessages, visibleMessages, pageSeams]);
+  }, [combinedMessages, visibleMessages, seamReplies, store.status]);
   const visibleMessageById = rawIndexes.byId;
   const answerByMessageId = rawIndexes.answers;
   const immediatelyPrecedingVisibleMessageById = rawIndexes.preceding;

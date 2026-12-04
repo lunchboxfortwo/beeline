@@ -704,27 +704,3 @@ it('attaches preceding message to a projected active-turn stream row in useChatW
     act(() => tree.unmount());
   }
 });
-
-it('keeps the byline and day caption of the oldest row when an older page lands above it', async () => {
-  const said = (index: number) => msg(index, { pubkey: 'crayon', isAgentAuthor: true });
-  fixture.storeOverrides = { status: 'idle' };
-  let win!: ReturnType<typeof useChatWindowOwner>;
-  function Harness({ rows }: { rows: ChatDisplayMessage[] }) {
-    fixture.rows = rows;
-    win = useChatWindowOwner({ room: makeRoom('seam-room'), bindingsRef: React.useRef({} as any) });
-    return null;
-  }
-  let tree: any;
-  await act(async () => { tree = create(<Harness rows={[said(5), said(6)]} />); });
-  try {
-    expect(win.continuedAttributionIds.has('msg-6')).toBe(true);
-    expect(win.continuedAttributionIds.has('msg-5')).toBe(false);
-    await act(async () => tree.update(<Harness rows={[said(4), said(5), said(6)]} />));
-    // The older page continues the same speaker on the same day, yet the row
-    // the reader was on keeps its height.
-    expect(win.continuedAttributionIds.has('msg-5')).toBe(false);
-    expect(win.immediatelyPrecedingVisibleMessageById.has('msg-5')).toBe(false);
-    expect(win.continuedAttributionIds.has('msg-6')).toBe(true);
-    expect(win.immediatelyPrecedingVisibleMessageById.get('msg-6')?.id).toBe('msg-5');
-  } finally { await act(async () => tree.unmount()); }
-});
