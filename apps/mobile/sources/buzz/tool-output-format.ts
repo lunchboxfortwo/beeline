@@ -1,14 +1,13 @@
 import type { ActivityResultBlock } from '@beeline/api-contract/phone';
 import {
-  formatMessageTarget,
   humanizeAppName,
-  parseAgentAddress,
   sanitizeIdsInText,
   type ToolIdentityLookup,
 } from './tool-identity-lookup';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
 import { emptyCaptureOptions, withCaptureGap } from './tool-capture-gaps';
 import { extractJsonProseBlock, jsonToSheetBlock } from './tool-output-json';
+import { formatSentMessage, hasSavedMessageDelivery } from './tool-output-message';
 import {
   parseCodeReadBlock,
   parseUnifiedDiffFile,
@@ -160,9 +159,8 @@ export type ToolSheetPresentation = {
   body: ToolSheetBody;
   /** Ordered Zone 1 universal ACP result blocks. */
   blocks: ToolSheetBody[];
-  /** True when Zone 1 already shows raw mono text verbatim, so Zone 2 must not duplicate it. */
-  zone1ShowsMonoVerbatim?: boolean;
   rawLabel: string;
+  rawOutput?: string;
   copyLabel: string;
   rawText?: string;
   canCopy: boolean;
@@ -190,6 +188,20 @@ function buildCopyLabel(opts: {
   if (opts.sanitized) return 'Copy sanitized';
   if (opts.isJson) return 'Copy JSON';
   return 'Copy';
+}
+
+function undisplayedBlockOutput(rawSource: string, savedBlocks: readonly string[], shown: ReadonlySet<string>): string | undefined {
+  const normalizedBlocks = savedBlocks.map(text => cleanToolOutputText(text).trim());
+  const normalizedRaw = cleanToolOutputText(rawSource).trim();
+  const output = new Map<string, string>();
+  if (normalizedRaw && !shown.has(normalizedRaw) && normalizedRaw !== normalizedBlocks.join('\n\n')) {
+    output.set(normalizedRaw, rawSource.trim());
+  }
+  for (const [index, text] of savedBlocks.entries()) {
+    const normalized = normalizedBlocks[index]!;
+    if (normalized && !shown.has(normalized) && !output.has(normalized)) output.set(normalized, text);
+  }
+  return [...output.values()].join('\n\n') || undefined;
 }
 
 export type ToolSheetCommand = string | { grantedCommand: string };
@@ -302,6 +314,10 @@ export function buildToolSheetPresentation(params: {
     };
   }
 
+  const savedBlockText = (params.blocks ?? []).flatMap(block =>
+    (block.kind === 'text' || block.kind === 'json') && block.text.trim() ? [block.text.trim()] : [],
+  );
+  const savedOutput = rawSource.trim() || savedBlockText.join('\n\n') || undefined;
   const rawSections: string[] = [];
   if (command?.trim()) rawSections.push(command.trim());
   if (params.input?.trim()) {
@@ -312,9 +328,7 @@ export function buildToolSheetPresentation(params: {
     }
   }
   if (cleanedRaw.trim()) rawSections.push(cleanedRaw.trim());
-  else for (const block of params.blocks ?? []) {
-    if ((block.kind === 'text' || block.kind === 'json') && block.text.trim()) rawSections.push(block.text.trim());
-  }
+  else rawSections.push(...savedBlockText);
   const rawText = rawSections.join('\n\n') || undefined;
 
   const finalize = (opts: {
@@ -322,7 +336,8 @@ export function buildToolSheetPresentation(params: {
     badge?: 'Bounded' | 'Truncated';
     rawLabel: string;
     rawTextOverride?: string;
-    zone1ShowsMonoVerbatim?: boolean;
+    rawOutput?: string;
+    sourceShown?: boolean;
     silentCommandOnly?: boolean;
     isJson?: boolean;
     isDiffBounded?: boolean;
@@ -381,8 +396,8 @@ export function buildToolSheetPresentation(params: {
       ...(outputNote ? { outputNote } : {}),
       body: blocks[0]!,
       blocks,
-      ...(opts.zone1ShowsMonoVerbatim ? { zone1ShowsMonoVerbatim: true } : {}),
       rawLabel: opts.rawLabel,
+      rawOutput: opts.rawOutput ?? (opts.sourceShown ? undefined : savedOutput),
       copyLabel: buildCopyLabel({
         boundedOrTruncated: isBoundedOrTruncated,
         sanitized: params.sanitized,
@@ -394,41 +409,13 @@ export function buildToolSheetPresentation(params: {
     };
   };
 
-  // Sent message card
-  if (
-    typeof inputObj?.text === 'string' &&
-    inputObj.text.trim() &&
-    (typeof inputObj.address === 'string' ||
-      typeof inputObj.recipient === 'string' ||
-      typeof inputObj.type === 'string' ||
-      /^sent\b|^replied\b|^message\b/i.test(title))
-  ) {
-    const rawTarget =
-      (typeof inputObj.address === 'string' ? inputObj.address : undefined) ??
-      (typeof inputObj.recipient === 'string' ? inputObj.recipient : undefined);
-    const room =
-      (typeof inputObj.roomId === 'string' ? inputObj.roomId : undefined) ??
-      (typeof inputObj.room === 'string' ? inputObj.room : undefined);
-    const formatted = formatMessageTarget(rawTarget, room, params.lookup);
-    const parsedAddr = parseAgentAddress(rawTarget, params.lookup);
-    const receiverName = parsedAddr.agentDisplay ?? formatted.agent?.replace(/^@/, '');
-    const fromTo =
-      params.lookup?.speakerName && receiverName
-        ? `${params.lookup.speakerName} to ${receiverName}`
-        : receiverName
-          ? `To ${formatted.agent ?? receiverName}`
-          : undefined;
-    const msgType = typeof inputObj.type === 'string' ? inputObj.type.toLowerCase() : '';
-    const tag =
-      msgType === 'reply'
-        ? 'Reply'
-        : msgType === 'blocked'
-          ? 'Blocker'
-          : undefined;
-    const messageTitle = formatted.agent ? `Sent message to ${formatted.agent}` : 'Sent message';
+  const message = formatSentMessage(inputObj, title, params.lookup);
+  if (message) {
+    const messageStatus = shownReceipt ?? (params.outcome === 'success' &&
+      hasSavedMessageDelivery([cleanedSource, ...savedBlockText]) ? 'Sent' : undefined);
     return finalize({
-      titleOverride: messageTitle,
-      blocks: [{ kind: 'sent-message', fromTo, tag, status: params.outcome === 'success' ? 'Sent' : undefined, text: inputObj.text.trim() }],
+      titleOverride: message.title,
+      blocks: [{ ...message.block, status: messageStatus === subtitle ? undefined : messageStatus }],
       rawLabel: 'Raw JSON',
       isJson: true,
     });
@@ -437,6 +424,7 @@ export function buildToolSheetPresentation(params: {
   // Universal ordered ACP blocks[]
   if (params.blocks && params.blocks.length > 0) {
     const rendered: ToolSheetBody[] = [];
+    const shownBlockText = new Set([command?.trim() ?? '', params.input?.trim() ?? '']);
     let anyJson = false;
     let anyTruncated = Boolean(params.outputTruncated);
     let anyBounded = Boolean(params.omittedCount);
@@ -484,6 +472,7 @@ export function buildToolSheetPresentation(params: {
             }
           }
         }
+        if (rendered.at(-1)?.kind !== 'prose') shownBlockText.add(cleaned);
       } else if (block.kind === 'json') {
         anyJson = true;
         if (block.truncated) anyTruncated = true;
@@ -504,8 +493,10 @@ export function buildToolSheetPresentation(params: {
           );
         } else {
           rendered.push({ kind: 'mono', text: block.text, ...(block.truncated ? { truncated: true } : {}) });
+          shownBlockText.add(cleanToolOutputText(block.text).trim());
         }
       } else if (block.kind === 'diff') {
+        shownBlockText.add(cleanToolOutputText(block.diff).trim());
         if (block.truncated) anyDiffTruncated = true;
         rendered.push({
           kind: 'diff',
@@ -555,12 +546,14 @@ export function buildToolSheetPresentation(params: {
       const onlyMatches = rendered.length === 1 && rendered[0]!.kind === 'matches';
       const onlyDiff = rendered.length === 1 && rendered[0]!.kind === 'diff';
       const badge = anyBounded ? 'Bounded' : anyTruncated ? 'Truncated' : undefined;
+      const rawOutput = undisplayedBlockOutput(rawSource, savedBlockText, shownBlockText);
       return finalize({
         blocks: rendered,
         badge,
         isDiffBounded: anyDiffTruncated,
         isJson: anyJson && !command,
-        zone1ShowsMonoVerbatim: onlyMono || Boolean(onlyCode) || onlyMatches || onlyDiff,
+        sourceShown: true,
+        rawOutput,
         ...(onlyCode
           ? {
               titleOverride: onlyCode.filename,
@@ -568,7 +561,7 @@ export function buildToolSheetPresentation(params: {
               rawTextOverride: onlyCode.copyText,
             }
           : {}),
-        rawLabel: onlyCode || onlyMatches || onlyDiff || (onlyMono && command?.trim())
+        rawLabel: !rawOutput && (onlyCode || onlyMatches || onlyDiff || (onlyMono && command?.trim()))
           ? 'Arguments'
           : anyJson
             ? command?.trim()
@@ -604,7 +597,7 @@ export function buildToolSheetPresentation(params: {
       blocks: [{ kind: 'diff', files: diffFiles, ...(anyDiffTruncated ? { truncated: true } : {}) }],
       isDiffBounded: anyDiffTruncated,
       rawLabel: 'Arguments',
-      zone1ShowsMonoVerbatim: !cleanedSource.trim() || cleanedSource.trim() === rawDiff ||
+      sourceShown: !cleanedSource.trim() || cleanedSource.trim() === rawDiff ||
         params.files?.some(file => file.diff && cleanToolOutputText(file.diff).trim() === cleanedSource.trim()),
       rawTextOverride: rawText || rawDiff,
     });
@@ -627,7 +620,7 @@ export function buildToolSheetPresentation(params: {
         },
       ],
       isDiffBounded: diffTruncated,
-      zone1ShowsMonoVerbatim: true,
+      sourceShown: true,
       rawLabel: 'Arguments',
     });
   }
@@ -711,7 +704,7 @@ export function buildToolSheetPresentation(params: {
             heading: 'Exit 0 · no output',
           },
         ],
-        zone1ShowsMonoVerbatim: summaryAddsDetail,
+        sourceShown: summaryAddsDetail,
         silentCommandOnly: true,
         rawLabel: 'Arguments',
       });
@@ -719,7 +712,7 @@ export function buildToolSheetPresentation(params: {
     if (summaryAddsDetail) {
       return finalize({
         blocks: [{ kind: 'caption', text: shownSummary! }],
-        zone1ShowsMonoVerbatim: true,
+        sourceShown: true,
         silentCommandOnly: Boolean(command?.trim() && !params.input?.trim()),
         rawLabel: 'Arguments',
         rawTextOverride: rawText || shownSummary,
@@ -754,7 +747,7 @@ export function buildToolSheetPresentation(params: {
           ...(params.outputTruncated ? { truncated: true } : {}),
         },
       ],
-      zone1ShowsMonoVerbatim: true,
+      sourceShown: true,
       rawLabel: 'Arguments',
     });
   }
@@ -776,7 +769,7 @@ export function buildToolSheetPresentation(params: {
       subtitleOverride: formatCodeRangeSubtitle(codeBlock) ?? subtitle,
       blocks: [codeBlock],
       badge: codeBlock.truncated ? 'Bounded' : undefined,
-      zone1ShowsMonoVerbatim: true,
+      sourceShown: true,
       rawLabel: 'Arguments',
       rawTextOverride: codeBlock.copyText,
     });
@@ -813,7 +806,7 @@ export function buildToolSheetPresentation(params: {
       },
     ],
     badge: isTruncatedText ? 'Bounded' : undefined,
-    zone1ShowsMonoVerbatim: true,
+    sourceShown: true,
     rawLabel: 'Arguments',
   });
 }

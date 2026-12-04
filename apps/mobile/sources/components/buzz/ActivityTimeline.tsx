@@ -28,7 +28,8 @@ import { StreamingProse } from './StreamingProse';
 import { LedgerDisclosure, LedgerLogGroup } from './LedgerDisclosure';
 import { TranscriptNavigationRow } from './IndexRow';
 import { displayFilePath } from '@/buzz/tool-display-paths';
-import { formatProseLinkLabel } from '@/buzz/tool-output-parsers';
+import { formatProseLinkLabel, parseInputObject } from '@/buzz/tool-output-parsers';
+import { formatSentMessage } from '@/buzz/tool-output-message';
 
 type ActivityTimelineProps = {
   active?: boolean;
@@ -258,7 +259,7 @@ function InspectorGroupRow({ verb, detail, machine, divider, onPress, testID }: 
   </TranscriptNavigationRow>;
 }
 
-function inspectorStepTitle(line: ToolLedgerLine): string {
+function inspectorStepTitle(line: ToolLedgerLine, lookup?: ToolIdentityLookup): string {
   const { files } = line;
   const path = files?.[0]?.path;
   if (path && (line.verb === 'read' || line.fileChange)) {
@@ -267,7 +268,10 @@ function inspectorStepTitle(line: ToolLedgerLine): string {
     return filename + (extra ? ` (+${extra})` : '');
   }
   const label = (!line.outputHidden ? line.sheet?.grantedCommand : undefined) ?? line.sheet?.title ?? line.command ?? line.label;
-  if (line.receipt && label.toLowerCase().includes(line.receipt.toLowerCase())) return line.receipt;
+  if (line.receipt && label.toLowerCase().includes(line.receipt.toLowerCase())) {
+    const message = !line.outputHidden ? formatSentMessage(parseInputObject(line.input), label, lookup) : undefined;
+    return message?.title ?? line.receipt;
+  }
   if (line.plan) return line.label.replace(/^plan\b/, 'Plan');
   if (line.verb === 'fetched') {
     return label.replace(/^Fetched\s+/i, '').replace(/https?:\/\/\S+/i, url => formatProseLinkLabel(url));
@@ -356,7 +360,7 @@ function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdent
   return <ToolOutputBody embedded {...line} command={grantedCommand ? { grantedCommand } : line.command}
     detail={line.detail} lookup={lookup}
     subtitle={line.outcome === 'failure' ? line.reason : line.requester}
-    title={inspectorStepTitle(line)} error={ref ? error : null} onClose={onClose} />;
+    title={inspectorStepTitle(line, lookup)} error={ref ? error : null} onClose={onClose} />;
 }
 
 function ToolRunGroupRow({ run, lookup, activeLine }: {
@@ -415,7 +419,7 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
   const owner = /^[a-f0-9]{64}:/i.test(run.id) ? run.id : rowId ?? run.id;
   const buildInspector = React.useCallback(() => {
     const leaf = (line: ToolLedgerLine): InspectorItem => ({
-      id: line.id, label: inspectorStepTitle(line),
+      id: line.id, label: inspectorStepTitle(line, lookup),
       row: (open, divider) => <ToolLedgerLineRow line={line} divider={divider} onPress={line.inspectable ? open : undefined}
         testID={`tool-ledger-line-${line.id}`} />,
       body: <StepOutput step={line} lookup={lookup} />,

@@ -324,7 +324,8 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(secret.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
   });
 
-  it('renders ordered mixed ACP blocks (caption + unavailable media receipt + structured JSON) and copies the existing text and JSON', async () => {
+  it.each([false, true])('Reproduction R2: discloses saved JSON and copies ACP blocks (mixed: %s)', async (mixed) => {
+    const json = JSON.stringify({ status: 'confirmed', domain: 'whitejade.xyz', total: '$29.00' });
     const renderer = render(
       <ToolOutputSheet
         visible
@@ -332,24 +333,56 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         title="Squire · Capture checkout state for long wrapping subject verification"
         detail={undefined}
         blocks={[
-          { kind: 'text', text: 'Captured billing confirmation after Stripe Link redirect.' },
-          { kind: 'media', mediaKind: 'image', mimeType: 'image/png', sizeBytes: 145_408, available: false },
-          { kind: 'json', text: JSON.stringify({ status: 'confirmed', domain: 'whitejade.xyz', total: '$29.00' }) },
+          ...(mixed ? [
+            { kind: 'text', text: 'Captured billing confirmation after Stripe Link redirect.' },
+            { kind: 'media', mediaKind: 'image', mimeType: 'image/png', sizeBytes: 145_408, available: false },
+          ] as const : []),
+          { kind: 'json', text: json },
         ]}
       />,
     );
-    expect(renderer.root.findByProps({ testID: 'tool-output-caption-0' })).toBeTruthy();
-    expect(renderer.root.findByProps({ testID: 'tool-output-media-1' })).toBeTruthy();
     expect(renderer.root.findByProps({ testID: 'tool-output-kv-card' })).toBeTruthy();
     const text = treeText(renderer);
-    expect(text).toContain('Image · image/png · 142 KB');
-    expect(text).toContain('Image · image/png · 142 KB · not saved');
+    if (mixed) {
+      expect(renderer.root.findByProps({ testID: 'tool-output-caption-0' })).toBeTruthy();
+      expect(renderer.root.findByProps({ testID: 'tool-output-media-1' })).toBeTruthy();
+      expect(text).toContain('Image · image/png · 142 KB · not saved');
+    }
     expect(text).toContain('whitejade.xyz');
+    const toggle = renderer.root.findByProps({ testID: 'tool-output-raw-toggle' });
+    expect(toggle.props.accessibilityLabel).toContain('Raw JSON');
+    act(() => toggle.props.onPress());
+    const raw = renderer.root.findByProps({ testID: 'tool-output-raw-output' }).findAllByType('Text');
+    expect(raw.map((node: any) => node.props.children)).toContain(json);
     await act(async () => {
       await renderer.root.findByProps({ testID: 'tool-output-copy' }).props.onPress();
     });
-    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(expect.stringContaining('Captured billing confirmation'));
+    if (mixed) expect(Clipboard.setStringAsync).toHaveBeenCalledWith(expect.stringContaining('Captured billing confirmation'));
     expect(Clipboard.setStringAsync).toHaveBeenCalledWith(expect.stringContaining('"status":"confirmed"'));
+  });
+
+  it.each([
+    { kind: 'diff', path: 'src/example.ts', diff: '@@ -1 +1 @@\n-before();\n+after();' },
+    { kind: 'text', text: 'src/example.ts:1:after();\nsrc/other.ts:2:after();' },
+  ] as const)('Reproduction R2: keeps separate output for a saved $kind block', (block) => {
+    const sheet = (rawOutput: string) => <ToolOutputSheet visible onClose={vi.fn()} title="Checked example.ts"
+      detail={undefined} rawOutput={rawOutput} blocks={[block]} />;
+    const renderer = render(sheet(block.kind === 'diff' ? block.diff : block.text));
+    expect(renderer.root.findByProps({ testID: block.kind === 'diff' ? 'tool-output-diff' : 'tool-output-matches' })).toBeTruthy();
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
+    act(() => renderer.update(sheet('Stored tool metadata')));
+    act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+    expect(renderer.root.findByProps({ testID: 'tool-output-raw-output' }).findAllByType('Text')
+      .map((node: any) => node.props.children)).toContain('Stored tool metadata');
+  });
+
+  it('Reproduction R2: keeps JSON from blocks alongside distinct saved output', () => {
+    const json = '{"name":"Nightly check"}';
+    const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Listed checks"
+      detail="Saved check metadata" blocks={[{ kind: 'json', text: json }]} />);
+    act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+    expect(renderer.root.findByProps({ testID: 'tool-output-raw-output' }).findAllByType('Text')
+      .map((node: any) => node.props.children)).toContain(`Saved check metadata\n\n${json}`);
   });
 
   it('renders signalled bounded terminal excerpt without duplicating raw mono in Zone 2 and labels Copy excerpt', () => {
@@ -551,9 +584,10 @@ describe('ToolOutputSheet (v3 result-first)', () => {
       '424:   const fetched = toolPageLines(page, lookup);',
       '425:   setLoaded((previous) => [...previous, ...fetched]);',
       '426:   setCursor(page.next);',
-      '427:   if (!page.next) setRemoteIndex((index) => index + 1);',
-      '428: })',
-      '429: .catch(() => setFailed(true))',
+      '[… omitted …]',
+      '437:   if (!page.next) setRemoteIndex((index) => index + 1);',
+      '438: })',
+      '439: .catch(() => setFailed(true))',
     ].join('\n');
 
     const renderer = render(
@@ -585,6 +619,10 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     // Two Inks tokens + non-selectable tabular gutter numbers.
     const codeWell = renderer.root.findByProps({ testID: 'tool-output-code' });
     const texts = codeWell.findAllByType('Text');
+    const omission = texts.findIndex((node: any) => node.props.children === '[… omitted …]');
+    expect(omission).toBeGreaterThan(texts.findIndex((node: any) => node.props.children === '426'));
+    expect(omission).toBeLessThan(texts.findIndex((node: any) => node.props.children === '437'));
+    expect(texts[omission].props.color).toBe('secondary');
     expect(texts.some((n: any) => n.props.color === 'syntaxName' && n.props.children === 'const')).toBe(true);
     expect(texts.some((n: any) => n.props.color === 'syntaxValue' && n.props.children === 'true')).toBe(true);
     expect(texts.some((n: any) => n.props.color === 'syntaxStructure' && n.props.children === '=')).toBe(true);
@@ -604,6 +642,7 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(Clipboard.setStringAsync).toHaveBeenCalledTimes(1);
     const copiedText = vi.mocked(Clipboard.setStringAsync).mock.calls[0]![0];
     expect(copiedText).not.toMatch(/^\d+:/m);
+    expect(copiedText).not.toContain('[… omitted …]');
     expect(copiedText).toContain('  const fetched = toolPageLines(page, lookup);');
 
     // Arguments contain only extra inputs.
@@ -650,6 +689,7 @@ describe('ToolOutputSheet (v3 result-first)', () => {
           extLabel: 'tsx',
           lines: [
             { line: 424, indent: 2, content: 'const a = 1;', raw: '  const a = 1;' },
+            { line: null, indent: 0, content: '[… omitted …]', raw: '[… omitted …]' },
             { line: 425, indent: 2, content: 'const b = 2;', raw: '  const b = 2;' },
           ],
           rangeStart: 420,
@@ -674,6 +714,10 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     act(() => reader.root.findByProps({ testID: 'code-reader-wrap-toggle' }).props.onPress());
     expect(reader.root.findByProps({ testID: 'code-well-gutter' })).toBeTruthy();
     expect(reader.root.findByProps({ testID: 'code-well-scroll-x' })).toBeTruthy();
+    expect(reader.root.findByProps({ testID: 'code-well-gutter' }).findAllByType('Text')
+      .map((node: any) => node.props.children)).toEqual(['424', null, '425']);
+    expect(reader.root.findByProps({ testID: 'code-well-scroll-x' }).findAllByType('Text')
+      .some((node: any) => node.props.children === '[… omitted …]' && node.props.color === 'secondary')).toBe(true);
 
     // Copy clean source.
     await act(async () => {

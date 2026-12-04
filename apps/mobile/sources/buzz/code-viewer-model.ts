@@ -7,7 +7,8 @@ export const MAX_HIGHLIGHTED_CODE_CHARS = 20_000;
 const MAX_INTRALINE_RUN = 8;
 
 export type CodeViewerLine = {
-  line: number;
+  /** A saved omission marker has no source line number. */
+  line: number | null;
   /** Leading spaces after normalizing common excess indentation (tabs = 2 spaces). */
   indent: number;
   /** Line content without leading whitespace (rendered inside CodeLineSlot). */
@@ -181,17 +182,18 @@ function measureLeadingSpaces(text: string): number {
   return spaces;
 }
 
-function normalizeIndentedLines<T extends { raw: string }>(
-  items: readonly T[],
-): Array<T & { indent: number; content: string }> {
+type ReadLine = Pick<CodeViewerLine, 'line' | 'raw'>;
+
+function normalizeIndentedLines(items: readonly ReadLine[]): CodeViewerLine[] {
   let minIndent = Number.POSITIVE_INFINITY;
   for (const item of items) {
-    if (item.raw.trim().length === 0) continue;
+    if (item.line === null || item.raw.trim().length === 0) continue;
     const lead = measureLeadingSpaces(item.raw);
     if (lead < minIndent) minIndent = lead;
   }
   const common = Number.isFinite(minIndent) ? minIndent : 0;
   return items.map((item) => {
+    if (item.line === null) return { ...item, indent: 0, content: item.raw };
     if (item.raw.trim().length === 0) {
       return { ...item, indent: 0, content: '' };
     }
@@ -205,7 +207,7 @@ function normalizeIndentedLines<T extends { raw: string }>(
 }
 
 function parseNumberedLines(raw: string): {
-  lines: Array<{ line: number; raw: string }>;
+  lines: ReadLine[];
   headerRange?: { start: number; end: number; total?: number };
   truncated: boolean;
 } | undefined {
@@ -241,7 +243,7 @@ function parseNumberedLines(raw: string): {
   const slice = rawLines.slice(startIndex, endIndex);
   if (slice.length === 0) return undefined;
 
-  const parsed: Array<{ line: number; raw: string }> = [];
+  const parsed: ReadLine[] = [];
   let prevLine = 0;
   let truncated = false;
 
@@ -249,6 +251,7 @@ function parseNumberedLines(raw: string): {
     const trimmed = line.trim();
     if (trimmed === '[… omitted …]') {
       truncated = true;
+      parsed.push({ line: null, raw: trimmed });
       continue;
     }
     if (TIMESTAMP_PREFIX.test(line)) return undefined;
@@ -261,7 +264,7 @@ function parseNumberedLines(raw: string): {
     parsed.push({ line: lineNum, raw: match[2] ?? '' });
   }
 
-  if (parsed.length === 0) return undefined;
+  if (prevLine === 0) return undefined;
   return { lines: parsed, headerRange, truncated };
 }
 
@@ -341,14 +344,15 @@ export function parseCodeReadBlock(params: {
   const hasExplicitFileContext = Boolean(readFile || titleHint.isReadTitle || inputPath);
 
   if (!numbered && !hasExplicitFileContext) return undefined;
-  if (numbered && numbered.lines.length < 2 && !hasExplicitFileContext) return undefined;
+  const numberedSources = numbered?.lines.filter(line => line.line !== null);
+  if (numberedSources && numberedSources.length < 2 && !hasExplicitFileContext) return undefined;
 
   const rawPath = readFile?.path ?? inputPath ?? titleHint.path;
   const meta = extractPathMeta(rawPath);
   const { language, extLabel } = inferCodeLanguage(meta.path ?? meta.filename);
   const inputRange = extractInputRange(params.inputObj);
 
-  let rawLineEntries: Array<{ line: number; raw: string }>;
+  let rawLineEntries: ReadLine[];
   let truncated = Boolean(params.truncated);
   let totalLines: number | undefined;
   let rangeStart: number | undefined;
@@ -363,13 +367,13 @@ export function parseCodeReadBlock(params: {
       inputRange.start ??
       titleHint.start ??
       numbered.headerRange?.start ??
-      rawLineEntries[0]?.line;
+      numberedSources?.[0]?.line ?? undefined;
     rangeEnd =
       readFile?.endLine ??
       inputRange.end ??
       titleHint.end ??
       numbered.headerRange?.end ??
-      rawLineEntries.at(-1)?.line;
+      numberedSources?.at(-1)?.line ?? undefined;
   } else {
     const start = readFile?.line ?? inputRange.start ?? titleHint.start ?? 1;
     const normalized = params.cleanedSource.replace(/\r\n?/g, '\n');
@@ -384,16 +388,17 @@ export function parseCodeReadBlock(params: {
       readFile?.endLine ??
       inputRange.end ??
       titleHint.end ??
-      rawLineEntries.at(-1)?.line;
+      rawLineEntries.at(-1)?.line ?? undefined;
   }
 
   const lines: CodeViewerLine[] = normalizeIndentedLines(rawLineEntries);
-  const copyText = lines.map((l) => l.raw).join('\n');
+  const sourceLines = numberedSources ?? rawLineEntries;
+  const copyText = sourceLines.map((l) => l.raw).join('\n');
   const byteSize = fenceByteLength(copyText);
   const reportedCount =
-    rangeStart && rangeEnd && rangeEnd >= rangeStart && rangeEnd - rangeStart + 1 >= lines.length
+    rangeStart && rangeEnd && rangeEnd >= rangeStart && rangeEnd - rangeStart + 1 >= sourceLines.length
       ? rangeEnd - rangeStart + 1
-      : lines.length;
+      : sourceLines.length;
   const inscription = `${extLabel} · ${reportedCount} ${reportedCount === 1 ? 'line' : 'lines'} · ${formatCodeByteSize(byteSize)}`;
 
   return {

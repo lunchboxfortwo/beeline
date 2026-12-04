@@ -127,18 +127,18 @@ export function ToolCodeWell({
   const { width: windowWidth, fontScale = 1 } = useWindowDimensions();
   const [wellWidth, setWellWidth] = useState(0);
   const isNative = typeof document === 'undefined';
-  const maxLine = block.lines.at(-1)?.line ?? 1;
+  const maxLine = block.lines.reduce((last, line) => line.line ?? last, 1);
   const gutterWidth = codeGutterWidth(maxLine);
   const slotWidth = Math.max(160, (wellWidth > 0 ? wellWidth : windowWidth) - gutterWidth);
 
   const tokenizedLines = useMemo(() => {
-    const joined = block.lines.map((l) => l.content).join('\n');
+    const joined = block.lines.map(line => line.line === null ? '' : line.content).join('\n');
     if (!joined || joined.length > MAX_HIGHLIGHTED_CODE_CHARS) return null;
     return tokenizeCode(joined, block.language);
   }, [block.lines, block.language]);
 
-  const isFocused = (lineNum: number) =>
-    Boolean(focusRange && lineNum >= focusRange.start && lineNum <= focusRange.end);
+  const isFocused = (lineNum: number | null) =>
+    Boolean(lineNum !== null && focusRange && lineNum >= focusRange.start && lineNum <= focusRange.end);
 
   if (!wrap) {
     return (
@@ -180,7 +180,7 @@ export function ToolCodeWell({
                     userSelect="none"
                     numberOfLines={1}
                   >
-                    {String(line.line)}
+                    {line.line === null ? null : String(line.line)}
                   </T>
                 </YStack>
               );
@@ -197,8 +197,8 @@ export function ToolCodeWell({
               {block.lines.map((line, index) => (
                 <XStack key={`${line.line}-${index}`} height={lineHeight} alignItems="center">
                   <CodeLineSlot indent={line.indent} wrap={false}>
-                    <T v="code" color="ink" userSelect="text" numberOfLines={1}>
-                      {renderTokenizedContent(tokenizedLines?.[index], line.content)}
+                    <T v="code" color={line.line === null ? 'secondary' : 'ink'} userSelect="text" numberOfLines={1}>
+                      {line.line === null ? line.content : renderTokenizedContent(tokenizedLines?.[index], line.content)}
                     </T>
                   </CodeLineSlot>
                 </XStack>
@@ -231,6 +231,7 @@ export function ToolCodeWell({
       testID={testID}
     >
       {block.lines.map((line, index) => {
+        const omission = line.line === null;
         const focus = isFocused(line.line);
         const lineTokens = tokenizedLines?.[index];
         return (
@@ -260,7 +261,7 @@ export function ToolCodeWell({
                 userSelect="none"
                 numberOfLines={1}
               >
-                {String(line.line)}
+                {omission ? null : String(line.line)}
               </T>
             </YStack>
             <CodeLineSlot
@@ -268,7 +269,7 @@ export function ToolCodeWell({
               wrap
               fontScale={fontScale}
               wrappedRows={
-                isNative
+                isNative && !omission
                   ? wrapMonospaceSpans(
                       tokenizedToSpans(lineTokens, line.content),
                       codeSlotColumns(slotWidth, line.indent, textSize, fontScale),
@@ -283,11 +284,11 @@ export function ToolCodeWell({
                   : undefined
               }
             >
-              {isNative ? null : (
-                <T v="code" color="ink" userSelect="text">
-                  {renderTokenizedContent(lineTokens, line.content)}
+              {!isNative || omission ? (
+                <T v="code" color={omission ? 'secondary' : 'ink'} userSelect="text">
+                  {omission ? line.content : renderTokenizedContent(lineTokens, line.content)}
                 </T>
-              )}
+              ) : null}
             </CodeLineSlot>
           </XStack>
         );

@@ -137,8 +137,8 @@ export function ToolCodeSheet({
     ? codeBlock.parentDir : undefined;
   const diffVerb = primaryDiff && !isFailure ? diffActionVerb(primaryDiff.status) : undefined;
   const copyText = copied ? 'Copied' : copyLabel;
-  const hasDisclosure = codeBlock ? codeArgsRows.length > 0 : Boolean(rawPanel);
-  const label = codeBlock ? 'Arguments' : rawLabel;
+  const hasDisclosure = codeArgsRows.length > 0 || Boolean(rawPanel);
+  const label = codeBlock && !rawPanel ? 'Arguments' : rawLabel;
 
   const header = (
     <XStack alignItems="center" justifyContent="space-between" gap="2" testID="tool-code-header">
@@ -202,8 +202,8 @@ export function ToolCodeSheet({
         {outputNote ? <T v="meta" color="secondary" testID="tool-output-note">{outputNote}</T> : null}
         {codeBlock ? <ToolCodeWell block={codeBlock} inSheet /> :
           diffFiles ? <ToolDiffWell files={diffFiles} inSheet /> : null}
-        {hasDisclosure && rawExpanded ? codeBlock ? (
-          <YStack gap="2" testID="tool-output-raw-panel">
+        {hasDisclosure && rawExpanded && codeBlock && codeArgsRows.length ? (
+          <YStack gap="2" testID={rawPanel ? undefined : 'tool-output-raw-panel'}>
             {codeArgsRows.map(row => row.stacked ? (
               <YStack key={row.key} gap="1">
                 <T v="meta" color="secondary">{row.key}</T>
@@ -216,7 +216,8 @@ export function ToolCodeSheet({
               </XStack>
             ))}
           </YStack>
-        ) : rawPanel : null}
+        ) : null}
+        {rawExpanded ? rawPanel : null}
       </YStack>
     </ScrollView>
   );

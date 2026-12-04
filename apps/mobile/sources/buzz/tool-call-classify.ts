@@ -517,7 +517,7 @@ const STRUCTURED_RECEIPT_VERBS: Readonly<Record<string, string>> = {
   stopped: 'stopped',
 };
 
-function unwrapMcpOutputObject(output: string | undefined): Record<string, unknown> | undefined {
+export function unwrapMcpOutputObject(output: string | undefined): Record<string, unknown> | undefined {
   let current: unknown = parsedJson(output);
   for (let depth = 0; depth < 4; depth += 1) {
     if (Array.isArray(current)) {

@@ -224,20 +224,21 @@ export function ToolOutputBody({
   const formattedInput = !outputHidden ? formatToolInput(input, shownCommand) : undefined;
   const shownInput =
     formattedInput && (!shownCommand || formattedInput !== shownCommand) ? formattedInput : undefined;
-  const rawZone2Output = (rawOutput ?? detail)?.trim();
-  const showRawOutputInZone2 = Boolean(
-    !presentation.zone1ShowsMonoVerbatim && rawZone2Output && rawZone2Output !== shownCommand &&
-    rawZone2Output !== input?.trim(),
-  );
-  const rawPanel = !outputHidden && !isLoading && !error && (shownInput || showRawOutputInZone2) ? (
+  const singleBlock = !error && !isLoading && !highlight && presentation.blocks.length === 1
+    ? presentation.blocks[0]
+    : undefined;
+  const rawInput = singleBlock?.kind === 'code' ? undefined : shownInput;
+  const rawResult = presentation.rawOutput !== shownCommand && presentation.rawOutput !== input?.trim()
+    ? presentation.rawOutput : undefined;
+  const rawPanel = !outputHidden && !isLoading && !error && (rawInput || rawResult) ? (
     <YStack gap="2" testID="tool-output-raw-panel">
-      {shownInput ? <YStack gap="1" testID="tool-output-input">
+      {rawInput ? <YStack gap="1" testID="tool-output-input">
         <T v="meta" color="secondary">Arguments</T>
-        <ToolOutputCodeBox text={shownInput} />
+        <ToolOutputCodeBox text={rawInput} />
       </YStack> : null}
-      {showRawOutputInZone2 && rawZone2Output ? <YStack gap="1" testID="tool-output-raw-output">
+      {rawResult ? <YStack gap="1" testID="tool-output-raw-output">
         <T v="meta" color="secondary">Output</T>
-        <ToolOutputCodeBox text={rawZone2Output} />
+        <ToolOutputCodeBox text={rawResult} />
       </YStack> : null}
     </YStack>
   ) : undefined;
@@ -246,9 +247,6 @@ export function ToolOutputBody({
   </YStack> : undefined;
   const toggleRaw = () => setRawExpanded(value => !value);
 
-  const singleBlock = !error && !isLoading && !highlight && presentation.blocks.length === 1
-    ? presentation.blocks[0]
-    : undefined;
   if (singleBlock?.kind === 'code' || singleBlock?.kind === 'diff') {
     return (
       <ToolCodeSheet
