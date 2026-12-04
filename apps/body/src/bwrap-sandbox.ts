@@ -398,7 +398,7 @@ export function sandboxMountPlan(spec: SandboxSessionSpec): SandboxMountPlan {
     ? resolve(spec.userRuntimeDir) : undefined;
   const tmpDir = spec.tmpDir && resolve(spec.tmpDir);
   let scratchAlias: SandboxMountPlan['scratchAlias'];
-  if (tmpDir && /^\/var\/tmp\/beeline-[0-9a-f]{12}$/.test(tmpDir) &&
+  if (tmpDir && /^\/(?:var\/)?tmp(?:\/beeline-[0-9a-f]{12}){1,2}$/.test(tmpDir) &&
       lstatSync(tmpDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
     try {
       const source = realpathSync(tmpDir);
