@@ -289,7 +289,7 @@ export function localHooks(directory, processes, { fullChecks = false } = {}) {
           }
         }
         record.delivery.localExceptions = { staticWebsite: 'staged on Cloudflare Pages',
-          helperArm64: engine.variables.macHelperMode === 'build' ? 'built and install-verified on GitHub-hosted macos-15' : 'carried unchanged',
+          helperArm64: engine.variables.macHelperMode === 'build' ? 'built and install-verified by the Mac helper workflow' : 'carried unchanged',
           helperX64: engine.variables.macHelperMode === 'build' ? 'built and install-verified on GitHub-hosted macos-15-intel' : 'carried unchanged',
           desktop: WINDOWS_DESKTOP === 'build' ? 'native signed updater builds on a GitHub-hosted macOS runner, squire and Windows VM'
               : 'native signed updater builds on a GitHub-hosted macOS runner and squire; Windows installers carried unchanged and omitted from the updater manifest' };
@@ -437,7 +437,7 @@ export async function runLocalRelease(args, { repository = root, secrets: provid
     console.log(`Local ${args.channel} release at ${sha}; no release commands executed.`);
     console.log(JSON.stringify(releasePlan(engine.read(WORKFLOW), engine.read(checksWorkflow), args), null, 2));
     console.log('Website staging publishes static assets to Cloudflare Pages and the web app to EAS previews.');
-    console.log(`Mac helper mode: ${variables.macHelperMode}; ARM and Intel helpers build on GitHub-hosted macos-15 and macos-15-intel runners. Desktop mode: ${variables.desktopMode}; builds use donymac or hosted macOS (mac-desktop.yml), squire${WINDOWS_DESKTOP === 'build' ? ' and the Windows VM' : '; Windows is skipped and its published installers carried'}.`);
+    console.log(`Mac helper mode: ${variables.macHelperMode}. ARM prefers donymac-desktop with a macos-15 fallback. Intel uses macos-15-intel. Desktop mode: ${variables.desktopMode}; builds use donymac or hosted macOS (mac-desktop.yml), squire${WINDOWS_DESKTOP === 'build' ? ' and the Windows VM' : '; Windows is skipped and its published installers carried'}.`);
     return;
   }
   if (args.mode === 'dry-run') { await dryRun(args, engine, context); return; }

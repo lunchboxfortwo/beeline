@@ -44,7 +44,7 @@ test('published local release records include quick-check evidence and honest Ma
   assert.equal(live.checksSeconds, checkedEpoch - triggerEpoch);
   assert.equal(live.deploySeconds, 834);
   assert.equal(live.checksSeconds + live.deploySeconds, live.elapsedSeconds);
-  assert.equal(record.delivery.localExceptions.helperArm64, 'built and install-verified on GitHub-hosted macos-15');
+  assert.equal(record.delivery.localExceptions.helperArm64, 'built and install-verified by the Mac helper workflow');
   assert.equal(record.delivery.localExceptions.helperX64, 'built and install-verified on GitHub-hosted macos-15-intel');
 });
 test('check evidence holding a release secret or credential stays unpublished', async t => {

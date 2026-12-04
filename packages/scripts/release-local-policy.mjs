@@ -79,8 +79,8 @@ export function releasePlan(workflow, checks, options = {}) {
     checks: options.channel === 'latest' ? { retained: [], reusedFrom: 'successful same-SHA next release' }
       : { profile: 'quick', retained: localChecks, dropped: droppedChecks(checks) },
     jobs: Object.entries(local.jobs).map(([id, job]) => ({ id, needs: [job.needs ?? []].flat(), if: job.if ?? 'success()',
-      placement: id === 'helper_macos' && !carryMac ? 'GitHub-hosted macOS runners; one dispatched run for both architectures' : id === 'desktop_installers' ? 'native hosts through bounded delivery queues' : 'bounded local queue',
-      policy: id === 'helper_macos' ? carryMac ? 'published Apple-silicon and Intel Mac helpers carried unchanged' : 'ARM and Intel helpers built natively on GitHub-hosted macos-15 and macos-15-intel; publication stays on squire'
+      placement: id === 'helper_macos' && !carryMac ? 'one GitHub Actions delivery run for both architectures' : id === 'desktop_installers' ? 'native hosts through bounded delivery queues' : 'bounded local queue',
+      policy: id === 'helper_macos' ? carryMac ? 'published Apple-silicon and Intel Mac helpers carried unchanged' : 'ARM prefers donymac-desktop with a 60-second start grace before falling back to macos-15. Intel uses macos-15-intel. Publication stays on squire.'
         : id === 'desktop_installers' ? carryDesktop ? 'installer proof plan requests the published desktop set' : WINDOWS_DESKTOP === 'build' ? 'complete native signed updater set, including Windows, signed and staged on next' : 'macOS and Linux signed updater set staged on next; published Windows installers carried unchanged and omitted from the updater manifest' : undefined })),
     coverage: 'no release coverage map is fabricated; PR Checks remain unchanged',
     safety: 'dispatch attribution, exact SHA, quick Checks verdict or explicit recorded owner skip, migrations, canary/rollback, helper proofs and final result joins retained',
