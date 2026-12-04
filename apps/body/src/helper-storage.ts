@@ -179,21 +179,12 @@ export async function capturePrivateProcessUse(
       paths.push(...environment.split('\0').map((value) => value.slice(value.indexOf('=') + 1)));
       const command = await readFile(`${proc}/cmdline`, 'utf8');
       paths.push(...command.split('\0'));
-      for (const link of ['cwd', 'root', 'exe']) {
-        paths.push(
-          await readlink(`${proc}/${link}`).catch((error) => {
-            if (error.code === 'ENOENT') return '';
-            throw error;
-          }),
-        );
-      }
-      for (const fd of await readdir(`${proc}/fd`)) {
-        paths.push(
-          await readlink(`${proc}/fd/${fd}`).catch((error) => {
-            if (error.code === 'ENOENT') return '';
-            throw error;
-          }),
-        );
+      const fds = await readdir(`${proc}/fd`);
+      for (const link of ['cwd', 'root', 'exe', ...fds.map(fd => 'fd/' + fd)]) {
+        paths.push(await readlink(`${proc}/${link}`).catch(error => {
+          if (error.code === 'ENOENT') return '';
+          throw error;
+        }));
       }
       const maps = await readFile(`${proc}/maps`, 'utf8');
       for (const line of maps.split('\n')) {
@@ -223,19 +214,12 @@ export async function capturePrivateProcessUse(
 
 /** Prefix lookup avoids rescanning every live process path for every Room. */
 function processPathIndex(values: string[]): (root: string) => boolean {
-  const paths = [
-    ...new Set(
-      values
-        .map((value) => {
-          const path = value.startsWith('/') ? value : value.slice(value.indexOf('=') + 1);
-          return path.startsWith('/')
-            ? canonicalStoragePath(path.replace(/ \(deleted\)$/, ''))
-            : '';
-        })
-        .filter((path) => path.startsWith('/')),
-    ),
-  ].sort();
-  const exact = new Set(paths);
+  const exact = new Set<string>();
+  for (const value of values) {
+    const path = value.startsWith('/') ? value : value.slice(value.indexOf('=') + 1);
+    if (path.startsWith('/')) exact.add(canonicalStoragePath(path.replace(/ \(deleted\)$/, '')));
+  }
+  const paths = [...exact].sort();
   return (root) => {
     root = canonicalStoragePath(root);
     if (exact.has(root)) return true;
@@ -351,7 +335,8 @@ function ancestorsInTree(paths: Iterable<string>, tree: StorageTree): Set<string
 }
 
 function disposalObjects(root: string, archived: boolean, tree: StorageTree, scratch: string[]): string[] {
-  if (archived) return [...scratch, root].flatMap(path => wholeObjectsExceptSquire(path, tree));
+  if (archived) return [...scratch, root].flatMap(path =>
+    wholeObjectsExceptSquire(path, tree, path === root && scratch.some(dir => squireAncestors(tree).has(dir))));
   const homes = ['agent-home', 'scratch/agent-home'];
   const keep = homes.flatMap((home) =>
     [
@@ -373,11 +358,7 @@ function disposalObjects(root: string, archived: boolean, tree: StorageTree, scr
   );
   const containers = new Set<string>();
   for (const known of [...keep, ...disposable]) {
-    for (
-      let dir = resolve(known, '..');
-      dir !== root && dir.startsWith(`${root}/`);
-      dir = resolve(dir, '..')
-    )
+    for (let dir = dirname(known); dir.startsWith(root + '/'); dir = dirname(dir))
       containers.add(dir);
   }
   const protectedExact = new Set(keep.filter(path => tree.has(path)));
@@ -394,7 +375,6 @@ function disposalObjects(root: string, archived: boolean, tree: StorageTree, scr
       const rel = relative(root, path).replaceAll('\\', '/');
       const homeRelative = rel.replace(/^(?:scratch\/)?agent-home\//, '');
       if (
-        isSquirePath(path) ||
         protectedExact.has(path) ||
         (homeRelative !== rel && HISTORY_FILES.test(homeRelative))
       )
@@ -555,9 +535,9 @@ const treeChildren = treeIndex(tree => {
 });
 
 const squireAncestors = treeIndex(tree => ancestorsInTree([...tree.keys()].filter(isSquirePath), tree));
-function wholeObjectsExceptSquire(root: string, tree: StorageTree): string[] {
+function wholeObjectsExceptSquire(root: string, tree: StorageTree, keepRoot = false): string[] {
   if (isSquirePath(root)) return [];
-  if (!squireAncestors(tree).has(root)) return [root];
+  if (!keepRoot && !squireAncestors(tree).has(root)) return [root];
   return (treeChildren(tree).get(root) ?? []).flatMap(path => wholeObjectsExceptSquire(path, tree));
 }
 
@@ -598,6 +578,7 @@ export interface WholeStorageOptions {
   log?: (entry: StorageReclaimEntry) => void;
   beforeRemove?: () => Promise<boolean>;
   onError?: (path: string, error: unknown) => void;
+  keepRoot?: boolean;
   /** Expire unused files independently inside regenerable caches. */
   expireFiles?: boolean;
   landedHeadSha?: string;
@@ -669,7 +650,7 @@ export async function reclaimWholeStorageObject(
   const entries: StorageReclaimEntry[] = [];
   const reclaimed = new ReclaimedStorage();
   for (const path of ended
-    ? wholeObjectsExceptSquire(root, tree)
+    ? wholeObjectsExceptSquire(root, tree, options.keepRoot)
     : options.expireFiles
       ? unusedStorageObjects(root, tree, options.now ?? Date.now())
       : [root]) {

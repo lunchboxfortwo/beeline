@@ -7,7 +7,7 @@ import {
   storageTree,
   hasMount,
   reclaimWholeStorageObject,
-  storageOperation,
+  storageProcessUse,
   type WholeStorageOptions,
   type StorageReclaimEntry,
 } from './helper-storage.js';
@@ -267,10 +267,10 @@ export async function removeArchivedRoomData(
       if (await ordinaryDirectory(path) && !(await hasMount(path))) existing.push(path);
     if (!options.dryRun) await stopArchivedProcesses(roomId, existing);
     // The sweep's process snapshot may still list children we just stopped.
-    const operation = storageOperation({ ...options, inUse: undefined });
+    const inUse = storageProcessUse({ progress: options.progress });
     for (const path of existing) {
-      if (!options.dryRun && roots.includes(path) && ownedExternalScratch(path).length) continue;
-      await reclaimWholeStorageObject(path, true, operation);
+      const keepRoot = roots.includes(path) && ownedExternalScratch(path).length > 0;
+      await reclaimWholeStorageObject(path, true, { ...options, inUse, keepRoot });
     }
   } catch (error) {
     console.warn(`[helper] archived Room ${roomId} cleanup failed:`, error);

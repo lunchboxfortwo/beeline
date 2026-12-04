@@ -72,11 +72,11 @@ it('logs one summary for all files cleared from a Room', async () => {
   }
 });
 
-it.each([true, false])('reclaims room scratch under the existing storage policy (archived=%s)', async archived => {
+it.each([[true, true], [true, false], [false, true]])('reclaims room scratch under the existing storage policy (archived=%s, external=%s)', async (archived, external) => {
   const f = await fixture(true);
   const { runtime, agent, placeId } = f.session.options;
   const runtimeDir = runtimeDirectory(runtime.supervisorRoot, agent.publicKey);
-  execFileSync('git', ['init', '-q', runtime.supervisorRoot]);
+  if (external) execFileSync('git', ['init', '-q', runtime.supervisorRoot]);
   try {
     await f.session.start();
     const scratch = f.spawn.mock.calls[0]![0].agentEnv!.TMPDIR!;
@@ -92,10 +92,22 @@ it.each([true, false])('reclaims room scratch under the existing storage policy 
     };
     const profile = resolve(scratch, 'chrome-profile');
     if (archived) {
-      const backing = await fs.realpath(scratch);
+      const room = resolve(runtimeDir, 'rooms', placeId);
+      const backing = external ? await fs.realpath(scratch) : room;
       await reclaimHelperStorage({ ...options, inUse: async path => path === backing });
       expect(await fs.readFile(marker, 'utf8')).toBe('retained');
-      await fs.access(resolve(runtimeDir, 'rooms', placeId));
+      await fs.access(room);
+      const ordinary = resolve(room, 'ordinary');
+      const protectedDir = resolve(scratch, '.trusty-squire');
+      await fs.writeFile(ordinary, 'room output');
+      await fs.mkdir(protectedDir);
+      await fs.writeFile(resolve(protectedDir, 'marker'), 'protected');
+      await reclaimHelperStorage(options);
+      await expect(fs.access(ordinary)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await fs.readFile(resolve(protectedDir, 'marker'), 'utf8')).toBe('protected');
+      await fs.access(room);
+      await fs.rm(protectedDir, { recursive: true });
+
     } else {
       await fs.mkdir(profile);
       await reclaimHelperStorage(options);

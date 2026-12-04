@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, type Stats } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync, type Stats } from 'node:fs';
 import { lstat, mkdir, realpath, rename, symlink, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 
 function hash(key: string, length: number): string {
@@ -46,14 +46,18 @@ export function roomSessionTmpDir(root: string, base?: string): string {
 
 /** The external path is derived from the room identity, never from the target of a link. */
 function externalRoomScratch(room: string): string {
-  return roomSessionTmpDir(join(room, 'agent-home'), inCheckout('/tmp') ? '/var/tmp' : '/tmp') + '.data';
+  // The nested helper's home is mounted across launches. Its /tmp is private.
+  const home = realpathSync(homedir());
+  const base = /^\/(?:private\/)?tmp(?:\/|$)/.test(home) ? resolve(room, '../..') : home;
+  return join(checkoutParent(base) ?? base, `.beeline-scratch-${hash(room, 32)}`);
 }
 
-function inCheckout(directory: string): boolean {
+function checkoutParent(directory: string): string | undefined {
   const parent = dirname(directory);
+  const outer = parent !== directory ? checkoutParent(parent) : undefined;
+  if (outer) return outer;
   const git = join(directory, '.git');
-  return existsSync(join(git, 'HEAD')) || lstatSync(git, { throwIfNoEntry: false })?.isFile() === true ||
-    (parent !== directory && inCheckout(parent));
+  if (existsSync(join(git, 'HEAD')) || lstatSync(git, { throwIfNoEntry: false })?.isFile()) return parent;
 }
 
 export function ownedExternalScratch(room: string): string[] {
@@ -71,7 +75,7 @@ export async function prepareRoomTmpDir(home: string, storageRoot = home): Promi
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 });
       real = await realpath(directory);
-      if (real !== resolve(await realpath(storageRoot), relative(storageRoot, directory)) || (storageRoot !== home && inCheckout(real)))
+      if (real !== resolve(await realpath(storageRoot), relative(storageRoot, directory)) || (storageRoot !== home && checkoutParent(real)))
         throw new Error(`unsafe room scratch: ${directory}`);
     } catch (error) {
       if (storageRoot === home) throw error;
@@ -80,7 +84,7 @@ export async function prepareRoomTmpDir(home: string, storageRoot = home): Promi
     }
   }
   real = await realpath(real);
-  if (storageRoot !== home && inCheckout(real)) throw new Error(`scratch inside checkout: ${real}`);
+  if (storageRoot !== home && checkoutParent(real)) throw new Error(`scratch inside checkout: ${real}`);
 
   try {
     const target = relative(await realpath(dirname(alias)), real);

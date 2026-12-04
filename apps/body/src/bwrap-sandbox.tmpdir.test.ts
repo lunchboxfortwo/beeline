@@ -86,6 +86,32 @@ it('mounts the short TMPDIR as a real directory and reaches a bridge started aft
   expect(result.status, result.stderr).toBe(0);
 });
 
+it('reads the same room scratch after restarting in a fresh mount namespace', () => {
+  const storage = mkdtempSync(join(tmpdir(), 'beeline-nested-helper-'));
+  try {
+    const state = join(storage, 'state');
+    expect(spawnSync('git', ['init', '-q', state]).status).toBe(0);
+    for (const action of ['write', 'read']) {
+      const run = spawnSync('bwrap', [
+        '--ro-bind', '/', '/', '--tmpfs', '/tmp', '--tmpfs', '/var/tmp', '--tmpfs', '/mnt',
+        '--bind', storage, '/mnt/home', '--bind', state, '/mnt/state',
+        '--setenv', 'HOME', '/mnt/home', '--setenv', 'TMPDIR', '/tmp', '--',
+        process.execPath, '--import', 'tsx', '--input-type=module', '-e', `
+          import { readFile, writeFile } from 'node:fs/promises';
+          import { prepareRoomTmpDir } from ${JSON.stringify(new URL('./local-socket.ts', import.meta.url).href)};
+          const tmp = await prepareRoomTmpDir('/mnt/state/rooms/thread/agent-home', '/mnt/state');
+          if (process.argv[1] === 'write') await writeFile(tmp + '/marker', 'first launch');
+          else console.log(await readFile(tmp + '/marker', 'utf8'));
+        `, action,
+      ], { encoding: 'utf8' });
+      expect(run.status, run.stderr).toBe(0);
+      if (action === 'read') expect(run.stdout.trim()).toBe('first launch');
+    }
+  } finally {
+    rmSync(storage, { recursive: true, force: true });
+  }
+});
+
 it.each(['native', 'outer', 'fallback'] as const)('builds %s argv with existing credential masks', (mode) => {
   const root = mkdtempSync(join(tmpdir(), 'beeline-bwrap-argv-'));
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
