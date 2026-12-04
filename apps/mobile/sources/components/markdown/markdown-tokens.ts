@@ -17,8 +17,38 @@ export function inlineCodeUrl(text: string): string | null {
   }
 }
 
-/** A bare web address: no backtick, and trailing punctuation stays prose. */
-const BARE_URL = /^https?:\/\/[^\s<`]+/i;
+/**
+ * A bare web address, as the old reader found it: no backtick, never running
+ * into a complete `[label](target)`, `**strong**` or `*emphasis*` written
+ * against it, and trailing punctuation stays prose.
+ */
+const BARE_URL = /^https?:\/\/(?:(?!\[[^\]]+\]\([^)]+\)|\*\*[^\n]*?\*\*|(?<!\*)\*(?!\*)[^\n]*?\*(?!\*))[^\s<`])+/i;
+/** A web address inside literal text, where Markdown no longer applies. */
+const LITERAL_URL = /https?:\/\/[^\s<`]+/gi;
+
+function bareUrl(text: string): string {
+  return text.replace(/[),.;:!?]+$/, '');
+}
+
+function linkToken(url: string): Tokens.Link {
+  return { type: 'link', raw: url, href: url, text: url, tokens: [textToken(url)] };
+}
+
+/** Literal text with its web addresses linked, as the old reader linked them. */
+function literalTokens(text: string): Token[] {
+  const tokens: Token[] = [];
+  let last = 0;
+  for (const match of text.matchAll(LITERAL_URL)) {
+    const url = bareUrl(match[0]);
+    const at = match.index ?? 0;
+    if (!url) continue;
+    if (at > last) tokens.push(textToken(text.slice(last, at)));
+    tokens.push(linkToken(url));
+    last = at + url.length;
+  }
+  if (last < text.length) tokens.push(textToken(text.slice(last)));
+  return tokens;
+}
 
 function textToken(text: string): Tokens.Text {
   return { type: 'text', raw: text, text, escaped: false };
@@ -68,9 +98,8 @@ class ChatTokenizer extends Tokenizer {
   override url(src: string): Tokens.Link | undefined {
     const match = BARE_URL.exec(src);
     if (!match) return undefined;
-    const url = match[0].replace(/[),.;:!?]+$/, '');
-    if (!url) return undefined;
-    return { type: 'link', raw: url, href: url, text: url, tokens: [textToken(url)] };
+    const url = bareUrl(match[0]);
+    return url ? linkToken(url) : undefined;
   }
 }
 
@@ -79,17 +108,17 @@ class ChatTokenizer extends Tokenizer {
  * emphasis only a web address is code; other backticked words stay literal.
  */
 function normalizeInline(tokens: Token[], emphasized: boolean): Token[] {
-  return tokens.map((token) => {
+  return tokens.flatMap((token): Token[] => {
     if (token.type === 'codespan') {
       const span = token as Tokens.Codespan;
-      if (emphasized && !inlineCodeUrl(span.text)) return textToken(span.raw);
+      if (emphasized && !inlineCodeUrl(span.text)) return literalTokens(span.raw);
       // The parser decodes entities in code; keep a typed `&amp;` as typed.
-      return { ...span, text: span.text.replace(/&/g, '&amp;') };
+      return [{ ...span, text: span.text.replace(/&/g, '&amp;') }];
     }
     if ('tokens' in token && token.tokens) {
       token.tokens = normalizeInline(token.tokens, emphasized || token.type === 'strong' || token.type === 'em');
     }
-    return token;
+    return [token];
   });
 }
 

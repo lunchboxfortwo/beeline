@@ -272,6 +272,11 @@ it.each([
     ['Mail a@b.com or www.example.com', 'Mail a@b.com or www.example.com', []],
     ['Math \\(a_b\\) and \\[x\\]', 'Math \\(a_b\\) and \\[x\\]', []],
     ['~~kept~~ and _kept_ and __kept__', '~~kept~~ and _kept_ and __kept__', []],
+    ['https://a.com**bold**', 'https://a.combold', [['https://a.com', 'https://a.com']]],
+    ['https://a.com*it*', 'https://a.comit', [['https://a.com', 'https://a.com']]],
+    ['https://a.com[x](https://b.com)', 'https://a.comx', [['https://a.com', 'https://a.com'], ['x', 'https://b.com']]],
+    ['**`curl https://a.com`**', '`curl https://a.com`', [['https://a.com', 'https://a.com']]],
+    ['*`open https://a.com/x).`*', '`open https://a.com/x).`', [['https://a.com/x', 'https://a.com/x']]],
 ] as const)('keeps the text and link targets of %j as the old reader drew them', async (markdown, text, links) => {
     const shown = await read(markdown);
     expect(shown.text).toBe(text);
