@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useOpenedSheet } from './use-opened-sheet';
 import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
@@ -98,10 +99,8 @@ export function OverlaySheet({
     const step = useStep();
     // Lower the keyboard as a sheet opens so a focused composer never covers it.
     useEffect(() => { if (open) lowerKeyboard(); }, [open]);
-    const opened = React.useRef(false);
-    if (open) opened.current = true;
     // Retain an opened sheet wrapper for native dismissal; unopened sheets mount nothing.
-    if (!opened.current) return null;
+    if (!useOpenedSheet(open)) return null;
 
     const content = scrollable || (!desktop && !bodyOwnsScroll) ? (
         <PhoneSheetScrollView

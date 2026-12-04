@@ -31,7 +31,7 @@ async fn desktop_open_auth_url(url: String) -> Result<(), String> {
 /// Tauri's desktop notification shim displays the banner without a click callback.
 #[tauri::command]
 async fn desktop_notify_message(
-    window: tauri::WebviewWindow,
+    window_handle: tauri::WebviewWindow,
     title: String,
     body: String,
 ) -> Result<Option<bool>, String> {
@@ -54,15 +54,15 @@ async fn desktop_notify_message(
             })
             .await;
         if opened {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
+            let _ = window_handle.unminimize();
+            let _ = window_handle.show();
+            let _ = window_handle.set_focus();
         }
         Ok(Some(opened))
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (window, title, body);
+        let _ = (window_handle, title, body);
         Ok(None)
     }
 }

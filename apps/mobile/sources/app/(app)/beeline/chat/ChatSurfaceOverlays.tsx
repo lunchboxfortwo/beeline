@@ -39,6 +39,7 @@ import { ChatAddSheet, WorkspaceAddAgentSheet } from '@/ui/screens/members/ChatA
 import { openPlace } from '@/ui/shell/panel';
 import { useIsDesktop } from '@/utils/responsive';
 import { T } from '@/ui/grammar';
+import { useOpenedSheet } from '@/ui/use-opened-sheet';
 import * as Clipboard from 'expo-clipboard';
 import { chatMessageLinkToken, copyChatMessageLink } from '@/buzz/message-link';
 import { createWorkItemId } from '@/buzz/work-item-id';
@@ -743,10 +744,4 @@ export function ChatSurfaceOverlays({
       ) : null}
     </>
   );
-}
-
-function useOpenedSheet(visible: boolean): boolean {
-  const opened = React.useRef(false);
-  if (visible) opened.current = true;
-  return opened.current;
 }
