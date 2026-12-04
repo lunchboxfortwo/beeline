@@ -1,5 +1,5 @@
-import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Keyboard, Platform, type NativeScrollEvent, type View, type NativeSyntheticEvent, type ViewToken } from 'react-native';
+import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Keyboard, Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
@@ -11,7 +11,7 @@ import type { TranscriptLanding } from './transcript-landing';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
 import { TranscriptRowIdentity } from './transcript-row-identity';
-import { forgetTranscriptRowLeadingOffset, TranscriptRowCell, transcriptRowLeadingOffset } from './transcript-row-lead';
+import { TranscriptRowCellProvider, transcriptRowLeadingOffset, useTranscriptRowCell } from './transcript-row-lead';
 import { hasCardBody, isPillMessage } from './transcript-pills';
 
 /** Coarse immutable recycling buckets for FlashList cell reuse. */
@@ -55,13 +55,11 @@ export const TranscriptCell = memo(function TranscriptCell({ store, rowId, rende
   store: RoomTranscriptStore; rowId: string; renderItem: RenderItemFn;
 }) {
   const row = useStore(store, state => state.rowsById.get(rowId));
-  const cell = useRef<View>(null);
-  const measured = useMemo(() => ({ rowId, cell }), [rowId]);
-  useEffect(() => () => forgetTranscriptRowLeadingOffset(rowId), [rowId]);
+  const cell = useTranscriptRowCell(rowId);
   return row ? <TranscriptRowIdentity.Provider value={rowId}>
-    <TranscriptRowCell.Provider value={measured}>
-      <YStack ref={cell as never} collapsable={false}>{renderItem({ item: row })}</YStack>
-    </TranscriptRowCell.Provider>
+    <TranscriptRowCellProvider value={cell}>
+      <YStack ref={cell.setCell as never} collapsable={false}>{renderItem({ item: row })}</YStack>
+    </TranscriptRowCellProvider>
   </TranscriptRowIdentity.Provider> : null;
 });
 
