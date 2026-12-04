@@ -217,8 +217,9 @@ it('routes subscribed events, grants and changed corner checks through actions',
     verb: 'passed a check',
     kind: 'check-passed',
   });
-  // No reviewer: no review-gap handback or merge turn is needed, and the implementer takes no turn in the chat.
-  expect((await commands(B, R)).map(command => command.reason).sort()).toEqual([]);
+  // No reviewer: no review-gap handback or merge turn is needed. B also commands the thread from the chat,
+  // so its commander session there gets only the idle notice.
+  expect((await commands(B, R)).map(command => `${command.reason}|${command.source.body}`)).toEqual(['system|blocked: Thread Corner is idle. Resume it, set a hold, or close it.']);
 });
 
 it('treats a reviewer removed from the parent Room as no reviewer without a review handback', async () => {
@@ -238,8 +239,9 @@ it('treats a reviewer removed from the parent Room as no reviewer without a revi
     kind: 'check-passed',
   });
   expect((await readAgentCommands(rootFixture.db, A, C)).commands).toHaveLength(0);
-  // The implementer takes no turn in the parent chat for this thread.
-  expect((await commands(B,R)).map(command => command.reason).sort()).toEqual([]);
+  // No review handback reaches the parent chat. B also commands the thread from the chat, so its commander
+  // session there gets only the idle notice.
+  expect((await commands(B,R)).map(command => `${command.reason}|${command.source.body}`)).toEqual(['system|blocked: Thread Corner is idle. Resume it, set a hold, or close it.']);
   expect((await rootFixture.db.query(`SELECT 1 FROM messages WHERE room_id=$1 AND text LIKE '%could not be reached%'`, [C])).rowCount).toBe(0);
   await expect(
     rootFixture.daemon.execute('getAgentConfiguration', { agentId: B, roomId: C }, B),

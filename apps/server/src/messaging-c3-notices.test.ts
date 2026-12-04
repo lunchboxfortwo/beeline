@@ -39,14 +39,18 @@ describe('C3: thread notices reach the commander without a worker turn in the ch
     expect(await outsideThread()).toEqual([]);
   });
 
-  it('a commander that becomes the implementer gets no idle or review-gap turn in the chat', async () => {
+  it('a commander that becomes the implementer still gets the idle notice in the chat; the review gap stays in the thread', async () => {
     await idleThread(A, CHAT);
     // revise_thread and claim_thread can make the commander the implementer.
     await becomeThreadImplementer(db, THREAD, A);
     await refreshCornerAttention(db, THREAD);
     const corner = (await loadCorner(db, THREAD))!;
     await noteReviewBlocked(db, THREAD, corner, 'head', 'no reviewer is configured');
-    expect(await outsideThread()).toEqual([]);
+    // The commander session in the chat is not the thread session, so it is woken about the idle thread.
+    expect((await notices()).map(row => [row.agent_id, row.room_id])).toEqual([[A, CHAT]]);
+    expect((await outsideThread()).map(row => [row.agent_id, row.room_id, row.reason])).toEqual([[A, CHAT, 'system']]);
+    expect((await db.query("SELECT agent_id,room_id FROM agent_commands WHERE reason='corner_review_needed'")).rows)
+      .toEqual([{ agent_id: A, room_id: THREAD }]);
   });
 
   it('a reviewer that messages the implementer and replies to its review request stays in the thread', async () => {

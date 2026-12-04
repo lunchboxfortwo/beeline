@@ -508,7 +508,10 @@ describe('thread message attribution', () => {
         await claim(handbacks[0]!);
         await result(handbacks[0]!, 'Repaired.');
       } else expect(handbacks.map(item=>item.source.body)).toEqual(verdict==='PASS'?['PASS']:[]);
-      expect(await commands(A, R)).toEqual([]);
+      // No review verdict leaks to the chat. With no handback the thread idles, and its commander
+      // gets the idle notice there even though it also implements the thread.
+      expect((await commands(A, R)).map(item => [item.reason, item.source.body])).toEqual(findings ? []
+        : [['system', 'blocked: Thread Corner is idle. Resume it, set a hold, or close it.']]);
       expect((await rootFixture.db.query('SELECT 1 FROM messages WHERE room_id=$1 AND author_id=$2', [R, B])).rowCount).toBe(0);
       await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=jsonb_set(lifecycle,'{checks}','"pending"') WHERE corner_id=$1`, [C]);
       await advanceCorner(rootFixture.db, C, { kind: 'checks-pending' });
