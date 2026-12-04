@@ -1,5 +1,4 @@
 import React, { createContext } from 'react';
-import { Platform } from 'react-native';
 
 /**
  * Which part of a message one transcript list row draws. The list gives every
@@ -26,28 +25,19 @@ export function transcriptHeadOwner(listId: string): string | null {
   return listId.endsWith(HEAD) ? listId.slice(0, -HEAD.length) : null;
 }
 
-/**
- * Whether the list splits messages into head and body rows. The phone does;
- * desktop web keeps whole rows, where each row's hover toolbar sets its
- * minimum height and FlashList anchors older pages better on whole rows.
- */
-export function transcriptSplitsRows(): boolean {
-  return Platform?.OS !== 'web';
-}
-
-/** Each message as a head row followed by its body row, where rows split. */
+/** Each message as a head row followed by its body row. */
 export function transcriptListIds(rowIds: readonly string[]): string[] {
-  return transcriptSplitsRows() ? rowIds.flatMap(id => [transcriptHeadId(id), id]) : [...rowIds];
+  return rowIds.flatMap(id => [transcriptHeadId(id), id]);
 }
 
-/** The list index of a message's first row (its head, where rows split). */
+/** The list index of a message's first row, its head. */
 export function transcriptListIndex(messageIndex: number): number {
-  return transcriptSplitsRows() ? 2 * messageIndex : messageIndex;
+  return 2 * messageIndex;
 }
 
 /** The list index of a message's body row. */
 export function transcriptBodyIndex(messageIndex: number): number {
-  return transcriptSplitsRows() ? 2 * messageIndex + 1 : messageIndex;
+  return 2 * messageIndex + 1;
 }
 
 type Props = Record<string, unknown>;

@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import type { NativeScrollEvent } from 'react-native';
+import { Platform, type NativeScrollEvent } from 'react-native';
 import { hostRowIndex } from './room-message-store';
-import { transcriptBodyIndex, transcriptListIndex, transcriptSplitsRows } from './transcript-row-part';
+import { transcriptBodyIndex, transcriptListIndex } from './transcript-row-part';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomSendListRef } from './room-send-list';
 
@@ -76,8 +76,8 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     const jump = ++jumpRef.current;
     jumpingRef.current = true;
     setPinned(false);
-    // A jump shows the message's head row where the list splits rows, so the
-    // day caption and byline come into view with the text.
+    // A jump shows the message's head row, so the day caption and byline
+    // come into view with the text.
     const head = transcriptListIndex(index);
     const bodyIndex = transcriptBodyIndex(index);
     // The jump is done when the message itself shows, not its byline alone:
@@ -103,7 +103,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     // Web measures rows only once they draw: settle on the target once more
     // after the rows around it have measured.
     const settle = async () => {
-      if (transcriptSplitsRows() || jump !== jumpRef.current) return;
+      if (Platform.OS !== 'web' || jump !== jumpRef.current) return;
       await nextFrame();
       await nextFrame();
       if (jump === jumpRef.current) await list.scrollToIndex({ index: head, viewPosition, animated: false });
@@ -114,7 +114,9 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       .then(() => {
         if (jump !== jumpRef.current) return;
         jumpingRef.current = false;
-        if (flash) latest.current.flash(id);
+        // Retries can run out with only the byline on screen: flash the
+        // message only when its body is actually showing.
+        if (flash && visible()) latest.current.flash(id);
       });
   }, [setPinned]);
 

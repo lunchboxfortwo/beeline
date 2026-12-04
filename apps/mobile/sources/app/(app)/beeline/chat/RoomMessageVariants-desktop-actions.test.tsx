@@ -111,6 +111,7 @@ vi.mock('@/components/buzz/TranscriptCard', async () => ({ TranscriptCard: 'Tran
 // Draw both swipe panels; the test opens them as a drag does.
 vi.mock('@/components/buzz/TranscriptSwipeable', () => ({ default: () => null }));
 import { SwipeToReply } from './RoomMessageVariants-attachment-card';
+import { TranscriptRowPartContext, type TranscriptRowPart } from '@/buzz/transcript-row-part';
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -191,6 +192,42 @@ it('keeps each web toolbar beside the transcript and delegates leave and keyboar
       expect(row.findByType('ButtonRowFrame').props).toMatchObject({ className: 'transcript-pointer-actions', position: undefined, opacity: undefined });
       expect(row.findByType('span').props.children).toBe(id);
     }
+  } finally {
+    platform.OS = 'android';
+    act(() => renderer?.unmount());
+  }
+});
+
+it('keeps split desktop web rows the same height with or without a byline, with the actions beside the byline', () => {
+  platform.OS = 'web';
+  const part = (value: TranscriptRowPart, id: string, bylined: boolean) => (
+    <TranscriptRowPartContext.Provider key={`${id}-${value}`} value={value}>
+      <SwipeToReply messageId={id} isDesktop bylined={bylined} onLongPress={vi.fn()} onReact={vi.fn()} onForward={vi.fn()}>
+        <span>{`${id} ${value}`}</span>
+      </SwipeToReply>
+    </TranscriptRowPartContext.Provider>
+  );
+  const actionsOf = (renderer: any, text: string) => renderer.root.findAllByType('XStack')
+    .find((node: any) => node.props.className === 'transcript-pointer-row' && node.findByType('span').props.children === text)
+    .findAllByType('YStack').find((node: any) => String(node.props.className).startsWith('transcript-pointer-actions'));
+  let renderer: any;
+  try {
+    act(() => { renderer = create(<>{part('head', 'named', true)}{part('body', 'named', true)}{part('body', 'follow', false)}</>); });
+    // The actions overlay every split row instead of setting its height.
+    for (const text of ['named head', 'named body', 'follow body']) expect(actionsOf(renderer, text).props.height).toBe(0);
+    // A bylined message shows its actions beside the byline; its body keeps a hidden copy for their width.
+    expect(actionsOf(renderer, 'named head').findAllByProps({ testID: 'message-actions-named' })).not.toHaveLength(0);
+    expect(actionsOf(renderer, 'named body').props.className).toContain('transcript-pointer-actions-reserve');
+    expect(actionsOf(renderer, 'named body').findAllByProps({ testID: 'message-actions-named' })).toHaveLength(0);
+    // A follow-up's actions stay in its body row.
+    expect(actionsOf(renderer, 'follow body').findAllByProps({ testID: 'message-actions-follow' })).not.toHaveLength(0);
+    // Pointing at the body shows the actions in the head row, as over a whole row.
+    const body = renderer.root.findAllByType('XStack').find((node: any) =>
+      node.props.className === 'transcript-pointer-row' && node.findByType('span').props.children === 'named body');
+    act(() => body.props.onMouseEnter());
+    expect(actionsOf(renderer, 'named head').props.className).toContain('transcript-pointer-actions-shown');
+    act(() => body.props.onMouseLeave());
+    expect(actionsOf(renderer, 'named head').props.className).not.toContain('transcript-pointer-actions-shown');
   } finally {
     platform.OS = 'android';
     act(() => renderer?.unmount());

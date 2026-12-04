@@ -8,7 +8,7 @@ import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
 import { TranscriptRowIdentity } from './transcript-row-identity';
 import { hasCardBody, isPillMessage } from './transcript-pills';
-import { TranscriptCellPart, transcriptHeadOwner, transcriptListIds, transcriptListIndex, transcriptSplitsRows } from './transcript-row-part';
+import { TranscriptCellPart, transcriptHeadOwner, transcriptListIds, transcriptListIndex } from './transcript-row-part';
 
 /** Coarse immutable recycling buckets for FlashList cell reuse. */
 export type TranscriptItemType = 'prose' | 'pill' | 'activity' | 'card';
@@ -51,7 +51,7 @@ export const TranscriptCell = memo(function TranscriptCell({ store, rowId, rende
   const owner = transcriptHeadOwner(rowId);
   const row = useStore(store, state => state.rowsById.get(owner ?? rowId));
   return row ? <TranscriptRowIdentity.Provider value={owner ?? rowId}>
-    <TranscriptCellPart.Provider value={owner ? 'head' : transcriptSplitsRows() ? 'body' : 'whole'}>{renderItem({ item: row })}</TranscriptCellPart.Provider>
+    <TranscriptCellPart.Provider value={owner ? 'head' : 'body'}>{renderItem({ item: row })}</TranscriptCellPart.Provider>
   </TranscriptRowIdentity.Provider> : null;
 });
 
@@ -67,7 +67,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     else if (ref) ref.current = node;
   }, [ref]);
   const rowIds = useStore(store, state => state.orderedIds);
-  // On the phone every message is a head row (day caption, byline) and then a body row.
+  // Every message is a head row (day caption, byline) and then a body row.
   const ids = useMemo(() => transcriptListIds(rowIds), [rowIds]);
   const isEmpty = ids.length === 0;
   // The keyboard's bottom inset, and the last offset: rows under the keyboard are not read.

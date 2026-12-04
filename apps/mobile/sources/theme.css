@@ -67,9 +67,16 @@ body {
 }
 
 .transcript-pointer-row:hover > .transcript-pointer-actions,
+.transcript-pointer-row > .transcript-pointer-actions-shown,
 .transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible) {
     opacity: 1;
     pointer-events: auto;
+}
+
+/* A split row's body keeps the actions' width so its text wraps as in a
+   whole row; the actions themselves show in the head row beside the byline. */
+.transcript-pointer-row > .transcript-pointer-actions-reserve {
+    visibility: hidden;
 }
 
 .artifact-raster {

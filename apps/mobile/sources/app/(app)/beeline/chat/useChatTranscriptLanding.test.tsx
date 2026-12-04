@@ -103,12 +103,15 @@ it('waits for the destination read on a warm room, jumps to the exact loaded mes
   }
 });
 
-it('scrolls again while the target is not yet visible, at most twice more, and a drag stops the jump without a flash', async () => {
+it('scrolls again while the target is not yet visible, flashes once the last retry reaches it, and a drag stops the jump without a flash', async () => {
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
   const rows = Array.from({ length: 40 }, (_, index) => row(`m${index}`));
   const finishTargetJump = vi.fn();
   const flash = vi.fn();
-  const list = fakeList({ startIndex: 30, endIndex: 39 });
+  const list = fakeList();
+  // m3's body (list index 7) only comes on screen after the third scroll.
+  list.computeVisibleIndices.mockImplementation(() =>
+    list.scrollToIndex.mock.calls.length >= 3 ? { startIndex: 0, endIndex: 10 } : { startIndex: 30, endIndex: 39 });
   const { Transcript, nav } = mount(list, {
     decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
     messageAnchorId: '', finishTargetJump, flash, tailPinThreshold: 32, observeTailPinned: vi.fn(),
@@ -156,7 +159,7 @@ it('does not follow the tail while a list opens on a jump target', async () => {
   }
 });
 
-it('does not finish a jump while only the target’s byline is on screen', async () => {
+it('does not flash a jump whose retries run out while only the target’s byline is on screen', async () => {
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
   const rows = Array.from({ length: 10 }, (_, index) => row(`m${index}`));
   const flash = vi.fn();
@@ -172,13 +175,14 @@ it('does not finish a jump while only the target’s byline is on screen', async
     await act(async () => nav().onLoad());
     await act(async () => renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" />));
     expect(list.scrollToIndex).toHaveBeenCalledTimes(3);
-    expect(flash).toHaveBeenCalledExactlyOnceWith('m3');
+    expect(flash).not.toHaveBeenCalled();
+    expect(nav().isJumping()).toBe(false);
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }
 });
 
-it('scrolls again when the list counts the target visible but its measured row is above the screen', async () => {
+it('does not flash when the list counts the target visible but its measured row stays above the screen', async () => {
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
   const rows = Array.from({ length: 10 }, (_, index) => row(`m${index}`));
   const flash = vi.fn();
@@ -201,7 +205,7 @@ it('scrolls again when the list counts the target visible but its measured row i
     await act(async () => renderer.update(<Transcript messageAnchorId="m3" notificationMessageId="m3" />));
     expect(list.getLayout).toHaveBeenCalledWith(7);
     expect(list.scrollToIndex).toHaveBeenCalledTimes(3);
-    expect(flash).toHaveBeenCalledOnce();
+    expect(flash).not.toHaveBeenCalled();
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }
