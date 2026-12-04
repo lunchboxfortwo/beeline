@@ -52,6 +52,18 @@ export function showClickableDesktopNotification(
   return true;
 }
 
+export async function showDesktopMessageNotification(
+  title: string, body: string, onClick: () => void,
+  sendNotification: (options: { title: string; body: string }) => void,
+): Promise<void> {
+  if (showClickableDesktopNotification(title, body, onClick)) return;
+  const opened = await import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke<boolean | null>('desktop_notify_message', { title, body }))
+    .catch(() => null);
+  if (opened === null) sendNotification({ title, body });
+  else if (opened) onClick();
+}
+
 /** The Tauri process must remain running and connected. A quit app has no desktop remote token. */
 export function startDesktopNotifications(): () => void {
   if (!isTauri()) return () => undefined;
@@ -191,7 +203,7 @@ export function startDesktopNotifications(): () => void {
       const prose = localizeReportTimes(message.text, managed?.timeZone ?? deviceTimeZone());
       const title = desktopNotificationTitle(room, parentName);
       const body = (room.directMessage ? prose : `${message.author.name}: ${prose}`).slice(0, 240);
-      const handled = showClickableDesktopNotification(title, body, () => {
+      await showDesktopMessageNotification(title, body, () => {
         if (disposed || current !== generation) return;
         void import('expo-router').then(({ router }) => {
           if (disposed || current !== generation) return;
@@ -200,8 +212,7 @@ export function startDesktopNotifications(): () => void {
             notificationResponseId: message.id,
           } });
         }).catch(report);
-      });
-      if (!handled) native.sendNotification({ title, body });
+      }, native.sendNotification);
     }
 
     /** Read the Workspace list, hold each Workspace's Room list, and read each once more. */

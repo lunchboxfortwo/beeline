@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({
+  invoke: vi.fn(),
   summaries: new Map<string, { cornerCount: number; revision: number }>(),
   summaryListeners: new Set<() => void>(),
   corners: vi.fn(async (_roomId: string) => ({ corners: [] })),
@@ -39,6 +40,7 @@ vi.mock('@/auth/monolith-session', () => ({
   monolithSession: { authorization: async () => 'fixture-access', invalidateAuthorization: vi.fn() },
 }));
 vi.mock('@/utils/isTauri', () => ({ isTauri: () => true }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: fixture.invoke }));
 vi.mock('@tauri-apps/plugin-notification', () => ({
   isPermissionGranted: async () => true,
   requestPermission: async () => 'granted',
@@ -85,7 +87,7 @@ vi.mock('@/buzz/room-corner-store', () => ({
 }));
 
 import { LiveConnection } from '@/sync/transport/live-connection';
-import { showClickableDesktopNotification, startDesktopNotifications } from './desktop-notifications';
+import { showClickableDesktopNotification, showDesktopMessageNotification, startDesktopNotifications } from './desktop-notifications';
 
 class FakeSocket {
   static readonly OPEN = 1;
@@ -176,6 +178,18 @@ it('focuses the desktop window and runs the delivery-specific callback on a web 
     window.Notification = function () {} as unknown as typeof Notification;
     expect(showClickableDesktopNotification('Room', 'Reply', open)).toBe(false);
   } finally { vi.unstubAllGlobals(); }
+});
+
+it.each([true, false, null])('opens a native desktop message only when the banner is clicked (%s)', async (opened) => {
+  vi.stubGlobal('window', {});
+  fixture.invoke.mockResolvedValueOnce(opened);
+  const open = vi.fn();
+  const send = vi.fn();
+  await showDesktopMessageNotification('Room', 'Reply', open, send);
+  expect(fixture.invoke).toHaveBeenLastCalledWith('desktop_notify_message', { title: 'Room', body: 'Reply' });
+  expect(open).toHaveBeenCalledTimes(opened === true ? 1 : 0);
+  if (opened === null) expect(send).toHaveBeenCalledExactlyOnceWith({ title: 'Room', body: 'Reply' });
+  else expect(send).not.toHaveBeenCalled();
 });
 
 it('queues missed-updates during initial follow and reconnect reads while coalescing actual reconnects', async () => {
