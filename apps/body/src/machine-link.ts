@@ -50,7 +50,6 @@ export class AgentChannel {
   /** Registration failure; cleared on socket close unless this channel is retired. */
   #ended: Error | undefined;
   #retired = false;
-  initialSnapshotsV1 = true;
   constructor(
     private readonly machine: MachineLink,
     readonly agentId: string,
@@ -310,14 +309,12 @@ export class MachineLink {
   #vaultSnapshot: { content?: string } = {};
   #vaultRefresh: Promise<void> | undefined;
   #vaultRefreshRequested = false;
-  readonly random: () => number;
 
   constructor(
     private readonly options: {
       baseUrl: string;
       factory?: LiveSocketFactory;
       timing?: Partial<LiveLinkTiming>;
-      random?: () => number;
       onRegistered?: () => void;
       subscribeResume?: (listener: () => void) => () => void;
       readVault?: (
@@ -327,12 +324,12 @@ export class MachineLink {
       log?: (message: string) => void;
     },
   ) {
-    this.random = options.random ?? Math.random;
     this.link = new LiveLink({
       url: () => this.#url(),
       protocols: () => [MACHINE_SOCKET_PROTOCOL],
-      ...(options.factory ? { factory: options.factory } : {}),
-      ...(options.subscribeResume ? { subscribeResume: options.subscribeResume } : {}),
+      factory: options.factory,
+      subscribeResume: options.subscribeResume,
+      timing: options.timing,
       onOpen: () => {
         this.#reconciledOnSocket = false;
         this.#pendingRelease = undefined;
@@ -354,8 +351,6 @@ export class MachineLink {
           channel.updateRequired(minVersion);
         }
       },
-      ...(options.timing ? { timing: options.timing } : {}),
-      ...(options.random ? { random: options.random } : {}),
     });
   }
 

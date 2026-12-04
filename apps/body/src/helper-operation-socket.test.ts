@@ -14,6 +14,9 @@ class Socket extends EventEmitter {
   send(raw: string) {
     this.frames.push(JSON.parse(raw));
   }
+  ping(payload = '') {
+    this.emit('pong', Buffer.from(payload));
+  }
   receive(frame: Record<string, unknown>) {
     this.onmessage?.({ data: JSON.stringify({ agentId, ...frame }) });
   }
@@ -154,7 +157,7 @@ it('delivers committed reply ids and carries the last queue into a reconnect sub
   });
   expect(listener).toHaveBeenLastCalledWith([], [], ['command'], []);
 });
-it('registration refusal ends waiting requests with its code without another socket or a timer', async () => {
+it('registration refusal ends waiting requests with its code on the same socket', async () => {
   const { api, sockets, machine } = fixture();
   const request = api.execute('getAgentConfiguration', { agentId });
   sockets[0]!.open();
@@ -168,15 +171,14 @@ it('registration refusal ends waiting requests with its code without another soc
   expect(sockets[0]!.frames.some((frame) => frame.type === 'daemon-operation')).toBe(false);
 });
 it('elapsed time, pongs, and refused requests never reconnect a living socket', async () => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
   const { api, sockets, machine } = fixture();
   const request = api.execute('getAgentConfiguration', { agentId });
   const outcome = request.catch((error) => error);
   sockets[0]!.open();
   sockets[0]!.register();
   await flush();
-  await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
-  sockets[0]!.emit('pong');
+  vi.advanceTimersByTime(24 * 60 * 60 * 1000);
   const frame = sockets[0]!.frames.find((frame) => frame.type === 'daemon-operation')!;
   sockets[0]!.receive({
     type: 'daemon-operation-result',

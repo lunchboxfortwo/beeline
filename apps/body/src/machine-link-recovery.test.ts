@@ -1,11 +1,13 @@
 import {EventEmitter} from 'node:events';
 import type WebSocket from 'ws';
 import {afterEach,expect,it,vi} from 'vitest';
+import { LIVE_LINK_TIMING } from './live-link.js';
 import {MachineLink} from './machine-link.js';
 
 class Socket extends EventEmitter{
   readyState=0;onopen?:()=>void;onclose?:()=>void;onmessage?:(event:{data:string})=>void;
   frames:Record<string,any>[]=[];
+  ping = vi.fn();
   send(raw:string){this.frames.push(JSON.parse(raw));}
   open(){this.readyState=1;this.onopen?.();}
   close(){this.readyState=3;this.onclose?.();}
@@ -43,10 +45,56 @@ it('closes the socket restored by a VM resume and immediately registers on one s
   machine.stop();resumes.emit('resume');await Promise.resolve();
   expect(sockets).toHaveLength(2);expect(resumes.listenerCount('resume')).toBe(0);
 });
-it.each(['registration','initial snapshots','intake heartbeat'])('does not close a living socket while %s is quiet',async()=>{
-  vi.useFakeTimers();const {sockets,machine}=fixture();sockets[0]!.open();
-  await vi.advanceTimersByTimeAsync(24*60*60*1000);
-  expect(sockets).toHaveLength(1);expect(machine.link.state).toBe('connected');expect(machine.link.reconnects).toBe(0);
+it('terminates a socket that accepts writes but goes silent and registers on its successor', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+  const { pingIntervalMs, inboundTimeoutMs } = LIVE_LINK_TIMING;
+  const { sockets, machine, opened, closed, register } = fixture(2);
+  const original = sockets[0]!;
+  const terminate = vi.spyOn(original, 'terminate');
+  register(original);
+
+  await vi.advanceTimersByTimeAsync(inboundTimeoutMs - 1);
+  const pingsBeforeDeadline = Math.floor((inboundTimeoutMs - 1) / pingIntervalMs);
+  expect(original.ping.mock.calls).toEqual(Array.from({ length: pingsBeforeDeadline }, () => []));
+  expect(original.frames.map(frame => frame.type)).toEqual(['register-machine']);
+  expect(terminate).not.toHaveBeenCalled();
+  expect(sockets).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(terminate).toHaveBeenCalledOnce();
+  expect(closed).toHaveBeenCalledTimes(2);
+  expect(machine.link.reconnects).toBe(1);
+  expect(sockets).toHaveLength(2);
+  expect(vi.getTimerCount()).toBe(0);
+
+  register(sockets[1]!);
+  expect(opened).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(pingIntervalMs);
+  expect(sockets[1]!.ping.mock.calls).toEqual([[]]);
+  expect(terminate).toHaveBeenCalledOnce();
+});
+
+it.each(['pong', 'ping', 'message'])('keeps a quiet socket open with intermittent %s frames', async (frame) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+  const { pingIntervalMs, inboundTimeoutMs } = LIVE_LINK_TIMING;
+  const { sockets, machine } = fixture();
+  const socket = sockets[0]!;
+  const terminate = vi.spyOn(socket, 'terminate');
+  socket.open();
+
+  const responseDelay = inboundTimeoutMs - pingIntervalMs;
+  for (let reply = 0; reply < 4; reply++) {
+    await vi.advanceTimersByTimeAsync(responseDelay);
+    if (frame === 'message') socket.receive({ type: 'hello' });
+    else socket.emit(frame, Buffer.alloc(0));
+  }
+  expect(socket.ping).toHaveBeenCalledTimes(4 * responseDelay / pingIntervalMs);
+  expect(terminate).not.toHaveBeenCalled();
+  expect(sockets).toHaveLength(1);
+  expect(machine.link.state).toBe('connected');
+
+  machine.stop();
+  expect(vi.getTimerCount()).toBe(0);
 });
 it('a refused registration neither reopens nor closes the machine connection',()=>{
   const {sockets,machine}=fixture();sockets[0]!.open();

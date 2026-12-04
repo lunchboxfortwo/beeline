@@ -132,6 +132,20 @@ test('the granted-command limit is pinned to one timer in grantCommandLimit (D3)
   assert.ok(inspectMachineConnectionSource('apps/body/src/other.ts', limit).length);
 });
 
+test('the machine heartbeat is pinned to one interval in LiveLink', () => {
+  const file = 'apps/body/src/live-link.ts';
+  const heartbeat = 'class LiveLink { #connect() { setInterval(probe, 15000); } }';
+  assert.deepEqual(inspectMachineConnectionSource(file, heartbeat), []);
+  for (const source of [
+    heartbeat.replace('setInterval', 'setTimeout'),
+    heartbeat.replace('#connect', 'extra'),
+    heartbeat.replace('LiveLink', 'Other'),
+    heartbeat.replace('setInterval', 'globalThis.setInterval'),
+    heartbeat.replace('setInterval(probe, 15000);', 'setInterval(probe, 15000); setInterval(extra, 1);'),
+  ])
+    assert.ok(inspectMachineConnectionSource(file, source).length, source);
+});
+
 test('an update attempt owns no timeout', () => {
   const file = 'apps/body/src/managed-update.ts';
   assert.ok(
