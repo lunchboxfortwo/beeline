@@ -21,7 +21,11 @@ import {
 
 export type TappedNotificationResponse = {
   actionIdentifier?: string;
-  notification?: { request?: { identifier?: string; content?: { data?: unknown } } };
+  notification?: { request?: {
+    identifier?: string;
+    content?: { data?: unknown };
+    trigger?: { type?: string; payload?: unknown; channelId?: string } | null;
+  } };
 };
 
 export type NotificationEntryPath = 'cold' | 'background' | 'foreground';
@@ -63,12 +67,20 @@ function parseConsumedResponseIds(raw: string | null): string[] {
   }
 }
 
+function getTappedNotificationTarget(response: TappedNotificationResponse): BuzzNotificationTarget | null {
+  const request = response.notification?.request;
+  // Expo iOS exposes the top-level APNs fields on the trigger. It only copies
+  // the APNs `body` dictionary into content.data.
+  const payload = request?.trigger?.type === 'push' ? request.trigger.payload : undefined;
+  return getBuzzNotificationTargetFromData(request?.content?.data) ?? getBuzzNotificationTargetFromData(payload);
+}
+
 /**
  * Use the same decoded payload for deduplication, prefetch and navigation.
  * Expo's request identifier may be a reused Android notification slot.
  */
 export function getNotificationResponseId(response: TappedNotificationResponse): string | undefined {
-  const target = getBuzzNotificationTargetFromData(response.notification?.request?.content?.data);
+  const target = getTappedNotificationTarget(response);
   if (target?.deliveryId) return target.deliveryId;
   const identifier = response.notification?.request?.identifier;
   if (identifier && target?.messageId) return JSON.stringify([identifier, target.messageId]);
@@ -236,9 +248,7 @@ export async function routeBuzzNotificationResponse(
         stringifyNotificationPayload(response.notification?.request?.content?.data),
     );
 
-    const buzzTarget = getBuzzNotificationTargetFromData(
-      response.notification?.request?.content?.data,
-    );
+    const buzzTarget = getTappedNotificationTarget(response);
     if (buzzTarget) {
       // Claim the destination before any startup wait. The deck's local
       // restoration must not send an onboarding/invite replace over this tap.
@@ -264,7 +274,7 @@ export async function routeBuzzNotificationResponse(
       log(`[PUSH ROUTING] Navigating to Beeline ${buzzTarget.target}: ${buzzTarget.channelId ?? buzzTarget.workspaceId}`);
       return buzzTarget;
     }
-    log('[PUSH ROUTING] No supported route found in notification.request.content.data');
+    log('[PUSH ROUTING] No supported route found in the notification payload');
     return null;
   } finally {
     try {
@@ -299,7 +309,7 @@ export async function initialNotificationPath(
   try {
     const response = await entries.getLastResponse();
     if (!response || response.actionIdentifier !== entries.defaultActionIdentifier) return path;
-    const target = getBuzzNotificationTargetFromData(response.notification?.request?.content?.data);
+    const target = getTappedNotificationTarget(response);
     const id = getNotificationResponseId(response);
     if (!target || !id || await entries.consumedResponses?.has(id)) return path;
     const route = notificationStackRoutes(target, id).at(-1)!;
